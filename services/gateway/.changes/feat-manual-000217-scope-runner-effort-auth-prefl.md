@@ -1,0 +1,1 @@
+- Scope project `defaults.<flow>.effort` and `defaults.<flow>.model` to matching runners/models while preserving explicit unsupported effort rejections, and surface `RUNNER_AUTH_REQUIRED` with node and CLI login remediation during native preflight and launch failures.

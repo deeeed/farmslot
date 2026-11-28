@@ -51,6 +51,10 @@ export interface ProjectExecutionTemplatesConfig {
 export interface ExecutionTemplateReference {
   /** Opt in to a text-only debrief after the accepted worker attempt releases its slot. */
   postRunDebrief?: boolean;
+  /** Optional relative `.md` debrief prompt override path confined to the project pack. */
+  debriefPromptFile?: string;
+  /** When true, still ask the debrief prompt on clean runs (zero checklist observations). */
+  debriefAskOnClean?: boolean;
   /** Explicit first child unit; only PR-completion templates may declare it. */
   firstSubtask?: 'derive-acceptance';
   id: string;

@@ -51,6 +51,16 @@ mock.module('../runners/native/node.js', {
   },
 });
 const profiles = await import('../runners/native/worker-profile.js');
+const authPreflight = await import('../runners/native/auth-preflight.js');
+let authPreflightError: Error | undefined;
+mock.module('../runners/native/auth-preflight.js', {
+  namedExports: {
+    ...authPreflight,
+    assertNativeRunnerAuthReady: async () => {
+      if (authPreflightError) throw authPreflightError;
+    },
+  },
+});
 const profile: NativeProfileInfo = {
   id: 'review-safe',
   runner: 'grok',
@@ -182,4 +192,34 @@ test('local reviews preflight without a registered node and tmux uses its config
   assert.equal(command.argv[0], process.execPath);
   assert.equal(command.argv[5], pool.grok_path);
   assert.equal(command.timeout, 15_000);
+});
+
+test('write-task surfaces RUNNER_AUTH_REQUIRED before task materialization when a native reviewer is signed out', async (t) => {
+  const run = reviewRun();
+  updateRun(run.id, {
+    metrics: { ...run.metrics, runner: 'antigravity', model: 'gemini-4-neon-high' },
+  });
+  t.after(() => {
+    authPreflightError = undefined;
+    return disposeRun(run);
+  });
+  authPreflightError = authPreflight.createRunnerAuthRequiredError({
+    runner: 'antigravity',
+    node: 'review-node',
+    detail: 'CLI is not signed in',
+  });
+  const before = supportReads;
+  await assert.rejects(
+    executeReviewWorkspaceStep(run.id, PipelineSteps.WRITE_TASK, 0, () => {}),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.equal((err as { code?: string }).code, 'RUNNER_AUTH_REQUIRED');
+      assert.match(
+        (err as { userAction?: string }).userAction ?? '',
+        /review-node.*`agy acp --login`/,
+      );
+      return true;
+    },
+  );
+  assert.equal(supportReads, before);
 });
