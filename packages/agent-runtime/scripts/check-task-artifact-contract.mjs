@@ -566,9 +566,9 @@ function resolveSelectedRecipeRootFromPointer() {
     // Malformed latest-valid-recipe-run.json is already reported by validateRecipeDocumentArtifact.
     return null;
   }
-  const sanitized = recipeProtocol?.sanitizeLatestValidRecipeRunPointer?.(pointerValue);
-  if (sanitized?.relativeArtifactRoot) {
-    return `artifacts/${sanitized.relativeArtifactRoot}`;
+  if (recipeProtocol?.sanitizeLatestValidRecipeRunPointer) {
+    const sanitized = recipeProtocol.sanitizeLatestValidRecipeRunPointer(pointerValue);
+    return sanitized?.relativeArtifactRoot ? `artifacts/${sanitized.relativeArtifactRoot}` : null;
   }
   if (
     isRecord(pointerValue) &&
@@ -591,26 +591,28 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
   if (!fileExists(provenanceRel)) return;
   const provenance = readJsonArtifact(provenanceRel, 'recipe-run/product-provenance.json');
   if (!isRecord(provenance)) return;
-  const field =
-    typeof provenance.git_ref === 'string' && provenance.git_ref.trim()
-      ? 'git_ref'
-      : typeof provenance.sourceSha === 'string' && provenance.sourceSha.trim()
-        ? 'sourceSha'
-        : null;
-  if (!field) return;
-  const recordedSha = provenance[field].trim().toLowerCase();
-  if (!/^[a-f0-9]{7,40}$/u.test(recordedSha)) return;
+  const shaFields = ['git_ref', 'sourceSha']
+    .map((field) => {
+      const raw =
+        typeof provenance[field] === 'string' ? provenance[field].trim().toLowerCase() : '';
+      return /^[a-f0-9]{7,40}$/u.test(raw) ? { field, recordedSha: raw } : null;
+    })
+    .filter(Boolean);
+  if (shaFields.length === 0) return;
   const headSha =
     typeof overrideHeadSha === 'string' && /^[a-f0-9]{40}$/iu.test(overrideHeadSha)
       ? overrideHeadSha.toLowerCase()
       : resolveCurrentGitHead();
   if (!headSha) return;
-  const matchesHead =
-    recordedSha.length === 40 ? recordedSha === headSha : headSha.startsWith(recordedSha);
-  if (!matchesHead && !hasExplicitNoRerunDecision()) {
-    issues.push(
-      `stale evidence provenance: ${provenanceRel} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
-    );
+  const mismatched = shaFields.filter(({ recordedSha }) =>
+    recordedSha.length === 40 ? recordedSha !== headSha : !headSha.startsWith(recordedSha),
+  );
+  if (mismatched.length > 0 && !hasExplicitNoRerunDecision()) {
+    for (const { field, recordedSha } of mismatched) {
+      issues.push(
+        `stale evidence provenance: ${provenanceRel} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
+      );
+    }
   }
 }
 
@@ -674,9 +676,14 @@ function extractDeterministicLogCount(logText) {
 
 const DETERMINISTIC_SECTION_HEADING_RE =
   /^#{1,6}\s+.*(?:deterministic\s+checks?|ci[:.-]local|local\s+ci|ci\s+parity)\b/i;
-const DETERMINISTIC_LOCAL_ALIAS_RE = /(?:ci\.local_check|ci:local|ci-local)/i;
-const DETERMINISTIC_GENERIC_ANCHOR_RE =
-  /(?:\blocal\s+ci\b|\bci\s+parity\b|\bdeterministic[- ]checks?\b)/i;
+const DETERMINISTIC_LOCAL_ALIAS_RE =
+  /(?:ci\.local_check|ci:local|ci-local|\blocal\s+ci\b|\bci\s+parity\b)/i;
+const DETERMINISTIC_GENERIC_ANCHOR_RE = /\bdeterministic[- ]checks?\b/i;
+const DETERMINISTIC_RATIO_SUFFIX_RE =
+  /^\s*(?:deterministic\s+)?(?:checks?|steps?|gates?|passed|pass|ok|succeeded|green|failed|fail)\b/i;
+const DETERMINISTIC_RATIO_PREFIX_RE =
+  /(?:[:=—–-]\s*|\b(?:passed|pass|ok|steps?|checks?|gates?)\s+)$/i;
+const NON_DETERMINISTIC_DATE_PREFIX_RE = /(?:\b(?:on|date|since|from|as of|at)\s+|\(\s*)$/i;
 const NON_DETERMINISTIC_COUNT_LABEL_RE =
   /\b(?:unit\s+tests?|tests?|ac(?:s)?|criteria|criterion|recipe(?:\s+(?:steps?|nodes?|coverage))?|coverage|shards?)\b/i;
 const IMMEDIATE_NON_DETERMINISTIC_SUFFIX_RE =
@@ -685,7 +692,8 @@ const IMMEDIATE_NON_DETERMINISTIC_SUFFIX_RE =
 function isLocalCiReceipt(receipt) {
   return (
     receipt.reference === 'ci.local_check' ||
-    (typeof receipt.command === 'string' && DETERMINISTIC_LOCAL_ALIAS_RE.test(receipt.command))
+    (typeof receipt.command === 'string' &&
+      /(?:ci\.local_check|ci:local|ci-local)/i.test(receipt.command))
   );
 }
 
@@ -700,9 +708,8 @@ function receiptSpecificMatch(text, receipt) {
   return tokens.some((token) => lower.includes(token.toLowerCase()));
 }
 
-function receiptGenericMatch(text, receipt, allReceipts) {
-  if (!DETERMINISTIC_GENERIC_ANCHOR_RE.test(text)) return false;
-  return allReceipts.length === 1 || isLocalCiReceipt(receipt);
+function receiptGenericMatch(text, allReceipts) {
+  return allReceipts.length === 1 && DETERMINISTIC_GENERIC_ANCHOR_RE.test(text);
 }
 
 function lastRegexMatchIndex(text, regex) {
@@ -722,9 +729,10 @@ function extractCitedCountsFromClause(clause) {
   for (const match of clause.matchAll(/\bsteps=(\d+)\s+ok=(\d+)\b/gi)) {
     cited.push({ ok: Number(match[2]), total: Number(match[1]) });
   }
+  const trimmedClause = clause.trim();
   for (const match of clause.matchAll(/(?<![/\w.-])(\d+)\s*\/\s*(\d+)(?![/\w.-])/g)) {
     const index = match.index ?? 0;
-    const after = clause.slice(index + match[0].length, index + match[0].length + 28);
+    const after = clause.slice(index + match[0].length, index + match[0].length + 32);
     if (IMMEDIATE_NON_DETERMINISTIC_SUFFIX_RE.test(after)) continue;
     const before = clause.slice(Math.max(0, index - 32), index);
     const nonDetIdx = lastRegexMatchIndex(before, NON_DETERMINISTIC_COUNT_LABEL_RE);
@@ -735,6 +743,14 @@ function extractCitedCountsFromClause(clause) {
       );
       if (nonDetIdx > detIdx) continue;
     }
+    const isPureCell = trimmedClause === match[0];
+    const hasDeterministicSuffix = DETERMINISTIC_RATIO_SUFFIX_RE.test(after);
+    const hasDeterministicPrefix =
+      DETERMINISTIC_RATIO_PREFIX_RE.test(before) &&
+      !NON_DETERMINISTIC_DATE_PREFIX_RE.test(before) &&
+      !/^\s*\)\s*:/u.test(after) &&
+      /^\s*(?:[,;.)]|$)/u.test(after);
+    if (!isPureCell && !hasDeterministicSuffix && !hasDeterministicPrefix) continue;
     cited.push({ ok: Number(match[1]), total: Number(match[2]) });
   }
   return cited;
@@ -780,13 +796,14 @@ function validatePrDescriptionDeterministicCounts(evaluatedChecks) {
     const specificTargets = parsedReceipts.filter(({ receipt }) =>
       receiptSpecificMatch(line, receipt),
     );
+    const matchesAnyRawReceipt = rawReceipts.some((receipt) => receiptSpecificMatch(line, receipt));
     const genericTargets =
-      specificTargets.length === 0
+      specificTargets.length === 0 && !matchesAnyRawReceipt
         ? parsedReceipts.filter(
-            ({ receipt }) =>
-              receiptGenericMatch(line, receipt, parsedReceipts) ||
+            () =>
+              receiptGenericMatch(line, rawReceipts) ||
               (inDeterministicSection &&
-                (parsedReceipts.length === 1 || isLocalCiReceipt(receipt)) &&
+                rawReceipts.length === 1 &&
                 !NON_DETERMINISTIC_COUNT_LABEL_RE.test(line)),
           )
         : [];
@@ -810,8 +827,7 @@ function validatePrDescriptionDeterministicCounts(evaluatedChecks) {
         const segments = line.split(/[;,]|(?:\s+[—–]\s+)/u);
         const anchoredSegments = segments.filter(
           (segment) =>
-            receiptSpecificMatch(segment, receipt) ||
-            receiptGenericMatch(segment, receipt, parsedReceipts),
+            receiptSpecificMatch(segment, receipt) || receiptGenericMatch(segment, rawReceipts),
         );
         clauses = anchoredSegments.length > 0 ? anchoredSegments : segments;
       }

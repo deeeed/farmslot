@@ -209,6 +209,31 @@ test('package root resolution selects the complete root attempt over alphabetica
   ]);
   assert.equal(resolveRecipePackageRoot(withIncompleteSibling), 'artifacts/recipe-runs/attempt-1');
 
+  // An invalid explicit latestValidRecipeRun pointer fails closed instead of scanning heuristically.
+  assert.deepEqual(
+    resolveRecipePackageRoots(paths, {
+      latestValidRecipeRun: { version: 1, relativeArtifactRoot: '../escape' },
+    }),
+    [],
+  );
+  assert.deepEqual(resolveRecipePackageRoots(paths, { latestValidRecipeRun: null }), []);
+
+  // A legacy complete triad at artifacts/ does not prune independent recipe-runs/* attempts,
+  // while nested .sandbox/sub/summary.json inside artifacts/ is still pruned.
+  assert.deepEqual(
+    resolveRecipePackageRoots([
+      '././artifacts//summary.json',
+      'artifacts/trace.json',
+      'artifacts/artifact-manifest.json',
+      'artifacts/.sandbox/sub/summary.json',
+      'artifacts/recipe-runs/attempt-0/summary.json',
+      'artifacts/recipe-runs/attempt-0/trace.json',
+      'artifacts/recipe-runs/attempt-0/artifact-manifest.json',
+      'artifacts/recipe-runs/broken/summary.json',
+    ]),
+    ['artifacts', 'artifacts/recipe-runs/attempt-0', 'artifacts/recipe-runs/broken'],
+  );
+
   // Ancestor-prefix pruning handles many disjoint roots cleanly without quadratic prefix scans.
   const manyDisjoint: string[] = [];
   for (let i = 0; i < 120; i++) {

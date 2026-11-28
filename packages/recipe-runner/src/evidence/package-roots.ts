@@ -19,7 +19,11 @@ export interface ResolveRecipePackageRootsOptions {
 }
 
 function normalizePosixPath(value: string): string {
-  return value.replace(/\\/gu, '/').replace(/^\.\//u, '').replace(/\/+$/u, '');
+  return value
+    .replace(/\\/gu, '/')
+    .replace(/\/{2,}/gu, '/')
+    .replace(/^(?:\.\/)+/u, '')
+    .replace(/\/+$/u, '');
 }
 
 function basenamePosix(filePath: string): string {
@@ -44,13 +48,25 @@ function compareDepthThenLex(left: string, right: string): number {
   return depthOf(left) - depthOf(right) || (left < right ? -1 : left > right ? 1 : 0);
 }
 
+/**
+ * Return whether `dir` is nested inside an attempt root in `kept`.
+ * Separate attempts under `artifacts/recipe-runs/<id>` (or `recipe-runs/<id>`)
+ * are independent attempts rather than nested sub-artifacts of a legacy `artifacts` root.
+ */
+function isNestedUnderKeptAttempt(dir: string, outer: string): boolean {
+  if (outer === 'artifacts' && dir.startsWith('artifacts/recipe-runs/')) return false;
+  if (outer === '' && dir.startsWith('recipe-runs/')) return false;
+  return true;
+}
+
 /** O(depth) ancestor-prefix check against a set of already-kept outer roots. */
 function hasAncestorInSet(dir: string, kept: ReadonlySet<string>): boolean {
   if (dir === '') return false;
-  if (kept.has('')) return true;
+  if (kept.has('') && isNestedUnderKeptAttempt(dir, '')) return true;
   let slash = dir.lastIndexOf('/');
   while (slash !== -1) {
-    if (kept.has(dir.slice(0, slash))) return true;
+    const ancestor = dir.slice(0, slash);
+    if (kept.has(ancestor) && isNestedUnderKeptAttempt(dir, ancestor)) return true;
     slash = dir.lastIndexOf('/', slash - 1);
   }
   return false;
@@ -86,12 +102,15 @@ export function resolveRecipePackageRoots(
   options?: ResolveRecipePackageRootsOptions,
 ): string[] {
   const normalizedPaths = paths.map(normalizePosixPath).filter(Boolean);
-  const pointerRoot =
-    options?.latestValidRecipeRun !== undefined
-      ? sanitizeLatestValidRecipeRunPointer(options.latestValidRecipeRun)?.relativeArtifactRoot
-      : undefined;
-  const explicitSelection = options?.selectedArtifactRoot ?? pointerRoot;
-  if (explicitSelection !== undefined) {
+  const hasExplicitSelectionOption =
+    options?.selectedArtifactRoot !== undefined || options?.latestValidRecipeRun !== undefined;
+  if (hasExplicitSelectionOption) {
+    const pointerRoot =
+      options?.latestValidRecipeRun !== undefined
+        ? sanitizeLatestValidRecipeRunPointer(options.latestValidRecipeRun)?.relativeArtifactRoot
+        : undefined;
+    const explicitSelection = options?.selectedArtifactRoot ?? pointerRoot;
+    if (explicitSelection === undefined) return [];
     const resolved = resolveSelectedRoot(normalizedPaths, explicitSelection);
     return resolved !== undefined ? [resolved] : [];
   }

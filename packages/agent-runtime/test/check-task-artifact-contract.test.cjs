@@ -658,6 +658,19 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       },
       prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
     });
+    const staleNonShaGitRefDir = makeGuardCase('stale-non-sha-git-ref', {
+      provenance: {
+        schemaVersion: 1,
+        git_ref: 'feat/manual-000216-branch-name',
+        sourceSha: olderSha,
+        dirty: false,
+      },
+      noRerunFile: {
+        name: 'no-rerun.json',
+        content: `${JSON.stringify({ rerun: false, reason: '   ' })}\n`,
+      },
+      prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
+    });
     const waivedJsonDir = makeGuardCase('waived-json', {
       provenance: { schemaVersion: 1, git_ref: olderSha, dirty: false },
       noRerunFile: {
@@ -674,8 +687,9 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
           '# PR',
           '',
           '- `yarn ci:local`: 11/11, 3/3 tests passed',
-          '- `yarn ci:local`: 11/11 steps passed (3/3 ACs proven)',
-          '- Deterministic checks: 11/11 passed',
+          '- `yarn ci:local` (11/28): 11/11 passed (21/21 unit tests)',
+          '- Ran `yarn ci:local` on 11/28: 11/11 steps passed (tests: 3/3)',
+          '- Deterministic checks: 4/4 passed',
           '- `yarn ci:extra`: 4/4 passed',
           '| `yarn ci:local` | 11/11 passed | 3/3 unit tests |',
           '',
@@ -708,6 +722,12 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
     assert.ok(
       unrelatedIssues.some((msg) => /stale evidence provenance.*git_ref=/i.test(msg)),
       'unrelated JSON object must not waive stale SHA',
+    );
+
+    const nonShaGitRefIssues = evaluateArtifactContractGuards(staleNonShaGitRefDir, { headSha });
+    assert.ok(
+      nonShaGitRefIssues.some((msg) => /stale evidence provenance.*sourceSha=/i.test(msg)),
+      'non-SHA git_ref must still check stale sourceSha and empty-reason JSON must not waive',
     );
 
     assert.deepEqual(
