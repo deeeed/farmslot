@@ -43,6 +43,7 @@ import {
   mapLifecycleAndPhase,
 } from '../fleet/state.js';
 import {
+  assertSkillsOverrideDisjointFromSlotRepo,
   assertSkillsOverrideSlotHostCompatible,
   localSkillsOverrideAllowedSlots,
   verifyResolvedSkillsSourceOverride,
@@ -542,6 +543,7 @@ async function claimAdmittedSlot(
   if (run.nativeProfile) assertNativeProfileSlot(run.nativeProfile, slotVars!);
   if (run.skillsSourceOverride) {
     assertSkillsOverrideSlotHostCompatible(slotVars!, run.skillsSourceOverride);
+    await assertSkillsOverrideDisjointFromSlotRepo(slotVars!.remoteRepo, run.skillsSourceOverride);
     await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
   }
   if (opts?.takeoverLiveOwner || opts?.reserveOnly) assertNativeSlotReplacementOwner(slotId, runId);

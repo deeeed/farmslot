@@ -46,6 +46,7 @@ import { farmCommandRootsForSlot } from '../../fleet/farm-paths.js';
 import { excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { waitForSlotGitIndex } from '../../host-services/parked-work.js';
 import {
+  assertSkillsOverrideDisjointFromSlotRepo,
   assertSkillsOverrideSlotHostCompatible,
   normalizeSkillsSourceOverrideInput,
   resolveSkillsSourceOverride,
@@ -323,6 +324,35 @@ async function slotPrepareWithSources(
           undefined,
         );
     }
+    // Validate any per-run or direct Skills override before acquiring the sentinel
+    // or retiring an existing native worker so a refusal has zero replacement side effects.
+    let resolvedSkillsOverride: RunSkillsSourceOverride | undefined;
+    if (opts?.resolvedSkillsOverride && !explicitCallerSkillsOverride) {
+      assertSkillsOverrideSlotHostCompatible(vars, opts.resolvedSkillsOverride);
+      await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, opts.resolvedSkillsOverride);
+      resolvedSkillsOverride = await verifyResolvedSkillsSourceOverride(
+        opts.resolvedSkillsOverride,
+      );
+    } else {
+      const skillsOverrideInput = normalizeSkillsSourceOverrideInput(params);
+      if (skillsOverrideInput) {
+        resolvedSkillsOverride = await resolveSkillsSourceOverride(skillsOverrideInput, {
+          baseSkillsDir: vars.machineEnv?.METAMASK_SKILLS_DIR,
+        });
+        assertSkillsOverrideSlotHostCompatible(vars, resolvedSkillsOverride);
+        await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, resolvedSkillsOverride);
+        if (
+          opts?.resolvedSkillsOverride &&
+          (resolvedSkillsOverride.resolvedSha !== opts.resolvedSkillsOverride.resolvedSha ||
+            resolvedSkillsOverride.dirty !== opts.resolvedSkillsOverride.dirty ||
+            resolvedSkillsOverride.digest !== opts.resolvedSkillsOverride.digest)
+        ) {
+          throw new Error(
+            `Explicit slot.prepare Skills override (${resolvedSkillsOverride.resolvedSha}, digest ${resolvedSkillsOverride.digest}) does not match run binding (${opts.resolvedSkillsOverride.resolvedSha}, digest ${opts.resolvedSkillsOverride.digest}); refusing fail-closed.`,
+          );
+        }
+      }
+    }
     if (vars.slotEnabled) {
       const prerequisites = await checkProjectPrerequisites(
         vars,
@@ -340,7 +370,7 @@ async function slotPrepareWithSources(
     await retireNativeWorkersForSlot(params.slotId, params.runId);
     const result = await slotPrepareInner(
       params,
-      { vars, projectVars, selectedApp, explicitCallerSkillsOverride },
+      { vars, projectVars, selectedApp, resolvedSkillsOverride },
       stream,
       prepareSignal,
       opts,
@@ -393,7 +423,7 @@ interface PrepareProjectContext {
   vars: SlotVars;
   projectVars?: ProjectVars;
   selectedApp: string;
-  explicitCallerSkillsOverride?: boolean;
+  resolvedSkillsOverride?: RunSkillsSourceOverride;
 }
 
 async function slotPrepareInner(
@@ -464,30 +494,9 @@ async function slotPrepareInner(
   let lockfilesRewritten: string[] = [];
   const runtimeDir = projectVars?.runtimeDir || '.agent';
   const effectiveDomain = resolveEffectiveDomain(params.domain, vars.domain);
-  let resolvedSkillsOverride: RunSkillsSourceOverride | undefined;
-  if (opts?.resolvedSkillsOverride && !context.explicitCallerSkillsOverride) {
-    assertSkillsOverrideSlotHostCompatible(vars, opts.resolvedSkillsOverride);
-    resolvedSkillsOverride = await verifyResolvedSkillsSourceOverride(opts.resolvedSkillsOverride);
-  } else {
-    const skillsOverrideInput = normalizeSkillsSourceOverrideInput(params);
-    if (skillsOverrideInput) {
-      resolvedSkillsOverride = await resolveSkillsSourceOverride(skillsOverrideInput, {
-        baseSkillsDir: vars.machineEnv?.METAMASK_SKILLS_DIR,
-      });
-      assertSkillsOverrideSlotHostCompatible(vars, resolvedSkillsOverride);
-      if (
-        opts?.resolvedSkillsOverride &&
-        (resolvedSkillsOverride.resolvedSha !== opts.resolvedSkillsOverride.resolvedSha ||
-          resolvedSkillsOverride.dirty !== opts.resolvedSkillsOverride.dirty ||
-          resolvedSkillsOverride.digest !== opts.resolvedSkillsOverride.digest)
-      ) {
-        throw new Error(
-          `Explicit slot.prepare Skills override (${resolvedSkillsOverride.resolvedSha}, digest ${resolvedSkillsOverride.digest}) does not match run binding (${opts.resolvedSkillsOverride.resolvedSha}, digest ${opts.resolvedSkillsOverride.digest}); refusing fail-closed.`,
-        );
-      }
-    }
-  }
-  const skillsEnv = resolvedSkillsOverride ? skillsOverrideEnv(resolvedSkillsOverride) : undefined;
+  const skillsEnv = context.resolvedSkillsOverride
+    ? skillsOverrideEnv(context.resolvedSkillsOverride)
+    : undefined;
   const effectiveVars: SlotVars =
     skillsEnv && Object.keys(skillsEnv).length > 0
       ? { ...vars, machineEnv: { ...vars.machineEnv, ...skillsEnv } }

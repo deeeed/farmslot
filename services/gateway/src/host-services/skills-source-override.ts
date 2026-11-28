@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   lstat,
   mkdir,
+  readdir,
   readFile,
   readlink,
   realpath,
@@ -22,7 +23,7 @@ import {
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import type { SlotVars } from '../core/config.js';
-import { EXEC_TIMEOUT_EXIT_CODE, execFileArgv, isLocal } from '../core/exec.js';
+import { execFileArgv, isLocal } from '../core/exec.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import { registerHostOperations, withHostOperation } from '../observability/performance.js';
 import { farmslotRoot } from '../projects/repo-root.js';
@@ -36,8 +37,9 @@ registerHostOperations([resolveOperation, verifyOperation]);
 const HEX_SHA1_RE = /^[0-9a-f]{40}$/i;
 const GIT_TIMEOUT_MS = 30_000;
 const HARDENED_GIT_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'] as const;
-const MAX_DIRTY_FILE_BYTES = 16 * 1024 * 1024;
-const MAX_DIRTY_TOTAL_BYTES = 64 * 1024 * 1024;
+const MAX_TREE_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_TREE_TOTAL_BYTES = 64 * 1024 * 1024;
+const MAX_TREE_FILES = 10_000;
 const SKILLS_BOUNDARY_MARKERS = [
   'skills',
   'templates',
@@ -96,13 +98,11 @@ async function runGitRaw(args: readonly string[]): Promise<{ stdout: string }> {
   return { stdout: result.stdout };
 }
 
-function isUnexpectedGitInspectionError(error: unknown): boolean {
-  if (!(error instanceof GitCommandError)) return true;
-  if (error.exitCode === EXEC_TIMEOUT_EXIT_CODE) return true;
-  if (/permission denied|operation not permitted|eacces|eperm|timed out/i.test(error.stderr)) {
-    return true;
-  }
-  return false;
+function isProvenCorruptRepoRevParseError(error: unknown): boolean {
+  if (!(error instanceof GitCommandError)) return false;
+  return /not a git repository|ambiguous argument 'HEAD'|unknown revision|bad default revision|invalid object name/i.test(
+    error.stderr,
+  );
 }
 
 function configuredAllowedRoots(explicit?: readonly string[]): string[] {
@@ -250,152 +250,144 @@ async function resolveCommitRef(dir: string, ref: string, label: string): Promis
   return sha;
 }
 
-interface PorcelainEntry {
-  status: string;
-  relPath: string;
-  oldPath?: string;
+function isWithinRoot(root: string, candidate: string): boolean {
+  return candidate === root || candidate.startsWith(`${root}${path.sep}`);
 }
 
-function parsePorcelainZ(stdout: string): PorcelainEntry[] {
-  if (!stdout) return [];
-  const tokens = stdout.split('\0');
-  const entries: PorcelainEntry[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (!token) continue;
-    const status = token.slice(0, 2);
-    const relPath = token.slice(3);
-    if (!relPath) continue;
-    let oldPath: string | undefined;
-    if (status[0] === 'R' || status[0] === 'C' || status[1] === 'R' || status[1] === 'C') {
-      oldPath = tokens[i + 1] || undefined;
-      i += 1;
-    }
-    entries.push({ status, relPath, ...(oldPath ? { oldPath } : {}) });
-  }
-  entries.sort((left, right) => left.relPath.localeCompare(right.relPath));
-  return entries;
-}
-
+/**
+ * Hash the complete consumed filesystem tree beneath `canonicalPath` (excluding only top-level
+ * `.git`), covering tracked, untracked, and `.gitignore`-ignored files as well as every symlink
+ * (clean or dirty). Escaping/broken/directory symlinks, nested `.git` directories, and special
+ * files are refused fail-closed.
+ */
 async function computeCheckoutDigest(input: {
   canonicalPath: string;
   resolvedSha: string;
   treeSha: string;
-  entries: readonly PorcelainEntry[];
+  dirty: boolean;
 }): Promise<{ dirty: boolean; digest: string }> {
-  const dirty = input.entries.length > 0;
   const hash = createHash('sha256');
   hash.update(
     [
-      'skills-override-v2',
+      'skills-override-v3',
       `sha:${input.resolvedSha}`,
       `tree:${input.treeSha}`,
-      `dirty:${dirty ? 'true' : 'false'}`,
+      `dirty:${input.dirty ? 'true' : 'false'}`,
       '',
     ].join('\n'),
     'utf8',
   );
 
-  let totalDirtyBytes = 0;
-  for (const entry of input.entries) {
-    hash.update(
-      `entry:${entry.status}:${entry.relPath}${entry.oldPath ? `<-${entry.oldPath}` : ''}\n`,
-      'utf8',
-    );
-    const fullPath = path.join(input.canonicalPath, entry.relPath);
-    let info;
-    try {
-      info = await lstat(fullPath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        hash.update(`deleted:${entry.relPath}\n`, 'utf8');
+  let totalBytes = 0;
+  let totalFiles = 0;
+
+  const walk = async (dir: string, relPrefix: string): Promise<void> => {
+    const names = (await readdir(dir)).sort((left, right) => left.localeCompare(right));
+    for (const name of names) {
+      if (name === '.git') {
+        if (relPrefix === '') continue;
+        throw new Error(
+          `Skills override contains a nested git repository at "${relPrefix}/${name}"; refusing fail-closed.`,
+        );
+      }
+      const relPath = relPrefix ? `${relPrefix}/${name}` : name;
+      const fullPath = path.join(dir, name);
+      const info = await lstat(fullPath);
+
+      if (info.isSymbolicLink()) {
+        const linkTarget = await readlink(fullPath);
+        let resolvedTarget: string;
+        try {
+          resolvedTarget = await realpath(fullPath);
+        } catch (error) {
+          throw new Error(
+            `Skills override contains an unresolvable symlink "${relPath}" -> "${linkTarget}"; refusing fail-closed.`,
+            { cause: error },
+          );
+        }
+        if (!isWithinRoot(input.canonicalPath, resolvedTarget)) {
+          throw new Error(
+            `Skills override symlink "${relPath}" escapes the checkout root (${resolvedTarget}); refusing fail-closed.`,
+          );
+        }
+        const targetStat = await stat(resolvedTarget);
+        if (!targetStat.isFile()) {
+          throw new Error(
+            `Skills override symlink "${relPath}" does not point to a regular file; refusing fail-closed.`,
+          );
+        }
+        totalFiles += 1;
+        if (totalFiles > MAX_TREE_FILES) {
+          throw new Error(
+            `Skills override exceeds the ${MAX_TREE_FILES} file digest limit.`,
+          );
+        }
+        if (targetStat.size > MAX_TREE_FILE_BYTES) {
+          throw new Error(
+            `Skills override file "${relPath}" exceeds the ${MAX_TREE_FILE_BYTES} byte digest limit.`,
+          );
+        }
+        totalBytes += targetStat.size;
+        if (totalBytes > MAX_TREE_TOTAL_BYTES) {
+          throw new Error(
+            `Skills override content exceeds the ${MAX_TREE_TOTAL_BYTES} byte digest limit.`,
+          );
+        }
+        const content = await readFile(resolvedTarget);
+        hash.update(`symlink:${relPath}:${linkTarget}:${content.length}\n`, 'utf8');
+        hash.update(content);
+        hash.update('\n', 'utf8');
         continue;
       }
-      throw error;
-    }
-    if (info.isSymbolicLink()) {
-      const linkTarget = await readlink(fullPath);
-      let resolvedTarget: string;
-      try {
-        resolvedTarget = await realpath(fullPath);
-      } catch (error) {
-        throw new Error(
-          `Skills override contains an unresolvable symlink "${entry.relPath}" -> "${linkTarget}"; refusing fail-closed.`,
-          { cause: error },
-        );
-      }
-      if (
-        resolvedTarget !== input.canonicalPath &&
-        !resolvedTarget.startsWith(`${input.canonicalPath}${path.sep}`)
-      ) {
-        throw new Error(
-          `Skills override symlink "${entry.relPath}" escapes the checkout root (${resolvedTarget}); refusing fail-closed.`,
-        );
-      }
-      const targetStat = await stat(resolvedTarget);
-      if (!targetStat.isFile()) {
-        throw new Error(
-          `Skills override symlink "${entry.relPath}" does not point to a regular file; refusing fail-closed.`,
-        );
-      }
-      if (targetStat.size > MAX_DIRTY_FILE_BYTES) {
-        throw new Error(
-          `Skills override file "${entry.relPath}" exceeds the ${MAX_DIRTY_FILE_BYTES} byte digest limit.`,
-        );
-      }
-      totalDirtyBytes += targetStat.size;
-      if (totalDirtyBytes > MAX_DIRTY_TOTAL_BYTES) {
-        throw new Error(
-          `Skills override dirty content exceeds the ${MAX_DIRTY_TOTAL_BYTES} byte digest limit.`,
-        );
-      }
-      const content = await readFile(resolvedTarget);
-      hash.update(`symlink:${entry.relPath}:${linkTarget}:${content.length}\n`, 'utf8');
-      hash.update(content);
-      hash.update('\n', 'utf8');
-      continue;
-    }
-    if (info.isFile()) {
-      const resolvedFile = await realpath(fullPath);
-      if (
-        resolvedFile !== input.canonicalPath &&
-        !resolvedFile.startsWith(`${input.canonicalPath}${path.sep}`)
-      ) {
-        throw new Error(
-          `Skills override file "${entry.relPath}" resolves outside the checkout root (${resolvedFile}); refusing fail-closed.`,
-        );
-      }
-      if (info.size > MAX_DIRTY_FILE_BYTES) {
-        throw new Error(
-          `Skills override file "${entry.relPath}" exceeds the ${MAX_DIRTY_FILE_BYTES} byte digest limit.`,
-        );
-      }
-      totalDirtyBytes += info.size;
-      if (totalDirtyBytes > MAX_DIRTY_TOTAL_BYTES) {
-        throw new Error(
-          `Skills override dirty content exceeds the ${MAX_DIRTY_TOTAL_BYTES} byte digest limit.`,
-        );
-      }
-      const content = await readFile(fullPath);
-      hash.update(
-        `file:${entry.relPath}:${(info.mode & 0o777).toString(8)}:${content.length}\n`,
-        'utf8',
-      );
-      hash.update(content);
-      hash.update('\n', 'utf8');
-      continue;
-    }
-    if (info.isDirectory()) {
-      throw new Error(
-        `Skills override contains dirty nested directory or submodule "${entry.relPath}" whose bytes cannot be represented in the override digest; refusing fail-closed.`,
-      );
-    }
-    throw new Error(
-      `Skills override contains unsupported file type at "${entry.relPath}"; refusing fail-closed.`,
-    );
-  }
 
-  return { dirty, digest: hash.digest('hex') };
+      if (info.isDirectory()) {
+        hash.update(`dir:${relPath}\n`, 'utf8');
+        await walk(fullPath, relPath);
+        continue;
+      }
+
+      if (info.isFile()) {
+        const resolvedFile = await realpath(fullPath);
+        if (!isWithinRoot(input.canonicalPath, resolvedFile)) {
+          throw new Error(
+            `Skills override file "${relPath}" resolves outside the checkout root (${resolvedFile}); refusing fail-closed.`,
+          );
+        }
+        totalFiles += 1;
+        if (totalFiles > MAX_TREE_FILES) {
+          throw new Error(
+            `Skills override exceeds the ${MAX_TREE_FILES} file digest limit.`,
+          );
+        }
+        if (info.size > MAX_TREE_FILE_BYTES) {
+          throw new Error(
+            `Skills override file "${relPath}" exceeds the ${MAX_TREE_FILE_BYTES} byte digest limit.`,
+          );
+        }
+        totalBytes += info.size;
+        if (totalBytes > MAX_TREE_TOTAL_BYTES) {
+          throw new Error(
+            `Skills override content exceeds the ${MAX_TREE_TOTAL_BYTES} byte digest limit.`,
+          );
+        }
+        const content = await readFile(fullPath);
+        hash.update(
+          `file:${relPath}:${(info.mode & 0o777).toString(8)}:${content.length}\n`,
+          'utf8',
+        );
+        hash.update(content);
+        hash.update('\n', 'utf8');
+        continue;
+      }
+
+      throw new Error(
+        `Skills override contains unsupported file type at "${relPath}"; refusing fail-closed.`,
+      );
+    }
+  };
+
+  await walk(input.canonicalPath, '');
+  return { dirty: input.dirty, digest: hash.digest('hex') };
 }
 
 type SnapshotCacheState = 'valid' | 'missing' | 'stale';
@@ -421,13 +413,13 @@ async function inspectSnapshotCache(
   try {
     ({ stdout: revOut } = await runGit(canonicalSnapshot, ['rev-parse', '--show-toplevel', 'HEAD']));
   } catch (error) {
-    if (isUnexpectedGitInspectionError(error)) {
-      throw new Error(
-        `Failed to inspect Skills snapshot cache "${canonicalSnapshot}": ${(error as Error).message}`,
-        { cause: error },
-      );
+    if (isProvenCorruptRepoRevParseError(error)) {
+      return 'stale';
     }
-    return 'stale';
+    throw new Error(
+      `Failed to inspect Skills snapshot cache "${canonicalSnapshot}": ${(error as Error).message}`,
+      { cause: error },
+    );
   }
   const [topLevel, head] = revOut
     .trim()
@@ -437,6 +429,7 @@ async function inspectSnapshotCache(
   const canonicalTopLevel = await realpath(topLevel);
   if (canonicalTopLevel !== canonicalSnapshot) return 'stale';
 
+  // Any nonzero exit from `git status` is an inspection error — never classify it as stale.
   let statusOut: string;
   try {
     ({ stdout: statusOut } = await runGit(canonicalSnapshot, [
@@ -446,13 +439,10 @@ async function inspectSnapshotCache(
       '--untracked-files=all',
     ]));
   } catch (error) {
-    if (isUnexpectedGitInspectionError(error)) {
-      throw new Error(
-        `Failed to inspect Skills snapshot cache status "${canonicalSnapshot}": ${(error as Error).message}`,
-        { cause: error },
-      );
-    }
-    return 'stale';
+    throw new Error(
+      `Failed to inspect Skills snapshot cache status "${canonicalSnapshot}": ${(error as Error).message}`,
+      { cause: error },
+    );
   }
   return statusOut.length === 0 ? 'valid' : 'stale';
 }
@@ -559,12 +549,12 @@ async function resolveSkillsSourceOverrideInner(
     const porcelainZ = (
       await runGit(canonicalPath, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
     ).stdout;
-    const entries = parsePorcelainZ(porcelainZ);
-    const { dirty, digest } = await computeCheckoutDigest({
+    const dirty = porcelainZ.length > 0;
+    const { digest } = await computeCheckoutDigest({
       canonicalPath,
       resolvedSha,
       treeSha,
-      entries,
+      dirty,
     });
     return {
       mode: 'path',
@@ -596,7 +586,7 @@ async function resolveSkillsSourceOverrideInner(
     canonicalPath: snapshotPath,
     resolvedSha,
     treeSha,
-    entries: [],
+    dirty: false,
   });
   return {
     mode: 'ref',
@@ -611,7 +601,8 @@ async function resolveSkillsSourceOverrideInner(
 /**
  * Re-verify a previously resolved `RunSkillsSourceOverride` binding fail-closed before consuming
  * it in slot claim, replan, write-task, hosted task init, or prepare. Never re-resolves symbolic
- * branch refs against a detached snapshot; verifies exact HEAD SHA, dirty state, and byte digest.
+ * branch refs against a detached snapshot; verifies exact HEAD SHA, dirty state, and full-tree
+ * byte digest.
  */
 export function verifyResolvedSkillsSourceOverride(
   expected: RunSkillsSourceOverride,
@@ -629,12 +620,12 @@ export function verifyResolvedSkillsSourceOverride(
     const porcelainZ = (
       await runGit(canonicalPath, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
     ).stdout;
-    const entries = parsePorcelainZ(porcelainZ);
-    const { dirty, digest } = await computeCheckoutDigest({
+    const dirty = porcelainZ.length > 0;
+    const { digest } = await computeCheckoutDigest({
       canonicalPath,
       resolvedSha,
       treeSha,
-      entries,
+      dirty,
     });
     if (
       resolvedSha !== expected.resolvedSha ||
@@ -663,6 +654,45 @@ export function assertSkillsOverrideSlotHostCompatible(
   if (!isLocal(slot.host, slot.machine)) {
     throw new Error(
       `Local skillsSourceOverride (${override.resolvedPath}) cannot be applied to remote slot "${slot.slotId}" on host "${slot.host || slot.machine}": local Skills overrides require a slot on the gateway host.`,
+    );
+  }
+}
+
+/**
+ * Prepare resets, switches branches, and cleans `slotRepo` before running fixtures and hooks.
+ * Refuse any Skills override path that overlaps the slot checkout so prepare cannot mutate its
+ * own Skills source mid-run.
+ */
+export async function assertSkillsOverrideDisjointFromSlotRepo(
+  slotRepo: string,
+  override: Pick<RunSkillsSourceOverride, 'resolvedPath'>,
+): Promise<void> {
+  let canonicalOverride: string;
+  try {
+    canonicalOverride = await realpath(override.resolvedPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      canonicalOverride = path.resolve(override.resolvedPath);
+    } else {
+      throw error;
+    }
+  }
+  let canonicalSlotRepo: string;
+  try {
+    canonicalSlotRepo = await realpath(slotRepo);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      canonicalSlotRepo = path.resolve(slotRepo);
+    } else {
+      throw error;
+    }
+  }
+  if (
+    isWithinRoot(canonicalSlotRepo, canonicalOverride) ||
+    isWithinRoot(canonicalOverride, canonicalSlotRepo)
+  ) {
+    throw new Error(
+      `skillsSourceOverride (${canonicalOverride}) overlaps slot checkout (${canonicalSlotRepo}); use a Skills checkout outside the slot repository so prepare cannot mutate its own Skills source.`,
     );
   }
 }

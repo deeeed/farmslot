@@ -44,6 +44,7 @@ import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { taskRuntimeThroughNodeLink } from '../fleet/node-link-process.js';
 import { nodeTaskRuntime } from '../fleet/node-rpc.js';
 import {
+  assertSkillsOverrideDisjointFromSlotRepo,
   assertSkillsOverrideSlotHostCompatible,
   skillsOverrideEnv,
   verifyResolvedSkillsSourceOverride,
@@ -77,6 +78,7 @@ async function hostedTaskRuntime(
   assertCleanupCurrent();
   if (run?.skillsSourceOverride) {
     assertSkillsOverrideSlotHostCompatible(slot, run.skillsSourceOverride);
+    await assertSkillsOverrideDisjointFromSlotRepo(slot.remoteRepo, run.skillsSourceOverride);
     await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
   }
   const skillsEnv = skillsOverrideEnv(run?.skillsSourceOverride);

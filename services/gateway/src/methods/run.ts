@@ -99,6 +99,7 @@ import { buildFollowUpLineage, isFollowUpFlow } from '../family-observability/co
 import { findFollowUpParentRun } from '../family-observability/state.js';
 import { loadFleetStatus, loadProjectConfig } from '../fleet/state.js';
 import {
+  assertSkillsOverrideDisjointFromSlotRepo,
   assertSkillsOverrideSlotHostCompatible,
   localSkillsOverrideAllowedSlots,
   normalizeSkillsSourceOverrideInput,
@@ -673,6 +674,11 @@ export async function planRunCreation(
     );
   }
   const skillsOverrideInput = normalizeSkillsSourceOverrideInput(params);
+  if (params.taskFile !== undefined && skillsOverrideInput) {
+    throw new Error(
+      'skillsSourceOverride cannot be combined with a pre-authored taskFile: authored and retained tasks skip write-task and cannot stamp per-run Skills override provenance into both handoff records.',
+    );
+  }
   let skillsSourceOverride: RunSkillsSourceOverride | undefined;
   let loadedSlotVars: Awaited<ReturnType<typeof loadSlotVars>> | undefined;
   if (options.expectedSkillsSourceOverride) {
@@ -698,6 +704,10 @@ export async function planRunCreation(
   if (skillsSourceOverride) {
     if (loadedSlotVars) {
       assertSkillsOverrideSlotHostCompatible(loadedSlotVars, skillsSourceOverride);
+      await assertSkillsOverrideDisjointFromSlotRepo(
+        loadedSlotVars.remoteRepo,
+        skillsSourceOverride,
+      );
     } else if (!params.slotId) {
       const { hasProjectSlots, localSlotIds } = await localSkillsOverrideAllowedSlots(
         params.project,

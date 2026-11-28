@@ -26,12 +26,31 @@ import { resolveConfiguredExecutionTemplateForRunSlot } from '../tasks/execution
 import { buildTemplateProvenance } from '../tasks/writer.js';
 
 import {
+  assertSkillsOverrideDisjointFromSlotRepo,
   assertSkillsOverrideSlotHostCompatible,
   resolveSkillsSourceOverride,
   skillsOverrideEnv,
   toPortableSkillsSourceOverride,
   verifyResolvedSkillsSourceOverride,
 } from './skills-source-override.js';
+
+function makeProjectVars(input: {
+  projectName: string;
+  projectRoot: string;
+  projectJson: ProjectVars['projectJson'];
+  sourceContext?: ProjectVars['sourceContext'];
+}): ProjectVars {
+  return {
+    projectName: input.projectName,
+    projectConfig: path.join(input.projectRoot, 'project.json'),
+    projectFixturesDir: path.join(input.projectRoot, 'fixtures'),
+    projectTemplatesDir: path.join(input.projectRoot, 'templates/worker'),
+    projectJson: input.projectJson,
+    runtimeDir: '.agent',
+    artifactDir: '.agent/tasks',
+    ...(input.sourceContext ? { sourceContext: input.sourceContext } : {}),
+  };
+}
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, {
@@ -208,10 +227,9 @@ test('ref-mode override materializes isolated snapshot, verifies detached SHA wi
     if (prevSkillsEnv === undefined) delete process.env.METAMASK_SKILLS_DIR;
     else process.env.METAMASK_SKILLS_DIR = prevSkillsEnv;
   });
-  const projectVars = {
+  const projectVars = makeProjectVars({
     projectName: 'eval-test',
-    projectConfig: path.join(projectRoot, 'project.json'),
-    projectTemplatesDir: path.join(projectRoot, 'templates/worker'),
+    projectRoot,
     projectJson: {
       execution_templates: {
         sources: [
@@ -224,7 +242,7 @@ test('ref-mode override materializes isolated snapshot, verifies detached SHA wi
         ],
       },
     },
-  } as unknown as ProjectVars;
+  });
 
   const controlSelected = await resolveConfiguredExecutionTemplateForRunSlot(
     projectVars,
@@ -508,17 +526,53 @@ test('hardened git flags block crafted fsmonitor, untracked escaping symlinks fa
     '---\nid: dev/skills-override\ntitle: Locked Source\nflow: dev\nplatforms:\n  - cli\n---\n# Locked Source\n\n- [ ] Step 1\n',
     'utf8',
   );
-  const sourceBoundProjectVars = {
+  const sourceBoundProjectVars = makeProjectVars({
     projectName: 'source-bound-test',
-    projectConfig: path.join(sourceBoundPack, 'project.json'),
-    projectTemplatesDir: path.join(sourceBoundPack, 'templates/worker'),
+    projectRoot: sourceBoundPack,
     sourceContext: {
+      project: 'source-bound-test',
+      pack: { sourceId: 'metamask-skills', entry: 'templates' },
       materialization: {
         lock: {
+          schemaVersion: 1,
+          context: { project: 'source-bound-test', nodeId: 'local' },
+          generation: 1,
+          declarationRevision: 1,
+          pinRevision: 1,
+          resolvedAt: '2026-11-28T00:00:00.000Z',
           digest: '3'.repeat(64),
-          entries: [{ sourceId: 'metamask-skills', commit: '2'.repeat(40) }],
+          entries: [
+            {
+              sourceId: 'metamask-skills',
+              kind: 'skills',
+              repo: 'MetaMask/skills',
+              declaredRef: 'main',
+              effectiveRef: 'main',
+              commit: '2'.repeat(40),
+              objectFormat: 'sha1',
+              treeDigest: '4'.repeat(40),
+              resolutionGeneration: 1,
+              scope: 'run',
+              dependencies: [],
+            },
+          ],
+          packBindings: {},
         },
-        receipt: { lockDigest: '3'.repeat(64) },
+        receipt: {
+          schemaVersion: 1,
+          id: 'receipt-1',
+          nodeId: 'local',
+          lockDigest: '3'.repeat(64),
+          verifiedAt: '2026-11-28T00:00:00.000Z',
+          sources: [
+            {
+              sourceId: 'metamask-skills',
+              commit: '2'.repeat(40),
+              treeDigest: '4'.repeat(40),
+              protection: 'read-only-volume',
+            },
+          ],
+        },
         roots: { 'metamask-skills': lockedSourceRoot },
       },
     },
@@ -533,7 +587,7 @@ test('hardened git flags block crafted fsmonitor, untracked escaping symlinks fa
         ],
       },
     },
-  } as unknown as ProjectVars;
+  });
 
   await assert.rejects(
     () =>
@@ -548,5 +602,59 @@ test('hardened git flags block crafted fsmonitor, untracked escaping symlinks fa
         },
       ),
     /cannot override source-managed execution-template source/,
+  );
+
+  // 5. Ignored file edits change digest and trigger drift refusal without changing HEAD or git status
+  const ignoredRepo = path.join(root, 'ignored-skills');
+  createTempSkillsRepo(ignoredRepo);
+  writeFileSync(path.join(ignoredRepo, '.gitignore'), 'skills/local-ignored.txt\n', 'utf8');
+  git(ignoredRepo, 'add', '.gitignore');
+  git(ignoredRepo, 'commit', '-q', '-m', 'add gitignore');
+  writeFileSync(path.join(ignoredRepo, 'skills/local-ignored.txt'), 'ignored-v1\n', 'utf8');
+  assert.equal(git(ignoredRepo, 'status', '--porcelain'), '');
+  const ignoredV1 = await resolveSkillsSourceOverride({ path: ignoredRepo });
+  assert.equal(ignoredV1.dirty, false);
+
+  writeFileSync(path.join(ignoredRepo, 'skills/local-ignored.txt'), 'ignored-v2\n', 'utf8');
+  assert.equal(git(ignoredRepo, 'status', '--porcelain'), '');
+  const ignoredV2 = await resolveSkillsSourceOverride({ path: ignoredRepo });
+  assert.notEqual(ignoredV2.digest, ignoredV1.digest);
+  await assert.rejects(
+    () => verifyResolvedSkillsSourceOverride(ignoredV1),
+    /Skills source override drifted/,
+  );
+
+  // 6. Unchanged tracked symlink escaping the checkout root fails closed even when git status is clean
+  const trackedSymlinkRepo = path.join(root, 'tracked-symlink-skills');
+  createTempSkillsRepo(trackedSymlinkRepo);
+  symlinkSync(outsideFile, path.join(trackedSymlinkRepo, 'skills/tracked-escape.txt'));
+  git(trackedSymlinkRepo, 'add', 'skills/tracked-escape.txt');
+  git(trackedSymlinkRepo, 'commit', '-q', '-m', 'track escaping symlink');
+  assert.equal(git(trackedSymlinkRepo, 'status', '--porcelain'), '');
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ path: trackedSymlinkRepo }),
+    /escapes the checkout root/,
+  );
+
+  // 7. Slot-checkout overlap guard refuses identical, child, and parent paths fail-closed
+  const slotRepoDir = path.join(root, 'slot-checkout');
+  mkdirSync(path.join(slotRepoDir, 'nested'), { recursive: true });
+  await assert.rejects(
+    () => assertSkillsOverrideDisjointFromSlotRepo(slotRepoDir, { resolvedPath: slotRepoDir }),
+    /overlaps slot checkout/,
+  );
+  await assert.rejects(
+    () =>
+      assertSkillsOverrideDisjointFromSlotRepo(slotRepoDir, {
+        resolvedPath: path.join(slotRepoDir, 'nested'),
+      }),
+    /overlaps slot checkout/,
+  );
+  await assert.rejects(
+    () => assertSkillsOverrideDisjointFromSlotRepo(path.join(slotRepoDir, 'nested'), { resolvedPath: slotRepoDir }),
+    /overlaps slot checkout/,
+  );
+  await assert.doesNotReject(() =>
+    assertSkillsOverrideDisjointFromSlotRepo(slotRepoDir, { resolvedPath: repo }),
   );
 });

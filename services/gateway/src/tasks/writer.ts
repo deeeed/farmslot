@@ -83,6 +83,7 @@ import {
 } from '../family-observability/context.js';
 import { getNode } from '../fleet/machine-registry.js';
 import {
+  assertSkillsOverrideDisjointFromSlotRepo,
   assertSkillsOverrideSlotHostCompatible,
   toPortableSkillsSourceOverride,
   verifyResolvedSkillsSourceOverride,
@@ -829,6 +830,7 @@ export async function writeTaskFile(
   }
   if (run.skillsSourceOverride) {
     assertSkillsOverrideSlotHostCompatible(slotVars, run.skillsSourceOverride);
+    await assertSkillsOverrideDisjointFromSlotRepo(slotVars.remoteRepo, run.skillsSourceOverride);
     await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
   }
   const skillsOverridePortable = run.skillsSourceOverride
@@ -1705,10 +1707,6 @@ export async function initializeWrittenTask(
   if (frozen.runId !== run.id || frozen.slotId !== run.slotId)
     throw new Error('The frozen task input belongs to another run or slot; replay write-task.');
   const slotVars = await loadSlotVars(run.slotId);
-  if (run.skillsSourceOverride) {
-    assertSkillsOverrideSlotHostCompatible(slotVars, run.skillsSourceOverride);
-    await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
-  }
   const executionTemplate = await (opts?.initializeTask ?? initializeHostedTaskOnSlot)(
     slotVars,
     taskAbsDir,
