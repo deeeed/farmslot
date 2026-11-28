@@ -463,6 +463,7 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
   const savedPosture = process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
   const savedHost = process.env.GATEWAY_HOST;
   const savedTrustProxy = process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;
+  const savedAllowAnyHost = process.env.FARMSLOT_GATEWAY_ALLOW_UNAUTHENTICATED_ANY_HOST;
   process.env.FARMSLOT_HOME = home;
   t.after(() => {
     clearGatewayListenAddressForTests();
@@ -476,6 +477,9 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
     else process.env.GATEWAY_HOST = savedHost;
     if (savedTrustProxy === undefined) delete process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;
     else process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS = savedTrustProxy;
+    if (savedAllowAnyHost === undefined)
+      delete process.env.FARMSLOT_GATEWAY_ALLOW_UNAUTHENTICATED_ANY_HOST;
+    else process.env.FARMSLOT_GATEWAY_ALLOW_UNAUTHENTICATED_ANY_HOST = savedAllowAnyHost;
     rmSync(home, { recursive: true, force: true });
   });
 
@@ -514,9 +518,23 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
   assert.throws(() => requireNativeProfileOwner('stranger'), /AUTH_FORBIDDEN|does not match/);
   assert.throws(() => requireNativeProfileOwner(undefined), /no authenticated principal/);
 
-  // Activated single-operator loopback store: 1 person admin + configured automation service + node.
+  // Unactivated solo gateway with unset GATEWAY_HOST + FARMSLOT_GATEWAY_ALLOW_UNAUTHENTICATED_ANY_HOST=1 fails closed.
+  delete process.env.GATEWAY_HOST;
+  process.env.FARMSLOT_GATEWAY_ALLOW_UNAUTHENTICATED_ANY_HOST = '1';
+  assert.throws(() => requireNativeProfileOwner('local-admin'), /does not match/);
+  assert.equal(ownsLocalNativeProfile('local-admin'), false);
+  delete process.env.FARMSLOT_GATEWAY_ALLOW_UNAUTHENTICATED_ANY_HOST;
+  process.env.GATEWAY_HOST = '127.0.0.1';
+
+  // Activated EMPTY store (latched activation with zero principals) must reject virtual local-admin.
   const runtime = new CredentialStoreRuntime({ FARMSLOT_HOME: home });
   const writer = new CredentialStoreWriter(runtime);
+  writer.latchActivation();
+  assert.throws(() => requireNativeProfileOwner('local-admin'), /does not match/);
+  assert.equal(ownsLocalNativeProfile('local-admin'), false);
+  assert.equal(ownsLocalNativeProfile('local-admin', { principals: [] }), false);
+
+  // Activated single-operator loopback store: 1 person admin + configured automation service + node.
   const adminRole = [{ role: 'admin' as const, scope: { kind: 'global' as const } }];
   writer.createPrincipal(
     { type: 'service', displayName: 'Automation' },
@@ -533,7 +551,6 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
     },
     [],
   );
-  writer.latchActivation();
 
   // Once activated, virtual local-admin is rejected; sole gen-0 admin person is allowed under single-operator-local.
   assert.throws(() => requireNativeProfileOwner('local-admin'), /does not match/);
@@ -560,6 +577,10 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
   assert.equal(ownsLocalNativeProfile('arthur'), false);
   // Mirrors services/gateway/src/index.ts passing host=undefined when activated and GATEWAY_HOST is unset.
   setGatewayListenAddress(undefined, 7777);
+  assert.throws(() => requireNativeProfileOwner('arthur'), /does not match/);
+  assert.equal(ownsLocalNativeProfile('arthur'), false);
+  // Explicit non-loopback listener snapshot also fails closed.
+  setGatewayListenAddress('192.168.1.10', 7777);
   assert.throws(() => requireNativeProfileOwner('arthur'), /does not match/);
   assert.equal(ownsLocalNativeProfile('arthur'), false);
   // Explicit loopback listener snapshot restores single-operator-local access even if GATEWAY_HOST is unset.

@@ -1795,6 +1795,11 @@ export async function deleteBacklogItem(itemId: string): Promise<OkResult> {
     }
     items.splice(idx, 1);
     itemsById.delete(item.id);
+    for (const stale of getQueueSnapshot().filter(
+      (queueItem) => queueItem.backlogItemId === itemId && queueItem.status === 'cancelled',
+    )) {
+      removeQueueItemInternal(stale.id, 'backlog-delete-purge-cancelled');
+    }
     schedulePersist('delete');
     broadcastBacklog();
     return { ok: true };

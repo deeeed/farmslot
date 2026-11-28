@@ -2688,9 +2688,10 @@ test('AUTH_FORBIDDEN during auto-dispatch cancels the doomed row, stops retries,
   const fleet = readyFleetSlot('auth-forbidden-slot');
   setCachedFleetForTests({ ...fleet, slots: [...fleet.slots] });
 
+  // Single tryDispatchNext() cancels doomed AUTH_FORBIDDEN row AND advances immediately to dispatch `later`.
   await tryDispatchNext();
-  // Subsequent unrelated dispatch can proceed immediately without waiting behind backlog refusal I/O.
-  await tryDispatchNext();
+  assert.deepEqual(attempted, [enqueued.queueItem.id, later.id]);
+  // Subsequent ticks must not retry the cancelled row.
   await tryDispatchNext();
   assert.deepEqual(attempted, [enqueued.queueItem.id, later.id]);
 
@@ -2720,8 +2721,181 @@ test('AUTH_FORBIDDEN during auto-dispatch cancels the doomed row, stops retries,
   // Reload reconciliation must not flip the needs-attention item back to queued because of the cancelled row.
   await backlog.loadBacklog();
   assert.equal(backlog.getBacklogItemSnapshot(created.item.id)?.status, 'needs-attention');
-  // Cancelled queue row must not block deleting the needs-attention backlog item.
+  // Deleting the needs-attention backlog item purges its cancelled queue row without creating an orphan.
   await backlog.deleteBacklogItem(created.item.id);
+  assert.equal(
+    getQueueSnapshot().some((row) => row.id === enqueued.queueItem.id),
+    false,
+    'deleteBacklogItem must purge cancelled linked queue rows',
+  );
+  assert.deepEqual(backlog.listOrphanedBacklogQueueItems(), []);
+});
+
+test('manual recovery clears lastDispatchError, cancelled prWork/launchCandidateId allow retry, and transient errors still requeue', async (t) => {
+  const backlog = await import('./store.js');
+  const prevOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const prevPosture = process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'farm-automation';
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  t.after(() => {
+    if (prevOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    else process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = prevOwner;
+    if (prevPosture === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+    else process.env.FARMSLOT_NATIVE_OWNER_POSTURE = prevPosture;
+  });
+
+  backlog.initBacklogStore(() => {});
+  const created = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Manual recovery and transient retry fixture',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      status: 'ready',
+    },
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  t.after(async () => {
+    try {
+      await backlog.deleteBacklogItem(created.item.id);
+    } catch {
+      // Already cleaned up.
+    }
+  });
+
+  const firstEnq = await backlog.enqueueBacklogItem(
+    { itemId: created.item.id },
+    {},
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  const transientRow = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'TRANSIENT-RETRY-1',
+      allowedSlots: ['recovery-slot'],
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  let transientAttempts = 0;
+  initDispatchQueue(
+    () => {},
+    async (item, claim) => {
+      assertQueueClaimHeld(claim, 'test-recovery-and-transient');
+      if (item.id === firstEnq.queueItem.id) {
+        requireNativeProfileOwner('arthur');
+      }
+      if (item.id === transientRow.id) {
+        transientAttempts += 1;
+        if (transientAttempts === 1) {
+          throw new Error('transient slot lock contention');
+        }
+      }
+    },
+  );
+  const fleet = readyFleetSlot('recovery-slot');
+  setCachedFleetForTests({ ...fleet, slots: [...fleet.slots] });
+
+  // Pass 1: AUTH_FORBIDDEN cancels firstEnq and advances immediately to transientRow, which fails transiently and re-queues.
+  await tryDispatchNext();
+  await flushPendingBacklogRefusals();
+  assert.equal(transientAttempts, 1);
+  assert.equal(
+    listItems().some((row) => row.id === transientRow.id),
+    true,
+    'transient dispatch failure must remain queued for retry',
+  );
+  assert.equal(backlog.getBacklogItemSnapshot(created.item.id)?.status, 'needs-attention');
+
+  // Pass 2: transientRow retries and succeeds while cancelled firstEnq is never retried.
+  await tryDispatchNext();
+  assert.equal(transientAttempts, 2);
+  assert.equal(
+    listItems().some((row) => row.id === transientRow.id),
+    false,
+  );
+
+  // Manual recovery: markBacklogItemReady -> enqueueBacklogItem as valid owner clears lastDispatchError.
+  await backlog.markBacklogItemReady({ itemId: created.item.id });
+  const recovered = await backlog.enqueueBacklogItem(
+    { itemId: created.item.id },
+    {},
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  assert.equal(recovered.item.status, 'queued');
+  assert.equal(recovered.item.lastDispatchError, undefined);
+  await backlog.dequeueBacklogItem({ itemId: created.item.id });
+  await backlog.deleteBacklogItem(created.item.id);
+
+  // Cancelled prWork and launchCandidateId rows must not block addItem() retry.
+  const prWork = {
+    id: 'pr-work-retry-1',
+    ruleId: 'rule-1',
+    repo: 'owner/repo',
+    prNumber: 99,
+    headSha: 'abc1234',
+    action: 'review',
+  } as NonNullable<QueueItem['prWork']>;
+  const firstPr = addItem(
+    {
+      flowType: 'review-pr',
+      project: 'farmslot-farm',
+      ticketOrPr: 'owner/repo#99',
+      prWork,
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  mutateQueueItemForTests(firstPr.id, (record) => {
+    record.status = 'cancelled';
+  });
+  const retriedPr = addItem(
+    {
+      flowType: 'review-pr',
+      project: 'farmslot-farm',
+      ticketOrPr: 'owner/repo#99',
+      prWork,
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  assert.notEqual(retriedPr.id, firstPr.id);
+  assert.equal(retriedPr.status, 'queued');
+  removeItem(retriedPr.id);
+
+  const firstCandidate = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'MANUAL-000999',
+      backlogItemId: 'backlog-retry-1',
+      launchPlanId: 'plan-retry-1',
+      launchCandidateId: 'cand-retry-1',
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  mutateQueueItemForTests(firstCandidate.id, (record) => {
+    record.status = 'cancelled';
+  });
+  const retriedCandidate = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'MANUAL-000999',
+      backlogItemId: 'backlog-retry-1',
+      launchPlanId: 'plan-retry-1',
+      launchCandidateId: 'cand-retry-1',
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  assert.notEqual(retriedCandidate.id, firstCandidate.id);
+  assert.equal(retriedCandidate.status, 'queued');
+  removeQueueItemInternal(retriedCandidate.id, 'test-cleanup');
+  removeQueueItemInternal(firstCandidate.id, 'test-cleanup');
+  removeQueueItemInternal(firstPr.id, 'test-cleanup');
 });
 
 test('pending AUTH_FORBIDDEN backlog refusal survives restart crash between queue persist and backlog write', async (t) => {

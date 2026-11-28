@@ -51,13 +51,19 @@ function resolveEffectiveListenHost(
   }
   if (context?.env === undefined) {
     const listenSnapshot = getGatewayListenSnapshot();
-    if (listenSnapshot) return listenSnapshot.host;
+    if (listenSnapshot) {
+      return listenSnapshot.remotePairingAllowed ? '0.0.0.0' : listenSnapshot.host;
+    }
   }
   const configuredHost = env.GATEWAY_HOST?.trim();
   if (configuredHost) return configuredHost;
-  // Mirrors services/gateway/src/index.ts: an activated gateway with unset GATEWAY_HOST
-  // passes undefined to httpServer.listen and binds all interfaces (0.0.0.0).
-  return isActivated ? '0.0.0.0' : '127.0.0.1';
+  // Mirrors services/gateway/src/index.ts and assertGatewayBindAllowed(): an activated gateway
+  // (or an unauthenticated gateway with FARMSLOT_GATEWAY_ALLOW_UNAUTHENTICATED_ANY_HOST=1) with
+  // unset GATEWAY_HOST binds all interfaces (0.0.0.0).
+  if (isActivated || env.FARMSLOT_GATEWAY_ALLOW_UNAUTHENTICATED_ANY_HOST === '1') {
+    return '0.0.0.0';
+  }
+  return '127.0.0.1';
 }
 
 /**
@@ -118,10 +124,7 @@ export function ownsLocalNativeProfile(owner: string, context?: NativeOwnerPolic
       : undefined;
   const principals = context?.principals ?? storeSnapshot!.principals;
   const isActivated =
-    context?.isActivated ??
-    (context?.principals !== undefined
-      ? context.principals.length > 0
-      : storeSnapshot!.activatedAt !== null || principals.length > 0);
+    context?.isActivated ?? (storeSnapshot!.activatedAt !== null || principals.length > 0);
   if (!isGenerationZeroPrincipal(principals, owner)) return false;
   if (owner === configured) return true;
   return isSingleOperatorLocalNativeOwner(owner, configured, principals, env, {

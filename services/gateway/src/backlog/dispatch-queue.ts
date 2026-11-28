@@ -666,7 +666,9 @@ export function addItem(
   assertAllowedSlots(params.allowedSlots, 'queue dispatch');
   assertEvalQueueItem(params);
   if (params.prWork) {
-    const existing = queue.find((item) => item.prWork?.id === params.prWork?.id);
+    const existing = queue.find(
+      (item) => item.status !== 'cancelled' && item.prWork?.id === params.prWork?.id,
+    );
     if (existing) return publicQueueItem(existing);
     const run = getAllRuns().find((item) => item.prWork?.id === params.prWork?.id);
     if (run) throw new Error(`PR automation work already created run ${run.id}`);
@@ -2055,7 +2057,9 @@ async function tryDispatchNextOnce(): Promise<void> {
             broadcastQueue();
           }
         }
-        return;
+        // Advance immediately to the next queued item so a cancelled row does not
+        // stall unrelated work behind it until the next external fleet event.
+        continue;
       }
       // createRun may have produced an in-memory Run and stamped runId before a
       // later await failed. Only drop the row when the Run is durable on disk —

@@ -152,13 +152,7 @@ export async function dispatchQueueAdd(
     explicitTransport ?? (runnerRequiresNativeTransport(normalizedRunner) ? 'native' : undefined);
   if (effectiveTransport === 'native' && !params.reviewWorkspaceTarget) {
     const originator = currentSessionOriginator();
-    requireNativeProfileOwner(
-      staticReviewOwner?.requester
-        ? staticReviewOwner.ownerId
-        : originator.kind === 'principal'
-          ? originator.principalId
-          : undefined,
-    );
+    requireNativeProfileOwner(originator.kind === 'principal' ? originator.principalId : undefined);
   }
   const configuredCatalog = projectUsesExecutionTemplateCatalog(projectVars);
   assertReviewWorkspacePlacement(params);
