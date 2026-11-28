@@ -32,20 +32,20 @@ function makeRunGit(isolateEnv: boolean) {
             stdio: ['ignore', 'pipe', 'ignore'],
             ...(isolateEnv ? { env: { ...process.env, ...ISOLATED_GIT_ENV } } : {}),
           });
-        const output: Buffer[] = [];
-        let size = 0;
-        let unavailable = false;
-        child.stdout.on('data', (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > 1024 * 1024) {
-            if (!unavailable) child.kill();
+          const output: Buffer[] = [];
+          let size = 0;
+          let unavailable = false;
+          child.stdout.on('data', (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > 1024 * 1024) {
+              if (!unavailable) child.kill();
+              unavailable = true;
+            } else output.push(chunk);
+          });
+          // A failed launch is a null status, which leaves provenance unavailable.
+          child.on('error', () => {
             unavailable = true;
-          } else output.push(chunk);
-        });
-        // A failed launch is a null status, which leaves provenance unavailable.
-        child.on('error', () => {
-          unavailable = true;
-        });
+          });
           child.on('close', (status) =>
             resolve({
               status: unavailable ? null : status,

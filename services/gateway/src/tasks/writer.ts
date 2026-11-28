@@ -923,7 +923,9 @@ export async function writeTaskFile(
     templateIsDefault: templateIdentity?.isDefault,
     templateSelectionSource: configuredTemplate.reason === 'explicit' ? 'explicit' : 'default',
     templateSelectionReason: configuredTemplate.reason,
-    ...(configuredTemplate.reference.skillsSourceOverride ? { skillsSourceOverride: configuredTemplate.reference.skillsSourceOverride } : {}),
+    ...(configuredTemplate.reference.skillsSourceOverride
+      ? { skillsSourceOverride: configuredTemplate.reference.skillsSourceOverride }
+      : {}),
     role: shouldApplyArtifactOnlyTaskPolicy(run) ? 'eval-candidate' : 'worker',
     source: configuredTemplate.entry.sourceKind === 'project' ? 'current-project' : 'external',
     projectRepoPath: path.dirname(configuredTemplate.entry.path),

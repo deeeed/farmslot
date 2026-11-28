@@ -120,13 +120,7 @@ export function parseNeutralizingConfigArgs(stdout: string): string[] | undefine
 }
 
 function* sourceRevision(root: string, hardened = false): SourceWalk<string | undefined> {
-  const result = yield [
-    ...(hardened ? HARDENED_GIT_ARGS : []),
-    '-C',
-    root,
-    'rev-parse',
-    'HEAD',
-  ];
+  const result = yield [...(hardened ? HARDENED_GIT_ARGS : []), '-C', root, 'rev-parse', 'HEAD'];
   if (result.status !== 0) return undefined;
   const revision = result.stdout.trim();
   return /^[0-9a-f]{40}$/i.test(revision) ? revision : undefined;
@@ -192,8 +186,8 @@ function hasActiveSkillsOverrideForEnvSource(
   const env = options.env ?? process.env;
   return Boolean(
     source.root.env === 'METAMASK_SKILLS_DIR' &&
-      env.FARMSLOT_SKILLS_SOURCE_OVERRIDE?.trim() &&
-      env.METAMASK_SKILLS_DIR?.trim(),
+    env.FARMSLOT_SKILLS_SOURCE_OVERRIDE?.trim() &&
+    env.METAMASK_SKILLS_DIR?.trim(),
   );
 }
 

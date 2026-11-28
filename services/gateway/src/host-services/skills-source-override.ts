@@ -234,9 +234,7 @@ async function assertWithinAllowedRoots(
     (root) => canonicalPath === root || canonicalPath.startsWith(`${root}${path.sep}`),
   );
   if (!matched) {
-    throw new Error(
-      `${label} (${canonicalPath}) is outside the approved Skills override root(s).`,
-    );
+    throw new Error(`${label} (${canonicalPath}) is outside the approved Skills override root(s).`);
   }
 }
 
@@ -333,7 +331,12 @@ async function readHeadAndTree(
 async function resolveCommitRef(dir: string, ref: string, label: string): Promise<string> {
   let stdout: string;
   try {
-    ({ stdout } = await runGit(dir, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]));
+    ({ stdout } = await runGit(dir, [
+      'rev-parse',
+      '--verify',
+      '--end-of-options',
+      `${ref}^{commit}`,
+    ]));
   } catch (error) {
     throw new Error(
       `Skills ref "${ref}" could not be resolved in ${label} (${dir}). Ensure the ref exists locally.`,
@@ -370,7 +373,11 @@ class TreeWalkBudget {
   readonly deadline: number;
   entries = 0;
 
-  constructor(maxEntries: number, timeoutMs: number, readonly operationLabel: string) {
+  constructor(
+    maxEntries: number,
+    timeoutMs: number,
+    readonly operationLabel: string,
+  ) {
     this.maxEntries = maxEntries;
     this.timeoutMs = timeoutMs;
     this.deadline = Date.now() + timeoutMs;
@@ -437,10 +444,7 @@ async function readBoundedFile(filePath: string, budget: TreeWalkBudget): Promis
   try {
     return await readFile(filePath, { signal: AbortSignal.timeout(remaining) });
   } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.name === 'TimeoutError' || error.name === 'AbortError')
-    ) {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error(
         `Skills override ${budget.operationLabel} exceeded the ${budget.timeoutMs}ms traversal deadline.`,
         { cause: error },
@@ -452,7 +456,10 @@ async function readBoundedFile(filePath: string, budget: TreeWalkBudget): Promis
 
 function computeBindingDigest(dirty: boolean, treeDigest: string): string {
   return createHash('sha256')
-    .update(`skills-binding-v4\ndirty:${dirty ? 'true' : 'false'}\ntreeDigest:${treeDigest}\n`, 'utf8')
+    .update(
+      `skills-binding-v4\ndirty:${dirty ? 'true' : 'false'}\ntreeDigest:${treeDigest}\n`,
+      'utf8',
+    )
     .digest('hex');
 }
 
@@ -788,7 +795,11 @@ async function inspectSnapshotBundle(
   const canonicalCheckout = await realpath(checkoutDir);
   let revOut: string;
   try {
-    ({ stdout: revOut } = await runGit(canonicalCheckout, ['rev-parse', '--show-toplevel', 'HEAD']));
+    ({ stdout: revOut } = await runGit(canonicalCheckout, [
+      'rev-parse',
+      '--show-toplevel',
+      'HEAD',
+    ]));
   } catch (error) {
     if (isProvenCorruptRepoRevParseError(error)) {
       return { state: 'stale', reason: 'corrupt git metadata' };
@@ -943,10 +954,7 @@ async function materializeReadOnlyRefSnapshot(
       stagingCheckoutDir,
     ]);
     await runGit(stagingCheckoutDir, ['checkout', '--quiet', '--detach', resolvedSha]);
-    const { resolvedSha: actualSha } = await readHeadAndTree(
-      stagingCheckoutDir,
-      'skills snapshot',
-    );
+    const { resolvedSha: actualSha } = await readHeadAndTree(stagingCheckoutDir, 'skills snapshot');
     if (actualSha !== resolvedSha) {
       throw new Error(
         `Skills snapshot checked out ${actualSha} instead of expected ${resolvedSha}.`,
@@ -1119,7 +1127,9 @@ export function resolveSkillsSourceOverride(
   input: SkillsSourceOverride,
   options: ResolveSkillsSourceOverrideOptions = {},
 ): Promise<RunSkillsSourceOverride> {
-  return withHostOperation(resolveOperation, () => resolveSkillsSourceOverrideInner(input, options));
+  return withHostOperation(resolveOperation, () =>
+    resolveSkillsSourceOverrideInner(input, options),
+  );
 }
 
 async function resolveSkillsSourceOverrideInner(
@@ -1230,10 +1240,7 @@ async function resolveSkillsSourceOverrideInner(
  */
 export function verifyResolvedSkillsSourceOverride(
   expected: RunSkillsSourceOverride,
-  options: Pick<
-    ResolveSkillsSourceOverrideOptions,
-    'maxTreeEntries' | 'treeWalkTimeoutMs'
-  > = {},
+  options: Pick<ResolveSkillsSourceOverrideOptions, 'maxTreeEntries' | 'treeWalkTimeoutMs'> = {},
 ): Promise<RunSkillsSourceOverride> {
   return withHostOperation(verifyOperation, async () => {
     const label = expected.mode === 'ref' ? 'skills snapshot' : 'skillsSourceOverride.path';
@@ -1371,8 +1378,7 @@ export async function localSkillsOverrideAllowedSlots(
     if (firstLocalSlotId) {
       const slotVars = await loadSlotVars(firstLocalSlotId);
       const configuredSkillsDir =
-        slotVars.machineEnv?.METAMASK_SKILLS_DIR?.trim() ||
-        process.env.METAMASK_SKILLS_DIR?.trim();
+        slotVars.machineEnv?.METAMASK_SKILLS_DIR?.trim() || process.env.METAMASK_SKILLS_DIR?.trim();
       if (configuredSkillsDir) baseSkillsDirs.add(configuredSkillsDir);
     }
   }
