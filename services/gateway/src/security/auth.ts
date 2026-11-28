@@ -9,7 +9,10 @@ import type {
 } from '@farmslot/protocol';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
+import { shouldTrustProxyHeaders } from '../core/listen-address.js';
 import { GatewayMethodError } from '../core/method-error.js';
+
+export { shouldTrustProxyHeaders };
 
 import { authorizeGatewayHttp, type GatewayHttpResource } from './authorization.js';
 import { CredentialStoreRuntime } from './credential-store.js';
@@ -64,7 +67,6 @@ const DEFAULT_RATE_LIMIT_MAX = 8;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
 const AUTH_HEADER_PREFIX = 'Bearer ';
 const HTTP_AUTH_COOKIE = 'farmslot_gateway_credential';
-const TRUST_PROXY_HEADERS_ENV = 'FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS';
 
 interface RateLimitBucket {
   count: number;
@@ -360,11 +362,6 @@ export function sanitizeAuthFailureReason(reason: string | undefined): string {
   if (reason.includes('mismatch')) return 'credential_mismatch';
   if (reason.includes('missing')) return reason;
   return reason;
-}
-
-export function shouldTrustProxyHeaders(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = env[TRUST_PROXY_HEADERS_ENV]?.trim().toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'yes';
 }
 
 function nonEmpty(value: string | undefined): string | undefined {

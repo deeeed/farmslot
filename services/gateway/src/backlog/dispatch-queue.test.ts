@@ -6,11 +6,13 @@ import test, { after, beforeEach, type TestContext } from 'node:test';
 import type { QueueItem, ReviewSelection, SlotStatus } from '@farmslot/protocol';
 
 import { isolatedTestPath } from '../core/isolated-test-path.js';
+import { GatewayMethodError } from '../core/method-error.js';
 import { evalSuiteCapUsage, setEvalSuiteCap } from '../evals/suite-cap-store.js';
 import { farmslotRoot, setCachedFleetForTests } from '../fleet/state.js';
 import { findAffinitySlot } from '../methods/dispatch.js';
 import { dispatchQueueAdd } from '../methods/dispatch/queue.js';
 import { evalTrialStart } from '../methods/eval.js';
+import { StartRefPolicyError } from '../projects/start-ref-policy.js';
 import {
   buildRunRecord,
   createRun,
@@ -20,6 +22,8 @@ import {
   persistRunNow,
   updateRun,
 } from '../runs/store.js';
+import { requireNativeProfileOwner } from '../security/native-worker-owner.js';
+import { runWithSessionOriginator } from '../security/work-originator.js';
 
 import {
   addItem,
@@ -28,6 +32,8 @@ import {
   cancelGraphQueuedItem,
   canDispatchQueuedItemToSlot,
   claimQueueItem,
+  flushPendingBacklogRefusals,
+  getPendingBacklogRefusals,
   getQueueSnapshot,
   initDispatchQueue,
   isQueueClaimHeld,
@@ -2619,3 +2625,603 @@ test(
     );
   },
 );
+
+test('AUTH_FORBIDDEN during auto-dispatch cancels the doomed row, stops retries, and marks linked backlog needs-attention', async (t) => {
+  const backlog = await import('./store.js');
+  const prevOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const prevPosture = process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'farm-automation';
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  t.after(() => {
+    if (prevOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    else process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = prevOwner;
+    if (prevPosture === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+    else process.env.FARMSLOT_NATIVE_OWNER_POSTURE = prevPosture;
+  });
+
+  backlog.initBacklogStore(() => {});
+  const created = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Auth forbidden propagation fixture',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      status: 'ready',
+    },
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  t.after(async () => {
+    try {
+      await backlog.deleteBacklogItem(created.item.id);
+    } catch {
+      // Already deleted by the test assertion below.
+    }
+  });
+
+  const enqueued = await backlog.enqueueBacklogItem(
+    { itemId: created.item.id },
+    {},
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  const later = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'AUTH-FORBIDDEN-FOLLOWUP',
+      allowedSlots: ['auth-forbidden-slot'],
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+
+  const attempted: string[] = [];
+  initDispatchQueue(
+    () => {},
+    async (item, claim) => {
+      assertQueueClaimHeld(claim, 'test-auth-forbidden');
+      attempted.push(item.id);
+      if (item.id === enqueued.queueItem.id) {
+        requireNativeProfileOwner('arthur');
+      }
+    },
+  );
+  const fleet = readyFleetSlot('auth-forbidden-slot');
+  setCachedFleetForTests({ ...fleet, slots: [...fleet.slots] });
+
+  // Single tryDispatchNext() cancels doomed AUTH_FORBIDDEN row AND advances immediately to dispatch `later`.
+  await tryDispatchNext();
+  assert.deepEqual(attempted, [enqueued.queueItem.id, later.id]);
+  // Subsequent ticks must not retry the cancelled row.
+  await tryDispatchNext();
+  assert.deepEqual(attempted, [enqueued.queueItem.id, later.id]);
+
+  await flushPendingBacklogRefusals();
+  assert.deepEqual(getPendingBacklogRefusals(), []);
+
+  const cancelledRow = getQueueSnapshot().find((row) => row.id === enqueued.queueItem.id);
+  assert.equal(cancelledRow?.status, 'cancelled');
+  assert.match(
+    cancelledRow?.waitingReason ?? '',
+    /current principal 'arthur' does not match configured native runner owner 'farm-automation'/,
+  );
+  assert.equal(
+    listItems().some((row) => row.id === enqueued.queueItem.id),
+    false,
+    'doomed row must leave the active waiting list',
+  );
+
+  const updatedBacklog = backlog.getBacklogItemSnapshot(created.item.id);
+  assert.equal(updatedBacklog?.status, 'needs-attention');
+  assert.equal(updatedBacklog?.queuedQueueItemId, undefined);
+  assert.match(
+    updatedBacklog?.lastDispatchError ?? '',
+    /current principal 'arthur' does not match configured native runner owner 'farm-automation'/,
+  );
+
+  // Reload reconciliation must not flip the needs-attention item back to queued because of the cancelled row.
+  await backlog.loadBacklog();
+  assert.equal(backlog.getBacklogItemSnapshot(created.item.id)?.status, 'needs-attention');
+  // Deleting the needs-attention backlog item purges its cancelled queue row without creating an orphan.
+  await backlog.deleteBacklogItem(created.item.id);
+  assert.equal(
+    getQueueSnapshot().some((row) => row.id === enqueued.queueItem.id),
+    false,
+    'deleteBacklogItem must purge cancelled linked queue rows',
+  );
+  assert.deepEqual(backlog.listOrphanedBacklogQueueItems(), []);
+});
+
+test('manual recovery clears lastDispatchError, cancelled prWork/launchCandidateId allow retry, and transient errors still requeue', async (t) => {
+  const backlog = await import('./store.js');
+  const prevOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const prevPosture = process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'farm-automation';
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  t.after(() => {
+    if (prevOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    else process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = prevOwner;
+    if (prevPosture === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+    else process.env.FARMSLOT_NATIVE_OWNER_POSTURE = prevPosture;
+  });
+
+  backlog.initBacklogStore(() => {});
+  const created = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Manual recovery and transient retry fixture',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      status: 'ready',
+    },
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  t.after(async () => {
+    try {
+      await backlog.deleteBacklogItem(created.item.id);
+    } catch {
+      // Already cleaned up.
+    }
+  });
+
+  const firstEnq = await backlog.enqueueBacklogItem(
+    { itemId: created.item.id },
+    {},
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  const transientRow = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'TRANSIENT-RETRY-1',
+      allowedSlots: ['recovery-slot'],
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  let transientAttempts = 0;
+  initDispatchQueue(
+    () => {},
+    async (item, claim) => {
+      assertQueueClaimHeld(claim, 'test-recovery-and-transient');
+      if (item.id === firstEnq.queueItem.id) {
+        requireNativeProfileOwner('arthur');
+      }
+      if (item.id === transientRow.id) {
+        transientAttempts += 1;
+        if (transientAttempts === 1) {
+          throw new Error('transient slot lock contention');
+        }
+      }
+    },
+  );
+  const fleet = readyFleetSlot('recovery-slot');
+  setCachedFleetForTests({ ...fleet, slots: [...fleet.slots] });
+
+  // Pass 1: AUTH_FORBIDDEN cancels firstEnq and advances immediately to transientRow, which fails transiently and re-queues.
+  await tryDispatchNext();
+  await flushPendingBacklogRefusals();
+  assert.equal(transientAttempts, 1);
+  assert.equal(
+    listItems().some((row) => row.id === transientRow.id),
+    true,
+    'transient dispatch failure must remain queued for retry',
+  );
+  assert.equal(backlog.getBacklogItemSnapshot(created.item.id)?.status, 'needs-attention');
+
+  // Pass 2: transientRow retries and succeeds while cancelled firstEnq is never retried.
+  await tryDispatchNext();
+  assert.equal(transientAttempts, 2);
+  assert.equal(
+    listItems().some((row) => row.id === transientRow.id),
+    false,
+  );
+
+  // Manual recovery: markBacklogItemReady -> enqueueBacklogItem as valid owner clears lastDispatchError.
+  await backlog.markBacklogItemReady({ itemId: created.item.id });
+  const recovered = await backlog.enqueueBacklogItem(
+    { itemId: created.item.id },
+    {},
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  assert.equal(recovered.item.status, 'queued');
+  assert.equal(recovered.item.lastDispatchError, undefined);
+  await backlog.dequeueBacklogItem({ itemId: created.item.id });
+  await backlog.deleteBacklogItem(created.item.id);
+
+  // Cancelled prWork and launchCandidateId rows must not block addItem() retry.
+  const prWork: NonNullable<QueueItem['prWork']> = {
+    id: 'pr-work-retry-1',
+    kind: 'review',
+    sourceId: 'rule-1',
+    pr: { host: 'github.com', repo: 'owner/repo', number: 99 },
+    headSha: 'abc1234',
+  };
+  const firstPr = addItem(
+    {
+      flowType: 'review-pr',
+      project: 'farmslot-farm',
+      ticketOrPr: 'owner/repo#99',
+      prWork,
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  mutateQueueItemForTests(firstPr.id, (record) => {
+    record.status = 'cancelled';
+  });
+  const retriedPr = addItem(
+    {
+      flowType: 'review-pr',
+      project: 'farmslot-farm',
+      ticketOrPr: 'owner/repo#99',
+      prWork,
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  assert.notEqual(retriedPr.id, firstPr.id);
+  assert.equal(retriedPr.status, 'queued');
+  removeItem(retriedPr.id);
+
+  const firstCandidate = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'MANUAL-000999',
+      backlogItemId: 'backlog-retry-1',
+      launchPlanId: 'plan-retry-1',
+      launchCandidateId: 'cand-retry-1',
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  mutateQueueItemForTests(firstCandidate.id, (record) => {
+    record.status = 'cancelled';
+  });
+  const retriedCandidate = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'MANUAL-000999',
+      backlogItemId: 'backlog-retry-1',
+      launchPlanId: 'plan-retry-1',
+      launchCandidateId: 'cand-retry-1',
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  assert.notEqual(retriedCandidate.id, firstCandidate.id);
+  assert.equal(retriedCandidate.status, 'queued');
+  removeQueueItemInternal(retriedCandidate.id, 'test-cleanup');
+  removeQueueItemInternal(firstCandidate.id, 'test-cleanup');
+  removeQueueItemInternal(firstPr.id, 'test-cleanup');
+});
+
+test('pending AUTH_FORBIDDEN backlog refusal survives restart crash between queue persist and backlog write', async (t) => {
+  const backlog = await import('./store.js');
+  backlog.initBacklogStore(() => {});
+  const created = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Crash recovery backlog refusal fixture',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      status: 'ready',
+    },
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  t.after(async () => {
+    try {
+      await backlog.deleteBacklogItem(created.item.id);
+    } catch {
+      // Already cleaned up.
+    }
+  });
+
+  const enqueued = await backlog.enqueueBacklogItem(
+    { itemId: created.item.id },
+    {},
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  const exactReason =
+    "Native execution requires this principal to own the configured native runner profile: current principal 'arthur' does not match configured native runner owner 'farm-automation'";
+
+  // Simulate crash right after queue persisted cancelled + pendingBacklogRefusal, before backlog.json updated.
+  mutateQueueItemForTests(enqueued.queueItem.id, (record) => {
+    record.status = 'cancelled';
+    record.waitingReason = exactReason;
+    record.pendingBacklogRefusal = {
+      backlogItemId: created.item.id,
+      queueItemId: enqueued.queueItem.id,
+      reason: exactReason,
+    };
+  });
+  await persistQueueNow();
+
+  // Startup sequence: loadQueue() then loadBacklog().
+  await loadQueue();
+  assert.equal(
+    listItems().some((row) => row.id === enqueued.queueItem.id),
+    false,
+  );
+  assert.deepEqual(getPendingBacklogRefusals(), [
+    {
+      backlogItemId: created.item.id,
+      queueItemId: enqueued.queueItem.id,
+      reason: exactReason,
+    },
+  ]);
+
+  await backlog.loadBacklog();
+  const recovered = backlog.getBacklogItemSnapshot(created.item.id);
+  assert.equal(recovered?.status, 'needs-attention');
+  assert.equal(recovered?.queuedQueueItemId, undefined);
+  assert.equal(recovered?.lastDispatchError, exactReason);
+  assert.deepEqual(getPendingBacklogRefusals(), []);
+
+  // Subsequent restart drops the now-settled cancelled row cleanly.
+  await loadQueue();
+  assert.equal(
+    getQueueSnapshot().some((row) => row.id === enqueued.queueItem.id),
+    false,
+  );
+  await backlog.deleteBacklogItem(created.item.id);
+});
+
+test('refused comparison candidate does not auto-rematerialize on restart while baseline run exists', async (t) => {
+  const backlog = await import('./store.js');
+  backlog.initBacklogStore(() => {});
+  const planId = 'plan-comparison-refusal';
+  const created = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Launch plan comparison refusal fixture',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      status: 'ready',
+      launchPlan: {
+        version: 1,
+        id: planId,
+        candidates: [
+          {
+            id: 'baseline',
+            label: 'Baseline',
+            role: 'baseline',
+            runner: 'claude',
+            slotPolicy: { kind: 'spread' },
+          },
+          {
+            id: 'cmp-1',
+            label: 'Comparison',
+            role: 'comparison',
+            variant: 'cmp-codex',
+            runner: 'codex',
+            slotPolicy: { kind: 'spread' },
+          },
+        ],
+      },
+    },
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  let baselineRunId: string | undefined;
+  t.after(async () => {
+    if (baselineRunId) {
+      updateRun(baselineRunId, { status: 'cancelled', completedAt: new Date().toISOString() });
+      await deleteRun(baselineRunId);
+    }
+    try {
+      await backlog.deleteBacklogItem(created.item.id);
+    } catch {
+      // Already cleaned up or linked.
+    }
+  });
+
+  const enqueued = await backlog.enqueueBacklogItem(
+    { itemId: created.item.id },
+    {},
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  const baselineRun = createRun({
+    flowType: 'dev',
+    project: 'farmslot-farm',
+    ticketOrPr: created.item.sourceRef,
+    backlogItemId: created.item.id,
+    launchPlanId: planId,
+    launchCandidateId: 'baseline',
+    launchAttempt: 1,
+  });
+  baselineRunId = baselineRun.id;
+  await persistRunNow(baselineRun, 'comparison-refusal-test-baseline');
+  await removeQueueItemInternalNow(enqueued.queueItem.id, 'comparison-refusal-test-handoff');
+  await backlog.markBacklogRunStarted(enqueued.queueItem, baselineRun);
+
+  const comparisonRow = getQueueSnapshot().find(
+    (row) => row.backlogItemId === created.item.id && row.launchCandidateId === 'cmp-1',
+  );
+  assert.ok(comparisonRow, 'baseline start materializes the comparison candidate queue row');
+
+  const refusalReason =
+    "Native execution requires this principal to own the configured native runner profile: current principal 'arthur' does not match configured native runner owner 'farm-automation'";
+  mutateQueueItemForTests(comparisonRow.id, (record) => {
+    record.status = 'cancelled';
+    record.waitingReason = refusalReason;
+    record.pendingBacklogRefusal = {
+      backlogItemId: created.item.id,
+      queueItemId: comparisonRow.id,
+      launchPlanId: planId,
+      launchCandidateId: 'cmp-1',
+      reason: refusalReason,
+    };
+  });
+  await persistQueueNow();
+
+  // First restart replays pending refusal into the comparison candidate projection without re-enqueueing it.
+  await loadQueue();
+  await backlog.loadBacklog();
+  const afterReplay = backlog.getBacklogItemSnapshot(created.item.id);
+  const cmpProjection = afterReplay?.launchPlanState?.candidates.find(
+    (candidate) => candidate.candidateId === 'cmp-1',
+  );
+  assert.equal(cmpProjection?.status, 'blocked');
+  assert.equal(cmpProjection?.waitingReason, refusalReason);
+  assert.equal(cmpProjection?.queueItemId, undefined);
+  assert.equal(afterReplay?.status, 'needs-attention');
+  assert.equal(
+    listItems().some(
+      (row) => row.backlogItemId === created.item.id && row.launchCandidateId === 'cmp-1',
+    ),
+    false,
+    'refused comparison candidate must not be re-enqueued on replay',
+  );
+
+  // Second restart (after settled cancelled row is dropped) still must not re-materialize the blocked candidate.
+  await loadQueue();
+  await backlog.loadBacklog();
+  assert.equal(
+    listItems().some(
+      (row) => row.backlogItemId === created.item.id && row.launchCandidateId === 'cmp-1',
+    ),
+    false,
+    'blocked comparison candidate must remain suppressed until explicit retry',
+  );
+});
+
+test('start-ref policy cancellation does not trigger backlog AUTH_FORBIDDEN refusal settlement', async (t) => {
+  const backlog = await import('./store.js');
+  backlog.initBacklogStore(() => {});
+  const created = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Start-ref cancellation scope fixture',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      status: 'ready',
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  t.after(async () => {
+    try {
+      await backlog.deleteBacklogItem(created.item.id);
+    } catch {
+      // Already cleaned up.
+    }
+  });
+
+  const enqueued = await backlog.enqueueBacklogItem(
+    { itemId: created.item.id },
+    {},
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  initDispatchQueue(
+    () => {},
+    async (_item, claim) => {
+      assertQueueClaimHeld(claim, 'test-start-ref-scope');
+      throw new StartRefPolicyError('startRef is not permitted for this lane');
+    },
+  );
+  const fleet = readyFleetSlot('start-ref-scope-slot');
+  setCachedFleetForTests({ ...fleet, slots: [...fleet.slots] });
+
+  await tryDispatchNext();
+  await flushPendingBacklogRefusals();
+
+  assert.deepEqual(getPendingBacklogRefusals(), []);
+  const row = getQueueSnapshot().find((candidate) => candidate.id === enqueued.queueItem.id);
+  assert.equal(row?.status, 'cancelled');
+  const unchangedBacklog = backlog.getBacklogItemSnapshot(created.item.id);
+  assert.equal(unchangedBacklog?.status, 'queued');
+  assert.equal(unchangedBacklog?.lastDispatchError, undefined);
+  await backlog.deleteBacklogItem(created.item.id);
+});
+
+test('native-only runners fail fast at enqueue time with actionable native-owner mismatch', async (t) => {
+  const prevOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const prevPosture = process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'farm-automation';
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  t.after(() => {
+    if (prevOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    else process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = prevOwner;
+    if (prevPosture === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+    else process.env.FARMSLOT_NATIVE_OWNER_POSTURE = prevPosture;
+  });
+
+  // addItem fails fast for native-only runner even when transport is omitted.
+  assert.throws(
+    () =>
+      addItem(
+        {
+          flowType: 'dev',
+          project: 'farmslot-farm',
+          ticketOrPr: 'ANTIGRAVITY-MISMATCH-1',
+          runner: 'antigravity',
+          autoDispatch: false,
+        },
+        { kind: 'principal', principalId: 'arthur' },
+      ),
+    (err: unknown) =>
+      err instanceof GatewayMethodError &&
+      err.code === 'AUTH_FORBIDDEN' &&
+      /current principal 'arthur' does not match configured native runner owner 'farm-automation'/.test(
+        err.message,
+      ),
+  );
+  assert.equal(listItems().length, 0);
+
+  // Explicit tmux transport for a native-only runner is refused immediately.
+  assert.throws(
+    () =>
+      addItem(
+        {
+          flowType: 'dev',
+          project: 'farmslot-farm',
+          ticketOrPr: 'ANTIGRAVITY-TMUX-1',
+          runner: 'antigravity',
+          transport: 'tmux',
+          autoDispatch: false,
+        },
+        { kind: 'principal', principalId: 'farm-automation' },
+      ),
+    /This agent requires native transport/,
+  );
+
+  // dispatch.queue.add surfaces the mismatch immediately before template/slot checks.
+  await assert.rejects(
+    runWithSessionOriginator(
+      {
+        id: 'arthur',
+        subject: { type: 'person', displayName: 'Arthur' },
+        roles: [{ role: 'admin', scope: { kind: 'global' } }],
+      },
+      () =>
+        dispatchQueueAdd({
+          flowType: 'dev',
+          project: 'farmslot-farm',
+          ticketOrPr: 'ANTIGRAVITY-RPC-MISMATCH',
+          runner: 'antigravity',
+          mode: 'autonomous',
+        }),
+    ),
+    (err: unknown) =>
+      err instanceof GatewayMethodError &&
+      err.code === 'AUTH_FORBIDDEN' &&
+      /current principal 'arthur' does not match configured native runner owner 'farm-automation'/.test(
+        err.message,
+      ),
+  );
+  assert.equal(listItems().length, 0);
+
+  // Matching configured owner succeeds and stamps effective native transport.
+  const accepted = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'ANTIGRAVITY-OWNER-OK',
+      runner: 'antigravity',
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  assert.equal(accepted.transport, 'native');
+  removeItem(accepted.id);
+});
