@@ -218,11 +218,16 @@ export async function slotPrepare(
     params.skillsSourceOverride !== undefined || params.skillsRef !== undefined;
   const boundSkillsOverride = opts?.resolvedSkillsOverride ?? run?.skillsSourceOverride;
   const forRun = withRunPrepareContext(params, run);
+  // Do not spread `opts`: callers pass live getters such as `get blindRepoKey()`.
   return withSlotSources(params.slotId, () =>
-    slotPrepareWithSources(forRun, emit, signal, {
-      ...opts,
-      ...(boundSkillsOverride ? { resolvedSkillsOverride: boundSkillsOverride } : {}),
-    }, explicitCallerSkillsOverride),
+    slotPrepareWithSources(
+      forRun,
+      emit,
+      signal,
+      opts,
+      explicitCallerSkillsOverride,
+      boundSkillsOverride,
+    ),
   );
 }
 
@@ -232,6 +237,7 @@ async function slotPrepareWithSources(
   signal?: AbortSignal,
   opts?: SlotPrepareInternalOptions,
   explicitCallerSkillsOverride = false,
+  boundSkillsOverride?: RunSkillsSourceOverride,
 ): Promise<SlotPrepareResult> {
   if (activePrepareSlots.has(params.slotId)) {
     throw new Error(`Slot ${params.slotId} is already preparing`);
@@ -326,12 +332,13 @@ async function slotPrepareWithSources(
     }
     // Validate any per-run or direct Skills override before acquiring the sentinel
     // or retiring an existing native worker so a refusal has zero replacement side effects.
+    const effectiveBoundSkillsOverride = boundSkillsOverride ?? opts?.resolvedSkillsOverride;
     let resolvedSkillsOverride: RunSkillsSourceOverride | undefined;
-    if (opts?.resolvedSkillsOverride && !explicitCallerSkillsOverride) {
-      assertSkillsOverrideSlotHostCompatible(vars, opts.resolvedSkillsOverride);
-      await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, opts.resolvedSkillsOverride);
+    if (effectiveBoundSkillsOverride && !explicitCallerSkillsOverride) {
+      assertSkillsOverrideSlotHostCompatible(vars, effectiveBoundSkillsOverride);
+      await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, effectiveBoundSkillsOverride);
       resolvedSkillsOverride = await verifyResolvedSkillsSourceOverride(
-        opts.resolvedSkillsOverride,
+        effectiveBoundSkillsOverride,
       );
     } else {
       const skillsOverrideInput = normalizeSkillsSourceOverrideInput(params);
@@ -351,13 +358,13 @@ async function slotPrepareWithSources(
         assertSkillsOverrideSlotHostCompatible(vars, resolvedSkillsOverride);
         await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, resolvedSkillsOverride);
         if (
-          opts?.resolvedSkillsOverride &&
-          (resolvedSkillsOverride.resolvedSha !== opts.resolvedSkillsOverride.resolvedSha ||
-            resolvedSkillsOverride.dirty !== opts.resolvedSkillsOverride.dirty ||
-            resolvedSkillsOverride.digest !== opts.resolvedSkillsOverride.digest)
+          effectiveBoundSkillsOverride &&
+          (resolvedSkillsOverride.resolvedSha !== effectiveBoundSkillsOverride.resolvedSha ||
+            resolvedSkillsOverride.dirty !== effectiveBoundSkillsOverride.dirty ||
+            resolvedSkillsOverride.digest !== effectiveBoundSkillsOverride.digest)
         ) {
           throw new Error(
-            `Explicit slot.prepare Skills override (${resolvedSkillsOverride.resolvedSha}, digest ${resolvedSkillsOverride.digest}) does not match run binding (${opts.resolvedSkillsOverride.resolvedSha}, digest ${opts.resolvedSkillsOverride.digest}); refusing fail-closed.`,
+            `Explicit slot.prepare Skills override (${resolvedSkillsOverride.resolvedSha}, digest ${resolvedSkillsOverride.digest}) does not match run binding (${effectiveBoundSkillsOverride.resolvedSha}, digest ${effectiveBoundSkillsOverride.digest}); refusing fail-closed.`,
           );
         }
       }
