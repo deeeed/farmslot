@@ -336,6 +336,15 @@ async function slotPrepareWithSources(
     } else {
       const skillsOverrideInput = normalizeSkillsSourceOverrideInput(params);
       if (skillsOverrideInput) {
+        assertSkillsOverrideSlotHostCompatible(vars, {
+          resolvedPath:
+            skillsOverrideInput.path ?? skillsOverrideInput.ref ?? 'local-skills-override',
+        });
+        if (skillsOverrideInput.path) {
+          await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, {
+            resolvedPath: skillsOverrideInput.path,
+          });
+        }
         resolvedSkillsOverride = await resolveSkillsSourceOverride(skillsOverrideInput, {
           baseSkillsDir: vars.machineEnv?.METAMASK_SKILLS_DIR,
         });

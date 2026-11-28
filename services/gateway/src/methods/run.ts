@@ -694,11 +694,37 @@ export async function planRunCreation(
       loadedSlotVars = await loadSlotVars(params.slotId);
     }
   } else if (skillsOverrideInput) {
+    let baseSkillsDir: string | undefined;
     if (params.slotId) {
       loadedSlotVars = await loadSlotVars(params.slotId);
+      assertSkillsOverrideSlotHostCompatible(loadedSlotVars, {
+        resolvedPath: skillsOverrideInput.path ?? loadedSlotVars.machineEnv?.METAMASK_SKILLS_DIR ?? '',
+      });
+      if (skillsOverrideInput.path) {
+        await assertSkillsOverrideDisjointFromSlotRepo(loadedSlotVars.remoteRepo, {
+          resolvedPath: skillsOverrideInput.path,
+        });
+      }
+      baseSkillsDir = loadedSlotVars.machineEnv?.METAMASK_SKILLS_DIR;
+    } else {
+      const { hasProjectSlots, localSlotIds, baseSkillsDirs } =
+        await localSkillsOverrideAllowedSlots(params.project, params.allowedSlots);
+      if (hasProjectSlots && localSlotIds.length === 0) {
+        throw new Error(
+          `Local skillsSourceOverride requires a slot on the gateway host, but project "${params.project}" has no eligible local slots.`,
+        );
+      }
+      if (!skillsOverrideInput.path) {
+        if (baseSkillsDirs.length > 1) {
+          throw new Error(
+            `Eligible local pools for project "${params.project}" configure conflicting METAMASK_SKILLS_DIR values (${baseSkillsDirs.join(', ')}); pass an explicit slotId or skillsSourceOverride.path.`,
+          );
+        }
+        baseSkillsDir = baseSkillsDirs[0];
+      }
     }
     skillsSourceOverride = await resolveSkillsSourceOverride(skillsOverrideInput, {
-      baseSkillsDir: loadedSlotVars?.machineEnv?.METAMASK_SKILLS_DIR,
+      baseSkillsDir,
     });
   }
   if (skillsSourceOverride) {
@@ -708,7 +734,7 @@ export async function planRunCreation(
         loadedSlotVars.remoteRepo,
         skillsSourceOverride,
       );
-    } else if (!params.slotId) {
+    } else if (!params.slotId && options.expectedSkillsSourceOverride) {
       const { hasProjectSlots, localSlotIds } = await localSkillsOverrideAllowedSlots(
         params.project,
         params.allowedSlots,

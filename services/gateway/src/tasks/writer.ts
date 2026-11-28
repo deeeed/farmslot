@@ -715,15 +715,24 @@ function sha256Text(input: string): string {
   return createHash('sha256').update(input).digest('hex');
 }
 
+const HARDENED_GIT_PREFIX =
+  'git -c core.fsmonitor=false -c core.hooksPath=/dev/null --no-optional-locks';
+
 async function readGitHead(cwd: string): Promise<string | undefined> {
-  const result = await execLocal('git rev-parse HEAD', { cwd, timeout: 10_000 });
+  const result = await execLocal(`${HARDENED_GIT_PREFIX} rev-parse HEAD`, {
+    cwd,
+    timeout: 10_000,
+  });
   if (result.exitCode !== 0) return undefined;
   const sha = result.stdout.trim();
   return sha || undefined;
 }
 
 async function readGitDirty(cwd: string): Promise<boolean | undefined> {
-  const result = await execLocal('git status --porcelain', { cwd, timeout: 10_000 });
+  const result = await execLocal(`${HARDENED_GIT_PREFIX} status --porcelain`, {
+    cwd,
+    timeout: 10_000,
+  });
   if (result.exitCode !== 0) return undefined;
   return result.stdout.trim().length > 0;
 }

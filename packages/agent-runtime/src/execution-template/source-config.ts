@@ -77,14 +77,22 @@ async function runSourceWalkAsync<T>(
   }
   return step.value;
 }
+const HARDENED_GIT_ARGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '--no-optional-locks',
+] as const;
+
 function* sourceRevision(root: string): SourceWalk<string | undefined> {
-  const result = yield ['-C', root, 'rev-parse', 'HEAD'];
+  const result = yield [...HARDENED_GIT_ARGS, '-C', root, 'rev-parse', 'HEAD'];
   if (result.status !== 0) return undefined;
   const revision = result.stdout.trim();
   return /^[0-9a-f]{40}$/i.test(revision) ? revision : undefined;
 }
 function* sourceDirty(root: string): SourceWalk<boolean | undefined> {
-  const result = yield ['-C', root, 'status', '--porcelain', '--', '.'];
+  const result = yield [...HARDENED_GIT_ARGS, '-C', root, 'status', '--porcelain', '--', '.'];
   if (result.status !== 0) return undefined;
   return result.stdout.trim().length > 0;
 }

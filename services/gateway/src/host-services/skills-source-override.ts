@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  chmod,
   lstat,
   mkdir,
   readdir,
@@ -9,6 +10,8 @@ import {
   rename,
   rm,
   stat,
+  symlink,
+  writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -22,7 +25,7 @@ import {
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
-import type { SlotVars } from '../core/config.js';
+import { loadSlotVars, type SlotVars } from '../core/config.js';
 import { execFileArgv, isLocal } from '../core/exec.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import { registerHostOperations, withHostOperation } from '../observability/performance.js';
@@ -35,11 +38,19 @@ const verifyOperation = 'skillsSourceOverride.verify';
 registerHostOperations([resolveOperation, verifyOperation]);
 
 const HEX_SHA1_RE = /^[0-9a-f]{40}$/i;
+const HEX_SHA256_RE = /^[0-9a-f]{64}$/i;
 const GIT_TIMEOUT_MS = 30_000;
-const HARDENED_GIT_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'] as const;
+const HARDENED_GIT_ARGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '--no-optional-locks',
+] as const;
 const MAX_TREE_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_TREE_TOTAL_BYTES = 64 * 1024 * 1024;
-const MAX_TREE_FILES = 10_000;
+const DEFAULT_MAX_TREE_ENTRIES = 10_000;
+const DEFAULT_TREE_WALK_TIMEOUT_MS = 10_000;
 const SKILLS_BOUNDARY_MARKERS = [
   'skills',
   'templates',
@@ -51,10 +62,24 @@ const SKILLS_BOUNDARY_MARKERS = [
 export interface ResolveSkillsSourceOverrideOptions {
   /** Base node-wide Skills repo used when resolving `ref`-only overrides without mutating it. */
   baseSkillsDir?: string;
-  /** Directory under which immutable ref snapshots are materialized (defaults to `.farm-cache`). */
+  /** Directory under which immutable snapshots are materialized (defaults to `.farm-cache`). */
   cacheRoot?: string;
   /** Optional approved canonical parent directories for path-mode overrides. */
   allowedRoots?: readonly string[];
+  /** Upper bound on total filesystem entries (directories, files, symlinks) scanned per digest. */
+  maxTreeEntries?: number;
+  /** Wall-clock deadline in ms for tree traversal and hashing. */
+  treeWalkTimeoutMs?: number;
+}
+
+interface SnapshotReceipt {
+  schemaVersion: 1;
+  mode: 'path' | 'ref';
+  resolvedSha: string;
+  treeSha: string;
+  dirty: boolean;
+  digest: string;
+  materializedAt: string;
 }
 
 class GitCommandError extends Error {
@@ -254,18 +279,38 @@ function isWithinRoot(root: string, candidate: string): boolean {
   return candidate === root || candidate.startsWith(`${root}${path.sep}`);
 }
 
+interface CapturedTreeEntry {
+  kind: 'dir' | 'file' | 'symlink';
+  relPath: string;
+  mode?: number;
+  content?: Buffer;
+  linkTarget?: string;
+}
+
+interface TreeWalkBounds {
+  maxTreeEntries?: number;
+  treeWalkTimeoutMs?: number;
+}
+
 /**
  * Hash the complete consumed filesystem tree beneath `canonicalPath` (excluding only top-level
  * `.git`), covering tracked, untracked, and `.gitignore`-ignored files as well as every symlink
- * (clean or dirty). Escaping/broken/directory symlinks, nested `.git` directories, and special
- * files are refused fail-closed.
+ * (clean or dirty). Counts ALL entries (directories, files, symlinks) against the entry cap and
+ * enforces a wall-clock traversal deadline. Escaping/broken/directory symlinks, nested `.git`
+ * directories, and special files are refused fail-closed.
  */
 async function computeCheckoutDigest(input: {
   canonicalPath: string;
   resolvedSha: string;
   treeSha: string;
   dirty: boolean;
-}): Promise<{ dirty: boolean; digest: string }> {
+  captureEntries?: boolean;
+  bounds?: TreeWalkBounds;
+}): Promise<{ dirty: boolean; digest: string; captured?: CapturedTreeEntry[] }> {
+  const maxEntries = input.bounds?.maxTreeEntries ?? DEFAULT_MAX_TREE_ENTRIES;
+  const timeoutMs = input.bounds?.treeWalkTimeoutMs ?? DEFAULT_TREE_WALK_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+
   const hash = createHash('sha256');
   hash.update(
     [
@@ -279,9 +324,24 @@ async function computeCheckoutDigest(input: {
   );
 
   let totalBytes = 0;
-  let totalFiles = 0;
+  let totalEntries = 0;
+  const captured: CapturedTreeEntry[] | undefined = input.captureEntries ? [] : undefined;
+
+  const checkBudget = () => {
+    if (Date.now() > deadline) {
+      throw new Error(
+        `Skills override tree inspection exceeded the ${timeoutMs}ms traversal deadline.`,
+      );
+    }
+    if (totalEntries > maxEntries) {
+      throw new Error(
+        `Skills override exceeds the ${maxEntries} entry digest limit (counting directories, files, and symlinks).`,
+      );
+    }
+  };
 
   const walk = async (dir: string, relPrefix: string): Promise<void> => {
+    checkBudget();
     const names = (await readdir(dir)).sort((left, right) => left.localeCompare(right));
     for (const name of names) {
       if (name === '.git') {
@@ -290,6 +350,8 @@ async function computeCheckoutDigest(input: {
           `Skills override contains a nested git repository at "${relPrefix}/${name}"; refusing fail-closed.`,
         );
       }
+      totalEntries += 1;
+      checkBudget();
       const relPath = relPrefix ? `${relPrefix}/${name}` : name;
       const fullPath = path.join(dir, name);
       const info = await lstat(fullPath);
@@ -316,12 +378,6 @@ async function computeCheckoutDigest(input: {
             `Skills override symlink "${relPath}" does not point to a regular file; refusing fail-closed.`,
           );
         }
-        totalFiles += 1;
-        if (totalFiles > MAX_TREE_FILES) {
-          throw new Error(
-            `Skills override exceeds the ${MAX_TREE_FILES} file digest limit.`,
-          );
-        }
         if (targetStat.size > MAX_TREE_FILE_BYTES) {
           throw new Error(
             `Skills override file "${relPath}" exceeds the ${MAX_TREE_FILE_BYTES} byte digest limit.`,
@@ -337,11 +393,13 @@ async function computeCheckoutDigest(input: {
         hash.update(`symlink:${relPath}:${linkTarget}:${content.length}\n`, 'utf8');
         hash.update(content);
         hash.update('\n', 'utf8');
+        captured?.push({ kind: 'symlink', relPath, linkTarget });
         continue;
       }
 
       if (info.isDirectory()) {
         hash.update(`dir:${relPath}\n`, 'utf8');
+        captured?.push({ kind: 'dir', relPath });
         await walk(fullPath, relPath);
         continue;
       }
@@ -351,12 +409,6 @@ async function computeCheckoutDigest(input: {
         if (!isWithinRoot(input.canonicalPath, resolvedFile)) {
           throw new Error(
             `Skills override file "${relPath}" resolves outside the checkout root (${resolvedFile}); refusing fail-closed.`,
-          );
-        }
-        totalFiles += 1;
-        if (totalFiles > MAX_TREE_FILES) {
-          throw new Error(
-            `Skills override exceeds the ${MAX_TREE_FILES} file digest limit.`,
           );
         }
         if (info.size > MAX_TREE_FILE_BYTES) {
@@ -371,12 +423,12 @@ async function computeCheckoutDigest(input: {
           );
         }
         const content = await readFile(fullPath);
-        hash.update(
-          `file:${relPath}:${(info.mode & 0o777).toString(8)}:${content.length}\n`,
-          'utf8',
-        );
+        const mode = info.mode & 0o777;
+        const execFlag = info.mode & 0o111 ? 'x' : '-';
+        hash.update(`file:${relPath}:${execFlag}:${content.length}\n`, 'utf8');
         hash.update(content);
         hash.update('\n', 'utf8');
+        captured?.push({ kind: 'file', relPath, mode, content });
         continue;
       }
 
@@ -387,26 +439,154 @@ async function computeCheckoutDigest(input: {
   };
 
   await walk(input.canonicalPath, '');
-  return { dirty: input.dirty, digest: hash.digest('hex') };
+  return { dirty: input.dirty, digest: hash.digest('hex'), ...(captured ? { captured } : {}) };
 }
 
-type SnapshotCacheState = 'valid' | 'missing' | 'stale';
+/** Recursively chmod a materialized snapshot read-only (bottom-up so parent dirs lose write last). */
+async function protectTreeReadOnly(dir: string): Promise<void> {
+  const names = await readdir(dir);
+  for (const name of names) {
+    const full = path.join(dir, name);
+    const info = await lstat(full);
+    if (info.isSymbolicLink()) continue;
+    if (info.isDirectory()) {
+      await protectTreeReadOnly(full);
+    } else if (info.isFile()) {
+      const execBits = info.mode & 0o111;
+      await chmod(full, execBits ? 0o555 : 0o444);
+    }
+  }
+  await chmod(dir, 0o555);
+}
+
+/** Restore write bits bottom-down so a protected read-only snapshot directory can be deleted cleanly. */
+async function unprotectTreeWritable(dir: string): Promise<void> {
+  let info;
+  try {
+    info = await lstat(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  if (info.isSymbolicLink()) return;
+  if (info.isDirectory()) {
+    await chmod(dir, 0o700);
+    const names = await readdir(dir);
+    for (const name of names) {
+      await unprotectTreeWritable(path.join(dir, name));
+    }
+  } else if (info.isFile()) {
+    await chmod(dir, 0o600);
+  }
+}
+
+/** Safely remove a read-only protected snapshot directory (and optional sibling receipt). */
+export async function removeProtectedSkillsSnapshot(snapshotDir: string): Promise<void> {
+  await unprotectTreeWritable(snapshotDir);
+  await rm(snapshotDir, { recursive: true, force: true });
+  const receiptPath = snapshotReceiptPath(snapshotDir);
+  try {
+    await chmod(receiptPath, 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  await rm(receiptPath, { force: true });
+}
+
+function snapshotReceiptPath(snapshotDir: string): string {
+  return `${snapshotDir}.receipt.json`;
+}
+
+function parseSnapshotReceipt(raw: string): SnapshotReceipt | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (
+      parsed.schemaVersion !== 1 ||
+      (parsed.mode !== 'path' && parsed.mode !== 'ref') ||
+      typeof parsed.resolvedSha !== 'string' ||
+      !HEX_SHA1_RE.test(parsed.resolvedSha) ||
+      typeof parsed.treeSha !== 'string' ||
+      !HEX_SHA1_RE.test(parsed.treeSha) ||
+      typeof parsed.dirty !== 'boolean' ||
+      typeof parsed.digest !== 'string' ||
+      !HEX_SHA256_RE.test(parsed.digest) ||
+      typeof parsed.materializedAt !== 'string'
+    ) {
+      return null;
+    }
+    return parsed as unknown as SnapshotReceipt;
+  } catch {
+    // Malformed receipt — caller treats cache entry as stale fail-closed.
+    return null;
+  }
+}
+
+async function readSnapshotReceipt(receiptPath: string): Promise<SnapshotReceipt | 'missing' | 'invalid'> {
+  let raw: string;
+  try {
+    raw = await readFile(receiptPath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+    throw new Error(
+      `Failed to read Skills snapshot receipt "${receiptPath}": ${(error as Error).message}`,
+      { cause: error },
+    );
+  }
+  return parseSnapshotReceipt(raw) ?? 'invalid';
+}
+
+async function writeSnapshotReceipt(receiptPath: string, receipt: SnapshotReceipt): Promise<void> {
+  const tmpPath = `${receiptPath}.tmp-${randomUUID()}`;
+  try {
+    await writeFile(tmpPath, `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o444 });
+    await rename(tmpPath, receiptPath);
+  } catch (error) {
+    await rm(tmpPath, { force: true });
+    throw error;
+  }
+}
+
+type SnapshotCacheInspection =
+  | { state: 'missing' }
+  | { state: 'stale'; reason: string }
+  | { state: 'valid'; digest: string };
 
 async function inspectSnapshotCache(
   snapshotDir: string,
-  expectedSha: string,
-): Promise<SnapshotCacheState> {
+  expected: {
+    mode: 'path' | 'ref';
+    resolvedSha: string;
+    treeSha: string;
+    dirty: boolean;
+    digest?: string;
+  },
+  bounds?: TreeWalkBounds,
+): Promise<SnapshotCacheInspection> {
   let info;
   try {
     info = await lstat(snapshotDir);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { state: 'missing' };
     throw new Error(
       `Failed to inspect Skills snapshot cache "${snapshotDir}": ${(error as Error).message}`,
       { cause: error },
     );
   }
-  if (!info.isDirectory()) return 'stale';
+  if (!info.isDirectory()) return { state: 'stale', reason: 'not a directory' };
+
+  const receipt = await readSnapshotReceipt(snapshotReceiptPath(snapshotDir));
+  if (receipt === 'missing' || receipt === 'invalid') {
+    return { state: 'stale', reason: `trusted snapshot receipt is ${receipt}` };
+  }
+  if (
+    receipt.mode !== expected.mode ||
+    receipt.resolvedSha !== expected.resolvedSha ||
+    receipt.treeSha !== expected.treeSha ||
+    receipt.dirty !== expected.dirty ||
+    (expected.digest !== undefined && receipt.digest !== expected.digest)
+  ) {
+    return { state: 'stale', reason: 'snapshot receipt does not match expected identity' };
+  }
 
   const canonicalSnapshot = await realpath(snapshotDir);
   let revOut: string;
@@ -414,7 +594,7 @@ async function inspectSnapshotCache(
     ({ stdout: revOut } = await runGit(canonicalSnapshot, ['rev-parse', '--show-toplevel', 'HEAD']));
   } catch (error) {
     if (isProvenCorruptRepoRevParseError(error)) {
-      return 'stale';
+      return { state: 'stale', reason: 'corrupt git metadata' };
     }
     throw new Error(
       `Failed to inspect Skills snapshot cache "${canonicalSnapshot}": ${(error as Error).message}`,
@@ -425,9 +605,13 @@ async function inspectSnapshotCache(
     .trim()
     .split(/\r?\n/)
     .map((line) => line.trim());
-  if (!topLevel || !head || head !== expectedSha) return 'stale';
+  if (!topLevel || !head || head !== expected.resolvedSha) {
+    return { state: 'stale', reason: 'HEAD mismatch' };
+  }
   const canonicalTopLevel = await realpath(topLevel);
-  if (canonicalTopLevel !== canonicalSnapshot) return 'stale';
+  if (canonicalTopLevel !== canonicalSnapshot) {
+    return { state: 'stale', reason: 'git toplevel mismatch' };
+  }
 
   // Any nonzero exit from `git status` is an inspection error — never classify it as stale.
   let statusOut: string;
@@ -444,30 +628,55 @@ async function inspectSnapshotCache(
       { cause: error },
     );
   }
-  return statusOut.length === 0 ? 'valid' : 'stale';
+  const actualDirty = statusOut.length > 0;
+  if (actualDirty !== expected.dirty) {
+    return { state: 'stale', reason: `dirty state changed (${actualDirty})` };
+  }
+
+  // Verify the complete full-tree byte digest against the trusted receipt (catches ignored files).
+  const { digest: actualDigest } = await computeCheckoutDigest({
+    canonicalPath: canonicalSnapshot,
+    resolvedSha: expected.resolvedSha,
+    treeSha: expected.treeSha,
+    dirty: actualDirty,
+    bounds,
+  });
+  if (actualDigest !== receipt.digest) {
+    return {
+      state: 'stale',
+      reason: `content digest mismatch (expected ${receipt.digest}, found ${actualDigest})`,
+    };
+  }
+  return { state: 'valid', digest: receipt.digest };
 }
 
 async function materializeReadOnlyRefSnapshot(
   baseSkillsDir: string,
   resolvedSha: string,
+  treeSha: string,
   cacheRoot: string,
-): Promise<string> {
+  bounds?: TreeWalkBounds,
+): Promise<{ snapshotPath: string; digest: string }> {
   const snapshotsRoot = path.join(cacheRoot, 'skills-overrides');
   await mkdir(snapshotsRoot, { recursive: true });
   const snapshotDir = path.join(snapshotsRoot, resolvedSha);
-  const initialState = await inspectSnapshotCache(snapshotDir, resolvedSha);
-  if (initialState === 'valid') {
-    return canonicalDirectory(snapshotDir, 'skills snapshot');
+  const expected = { mode: 'ref' as const, resolvedSha, treeSha, dirty: false };
+  const initial = await inspectSnapshotCache(snapshotDir, expected, bounds);
+  if (initial.state === 'valid') {
+    return {
+      snapshotPath: await canonicalDirectory(snapshotDir, 'skills snapshot'),
+      digest: initial.digest,
+    };
   }
-  if (initialState === 'stale') {
+  if (initial.state === 'stale') {
     throw new Error(
-      `Skills snapshot cache entry "${snapshotDir}" is stale, dirty, or does not match commit ${resolvedSha}; remove the corrupted cache directory and retry.`,
+      `Skills snapshot cache entry "${snapshotDir}" is stale or mutated (${initial.reason}); remove the corrupted cache directory and receipt, then retry.`,
     );
   }
 
   const stagingDir = path.join(snapshotsRoot, `.tmp-${resolvedSha}-${randomUUID()}`);
   try {
-    // Local clone + detached checkout creates an independent read-only snapshot at resolvedSha
+    // Local clone + detached checkout creates an independent snapshot at resolvedSha
     // without touching a single file, ref, or worktree entry inside baseSkillsDir.
     await runGitRaw(['clone', '--quiet', '--no-checkout', baseSkillsDir, stagingDir]);
     await runGit(stagingDir, ['checkout', '--quiet', '--detach', resolvedSha]);
@@ -477,19 +686,157 @@ async function materializeReadOnlyRefSnapshot(
         `Skills snapshot checked out ${actualSha} instead of expected ${resolvedSha}.`,
       );
     }
+    const canonicalStaging = await canonicalDirectory(stagingDir, 'skills snapshot');
+    await assertSkillsSourceBoundary(canonicalStaging, 'skills snapshot');
+    const { digest } = await computeCheckoutDigest({
+      canonicalPath: canonicalStaging,
+      resolvedSha,
+      treeSha,
+      dirty: false,
+      bounds,
+    });
+    await protectTreeReadOnly(stagingDir);
+    const receipt: SnapshotReceipt = {
+      schemaVersion: 1,
+      mode: 'ref',
+      resolvedSha,
+      treeSha,
+      dirty: false,
+      digest,
+      materializedAt: new Date().toISOString(),
+    };
     try {
       await rename(stagingDir, snapshotDir);
+      await writeSnapshotReceipt(snapshotReceiptPath(snapshotDir), receipt);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'EEXIST' || code === 'ENOTEMPTY' || code === 'EACCES') {
-        const racedState = await inspectSnapshotCache(snapshotDir, resolvedSha);
-        if (racedState === 'valid') {
-          await rm(stagingDir, { recursive: true, force: true });
+        const raced = await inspectSnapshotCache(snapshotDir, expected, bounds);
+        if (raced.state === 'valid') {
+          await removeProtectedSkillsSnapshot(stagingDir);
+          return {
+            snapshotPath: await canonicalDirectory(snapshotDir, 'skills snapshot'),
+            digest: raced.digest,
+          };
+        }
+        if (raced.state === 'stale') {
+          throw new Error(
+            `Skills snapshot cache entry "${snapshotDir}" is stale or mutated (${raced.reason}); remove the corrupted cache directory and receipt, then retry.`,
+            { cause: error },
+          );
+        }
+      }
+      throw error;
+    }
+    return {
+      snapshotPath: await canonicalDirectory(snapshotDir, 'skills snapshot'),
+      digest,
+    };
+  } catch (error) {
+    await removeProtectedSkillsSnapshot(stagingDir);
+    throw error;
+  }
+}
+
+/**
+ * Freeze a verified path-mode checkout into an immutable, read-only, digest-sealed snapshot
+ * directory so concurrent or post-verification edits to the user's mutable checkout cannot
+ * alter the bytes consumed by catalog selection, write-task, hosted task init, or prepare.
+ */
+async function materializeProtectedPathSnapshot(input: {
+  sourcePath: string;
+  resolvedSha: string;
+  treeSha: string;
+  dirty: boolean;
+  digest: string;
+  captured: readonly CapturedTreeEntry[];
+  cacheRoot: string;
+  bounds?: TreeWalkBounds;
+}): Promise<string> {
+  const snapshotsRoot = path.join(input.cacheRoot, 'skills-overrides');
+  await mkdir(snapshotsRoot, { recursive: true });
+  const snapshotDir = path.join(snapshotsRoot, `path-${input.digest}`);
+  const expected = {
+    mode: 'path' as const,
+    resolvedSha: input.resolvedSha,
+    treeSha: input.treeSha,
+    dirty: input.dirty,
+    digest: input.digest,
+  };
+  const initial = await inspectSnapshotCache(snapshotDir, expected, input.bounds);
+  if (initial.state === 'valid') {
+    return canonicalDirectory(snapshotDir, 'skills snapshot');
+  }
+  if (initial.state === 'stale') {
+    throw new Error(
+      `Skills snapshot cache entry "${snapshotDir}" is stale or mutated (${initial.reason}); remove the corrupted cache directory and receipt, then retry.`,
+    );
+  }
+
+  const stagingDir = path.join(snapshotsRoot, `.tmp-path-${input.digest}-${randomUUID()}`);
+  try {
+    await runGitRaw(['clone', '--quiet', '--no-checkout', input.sourcePath, stagingDir]);
+    await runGit(stagingDir, ['checkout', '--quiet', '--detach', input.resolvedSha]);
+    // Clear staged working tree (keeping only `.git`) and materialize the exact verified entries.
+    const existingNames = await readdir(stagingDir);
+    for (const name of existingNames) {
+      if (name === '.git') continue;
+      await rm(path.join(stagingDir, name), { recursive: true, force: true });
+    }
+    for (const entry of input.captured) {
+      const target = path.join(stagingDir, entry.relPath);
+      if (entry.kind === 'dir') {
+        await mkdir(target, { recursive: true });
+      } else if (entry.kind === 'file') {
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, entry.content!);
+        if (entry.mode !== undefined) await chmod(target, entry.mode);
+      } else if (entry.kind === 'symlink') {
+        await mkdir(path.dirname(target), { recursive: true });
+        await symlink(entry.linkTarget!, target);
+      }
+    }
+    const canonicalStaging = await canonicalDirectory(stagingDir, 'skills snapshot');
+    const stagedPorcelain = (
+      await runGit(canonicalStaging, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
+    ).stdout;
+    const stagedDirty = stagedPorcelain.length > 0;
+    const { digest: stagedDigest } = await computeCheckoutDigest({
+      canonicalPath: canonicalStaging,
+      resolvedSha: input.resolvedSha,
+      treeSha: input.treeSha,
+      dirty: stagedDirty,
+      bounds: input.bounds,
+    });
+    if (stagedDirty !== input.dirty || stagedDigest !== input.digest) {
+      throw new Error(
+        `Skills snapshot verification mismatch while freezing "${input.sourcePath}" (expected dirty=${input.dirty} digest=${input.digest}, staged dirty=${stagedDirty} digest=${stagedDigest}); retry once the checkout is quiescent.`,
+      );
+    }
+    await protectTreeReadOnly(stagingDir);
+    const receipt: SnapshotReceipt = {
+      schemaVersion: 1,
+      mode: 'path',
+      resolvedSha: input.resolvedSha,
+      treeSha: input.treeSha,
+      dirty: input.dirty,
+      digest: input.digest,
+      materializedAt: new Date().toISOString(),
+    };
+    try {
+      await rename(stagingDir, snapshotDir);
+      await writeSnapshotReceipt(snapshotReceiptPath(snapshotDir), receipt);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST' || code === 'ENOTEMPTY' || code === 'EACCES') {
+        const raced = await inspectSnapshotCache(snapshotDir, expected, input.bounds);
+        if (raced.state === 'valid') {
+          await removeProtectedSkillsSnapshot(stagingDir);
           return canonicalDirectory(snapshotDir, 'skills snapshot');
         }
-        if (racedState === 'stale') {
+        if (raced.state === 'stale') {
           throw new Error(
-            `Skills snapshot cache entry "${snapshotDir}" is stale, dirty, or does not match commit ${resolvedSha}; remove the corrupted cache directory and retry.`,
+            `Skills snapshot cache entry "${snapshotDir}" is stale or mutated (${raced.reason}); remove the corrupted cache directory and receipt, then retry.`,
             { cause: error },
           );
         }
@@ -498,14 +845,15 @@ async function materializeReadOnlyRefSnapshot(
     }
     return canonicalDirectory(snapshotDir, 'skills snapshot');
   } catch (error) {
-    await rm(stagingDir, { recursive: true, force: true });
+    await removeProtectedSkillsSnapshot(stagingDir);
     throw error;
   }
 }
 
 /**
  * Resolve and fail-closed validate a per-run local Skills source override without
- * mutating the shared node-wide `METAMASK_SKILLS_DIR` checkout.
+ * mutating the shared node-wide `METAMASK_SKILLS_DIR` checkout, freezing the verified
+ * bytes into a protected read-only snapshot for all downstream consumers.
  */
 export function resolveSkillsSourceOverride(
   input: SkillsSourceOverride,
@@ -522,6 +870,13 @@ async function resolveSkillsSourceOverrideInner(
   if (!normalized) {
     throw new Error('skillsSourceOverride requires a local path, a local ref, or both.');
   }
+  const cacheRoot = options.cacheRoot ?? path.join(farmslotRoot(), '.farm-cache');
+  const walkBounds: TreeWalkBounds = {
+    ...(options.maxTreeEntries !== undefined ? { maxTreeEntries: options.maxTreeEntries } : {}),
+    ...(options.treeWalkTimeoutMs !== undefined
+      ? { treeWalkTimeoutMs: options.treeWalkTimeoutMs }
+      : {}),
+  };
 
   if (normalized.path) {
     const canonicalPath = await canonicalDirectory(normalized.path, 'skillsSourceOverride.path', {
@@ -550,23 +905,35 @@ async function resolveSkillsSourceOverrideInner(
       await runGit(canonicalPath, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
     ).stdout;
     const dirty = porcelainZ.length > 0;
-    const { digest } = await computeCheckoutDigest({
+    const { digest, captured } = await computeCheckoutDigest({
       canonicalPath,
       resolvedSha,
       treeSha,
       dirty,
+      captureEntries: true,
+      bounds: walkBounds,
+    });
+    const frozenPath = await materializeProtectedPathSnapshot({
+      sourcePath: canonicalPath,
+      resolvedSha,
+      treeSha,
+      dirty,
+      digest,
+      captured: captured ?? [],
+      cacheRoot,
+      bounds: walkBounds,
     });
     return {
       mode: 'path',
       ...(normalized.ref ? { requestedRef: normalized.ref } : {}),
-      resolvedPath: canonicalPath,
+      resolvedPath: frozenPath,
       resolvedSha,
       dirty,
       digest,
     };
   }
 
-  // Ref-only mode: resolve against baseSkillsDir and materialize an isolated snapshot.
+  // Ref-only mode: resolve against baseSkillsDir and materialize an isolated read-only snapshot.
   const rawBase = options.baseSkillsDir?.trim() || process.env.METAMASK_SKILLS_DIR?.trim();
   if (!rawBase) {
     throw new Error(
@@ -579,15 +946,13 @@ async function resolveSkillsSourceOverrideInner(
   const treeSha = (
     await runGit(canonicalBase, ['rev-parse', `${resolvedSha}^{tree}`])
   ).stdout.trim();
-  const cacheRoot = options.cacheRoot ?? path.join(farmslotRoot(), '.farm-cache');
-  const snapshotPath = await materializeReadOnlyRefSnapshot(canonicalBase, resolvedSha, cacheRoot);
-  await assertSkillsSourceBoundary(snapshotPath, 'skills snapshot');
-  const { digest } = await computeCheckoutDigest({
-    canonicalPath: snapshotPath,
+  const { snapshotPath, digest } = await materializeReadOnlyRefSnapshot(
+    canonicalBase,
     resolvedSha,
     treeSha,
-    dirty: false,
-  });
+    cacheRoot,
+    walkBounds,
+  );
   return {
     mode: 'ref',
     requestedRef: normalized.ref,
@@ -601,19 +966,19 @@ async function resolveSkillsSourceOverrideInner(
 /**
  * Re-verify a previously resolved `RunSkillsSourceOverride` binding fail-closed before consuming
  * it in slot claim, replan, write-task, hosted task init, or prepare. Never re-resolves symbolic
- * branch refs against a detached snapshot; verifies exact HEAD SHA, dirty state, and full-tree
- * byte digest.
+ * branch refs against a detached snapshot; verifies exact HEAD SHA, dirty state, full-tree
+ * byte digest, and sibling materialization receipt when present.
  */
 export function verifyResolvedSkillsSourceOverride(
   expected: RunSkillsSourceOverride,
-  options: Pick<ResolveSkillsSourceOverrideOptions, 'allowedRoots'> = {},
+  options: Pick<
+    ResolveSkillsSourceOverrideOptions,
+    'maxTreeEntries' | 'treeWalkTimeoutMs'
+  > = {},
 ): Promise<RunSkillsSourceOverride> {
   return withHostOperation(verifyOperation, async () => {
     const label = expected.mode === 'ref' ? 'skills snapshot' : 'skillsSourceOverride.path';
-    const canonicalPath = await canonicalDirectory(expected.resolvedPath, label, {
-      allowedRoots: options.allowedRoots,
-      checkAllowedRoots: expected.mode === 'path',
-    });
+    const canonicalPath = await canonicalDirectory(expected.resolvedPath, label);
     await assertGitCheckoutRoot(canonicalPath, label);
     await assertSkillsSourceBoundary(canonicalPath, label);
     const { resolvedSha, treeSha } = await readHeadAndTree(canonicalPath, label);
@@ -626,6 +991,12 @@ export function verifyResolvedSkillsSourceOverride(
       resolvedSha,
       treeSha,
       dirty,
+      bounds: {
+        ...(options.maxTreeEntries !== undefined ? { maxTreeEntries: options.maxTreeEntries } : {}),
+        ...(options.treeWalkTimeoutMs !== undefined
+          ? { treeWalkTimeoutMs: options.treeWalkTimeoutMs }
+          : {}),
+      },
     });
     if (
       resolvedSha !== expected.resolvedSha ||
@@ -635,6 +1006,19 @@ export function verifyResolvedSkillsSourceOverride(
       throw new Error(
         `Skills source override drifted from its recorded binding (${canonicalPath}): expected sha=${expected.resolvedSha} dirty=${expected.dirty} digest=${expected.digest}, found sha=${resolvedSha} dirty=${dirty} digest=${digest}. Create a new run to consume updated Skills bytes.`,
       );
+    }
+    const receipt = await readSnapshotReceipt(snapshotReceiptPath(canonicalPath));
+    if (receipt !== 'missing') {
+      if (
+        receipt === 'invalid' ||
+        receipt.resolvedSha !== expected.resolvedSha ||
+        receipt.dirty !== expected.dirty ||
+        receipt.digest !== expected.digest
+      ) {
+        throw new Error(
+          `Skills snapshot receipt mismatch for ${canonicalPath}; refusing fail-closed.`,
+        );
+      }
     }
     return {
       ...expected,
@@ -697,26 +1081,41 @@ export async function assertSkillsOverrideDisjointFromSlotRepo(
   }
 }
 
-/** Return project slots that reside on the local gateway host (eligible for local Skills overrides). */
+/**
+ * Return project slots that reside on the local gateway host (eligible for local Skills overrides)
+ * along with any distinct `METAMASK_SKILLS_DIR` values configured on those local pools.
+ */
 export async function localSkillsOverrideAllowedSlots(
   project: string,
   allowedSlots?: readonly string[],
-): Promise<{ hasProjectSlots: boolean; localSlotIds: string[] }> {
+): Promise<{ hasProjectSlots: boolean; localSlotIds: string[]; baseSkillsDirs: string[] }> {
   const allowed = allowedSlots && allowedSlots.length > 0 ? new Set(allowedSlots) : null;
   const pools = await loadPoolConfigs(currentFarmPaths('gateway').pool);
   let hasProjectSlots = false;
   const localSlotIds: string[] = [];
+  const baseSkillsDirs = new Set<string>();
   for (const pool of pools) {
     const poolIsLocal = isLocal(pool.host, pool.machine);
+    let firstLocalSlotId: string | undefined;
     for (const slot of pool.slots ?? []) {
       const slotProject = slot.project ?? pool.project;
       if (slotProject !== project) continue;
       if (allowed && !allowed.has(slot.id)) continue;
       hasProjectSlots = true;
-      if (poolIsLocal) localSlotIds.push(slot.id);
+      if (poolIsLocal) {
+        localSlotIds.push(slot.id);
+        if (!firstLocalSlotId) firstLocalSlotId = slot.id;
+      }
+    }
+    if (firstLocalSlotId) {
+      const slotVars = await loadSlotVars(firstLocalSlotId);
+      const configuredSkillsDir =
+        slotVars.machineEnv?.METAMASK_SKILLS_DIR?.trim() ||
+        process.env.METAMASK_SKILLS_DIR?.trim();
+      if (configuredSkillsDir) baseSkillsDirs.add(configuredSkillsDir);
     }
   }
-  return { hasProjectSlots, localSlotIds };
+  return { hasProjectSlots, localSlotIds, baseSkillsDirs: [...baseSkillsDirs] };
 }
 
 /** Per-run environment bindings exported to write-task, hosted-task-init, fixtures, and prepare hooks. */
