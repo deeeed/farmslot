@@ -16,6 +16,11 @@ import {
 import path from 'node:path';
 
 import {
+  HARDENED_GIT_ARGS,
+  ISOLATED_GIT_ENV,
+  parseNeutralizingConfigArgs,
+} from '@farmslot/agent-runtime';
+import {
   isValidSkillsOverridePath,
   normalizeSkillsSourceOverrideInput,
   type RunSkillsSourceOverride,
@@ -40,32 +45,6 @@ registerHostOperations([resolveOperation, verifyOperation]);
 const HEX_SHA1_RE = /^[0-9a-f]{40}$/i;
 const HEX_SHA256_RE = /^[0-9a-f]{64}$/i;
 const GIT_TIMEOUT_MS = 30_000;
-const HARDENED_GIT_ARGS = [
-  '-c',
-  'core.fsmonitor=false',
-  '-c',
-  'core.hooksPath=/dev/null',
-  '-c',
-  'core.pager=cat',
-  '-c',
-  'core.sshCommand=/bin/false',
-  '-c',
-  'core.askPass=/bin/false',
-  '-c',
-  'core.editor=/bin/false',
-  '-c',
-  'credential.helper=',
-  '-c',
-  'diff.external=',
-  '--no-optional-locks',
-] as const;
-const ISOLATED_GIT_ENV: Record<string, string> = {
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_ATTR_NOSYSTEM: '1',
-  GIT_TERMINAL_PROMPT: '0',
-  GIT_PAGER: 'cat',
-};
 const MAX_TREE_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_TREE_TOTAL_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_TREE_ENTRIES = 10_000;
@@ -178,18 +157,9 @@ async function neutralizeRepoGitArgs(cwd: string): Promise<string[]> {
       result.stderr,
     );
   }
-  const args: string[] = [];
-  for (const key of result.stdout.split('\0').filter(Boolean)) {
-    if (key.includes('=')) {
-      throw new Error(
-        `Skills override repository (${cwd}) contains an un-neutralizable Git config key "${key}"; refusing fail-closed.`,
-      );
-    }
-    if (/\.required$/i.test(key)) {
-      args.push('-c', `${key}=false`);
-    } else if (/\.(clean|smudge|process|textconv|command|driver|external)$/i.test(key)) {
-      args.push('-c', `${key}=`);
-    }
+  const args = parseNeutralizingConfigArgs(result.stdout);
+  if (!args) {
+    throw new Error(`Unexpected git config key while hardening "${cwd}".`);
   }
   return args;
 }
@@ -721,7 +691,17 @@ function parseSnapshotReceipt(raw: string): SnapshotReceipt | null {
     if (computeBindingDigest(parsed.dirty, parsed.treeDigest) !== parsed.digest) {
       return null;
     }
-    return parsed as unknown as SnapshotReceipt;
+    const receipt: SnapshotReceipt = {
+      schemaVersion: 2,
+      mode: parsed.mode,
+      resolvedSha: parsed.resolvedSha,
+      treeSha: parsed.treeSha,
+      dirty: parsed.dirty,
+      treeDigest: parsed.treeDigest,
+      digest: parsed.digest,
+      materializedAt: parsed.materializedAt,
+    };
+    return receipt;
   } catch {
     // Malformed receipt — caller treats cache entry as stale fail-closed.
     return null;

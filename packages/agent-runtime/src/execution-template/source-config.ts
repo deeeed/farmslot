@@ -51,7 +51,7 @@ export const ISOLATED_GIT_ENV: Record<string, string> = {
   GIT_PAGER: 'cat',
 };
 
-function runSourceWalk<T>(walk: SourceWalk<T>): T {
+function runSourceWalk<T>(walk: SourceWalk<T>, isolateEnv = false): T {
   let step = walk.next();
   while (!step.done) {
     let result: ExecutionTemplateGitResult;
@@ -59,7 +59,7 @@ function runSourceWalk<T>(walk: SourceWalk<T>): T {
       result = spawnSync('git', step.value, {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
-        env: { ...process.env, ...ISOLATED_GIT_ENV },
+        ...(isolateEnv ? { env: { ...process.env, ...ISOLATED_GIT_ENV } } : {}),
       });
     } catch (error) {
       step = walk.throw(error);
@@ -86,7 +86,7 @@ async function runSourceWalkAsync<T>(
   }
   return step.value;
 }
-const HARDENED_GIT_ARGS = [
+export const HARDENED_GIT_ARGS = [
   '-c',
   'core.fsmonitor=false',
   '-c',
@@ -106,7 +106,7 @@ const HARDENED_GIT_ARGS = [
   '--no-optional-locks',
 ] as const;
 
-function parseNeutralizingConfigArgs(stdout: string): string[] | undefined {
+export function parseNeutralizingConfigArgs(stdout: string): string[] | undefined {
   const args: string[] = [];
   for (const key of stdout.split('\0').filter(Boolean)) {
     if (key.includes('=')) return undefined;
@@ -119,19 +119,29 @@ function parseNeutralizingConfigArgs(stdout: string): string[] | undefined {
   return args;
 }
 
-function* sourceRevision(root: string): SourceWalk<string | undefined> {
-  const result = yield [...HARDENED_GIT_ARGS, '-C', root, 'rev-parse', 'HEAD'];
+function* sourceRevision(root: string, hardened = false): SourceWalk<string | undefined> {
+  const result = yield [
+    ...(hardened ? HARDENED_GIT_ARGS : []),
+    '-C',
+    root,
+    'rev-parse',
+    'HEAD',
+  ];
   if (result.status !== 0) return undefined;
   const revision = result.stdout.trim();
   return /^[0-9a-f]{40}$/i.test(revision) ? revision : undefined;
 }
-function* sourceDirty(root: string): SourceWalk<boolean | undefined> {
+function* sourceDirty(root: string, hardened = false): SourceWalk<boolean | undefined> {
+  if (!hardened) {
+    const result = yield ['-C', root, 'status', '--porcelain', '--', '.'];
+    if (result.status !== 0) return undefined;
+    return result.stdout.trim().length > 0;
+  }
   const configProbe = yield [
     ...HARDENED_GIT_ARGS,
     '-C',
     root,
     'config',
-    '--local',
     '--includes',
     '--null',
     '--name-only',
@@ -222,7 +232,8 @@ export function resolveConfiguredExecutionTemplateSources(
   config: ProjectExecutionTemplatesConfig | undefined,
   options: ResolveConfiguredExecutionTemplateSourcesOptions,
 ): ResolvedExecutionTemplateSources {
-  return runSourceWalk(configuredSources(config, options));
+  const isolateEnv = Boolean((options.env ?? process.env).FARMSLOT_SKILLS_SOURCE_OVERRIDE?.trim());
+  return runSourceWalk(configuredSources(config, options), isolateEnv);
 }
 
 /** The same ordered source resolution, with git supplied by the async host driver. */
@@ -283,8 +294,9 @@ function* configuredSources(
       unavailable.push({ id: source.id, reason: 'invalid-root' });
       continue;
     }
-    const revision = yield* sourceRevision(canonicalScanPath);
-    const dirty = yield* sourceDirty(canonicalScanPath);
+    const hardened = hasActiveSkillsOverrideForEnvSource(source, options);
+    const revision = yield* sourceRevision(canonicalScanPath, hardened);
+    const dirty = yield* sourceDirty(canonicalScanPath, hardened);
 
     resolved.push({
       id: source.id,

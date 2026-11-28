@@ -8,8 +8,11 @@ import path from 'node:path';
 import {
   buildOperatorWaitInstructions,
   type HandoffSourceKind,
+  HARDENED_GIT_ARGS,
   inspectTaskAcceptanceState,
+  ISOLATED_GIT_ENV,
   OPERATOR_NOTE_RUNTIME_VERSION,
+  parseNeutralizingConfigArgs,
   parseProjectWorkerTemplateFileName,
   portableProjectRepo,
   readTaskDocumentAddendum,
@@ -715,45 +718,24 @@ function sha256Text(input: string): string {
   return createHash('sha256').update(input).digest('hex');
 }
 
-const HARDENED_GIT_ARGS = [
-  '-c',
-  'core.fsmonitor=false',
-  '-c',
-  'core.hooksPath=/dev/null',
-  '-c',
-  'core.pager=cat',
-  '-c',
-  'core.sshCommand=/bin/false',
-  '-c',
-  'core.askPass=/bin/false',
-  '-c',
-  'core.editor=/bin/false',
-  '-c',
-  'credential.helper=',
-  '-c',
-  'diff.external=',
-  '--no-optional-locks',
-] as const;
-
-const ISOLATED_GIT_ENV: Record<string, string> = {
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_ATTR_NOSYSTEM: '1',
-  GIT_TERMINAL_PROMPT: '0',
-  GIT_PAGER: 'cat',
-};
-
-async function readGitHead(cwd: string): Promise<string | undefined> {
-  const result = await execFileArgv(['git', ...HARDENED_GIT_ARGS, '-C', cwd, 'rev-parse', 'HEAD'], {
-    timeout: 10_000,
-    env: ISOLATED_GIT_ENV,
-  });
+async function readGitHead(cwd: string, hardened = false): Promise<string | undefined> {
+  const result = await execFileArgv(
+    ['git', ...(hardened ? HARDENED_GIT_ARGS : []), '-C', cwd, 'rev-parse', 'HEAD'],
+    hardened ? { timeout: 10_000, env: ISOLATED_GIT_ENV } : { timeout: 10_000 },
+  );
   if (result.exitCode !== 0) return undefined;
   const sha = result.stdout.trim();
   return sha || undefined;
 }
 
-async function readGitDirty(cwd: string): Promise<boolean | undefined> {
+async function readGitDirty(cwd: string, hardened = false): Promise<boolean | undefined> {
+  if (!hardened) {
+    const result = await execFileArgv(['git', '-C', cwd, 'status', '--porcelain'], {
+      timeout: 10_000,
+    });
+    if (result.exitCode !== 0) return undefined;
+    return result.stdout.trim().length > 0;
+  }
   const configProbe = await execFileArgv(
     [
       'git',
@@ -770,18 +752,20 @@ async function readGitDirty(cwd: string): Promise<boolean | undefined> {
     { timeout: 10_000, env: ISOLATED_GIT_ENV },
   );
   if (configProbe.exitCode !== 0 && configProbe.exitCode !== 1) return undefined;
-  const neutralArgs: string[] = [];
-  if (configProbe.exitCode === 0) {
-    for (const key of configProbe.stdout.split('\0').filter(Boolean)) {
-      if (key.includes('=')) return undefined;
-      if (/\.required$/i.test(key)) neutralArgs.push('-c', `${key}=false`);
-      else if (/\.(clean|smudge|process|textconv|command|driver|external)$/i.test(key)) {
-        neutralArgs.push('-c', `${key}=`);
-      }
-    }
-  }
+  const neutralArgs =
+    configProbe.exitCode === 0 ? parseNeutralizingConfigArgs(configProbe.stdout) : [];
+  if (!neutralArgs) return undefined;
   const result = await execFileArgv(
-    ['git', ...HARDENED_GIT_ARGS, ...neutralArgs, '-C', cwd, 'status', '--porcelain', '--ignore-submodules=all'],
+    [
+      'git',
+      ...HARDENED_GIT_ARGS,
+      ...neutralArgs,
+      '-C',
+      cwd,
+      'status',
+      '--porcelain',
+      '--ignore-submodules=all',
+    ],
     { timeout: 10_000, env: ISOLATED_GIT_ENV },
   );
   if (result.exitCode !== 0) return undefined;
@@ -805,9 +789,10 @@ export async function buildTemplateProvenance(input: {
   renderedAt?: string;
 }): Promise<TemplateProvenance> {
   const projectRepoPath = input.projectRepoPath ?? path.dirname(path.dirname(input.templatePath));
+  const hardenedProjectRepo = Boolean(input.skillsSourceOverride);
   const [projectRepoHeadSha, projectRepoDirty, farmslotHeadSha] = await Promise.all([
-    readGitHead(projectRepoPath),
-    readGitDirty(projectRepoPath),
+    readGitHead(projectRepoPath, hardenedProjectRepo),
+    readGitDirty(projectRepoPath, hardenedProjectRepo),
     readGitHead(farmslotRoot()),
   ]);
   return {
@@ -942,7 +927,7 @@ export async function writeTaskFile(
     templateIsDefault: templateIdentity?.isDefault,
     templateSelectionSource: configuredTemplate.reason === 'explicit' ? 'explicit' : 'default',
     templateSelectionReason: configuredTemplate.reason,
-    ...(skillsOverridePortable ? { skillsSourceOverride: skillsOverridePortable } : {}),
+    ...(configuredTemplate.reference.skillsSourceOverride ? { skillsSourceOverride: configuredTemplate.reference.skillsSourceOverride } : {}),
     role: shouldApplyArtifactOnlyTaskPolicy(run) ? 'eval-candidate' : 'worker',
     source: configuredTemplate.entry.sourceKind === 'project' ? 'current-project' : 'external',
     projectRepoPath: path.dirname(configuredTemplate.entry.path),

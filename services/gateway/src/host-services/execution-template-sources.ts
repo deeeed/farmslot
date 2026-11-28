@@ -21,16 +21,17 @@ const operation = 'executionTemplate.sources';
 registerHostOperations([operation]);
 
 /** Match source-config's spawnSync: stderr ignored, at most 1 MiB of stdout, no PATH rewrite. */
-function runGit(args: string[]): Promise<ExecutionTemplateGitResult> {
-  return measureManagedOperation(
-    'exec',
-    'git',
-    () =>
-      new Promise((resolve) => {
-        const child = spawn('git', args, {
-          stdio: ['ignore', 'pipe', 'ignore'],
-          env: { ...process.env, ...ISOLATED_GIT_ENV },
-        });
+function makeRunGit(isolateEnv: boolean) {
+  return function runGit(args: string[]): Promise<ExecutionTemplateGitResult> {
+    return measureManagedOperation(
+      'exec',
+      'git',
+      () =>
+        new Promise((resolve) => {
+          const child = spawn('git', args, {
+            stdio: ['ignore', 'pipe', 'ignore'],
+            ...(isolateEnv ? { env: { ...process.env, ...ISOLATED_GIT_ENV } } : {}),
+          });
         const output: Buffer[] = [];
         let size = 0;
         let unavailable = false;
@@ -45,27 +46,33 @@ function runGit(args: string[]): Promise<ExecutionTemplateGitResult> {
         child.on('error', () => {
           unavailable = true;
         });
-        child.on('close', (status) =>
-          resolve({
-            status: unavailable ? null : status,
-            stdout: Buffer.concat(output).toString('utf8'),
-          }),
-        );
-      }),
-  );
+          child.on('close', (status) =>
+            resolve({
+              status: unavailable ? null : status,
+              stdout: Buffer.concat(output).toString('utf8'),
+            }),
+          );
+        }),
+    );
+  };
 }
 
+const defaultRunGit = makeRunGit(false);
+
 export function executionTemplateSourceRevision(root: string) {
-  return withHostOperation(operation, () => executionTemplateSourceRevisionAsync(root, runGit));
+  return withHostOperation(operation, () =>
+    executionTemplateSourceRevisionAsync(root, defaultRunGit),
+  );
 }
 export function executionTemplateSourceDirty(root: string) {
-  return withHostOperation(operation, () => executionTemplateSourceDirtyAsync(root, runGit));
+  return withHostOperation(operation, () => executionTemplateSourceDirtyAsync(root, defaultRunGit));
 }
 export function resolveConfiguredExecutionTemplateSources(
   config: ProjectExecutionTemplatesConfig | undefined,
   options: ResolveConfiguredExecutionTemplateSourcesOptions,
 ) {
+  const isolateEnv = Boolean((options.env ?? process.env).FARMSLOT_SKILLS_SOURCE_OVERRIDE?.trim());
   return withHostOperation(operation, () =>
-    resolveConfiguredExecutionTemplateSourcesAsync(config, options, runGit),
+    resolveConfiguredExecutionTemplateSourcesAsync(config, options, makeRunGit(isolateEnv)),
   );
 }
