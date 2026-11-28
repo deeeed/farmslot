@@ -76,6 +76,12 @@ export function formatRunnerAuthUserAction(
   return `Sign in to ${subject}${target} by running \`${command}\`, then retry.`;
 }
 
+function stripFormattedAuthPrefix(message: string): string {
+  const match = message.match(/^Native runner .+ requires authentication(?::\s*([\s\S]*)|\.)?$/iu);
+  if (!match) return message;
+  return (match[1] ?? '').trim();
+}
+
 export function formatRunnerAuthMessage(options: {
   runner: string;
   node?: string;
@@ -85,7 +91,8 @@ export function formatRunnerAuthMessage(options: {
 }): string {
   const subject = formatAccountSubject(options.runner, options.profileId, options.accountLabel);
   const target = options.node ? ` on ${options.node}` : '';
-  const detail = options.detail ? redactAuthDiagnostic(options.detail) : '';
+  const stripped = options.detail ? stripFormattedAuthPrefix(options.detail) : '';
+  const detail = stripped ? redactAuthDiagnostic(stripped) : '';
   return detail
     ? `Native runner ${subject}${target} requires authentication: ${detail}`
     : `Native runner ${subject}${target} requires authentication.`;
@@ -154,10 +161,12 @@ export function detectNativeAuthFailureDetail(input: NativeAuthFailureInput): st
   while (queue.length > 0) {
     const { value, depth } = queue.shift()!;
     if (value instanceof NativeRunnerAuthError) {
-      return value.detail ?? redactAuthDiagnostic(value.message);
+      const stripped = value.detail ?? stripFormattedAuthPrefix(value.message);
+      return redactAuthDiagnostic(stripped || 'CLI is not signed in');
     }
     if (isNativeRunnerAuthError(value)) {
-      return redactAuthDiagnostic(value.message);
+      const stripped = stripFormattedAuthPrefix(value.message);
+      return redactAuthDiagnostic(stripped || 'CLI is not signed in');
     }
     if (value instanceof AcpRpcError && value.code === ACP_AUTH_REQUIRED_CODE) {
       return redactAuthDiagnostic(stripAcpPrefix(value.message));

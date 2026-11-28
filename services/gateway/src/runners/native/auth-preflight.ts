@@ -148,6 +148,7 @@ async function observeNativeRunnerAuth(
     runner as NativeAccountObservation['runner'],
     input.executable,
     input.env,
+    input.unsetEnv,
   );
   return result.observation ?? null;
 }

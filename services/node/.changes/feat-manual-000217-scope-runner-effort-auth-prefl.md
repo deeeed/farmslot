@@ -1,0 +1,1 @@
+- Respect optional `unsetEnv` keys in `native.account.observe` so remote auth probes match launch-environment exclusions.

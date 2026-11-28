@@ -138,7 +138,12 @@ export class JsonLineProcess {
         message = decoded as Record<string, unknown>;
       } catch (error) {
         if (line.trim()) {
-          this.invalidStdout.push(this.stderr.redact(line.slice(0, 4096)));
+          // Omit oversized lines rather than retaining a possibly truncated secret.
+          this.invalidStdout.push(
+            line.length > 4096
+              ? '[stdout line omitted: too long]'
+              : this.stderr.redact(line.replace(/\r$/, '')),
+          );
           if (this.invalidStdout.length > 10) this.invalidStdout.shift();
         }
         const failure = Object.assign(

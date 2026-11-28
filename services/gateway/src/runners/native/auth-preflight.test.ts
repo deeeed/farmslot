@@ -77,6 +77,33 @@ test('classifyRunnerAuthRequiredError maps only structured auth errors and ignor
     /claude profile "work-profile" on macwork.*`claude auth login`/,
   );
 
+  // IPC-deserialized plain Error and replay info.error must not double-prefix the auth message.
+  const ipcError = classifyRunnerAuthRequiredError({
+    error: Object.assign(
+      new Error('Native runner antigravity on macpro requires authentication: Please sign in'),
+      { code: RUNNER_AUTH_REQUIRED_CODE },
+    ),
+    runner: 'antigravity',
+    node: 'macpro',
+  });
+  assert.ok(ipcError instanceof GatewayMethodError);
+  assert.equal(
+    ipcError.message,
+    'Native runner antigravity on macpro requires authentication: Please sign in',
+  );
+
+  const replayError = classifyRunnerAuthRequiredError({
+    errorCode: RUNNER_AUTH_REQUIRED_CODE,
+    detail: 'Native runner claude on local requires authentication: CLI is not signed in',
+    runner: 'claude',
+    node: 'local',
+  });
+  assert.ok(replayError instanceof GatewayMethodError);
+  assert.equal(
+    replayError.message,
+    'Native runner claude on local requires authentication: CLI is not signed in',
+  );
+
   // Free-form text mentioning "not logged in" or "Please sign in" must NOT classify as RUNNER_AUTH_REQUIRED.
   assert.equal(
     classifyRunnerAuthRequiredError({

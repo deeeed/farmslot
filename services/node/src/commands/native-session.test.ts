@@ -479,3 +479,35 @@ else process.exit(2);
   assert.equal(result.executable, realpathSync(cursor));
   assert.equal(result.identity?.email, 'cursor@example.invalid');
 });
+
+test('observeNodeNativeAccount removes unsetEnv keys before applying params.env', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'farmslot-node-unset-env-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cursor = path.join(root, 'cursor-agent');
+  writeFileSync(
+    cursor,
+    `#!/bin/sh
+if [ -n "$STRIPPED_KEY" ] || [ "$KEPT_KEY" != "from-param" ]; then exit 2; fi
+if [ "$1" = "--version" ]; then echo "1.2.3"; exit 0; fi
+if [ "$1 $2 $3" = "status --format json" ]; then
+  echo '{"isAuthenticated":true,"userInfo":{"email":"unset-check@example.invalid"}}'
+  exit 0
+fi
+exit 2
+`,
+    { mode: 0o700 },
+  );
+  const result = await observeNodeNativeAccount(
+    {
+      runner: 'cursor',
+      unsetEnv: ['STRIPPED_KEY'],
+      env: { KEPT_KEY: 'from-param' },
+    },
+    async () => ({
+      PATH: root,
+      STRIPPED_KEY: 'must-be-removed',
+    }),
+  );
+  assert.equal(result.login, 'authenticated');
+  assert.equal(result.identity?.email, 'unset-check@example.invalid');
+});

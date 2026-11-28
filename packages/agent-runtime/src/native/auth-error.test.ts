@@ -8,6 +8,7 @@ import test from 'node:test';
 import { AcpRpcError } from './acp-rpc.js';
 import {
   detectNativeAuthFailureDetail,
+  formatRunnerAuthMessage,
   formatRunnerAuthUserAction,
   formatRunnerLoginCommand,
   formatTerminalDiagnostics,
@@ -16,6 +17,7 @@ import {
   RUNNER_AUTH_REQUIRED_CODE,
 } from './auth-error.js';
 import { NativeSessionManager } from './manager.js';
+import { JsonLineProcess } from './process.js';
 import { nativeRunnerLoginSpec } from './registry.js';
 
 test('nativeRunnerLoginSpec formats actionable login commands from the shared registry', () => {
@@ -86,6 +88,55 @@ test('detectNativeAuthFailureDetail trusts only structured auth errors and ignor
     formatTerminalDiagnostics(['Error: gh is not logged in (Bearer secret-token-123)']),
     'Error: gh is not logged in (Bearer [redacted])',
   );
+  // IPC-deserialized plain Error with RUNNER_AUTH_REQUIRED code must not double-prefix.
+  const ipcDeserialized = Object.assign(
+    new Error('Native runner antigravity on macpro requires authentication: Please sign in'),
+    { code: RUNNER_AUTH_REQUIRED_CODE },
+  );
+  assert.equal(detectNativeAuthFailureDetail({ error: ipcDeserialized }), 'Please sign in');
+  assert.equal(
+    formatRunnerAuthMessage({
+      runner: 'antigravity',
+      node: 'macpro',
+      detail: ipcDeserialized.message,
+    }),
+    'Native runner antigravity on macpro requires authentication: Please sign in',
+  );
+});
+
+test('JsonLineProcess omits oversized invalid stdout lines instead of slicing before redacting', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'farmslot-oversized-stdout-'));
+  const script = join(root, 'emit-oversized');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const secret = 'sk-ant-oversizedBoundarySecret999999';
+  const padding = 'x'.repeat(4085);
+  writeFileSync(
+    script,
+    `#!/bin/sh
+printf '%s%s\\n' '${padding}' '${secret}'
+exit 1
+`,
+  );
+  chmodSync(script, 0o700);
+
+  let exitError: (Error & { stdoutLines?: string[] }) | undefined;
+  await new Promise<void>((resolve) => {
+    const proc = new JsonLineProcess(
+      script,
+      [],
+      { cwd: root, env: { ...process.env, TEST_API_KEY: secret } },
+      () => {},
+      (error) => {
+        exitError = error as Error & { stdoutLines?: string[] };
+        resolve();
+      },
+    );
+    assert.ok(proc);
+  });
+
+  assert.ok(exitError);
+  assert.deepEqual(exitError.stdoutLines, ['[stdout line omitted: too long]']);
+  assert.equal(exitError.message.includes('sk-ant-'), false);
 });
 
 test('NativeSessionManager classifies structured ACP -32000 startup failure and preserves errorCode across idempotent replay', async (t) => {

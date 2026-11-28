@@ -641,6 +641,7 @@ export async function observeRemoteRunnerAccount(
   runner: NativeAccountObservation['runner'],
   executable?: string,
   env?: Record<string, string>,
+  unsetEnv?: readonly string[],
 ): Promise<RemoteAccountObservation> {
   let value: unknown;
   try {
@@ -652,6 +653,7 @@ export async function observeRemoteRunnerAccount(
         cwd: '/',
         ...(executable?.trim() ? { executable: executable.trim() } : {}),
         ...(env ? { env } : {}),
+        ...(unsetEnv?.length ? { unsetEnv: [...unsetEnv] } : {}),
       },
       { timeout: 15_000, requireSameConnection: true },
     );
