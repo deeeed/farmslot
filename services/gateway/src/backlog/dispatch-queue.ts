@@ -100,11 +100,39 @@ import {
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
 import { migrateQueuedReviewQa } from './review-qa-migration.js';
 
+export interface PendingBacklogDispatchRefusal {
+  backlogItemId: string;
+  queueItemId: string;
+  launchPlanId?: string;
+  launchCandidateId?: string;
+  reason: string;
+}
+
 export type QueueRecord = QueueItem & {
   originator?: WorkOriginator;
   /** Caller intent before the scheduler writes its placement to slotId. */
   requestedSlotId?: string | null;
+  /**
+   * Durable write-ahead marker persisted on a cancelled queue row until the
+   * linked backlog item records its exact AUTH_FORBIDDEN refusal. Replayed on
+   * restart so a crash between queue persist and backlog persist never loses
+   * the exact refusal reason.
+   */
+  pendingBacklogRefusal?: PendingBacklogDispatchRefusal;
 };
+
+function isPendingBacklogDispatchRefusal(value: unknown): value is PendingBacklogDispatchRefusal {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.backlogItemId === 'string' &&
+    candidate.backlogItemId.length > 0 &&
+    typeof candidate.queueItemId === 'string' &&
+    candidate.queueItemId.length > 0 &&
+    typeof candidate.reason === 'string' &&
+    candidate.reason.length > 0
+  );
+}
 
 function setQueueOriginator(record: QueueRecord, originator: WorkOriginator): void {
   Object.defineProperty(record, 'originator', {
@@ -138,6 +166,7 @@ function QUEUE_FILE(): string {
 const queue: QueueRecord[] = [];
 const unadmittedRestoredReviews = new Set<string>();
 let queuePersistChain: Promise<void> = Promise.resolve();
+let backlogRefusalSettlementChain: Promise<void> = Promise.resolve();
 
 /** Default exclusive-claim TTL. Holders must re-validate before createRun. */
 export const DEFAULT_QUEUE_CLAIM_TTL_MS = 60_000;
@@ -207,6 +236,7 @@ export async function resetDispatchQueueForTests(): Promise<void> {
   cancelDispatchRetries();
   try {
     await dispatchInFlight;
+    await backlogRefusalSettlementChain;
   } finally {
     // A callback can schedule a claim-loss retry as it finishes above.
     cancelDispatchRetries();
@@ -320,6 +350,58 @@ export async function persistQueueNow(): Promise<void> {
   await enqueuePersist('explicit');
 }
 
+export function getPendingBacklogRefusals(): PendingBacklogDispatchRefusal[] {
+  const refusals: PendingBacklogDispatchRefusal[] = [];
+  for (const item of queue) {
+    if (
+      item.status === 'cancelled' &&
+      isPendingBacklogDispatchRefusal(item.pendingBacklogRefusal)
+    ) {
+      refusals.push(structuredClone(item.pendingBacklogRefusal));
+    }
+  }
+  return refusals;
+}
+
+export async function clearPendingBacklogRefusals(queueItemIds: readonly string[]): Promise<void> {
+  if (queueItemIds.length === 0) return;
+  const targets = new Set(queueItemIds);
+  let changed = false;
+  for (const item of queue) {
+    if (targets.has(item.id) && item.pendingBacklogRefusal) {
+      delete item.pendingBacklogRefusal;
+      changed = true;
+    }
+  }
+  if (changed) {
+    await enqueuePersist('clear-pending-backlog-refusals');
+  }
+}
+
+export async function flushPendingBacklogRefusals(): Promise<void> {
+  await backlogRefusalSettlementChain;
+}
+
+function enqueueBacklogRefusalSettlement(
+  refusal: PendingBacklogDispatchRefusal,
+  queuePersisted: Promise<void>,
+): void {
+  backlogRefusalSettlementChain = backlogRefusalSettlementChain
+    .then(async () => {
+      await queuePersisted;
+      const { markBacklogQueueDispatchFailed } = await import('./store.js');
+      await markBacklogQueueDispatchFailed(refusal);
+      await clearPendingBacklogRefusals([refusal.queueItemId]);
+    })
+    .catch((err) => {
+      // Recovery is durable: pendingBacklogRefusal remains persisted on the
+      // cancelled queue row and is replayed into the backlog on restart.
+      console.error(
+        `[dispatch-queue] backlog refusal settlement deferred for ${refusal.queueItemId.slice(0, 8)}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+}
+
 /** Non-terminal run that already owns this queue handoff identity (restart reconcile). */
 function findNonTerminalHandoffOwner(item: QueueItem): Run | undefined {
   return getAllRuns().find((run) => {
@@ -393,6 +475,12 @@ export async function loadQueue(): Promise<void> {
         delete normalized.delegatedOwnerPrincipalId;
         normalized.waitingReason = 'Only a direct static review can be delegated; queue it again';
       } else if (storedOriginator) setQueueOriginator(normalized, storedOriginator);
+      if (normalized.status === 'cancelled') {
+        if (isPendingBacklogDispatchRefusal(normalized.pendingBacklogRefusal)) {
+          restoreQueueRecord(normalized);
+        }
+        continue;
+      }
       if (normalized.status === 'queued') {
         // Crash after create/revive can leave a still-queued disk row while a
         // live Run already owns the work — drop rather than double-dispatch.
@@ -586,6 +674,7 @@ export function addItem(
   if (params.backlogItemId && params.launchPlanId && params.launchCandidateId) {
     const existing = queue.find(
       (item) =>
+        item.status !== 'cancelled' &&
         item.backlogItemId === params.backlogItemId &&
         item.launchPlanId === params.launchPlanId &&
         item.launchCandidateId === params.launchCandidateId,
@@ -1140,7 +1229,8 @@ export function queueRecordOriginator(itemId: string): WorkOriginator | undefine
 }
 
 function publicQueueItem(record: QueueRecord): QueueItem {
-  return structuredClone(record);
+  const { pendingBacklogRefusal: _pendingBacklogRefusal, ...item } = record;
+  return structuredClone(item);
 }
 
 function cloneQueueRecord(record: QueueRecord): QueueRecord {
@@ -1933,24 +2023,36 @@ async function tryDispatchNextOnce(): Promise<void> {
           item.waitingReason = errorMessage;
           item.runId = undefined;
           clearClaimFields(item);
-          schedulePersist(
-            isStartRef
-              ? 'auto-dispatch-start-ref-policy-failure'
-              : isAuthForbidden
-                ? 'auto-dispatch-auth-forbidden'
-                : 'auto-dispatch-eval-policy-failure',
-          );
+          const pendingRefusal: PendingBacklogDispatchRefusal | undefined =
+            isAuthForbidden && item.backlogItemId
+              ? {
+                  backlogItemId: item.backlogItemId,
+                  queueItemId: item.id,
+                  ...(item.launchPlanId ? { launchPlanId: item.launchPlanId } : {}),
+                  ...(item.launchCandidateId ? { launchCandidateId: item.launchCandidateId } : {}),
+                  reason: errorMessage,
+                }
+              : undefined;
+          if (pendingRefusal) {
+            item.pendingBacklogRefusal = pendingRefusal;
+          }
+          const persistReason = isStartRef
+            ? 'auto-dispatch-start-ref-policy-failure'
+            : isAuthForbidden
+              ? 'auto-dispatch-auth-forbidden'
+              : 'auto-dispatch-eval-policy-failure';
           console.error(
             `[dispatch-queue] cancelling non-retryable queued item ${item.id.slice(0, 8)}: ${errorMessage}`,
           );
-          broadcastQueue();
-          if (item.backlogItemId) {
-            const { markBacklogQueueDispatchFailed } = await import('./store.js');
-            await markBacklogQueueDispatchFailed({
-              itemId: item.backlogItemId,
-              queueItemId: item.id,
-              reason: errorMessage,
-            });
+          if (pendingRefusal) {
+            // Persist queue cancellation + pending refusal first; settle backlog off
+            // dispatchInFlight so unrelated queued items never wait behind backlog I/O.
+            const queuePersisted = enqueuePersist(persistReason);
+            broadcastQueue();
+            enqueueBacklogRefusalSettlement(pendingRefusal, queuePersisted);
+          } else {
+            schedulePersist(persistReason);
+            broadcastQueue();
           }
         }
         return;

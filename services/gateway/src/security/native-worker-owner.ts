@@ -3,7 +3,7 @@ import { isTerminalRunStatus, type Run } from '@farmslot/protocol';
 import { GatewayMethodError } from '../core/method-error.js';
 
 import { isAdminPrincipal } from './authorization.js';
-import { readCredentialStoreSnapshot } from './credential-store.js';
+import { credentialStorePath, readCredentialStoreSnapshot } from './credential-store.js';
 import {
   isGenerationZeroPrincipal,
   nativeOwnerAssignedMachines,
@@ -43,7 +43,8 @@ export function requireNativeProfileOwner(
 ): string {
   const env = context?.env ?? process.env;
   const configured = configuredLocalNativeOwner(env);
-  const principals = context?.principals ?? readCredentialStoreSnapshot().principals;
+  const principals =
+    context?.principals ?? readCredentialStoreSnapshot(credentialStorePath(env)).principals;
   if (!configured) {
     throw new GatewayMethodError(
       'AUTH_FORBIDDEN',
@@ -65,7 +66,7 @@ export function requireNativeProfileOwner(
       },
     );
   }
-  if (principalId === configured || ownsLocalNativeProfile(principalId, { env, principals })) {
+  if (principalId === configured || ownsLocalNativeProfile(principalId, context)) {
     return requireGenerationZeroOwner(principalId, principals);
   }
   if (
@@ -84,7 +85,7 @@ export function requireNativeProfileOwner(
     {
       userAction:
         `Authenticate as '${configured}', set FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID='${principalId}', ` +
-        'or on a single-operator loopback gateway set FARMSLOT_NATIVE_OWNER_POSTURE=single-operator-local.',
+        'or on an explicitly loopback-bound single-operator gateway set FARMSLOT_NATIVE_OWNER_POSTURE=single-operator-local.',
     },
   );
 }

@@ -97,7 +97,10 @@ import {
 
 import {
   addItem,
+  clearPendingBacklogRefusals,
+  getPendingBacklogRefusals,
   getQueueSnapshot,
+  type PendingBacklogDispatchRefusal,
   persistQueueNow,
   removeQueueItemInternal,
   tryDispatchNext,
@@ -183,6 +186,7 @@ const DISPATCH_MODES = new Set(['interactive', 'autonomous']);
 const DEV_INTERACTIVE_PROFILES = new Set(['lightweight', 'reviewed']);
 let _broadcast: BroadcastFn | null = null;
 const items: BacklogRecord[] = [];
+const itemsById = new Map<string, BacklogRecord>();
 let backlogPersistChain: Promise<void> = Promise.resolve();
 let backlogMutationTail: Promise<void> = Promise.resolve();
 const autoDispatchTickInFlight = new Set<string>();
@@ -233,7 +237,7 @@ export function isOrphanedBacklogQueueItem(queueItem: QueueItem): boolean {
   return (
     queueItem.status !== 'dispatching' &&
     Boolean(queueItem.backlogItemId) &&
-    !items.some((item) => item.id === queueItem.backlogItemId)
+    !itemsById.has(queueItem.backlogItemId!)
   );
 }
 
@@ -914,6 +918,21 @@ function applyRunObservation(item: BacklogItem, run: Run): boolean {
 
 async function reconcileBacklogLinks(): Promise<boolean> {
   let changed = false;
+  const pendingRefusals = getPendingBacklogRefusals();
+  if (pendingRefusals.length > 0) {
+    let refusalChanged = false;
+    for (const refusal of pendingRefusals) {
+      const target = itemsById.get(refusal.backlogItemId);
+      if (target && applyBacklogQueueDispatchRefusal(target, refusal)) {
+        refusalChanged = true;
+        changed = true;
+      }
+    }
+    if (refusalChanged) {
+      await persistNow('backlog-reconcile-dispatch-refusals');
+    }
+    await clearPendingBacklogRefusals(pendingRefusals.map((refusal) => refusal.queueItemId));
+  }
   const queueItems = getQueueSnapshot();
   const queueByBacklogId = new Map<string, QueueItem>();
   const queueByCandidate = new Map<string, QueueItem>();
@@ -1098,6 +1117,7 @@ async function clearUnclaimedReconcileMarkers(): Promise<void> {
 
 export async function loadBacklog(): Promise<void> {
   items.length = 0;
+  itemsById.clear();
   try {
     const raw = await readFile(BACKLOG_FILE(), 'utf-8');
     const parsed: unknown = JSON.parse(raw);
@@ -1106,6 +1126,7 @@ export async function loadBacklog(): Promise<void> {
       const normalized = normalizeStoredItem(entry);
       if (normalized) {
         items.push(normalized);
+        itemsById.set(normalized.id, normalized);
       }
     }
     console.log(`[backlog] loaded ${items.length} items from disk`);
@@ -1391,6 +1412,7 @@ export async function createBacklogItem(
     await assertAllowedSlotsBelongToProject(item);
     if (item.status === 'ready') await assertBacklogSpecReady(item);
     items.push(item);
+    itemsById.set(item.id, item);
     schedulePersist('create');
     broadcastBacklog();
     return { item: publicBacklogItem(item) };
@@ -1398,7 +1420,7 @@ export async function createBacklogItem(
 }
 
 function getItem(itemId: string): BacklogItem {
-  const item = items.find((candidate) => candidate.id === itemId);
+  const item = itemsById.get(itemId);
   if (!item) throw new Error(`Backlog item not found: ${itemId}`);
   return item;
 }
@@ -1739,6 +1761,7 @@ export async function updateBacklogItem(
       restampBacklogRecord(item, originator);
     } catch (err) {
       items[itemIndex] = snapshot;
+      itemsById.set(snapshot.id, snapshot);
       throw err;
     }
     schedulePersist('update');
@@ -1771,6 +1794,7 @@ export async function deleteBacklogItem(itemId: string): Promise<OkResult> {
       throw new Error('Cannot delete backlog item linked to active queue/run');
     }
     items.splice(idx, 1);
+    itemsById.delete(item.id);
     schedulePersist('delete');
     broadcastBacklog();
     return { ok: true };
@@ -1914,35 +1938,70 @@ export async function markBacklogItemNeedsAttention(params: {
   });
 }
 
+function applyBacklogQueueDispatchRefusal(
+  item: BacklogRecord,
+  refusal: PendingBacklogDispatchRefusal,
+): boolean {
+  if (item.status === 'done' || item.status === 'archived') return false;
+  if (item.launchPlan && refusal.launchCandidateId) {
+    if (refusal.launchPlanId && refusal.launchPlanId !== item.launchPlan.id) return false;
+    ensureLaunchPlanState(item);
+    const projection =
+      item.launchPlanState!.candidates.find(
+        (candidate) => candidate.queueItemId === refusal.queueItemId,
+      ) ?? projectionForCandidate(item, refusal.launchCandidateId);
+    if (!projection) return false;
+    if (
+      projection.runId ||
+      (projection.queueItemId && projection.queueItemId !== refusal.queueItemId)
+    ) {
+      return false;
+    }
+    delete projection.queueItemId;
+    projection.status = 'blocked';
+    projection.waitingReason = refusal.reason;
+    if (item.launchPlanState!.baselineQueueItemId === refusal.queueItemId) {
+      delete item.launchPlanState!.baselineQueueItemId;
+    }
+    if (item.queuedQueueItemId === refusal.queueItemId) delete item.queuedQueueItemId;
+    item.lastDispatchError = refusal.reason;
+    rollUpLaunchPlanStatus(item);
+    item.updatedAt = new Date().toISOString();
+    return true;
+  }
+  if (item.runId || (item.queuedQueueItemId && item.queuedQueueItemId !== refusal.queueItemId)) {
+    return false;
+  }
+  item.status = 'needs-attention';
+  item.lastDispatchError = refusal.reason;
+  if (item.queuedQueueItemId === refusal.queueItemId) delete item.queuedQueueItemId;
+  if (item.launchPlanState) {
+    if (item.launchPlanState.baselineQueueItemId === refusal.queueItemId) {
+      delete item.launchPlanState.baselineQueueItemId;
+    }
+    for (const projection of item.launchPlanState.candidates) {
+      if (projection.queueItemId === refusal.queueItemId) {
+        delete projection.queueItemId;
+        projection.status = 'blocked';
+        projection.waitingReason = refusal.reason;
+      }
+    }
+  }
+  item.updatedAt = new Date().toISOString();
+  return true;
+}
+
 /**
  * Propagate a non-retryable queue dispatch refusal (such as AUTH_FORBIDDEN)
  * back to its linked backlog item so Command Center surfaces `needs-attention`
  * and the exact actionable error instead of an endless waiting-list retry.
  */
-export async function markBacklogQueueDispatchFailed(params: {
-  itemId: string;
-  queueItemId: string;
-  reason: string;
-}): Promise<boolean> {
+export async function markBacklogQueueDispatchFailed(
+  refusal: PendingBacklogDispatchRefusal,
+): Promise<boolean> {
   return withBacklogMutation(async () => {
-    const item = items.find((candidate) => candidate.id === params.itemId);
-    if (!item || item.status === 'done' || item.status === 'archived') return false;
-    item.status = 'needs-attention';
-    item.lastDispatchError = params.reason;
-    if (item.queuedQueueItemId === params.queueItemId) delete item.queuedQueueItemId;
-    if (item.launchPlanState) {
-      if (item.launchPlanState.baselineQueueItemId === params.queueItemId) {
-        delete item.launchPlanState.baselineQueueItemId;
-      }
-      for (const projection of item.launchPlanState.candidates) {
-        if (projection.queueItemId === params.queueItemId) {
-          delete projection.queueItemId;
-          projection.status = 'blocked';
-          projection.waitingReason = params.reason;
-        }
-      }
-    }
-    item.updatedAt = new Date().toISOString();
+    const item = itemsById.get(refusal.backlogItemId);
+    if (!item || !applyBacklogQueueDispatchRefusal(item, refusal)) return false;
     await persistNow('dispatch-queue-non-retryable-failure');
     broadcastBacklog();
     return true;
@@ -1971,7 +2030,7 @@ export function assertBacklogItemNativeOwnerForEnqueue(
   itemId: string,
   originator?: WorkOriginator,
 ): void {
-  const item = items.find((candidate) => candidate.id === itemId);
+  const item = itemsById.get(itemId);
   if (!item) return;
   assertBacklogItemNativeOwner(item, originator ?? item.originator);
 }
@@ -1994,7 +2053,15 @@ async function materializeMissingComparisonCandidates(
     (candidate) => candidate.role === 'comparison',
   )) {
     const existingProjection = projectionForCandidate(item, comparison.id);
-    if (existingProjection?.queueItemId || existingProjection?.runId) continue;
+    if (
+      existingProjection?.queueItemId ||
+      existingProjection?.runId ||
+      existingProjection?.status === 'blocked' ||
+      existingProjection?.status === 'failed' ||
+      existingProjection?.status === 'cancelled'
+    ) {
+      continue;
+    }
     const comparisonQueueItem = addItem(
       await buildBacklogQueueParams(
         item,

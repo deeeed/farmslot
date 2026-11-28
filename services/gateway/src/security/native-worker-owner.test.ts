@@ -12,6 +12,10 @@ import { Methods, type Principal, type Run, type RunDecision } from '@farmslot/p
 import '../runtime/mock-pty.test-support.js';
 
 import { resolveAgentTarget, upsertAgentContext } from '../agents/contexts.js';
+import {
+  clearGatewayListenAddressForTests,
+  setGatewayListenAddress,
+} from '../core/listen-address.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { rewriteStatusFile } from '../core/state.js';
 import { decisionResolve } from '../methods/decisions.js';
@@ -461,6 +465,7 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
   const savedTrustProxy = process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;
   process.env.FARMSLOT_HOME = home;
   t.after(() => {
+    clearGatewayListenAddressForTests();
     if (savedHome === undefined) delete process.env.FARMSLOT_HOME;
     else process.env.FARMSLOT_HOME = savedHome;
     if (savedOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
@@ -528,6 +533,7 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
     },
     [],
   );
+  writer.latchActivation();
 
   // Once activated, virtual local-admin is rejected; sole gen-0 admin person is allowed under single-operator-local.
   assert.throws(() => requireNativeProfileOwner('local-admin'), /does not match/);
@@ -547,8 +553,20 @@ test('requireNativeProfileOwner reports actionable mismatch and enforces fail-cl
   assert.equal(resolveNativeOwnerPosture(), 'strict');
   assert.throws(() => requireNativeProfileOwner('arthur'), /does not match/);
 
-  // Non-loopback host and proxy trust strictly fail closed even when single-operator-local is set.
+  // Non-loopback host, unset GATEWAY_HOST on activated gateway (all-interfaces bind), and proxy trust strictly fail closed.
   process.env.FARMSLOT_NATIVE_OWNER_POSTURE = 'single-operator-local';
+  delete process.env.GATEWAY_HOST;
+  assert.throws(() => requireNativeProfileOwner('arthur'), /does not match/);
+  assert.equal(ownsLocalNativeProfile('arthur'), false);
+  // Mirrors services/gateway/src/index.ts passing host=undefined when activated and GATEWAY_HOST is unset.
+  setGatewayListenAddress(undefined, 7777);
+  assert.throws(() => requireNativeProfileOwner('arthur'), /does not match/);
+  assert.equal(ownsLocalNativeProfile('arthur'), false);
+  // Explicit loopback listener snapshot restores single-operator-local access even if GATEWAY_HOST is unset.
+  setGatewayListenAddress('127.0.0.1', 7777);
+  assert.equal(requireNativeProfileOwner('arthur'), 'arthur');
+  assert.equal(ownsLocalNativeProfile('arthur'), true);
+  clearGatewayListenAddressForTests();
   process.env.GATEWAY_HOST = '0.0.0.0';
   assert.throws(() => requireNativeProfileOwner('arthur'), /does not match/);
   assert.equal(ownsLocalNativeProfile('arthur'), false);
