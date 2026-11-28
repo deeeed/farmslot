@@ -1,1 +1,0 @@
-- Support custom debrief prompt metadata (`source`, `path`), clean-run workflow candidates, `ProjectDebriefConfig`, and execution-template debrief override fields.

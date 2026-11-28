@@ -6,6 +6,18 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.92.3 - 2026-11-28
+
+- Register the `agy` runner alias for `antigravity` and add optional `modelLabels` and `nativeOnly` metadata to `NativeRunnerOption`.
+- Share runner configuration error presentation for clients that read native account profiles.
+- Allow capable nodes to receive trusted native executables on registration and advertise shared account observations.
+- Add `RUNNER_AUTH_REQUIRED` to `PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES` so unauthenticated native runner refusals surface as actionable review launch rejections.
+- Add portable `SkillsSourceOverride` / `SkillsSourceOverrideProvenance` contracts, fail-closed path/ref validators, and optional `skillsSourceOverride` provenance on `ExecutionTemplateReference`, `TemplateProvenance`, `Run`, `RunCreateParams`, and `SlotPrepareParams`.
+- Support custom debrief prompt metadata (`source`, `path`), clean-run workflow candidates, `ProjectDebriefConfig`, and execution-template debrief override fields.
+- Expose the active conversation subscription to clients so they can reconcile pending actions after reconnect.
+- Preserve `observedAt` when persisting and hydrating stored native conversation snapshots so offline saved-age indicators remain accurate after cold restart.
+- Format protocol RPC and skills-source-override test files with Prettier.
+
 ## 0.92.2 - 2026-11-27
 
 - Add the learnings v1 format (ADR-026 Amendment 4): `parseLearnings`, `LEARNINGS_V1_FORMAT`, `decideLearningKind` and `learningConfirmationIsOutside`, also at `@farmslot/protocol/contracts/learnings`. A file opts in with `# Learnings v1`; other files stay free text.
