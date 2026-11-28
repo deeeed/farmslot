@@ -152,6 +152,12 @@ export {
 export { deriveRecipeClaims, type DeriveRecipeClaimsInput } from './evidence/claims.js';
 export { validateRecordedEvidencePackage } from './evidence/package.js';
 export {
+  REQUIRED_RECIPE_V1_PACKAGE_FILES,
+  resolveRecipePackageRoot,
+  resolveRecipePackageRoots,
+  type ResolveRecipePackageRootsOptions,
+} from './evidence/package-roots.js';
+export {
   readRecordedEvidencePackage,
   type RecordedEvidencePackageReadCheck,
   type RecordedEvidencePackageReadIO,
