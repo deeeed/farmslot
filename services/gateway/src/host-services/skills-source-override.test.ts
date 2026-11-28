@@ -574,6 +574,7 @@ test('hardened git flags block crafted fsmonitor, untracked escaping symlinks fa
           ],
         },
         roots: { 'metamask-skills': lockedSourceRoot },
+        receiptPath: path.join(sourceBoundPack, 'receipt.json'),
       },
     },
     projectJson: {
