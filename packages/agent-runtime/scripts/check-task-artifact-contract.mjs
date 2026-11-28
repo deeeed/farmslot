@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -487,6 +488,274 @@ function listArtifactPaths(root) {
   return paths.sort();
 }
 
+const NO_RERUN_DECISION_PATHS = [
+  'artifacts/no-rerun.md',
+  'artifacts/no-rerun.json',
+  'artifacts/no-rerun-decision.md',
+  'artifacts/no-rerun-decision.json',
+  'artifacts/recipe-no-rerun.md',
+  'artifacts/recipe-no-rerun.json',
+];
+
+function resolveCurrentGitHead() {
+  for (const cwd of [taskDir, process.cwd()]) {
+    const result = spawnSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' });
+    const sha = result.status === 0 ? result.stdout.trim().toLowerCase() : '';
+    if (/^[a-f0-9]{40}$/u.test(sha)) return sha;
+  }
+  return null;
+}
+
+function hasExplicitNoRerunDecision() {
+  for (const relPath of NO_RERUN_DECISION_PATHS) {
+    if (!fileExists(relPath)) continue;
+    const text = readText(relPath);
+    if (!text?.trim()) continue;
+    if (!relPath.endsWith('.json')) return true;
+    try {
+      const parsed = JSON.parse(text);
+      if (isRecord(parsed) && Object.keys(parsed).length > 0) return true;
+    } catch {
+      // Malformed JSON does not qualify as a valid no-rerun decision artifact.
+    }
+  }
+  if (fileExists('artifacts/recipe-decision.json')) {
+    const text = readText('artifacts/recipe-decision.json');
+    try {
+      const parsed = JSON.parse(text ?? '');
+      if (
+        isRecord(parsed) &&
+        (parsed.rerun === false || parsed.noRerun === true) &&
+        typeof parsed.reason === 'string' &&
+        parsed.reason.trim().length > 0
+      ) {
+        return true;
+      }
+    } catch {
+      // Malformed recipe-decision.json is already reported by its own validator.
+    }
+  }
+  return false;
+}
+
+function resolveSelectedRecipeRootFromPointer() {
+  if (!fileExists('artifacts/latest-valid-recipe-run.json')) return null;
+  const text = readText('artifacts/latest-valid-recipe-run.json');
+  let pointerValue;
+  try {
+    pointerValue = JSON.parse(text ?? '');
+  } catch {
+    // Malformed latest-valid-recipe-run.json is already reported by validateRecipeDocumentArtifact.
+    return null;
+  }
+  const sanitized = recipeProtocol?.sanitizeLatestValidRecipeRunPointer?.(pointerValue);
+  if (sanitized?.relativeArtifactRoot) {
+    return `artifacts/${sanitized.relativeArtifactRoot}`;
+  }
+  if (
+    isRecord(pointerValue) &&
+    pointerValue.version === 1 &&
+    typeof pointerValue.relativeArtifactRoot === 'string'
+  ) {
+    const normalized = normalizeArtifactPath(
+      `${pointerValue.relativeArtifactRoot}/product-provenance.json`,
+      false,
+    );
+    if (normalized) return path.posix.dirname(normalized);
+  }
+  return null;
+}
+
+function validateEvidenceProvenanceFreshness() {
+  const packageRoot = resolveSelectedRecipeRootFromPointer();
+  if (!packageRoot) return;
+  const provenanceRel = `${packageRoot}/product-provenance.json`;
+  if (!fileExists(provenanceRel)) return;
+  const provenance = readJsonArtifact(provenanceRel, 'recipe-run/product-provenance.json');
+  if (!isRecord(provenance)) return;
+  const field =
+    typeof provenance.git_ref === 'string' && provenance.git_ref.trim()
+      ? 'git_ref'
+      : typeof provenance.sourceSha === 'string' && provenance.sourceSha.trim()
+        ? 'sourceSha'
+        : null;
+  if (!field) return;
+  const recordedSha = provenance[field].trim().toLowerCase();
+  if (!/^[a-f0-9]{7,40}$/u.test(recordedSha)) return;
+  const headSha = resolveCurrentGitHead();
+  if (!headSha) return;
+  const matchesHead =
+    recordedSha.length === 40 ? recordedSha === headSha : headSha.startsWith(recordedSha);
+  if (!matchesHead && !hasExplicitNoRerunDecision()) {
+    issues.push(
+      `stale evidence provenance: ${provenanceRel} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
+    );
+  }
+}
+
+function collectFallbackDeterministicReceipts() {
+  const rootDir = path.join(taskDir, 'artifacts', 'deterministic-checks');
+  if (!existsSync(rootDir)) return [];
+  const receipts = [];
+  for (const relative of listArtifactPaths(rootDir)) {
+    if (!relative.endsWith('.json')) continue;
+    const relPath = `artifacts/deterministic-checks/${relative}`;
+    const text = readText(relPath);
+    if (!text) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // Unparseable deterministic receipt JSON is reported by deterministicChecks.evaluate when contracted.
+      continue;
+    }
+    if (
+      isRecord(parsed) &&
+      parsed.schemaVersion === 1 &&
+      typeof parsed.logPath === 'string' &&
+      parsed.logPath.startsWith('artifacts/deterministic-checks/')
+    ) {
+      receipts.push({
+        reference: typeof parsed.reference === 'string' ? parsed.reference : 'deterministic-check',
+        command: typeof parsed.command === 'string' ? parsed.command : '',
+        logPath: parsed.logPath,
+      });
+    }
+  }
+  return receipts;
+}
+
+function extractDeterministicLogCount(logText) {
+  let summaryMatch = null;
+  for (const match of logText.matchAll(
+    /^\[[^\]]+\]\s+summary\s+steps=(\d+)\s+ok=(\d+)\s+failed=(\d+)\b/gm,
+  )) {
+    summaryMatch = match;
+  }
+  if (summaryMatch) {
+    const total = Number(summaryMatch[1]);
+    const ok = Number(summaryMatch[2]);
+    if (total > 0) return { ok, total };
+  }
+  let ratioMatch = null;
+  for (const match of logText.matchAll(
+    /(?<![/\w.-])(\d+)\s*\/\s*(\d+)(?![/\w.-])\s+(?:checks?|steps?)\s+passed\b/gi,
+  )) {
+    ratioMatch = match;
+  }
+  if (ratioMatch) {
+    const ok = Number(ratioMatch[1]);
+    const total = Number(ratioMatch[2]);
+    if (total > 0) return { ok, total };
+  }
+  return null;
+}
+
+const DETERMINISTIC_SECTION_HEADING_RE =
+  /^#{1,6}\s+.*(?:deterministic\s+checks?|ci[:.-]local|local\s+ci|ci\s+parity)\b/i;
+const DETERMINISTIC_LINE_ANCHOR_RE =
+  /(?:ci\.local_check|ci:local|ci-local|\blocal\s+ci\b|\bci\s+parity\b|\bdeterministic[- ]checks?\b)/i;
+const NON_DETERMINISTIC_COUNT_LABEL_RE =
+  /\b(?:unit\s+tests?|tests?|ac(?:s)?|criteria|criterion|recipe(?:\s+(?:steps?|nodes?|coverage))?|coverage|shards?)\b/i;
+
+function lineMatchesDeterministicReceipt(line, receipt) {
+  if (DETERMINISTIC_LINE_ANCHOR_RE.test(line)) return true;
+  const tokens = [
+    receipt.reference,
+    receipt.command,
+    typeof receipt.logPath === 'string' ? path.posix.basename(receipt.logPath) : '',
+  ].filter((token) => typeof token === 'string' && token.trim().length > 0);
+  const lower = line.toLowerCase();
+  return tokens.some((token) => lower.includes(token.toLowerCase()));
+}
+
+function extractCitedCountsFromClause(clause) {
+  const cited = [];
+  for (const match of clause.matchAll(/\bsteps=(\d+)\s+ok=(\d+)\b/gi)) {
+    cited.push({ ok: Number(match[2]), total: Number(match[1]) });
+  }
+  for (const match of clause.matchAll(/(?<![/\w.-])(\d+)\s*\/\s*(\d+)(?![/\w.-])/g)) {
+    const index = match.index ?? 0;
+    const before = clause.slice(Math.max(0, index - 32), index);
+    const after = clause.slice(index + match[0].length, index + match[0].length + 32);
+    const localWindow = `${before} ${after}`;
+    if (
+      NON_DETERMINISTIC_COUNT_LABEL_RE.test(localWindow) &&
+      !DETERMINISTIC_LINE_ANCHOR_RE.test(localWindow)
+    ) {
+      continue;
+    }
+    cited.push({ ok: Number(match[1]), total: Number(match[2]) });
+  }
+  return cited;
+}
+
+function validatePrDescriptionDeterministicCounts(evaluatedChecks) {
+  const prDescRel = 'artifacts/pr-description.md';
+  if (!fileExists(prDescRel)) return;
+  const prDesc = readText(prDescRel);
+  if (!prDesc?.trim()) return;
+
+  const receipts = evaluatedChecks.some(
+    (entry) => typeof entry.logPath === 'string' && entry.logPath,
+  )
+    ? evaluatedChecks.filter((entry) => typeof entry.logPath === 'string' && entry.logPath)
+    : collectFallbackDeterministicReceipts();
+  if (receipts.length === 0) return;
+
+  const lines = prDesc.split(/\r?\n/u);
+  const seenIssues = new Set();
+  for (const receipt of receipts) {
+    if (!receipt.logPath.startsWith('artifacts/deterministic-checks/')) continue;
+    if (!fileExists(receipt.logPath)) continue;
+    const logText = readText(receipt.logPath);
+    if (!logText) continue;
+    const actual = extractDeterministicLogCount(logText);
+    if (!actual) continue;
+
+    let inFence = false;
+    let inDeterministicSection = false;
+    for (const line of lines) {
+      if (/^\s*(?:```|~~~)/u.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      if (/^#{1,6}\s+/u.test(line)) {
+        inDeterministicSection = DETERMINISTIC_SECTION_HEADING_RE.test(line);
+        continue;
+      }
+      const anchored = lineMatchesDeterministicReceipt(line, receipt);
+      if (!anchored && !inDeterministicSection) continue;
+      if (!anchored && NON_DETERMINISTIC_COUNT_LABEL_RE.test(line)) continue;
+
+      const isTableRow = /^\s*\|.*\|\s*$/u.test(line);
+      let clauses;
+      if (isTableRow) {
+        clauses = [line];
+      } else {
+        const parts = line.split(';');
+        const anchoredParts = parts.filter((part) =>
+          lineMatchesDeterministicReceipt(part, receipt),
+        );
+        clauses = anchoredParts.length > 0 ? anchoredParts : parts;
+      }
+      for (const clause of clauses) {
+        for (const cited of extractCitedCountsFromClause(clause)) {
+          if (cited.ok !== actual.ok || cited.total !== actual.total) {
+            const label = receipt.reference || receipt.command || 'deterministic-check';
+            const message = `${prDescRel} cites ${cited.ok}/${cited.total} for ${label}, but ${receipt.logPath} recorded ${actual.ok}/${actual.total}`;
+            if (!seenIssues.has(message)) {
+              seenIssues.add(message);
+              issues.push(message);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 function parseManifest() {
   const relPath = publicationArtifactPath('artifacts/evidence-manifest.json');
   if (!fileExists(relPath)) return null;
@@ -576,6 +845,9 @@ if (!isReviewTerminal && !proofMeasurement) {
     }
   }
   validateRecipeDocumentArtifact();
+  if (terminalCommand !== 'blocked' && terminalCommand !== 'no-change') {
+    validateEvidenceProvenanceFreshness();
+  }
   if (
     hasRecipe &&
     flags.has('--require-recipe-quality-if-recipe') &&
@@ -736,6 +1008,10 @@ if (terminalCommand !== 'blocked') {
       issues.push(`Deterministic checks cannot be validated: ${error.message}`);
     }
   }
+}
+
+if (terminalCommand !== 'blocked' && !isReviewTerminal && !proofMeasurement) {
+  validatePrDescriptionDeterministicCounts(deterministicResults);
 }
 
 // Learnings v1 issues warn and never fail: a finished run is never refused on format.

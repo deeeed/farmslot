@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
 import type { RecordedEvidencePackageInput } from '@farmslot/protocol';
 
-import { readRecordedEvidencePackage, validateRecordedEvidencePackage } from '../src/index.js';
+import {
+  readRecordedEvidencePackage,
+  resolveRecipePackageRoot,
+  resolveRecipePackageRoots,
+  validateRecordedEvidencePackage,
+} from '../src/index.js';
 
 async function fixture(t: TestContext): Promise<string> {
   const root = await mkdtemp(path.join(os.tmpdir(), 'evidence-reader-'));
@@ -152,4 +157,63 @@ test('task-root package consumes its indexed execution rather than unrelated gat
   const prepared = await readRecordedEvidencePackage(root);
   assert.deepEqual(prepared, original);
   assert.equal(validateRecordedEvidencePackage(prepared.input).status, 'valid');
+});
+
+test('package root resolution selects the complete root attempt over alphabetically-earlier nested summary.json', async (t) => {
+  const paths = [
+    'artifacts/latest-valid-recipe-run.json',
+    'artifacts/recipe-runs/attempt-1/.sandbox/sub/summary.json',
+    'artifacts/recipe-runs/attempt-1/artifact-manifest.json',
+    'artifacts/recipe-runs/attempt-1/summary.json',
+    'artifacts/recipe-runs/attempt-1/trace.json',
+  ];
+  assert.deepEqual(resolveRecipePackageRoots(paths), ['artifacts/recipe-runs/attempt-1']);
+  assert.equal(
+    resolveRecipePackageRoot(paths, {
+      latestValidRecipeRun: { version: 1, relativeArtifactRoot: 'recipe-runs/attempt-1' },
+    }),
+    'artifacts/recipe-runs/attempt-1',
+  );
+  // Even when a nested sub-recipe also has the complete triad, the shallower outer root wins.
+  const nestedCompletePaths = [
+    ...paths,
+    'artifacts/recipe-runs/attempt-1/.sandbox/sub/artifact-manifest.json',
+    'artifacts/recipe-runs/attempt-1/.sandbox/sub/trace.json',
+  ];
+  assert.deepEqual(resolveRecipePackageRoots(nestedCompletePaths), [
+    'artifacts/recipe-runs/attempt-1',
+  ]);
+  // Explicit latestValidRecipeRun selects only the pointed sibling attempt.
+  const multiAttemptPaths = [
+    ...paths,
+    'artifacts/recipe-runs/attempt-0/artifact-manifest.json',
+    'artifacts/recipe-runs/attempt-0/summary.json',
+    'artifacts/recipe-runs/attempt-0/trace.json',
+  ];
+  assert.deepEqual(
+    resolveRecipePackageRoots(multiAttemptPaths, {
+      latestValidRecipeRun: { version: 1, relativeArtifactRoot: 'recipe-runs/attempt-1' },
+    }),
+    ['artifacts/recipe-runs/attempt-1'],
+  );
+  // When no complete triad exists anywhere, fall back to the shallowest summary.json root.
+  assert.deepEqual(
+    resolveRecipePackageRoots([
+      'artifacts/recipe-runs/broken/.sandbox/sub/summary.json',
+      'artifacts/recipe-runs/broken/summary.json',
+    ]),
+    ['artifacts/recipe-runs/broken'],
+  );
+
+  // Reading the root attempt with an indexed nested summary.json passes package validation.
+  const root = await fixture(t);
+  await mkdir(path.join(root, '.sandbox', 'sub'), { recursive: true });
+  await writeFile(path.join(root, '.sandbox', 'sub', 'summary.json'), '{"status":"pass"}\n');
+  const manifestPath = path.join(root, 'artifact-manifest.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  manifest.artifacts.push({ path: '.sandbox/sub/summary.json', type: 'json' });
+  await writeFile(manifestPath, `${JSON.stringify(manifest)}\n`);
+  const loaded = await readRecordedEvidencePackage(root);
+  assert.ok(loaded.checks.every((check) => check.status === 'pass'), JSON.stringify(loaded.checks));
+  assert.equal(validateRecordedEvidencePackage(loaded.input).status, 'valid');
 });
