@@ -298,12 +298,28 @@ interface PendingTaskDebrief extends AcceptedTaskDebriefSubject {
   admittedCandidateKeys?: never;
 }
 
+export interface FrozenTaskDebriefPrompt {
+  id: string;
+  sha256: string;
+  source: Exclude<TaskDebriefPromptSource, 'default'>;
+  path: string;
+  text: string;
+}
+
+export interface FrozenTaskDebriefPolicy {
+  askOnClean: boolean;
+  /** Resolved custom `.md` prompt frozen when preparing the accepted debrief; absent for the default prompt. */
+  prompt?: FrozenTaskDebriefPrompt;
+}
+
 interface PreparedTaskDebrief extends AcceptedTaskDebriefSubject {
   debriefId: string;
   status: 'prepared' | 'submitted' | 'settled' | 'stale';
   outcome?: TaskDebrief['outcome']['status'];
   /** Candidate source keys already admitted by the improvement workflow. */
   admittedCandidateKeys?: string[];
+  /** Prompt bytes, provenance and askOnClean frozen at debrief preparation so later config edits cannot drift or strand settlement/curation. */
+  frozenPolicy?: FrozenTaskDebriefPolicy;
 }
 
 /** Write-ahead state for the optional continuation of an accepted worker turn. */

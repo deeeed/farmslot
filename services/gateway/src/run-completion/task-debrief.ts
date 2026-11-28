@@ -6,6 +6,7 @@ import {
   type AgentContext,
   type ArtifactRef,
   Events,
+  type FrozenTaskDebriefPolicy,
   type ManagedTaskDebrief,
   type Run,
   type RunArtifactBundleRef,
@@ -27,9 +28,12 @@ import {
   resolveProjectDebriefPromptOverride,
   scrubDebriefText,
   settleTaskDebrief,
+  TASK_DEBRIEF_PROMPT,
   type TaskDebriefOptions,
+  type TaskDebriefPromptInput,
   type TaskDebriefPromptOverride,
   type TaskDebriefRequest,
+  toFrozenTaskDebriefPrompt,
   validateTaskDebrief,
 } from '../../../../packages/handoff/src/debrief/index.js';
 import { selectAgentContext } from '../agents/contexts.js';
@@ -100,7 +104,23 @@ export function taskDebriefEvidenceBundle(
 
 function readSidecar(run: Run, ref: RunArtifactBundleRef): TaskDebrief | undefined {
   const sidecar = readRunBundleDebrief(runBundleStoreRoot(), run.id, ref.bundleDigest);
-  return sidecar && validateTaskDebrief(JSON.parse(sidecar.bytes.toString('utf8')));
+  if (!sidecar) return undefined;
+  const record = validateTaskDebrief(JSON.parse(sidecar.bytes.toString('utf8')), undefined, {
+    allowUnboundCustomPrompt: true,
+  });
+  const journal = run.taskDebrief;
+  if (
+    journal &&
+    journal.status !== 'preparing' &&
+    journal.bundle.bundleDigest === ref.bundleDigest &&
+    journal.frozenPolicy
+  ) {
+    const expectedSha = journal.frozenPolicy.prompt?.sha256 ?? TASK_DEBRIEF_PROMPT.sha256;
+    if (record.prompt.sha256 !== expectedSha) {
+      throw new Error('Debrief sidecar prompt digest disagrees with the frozen accepted policy.');
+    }
+  }
+  return record;
 }
 
 export function readTaskDebriefSidecar(
@@ -184,12 +204,29 @@ async function loadDebriefProjectVars(run: Run): Promise<ProjectVars | null> {
 
 async function retainedRequest(
   run: Run,
-  subject: Pick<ManagedTaskDebrief, 'bundle' | 'manifestDigest' | 'attemptId' | 'reportPath'>,
-): Promise<{ request: TaskDebriefRequest; options: TaskDebriefOptions; askOnClean: boolean }> {
+  subject: Pick<ManagedTaskDebrief, 'bundle' | 'manifestDigest' | 'attemptId' | 'reportPath'> & {
+    frozenPolicy?: FrozenTaskDebriefPolicy;
+  },
+): Promise<{
+  request: TaskDebriefRequest;
+  options: TaskDebriefOptions;
+  askOnClean: boolean;
+  frozenPolicy: FrozenTaskDebriefPolicy;
+}> {
   const ref = resolveRetainedRunBundleRef(run, subject.bundle);
   const bundle = await readRetainedRunBundle(await runBundleStore(), ref, run.id);
-  const projectVars = await loadDebriefProjectVars(run);
-  const policy = resolveTaskDebriefPolicy(run, projectVars);
+  let askOnClean: boolean;
+  let promptInput: TaskDebriefPromptInput | undefined;
+  if (subject.frozenPolicy) {
+    // Reuse the prompt bytes, provenance and askOnClean frozen when the result was accepted.
+    askOnClean = subject.frozenPolicy.askOnClean;
+    promptInput = subject.frozenPolicy.prompt ? { frozen: subject.frozenPolicy.prompt } : undefined;
+  } else {
+    const projectVars = await loadDebriefProjectVars(run);
+    const policy = resolveTaskDebriefPolicy(run, projectVars);
+    askOnClean = policy.askOnClean;
+    promptInput = policy.promptOverride;
+  }
   const files = [...acceptedFiles, ...(subject.reportPath ? [subject.reportPath] : [])];
   const fileDigests = new Map<string, string>();
   const mirroredPaths = new Map<string, string>();
@@ -210,7 +247,7 @@ async function retainedRequest(
   }
   const options: TaskDebriefOptions = {
     scrub: resolveDebriefScrubOptions(),
-    ...(policy.promptOverride ? { prompt: policy.promptOverride } : {}),
+    ...(promptInput ? { prompt: promptInput } : {}),
     retained: {
       runId: run.id,
       attemptId: subject.attemptId,
@@ -226,10 +263,17 @@ async function retainedRequest(
       workspace: run.taskFile ? path.dirname(run.taskFile) : undefined,
     },
   };
+  const request = collectTaskDebrief(bundle.taskDir, options);
+  const frozenPrompt = toFrozenTaskDebriefPrompt(request.resolvedPrompt);
+  const frozenPolicy: FrozenTaskDebriefPolicy = subject.frozenPolicy ?? {
+    askOnClean,
+    ...(frozenPrompt ? { prompt: frozenPrompt } : {}),
+  };
   return {
-    request: collectTaskDebrief(bundle.taskDir, options),
+    request,
     options,
-    askOnClean: policy.askOnClean,
+    askOnClean,
+    frozenPolicy,
   };
 }
 
@@ -279,11 +323,12 @@ export async function prepareDebriefForAcceptedResult(run: Run): Promise<void> {
   if (subject?.status !== 'preparing') return;
   const prior = run.taskDebrief;
   try {
-    const { request } = await retainedRequest(run, subject);
+    const { request, frozenPolicy } = await retainedRequest(run, subject);
     const prepared: PreparedTaskDebrief = {
       ...subject,
       status: 'prepared',
       debriefId: request.requestId,
+      frozenPolicy,
     };
     await commitRunTaskDebrief(
       run.id,
@@ -483,6 +528,7 @@ function continueTaskDebrief(runId: string, recoverRelease: boolean): void {
         ...pending,
         debriefId: preparedInput.request.requestId,
         status: 'prepared',
+        frozenPolicy: preparedInput.frozenPolicy,
       };
       await commitRunTaskDebrief(
         runId,

@@ -25,9 +25,11 @@ import {
   taskGitIdentity,
 } from './evidence.js';
 import {
+  type ResolvedTaskDebriefPrompt,
   resolveTaskDebriefPrompt,
   TASK_DEBRIEF_PROMPT,
-  type TaskDebriefPromptOverride,
+  TASK_DEBRIEF_RESPONSE_CONTRACT,
+  type TaskDebriefPromptInput,
   toTaskDebriefPromptRecord,
 } from './prompt.js';
 
@@ -42,7 +44,7 @@ const CONTRACT = layout.terminalContract.relativePath;
 export interface TaskDebriefOptions {
   retained?: RetainedDebriefEvidence;
   template?: ExecutionTemplateReference;
-  prompt?: TaskDebriefPromptOverride;
+  prompt?: TaskDebriefPromptInput;
   tokens?: RedactionTokens;
   scrub?: ScrubOptions;
 }
@@ -51,6 +53,7 @@ export interface TaskDebriefRequest {
   requestId: string;
   fingerprint: string;
   prompt: string;
+  resolvedPrompt: ResolvedTaskDebriefPrompt;
   record: Omit<
     TaskDebrief,
     'answers' | 'workflowCandidates' | 'friction' | 'outcome' | 'recordDigest'
@@ -344,10 +347,21 @@ export function collectTaskDebrief(
     optionalSkips,
     requestedObservationIds,
   };
-  const prompt = [
-    resolvedPrompt.text,
+  const promptParts = [resolvedPrompt.text];
+  if (resolvedPrompt.source) {
+    promptParts.push('\nResponse contract (required JSON):', TASK_DEBRIEF_RESPONSE_CONTRACT);
+  }
+  promptParts.push(
     '\nQuoted evidence (JSON):',
     JSON.stringify({ requestId: debriefId, observations: requested, coverage }),
-  ].join('\n');
-  return { requestId: debriefId, fingerprint: acceptedResultFingerprint, prompt, record, inputs };
+  );
+  const prompt = promptParts.join('\n');
+  return {
+    requestId: debriefId,
+    fingerprint: acceptedResultFingerprint,
+    prompt,
+    resolvedPrompt,
+    record,
+    inputs,
+  };
 }

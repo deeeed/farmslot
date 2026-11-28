@@ -2,11 +2,12 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
+import { parseProjectDebriefConfig } from '@farmslot/protocol';
+
 import {
   collectTaskDebrief,
   completeTaskDebrief,
   debriefPath,
-  isValidDebriefPromptRelativePath,
   readTaskDebrief,
   renderTaskDebrief,
   resolveDebriefScrubOptions,
@@ -88,6 +89,11 @@ function parseDebriefCliArgs(argv: readonly string[]): ParsedDebriefCliArgs {
       throw new Error(TASK_DEBRIEF_CLI_USAGE);
     }
   }
+  if (command === 'validate' && !bound && (promptFile !== undefined || projectDir !== undefined)) {
+    throw new Error(
+      'handoff debrief validate requires --bound when --prompt-file or --project-dir is supplied.',
+    );
+  }
   return { command, directory, bound, exportFile, promptFile, projectDir };
 }
 
@@ -98,19 +104,8 @@ function readProjectDebriefPromptFile(projectDir: string): string | undefined {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`${configPath}: project config must be a JSON object.`);
   }
-  const debrief = (parsed as { debrief?: unknown }).debrief;
-  if (debrief === undefined) return undefined;
-  if (!debrief || typeof debrief !== 'object' || Array.isArray(debrief)) {
-    throw new Error(`${configPath}: debrief must be an object.`);
-  }
-  const promptFile = (debrief as { prompt_file?: unknown }).prompt_file;
-  if (promptFile === undefined) return undefined;
-  if (!isValidDebriefPromptRelativePath(promptFile)) {
-    throw new Error(
-      `${configPath}: debrief.prompt_file must be a project-relative .md path without traversal.`,
-    );
-  }
-  return promptFile;
+  const debrief = parseProjectDebriefConfig((parsed as { debrief?: unknown }).debrief, configPath);
+  return debrief?.promptFile;
 }
 
 function resolveCliPromptOverride(
@@ -161,7 +156,7 @@ export async function runTaskDebriefCli(argv: readonly string[]): Promise<void> 
     const response = await readResponse();
     const request = collectTaskDebrief(directory, options);
     const record = completeTaskDebrief(request, response, options);
-    writeTaskDebrief(directory, record);
+    writeTaskDebrief(directory, record, debriefPath, request);
     printJson({ path: debriefPath, debriefId: record.debriefId, outcome: record.outcome });
   } else if (command === 'validate') {
     const record = readTaskDebrief(directory, bound ? options : undefined);

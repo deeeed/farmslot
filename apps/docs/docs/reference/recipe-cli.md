@@ -758,9 +758,9 @@ Options:
 Usage: farmslot task debrief validate [options] <task-dir>
 
 Options:
-  --prompt-file <file>  Custom Markdown debrief prompt path
+  --prompt-file <file>  Custom Markdown debrief prompt path (requires --bound)
   --project-dir <dir>   Project pack root for debrief config and confined prompt
-                        resolution
+                        resolution (requires --bound)
   --bound               Verify against the current task evidence
   -h, --help            display help for command
 ```

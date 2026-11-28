@@ -14,9 +14,9 @@ import {
   isReviewMode,
   isRuntimeCapabilityClaimScope,
   isScriptedCommandRuntime,
-  isTaskDebriefPromptRelativePath,
   isValidDomainName,
   normalizeProjectWorkflowDefaults,
+  parseProjectDebriefConfig,
   parseRequiredSkillsConfig,
   parseReviewRuleDeclaration,
   PHYSICAL_DEVICE_SLOT_POLICIES,
@@ -1688,25 +1688,7 @@ export function validateRoadmapConfig(projectJson: RawProjectJson, projectConfig
 }
 
 export function validateDebriefConfig(projectJson: RawProjectJson, projectConfig: string): void {
-  const cfg = projectJson.debrief;
-  if (cfg === undefined) return;
-  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
-    throw new Error(`${projectConfig}: debrief must be an object`);
-  }
-  const unknownKeys = Object.keys(cfg).filter(
-    (key) => key !== 'prompt_file' && key !== 'ask_on_clean',
-  );
-  if (unknownKeys.length > 0) {
-    throw new Error(`${projectConfig}: unknown debrief key(s): ${unknownKeys.join(', ')}`);
-  }
-  if (cfg.prompt_file !== undefined && !isTaskDebriefPromptRelativePath(cfg.prompt_file)) {
-    throw new Error(
-      `${projectConfig}: debrief.prompt_file must be a project-relative .md path without traversal`,
-    );
-  }
-  if (cfg.ask_on_clean !== undefined && typeof cfg.ask_on_clean !== 'boolean') {
-    throw new Error(`${projectConfig}: debrief.ask_on_clean must be a boolean`);
-  }
+  parseProjectDebriefConfig(projectJson.debrief, projectConfig);
 }
 
 export function validateScriptedConfig(projectJson: RawProjectJson, projectConfig: string): void {
@@ -2431,15 +2413,7 @@ export function normalizeRawProjectDebrief(
   raw: RawProjectJson['debrief'],
   projectConfig = 'project.json',
 ): ProjectConfig['debrief'] | undefined {
-  if (raw === undefined) return undefined;
-  validateDebriefConfig({ debrief: raw }, projectConfig);
-  const promptFile = raw.prompt_file;
-  const askOnClean = raw.ask_on_clean;
-  if (promptFile === undefined && askOnClean === undefined) return undefined;
-  return {
-    ...(promptFile !== undefined ? { promptFile } : {}),
-    ...(askOnClean !== undefined ? { askOnClean } : {}),
-  };
+  return parseProjectDebriefConfig(raw, projectConfig);
 }
 
 export function normalizeRawProjectPrepare(

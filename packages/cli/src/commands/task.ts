@@ -177,10 +177,17 @@ export function registerTaskCommand(program: Command): void {
   for (const action of ['prepare', 'finalize', 'validate', 'show']) {
     const operation = debrief.command(action).argument('<task-dir>');
     if (action !== 'show') {
-      operation.option('--prompt-file <file>', 'Custom Markdown debrief prompt path');
+      operation.option(
+        '--prompt-file <file>',
+        action === 'validate'
+          ? 'Custom Markdown debrief prompt path (requires --bound)'
+          : 'Custom Markdown debrief prompt path',
+      );
       operation.option(
         '--project-dir <dir>',
-        'Project pack root for debrief config and confined prompt resolution',
+        action === 'validate'
+          ? 'Project pack root for debrief config and confined prompt resolution (requires --bound)'
+          : 'Project pack root for debrief config and confined prompt resolution',
       );
     }
     if (action === 'validate')

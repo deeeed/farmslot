@@ -14,19 +14,26 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { canonicalRecipeJson } from '@farmslot/protocol';
+
 import {
   collectTaskDebrief,
   completeTaskDebrief,
-  normalizeDebriefPromptMarkdown,
+  normalizeLegacyDefaultDebriefPrompt,
   readTaskDebrief,
   renderTaskDebrief,
   resolveProjectDebriefPromptOverride,
   resolveTaskDebriefPrompt,
   runTaskDebriefCli,
   TASK_DEBRIEF_PROMPT,
+  TASK_DEBRIEF_RESPONSE_CONTRACT,
   validateTaskDebrief,
   writeTaskDebrief,
 } from '../src/index.js';
+
+/** Pre-extraction SHA-256 of the hardcoded INSTRUCTIONS array from commit 71f6f7183f882b6c. */
+const LEGACY_TASK_DEBRIEF_V1_SHA256 =
+  '585863fee99b33ccbc0e099a2c9d2e294997ebf67768363d11f6dc3321eb8df8';
 
 function fixture(t: TestContext): string {
   const directory = mkdtempSync(path.join(tmpdir(), 'task-debrief-'));
@@ -124,15 +131,16 @@ test('keeps observations when the answer is blocked and detects an escaping inpu
   assert.equal(invalid.record.identity.binding, 'advisory');
 });
 
-test('loads default debrief prompt from templates/debrief-default.md with backward-compatible digest', () => {
+test('loads default debrief prompt from templates/debrief-default.md with pinned legacy digest', () => {
   const templatePath = fileURLToPath(new URL('../templates/debrief-default.md', import.meta.url));
-  const diskText = normalizeDebriefPromptMarkdown(readFileSync(templatePath, 'utf8'));
+  const diskText = normalizeLegacyDefaultDebriefPrompt(readFileSync(templatePath, 'utf8'));
   const diskSha = createHash('sha256').update(diskText).digest('hex');
   assert.equal(TASK_DEBRIEF_PROMPT.id, 'task-debrief-v1');
-  assert.equal(TASK_DEBRIEF_PROMPT.sha256, diskSha);
+  assert.equal(TASK_DEBRIEF_PROMPT.sha256, LEGACY_TASK_DEBRIEF_V1_SHA256);
+  assert.equal(diskSha, LEGACY_TASK_DEBRIEF_V1_SHA256);
   const resolved = resolveTaskDebriefPrompt();
   assert.equal(resolved.text, diskText);
-  assert.equal(resolved.sha256, TASK_DEBRIEF_PROMPT.sha256);
+  assert.equal(resolved.sha256, LEGACY_TASK_DEBRIEF_V1_SHA256);
   assert.equal(resolved.source, undefined);
 });
 
@@ -146,12 +154,10 @@ test('supports custom project/template .md debrief prompt overrides and rejects 
   });
 
   const customRel = 'templates/debrief-custom.md';
-  const customBody = [
-    '# Custom Project Debrief',
-    'Inspect observations and respond with a task-debrief-v1 JSON object.',
-  ].join('\n');
+  // Include CRLF and trailing newline to prove exact file-byte identity is preserved in prompt.sha256.
+  const customRawBytes = '# Custom Project Debrief\r\nInspect every observation carefully.\r\n';
   mkdirSync(path.join(projectRoot, 'templates'), { recursive: true });
-  writeFileSync(path.join(projectRoot, customRel), `${customBody}\n`, 'utf8');
+  writeFileSync(path.join(projectRoot, customRel), customRawBytes, 'utf8');
   writeFileSync(path.join(outsideDir, 'secret.md'), '# Secret\n', 'utf8');
   symlinkSync(path.join(outsideDir, 'secret.md'), path.join(projectRoot, 'templates/link.md'));
   writeFileSync(path.join(projectRoot, 'templates/empty.md'), '   \n', 'utf8');
@@ -159,12 +165,13 @@ test('supports custom project/template .md debrief prompt overrides and rejects 
 
   const override = { filePath: customRel, rootDir: projectRoot, source: 'project' as const };
   const request = collectTaskDebrief(directory, { prompt: override });
-  const expectedSha = createHash('sha256').update(customBody).digest('hex');
+  const expectedSha = createHash('sha256').update(customRawBytes).digest('hex');
   assert.equal(request.record.prompt.id, 'task-debrief-v1');
   assert.equal(request.record.prompt.sha256, expectedSha);
   assert.equal(request.record.prompt.source, 'project');
   assert.equal(request.record.prompt.path, customRel);
-  assert.ok(request.prompt.startsWith(customBody));
+  assert.ok(request.prompt.startsWith(customRawBytes));
+  assert.ok(request.prompt.includes(TASK_DEBRIEF_RESPONSE_CONTRACT));
 
   const [remark] = request.record.observations;
   const record = completeTaskDebrief(
@@ -186,7 +193,15 @@ test('supports custom project/template .md debrief prompt overrides and rejects 
   assert.equal(record.prompt.source, 'project');
   assert.equal(record.prompt.path, customRel);
 
-  writeTaskDebrief(directory, record);
+  // Without a resolved request or explicit record-integrity opt-in, validateTaskDebrief falls back to the default prompt.
+  assert.throws(() => validateTaskDebrief(record), /Invalid debrief observation or request/);
+  assert.deepEqual(validateTaskDebrief(record, request), record);
+  assert.deepEqual(
+    validateTaskDebrief(record, undefined, { allowUnboundCustomPrompt: true }),
+    record,
+  );
+
+  writeTaskDebrief(directory, record, undefined, request);
   assert.deepEqual(readTaskDebrief(directory), record);
   assert.deepEqual(readTaskDebrief(directory, { prompt: override }), record);
   assert.match(renderTaskDebrief(record), /Worker \(explained\)/);
@@ -194,7 +209,7 @@ test('supports custom project/template .md debrief prompt overrides and rejects 
   // Bound validation against default prompt must reject mismatched prompt SHA-256.
   assert.throws(() => readTaskDebrief(directory, {}), /Invalid debrief observation or request/);
 
-  // Tampering a legacy/default record (no override source) must still fail unbound validation.
+  // Tampering a default record's prompt.sha256 WITH resealed debriefId and recordDigest isolates prompt validation.
   const defaultRequest = collectTaskDebrief(directory);
   const defaultRecord = completeTaskDebrief(defaultRequest, {
     requestId: defaultRequest.requestId,
@@ -207,13 +222,27 @@ test('supports custom project/template .md debrief prompt overrides and rejects 
     ],
     workflowCandidates: [],
   });
+  const { recordDigest: _ignoredDigest, ...defaultBody } = defaultRecord;
+  const tamperedDebriefId = createHash('sha256')
+    .update(
+      canonicalRecipeJson([
+        defaultRecord.identity.acceptedResultFingerprint,
+        defaultRecord.collection.observationDigest,
+        expectedSha,
+      ]),
+    )
+    .digest('hex');
+  const resealedTamperedBody = {
+    ...defaultBody,
+    debriefId: tamperedDebriefId,
+    prompt: { id: 'task-debrief-v1', sha256: expectedSha },
+  };
+  const resealedTamperedDigest = createHash('sha256')
+    .update(canonicalRecipeJson(resealedTamperedBody))
+    .digest('hex');
   assert.throws(
-    () =>
-      validateTaskDebrief({
-        ...defaultRecord,
-        prompt: { id: 'task-debrief-v1', sha256: expectedSha },
-      }),
-    /Invalid debrief/,
+    () => validateTaskDebrief({ ...resealedTamperedBody, recordDigest: resealedTamperedDigest }),
+    /Invalid debrief observation or request identity/,
   );
 
   // Fail-closed path traversal, non-.md, symlink, missing, and empty prompt files.
@@ -370,17 +399,41 @@ test('CLI prepare exposes promptMeta for default and --project-dir overrides', a
   assert.equal(customOut.promptMeta.path, 'templates/custom.md');
   assert.equal(
     customOut.promptMeta.sha256,
-    createHash('sha256').update('Custom CLI prompt').digest('hex'),
+    createHash('sha256').update('Custom CLI prompt\n').digest('hex'),
   );
-  assert.ok(customOut.prompt.startsWith('Custom CLI prompt'));
+  assert.ok(customOut.prompt.startsWith('Custom CLI prompt\n'));
+  assert.ok(customOut.prompt.includes(TASK_DEBRIEF_RESPONSE_CONTRACT));
 
-  writeFileSync(
-    path.join(projectRoot, 'project.json'),
-    JSON.stringify({ name: 'cli-test', debrief: 'invalid' }),
-    'utf8',
+  // validate refuses --prompt-file or --project-dir without --bound.
+  await assert.rejects(
+    () => runTaskDebriefCli(['validate', directory, '--project-dir', projectRoot]),
+    /requires --bound/,
   );
   await assert.rejects(
-    () => runTaskDebriefCli(['prepare', directory, '--project-dir', projectRoot]),
-    /debrief must be an object/,
+    () =>
+      runTaskDebriefCli([
+        'validate',
+        directory,
+        '--prompt-file',
+        path.join(projectRoot, 'templates/custom.md'),
+      ]),
+    /requires --bound/,
   );
+
+  // CLI uses the canonical project debrief config decoder, rejecting invalid ask_on_clean and unknown keys.
+  for (const [debrief, pattern] of [
+    ['invalid', /debrief must be an object/],
+    [{ ask_on_clean: 'yes' }, /debrief\.ask_on_clean must be a boolean/],
+    [{ extra: true }, /unknown debrief key/],
+  ] as const) {
+    writeFileSync(
+      path.join(projectRoot, 'project.json'),
+      JSON.stringify({ name: 'cli-test', debrief }),
+      'utf8',
+    );
+    await assert.rejects(
+      () => runTaskDebriefCli(['prepare', directory, '--project-dir', projectRoot]),
+      pattern,
+    );
+  }
 });

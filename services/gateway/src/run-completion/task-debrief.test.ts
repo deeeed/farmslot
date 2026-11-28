@@ -153,6 +153,7 @@ mock.module('../server.js', {
 
 const {
   continueTaskDebriefAfterRelease,
+  currentTaskDebriefForCuration,
   prepareDebriefForAcceptedResult,
   readTaskDebriefSidecar,
   resolveTaskDebriefPolicy,
@@ -417,11 +418,9 @@ test('clean run settles as no-observations without calling provider when ask_on_
 test('clean run asks worker debrief with custom .md prompt when ask_on_clean is true', async () => {
   const projectDir = mkdtempSync(path.join(tempRoot, 'clean-on-'));
   mkdirSync(path.join(projectDir, 'templates'), { recursive: true });
-  const customPrompt = [
-    '# Clean-Run Friction Debrief',
-    'Even on clean runs, share friction and concrete workflow improvements as task-debrief-v1 JSON.',
-  ].join('\n');
-  writeFileSync(path.join(projectDir, 'templates/debrief-custom.md'), `${customPrompt}\n`, 'utf8');
+  const customPrompt =
+    '# Clean-Run Friction Debrief\nEven on clean runs, share friction and concrete workflow improvements.\n';
+  writeFileSync(path.join(projectDir, 'templates/debrief-custom.md'), customPrompt, 'utf8');
   const expectedSha = createHash('sha256').update(customPrompt).digest('hex');
 
   const { bundleRef } = await seedCleanRun({
@@ -453,6 +452,16 @@ test('clean run asks worker debrief with custom .md prompt when ask_on_clean is 
 
   await prepareDebriefForAcceptedResult(currentRun);
   assert.equal(currentRun.taskDebrief?.status, 'prepared');
+  assert.equal(currentRun.taskDebrief.frozenPolicy?.askOnClean, true);
+  assert.equal(currentRun.taskDebrief.frozenPolicy?.prompt?.sha256, expectedSha);
+
+  // Mutate live config and remove the prompt file after acceptance; frozen policy must preserve settlement and curation.
+  rmSync(path.join(projectDir, 'templates/debrief-custom.md'));
+  currentProjectVars = {
+    ...currentProjectVars!,
+    debrief: { promptFile: 'templates/different.md', askOnClean: false },
+  };
+
   continueTaskDebriefAfterRelease(currentRun.id);
   const settled = await waitForSettled();
 
@@ -462,7 +471,9 @@ test('clean run asks worker debrief with custom .md prompt when ask_on_clean is 
 
   const sidecar = readTaskDebriefSidecar(currentRun, bundleRef);
   assert.ok(sidecar);
-  const verified: TaskDebrief = validateTaskDebrief(sidecar.record);
+  const verified: TaskDebrief = validateTaskDebrief(sidecar.record, undefined, {
+    allowUnboundCustomPrompt: true,
+  });
   assert.equal(verified.outcome.status, 'answered');
   assert.equal(verified.prompt.sha256, expectedSha);
   assert.equal(verified.prompt.source, 'project');
@@ -470,6 +481,11 @@ test('clean run asks worker debrief with custom .md prompt when ask_on_clean is 
   assert.equal(verified.friction, 'Schema lookup required inspecting two files.');
   assert.equal(verified.workflowCandidates.length, 1);
   assert.ok(broadcasts.length >= 1);
+
+  // Curation re-validation reuses the frozen prompt bytes and succeeds even though the live file was deleted.
+  const curated = await currentTaskDebriefForCuration(currentRun);
+  assert.ok(curated);
+  assert.equal(curated.prompt.sha256, expectedSha);
 });
 
 test('template debriefAskOnClean=false overrides project ask_on_clean=true', async () => {

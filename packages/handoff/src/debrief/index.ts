@@ -49,13 +49,26 @@ export {
   CONVENTION_PROJECT_DEBRIEF_PROMPT,
   DEFAULT_DEBRIEF_PROMPT_ID,
   isValidDebriefPromptRelativePath,
-  normalizeDebriefPromptMarkdown,
+  normalizeLegacyDefaultDebriefPrompt,
   type ProjectDebriefPromptLookupOptions,
   type ResolvedTaskDebriefPrompt,
   resolveProjectDebriefPromptOverride,
   resolveTaskDebriefPrompt,
+  TASK_DEBRIEF_RESPONSE_CONTRACT,
+  type TaskDebriefFrozenPromptInput,
+  type TaskDebriefPromptInput,
   type TaskDebriefPromptOverride,
+  toFrozenTaskDebriefPrompt,
 } from './prompt.js';
+
+export interface ValidateTaskDebriefOptions {
+  /**
+   * Explicitly allow record-integrity inspection of custom-prompt debrief records when no
+   * resolved request is supplied. When omitted/false without a request, `validateTaskDebrief`
+   * requires the shipped default prompt digest.
+   */
+  allowUnboundCustomPrompt?: boolean;
+}
 
 type TerminalOutcome = Exclude<TaskDebrief['outcome']['status'], 'answered' | 'partial'>;
 
@@ -214,7 +227,11 @@ export function completeTaskDebrief(
   return seal(request, scrubbed, missing.length ? 'partial' : 'answered');
 }
 
-export function validateTaskDebrief(value: unknown, request?: TaskDebriefRequest): TaskDebrief {
+export function validateTaskDebrief(
+  value: unknown,
+  request?: TaskDebriefRequest,
+  options?: ValidateTaskDebriefOptions,
+): TaskDebrief {
   if (!isTaskDebrief(value)) throw new Error('Invalid debrief record schema.');
   const {
     recordDigest,
@@ -233,12 +250,15 @@ export function validateTaskDebrief(value: unknown, request?: TaskDebriefRequest
   const { recordDigest: _digest, ...record } = value;
   if (recordDigest !== digestDebriefValue(record))
     throw new Error('Invalid debrief record digest.');
-  const isDefaultPrompt = prompt.source === undefined || prompt.source === 'default';
+  const isDefaultPrompt =
+    (prompt.source === undefined || prompt.source === 'default') && prompt.path === undefined;
   const promptValid = request
     ? digestDebriefValue(prompt) === digestDebriefValue(request.record.prompt)
-    : isDefaultPrompt
-      ? prompt.id === TASK_DEBRIEF_PROMPT.id && prompt.sha256 === TASK_DEBRIEF_PROMPT.sha256
-      : Boolean(prompt.path);
+    : options?.allowUnboundCustomPrompt && !isDefaultPrompt
+      ? Boolean(prompt.path)
+      : isDefaultPrompt &&
+        prompt.id === TASK_DEBRIEF_PROMPT.id &&
+        prompt.sha256 === TASK_DEBRIEF_PROMPT.sha256;
   if (
     collection.observationDigest !== digestDebriefValue({ observations, optionalSkips }) ||
     !promptValid ||
@@ -290,15 +310,20 @@ export function readTaskDebrief(
   const value: unknown = JSON.parse(
     readBoundedFile(realpathSync(root), relative, MAX_DEBRIEF_BYTES).toString('utf8'),
   );
-  return validateTaskDebrief(value, options && collectTaskDebrief(root, options));
+  return options
+    ? validateTaskDebrief(value, collectTaskDebrief(root, options))
+    : validateTaskDebrief(value, undefined, { allowUnboundCustomPrompt: true });
 }
 
 export function writeTaskDebrief(
   directory: string,
   value: TaskDebrief,
   relative: string = debriefPath,
+  request?: TaskDebriefRequest,
 ): void {
-  const record = validateTaskDebrief(value);
+  const record = request
+    ? validateTaskDebrief(value, request)
+    : validateTaskDebrief(value, undefined, { allowUnboundCustomPrompt: true });
   const root = realpathSync(directory);
   const target = evidencePath(root, relative);
   const parent = path.dirname(target);
@@ -328,7 +353,7 @@ export function writeTaskDebrief(
 }
 
 export function renderTaskDebrief(value: TaskDebrief): string {
-  const record = validateTaskDebrief(value);
+  const record = validateTaskDebrief(value, undefined, { allowUnboundCustomPrompt: true });
   const lines = [
     '# Task debrief',
     '',

@@ -21,6 +21,7 @@ import type { FlowType, ReviewSelection } from './runs.js';
 import type { ProjectRuntimeCapabilitiesConfig } from './runtime-capabilities.js';
 import type { PoolSlotMode } from './slots.js';
 import type { TaskSchema } from './task.js';
+import { isTaskDebriefPromptRelativePath } from './task-debrief.js';
 
 // ─── Config ───
 
@@ -374,6 +375,38 @@ export interface ProjectDebriefConfig {
   promptFile?: string;
   /** When true, ask the debrief prompt on clean runs with zero checklist observations. */
   askOnClean?: boolean;
+}
+
+export function parseProjectDebriefConfig(
+  raw: unknown,
+  configLabel = 'project.json',
+): ProjectDebriefConfig | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`${configLabel}: debrief must be an object`);
+  }
+  const record = raw as Record<string, unknown>;
+  const unknownKeys = Object.keys(record).filter(
+    (key) => key !== 'prompt_file' && key !== 'ask_on_clean',
+  );
+  if (unknownKeys.length > 0) {
+    throw new Error(`${configLabel}: unknown debrief key(s): ${unknownKeys.join(', ')}`);
+  }
+  const promptFile = record.prompt_file;
+  if (promptFile !== undefined && !isTaskDebriefPromptRelativePath(promptFile)) {
+    throw new Error(
+      `${configLabel}: debrief.prompt_file must be a project-relative .md path without traversal`,
+    );
+  }
+  const askOnClean = record.ask_on_clean;
+  if (askOnClean !== undefined && typeof askOnClean !== 'boolean') {
+    throw new Error(`${configLabel}: debrief.ask_on_clean must be a boolean`);
+  }
+  if (promptFile === undefined && askOnClean === undefined) return undefined;
+  return {
+    ...(promptFile !== undefined ? { promptFile } : {}),
+    ...(askOnClean !== undefined ? { askOnClean } : {}),
+  };
 }
 
 export interface ProjectConfig {
