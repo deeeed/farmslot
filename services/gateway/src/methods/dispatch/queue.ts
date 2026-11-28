@@ -37,7 +37,16 @@ import {
 } from '../../review-workspaces/admission.js';
 import { resolveDirectWorkflowDefaults } from '../../review-workspaces/direct-defaults.js';
 import { configuresReviewSkill } from '../../review-workspaces/skills.js';
-import { resolveStaticReviewOwner } from '../../security/native-worker-owner.js';
+import {
+  assertRunnerTransport,
+  normalizeRunner,
+  runnerRequiresNativeTransport,
+} from '../../runners/registry.js';
+import { getRun } from '../../runs/store.js';
+import {
+  requireNativeProfileOwner,
+  resolveStaticReviewOwner,
+} from '../../security/native-worker-owner.js';
 import { currentSessionOriginator, workAuthorshipNotice } from '../../security/work-originator.js';
 import { captureRunCreationRequest } from '../../sources/creation-request.js';
 import { sourceAuthority, withSourceRequestPlanning } from '../../sources/runtime.js';
@@ -133,6 +142,18 @@ export async function dispatchQueueAdd(
     },
   );
   params = workflowDefaults.params;
+  const normalizedRunner = params.runner ? normalizeRunner(params.runner) : undefined;
+  const explicitTransport =
+    params.transport ?? (params.parentRunId ? getRun(params.parentRunId)?.transport : undefined);
+  if (normalizedRunner && explicitTransport) {
+    assertRunnerTransport(normalizedRunner, explicitTransport);
+  }
+  const effectiveTransport =
+    explicitTransport ?? (runnerRequiresNativeTransport(normalizedRunner) ? 'native' : undefined);
+  if (effectiveTransport === 'native' && !params.reviewWorkspaceTarget) {
+    const originator = currentSessionOriginator();
+    requireNativeProfileOwner(originator.kind === 'principal' ? originator.principalId : undefined);
+  }
   const configuredCatalog = projectUsesExecutionTemplateCatalog(projectVars);
   assertReviewWorkspacePlacement(params);
   const workspaceAdmission = params.reviewWorkspaceTarget

@@ -159,6 +159,7 @@ import { backfillMissingRunLinks } from './run-engine/run-links.js';
 import { initRunMonitor } from './run-engine/run-monitor.js';
 import { scheduledGraphOf } from './run-engine/stack-base.js';
 import { withRunSettlementLane } from './run-lifecycle/broadcast-lanes.js';
+import { runnerRequiresNativeTransport } from './runners/registry.js';
 import { warmRunListVersions } from './runs/list-version.js';
 import { getAllRuns, getRun, loadAllRuns } from './runs/store.js';
 import { assertHostPressureAdmissionEnvValid } from './runtime-capabilities/host-pressure-config.js';
@@ -637,7 +638,9 @@ async function main(): Promise<void> {
         effectiveSafetyTier,
       );
     const creatingPrincipal = authorizeOriginator();
-    if (item.transport === 'native') {
+    const requiresNativeTransport =
+      item.transport === 'native' || runnerRequiresNativeTransport(item.runner);
+    if (requiresNativeTransport) {
       // A delegated static review runs as its stored native owner, not its requester.
       requireNativeProfileOwner(item.delegatedOwnerPrincipalId ?? creatingPrincipal.id);
       if (item.queueKind && item.queueKind !== 'dispatch')
@@ -651,7 +654,7 @@ async function main(): Promise<void> {
       const currentPrincipal = authorizeOriginator();
       if (currentPrincipal.id !== creatingPrincipal.id)
         throw new Error('Queued worker originator changed before creation');
-      if (item.transport === 'native') {
+      if (requiresNativeTransport) {
         requireNativeProfileOwner(item.delegatedOwnerPrincipalId ?? currentPrincipal.id);
       }
       assertPRQueueAdmission(prDispatchSelection);

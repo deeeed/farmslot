@@ -1343,6 +1343,13 @@ export function runnerSupportsTmuxNudges(runnerId?: string | null): boolean {
   return getRunnerDefinition(runnerId).supportsTmuxNudges;
 }
 
+/** True when this runner declares native-only execution and cannot launch in tmux. */
+export function runnerRequiresNativeTransport(runnerId?: string | null): boolean {
+  if (!runnerId) return false;
+  const normalized = normalizeRunner(runnerId);
+  return isKnownRunner(normalized) && getRunnerDefinition(normalized).nativeOnly === true;
+}
+
 /** Native chat and farm workers launch through the runner's native adapter. */
 export function assertRunnerTransport(runner: string, transport: 'tmux' | 'native'): void {
   if (transport === 'native') assertNativeRunner(runner);
