@@ -433,6 +433,9 @@ export async function resolveConfiguredExecutionTemplateForRunSlot(
       `skillsSourceOverride cannot override source-managed execution-template source "${selectedSourceConfig.id}" (sourceId "${selectedSourceConfig.root.sourceId}"); configure an env-backed METAMASK_SKILLS_DIR source or omit skillsSourceOverride.`,
     );
   }
+  if (selectedSourceConfig?.root.env !== 'METAMASK_SKILLS_DIR') {
+    return selected;
+  }
   const portable = toPortableSkillsSourceOverride(runContext.skillsSourceOverride);
   return {
     ...selected,

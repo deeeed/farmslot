@@ -206,6 +206,7 @@ async function runGitStatusPorcelain(cwd: string): Promise<string> {
       'status',
       '--porcelain=v1',
       '-z',
+      '--ignore-submodules=all',
       '--untracked-files=all',
     ],
     {
@@ -458,7 +459,7 @@ async function readBoundedDirNames(
   } finally {
     await handle.close();
   }
-  return names.sort((left, right) => left.localeCompare(right));
+  return names.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
 }
 
 async function readBoundedFile(filePath: string, budget: TreeWalkBudget): Promise<Buffer> {

@@ -149,6 +149,7 @@ function* sourceDirty(root: string): SourceWalk<boolean | undefined> {
     root,
     'status',
     '--porcelain',
+    '--ignore-submodules=all',
     '--',
     '.',
   ];

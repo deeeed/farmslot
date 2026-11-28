@@ -781,7 +781,7 @@ async function readGitDirty(cwd: string): Promise<boolean | undefined> {
     }
   }
   const result = await execFileArgv(
-    ['git', ...HARDENED_GIT_ARGS, ...neutralArgs, '-C', cwd, 'status', '--porcelain'],
+    ['git', ...HARDENED_GIT_ARGS, ...neutralArgs, '-C', cwd, 'status', '--porcelain', '--ignore-submodules=all'],
     { timeout: 10_000, env: ISOLATED_GIT_ENV },
   );
   if (result.exitCode !== 0) return undefined;
