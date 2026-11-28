@@ -48,6 +48,7 @@ import {
   detectNativeAuthFailureDetail,
   formatTerminalDiagnostics,
   NativeRunnerAuthError,
+  RUNNER_AUTH_REQUIRED_CODE,
 } from './auth-error.js';
 import { NATIVE_CHECKPOINT_WAIT_MS, NativeCheckpoints, withinMs } from './checkpoint.js';
 import { NativeConversationJournal, splitNativeText } from './conversation.js';
@@ -1077,6 +1078,9 @@ export class NativeSessionManager {
           resumeAcrossWorkspaces: info.capabilities.resumeAcrossWorkspaces,
         };
       if (info.state === 'starting') info.state = 'idle';
+      delete info.error;
+      delete info.errorCode;
+      delete info.errorUserAction;
       this.persist(record);
       this.scheduleQueuedInput(record);
       return this.snapshot(record);
@@ -1106,7 +1110,18 @@ export class NativeSessionManager {
       let authDetail = detectNativeAuthFailureDetail({ error });
       const isNonAuthAcpError =
         error instanceof AcpRpcError && error.code !== ACP_AUTH_REQUIRED_CODE;
-      if (!authDetail && !isNonAuthAcpError && transport.account.observe) {
+      const hasStructuredNonAuthCode =
+        error instanceof Error &&
+        'code' in error &&
+        typeof (error as { code?: unknown }).code === 'string' &&
+        (error as { code: string }).code.length > 0 &&
+        (error as { code: string }).code !== RUNNER_AUTH_REQUIRED_CODE;
+      if (
+        !authDetail &&
+        !isNonAuthAcpError &&
+        !hasStructuredNonAuthCode &&
+        transport.account.observe
+      ) {
         try {
           const observed = await transport.account.observe({
             cwd: params.cwd,
@@ -1134,7 +1149,10 @@ export class NativeSessionManager {
             detail: authDetail,
             cause: error,
           })
-        : terminalDiagnostic && !baseError.message.includes(terminalDiagnostic)
+        : terminalDiagnostic &&
+            !hasStructuredNonAuthCode &&
+            !(baseError instanceof AcpRpcError) &&
+            !baseError.message.includes(terminalDiagnostic)
           ? new Error(`${baseError.message} (${terminalDiagnostic})`, { cause: error })
           : baseError;
       info.state = 'failed';
@@ -1142,6 +1160,9 @@ export class NativeSessionManager {
       if (finalError instanceof NativeRunnerAuthError) {
         info.errorCode = finalError.code;
         info.errorUserAction = finalError.userAction;
+      } else {
+        delete info.errorCode;
+        delete info.errorUserAction;
       }
       this.append(record, { type: 'error', text: finalError.message });
       throw finalError;
@@ -1559,12 +1580,20 @@ export class NativeSessionManager {
     if (event.type === 'command.submitted' || event.type === 'turn.started')
       record.info.nativeSessionHasInput = true;
     record.events.push(enriched);
-    if (event.type === 'session.started' && event.nativeId)
+    if (event.type === 'session.started' && event.nativeId) {
       record.info.nativeSessionId = event.nativeId;
+      delete record.info.error;
+      delete record.info.errorCode;
+      delete record.info.errorUserAction;
+    }
     if (event.type === 'session.started' && typeof event.data?.sessionPath === 'string')
       record.info.nativeSessionPath = event.data.sessionPath;
-    if (event.type === 'turn.started' && record.info.state !== 'closing')
+    if (event.type === 'turn.started' && record.info.state !== 'closing') {
       record.info.state = 'running';
+      delete record.info.error;
+      delete record.info.errorCode;
+      delete record.info.errorUserAction;
+    }
     if (event.type === 'error' && event.status === 'failed') record.info.state = 'closing';
     if (event.type === 'turn.completed') {
       if (record.info.state !== 'closing') record.info.state = 'idle';

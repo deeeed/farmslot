@@ -259,10 +259,87 @@ done
     caught = error;
   }
 
-  assert.ok(caught instanceof Error);
+  assert.ok(caught instanceof AcpRpcError);
+  assert.equal(caught.code, -32603);
   assert.equal(isNativeRunnerAuthError(caught), false);
   assert.match(caught.message, /Auxiliary tool is not logged in/);
   const snapshot = manager.read('owner-auth-test', sessionId);
   assert.equal(snapshot.session.state, 'failed');
   assert.equal(snapshot.session.errorCode, undefined);
+  assert.equal(snapshot.session.errorUserAction, undefined);
+});
+
+test('NativeSessionManager clears stale errorCode/errorUserAction when a resumed session later succeeds', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'farmslot-clear-stale-auth-'));
+  const stateDir = join(root, 'state');
+  const fakeAgy = join(root, 'agy');
+  const signedInFlag = join(root, 'signed-in');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  writeFileSync(
+    fakeAgy,
+    `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then
+    echo "1.5.12"
+    exit 0
+  fi
+done
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\\([^,}]*\\).*/\\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\\n' "$id"
+      ;;
+    *'"method":"session/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessions":[]}}\\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      if [ -f "${signedInFlag}" ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"conv-1","modes":{"currentModeId":"default","availableModes":[{"id":"default"}]},"models":{"currentModelId":"gemini-4-neon-high","availableModels":[{"modelId":"gemini-4-neon-high"}]},"configOptions":[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"high","name":"High"}]}]}}\\n' "$id"
+      else
+        printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Please sign in"}}\\n' "$id"
+      fi
+      ;;
+    *'"method":"session/set_config_option"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[{"id":"model","category":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"high","name":"High"}]}]}}\\n' "$id"
+      ;;
+    *'"method":"session/set_'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\\n' "$id"
+      ;;
+  esac
+done
+`,
+  );
+  chmodSync(fakeAgy, 0o700);
+
+  const manager = new NativeSessionManager(stateDir, 'macpro');
+  const firstId = randomUUID();
+  await assert.rejects(
+    manager.ensure(
+      'owner-clear',
+      { sessionId: firstId, runner: 'antigravity', model: 'gemini-4-neon-high', cwd: root },
+      undefined,
+      undefined,
+      fakeAgy,
+    ),
+    NativeRunnerAuthError,
+  );
+  assert.equal(manager.read('owner-clear', firstId).session.errorCode, RUNNER_AUTH_REQUIRED_CODE);
+
+  // After signing in, a new session starts cleanly with no stale error metadata.
+  writeFileSync(signedInFlag, '1');
+  const secondId = randomUUID();
+  const started = await manager.ensure(
+    'owner-clear',
+    { sessionId: secondId, runner: 'antigravity', model: 'gemini-4-neon-high', cwd: root },
+    undefined,
+    undefined,
+    fakeAgy,
+  );
+  assert.equal(started.state, 'idle');
+  assert.equal(started.error, undefined);
+  assert.equal(started.errorCode, undefined);
+  assert.equal(started.errorUserAction, undefined);
+  await manager.close('owner-clear', secondId);
 });

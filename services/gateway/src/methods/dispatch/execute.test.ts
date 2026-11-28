@@ -616,4 +616,31 @@ test('resolveDispatchRunnerModelEffort scopes project defaults.<flow>.effort to 
     currentRunEffort: 'low',
   });
   assert.equal(explicitRunEffort.effort, 'low');
+
+  // Empty/unset defaults.<flow>.runner implies claude, so explicit runner='claude' keeps project defaults
+  // while overriding to another runner still drops them.
+  const implicitClaudeDefaults = {
+    defaults: {
+      dev: { runner: '', model: 'sonnet', effort: 'medium' },
+    },
+  };
+  assert.deepEqual(
+    resolveDispatchRunnerModelEffort({
+      paramsRunner: 'claude',
+      defaultFlowKey: 'dev',
+      projectJson: implicitClaudeDefaults,
+    }),
+    { runner: 'claude', model: 'sonnet', effort: 'medium' },
+  );
+  const implicitCrossRunner = resolveDispatchRunnerModelEffort({
+    paramsRunner: 'antigravity',
+    paramsModel: 'gemini-4-neon-high',
+    defaultFlowKey: 'dev',
+    projectJson: implicitClaudeDefaults,
+  });
+  assert.deepEqual(implicitCrossRunner, {
+    runner: 'antigravity',
+    model: 'gemini-4-neon-high',
+    effort: undefined,
+  });
 });

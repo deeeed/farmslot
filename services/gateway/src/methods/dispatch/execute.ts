@@ -2416,9 +2416,8 @@ export function resolveDispatchRunnerModelEffort(
   assertSupportedRunnerSpelling(requestedRunner);
   const runner = normalizeRunner(requestedRunner);
 
-  const normalizedDefaultFlowRunner = defaultFlowRunner ? normalizeRunner(defaultFlowRunner) : null;
-  const runnerMatchesProjectDefault =
-    normalizedDefaultFlowRunner !== null ? runner === normalizedDefaultFlowRunner : !explicitRunner;
+  const effectiveDefaultFlowRunner = normalizeRunner(defaultFlowRunner || 'claude');
+  const runnerMatchesProjectDefault = runner === effectiveDefaultFlowRunner;
 
   const defaultFlowModel =
     defaultFlowKey && runnerMatchesProjectDefault
