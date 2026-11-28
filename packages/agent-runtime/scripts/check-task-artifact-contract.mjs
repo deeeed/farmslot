@@ -660,8 +660,7 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
     .filter(Boolean);
   if (shaFields.length === 0) return;
   const headSha =
-    typeof overrideHeadSha === 'string' &&
-    /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/iu.test(overrideHeadSha)
+    typeof overrideHeadSha === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/iu.test(overrideHeadSha)
       ? overrideHeadSha.toLowerCase()
       : resolveCurrentGitHead();
   if (!headSha) return;

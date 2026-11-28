@@ -857,7 +857,10 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
     const outsideTaskDir = path.join(outsideRepo, 'task-outside');
     const outsideAttemptDir = path.join(outsideTaskDir, 'artifacts', 'recipe-runs', 'attempt-1');
     mkdirSync(outsideAttemptDir, { recursive: true });
-    writeFileSync(path.join(outsideTaskDir, 'artifacts', 'recipe.json'), `${JSON.stringify(recipe)}\n`);
+    writeFileSync(
+      path.join(outsideTaskDir, 'artifacts', 'recipe.json'),
+      `${JSON.stringify(recipe)}\n`,
+    );
     writeFileSync(path.join(outsideAttemptDir, 'recipe.json'), `${JSON.stringify(recipe)}\n`);
     writeFileSync(
       path.join(outsideAttemptDir, 'recipe-resolution.json'),
@@ -871,7 +874,10 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       path.join(outsideAttemptDir, 'summary.json'),
       `${JSON.stringify({ status: 'pass', total: 1, passed: 1, failed: 0, cause_counts: { subject: 0, harness: 0, environment: 0, unknown: 0 } })}\n`,
     );
-    writeFileSync(path.join(outsideAttemptDir, 'trace.json'), '[{"nodeId":"done","action":"end","ok":true}]\n');
+    writeFileSync(
+      path.join(outsideAttemptDir, 'trace.json'),
+      '[{"nodeId":"done","action":"end","ok":true}]\n',
+    );
     writeFileSync(
       path.join(outsideTaskDir, 'artifacts', 'latest-valid-recipe-run.json'),
       `${JSON.stringify({ version: 1, relativeArtifactRoot: 'recipe-runs/attempt-1' })}\n`,
