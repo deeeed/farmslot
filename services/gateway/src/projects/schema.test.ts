@@ -251,6 +251,7 @@ test('project schema accepts debrief prompt_file and ask_on_clean and rejects tr
   assert.equal(validate(project({ prompt_file: '../escape.md' })), false);
   assert.equal(validate(project({ prompt_file: '/etc/debrief.md' })), false);
   assert.equal(validate(project({ prompt_file: 'templates/debrief.txt' })), false);
+  assert.equal(validate(project({ prompt_file: `${'a'.repeat(510)}.md` })), false);
   assert.equal(validate(project({ ask_on_clean: 'true' })), false);
   assert.equal(validate(project({ prompt_file: 'templates/debrief.md', extra: 1 })), false);
 });

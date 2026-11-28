@@ -208,11 +208,10 @@ export function resolveTaskDebriefPrompt(
   input?: TaskDebriefPromptInput,
 ): ResolvedTaskDebriefPrompt {
   if (!input) {
-    const text = loadDefaultPromptText();
     return {
       id: DEFAULT_DEBRIEF_PROMPT_ID,
-      sha256: digestBytes(text),
-      text,
+      sha256: TASK_DEBRIEF_PROMPT.sha256,
+      text: DEFAULT_PROMPT_TEXT,
     };
   }
   if ('frozen' in input) {

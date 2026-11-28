@@ -388,6 +388,7 @@
         "prompt_file": {
           "type": "string",
           "minLength": 1,
+          "maxLength": 512,
           "pattern": "^(?![A-Za-z]:)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^/\\\\\\x00-\\x1f]+(?:/[^/\\\\\\x00-\\x1f]+)*\\.[mM][dD]$",
           "description": "Project-relative Markdown debrief prompt path under projects/<project>/ (for example, 'templates/debrief.md'). Validated fail-closed against path traversal."
         },

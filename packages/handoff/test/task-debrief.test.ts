@@ -200,6 +200,43 @@ test('supports custom project/template .md debrief prompt overrides and rejects 
     validateTaskDebrief(record, undefined, { allowUnboundCustomPrompt: true }),
     record,
   );
+  // Even in explicit record-integrity mode, a non-.md custom prompt.path or a default prompt carrying a path is rejected.
+  const { recordDigest: _customDigest, ...customBody } = record;
+  const nonMdCustomBody = {
+    ...customBody,
+    prompt: { ...record.prompt, path: 'templates/debrief.txt' },
+  };
+  const nonMdCustomDigest = createHash('sha256')
+    .update(canonicalRecipeJson(nonMdCustomBody))
+    .digest('hex');
+  assert.throws(
+    () =>
+      validateTaskDebrief({ ...nonMdCustomBody, recordDigest: nonMdCustomDigest }, undefined, {
+        allowUnboundCustomPrompt: true,
+      }),
+    /Invalid debrief observation or request identity/,
+  );
+  const defaultWithPathBody = {
+    ...customBody,
+    prompt: {
+      id: record.prompt.id,
+      sha256: record.prompt.sha256,
+      source: 'default' as const,
+      path: customRel,
+    },
+  };
+  const defaultWithPathDigest = createHash('sha256')
+    .update(canonicalRecipeJson(defaultWithPathBody))
+    .digest('hex');
+  assert.throws(
+    () =>
+      validateTaskDebrief(
+        { ...defaultWithPathBody, recordDigest: defaultWithPathDigest },
+        undefined,
+        { allowUnboundCustomPrompt: true },
+      ),
+    /Invalid debrief observation or request identity/,
+  );
 
   writeTaskDebrief(directory, record, undefined, request);
   assert.deepEqual(readTaskDebrief(directory), record);
@@ -404,7 +441,7 @@ test('CLI prepare exposes promptMeta for default and --project-dir overrides', a
   assert.ok(customOut.prompt.startsWith('Custom CLI prompt\n'));
   assert.ok(customOut.prompt.includes(TASK_DEBRIEF_RESPONSE_CONTRACT));
 
-  // validate refuses --prompt-file or --project-dir without --bound.
+  // validate refuses --prompt-file or --project-dir without --bound, and rejects flag-like values.
   await assert.rejects(
     () => runTaskDebriefCli(['validate', directory, '--project-dir', projectRoot]),
     /requires --bound/,
@@ -418,6 +455,53 @@ test('CLI prepare exposes promptMeta for default and --project-dir overrides', a
         path.join(projectRoot, 'templates/custom.md'),
       ]),
     /requires --bound/,
+  );
+  await assert.rejects(
+    () => runTaskDebriefCli(['validate', directory, '--prompt-file', '--bound']),
+    /handoff debrief/,
+  );
+  // validate --bound fails closed on missing or mismatched --prompt-file.
+  const customReq = collectTaskDebrief(directory, {
+    prompt: { filePath: 'templates/custom.md', rootDir: projectRoot, source: 'project' },
+  });
+  const sealedCustom = completeTaskDebrief(customReq, {
+    requestId: customReq.requestId,
+    answers: [
+      {
+        observationId: customReq.record.observations[0]!.id,
+        disposition: 'explained',
+        explanation: 'Bound CLI validate check.',
+      },
+    ],
+    workflowCandidates: [],
+  });
+  writeTaskDebrief(directory, sealedCustom, undefined, customReq);
+  writeFileSync(path.join(projectRoot, 'templates/other.md'), 'Different prompt\n', 'utf8');
+  await assert.rejects(
+    () =>
+      runTaskDebriefCli([
+        'validate',
+        directory,
+        '--bound',
+        '--project-dir',
+        projectRoot,
+        '--prompt-file',
+        'templates/other.md',
+      ]),
+    /Invalid debrief observation or request/,
+  );
+  await assert.rejects(
+    () =>
+      runTaskDebriefCli([
+        'validate',
+        directory,
+        '--bound',
+        '--project-dir',
+        projectRoot,
+        '--prompt-file',
+        'templates/missing.md',
+      ]),
+    /ENOENT/,
   );
 
   // CLI uses the canonical project debrief config decoder, rejecting invalid ask_on_clean and unknown keys.

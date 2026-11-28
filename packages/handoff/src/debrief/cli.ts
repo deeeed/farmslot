@@ -69,19 +69,19 @@ function parseDebriefCliArgs(argv: readonly string[]): ParsedDebriefCliArgs {
       bound = true;
     } else if (flag === '--export') {
       const value = rest[i + 1];
-      if (command !== 'show' || !value || exportFile !== undefined)
+      if (command !== 'show' || !value || value.startsWith('-') || exportFile !== undefined)
         throw new Error(TASK_DEBRIEF_CLI_USAGE);
       exportFile = value;
       i += 1;
     } else if (flag === '--prompt-file') {
       const value = rest[i + 1];
-      if (command === 'show' || !value || promptFile !== undefined)
+      if (command === 'show' || !value || value.startsWith('-') || promptFile !== undefined)
         throw new Error(TASK_DEBRIEF_CLI_USAGE);
       promptFile = value;
       i += 1;
     } else if (flag === '--project-dir') {
       const value = rest[i + 1];
-      if (command === 'show' || !value || projectDir !== undefined)
+      if (command === 'show' || !value || value.startsWith('-') || projectDir !== undefined)
         throw new Error(TASK_DEBRIEF_CLI_USAGE);
       projectDir = value;
       i += 1;

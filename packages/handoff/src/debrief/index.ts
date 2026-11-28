@@ -35,6 +35,7 @@ import {
   MAX_DEBRIEF_BYTES,
   readBoundedFile,
 } from './evidence.js';
+import { isValidDebriefPromptRelativePath } from './prompt.js';
 
 export { resolveDebriefScrubOptions } from '../closeout/index.js';
 export {
@@ -250,15 +251,14 @@ export function validateTaskDebrief(
   const { recordDigest: _digest, ...record } = value;
   if (recordDigest !== digestDebriefValue(record))
     throw new Error('Invalid debrief record digest.');
-  const isDefaultPrompt =
-    (prompt.source === undefined || prompt.source === 'default') && prompt.path === undefined;
+  const isDefaultPrompt = prompt.source === undefined || prompt.source === 'default';
   const promptValid = request
     ? digestDebriefValue(prompt) === digestDebriefValue(request.record.prompt)
-    : options?.allowUnboundCustomPrompt && !isDefaultPrompt
-      ? Boolean(prompt.path)
-      : isDefaultPrompt &&
+    : isDefaultPrompt
+      ? prompt.path === undefined &&
         prompt.id === TASK_DEBRIEF_PROMPT.id &&
-        prompt.sha256 === TASK_DEBRIEF_PROMPT.sha256;
+        prompt.sha256 === TASK_DEBRIEF_PROMPT.sha256
+      : Boolean(options?.allowUnboundCustomPrompt) && isValidDebriefPromptRelativePath(prompt.path);
   if (
     collection.observationDigest !== digestDebriefValue({ observations, optionalSkips }) ||
     !promptValid ||
