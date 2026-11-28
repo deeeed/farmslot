@@ -1,4 +1,18 @@
 export { antigravityNativeAdapter } from './antigravity.js';
+export {
+  ACP_AUTH_REQUIRED_CODE,
+  detectNativeAuthFailureDetail,
+  formatRunnerAuthMessage,
+  formatRunnerAuthUserAction,
+  formatRunnerLoginCommand,
+  isNativeRunnerAuthError,
+  type NativeAuthFailureInput,
+  NativeRunnerAuthError,
+  redactAuthDiagnostic,
+  RUNNER_AUTH_REQUIRED_CODE,
+  type RunnerAuthErrorOptions,
+  type RunnerLoginSpec,
+} from './auth-error.js';
 export { NativeSessionClient } from './client.js';
 export { cursorNativeAdapter } from './cursor.js';
 export { grokNativeAdapter } from './grok.js';

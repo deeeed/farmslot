@@ -57,6 +57,7 @@ import { runTaskLibraries } from '../../tasks/pinned-libraries.js';
 import { unwatchContext, watchContext } from '../../tasks/watcher.js';
 import { modelQuestionsForRun, RUNNER_LAUNCH_READY_TIMEOUT_MS } from '../launch-command.js';
 
+import { classifyRunnerAuthRequiredError } from './auth-preflight.js';
 import { waitForNativeHostReady } from './host-wait.js';
 import { routeNativeExecution } from './node.js';
 import { nativeReviewerOwner } from './review-owner.js';
@@ -966,6 +967,12 @@ export async function dispatchNativeWorker(input: {
         }
       }
       await refuseUnsentLaunch(error);
+      const authError = classifyRunnerAuthRequiredError({
+        error,
+        runner: input.runner,
+        node: binding.executionNodeId,
+      });
+      if (authError) throw authError;
       throw new NativeWorkerOperationUncertainError(
         'launch',
         `Native worker launch is unconfirmed: ${(error as Error).message}`,
@@ -1041,10 +1048,25 @@ export async function dispatchNativeWorker(input: {
         checkedSession(snapshot.session, binding);
         const command = snapshot.commands.find((item) => item.commandId === binding.commandId);
         if (command) receipt = command;
-        if (['closed', 'failed'].includes(snapshot.session.state) && !receipt.accepted)
+        if (['closed', 'failed'].includes(snapshot.session.state) && !receipt.accepted) {
+          const authError = classifyRunnerAuthRequiredError({
+            error: snapshot.session.error,
+            stderrTail: snapshot.session.stderrTail,
+            runner: input.runner,
+            node: binding.executionNodeId,
+          });
+          if (authError) throw authError;
           throw new Error('Native worker stopped before accepting its task');
+        }
       }
     } catch (error) {
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        (error as { code?: unknown }).code === 'RUNNER_AUTH_REQUIRED'
+      ) {
+        throw error;
+      }
       throw new NativeWorkerOperationUncertainError(
         'delivery',
         `Native worker task acceptance is unconfirmed: ${(error as Error).message}`,

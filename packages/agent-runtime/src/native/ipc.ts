@@ -14,6 +14,7 @@ import {
 } from '@farmslot/protocol';
 import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
+import { RUNNER_AUTH_REQUIRED_CODE } from './auth-error.js';
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
 import { parseNativeSessionRequester } from './requester.js';
 import {
@@ -478,8 +479,15 @@ export function requestHost<T>(host: HostIdentity, request: HostRequest): Promis
         if (typeof result.error === 'string')
           throw Object.assign(
             new Error(result.error),
-            result.errorCode === 'NOT_FOUND' || result.errorCode === NATIVE_HOST_VERSION_SKEW
-              ? { code: result.errorCode }
+            result.errorCode === 'NOT_FOUND' ||
+              result.errorCode === NATIVE_HOST_VERSION_SKEW ||
+              result.errorCode === RUNNER_AUTH_REQUIRED_CODE
+              ? {
+                  code: result.errorCode,
+                  ...(typeof result.userAction === 'string'
+                    ? { userAction: result.userAction }
+                    : {}),
+                }
               : {},
           );
         resolve(result.value as T);

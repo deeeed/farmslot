@@ -426,6 +426,23 @@ test('observeAntigravityAccount distinguishes missing binary, signed-out, and au
     assert.equal(ok.installed, true);
     assert.equal(ok.version, '1.5.12');
     assert.equal(ok.login, 'authenticated');
+
+    const stderrSignedOut = join(fixture.cwd, 'agy-stderr-signed-out');
+    writeFileSync(
+      stderrSignedOut,
+      `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('1.5.12'); process.exit(0); }
+process.stderr.write('Please sign in to Antigravity\\n');
+process.exit(1);
+`,
+    );
+    chmodSync(stderrSignedOut, 0o700);
+    const immediateAuth = await observeAntigravityAccount({
+      cwd: fixture.cwd,
+      executable: stderrSignedOut,
+    });
+    assert.equal(immediateAuth.installed, true);
+    assert.equal(immediateAuth.login, 'signed-out');
   } finally {
     fixture.cleanup();
   }

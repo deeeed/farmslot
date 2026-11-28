@@ -71,6 +71,7 @@ export class JsonLineProcess {
   private closing = false;
   private failure?: Error;
   private readonly stderr: NativeStderrCapture;
+  private readonly invalidStdout: string[] = [];
   private readonly includeDetachedGroups: boolean;
   private exitCode: number | null = null;
   private exitSignal: string | null = null;
@@ -136,7 +137,15 @@ export class JsonLineProcess {
         }
         message = decoded as Record<string, unknown>;
       } catch (error) {
-        this.fail(new Error('Native runner emitted invalid JSON', { cause: error }));
+        if (line.trim()) {
+          this.invalidStdout.push(this.stderr.redact(line.slice(0, 4096)));
+          if (this.invalidStdout.length > 10) this.invalidStdout.shift();
+        }
+        const failure = Object.assign(
+          new Error('Native runner emitted invalid JSON', { cause: error }),
+          { stdoutLines: [...this.invalidStdout] },
+        );
+        this.fail(failure);
         this.beginStop();
         return;
       }
@@ -355,11 +364,19 @@ export class JsonLineProcess {
     this.child.stderr.destroy();
     try {
       const failure = this.cleanupError ?? this.failure;
-      this.onExit(
-        failure ? new Error(this.stderr.redact(failure.message)) : undefined,
-        !this.cleanupError,
-        { exitCode: this.exitCode, signal: this.exitSignal, stderrTail: this.stderr.snapshot() },
-      );
+      const stderrTail = this.stderr.snapshot();
+      const stdoutLines = [...this.invalidStdout];
+      const redactedFailure = failure
+        ? Object.assign(new Error(this.stderr.redact(failure.message)), {
+            ...(stderrTail.length ? { stderrTail } : {}),
+            ...(stdoutLines.length ? { stdoutLines } : {}),
+          })
+        : undefined;
+      this.onExit(redactedFailure, !this.cleanupError, {
+        exitCode: this.exitCode,
+        signal: this.exitSignal,
+        stderrTail,
+      });
     } catch (error) {
       // The owner could not record completion. Surface that failure to close's caller.
       this.cleanupError = new Error('Native process completion could not be recorded', {

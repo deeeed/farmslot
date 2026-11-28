@@ -11,11 +11,11 @@ import {
   type RunnerSessionUsage,
 } from '@farmslot/protocol';
 import { reviewArtifactDir } from '@farmslot/review-dispatch';
-import { resolveEffectiveDomain } from '@farmslot/slot-config';
+import { resolveEffectiveDomain, resolveRunnerPath } from '@farmslot/slot-config';
 
 import { markAgentContextStatus, upsertAgentContext } from '../agents/contexts.js';
 import { getProjectField, loadProjectVars, loadSlotVars } from '../core/config.js';
-import { execOnSlot } from '../core/exec.js';
+import { execOnSlot, isLocal } from '../core/exec.js';
 import { slotFileExists } from '../core/slot-io.js';
 import { shellQuote } from '../core/tmux.js';
 import { readEvalReviewContribution, recordEvalJudgeResult } from '../evals/judge.js';
@@ -31,6 +31,7 @@ import { probeWorkerSignalForRun } from '../run-engine/run-monitor.js';
 import { stackPrBase } from '../run-engine/stack-base.js';
 import { copyTaskFilesToSlot } from '../run-engine/task-sync.js';
 import { captureSessionAtEnd } from '../run-traces/session-capture.js';
+import { assertNativeRunnerAuthReady } from '../runners/native/auth-preflight.js';
 import { validateNativeRunner } from '../runners/native/manager.js';
 import { nativeReviewerOwner, nativeReviewerResultSchema } from '../runners/native/review-owner.js';
 import { cancelNativeWorkerContext, dispatchNativeWorker } from '../runners/native/worker.js';
@@ -301,6 +302,15 @@ async function runNativeReviewAttempt(
       .find((candidate) => isLiveNativeReviewer(candidate, contextPrefix)) ?? retry;
   const contextId = context?.id ?? `${contextPrefix}-${randomUUID().slice(0, 8)}`;
   const recovering = Boolean(context?.nativeSession);
+  if (!recovering) {
+    await assertNativeRunnerAuthReady({
+      runner,
+      executionNodeId: isLocal(vars.host, vars.machine) ? 'local' : vars.machine,
+      executable: resolveRunnerPath(vars, runner).trim() || undefined,
+      env: vars.machineEnv,
+    });
+    admit();
+  }
   const identity = reviewPRIdentity(original);
   const lineage =
     input.reviewId?.trim() || (input.mode === 'cold' ? artifactScope?.trim() || contextId : null);

@@ -517,7 +517,8 @@ export function reconcileReviewLaunchRejectionForCurrentHead(
       ? rejection.details.currentHeadSha
       : undefined;
   if (!rejection || !headSha) return rejection;
-  if (rejection.code === 'REVIEW_ROUND_LIMIT_REACHED') return rejection;
+  if (rejection.code === 'REVIEW_ROUND_LIMIT_REACHED' || rejection.code === 'RUNNER_AUTH_REQUIRED')
+    return rejection;
   if (
     rejection.code === 'PUBLICATION_REVIEW_LAUNCH_REJECTED' &&
     (!rejectedHeadSha || rejectedHeadSha === headSha)

@@ -22,7 +22,7 @@ import {
   type SubStepRecord,
 } from '@farmslot/protocol';
 import { resolveReviewMode } from '@farmslot/review-dispatch';
-import { resolveEffectiveDomain } from '@farmslot/slot-config';
+import { resolveEffectiveDomain, resolveRunnerPath } from '@farmslot/slot-config';
 
 import {
   markAgentContextStatus,
@@ -82,9 +82,11 @@ import {
   buildLaunchCommand,
   effectiveModelQuestionsForRun,
   modelQuestionsForRun,
+  resolveRunnerEffort,
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
   wrapWorkerShellCommand,
 } from '../../runners/launch-command.js';
+import { assertNativeRunnerAuthReady } from '../../runners/native/auth-preflight.js';
 import {
   assertNativeSlotReplacementOwner,
   dispatchNativeWorker,
@@ -109,6 +111,7 @@ import {
   runnerPaneHasDeferredLaunchBlocker,
   runnerRequiresAccountResolvedModel,
   runnerResolvesPreTaskLaunchBlockers,
+  runnerSupportsEffort,
   sendRunnerPostLaunchPrompt,
   withRunnerPromptMutationBoundary,
   workerDispatchPrompt,
@@ -1239,30 +1242,17 @@ export async function dispatchExecute(
     flowTypeToKey(flowType) ||
     flowTypeToKey(workerHeadingFlowType);
   const selectedApp = dispatchAppFromTask(params.app, taskContent);
-  const requestedRunner =
-    params.runner ||
-    extractField(taskContent, /^\*\*Runner:\*\*\s*`?([^`\n]+)/m) ||
-    (defaultFlowKey ? getProjectField(projectJson, `defaults.${defaultFlowKey}.runner`) : '') ||
-    'claude';
-  assertSupportedRunnerSpelling(requestedRunner);
-  const runner = normalizeRunner(requestedRunner);
-  const rawModel =
-    params.model ||
-    extractField(taskContent, /^\*\*Model:\*\*\s*`?([^`\n]+)/m) ||
-    (defaultFlowKey ? getProjectField(projectJson, `defaults.${defaultFlowKey}.model`) : '') ||
-    runnerDefaultModel(runner);
-  const resolvedStrictModel = resolveStrictAccountDispatchModel(runner, rawModel, {
+  const { runner, model, effort } = resolveDispatchRunnerModelEffort({
+    paramsRunner: params.runner,
+    paramsModel: params.model,
+    paramsEffort: params.effort,
+    taskContent,
+    defaultFlowKey,
+    projectJson,
+    currentRunEffort: currentRun?.effort,
     hasNativeProfile: Boolean(currentRun?.nativeProfile),
     machine: vars.machine,
   });
-  const model =
-    resolvedStrictModel ||
-    (runnerRequiresAccountResolvedModel(runner) ? 'unknown' : DEFAULT_CLAUDE_MODEL);
-  const effort =
-    params.effort ||
-    extractField(taskContent, /^\*\*Effort:\*\*\s*`?([^`\n]+)/m) ||
-    (defaultFlowKey ? getProjectField(projectJson, `defaults.${defaultFlowKey}.effort`) : '') ||
-    currentRun?.effort;
   const scripted = currentRun?.scripted ?? params.scripted;
   const scriptedCommand = scriptedCommandForRunner(runner, scripted, projectJson, vars.projectName);
   assertScriptedRunnerConfig({
@@ -1283,6 +1273,18 @@ export async function dispatchExecute(
     projectVars,
     currentRun?.domain,
   );
+  if (
+    transport === 'native' &&
+    !options.nativeRetainedFrom &&
+    !currentRun?.agentContexts?.some((context) => context.nativeSession)
+  ) {
+    await assertNativeRunnerAuthReady({
+      runner,
+      executionNodeId: isLocal(vars.host, vars.machine) ? 'local' : vars.machine,
+      executable: resolveRunnerPath(vars, runner).trim() || undefined,
+      env: vars.machineEnv,
+    });
+  }
   const taskDirName = resolveProjectTaskDirName(projectJson);
   const workerTaskDir = `${taskDirName}/${flowSubdir}/${taskFolderId}`;
   const priorReviewRun = currentRun?.repeatReviewContext?.priorRunId
@@ -2385,6 +2387,86 @@ export async function dispatchExecute(
   return {
     dispatched: true,
     ...(resumedReviewSession ? {} : { launchCommand: agentLaunch }),
+  };
+}
+
+export interface DispatchRunnerModelEffortInput {
+  paramsRunner?: string | null;
+  paramsModel?: string | null;
+  paramsEffort?: string | null;
+  taskContent?: string;
+  defaultFlowKey?: string | null;
+  projectJson: RawProjectJson;
+  currentRunEffort?: string | null;
+  hasNativeProfile?: boolean;
+  machine?: string;
+}
+
+export interface ResolvedDispatchRunnerModelEffort {
+  runner: string;
+  model: string;
+  effort?: string;
+}
+
+/**
+ * Resolve runner, model, and effort for a dispatch while keeping `project.json`
+ * `defaults.<flow>.model` and `defaults.<flow>.effort` scoped to the matching
+ * default runner (and supported model). Explicit effort overrides from dispatch
+ * params, task headers, or the run record are always preserved so unsupported
+ * explicit efforts remain rejected at launch.
+ */
+export function resolveDispatchRunnerModelEffort(
+  input: DispatchRunnerModelEffortInput,
+): ResolvedDispatchRunnerModelEffort {
+  const taskContent = input.taskContent ?? '';
+  const defaultFlowKey = input.defaultFlowKey || '';
+  const defaultFlowRunner = defaultFlowKey
+    ? getProjectField(input.projectJson, `defaults.${defaultFlowKey}.runner`)
+    : '';
+  const explicitRunner =
+    input.paramsRunner?.trim() || extractField(taskContent, /^\*\*Runner:\*\*\s*`?([^`\n]+)/m);
+  const requestedRunner = explicitRunner || defaultFlowRunner || 'claude';
+  assertSupportedRunnerSpelling(requestedRunner);
+  const runner = normalizeRunner(requestedRunner);
+
+  const normalizedDefaultFlowRunner = defaultFlowRunner ? normalizeRunner(defaultFlowRunner) : null;
+  const runnerMatchesProjectDefault =
+    normalizedDefaultFlowRunner !== null ? runner === normalizedDefaultFlowRunner : !explicitRunner;
+
+  const defaultFlowModel =
+    defaultFlowKey && runnerMatchesProjectDefault
+      ? getProjectField(input.projectJson, `defaults.${defaultFlowKey}.model`)
+      : '';
+  const explicitModel =
+    input.paramsModel?.trim() || extractField(taskContent, /^\*\*Model:\*\*\s*`?([^`\n]+)/m);
+  const rawModel = explicitModel || defaultFlowModel || runnerDefaultModel(runner);
+  const resolvedStrictModel = resolveStrictAccountDispatchModel(runner, rawModel, {
+    hasNativeProfile: Boolean(input.hasNativeProfile),
+    machine: input.machine,
+  });
+  const model =
+    resolvedStrictModel ||
+    (runnerRequiresAccountResolvedModel(runner) ? 'unknown' : DEFAULT_CLAUDE_MODEL);
+
+  const explicitEffort =
+    input.paramsEffort?.trim() ||
+    extractField(taskContent, /^\*\*Effort:\*\*\s*`?([^`\n]+)/m) ||
+    input.currentRunEffort?.trim() ||
+    undefined;
+  const rawDefaultFlowEffort =
+    defaultFlowKey && runnerMatchesProjectDefault
+      ? getProjectField(input.projectJson, `defaults.${defaultFlowKey}.effort`)
+      : '';
+  const inheritedDefaultEffort =
+    rawDefaultFlowEffort &&
+    runnerSupportsEffort(runner, model, resolveRunnerEffort(runner, rawDefaultFlowEffort))
+      ? rawDefaultFlowEffort
+      : undefined;
+
+  return {
+    runner,
+    model,
+    effort: explicitEffort ?? inheritedDefaultEffort,
   };
 }
 

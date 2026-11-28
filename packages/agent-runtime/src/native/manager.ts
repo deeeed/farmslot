@@ -42,6 +42,7 @@ import {
   nativeProfileEnvironment,
   requireNativeProfile,
 } from './account-profiles.js';
+import { detectNativeAuthFailureDetail, NativeRunnerAuthError } from './auth-error.js';
 import { NATIVE_CHECKPOINT_WAIT_MS, NativeCheckpoints, withinMs } from './checkpoint.js';
 import { NativeConversationJournal, splitNativeText } from './conversation.js';
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
@@ -1074,9 +1075,28 @@ export class NativeSessionManager {
       this.scheduleQueuedInput(record);
       return this.snapshot(record);
     } catch (error) {
+      const authDetail = detectNativeAuthFailureDetail({
+        error,
+        stderrTail: record.info.stderrTail,
+      });
+      const finalError = authDetail
+        ? new NativeRunnerAuthError({
+            runner: params.runner,
+            node: this.executionNodeId,
+            login: {
+              binary: transport.binary,
+              loginArgs: transport.account.loginArgs,
+            },
+            detail: authDetail,
+            cause: error,
+          })
+        : error instanceof Error
+          ? error
+          : new Error(String(error));
       info.state = 'failed';
-      this.append(record, { type: 'error', text: (error as Error).message });
-      throw error;
+      info.error = finalError.message;
+      this.append(record, { type: 'error', text: finalError.message });
+      throw finalError;
     }
   }
 
@@ -1535,8 +1555,10 @@ export class NativeSessionManager {
               ? 'process-missing'
               : 'process-exit';
       record.info.state = event.status === 'failed' ? 'failed' : 'closed';
-      if (event.status === 'failed')
-        record.info.error = typeof event.data?.error === 'string' ? event.data.error : event.text;
+      if (event.status === 'failed') {
+        const closedError = typeof event.data?.error === 'string' ? event.data.error : event.text;
+        if (closedError) record.info.error ??= closedError;
+      }
       if (event.status === 'failed')
         record.info.recovery ??= record.info.nativeSessionId
           ? 'Native runner stopped. Explicitly resume the saved identity after verifying its process group is stopped.'

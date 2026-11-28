@@ -20,8 +20,7 @@ import {
   AcpRpcError,
   setAcpConfigOption,
 } from './acp-rpc.js';
-
-const ACP_AUTH_REQUIRED_CODE = -32000;
+import { ACP_AUTH_REQUIRED_CODE, detectNativeAuthFailureDetail } from './auth-error.js';
 
 export function antigravityBinary(environment: NodeJS.ProcessEnv = process.env): string {
   return environment.FARMSLOT_AGY_EXECUTABLE || 'agy';
@@ -146,6 +145,7 @@ export function observeAntigravityAccount(options: NativeAccountProbeOptions) {
     async (context) => {
       let exited = false;
       let cleanupConfirmed = false;
+      let exitStderrTail: string[] = [];
       const child = new AcpRpc(
         context,
         ['acp'],
@@ -160,23 +160,24 @@ export function observeAntigravityAccount(options: NativeAccountProbeOptions) {
             });
           }
         },
-        (_error, stopped) => {
+        (_error, stopped, evidence) => {
           exited = true;
           cleanupConfirmed = stopped;
+          exitStderrTail = evidence.stderrTail ?? [];
         },
       );
       return accountProtocolProbe(
         child,
         async () => {
-          const init = accountObject(
-            await child.request('initialize', {
-              protocolVersion: 1,
-              clientCapabilities: {},
-              clientInfo: { name: 'farmslot-account-status', version: '1' },
-            }),
-          );
-          if (init.protocolVersion !== 1) throw new AccountProbeError('malformed-status');
           try {
+            const init = accountObject(
+              await child.request('initialize', {
+                protocolVersion: 1,
+                clientCapabilities: {},
+                clientInfo: { name: 'farmslot-account-status', version: '1' },
+              }),
+            );
+            if (init.protocolVersion !== 1) throw new AccountProbeError('malformed-status');
             const listed = accountObject(await child.request('session/list', { cwd: context.cwd }));
             if (!Array.isArray(listed.sessions)) throw new AccountProbeError('malformed-status');
             return {
@@ -185,7 +186,10 @@ export function observeAntigravityAccount(options: NativeAccountProbeOptions) {
               identityQuality: 'unavailable',
             };
           } catch (error) {
-            if (error instanceof AcpRpcError && error.code === ACP_AUTH_REQUIRED_CODE) {
+            if (
+              (error instanceof AcpRpcError && error.code === ACP_AUTH_REQUIRED_CODE) ||
+              detectNativeAuthFailureDetail({ error, stderrTail: exitStderrTail })
+            ) {
               return signedOutAccount();
             }
             if (error instanceof AccountProbeError) throw error;

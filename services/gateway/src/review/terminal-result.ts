@@ -15,8 +15,15 @@ export class ReviewerExitedError extends Error {
 export function reviewerExitForNativeSnapshot(
   snapshot: NativeSessionReadResult,
   cause?: unknown,
-): ReviewerExitedError | undefined {
+): ReviewerExitedError | GatewayMethodError | undefined {
   const session = snapshot.session;
+  const authError = classifyRunnerAuthRequiredError({
+    error: session.error ? new Error(session.error, { cause }) : cause,
+    stderrTail: session.stderrTail,
+    runner: session.runner,
+    node: session.executionNodeId,
+  });
+  if (authError) return authError;
   if (
     ['closed', 'failed'].includes(session.state) &&
     (session.processStopped || !session.processPid)
@@ -85,6 +92,8 @@ import path from 'node:path';
 
 import type { NativeSessionReadResult, ReviewAttempt, ReviewStatus } from '@farmslot/protocol';
 
+import { GatewayMethodError } from '../core/method-error.js';
+import { classifyRunnerAuthRequiredError } from '../runners/native/auth-preflight.js';
 import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 import { PromptDeliveryUncertainError } from '../runners/registry.js';
 

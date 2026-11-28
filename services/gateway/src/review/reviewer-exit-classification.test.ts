@@ -3,6 +3,7 @@ import { beforeEach, mock, test } from 'node:test';
 
 import type { AgentContext, NativeSessionReadResult, Run } from '@farmslot/protocol';
 
+import { GatewayMethodError } from '../core/method-error.js';
 import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 
 import {
@@ -46,6 +47,8 @@ mock.module('../runners/native/node.js', {
 });
 const { readNativeWorkerSnapshot, readNativeWorkerCommandError, confirmNativeWorkerStopped } =
   await import('../runners/native/worker-control.js');
+const { publicationReviewLaunchRejectionFromError } =
+  await import('../run-engine/review-launch-gate.js');
 beforeEach(() => {
   const context: AgentContext = {
     id: 'reviewer',
@@ -247,4 +250,33 @@ test('failure diagnostics reject a history cursor that stops advancing', async (
     readNativeWorkerCommandError(current.id, 'review', 'reviewer'),
     /failure history cursor did not advance/,
   );
+});
+
+test('unauthenticated native reviewer exit surfaces RUNNER_AUTH_REQUIRED and login remediation instead of generic terminal signal error', async () => {
+  current.agentContexts![0]!.runner = 'antigravity';
+  current.agentContexts![0]!.nativeSession!.executionNodeId = 'macpro';
+  response.session.runner = 'antigravity';
+  response.session.executionNodeId = 'macpro';
+  response.session.state = 'closed';
+  response.session.processStopped = true;
+  delete response.session.error;
+  response.session.stderrTail = ['Please sign in to Antigravity'];
+
+  const original = new NativeWorkerOperationUncertainError(
+    'launch',
+    'Native worker launch is unconfirmed: ACP request failed (-32000): Please sign in',
+    new Error('ACP request failed (-32000): Please sign in'),
+  );
+  const error = await nativeReviewerFailure(original, read);
+  assert.ok(error instanceof GatewayMethodError);
+  assert.equal(error.code, 'RUNNER_AUTH_REQUIRED');
+  assert.doesNotMatch(error.message, /Native reviewer stopped without a valid terminal signal/);
+  assert.match(error.message, /antigravity on macpro requires authentication/i);
+  assert.match(error.userAction ?? '', /macpro/);
+  assert.match(error.userAction ?? '', /agy acp --login/);
+
+  const rejection = publicationReviewLaunchRejectionFromError(error);
+  assert.ok(rejection);
+  assert.equal(rejection.code, 'RUNNER_AUTH_REQUIRED');
+  assert.equal(rejection.userAction, error.userAction);
 });

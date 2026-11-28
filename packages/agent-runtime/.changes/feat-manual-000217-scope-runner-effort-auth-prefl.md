@@ -1,0 +1,1 @@
+- Classify unauthenticated native runner startup/exit errors as `NativeRunnerAuthError` (`RUNNER_AUTH_REQUIRED`) with runner-registry login commands and persist startup error messages on session snapshots.
