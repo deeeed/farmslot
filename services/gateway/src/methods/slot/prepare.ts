@@ -45,6 +45,11 @@ import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmu
 import { farmCommandRootsForSlot } from '../../fleet/farm-paths.js';
 import { excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { waitForSlotGitIndex } from '../../host-services/parked-work.js';
+import {
+  normalizeSkillsSourceOverrideInput,
+  resolveSkillsSourceOverride,
+  skillsOverrideEnv,
+} from '../../host-services/skills-source-override.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import {
   assertNoOperatorCollision,
@@ -446,8 +451,19 @@ async function slotPrepareInner(
   let lockfilesRewritten: string[] = [];
   const runtimeDir = projectVars?.runtimeDir || '.agent';
   const effectiveDomain = resolveEffectiveDomain(params.domain, vars.domain);
+  const skillsOverrideInput = normalizeSkillsSourceOverrideInput(params);
+  const resolvedSkillsOverride = skillsOverrideInput
+    ? await resolveSkillsSourceOverride(skillsOverrideInput, {
+        baseSkillsDir: vars.machineEnv?.METAMASK_SKILLS_DIR,
+      })
+    : undefined;
+  const skillsEnv = resolvedSkillsOverride ? skillsOverrideEnv(resolvedSkillsOverride) : undefined;
+  const effectiveVars: SlotVars =
+    skillsEnv && Object.keys(skillsEnv).length > 0
+      ? { ...vars, machineEnv: { ...vars.machineEnv, ...skillsEnv } }
+      : vars;
   const applyCommandEnv = (command: string) =>
-    withProjectMachineEnv(command, vars, projectJson, projectVars, effectiveDomain);
+    withProjectMachineEnv(command, effectiveVars, projectJson, projectVars, effectiveDomain);
   const slotIsLocal = isLocal(vars.host, vars.machine);
   const prepareLogDir = slotIsLocal
     ? path.join(vars.remoteRepo, runtimeDir, 'prepare-logs')
@@ -707,7 +723,7 @@ async function slotPrepareInner(
     // current HEAD. prepareRef is the run's work branch (empty when none);
     // prepareDefaultRef lets a probe fall back to the default branch's artifact.
     {
-      vars,
+      vars: effectiveVars,
       projectJson,
       projectVars,
       runtimeDir,
@@ -785,6 +801,7 @@ async function slotPrepareInner(
         signal,
         prepareProfile: profileName(),
         nodeSupportDir: hookSupportDir,
+        ...(skillsEnv ? { env: skillsEnv } : {}),
       });
     if (projectVars) {
       await syncPrepareFixtures(vars, {

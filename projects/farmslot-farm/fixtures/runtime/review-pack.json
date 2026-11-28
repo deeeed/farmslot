@@ -3,7 +3,7 @@
   "id": "farmslot",
   "source": {
     "repository": "deeeed/farmslot",
-    "revision": "sha256:606596d60b3d7747776368e9c10cb2c5e0d329d66fed4ca266a9697bb3715618"
+    "revision": "sha256:cd5dff7893e7258f0935fca0f3adaf85b811581c800e00a696a67d6c41ad4eb4"
   },
   "families": [
     {
@@ -182,7 +182,7 @@
       "rules": [
         {
           "label": "Keep default tests fast and control time",
-          "why": "review of [#1708](https://github.com/deeeed/farmslot/pull/1708) caught a fixed-sleep proof; F382 imports the standing real-timer prohibition after repeated slow and flaky tests."
+          "why": "review of [#1708](https://github.com/deeeed/farmslot/pull/1708) caught a fixed-sleep proof; F382 imports the standing real-timer prohibition after repeated slow and flaky tests; [#2554](https://github.com/deeeed/farmslot/pull/2554) fixed 500 ms wall-clock budgets flaking under load; [#2575](https://github.com/deeeed/farmslot/pull/2575) and [#2576](https://github.com/deeeed/farmslot/pull/2576) raised `<15s` subprocess and FSEvents timeouts in `scripts/tests/` and `scripts/quality/`."
         }
       ]
     },
@@ -223,6 +223,46 @@
         {
           "label": "Restore persistent view choices through the URL",
           "why": "F386's run-detail panels did not update the URL and sharing could not carry the selected options. F341's missing artifact URL state was corrected in [#1794](https://github.com/deeeed/farmslot/pull/1794)."
+        }
+      ]
+    },
+    {
+      "id": "fsr-12",
+      "title": "Bind native-owner and package-hash authority fail-closed",
+      "file": "review-quality.md",
+      "areas": {
+        "paths": {
+          "farmslot": [
+            "**"
+          ]
+        }
+      },
+      "status": "active",
+      "class": "blocking",
+      "rules": [
+        {
+          "label": "Bind native-owner and package-hash authority fail-closed",
+          "why": "[#1260](https://github.com/deeeed/farmslot/pull/1260) bound stored owners to their identity generation (ADR-051 A5); [#1111](https://github.com/deeeed/farmslot/pull/1111) and [#1815](https://github.com/deeeed/farmslot/pull/1815) enforced fail-closed package-hash and head bindings at refresh and publication."
+        }
+      ]
+    },
+    {
+      "id": "fsr-13",
+      "title": "Keep synced multi-copy scripts in verified parity",
+      "file": "review-quality.md",
+      "areas": {
+        "paths": {
+          "farmslot": [
+            "**"
+          ]
+        }
+      },
+      "status": "active",
+      "class": "blocking",
+      "rules": [
+        {
+          "label": "Keep synced multi-copy scripts in verified parity",
+          "why": "[#274](https://github.com/deeeed/farmslot/pull/274) added `single-canonical-worker-scripts.test.mjs` after duplicated worker lifecycle scripts drifted; [#2346](https://github.com/deeeed/farmslot/pull/2346) enforced generated pack parity via `review-pack.mjs --check`."
         }
       ]
     }

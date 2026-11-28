@@ -98,6 +98,13 @@ import { shellQuote } from '../core/tmux.js';
 import { buildFollowUpLineage, isFollowUpFlow } from '../family-observability/context.js';
 import { findFollowUpParentRun } from '../family-observability/state.js';
 import { loadFleetStatus, loadProjectConfig } from '../fleet/state.js';
+import {
+  normalizeSkillsSourceOverrideInput,
+  resolveSkillsSourceOverride,
+  type RunSkillsSourceOverride,
+  skillsOverrideEnv,
+  toPortableSkillsSourceOverride,
+} from '../host-services/skills-source-override.js';
 import { readTriagePolicy } from '../intelligence/triage/policy.js';
 import { admittedFailureSnapshot } from '../intelligence/triage/snapshot.js';
 import type { MachineParkGateRestoreResult } from '../machine-parking/service.js';
@@ -476,6 +483,7 @@ export interface RunCreationPlan {
   qaAfterReview: ReturnType<typeof captureQaAfterReview> | undefined;
   directReviewPublication: ReturnType<typeof captureDirectReviewPublication> | undefined;
   executionTemplateSnapshot: ExecutionTemplateReference | undefined;
+  skillsSourceOverride?: RunSkillsSourceOverride;
   workspaceAdmission: ReviewWorkspaceAdmission | undefined;
   staticReviewOwner: StaticReviewOwner | undefined;
 }
@@ -660,6 +668,20 @@ export async function planRunCreation(
       'Configured execution-template projects require executionTemplateId, not taskTemplate.',
     );
   }
+  const skillsOverrideInput = normalizeSkillsSourceOverrideInput(params);
+  let skillsSourceOverride: RunSkillsSourceOverride | undefined;
+  let loadedSlotVars: Awaited<ReturnType<typeof loadSlotVars>> | undefined;
+  if (skillsOverrideInput) {
+    if (params.slotId) {
+      loadedSlotVars = await loadSlotVars(params.slotId);
+    }
+    skillsSourceOverride = await resolveSkillsSourceOverride(skillsOverrideInput, {
+      baseSkillsDir: loadedSlotVars?.machineEnv?.METAMASK_SKILLS_DIR,
+    });
+  }
+  const skillsOverridePortable = skillsSourceOverride
+    ? toPortableSkillsSourceOverride(skillsSourceOverride)
+    : undefined;
   let executionTemplateSnapshot: Run['executionTemplate'];
   if (
     workspaceAdmission &&
@@ -676,12 +698,12 @@ export async function planRunCreation(
   if (projectConfig?.executionTemplates && params.slotId) {
     const [projectVars, slotVars] = await Promise.all([
       loadProjectVars(params.project),
-      loadSlotVars(params.slotId),
+      loadedSlotVars ? Promise.resolve(loadedSlotVars) : loadSlotVars(params.slotId),
     ]);
     if (!params.mode) {
       throw new Error('Configured execution-template selection requires an explicit run mode.');
     }
-    executionTemplateSnapshot = (
+    const resolvedReference = (
       await resolveConfiguredExecutionTemplateForSlot(projectVars, {
         flow: params.flowType,
         candidateTemplate: params.engineState?.evalExperiment?.candidateTemplate,
@@ -690,8 +712,14 @@ export async function planRunCreation(
         ...(params.domain ? { explicitDomain: params.domain } : {}),
         ...(slotVars.domain ? { slotDomain: slotVars.domain } : {}),
         ...(params.executionTemplateId ? { explicitId: params.executionTemplateId } : {}),
+        ...(skillsSourceOverride
+          ? { env: { ...process.env, ...skillsOverrideEnv(skillsSourceOverride) } }
+          : {}),
       })
     ).reference;
+    executionTemplateSnapshot = skillsOverridePortable
+      ? { ...resolvedReference, skillsSourceOverride: skillsOverridePortable }
+      : resolvedReference;
   }
   assertExpectedExecutionTemplate(executionTemplateSnapshot, options.expectedExecutionTemplate);
 
@@ -928,6 +956,7 @@ export async function planRunCreation(
     qaAfterReview,
     directReviewPublication: directPublication,
     executionTemplateSnapshot,
+    skillsSourceOverride,
     workspaceAdmission,
     staticReviewOwner,
   };
@@ -964,6 +993,7 @@ async function runCreateWithSources(
       reviewQa: plan.reviewQa,
       qaAfterReview: plan.qaAfterReview,
       directReviewPublication: plan.directReviewPublication,
+      ...(plan.skillsSourceOverride ? { skillsSourceOverride: plan.skillsSourceOverride } : {}),
       ...(plan.staticReviewOwner?.requester
         ? { delegatedReviewOwner: plan.staticReviewOwner.ownerId }
         : {}),

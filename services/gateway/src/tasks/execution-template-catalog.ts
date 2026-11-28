@@ -52,6 +52,8 @@ export interface ExecutionTemplateCatalogQuery {
   explicitId?: string;
   /** Include domain-restricted sources and skip flow/platform/domain filters. */
   unfiltered?: boolean;
+  /** Optional per-run environment override (e.g. isolated local Skills checkout). */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface ResolvedConfiguredExecutionTemplate extends SelectedExecutionTemplate {
@@ -74,11 +76,13 @@ function projectPackRoot(projectVars: ProjectVars): string {
 /** Preview, selection and node support resolve the same configured source bindings. */
 export async function configuredExecutionTemplateSources(
   projectVars: ProjectVars,
+  options?: { env?: NodeJS.ProcessEnv },
 ): Promise<ResolvedExecutionTemplateSources> {
   const root = projectPackRoot(projectVars);
   const sources = currentProjectSources() ?? projectVars.sourceContext;
   return resolveConfiguredExecutionTemplateSources(projectVars.projectJson.execution_templates, {
     projectPackRoot: root,
+    ...(options?.env ? { env: options.env } : {}),
     resolveSourceBinding: sources
       ? (selection) => resolveSourceBinding(selection, sources.materialization)
       : undefined,
@@ -87,9 +91,10 @@ export async function configuredExecutionTemplateSources(
 
 async function configuredCatalog(
   projectVars: ProjectVars,
+  options?: { env?: NodeJS.ProcessEnv },
 ): Promise<ResolvedExecutionTemplateSources> {
   const root = projectPackRoot(projectVars);
-  const configured = await configuredExecutionTemplateSources(projectVars);
+  const configured = await configuredExecutionTemplateSources(projectVars, options);
   return {
     sources: [
       projectWorkerTemplateSource(
@@ -283,12 +288,12 @@ export async function configuredExecutionTemplateOptions(
 export async function resolveConfiguredExecutionTemplate(
   projectVars: ProjectVars,
   query: Required<Pick<ExecutionTemplateCatalogQuery, 'flow' | 'runMode'>> &
-    Pick<ExecutionTemplateCatalogQuery, 'platform' | 'domain' | 'explicitId'>,
+    Pick<ExecutionTemplateCatalogQuery, 'platform' | 'domain' | 'explicitId' | 'env'>,
 ): Promise<ResolvedConfiguredExecutionTemplate> {
   if (!projectUsesExecutionTemplateCatalog(projectVars)) {
     throw new Error(`Project "${projectVars.projectName}" has no execution-template catalog.`);
   }
-  const { sources } = await configuredCatalog(projectVars);
+  const { sources } = await configuredCatalog(projectVars, query.env ? { env: query.env } : undefined);
   const selected = selectExecutionTemplate({
     sources,
     flow: executionTemplateCatalogFlow(
@@ -358,6 +363,7 @@ export async function resolveConfiguredExecutionTemplateForSlot(
     slotDomain?: string;
     explicitId?: string;
     candidateTemplate?: EvalCandidateTemplate;
+    env?: NodeJS.ProcessEnv;
   },
 ): Promise<ResolvedSlotExecutionTemplate> {
   const effectiveDomain = resolveEffectiveDomain(query.explicitDomain, query.slotDomain);
@@ -376,6 +382,7 @@ export async function resolveConfiguredExecutionTemplateForSlot(
       runMode: query.runMode,
       ...(effectiveDomain ? { domain: effectiveDomain } : {}),
       ...(query.explicitId ? { explicitId: query.explicitId } : {}),
+      ...(query.env ? { env: query.env } : {}),
     })),
     ...(effectiveDomain ? { effectiveDomain } : {}),
   };

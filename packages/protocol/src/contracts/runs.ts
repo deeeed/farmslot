@@ -3215,6 +3215,8 @@ export interface Run {
   executionTemplateId?: string;
   /** Portable snapshot selected and revalidated by the gateway. */
   executionTemplate?: import('./execution-templates.js').ExecutionTemplateReference;
+  /** Validated per-run local Skills source override (comparison / eval isolation). */
+  skillsSourceOverride?: import('./execution-templates.js').RunSkillsSourceOverride;
   /** Optional accepted-attempt debrief receipt. Its artifact is stored beside the sealed bundle. */
   taskDebrief?: import('./task-debrief.js').ManagedTaskDebrief;
   priorTaskDebriefBundles?: Record<string, RunArtifactBundleRef>;

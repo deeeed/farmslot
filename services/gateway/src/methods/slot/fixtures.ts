@@ -86,6 +86,7 @@ async function runFixtureSyncInline(
   logPath: string,
   timeout: number,
   signal?: AbortSignal,
+  env?: Record<string, string>,
 ): Promise<{ exitCode: number }> {
   await mkdir(path.dirname(logPath), { recursive: true });
   const startedAt = Date.now();
@@ -100,6 +101,7 @@ async function runFixtureSyncInline(
       cwd: farmslotRoot(),
       timeout,
       signal: controller.signal,
+      ...(env && Object.keys(env).length > 0 ? { env } : {}),
     });
     const payload = [
       `[fixture-sync] gateway sync`,
@@ -131,6 +133,8 @@ export async function runFixtureSync(
     prepareProfile?: string;
     /** The slot's selected node-support bundle, rendered as {{node_support_dir}}. */
     nodeSupportDir?: string;
+    /** Optional per-run environment overrides (e.g. isolated local Skills checkout). */
+    env?: Record<string, string>;
   },
 ): Promise<void> {
   const syncCmd = buildFixtureSyncCommand(
@@ -145,7 +149,13 @@ export async function runFixtureSync(
   // The gateway owns sync-fixtures.sh for both local and remote slots; the
   // script transfers files itself. It needs no PTY. A tmux setup timeout must
   // not prevent the sync from starting or masquerade as its command backstop.
-  const syncResult = await runFixtureSyncInline(syncCmd, opts.logPath, timeout, opts.signal);
+  const syncResult = await runFixtureSyncInline(
+    syncCmd,
+    opts.logPath,
+    timeout,
+    opts.signal,
+    opts.env,
+  );
   if (syncResult.exitCode === 0) return;
 
   const message =

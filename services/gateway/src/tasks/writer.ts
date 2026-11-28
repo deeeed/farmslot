@@ -83,6 +83,10 @@ import {
 } from '../family-observability/context.js';
 import { getNode } from '../fleet/machine-registry.js';
 import {
+  skillsOverrideEnv,
+  toPortableSkillsSourceOverride,
+} from '../host-services/skills-source-override.js';
+import {
   buildSmartBranch,
   flowDir as computeFlowDir,
   ticketSlug as computeTicketSlug,
@@ -732,6 +736,7 @@ export async function buildTemplateProvenance(input: {
   templateIsDefault?: boolean;
   templateSelectionSource?: TemplateProvenance['templateSelectionSource'];
   templateSelectionReason?: string;
+  skillsSourceOverride?: TemplateProvenance['skillsSourceOverride'];
   role?: TemplateProvenance['role'];
   source?: TemplateProvenance['source'];
   projectRepoPath?: string;
@@ -757,6 +762,7 @@ export async function buildTemplateProvenance(input: {
     templateSelectionSource: input.templateSelectionSource,
     templateSelectionReason: input.templateSelectionReason,
     contentHash: sha256Text(input.templateContent),
+    ...(input.skillsSourceOverride ? { skillsSourceOverride: input.skillsSourceOverride } : {}),
     projectRepoPath,
     projectRepoHeadSha,
     projectRepoDirty,
@@ -820,6 +826,12 @@ export async function writeTaskFile(
   if (usesConfiguredCatalog && !run.mode) {
     throw new Error('Configured execution-template selection requires an explicit run mode.');
   }
+  const skillsOverridePortable = run.skillsSourceOverride
+    ? toPortableSkillsSourceOverride(run.skillsSourceOverride)
+    : undefined;
+  const skillsCatalogEnv = run.skillsSourceOverride
+    ? { ...process.env, ...skillsOverrideEnv(run.skillsSourceOverride) }
+    : undefined;
   const configuredTemplate = usesConfiguredCatalog
     ? await resolveConfiguredExecutionTemplateForSlot(projectVars, {
         flow: run.flowType,
@@ -829,6 +841,7 @@ export async function writeTaskFile(
         ...(run.domain ? { explicitDomain: run.domain } : {}),
         ...(slotVars.domain ? { slotDomain: slotVars.domain } : {}),
         ...(run.executionTemplateId ? { explicitId: run.executionTemplateId } : {}),
+        ...(skillsCatalogEnv ? { env: skillsCatalogEnv } : {}),
       })
     : undefined;
   const effectiveDomain =
@@ -865,6 +878,7 @@ export async function writeTaskFile(
     templateIsDefault: templateIdentity?.isDefault,
     templateSelectionSource: configuredTemplate.reason === 'explicit' ? 'explicit' : 'default',
     templateSelectionReason: configuredTemplate.reason,
+    ...(skillsOverridePortable ? { skillsSourceOverride: skillsOverridePortable } : {}),
     role: shouldApplyArtifactOnlyTaskPolicy(run) ? 'eval-candidate' : 'worker',
     source: configuredTemplate.entry.sourceKind === 'project' ? 'current-project' : 'external',
     projectRepoPath: path.dirname(configuredTemplate.entry.path),

@@ -351,9 +351,11 @@ export async function taskInit(spec: TaskInitSpec): Promise<TaskInitResult> {
       );
     taskMarkdown = applyArtifactOnlyTaskPolicy(taskMarkdown, spec.artifactOnlyReplay);
   }
+  const skillsSourceOverride = spec.handoff.templateProvenance?.skillsSourceOverride;
   const executionTemplate: HandoffExecutionTemplate = {
     selectionReason: selected.reason,
     ...executionTemplateReference(selected.entry, checklistMarkdown ?? taskMarkdown),
+    ...(skillsSourceOverride ? { skillsSourceOverride } : {}),
   };
   if (
     executionTemplate.firstSubtask === 'derive-acceptance' &&

@@ -113,6 +113,13 @@ export interface SlotPrepareParams {
    */
   domain?: string;
   /**
+   * Optional per-run local Skills source override (path or `{ path?, ref? }`) for eval/comparison
+   * isolation. Inherited from the live run when omitted and validated fail-closed.
+   */
+  skillsSourceOverride?: string | import('../contracts/execution-templates.js').SkillsSourceOverride;
+  /** Optional local Skills git ref shorthand (validated with `skillsSourceOverride`). */
+  skillsRef?: string;
+  /**
    * Named prepare profile from the project's prepare.profiles (ADR-037).
    * Unset → prepare.default → implicit full. Unknown names fail the prepare.
    */

@@ -1,0 +1,1 @@
+- Add `--skills-source-override` and `--skills-ref` flags to `farmslot run create` for per-run local Skills eval/comparison isolation.

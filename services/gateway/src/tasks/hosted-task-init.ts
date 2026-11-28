@@ -43,6 +43,7 @@ import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { taskRuntimeThroughNodeLink } from '../fleet/node-link-process.js';
 import { nodeTaskRuntime } from '../fleet/node-rpc.js';
+import { skillsOverrideEnv } from '../host-services/skills-source-override.js';
 import {
   NodeSupportPendingError,
   resolveRemoteFarmCommand,
@@ -67,8 +68,14 @@ async function hostedTaskRuntime(
   slot: SlotVars,
   action: TaskRuntimeRequest['action'],
   taskPath: string,
+  run?: Run,
 ) {
   assertCleanupCurrent();
+  const skillsEnv = skillsOverrideEnv(run?.skillsSourceOverride);
+  const effectiveSlot =
+    Object.keys(skillsEnv).length > 0
+      ? { ...slot, machineEnv: { ...slot.machineEnv, ...skillsEnv } }
+      : slot;
   const nodeLink = usesNodeLink(slot.machine);
   const node = getNode(slot.machine);
   const supported = nodeLink
@@ -94,7 +101,7 @@ async function hostedTaskRuntime(
       `[hosted-task] Node ${slot.machine} does not advertise task.runtime; using CLI for ${action}.`,
     );
     const command = await hostedTaskCommand(
-      slot,
+      effectiveSlot,
       action === 'init' ? ['internal', 'task-init', taskPath] : ['task', 'verify', taskPath],
       supportDir,
     );
@@ -114,9 +121,10 @@ async function hostedTaskRuntime(
     taskPath,
     supportDir,
     env: {
-      ...machineShellEnv(slot),
+      ...machineShellEnv(effectiveSlot),
       ...(sources ? sourceExecutionEnvironment(sources) : {}),
       ...(action === 'init' ? { FARMSLOT_TASK_SUPPORT_DIR: supportDir } : {}),
+      ...skillsEnv,
     },
   };
   const signal = cleanupSignal();
@@ -231,7 +239,7 @@ export async function initializeHostedTaskOnSlot(
         mode: 0o600,
       },
     ]);
-    const result = await hostedTaskRuntime(slot, 'init', requestPath);
+    const result = await hostedTaskRuntime(slot, 'init', requestPath, run);
     if (result.exitCode !== 0)
       throw new Error(`Node task initialization refused: ${result.stdout || result.stderr}`);
     const envelope: unknown = JSON.parse(result.stdout);
