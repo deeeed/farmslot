@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
+import { CredentialStoreRuntime, CredentialStoreWriter } from '@farmslot/credential-store';
 import { Methods, type Principal, type Run, type RunDecision } from '@farmslot/protocol';
 
 import '../runtime/mock-pty.test-support.js';
 
 import { resolveAgentTarget, upsertAgentContext } from '../agents/contexts.js';
+import { GatewayMethodError } from '../core/method-error.js';
 import { rewriteStatusFile } from '../core/state.js';
 import { decisionResolve } from '../methods/decisions.js';
 import { restartNativeWorkerContexts } from '../runners/native/worker-restart.js';
@@ -21,8 +25,13 @@ import {
   updateRun,
 } from '../runs/store.js';
 
+import { ownsLocalNativeProfile } from './native-owner.js';
 import { assertNativeWorkerRpcAccess } from './native-worker-access.js';
-import { assertNativeRunOwner } from './native-worker-owner.js';
+import {
+  assertNativeRunOwner,
+  requireNativeProfileOwner,
+  resolveNativeOwnerPosture,
+} from './native-worker-owner.js';
 import { runWithSessionOriginator } from './work-originator.js';
 
 const owner: Principal = {
@@ -441,4 +450,167 @@ test('native review bindings preserve a tmux worker and do not grant native work
   } finally {
     updateRun(run.id, { agentContexts: [worker, reviewer] });
   }
+});
+
+test('requireNativeProfileOwner reports actionable mismatch and enforces fail-closed multi-user isolation vs opt-in single-operator local posture', (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'native-owner-posture-'));
+  const savedHome = process.env.FARMSLOT_HOME;
+  const savedOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const savedPosture = process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  const savedHost = process.env.GATEWAY_HOST;
+  const savedTrustProxy = process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;
+  process.env.FARMSLOT_HOME = home;
+  t.after(() => {
+    if (savedHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = savedHome;
+    if (savedOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    else process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = savedOwner;
+    if (savedPosture === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+    else process.env.FARMSLOT_NATIVE_OWNER_POSTURE = savedPosture;
+    if (savedHost === undefined) delete process.env.GATEWAY_HOST;
+    else process.env.GATEWAY_HOST = savedHost;
+    if (savedTrustProxy === undefined) delete process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;
+    else process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS = savedTrustProxy;
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  // Unconfigured owner fails closed with actionable guidance.
+  delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  assert.equal(resolveNativeOwnerPosture(), 'strict');
+  assert.throws(
+    () => requireNativeProfileOwner('arthur'),
+    (err: unknown) =>
+      err instanceof GatewayMethodError &&
+      err.code === 'AUTH_FORBIDDEN' &&
+      /FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID is not configured/.test(err.message),
+  );
+
+  // Solo loopback unactivated store: strict default rejects local-admin; single-operator-local admits only local-admin.
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'farm-automation';
+  process.env.GATEWAY_HOST = '127.0.0.1';
+  delete process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;
+  assert.throws(
+    () => requireNativeProfileOwner('local-admin'),
+    (err: unknown) =>
+      err instanceof GatewayMethodError &&
+      err.code === 'AUTH_FORBIDDEN' &&
+      /current principal 'local-admin' does not match configured native runner owner 'farm-automation'/.test(
+        err.message,
+      ) &&
+      Boolean(err.userAction?.includes('FARMSLOT_NATIVE_OWNER_POSTURE=single-operator-local')),
+  );
+  assert.equal(ownsLocalNativeProfile('local-admin'), false);
+
+  process.env.FARMSLOT_NATIVE_OWNER_POSTURE = 'single-operator-local';
+  assert.equal(resolveNativeOwnerPosture(), 'single-operator-local');
+  assert.equal(requireNativeProfileOwner('local-admin'), 'local-admin');
+  assert.equal(ownsLocalNativeProfile('local-admin'), true);
+  assert.throws(() => requireNativeProfileOwner('stranger'), /AUTH_FORBIDDEN|does not match/);
+  assert.throws(() => requireNativeProfileOwner(undefined), /no authenticated principal/);
+
+  // Activated single-operator loopback store: 1 person admin + configured automation service + node.
+  const runtime = new CredentialStoreRuntime({ FARMSLOT_HOME: home });
+  const writer = new CredentialStoreWriter(runtime);
+  const adminRole = [{ role: 'admin' as const, scope: { kind: 'global' as const } }];
+  writer.createPrincipal(
+    { type: 'service', displayName: 'Automation' },
+    adminRole,
+    'farm-automation',
+  );
+  writer.createPrincipal({ type: 'person', displayName: 'Arthur' }, adminRole, 'arthur');
+  writer.createPrincipal(
+    {
+      type: 'node',
+      displayName: 'Remote node',
+      machine: 'macpro',
+      nativeOwnerPrincipalId: 'farm-automation',
+    },
+    [],
+  );
+
+  // Once activated, virtual local-admin is rejected; sole gen-0 admin person is allowed under single-operator-local.
+  assert.throws(() => requireNativeProfileOwner('local-admin'), /does not match/);
+  assert.equal(ownsLocalNativeProfile('local-admin'), false);
+  assert.equal(requireNativeProfileOwner('arthur'), 'arthur');
+  assert.equal(ownsLocalNativeProfile('arthur'), true);
+  assert.equal(requireNativeProfileOwner('farm-automation'), 'farm-automation');
+
+  // Strict default (or unknown posture value) rejects arthur.
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  assert.throws(
+    () => requireNativeProfileOwner('arthur'),
+    /current principal 'arthur' does not match configured native runner owner 'farm-automation'/,
+  );
+  assert.equal(ownsLocalNativeProfile('arthur'), false);
+  process.env.FARMSLOT_NATIVE_OWNER_POSTURE = 'invalid-value';
+  assert.equal(resolveNativeOwnerPosture(), 'strict');
+  assert.throws(() => requireNativeProfileOwner('arthur'), /does not match/);
+
+  // Non-loopback host and proxy trust strictly fail closed even when single-operator-local is set.
+  process.env.FARMSLOT_NATIVE_OWNER_POSTURE = 'single-operator-local';
+  process.env.GATEWAY_HOST = '0.0.0.0';
+  assert.throws(() => requireNativeProfileOwner('arthur'), /does not match/);
+  assert.equal(ownsLocalNativeProfile('arthur'), false);
+  process.env.GATEWAY_HOST = '127.0.0.1';
+  process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS = '1';
+  assert.throws(() => requireNativeProfileOwner('arthur'), /does not match/);
+  assert.equal(ownsLocalNativeProfile('arthur'), false);
+  delete process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;
+
+  // Extra service principal fails closed.
+  const extraServiceContext = [
+    ...runtime.snapshot().principals,
+    {
+      id: 'ci-bot',
+      subject: { type: 'service' as const, displayName: 'CI Bot' },
+      roles: adminRole,
+    },
+  ];
+  assert.throws(
+    () => requireNativeProfileOwner('arthur', { principals: extraServiceContext }),
+    /does not match/,
+  );
+  assert.equal(ownsLocalNativeProfile('arthur', { principals: extraServiceContext }), false);
+
+  // Non-admin RBAC principal fails closed.
+  const rbacContext = [
+    ...runtime.snapshot().principals,
+    {
+      id: 'ops-viewer',
+      subject: { type: 'person' as const, displayName: 'Viewer' },
+      roles: [{ role: 'operator' as const, scope: { kind: 'global' as const } }],
+    },
+  ];
+  assert.throws(
+    () => requireNativeProfileOwner('arthur', { principals: rbacContext }),
+    /does not match/,
+  );
+
+  // Multi-user deployment (2nd person admin) fails closed; configured owner still succeeds.
+  writer.createPrincipal({ type: 'person', displayName: 'Bob' }, adminRole, 'bob');
+  assert.throws(() => requireNativeProfileOwner('arthur'), /does not match/);
+  assert.throws(() => requireNativeProfileOwner('bob'), /does not match/);
+  assert.equal(ownsLocalNativeProfile('arthur'), false);
+  assert.equal(requireNativeProfileOwner('farm-automation'), 'farm-automation');
+
+  // Reused retired ID (generation > 0) still fails closed even in a single-person topology.
+  const reusedStore = [
+    {
+      id: 'farm-automation',
+      subject: { type: 'service' as const, displayName: 'Automation' },
+      roles: adminRole,
+    },
+    {
+      id: 'arthur',
+      generation: 1,
+      subject: { type: 'person' as const, displayName: 'Arthur' },
+      roles: adminRole,
+    },
+  ];
+  assert.throws(
+    () => requireNativeProfileOwner('arthur', { principals: reusedStore }),
+    /arthur is a replacement identity/,
+  );
+  assert.equal(ownsLocalNativeProfile('arthur', { principals: reusedStore }), false);
 });

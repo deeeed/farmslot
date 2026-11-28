@@ -21,6 +21,7 @@ import { getBacklogRefinementSession, startBacklogRefinement } from '../backlog/
 import { archiveFailedRunsBeforeEnqueue } from '../backlog/standing-rerun.js';
 import {
   archiveBacklogItem,
+  assertBacklogItemNativeOwnerForEnqueue,
   autoDispatchBacklogReady,
   backlogRecordOriginator,
   closeShippedBacklogItem,
@@ -60,9 +61,11 @@ export const backlogEnqueue = async (
   params: BacklogEnqueueParams,
   emit: (event: string, payload: unknown) => void,
 ) => {
+  const originator = currentSessionOriginator();
+  assertBacklogItemNativeOwnerForEnqueue(params.itemId, originator);
   // A multi-PR item's failed runs hold its ticket and slot until archived (ADR-044 Amendment 2).
   const archivedPriorRunIds = await archiveFailedRunsBeforeEnqueue(params.itemId, emit);
-  return enqueueBacklogItem(params, { archivedPriorRunIds }, currentSessionOriginator());
+  return enqueueBacklogItem(params, { archivedPriorRunIds }, originator);
 };
 export const backlogDequeue = (params: BacklogDequeueParams) =>
   dequeueBacklogItem(params, currentSessionOriginator());

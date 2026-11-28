@@ -82,8 +82,13 @@ import {
 } from '../methods/dispatch/ticket-ref.js';
 import { assertCurrentReviewConfiguration } from '../quality/review-config.js';
 import { publishPlanningResources } from '../resources/planning-changes.js';
-import { normalizeRunner, runnerSupportsModel } from '../runners/registry.js';
+import {
+  normalizeRunner,
+  runnerRequiresNativeTransport,
+  runnerSupportsModel,
+} from '../runners/registry.js';
 import { getAllRuns, getRun, persistRunNow, updateRun } from '../runs/store.js';
+import { requireNativeProfileOwner } from '../security/native-worker-owner.js';
 import { isWorkOriginator, type WorkOriginator } from '../security/work-originator.js';
 import {
   normalizeTaskTemplateSelection,
@@ -913,6 +918,7 @@ async function reconcileBacklogLinks(): Promise<boolean> {
   const queueByBacklogId = new Map<string, QueueItem>();
   const queueByCandidate = new Map<string, QueueItem>();
   for (const queueItem of queueItems) {
+    if (queueItem.status === 'cancelled') continue;
     if (queueItem.backlogItemId) queueByBacklogId.set(queueItem.backlogItemId, queueItem);
     if (queueItem.backlogItemId && queueItem.launchPlanId && queueItem.launchCandidateId) {
       queueByCandidate.set(
@@ -1746,7 +1752,9 @@ export async function deleteBacklogItem(itemId: string): Promise<OkResult> {
     const idx = items.findIndex((candidate) => candidate.id === itemId);
     if (idx < 0) throw new Error(`Backlog item not found: ${itemId}`);
     const item = items[idx];
-    const hasQueueLink = getQueueSnapshot().some((queueItem) => queueItem.backlogItemId === itemId);
+    const hasQueueLink = getQueueSnapshot().some(
+      (queueItem) => queueItem.backlogItemId === itemId && queueItem.status !== 'cancelled',
+    );
     const runs = getAllRuns();
     const runById = new Map(runs.map((run) => [run.id, run]));
     const linkedRun = item.runId ? runById.get(item.runId) : undefined;
@@ -1904,6 +1912,68 @@ export async function markBacklogItemNeedsAttention(params: {
     broadcastBacklog();
     return { item: publicBacklogItem(item) };
   });
+}
+
+/**
+ * Propagate a non-retryable queue dispatch refusal (such as AUTH_FORBIDDEN)
+ * back to its linked backlog item so Command Center surfaces `needs-attention`
+ * and the exact actionable error instead of an endless waiting-list retry.
+ */
+export async function markBacklogQueueDispatchFailed(params: {
+  itemId: string;
+  queueItemId: string;
+  reason: string;
+}): Promise<boolean> {
+  return withBacklogMutation(async () => {
+    const item = items.find((candidate) => candidate.id === params.itemId);
+    if (!item || item.status === 'done' || item.status === 'archived') return false;
+    item.status = 'needs-attention';
+    item.lastDispatchError = params.reason;
+    if (item.queuedQueueItemId === params.queueItemId) delete item.queuedQueueItemId;
+    if (item.launchPlanState) {
+      if (item.launchPlanState.baselineQueueItemId === params.queueItemId) {
+        delete item.launchPlanState.baselineQueueItemId;
+      }
+      for (const projection of item.launchPlanState.candidates) {
+        if (projection.queueItemId === params.queueItemId) {
+          delete projection.queueItemId;
+          projection.status = 'blocked';
+          projection.waitingReason = params.reason;
+        }
+      }
+    }
+    item.updatedAt = new Date().toISOString();
+    await persistNow('dispatch-queue-non-retryable-failure');
+    broadcastBacklog();
+    return true;
+  });
+}
+
+function backlogItemRequiresNativeRunner(item: BacklogItem): boolean {
+  if (runnerRequiresNativeTransport(item.runner)) return true;
+  return (
+    item.launchPlan?.candidates.some((candidate) =>
+      runnerRequiresNativeTransport(candidate.runner ?? item.runner),
+    ) ?? false
+  );
+}
+
+export function assertBacklogItemNativeOwner(
+  item: BacklogItem,
+  originator: WorkOriginator | undefined,
+): void {
+  if (!backlogItemRequiresNativeRunner(item)) return;
+  requireNativeProfileOwner(originator?.kind === 'principal' ? originator.principalId : undefined);
+}
+
+/** Fail fast before enqueue side effects (such as archiving prior runs) when native ownership fails. */
+export function assertBacklogItemNativeOwnerForEnqueue(
+  itemId: string,
+  originator?: WorkOriginator,
+): void {
+  const item = items.find((candidate) => candidate.id === itemId);
+  if (!item) return;
+  assertBacklogItemNativeOwner(item, originator ?? item.originator);
 }
 
 function launchCandidateKey(
@@ -2133,6 +2203,8 @@ export async function enqueueBacklogItem(
     const dispatchOriginator =
       options.dispatchOriginator ?? originator ?? requireBacklogOriginator(item);
     try {
+      // Fail fast on native-owner mismatch before mutating or queueing doomed rows.
+      assertBacklogItemNativeOwner(item, dispatchOriginator);
       // Stored legacy live loops stay readable; queueing them needs an operator repair first.
       if (item.reviewSequence) assertReviewSequence(item.reviewSequence, { maxRows: 5 });
       await assertAllowedSlotsBelongToProject(item);
@@ -2275,11 +2347,12 @@ function block(item: BacklogRecord, reason: string): BacklogBlockedItem {
   return { item: publicBacklogItem(item), reason };
 }
 
-async function blockedReasonForReadyItem(item: BacklogItem): Promise<string | null> {
+async function blockedReasonForReadyItem(item: BacklogRecord): Promise<string | null> {
   try {
     if (item.status !== 'ready') return `status is ${item.status}`;
     if (item.queuedQueueItemId || item.runId) return 'already linked to queue/run';
     if (item.workGraphId) return GRAPH_ENQUEUE_ERROR;
+    assertBacklogItemNativeOwner(item, item.originator);
     await assertAutoDispatchEligible(item);
     await normalizeSourceFields(item.sourceKind, item.sourceRef, item.flowType, item.project);
     await assertBacklogSpecReady(item);

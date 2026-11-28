@@ -6,6 +6,7 @@ import test, { after, beforeEach, type TestContext } from 'node:test';
 import type { QueueItem, ReviewSelection, SlotStatus } from '@farmslot/protocol';
 
 import { isolatedTestPath } from '../core/isolated-test-path.js';
+import { GatewayMethodError } from '../core/method-error.js';
 import { evalSuiteCapUsage, setEvalSuiteCap } from '../evals/suite-cap-store.js';
 import { farmslotRoot, setCachedFleetForTests } from '../fleet/state.js';
 import { findAffinitySlot } from '../methods/dispatch.js';
@@ -20,6 +21,8 @@ import {
   persistRunNow,
   updateRun,
 } from '../runs/store.js';
+import { requireNativeProfileOwner } from '../security/native-worker-owner.js';
+import { runWithSessionOriginator } from '../security/work-originator.js';
 
 import {
   addItem,
@@ -2619,3 +2622,190 @@ test(
     );
   },
 );
+
+test('AUTH_FORBIDDEN during auto-dispatch cancels the doomed row, stops retries, and marks linked backlog needs-attention', async (t) => {
+  const backlog = await import('./store.js');
+  const prevOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const prevPosture = process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'farm-automation';
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  t.after(() => {
+    if (prevOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    else process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = prevOwner;
+    if (prevPosture === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+    else process.env.FARMSLOT_NATIVE_OWNER_POSTURE = prevPosture;
+  });
+
+  backlog.initBacklogStore(() => {});
+  const created = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Auth forbidden propagation fixture',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      status: 'ready',
+    },
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  t.after(async () => {
+    try {
+      await backlog.deleteBacklogItem(created.item.id);
+    } catch {
+      // Already deleted by the test assertion below.
+    }
+  });
+
+  const enqueued = await backlog.enqueueBacklogItem(
+    { itemId: created.item.id },
+    {},
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  const later = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'AUTH-FORBIDDEN-FOLLOWUP',
+      allowedSlots: ['auth-forbidden-slot'],
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+
+  const attempted: string[] = [];
+  initDispatchQueue(
+    () => {},
+    async (item, claim) => {
+      assertQueueClaimHeld(claim, 'test-auth-forbidden');
+      attempted.push(item.id);
+      if (item.id === enqueued.queueItem.id) {
+        requireNativeProfileOwner('arthur');
+      }
+    },
+  );
+  const fleet = readyFleetSlot('auth-forbidden-slot');
+  setCachedFleetForTests({ ...fleet, slots: [...fleet.slots] });
+
+  await tryDispatchNext();
+  const cancelledRow = getQueueSnapshot().find((row) => row.id === enqueued.queueItem.id);
+  assert.equal(cancelledRow?.status, 'cancelled');
+  assert.match(
+    cancelledRow?.waitingReason ?? '',
+    /current principal 'arthur' does not match configured native runner owner 'farm-automation'/,
+  );
+  assert.equal(
+    listItems().some((row) => row.id === enqueued.queueItem.id),
+    false,
+    'doomed row must leave the active waiting list',
+  );
+
+  const updatedBacklog = backlog.getBacklogItemSnapshot(created.item.id);
+  assert.equal(updatedBacklog?.status, 'needs-attention');
+  assert.equal(updatedBacklog?.queuedQueueItemId, undefined);
+  assert.match(
+    updatedBacklog?.lastDispatchError ?? '',
+    /current principal 'arthur' does not match configured native runner owner 'farm-automation'/,
+  );
+
+  // Subsequent ticks must not retry the cancelled row and must dispatch later work.
+  await tryDispatchNext();
+  await tryDispatchNext();
+  assert.deepEqual(attempted, [enqueued.queueItem.id, later.id]);
+
+  // Reload reconciliation must not flip the needs-attention item back to queued because of the cancelled row.
+  await backlog.loadBacklog();
+  assert.equal(backlog.getBacklogItemSnapshot(created.item.id)?.status, 'needs-attention');
+  // Cancelled queue row must not block deleting the needs-attention backlog item.
+  await backlog.deleteBacklogItem(created.item.id);
+});
+
+test('native-only runners fail fast at enqueue time with actionable native-owner mismatch', async (t) => {
+  const prevOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const prevPosture = process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'farm-automation';
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  t.after(() => {
+    if (prevOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    else process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = prevOwner;
+    if (prevPosture === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+    else process.env.FARMSLOT_NATIVE_OWNER_POSTURE = prevPosture;
+  });
+
+  // addItem fails fast for native-only runner even when transport is omitted.
+  assert.throws(
+    () =>
+      addItem(
+        {
+          flowType: 'dev',
+          project: 'farmslot-farm',
+          ticketOrPr: 'ANTIGRAVITY-MISMATCH-1',
+          runner: 'antigravity',
+          autoDispatch: false,
+        },
+        { kind: 'principal', principalId: 'arthur' },
+      ),
+    (err: unknown) =>
+      err instanceof GatewayMethodError &&
+      err.code === 'AUTH_FORBIDDEN' &&
+      /current principal 'arthur' does not match configured native runner owner 'farm-automation'/.test(
+        err.message,
+      ),
+  );
+  assert.equal(listItems().length, 0);
+
+  // Explicit tmux transport for a native-only runner is refused immediately.
+  assert.throws(
+    () =>
+      addItem(
+        {
+          flowType: 'dev',
+          project: 'farmslot-farm',
+          ticketOrPr: 'ANTIGRAVITY-TMUX-1',
+          runner: 'antigravity',
+          transport: 'tmux',
+          autoDispatch: false,
+        },
+        { kind: 'principal', principalId: 'farm-automation' },
+      ),
+    /This agent requires native transport/,
+  );
+
+  // dispatch.queue.add surfaces the mismatch immediately before template/slot checks.
+  await assert.rejects(
+    runWithSessionOriginator(
+      {
+        id: 'arthur',
+        subject: { type: 'person', displayName: 'Arthur' },
+        roles: [{ role: 'admin', scope: { kind: 'global' } }],
+      },
+      () =>
+        dispatchQueueAdd({
+          flowType: 'dev',
+          project: 'farmslot-farm',
+          ticketOrPr: 'ANTIGRAVITY-RPC-MISMATCH',
+          runner: 'antigravity',
+          mode: 'autonomous',
+        }),
+    ),
+    (err: unknown) =>
+      err instanceof GatewayMethodError &&
+      err.code === 'AUTH_FORBIDDEN' &&
+      /current principal 'arthur' does not match configured native runner owner 'farm-automation'/.test(
+        err.message,
+      ),
+  );
+  assert.equal(listItems().length, 0);
+
+  // Matching configured owner succeeds and stamps effective native transport.
+  const accepted = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'ANTIGRAVITY-OWNER-OK',
+      runner: 'antigravity',
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  assert.equal(accepted.transport, 'native');
+  removeItem(accepted.id);
+});

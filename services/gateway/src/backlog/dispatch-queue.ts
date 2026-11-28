@@ -79,7 +79,12 @@ import {
   useReviewWorkspaceStorage,
 } from '../review-workspaces/storage-use.js';
 import { assertReviewNativeRunnerHealthy } from '../runners/native/review-health.js';
-import { assertNativeRunner, normalizeRunner } from '../runners/registry.js';
+import {
+  assertNativeRunner,
+  assertRunnerTransport,
+  normalizeRunner,
+  runnerRequiresNativeTransport,
+} from '../runners/registry.js';
 import { discardUndurableRun, getAllRuns, getRun, runRecordPath } from '../runs/store.js';
 import {
   requireNativeProfileOwner,
@@ -535,19 +540,29 @@ export function addItem(
   if (params.reviewSequence)
     assertWarmReviewContext(params.reviewSequence, params.reviewSequenceContext);
   if (params.workflowExecution) assertPRExecutionProfile(params.workflowExecution);
-  const transport =
+  const explicitTransport =
     params.transport ?? (params.parentRunId ? getRun(params.parentRunId)?.transport : undefined);
-  if (transport !== undefined && transport !== 'tmux' && transport !== 'native')
+  if (
+    explicitTransport !== undefined &&
+    explicitTransport !== 'tmux' &&
+    explicitTransport !== 'native'
+  )
     throw new Error('Unknown queued worker transport');
+  const normalizedRunner = params.runner ? normalizeRunner(params.runner) : undefined;
+  if (normalizedRunner && explicitTransport) {
+    assertRunnerTransport(normalizedRunner, explicitTransport);
+  }
+  const transport =
+    explicitTransport ?? (runnerRequiresNativeTransport(normalizedRunner) ? 'native' : undefined);
   const selectedProfile = params.nativeProfile;
   if (selectedProfile !== undefined && transport !== 'native')
     throw new Error('Native profile selection requires native worker transport');
   const nativeProfile =
     selectedProfile === undefined ? undefined : parseNativeProfileReference(selectedProfile);
-  if (nativeProfile && params.runner && normalizeRunner(params.runner) !== nativeProfile.runner)
+  if (nativeProfile && normalizedRunner && normalizedRunner !== nativeProfile.runner)
     throw new Error('Selected native profile belongs to another worker runner');
   if (transport === 'native') {
-    if (params.runner) assertNativeRunner(normalizeRunner(params.runner));
+    if (normalizedRunner) assertNativeRunner(normalizedRunner);
     if (params.reviewWorkspaceTarget)
       resolveReviewWorkspaceOwner(
         delegatedOwnerPrincipalId ??
@@ -1639,6 +1654,16 @@ function isNonRetryableEvalQueueError(err: unknown): boolean {
   );
 }
 
+/** Authorization / native-owner errors are permanent policy rejections, never transient slot waits. */
+export function isNonRetryableAuthDispatchError(err: unknown): boolean {
+  if (err instanceof GatewayMethodError && err.code === 'AUTH_FORBIDDEN') return true;
+  if (err instanceof Error) {
+    if ('code' in err && err.code === 'AUTH_FORBIDDEN') return true;
+    if (err.message.includes('Native execution requires this principal to own')) return true;
+  }
+  return false;
+}
+
 function liveQueuedItem(itemId: string): QueueRecord | null {
   const item = queue.find((candidate) => candidate.id === itemId);
   return item?.status === 'queued' ? item : null;
@@ -1894,27 +1919,39 @@ async function tryDispatchNextOnce(): Promise<void> {
         scheduleDispatchRetry('queue-claim-lost-error');
         return;
       }
-      if (
-        isStartRefPolicyError(err) ||
-        (item.queueKind === 'eval-cell' && isNonRetryableEvalQueueError(err))
-      ) {
-        // Defense-in-depth: addItem validates startRef and eval queue shape before
-        // persistence, but queued JSON can outlive code changes or manual edits.
+      const isStartRef = isStartRefPolicyError(err);
+      const isEvalInvalid = item.queueKind === 'eval-cell' && isNonRetryableEvalQueueError(err);
+      const isAuthForbidden = isNonRetryableAuthDispatchError(err);
+      if (isStartRef || isEvalInvalid || isAuthForbidden) {
+        // Defense-in-depth: addItem validates startRef, native ownership, and eval queue shape
+        // before persistence, but queued JSON or principal posture can change before dispatch.
         // Cancel non-retryable items loudly instead of head-of-line retry loops.
         // Ownership match is enough (TTL alone is not takeover).
+        const errorMessage = err instanceof Error ? err.message : String(err);
         if (renewQueueClaim(claim)) {
           item.status = 'cancelled';
+          item.waitingReason = errorMessage;
           item.runId = undefined;
           clearClaimFields(item);
           schedulePersist(
-            isStartRefPolicyError(err)
+            isStartRef
               ? 'auto-dispatch-start-ref-policy-failure'
-              : 'auto-dispatch-eval-policy-failure',
+              : isAuthForbidden
+                ? 'auto-dispatch-auth-forbidden'
+                : 'auto-dispatch-eval-policy-failure',
           );
           console.error(
-            `[dispatch-queue] cancelling invalid queued item ${item.id.slice(0, 8)}: ${(err as Error).message}`,
+            `[dispatch-queue] cancelling non-retryable queued item ${item.id.slice(0, 8)}: ${errorMessage}`,
           );
           broadcastQueue();
+          if (item.backlogItemId) {
+            const { markBacklogQueueDispatchFailed } = await import('./store.js');
+            await markBacklogQueueDispatchFailed({
+              itemId: item.backlogItemId,
+              queueItemId: item.id,
+              reason: errorMessage,
+            });
+          }
         }
         return;
       }

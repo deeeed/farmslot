@@ -14,8 +14,11 @@ process.env.FARMSLOT_RUNS_DIR = path.join(temporary, 'runs');
 
 const backlog = await import('../../backlog/store.js');
 const queue = await import('../../backlog/dispatch-queue.js');
+const { backlogEnqueue } = await import('../backlog.js');
+const { GatewayMethodError } = await import('../../core/method-error.js');
 const { getAllRuns } = await import('../../runs/store.js');
 const { planRunCreation } = await import('../run.js');
+const { runWithSessionOriginator } = await import('../../security/work-originator.js');
 
 backlog.initBacklogStore(() => {});
 queue.initDispatchQueue(
@@ -93,4 +96,54 @@ test('interactive free-text tasks still retain their full context', async () => 
   });
   assert.match(params.ticketOrPr, /^DEV-/);
   assert.equal(params.ticketData?.description, ticketOrPr);
+});
+
+test('backlogEnqueue fails fast on native-only runner when caller does not own the native profile', async (t) => {
+  const prevOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  const prevPosture = process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'farm-automation';
+  delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+  t.after(() => {
+    if (prevOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    else process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = prevOwner;
+    if (prevPosture === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_POSTURE;
+    else process.env.FARMSLOT_NATIVE_OWNER_POSTURE = prevPosture;
+  });
+
+  const { item } = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      flowType: 'dev',
+      mode: 'autonomous',
+      sourceKind: 'manual',
+      title: 'Native-only backlog task',
+      runner: 'antigravity',
+      status: 'ready',
+    },
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  t.after(async () => {
+    await backlog.deleteBacklogItem(item.id);
+  });
+
+  const arthur = {
+    id: 'arthur',
+    subject: { type: 'person' as const, displayName: 'Arthur' },
+    roles: [{ role: 'admin' as const, scope: { kind: 'global' as const } }],
+  };
+  await assert.rejects(
+    runWithSessionOriginator(arthur, () => backlogEnqueue({ itemId: item.id }, () => {})),
+    (err: unknown) =>
+      err instanceof GatewayMethodError &&
+      err.code === 'AUTH_FORBIDDEN' &&
+      /current principal 'arthur' does not match configured native runner owner 'farm-automation'/.test(
+        err.message,
+      ),
+  );
+  assert.equal(
+    queue.listItems().some((entry) => entry.backlogItemId === item.id),
+    false,
+    'failed enqueue must not leave a doomed queue row',
+  );
+  assert.equal(backlog.getBacklogItemSnapshot(item.id)?.status, 'ready');
 });
