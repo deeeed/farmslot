@@ -4,6 +4,7 @@ import type { Run } from '@farmslot/protocol';
 import { loadMachinePool } from '../core/config.js';
 import { execFileArgv } from '../core/exec.js';
 import { interactiveRunnerExecutable } from '../runners/launch-command.js';
+import { assertNativeRunnerAuthReady } from '../runners/native/auth-preflight.js';
 import { execNativeNodeArgv } from '../runners/native/node.js';
 import { inspectNativeWorkerProfile } from '../runners/native/worker-profile.js';
 import {
@@ -20,19 +21,31 @@ export async function preflightReviewWorkspaceAccount(
   assertNativeRunOwner(run);
   const definition = run.metrics.runner ? nativeRunnerDefinitions[run.metrics.runner] : undefined;
   const preflight = definition?.reviewAccountPreflight;
-  if (!preflight) return;
+  const needsAuthPreflight = run.transport === 'native' && Boolean(definition?.account.observe);
+  if (!preflight && !needsAuthPreflight) return;
   if (!run.reviewWorkspace)
     throw new Error('Review account preflight requires an allocated workspace');
   const profile = run.nativeProfile
     ? await inspectNativeWorkerProfile(run.nativeOwnerPrincipalId!, run.nativeProfile)
     : undefined;
+  const pool = await loadMachinePool(run.reviewWorkspace.machine);
   const executable = interactiveRunnerExecutable({
     runner: run.metrics.runner!,
-    machine: await loadMachinePool(run.reviewWorkspace.machine),
+    machine: pool,
   });
   assertCurrent();
   const local = run.reviewWorkspace.executionNodeId === 'local';
   if (local) requireNativeProfileOwner(run.nativeOwnerPrincipalId);
+  if (needsAuthPreflight && !run.nativeProfile) {
+    await assertNativeRunnerAuthReady({
+      runner: run.metrics.runner!,
+      executionNodeId: run.reviewWorkspace.executionNodeId,
+      executable: executable || undefined,
+      env: pool?.env,
+    });
+    assertCurrent();
+  }
+  if (!preflight) return;
   const argv = [
     local ? process.execPath : 'node',
     '-e',

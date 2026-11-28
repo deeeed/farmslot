@@ -57,6 +57,7 @@ import { runTaskLibraries } from '../../tasks/pinned-libraries.js';
 import { unwatchContext, watchContext } from '../../tasks/watcher.js';
 import { modelQuestionsForRun, RUNNER_LAUNCH_READY_TIMEOUT_MS } from '../launch-command.js';
 
+import { assertNativeRunnerAuthReady, classifyRunnerAuthRequiredError } from './auth-preflight.js';
 import { waitForNativeHostReady } from './host-wait.js';
 import { routeNativeExecution } from './node.js';
 import { nativeReviewerOwner } from './review-owner.js';
@@ -682,6 +683,22 @@ export async function dispatchNativeWorker(input: {
       await persistRunNow(ownedRun(run.id), 'native worker account selection');
     },
   });
+  if (
+    !binding.profile &&
+    !binding.launchDigest &&
+    !source &&
+    (input.role !== 'review' || input.runner === 'codex')
+  ) {
+    await assertNativeRunnerAuthReady({
+      runner: input.runner,
+      executionNodeId: node,
+      executable: prepared.launch.executable,
+      env: prepared.launch.environment.set,
+      unsetEnv: prepared.launch.environment.unset,
+      accountLabel: prepared.accountLabel,
+    });
+    await admission();
+  }
   if (input.role !== 'review') {
     const { admitWorkerLaunch } = await import('../../run-engine/worker-launch-preflight.js');
     assertPreflightCurrent = await admitWorkerLaunch({
@@ -966,6 +983,14 @@ export async function dispatchNativeWorker(input: {
         }
       }
       await refuseUnsentLaunch(error);
+      const authError = classifyRunnerAuthRequiredError({
+        error,
+        runner: input.runner,
+        node: binding.executionNodeId,
+        profileId: binding.profile?.profileId,
+        accountLabel: binding.accountLabel,
+      });
+      if (authError) throw authError;
       throw new NativeWorkerOperationUncertainError(
         'launch',
         `Native worker launch is unconfirmed: ${(error as Error).message}`,
@@ -973,12 +998,25 @@ export async function dispatchNativeWorker(input: {
       );
     }
   }
-  if (info.state === 'closed' || info.state === 'failed')
+  if (info.state === 'closed' || info.state === 'failed') {
+    if (info.processStopped || !info.processPid) {
+      const authError = classifyRunnerAuthRequiredError({
+        errorCode: info.errorCode,
+        errorUserAction: info.errorUserAction,
+        runner: input.runner,
+        node: binding.executionNodeId,
+        profileId: binding.profile?.profileId,
+        accountLabel: binding.accountLabel,
+        detail: info.error,
+      });
+      if (authError) throw authError;
+    }
     throw new NativeWorkerOperationUncertainError(
       'launch',
       'Native worker reservation is terminal. Explicit recovery is required.',
       undefined,
     );
+  }
   if (info.workerLaunchDigest === digest) confirmedDigest = digest;
   await save(
     {
@@ -1041,10 +1079,30 @@ export async function dispatchNativeWorker(input: {
         checkedSession(snapshot.session, binding);
         const command = snapshot.commands.find((item) => item.commandId === binding.commandId);
         if (command) receipt = command;
-        if (['closed', 'failed'].includes(snapshot.session.state) && !receipt.accepted)
+        if (['closed', 'failed'].includes(snapshot.session.state) && !receipt.accepted) {
+          if (snapshot.session.processStopped || !snapshot.session.processPid) {
+            const authError = classifyRunnerAuthRequiredError({
+              errorCode: snapshot.session.errorCode,
+              errorUserAction: snapshot.session.errorUserAction,
+              runner: input.runner,
+              node: binding.executionNodeId,
+              profileId: binding.profile?.profileId,
+              accountLabel: binding.accountLabel,
+              detail: snapshot.session.error,
+            });
+            if (authError) throw authError;
+          }
           throw new Error('Native worker stopped before accepting its task');
+        }
       }
     } catch (error) {
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        (error as { code?: unknown }).code === 'RUNNER_AUTH_REQUIRED'
+      ) {
+        throw error;
+      }
       throw new NativeWorkerOperationUncertainError(
         'delivery',
         `Native worker task acceptance is unconfirmed: ${(error as Error).message}`,

@@ -110,6 +110,18 @@ mock.module('../run-engine/run-monitor.js', {
   },
 });
 mock.module('../run-engine/stack-base.js', { namedExports: { stackPrBase: async () => null } });
+const authPreflight = await import('../runners/native/auth-preflight.js');
+let authPreflightError: Error | undefined;
+let authPreflightCalls = 0;
+mock.module('../runners/native/auth-preflight.js', {
+  namedExports: {
+    ...authPreflight,
+    assertNativeRunnerAuthReady: async () => {
+      authPreflightCalls += 1;
+      if (authPreflightError) throw authPreflightError;
+    },
+  },
+});
 mock.module('../runners/native/manager.js', { namedExports: { validateNativeRunner: () => {} } });
 mock.module('../runners/native/review-owner.js', {
   namedExports: {
@@ -1271,3 +1283,24 @@ for (const evidence of [true, undefined]) {
     );
   });
 }
+
+test('WARM retained reviewer skips ambient auth preflight even when ambient login is signed out', async (t) => {
+  const run = await prePublishRun(t);
+  await review(run.id);
+  const callsAfterCold = authPreflightCalls;
+  authPreflightError = authPreflight.createRunnerAuthRequiredError({
+    runner: 'claude',
+    node: 'local',
+    detail: 'CLI is not signed in',
+  });
+  t.after(() => {
+    authPreflightError = undefined;
+  });
+  const result = await reReview(run.id);
+  assert.equal(result.mode, 'warm');
+  assert.equal(
+    authPreflightCalls,
+    callsAfterCold,
+    'WARM retained continuation must not preflight ambient login',
+  );
+});

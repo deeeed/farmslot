@@ -417,3 +417,42 @@ test('static reviewer compatibility survives the recorded project ASDF setting',
   );
   assert.equal(nativeWorkerLaunchDigest(after), nativeWorkerLaunchDigest(before));
 });
+
+test('antigravity native launch accepts unset effort against Claude project defaults and rejects explicit unsupported effort', async () => {
+  const project = {
+    defaults: {
+      dev: { runner: 'claude', model: 'opus', effort: 'high' },
+    },
+  };
+  const { launch } = await prepareNativeWorkerLaunch({
+    vars: makeVars(),
+    project,
+    runner: 'antigravity',
+    model: 'gemini-4-neon-high',
+    effort: undefined,
+    role: 'primary',
+    safetyTier: 'sandboxed',
+    taskDir: 'tasks/proof',
+    leaseId: 'proof-lease',
+    sessionId: 'proof-session',
+    prepareAccount: false,
+  });
+  assert.equal(launch.effort, undefined);
+
+  await assert.rejects(
+    prepareNativeWorkerLaunch({
+      vars: makeVars(),
+      project,
+      runner: 'antigravity',
+      model: 'gemini-4-neon-high',
+      effort: 'high',
+      role: 'primary',
+      safetyTier: 'sandboxed',
+      taskDir: 'tasks/proof',
+      leaseId: 'proof-lease',
+      sessionId: 'proof-session',
+      prepareAccount: false,
+    }),
+    /Selected native runner\/model does not support this effort/,
+  );
+});

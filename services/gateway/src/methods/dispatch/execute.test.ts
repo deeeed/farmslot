@@ -6,7 +6,11 @@ import { fileURLToPath } from 'node:url';
 
 import type { NodePressureHistorySample, ResourcePressureMachine } from '@farmslot/protocol';
 
-import { enforceDispatchPressureGate, resolveExecutePressureOutcome } from './execute.js';
+import {
+  enforceDispatchPressureGate,
+  resolveDispatchRunnerModelEffort,
+  resolveExecutePressureOutcome,
+} from './execute.js';
 import {
   evaluatePressureAdmission,
   type PressureAdmissionConfig,
@@ -529,4 +533,114 @@ test('a submitted override is consumed even when current pressure no longer need
     },
   });
   assert.equal(persisted!.pressureOverride.consumed?.attemptKey, 'run:400');
+});
+
+test('resolveDispatchRunnerModelEffort scopes project defaults.<flow>.effort to the matching runner and model', () => {
+  const claudeDevDefaults = {
+    defaults: {
+      dev: { runner: 'claude', model: 'opus', effort: 'high' },
+    },
+  };
+
+  // Backlog item overriding runner/model to antigravity with unset/null effort must not inherit Claude's high effort.
+  const antigravityUnset = resolveDispatchRunnerModelEffort({
+    paramsRunner: 'antigravity',
+    paramsModel: 'gemini-4-neon-high',
+    paramsEffort: null,
+    defaultFlowKey: 'dev',
+    projectJson: claudeDevDefaults,
+  });
+  assert.deepEqual(antigravityUnset, {
+    runner: 'antigravity',
+    model: 'gemini-4-neon-high',
+    effort: undefined,
+  });
+
+  // Explicit unsupported effort is still preserved so launch rejects it.
+  const antigravityExplicit = resolveDispatchRunnerModelEffort({
+    paramsRunner: 'antigravity',
+    paramsModel: 'gemini-4-neon-high',
+    paramsEffort: 'high',
+    defaultFlowKey: 'dev',
+    projectJson: claudeDevDefaults,
+  });
+  assert.deepEqual(antigravityExplicit, {
+    runner: 'antigravity',
+    model: 'gemini-4-neon-high',
+    effort: 'high',
+  });
+
+  // Unspecified runner inherits Claude default runner, model, and effort.
+  const defaultClaude = resolveDispatchRunnerModelEffort({
+    defaultFlowKey: 'dev',
+    projectJson: claudeDevDefaults,
+  });
+  assert.deepEqual(defaultClaude, {
+    runner: 'claude',
+    model: 'opus',
+    effort: 'high',
+  });
+
+  // Overriding runner to codex with omitted model does not inherit Claude's model or effort.
+  const codexOverride = resolveDispatchRunnerModelEffort({
+    paramsRunner: 'codex',
+    defaultFlowKey: 'dev',
+    projectJson: claudeDevDefaults,
+  });
+  assert.equal(codexOverride.runner, 'codex');
+  assert.notEqual(codexOverride.model, 'opus');
+  assert.equal(codexOverride.effort, undefined);
+
+  // Overriding model within the same runner drops an unsupported project default effort.
+  const codexUltraDefaults = {
+    defaults: {
+      dev: { runner: 'codex', model: 'gpt-6-astra', effort: 'ultra' },
+    },
+  };
+  const codexModelOverride = resolveDispatchRunnerModelEffort({
+    paramsRunner: 'codex',
+    paramsModel: 'gpt-5.4',
+    defaultFlowKey: 'dev',
+    projectJson: codexUltraDefaults,
+  });
+  assert.deepEqual(codexModelOverride, {
+    runner: 'codex',
+    model: 'gpt-5.4',
+    effort: undefined,
+  });
+
+  // Explicit run effort wins over project default effort.
+  const explicitRunEffort = resolveDispatchRunnerModelEffort({
+    defaultFlowKey: 'dev',
+    projectJson: claudeDevDefaults,
+    currentRunEffort: 'low',
+  });
+  assert.equal(explicitRunEffort.effort, 'low');
+
+  // Empty/unset defaults.<flow>.runner implies claude, so explicit runner='claude' keeps project defaults
+  // while overriding to another runner still drops them.
+  const implicitClaudeDefaults = {
+    defaults: {
+      dev: { runner: '', model: 'sonnet', effort: 'medium' },
+    },
+  };
+  assert.deepEqual(
+    resolveDispatchRunnerModelEffort({
+      paramsRunner: 'claude',
+      defaultFlowKey: 'dev',
+      projectJson: implicitClaudeDefaults,
+    }),
+    { runner: 'claude', model: 'sonnet', effort: 'medium' },
+  );
+  const implicitCrossRunner = resolveDispatchRunnerModelEffort({
+    paramsRunner: 'antigravity',
+    paramsModel: 'gemini-4-neon-high',
+    defaultFlowKey: 'dev',
+    projectJson: implicitClaudeDefaults,
+  });
+  assert.deepEqual(implicitCrossRunner, {
+    runner: 'antigravity',
+    model: 'gemini-4-neon-high',
+    effort: undefined,
+  });
 });

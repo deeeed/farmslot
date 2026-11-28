@@ -105,6 +105,7 @@ let stopFails = false;
 let snapshotRange: ReviewSnapshotRange | undefined;
 let judgeRecordedBeforeStop = false;
 let reviewNodeOffline = false;
+let authPreflightError: Error | undefined;
 const completionCommands: string[] = [];
 let loseCompletionReply = false;
 let completionLaunches = 0;
@@ -228,6 +229,15 @@ mock.module('../run-engine/run-monitor.js', {
   },
 });
 mock.module('../run-engine/stack-base.js', { namedExports: { stackPrBase: async () => null } });
+const authPreflightMod = await import('../runners/native/auth-preflight.js');
+mock.module('../runners/native/auth-preflight.js', {
+  namedExports: {
+    ...authPreflightMod,
+    assertNativeRunnerAuthReady: async () => {
+      if (authPreflightError) throw authPreflightError;
+    },
+  },
+});
 mock.module('../runners/native/manager.js', { namedExports: { validateNativeRunner: () => {} } });
 mock.module('../runners/native/review-owner.js', {
   namedExports: {
@@ -1740,3 +1750,26 @@ for (const source of ['native', 'signal'] as const) {
     assert.equal(Date.now(), now + (source === 'native' ? 100 : 0));
   });
 }
+
+test('unauthenticated native reviewer fails at preflight with RUNNER_AUTH_REQUIRED before admitting a round', async (t) => {
+  ending = 'verdict';
+  const run = await nativeRun(t);
+  const callsBefore = dispatchCalls;
+  authPreflightError = authPreflightMod.createRunnerAuthRequiredError({
+    runner: 'antigravity',
+    node: 'macpro',
+    detail: 'CLI is not signed in',
+  });
+  t.after(() => {
+    authPreflightError = undefined;
+  });
+  await assert.rejects(review(run.id, 'antigravity'), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal((error as { code?: string }).code, 'RUNNER_AUTH_REQUIRED');
+    assert.match((error as { userAction?: string }).userAction ?? '', /macpro.*`agy acp --login`/);
+    assert.doesNotMatch(error.message, /Native reviewer stopped without a valid terminal signal/);
+    return true;
+  });
+  assert.equal(dispatchCalls, callsBefore);
+  assert.equal(getRun(run.id)?.reviewRoundAdmissions?.length ?? 0, 0);
+});

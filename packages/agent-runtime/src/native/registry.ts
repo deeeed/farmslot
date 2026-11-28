@@ -18,6 +18,7 @@ import {
   antigravityProfileEnvironment,
   observeAntigravityAccount,
 } from './antigravity.js';
+import type { RunnerLoginSpec } from './auth-error.js';
 import { claudeNativeAdapter } from './claude.js';
 import { claudeAcpBinary, claudeAcpNativeAdapter, observeClaudeAcpAccount } from './claude-acp.js';
 import { codexNativeAdapter } from './codex.js';
@@ -280,3 +281,14 @@ nativeRunnerDefinitions['claude-acp'] = {
     observe: observeClaudeAcpAccount,
   },
 };
+
+/** Runner-owned CLI login spec derived from the shared native runner registry. */
+export function nativeRunnerLoginSpec(runner: string): RunnerLoginSpec | undefined {
+  if (!Object.hasOwn(nativeRunnerDefinitions, runner)) return undefined;
+  const definition = nativeRunnerDefinitions[runner];
+  if (!definition) return undefined;
+  return {
+    binary: definition.binary,
+    loginArgs: definition.account.loginArgs,
+  };
+}

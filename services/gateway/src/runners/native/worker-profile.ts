@@ -14,6 +14,7 @@ import { type SlotVars } from '../../core/config.js';
 import { isLocal } from '../../core/exec.js';
 import { loadPoolConfigs } from '../../fleet/state.js';
 
+import { createRunnerAuthRequiredError } from './auth-preflight.js';
 import { routeNativeExecution } from './node.js';
 
 export function nativeWorkerProfileForRunner(run: Run, runner: string) {
@@ -75,6 +76,13 @@ export async function inspectNativeWorkerProfile(
     result.profile.accountContextId !== profile.accountContextId
   )
     throw new Error('Selected native profile changed; select its current configuration');
+  if (result.account.installed && result.account.login === 'signed-out')
+    throw createRunnerAuthRequiredError({
+      runner: profile.runner,
+      node: profile.executionNodeId,
+      profileId: profile.profileId,
+      detail: 'Selected native profile is not signed in on its execution node',
+    });
   if (!result.account.installed || result.account.login !== 'authenticated')
     throw new Error('Selected native profile is not signed in on its execution node');
   return result.profile;

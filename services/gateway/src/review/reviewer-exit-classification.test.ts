@@ -3,6 +3,7 @@ import { beforeEach, mock, test } from 'node:test';
 
 import type { AgentContext, NativeSessionReadResult, Run } from '@farmslot/protocol';
 
+import { GatewayMethodError } from '../core/method-error.js';
 import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 
 import {
@@ -46,6 +47,8 @@ mock.module('../runners/native/node.js', {
 });
 const { readNativeWorkerSnapshot, readNativeWorkerCommandError, confirmNativeWorkerStopped } =
   await import('../runners/native/worker-control.js');
+const { publicationReviewLaunchRejectionFromError } =
+  await import('../run-engine/review-launch-gate.js');
 beforeEach(() => {
   const context: AgentContext = {
     id: 'reviewer',
@@ -247,4 +250,58 @@ test('failure diagnostics reject a history cursor that stops advancing', async (
     readNativeWorkerCommandError(current.id, 'review', 'reviewer'),
     /failure history cursor did not advance/,
   );
+});
+
+test('unauthenticated stopped native reviewer surfaces RUNNER_AUTH_REQUIRED and preserves uncertainty while process is still live', async () => {
+  current.agentContexts![0]!.runner = 'antigravity';
+  current.agentContexts![0]!.nativeSession!.executionNodeId = 'macpro';
+  response.session.runner = 'antigravity';
+  response.session.executionNodeId = 'macpro';
+  response.session.errorCode = 'RUNNER_AUTH_REQUIRED';
+  response.session.errorUserAction =
+    'Sign in to antigravity on macpro by running `agy acp --login`, then retry.';
+  response.session.error =
+    'Native runner antigravity on macpro requires authentication: Please sign in';
+
+  const original = new NativeWorkerOperationUncertainError(
+    'launch',
+    'Native worker launch is unconfirmed: ACP request failed (-32000): Please sign in',
+    new Error('Uncertain launch'),
+  );
+
+  // While the process is still running (or stop is unconfirmed), preserve uncertainty.
+  response.session.state = 'running';
+  response.session.processPid = 4242;
+  response.session.processStopped = false;
+  assert.equal(await nativeReviewerFailure(original, read), original);
+
+  response.session.state = 'failed';
+  response.session.processPid = 4242;
+  response.session.processStopped = false;
+  assert.equal(await nativeReviewerFailure(original, read), original);
+
+  // Once terminal state and confirmed process stop are observed, classify RUNNER_AUTH_REQUIRED.
+  response.session.state = 'failed';
+  response.session.processStopped = true;
+  const error = await nativeReviewerFailure(original, read);
+  assert.ok(error instanceof GatewayMethodError);
+  assert.equal(error.code, 'RUNNER_AUTH_REQUIRED');
+  assert.doesNotMatch(error.message, /Native reviewer stopped without a valid terminal signal/);
+  assert.match(error.message, /antigravity on macpro requires authentication/i);
+  assert.match(error.userAction ?? '', /macpro/);
+  assert.match(error.userAction ?? '', /agy acp --login/);
+
+  const rejection = publicationReviewLaunchRejectionFromError(error);
+  assert.ok(rejection);
+  assert.equal(rejection.code, 'RUNNER_AUTH_REQUIRED');
+  assert.equal(rejection.userAction, error.userAction);
+
+  // Without structured errorCode, redacted stderrTail is kept as explanatory text (not RUNNER_AUTH_REQUIRED).
+  delete response.session.errorCode;
+  delete response.session.errorUserAction;
+  delete response.session.error;
+  response.session.stderrTail = ['Helper script is not logged in'];
+  const nonAuth = await nativeReviewerFailure(original, read);
+  assert.ok(nonAuth instanceof ReviewerExitedError);
+  assert.match(nonAuth.message, /Helper script is not logged in/);
 });

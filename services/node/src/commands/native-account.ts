@@ -33,6 +33,11 @@ export async function observeNodeNativeAccount(
   const loginEnv = await resolveEnv();
   const env: NodeJS.ProcessEnv = { ...process.env, ...loginEnv };
   for (const name of SHELL_BOOKKEEPING_ENV) delete env[name];
+  if (Array.isArray(params.unsetEnv)) {
+    for (const key of params.unsetEnv) {
+      if (typeof key === 'string') delete env[key];
+    }
+  }
   if (params.env && typeof params.env === 'object' && !Array.isArray(params.env)) {
     for (const [key, value] of Object.entries(params.env as Record<string, unknown>)) {
       if (typeof value === 'string') env[key] = value;

@@ -431,6 +431,41 @@ test('observeAntigravityAccount distinguishes missing binary, signed-out, and au
   }
 });
 
+test('observeAntigravityAccount returns signed-out when initialize reports ACP -32000', async () => {
+  const fixture = setupFixture();
+  try {
+    const initSignedOut = join(fixture.cwd, 'agy-init-signed-out');
+    writeFileSync(
+      initSignedOut,
+      `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then
+    echo "1.5.12"
+    exit 0
+  fi
+done
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\\([^,}]*\\).*/\\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\\n' "$id"
+      ;;
+  esac
+done
+`,
+    );
+    chmodSync(initSignedOut, 0o700);
+    const result = await observeAntigravityAccount({
+      cwd: fixture.cwd,
+      executable: initSignedOut,
+    });
+    assert.equal(result.installed, true);
+    assert.equal(result.login, 'signed-out');
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 test('no-model native ensure keeps requested model stable across identical retry and duplicate command delivery', async () => {
   const fixture = setupFixture();
   const stateRoot = mkdtempSync(join(tmpdir(), 'agy-manager-state-'));
