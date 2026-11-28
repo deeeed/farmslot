@@ -27,6 +27,7 @@ import {
   runTaskDebriefCli,
   TASK_DEBRIEF_PROMPT,
   TASK_DEBRIEF_RESPONSE_CONTRACT,
+  toFrozenTaskDebriefPrompt,
   validateTaskDebrief,
   writeTaskDebrief,
 } from '../src/index.js';
@@ -300,6 +301,38 @@ test('supports custom project/template .md debrief prompt overrides and rejects 
       `Expected failure for ${badPath}`,
     );
   }
+});
+
+test('preserves UTF-8 BOM bytes in frozen custom debrief prompt digest after source deletion', (t) => {
+  const directory = fixture(t);
+  const projectRoot = mkdtempSync(path.join(tmpdir(), 'debrief-bom-project-'));
+  t.after(() => rmSync(projectRoot, { recursive: true, force: true }));
+  mkdirSync(path.join(projectRoot, 'templates'), { recursive: true });
+  const bomRel = 'templates/debrief-bom.md';
+  const bomAbs = path.join(projectRoot, bomRel);
+  const bomBytes = Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf]),
+    Buffer.from('# BOM Debrief\r\nVerify exact UTF-8 BOM byte retention.\r\n', 'utf8'),
+  ]);
+  writeFileSync(bomAbs, bomBytes);
+  const expectedSha = createHash('sha256').update(bomBytes).digest('hex');
+
+  const request = collectTaskDebrief(directory, {
+    prompt: { filePath: bomRel, rootDir: projectRoot, source: 'project' },
+  });
+  assert.equal(request.record.prompt.sha256, expectedSha);
+  const frozen = toFrozenTaskDebriefPrompt(request.resolvedPrompt);
+  assert.ok(frozen);
+  assert.equal(frozen.sha256, expectedSha);
+
+  // Removing the live source file must not break frozen prompt resolution or digest verification.
+  rmSync(bomAbs);
+  const rehydrated = resolveTaskDebriefPrompt({ frozen });
+  assert.equal(rehydrated.sha256, expectedSha);
+  assert.equal(rehydrated.text.charCodeAt(0), 0xfeff);
+  const rehydratedRequest = collectTaskDebrief(directory, { prompt: { frozen } });
+  assert.equal(rehydratedRequest.requestId, request.requestId);
+  assert.equal(rehydratedRequest.record.prompt.sha256, expectedSha);
 });
 
 test('resolves project debrief prompt precedence: template > project > convention > default', (t) => {

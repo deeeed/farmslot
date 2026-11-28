@@ -504,3 +504,134 @@ test('template debriefAskOnClean=false overrides project ask_on_clean=true', asy
   assert.equal(settled.outcome, 'no-observations');
   assert.equal(llmCalls.length, 0);
 });
+
+test('UTF-8 BOM custom prompt preserves raw file digest through frozen settlement after deletion', async () => {
+  const projectDir = mkdtempSync(path.join(tempRoot, 'clean-bom-'));
+  mkdirSync(path.join(projectDir, 'templates'), { recursive: true });
+  const bomBytes = Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf]),
+    Buffer.from('# BOM Gateway Debrief\r\nShare clean-run improvements.\r\n', 'utf8'),
+  ]);
+  const bomPath = path.join(projectDir, 'templates/debrief-bom.md');
+  writeFileSync(bomPath, bomBytes);
+  const expectedSha = createHash('sha256').update(bomBytes).digest('hex');
+
+  const { bundleRef } = await seedCleanRun({
+    id: 'run-clean-bom',
+    projectDir,
+    debriefConfig: { promptFile: 'templates/debrief-bom.md', askOnClean: true },
+  });
+
+  llmResponder = (userPrompt) => {
+    const quoted = JSON.parse(
+      userPrompt
+        .split('\nQuoted evidence (JSON):\n')[1]!
+        .split('\n\nQuoted retained conversation')[0]!,
+    ) as { requestId: string };
+    return JSON.stringify({
+      requestId: quoted.requestId,
+      answers: [],
+      friction: 'BOM prompt settled cleanly.',
+      workflowCandidates: [
+        {
+          observationIds: [],
+          lesson: 'Preserve BOM bytes in frozen debrief prompts.',
+          instruction: 'Decode UTF-8 overrides with ignoreBOM: true.',
+          measure: 'Frozen digest matches raw file SHA-256.',
+        },
+      ],
+    });
+  };
+
+  await prepareDebriefForAcceptedResult(currentRun);
+  assert.equal(currentRun.taskDebrief?.status, 'prepared');
+  assert.equal(currentRun.taskDebrief.frozenPolicy?.prompt?.sha256, expectedSha);
+
+  // Delete the live BOM prompt file before post-release settlement and curation revalidation.
+  rmSync(bomPath);
+  continueTaskDebriefAfterRelease(currentRun.id);
+  const settled = await waitForSettled();
+
+  assert.equal(settled.outcome, 'answered');
+  assert.equal(llmCalls.length, 1);
+  const sidecar = readTaskDebriefSidecar(currentRun, bundleRef);
+  assert.ok(sidecar);
+  assert.equal(sidecar.record.prompt.sha256, expectedSha);
+  const curated = await currentTaskDebriefForCuration(currentRun);
+  assert.ok(curated);
+  assert.equal(curated.prompt.sha256, expectedSha);
+});
+
+test('legacy journals without frozenPolicy replay with legacy defaults under changed project config', async () => {
+  const projectDir = mkdtempSync(path.join(tempRoot, 'legacy-journal-'));
+  mkdirSync(path.join(projectDir, 'templates'), { recursive: true });
+  writeFileSync(
+    path.join(projectDir, 'templates/new-override.md'),
+    '# New Project Override\nAdded after the legacy journal was prepared.\n',
+    'utf8',
+  );
+
+  // Seed a clean run prepared under the legacy default prompt with no frozenPolicy field.
+  const { bundleRef } = await seedCleanRun({
+    id: 'run-legacy-prepared',
+    projectDir,
+  });
+  await prepareDebriefForAcceptedResult(currentRun);
+  assert.equal(currentRun.taskDebrief?.status, 'prepared');
+  const { frozenPolicy: _stripped, ...legacyPrepared } = currentRun.taskDebrief;
+  currentRun = { ...currentRun, taskDebrief: legacyPrepared };
+
+  // Enable both a custom prompt override and ask_on_clean after the legacy journal existed.
+  currentProjectVars = {
+    ...currentProjectVars!,
+    debrief: { promptFile: 'templates/new-override.md', askOnClean: true },
+  };
+
+  continueTaskDebriefAfterRelease(currentRun.id);
+  const settled = await waitForSettled();
+  assert.equal(settled.outcome, 'no-observations');
+  assert.equal(llmCalls.length, 0);
+  const sidecar = readTaskDebriefSidecar(currentRun, bundleRef);
+  assert.ok(sidecar);
+  assert.equal(sidecar.record.prompt.sha256, TASK_DEBRIEF_PROMPT.sha256);
+
+  // Also verify a legacy settled journal with candidates revalidates for curation under the new override.
+  const { bundleRef: obsBundle } = await seedCleanRun({
+    id: 'run-legacy-settled',
+    projectDir,
+    debriefConfig: { askOnClean: true },
+  });
+  llmResponder = (userPrompt) => {
+    const quoted = JSON.parse(
+      userPrompt
+        .split('\nQuoted evidence (JSON):\n')[1]!
+        .split('\n\nQuoted retained conversation')[0]!,
+    ) as { requestId: string };
+    return JSON.stringify({
+      requestId: quoted.requestId,
+      answers: [],
+      workflowCandidates: [
+        {
+          observationIds: [],
+          lesson: 'Legacy settled journal candidate.',
+          instruction: 'Keep legacy default prompt verification.',
+          measure: 'Curation revalidation stays green after project adds prompt_file.',
+        },
+      ],
+    });
+  };
+  await prepareDebriefForAcceptedResult(currentRun);
+  continueTaskDebriefAfterRelease(currentRun.id);
+  const settledLegacy = await waitForSettled();
+  assert.equal(settledLegacy.outcome, 'answered');
+  const { frozenPolicy: _strippedSettled, ...legacySettledJournal } = settledLegacy;
+  currentRun = { ...currentRun, taskDebrief: legacySettledJournal };
+  currentProjectVars = {
+    ...currentProjectVars!,
+    debrief: { promptFile: 'templates/new-override.md', askOnClean: true },
+  };
+  assert.ok(readTaskDebriefSidecar(currentRun, obsBundle));
+  const curated = await currentTaskDebriefForCuration(currentRun);
+  assert.ok(curated);
+  assert.equal(curated.prompt.sha256, TASK_DEBRIEF_PROMPT.sha256);
+});

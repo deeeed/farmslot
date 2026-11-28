@@ -112,10 +112,9 @@ function readSidecar(run: Run, ref: RunArtifactBundleRef): TaskDebrief | undefin
   if (
     journal &&
     journal.status !== 'preparing' &&
-    journal.bundle.bundleDigest === ref.bundleDigest &&
-    journal.frozenPolicy
+    journal.bundle.bundleDigest === ref.bundleDigest
   ) {
-    const expectedSha = journal.frozenPolicy.prompt?.sha256 ?? TASK_DEBRIEF_PROMPT.sha256;
+    const expectedSha = journal.frozenPolicy?.prompt?.sha256 ?? TASK_DEBRIEF_PROMPT.sha256;
     if (record.prompt.sha256 !== expectedSha) {
       throw new Error('Debrief sidecar prompt digest disagrees with the frozen accepted policy.');
     }
@@ -204,7 +203,10 @@ async function loadDebriefProjectVars(run: Run): Promise<ProjectVars | null> {
 
 async function retainedRequest(
   run: Run,
-  subject: Pick<ManagedTaskDebrief, 'bundle' | 'manifestDigest' | 'attemptId' | 'reportPath'> & {
+  subject: Pick<
+    ManagedTaskDebrief,
+    'status' | 'bundle' | 'manifestDigest' | 'attemptId' | 'reportPath'
+  > & {
     frozenPolicy?: FrozenTaskDebriefPolicy;
   },
 ): Promise<{
@@ -221,6 +223,10 @@ async function retainedRequest(
     // Reuse the prompt bytes, provenance and askOnClean frozen when the result was accepted.
     askOnClean = subject.frozenPolicy.askOnClean;
     promptInput = subject.frozenPolicy.prompt ? { frozen: subject.frozenPolicy.prompt } : undefined;
+  } else if (subject.status !== 'preparing') {
+    // Legacy journals created before frozenPolicy already committed debriefId under legacy defaults.
+    askOnClean = false;
+    promptInput = undefined;
   } else {
     const projectVars = await loadDebriefProjectVars(run);
     const policy = resolveTaskDebriefPolicy(run, projectVars);

@@ -203,10 +203,10 @@ export function registerTaskCommand(program: Command): void {
         await runTaskDebriefCli([
           action,
           directory,
-          ...(options.promptFile ? ['--prompt-file', options.promptFile] : []),
-          ...(options.projectDir ? ['--project-dir', options.projectDir] : []),
+          ...(options.promptFile !== undefined ? ['--prompt-file', options.promptFile] : []),
+          ...(options.projectDir !== undefined ? ['--project-dir', options.projectDir] : []),
           ...(options.bound ? ['--bound'] : []),
-          ...(options.export ? ['--export', options.export] : []),
+          ...(options.export !== undefined ? ['--export', options.export] : []),
         ]);
       },
     );

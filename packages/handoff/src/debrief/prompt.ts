@@ -23,7 +23,7 @@ import { digestBytes, missingFile, readBoundedFile } from './evidence.js';
 export const DEFAULT_DEBRIEF_PROMPT_ID = 'task-debrief-v1';
 export const CONVENTION_PROJECT_DEBRIEF_PROMPT = 'templates/debrief.md';
 const MAX_DEBRIEF_PROMPT_BYTES = 64 * 1024;
-const UTF8 = new TextDecoder('utf-8', { fatal: true });
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const DEFAULT_DEBRIEF_PROMPT_PATH = fileURLToPath(
   new URL('../../templates/debrief-default.md', import.meta.url),
@@ -86,7 +86,10 @@ export interface ProjectDebriefPromptLookupOptions {
  * newlines in `templates/debrief-default.md`. Custom overrides preserve exact file bytes.
  */
 export function normalizeLegacyDefaultDebriefPrompt(text: string): string {
-  return text.replace(/\r\n/g, '\n').replace(/\n+$/u, '');
+  return text
+    .replace(/^\uFEFF/u, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n+$/u, '');
 }
 
 export function isValidDebriefPromptRelativePath(value: unknown): value is string {

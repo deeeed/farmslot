@@ -1010,7 +1010,7 @@ export async function loadProjectVars(projectName: string): Promise<ProjectVars>
   validateBacklogConfig(projectJson, projectConfig);
   normalizeRawSlotSelection(projectJson.slot_selection, projectConfig);
   validateRoadmapConfig(projectJson, projectConfig);
-  validateDebriefConfig(projectJson, projectConfig);
+  const debrief = normalizeRawProjectDebrief(projectJson.debrief, projectConfig);
   validateScriptedConfig(projectJson, projectConfig);
   validateEvalHarnessesConfig(projectJson, projectConfig);
   resolveApprovalPolicy(projectJson.approvalPolicy);
@@ -1053,7 +1053,6 @@ export async function loadProjectVars(projectName: string): Promise<ProjectVars>
     }
   }
   const roadmap = normalizeRawProjectRoadmap(projectJson.roadmap);
-  const debrief = normalizeRawProjectDebrief(projectJson.debrief, projectConfig);
 
   const value: ProjectVars = {
     sourceContext,
@@ -1685,10 +1684,6 @@ export function validateRoadmapConfig(projectJson: RawProjectJson, projectConfig
   if (cfg.farmslot_command !== undefined && typeof cfg.farmslot_command !== 'string') {
     throw new Error(`${projectConfig}: roadmap.farmslot_command must be a string`);
   }
-}
-
-export function validateDebriefConfig(projectJson: RawProjectJson, projectConfig: string): void {
-  parseProjectDebriefConfig(projectJson.debrief, projectConfig);
 }
 
 export function validateScriptedConfig(projectJson: RawProjectJson, projectConfig: string): void {

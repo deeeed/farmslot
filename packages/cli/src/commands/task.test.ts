@@ -319,3 +319,16 @@ test('task debrief subcommands expose --prompt-file and --project-dir options', 
     assert.ok(flags.includes('--project-dir'), `${action} should expose --project-dir`);
   }
 });
+
+test('task debrief validate rejects explicit empty --prompt-file= and --project-dir= values', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-debrief-empty-opt-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  await assert.rejects(
+    cli().parseAsync(['task', 'debrief', 'validate', root, '--prompt-file='], { from: 'user' }),
+    /handoff debrief prepare\|finalize\|validate\|show/,
+  );
+  await assert.rejects(
+    cli().parseAsync(['task', 'debrief', 'validate', root, '--project-dir='], { from: 'user' }),
+    /handoff debrief prepare\|finalize\|validate\|show/,
+  );
+});
