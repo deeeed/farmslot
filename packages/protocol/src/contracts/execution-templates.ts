@@ -41,31 +41,74 @@ const SKILLS_OVERRIDE_PATH_RE = /^\/[A-Za-z0-9._/@:+-]+$/;
 const SKILLS_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const HEX_SHA1_RE = /^[0-9a-f]{40}$/i;
 const HEX_SHA256_RE = /^[0-9a-f]{64}$/i;
-const FORBIDDEN_SKILLS_ROOTS = new Set([
+const FORBIDDEN_SKILLS_EXACT_ROOTS = new Set([
   '/',
+  '/Users',
+  '/Volumes',
+  '/home',
+  '/opt',
+  '/private',
+  '/private/tmp',
+  '/private/var',
+  '/private/var/folders',
+  '/private/var/tmp',
+  '/tmp',
+  '/var',
+  '/var/folders',
+  '/var/tmp',
+]);
+const FORBIDDEN_SKILLS_TREE_PREFIXES = [
+  '/Applications',
+  '/Library',
+  '/System',
   '/bin',
+  '/boot',
   '/dev',
   '/etc',
   '/lib',
+  '/lib64',
+  '/private/etc',
   '/proc',
+  '/root',
   '/sbin',
   '/sys',
-  '/System',
   '/usr',
-  '/var',
-]);
+] as const;
+const ALLOWED_VAR_TEMP_PREFIXES = [
+  '/var/tmp/',
+  '/var/folders/',
+  '/private/var/tmp/',
+  '/private/var/folders/',
+] as const;
 
-/** Fail-closed validation for local Skills checkout/worktree paths (blocks shell injection and traversal). */
+/** Fail-closed validation for local Skills checkout/worktree paths (blocks shell injection, traversal, and forbidden system trees). */
 export function isValidSkillsOverridePath(value: string): boolean {
   if (typeof value !== 'string' || value.length === 0 || value.length > 512) return false;
   if (!SKILLS_OVERRIDE_PATH_RE.test(value)) return false;
   if (value.includes('//')) return false;
   const trimmed = value.length > 1 && value.endsWith('/') ? value.slice(0, -1) : value;
-  if (FORBIDDEN_SKILLS_ROOTS.has(trimmed)) return false;
+  if (FORBIDDEN_SKILLS_EXACT_ROOTS.has(trimmed)) return false;
   const segments = trimmed.split('/').slice(1);
   if (segments.length === 0) return false;
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..'))
     return false;
+  if (
+    FORBIDDEN_SKILLS_TREE_PREFIXES.some(
+      (prefix) => trimmed === prefix || trimmed.startsWith(`${prefix}/`),
+    )
+  )
+    return false;
+  if (trimmed.startsWith('/var/') || trimmed.startsWith('/private/var/')) {
+    if (!ALLOWED_VAR_TEMP_PREFIXES.some((prefix) => trimmed.startsWith(prefix))) return false;
+  }
+  if (
+    trimmed.startsWith('/private/') &&
+    !trimmed.startsWith('/private/tmp/') &&
+    !trimmed.startsWith('/private/var/tmp/') &&
+    !trimmed.startsWith('/private/var/folders/')
+  ) {
+    return false;
+  }
   return true;
 }
 

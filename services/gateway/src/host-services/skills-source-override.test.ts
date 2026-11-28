@@ -1,19 +1,23 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { resolveConfiguredExecutionTemplateSources } from '@farmslot/agent-runtime';
 
+import type { ProjectVars } from '../core/config.js';
 import { withRunPrepareContext } from '../methods/slot/prepare-run-context.js';
+import { resolveConfiguredExecutionTemplateForRunSlot } from '../tasks/execution-template-catalog.js';
 import { buildTemplateProvenance } from '../tasks/writer.js';
 
 import {
+  assertSkillsOverrideSlotHostCompatible,
   resolveSkillsSourceOverride,
   skillsOverrideEnv,
   toPortableSkillsSourceOverride,
+  verifyResolvedSkillsSourceOverride,
 } from './skills-source-override.js';
 
 function git(cwd: string, ...args: string[]): string {
@@ -34,13 +38,23 @@ function createTempSkillsRepo(dir: string): { mainSha: string; loop2Sha: string 
 
   const tplPath = path.join(dir, 'templates/dev/override.md');
   mkdirSync(path.dirname(tplPath), { recursive: true });
-  writeFileSync(tplPath, '# Loop 1 Template\n\n- [ ] Step 1\n', 'utf8');
+  mkdirSync(path.join(dir, 'skills'), { recursive: true });
+  writeFileSync(
+    tplPath,
+    '---\nid: dev/skills-override\ntitle: Loop 1 Template\nflow: dev\nplatforms:\n  - cli\n---\n# Loop 1 Template\n\n- [ ] Step 1\n',
+    'utf8',
+  );
+  writeFileSync(path.join(dir, 'skills/asset.bin'), Buffer.from([0x00, 0x01, 0x02, 0xff]));
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'loop 1');
   const mainSha = git(dir, 'rev-parse', 'HEAD');
 
   git(dir, 'checkout', '-q', '-b', 'eval/loop-2');
-  writeFileSync(tplPath, '# Loop 2 Template\n\n- [ ] Step 1\n- [ ] Step 2\n', 'utf8');
+  writeFileSync(
+    tplPath,
+    '---\nid: dev/skills-override\ntitle: Loop 2 Template\nflow: dev\nplatforms:\n  - cli\n---\n# Loop 2 Template\n\n- [ ] Step 1\n- [ ] Step 2\n',
+    'utf8',
+  );
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'loop 2');
   const loop2Sha = git(dir, 'rev-parse', 'HEAD');
@@ -49,7 +63,7 @@ function createTempSkillsRepo(dir: string): { mainSha: string; loop2Sha: string 
   return { mainSha, loop2Sha };
 }
 
-test('path-mode override resolves clean and dirty digests without mutating the checkout', async (t) => {
+test('path-mode override binds digest to tracked, untracked, and binary bytes and detects drift fail-closed', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'farmslot-skills-path-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -76,19 +90,43 @@ test('path-mode override resolves clean and dirty digests without mutating the c
   );
   assert.equal(git(repo, 'rev-parse', 'HEAD'), mainSha);
 
-  // Uncommitted local edit marks dirty=true and changes digest
-  writeFileSync(
-    path.join(repo, 'templates/dev/override.md'),
-    '# Dirty Loop Template\n\n- [ ] Step 1\n',
-    'utf8',
+  // Verification passes while bytes match
+  const verifiedClean = await verifyResolvedSkillsSourceOverride(clean);
+  assert.equal(verifiedClean.digest, clean.digest);
+
+  // Untracked file edit changes digest even when filename stays identical
+  const untrackedFile = path.join(repo, 'skills/untracked-rule.md');
+  writeFileSync(untrackedFile, 'v1 content\n', 'utf8');
+  const untrackedV1 = await resolveSkillsSourceOverride({ path: repo });
+  assert.equal(untrackedV1.dirty, true);
+  assert.notEqual(untrackedV1.digest, clean.digest);
+
+  writeFileSync(untrackedFile, 'v2 mutated content\n', 'utf8');
+  const untrackedV2 = await resolveSkillsSourceOverride({ path: repo });
+  assert.notEqual(untrackedV2.digest, untrackedV1.digest);
+
+  // Drift verification refuses the stale binding after untracked byte mutation
+  await assert.rejects(
+    () => verifyResolvedSkillsSourceOverride(untrackedV1),
+    /Skills source override drifted/,
   );
-  const dirty = await resolveSkillsSourceOverride({ path: repo });
-  assert.equal(dirty.dirty, true);
-  assert.equal(dirty.resolvedSha, mainSha);
-  assert.notEqual(dirty.digest, clean.digest);
+
+  // Binary file edit changes digest too
+  writeFileSync(path.join(repo, 'skills/asset.bin'), Buffer.from([0x00, 0x01, 0x02, 0xee]));
+  const binaryV1 = await resolveSkillsSourceOverride({ path: repo });
+  assert.notEqual(binaryV1.digest, untrackedV2.digest);
+
+  writeFileSync(path.join(repo, 'skills/asset.bin'), Buffer.from([0x00, 0x01, 0x02, 0xdd]));
+  const binaryV2 = await resolveSkillsSourceOverride({ path: repo });
+  assert.notEqual(binaryV2.digest, binaryV1.digest);
+
+  await assert.rejects(
+    () => verifyResolvedSkillsSourceOverride(binaryV1),
+    /Skills source override drifted/,
+  );
 });
 
-test('ref-mode override materializes an isolated read-only snapshot without mutating shared METAMASK_SKILLS_DIR', async (t) => {
+test('ref-mode override materializes isolated snapshot, verifies detached SHA without symbolic ref lookup, and drives shared catalog', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'farmslot-skills-ref-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -107,9 +145,15 @@ test('ref-mode override materializes an isolated read-only snapshot without muta
   assert.notEqual(resolved.resolvedPath, realpathSync(sharedBase));
   assert.equal(git(resolved.resolvedPath, 'rev-parse', 'HEAD'), loop2Sha);
 
-  // Shared base checkout stayed on main with clean status!
+  // Shared base checkout stayed on main with clean status
   assert.equal(git(sharedBase, 'rev-parse', 'HEAD'), mainSha);
   assert.equal(git(sharedBase, 'status', '--porcelain'), '');
+
+  // Detached snapshot verifies cleanly without trying to resolve symbolic branch `eval/loop-2` inside the clone
+  const verifiedRef = await verifyResolvedSkillsSourceOverride(resolved);
+  assert.equal(verifiedRef.resolvedSha, loop2Sha);
+  assert.equal(verifiedRef.requestedRef, 'eval/loop-2');
+  assert.equal(verifiedRef.digest, resolved.digest);
 
   // Second call for the same ref reuses the cached immutable snapshot
   const reused = await resolveSkillsSourceOverride(
@@ -119,7 +163,7 @@ test('ref-mode override materializes an isolated read-only snapshot without muta
   assert.equal(reused.resolvedPath, resolved.resolvedPath);
   assert.equal(reused.digest, resolved.digest);
 
-  // Execution-template catalog resolves from the isolated override via env without touching process.env
+  // Execution-template catalog resolves control (default) vs treatment (override) via the one shared helper
   const env = skillsOverrideEnv(resolved);
   assert.equal(env.METAMASK_SKILLS_DIR, resolved.resolvedPath);
   assert.equal(env.FARMSLOT_SKILLS_SOURCE_OVERRIDE, resolved.resolvedPath);
@@ -143,13 +187,63 @@ test('ref-mode override materializes an isolated read-only snapshot without muta
   assert.equal(sources.sources[0].sourceRevision, loop2Sha);
   assert.equal(sources.sources[0].sourceDirty, false);
 
+  const projectRoot = path.join(root, 'project-pack');
+  mkdirSync(path.join(projectRoot, 'templates/worker'), { recursive: true });
+  const prevSkillsEnv = process.env.METAMASK_SKILLS_DIR;
+  process.env.METAMASK_SKILLS_DIR = sharedBase;
+  t.after(() => {
+    if (prevSkillsEnv === undefined) delete process.env.METAMASK_SKILLS_DIR;
+    else process.env.METAMASK_SKILLS_DIR = prevSkillsEnv;
+  });
+  const projectVars = {
+    projectName: 'eval-test',
+    projectConfig: path.join(projectRoot, 'project.json'),
+    projectTemplatesDir: path.join(projectRoot, 'templates/worker'),
+    projectJson: {
+      execution_templates: {
+        sources: [
+          {
+            id: 'metamask-skills',
+            kind: 'workspace',
+            root: { env: 'METAMASK_SKILLS_DIR' },
+            subpath: 'templates',
+          },
+        ],
+      },
+    },
+  } as unknown as ProjectVars;
+
+  const controlSelected = await resolveConfiguredExecutionTemplateForRunSlot(
+    projectVars,
+    { platform: 'cli' },
+    { flowType: 'dev', mode: 'autonomous', executionTemplateId: 'dev/skills-override' },
+  );
+  const treatmentSelected = await resolveConfiguredExecutionTemplateForRunSlot(
+    projectVars,
+    { platform: 'cli' },
+    {
+      flowType: 'dev',
+      mode: 'autonomous',
+      executionTemplateId: 'dev/skills-override',
+      skillsSourceOverride: resolved,
+    },
+  );
+  assert.match(controlSelected.markdown, /Loop 1 Template/);
+  assert.equal(controlSelected.reference.skillsSourceOverride, undefined);
+  assert.match(treatmentSelected.markdown, /Loop 2 Template/);
+  assert.notEqual(treatmentSelected.reference.sha256, controlSelected.reference.sha256);
+  assert.deepEqual(
+    treatmentSelected.reference.skillsSourceOverride,
+    toPortableSkillsSourceOverride(resolved),
+  );
+
   // Template provenance records portable skillsSourceOverride (no raw resolvedPath)
   const provenance = await buildTemplateProvenance({
     flowType: 'dev',
     project: 'farmslot-farm',
     templatePath: path.join(resolved.resolvedPath, 'templates/dev/override.md'),
     templateName: 'override.md',
-    templateContent: '# Loop 2 Template\n',
+    templateContent: treatmentSelected.markdown,
     skillsSourceOverride: toPortableSkillsSourceOverride(resolved),
     source: 'external',
     projectRepoPath: resolved.resolvedPath,
@@ -164,7 +258,7 @@ test('ref-mode override materializes an isolated read-only snapshot without muta
   assert.match(provenance.contentHash, /^[0-9a-f]{64}$/);
 });
 
-test('fail-closed validation rejects unsafe paths, non-git dirs, missing dirs, and unknown refs', async (t) => {
+test('fail-closed validation rejects unsafe paths, git subdirectories, non-skills repos, stale/unreadable caches, and remote slots', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'farmslot-skills-bad-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -173,6 +267,10 @@ test('fail-closed validation rejects unsafe paths, non-git dirs, missing dirs, a
 
   await assert.rejects(
     () => resolveSkillsSourceOverride({ path: '/tmp/evil;id' }),
+    /Invalid skillsSourceOverride path/,
+  );
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ path: '/etc/passwd' }),
     /Invalid skillsSourceOverride path/,
   );
   await assert.rejects(
@@ -192,19 +290,92 @@ test('fail-closed validation rejects unsafe paths, non-git dirs, missing dirs, a
     /Invalid skillsRef/,
   );
 
-  const baseRepo = path.join(root, 'base-repo');
-  createTempSkillsRepo(baseRepo);
+  // Subdirectory of a git repo must be rejected (never accept arbitrary Git ancestor)
+  const validRepo = path.join(root, 'valid-skills');
+  const { loop2Sha } = createTempSkillsRepo(validRepo);
   await assert.rejects(
-    () =>
-      resolveSkillsSourceOverride(
-        { ref: 'nonexistent/ref' },
-        { baseSkillsDir: baseRepo, cacheRoot: path.join(root, 'cache') },
-      ),
+    () => resolveSkillsSourceOverride({ path: path.join(validRepo, 'templates') }),
+    /must be a git checkout or worktree root/,
+  );
+
+  // Unrelated git repo without a recognized Skills source boundary must be rejected
+  const unrelatedRepo = path.join(root, 'unrelated-repo');
+  mkdirSync(unrelatedRepo, { recursive: true });
+  git(unrelatedRepo, 'init', '-q', '-b', 'main');
+  git(unrelatedRepo, 'config', 'user.email', 'test@farmslot.local');
+  git(unrelatedRepo, 'config', 'user.name', 'Farmslot Test');
+  git(unrelatedRepo, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(path.join(unrelatedRepo, 'README.md'), 'not a skills repo\n', 'utf8');
+  git(unrelatedRepo, 'add', '.');
+  git(unrelatedRepo, 'commit', '-q', '-m', 'init');
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ path: unrelatedRepo }),
+    /recognized Skills source boundary/,
+  );
+
+  // Approved canonical root check rejects paths outside configured roots
+  const otherRoot = path.join(root, 'approved-only');
+  mkdirSync(otherRoot, { recursive: true });
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ path: validRepo }, { allowedRoots: [otherRoot] }),
+    /outside the approved Skills override root/,
+  );
+
+  // Unknown ref fails closed
+  const cacheRoot = path.join(root, 'cache');
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ ref: 'nonexistent/ref' }, { baseSkillsDir: validRepo, cacheRoot }),
     /could not be resolved/,
+  );
+
+  // Stale / dirty snapshot cache entry is refused explicitly rather than triggering a blind clone/rename
+  const staleSnapshot = path.join(cacheRoot, 'skills-overrides', loop2Sha);
+  mkdirSync(staleSnapshot, { recursive: true });
+  writeFileSync(path.join(staleSnapshot, 'corrupt.txt'), 'dirty\n', 'utf8');
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ ref: 'eval/loop-2' }, { baseSkillsDir: validRepo, cacheRoot }),
+    /stale, dirty, or does not match commit/,
+  );
+  rmSync(staleSnapshot, { recursive: true, force: true });
+
+  // Unexpected permission error while inspecting cache is preserved (not treated as cache miss)
+  if (process.getuid && process.getuid() !== 0) {
+    const lockedCache = path.join(root, 'locked-cache');
+    const lockedParent = path.join(lockedCache, 'skills-overrides');
+    mkdirSync(lockedParent, { recursive: true });
+    chmodSync(lockedParent, 0o000);
+    try {
+      await assert.rejects(
+        () =>
+          resolveSkillsSourceOverride(
+            { ref: 'eval/loop-2' },
+            { baseSkillsDir: validRepo, cacheRoot: lockedCache },
+          ),
+        /Failed to inspect Skills snapshot cache|EACCES|permission denied/i,
+      );
+    } finally {
+      chmodSync(lockedParent, 0o755);
+    }
+  }
+
+  // Remote slot host incompatibility fails closed
+  assert.doesNotThrow(() =>
+    assertSkillsOverrideSlotHostCompatible(
+      { slotId: 'local-1', host: 'localhost', machine: 'mini' },
+      { resolvedPath: validRepo },
+    ),
+  );
+  assert.throws(
+    () =>
+      assertSkillsOverrideSlotHostCompatible(
+        { slotId: 'remote-1', host: 'remote-box.example.com', machine: 'remote-box' },
+        { resolvedPath: validRepo },
+      ),
+    /cannot be applied to remote slot/,
   );
 });
 
-test('withRunPrepareContext propagates run skillsSourceOverride and leaves default runs untouched', () => {
+test('withRunPrepareContext carries exact persisted SHA (not symbolic ref) and leaves default runs untouched', () => {
   assert.deepEqual(skillsOverrideEnv(undefined), {});
 
   const defaultParams = withRunPrepareContext(
@@ -213,6 +384,7 @@ test('withRunPrepareContext propagates run skillsSourceOverride and leaves defau
   );
   assert.equal(defaultParams.skillsSourceOverride, undefined);
 
+  const sha = 'a'.repeat(40);
   const overrideParams = withRunPrepareContext(
     { slotId: 'slot-1' },
     {
@@ -223,7 +395,7 @@ test('withRunPrepareContext propagates run skillsSourceOverride and leaves defau
         mode: 'ref',
         requestedRef: 'eval/loop-2',
         resolvedPath: '/tmp/snapshot-loop-2',
-        resolvedSha: 'a'.repeat(40),
+        resolvedSha: sha,
         dirty: false,
         digest: 'b'.repeat(64),
       },
@@ -231,6 +403,6 @@ test('withRunPrepareContext propagates run skillsSourceOverride and leaves defau
   );
   assert.deepEqual(overrideParams.skillsSourceOverride, {
     path: '/tmp/snapshot-loop-2',
-    ref: 'eval/loop-2',
+    ref: sha,
   });
 });

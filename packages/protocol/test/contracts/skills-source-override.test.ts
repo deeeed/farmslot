@@ -18,6 +18,9 @@ const SAMPLE_TEMPLATE_SHA = 'c'.repeat(64);
 test('isValidSkillsOverridePath accepts clean absolute paths and rejects traversal/injection/roots', () => {
   assert.equal(isValidSkillsOverridePath('/Users/example/dev/metamask/skills-loop-2'), true);
   assert.equal(isValidSkillsOverridePath('/tmp/skills-worktree_v1.2+eval'), true);
+  assert.equal(isValidSkillsOverridePath('/private/tmp/skills-worktree'), true);
+  assert.equal(isValidSkillsOverridePath('/var/folders/ab/cd/T/skills-eval'), true);
+  assert.equal(isValidSkillsOverridePath('/private/var/folders/ab/cd/T/skills-eval'), true);
 
   for (const bad of [
     '',
@@ -35,9 +38,24 @@ test('isValidSkillsOverridePath accepts clean absolute paths and rejects travers
     '/tmp/with space',
     '/',
     '/etc',
+    '/etc/passwd',
+    '/private/etc/hosts',
     '/usr',
+    '/usr/local/bin',
     '/var',
+    '/var/db/secret',
+    '/private/var/log/system',
     '/System',
+    '/System/Library/CoreServices',
+    '/bin/sh',
+    '/dev/null',
+    '/proc/self',
+    '/sys/kernel',
+    '/tmp',
+    '/private/tmp',
+    '/private',
+    '/Users',
+    '/Volumes',
   ]) {
     assert.equal(isValidSkillsOverridePath(bad), false, `expected path rejected: ${JSON.stringify(bad)}`);
   }

@@ -43,7 +43,11 @@ import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { taskRuntimeThroughNodeLink } from '../fleet/node-link-process.js';
 import { nodeTaskRuntime } from '../fleet/node-rpc.js';
-import { skillsOverrideEnv } from '../host-services/skills-source-override.js';
+import {
+  assertSkillsOverrideSlotHostCompatible,
+  skillsOverrideEnv,
+  verifyResolvedSkillsSourceOverride,
+} from '../host-services/skills-source-override.js';
 import {
   NodeSupportPendingError,
   resolveRemoteFarmCommand,
@@ -71,6 +75,10 @@ async function hostedTaskRuntime(
   run?: Run,
 ) {
   assertCleanupCurrent();
+  if (run?.skillsSourceOverride) {
+    assertSkillsOverrideSlotHostCompatible(slot, run.skillsSourceOverride);
+    await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
+  }
   const skillsEnv = skillsOverrideEnv(run?.skillsSourceOverride);
   const effectiveSlot =
     Object.keys(skillsEnv).length > 0

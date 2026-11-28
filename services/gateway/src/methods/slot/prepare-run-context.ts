@@ -18,9 +18,9 @@ export function withRunPrepareContext(
     run.skillsSourceOverride
       ? {
           path: run.skillsSourceOverride.resolvedPath,
-          ...(run.skillsSourceOverride.requestedRef
-            ? { ref: run.skillsSourceOverride.requestedRef }
-            : {}),
+          // Always pass the exact persisted commit SHA rather than a symbolic branch ref,
+          // which may not exist as a local branch inside a detached ref snapshot.
+          ref: run.skillsSourceOverride.resolvedSha,
         }
       : undefined;
   return {

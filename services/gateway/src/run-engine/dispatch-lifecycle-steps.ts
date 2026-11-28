@@ -562,16 +562,6 @@ export async function executePrepareStep(
         flowType: current.flowType,
         app: current.app,
         domain: current.domain,
-        ...(current.skillsSourceOverride
-          ? {
-              skillsSourceOverride: {
-                path: current.skillsSourceOverride.resolvedPath,
-                ...(current.skillsSourceOverride.requestedRef
-                  ? { ref: current.skillsSourceOverride.requestedRef }
-                  : {}),
-              },
-            }
-          : {}),
         prepareProfile: current.prepareProfile,
         vars: prepareVars,
         runId,
@@ -580,6 +570,9 @@ export async function executePrepareStep(
       prepareController.signal,
       {
         requireRunOwnership: true,
+        ...(current.skillsSourceOverride
+          ? { resolvedSkillsOverride: current.skillsSourceOverride }
+          : {}),
         ...(pinned ? { pinned: true } : {}),
         ...(warmRecovery ? { stripClean: true } : {}),
         ...(isPrepareReplay ||

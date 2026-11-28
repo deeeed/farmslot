@@ -21,6 +21,8 @@ import {
   type ExecutionTemplateCatalogOption,
   type ExecutionTemplateOptions,
   type ExecutionTemplateRunMode,
+  type RunSkillsSourceOverride,
+  toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 import {
   currentProjectSources,
@@ -28,12 +30,13 @@ import {
   resolveSourceBinding,
 } from '@farmslot/slot-config';
 
-import type { ProjectVars } from '../core/config.js';
+import type { ProjectVars, SlotVars } from '../core/config.js';
 import {
   executionTemplateSourceDirty,
   executionTemplateSourceRevision,
   resolveConfiguredExecutionTemplateSources,
 } from '../host-services/execution-template-sources.js';
+import { skillsOverrideEnv } from '../host-services/skills-source-override.js';
 
 import {
   type EvalCandidateTemplate,
@@ -385,5 +388,49 @@ export async function resolveConfiguredExecutionTemplateForSlot(
       ...(query.env ? { env: query.env } : {}),
     })),
     ...(effectiveDomain ? { effectiveDomain } : {}),
+  };
+}
+
+/**
+ * Single run-aware execution-template selection path shared by run creation,
+ * slot claim, write-task, and existing-runtime hydration so every lifecycle
+ * phase resolves against the exact same per-run Skills override and provenance.
+ */
+export async function resolveConfiguredExecutionTemplateForRunSlot(
+  projectVars: ProjectVars,
+  slotVars: Pick<SlotVars, 'platform' | 'domain'>,
+  runContext: {
+    flowType: string;
+    mode?: ExecutionTemplateRunMode;
+    domain?: string;
+    executionTemplateId?: string;
+    candidateTemplate?: EvalCandidateTemplate;
+    skillsSourceOverride?: RunSkillsSourceOverride;
+  },
+): Promise<ResolvedSlotExecutionTemplate> {
+  if (!runContext.mode) {
+    throw new Error('Configured execution-template selection requires an explicit run mode.');
+  }
+  const skillsEnv = runContext.skillsSourceOverride
+    ? { ...process.env, ...skillsOverrideEnv(runContext.skillsSourceOverride) }
+    : undefined;
+  const selected = await resolveConfiguredExecutionTemplateForSlot(projectVars, {
+    flow: runContext.flowType,
+    candidateTemplate: runContext.candidateTemplate,
+    platform: slotVars.platform,
+    runMode: runContext.mode,
+    ...(runContext.domain ? { explicitDomain: runContext.domain } : {}),
+    ...(slotVars.domain ? { slotDomain: slotVars.domain } : {}),
+    ...(runContext.executionTemplateId ? { explicitId: runContext.executionTemplateId } : {}),
+    ...(skillsEnv ? { env: skillsEnv } : {}),
+  });
+  if (!runContext.skillsSourceOverride) return selected;
+  const portable = toPortableSkillsSourceOverride(runContext.skillsSourceOverride);
+  return {
+    ...selected,
+    reference: {
+      ...selected.reference,
+      skillsSourceOverride: portable,
+    },
   };
 }

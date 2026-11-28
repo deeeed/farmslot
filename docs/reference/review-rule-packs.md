@@ -131,4 +131,4 @@ A miss is a confirmed issue found after review, by a later reviewer, a bot or a 
 
 Proposals are the drafts of [learning curation](learning-curation.md): they pass the same bar and human gate, and are to be kept in its existing feedback ledger. The project's own generator applies an approved change to its canonical rules.
 
-For the first-party `farmslot-farm` reference pack, this closes the ADR-026 recursive self-improvement loop: production friction → root-cause fix → checklist/review-rule update in `projects/farmslot-farm/fixtures/runtime/review-quality.md` → deterministic pack regeneration (`node projects/farmslot-farm/scripts/review-pack.mjs`) → ADR-026 `# Learnings v1` curation and human approval.
+For the first-party `farmslot-farm` reference pack, this closes the ADR-026 recursive self-improvement loop: production friction → root-cause fix → ADR-026 `# Learnings v1` curation with outside confirmation and human proposal approval → approved rule/checklist update in `projects/farmslot-farm/fixtures/runtime/review-quality.md` → deterministic pack regeneration (`node projects/farmslot-farm/scripts/review-pack.mjs`).

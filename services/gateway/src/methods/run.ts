@@ -99,11 +99,12 @@ import { buildFollowUpLineage, isFollowUpFlow } from '../family-observability/co
 import { findFollowUpParentRun } from '../family-observability/state.js';
 import { loadFleetStatus, loadProjectConfig } from '../fleet/state.js';
 import {
+  assertSkillsOverrideSlotHostCompatible,
+  localSkillsOverrideAllowedSlots,
   normalizeSkillsSourceOverrideInput,
   resolveSkillsSourceOverride,
   type RunSkillsSourceOverride,
-  skillsOverrideEnv,
-  toPortableSkillsSourceOverride,
+  verifyResolvedSkillsSourceOverride,
 } from '../host-services/skills-source-override.js';
 import { readTriagePolicy } from '../intelligence/triage/policy.js';
 import { admittedFailureSnapshot } from '../intelligence/triage/snapshot.js';
@@ -236,7 +237,7 @@ import {
   withSourceCreationPlan,
   withSourcePlanning,
 } from '../sources/runtime.js';
-import { resolveConfiguredExecutionTemplateForSlot } from '../tasks/execution-template-catalog.js';
+import { resolveConfiguredExecutionTemplateForRunSlot } from '../tasks/execution-template-catalog.js';
 import { resolveWorkerTemplateSelectionForRun } from '../tasks/worker-template-options.js';
 
 import { assertAllowedSlotSelection } from './dispatch/slot-scoring.js';
@@ -403,6 +404,8 @@ export interface RunCreateInternalOptions {
   sourceCreationPins?: import('../sources/authority.js').PreparedSourcePins;
   /** Revalidate an existing provisional run without treating it as a competing dispatch. */
   replanningRunId?: string;
+  /** Carry and verify the original Skills override binding across source replans. */
+  expectedSkillsSourceOverride?: RunSkillsSourceOverride;
   prWork?: Run['prWork'];
   expectedQa?: QueuedQaExpectation;
   reviewQaContract?: import('@farmslot/protocol').ReviewQaContract;
@@ -443,7 +446,8 @@ export function assertExpectedExecutionTemplate(
     !current ||
     current.id !== expected.id ||
     current.sourceId !== expected.sourceId ||
-    current.sha256 !== expected.sha256
+    current.sha256 !== expected.sha256 ||
+    current.skillsSourceOverride?.digest !== expected.skillsSourceOverride?.digest
   ) {
     const actual = current
       ? `${current.id} from ${current.sourceId} at ${current.sha256}`
@@ -671,7 +675,19 @@ export async function planRunCreation(
   const skillsOverrideInput = normalizeSkillsSourceOverrideInput(params);
   let skillsSourceOverride: RunSkillsSourceOverride | undefined;
   let loadedSlotVars: Awaited<ReturnType<typeof loadSlotVars>> | undefined;
-  if (skillsOverrideInput) {
+  if (options.expectedSkillsSourceOverride) {
+    if (!skillsOverrideInput) {
+      throw new Error(
+        'Skills source override disappeared during source revalidation; refusing replan fail-closed.',
+      );
+    }
+    skillsSourceOverride = await verifyResolvedSkillsSourceOverride(
+      options.expectedSkillsSourceOverride,
+    );
+    if (params.slotId) {
+      loadedSlotVars = await loadSlotVars(params.slotId);
+    }
+  } else if (skillsOverrideInput) {
     if (params.slotId) {
       loadedSlotVars = await loadSlotVars(params.slotId);
     }
@@ -679,9 +695,21 @@ export async function planRunCreation(
       baseSkillsDir: loadedSlotVars?.machineEnv?.METAMASK_SKILLS_DIR,
     });
   }
-  const skillsOverridePortable = skillsSourceOverride
-    ? toPortableSkillsSourceOverride(skillsSourceOverride)
-    : undefined;
+  if (skillsSourceOverride) {
+    if (loadedSlotVars) {
+      assertSkillsOverrideSlotHostCompatible(loadedSlotVars, skillsSourceOverride);
+    } else if (!params.slotId) {
+      const { hasProjectSlots, localSlotIds } = await localSkillsOverrideAllowedSlots(
+        params.project,
+        params.allowedSlots,
+      );
+      if (hasProjectSlots && localSlotIds.length === 0) {
+        throw new Error(
+          `Local skillsSourceOverride (${skillsSourceOverride.resolvedPath}) requires a slot on the gateway host, but project "${params.project}" has no eligible local slots.`,
+        );
+      }
+    }
+  }
   let executionTemplateSnapshot: Run['executionTemplate'];
   if (
     workspaceAdmission &&
@@ -700,26 +728,16 @@ export async function planRunCreation(
       loadProjectVars(params.project),
       loadedSlotVars ? Promise.resolve(loadedSlotVars) : loadSlotVars(params.slotId),
     ]);
-    if (!params.mode) {
-      throw new Error('Configured execution-template selection requires an explicit run mode.');
-    }
-    const resolvedReference = (
-      await resolveConfiguredExecutionTemplateForSlot(projectVars, {
-        flow: params.flowType,
+    executionTemplateSnapshot = (
+      await resolveConfiguredExecutionTemplateForRunSlot(projectVars, slotVars, {
+        flowType: params.flowType,
+        mode: params.mode,
+        domain: params.domain,
+        executionTemplateId: params.executionTemplateId,
         candidateTemplate: params.engineState?.evalExperiment?.candidateTemplate,
-        platform: slotVars.platform,
-        runMode: params.mode,
-        ...(params.domain ? { explicitDomain: params.domain } : {}),
-        ...(slotVars.domain ? { slotDomain: slotVars.domain } : {}),
-        ...(params.executionTemplateId ? { explicitId: params.executionTemplateId } : {}),
-        ...(skillsSourceOverride
-          ? { env: { ...process.env, ...skillsOverrideEnv(skillsSourceOverride) } }
-          : {}),
+        skillsSourceOverride,
       })
     ).reference;
-    executionTemplateSnapshot = skillsOverridePortable
-      ? { ...resolvedReference, skillsSourceOverride: skillsOverridePortable }
-      : resolvedReference;
   }
   assertExpectedExecutionTemplate(executionTemplateSnapshot, options.expectedExecutionTemplate);
 

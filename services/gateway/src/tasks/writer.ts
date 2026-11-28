@@ -83,8 +83,9 @@ import {
 } from '../family-observability/context.js';
 import { getNode } from '../fleet/machine-registry.js';
 import {
-  skillsOverrideEnv,
+  assertSkillsOverrideSlotHostCompatible,
   toPortableSkillsSourceOverride,
+  verifyResolvedSkillsSourceOverride,
 } from '../host-services/skills-source-override.js';
 import {
   buildSmartBranch,
@@ -110,7 +111,7 @@ import { agentRuntimeScriptForSlot, farmslotDirectoryForSlot } from './agent-run
 import { fetchPRCompletionIntake, originalPRCompletionCriteria } from './completion-intake.js';
 import {
   projectUsesExecutionTemplateCatalog,
-  resolveConfiguredExecutionTemplateForSlot,
+  resolveConfiguredExecutionTemplateForRunSlot,
 } from './execution-template-catalog.js';
 import {
   type HostedTaskInput,
@@ -826,22 +827,21 @@ export async function writeTaskFile(
   if (usesConfiguredCatalog && !run.mode) {
     throw new Error('Configured execution-template selection requires an explicit run mode.');
   }
+  if (run.skillsSourceOverride) {
+    assertSkillsOverrideSlotHostCompatible(slotVars, run.skillsSourceOverride);
+    await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
+  }
   const skillsOverridePortable = run.skillsSourceOverride
     ? toPortableSkillsSourceOverride(run.skillsSourceOverride)
     : undefined;
-  const skillsCatalogEnv = run.skillsSourceOverride
-    ? { ...process.env, ...skillsOverrideEnv(run.skillsSourceOverride) }
-    : undefined;
   const configuredTemplate = usesConfiguredCatalog
-    ? await resolveConfiguredExecutionTemplateForSlot(projectVars, {
-        flow: run.flowType,
+    ? await resolveConfiguredExecutionTemplateForRunSlot(projectVars, slotVars, {
+        flowType: run.flowType,
+        mode: run.mode,
+        domain: run.domain,
+        executionTemplateId: run.executionTemplateId,
         candidateTemplate: run.engineState?.evalExperiment?.candidateTemplate,
-        platform: slotVars.platform,
-        runMode: run.mode!,
-        ...(run.domain ? { explicitDomain: run.domain } : {}),
-        ...(slotVars.domain ? { slotDomain: slotVars.domain } : {}),
-        ...(run.executionTemplateId ? { explicitId: run.executionTemplateId } : {}),
-        ...(skillsCatalogEnv ? { env: skillsCatalogEnv } : {}),
+        skillsSourceOverride: run.skillsSourceOverride,
       })
     : undefined;
   const effectiveDomain =
@@ -851,7 +851,9 @@ export async function writeTaskFile(
     if (
       currentReference.id !== run.executionTemplate.id ||
       currentReference.sourceId !== run.executionTemplate.sourceId ||
-      currentReference.sha256 !== run.executionTemplate.sha256
+      currentReference.sha256 !== run.executionTemplate.sha256 ||
+      currentReference.skillsSourceOverride?.digest !==
+        run.executionTemplate.skillsSourceOverride?.digest
     ) {
       throw new Error(
         `Execution template changed after selection: expected ${run.executionTemplate.id} from ${run.executionTemplate.sourceId} at ${run.executionTemplate.sha256}, got ${currentReference.id} from ${currentReference.sourceId} at ${currentReference.sha256}. Preview or create the run again.`,
@@ -1703,6 +1705,10 @@ export async function initializeWrittenTask(
   if (frozen.runId !== run.id || frozen.slotId !== run.slotId)
     throw new Error('The frozen task input belongs to another run or slot; replay write-task.');
   const slotVars = await loadSlotVars(run.slotId);
+  if (run.skillsSourceOverride) {
+    assertSkillsOverrideSlotHostCompatible(slotVars, run.skillsSourceOverride);
+    await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
+  }
   const executionTemplate = await (opts?.initializeTask ?? initializeHostedTaskOnSlot)(
     slotVars,
     taskAbsDir,

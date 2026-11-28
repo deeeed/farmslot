@@ -16,6 +16,11 @@ import {
 import { resolveProjectTaskDirName } from '@farmslot/slot-config';
 
 import { loadProjectVars, loadSlotVars, type SlotVars } from '../core/config.js';
+import {
+  assertSkillsOverrideSlotHostCompatible,
+  skillsOverrideEnv,
+  verifyResolvedSkillsSourceOverride,
+} from '../host-services/skills-source-override.js';
 import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
 
 import { resolveConfiguredExecutionTemplateForSlot } from './execution-template-catalog.js';
@@ -110,6 +115,13 @@ export async function initializeAuthoredTaskOnSlot(
       ? withTerminalReportPath(configuredContract, authored.report, [authored.learnings])
       : configuredContract;
   }
+  if (ownerRun?.skillsSourceOverride) {
+    assertSkillsOverrideSlotHostCompatible(slot, ownerRun.skillsSourceOverride);
+    await verifyResolvedSkillsSourceOverride(ownerRun.skillsSourceOverride);
+  }
+  const skillsEnv = ownerRun?.skillsSourceOverride
+    ? { ...process.env, ...skillsOverrideEnv(ownerRun.skillsSourceOverride) }
+    : undefined;
   const selected = await resolveConfiguredExecutionTemplateForSlot(project, {
     flow: run.flowType,
     platform: slot.platform,
@@ -117,6 +129,7 @@ export async function initializeAuthoredTaskOnSlot(
     ...(run.domain ? { explicitDomain: run.domain } : {}),
     ...(slot.domain ? { slotDomain: slot.domain } : {}),
     ...(run.executionTemplateId ? { explicitId: run.executionTemplateId } : {}),
+    ...(skillsEnv ? { env: skillsEnv } : {}),
   });
   const handoff =
     authored ??
