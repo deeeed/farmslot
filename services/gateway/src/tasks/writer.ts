@@ -88,7 +88,6 @@ import { getNode } from '../fleet/machine-registry.js';
 import {
   assertSkillsOverrideDisjointFromSlotRepo,
   assertSkillsOverrideSlotHostCompatible,
-  toPortableSkillsSourceOverride,
   verifyResolvedSkillsSourceOverride,
 } from '../host-services/skills-source-override.js';
 import {
@@ -878,9 +877,6 @@ export async function writeTaskFile(
     await assertSkillsOverrideDisjointFromSlotRepo(slotVars.remoteRepo, run.skillsSourceOverride);
     await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
   }
-  const skillsOverridePortable = run.skillsSourceOverride
-    ? toPortableSkillsSourceOverride(run.skillsSourceOverride)
-    : undefined;
   const configuredTemplate = usesConfiguredCatalog
     ? await resolveConfiguredExecutionTemplateForRunSlot(projectVars, slotVars, {
         flowType: run.flowType,
