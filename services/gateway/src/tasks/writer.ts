@@ -61,7 +61,7 @@ import {
   expandTemplateWithReservedLast,
 } from '../core/hooks.js';
 import {
-  execLocal,
+  execFileArgv,
   execOnSlot,
   farmslotRoot,
   getOrchestratorTaskRoot,
@@ -715,13 +715,38 @@ function sha256Text(input: string): string {
   return createHash('sha256').update(input).digest('hex');
 }
 
-const HARDENED_GIT_PREFIX =
-  'git -c core.fsmonitor=false -c core.hooksPath=/dev/null --no-optional-locks';
+const HARDENED_GIT_ARGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'core.pager=cat',
+  '-c',
+  'core.sshCommand=/bin/false',
+  '-c',
+  'core.askPass=/bin/false',
+  '-c',
+  'core.editor=/bin/false',
+  '-c',
+  'credential.helper=',
+  '-c',
+  'diff.external=',
+  '--no-optional-locks',
+] as const;
+
+const ISOLATED_GIT_ENV: Record<string, string> = {
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_ATTR_NOSYSTEM: '1',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_PAGER: 'cat',
+};
 
 async function readGitHead(cwd: string): Promise<string | undefined> {
-  const result = await execLocal(`${HARDENED_GIT_PREFIX} rev-parse HEAD`, {
-    cwd,
+  const result = await execFileArgv(['git', ...HARDENED_GIT_ARGS, '-C', cwd, 'rev-parse', 'HEAD'], {
     timeout: 10_000,
+    env: ISOLATED_GIT_ENV,
   });
   if (result.exitCode !== 0) return undefined;
   const sha = result.stdout.trim();
@@ -729,10 +754,36 @@ async function readGitHead(cwd: string): Promise<string | undefined> {
 }
 
 async function readGitDirty(cwd: string): Promise<boolean | undefined> {
-  const result = await execLocal(`${HARDENED_GIT_PREFIX} status --porcelain`, {
-    cwd,
-    timeout: 10_000,
-  });
+  const configProbe = await execFileArgv(
+    [
+      'git',
+      ...HARDENED_GIT_ARGS,
+      '-C',
+      cwd,
+      'config',
+      '--includes',
+      '--null',
+      '--name-only',
+      '--get-regexp',
+      '^(filter|diff|merge)\\.',
+    ],
+    { timeout: 10_000, env: ISOLATED_GIT_ENV },
+  );
+  if (configProbe.exitCode !== 0 && configProbe.exitCode !== 1) return undefined;
+  const neutralArgs: string[] = [];
+  if (configProbe.exitCode === 0) {
+    for (const key of configProbe.stdout.split('\0').filter(Boolean)) {
+      if (key.includes('=')) return undefined;
+      if (/\.required$/i.test(key)) neutralArgs.push('-c', `${key}=false`);
+      else if (/\.(clean|smudge|process|textconv|command|driver|external)$/i.test(key)) {
+        neutralArgs.push('-c', `${key}=`);
+      }
+    }
+  }
+  const result = await execFileArgv(
+    ['git', ...HARDENED_GIT_ARGS, ...neutralArgs, '-C', cwd, 'status', '--porcelain'],
+    { timeout: 10_000, env: ISOLATED_GIT_ENV },
+  );
   if (result.exitCode !== 0) return undefined;
   return result.stdout.trim().length > 0;
 }

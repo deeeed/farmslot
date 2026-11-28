@@ -43,6 +43,14 @@ export interface ExecutionTemplateGitResult {
 export type ExecutionTemplateGitRunner = (args: string[]) => Promise<ExecutionTemplateGitResult>;
 type SourceWalk<T> = Generator<string[], T, ExecutionTemplateGitResult>;
 
+const ISOLATED_GIT_ENV: Record<string, string> = {
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_ATTR_NOSYSTEM: '1',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_PAGER: 'cat',
+};
+
 function runSourceWalk<T>(walk: SourceWalk<T>): T {
   let step = walk.next();
   while (!step.done) {
@@ -51,6 +59,7 @@ function runSourceWalk<T>(walk: SourceWalk<T>): T {
       result = spawnSync('git', step.value, {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...process.env, ...ISOLATED_GIT_ENV },
       });
     } catch (error) {
       step = walk.throw(error);
@@ -82,8 +91,33 @@ const HARDENED_GIT_ARGS = [
   'core.fsmonitor=false',
   '-c',
   'core.hooksPath=/dev/null',
+  '-c',
+  'core.pager=cat',
+  '-c',
+  'core.sshCommand=/bin/false',
+  '-c',
+  'core.askPass=/bin/false',
+  '-c',
+  'core.editor=/bin/false',
+  '-c',
+  'credential.helper=',
+  '-c',
+  'diff.external=',
   '--no-optional-locks',
 ] as const;
+
+function parseNeutralizingConfigArgs(stdout: string): string[] | undefined {
+  const args: string[] = [];
+  for (const key of stdout.split('\0').filter(Boolean)) {
+    if (key.includes('=')) return undefined;
+    if (/\.required$/i.test(key)) {
+      args.push('-c', `${key}=false`);
+    } else if (/\.(clean|smudge|process|textconv|command|driver|external)$/i.test(key)) {
+      args.push('-c', `${key}=`);
+    }
+  }
+  return args;
+}
 
 function* sourceRevision(root: string): SourceWalk<string | undefined> {
   const result = yield [...HARDENED_GIT_ARGS, '-C', root, 'rev-parse', 'HEAD'];
@@ -92,7 +126,31 @@ function* sourceRevision(root: string): SourceWalk<string | undefined> {
   return /^[0-9a-f]{40}$/i.test(revision) ? revision : undefined;
 }
 function* sourceDirty(root: string): SourceWalk<boolean | undefined> {
-  const result = yield [...HARDENED_GIT_ARGS, '-C', root, 'status', '--porcelain', '--', '.'];
+  const configProbe = yield [
+    ...HARDENED_GIT_ARGS,
+    '-C',
+    root,
+    'config',
+    '--includes',
+    '--null',
+    '--name-only',
+    '--get-regexp',
+    '^(filter|diff|merge)\\.',
+  ];
+  if (configProbe.status !== 0 && configProbe.status !== 1) return undefined;
+  const neutralArgs =
+    configProbe.status === 0 ? parseNeutralizingConfigArgs(configProbe.stdout) : [];
+  if (!neutralArgs) return undefined;
+  const result = yield [
+    ...HARDENED_GIT_ARGS,
+    ...neutralArgs,
+    '-C',
+    root,
+    'status',
+    '--porcelain',
+    '--',
+    '.',
+  ];
   if (result.status !== 0) return undefined;
   return result.stdout.trim().length > 0;
 }

@@ -3,7 +3,7 @@ import {
   chmod,
   lstat,
   mkdir,
-  readdir,
+  opendir,
   readFile,
   readlink,
   realpath,
@@ -45,8 +45,27 @@ const HARDENED_GIT_ARGS = [
   'core.fsmonitor=false',
   '-c',
   'core.hooksPath=/dev/null',
+  '-c',
+  'core.pager=cat',
+  '-c',
+  'core.sshCommand=/bin/false',
+  '-c',
+  'core.askPass=/bin/false',
+  '-c',
+  'core.editor=/bin/false',
+  '-c',
+  'credential.helper=',
+  '-c',
+  'diff.external=',
   '--no-optional-locks',
 ] as const;
+const ISOLATED_GIT_ENV: Record<string, string> = {
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_ATTR_NOSYSTEM: '1',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_PAGER: 'cat',
+};
 const MAX_TREE_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_TREE_TOTAL_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_TREE_ENTRIES = 10_000;
@@ -68,16 +87,17 @@ export interface ResolveSkillsSourceOverrideOptions {
   allowedRoots?: readonly string[];
   /** Upper bound on total filesystem entries (directories, files, symlinks) scanned per digest. */
   maxTreeEntries?: number;
-  /** Wall-clock deadline in ms for tree traversal and hashing. */
+  /** Wall-clock deadline in ms for tree traversal, materialization, and protection. */
   treeWalkTimeoutMs?: number;
 }
 
 interface SnapshotReceipt {
-  schemaVersion: 1;
+  schemaVersion: 2;
   mode: 'path' | 'ref';
   resolvedSha: string;
   treeSha: string;
   dirty: boolean;
+  treeDigest: string;
   digest: string;
   materializedAt: string;
 }
@@ -97,6 +117,7 @@ async function runGit(cwd: string, args: readonly string[]): Promise<{ stdout: s
   const result = await execFileArgv(['git', ...HARDENED_GIT_ARGS, '-C', cwd, ...args], {
     timeout: GIT_TIMEOUT_MS,
     maxBuffer: 4 * 1024 * 1024,
+    env: ISOLATED_GIT_ENV,
   });
   if (result.exitCode !== 0) {
     throw new GitCommandError(
@@ -112,6 +133,7 @@ async function runGitRaw(args: readonly string[]): Promise<{ stdout: string }> {
   const result = await execFileArgv(['git', ...HARDENED_GIT_ARGS, ...args], {
     timeout: GIT_TIMEOUT_MS,
     maxBuffer: 4 * 1024 * 1024,
+    env: ISOLATED_GIT_ENV,
   });
   if (result.exitCode !== 0) {
     throw new GitCommandError(
@@ -121,6 +143,85 @@ async function runGitRaw(args: readonly string[]): Promise<{ stdout: string }> {
     );
   }
   return { stdout: result.stdout };
+}
+
+/**
+ * Enumerate repository-configured filter/diff/merge command keys using Git's pure config reader
+ * (which never spawns external commands) and build `-c` overrides neutralizing every driver
+ * before running `git status`. Refuses fail-closed if a subsection name contains `=`.
+ */
+async function neutralizeRepoGitArgs(cwd: string): Promise<string[]> {
+  const result = await execFileArgv(
+    [
+      'git',
+      ...HARDENED_GIT_ARGS,
+      '-C',
+      cwd,
+      'config',
+      '--includes',
+      '--null',
+      '--name-only',
+      '--get-regexp',
+      '^(filter|diff|merge)\\.',
+    ],
+    {
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: 1024 * 1024,
+      env: ISOLATED_GIT_ENV,
+    },
+  );
+  if (result.exitCode === 1) return [];
+  if (result.exitCode !== 0) {
+    throw new GitCommandError(
+      `git config inspection failed (exit ${result.exitCode}): ${result.stderr.trim() || result.stdout.trim()}`,
+      result.exitCode,
+      result.stderr,
+    );
+  }
+  const args: string[] = [];
+  for (const key of result.stdout.split('\0').filter(Boolean)) {
+    if (key.includes('=')) {
+      throw new Error(
+        `Skills override repository (${cwd}) contains an un-neutralizable Git config key "${key}"; refusing fail-closed.`,
+      );
+    }
+    if (/\.required$/i.test(key)) {
+      args.push('-c', `${key}=false`);
+    } else if (/\.(clean|smudge|process|textconv|command|driver|external)$/i.test(key)) {
+      args.push('-c', `${key}=`);
+    }
+  }
+  return args;
+}
+
+async function runGitStatusPorcelain(cwd: string): Promise<string> {
+  const neutralArgs = await neutralizeRepoGitArgs(cwd);
+  const result = await execFileArgv(
+    [
+      'git',
+      ...HARDENED_GIT_ARGS,
+      ...neutralArgs,
+      '-C',
+      cwd,
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+    ],
+    {
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: 4 * 1024 * 1024,
+      env: ISOLATED_GIT_ENV,
+    },
+  );
+  if (result.exitCode !== 0) {
+    throw new GitCommandError(
+      `git status failed (exit ${result.exitCode}): ${result.stderr.trim() || result.stdout.trim()}`,
+      result.exitCode,
+      result.stderr,
+    );
+  }
+  return result.stdout;
 }
 
 function isProvenCorruptRepoRevParseError(error: unknown): boolean {
@@ -292,66 +393,134 @@ interface TreeWalkBounds {
   treeWalkTimeoutMs?: number;
 }
 
+class TreeWalkBudget {
+  readonly maxEntries: number;
+  readonly timeoutMs: number;
+  readonly deadline: number;
+  entries = 0;
+
+  constructor(maxEntries: number, timeoutMs: number, readonly operationLabel: string) {
+    this.maxEntries = maxEntries;
+    this.timeoutMs = timeoutMs;
+    this.deadline = Date.now() + timeoutMs;
+  }
+
+  checkDeadline(): void {
+    if (Date.now() > this.deadline) {
+      throw new Error(
+        `Skills override ${this.operationLabel} exceeded the ${this.timeoutMs}ms traversal deadline.`,
+      );
+    }
+  }
+
+  remainingMs(): number {
+    const remaining = this.deadline - Date.now();
+    if (remaining <= 0) {
+      throw new Error(
+        `Skills override ${this.operationLabel} exceeded the ${this.timeoutMs}ms traversal deadline.`,
+      );
+    }
+    return remaining;
+  }
+
+  consumeEntry(): void {
+    this.entries += 1;
+    if (this.entries > this.maxEntries) {
+      throw new Error(
+        `Skills override ${this.operationLabel} exceeds the ${this.maxEntries} entry digest limit (counting directories, files, and symlinks).`,
+      );
+    }
+    this.checkDeadline();
+  }
+}
+
+/**
+ * Stream directory entries one by one via `opendir` so directories larger than the entry cap
+ * or past the traversal deadline fail closed BEFORE allocating or sorting all names.
+ */
+async function readBoundedDirNames(
+  dir: string,
+  budget: TreeWalkBudget,
+  options?: { skipRootGit?: boolean },
+): Promise<string[]> {
+  budget.checkDeadline();
+  const names: string[] = [];
+  const handle = await opendir(dir);
+  try {
+    while (true) {
+      budget.checkDeadline();
+      const dirent = await handle.read();
+      if (!dirent) break;
+      if (options?.skipRootGit && dirent.name === '.git') continue;
+      budget.consumeEntry();
+      names.push(dirent.name);
+    }
+  } finally {
+    await handle.close();
+  }
+  return names.sort((left, right) => left.localeCompare(right));
+}
+
+async function readBoundedFile(filePath: string, budget: TreeWalkBudget): Promise<Buffer> {
+  const remaining = budget.remainingMs();
+  try {
+    return await readFile(filePath, { signal: AbortSignal.timeout(remaining) });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.name === 'TimeoutError' || error.name === 'AbortError')
+    ) {
+      throw new Error(
+        `Skills override ${budget.operationLabel} exceeded the ${budget.timeoutMs}ms traversal deadline.`,
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+}
+
+function computeBindingDigest(dirty: boolean, treeDigest: string): string {
+  return createHash('sha256')
+    .update(`skills-binding-v4\ndirty:${dirty ? 'true' : 'false'}\ntreeDigest:${treeDigest}\n`, 'utf8')
+    .digest('hex');
+}
+
 /**
  * Hash the complete consumed filesystem tree beneath `canonicalPath` (excluding only top-level
- * `.git`), covering tracked, untracked, and `.gitignore`-ignored files as well as every symlink
- * (clean or dirty). Counts ALL entries (directories, files, symlinks) against the entry cap and
- * enforces a wall-clock traversal deadline. Escaping/broken/directory symlinks, nested `.git`
- * directories, and special files are refused fail-closed.
+ * `.git`), covering tracked, untracked, and ignored files as well as every symlink. Streams
+ * directories via `opendir` to enforce the entry cap and wall-clock deadline before buffering
+ * names, and bounds every file read with `AbortSignal.timeout`. Independent of clone index or
+ * `.git/info/exclude` state so original dirty provenance stays separate from working-tree integrity.
  */
-async function computeCheckoutDigest(input: {
+async function computeCheckoutTreeDigest(input: {
   canonicalPath: string;
   resolvedSha: string;
   treeSha: string;
-  dirty: boolean;
   captureEntries?: boolean;
   bounds?: TreeWalkBounds;
-}): Promise<{ dirty: boolean; digest: string; captured?: CapturedTreeEntry[] }> {
+}): Promise<{ treeDigest: string; captured?: CapturedTreeEntry[] }> {
   const maxEntries = input.bounds?.maxTreeEntries ?? DEFAULT_MAX_TREE_ENTRIES;
   const timeoutMs = input.bounds?.treeWalkTimeoutMs ?? DEFAULT_TREE_WALK_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
+  const budget = new TreeWalkBudget(maxEntries, timeoutMs, 'tree inspection');
 
   const hash = createHash('sha256');
   hash.update(
-    [
-      'skills-override-v3',
-      `sha:${input.resolvedSha}`,
-      `tree:${input.treeSha}`,
-      `dirty:${input.dirty ? 'true' : 'false'}`,
-      '',
-    ].join('\n'),
+    ['skills-tree-v4', `sha:${input.resolvedSha}`, `tree:${input.treeSha}`, ''].join('\n'),
     'utf8',
   );
 
   let totalBytes = 0;
-  let totalEntries = 0;
   const captured: CapturedTreeEntry[] | undefined = input.captureEntries ? [] : undefined;
 
-  const checkBudget = () => {
-    if (Date.now() > deadline) {
-      throw new Error(
-        `Skills override tree inspection exceeded the ${timeoutMs}ms traversal deadline.`,
-      );
-    }
-    if (totalEntries > maxEntries) {
-      throw new Error(
-        `Skills override exceeds the ${maxEntries} entry digest limit (counting directories, files, and symlinks).`,
-      );
-    }
-  };
-
   const walk = async (dir: string, relPrefix: string): Promise<void> => {
-    checkBudget();
-    const names = (await readdir(dir)).sort((left, right) => left.localeCompare(right));
+    const names = await readBoundedDirNames(dir, budget, { skipRootGit: relPrefix === '' });
     for (const name of names) {
+      budget.checkDeadline();
       if (name === '.git') {
-        if (relPrefix === '') continue;
         throw new Error(
           `Skills override contains a nested git repository at "${relPrefix}/${name}"; refusing fail-closed.`,
         );
       }
-      totalEntries += 1;
-      checkBudget();
       const relPath = relPrefix ? `${relPrefix}/${name}` : name;
       const fullPath = path.join(dir, name);
       const info = await lstat(fullPath);
@@ -389,7 +558,7 @@ async function computeCheckoutDigest(input: {
             `Skills override content exceeds the ${MAX_TREE_TOTAL_BYTES} byte digest limit.`,
           );
         }
-        const content = await readFile(resolvedTarget);
+        const content = await readBoundedFile(resolvedTarget, budget);
         hash.update(`symlink:${relPath}:${linkTarget}:${content.length}\n`, 'utf8');
         hash.update(content);
         hash.update('\n', 'utf8');
@@ -399,7 +568,7 @@ async function computeCheckoutDigest(input: {
 
       if (info.isDirectory()) {
         hash.update(`dir:${relPath}\n`, 'utf8');
-        captured?.push({ kind: 'dir', relPath });
+        captured?.push({ kind: 'dir', relPath, mode: info.mode & 0o777 });
         await walk(fullPath, relPath);
         continue;
       }
@@ -422,7 +591,7 @@ async function computeCheckoutDigest(input: {
             `Skills override content exceeds the ${MAX_TREE_TOTAL_BYTES} byte digest limit.`,
           );
         }
-        const content = await readFile(fullPath);
+        const content = await readBoundedFile(fullPath, budget);
         const mode = info.mode & 0o777;
         const execFlag = info.mode & 0o111 ? 'x' : '-';
         hash.update(`file:${relPath}:${execFlag}:${content.length}\n`, 'utf8');
@@ -439,28 +608,32 @@ async function computeCheckoutDigest(input: {
   };
 
   await walk(input.canonicalPath, '');
-  return { dirty: input.dirty, digest: hash.digest('hex'), ...(captured ? { captured } : {}) };
+  return { treeDigest: hash.digest('hex'), ...(captured ? { captured } : {}) };
 }
 
-/** Recursively chmod a materialized snapshot read-only (bottom-up so parent dirs lose write last). */
-async function protectTreeReadOnly(dir: string): Promise<void> {
-  const names = await readdir(dir);
+/**
+ * Recursively strip write and group/other bits bottom-up (`mode & 0o500`) under an explicit
+ * entry + deadline budget, never widening any permission bit beyond what the entry already held.
+ */
+async function protectTreeReadOnly(dir: string, budget: TreeWalkBudget): Promise<void> {
+  const names = await readBoundedDirNames(dir, budget);
   for (const name of names) {
+    budget.checkDeadline();
     const full = path.join(dir, name);
     const info = await lstat(full);
     if (info.isSymbolicLink()) continue;
     if (info.isDirectory()) {
-      await protectTreeReadOnly(full);
+      await protectTreeReadOnly(full, budget);
     } else if (info.isFile()) {
-      const execBits = info.mode & 0o111;
-      await chmod(full, execBits ? 0o555 : 0o444);
+      await chmod(full, info.mode & 0o500);
     }
   }
-  await chmod(dir, 0o555);
+  const dirInfo = await lstat(dir);
+  await chmod(dir, dirInfo.mode & 0o500);
 }
 
-/** Restore write bits bottom-down so a protected read-only snapshot directory can be deleted cleanly. */
-async function unprotectTreeWritable(dir: string): Promise<void> {
+/** Restore owner directory write bits top-down so a protected private snapshot can be deleted. */
+async function unprotectDirectoriesWritable(dir: string): Promise<void> {
   let info;
   try {
     info = await lstat(dir);
@@ -468,50 +641,83 @@ async function unprotectTreeWritable(dir: string): Promise<void> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
   }
-  if (info.isSymbolicLink()) return;
-  if (info.isDirectory()) {
-    await chmod(dir, 0o700);
-    const names = await readdir(dir);
-    for (const name of names) {
-      await unprotectTreeWritable(path.join(dir, name));
+  if (info.isSymbolicLink() || !info.isDirectory()) return;
+  await chmod(dir, 0o700);
+  const handle = await opendir(dir);
+  try {
+    while (true) {
+      const dirent = await handle.read();
+      if (!dirent) break;
+      if (dirent.isDirectory()) {
+        await unprotectDirectoriesWritable(path.join(dir, dirent.name));
+      }
     }
-  } else if (info.isFile()) {
-    await chmod(dir, 0o600);
+  } finally {
+    await handle.close();
   }
 }
 
-/** Safely remove a read-only protected snapshot directory (and optional sibling receipt). */
-export async function removeProtectedSkillsSnapshot(snapshotDir: string): Promise<void> {
-  await unprotectTreeWritable(snapshotDir);
-  await rm(snapshotDir, { recursive: true, force: true });
-  const receiptPath = snapshotReceiptPath(snapshotDir);
+function snapshotReceiptPath(checkoutDir: string): string {
+  return path.join(path.dirname(checkoutDir), 'receipt.json');
+}
+
+async function ensurePrivateSnapshotsRoot(cacheRoot: string): Promise<string> {
+  const snapshotsRoot = path.join(cacheRoot, 'skills-overrides');
   try {
-    await chmod(receiptPath, 0o600);
+    const existing = await lstat(snapshotsRoot);
+    if (!existing.isDirectory()) {
+      throw new Error(`Skills snapshot cache root "${snapshotsRoot}" is not a directory.`);
+    }
+    if ((existing.mode & 0o077) !== 0) {
+      await chmod(snapshotsRoot, existing.mode & 0o700);
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    await mkdir(snapshotsRoot, { recursive: true, mode: 0o700 });
+    await chmod(snapshotsRoot, 0o700);
   }
-  await rm(receiptPath, { force: true });
+  return snapshotsRoot;
 }
 
-function snapshotReceiptPath(snapshotDir: string): string {
-  return `${snapshotDir}.receipt.json`;
+/**
+ * Safely remove a read-only protected snapshot checkout (cleaning up its enclosing atomic
+ * bundle directory when passed `<bundle>/checkout`, or removing the given directory directly).
+ */
+export async function removeProtectedSkillsSnapshot(targetDir: string): Promise<void> {
+  let removalRoot = targetDir;
+  if (path.basename(targetDir) === 'checkout') {
+    const parent = path.dirname(targetDir);
+    try {
+      await lstat(path.join(parent, 'receipt.json'));
+      removalRoot = parent;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  await unprotectDirectoriesWritable(removalRoot);
+  await rm(removalRoot, { recursive: true, force: true });
 }
 
 function parseSnapshotReceipt(raw: string): SnapshotReceipt | null {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (
-      parsed.schemaVersion !== 1 ||
+      parsed.schemaVersion !== 2 ||
       (parsed.mode !== 'path' && parsed.mode !== 'ref') ||
       typeof parsed.resolvedSha !== 'string' ||
       !HEX_SHA1_RE.test(parsed.resolvedSha) ||
       typeof parsed.treeSha !== 'string' ||
       !HEX_SHA1_RE.test(parsed.treeSha) ||
       typeof parsed.dirty !== 'boolean' ||
+      typeof parsed.treeDigest !== 'string' ||
+      !HEX_SHA256_RE.test(parsed.treeDigest) ||
       typeof parsed.digest !== 'string' ||
       !HEX_SHA256_RE.test(parsed.digest) ||
       typeof parsed.materializedAt !== 'string'
     ) {
+      return null;
+    }
+    if (computeBindingDigest(parsed.dirty, parsed.treeDigest) !== parsed.digest) {
       return null;
     }
     return parsed as unknown as SnapshotReceipt;
@@ -521,7 +727,9 @@ function parseSnapshotReceipt(raw: string): SnapshotReceipt | null {
   }
 }
 
-async function readSnapshotReceipt(receiptPath: string): Promise<SnapshotReceipt | 'missing' | 'invalid'> {
+async function readSnapshotReceipt(
+  receiptPath: string,
+): Promise<SnapshotReceipt | 'missing' | 'invalid'> {
   let raw: string;
   try {
     raw = await readFile(receiptPath, 'utf8');
@@ -535,46 +743,36 @@ async function readSnapshotReceipt(receiptPath: string): Promise<SnapshotReceipt
   return parseSnapshotReceipt(raw) ?? 'invalid';
 }
 
-async function writeSnapshotReceipt(receiptPath: string, receipt: SnapshotReceipt): Promise<void> {
-  const tmpPath = `${receiptPath}.tmp-${randomUUID()}`;
-  try {
-    await writeFile(tmpPath, `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o444 });
-    await rename(tmpPath, receiptPath);
-  } catch (error) {
-    await rm(tmpPath, { force: true });
-    throw error;
-  }
-}
-
 type SnapshotCacheInspection =
   | { state: 'missing' }
   | { state: 'stale'; reason: string }
-  | { state: 'valid'; digest: string };
+  | { state: 'valid'; digest: string; checkoutPath: string };
 
-async function inspectSnapshotCache(
-  snapshotDir: string,
+async function inspectSnapshotBundle(
+  bundleDir: string,
   expected: {
     mode: 'path' | 'ref';
     resolvedSha: string;
     treeSha: string;
     dirty: boolean;
+    treeDigest?: string;
     digest?: string;
   },
   bounds?: TreeWalkBounds,
 ): Promise<SnapshotCacheInspection> {
   let info;
   try {
-    info = await lstat(snapshotDir);
+    info = await lstat(bundleDir);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { state: 'missing' };
     throw new Error(
-      `Failed to inspect Skills snapshot cache "${snapshotDir}": ${(error as Error).message}`,
+      `Failed to inspect Skills snapshot cache "${bundleDir}": ${(error as Error).message}`,
       { cause: error },
     );
   }
   if (!info.isDirectory()) return { state: 'stale', reason: 'not a directory' };
 
-  const receipt = await readSnapshotReceipt(snapshotReceiptPath(snapshotDir));
+  const receipt = await readSnapshotReceipt(path.join(bundleDir, 'receipt.json'));
   if (receipt === 'missing' || receipt === 'invalid') {
     return { state: 'stale', reason: `trusted snapshot receipt is ${receipt}` };
   }
@@ -583,21 +781,39 @@ async function inspectSnapshotCache(
     receipt.resolvedSha !== expected.resolvedSha ||
     receipt.treeSha !== expected.treeSha ||
     receipt.dirty !== expected.dirty ||
+    (expected.treeDigest !== undefined && receipt.treeDigest !== expected.treeDigest) ||
     (expected.digest !== undefined && receipt.digest !== expected.digest)
   ) {
     return { state: 'stale', reason: 'snapshot receipt does not match expected identity' };
   }
 
-  const canonicalSnapshot = await realpath(snapshotDir);
+  const checkoutDir = path.join(bundleDir, 'checkout');
+  let checkoutInfo;
+  try {
+    checkoutInfo = await lstat(checkoutDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { state: 'stale', reason: 'snapshot checkout directory is missing' };
+    }
+    throw new Error(
+      `Failed to inspect Skills snapshot checkout "${checkoutDir}": ${(error as Error).message}`,
+      { cause: error },
+    );
+  }
+  if (!checkoutInfo.isDirectory()) {
+    return { state: 'stale', reason: 'snapshot checkout is not a directory' };
+  }
+
+  const canonicalCheckout = await realpath(checkoutDir);
   let revOut: string;
   try {
-    ({ stdout: revOut } = await runGit(canonicalSnapshot, ['rev-parse', '--show-toplevel', 'HEAD']));
+    ({ stdout: revOut } = await runGit(canonicalCheckout, ['rev-parse', '--show-toplevel', 'HEAD']));
   } catch (error) {
     if (isProvenCorruptRepoRevParseError(error)) {
       return { state: 'stale', reason: 'corrupt git metadata' };
     }
     throw new Error(
-      `Failed to inspect Skills snapshot cache "${canonicalSnapshot}": ${(error as Error).message}`,
+      `Failed to inspect Skills snapshot cache "${canonicalCheckout}": ${(error as Error).message}`,
       { cause: error },
     );
   }
@@ -609,45 +825,102 @@ async function inspectSnapshotCache(
     return { state: 'stale', reason: 'HEAD mismatch' };
   }
   const canonicalTopLevel = await realpath(topLevel);
-  if (canonicalTopLevel !== canonicalSnapshot) {
+  if (canonicalTopLevel !== canonicalCheckout) {
     return { state: 'stale', reason: 'git toplevel mismatch' };
   }
 
-  // Any nonzero exit from `git status` is an inspection error — never classify it as stale.
-  let statusOut: string;
-  try {
-    ({ stdout: statusOut } = await runGit(canonicalSnapshot, [
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--untracked-files=all',
-    ]));
-  } catch (error) {
-    throw new Error(
-      `Failed to inspect Skills snapshot cache status "${canonicalSnapshot}": ${(error as Error).message}`,
-      { cause: error },
-    );
-  }
-  const actualDirty = statusOut.length > 0;
-  if (actualDirty !== expected.dirty) {
-    return { state: 'stale', reason: `dirty state changed (${actualDirty})` };
+  if (expected.mode === 'ref') {
+    // Ref snapshots must remain clean in Git status; any nonzero exit is an inspection error.
+    let statusOut: string;
+    try {
+      statusOut = await runGitStatusPorcelain(canonicalCheckout);
+    } catch (error) {
+      throw new Error(
+        `Failed to inspect Skills snapshot cache status "${canonicalCheckout}": ${(error as Error).message}`,
+        { cause: error },
+      );
+    }
+    if (statusOut.length > 0) {
+      return { state: 'stale', reason: 'ref snapshot working tree is dirty' };
+    }
   }
 
-  // Verify the complete full-tree byte digest against the trusted receipt (catches ignored files).
-  const { digest: actualDigest } = await computeCheckoutDigest({
-    canonicalPath: canonicalSnapshot,
+  // Verify complete full-tree byte digest against the trusted receipt (catches ignored files).
+  const { treeDigest: actualTreeDigest } = await computeCheckoutTreeDigest({
+    canonicalPath: canonicalCheckout,
     resolvedSha: expected.resolvedSha,
     treeSha: expected.treeSha,
-    dirty: actualDirty,
     bounds,
   });
-  if (actualDigest !== receipt.digest) {
+  if (actualTreeDigest !== receipt.treeDigest) {
     return {
       state: 'stale',
-      reason: `content digest mismatch (expected ${receipt.digest}, found ${actualDigest})`,
+      reason: `content digest mismatch (expected ${receipt.treeDigest}, found ${actualTreeDigest})`,
     };
   }
-  return { state: 'valid', digest: receipt.digest };
+  return { state: 'valid', digest: receipt.digest, checkoutPath: canonicalCheckout };
+}
+
+function buildProtectBudget(bounds?: TreeWalkBounds): TreeWalkBudget {
+  const maxEntries = Math.max((bounds?.maxTreeEntries ?? DEFAULT_MAX_TREE_ENTRIES) * 4, 40_000);
+  const timeoutMs = bounds?.treeWalkTimeoutMs ?? DEFAULT_TREE_WALK_TIMEOUT_MS;
+  return new TreeWalkBudget(maxEntries, timeoutMs, 'snapshot protection');
+}
+
+async function publishBundleAtomically(input: {
+  stagingBundleDir: string;
+  stagingCheckoutDir: string;
+  finalBundleDir: string;
+  receipt: SnapshotReceipt;
+  expected: {
+    mode: 'path' | 'ref';
+    resolvedSha: string;
+    treeSha: string;
+    dirty: boolean;
+    treeDigest?: string;
+    digest?: string;
+  };
+  bounds?: TreeWalkBounds;
+}): Promise<{ checkoutPath: string; digest: string }> {
+  const protectBudget = buildProtectBudget(input.bounds);
+  await protectTreeReadOnly(input.stagingCheckoutDir, protectBudget);
+  protectBudget.checkDeadline();
+  await writeFile(
+    path.join(input.stagingBundleDir, 'receipt.json'),
+    `${JSON.stringify(input.receipt, null, 2)}\n`,
+    { mode: 0o400 },
+  );
+  await chmod(input.stagingBundleDir, 0o500);
+  try {
+    // Single atomic rename publishes BOTH checkout/ and receipt.json together.
+    await rename(input.stagingBundleDir, input.finalBundleDir);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST' || code === 'ENOTEMPTY' || code === 'EACCES') {
+      const raced = await inspectSnapshotBundle(input.finalBundleDir, input.expected, input.bounds);
+      if (raced.state === 'valid') {
+        await removeProtectedSkillsSnapshot(input.stagingBundleDir);
+        return {
+          checkoutPath: await canonicalDirectory(raced.checkoutPath, 'skills snapshot'),
+          digest: raced.digest,
+        };
+      }
+      if (raced.state === 'stale') {
+        throw new Error(
+          `Skills snapshot cache entry "${input.finalBundleDir}" is stale or mutated (${raced.reason}); remove the corrupted cache bundle and retry.`,
+          { cause: error },
+        );
+      }
+    }
+    throw error;
+  }
+  return {
+    checkoutPath: await canonicalDirectory(
+      path.join(input.finalBundleDir, 'checkout'),
+      'skills snapshot',
+    ),
+    digest: input.receipt.digest,
+  };
 }
 
 async function materializeReadOnlyRefSnapshot(
@@ -657,195 +930,201 @@ async function materializeReadOnlyRefSnapshot(
   cacheRoot: string,
   bounds?: TreeWalkBounds,
 ): Promise<{ snapshotPath: string; digest: string }> {
-  const snapshotsRoot = path.join(cacheRoot, 'skills-overrides');
-  await mkdir(snapshotsRoot, { recursive: true });
-  const snapshotDir = path.join(snapshotsRoot, resolvedSha);
+  const snapshotsRoot = await ensurePrivateSnapshotsRoot(cacheRoot);
+  const finalBundleDir = path.join(snapshotsRoot, `ref-${resolvedSha}`);
   const expected = { mode: 'ref' as const, resolvedSha, treeSha, dirty: false };
-  const initial = await inspectSnapshotCache(snapshotDir, expected, bounds);
+  const initial = await inspectSnapshotBundle(finalBundleDir, expected, bounds);
   if (initial.state === 'valid') {
     return {
-      snapshotPath: await canonicalDirectory(snapshotDir, 'skills snapshot'),
+      snapshotPath: await canonicalDirectory(initial.checkoutPath, 'skills snapshot'),
       digest: initial.digest,
     };
   }
   if (initial.state === 'stale') {
     throw new Error(
-      `Skills snapshot cache entry "${snapshotDir}" is stale or mutated (${initial.reason}); remove the corrupted cache directory and receipt, then retry.`,
+      `Skills snapshot cache entry "${finalBundleDir}" is stale or mutated (${initial.reason}); remove the corrupted cache bundle and retry.`,
     );
   }
 
-  const stagingDir = path.join(snapshotsRoot, `.tmp-${resolvedSha}-${randomUUID()}`);
+  const stagingBundleDir = path.join(snapshotsRoot, `.tmp-ref-${resolvedSha}-${randomUUID()}`);
+  const stagingCheckoutDir = path.join(stagingBundleDir, 'checkout');
   try {
-    // Local clone + detached checkout creates an independent snapshot at resolvedSha
-    // without touching a single file, ref, or worktree entry inside baseSkillsDir.
-    await runGitRaw(['clone', '--quiet', '--no-checkout', baseSkillsDir, stagingDir]);
-    await runGit(stagingDir, ['checkout', '--quiet', '--detach', resolvedSha]);
-    const { resolvedSha: actualSha } = await readHeadAndTree(stagingDir, 'skills snapshot');
+    await mkdir(stagingBundleDir, { recursive: true, mode: 0o700 });
+    // `--local --no-hardlinks` copies Git objects into independently owned inodes without
+    // spawning upload-pack or sharing object inodes with baseSkillsDir.
+    await runGitRaw([
+      'clone',
+      '--quiet',
+      '--local',
+      '--no-hardlinks',
+      '--no-checkout',
+      baseSkillsDir,
+      stagingCheckoutDir,
+    ]);
+    await runGit(stagingCheckoutDir, ['checkout', '--quiet', '--detach', resolvedSha]);
+    const { resolvedSha: actualSha } = await readHeadAndTree(
+      stagingCheckoutDir,
+      'skills snapshot',
+    );
     if (actualSha !== resolvedSha) {
       throw new Error(
         `Skills snapshot checked out ${actualSha} instead of expected ${resolvedSha}.`,
       );
     }
-    const canonicalStaging = await canonicalDirectory(stagingDir, 'skills snapshot');
+    const canonicalStaging = await canonicalDirectory(stagingCheckoutDir, 'skills snapshot');
     await assertSkillsSourceBoundary(canonicalStaging, 'skills snapshot');
-    const { digest } = await computeCheckoutDigest({
+    const { treeDigest } = await computeCheckoutTreeDigest({
       canonicalPath: canonicalStaging,
       resolvedSha,
       treeSha,
-      dirty: false,
       bounds,
     });
-    await protectTreeReadOnly(stagingDir);
+    const digest = computeBindingDigest(false, treeDigest);
     const receipt: SnapshotReceipt = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       mode: 'ref',
       resolvedSha,
       treeSha,
       dirty: false,
+      treeDigest,
       digest,
       materializedAt: new Date().toISOString(),
     };
-    try {
-      await rename(stagingDir, snapshotDir);
-      await writeSnapshotReceipt(snapshotReceiptPath(snapshotDir), receipt);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'EEXIST' || code === 'ENOTEMPTY' || code === 'EACCES') {
-        const raced = await inspectSnapshotCache(snapshotDir, expected, bounds);
-        if (raced.state === 'valid') {
-          await removeProtectedSkillsSnapshot(stagingDir);
-          return {
-            snapshotPath: await canonicalDirectory(snapshotDir, 'skills snapshot'),
-            digest: raced.digest,
-          };
-        }
-        if (raced.state === 'stale') {
-          throw new Error(
-            `Skills snapshot cache entry "${snapshotDir}" is stale or mutated (${raced.reason}); remove the corrupted cache directory and receipt, then retry.`,
-            { cause: error },
-          );
-        }
-      }
-      throw error;
-    }
-    return {
-      snapshotPath: await canonicalDirectory(snapshotDir, 'skills snapshot'),
-      digest,
-    };
+    const published = await publishBundleAtomically({
+      stagingBundleDir,
+      stagingCheckoutDir,
+      finalBundleDir,
+      receipt,
+      expected,
+      bounds,
+    });
+    return { snapshotPath: published.checkoutPath, digest: published.digest };
   } catch (error) {
-    await removeProtectedSkillsSnapshot(stagingDir);
+    await removeProtectedSkillsSnapshot(stagingBundleDir);
     throw error;
   }
 }
 
 /**
- * Freeze a verified path-mode checkout into an immutable, read-only, digest-sealed snapshot
- * directory so concurrent or post-verification edits to the user's mutable checkout cannot
- * alter the bytes consumed by catalog selection, write-task, hosted task init, or prepare.
+ * Freeze a verified path-mode checkout into a private, immutable, read-only, atomically
+ * published bundle (`checkout/` + `receipt.json`) with independently owned Git objects so
+ * concurrent or post-verification edits to the user's mutable checkout cannot alter consumed
+ * bytes, and cleanup/protection never touches source inodes or widens source permissions.
  */
 async function materializeProtectedPathSnapshot(input: {
   sourcePath: string;
   resolvedSha: string;
   treeSha: string;
   dirty: boolean;
+  treeDigest: string;
   digest: string;
   captured: readonly CapturedTreeEntry[];
   cacheRoot: string;
   bounds?: TreeWalkBounds;
 }): Promise<string> {
-  const snapshotsRoot = path.join(input.cacheRoot, 'skills-overrides');
-  await mkdir(snapshotsRoot, { recursive: true });
-  const snapshotDir = path.join(snapshotsRoot, `path-${input.digest}`);
+  const snapshotsRoot = await ensurePrivateSnapshotsRoot(input.cacheRoot);
+  const finalBundleDir = path.join(snapshotsRoot, `path-${input.digest}`);
   const expected = {
     mode: 'path' as const,
     resolvedSha: input.resolvedSha,
     treeSha: input.treeSha,
     dirty: input.dirty,
+    treeDigest: input.treeDigest,
     digest: input.digest,
   };
-  const initial = await inspectSnapshotCache(snapshotDir, expected, input.bounds);
+  const initial = await inspectSnapshotBundle(finalBundleDir, expected, input.bounds);
   if (initial.state === 'valid') {
-    return canonicalDirectory(snapshotDir, 'skills snapshot');
+    return canonicalDirectory(initial.checkoutPath, 'skills snapshot');
   }
   if (initial.state === 'stale') {
     throw new Error(
-      `Skills snapshot cache entry "${snapshotDir}" is stale or mutated (${initial.reason}); remove the corrupted cache directory and receipt, then retry.`,
+      `Skills snapshot cache entry "${finalBundleDir}" is stale or mutated (${initial.reason}); remove the corrupted cache bundle and retry.`,
     );
   }
 
-  const stagingDir = path.join(snapshotsRoot, `.tmp-path-${input.digest}-${randomUUID()}`);
+  const stagingBundleDir = path.join(snapshotsRoot, `.tmp-path-${input.digest}-${randomUUID()}`);
+  const stagingCheckoutDir = path.join(stagingBundleDir, 'checkout');
+  const materializationBudget = new TreeWalkBudget(
+    input.bounds?.maxTreeEntries ?? DEFAULT_MAX_TREE_ENTRIES,
+    input.bounds?.treeWalkTimeoutMs ?? DEFAULT_TREE_WALK_TIMEOUT_MS,
+    'snapshot materialization',
+  );
   try {
-    await runGitRaw(['clone', '--quiet', '--no-checkout', input.sourcePath, stagingDir]);
-    await runGit(stagingDir, ['checkout', '--quiet', '--detach', input.resolvedSha]);
+    await mkdir(stagingBundleDir, { recursive: true, mode: 0o700 });
+    await runGitRaw([
+      'clone',
+      '--quiet',
+      '--local',
+      '--no-hardlinks',
+      '--no-checkout',
+      input.sourcePath,
+      stagingCheckoutDir,
+    ]);
+    await runGit(stagingCheckoutDir, ['checkout', '--quiet', '--detach', input.resolvedSha]);
     // Clear staged working tree (keeping only `.git`) and materialize the exact verified entries.
-    const existingNames = await readdir(stagingDir);
-    for (const name of existingNames) {
-      if (name === '.git') continue;
-      await rm(path.join(stagingDir, name), { recursive: true, force: true });
+    const handle = await opendir(stagingCheckoutDir);
+    try {
+      while (true) {
+        materializationBudget.checkDeadline();
+        const dirent = await handle.read();
+        if (!dirent) break;
+        if (dirent.name === '.git') continue;
+        await rm(path.join(stagingCheckoutDir, dirent.name), { recursive: true, force: true });
+      }
+    } finally {
+      await handle.close();
     }
     for (const entry of input.captured) {
-      const target = path.join(stagingDir, entry.relPath);
+      materializationBudget.checkDeadline();
+      const target = path.join(stagingCheckoutDir, entry.relPath);
       if (entry.kind === 'dir') {
-        await mkdir(target, { recursive: true });
+        const dirMode = entry.mode !== undefined ? entry.mode & 0o700 : 0o700;
+        await mkdir(target, { recursive: true, mode: dirMode | 0o700 });
       } else if (entry.kind === 'file') {
-        await mkdir(path.dirname(target), { recursive: true });
-        await writeFile(target, entry.content!);
-        if (entry.mode !== undefined) await chmod(target, entry.mode);
+        await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+        const fileMode = entry.mode !== undefined ? entry.mode & 0o700 : 0o600;
+        await writeFile(target, entry.content!, { mode: fileMode });
+        await chmod(target, fileMode);
       } else if (entry.kind === 'symlink') {
-        await mkdir(path.dirname(target), { recursive: true });
+        await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
         await symlink(entry.linkTarget!, target);
       }
     }
-    const canonicalStaging = await canonicalDirectory(stagingDir, 'skills snapshot');
-    const stagedPorcelain = (
-      await runGit(canonicalStaging, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-    ).stdout;
-    const stagedDirty = stagedPorcelain.length > 0;
-    const { digest: stagedDigest } = await computeCheckoutDigest({
+    const canonicalStaging = await canonicalDirectory(stagingCheckoutDir, 'skills snapshot');
+    // Verify copied working-tree bytes match `input.treeDigest` independently of clone index /
+    // `.git/info/exclude` state (original source dirty provenance stays on `receipt.dirty`).
+    const { treeDigest: stagedTreeDigest } = await computeCheckoutTreeDigest({
       canonicalPath: canonicalStaging,
       resolvedSha: input.resolvedSha,
       treeSha: input.treeSha,
-      dirty: stagedDirty,
       bounds: input.bounds,
     });
-    if (stagedDirty !== input.dirty || stagedDigest !== input.digest) {
+    if (stagedTreeDigest !== input.treeDigest) {
       throw new Error(
-        `Skills snapshot verification mismatch while freezing "${input.sourcePath}" (expected dirty=${input.dirty} digest=${input.digest}, staged dirty=${stagedDirty} digest=${stagedDigest}); retry once the checkout is quiescent.`,
+        `Skills snapshot verification mismatch while freezing "${input.sourcePath}" (expected treeDigest=${input.treeDigest}, staged treeDigest=${stagedTreeDigest}); retry once the checkout is quiescent.`,
       );
     }
-    await protectTreeReadOnly(stagingDir);
     const receipt: SnapshotReceipt = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       mode: 'path',
       resolvedSha: input.resolvedSha,
       treeSha: input.treeSha,
       dirty: input.dirty,
+      treeDigest: input.treeDigest,
       digest: input.digest,
       materializedAt: new Date().toISOString(),
     };
-    try {
-      await rename(stagingDir, snapshotDir);
-      await writeSnapshotReceipt(snapshotReceiptPath(snapshotDir), receipt);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'EEXIST' || code === 'ENOTEMPTY' || code === 'EACCES') {
-        const raced = await inspectSnapshotCache(snapshotDir, expected, input.bounds);
-        if (raced.state === 'valid') {
-          await removeProtectedSkillsSnapshot(stagingDir);
-          return canonicalDirectory(snapshotDir, 'skills snapshot');
-        }
-        if (raced.state === 'stale') {
-          throw new Error(
-            `Skills snapshot cache entry "${snapshotDir}" is stale or mutated (${raced.reason}); remove the corrupted cache directory and receipt, then retry.`,
-            { cause: error },
-          );
-        }
-      }
-      throw error;
-    }
-    return canonicalDirectory(snapshotDir, 'skills snapshot');
+    const published = await publishBundleAtomically({
+      stagingBundleDir,
+      stagingCheckoutDir,
+      finalBundleDir,
+      receipt,
+      expected,
+      bounds: input.bounds,
+    });
+    return published.checkoutPath;
   } catch (error) {
-    await removeProtectedSkillsSnapshot(stagingDir);
+    await removeProtectedSkillsSnapshot(stagingBundleDir);
     throw error;
   }
 }
@@ -853,7 +1132,7 @@ async function materializeProtectedPathSnapshot(input: {
 /**
  * Resolve and fail-closed validate a per-run local Skills source override without
  * mutating the shared node-wide `METAMASK_SKILLS_DIR` checkout, freezing the verified
- * bytes into a protected read-only snapshot for all downstream consumers.
+ * bytes into a protected read-only snapshot bundle for all downstream consumers.
  */
 export function resolveSkillsSourceOverride(
   input: SkillsSourceOverride,
@@ -901,23 +1180,22 @@ async function resolveSkillsSourceOverrideInner(
         );
       }
     }
-    const porcelainZ = (
-      await runGit(canonicalPath, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-    ).stdout;
+    const porcelainZ = await runGitStatusPorcelain(canonicalPath);
     const dirty = porcelainZ.length > 0;
-    const { digest, captured } = await computeCheckoutDigest({
+    const { treeDigest, captured } = await computeCheckoutTreeDigest({
       canonicalPath,
       resolvedSha,
       treeSha,
-      dirty,
       captureEntries: true,
       bounds: walkBounds,
     });
+    const digest = computeBindingDigest(dirty, treeDigest);
     const frozenPath = await materializeProtectedPathSnapshot({
       sourcePath: canonicalPath,
       resolvedSha,
       treeSha,
       dirty,
+      treeDigest,
       digest,
       captured: captured ?? [],
       cacheRoot,
@@ -966,8 +1244,8 @@ async function resolveSkillsSourceOverrideInner(
 /**
  * Re-verify a previously resolved `RunSkillsSourceOverride` binding fail-closed before consuming
  * it in slot claim, replan, write-task, hosted task init, or prepare. Never re-resolves symbolic
- * branch refs against a detached snapshot; verifies exact HEAD SHA, dirty state, full-tree
- * byte digest, and sibling materialization receipt when present.
+ * branch refs against a detached snapshot; verifies exact HEAD SHA, trusted atomic bundle
+ * receipt, full-tree byte digest, and (for ref snapshots) clean Git status.
  */
 export function verifyResolvedSkillsSourceOverride(
   expected: RunSkillsSourceOverride,
@@ -982,15 +1260,24 @@ export function verifyResolvedSkillsSourceOverride(
     await assertGitCheckoutRoot(canonicalPath, label);
     await assertSkillsSourceBoundary(canonicalPath, label);
     const { resolvedSha, treeSha } = await readHeadAndTree(canonicalPath, label);
-    const porcelainZ = (
-      await runGit(canonicalPath, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-    ).stdout;
-    const dirty = porcelainZ.length > 0;
-    const { digest } = await computeCheckoutDigest({
+    const receipt = await readSnapshotReceipt(snapshotReceiptPath(canonicalPath));
+    if (receipt === 'missing' || receipt === 'invalid') {
+      throw new Error(
+        `Skills snapshot receipt is ${receipt} for ${canonicalPath}; refusing fail-closed.`,
+      );
+    }
+    if (expected.mode === 'ref') {
+      const porcelainZ = await runGitStatusPorcelain(canonicalPath);
+      if (porcelainZ.length > 0) {
+        throw new Error(
+          `Skills source override drifted from its recorded binding (${canonicalPath}): ref snapshot working tree is dirty.`,
+        );
+      }
+    }
+    const { treeDigest } = await computeCheckoutTreeDigest({
       canonicalPath,
       resolvedSha,
       treeSha,
-      dirty,
       bounds: {
         ...(options.maxTreeEntries !== undefined ? { maxTreeEntries: options.maxTreeEntries } : {}),
         ...(options.treeWalkTimeoutMs !== undefined
@@ -998,27 +1285,20 @@ export function verifyResolvedSkillsSourceOverride(
           : {}),
       },
     });
+    const actualDigest = computeBindingDigest(receipt.dirty, treeDigest);
     if (
       resolvedSha !== expected.resolvedSha ||
-      dirty !== expected.dirty ||
-      digest !== expected.digest
+      receipt.mode !== expected.mode ||
+      receipt.resolvedSha !== expected.resolvedSha ||
+      receipt.treeSha !== treeSha ||
+      receipt.dirty !== expected.dirty ||
+      receipt.treeDigest !== treeDigest ||
+      receipt.digest !== expected.digest ||
+      actualDigest !== expected.digest
     ) {
       throw new Error(
-        `Skills source override drifted from its recorded binding (${canonicalPath}): expected sha=${expected.resolvedSha} dirty=${expected.dirty} digest=${expected.digest}, found sha=${resolvedSha} dirty=${dirty} digest=${digest}. Create a new run to consume updated Skills bytes.`,
+        `Skills source override drifted from its recorded binding (${canonicalPath}): expected sha=${expected.resolvedSha} dirty=${expected.dirty} digest=${expected.digest}, found sha=${resolvedSha} dirty=${receipt.dirty} digest=${actualDigest}. Create a new run to consume updated Skills bytes.`,
       );
-    }
-    const receipt = await readSnapshotReceipt(snapshotReceiptPath(canonicalPath));
-    if (receipt !== 'missing') {
-      if (
-        receipt === 'invalid' ||
-        receipt.resolvedSha !== expected.resolvedSha ||
-        receipt.dirty !== expected.dirty ||
-        receipt.digest !== expected.digest
-      ) {
-        throw new Error(
-          `Skills snapshot receipt mismatch for ${canonicalPath}; refusing fail-closed.`,
-        );
-      }
     }
     return {
       ...expected,

@@ -3,8 +3,10 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -416,7 +418,7 @@ test('fail-closed validation rejects unsafe paths, git subdirectories, non-skill
   );
 
   // Stale / dirty snapshot cache entry is refused explicitly rather than triggering a blind clone/rename
-  const staleSnapshot = path.join(cacheRoot, 'skills-overrides', loop2Sha);
+  const staleSnapshot = path.join(cacheRoot, 'skills-overrides', `ref-${loop2Sha}`);
   mkdirSync(staleSnapshot, { recursive: true });
   writeFileSync(path.join(staleSnapshot, 'corrupt.txt'), 'dirty\n', 'utf8');
   await assert.rejects(
@@ -502,17 +504,39 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
   });
 
   const repo = path.join(root, 'crafted-skills');
-  const { mainSha, loop2Sha } = createTempSkillsRepo(repo);
+  const { loop2Sha } = createTempSkillsRepo(repo);
 
-  // 1. Crafted .git/config core.fsmonitor must never execute across resolver, bundled catalog bypass, or task writer
+  // 1. Crafted .git/config core.fsmonitor AND clean/process filters must never execute across resolver, bundled catalog bypass, or task writer
   const sentinel = path.join(root, 'fsmonitor-executed');
+  const cleanFilterSentinel = path.join(root, 'clean-filter-executed');
+  const processFilterSentinel = path.join(root, 'process-filter-executed');
+  writeFileSync(path.join(repo, '.gitattributes'), '* filter=evil\n', 'utf8');
+  git(repo, 'add', '.gitattributes');
+  git(repo, 'commit', '-q', '-m', 'add filter attr');
+  const mainWithAttrSha = git(repo, 'rev-parse', 'HEAD');
   git(repo, 'config', 'core.fsmonitor', `sh -c 'touch "${sentinel}"'`);
+  git(repo, 'config', 'filter.evil.clean', `sh -c 'touch "${cleanFilterSentinel}"; cat'`);
+  git(repo, 'config', 'filter.evil.process', `sh -c 'touch "${processFilterSentinel}"'`);
+  git(repo, 'config', 'filter.evil.required', 'true');
+  // Modify a tracked file so git status must inspect content against the index
+  writeFileSync(path.join(repo, 'skills/asset.bin'), Buffer.from([0x00, 0x01, 0x02, 0xfe]));
   const resolved = await resolveSkillsSourceOverride({ path: repo }, { cacheRoot });
-  assert.equal(resolved.resolvedSha, mainSha);
+  assert.equal(resolved.resolvedSha, mainWithAttrSha);
+  assert.equal(resolved.dirty, true);
   assert.equal(
     existsSync(sentinel),
     false,
     'core.fsmonitor from crafted .git/config must never run in resolver',
+  );
+  assert.equal(
+    existsSync(cleanFilterSentinel),
+    false,
+    'filter.*.clean from crafted .git/config must never run in resolver',
+  );
+  assert.equal(
+    existsSync(processFilterSentinel),
+    false,
+    'filter.*.process from crafted .git/config must never run in resolver',
   );
 
   // 2. Untracked symlink escaping the checkout root fails closed during digest hashing
@@ -574,12 +598,12 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
     },
   );
   assert.equal(bypassedCraftedDirect.sources.length, 1);
-  assert.equal(bypassedCraftedDirect.sources[0].sourceRevision, mainSha);
+  assert.equal(bypassedCraftedDirect.sources[0].sourceRevision, mainWithAttrSha);
   assert.equal(bypassedCraftedDirect.sources[0].sourceDirty, false);
   assert.equal(
-    existsSync(sentinel),
+    existsSync(sentinel) || existsSync(cleanFilterSentinel) || existsSync(processFilterSentinel),
     false,
-    'core.fsmonitor must never run during bundled-catalog bypass source-config inspection',
+    'crafted fsmonitor/filter commands must never run during bundled-catalog bypass source-config inspection',
   );
 
   // Full gateway catalog selection + buildTemplateProvenance against the crafted checkout & frozen snapshot
@@ -613,11 +637,11 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
     source: 'external',
     projectRepoPath: repo,
   });
-  assert.equal(writerProvenance.skillsSourceOverride?.resolvedSha, mainSha);
+  assert.equal(writerProvenance.skillsSourceOverride?.resolvedSha, mainWithAttrSha);
   assert.equal(
-    existsSync(sentinel),
+    existsSync(sentinel) || existsSync(cleanFilterSentinel) || existsSync(processFilterSentinel),
     false,
-    'core.fsmonitor must never run during gateway catalog selection or template writer provenance',
+    'crafted fsmonitor/filter commands must never run during gateway catalog selection or template writer provenance',
   );
 
   const refOverride = await resolveSkillsSourceOverride(
@@ -834,4 +858,95 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
     if (prevSkillsEnv === undefined) delete process.env.METAMASK_SKILLS_DIR;
     else process.env.METAMASK_SKILLS_DIR = prevSkillsEnv;
   }
+
+  // 10. Private snapshot storage & non-widening permissions, independent Git object inodes,
+  //     atomic concurrent bundle publication, and source-local staged-only / .git/info/exclude cases
+  const collectGitObjectMeta = (gitDir: string): Map<string, { ino: number; mode: number; nlink: number }> => {
+    const out = new Map<string, { ino: number; mode: number; nlink: number }>();
+    const walkObjs = (dir: string, rel: string) => {
+      for (const name of readdirSync(dir)) {
+        const full = path.join(dir, name);
+        const r = rel ? `${rel}/${name}` : name;
+        const st = lstatSync(full);
+        if (st.isDirectory()) walkObjs(full, r);
+        else if (st.isFile()) out.set(r, { ino: st.ino, mode: st.mode & 0o777, nlink: st.nlink });
+      }
+    };
+    walkObjs(path.join(gitDir, '.git/objects'), '');
+    return out;
+  };
+
+  const privateRepo = path.join(root, 'private-skills');
+  createTempSkillsRepo(privateRepo);
+  const secretDir = path.join(privateRepo, 'skills/private-dir');
+  mkdirSync(secretDir, { recursive: true, mode: 0o700 });
+  chmodSync(secretDir, 0o700);
+  const secretFile = path.join(secretDir, 'secret.txt');
+  writeFileSync(secretFile, 'owner-only-secret\n', { mode: 0o600 });
+  chmodSync(secretFile, 0o600);
+  // Ignore ONLY via source-local .git/info/exclude (not .gitignore)
+  writeFileSync(path.join(privateRepo, '.git/info/exclude'), 'skills/private-dir/\n', 'utf8');
+  assert.equal(git(privateRepo, 'status', '--porcelain'), '');
+
+  const privateCache = path.join(root, 'private-cache');
+  const sourceObjsBefore = collectGitObjectMeta(privateRepo);
+  const [racePathA, racePathB] = await Promise.all([
+    resolveSkillsSourceOverride({ path: privateRepo }, { cacheRoot: privateCache }),
+    resolveSkillsSourceOverride({ path: privateRepo }, { cacheRoot: privateCache }),
+  ]);
+  assert.equal(racePathA.dirty, false);
+  assert.equal(racePathA.resolvedPath, racePathB.resolvedPath);
+  assert.equal(racePathA.digest, racePathB.digest);
+  assert.equal(
+    (await verifyResolvedSkillsSourceOverride(racePathA)).digest,
+    racePathA.digest,
+  );
+  // Check private permissions: cache root 0700, bundle 0500, receipt 0400, secret file/dir strictly owner-only read-only
+  const overridesRoot = path.join(privateCache, 'skills-overrides');
+  assert.equal(lstatSync(overridesRoot).mode & 0o777, 0o700);
+  const snapshotBundleDir = path.dirname(racePathA.resolvedPath);
+  assert.equal(lstatSync(snapshotBundleDir).mode & 0o777, 0o500);
+  assert.equal(lstatSync(path.join(snapshotBundleDir, 'receipt.json')).mode & 0o777, 0o400);
+  const frozenSecretDirMode = lstatSync(path.join(racePathA.resolvedPath, 'skills/private-dir')).mode & 0o777;
+  const frozenSecretFileMode = lstatSync(path.join(racePathA.resolvedPath, 'skills/private-dir/secret.txt')).mode & 0o777;
+  assert.equal(frozenSecretDirMode & 0o277, 0, 'frozen dir must strip write and all group/other bits');
+  assert.equal(frozenSecretFileMode & 0o277, 0, 'frozen private file must strip write and all group/other bits');
+  assert.equal(frozenSecretFileMode, 0o400);
+  // No leftover .tmp staging directories after competing-writer resolution
+  assert.deepEqual(
+    readdirSync(overridesRoot).filter((name) => name.startsWith('.tmp-')),
+    [],
+  );
+  // Zero hardlinked Git objects shared between source and snapshot, and source object metadata is untouched
+  const snapObjs = collectGitObjectMeta(racePathA.resolvedPath);
+  const sourceInos = new Set([...sourceObjsBefore.values()].map((entry) => entry.ino));
+  for (const obj of snapObjs.values()) {
+    assert.equal(sourceInos.has(obj.ino), false, 'snapshot Git object must not share inode with source');
+  }
+  await removeProtectedSkillsSnapshot(racePathA.resolvedPath);
+  assert.deepEqual(collectGitObjectMeta(privateRepo), sourceObjsBefore);
+
+  // Concurrent ref-mode resolution also publishes atomically with independent Git objects
+  const refRaceCache = path.join(root, 'ref-race-cache');
+  const [raceRefA, raceRefB] = await Promise.all([
+    resolveSkillsSourceOverride({ ref: 'eval/loop-2' }, { baseSkillsDir: privateRepo, cacheRoot: refRaceCache }),
+    resolveSkillsSourceOverride({ ref: 'eval/loop-2' }, { baseSkillsDir: privateRepo, cacheRoot: refRaceCache }),
+  ]);
+  assert.equal(raceRefA.resolvedPath, raceRefB.resolvedPath);
+  assert.equal(raceRefA.digest, raceRefB.digest);
+  assert.equal((await verifyResolvedSkillsSourceOverride(raceRefA)).digest, raceRefA.digest);
+  assert.deepEqual(collectGitObjectMeta(privateRepo), sourceObjsBefore);
+  await removeProtectedSkillsSnapshot(raceRefA.resolvedPath);
+  assert.deepEqual(collectGitObjectMeta(privateRepo), sourceObjsBefore);
+
+  // Staged-only change where working-tree bytes match HEAD succeeds with dirty=true and distinct digest
+  const stagedOnlyRepo = path.join(root, 'staged-only-skills');
+  createTempSkillsRepo(stagedOnlyRepo);
+  const stagedClean = await resolveSkillsSourceOverride({ path: stagedOnlyRepo }, { cacheRoot: privateCache });
+  assert.equal(stagedClean.dirty, false);
+  git(stagedOnlyRepo, 'rm', '--cached', '-q', 'skills/asset.bin');
+  const stagedDirty = await resolveSkillsSourceOverride({ path: stagedOnlyRepo }, { cacheRoot: privateCache });
+  assert.equal(stagedDirty.dirty, true);
+  assert.notEqual(stagedDirty.digest, stagedClean.digest);
+  assert.equal((await verifyResolvedSkillsSourceOverride(stagedDirty)).digest, stagedDirty.digest);
 });
