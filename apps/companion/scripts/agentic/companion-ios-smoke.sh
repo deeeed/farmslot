@@ -577,6 +577,7 @@ cleanup() {
     return
   fi
   CLEANUP_DONE=1
+  trap '' INT TERM HUP
   set +e
 
   local teardown_errors=()
@@ -592,7 +593,20 @@ cleanup() {
     teardown_errors+=("recipe process group ${RECIPE_PID} still alive")
   fi
 
-  # 1. Verify private agent-device daemon identity, close sessions, confirm daemon exit, and retain logs.
+  # 1. Best-effort close any still-open native proof session (before agent-device daemon shutdown) ONLY if our owned gateway PID is listening.
+  if [[ -f "${PROOF_STATE_FILE}" ]] && [[ -n "${SMOKE_SIM_UDID}" ]] && pid_alive "${GATEWAY_PID}" && port_owned_by_pid "${SMOKE_GATEWAY_PORT}" "${GATEWAY_PID}" && [[ -f "${TOKEN_FILE}" ]]; then
+    (
+      cd "${APP_DIR}"
+      NATIVE_COMPANION_GATEWAY="ws://127.0.0.1:${SMOKE_GATEWAY_PORT}/ws" \
+      NATIVE_COMPANION_TOKEN_FILE="${TOKEN_FILE}" \
+      NATIVE_COMPANION_PROOF_STATE="${PROOF_STATE_FILE}" \
+      IOS_SIMULATOR="${SMOKE_SIM_UDID}" \
+      FARMSLOT_AGENT_DEVICE_STATE_DIR="${AGENT_DEVICE_STATE_DIR}" \
+      yarn exec tsx scripts/agentic/native-conversation-proof.mts cleanup >/dev/null 2>&1
+    ) || true
+  fi
+
+  # 2. Verify private agent-device daemon identity, close sessions, confirm daemon exit, and retain logs.
   local agent_device_stopped=1
   if [[ -d "${AGENT_DEVICE_STATE_DIR}" ]]; then
     local ad_rc=0
@@ -774,19 +788,6 @@ cleanup() {
       agent_device_stopped=0
       teardown_errors+=("agent-device cleanup failed (see ${AGENT_DEVICE_CLEANUP_LOG})")
     fi
-  fi
-
-  # 2. Best-effort close any still-open native proof session ONLY if our owned gateway PID is listening.
-  if [[ -f "${PROOF_STATE_FILE}" ]] && [[ -n "${SMOKE_SIM_UDID}" ]] && pid_alive "${GATEWAY_PID}" && port_owned_by_pid "${SMOKE_GATEWAY_PORT}" "${GATEWAY_PID}" && [[ -f "${TOKEN_FILE}" ]]; then
-    (
-      cd "${APP_DIR}"
-      NATIVE_COMPANION_GATEWAY="ws://127.0.0.1:${SMOKE_GATEWAY_PORT}/ws" \
-      NATIVE_COMPANION_TOKEN_FILE="${TOKEN_FILE}" \
-      NATIVE_COMPANION_PROOF_STATE="${PROOF_STATE_FILE}" \
-      IOS_SIMULATOR="${SMOKE_SIM_UDID}" \
-      FARMSLOT_AGENT_DEVICE_STATE_DIR="${AGENT_DEVICE_STATE_DIR}" \
-      yarn exec tsx scripts/agentic/native-conversation-proof.mts cleanup >/dev/null 2>&1
-    ) || true
   fi
 
   # 3. Stop ONLY our owned private gateway child via SIGTERM (90s grace covers native-stream-stack's
@@ -978,6 +979,9 @@ cleanup() {
     const trackedWorkingTreeClean = Boolean(
       sourceIdentityMatched && beforeGit.trackedClean && afterGit.trackedClean,
     );
+    if (!trackedWorkingTreeClean) {
+      errors.push(`tracked working tree clean check failed (before=${beforeGit.trackedClean}, after=${afterGit.trackedClean})`);
+    }
     const gwStarted = gwStartedStr === "1";
     const gatewayExitCode = gwExitCodeStr === "" ? null : Number(gwExitCodeStr);
     const gatewayForceKilled = gwForceKilledStr === "1";
@@ -1017,6 +1021,7 @@ cleanup() {
       sourceSimulatorAppPrefsMatched &&
       preExistingListenersPreserved &&
       sourceIdentityMatched &&
+      trackedWorkingTreeClean &&
       errors.length === 0;
     const summaryPath = path.join(recipeArtifactsDir, "summary.json");
     const receipt = {
