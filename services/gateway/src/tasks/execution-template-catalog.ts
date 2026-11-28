@@ -425,6 +425,14 @@ export async function resolveConfiguredExecutionTemplateForRunSlot(
     ...(skillsEnv ? { env: skillsEnv } : {}),
   });
   if (!runContext.skillsSourceOverride) return selected;
+  const selectedSourceConfig = projectVars.projectJson.execution_templates?.sources?.find(
+    (source) => source.id === selected.entry.sourceId,
+  );
+  if (selectedSourceConfig?.root.sourceId) {
+    throw new Error(
+      `skillsSourceOverride cannot override source-managed execution-template source "${selectedSourceConfig.id}" (sourceId "${selectedSourceConfig.root.sourceId}"); configure an env-backed METAMASK_SKILLS_DIR source or omit skillsSourceOverride.`,
+    );
+  }
   const portable = toPortableSkillsSourceOverride(runContext.skillsSourceOverride);
   return {
     ...selected,

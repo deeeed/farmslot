@@ -1,11 +1,24 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { resolveConfiguredExecutionTemplateSources } from '@farmslot/agent-runtime';
+import {
+  EXECUTION_TEMPLATE_CATALOG_DIR,
+  EXECUTION_TEMPLATE_CATALOG_FILE,
+  resolveConfiguredExecutionTemplateSources,
+} from '@farmslot/agent-runtime';
 
 import type { ProjectVars } from '../core/config.js';
 import { withRunPrepareContext } from '../methods/slot/prepare-run-context.js';
@@ -405,4 +418,135 @@ test('withRunPrepareContext carries exact persisted SHA (not symbolic ref) and l
     path: '/tmp/snapshot-loop-2',
     ref: sha,
   });
+});
+
+test('hardened git flags block crafted fsmonitor, untracked escaping symlinks fail closed, and bundled/source-bound catalogs honor or refuse override', async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'farmslot-skills-harden-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const repo = path.join(root, 'crafted-skills');
+  const { mainSha, loop2Sha } = createTempSkillsRepo(repo);
+
+  // 1. Crafted .git/config core.fsmonitor must never execute on the gateway host
+  const sentinel = path.join(root, 'fsmonitor-executed');
+  git(repo, 'config', 'core.fsmonitor', `sh -c 'touch "${sentinel}"'`);
+  const resolved = await resolveSkillsSourceOverride({ path: repo });
+  assert.equal(resolved.resolvedSha, mainSha);
+  assert.equal(
+    existsSync(sentinel),
+    false,
+    'core.fsmonitor from crafted .git/config must never run',
+  );
+
+  // 2. Untracked symlink escaping the checkout root fails closed during digest hashing
+  const outsideFile = path.join(root, 'outside-secret.txt');
+  writeFileSync(outsideFile, 'secret\n', 'utf8');
+  const escapingLink = path.join(repo, 'skills/escape.txt');
+  symlinkSync(outsideFile, escapingLink);
+  await assert.rejects(
+    () => resolveSkillsSourceOverride({ path: repo }),
+    /escapes the checkout root/,
+  );
+  rmSync(escapingLink);
+
+  // 3. Bundled catalog: default run reads bundle, active skillsSourceOverride bypasses bundle to read override
+  const packRoot = path.join(root, 'bundled-pack');
+  const bundleDir = path.join(packRoot, EXECUTION_TEMPLATE_CATALOG_DIR, 'metamask-skills');
+  mkdirSync(path.join(bundleDir, 'dev'), { recursive: true });
+  writeFileSync(
+    path.join(bundleDir, 'dev/override.md'),
+    '---\nid: dev/skills-override\ntitle: Bundled Control\nflow: dev\nplatforms:\n  - cli\n---\n# Bundled Control\n\n- [ ] Step 1\n',
+    'utf8',
+  );
+  const envDecl = {
+    id: 'metamask-skills',
+    kind: 'workspace' as const,
+    root: { env: 'METAMASK_SKILLS_DIR' },
+    subpath: 'templates',
+  };
+  writeFileSync(
+    path.join(packRoot, EXECUTION_TEMPLATE_CATALOG_FILE),
+    JSON.stringify({
+      version: 1,
+      sources: [
+        {
+          declaration: envDecl,
+          relativeRoot: `${EXECUTION_TEMPLATE_CATALOG_DIR}/metamask-skills`,
+          sourceRevision: '1'.repeat(40),
+          sourceDirty: false,
+        },
+      ],
+    }),
+    'utf8',
+  );
+
+  const defaultFromBundle = resolveConfiguredExecutionTemplateSources(
+    { sources: [envDecl] },
+    { projectPackRoot: packRoot, env: { METAMASK_SKILLS_DIR: repo } },
+  );
+  assert.equal(defaultFromBundle.sources.length, 1);
+  assert.equal(defaultFromBundle.sources[0].sourceRevision, '1'.repeat(40));
+
+  const refOverride = await resolveSkillsSourceOverride(
+    { ref: 'eval/loop-2' },
+    { baseSkillsDir: repo, cacheRoot: path.join(root, 'cache') },
+  );
+  const overriddenBypassingBundle = resolveConfiguredExecutionTemplateSources(
+    { sources: [envDecl] },
+    { projectPackRoot: packRoot, env: skillsOverrideEnv(refOverride) },
+  );
+  assert.equal(overriddenBypassingBundle.sources.length, 1);
+  assert.equal(overriddenBypassingBundle.sources[0].sourceRevision, loop2Sha);
+
+  // 4. Locked source-managed (sourceId) template binding fails closed when skillsSourceOverride is active
+  const sourceBoundPack = path.join(root, 'source-bound-pack');
+  mkdirSync(path.join(sourceBoundPack, 'templates/worker'), { recursive: true });
+  const lockedSourceRoot = path.join(root, 'locked-source');
+  mkdirSync(path.join(lockedSourceRoot, 'templates/dev'), { recursive: true });
+  writeFileSync(
+    path.join(lockedSourceRoot, 'templates/dev/override.md'),
+    '---\nid: dev/skills-override\ntitle: Locked Source\nflow: dev\nplatforms:\n  - cli\n---\n# Locked Source\n\n- [ ] Step 1\n',
+    'utf8',
+  );
+  const sourceBoundProjectVars = {
+    projectName: 'source-bound-test',
+    projectConfig: path.join(sourceBoundPack, 'project.json'),
+    projectTemplatesDir: path.join(sourceBoundPack, 'templates/worker'),
+    sourceContext: {
+      materialization: {
+        lock: {
+          digest: '3'.repeat(64),
+          entries: [{ sourceId: 'metamask-skills', commit: '2'.repeat(40) }],
+        },
+        receipt: { lockDigest: '3'.repeat(64) },
+        roots: { 'metamask-skills': lockedSourceRoot },
+      },
+    },
+    projectJson: {
+      execution_templates: {
+        sources: [
+          {
+            id: 'metamask-skills',
+            kind: 'workspace',
+            root: { sourceId: 'metamask-skills', entry: 'templates' },
+          },
+        ],
+      },
+    },
+  } as unknown as ProjectVars;
+
+  await assert.rejects(
+    () =>
+      resolveConfiguredExecutionTemplateForRunSlot(
+        sourceBoundProjectVars,
+        { platform: 'cli' },
+        {
+          flowType: 'dev',
+          mode: 'autonomous',
+          executionTemplateId: 'dev/skills-override',
+          skillsSourceOverride: refOverride,
+        },
+      ),
+    /cannot override source-managed execution-template source/,
+  );
 });

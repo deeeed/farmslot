@@ -107,6 +107,18 @@ export function executionTemplateSourceDirtyAsync(
   return runSourceWalkAsync(sourceDirty(root), git);
 }
 
+function hasActiveSkillsOverrideForEnvSource(
+  source: ConfiguredExecutionTemplateSource,
+  options: ResolveConfiguredExecutionTemplateSourcesOptions,
+): boolean {
+  const env = options.env ?? process.env;
+  return Boolean(
+    source.root.env === 'METAMASK_SKILLS_DIR' &&
+      env.FARMSLOT_SKILLS_SOURCE_OVERRIDE?.trim() &&
+      env.METAMASK_SKILLS_DIR?.trim(),
+  );
+}
+
 function configuredRoot(
   source: ConfiguredExecutionTemplateSource,
   options: ResolveConfiguredExecutionTemplateSourcesOptions,
@@ -121,7 +133,9 @@ function configuredRoot(
     };
   }
   if (typeof source.root.env === 'string') {
-    if (options.resolveSourceBinding) return { reason: 'invalid-root' };
+    if (options.resolveSourceBinding && !hasActiveSkillsOverrideForEnvSource(source, options)) {
+      return { reason: 'invalid-root' };
+    }
     const value = (options.env ?? process.env)[source.root.env]?.trim();
     if (!value) return { reason: 'missing-environment' };
     if (!path.isAbsolute(value)) return { reason: 'invalid-root' };
@@ -163,7 +177,7 @@ function* configuredSources(
     : readBundledExecutionTemplateCatalog(options.catalogRoot ?? options.projectPackRoot);
 
   for (const source of config?.sources ?? []) {
-    if (bundled && source.root.env) {
+    if (bundled && source.root.env && !hasActiveSkillsOverrideForEnvSource(source, options)) {
       const selected = bundledExecutionTemplateSource(source, bundled);
       if ('reason' in selected) unavailable.push(selected);
       else resolved.push(selected);

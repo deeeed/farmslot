@@ -35,6 +35,7 @@ registerHostOperations([resolveOperation, verifyOperation]);
 
 const HEX_SHA1_RE = /^[0-9a-f]{40}$/i;
 const GIT_TIMEOUT_MS = 30_000;
+const HARDENED_GIT_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'] as const;
 const MAX_DIRTY_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_DIRTY_TOTAL_BYTES = 64 * 1024 * 1024;
 const SKILLS_BOUNDARY_MARKERS = [
@@ -66,7 +67,7 @@ class GitCommandError extends Error {
 }
 
 async function runGit(cwd: string, args: readonly string[]): Promise<{ stdout: string }> {
-  const result = await execFileArgv(['git', '-C', cwd, ...args], {
+  const result = await execFileArgv(['git', ...HARDENED_GIT_ARGS, '-C', cwd, ...args], {
     timeout: GIT_TIMEOUT_MS,
     maxBuffer: 4 * 1024 * 1024,
   });
@@ -81,7 +82,7 @@ async function runGit(cwd: string, args: readonly string[]): Promise<{ stdout: s
 }
 
 async function runGitRaw(args: readonly string[]): Promise<{ stdout: string }> {
-  const result = await execFileArgv(['git', ...args], {
+  const result = await execFileArgv(['git', ...HARDENED_GIT_ARGS, ...args], {
     timeout: GIT_TIMEOUT_MS,
     maxBuffer: 4 * 1024 * 1024,
   });
@@ -355,6 +356,15 @@ async function computeCheckoutDigest(input: {
       continue;
     }
     if (info.isFile()) {
+      const resolvedFile = await realpath(fullPath);
+      if (
+        resolvedFile !== input.canonicalPath &&
+        !resolvedFile.startsWith(`${input.canonicalPath}${path.sep}`)
+      ) {
+        throw new Error(
+          `Skills override file "${entry.relPath}" resolves outside the checkout root (${resolvedFile}); refusing fail-closed.`,
+        );
+      }
       if (info.size > MAX_DIRTY_FILE_BYTES) {
         throw new Error(
           `Skills override file "${entry.relPath}" exceeds the ${MAX_DIRTY_FILE_BYTES} byte digest limit.`,
