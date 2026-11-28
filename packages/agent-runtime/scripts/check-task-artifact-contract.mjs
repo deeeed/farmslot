@@ -517,16 +517,79 @@ function resolveCurrentGitHead() {
   return null;
 }
 
+const AFFIRMATIVE_NO_RERUN_DECISIONS = new Set([
+  'no-rerun',
+  'no_rerun',
+  'skip-rerun',
+  'skip_rerun',
+]);
+
+function normalizeDecisionToken(raw) {
+  return typeof raw === 'string' ? raw.trim().toLowerCase().replace(/\s+/gu, '-') : '';
+}
+
 function isAffirmativeNoRerunJson(value) {
   if (!isRecord(value)) return false;
   if (typeof value.reason !== 'string' || !value.reason.trim()) return false;
   if (value.rerun === true || value.noRerun === false || value.no_rerun === false) return false;
+  let decisionAffirmative = false;
+  if (value.decision !== undefined) {
+    if (typeof value.decision !== 'string') return false;
+    const normalized = normalizeDecisionToken(value.decision);
+    if (!AFFIRMATIVE_NO_RERUN_DECISIONS.has(normalized)) return false;
+    decisionAffirmative = true;
+  }
   return (
+    decisionAffirmative ||
     value.rerun === false ||
     value.noRerun === true ||
-    value.no_rerun === true ||
-    value.decision === 'no-rerun'
+    value.no_rerun === true
   );
+}
+
+function isAffirmativeNoRerunMarkdown(text) {
+  if (/\b(?:please|must|should|need(?:s)?\s+to)\s+rerun\b/iu.test(text)) return false;
+  let hasAffirmative = false;
+  let hasReason = false;
+  let inReasonSection = false;
+  for (const rawLine of text.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (!line || line === '---') continue;
+    if (/^#{1,6}\s+reason\b/iu.test(line)) {
+      inReasonSection = true;
+      continue;
+    }
+    if (/^#{1,6}\s+/u.test(line)) {
+      inReasonSection = false;
+      continue;
+    }
+    const kvMatch = line.match(
+      /^(?:[-*]\s*)?(?:\*\*)?(decision|rerun|no[-_]?rerun|reason)(?:\*\*)?\s*[:=]\s*(?:\*\*)?(.+?)(?:\*\*)?$/iu,
+    );
+    if (kvMatch) {
+      inReasonSection = false;
+      const key = kvMatch[1].toLowerCase().replace(/[-_]/gu, '');
+      const val = kvMatch[2].trim();
+      const lowerVal = normalizeDecisionToken(val.replace(/^['"`]|['"`]$/gu, ''));
+      if (key === 'decision') {
+        if (!AFFIRMATIVE_NO_RERUN_DECISIONS.has(lowerVal)) return false;
+        hasAffirmative = true;
+      } else if (key === 'rerun') {
+        if (lowerVal === 'false' || lowerVal === 'no') hasAffirmative = true;
+        else return false;
+      } else if (key === 'norerun') {
+        if (lowerVal === 'true' || lowerVal === 'yes') hasAffirmative = true;
+        else return false;
+      } else if (key === 'reason') {
+        if (val.replace(/^['"`]|['"`]$/gu, '').trim().length > 0) hasReason = true;
+      }
+      continue;
+    }
+    if (inReasonSection && line.length > 0) {
+      hasReason = true;
+    }
+  }
+  return hasAffirmative && hasReason;
 }
 
 function hasExplicitNoRerunDecision() {
@@ -543,7 +606,7 @@ function hasExplicitNoRerunDecision() {
       }
       continue;
     }
-    if (!/\b(?:rerun\s*[:=]\s*true|decision\s*[:=]\s*rerun)\b/iu.test(trimmed)) return true;
+    if (isAffirmativeNoRerunMarkdown(trimmed)) return true;
   }
   if (fileExists('artifacts/recipe-decision.json')) {
     const text = readText('artifacts/recipe-decision.json');
@@ -616,6 +679,36 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
   }
 }
 
+function receiptTimestampMs(receipt) {
+  for (const field of ['finishedAt', 'startedAt']) {
+    if (typeof receipt[field] === 'string' && receipt[field].trim()) {
+      const parsed = Date.parse(receipt[field]);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return typeof receipt.mtimeMs === 'number' && Number.isFinite(receipt.mtimeMs)
+    ? receipt.mtimeMs
+    : 0;
+}
+
+function receiptChecklistRank(checklist) {
+  if (typeof checklist !== 'string') return 0;
+  if (/^CI-FIX\.md$/i.test(checklist)) return 3;
+  if (/^REVIEW-FIX\.md$/i.test(checklist)) return 2;
+  if (/^CHECKLIST\.md$/i.test(checklist)) return 1;
+  return 1;
+}
+
+function compareReceiptRecency(left, right) {
+  const tsDiff = receiptTimestampMs(left) - receiptTimestampMs(right);
+  if (tsDiff !== 0) return tsDiff;
+  const rankDiff = receiptChecklistRank(left.checklist) - receiptChecklistRank(right.checklist);
+  if (rankDiff !== 0) return rankDiff;
+  const stepDiff = (Number(left.stepNumber) || 0) - (Number(right.stepNumber) || 0);
+  if (stepDiff !== 0) return stepDiff;
+  return String(left.logPath || '').localeCompare(String(right.logPath || ''));
+}
+
 function collectFallbackDeterministicReceipts() {
   const rootDir = path.join(taskDir, 'artifacts', 'deterministic-checks');
   if (!existsSync(rootDir)) return [];
@@ -638,14 +731,46 @@ function collectFallbackDeterministicReceipts() {
       typeof parsed.logPath === 'string' &&
       parsed.logPath.startsWith('artifacts/deterministic-checks/')
     ) {
+      let mtimeMs = 0;
+      try {
+        mtimeMs = statSync(path.join(taskDir, relPath)).mtimeMs;
+      } catch {
+        // File existed when read; keep mtimeMs = 0 if stat fails.
+      }
       receipts.push({
         reference: typeof parsed.reference === 'string' ? parsed.reference : 'deterministic-check',
         command: typeof parsed.command === 'string' ? parsed.command : '',
         logPath: parsed.logPath,
+        checklist: typeof parsed.checklist === 'string' ? parsed.checklist : '',
+        stepNumber: typeof parsed.stepNumber === 'number' ? parsed.stepNumber : 0,
+        startedAt: typeof parsed.startedAt === 'string' ? parsed.startedAt : undefined,
+        finishedAt: typeof parsed.finishedAt === 'string' ? parsed.finishedAt : undefined,
+        mtimeMs,
       });
     }
   }
   return receipts;
+}
+
+function selectAuthoritativeReceipts(receipts) {
+  const byReference = new Map();
+  for (const entry of receipts) {
+    const receipt = entry.receipt ?? entry;
+    const key = receipt.reference || receipt.command || receipt.logPath;
+    const existing = byReference.get(key);
+    if (!existing || compareReceiptRecency(existing.receipt ?? existing, receipt) <= 0) {
+      byReference.set(key, entry);
+    }
+  }
+  return [...byReference.values()];
+}
+
+function receiptExactLogMatch(text, receipt, basenameCounts) {
+  if (typeof receipt.logPath !== 'string' || !receipt.logPath) return false;
+  const lower = text.toLowerCase();
+  if (lower.includes(receipt.logPath.toLowerCase())) return true;
+  const base = path.posix.basename(receipt.logPath).toLowerCase();
+  return Boolean(base) && (basenameCounts.get(base) ?? 0) === 1 && lower.includes(base);
 }
 
 function extractDeterministicLogCount(logText) {
@@ -767,6 +892,7 @@ function validatePrDescriptionDeterministicCounts(evaluatedChecks) {
   )
     ? evaluatedChecks.filter((entry) => typeof entry.logPath === 'string' && entry.logPath)
     : collectFallbackDeterministicReceipts();
+  const authoritativeRawReceipts = selectAuthoritativeReceipts(rawReceipts);
   const parsedReceipts = [];
   for (const receipt of rawReceipts) {
     if (!receipt.logPath.startsWith('artifacts/deterministic-checks/')) continue;
@@ -777,6 +903,13 @@ function validatePrDescriptionDeterministicCounts(evaluatedChecks) {
     if (actual) parsedReceipts.push({ receipt, actual });
   }
   if (parsedReceipts.length === 0) return;
+
+  const authoritativeParsedReceipts = selectAuthoritativeReceipts(parsedReceipts);
+  const basenameCounts = new Map();
+  for (const { receipt } of parsedReceipts) {
+    const base = path.posix.basename(receipt.logPath).toLowerCase();
+    basenameCounts.set(base, (basenameCounts.get(base) ?? 0) + 1);
+  }
 
   const lines = prDesc.split(/\r?\n/u);
   const seenIssues = new Set();
@@ -793,17 +926,23 @@ function validatePrDescriptionDeterministicCounts(evaluatedChecks) {
       continue;
     }
 
-    const specificTargets = parsedReceipts.filter(({ receipt }) =>
-      receiptSpecificMatch(line, receipt),
+    const exactLogTargets = parsedReceipts.filter(({ receipt }) =>
+      receiptExactLogMatch(line, receipt, basenameCounts),
     );
-    const matchesAnyRawReceipt = rawReceipts.some((receipt) => receiptSpecificMatch(line, receipt));
+    const specificTargets =
+      exactLogTargets.length > 0
+        ? exactLogTargets
+        : authoritativeParsedReceipts.filter(({ receipt }) => receiptSpecificMatch(line, receipt));
+    const matchesAnyRawReceipt =
+      exactLogTargets.length > 0 ||
+      authoritativeRawReceipts.some((receipt) => receiptSpecificMatch(line, receipt));
     const genericTargets =
       specificTargets.length === 0 && !matchesAnyRawReceipt
-        ? parsedReceipts.filter(
+        ? authoritativeParsedReceipts.filter(
             () =>
-              receiptGenericMatch(line, rawReceipts) ||
+              receiptGenericMatch(line, authoritativeRawReceipts) ||
               (inDeterministicSection &&
-                rawReceipts.length === 1 &&
+                authoritativeRawReceipts.length === 1 &&
                 !NON_DETERMINISTIC_COUNT_LABEL_RE.test(line)),
           )
         : [];
@@ -824,12 +963,17 @@ function validatePrDescriptionDeterministicCounts(evaluatedChecks) {
               DETERMINISTIC_GENERIC_ANCHOR_RE.test(cell),
           );
       } else {
-        const segments = line.split(/[;,]|(?:\s+[—–]\s+)/u);
+        const segments = line.split(/[;,]+/u);
         const anchoredSegments = segments.filter(
           (segment) =>
-            receiptSpecificMatch(segment, receipt) || receiptGenericMatch(segment, rawReceipts),
+            receiptExactLogMatch(segment, receipt, basenameCounts) ||
+            receiptSpecificMatch(segment, receipt) ||
+            receiptGenericMatch(segment, authoritativeRawReceipts),
         );
-        clauses = anchoredSegments.length > 0 ? anchoredSegments : segments;
+        const anchoredWithCounts = anchoredSegments.filter(
+          (segment) => extractCitedCountsFromClause(segment).length > 0,
+        );
+        clauses = anchoredWithCounts.length > 0 ? anchoredWithCounts : segments;
       }
       for (const clause of clauses) {
         for (const cited of extractCitedCountsFromClause(clause)) {

@@ -606,10 +606,36 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
           command: 'yarn ci:local',
           status: 'passed',
           exitCode: 0,
+          startedAt: '2026-11-28T13:00:00.000Z',
+          finishedAt: '2026-11-28T13:05:00.000Z',
           logPath: localLogRel,
           logHash: createHash('sha256').update(localLogText).digest('hex'),
         })}\n`,
       );
+      if (options.includeSupersedingReviewFixReceipt) {
+        const rfDir = path.join(dir, 'artifacts', 'deterministic-checks', 'REVIEW-FIX.md');
+        mkdirSync(rfDir, { recursive: true });
+        const rfLogText =
+          '\n[ci-local] summary steps=12 ok=12 failed=0 total_ms=15000 total=15.0s\n';
+        const rfLogRel = 'artifacts/deterministic-checks/REVIEW-FIX.md/4-review-fix.log';
+        writeFileSync(path.join(dir, rfLogRel), rfLogText);
+        writeFileSync(
+          path.join(rfDir, '4.json'),
+          `${JSON.stringify({
+            schemaVersion: 1,
+            checklist: 'REVIEW-FIX.md',
+            stepNumber: 4,
+            reference: 'ci.local_check',
+            command: 'yarn ci:local',
+            status: 'passed',
+            exitCode: 0,
+            startedAt: '2026-11-28T15:00:00.000Z',
+            finishedAt: '2026-11-28T15:05:00.000Z',
+            logPath: rfLogRel,
+            logHash: createHash('sha256').update(rfLogText).digest('hex'),
+          })}\n`,
+        );
+      }
       if (options.includeExtraReceipt) {
         const extraLogRel = 'artifacts/deterministic-checks/CHECKLIST.md/11-ci-extra.log';
         writeFileSync(path.join(dir, extraLogRel), extraLogText);
@@ -639,8 +665,45 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       includeExtraReceipt: true,
       prDescription:
         '# PR\n\n- Deterministic checks (`yarn ci:local`): 10/10 passed\n' +
+        '- `yarn ci:local` — 8/8 passed\n' +
         '| `yarn ci:local` | 9/9 passed |\n' +
         '- `yarn ci:extra`: 3/4 passed\n',
+    });
+    const stalePlainRerunMdDir = makeGuardCase('stale-plain-rerun-md', {
+      provenance: { schemaVersion: 1, git_ref: olderSha, dirty: false },
+      noRerunFile: {
+        name: 'no-rerun.md',
+        content: 'Please rerun this recipe.\n',
+      },
+      prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
+    });
+    const staleContradictoryJsonDir = makeGuardCase('stale-contradictory-json', {
+      provenance: { schemaVersion: 1, git_ref: olderSha, dirty: false },
+      noRerunFile: {
+        name: 'no-rerun.json',
+        content: `${JSON.stringify({ rerun: false, decision: 'rerun', reason: 'Contradictory' })}\n`,
+      },
+      prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
+    });
+    const waivedMdDir = makeGuardCase('waived-md', {
+      provenance: { schemaVersion: 1, git_ref: olderSha, dirty: false },
+      noRerunFile: {
+        name: 'no-rerun.md',
+        content: 'decision: no-rerun\nreason: Docs-only edit after proof.\n',
+      },
+      prDescription: '# PR\n\n- `yarn ci:local` — 11/11 passed\n',
+    });
+    const supersededReceiptCleanDir = makeGuardCase('superseded-clean', {
+      provenance: { schemaVersion: 1, git_ref: headSha, dirty: false },
+      includeSupersedingReviewFixReceipt: true,
+      prDescription:
+        '# PR\n\n- Deterministic CI (`yarn ci:local`): 12/12 steps passed (`artifacts/deterministic-checks/REVIEW-FIX.md/4-review-fix.log`)\n' +
+        '- `yarn ci:local` — 12/12 passed\n',
+    });
+    const supersededReceiptStaleCountDir = makeGuardCase('superseded-stale', {
+      provenance: { schemaVersion: 1, git_ref: headSha, dirty: false },
+      includeSupersedingReviewFixReceipt: true,
+      prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
     });
     const staleSourceShaOppositeDecisionDir = makeGuardCase('stale-opposite-decision', {
       provenance: { schemaVersion: 1, sourceSha: olderSha, dirty: false },
@@ -707,8 +770,38 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       staleIssues.join('\n'),
     );
     assert.ok(staleIssues.some((msg) => /cites 10\/10.*recorded 11\/11/.test(msg)));
+    assert.ok(staleIssues.some((msg) => /cites 8\/8.*recorded 11\/11/.test(msg)));
     assert.ok(staleIssues.some((msg) => /cites 9\/9.*recorded 11\/11/.test(msg)));
     assert.ok(staleIssues.some((msg) => /cites 3\/4 for ci\.extra_check.*recorded 4\/4/.test(msg)));
+
+    assert.ok(
+      evaluateArtifactContractGuards(stalePlainRerunMdDir, { headSha }).some((msg) =>
+        /stale evidence provenance/i.test(msg),
+      ),
+      'plain-text rerun instruction in no-rerun.md must not waive stale SHA',
+    );
+    assert.ok(
+      evaluateArtifactContractGuards(staleContradictoryJsonDir, { headSha }).some((msg) =>
+        /stale evidence provenance/i.test(msg),
+      ),
+      'contradictory rerun=false + decision=rerun must not waive stale SHA',
+    );
+    assert.deepEqual(
+      evaluateArtifactContractGuards(waivedMdDir, { headSha }),
+      [],
+      'explicit markdown decision: no-rerun + reason must waive stale SHA and accept em-dash count',
+    );
+    assert.deepEqual(
+      evaluateArtifactContractGuards(supersededReceiptCleanDir, { headSha }),
+      [],
+      'superseding REVIEW-FIX 12/12 receipt must not conflict with older 11/11 CHECKLIST receipt',
+    );
+    assert.ok(
+      evaluateArtifactContractGuards(supersededReceiptStaleCountDir, { headSha }).some((msg) =>
+        /cites 11\/11.*4-review-fix\.log recorded 12\/12/.test(msg),
+      ),
+      'stale 11/11 count must fail against authoritative 12/12 REVIEW-FIX receipt',
+    );
 
     const oppositeIssues = evaluateArtifactContractGuards(staleSourceShaOppositeDecisionDir, {
       headSha,

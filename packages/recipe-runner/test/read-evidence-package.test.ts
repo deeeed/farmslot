@@ -234,6 +234,17 @@ test('package root resolution selects the complete root attempt over alphabetica
     ['artifacts', 'artifacts/recipe-runs/attempt-0', 'artifacts/recipe-runs/broken'],
   );
 
+  // Leading slashes and repeated ./ or // normalize cleanly and terminate ancestor walks.
+  assert.deepEqual(
+    resolveRecipePackageRoots([
+      './/recipe-runs/attempt-1/summary.json',
+      '/recipe-runs/attempt-1/trace.json',
+      '///recipe-runs/attempt-1/artifact-manifest.json',
+      './/recipe-runs/attempt-1/.sandbox/sub/summary.json',
+    ]),
+    ['recipe-runs/attempt-1'],
+  );
+
   // Ancestor-prefix pruning handles many disjoint roots cleanly without quadratic prefix scans.
   const manyDisjoint: string[] = [];
   for (let i = 0; i < 120; i++) {

@@ -197,9 +197,14 @@ test('selected media from an incomplete sibling attempt remains subject to closu
         { path: 'trace.json', type: 'trace' },
       ],
     })}\n`,
-    // Incomplete sibling: has summary.json and media, but is missing trace.json / artifact-manifest.json.
+    // Incomplete sibling: declared in artifacts/evidence-manifest.json, has summary.json and media,
+    // but is missing trace.json / artifact-manifest.json.
     [`artifacts/${siblingRel}/summary.json`]: `${JSON.stringify({ status: 'pass' })}\n`,
     [`artifacts/${siblingRel}/proof.png`]: 'synthetic-png-bytes',
+    'artifacts/evidence-manifest.json': `${JSON.stringify({
+      version: 1,
+      standalone: [{ file: `artifacts/${siblingRel}/proof.png`, label: 'Incomplete sibling' }],
+    })}\n`,
     'artifacts/latest-valid-recipe-run.json': `${JSON.stringify({
       version: 1,
       relativeArtifactRoot: attemptRel,
@@ -216,10 +221,10 @@ test('selected media from an incomplete sibling attempt remains subject to closu
   const siblingMedia = `artifacts/${siblingRel}/proof.png`;
   await assert.rejects(
     readFrozenPublicationRecipeSources(run, inventory, [siblingMedia]),
-    /frozen additional-evidence declaration|undeclared recipe attempt|Missing required Recipe v1 artifact/,
+    /captured baseline artifact-manifest\.json is missing/i,
   );
   await assert.rejects(
     verifyFrozenPublicationEvidence(run, inventory, [siblingMedia]),
-    /frozen additional-evidence declaration|undeclared recipe attempt|Missing required Recipe v1 artifact/,
+    /captured baseline artifact-manifest\.json is missing/i,
   );
 });

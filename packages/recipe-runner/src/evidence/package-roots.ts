@@ -22,7 +22,7 @@ function normalizePosixPath(value: string): string {
   return value
     .replace(/\\/gu, '/')
     .replace(/\/{2,}/gu, '/')
-    .replace(/^(?:\.\/)+/u, '')
+    .replace(/^(?:\.\/|\/)+/u, '')
     .replace(/\/+$/u, '');
 }
 
@@ -64,7 +64,7 @@ function hasAncestorInSet(dir: string, kept: ReadonlySet<string>): boolean {
   if (dir === '') return false;
   if (kept.has('') && isNestedUnderKeptAttempt(dir, '')) return true;
   let slash = dir.lastIndexOf('/');
-  while (slash !== -1) {
+  while (slash > 0) {
     const ancestor = dir.slice(0, slash);
     if (kept.has(ancestor) && isNestedUnderKeptAttempt(dir, ancestor)) return true;
     slash = dir.lastIndexOf('/', slash - 1);
