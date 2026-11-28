@@ -6,6 +6,15 @@ All notable changes to `@farmslot/command-center-ui` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.36.13 - 2026-11-28
+
+- Add Antigravity (`antigravity` / `agy`) to Command Center runner pickers and node model catalogs, auto-selecting Conversation transport and disabling Terminal transport for native-only runners.
+- Stream retained run recordings and support seeking with short-lived playback URLs.
+- Distinguish runner configuration refreshes from blocked settings in the native account picker and show the gateway’s reason.
+- Keep the native message composer available after an approval mode change is confirmed, even while chat history catches up.
+- Preparing a slot for a run from the load-run modal, the prepare popover, run detail or slot history sends the run's flow type and domain, so that prepare follows the run's context.
+- Refresh package waits while the gateway waits for a worker still finishing its turn, instead of timing out first.
+
 ## 0.36.12 - 2026-11-25
 
 - Eval and comparison runs carry an EVAL badge with their variant on run list rows and in the run detail header, and list after product runs (eval-only families after product families). The lane filter adds Hide evals.

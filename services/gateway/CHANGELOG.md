@@ -6,6 +6,21 @@ All notable changes to `@farmslot/gateway` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.39.14 - 2026-11-28
+
+- Register Antigravity as a native-only ACP runner with live `agy models` catalog discovery (display names and strict account model validation), structured account status probing, and automatic native transport selection on dispatch.
+- Reuse an indexed pool snapshot for native and model lookups, initialize capable nodes at registration, and read Cursor identity through the node account observer.
+- Stop retrying non-retryable `AUTH_FORBIDDEN` dispatch queue failures (cancelling the doomed row and marking linked backlog items `needs-attention` with the actionable principal mismatch), fail fast on native-only enqueue (`antigravity` / `transport: 'native'`), and add an opt-in `FARMSLOT_NATIVE_OWNER_POSTURE=single-operator-local` loopback posture while preserving strict fail-closed multi-user enforcement.
+- Resolve frozen Recipe v1 evidence package roots from `latest-valid-recipe-run.json` or the shallowest complete Recipe v1 triad so alphabetically-earlier nested `summary.json` files do not fail publication or review validation.
+- Scope project `defaults.<flow>.effort` and `defaults.<flow>.model` to matching runners/models while preserving explicit unsupported effort rejections, and surface `RUNNER_AUTH_REQUIRED` with node and CLI login remediation during native preflight and launch failures.
+- Support per-run local Skills source overrides (`skillsSourceOverride` / `skillsRef`) on `run.create`, propagating isolated read-only checkout/snapshot bindings through `write-task` and `prepare` without mutating node-wide `METAMASK_SKILLS_DIR`, and recording resolved revision + digest provenance.
+- Stabilize gateway test suites by removing tight 500ms wall-clock polling deadlines in `authority.test.ts`, isolating and draining async persistence before temp cleanup in `pipeline-visual-review.test.ts`, and configuring local git identity inside the shared `stackFixture` temp repositories.
+- Resolve per-template and per-project `.md` debrief prompt overrides and support opt-in `ask_on_clean` post-run debrief settlement on clean runs.
+- Coalesce duplicate filesystem notifications for pool configuration, OpenClaw registrations, and PR rules while still delivering rapid edits to the same file.
+- Task pins follow their run's retention: the hourly pass releases the pins of runs `runRetentionHold()` releases, on the gateway pin root and each node's, even while the task directory still exists; held runs and parked runs keep theirs, and pins no run references keep the old rule (ADR-039 Amendment 12).
+- The worker launch preflight refuses a task whose pin was released with `TASK_PIN_RELEASED`, naming the run and the pin, without retry (ADR-039 Amendment 12).
+- Task pins share their bytes: each node pass links up to 8 pins' files into a read-only, content-addressed store under the pin root (`.content`), re-verifying every byte, keeping private read-only copies where hard links are refused or an entry fails verification, and sweeping entries no pin links by link count (ADR-039 Amendment 12).
+
 ## 0.39.13 - 2026-11-27
 
 - Learning curation matches each outcome to its lesson by id, so a reply that adds, splits or repeats entries no longer drops the whole batch, and reads the reply's first JSON array of outcomes that carry an `id`.

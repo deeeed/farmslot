@@ -1,1 +1,0 @@
-- Format protocol RPC and skills-source-override test files with Prettier.

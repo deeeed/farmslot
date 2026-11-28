@@ -1,1 +1,0 @@
-- Add portable `SkillsSourceOverride` / `SkillsSourceOverrideProvenance` contracts, fail-closed path/ref validators, and optional `skillsSourceOverride` provenance on `ExecutionTemplateReference`, `TemplateProvenance`, `Run`, `RunCreateParams`, and `SlotPrepareParams`.

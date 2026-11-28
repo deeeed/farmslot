@@ -1,1 +1,0 @@
-- Resolve frozen Recipe v1 evidence package roots from `latest-valid-recipe-run.json` or the shallowest complete Recipe v1 triad so alphabetically-earlier nested `summary.json` files do not fail publication or review validation.

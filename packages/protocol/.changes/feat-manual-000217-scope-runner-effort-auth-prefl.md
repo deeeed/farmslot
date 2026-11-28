@@ -1,1 +1,0 @@
-- Add `RUNNER_AUTH_REQUIRED` to `PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES` so unauthenticated native runner refusals surface as actionable review launch rejections.

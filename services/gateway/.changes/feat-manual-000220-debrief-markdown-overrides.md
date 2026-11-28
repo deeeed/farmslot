@@ -1,1 +1,0 @@
-- Resolve per-template and per-project `.md` debrief prompt overrides and support opt-in `ask_on_clean` post-run debrief settlement on clean runs.
