@@ -14,28 +14,36 @@ import type { NativeAccountObservation } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../../core/method-error.js';
 import { getNode } from '../../fleet/machine-registry.js';
-import { sendNodeRequest } from '../../fleet/node-rpc.js';
 import { normalizeRunner } from '../registry.js';
+import { observeRemoteRunnerAccount } from '../status-provider.js';
 
 export interface RunnerAuthRequiredDetails {
   runner: string;
   node: string;
   loginCommand: string;
+  profileId?: string;
+  accountLabel?: string;
   detail?: string;
 }
 
 export interface CreateRunnerAuthRequiredErrorInput {
   runner: string;
   node: string;
+  profileId?: string;
+  accountLabel?: string;
   detail?: string;
+  userAction?: string;
 }
 
 export interface ClassifyRunnerAuthRequiredInput {
   error?: unknown;
+  errorCode?: string;
+  errorUserAction?: string;
   runner: string;
   node: string;
-  stderrTail?: readonly string[];
-  stdoutLines?: readonly string[];
+  profileId?: string;
+  accountLabel?: string;
+  detail?: string;
 }
 
 export interface NativeRunnerAuthPreflightInput {
@@ -43,7 +51,8 @@ export interface NativeRunnerAuthPreflightInput {
   executionNodeId: string;
   executable?: string;
   env?: Record<string, string>;
-  profileDirectory?: string;
+  unsetEnv?: readonly string[];
+  accountLabel?: string;
 }
 
 export interface NativeRunnerAuthPreflightDeps {
@@ -52,24 +61,7 @@ export interface NativeRunnerAuthPreflightDeps {
   ) => Promise<NativeAccountObservation | null | undefined>;
 }
 
-const AUTH_PREFLIGHT_TIMEOUT_MS = 15_000;
-
-function isNativeAccountObservation(
-  value: unknown,
-  runner: string,
-): value is NativeAccountObservation {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const candidate = value as Partial<NativeAccountObservation>;
-  return (
-    candidate.runner === runner &&
-    typeof candidate.installed === 'boolean' &&
-    (candidate.login === 'authenticated' ||
-      candidate.login === 'signed-out' ||
-      candidate.login === 'unavailable')
-  );
-}
-
-/** Build the canonical structured auth error naming the node and CLI login command. */
+/** Build the canonical structured auth error naming the node, account/profile, and CLI login command. */
 export function createRunnerAuthRequiredError(
   input: CreateRunnerAuthRequiredErrorInput,
 ): GatewayMethodError {
@@ -80,50 +72,54 @@ export function createRunnerAuthRequiredError(
     runner,
     node: input.node,
     loginCommand,
+    ...(input.profileId ? { profileId: input.profileId } : {}),
+    ...(input.accountLabel ? { accountLabel: input.accountLabel } : {}),
     ...(input.detail ? { detail: input.detail } : {}),
   };
   return new GatewayMethodError(
     RUNNER_AUTH_REQUIRED_CODE,
-    formatRunnerAuthMessage({ runner, node: input.node, detail: input.detail }),
+    formatRunnerAuthMessage({
+      runner,
+      node: input.node,
+      profileId: input.profileId,
+      accountLabel: input.accountLabel,
+      detail: input.detail,
+    }),
     {
-      userAction: formatRunnerAuthUserAction(runner, input.node, login),
+      userAction:
+        input.userAction ??
+        formatRunnerAuthUserAction(runner, input.node, login, {
+          profileId: input.profileId,
+          accountLabel: input.accountLabel,
+        }),
       details,
     },
   );
 }
 
 /**
- * Classify a native runner startup/exit failure into RUNNER_AUTH_REQUIRED when structured
- * protocol errors (e.g. ACP -32000) or terminal stderr/stdout diagnostics prove sign-in is required.
+ * Classify a native runner startup/exit failure into RUNNER_AUTH_REQUIRED strictly from
+ * structured auth signals (`RUNNER_AUTH_REQUIRED` errorCode/code or ACP `-32000`).
+ * Never derives auth status by regex-matching free-form stderr or stdout diagnostics.
  */
 export function classifyRunnerAuthRequiredError(
   input: ClassifyRunnerAuthRequiredInput,
 ): GatewayMethodError | undefined {
-  const detail = detectNativeAuthFailureDetail({
-    error: input.error,
-    stderrTail: input.stderrTail,
-    stdoutLines: input.stdoutLines,
-  });
-  if (!detail) return undefined;
+  const structuredDetail = detectNativeAuthFailureDetail({ error: input.error });
+  const hasStructuredCode = input.errorCode === RUNNER_AUTH_REQUIRED_CODE;
+  if (!hasStructuredCode && !structuredDetail) return undefined;
+  const detail =
+    structuredDetail ??
+    input.detail ??
+    (input.error instanceof Error ? input.error.message : undefined);
   return createRunnerAuthRequiredError({
     runner: input.runner,
     node: input.node,
+    profileId: input.profileId,
+    accountLabel: input.accountLabel,
     detail,
+    userAction: input.errorUserAction,
   });
-}
-
-function preflightEnvForRunner(
-  runner: string,
-  baseEnv?: Record<string, string>,
-  profileDirectory?: string,
-): Record<string, string> | undefined {
-  const definition = Object.hasOwn(nativeRunnerDefinitions, runner)
-    ? nativeRunnerDefinitions[runner]
-    : undefined;
-  if (!profileDirectory || !definition) return baseEnv;
-  const env: Record<string, string> = { ...baseEnv };
-  for (const key of definition.account.unset) delete env[key];
-  return { ...env, ...definition.account.environment(profileDirectory, process.env) };
 }
 
 async function observeNativeRunnerAuth(
@@ -134,38 +130,30 @@ async function observeNativeRunnerAuth(
     ? nativeRunnerDefinitions[runner]
     : undefined;
   if (!definition?.account.observe) return null;
-  const env = preflightEnvForRunner(runner, input.env, input.profileDirectory);
   if (input.executionNodeId === 'local') {
+    const mergedEnv: NodeJS.ProcessEnv = { ...process.env };
+    for (const key of input.unsetEnv ?? []) delete mergedEnv[key];
+    if (input.env) Object.assign(mergedEnv, input.env);
     const probeOptions: NativeAccountProbeOptions = {
       cwd: '/',
       ...(input.executable?.trim() ? { executable: input.executable.trim() } : {}),
-      ...(env ? { env: { ...process.env, ...env } } : {}),
+      ...(input.env || input.unsetEnv?.length ? { env: mergedEnv } : {}),
     };
     return definition.account.observe(probeOptions);
   }
   const node = getNode(input.executionNodeId);
   if (!node) return null;
-  try {
-    const response = await sendNodeRequest(
-      node,
-      'native.account.observe',
-      {
-        runner,
-        cwd: '/',
-        ...(input.executable?.trim() ? { executable: input.executable.trim() } : {}),
-        ...(env ? { env } : {}),
-      },
-      { timeout: AUTH_PREFLIGHT_TIMEOUT_MS, requireSameConnection: true },
-    );
-    return isNativeAccountObservation(response, runner) ? response : null;
-  } catch {
-    // Nodes without native.account.observe or transient probe failures defer to launch-time error classification.
-    return null;
-  }
+  const result = await observeRemoteRunnerAccount(
+    node,
+    runner as NativeAccountObservation['runner'],
+    input.executable,
+    input.env,
+  );
+  return result.observation ?? null;
 }
 
 /**
- * Preflight native runner authentication before admitting a managed review or dev round.
+ * Preflight native runner authentication before admitting a fresh managed review or dev launch.
  * Only an authoritative `signed-out` observation refuses launch; unavailable/transient probes
  * fall through to launch-time error classification so offline or custom setups never false-fail.
  */
@@ -180,6 +168,7 @@ export async function assertNativeRunnerAuthReady(
     throw createRunnerAuthRequiredError({
       runner,
       node: input.executionNodeId,
+      accountLabel: input.accountLabel,
       detail: 'CLI is not signed in',
     });
   }

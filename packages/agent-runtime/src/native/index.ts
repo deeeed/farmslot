@@ -5,6 +5,7 @@ export {
   formatRunnerAuthMessage,
   formatRunnerAuthUserAction,
   formatRunnerLoginCommand,
+  formatTerminalDiagnostics,
   isNativeRunnerAuthError,
   type NativeAuthFailureInput,
   NativeRunnerAuthError,

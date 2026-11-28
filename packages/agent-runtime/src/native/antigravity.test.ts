@@ -426,23 +426,41 @@ test('observeAntigravityAccount distinguishes missing binary, signed-out, and au
     assert.equal(ok.installed, true);
     assert.equal(ok.version, '1.5.12');
     assert.equal(ok.login, 'authenticated');
+  } finally {
+    fixture.cleanup();
+  }
+});
 
-    const stderrSignedOut = join(fixture.cwd, 'agy-stderr-signed-out');
+test('observeAntigravityAccount returns signed-out when initialize reports ACP -32000', async () => {
+  const fixture = setupFixture();
+  try {
+    const initSignedOut = join(fixture.cwd, 'agy-init-signed-out');
     writeFileSync(
-      stderrSignedOut,
-      `#!/usr/bin/env node
-if (process.argv.includes('--version')) { console.log('1.5.12'); process.exit(0); }
-process.stderr.write('Please sign in to Antigravity\\n');
-process.exit(1);
+      initSignedOut,
+      `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then
+    echo "1.5.12"
+    exit 0
+  fi
+done
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\\([^,}]*\\).*/\\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\\n' "$id"
+      ;;
+  esac
+done
 `,
     );
-    chmodSync(stderrSignedOut, 0o700);
-    const immediateAuth = await observeAntigravityAccount({
+    chmodSync(initSignedOut, 0o700);
+    const result = await observeAntigravityAccount({
       cwd: fixture.cwd,
-      executable: stderrSignedOut,
+      executable: initSignedOut,
     });
-    assert.equal(immediateAuth.installed, true);
-    assert.equal(immediateAuth.login, 'signed-out');
+    assert.equal(result.installed, true);
+    assert.equal(result.login, 'signed-out');
   } finally {
     fixture.cleanup();
   }

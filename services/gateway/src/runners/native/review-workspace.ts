@@ -460,6 +460,7 @@ export async function launchReviewWorkspaceWorker(input: {
       error,
       runner,
       node: binding.executionNodeId,
+      profileId: binding.profile?.profileId,
     });
     if (authError) throw authError;
     throw error;
@@ -474,13 +475,17 @@ export async function launchReviewWorkspaceWorker(input: {
   )
     throw new Error('Static review worker generation changed during creation');
   if (['closed', 'failed'].includes(created.session.state)) {
-    const authError = classifyRunnerAuthRequiredError({
-      error: created.session.error,
-      stderrTail: created.session.stderrTail,
-      runner,
-      node: binding.executionNodeId,
-    });
-    if (authError) throw authError;
+    if (created.session.processStopped || !created.session.processPid) {
+      const authError = classifyRunnerAuthRequiredError({
+        errorCode: created.session.errorCode,
+        errorUserAction: created.session.errorUserAction,
+        runner,
+        node: binding.executionNodeId,
+        profileId: binding.profile?.profileId,
+        detail: created.session.error,
+      });
+      if (authError) throw authError;
+    }
     throw new Error(
       `Static review native ${runner} session on ${binding.executionNodeId} ${created.session.state}: ${created.session.error || created.session.recovery || 'No startup diagnostic was reported'}`,
     );

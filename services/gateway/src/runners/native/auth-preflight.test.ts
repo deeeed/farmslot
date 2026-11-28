@@ -52,7 +52,7 @@ test('assertNativeRunnerAuthReady passes authenticated and unavailable observati
   }
 });
 
-test('classifyRunnerAuthRequiredError maps ACP -32000 and CLI login diagnostics to RUNNER_AUTH_REQUIRED', () => {
+test('classifyRunnerAuthRequiredError maps only structured auth errors and ignores incidental prose', () => {
   const acpError = classifyRunnerAuthRequiredError({
     error: new AcpRpcError(-32000, 'Please sign in to Antigravity'),
     runner: 'antigravity',
@@ -63,30 +63,32 @@ test('classifyRunnerAuthRequiredError maps ACP -32000 and CLI login diagnostics 
   assert.match(acpError.message, /Please sign in to Antigravity/);
   assert.match(acpError.userAction ?? '', /macpro.*`agy acp --login`/);
 
-  const claudeStderr = classifyRunnerAuthRequiredError({
-    error: new Error('Native runner exited: code=1, signal=null'),
-    stderrTail: ['Not logged in · Please run /login'],
+  const structuredProfileError = classifyRunnerAuthRequiredError({
+    errorCode: RUNNER_AUTH_REQUIRED_CODE,
     runner: 'claude',
     node: 'macwork',
+    profileId: 'work-profile',
+    detail: 'Selected native profile is not signed in',
   });
-  assert.ok(claudeStderr instanceof GatewayMethodError);
-  assert.equal(claudeStderr.code, RUNNER_AUTH_REQUIRED_CODE);
-  assert.match(claudeStderr.userAction ?? '', /macwork.*`claude auth login`/);
+  assert.ok(structuredProfileError instanceof GatewayMethodError);
+  assert.equal(structuredProfileError.code, RUNNER_AUTH_REQUIRED_CODE);
+  assert.match(
+    structuredProfileError.userAction ?? '',
+    /claude profile "work-profile" on macwork.*`claude auth login`/,
+  );
 
-  const codexStderr = classifyRunnerAuthRequiredError({
-    error: new Error('Native runner exited: code=1, signal=null'),
-    stderrTail: ['Authentication is required. Run codex login.'],
-    runner: 'codex',
-    node: 'mini',
-  });
-  assert.ok(codexStderr instanceof GatewayMethodError);
-  assert.equal(codexStderr.code, RUNNER_AUTH_REQUIRED_CODE);
-  assert.match(codexStderr.userAction ?? '', /mini.*`codex login`/);
-
+  // Free-form text mentioning "not logged in" or "Please sign in" must NOT classify as RUNNER_AUTH_REQUIRED.
+  assert.equal(
+    classifyRunnerAuthRequiredError({
+      error: new Error('Bootstrap error: gh CLI is not logged in'),
+      runner: 'claude',
+      node: 'macwork',
+    }),
+    undefined,
+  );
   assert.equal(
     classifyRunnerAuthRequiredError({
       error: new Error('Native runner exited: code=1, signal=null'),
-      stderrTail: ['Out of memory'],
       runner: 'antigravity',
       node: 'macpro',
     }),

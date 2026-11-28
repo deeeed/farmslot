@@ -17,22 +17,28 @@ export function reviewerExitForNativeSnapshot(
   cause?: unknown,
 ): ReviewerExitedError | GatewayMethodError | undefined {
   const session = snapshot.session;
+  if (
+    !['closed', 'failed'].includes(session.state) ||
+    (!session.processStopped && session.processPid)
+  )
+    return undefined;
   const authError = classifyRunnerAuthRequiredError({
-    error: session.error ? new Error(session.error, { cause }) : cause,
-    stderrTail: session.stderrTail,
+    error: cause,
+    errorCode: session.errorCode,
+    errorUserAction: session.errorUserAction,
     runner: session.runner,
     node: session.executionNodeId,
+    profileId: session.profileId,
+    detail: session.error,
   });
   if (authError) return authError;
-  if (
-    ['closed', 'failed'].includes(session.state) &&
-    (session.processStopped || !session.processPid)
-  )
-    return new ReviewerExitedError(
-      session.error ?? 'Native reviewer stopped without a valid terminal signal',
-      { cause },
-    );
-  return undefined;
+  const diagnostic = formatTerminalDiagnostics(session.stderrTail);
+  const message =
+    session.error ??
+    (diagnostic
+      ? `Native reviewer stopped without a valid terminal signal (${diagnostic})`
+      : 'Native reviewer stopped without a valid terminal signal');
+  return new ReviewerExitedError(message, { cause });
 }
 
 /** An uncertain dispatch becomes an exit only after an ownership-checked stop observation. */
@@ -90,6 +96,7 @@ export function terminalReviewArtifactErrorForCompletion(
 }
 import path from 'node:path';
 
+import { formatTerminalDiagnostics } from '@farmslot/agent-runtime/native/auth-error';
 import type { NativeSessionReadResult, ReviewAttempt, ReviewStatus } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';

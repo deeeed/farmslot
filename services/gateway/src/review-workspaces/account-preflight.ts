@@ -36,13 +36,12 @@ export async function preflightReviewWorkspaceAccount(
   assertCurrent();
   const local = run.reviewWorkspace.executionNodeId === 'local';
   if (local) requireNativeProfileOwner(run.nativeOwnerPrincipalId);
-  if (needsAuthPreflight) {
+  if (needsAuthPreflight && !run.nativeProfile) {
     await assertNativeRunnerAuthReady({
       runner: run.metrics.runner!,
       executionNodeId: run.reviewWorkspace.executionNodeId,
       executable: executable || undefined,
       env: pool?.env,
-      profileDirectory: profile?.directory,
     });
     assertCurrent();
   }

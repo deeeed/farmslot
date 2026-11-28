@@ -22,7 +22,7 @@ import {
   type SubStepRecord,
 } from '@farmslot/protocol';
 import { resolveReviewMode } from '@farmslot/review-dispatch';
-import { resolveEffectiveDomain, resolveRunnerPath } from '@farmslot/slot-config';
+import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import {
   markAgentContextStatus,
@@ -86,7 +86,6 @@ import {
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
   wrapWorkerShellCommand,
 } from '../../runners/launch-command.js';
-import { assertNativeRunnerAuthReady } from '../../runners/native/auth-preflight.js';
 import {
   assertNativeSlotReplacementOwner,
   dispatchNativeWorker,
@@ -1273,18 +1272,6 @@ export async function dispatchExecute(
     projectVars,
     currentRun?.domain,
   );
-  if (
-    transport === 'native' &&
-    !options.nativeRetainedFrom &&
-    !currentRun?.agentContexts?.some((context) => context.nativeSession)
-  ) {
-    await assertNativeRunnerAuthReady({
-      runner,
-      executionNodeId: isLocal(vars.host, vars.machine) ? 'local' : vars.machine,
-      executable: resolveRunnerPath(vars, runner).trim() || undefined,
-      env: vars.machineEnv,
-    });
-  }
   const taskDirName = resolveProjectTaskDirName(projectJson);
   const workerTaskDir = `${taskDirName}/${flowSubdir}/${taskFolderId}`;
   const priorReviewRun = currentRun?.repeatReviewContext?.priorRunId

@@ -20,7 +20,7 @@ import {
   AcpRpcError,
   setAcpConfigOption,
 } from './acp-rpc.js';
-import { ACP_AUTH_REQUIRED_CODE, detectNativeAuthFailureDetail } from './auth-error.js';
+import { ACP_AUTH_REQUIRED_CODE } from './auth-error.js';
 
 export function antigravityBinary(environment: NodeJS.ProcessEnv = process.env): string {
   return environment.FARMSLOT_AGY_EXECUTABLE || 'agy';
@@ -145,7 +145,6 @@ export function observeAntigravityAccount(options: NativeAccountProbeOptions) {
     async (context) => {
       let exited = false;
       let cleanupConfirmed = false;
-      let exitStderrTail: string[] = [];
       const child = new AcpRpc(
         context,
         ['acp'],
@@ -160,10 +159,9 @@ export function observeAntigravityAccount(options: NativeAccountProbeOptions) {
             });
           }
         },
-        (_error, stopped, evidence) => {
+        (_error, stopped) => {
           exited = true;
           cleanupConfirmed = stopped;
-          exitStderrTail = evidence.stderrTail ?? [];
         },
       );
       return accountProtocolProbe(
@@ -186,10 +184,7 @@ export function observeAntigravityAccount(options: NativeAccountProbeOptions) {
               identityQuality: 'unavailable',
             };
           } catch (error) {
-            if (
-              (error instanceof AcpRpcError && error.code === ACP_AUTH_REQUIRED_CODE) ||
-              detectNativeAuthFailureDetail({ error, stderrTail: exitStderrTail })
-            ) {
+            if (error instanceof AcpRpcError && error.code === ACP_AUTH_REQUIRED_CODE) {
               return signedOutAccount();
             }
             if (error instanceof AccountProbeError) throw error;

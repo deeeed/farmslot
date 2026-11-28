@@ -636,7 +636,7 @@ type RemoteAccountObservation =
   | { observation: NativeAccountObservation; error?: never }
   | { observation?: never; error: string };
 
-async function observeRemoteRunnerAccount(
+export async function observeRemoteRunnerAccount(
   node: ConnectedNode,
   runner: NativeAccountObservation['runner'],
   executable?: string,

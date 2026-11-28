@@ -10,6 +10,7 @@ import {
   detectNativeAuthFailureDetail,
   formatRunnerAuthUserAction,
   formatRunnerLoginCommand,
+  formatTerminalDiagnostics,
   isNativeRunnerAuthError,
   NativeRunnerAuthError,
   RUNNER_AUTH_REQUIRED_CODE,
@@ -32,12 +33,18 @@ test('nativeRunnerLoginSpec formats actionable login commands from the shared re
     /macpro.*`agy acp --login`/,
   );
   assert.match(
+    formatRunnerAuthUserAction('claude', 'macpro', nativeRunnerLoginSpec('claude'), {
+      profileId: 'work-acct',
+    }),
+    /claude profile "work-acct" on macpro.*`claude auth login`/,
+  );
+  assert.match(
     formatRunnerAuthUserAction('pi', 'mini', nativeRunnerLoginSpec('pi')),
     /mini.*`pi`.*`\/login`/,
   );
 });
 
-test('detectNativeAuthFailureDetail recognizes ACP -32000, nested causes, CLI diagnostics, and redacts secrets', () => {
+test('detectNativeAuthFailureDetail trusts only structured auth errors and ignores incidental prose', () => {
   assert.equal(
     detectNativeAuthFailureDetail({
       error: new AcpRpcError(-32000, 'Please sign in to Antigravity'),
@@ -54,89 +61,157 @@ test('detectNativeAuthFailureDetail recognizes ACP -32000, nested causes, CLI di
   );
   assert.equal(
     detectNativeAuthFailureDetail({
-      error: new Error('Native runner exited: code=1, signal=null'),
-      stderrTail: [
-        'Error: Not logged in. Please run `claude auth login` (Bearer secret-token-123)',
-      ],
+      error: new NativeRunnerAuthError({
+        runner: 'antigravity',
+        node: 'macpro',
+        detail: 'CLI is not signed in',
+      }),
     }),
-    'Error: Not logged in. Please run `claude auth login` (Bearer [redacted])',
+    'CLI is not signed in',
   );
+  // Incidental text mentioning "not logged in" or "Please sign in" must NEVER produce RUNNER_AUTH_REQUIRED.
   assert.equal(
     detectNativeAuthFailureDetail({
-      error: new Error('Native runner emitted invalid JSON'),
-      stdoutLines: ['Please sign in with ChatGPT by running codex login'],
-    }),
-    'Please sign in with ChatGPT by running codex login',
-  );
-  assert.equal(
-    detectNativeAuthFailureDetail({
-      error: new Error('Connection reset by peer'),
-      stderrTail: ['temporary network glitch'],
+      error: new Error('GitHub bootstrap failed: gh is not logged in'),
     }),
     undefined,
   );
+  assert.equal(
+    detectNativeAuthFailureDetail({
+      error: new Error('Please sign in to your npm registry'),
+    }),
+    undefined,
+  );
+  assert.equal(
+    formatTerminalDiagnostics(['Error: gh is not logged in (Bearer secret-token-123)']),
+    'Error: gh is not logged in (Bearer [redacted])',
+  );
 });
 
-for (const mode of ['acp-32000', 'stderr-exit', 'stdout-exit'] as const) {
-  test(`NativeSessionManager classifies unauthenticated antigravity startup (${mode}) as RUNNER_AUTH_REQUIRED`, async (t) => {
-    const root = mkdtempSync(join(tmpdir(), `farmslot-auth-err-${mode}-`));
-    const stateDir = join(root, 'state');
-    const fakeAgy = join(root, 'agy');
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+test('NativeSessionManager classifies structured ACP -32000 startup failure and preserves errorCode across idempotent replay', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'farmslot-auth-err-acp-'));
+  const stateDir = join(root, 'state');
+  const fakeAgy = join(root, 'agy');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
 
-    writeFileSync(
-      fakeAgy,
-      `#!/usr/bin/env node
-if (process.argv.includes('--version')) { console.log('1.5.12'); process.exit(0); }
-if (${JSON.stringify(mode)} === 'stderr-exit') {
-  process.stderr.write('Please sign in to Antigravity first\\n');
-  process.exit(1);
-}
-if (${JSON.stringify(mode)} === 'stdout-exit') {
-  process.stdout.write('Please sign in to Antigravity first\\n');
-  process.exit(1);
-}
-const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
-require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
-  const m = JSON.parse(line);
-  if (m.method === 'initialize') {
-    return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [{ id: 'oauth-personal' }] } });
-  }
-  if (m.method === 'session/new') {
-    return send({ id: m.id, error: { code: -32000, message: 'Please sign in to Antigravity' } });
-  }
-});
+  writeFileSync(
+    fakeAgy,
+    `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then
+    echo "1.5.12"
+    exit 0
+  fi
+done
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\\([^,}]*\\).*/\\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"authMethods":[{"id":"oauth-personal"}]}}\\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Please sign in to Antigravity"}}\\n' "$id"
+      ;;
+  esac
+done
 `,
+  );
+  chmodSync(fakeAgy, 0o700);
+
+  const manager = new NativeSessionManager(stateDir, 'macpro');
+  const sessionId = randomUUID();
+  let caught: unknown;
+  try {
+    await manager.ensure(
+      'owner-auth-test',
+      { sessionId, runner: 'antigravity', model: 'gemini-4-neon-high', cwd: root },
+      undefined,
+      undefined,
+      fakeAgy,
     );
-    chmodSync(fakeAgy, 0o700);
+  } catch (error) {
+    caught = error;
+  }
 
-    const manager = new NativeSessionManager(stateDir, 'macpro');
-    const sessionId = randomUUID();
-    let caught: unknown;
-    try {
-      await manager.ensure(
-        'owner-auth-test',
-        { sessionId, runner: 'antigravity', model: 'gemini-4-neon-high', cwd: root },
-        undefined,
-        undefined,
-        fakeAgy,
-      );
-    } catch (error) {
-      caught = error;
-    }
+  assert.ok(
+    caught instanceof NativeRunnerAuthError,
+    `expected NativeRunnerAuthError, got ${String(caught)}`,
+  );
+  assert.ok(isNativeRunnerAuthError(caught));
+  assert.equal(caught.code, RUNNER_AUTH_REQUIRED_CODE);
+  assert.match(caught.message, /antigravity on macpro requires authentication/i);
+  assert.match(caught.userAction, /macpro/);
+  assert.match(caught.userAction, /agy acp --login/);
 
-    assert.ok(
-      caught instanceof NativeRunnerAuthError,
-      `expected NativeRunnerAuthError, got ${String(caught)}`,
+  const snapshot = manager.read('owner-auth-test', sessionId);
+  assert.equal(snapshot.session.state, 'failed');
+  assert.equal(snapshot.session.error, caught.message);
+  assert.equal(snapshot.session.errorCode, RUNNER_AUTH_REQUIRED_CODE);
+  assert.equal(snapshot.session.errorUserAction, caught.userAction);
+
+  // Idempotent replay returns the saved failed reservation with structured errorCode intact.
+  const replayed = await manager.ensure(
+    'owner-auth-test',
+    { sessionId, runner: 'antigravity', model: 'gemini-4-neon-high', cwd: root },
+    undefined,
+    undefined,
+    fakeAgy,
+  );
+  assert.equal(replayed.state, 'failed');
+  assert.equal(replayed.errorCode, RUNNER_AUTH_REQUIRED_CODE);
+  assert.equal(replayed.errorUserAction, caught.userAction);
+});
+
+test('NativeSessionManager preserves non-auth startup error with redacted diagnostics without misclassifying as RUNNER_AUTH_REQUIRED', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'farmslot-non-auth-err-'));
+  const stateDir = join(root, 'state');
+  const fakeAgy = join(root, 'agy');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  writeFileSync(
+    fakeAgy,
+    `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then
+    echo "1.5.12"
+    exit 0
+  fi
+done
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\\([^,}]*\\).*/\\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf 'Auxiliary tool is not logged in\\n' >&2
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Auxiliary tool is not logged in"}}\\n' "$id"
+      ;;
+  esac
+done
+`,
+  );
+  chmodSync(fakeAgy, 0o700);
+
+  const manager = new NativeSessionManager(stateDir, 'macpro');
+  const sessionId = randomUUID();
+  let caught: unknown;
+  try {
+    await manager.ensure(
+      'owner-auth-test',
+      { sessionId, runner: 'antigravity', model: 'gemini-4-neon-high', cwd: root },
+      undefined,
+      undefined,
+      fakeAgy,
     );
-    assert.ok(isNativeRunnerAuthError(caught));
-    assert.equal(caught.code, RUNNER_AUTH_REQUIRED_CODE);
-    assert.match(caught.message, /antigravity on macpro requires authentication/i);
-    assert.match(caught.userAction, /macpro/);
-    assert.match(caught.userAction, /agy acp --login/);
+  } catch (error) {
+    caught = error;
+  }
 
-    const snapshot = manager.read('owner-auth-test', sessionId);
-    assert.equal(snapshot.session.state, 'failed');
-    assert.equal(snapshot.session.error, caught.message);
-  });
-}
+  assert.ok(caught instanceof Error);
+  assert.equal(isNativeRunnerAuthError(caught), false);
+  assert.match(caught.message, /Auxiliary tool is not logged in/);
+  const snapshot = manager.read('owner-auth-test', sessionId);
+  assert.equal(snapshot.session.state, 'failed');
+  assert.equal(snapshot.session.errorCode, undefined);
+});

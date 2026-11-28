@@ -43,6 +43,10 @@ import {
   NativeReviewerEmptyThreadError,
   NativeWorkerOperationUncertainError,
 } from '../runners/native/worker-error.js';
+import {
+  inspectNativeWorkerProfile,
+  nativeWorkerProfileForRunner,
+} from '../runners/native/worker-profile.js';
 import { resumeNativeWorker } from '../runners/native/worker-recovery.js';
 import { PromptDeliveryUncertainError, runnerDefaultSafetyTier } from '../runners/registry.js';
 import {
@@ -302,15 +306,6 @@ async function runNativeReviewAttempt(
       .find((candidate) => isLiveNativeReviewer(candidate, contextPrefix)) ?? retry;
   const contextId = context?.id ?? `${contextPrefix}-${randomUUID().slice(0, 8)}`;
   const recovering = Boolean(context?.nativeSession);
-  if (!recovering) {
-    await assertNativeRunnerAuthReady({
-      runner,
-      executionNodeId: isLocal(vars.host, vars.machine) ? 'local' : vars.machine,
-      executable: resolveRunnerPath(vars, runner).trim() || undefined,
-      env: vars.machineEnv,
-    });
-    admit();
-  }
   const identity = reviewPRIdentity(original);
   const lineage =
     input.reviewId?.trim() || (input.mode === 'cold' ? artifactScope?.trim() || contextId : null);
@@ -518,6 +513,20 @@ async function runNativeReviewAttempt(
       fallbackRecord = fallback
         ? { reason: fallback.reason, detail: fallback.detail, comparedRanges: comparedRanges ?? [] }
         : undefined;
+      if (!recovering && !retained) {
+        const selectedProfile = nativeWorkerProfileForRunner(original, runner);
+        if (selectedProfile) {
+          await inspectNativeWorkerProfile(ownerPrincipalId, selectedProfile);
+        } else if (runner !== 'codex') {
+          await assertNativeRunnerAuthReady({
+            runner,
+            executionNodeId: isLocal(vars.host, vars.machine) ? 'local' : vars.machine,
+            executable: resolveRunnerPath(vars, runner).trim() || undefined,
+            env: vars.machineEnv,
+          });
+        }
+        admit();
+      }
       await admitReviewRound(runId, roundId);
       if (retained) retained = claimWarmReviewerSession(scope, { consume: true });
       launchEffort = resolveNativeReviewLaunchEffort({

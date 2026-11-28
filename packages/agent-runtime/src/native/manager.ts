@@ -42,7 +42,13 @@ import {
   nativeProfileEnvironment,
   requireNativeProfile,
 } from './account-profiles.js';
-import { detectNativeAuthFailureDetail, NativeRunnerAuthError } from './auth-error.js';
+import { AcpRpcError } from './acp-rpc.js';
+import {
+  ACP_AUTH_REQUIRED_CODE,
+  detectNativeAuthFailureDetail,
+  formatTerminalDiagnostics,
+  NativeRunnerAuthError,
+} from './auth-error.js';
 import { NATIVE_CHECKPOINT_WAIT_MS, NativeCheckpoints, withinMs } from './checkpoint.js';
 import { NativeConversationJournal, splitNativeText } from './conversation.js';
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
@@ -1075,14 +1081,52 @@ export class NativeSessionManager {
       this.scheduleQueuedInput(record);
       return this.snapshot(record);
     } catch (error) {
-      const authDetail = detectNativeAuthFailureDetail({
-        error,
-        stderrTail: record.info.stderrTail,
-      });
+      const errorStdoutLines =
+        error &&
+        typeof error === 'object' &&
+        'stdoutLines' in error &&
+        Array.isArray((error as { stdoutLines?: unknown }).stdoutLines)
+          ? ((error as { stdoutLines: unknown[] }).stdoutLines.filter(
+              (line): line is string => typeof line === 'string',
+            ) as string[])
+          : undefined;
+      const errorStderrTail =
+        error &&
+        typeof error === 'object' &&
+        'stderrTail' in error &&
+        Array.isArray((error as { stderrTail?: unknown }).stderrTail)
+          ? ((error as { stderrTail: unknown[] }).stderrTail.filter(
+              (line): line is string => typeof line === 'string',
+            ) as string[])
+          : undefined;
+      const terminalDiagnostic = formatTerminalDiagnostics(
+        record.info.stderrTail?.length ? record.info.stderrTail : errorStderrTail,
+        errorStdoutLines,
+      );
+      let authDetail = detectNativeAuthFailureDetail({ error });
+      const isNonAuthAcpError =
+        error instanceof AcpRpcError && error.code !== ACP_AUTH_REQUIRED_CODE;
+      if (!authDetail && !isNonAuthAcpError && transport.account.observe) {
+        try {
+          const observed = await transport.account.observe({
+            cwd: params.cwd,
+            executable: resolved.executable,
+            env: runnerEnvironment,
+          });
+          if (observed.login === 'signed-out') {
+            authDetail = terminalDiagnostic ?? 'CLI is not signed in';
+          }
+        } catch {
+          // Account observation failure must never mask the original startup error.
+        }
+      }
+      const baseError = error instanceof Error ? error : new Error(String(error));
       const finalError = authDetail
         ? new NativeRunnerAuthError({
             runner: params.runner,
             node: this.executionNodeId,
+            profileId: profile?.id,
+            accountLabel: workerLaunch?.accountLabel,
             login: {
               binary: transport.binary,
               loginArgs: transport.account.loginArgs,
@@ -1090,11 +1134,15 @@ export class NativeSessionManager {
             detail: authDetail,
             cause: error,
           })
-        : error instanceof Error
-          ? error
-          : new Error(String(error));
+        : terminalDiagnostic && !baseError.message.includes(terminalDiagnostic)
+          ? new Error(`${baseError.message} (${terminalDiagnostic})`, { cause: error })
+          : baseError;
       info.state = 'failed';
       info.error = finalError.message;
+      if (finalError instanceof NativeRunnerAuthError) {
+        info.errorCode = finalError.code;
+        info.errorUserAction = finalError.userAction;
+      }
       this.append(record, { type: 'error', text: finalError.message });
       throw finalError;
     }
