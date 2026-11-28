@@ -516,10 +516,29 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
 (async () => {
   const guardsStarted = performance.now();
   const guardRepo = mkdtempSync(path.join(tmpdir(), 'farmslot-agent-artifact-guards-'));
+  const outsideRepo = mkdtempSync(path.join(tmpdir(), 'farmslot-agent-artifact-outside-'));
   try {
-    const headOut = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' });
-    assert.equal(headOut.status, 0, headOut.stderr);
-    const headSha = headOut.stdout.trim();
+    const gitInit = (args) => {
+      const res = spawnSync('git', args, { cwd: guardRepo, encoding: 'utf8' });
+      assert.equal(res.status, 0, `git ${args.join(' ')} failed: ${res.stderr}`);
+      return res.stdout.trim();
+    };
+    gitInit(['init', '--quiet']);
+    writeFileSync(path.join(guardRepo, 'README.md'), '# guard fixture\n');
+    gitInit(['add', 'README.md']);
+    gitInit([
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--quiet',
+      '-m',
+      'chore: init guard fixture',
+    ]);
+    const headSha = gitInit(['rev-parse', 'HEAD']);
     const olderSha = headSha.startsWith('0') ? `1${'a'.repeat(39)}` : `0${'a'.repeat(39)}`;
 
     const recipe = {
@@ -835,9 +854,36 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
     );
 
     // End-to-end CLI verification through both delegated entrypoints in parallel.
-    const [qualityDelegateFail, skillsDelegateClean] = await Promise.all([
+    const outsideTaskDir = path.join(outsideRepo, 'task-outside');
+    const outsideAttemptDir = path.join(outsideTaskDir, 'artifacts', 'recipe-runs', 'attempt-1');
+    mkdirSync(outsideAttemptDir, { recursive: true });
+    writeFileSync(path.join(outsideTaskDir, 'artifacts', 'recipe.json'), `${JSON.stringify(recipe)}\n`);
+    writeFileSync(path.join(outsideAttemptDir, 'recipe.json'), `${JSON.stringify(recipe)}\n`);
+    writeFileSync(
+      path.join(outsideAttemptDir, 'recipe-resolution.json'),
+      `${JSON.stringify({ schema_version: 1, root: { ref: 'task', digest }, dependencies: [], edges: [] })}\n`,
+    );
+    writeFileSync(
+      path.join(outsideAttemptDir, 'artifact-manifest.json'),
+      `${JSON.stringify({ version: 1, runStatus: 'pass', artifacts: [] })}\n`,
+    );
+    writeFileSync(
+      path.join(outsideAttemptDir, 'summary.json'),
+      `${JSON.stringify({ status: 'pass', total: 1, passed: 1, failed: 0, cause_counts: { subject: 0, harness: 0, environment: 0, unknown: 0 } })}\n`,
+    );
+    writeFileSync(path.join(outsideAttemptDir, 'trace.json'), '[{"nodeId":"done","action":"end","ok":true}]\n');
+    writeFileSync(
+      path.join(outsideTaskDir, 'artifacts', 'latest-valid-recipe-run.json'),
+      `${JSON.stringify({ version: 1, relativeArtifactRoot: 'recipe-runs/attempt-1' })}\n`,
+    );
+    writeFileSync(
+      path.join(outsideAttemptDir, 'product-provenance.json'),
+      `${JSON.stringify({ schemaVersion: 1, git_ref: olderSha, dirty: false })}\n`,
+    );
+    const [qualityDelegateFail, skillsDelegateClean, outsideRepoSkip] = await Promise.all([
       runCheckerAsync(syncedCheckers[1], staleAndDriftDir),
       runCheckerAsync(syncedCheckers[2], cleanMixedMultiReceiptDir),
+      runCheckerAsync(syncedCheckers[0], outsideTaskDir),
     ]);
     assert.equal(
       qualityDelegateFail.status,
@@ -851,12 +897,18 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       0,
       `${syncedCheckers[2]} must pass clean mixed-count multi-receipt run: ${skillsDelegateClean.stderr}`,
     );
+    assert.equal(
+      outsideRepoSkip.status,
+      0,
+      `taskDir outside any git checkout must not borrow process.cwd() HEAD: ${outsideRepoSkip.stderr}`,
+    );
 
     console.log(
       `stale-SHA & count-drift guard cases: ${(performance.now() - guardsStarted).toFixed(1)} ms`,
     );
   } finally {
     rmSync(guardRepo, { recursive: true, force: true });
+    rmSync(outsideRepo, { recursive: true, force: true });
   }
   process.stdout.write('agent-runtime artifact contract tests: ok\n');
 })().catch((error) => {

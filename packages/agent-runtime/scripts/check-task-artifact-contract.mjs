@@ -509,12 +509,9 @@ const NO_RERUN_DECISION_PATHS = [
 ];
 
 function resolveCurrentGitHead() {
-  for (const cwd of [taskDir, process.cwd()]) {
-    const result = spawnSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' });
-    const sha = result.status === 0 ? result.stdout.trim().toLowerCase() : '';
-    if (/^[a-f0-9]{40}$/u.test(sha)) return sha;
-  }
-  return null;
+  const result = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: taskDir, encoding: 'utf8' });
+  const sha = result.status === 0 ? result.stdout.trim().toLowerCase() : '';
+  return /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha) ? sha : null;
 }
 
 const AFFIRMATIVE_NO_RERUN_DECISIONS = new Set([
@@ -658,17 +655,20 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
     .map((field) => {
       const raw =
         typeof provenance[field] === 'string' ? provenance[field].trim().toLowerCase() : '';
-      return /^[a-f0-9]{7,40}$/u.test(raw) ? { field, recordedSha: raw } : null;
+      return /^[a-f0-9]{7,64}$/u.test(raw) ? { field, recordedSha: raw } : null;
     })
     .filter(Boolean);
   if (shaFields.length === 0) return;
   const headSha =
-    typeof overrideHeadSha === 'string' && /^[a-f0-9]{40}$/iu.test(overrideHeadSha)
+    typeof overrideHeadSha === 'string' &&
+    /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/iu.test(overrideHeadSha)
       ? overrideHeadSha.toLowerCase()
       : resolveCurrentGitHead();
   if (!headSha) return;
   const mismatched = shaFields.filter(({ recordedSha }) =>
-    recordedSha.length === 40 ? recordedSha !== headSha : !headSha.startsWith(recordedSha),
+    recordedSha.length === headSha.length
+      ? recordedSha !== headSha
+      : !headSha.startsWith(recordedSha),
   );
   if (mismatched.length > 0 && !hasExplicitNoRerunDecision()) {
     for (const { field, recordedSha } of mismatched) {
