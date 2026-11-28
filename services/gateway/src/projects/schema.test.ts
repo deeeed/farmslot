@@ -235,3 +235,22 @@ test('project schema accepts diff_view test patterns and rejects other shapes', 
   assert.equal(validate(project({ use_default_test_patterns: 'no' })), false);
   assert.equal(validate(project({ test_patterns: [], extra: true })), false);
 });
+
+test('project schema accepts debrief prompt_file and ask_on_clean and rejects traversal or invalid shapes', async () => {
+  const schema = await readProjectSchema();
+  const validate = new Ajv2020({ allErrors: true, strict: false }).compile(schema);
+  const project = (debrief: unknown) => ({ name: 'schema-test', debrief });
+
+  assert.equal(
+    validate(project({ prompt_file: 'templates/debrief.md', ask_on_clean: true })),
+    true,
+    JSON.stringify(validate.errors),
+  );
+  assert.equal(validate(project({ ask_on_clean: false })), true, JSON.stringify(validate.errors));
+  assert.equal(validate(project({})), true, JSON.stringify(validate.errors));
+  assert.equal(validate(project({ prompt_file: '../escape.md' })), false);
+  assert.equal(validate(project({ prompt_file: '/etc/debrief.md' })), false);
+  assert.equal(validate(project({ prompt_file: 'templates/debrief.txt' })), false);
+  assert.equal(validate(project({ ask_on_clean: 'true' })), false);
+  assert.equal(validate(project({ prompt_file: 'templates/debrief.md', extra: 1 })), false);
+});

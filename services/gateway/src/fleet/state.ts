@@ -41,6 +41,7 @@ import {
   isIgnoredPoolFile,
   normalizeRawProjectAutoRecovery,
   normalizeRawProjectBacklog,
+  normalizeRawProjectDebrief,
   normalizeRawProjectPrepare,
   normalizeRawProjectRoadmap,
   normalizeRawReviewWorkspaces,
@@ -1471,6 +1472,7 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
         const backlog = normalizeRawProjectBacklog(raw.backlog);
         const slotSelection = normalizeRawSlotSelection(raw.slot_selection, configPath);
         const roadmap = normalizeRawProjectRoadmap(raw.roadmap);
+        const debrief = normalizeRawProjectDebrief(raw.debrief, configPath);
         const scripted = normalizeProjectScripted(raw.scripted);
         const prepare = normalizeRawProjectPrepare(raw.prepare, raw.name || dir);
         const publicationReview = normalizePublicationReview(raw);
@@ -1598,6 +1600,7 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
           ...(autoRecovery ? { autoRecovery } : {}),
           ...(backlog ? { backlog } : {}),
           ...(roadmap ? { roadmap } : {}),
+          ...(debrief ? { debrief } : {}),
           ...(prepare ? { prepare } : {}),
           ...(scripted ? { scripted } : {}),
           ...(publicationReview ? { publicationReview } : {}),

@@ -176,19 +176,33 @@ export function registerTaskCommand(program: Command): void {
   const debrief = task.command('debrief').description('Prepare and read a local task debrief');
   for (const action of ['prepare', 'finalize', 'validate', 'show']) {
     const operation = debrief.command(action).argument('<task-dir>');
+    if (action !== 'show') {
+      operation.option('--prompt-file <file>', 'Custom Markdown debrief prompt path');
+      operation.option(
+        '--project-dir <dir>',
+        'Project pack root for debrief config and confined prompt resolution',
+      );
+    }
     if (action === 'validate')
       operation.option('--bound', 'Verify against the current task evidence');
     if (action === 'show')
       operation.option('--export <file>', 'Write the Markdown view to a new file');
-    operation.action(async (directory: string, options: { bound?: boolean; export?: string }) => {
-      const { runTaskDebriefCli } = await import('@farmslot/handoff');
-      await runTaskDebriefCli([
-        action,
-        directory,
-        ...(options.bound ? ['--bound'] : []),
-        ...(options.export ? ['--export', options.export] : []),
-      ]);
-    });
+    operation.action(
+      async (
+        directory: string,
+        options: { bound?: boolean; export?: string; promptFile?: string; projectDir?: string },
+      ) => {
+        const { runTaskDebriefCli } = await import('@farmslot/handoff');
+        await runTaskDebriefCli([
+          action,
+          directory,
+          ...(options.promptFile ? ['--prompt-file', options.promptFile] : []),
+          ...(options.projectDir ? ['--project-dir', options.projectDir] : []),
+          ...(options.bound ? ['--bound'] : []),
+          ...(options.export ? ['--export', options.export] : []),
+        ]);
+      },
+    );
   }
   const init = recipeProjectOptions(
     task

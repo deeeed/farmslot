@@ -306,3 +306,16 @@ test('current SDK operator, child and completion grammar forwards without aliase
       );
   }
 });
+
+test('task debrief subcommands expose --prompt-file and --project-dir options', () => {
+  const program = cli();
+  const debrief = program.commands
+    .find((entry) => entry.name() === 'task')!
+    .commands.find((entry) => entry.name() === 'debrief')!;
+  for (const action of ['prepare', 'finalize', 'validate']) {
+    const sub = debrief.commands.find((entry) => entry.name() === action)!;
+    const flags = sub.options.map((opt) => opt.long);
+    assert.ok(flags.includes('--prompt-file'), `${action} should expose --prompt-file`);
+    assert.ok(flags.includes('--project-dir'), `${action} should expose --project-dir`);
+  }
+});

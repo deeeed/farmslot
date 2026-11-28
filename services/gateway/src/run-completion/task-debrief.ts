@@ -24,13 +24,16 @@ import {
   completeTaskDebrief,
   debriefPath,
   resolveDebriefScrubOptions,
+  resolveProjectDebriefPromptOverride,
   scrubDebriefText,
   settleTaskDebrief,
   type TaskDebriefOptions,
+  type TaskDebriefPromptOverride,
   type TaskDebriefRequest,
   validateTaskDebrief,
 } from '../../../../packages/handoff/src/debrief/index.js';
 import { selectAgentContext } from '../agents/contexts.js';
+import { isMissingProjectConfigError, loadProjectVars, type ProjectVars } from '../core/config.js';
 import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../core/index.js';
 import { resolveAuth } from '../llm/auth-resolve.js';
@@ -128,12 +131,65 @@ export function readTaskDebriefSidecar(
   };
 }
 
+export interface ResolvedRunDebriefPolicy {
+  askOnClean: boolean;
+  promptOverride?: TaskDebriefPromptOverride;
+}
+
+export function resolveTaskDebriefPolicy(
+  run: Pick<Run, 'executionTemplate'>,
+  projectVars?: Pick<ProjectVars, 'projectConfig' | 'debrief'> | null,
+): ResolvedRunDebriefPolicy {
+  const askOnClean =
+    run.executionTemplate?.debriefAskOnClean ?? projectVars?.debrief?.askOnClean ?? false;
+  const templatePromptFile = run.executionTemplate?.debriefPromptFile;
+  const projectPromptFile = projectVars?.debrief?.promptFile;
+  const projectDir =
+    typeof projectVars?.projectConfig === 'string' && projectVars.projectConfig
+      ? path.dirname(projectVars.projectConfig)
+      : undefined;
+  if (!projectDir) {
+    const requested = templatePromptFile ?? projectPromptFile;
+    if (requested !== undefined) {
+      throw new Error(
+        `Debrief prompt override "${requested}" requires a configured project directory.`,
+      );
+    }
+    return { askOnClean };
+  }
+  const promptOverride = resolveProjectDebriefPromptOverride({
+    projectDir,
+    templatePromptFile,
+    projectPromptFile,
+    checkConvention: Boolean(projectVars?.debrief || run.executionTemplate?.postRunDebrief),
+  });
+  return { askOnClean, ...(promptOverride ? { promptOverride } : {}) };
+}
+
+async function loadDebriefProjectVars(run: Run): Promise<ProjectVars | null> {
+  if (!run.project) return null;
+  try {
+    return await loadProjectVars(run.project);
+  } catch (error) {
+    // Missing project config is acceptable only when no template prompt override must resolve in it.
+    if (
+      isMissingProjectConfigError(error) &&
+      run.executionTemplate?.debriefPromptFile === undefined
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 async function retainedRequest(
   run: Run,
   subject: Pick<ManagedTaskDebrief, 'bundle' | 'manifestDigest' | 'attemptId' | 'reportPath'>,
-): Promise<{ request: TaskDebriefRequest; options: TaskDebriefOptions }> {
+): Promise<{ request: TaskDebriefRequest; options: TaskDebriefOptions; askOnClean: boolean }> {
   const ref = resolveRetainedRunBundleRef(run, subject.bundle);
   const bundle = await readRetainedRunBundle(await runBundleStore(), ref, run.id);
+  const projectVars = await loadDebriefProjectVars(run);
+  const policy = resolveTaskDebriefPolicy(run, projectVars);
   const files = [...acceptedFiles, ...(subject.reportPath ? [subject.reportPath] : [])];
   const fileDigests = new Map<string, string>();
   const mirroredPaths = new Map<string, string>();
@@ -154,6 +210,7 @@ async function retainedRequest(
   }
   const options: TaskDebriefOptions = {
     scrub: resolveDebriefScrubOptions(),
+    ...(policy.promptOverride ? { prompt: policy.promptOverride } : {}),
     retained: {
       runId: run.id,
       attemptId: subject.attemptId,
@@ -169,7 +226,11 @@ async function retainedRequest(
       workspace: run.taskFile ? path.dirname(run.taskFile) : undefined,
     },
   };
-  return { request: collectTaskDebrief(bundle.taskDir, options), options };
+  return {
+    request: collectTaskDebrief(bundle.taskDir, options),
+    options,
+    askOnClean: policy.askOnClean,
+  };
 }
 
 export function acceptedTaskDebriefPatch(run: Run): TaskDebriefAcceptancePatch {
@@ -338,7 +399,7 @@ async function awaitAnswer(
 async function settleAfterRelease(
   run: Run,
   journal: PreparedTaskDebrief,
-  { request, options }: Awaited<ReturnType<typeof retainedRequest>>,
+  { request, options, askOnClean }: Awaited<ReturnType<typeof retainedRequest>>,
 ): Promise<void> {
   const ref = resolveRetainedRunBundleRef(run, journal.bundle);
   if (request.requestId !== journal.debriefId)
@@ -349,7 +410,7 @@ async function settleAfterRelease(
     validateTaskDebrief(record, request);
   } else {
     const context = selectAgentContext(run, { contextId: journal.contextId });
-    if (!request.record.requestedObservationIds.length)
+    if (!request.record.requestedObservationIds.length && !askOnClean)
       record = settleTaskDebrief(request, 'no-observations');
     else if (request.record.identity.binding !== 'hosted' || !context)
       record = settleTaskDebrief(

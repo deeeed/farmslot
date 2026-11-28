@@ -717,8 +717,8 @@ Options:
   -h, --help                     display help for command
 
 Commands:
-  prepare <task-dir>
-  finalize <task-dir>
+  prepare [options] <task-dir>
+  finalize [options] <task-dir>
   validate [options] <task-dir>
   show [options] <task-dir>
   help [command]                 display help for command
@@ -730,7 +730,10 @@ Commands:
 Usage: farmslot task debrief prepare [options] <task-dir>
 
 Options:
-  -h, --help  display help for command
+  --prompt-file <file>  Custom Markdown debrief prompt path
+  --project-dir <dir>   Project pack root for debrief config and confined prompt
+                        resolution
+  -h, --help            display help for command
 ```
 
 ## farmslot task debrief finalize
@@ -739,7 +742,10 @@ Options:
 Usage: farmslot task debrief finalize [options] <task-dir>
 
 Options:
-  -h, --help  display help for command
+  --prompt-file <file>  Custom Markdown debrief prompt path
+  --project-dir <dir>   Project pack root for debrief config and confined prompt
+                        resolution
+  -h, --help            display help for command
 ```
 
 ## farmslot task debrief validate
@@ -748,8 +754,11 @@ Options:
 Usage: farmslot task debrief validate [options] <task-dir>
 
 Options:
-  --bound     Verify against the current task evidence
-  -h, --help  display help for command
+  --prompt-file <file>  Custom Markdown debrief prompt path
+  --project-dir <dir>   Project pack root for debrief config and confined prompt
+                        resolution
+  --bound               Verify against the current task evidence
+  -h, --help            display help for command
 ```
 
 ## farmslot task debrief show

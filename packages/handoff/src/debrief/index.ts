@@ -45,6 +45,17 @@ export {
   type TaskDebriefRequest,
 } from './collect.js';
 export { debriefPath, type RetainedDebriefEvidence } from './evidence.js';
+export {
+  CONVENTION_PROJECT_DEBRIEF_PROMPT,
+  DEFAULT_DEBRIEF_PROMPT_ID,
+  isValidDebriefPromptRelativePath,
+  normalizeDebriefPromptMarkdown,
+  type ProjectDebriefPromptLookupOptions,
+  type ResolvedTaskDebriefPrompt,
+  resolveProjectDebriefPromptOverride,
+  resolveTaskDebriefPrompt,
+  type TaskDebriefPromptOverride,
+} from './prompt.js';
 
 type TerminalOutcome = Exclude<TaskDebrief['outcome']['status'], 'answered' | 'partial'>;
 
@@ -91,7 +102,10 @@ function unanswered(
     if (answer.disposition !== 'unknown') informative.add(answer.observationId);
   }
   for (const candidate of response.workflowCandidates) {
+    const hasObservations = observationIds.length > 0;
     if (
+      (hasObservations && candidate.observationIds.length === 0) ||
+      (!hasObservations && candidate.observationIds.length > 0) ||
       new Set(candidate.observationIds).size !== candidate.observationIds.length ||
       candidate.observationIds.some((id) => !informative.has(id))
     )
@@ -115,7 +129,7 @@ function seal(
       unansweredObservationIds: unanswered(request.record.requestedObservationIds, response),
     },
   };
-  return validateTaskDebrief({ ...record, recordDigest: digestDebriefValue(record) });
+  return validateTaskDebrief({ ...record, recordDigest: digestDebriefValue(record) }, request);
 }
 
 export function settleTaskDebrief(
@@ -219,9 +233,15 @@ export function validateTaskDebrief(value: unknown, request?: TaskDebriefRequest
   const { recordDigest: _digest, ...record } = value;
   if (recordDigest !== digestDebriefValue(record))
     throw new Error('Invalid debrief record digest.');
+  const isDefaultPrompt = prompt.source === undefined || prompt.source === 'default';
+  const promptValid = request
+    ? digestDebriefValue(prompt) === digestDebriefValue(request.record.prompt)
+    : isDefaultPrompt
+      ? prompt.id === TASK_DEBRIEF_PROMPT.id && prompt.sha256 === TASK_DEBRIEF_PROMPT.sha256
+      : Boolean(prompt.path);
   if (
     collection.observationDigest !== digestDebriefValue({ observations, optionalSkips }) ||
-    prompt.sha256 !== TASK_DEBRIEF_PROMPT.sha256 ||
+    !promptValid ||
     debriefId !==
       digestDebriefValue([
         identity.acceptedResultFingerprint,

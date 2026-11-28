@@ -369,6 +369,13 @@ export interface ProjectSlotSelectionConfig {
   physicalDevices: PhysicalDeviceSlotPolicy;
 }
 
+export interface ProjectDebriefConfig {
+  /** Project-relative Markdown debrief prompt path under projects/<project>/. */
+  promptFile?: string;
+  /** When true, ask the debrief prompt on clean runs with zero checklist observations. */
+  askOnClean?: boolean;
+}
+
 export interface ProjectConfig {
   name: string;
   repoUrl: string;
@@ -447,6 +454,7 @@ export interface ProjectConfig {
   autoRecovery?: ProjectAutoRecoveryConfig;
   backlog?: ProjectBacklogConfig;
   roadmap?: ProjectRoadmapConfig;
+  debrief?: ProjectDebriefConfig;
   prepare?: ProjectPrepareConfig;
   /** ADR-039 Amendment 10: false opts the project out of training traces (default true). */
   traces?: { enabled: boolean };

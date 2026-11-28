@@ -34,6 +34,8 @@ export interface ExecutionTemplateSource {
 
 export interface ExecutionTemplateFrontmatter {
   postRunDebrief?: boolean;
+  debriefPromptFile?: string;
+  debriefAskOnClean?: boolean;
   firstSubtask?: 'derive-acceptance';
   id?: string;
   title?: string;

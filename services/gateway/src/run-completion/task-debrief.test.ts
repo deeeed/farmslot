@@ -1,0 +1,490 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, beforeEach, mock, test } from 'node:test';
+
+import {
+  type ManagedTaskDebrief,
+  type Run,
+  type RunArtifactBundleRef,
+  TASK_DIRECTORY_LAYOUT as layout,
+  type TaskDebrief,
+} from '@farmslot/protocol';
+import type { RunBundleStore } from '@farmslot/run-bundle';
+
+import {
+  TASK_DEBRIEF_PROMPT,
+  validateTaskDebrief,
+} from '../../../../packages/handoff/src/debrief/index.js';
+import {
+  fixtureBundleStore,
+  retainFixtureTask,
+} from '../../../../packages/run-bundle/src/retained.test-support.js';
+import type { ProjectVars } from '../core/config.js';
+import { makeRun } from '../run-engine/test-fixtures.js';
+
+const tempRoot = mkdtempSync(path.join(tmpdir(), 'gateway-task-debrief-test-'));
+after(() => rmSync(tempRoot, { recursive: true, force: true }));
+
+let currentRun: Run;
+let currentProjectVars: ProjectVars | null = null;
+let storeRoot = path.join(tempRoot, 'bundles');
+let bundleStore: RunBundleStore;
+let llmCalls: Array<{ provider: string; model: string; userPrompt: string }> = [];
+let llmResponder: (prompt: string) => string = () => '{}';
+let broadcasts: string[] = [];
+
+const realCore = await import('../core/index.js');
+mock.module('../core/index.js', {
+  namedExports: {
+    ...realCore,
+    ownsRunSlotCleanup: () => false,
+    readSlotRow: async () => ({ current_run_id: null, handoff_run_id: null }),
+  },
+});
+
+const realConfig = await import('../core/config.js');
+mock.module('../core/config.js', {
+  namedExports: {
+    ...realConfig,
+    loadProjectVars: async () => {
+      if (!currentProjectVars) {
+        throw new realConfig.SlotConfigError('PROJECT_NOT_FOUND', 'Project config not found');
+      }
+      return currentProjectVars;
+    },
+  },
+});
+
+const realHeavyWrite = await import('../core/heavy-write-room.js');
+mock.module('../core/heavy-write-room.js', {
+  namedExports: {
+    ...realHeavyWrite,
+    assertHeavyWriteRoom: async () => undefined,
+  },
+});
+
+const realRetained = await import('./retained-artifacts.js');
+mock.module('./retained-artifacts.js', {
+  namedExports: {
+    ...realRetained,
+    runBundleStoreRoot: () => storeRoot,
+    runBundleStore: async () => bundleStore,
+    retentionPolicy: async () => ({
+      maxBundles: 20,
+      maxBytes: 64 * 1024 * 1024,
+      minFreeBytes: 0,
+    }),
+  },
+});
+
+const realDebriefContext = await import('../runners/debrief-context.js');
+mock.module('../runners/debrief-context.js', {
+  namedExports: {
+    ...realDebriefContext,
+    readRetainedDebriefConversation: async () => ({
+      sha256: 'b'.repeat(64),
+      route: { provider: 'openai', model: 'gpt-5-codex' },
+      lines: ['{"role":"assistant","text":"Completed clean task."}'],
+    }),
+  },
+});
+
+const realAuth = await import('../llm/auth-resolve.js');
+mock.module('../llm/auth-resolve.js', {
+  namedExports: {
+    ...realAuth,
+    resolveAuth: async () => ({ apiKey: 'test-key' }),
+  },
+});
+
+const realLlm = await import('../llm/index.js');
+mock.module('../llm/index.js', {
+  namedExports: {
+    ...realLlm,
+    piModels: async () => ({
+      getModel: (provider: string, model: string) =>
+        provider === 'openai' && model === 'gpt-5-codex' ? { id: model } : undefined,
+    }),
+    callLLM: async (params: { provider: string; model: string; userPrompt: string }) => {
+      llmCalls.push({
+        provider: params.provider,
+        model: params.model,
+        userPrompt: params.userPrompt,
+      });
+      return { text: llmResponder(params.userPrompt) };
+    },
+  },
+});
+
+const realRunsStore = await import('../runs/store.js');
+mock.module('../runs/store.js', {
+  namedExports: {
+    ...realRunsStore,
+    getRun: (id: string) => (id === currentRun.id ? currentRun : undefined),
+    getAllRuns: () => [currentRun],
+    commitRunTaskDebrief: async (
+      id: string,
+      build: (
+        run: Run,
+      ) => Partial<Pick<Run, 'taskDebrief' | 'priorTaskDebriefBundles' | 'decisions'>>,
+      check?: (run: Run) => void,
+    ) => {
+      assert.equal(id, currentRun.id);
+      check?.(currentRun);
+      const patch = build(currentRun);
+      currentRun = { ...currentRun, ...patch };
+      return currentRun;
+    },
+  },
+});
+
+const realServer = await import('../server.js');
+mock.module('../server.js', {
+  namedExports: {
+    ...realServer,
+    broadcastEvent: (event: string) => {
+      broadcasts.push(event);
+    },
+  },
+});
+
+const {
+  continueTaskDebriefAfterRelease,
+  prepareDebriefForAcceptedResult,
+  readTaskDebriefSidecar,
+  resolveTaskDebriefPolicy,
+} = await import('./task-debrief.js');
+
+type SettledTaskDebrief = Exclude<ManagedTaskDebrief, { status: 'preparing' }>;
+
+async function waitForSettled(timeoutMs = 2_000): Promise<SettledTaskDebrief> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (currentRun.taskDebrief?.status === 'settled') return currentRun.taskDebrief;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(
+    `Timed out waiting for debrief settlement (status=${currentRun.taskDebrief?.status ?? 'none'}).`,
+  );
+}
+
+async function seedCleanRun(options: {
+  id: string;
+  projectDir: string;
+  debriefConfig?: ProjectVars['debrief'];
+  template?: Partial<NonNullable<Run['executionTemplate']>>;
+}): Promise<{ bundleRef: RunArtifactBundleRef }> {
+  const runRoot = path.join(tempRoot, `run-root-${options.id}`);
+  bundleStore = await fixtureBundleStore(runRoot);
+  storeRoot = bundleStore.root;
+  const taskDir = path.join(runRoot, 'tasks', `task-${options.id}`);
+  mkdirSync(path.join(taskDir, 'artifacts'), { recursive: true });
+  mkdirSync(path.join(taskDir, 'inputs'), { recursive: true });
+
+  const attemptId = `attempt-${options.id}`;
+  writeFileSync(path.join(taskDir, 'TASK.md'), '# Clean task\n', 'utf8');
+  writeFileSync(
+    path.join(taskDir, layout.checklist.relativePath),
+    '# Checklist\n\n- [x] 1. Verify clean run\n',
+    'utf8',
+  );
+  writeFileSync(
+    path.join(taskDir, layout.signal.relativePath),
+    JSON.stringify({
+      attemptId,
+      status: 'complete',
+      outcome: 'success',
+      timestamp: '2026-11-28T12:00:00.000Z',
+      checklistTiming: {
+        schemaVersion: 1,
+        source: 'CHECKLIST.md',
+        events: [
+          {
+            stepNumber: 1,
+            label: 'Verify clean run',
+            checkedAt: '2026-11-28T12:00:00.000Z',
+          },
+        ],
+      },
+    }),
+    'utf8',
+  );
+  writeFileSync(
+    path.join(taskDir, layout.terminalContract.relativePath),
+    JSON.stringify({
+      schemaVersion: 1,
+      flowType: 'dev',
+      requireSignal: true,
+      source: 'project',
+      resolvedAt: '2026-11-28T11:59:00.000Z',
+      whenPresent: [],
+      commands: {
+        complete: { report: 'artifacts/report.md', artifacts: ['artifacts/report.md'] },
+        'no-change': { artifacts: [] },
+        blocked: { artifacts: [] },
+      },
+      optionalSteps: [],
+    }),
+    'utf8',
+  );
+  writeFileSync(path.join(taskDir, 'artifacts/report.md'), '# Report\n\nClean run.\n', 'utf8');
+
+  currentProjectVars = {
+    projectName: 'debrief-demo',
+    projectConfig: path.join(options.projectDir, 'project.json'),
+    projectFixturesDir: path.join(options.projectDir, 'fixtures'),
+    projectTemplatesDir: path.join(options.projectDir, 'templates'),
+    projectJson: { name: 'debrief-demo' },
+    ...(options.debriefConfig ? { debrief: options.debriefConfig } : {}),
+    runtimeDir: '.sandbox/debrief-demo/agent',
+    artifactDir: 'artifacts',
+  };
+
+  const contextId = `ctx-${options.id}`;
+  const seeded: Run = {
+    ...makeRun({
+      id: options.id,
+      flowType: 'dev',
+      project: 'debrief-demo',
+      slotId: 'slot-1',
+      status: 'done',
+      taskFile: path.join(taskDir, 'TASK.md'),
+      executionTemplate: {
+        id: 'dev/default',
+        sourceId: 'project:debrief-demo',
+        flow: 'dev',
+        platforms: ['*'],
+        labels: [],
+        relativePath: 'dev.md',
+        sha256: 'c'.repeat(64),
+        postRunDebrief: true,
+        ...options.template,
+      },
+    }),
+    agentContexts: [
+      {
+        id: contextId,
+        role: 'dev',
+        label: 'Dev',
+        slotId: 'slot-1',
+        runId: options.id,
+        runner: 'codex',
+        runnerSessionId: 'session-1',
+        signalAttemptId: attemptId,
+        status: 'complete',
+        updatedAt: '2026-11-28T12:00:00.000Z',
+      },
+    ],
+  };
+  await retainFixtureTask(runRoot, seeded, bundleStore);
+  assert.ok(seeded.artifactBundle, 'fixture bundle should be retained');
+  const bundleRef = seeded.artifactBundle;
+  currentRun = {
+    ...seeded,
+    output: {
+      capturedAt: '2026-11-28T12:00:01.000Z',
+      workerFinished: true,
+      reportPath: 'artifacts/report.md',
+      manifestDigest: bundleRef.bundleDigest,
+      artifactManifest: [],
+      artifactBundle: bundleRef,
+    },
+  };
+  return { bundleRef };
+}
+
+beforeEach(() => {
+  llmCalls = [];
+  broadcasts = [];
+  llmResponder = () => '{}';
+  currentProjectVars = null;
+});
+
+test('resolveTaskDebriefPolicy applies template > project > convention > default precedence', () => {
+  const projectDir = mkdtempSync(path.join(tempRoot, 'policy-'));
+  mkdirSync(path.join(projectDir, 'templates'), { recursive: true });
+  writeFileSync(path.join(projectDir, 'templates/debrief.md'), 'Convention prompt\n', 'utf8');
+  const baseProject = {
+    projectConfig: path.join(projectDir, 'project.json'),
+    debrief: { promptFile: 'templates/project-debrief.md', askOnClean: true },
+  };
+
+  const fromTemplate = resolveTaskDebriefPolicy(
+    {
+      executionTemplate: {
+        id: 'dev/t',
+        sourceId: 'project:p',
+        flow: 'dev',
+        platforms: ['*'],
+        labels: [],
+        relativePath: 'dev.md',
+        sha256: 'a'.repeat(64),
+        postRunDebrief: true,
+        debriefPromptFile: 'templates/template-debrief.md',
+        debriefAskOnClean: false,
+      },
+    },
+    baseProject,
+  );
+  assert.equal(fromTemplate.askOnClean, false);
+  assert.equal(fromTemplate.promptOverride?.source, 'template');
+  assert.equal(fromTemplate.promptOverride?.filePath, 'templates/template-debrief.md');
+
+  const fromProject = resolveTaskDebriefPolicy(
+    {
+      executionTemplate: {
+        id: 'dev/t',
+        sourceId: 'project:p',
+        flow: 'dev',
+        platforms: ['*'],
+        labels: [],
+        relativePath: 'dev.md',
+        sha256: 'a'.repeat(64),
+        postRunDebrief: true,
+      },
+    },
+    baseProject,
+  );
+  assert.equal(fromProject.askOnClean, true);
+  assert.equal(fromProject.promptOverride?.source, 'project');
+  assert.equal(fromProject.promptOverride?.filePath, 'templates/project-debrief.md');
+
+  const fromConvention = resolveTaskDebriefPolicy(
+    {
+      executionTemplate: {
+        id: 'dev/t',
+        sourceId: 'project:p',
+        flow: 'dev',
+        platforms: ['*'],
+        labels: [],
+        relativePath: 'dev.md',
+        sha256: 'a'.repeat(64),
+        postRunDebrief: true,
+      },
+    },
+    { projectConfig: path.join(projectDir, 'project.json') },
+  );
+  assert.equal(fromConvention.askOnClean, false);
+  assert.equal(fromConvention.promptOverride?.source, 'project');
+  assert.equal(fromConvention.promptOverride?.filePath, 'templates/debrief.md');
+
+  assert.throws(
+    () =>
+      resolveTaskDebriefPolicy(
+        {
+          executionTemplate: {
+            id: 'dev/t',
+            sourceId: 'project:p',
+            flow: 'dev',
+            platforms: ['*'],
+            labels: [],
+            relativePath: 'dev.md',
+            sha256: 'a'.repeat(64),
+            postRunDebrief: true,
+            debriefPromptFile: 'templates/template-debrief.md',
+          },
+        },
+        null,
+      ),
+    /requires a configured project directory/,
+  );
+});
+
+test('clean run settles as no-observations without calling provider when ask_on_clean is unset or false', async () => {
+  const projectDir = mkdtempSync(path.join(tempRoot, 'clean-off-'));
+  const { bundleRef } = await seedCleanRun({
+    id: 'run-clean-off',
+    projectDir,
+    debriefConfig: { askOnClean: false },
+  });
+
+  await prepareDebriefForAcceptedResult(currentRun);
+  assert.equal(currentRun.taskDebrief?.status, 'prepared');
+  continueTaskDebriefAfterRelease(currentRun.id);
+  const settled = await waitForSettled();
+
+  assert.equal(settled.outcome, 'no-observations');
+  assert.equal(llmCalls.length, 0);
+  const sidecar = readTaskDebriefSidecar(currentRun, bundleRef);
+  assert.ok(sidecar);
+  assert.equal(sidecar.record.outcome.status, 'no-observations');
+  assert.equal(sidecar.record.prompt.sha256, TASK_DEBRIEF_PROMPT.sha256);
+});
+
+test('clean run asks worker debrief with custom .md prompt when ask_on_clean is true', async () => {
+  const projectDir = mkdtempSync(path.join(tempRoot, 'clean-on-'));
+  mkdirSync(path.join(projectDir, 'templates'), { recursive: true });
+  const customPrompt = [
+    '# Clean-Run Friction Debrief',
+    'Even on clean runs, share friction and concrete workflow improvements as task-debrief-v1 JSON.',
+  ].join('\n');
+  writeFileSync(path.join(projectDir, 'templates/debrief-custom.md'), `${customPrompt}\n`, 'utf8');
+  const expectedSha = createHash('sha256').update(customPrompt).digest('hex');
+
+  const { bundleRef } = await seedCleanRun({
+    id: 'run-clean-on',
+    projectDir,
+    debriefConfig: { promptFile: 'templates/debrief-custom.md', askOnClean: true },
+  });
+
+  llmResponder = (userPrompt) => {
+    const quoted = JSON.parse(
+      userPrompt
+        .split('\nQuoted evidence (JSON):\n')[1]!
+        .split('\n\nQuoted retained conversation')[0]!,
+    ) as { requestId: string };
+    return JSON.stringify({
+      requestId: quoted.requestId,
+      answers: [],
+      friction: 'Schema lookup required inspecting two files.',
+      workflowCandidates: [
+        {
+          observationIds: [],
+          lesson: 'Link project.schema.json beside slot-config tests.',
+          instruction: 'Add a short pointer in the dev checklist.',
+          measure: 'Faster schema edits on config tickets.',
+        },
+      ],
+    });
+  };
+
+  await prepareDebriefForAcceptedResult(currentRun);
+  assert.equal(currentRun.taskDebrief?.status, 'prepared');
+  continueTaskDebriefAfterRelease(currentRun.id);
+  const settled = await waitForSettled();
+
+  assert.equal(settled.outcome, 'answered');
+  assert.equal(llmCalls.length, 1);
+  assert.ok(llmCalls[0]!.userPrompt.startsWith(customPrompt));
+
+  const sidecar = readTaskDebriefSidecar(currentRun, bundleRef);
+  assert.ok(sidecar);
+  const verified: TaskDebrief = validateTaskDebrief(sidecar.record);
+  assert.equal(verified.outcome.status, 'answered');
+  assert.equal(verified.prompt.sha256, expectedSha);
+  assert.equal(verified.prompt.source, 'project');
+  assert.equal(verified.prompt.path, 'templates/debrief-custom.md');
+  assert.equal(verified.friction, 'Schema lookup required inspecting two files.');
+  assert.equal(verified.workflowCandidates.length, 1);
+  assert.ok(broadcasts.length >= 1);
+});
+
+test('template debriefAskOnClean=false overrides project ask_on_clean=true', async () => {
+  const projectDir = mkdtempSync(path.join(tempRoot, 'clean-override-false-'));
+  await seedCleanRun({
+    id: 'run-clean-override-false',
+    projectDir,
+    debriefConfig: { askOnClean: true },
+    template: { debriefAskOnClean: false },
+  });
+
+  await prepareDebriefForAcceptedResult(currentRun);
+  continueTaskDebriefAfterRelease(currentRun.id);
+  const settled = await waitForSettled();
+
+  assert.equal(settled.outcome, 'no-observations');
+  assert.equal(llmCalls.length, 0);
+});

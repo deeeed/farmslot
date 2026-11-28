@@ -380,6 +380,24 @@
         }
       }
     },
+    "debrief": {
+      "type": "object",
+      "description": "Project-level Level 2 post-run task debrief settings.",
+      "additionalProperties": false,
+      "properties": {
+        "prompt_file": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?![A-Za-z]:)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^/\\\\\\x00-\\x1f]+(?:/[^/\\\\\\x00-\\x1f]+)*\\.[mM][dD]$",
+          "description": "Project-relative Markdown debrief prompt path under projects/<project>/ (for example, 'templates/debrief.md'). Validated fail-closed against path traversal."
+        },
+        "ask_on_clean": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, still ask the worker debrief on clean runs (zero checklist observations) so open friction and workflow candidates can be collected. Default false settles clean runs as no-observations."
+        }
+      }
+    },
     "default_safety_tier": {
       "type": "string",
       "enum": ["sandboxed", "full-auto", "dangerous"],

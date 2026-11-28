@@ -100,7 +100,7 @@ const answer = object(
 );
 const candidate = object(
   {
-    observationIds: array(sha256, 5, 1),
+    observationIds: array(sha256, 5),
     lesson: { ...string(240), pattern: '^[^\\r\\n]+$' },
     templateId: string(160),
     step,
@@ -172,7 +172,15 @@ export const taskDebriefSchema = {
         },
         ['ruleset', 'version', 'observationDigest', 'coverage'],
       ),
-      prompt: object({ id: oneOf('task-debrief-v1'), sha256 }, ['id', 'sha256']),
+      prompt: object(
+        {
+          id: string(160),
+          sha256,
+          source: oneOf('default', 'project', 'template', 'custom'),
+          path: taskPath,
+        },
+        ['id', 'sha256'],
+      ),
       observations: array(observation, 2048),
       optionalSkips: array(optionalSkip, 2048),
       requestedObservationIds: array(sha256, 5),
@@ -213,6 +221,8 @@ export const taskDebriefSchema = {
 };
 
 export type TaskDebrief = SchemaValue<typeof taskDebriefSchema>;
+export type TaskDebriefPrompt = TaskDebrief['prompt'];
+export type TaskDebriefPromptSource = NonNullable<TaskDebriefPrompt['source']>;
 export type TaskDebriefResponse = SchemaValue<typeof response>;
 export type TaskDebriefEvidenceReference = SchemaValue<typeof reference>;
 export type TaskDebriefObservation = SchemaValue<typeof observation>;
@@ -263,6 +273,11 @@ export function isTaskDebriefResponse(value: unknown): value is TaskDebriefRespo
 
 export function isTaskDebriefRelativePath(value: unknown): value is string {
   return matches(taskPath, value);
+}
+
+/** Valid project- or template-relative Markdown debrief prompt path without traversal. */
+export function isTaskDebriefPromptRelativePath(value: unknown): value is string {
+  return isTaskDebriefRelativePath(value) && value.toLowerCase().endsWith('.md');
 }
 
 /** The accepted evidence and worker context are frozen before preparing a request. */

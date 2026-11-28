@@ -14,6 +14,7 @@ import {
   isReviewMode,
   isRuntimeCapabilityClaimScope,
   isScriptedCommandRuntime,
+  isTaskDebriefPromptRelativePath,
   isValidDomainName,
   normalizeProjectWorkflowDefaults,
   parseRequiredSkillsConfig,
@@ -470,6 +471,10 @@ export interface RawProjectJson {
     runner_command?: string;
     farmslot_command?: string;
   };
+  debrief?: {
+    prompt_file?: string;
+    ask_on_clean?: boolean;
+  };
   prepare?: {
     core?: {
       label?: string;
@@ -592,6 +597,7 @@ export interface ProjectVars {
   projectTemplatesDir: string;
   projectJson: RawProjectJson;
   roadmap?: ProjectConfig['roadmap'];
+  debrief?: ProjectConfig['debrief'];
   runtimeDir: string;
   artifactDir: string;
   recipeDir?: string;
@@ -1004,6 +1010,7 @@ export async function loadProjectVars(projectName: string): Promise<ProjectVars>
   validateBacklogConfig(projectJson, projectConfig);
   normalizeRawSlotSelection(projectJson.slot_selection, projectConfig);
   validateRoadmapConfig(projectJson, projectConfig);
+  validateDebriefConfig(projectJson, projectConfig);
   validateScriptedConfig(projectJson, projectConfig);
   validateEvalHarnessesConfig(projectJson, projectConfig);
   resolveApprovalPolicy(projectJson.approvalPolicy);
@@ -1046,6 +1053,7 @@ export async function loadProjectVars(projectName: string): Promise<ProjectVars>
     }
   }
   const roadmap = normalizeRawProjectRoadmap(projectJson.roadmap);
+  const debrief = normalizeRawProjectDebrief(projectJson.debrief, projectConfig);
 
   const value: ProjectVars = {
     sourceContext,
@@ -1056,6 +1064,7 @@ export async function loadProjectVars(projectName: string): Promise<ProjectVars>
     // Every later call with this version gets the same document: freeze it so a write throws.
     projectJson: deepFreeze(projectJson),
     ...(roadmap ? { roadmap: deepFreeze(roadmap) } : {}),
+    ...(debrief ? { debrief: deepFreeze(debrief) } : {}),
     runtimeDir,
     artifactDir,
     recipeDir,
@@ -1675,6 +1684,28 @@ export function validateRoadmapConfig(projectJson: RawProjectJson, projectConfig
   }
   if (cfg.farmslot_command !== undefined && typeof cfg.farmslot_command !== 'string') {
     throw new Error(`${projectConfig}: roadmap.farmslot_command must be a string`);
+  }
+}
+
+export function validateDebriefConfig(projectJson: RawProjectJson, projectConfig: string): void {
+  const cfg = projectJson.debrief;
+  if (cfg === undefined) return;
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+    throw new Error(`${projectConfig}: debrief must be an object`);
+  }
+  const unknownKeys = Object.keys(cfg).filter(
+    (key) => key !== 'prompt_file' && key !== 'ask_on_clean',
+  );
+  if (unknownKeys.length > 0) {
+    throw new Error(`${projectConfig}: unknown debrief key(s): ${unknownKeys.join(', ')}`);
+  }
+  if (cfg.prompt_file !== undefined && !isTaskDebriefPromptRelativePath(cfg.prompt_file)) {
+    throw new Error(
+      `${projectConfig}: debrief.prompt_file must be a project-relative .md path without traversal`,
+    );
+  }
+  if (cfg.ask_on_clean !== undefined && typeof cfg.ask_on_clean !== 'boolean') {
+    throw new Error(`${projectConfig}: debrief.ask_on_clean must be a boolean`);
   }
 }
 
@@ -2393,6 +2424,21 @@ export function normalizeRawProjectRoadmap(
     ...(model ? { model } : {}),
     ...(runnerCommand ? { runnerCommand } : {}),
     ...(farmslotCommand ? { farmslotCommand } : {}),
+  };
+}
+
+export function normalizeRawProjectDebrief(
+  raw: RawProjectJson['debrief'],
+  projectConfig = 'project.json',
+): ProjectConfig['debrief'] | undefined {
+  if (raw === undefined) return undefined;
+  validateDebriefConfig({ debrief: raw }, projectConfig);
+  const promptFile = raw.prompt_file;
+  const askOnClean = raw.ask_on_clean;
+  if (promptFile === undefined && askOnClean === undefined) return undefined;
+  return {
+    ...(promptFile !== undefined ? { promptFile } : {}),
+    ...(askOnClean !== undefined ? { askOnClean } : {}),
   };
 }
 
