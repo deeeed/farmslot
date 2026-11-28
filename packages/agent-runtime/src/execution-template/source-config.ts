@@ -43,7 +43,7 @@ export interface ExecutionTemplateGitResult {
 export type ExecutionTemplateGitRunner = (args: string[]) => Promise<ExecutionTemplateGitResult>;
 type SourceWalk<T> = Generator<string[], T, ExecutionTemplateGitResult>;
 
-const ISOLATED_GIT_ENV: Record<string, string> = {
+export const ISOLATED_GIT_ENV: Record<string, string> = {
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_ATTR_NOSYSTEM: '1',
@@ -131,6 +131,7 @@ function* sourceDirty(root: string): SourceWalk<boolean | undefined> {
     '-C',
     root,
     'config',
+    '--local',
     '--includes',
     '--null',
     '--name-only',

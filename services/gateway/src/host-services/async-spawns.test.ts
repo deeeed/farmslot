@@ -48,7 +48,7 @@ for (const mode of ['normal', 'stderr', 'overflow', 'failed', 'absent'] as const
         `#!${process.execPath}
 if (${JSON.stringify(mode)} === 'failed') process.exit(17);
 if (${JSON.stringify(mode)} === 'stderr') process.stderr.write('e'.repeat(2*1024*1024));
-const out = ${JSON.stringify(mode)} === 'overflow' ? 'x'.repeat(2*1024*1024) : process.argv.includes('rev-parse') ? 'a'.repeat(40)+'\\n' : '?? fixture\\n';
+const out = ${JSON.stringify(mode)} === 'overflow' ? 'x'.repeat(2*1024*1024) : process.argv.includes('rev-parse') ? 'a'.repeat(40)+'\\n' : process.argv.includes('config') ? '' : '?? fixture\\n';
 process.stdout.write(out);
 `,
         { mode: 0o755 },
@@ -61,7 +61,7 @@ process.stdout.write(out);
       const before = count('executionTemplate.sources');
       assert.equal(await executionTemplateSourceRevision(root), revision);
       assert.equal(await executionTemplateSourceDirty(root), dirty);
-      assert.equal(count('executionTemplate.sources') - before, 2);
+      assert.equal(count('executionTemplate.sources') - before, mode === 'normal' || mode === 'stderr' ? 3 : 2);
       if (mode === 'normal' || mode === 'stderr') {
         assert.equal(revision, 'a'.repeat(40));
         assert.equal(dirty, true);

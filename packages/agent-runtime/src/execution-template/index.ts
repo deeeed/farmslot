@@ -61,6 +61,7 @@ export {
   type ExecutionTemplateGitResult,
   type ExecutionTemplateGitRunner,
   executionTemplateSourceDirty,
+  ISOLATED_GIT_ENV,
   executionTemplateSourceDirtyAsync,
   executionTemplateSourceRevision,
   executionTemplateSourceRevisionAsync,

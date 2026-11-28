@@ -5,6 +5,7 @@ import {
   type ExecutionTemplateGitResult,
   executionTemplateSourceDirtyAsync,
   executionTemplateSourceRevisionAsync,
+  ISOLATED_GIT_ENV,
   resolveConfiguredExecutionTemplateSourcesAsync,
   type ResolveConfiguredExecutionTemplateSourcesOptions,
 } from '@farmslot/agent-runtime';
@@ -26,7 +27,10 @@ function runGit(args: string[]): Promise<ExecutionTemplateGitResult> {
     'git',
     () =>
       new Promise((resolve) => {
-        const child = spawn('git', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+        const child = spawn('git', args, {
+          stdio: ['ignore', 'pipe', 'ignore'],
+          env: { ...process.env, ...ISOLATED_GIT_ENV },
+        });
         const output: Buffer[] = [];
         let size = 0;
         let unavailable = false;

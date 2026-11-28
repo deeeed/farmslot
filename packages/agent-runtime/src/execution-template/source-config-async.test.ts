@@ -11,6 +11,7 @@ import type { ProjectExecutionTemplatesConfig } from '@farmslot/protocol';
 import {
   type ExecutionTemplateGitResult,
   type ExecutionTemplateGitRunner,
+  ISOLATED_GIT_ENV,
   resolveConfiguredExecutionTemplateSources,
   resolveConfiguredExecutionTemplateSourcesAsync,
 } from './source-config.js';
@@ -131,7 +132,7 @@ test('the asynchronous source resolver answers as the synchronous one, through t
   const runner: ExecutionTemplateGitRunner = (args) =>
     new Promise((resolve) => {
       calls.push(args);
-      execFile('git', args, { encoding: 'utf8' }, (error, stdout) =>
+      execFile('git', args, { encoding: 'utf8', env: { ...process.env, ...ISOLATED_GIT_ENV } }, (error, stdout) =>
         resolve({
           status: !error ? 0 : typeof error.code === 'number' ? error.code : null,
           stdout,
@@ -144,7 +145,7 @@ test('the asynchronous source resolver answers as the synchronous one, through t
     await resolveConfiguredExecutionTemplateSourcesAsync(config, options, runner),
     synchronous,
   );
-  assert.equal(calls.length, 6, 'a revision and a status read per available source');
+  assert.equal(calls.length, 8, 'revision + local config probe (+ status for git repos) per available source');
   assert.deepEqual(
     synchronous.sources.map((source) => [
       source.id,

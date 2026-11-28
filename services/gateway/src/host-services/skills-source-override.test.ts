@@ -600,6 +600,16 @@ test('hardened git flags block crafted fsmonitor across resolver/catalog/writer,
   assert.equal(bypassedCraftedDirect.sources.length, 1);
   assert.equal(bypassedCraftedDirect.sources[0].sourceRevision, mainWithAttrSha);
   assert.equal(bypassedCraftedDirect.sources[0].sourceDirty, false);
+  const bypassedCraftedDirtyRoot = resolveConfiguredExecutionTemplateSources(
+    { sources: [{ ...envDecl, subpath: '.' }] },
+    {
+      projectPackRoot: packRoot,
+      env: { METAMASK_SKILLS_DIR: repo, FARMSLOT_SKILLS_SOURCE_OVERRIDE: repo },
+    },
+  );
+  assert.equal(bypassedCraftedDirtyRoot.sources.length, 1);
+  assert.equal(bypassedCraftedDirtyRoot.sources[0].sourceRevision, mainWithAttrSha);
+  assert.equal(bypassedCraftedDirtyRoot.sources[0].sourceDirty, true);
   assert.equal(
     existsSync(sentinel) || existsSync(cleanFilterSentinel) || existsSync(processFilterSentinel),
     false,
