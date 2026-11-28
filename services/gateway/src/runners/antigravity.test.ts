@@ -1447,9 +1447,10 @@ test('local observation retains executable map and reads one shared pool snapsho
       assert.ok(status.loginCommand.includes(fakeAgyV1));
     }
     assert.equal(poolSnapshotReads, 1);
-    assert.equal(
-      observedProbes.filter((probe) => probe.executable === fakeAgyV1).length >= profileIds.length,
-      true,
+    const v1ProbeCount = observedProbes.filter((probe) => probe.executable === fakeAgyV1).length;
+    assert.ok(
+      v1ProbeCount >= profileIds.length,
+      `expected at least ${profileIds.length} v1 probes, got ${v1ProbeCount}`,
     );
 
     // Real pool edit refreshes all 3 active local profiles with EXACTLY ONE shared pool snapshot read.
