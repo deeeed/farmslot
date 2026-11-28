@@ -1,0 +1,1 @@
+- Sync review-rule-packs docs with the ADR-026 recursive self-improvement loop.
