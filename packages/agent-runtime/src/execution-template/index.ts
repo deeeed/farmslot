@@ -61,10 +61,10 @@ export {
   type ExecutionTemplateGitResult,
   type ExecutionTemplateGitRunner,
   executionTemplateSourceDirty,
-  ISOLATED_GIT_ENV,
   executionTemplateSourceDirtyAsync,
   executionTemplateSourceRevision,
   executionTemplateSourceRevisionAsync,
+  ISOLATED_GIT_ENV,
   resolveConfiguredExecutionTemplateSources,
   resolveConfiguredExecutionTemplateSourcesAsync,
 } from './source-config.js';
