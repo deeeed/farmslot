@@ -116,7 +116,9 @@ export interface SlotPrepareParams {
    * Optional per-run local Skills source override (path or `{ path?, ref? }`) for eval/comparison
    * isolation. Inherited from the live run when omitted and validated fail-closed.
    */
-  skillsSourceOverride?: string | import('../contracts/execution-templates.js').SkillsSourceOverride;
+  skillsSourceOverride?:
+    | string
+    | import('../contracts/execution-templates.js').SkillsSourceOverride;
   /** Optional local Skills git ref shorthand (validated with `skillsSourceOverride`). */
   skillsRef?: string;
   /**
