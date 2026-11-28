@@ -57,7 +57,11 @@ test('isValidSkillsOverridePath accepts clean absolute paths and rejects travers
     '/Users',
     '/Volumes',
   ]) {
-    assert.equal(isValidSkillsOverridePath(bad), false, `expected path rejected: ${JSON.stringify(bad)}`);
+    assert.equal(
+      isValidSkillsOverridePath(bad),
+      false,
+      `expected path rejected: ${JSON.stringify(bad)}`,
+    );
   }
 });
 
