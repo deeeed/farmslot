@@ -544,7 +544,7 @@ test('hardened git flags block crafted fsmonitor, untracked escaping symlinks fa
           entries: [
             {
               sourceId: 'metamask-skills',
-              kind: 'skills',
+              kind: 'pack',
               repo: 'MetaMask/skills',
               declaredRef: 'main',
               effectiveRef: 'main',
