@@ -44,13 +44,16 @@ function compareDepthThenLex(left: string, right: string): number {
   return depthOf(left) - depthOf(right) || (left < right ? -1 : left > right ? 1 : 0);
 }
 
-function pruneNestedRoots(sortedRoots: readonly string[]): string[] {
-  const kept: string[] = [];
-  for (const candidate of sortedRoots) {
-    const nested = kept.some((outer) => outer === '' || candidate.startsWith(`${outer}/`));
-    if (!nested) kept.push(candidate);
+/** O(depth) ancestor-prefix check against a set of already-kept outer roots. */
+function hasAncestorInSet(dir: string, kept: ReadonlySet<string>): boolean {
+  if (dir === '') return false;
+  if (kept.has('')) return true;
+  let slash = dir.lastIndexOf('/');
+  while (slash !== -1) {
+    if (kept.has(dir.slice(0, slash))) return true;
+    slash = dir.lastIndexOf('/', slash - 1);
   }
-  return kept;
+  return false;
 }
 
 function resolveSelectedRoot(
@@ -72,10 +75,11 @@ function resolveSelectedRoot(
  *
  * When an authoritative `selectedArtifactRoot` or `latestValidRecipeRun` pointer is
  * supplied, only that root is selected (never a nested `summary.json` under it).
- * Otherwise, prefer the shallowest outer directories containing the complete Recipe v1
- * triad (`summary.json`, `trace.json`, `artifact-manifest.json`), falling back to
- * shallowest `summary.json` directories only when no complete triad exists so broken
- * packages still report missing required artifacts.
+ * Otherwise, keep every outer complete triad root (`summary.json`, `trace.json`,
+ * `artifact-manifest.json`) shallowest-first, prune any nested `summary.json`
+ * directories inside a kept outer root in O(depth), and preserve independent
+ * incomplete sibling roots so publication/closure checks still refuse incomplete
+ * selected siblings.
  */
 export function resolveRecipePackageRoots(
   paths: readonly string[],
@@ -104,11 +108,36 @@ export function resolveRecipePackageRoots(
         .map(dirnamePosix),
     ),
   ];
-  const completeRoots = summaryDirs.filter((dir) =>
-    REQUIRED_RECIPE_V1_PACKAGE_FILES.every((required) => pathSet.has(joinPosix(dir, required))),
-  );
-  const candidates = (completeRoots.length ? completeRoots : summaryDirs).sort(compareDepthThenLex);
-  return pruneNestedRoots(candidates);
+  const completeCandidates: string[] = [];
+  const incompleteCandidates: string[] = [];
+  for (const dir of summaryDirs) {
+    const hasTriad = REQUIRED_RECIPE_V1_PACKAGE_FILES.every((required) =>
+      pathSet.has(joinPosix(dir, required)),
+    );
+    if (hasTriad) completeCandidates.push(dir);
+    else incompleteCandidates.push(dir);
+  }
+  completeCandidates.sort(compareDepthThenLex);
+  incompleteCandidates.sort(compareDepthThenLex);
+
+  const keptComplete: string[] = [];
+  const keptCompleteSet = new Set<string>();
+  for (const dir of completeCandidates) {
+    if (hasAncestorInSet(dir, keptCompleteSet)) continue;
+    keptComplete.push(dir);
+    keptCompleteSet.add(dir);
+  }
+
+  const keptIncomplete: string[] = [];
+  const keptIncompleteSet = new Set<string>();
+  for (const dir of incompleteCandidates) {
+    if (hasAncestorInSet(dir, keptCompleteSet) || hasAncestorInSet(dir, keptIncompleteSet))
+      continue;
+    keptIncomplete.push(dir);
+    keptIncompleteSet.add(dir);
+  }
+
+  return [...keptComplete, ...keptIncomplete];
 }
 
 /** Resolve the single primary Recipe v1 package root for a bundle or inventory. */

@@ -196,6 +196,27 @@ test('package root resolution selects the complete root attempt over alphabetica
     }),
     ['artifacts/recipe-runs/attempt-1'],
   );
+  // Incomplete independent siblings are preserved so closure validation still rejects them,
+  // while nested summary.json inside a complete attempt is pruned and primary root stays complete.
+  const withIncompleteSibling = [
+    ...paths,
+    'artifacts/recipe-runs/sibling-incomplete/summary.json',
+    'artifacts/recipe-runs/sibling-incomplete/proof.png',
+  ];
+  assert.deepEqual(resolveRecipePackageRoots(withIncompleteSibling), [
+    'artifacts/recipe-runs/attempt-1',
+    'artifacts/recipe-runs/sibling-incomplete',
+  ]);
+  assert.equal(resolveRecipePackageRoot(withIncompleteSibling), 'artifacts/recipe-runs/attempt-1');
+
+  // Ancestor-prefix pruning handles many disjoint roots cleanly without quadratic prefix scans.
+  const manyDisjoint: string[] = [];
+  for (let i = 0; i < 120; i++) {
+    const dir = `artifacts/recipe-runs/attempt-${String(i).padStart(3, '0')}`;
+    manyDisjoint.push(`${dir}/summary.json`, `${dir}/trace.json`, `${dir}/artifact-manifest.json`);
+  }
+  assert.equal(resolveRecipePackageRoots(manyDisjoint).length, 120);
+
   // When no complete triad exists anywhere, fall back to the shallowest summary.json root.
   assert.deepEqual(
     resolveRecipePackageRoots([
@@ -214,6 +235,9 @@ test('package root resolution selects the complete root attempt over alphabetica
   manifest.artifacts.push({ path: '.sandbox/sub/summary.json', type: 'json' });
   await writeFile(manifestPath, `${JSON.stringify(manifest)}\n`);
   const loaded = await readRecordedEvidencePackage(root);
-  assert.ok(loaded.checks.every((check) => check.status === 'pass'), JSON.stringify(loaded.checks));
+  assert.ok(
+    loaded.checks.every((check) => check.status === 'pass'),
+    JSON.stringify(loaded.checks),
+  );
   assert.equal(validateRecordedEvidencePackage(loaded.input).status, 'valid');
 });

@@ -97,8 +97,19 @@ if (recipeProtocol) {
   sharedResolvedRecipeArtifactPath = recipeProtocol.resolvedRecipeArtifactPath;
 }
 
-const taskDir = process.argv[2];
-const rawArgs = process.argv.slice(3);
+const scriptPath = fileURLToPath(import.meta.url);
+const isMain =
+  Boolean(process.argv[1]) &&
+  (() => {
+    try {
+      return realpathSync(path.resolve(process.argv[1])) === realpathSync(scriptPath);
+    } catch {
+      return path.resolve(process.argv[1]) === scriptPath;
+    }
+  })();
+
+let taskDir = isMain ? process.argv[2] : undefined;
+const rawArgs = isMain ? process.argv.slice(3) : [];
 const flags = new Set();
 let contractPath;
 let terminalCommand;
@@ -131,14 +142,14 @@ for (let i = 0; i < rawArgs.length; i += 1) {
   flags.add(arg);
 }
 
-if (!taskDir) {
+if (isMain && !taskDir) {
   console.error(
     'usage: check-task-artifact-contract.mjs <task-dir> [--contract path] [--terminal complete|no-change|blocked] [--require-recipe-quality-if-recipe] [--require-recipe-coverage-if-recipe] [--require-acceptance-status] [--require-learnings] [--skip-learnings]',
   );
   process.exit(2);
 }
 
-const issues = [];
+let issues = [];
 
 function fileExists(rel) {
   try {
@@ -506,31 +517,38 @@ function resolveCurrentGitHead() {
   return null;
 }
 
+function isAffirmativeNoRerunJson(value) {
+  if (!isRecord(value)) return false;
+  if (typeof value.reason !== 'string' || !value.reason.trim()) return false;
+  if (value.rerun === true || value.noRerun === false || value.no_rerun === false) return false;
+  return (
+    value.rerun === false ||
+    value.noRerun === true ||
+    value.no_rerun === true ||
+    value.decision === 'no-rerun'
+  );
+}
+
 function hasExplicitNoRerunDecision() {
   for (const relPath of NO_RERUN_DECISION_PATHS) {
     if (!fileExists(relPath)) continue;
     const text = readText(relPath);
-    if (!text?.trim()) continue;
-    if (!relPath.endsWith('.json')) return true;
-    try {
-      const parsed = JSON.parse(text);
-      if (isRecord(parsed) && Object.keys(parsed).length > 0) return true;
-    } catch {
-      // Malformed JSON does not qualify as a valid no-rerun decision artifact.
+    const trimmed = text?.trim() ?? '';
+    if (!trimmed) continue;
+    if (relPath.endsWith('.json') || trimmed.startsWith('{')) {
+      try {
+        if (isAffirmativeNoRerunJson(JSON.parse(trimmed))) return true;
+      } catch {
+        // Malformed JSON does not qualify as a valid no-rerun decision artifact.
+      }
+      continue;
     }
+    if (!/\b(?:rerun\s*[:=]\s*true|decision\s*[:=]\s*rerun)\b/iu.test(trimmed)) return true;
   }
   if (fileExists('artifacts/recipe-decision.json')) {
     const text = readText('artifacts/recipe-decision.json');
     try {
-      const parsed = JSON.parse(text ?? '');
-      if (
-        isRecord(parsed) &&
-        (parsed.rerun === false || parsed.noRerun === true) &&
-        typeof parsed.reason === 'string' &&
-        parsed.reason.trim().length > 0
-      ) {
-        return true;
-      }
+      if (isAffirmativeNoRerunJson(JSON.parse(text ?? ''))) return true;
     } catch {
       // Malformed recipe-decision.json is already reported by its own validator.
     }
@@ -566,7 +584,7 @@ function resolveSelectedRecipeRootFromPointer() {
   return null;
 }
 
-function validateEvidenceProvenanceFreshness() {
+function validateEvidenceProvenanceFreshness(overrideHeadSha) {
   const packageRoot = resolveSelectedRecipeRootFromPointer();
   if (!packageRoot) return;
   const provenanceRel = `${packageRoot}/product-provenance.json`;
@@ -582,7 +600,10 @@ function validateEvidenceProvenanceFreshness() {
   if (!field) return;
   const recordedSha = provenance[field].trim().toLowerCase();
   if (!/^[a-f0-9]{7,40}$/u.test(recordedSha)) return;
-  const headSha = resolveCurrentGitHead();
+  const headSha =
+    typeof overrideHeadSha === 'string' && /^[a-f0-9]{40}$/iu.test(overrideHeadSha)
+      ? overrideHeadSha.toLowerCase()
+      : resolveCurrentGitHead();
   if (!headSha) return;
   const matchesHead =
     recordedSha.length === 40 ? recordedSha === headSha : headSha.startsWith(recordedSha);
@@ -653,20 +674,47 @@ function extractDeterministicLogCount(logText) {
 
 const DETERMINISTIC_SECTION_HEADING_RE =
   /^#{1,6}\s+.*(?:deterministic\s+checks?|ci[:.-]local|local\s+ci|ci\s+parity)\b/i;
-const DETERMINISTIC_LINE_ANCHOR_RE =
-  /(?:ci\.local_check|ci:local|ci-local|\blocal\s+ci\b|\bci\s+parity\b|\bdeterministic[- ]checks?\b)/i;
+const DETERMINISTIC_LOCAL_ALIAS_RE = /(?:ci\.local_check|ci:local|ci-local)/i;
+const DETERMINISTIC_GENERIC_ANCHOR_RE =
+  /(?:\blocal\s+ci\b|\bci\s+parity\b|\bdeterministic[- ]checks?\b)/i;
 const NON_DETERMINISTIC_COUNT_LABEL_RE =
   /\b(?:unit\s+tests?|tests?|ac(?:s)?|criteria|criterion|recipe(?:\s+(?:steps?|nodes?|coverage))?|coverage|shards?)\b/i;
+const IMMEDIATE_NON_DETERMINISTIC_SUFFIX_RE =
+  /^\s*(?:unit\s+tests?|tests?|ac(?:s)?|criteria|criterion|recipe(?:\s+(?:steps?|nodes?|coverage))?|coverage|shards?)\b/i;
 
-function lineMatchesDeterministicReceipt(line, receipt) {
-  if (DETERMINISTIC_LINE_ANCHOR_RE.test(line)) return true;
+function isLocalCiReceipt(receipt) {
+  return (
+    receipt.reference === 'ci.local_check' ||
+    (typeof receipt.command === 'string' && DETERMINISTIC_LOCAL_ALIAS_RE.test(receipt.command))
+  );
+}
+
+function receiptSpecificMatch(text, receipt) {
+  if (isLocalCiReceipt(receipt) && DETERMINISTIC_LOCAL_ALIAS_RE.test(text)) return true;
   const tokens = [
     receipt.reference,
     receipt.command,
     typeof receipt.logPath === 'string' ? path.posix.basename(receipt.logPath) : '',
   ].filter((token) => typeof token === 'string' && token.trim().length > 0);
-  const lower = line.toLowerCase();
+  const lower = text.toLowerCase();
   return tokens.some((token) => lower.includes(token.toLowerCase()));
+}
+
+function receiptGenericMatch(text, receipt, allReceipts) {
+  if (!DETERMINISTIC_GENERIC_ANCHOR_RE.test(text)) return false;
+  return allReceipts.length === 1 || isLocalCiReceipt(receipt);
+}
+
+function lastRegexMatchIndex(text, regex) {
+  let last = -1;
+  const globalRe = new RegExp(
+    regex.source,
+    regex.flags.includes('g') ? regex.flags : `${regex.flags}g`,
+  );
+  for (const match of text.matchAll(globalRe)) {
+    last = match.index ?? last;
+  }
+  return last;
 }
 
 function extractCitedCountsFromClause(clause) {
@@ -676,14 +724,16 @@ function extractCitedCountsFromClause(clause) {
   }
   for (const match of clause.matchAll(/(?<![/\w.-])(\d+)\s*\/\s*(\d+)(?![/\w.-])/g)) {
     const index = match.index ?? 0;
+    const after = clause.slice(index + match[0].length, index + match[0].length + 28);
+    if (IMMEDIATE_NON_DETERMINISTIC_SUFFIX_RE.test(after)) continue;
     const before = clause.slice(Math.max(0, index - 32), index);
-    const after = clause.slice(index + match[0].length, index + match[0].length + 32);
-    const localWindow = `${before} ${after}`;
-    if (
-      NON_DETERMINISTIC_COUNT_LABEL_RE.test(localWindow) &&
-      !DETERMINISTIC_LINE_ANCHOR_RE.test(localWindow)
-    ) {
-      continue;
+    const nonDetIdx = lastRegexMatchIndex(before, NON_DETERMINISTIC_COUNT_LABEL_RE);
+    if (nonDetIdx !== -1) {
+      const detIdx = Math.max(
+        lastRegexMatchIndex(before, DETERMINISTIC_LOCAL_ALIAS_RE),
+        lastRegexMatchIndex(before, DETERMINISTIC_GENERIC_ANCHOR_RE),
+      );
+      if (nonDetIdx > detIdx) continue;
     }
     cited.push({ ok: Number(match[1]), total: Number(match[2]) });
   }
@@ -696,49 +746,74 @@ function validatePrDescriptionDeterministicCounts(evaluatedChecks) {
   const prDesc = readText(prDescRel);
   if (!prDesc?.trim()) return;
 
-  const receipts = evaluatedChecks.some(
+  const rawReceipts = evaluatedChecks.some(
     (entry) => typeof entry.logPath === 'string' && entry.logPath,
   )
     ? evaluatedChecks.filter((entry) => typeof entry.logPath === 'string' && entry.logPath)
     : collectFallbackDeterministicReceipts();
-  if (receipts.length === 0) return;
-
-  const lines = prDesc.split(/\r?\n/u);
-  const seenIssues = new Set();
-  for (const receipt of receipts) {
+  const parsedReceipts = [];
+  for (const receipt of rawReceipts) {
     if (!receipt.logPath.startsWith('artifacts/deterministic-checks/')) continue;
     if (!fileExists(receipt.logPath)) continue;
     const logText = readText(receipt.logPath);
     if (!logText) continue;
     const actual = extractDeterministicLogCount(logText);
-    if (!actual) continue;
+    if (actual) parsedReceipts.push({ receipt, actual });
+  }
+  if (parsedReceipts.length === 0) return;
 
-    let inFence = false;
-    let inDeterministicSection = false;
-    for (const line of lines) {
-      if (/^\s*(?:```|~~~)/u.test(line)) {
-        inFence = !inFence;
-        continue;
-      }
-      if (inFence) continue;
-      if (/^#{1,6}\s+/u.test(line)) {
-        inDeterministicSection = DETERMINISTIC_SECTION_HEADING_RE.test(line);
-        continue;
-      }
-      const anchored = lineMatchesDeterministicReceipt(line, receipt);
-      if (!anchored && !inDeterministicSection) continue;
-      if (!anchored && NON_DETERMINISTIC_COUNT_LABEL_RE.test(line)) continue;
+  const lines = prDesc.split(/\r?\n/u);
+  const seenIssues = new Set();
+  let inFence = false;
+  let inDeterministicSection = false;
+  for (const line of lines) {
+    if (/^\s*(?:```|~~~)/u.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    if (/^#{1,6}\s+/u.test(line)) {
+      inDeterministicSection = DETERMINISTIC_SECTION_HEADING_RE.test(line);
+      continue;
+    }
 
-      const isTableRow = /^\s*\|.*\|\s*$/u.test(line);
+    const specificTargets = parsedReceipts.filter(({ receipt }) =>
+      receiptSpecificMatch(line, receipt),
+    );
+    const genericTargets =
+      specificTargets.length === 0
+        ? parsedReceipts.filter(
+            ({ receipt }) =>
+              receiptGenericMatch(line, receipt, parsedReceipts) ||
+              (inDeterministicSection &&
+                (parsedReceipts.length === 1 || isLocalCiReceipt(receipt)) &&
+                !NON_DETERMINISTIC_COUNT_LABEL_RE.test(line)),
+          )
+        : [];
+    const targets = specificTargets.length > 0 ? specificTargets : genericTargets;
+    if (targets.length === 0) continue;
+
+    const isTableRow = /^\s*\|.*\|\s*$/u.test(line);
+    for (const { receipt, actual } of targets) {
       let clauses;
       if (isTableRow) {
-        clauses = [line];
+        clauses = line
+          .split('|')
+          .slice(1, -1)
+          .filter(
+            (cell) =>
+              !NON_DETERMINISTIC_COUNT_LABEL_RE.test(cell) ||
+              receiptSpecificMatch(cell, receipt) ||
+              DETERMINISTIC_GENERIC_ANCHOR_RE.test(cell),
+          );
       } else {
-        const parts = line.split(';');
-        const anchoredParts = parts.filter((part) =>
-          lineMatchesDeterministicReceipt(part, receipt),
+        const segments = line.split(/[;,]|(?:\s+[—–]\s+)/u);
+        const anchoredSegments = segments.filter(
+          (segment) =>
+            receiptSpecificMatch(segment, receipt) ||
+            receiptGenericMatch(segment, receipt, parsedReceipts),
         );
-        clauses = anchoredParts.length > 0 ? anchoredParts : parts;
+        clauses = anchoredSegments.length > 0 ? anchoredSegments : segments;
       }
       for (const clause of clauses) {
         for (const cited of extractCitedCountsFromClause(clause)) {
@@ -773,259 +848,288 @@ function parseManifest() {
   return { manifest, refs: result.refs };
 }
 
-let terminalContract;
-if (contractPath && terminalCommand && existsSync(contractPath)) {
+/** Direct guard evaluation for fast unit testing without per-case Node startup overhead. */
+export function evaluateArtifactContractGuards(targetTaskDir, options = {}) {
+  const prevTaskDir = taskDir;
+  const prevIssues = issues;
+  taskDir = targetTaskDir;
+  issues = [];
   try {
-    const baseBytes = readFileSync(contractPath, 'utf8');
-    terminalContract = require('./acceptance-contract.cjs').effectiveAcceptanceContract(
-      taskDir,
-      JSON.parse(baseBytes),
-      baseBytes,
-    );
-  } catch (error) {
-    issues.push(`${contractPath}: invalid worker terminal contract JSON (${error.message})`);
+    validateEvidenceProvenanceFreshness(options.headSha);
+    validatePrDescriptionDeterministicCounts(options.evaluatedChecks ?? []);
+    return [...issues];
+  } finally {
+    taskDir = prevTaskDir;
+    issues = prevIssues;
   }
 }
-const isReviewTerminal = terminalContract?.flowType === 'review';
-const proofMeasurement = isProofMeasurementContract(terminalContract);
-const hasRecipe = fileExists('artifacts/recipe.json');
 
-// A reviewer must be able to report ISSUES when worker-owned proof is invalid.
-// Its terminal gate validates only the reviewer-owned feedback artifact below;
-// contribution and fix flows still validate the complete proof package.
-if (!isReviewTerminal && !proofMeasurement) {
-  const hasRecipeDecision = fileExists('artifacts/recipe-decision.json');
-  const recipeDecisionText = readText('artifacts/recipe-decision.json');
-  if (hasRecipeDecision) {
+let terminalContract;
+if (isMain) {
+  if (contractPath && terminalCommand && existsSync(contractPath)) {
     try {
-      const decision = JSON.parse(recipeDecisionText);
-      if (!isRecord(decision)) {
-        issues.push('artifacts/recipe-decision.json: expected object');
-      } else {
-        if (decision.version !== 1) {
-          issues.push('artifacts/recipe-decision.json.version: expected 1');
-        }
-        if (typeof decision.required !== 'boolean') {
-          issues.push('artifacts/recipe-decision.json.required: expected boolean');
-        }
-        if (typeof decision.reason !== 'string' || !decision.reason.trim()) {
-          issues.push('artifacts/recipe-decision.json.reason: expected non-empty string');
-        }
-        if (!isNonEmptyStringArray(decision.actionsChecked)) {
-          issues.push(
-            'artifacts/recipe-decision.json.actionsChecked: expected non-empty string array',
-          );
-        }
-        if (!isNonEmptyStringArray(decision.claims)) {
-          issues.push('artifacts/recipe-decision.json.claims: expected non-empty string array');
-        }
-        if (decision.recipePath !== undefined && decision.recipePath !== 'artifacts/recipe.json') {
-          issues.push(
-            'artifacts/recipe-decision.json.recipePath: expected artifacts/recipe.json when set',
-          );
-        }
-        if (decision.required === true && !hasRecipe) {
-          issues.push(
-            'artifacts/recipe-decision.json requires a recipe but artifacts/recipe.json is missing',
-          );
-        }
-        if (decision.required === false && hasRecipe) {
-          issues.push(
-            'artifacts/recipe-decision.json says recipe is not required but artifacts/recipe.json exists',
-          );
-        }
-        if (decision.required === true && decision.recipePath !== 'artifacts/recipe.json') {
-          issues.push(
-            'artifacts/recipe-decision.json.recipePath: required recipes must declare artifacts/recipe.json',
-          );
-        }
-      }
+      const baseBytes = readFileSync(contractPath, 'utf8');
+      terminalContract = require('./acceptance-contract.cjs').effectiveAcceptanceContract(
+        taskDir,
+        JSON.parse(baseBytes),
+        baseBytes,
+      );
     } catch (error) {
-      issues.push(`artifacts/recipe-decision.json: invalid JSON (${error.message})`);
+      issues.push(`${contractPath}: invalid worker terminal contract JSON (${error.message})`);
     }
   }
-  validateRecipeDocumentArtifact();
-  if (terminalCommand !== 'blocked' && terminalCommand !== 'no-change') {
-    validateEvidenceProvenanceFreshness();
-  }
-  if (
-    hasRecipe &&
-    flags.has('--require-recipe-quality-if-recipe') &&
-    !fileExists('artifacts/recipe-quality.json')
-  ) {
-    issues.push('recipe.json exists but artifacts/recipe-quality.json is missing');
-  }
-  if (
-    hasRecipe &&
-    flags.has('--require-recipe-coverage-if-recipe') &&
-    !fileExists('artifacts/recipe-coverage.md')
-  ) {
-    issues.push('recipe.json exists but artifacts/recipe-coverage.md is missing');
-  }
-  validateRecipeQualityArtifact();
+  const isReviewTerminal = terminalContract?.flowType === 'review';
+  const proofMeasurement = isProofMeasurementContract(terminalContract);
+  const hasRecipe = fileExists('artifacts/recipe.json');
 
-  const parsed = parseManifest();
-  const coverage = readText('artifacts/recipe-coverage.md');
-  if (coverage && /\|\s*(visual|mixed)\s*\|/i.test(coverage)) {
-    const refCount = parsed?.refs?.size ?? 0;
-    if (refCount === 0)
-      issues.push(
-        'recipe-coverage.md declares visual/mixed proof but evidence-manifest has no media references',
-      );
-  }
-}
+  // A reviewer must be able to report ISSUES when worker-owned proof is invalid.
+  // Its terminal gate validates only the reviewer-owned feedback artifact below;
+  // contribution and fix flows still validate the complete proof package.
+  if (!isReviewTerminal && !proofMeasurement) {
+    const hasRecipeDecision = fileExists('artifacts/recipe-decision.json');
+    const recipeDecisionText = readText('artifacts/recipe-decision.json');
+    if (hasRecipeDecision) {
+      try {
+        const decision = JSON.parse(recipeDecisionText);
+        if (!isRecord(decision)) {
+          issues.push('artifacts/recipe-decision.json: expected object');
+        } else {
+          if (decision.version !== 1) {
+            issues.push('artifacts/recipe-decision.json.version: expected 1');
+          }
+          if (typeof decision.required !== 'boolean') {
+            issues.push('artifacts/recipe-decision.json.required: expected boolean');
+          }
+          if (typeof decision.reason !== 'string' || !decision.reason.trim()) {
+            issues.push('artifacts/recipe-decision.json.reason: expected non-empty string');
+          }
+          if (!isNonEmptyStringArray(decision.actionsChecked)) {
+            issues.push(
+              'artifacts/recipe-decision.json.actionsChecked: expected non-empty string array',
+            );
+          }
+          if (!isNonEmptyStringArray(decision.claims)) {
+            issues.push('artifacts/recipe-decision.json.claims: expected non-empty string array');
+          }
+          if (
+            decision.recipePath !== undefined &&
+            decision.recipePath !== 'artifacts/recipe.json'
+          ) {
+            issues.push(
+              'artifacts/recipe-decision.json.recipePath: expected artifacts/recipe.json when set',
+            );
+          }
+          if (decision.required === true && !hasRecipe) {
+            issues.push(
+              'artifacts/recipe-decision.json requires a recipe but artifacts/recipe.json is missing',
+            );
+          }
+          if (decision.required === false && hasRecipe) {
+            issues.push(
+              'artifacts/recipe-decision.json says recipe is not required but artifacts/recipe.json exists',
+            );
+          }
+          if (decision.required === true && decision.recipePath !== 'artifacts/recipe.json') {
+            issues.push(
+              'artifacts/recipe-decision.json.recipePath: required recipes must declare artifacts/recipe.json',
+            );
+          }
+        }
+      } catch (error) {
+        issues.push(`artifacts/recipe-decision.json: invalid JSON (${error.message})`);
+      }
+    }
+    validateRecipeDocumentArtifact();
+    if (terminalCommand !== 'blocked' && terminalCommand !== 'no-change') {
+      validateEvidenceProvenanceFreshness();
+    }
+    if (
+      hasRecipe &&
+      flags.has('--require-recipe-quality-if-recipe') &&
+      !fileExists('artifacts/recipe-quality.json')
+    ) {
+      issues.push('recipe.json exists but artifacts/recipe-quality.json is missing');
+    }
+    if (
+      hasRecipe &&
+      flags.has('--require-recipe-coverage-if-recipe') &&
+      !fileExists('artifacts/recipe-coverage.md')
+    ) {
+      issues.push('recipe.json exists but artifacts/recipe-coverage.md is missing');
+    }
+    validateRecipeQualityArtifact();
 
-// A registered child unit is part of its parent's proof: the signal being completed
-// cannot report success while one of its own children is still running or blocked.
-// Another checklist's child (a parallel reviewer's) is that checklist's proof. Keyed on
-// the signal the caller completes: the manifest may point at a reviewer meanwhile.
-if (
-  fileExists(SUBTASK_INDEX_REL) &&
-  !proofMeasurement &&
-  !(isReviewTerminal && isProofMeasurementTask(taskDir))
-) {
-  for (const { unit, status } of openSubtaskUnits(
-    taskDir,
-    completingParentSignal(proofChecklist, proofSignal),
-  )) {
-    issues.push(
-      `${unit.checklist}: subtask ${unit.id} is not settled (status ${status ?? 'no signal'}) — ` +
-        `finish it with ./mark sub ${unit.id} complete`,
-    );
-  }
-}
-
-// The acceptance ledger is the run's proof record (ADR-060): every criterion task
-// init registered in inputs/handoff.json needs a verdict, and `weak` / `missing`
-// fails unless the flow's terminal contract waives it.
-if (
-  !proofMeasurement &&
-  (flags.has('--require-acceptance-status') ||
-    (terminalCommand === 'complete' && !isReviewTerminal))
-) {
-  const owningFlow =
-    readJsonArtifact('inputs/handoff.json', 'handoff')?.flow ?? terminalContract?.flowType;
-  let deferClaimVerdicts = false;
-  const ledger = readAcceptanceLedger(taskDir);
-  // ADR-062 Amendment 18: only the run's publication code review checks a `review` claim.
-  if (
-    terminalCommand === 'complete' &&
-    owningFlow !== 'pr-complete' &&
-    terminalContract?.publicationReview !== true
-  ) {
-    for (const row of Array.isArray(ledger?.criteria) ? ledger.criteria : []) {
-      if (
-        row?.proofMode === 'review' &&
-        !terminalContract?.inheritedAcceptanceCriteria?.includes(row.id)
-      )
+    const parsed = parseManifest();
+    const coverage = readText('artifacts/recipe-coverage.md');
+    if (coverage && /\|\s*(visual|mixed)\s*\|/i.test(coverage)) {
+      const refCount = parsed?.refs?.size ?? 0;
+      if (refCount === 0)
         issues.push(
-          `${row.id} uses proof mode review, but this run has no code review to check it. Prove it with state, visual or mixed.`,
+          'recipe-coverage.md declares visual/mixed proof but evidence-manifest has no media references',
         );
     }
   }
+
+  // A registered child unit is part of its parent's proof: the signal being completed
+  // cannot report success while one of its own children is still running or blocked.
+  // Another checklist's child (a parallel reviewer's) is that checklist's proof. Keyed on
+  // the signal the caller completes: the manifest may point at a reviewer meanwhile.
   if (
-    terminalCommand === 'complete' &&
-    owningFlow !== 'pr-complete' &&
-    terminalContract?.claimReviewGate === true &&
-    ledger?.schemaVersion === 2
+    fileExists(SUBTASK_INDEX_REL) &&
+    !proofMeasurement &&
+    !(isReviewTerminal && isProofMeasurementTask(taskDir))
   ) {
-    const { pendingClaimReviewIssues } = await import('./claim-review-gate.mjs');
-    const integrityIssues = await pendingClaimReviewIssues(taskDir, ledger);
-    issues.push(...integrityIssues);
-    deferClaimVerdicts = integrityIssues.length === 0;
-  }
-  for (const issue of acceptanceContractIssues(taskDir, {
-    allowWeak: terminalContract?.acceptance?.allowWeak === true,
-    requireFresh: terminalContract?.acceptance?.requireFresh === true,
-    deferClaimVerdicts,
-  })) {
-    issues.push(issue);
-  }
-}
-
-if (flags.has('--require-learnings')) {
-  const learnings = readText('artifacts/learnings.md');
-  if (!learnings?.trim()) {
-    issues.push('artifacts/learnings.md: required non-empty learnings artifact');
-  }
-}
-
-if (contractPath && terminalCommand && !existsSync(contractPath)) {
-  issues.push(`${contractPath}: explicit worker terminal contract missing`);
-} else if (terminalContract && terminalCommand) {
-  const contract = isReviewTerminal ? { ...terminalContract, whenPresent: [] } : terminalContract;
-  const expanded = expandedArtifactsForCommand(contract, terminalCommand, fileExists);
-  for (const artifactPath of expanded.artifacts) {
-    if (flags.has('--skip-learnings') && artifactPath === 'artifacts/learnings.md') continue;
-    if (artifactPath.endsWith('.md') && !readText(artifactPath)?.trim()) {
-      issues.push(`${artifactPath}: required non-empty artifact (worker terminal contract)`);
-    }
-    if (!fileExists(artifactPath)) {
-      issues.push(`${artifactPath}: required artifact missing (worker terminal contract)`);
+    for (const { unit, status } of openSubtaskUnits(
+      taskDir,
+      completingParentSignal(proofChecklist, proofSignal),
+    )) {
+      issues.push(
+        `${unit.checklist}: subtask ${unit.id} is not settled (status ${status ?? 'no signal'}) — ` +
+          `finish it with ./mark sub ${unit.id} complete`,
+      );
     }
   }
-  if (expanded.requireRecipeQuality && hasRecipe && !fileExists('artifacts/recipe-quality.json')) {
-    issues.push('recipe.json exists but artifacts/recipe-quality.json is missing');
-  }
-  if (expanded.requireRecipeCoverage && hasRecipe && !fileExists('artifacts/recipe-coverage.md')) {
-    issues.push('recipe.json exists but artifacts/recipe-coverage.md is missing');
-  }
-}
 
-// A checked proof step must have the evidence it declared, written no later than
-// the claim (proof-artifacts.cjs). A step that declares nothing is not inspected
-// here, so a checklist without the marker reaches completion exactly as before.
-if (terminalCommand !== 'blocked' && !proofMeasurement) {
-  try {
-    // Only the checklist that is completing: a reviewer finishing REVIEW.md
-    // answers for its own declarations, never for the worker's CHECKLIST.md,
-    // whose unproven steps are what the reviewer is reporting on. The caller's
-    // own selection wins over the manifest, which it may not have written.
-    const checklist = proofChecklist ?? resolveChecklistTarget(taskDir).checklist;
-    issues.push(...proofArtifacts.issues(taskDir, checklist, terminalContract, proofSignal));
-    // Steps are claimed in order, and only a step the template declared optional
-    // may be skipped. A checklist edited around the mark engine shows up here.
-    issues.push(...checklistOrder.issues(taskDir, checklist, terminalContract, proofSignal));
-  } catch (error) {
-    issues.push(`Proof declarations cannot be validated: ${error.message}`);
+  // The acceptance ledger is the run's proof record (ADR-060): every criterion task
+  // init registered in inputs/handoff.json needs a verdict, and `weak` / `missing`
+  // fails unless the flow's terminal contract waives it.
+  if (
+    !proofMeasurement &&
+    (flags.has('--require-acceptance-status') ||
+      (terminalCommand === 'complete' && !isReviewTerminal))
+  ) {
+    const owningFlow =
+      readJsonArtifact('inputs/handoff.json', 'handoff')?.flow ?? terminalContract?.flowType;
+    let deferClaimVerdicts = false;
+    const ledger = readAcceptanceLedger(taskDir);
+    // ADR-062 Amendment 18: only the run's publication code review checks a `review` claim.
+    if (
+      terminalCommand === 'complete' &&
+      owningFlow !== 'pr-complete' &&
+      terminalContract?.publicationReview !== true
+    ) {
+      for (const row of Array.isArray(ledger?.criteria) ? ledger.criteria : []) {
+        if (
+          row?.proofMode === 'review' &&
+          !terminalContract?.inheritedAcceptanceCriteria?.includes(row.id)
+        )
+          issues.push(
+            `${row.id} uses proof mode review, but this run has no code review to check it. Prove it with state, visual or mixed.`,
+          );
+      }
+    }
+    if (
+      terminalCommand === 'complete' &&
+      owningFlow !== 'pr-complete' &&
+      terminalContract?.claimReviewGate === true &&
+      ledger?.schemaVersion === 2
+    ) {
+      const { pendingClaimReviewIssues } = await import('./claim-review-gate.mjs');
+      const integrityIssues = await pendingClaimReviewIssues(taskDir, ledger);
+      issues.push(...integrityIssues);
+      deferClaimVerdicts = integrityIssues.length === 0;
+    }
+    for (const issue of acceptanceContractIssues(taskDir, {
+      allowWeak: terminalContract?.acceptance?.allowWeak === true,
+      requireFresh: terminalContract?.acceptance?.requireFresh === true,
+      deferClaimVerdicts,
+    })) {
+      issues.push(issue);
+    }
   }
-}
 
-const deterministicResults = [];
-if (terminalCommand !== 'blocked') {
-  const checklists = new Set(
-    (terminalContract?.deterministicChecks ?? []).map((step) => step.checklist),
-  );
-  if (checklists.size === 0) checklists.add(undefined);
-  for (const checklist of checklists) {
+  if (flags.has('--require-learnings')) {
+    const learnings = readText('artifacts/learnings.md');
+    if (!learnings?.trim()) {
+      issues.push('artifacts/learnings.md: required non-empty learnings artifact');
+    }
+  }
+
+  if (contractPath && terminalCommand && !existsSync(contractPath)) {
+    issues.push(`${contractPath}: explicit worker terminal contract missing`);
+  } else if (terminalContract && terminalCommand) {
+    const contract = isReviewTerminal ? { ...terminalContract, whenPresent: [] } : terminalContract;
+    const expanded = expandedArtifactsForCommand(contract, terminalCommand, fileExists);
+    for (const artifactPath of expanded.artifacts) {
+      if (flags.has('--skip-learnings') && artifactPath === 'artifacts/learnings.md') continue;
+      if (artifactPath.endsWith('.md') && !readText(artifactPath)?.trim()) {
+        issues.push(`${artifactPath}: required non-empty artifact (worker terminal contract)`);
+      }
+      if (!fileExists(artifactPath)) {
+        issues.push(`${artifactPath}: required artifact missing (worker terminal contract)`);
+      }
+    }
+    if (
+      expanded.requireRecipeQuality &&
+      hasRecipe &&
+      !fileExists('artifacts/recipe-quality.json')
+    ) {
+      issues.push('recipe.json exists but artifacts/recipe-quality.json is missing');
+    }
+    if (
+      expanded.requireRecipeCoverage &&
+      hasRecipe &&
+      !fileExists('artifacts/recipe-coverage.md')
+    ) {
+      issues.push('recipe.json exists but artifacts/recipe-coverage.md is missing');
+    }
+  }
+
+  // A checked proof step must have the evidence it declared, written no later than
+  // the claim (proof-artifacts.cjs). A step that declares nothing is not inspected
+  // here, so a checklist without the marker reaches completion exactly as before.
+  if (terminalCommand !== 'blocked' && !proofMeasurement) {
     try {
-      const result = deterministicChecks.evaluate(taskDir, checklist, {
-        noChange: terminalCommand === 'no-change',
-      });
-      if (!proofMeasurement) issues.push(...result.issues);
-      deterministicResults.push(...result.checks);
+      // Only the checklist that is completing: a reviewer finishing REVIEW.md
+      // answers for its own declarations, never for the worker's CHECKLIST.md,
+      // whose unproven steps are what the reviewer is reporting on. The caller's
+      // own selection wins over the manifest, which it may not have written.
+      const checklist = proofChecklist ?? resolveChecklistTarget(taskDir).checklist;
+      issues.push(...proofArtifacts.issues(taskDir, checklist, terminalContract, proofSignal));
+      // Steps are claimed in order, and only a step the template declared optional
+      // may be skipped. A checklist edited around the mark engine shows up here.
+      issues.push(...checklistOrder.issues(taskDir, checklist, terminalContract, proofSignal));
     } catch (error) {
-      issues.push(`Deterministic checks cannot be validated: ${error.message}`);
+      issues.push(`Proof declarations cannot be validated: ${error.message}`);
     }
   }
-}
 
-if (terminalCommand !== 'blocked' && !isReviewTerminal && !proofMeasurement) {
-  validatePrDescriptionDeterministicCounts(deterministicResults);
-}
+  const deterministicResults = [];
+  if (terminalCommand !== 'blocked') {
+    const checklists = new Set(
+      (terminalContract?.deterministicChecks ?? []).map((step) => step.checklist),
+    );
+    if (checklists.size === 0) checklists.add(undefined);
+    for (const checklist of checklists) {
+      try {
+        const result = deterministicChecks.evaluate(taskDir, checklist, {
+          noChange: terminalCommand === 'no-change',
+        });
+        if (!proofMeasurement) issues.push(...result.issues);
+        deterministicResults.push(...result.checks);
+      } catch (error) {
+        issues.push(`Deterministic checks cannot be validated: ${error.message}`);
+      }
+    }
+  }
 
-// Learnings v1 issues warn and never fail: a finished run is never refused on format.
-{
-  const { learningsWarningText, learningsWarnings } = await import('./learnings-check.mjs');
-  process.stderr.write(learningsWarningText(learningsWarnings(taskDir)));
-}
+  if (terminalCommand !== 'blocked' && !isReviewTerminal && !proofMeasurement) {
+    validatePrDescriptionDeterministicCounts(deterministicResults);
+  }
 
-if (issues.length > 0) {
-  console.error('TASK_ARTIFACT_CONTRACT_FAIL');
-  for (const issue of issues) console.error(`- ${issue}`);
-  process.exit(1);
-}
-console.log('TASK_ARTIFACT_CONTRACT_PASS');
-if (deterministicResults.length > 0) {
-  console.log(`${deterministicChecks.outputPrefix}${JSON.stringify(deterministicResults)}`);
+  // Learnings v1 issues warn and never fail: a finished run is never refused on format.
+  {
+    const { learningsWarningText, learningsWarnings } = await import('./learnings-check.mjs');
+    process.stderr.write(learningsWarningText(learningsWarnings(taskDir)));
+  }
+
+  if (issues.length > 0) {
+    console.error('TASK_ARTIFACT_CONTRACT_FAIL');
+    for (const issue of issues) console.error(`- ${issue}`);
+    process.exit(1);
+  }
+  console.log('TASK_ARTIFACT_CONTRACT_PASS');
+  if (deterministicResults.length > 0) {
+    console.log(`${deterministicChecks.outputPrefix}${JSON.stringify(deterministicResults)}`);
+  }
 }
