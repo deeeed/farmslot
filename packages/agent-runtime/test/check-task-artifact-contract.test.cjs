@@ -14,10 +14,17 @@ const {
 } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
+const { execFile, spawnSync } = require('node:child_process');
 
 const packageRoot = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(packageRoot, '../..');
 const checker = path.join(packageRoot, 'scripts', 'check-task-artifact-contract.mjs');
+const syncedCheckers = [
+  checker,
+  path.join(repoRoot, 'scripts', 'quality', 'check-task-artifact-contract.mjs'),
+  path.join(repoRoot, 'packages', 'skills', 'scripts', 'check-task-artifact-contract.mjs'),
+];
 
 function makeTaskDir(name) {
   const taskDir = mkdtempSync(path.join(tmpdir(), name));
@@ -487,4 +494,424 @@ result = spawnSync(
 assert.equal(result.status, 1);
 assert.match(result.stderr, /explicit worker terminal contract missing/);
 
-process.stdout.write('agent-runtime artifact contract tests: ok\n');
+// Guard 1 & 2: stale-SHA evidence provenance and deterministic check count drift in pr-description.md.
+// Run isolated case dirs concurrently against one temp git checkout to keep default-suite time < 5s.
+function runCheckerAsync(scriptPath, targetTaskDir) {
+  return new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      [scriptPath, targetTaskDir],
+      { encoding: 'utf8' },
+      (error, stdout, stderr) => {
+        resolve({
+          status: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+          stdout,
+          stderr,
+        });
+      },
+    );
+  });
+}
+
+(async () => {
+  const guardsStarted = performance.now();
+  const guardRepo = mkdtempSync(path.join(tmpdir(), 'farmslot-agent-artifact-guards-'));
+  const outsideRepo = mkdtempSync(path.join(tmpdir(), 'farmslot-agent-artifact-outside-'));
+  try {
+    const gitInit = (args) => {
+      const res = spawnSync('git', args, { cwd: guardRepo, encoding: 'utf8' });
+      assert.equal(res.status, 0, `git ${args.join(' ')} failed: ${res.stderr}`);
+      return res.stdout.trim();
+    };
+    gitInit(['init', '--quiet']);
+    writeFileSync(path.join(guardRepo, 'README.md'), '# guard fixture\n');
+    gitInit(['add', 'README.md']);
+    gitInit([
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--quiet',
+      '-m',
+      'chore: init guard fixture',
+    ]);
+    const headSha = gitInit(['rev-parse', 'HEAD']);
+    const olderSha = headSha.startsWith('0') ? `1${'a'.repeat(39)}` : `0${'a'.repeat(39)}`;
+
+    const recipe = {
+      $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+      description: 'Finish the task proof.',
+      workflow: {
+        entry: 'done',
+        nodes: { done: { action: 'end', status: 'pass' } },
+      },
+    };
+    const canonical = JSON.stringify(recipe, (_key, value) => {
+      if (!value || Array.isArray(value) || typeof value !== 'object') return value;
+      return Object.fromEntries(
+        Object.entries(value).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+      );
+    });
+    const digest = `sha256:${createHash('sha256').update(canonical).digest('hex')}`;
+    const localLogText =
+      '[ci-local] done step="lint" status=ok ms=500 (500ms)\n' +
+      '\n[ci-local] summary steps=11 ok=11 failed=0 total_ms=12000 total=12.0s\n';
+    const extraLogText = '\n[ci-extra] summary steps=4 ok=4 failed=0 total_ms=2000 total=2.0s\n';
+
+    const makeGuardCase = (name, options) => {
+      const dir = path.join(guardRepo, '.sandbox', name);
+      const attemptRel = 'recipe-runs/attempt-1';
+      const attemptDir = path.join(dir, 'artifacts', attemptRel);
+      mkdirSync(attemptDir, { recursive: true });
+      writeFileSync(path.join(dir, 'artifacts', 'recipe.json'), `${JSON.stringify(recipe)}\n`);
+      writeFileSync(path.join(attemptDir, 'recipe.json'), `${JSON.stringify(recipe)}\n`);
+      writeFileSync(
+        path.join(attemptDir, 'recipe-resolution.json'),
+        `${JSON.stringify({
+          schema_version: 1,
+          root: { ref: 'task', digest },
+          dependencies: [],
+          edges: [],
+        })}\n`,
+      );
+      writeFileSync(
+        path.join(attemptDir, 'artifact-manifest.json'),
+        `${JSON.stringify({ version: 1, runStatus: 'pass', artifacts: [] })}\n`,
+      );
+      writeFileSync(
+        path.join(attemptDir, 'summary.json'),
+        `${JSON.stringify({
+          status: 'pass',
+          total: 1,
+          passed: 1,
+          failed: 0,
+          cause_counts: { subject: 0, harness: 0, environment: 0, unknown: 0 },
+        })}\n`,
+      );
+      writeFileSync(
+        path.join(attemptDir, 'trace.json'),
+        '[{"nodeId":"done","action":"end","ok":true}]\n',
+      );
+      writeFileSync(
+        path.join(dir, 'artifacts', 'latest-valid-recipe-run.json'),
+        `${JSON.stringify({ version: 1, relativeArtifactRoot: attemptRel })}\n`,
+      );
+      if (options.provenance) {
+        writeFileSync(
+          path.join(attemptDir, 'product-provenance.json'),
+          `${JSON.stringify(options.provenance)}\n`,
+        );
+      }
+      if (options.noRerunFile) {
+        writeFileSync(
+          path.join(dir, 'artifacts', options.noRerunFile.name),
+          options.noRerunFile.content,
+        );
+      }
+      const detDir = path.join(dir, 'artifacts', 'deterministic-checks', 'CHECKLIST.md');
+      mkdirSync(detDir, { recursive: true });
+      const localLogRel = 'artifacts/deterministic-checks/CHECKLIST.md/10-ci-local.log';
+      writeFileSync(path.join(dir, localLogRel), localLogText);
+      writeFileSync(
+        path.join(detDir, '10.json'),
+        `${JSON.stringify({
+          schemaVersion: 1,
+          checklist: 'CHECKLIST.md',
+          stepNumber: 10,
+          reference: 'ci.local_check',
+          command: 'yarn ci:local',
+          status: 'passed',
+          exitCode: 0,
+          startedAt: '2026-11-28T13:00:00.000Z',
+          finishedAt: '2026-11-28T13:05:00.000Z',
+          logPath: localLogRel,
+          logHash: createHash('sha256').update(localLogText).digest('hex'),
+        })}\n`,
+      );
+      if (options.includeSupersedingReviewFixReceipt) {
+        const rfDir = path.join(dir, 'artifacts', 'deterministic-checks', 'REVIEW-FIX.md');
+        mkdirSync(rfDir, { recursive: true });
+        const rfLogText =
+          '\n[ci-local] summary steps=12 ok=12 failed=0 total_ms=15000 total=15.0s\n';
+        const rfLogRel = 'artifacts/deterministic-checks/REVIEW-FIX.md/4-review-fix.log';
+        writeFileSync(path.join(dir, rfLogRel), rfLogText);
+        writeFileSync(
+          path.join(rfDir, '4.json'),
+          `${JSON.stringify({
+            schemaVersion: 1,
+            checklist: 'REVIEW-FIX.md',
+            stepNumber: 4,
+            reference: 'ci.local_check',
+            command: 'yarn ci:local',
+            status: 'passed',
+            exitCode: 0,
+            startedAt: '2026-11-28T15:00:00.000Z',
+            finishedAt: '2026-11-28T15:05:00.000Z',
+            logPath: rfLogRel,
+            logHash: createHash('sha256').update(rfLogText).digest('hex'),
+          })}\n`,
+        );
+      }
+      if (options.includeExtraReceipt) {
+        const extraLogRel = 'artifacts/deterministic-checks/CHECKLIST.md/11-ci-extra.log';
+        writeFileSync(path.join(dir, extraLogRel), extraLogText);
+        writeFileSync(
+          path.join(detDir, '11.json'),
+          `${JSON.stringify({
+            schemaVersion: 1,
+            checklist: 'CHECKLIST.md',
+            stepNumber: 11,
+            reference: 'ci.extra_check',
+            command: 'yarn ci:extra',
+            status: 'passed',
+            exitCode: 0,
+            logPath: extraLogRel,
+            logHash: createHash('sha256').update(extraLogText).digest('hex'),
+          })}\n`,
+        );
+      }
+      if (options.prDescription) {
+        writeFileSync(path.join(dir, 'artifacts', 'pr-description.md'), options.prDescription);
+      }
+      return dir;
+    };
+
+    const staleAndDriftDir = makeGuardCase('stale-and-drift', {
+      provenance: { schemaVersion: 1, git_ref: olderSha, dirty: false },
+      includeExtraReceipt: true,
+      prDescription:
+        '# PR\n\n- Deterministic checks (`yarn ci:local`): 10/10 passed\n' +
+        '- `yarn ci:local` — 8/8 passed\n' +
+        '| `yarn ci:local` | 9/9 passed |\n' +
+        '- `yarn ci:extra`: 3/4 passed\n',
+    });
+    const stalePlainRerunMdDir = makeGuardCase('stale-plain-rerun-md', {
+      provenance: { schemaVersion: 1, git_ref: olderSha, dirty: false },
+      noRerunFile: {
+        name: 'no-rerun.md',
+        content: 'Please rerun this recipe.\n',
+      },
+      prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
+    });
+    const staleContradictoryJsonDir = makeGuardCase('stale-contradictory-json', {
+      provenance: { schemaVersion: 1, git_ref: olderSha, dirty: false },
+      noRerunFile: {
+        name: 'no-rerun.json',
+        content: `${JSON.stringify({ rerun: false, decision: 'rerun', reason: 'Contradictory' })}\n`,
+      },
+      prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
+    });
+    const waivedMdDir = makeGuardCase('waived-md', {
+      provenance: { schemaVersion: 1, git_ref: olderSha, dirty: false },
+      noRerunFile: {
+        name: 'no-rerun.md',
+        content: 'decision: no-rerun\nreason: Docs-only edit after proof.\n',
+      },
+      prDescription: '# PR\n\n- `yarn ci:local` — 11/11 passed\n',
+    });
+    const supersededReceiptCleanDir = makeGuardCase('superseded-clean', {
+      provenance: { schemaVersion: 1, git_ref: headSha, dirty: false },
+      includeSupersedingReviewFixReceipt: true,
+      prDescription:
+        '# PR\n\n- Deterministic CI (`yarn ci:local`): 12/12 steps passed (`artifacts/deterministic-checks/REVIEW-FIX.md/4-review-fix.log`)\n' +
+        '- `yarn ci:local` — 12/12 passed\n',
+    });
+    const supersededReceiptStaleCountDir = makeGuardCase('superseded-stale', {
+      provenance: { schemaVersion: 1, git_ref: headSha, dirty: false },
+      includeSupersedingReviewFixReceipt: true,
+      prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
+    });
+    const staleSourceShaOppositeDecisionDir = makeGuardCase('stale-opposite-decision', {
+      provenance: { schemaVersion: 1, sourceSha: olderSha, dirty: false },
+      noRerunFile: {
+        name: 'no-rerun.json',
+        content: `${JSON.stringify({ rerun: true, reason: 'Must rerun on new head' })}\n`,
+      },
+      prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
+    });
+    const staleUnrelatedDecisionDir = makeGuardCase('stale-unrelated-decision', {
+      provenance: { schemaVersion: 1, git_ref: olderSha, dirty: false },
+      noRerunFile: {
+        name: 'no-rerun.json',
+        content: `${JSON.stringify({ note: 'unrelated object without rerun=false or reason' })}\n`,
+      },
+      prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
+    });
+    const staleNonShaGitRefDir = makeGuardCase('stale-non-sha-git-ref', {
+      provenance: {
+        schemaVersion: 1,
+        git_ref: 'feat/manual-000216-branch-name',
+        sourceSha: olderSha,
+        dirty: false,
+      },
+      noRerunFile: {
+        name: 'no-rerun.json',
+        content: `${JSON.stringify({ rerun: false, reason: '   ' })}\n`,
+      },
+      prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
+    });
+    const waivedJsonDir = makeGuardCase('waived-json', {
+      provenance: { schemaVersion: 1, git_ref: olderSha, dirty: false },
+      noRerunFile: {
+        name: 'no-rerun.json',
+        content: `${JSON.stringify({ rerun: false, reason: 'Docs-only edit after proof' })}\n`,
+      },
+      prDescription: '# PR\n\n- `yarn ci:local`: 11/11 passed\n',
+    });
+    const cleanMixedMultiReceiptDir = makeGuardCase('clean-mixed-multi', {
+      provenance: { schemaVersion: 1, git_ref: headSha, dirty: false },
+      includeExtraReceipt: true,
+      prDescription:
+        [
+          '# PR',
+          '',
+          '- `yarn ci:local`: 11/11, 3/3 tests passed',
+          '- `yarn ci:local` (11/28): 11/11 passed (21/21 unit tests)',
+          '- Ran `yarn ci:local` on 11/28: 11/11 steps passed (tests: 3/3)',
+          '- Deterministic checks: 4/4 passed',
+          '- `yarn ci:extra`: 4/4 passed',
+          '| `yarn ci:local` | 11/11 passed | 3/3 unit tests |',
+          '',
+          '```json',
+          '{"example": "yarn ci:local 10/10 inside fenced code is ignored"}',
+          '```',
+        ].join('\n') + '\n',
+    });
+
+    // Fast in-process evaluation of all guard cases (avoids per-case Node startup overhead).
+    const { evaluateArtifactContractGuards } = await import(pathToFileURL(checker).href);
+    const staleIssues = evaluateArtifactContractGuards(staleAndDriftDir, { headSha });
+    assert.ok(
+      staleIssues.some((msg) => /stale evidence provenance.*git_ref=/i.test(msg)),
+      staleIssues.join('\n'),
+    );
+    assert.ok(staleIssues.some((msg) => /cites 10\/10.*recorded 11\/11/.test(msg)));
+    assert.ok(staleIssues.some((msg) => /cites 8\/8.*recorded 11\/11/.test(msg)));
+    assert.ok(staleIssues.some((msg) => /cites 9\/9.*recorded 11\/11/.test(msg)));
+    assert.ok(staleIssues.some((msg) => /cites 3\/4 for ci\.extra_check.*recorded 4\/4/.test(msg)));
+
+    assert.ok(
+      evaluateArtifactContractGuards(stalePlainRerunMdDir, { headSha }).some((msg) =>
+        /stale evidence provenance/i.test(msg),
+      ),
+      'plain-text rerun instruction in no-rerun.md must not waive stale SHA',
+    );
+    assert.ok(
+      evaluateArtifactContractGuards(staleContradictoryJsonDir, { headSha }).some((msg) =>
+        /stale evidence provenance/i.test(msg),
+      ),
+      'contradictory rerun=false + decision=rerun must not waive stale SHA',
+    );
+    assert.deepEqual(
+      evaluateArtifactContractGuards(waivedMdDir, { headSha }),
+      [],
+      'explicit markdown decision: no-rerun + reason must waive stale SHA and accept em-dash count',
+    );
+    assert.deepEqual(
+      evaluateArtifactContractGuards(supersededReceiptCleanDir, { headSha }),
+      [],
+      'superseding REVIEW-FIX 12/12 receipt must not conflict with older 11/11 CHECKLIST receipt',
+    );
+    assert.ok(
+      evaluateArtifactContractGuards(supersededReceiptStaleCountDir, { headSha }).some((msg) =>
+        /cites 11\/11.*4-review-fix\.log recorded 12\/12/.test(msg),
+      ),
+      'stale 11/11 count must fail against authoritative 12/12 REVIEW-FIX receipt',
+    );
+
+    const oppositeIssues = evaluateArtifactContractGuards(staleSourceShaOppositeDecisionDir, {
+      headSha,
+    });
+    assert.ok(
+      oppositeIssues.some((msg) => /stale evidence provenance.*sourceSha=/i.test(msg)),
+      'opposite {"rerun":true} must not waive stale SHA',
+    );
+
+    const unrelatedIssues = evaluateArtifactContractGuards(staleUnrelatedDecisionDir, { headSha });
+    assert.ok(
+      unrelatedIssues.some((msg) => /stale evidence provenance.*git_ref=/i.test(msg)),
+      'unrelated JSON object must not waive stale SHA',
+    );
+
+    const nonShaGitRefIssues = evaluateArtifactContractGuards(staleNonShaGitRefDir, { headSha });
+    assert.ok(
+      nonShaGitRefIssues.some((msg) => /stale evidence provenance.*sourceSha=/i.test(msg)),
+      'non-SHA git_ref must still check stale sourceSha and empty-reason JSON must not waive',
+    );
+
+    assert.deepEqual(
+      evaluateArtifactContractGuards(waivedJsonDir, { headSha }),
+      [],
+      'affirmative no-rerun.json with reason must waive stale SHA',
+    );
+    assert.deepEqual(
+      evaluateArtifactContractGuards(cleanMixedMultiReceiptDir, { headSha }),
+      [],
+      'clean mixed-count multi-receipt PR description must pass',
+    );
+
+    // End-to-end CLI verification through both delegated entrypoints in parallel.
+    const outsideTaskDir = path.join(outsideRepo, 'task-outside');
+    const outsideAttemptDir = path.join(outsideTaskDir, 'artifacts', 'recipe-runs', 'attempt-1');
+    mkdirSync(outsideAttemptDir, { recursive: true });
+    writeFileSync(path.join(outsideTaskDir, 'artifacts', 'recipe.json'), `${JSON.stringify(recipe)}\n`);
+    writeFileSync(path.join(outsideAttemptDir, 'recipe.json'), `${JSON.stringify(recipe)}\n`);
+    writeFileSync(
+      path.join(outsideAttemptDir, 'recipe-resolution.json'),
+      `${JSON.stringify({ schema_version: 1, root: { ref: 'task', digest }, dependencies: [], edges: [] })}\n`,
+    );
+    writeFileSync(
+      path.join(outsideAttemptDir, 'artifact-manifest.json'),
+      `${JSON.stringify({ version: 1, runStatus: 'pass', artifacts: [] })}\n`,
+    );
+    writeFileSync(
+      path.join(outsideAttemptDir, 'summary.json'),
+      `${JSON.stringify({ status: 'pass', total: 1, passed: 1, failed: 0, cause_counts: { subject: 0, harness: 0, environment: 0, unknown: 0 } })}\n`,
+    );
+    writeFileSync(path.join(outsideAttemptDir, 'trace.json'), '[{"nodeId":"done","action":"end","ok":true}]\n');
+    writeFileSync(
+      path.join(outsideTaskDir, 'artifacts', 'latest-valid-recipe-run.json'),
+      `${JSON.stringify({ version: 1, relativeArtifactRoot: 'recipe-runs/attempt-1' })}\n`,
+    );
+    writeFileSync(
+      path.join(outsideAttemptDir, 'product-provenance.json'),
+      `${JSON.stringify({ schemaVersion: 1, git_ref: olderSha, dirty: false })}\n`,
+    );
+    const [qualityDelegateFail, skillsDelegateClean, outsideRepoSkip] = await Promise.all([
+      runCheckerAsync(syncedCheckers[1], staleAndDriftDir),
+      runCheckerAsync(syncedCheckers[2], cleanMixedMultiReceiptDir),
+      runCheckerAsync(syncedCheckers[0], outsideTaskDir),
+    ]);
+    assert.equal(
+      qualityDelegateFail.status,
+      1,
+      `${syncedCheckers[1]} must reject stale SHA and count drift`,
+    );
+    assert.match(qualityDelegateFail.stderr, /stale evidence provenance.*git_ref=/i);
+    assert.match(qualityDelegateFail.stderr, /cites 10\/10.*recorded 11\/11/);
+    assert.equal(
+      skillsDelegateClean.status,
+      0,
+      `${syncedCheckers[2]} must pass clean mixed-count multi-receipt run: ${skillsDelegateClean.stderr}`,
+    );
+    assert.equal(
+      outsideRepoSkip.status,
+      0,
+      `taskDir outside any git checkout must not borrow process.cwd() HEAD: ${outsideRepoSkip.stderr}`,
+    );
+
+    console.log(
+      `stale-SHA & count-drift guard cases: ${(performance.now() - guardsStarted).toFixed(1)} ms`,
+    );
+  } finally {
+    rmSync(guardRepo, { recursive: true, force: true });
+    rmSync(outsideRepo, { recursive: true, force: true });
+  }
+  process.stdout.write('agent-runtime artifact contract tests: ok\n');
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

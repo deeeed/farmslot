@@ -1,0 +1,1 @@
+- Fail fast in `check-task-artifact-contract.mjs` when selected recipe `product-provenance.json` records a `git_ref`/`sourceSha` that does not match `HEAD` without an explicit no-rerun decision, or when `pr-description.md` cites deterministic check counts that contradict the selected deterministic-check receipt log.

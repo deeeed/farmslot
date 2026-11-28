@@ -27,5 +27,11 @@ export {
   selectedRecipeClaims,
   validateRecordedEvidencePackage,
 } from './package.js';
+export {
+  REQUIRED_RECIPE_V1_PACKAGE_FILES,
+  resolveRecipePackageRoot,
+  resolveRecipePackageRoots,
+  type ResolveRecipePackageRootsOptions,
+} from './package-roots.js';
 export { planRecipeEvidence } from './plan.js';
 export type { RecordedEvidencePackageInput } from '@farmslot/protocol';
