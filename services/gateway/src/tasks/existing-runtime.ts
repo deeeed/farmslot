@@ -70,6 +70,11 @@ export async function initializeAuthoredTaskOnSlot(
   run: AuthoredTaskContext,
   ownerRun?: Run,
 ): Promise<void> {
+  if (ownerRun?.skillsSourceOverride) {
+    throw new Error(
+      'skillsSourceOverride cannot be combined with an authored or retained taskFile: authored tasks skip write-task and cannot stamp per-run Skills override provenance into both handoff records.',
+    );
+  }
   const project = await loadProjectVars(run.project);
   const retained = existsSync(
     path.join(path.dirname(run.taskFile), 'artifacts/harness-provenance.json'),

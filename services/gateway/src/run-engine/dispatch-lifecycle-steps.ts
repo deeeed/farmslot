@@ -14,6 +14,7 @@ import { claimSlotStatusIf, nextSlotEpoch, readSlotRow } from '../core/state.js'
 import { shellQuote } from '../core/tmux.js';
 import { prepareBlindTrialGit } from '../evals/blind-trial.js';
 import { usesEvalTrialCapsule } from '../evals/trial-policy.js';
+import { toPortableSkillsSourceOverride } from '../host-services/skills-source-override.js';
 import { dispatchExecute, nudgeDispatch, warmSessionHandoffDispatch } from '../methods/dispatch.js';
 import {
   PARENT_HOLD_CLAIM_FIELDS,
@@ -416,6 +417,9 @@ export async function executePrepareStep(
     ...(current.prepareProfile ? { prepareProfile: current.prepareProfile } : {}),
     ...(current.startRef ? { startRef: current.startRef.requestedRef } : {}),
     ...(stackBaseRef ? { stackBase: stackBaseRef } : {}),
+    ...(current.skillsSourceOverride
+      ? { skillsSourceOverride: toPortableSkillsSourceOverride(current.skillsSourceOverride) }
+      : {}),
   };
 
   // skipPrepare is the pure binary "run no preparation at all" — the operator
@@ -566,6 +570,9 @@ export async function executePrepareStep(
       prepareController.signal,
       {
         requireRunOwnership: true,
+        ...(current.skillsSourceOverride
+          ? { resolvedSkillsOverride: current.skillsSourceOverride }
+          : {}),
         ...(pinned ? { pinned: true } : {}),
         ...(warmRecovery ? { stripClean: true } : {}),
         ...(isPrepareReplay ||

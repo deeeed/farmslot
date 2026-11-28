@@ -485,6 +485,8 @@ export interface RunCreateCliOptions {
   app?: string;
   domain?: string;
   executionTemplate?: string;
+  skillsSourceOverride?: string;
+  skillsRef?: string;
   familyId?: string;
   parentRunId?: string;
   familyRootTicketOrPr?: string;
@@ -722,6 +724,8 @@ export function buildRunCreateParams(opts: RunCreateCliOptions): Record<string, 
     ...(opts.domain ? { domain: opts.domain } : {}),
     ...(opts.taskNote?.trim() ? { taskNote: opts.taskNote.trim() } : {}),
     ...(opts.executionTemplate ? { executionTemplateId: opts.executionTemplate } : {}),
+    ...(opts.skillsSourceOverride ? { skillsSourceOverride: opts.skillsSourceOverride } : {}),
+    ...(opts.skillsRef ? { skillsRef: opts.skillsRef } : {}),
     familyId: opts.familyId || undefined,
     parentRunId: opts.parentRunId || undefined,
     familyRootTicketOrPr: opts.familyRootTicketOrPr || undefined,
@@ -1557,6 +1561,14 @@ export function registerRunCommand(program: Command): void {
     .option(
       '--execution-template <id>',
       'Exact execution-template catalog id (inspect with `farmslot execution-template options`)',
+    )
+    .option(
+      '--skills-source-override <path>',
+      'Local read-only Skills checkout/worktree path for per-run eval/comparison isolation',
+    )
+    .option(
+      '--skills-ref <ref>',
+      'Local Skills git ref for per-run eval/comparison isolation without mutating METAMASK_SKILLS_DIR',
     )
     .option('--family-id <id>', 'Run family id for comparison/follow-up lineage')
     .option('--parent-run-id <id>', 'Parent run id for explicit lineage')

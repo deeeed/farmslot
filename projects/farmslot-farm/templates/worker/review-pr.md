@@ -75,7 +75,7 @@ proof only. Missing evidence is a finding or marked unverified.
 
 ### Static + domain review (17–20)
 
-- [ ] **17. Farmslot antipatterns** — scan diff against `{{review_quality_path}}` table (swallowed exceptions, UI injection, protocol duplication, script hardcoding).
+- [ ] **17. Farmslot antipatterns** — scan diff against `{{review_quality_path}}` canonical FSR rules (`FSR-01`..`FSR-13`: single shared owner, authoritative facts, guarded cleanup, `<15s` subprocess/FSEvents timeout floor and no bare `Date.now() + 500` deadlines in parallel tests, fail-closed native-owner/package-hash bindings, synced multi-copy script parity, swallowed exceptions, UI injection, protocol duplication).
 - [ ] **18. Fix quality** [standard+full] [OPTIONAL: light tier] — minimal correct fix? tests assert right behavior? brittle mocks/import-time constants?
 - [ ] **19. Validate concerns before flagging** [standard+full] [OPTIONAL: light tier] — trace source paths and recorded evidence; mark runtime claims without proof unverified. No speculative noise.
 - [ ] **20. Publication hygiene** — broken screenshot URLs, local paths in PR body, missing `evidence-manifest.json` when visual ACs claimed.

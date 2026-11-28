@@ -43,6 +43,12 @@ import {
   mapLifecycleAndPhase,
 } from '../fleet/state.js';
 import {
+  assertSkillsOverrideDisjointFromSlotRepo,
+  assertSkillsOverrideSlotHostCompatible,
+  localSkillsOverrideAllowedSlots,
+  verifyResolvedSkillsSourceOverride,
+} from '../host-services/skills-source-override.js';
+import {
   capturePressureAdmissionDecisionsLightweight,
   collectBranchAffinityNudgeCandidates,
   consumedPressureAdmissionRef,
@@ -142,7 +148,7 @@ import {
 } from '../sources/runtime.js';
 import {
   projectUsesExecutionTemplateCatalog,
-  resolveConfiguredExecutionTemplateForSlot,
+  resolveConfiguredExecutionTemplateForRunSlot,
 } from '../tasks/execution-template-catalog.js';
 import { precheckTaskDirCollision } from '../tasks/writer.js';
 
@@ -530,40 +536,51 @@ async function claimAdmittedSlot(
 ): Promise<void> {
   const run = getRun(runId);
   if (!run) throw new Error(`Run not found while claiming slot: ${runId}`);
-  if (run.nativeProfile) assertNativeProfileSlot(run.nativeProfile, await loadSlotVars(slotId));
+  let slotVars: Awaited<ReturnType<typeof loadSlotVars>> | undefined;
+  if (run.nativeProfile || run.skillsSourceOverride) {
+    slotVars = await loadSlotVars(slotId);
+  }
+  if (run.nativeProfile) assertNativeProfileSlot(run.nativeProfile, slotVars!);
+  if (run.skillsSourceOverride) {
+    assertSkillsOverrideSlotHostCompatible(slotVars!, run.skillsSourceOverride);
+    await assertSkillsOverrideDisjointFromSlotRepo(slotVars!.remoteRepo, run.skillsSourceOverride);
+    await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
+  }
   if (opts?.takeoverLiveOwner || opts?.reserveOnly) assertNativeSlotReplacementOwner(slotId, runId);
   let selectedExecutionTemplate:
     | import('@farmslot/protocol').ExecutionTemplateReference
     | undefined;
   const projectConfig = await loadProjectConfig(run.project);
   if (projectConfig?.executionTemplates) {
-    const [projectVars, slotVars] = await Promise.all([
+    const [projectVars, resolvedSlotVars] = await Promise.all([
       loadProjectVars(run.project),
-      loadSlotVars(slotId),
+      slotVars ? Promise.resolve(slotVars) : loadSlotVars(slotId),
     ]);
     if (!projectUsesExecutionTemplateCatalog(projectVars)) {
       throw new Error(
         `Project "${run.project}" exposes execution-template capability but raw project configuration is missing execution_templates.`,
       );
     }
-    if (!run.mode) {
-      throw new Error('Configured execution-template selection requires an explicit run mode.');
-    }
-    const selected = await resolveConfiguredExecutionTemplateForSlot(projectVars, {
-      flow: run.flowType,
-      candidateTemplate: run.engineState?.evalExperiment?.candidateTemplate,
-      platform: slotVars.platform,
-      runMode: run.mode,
-      ...(run.domain ? { explicitDomain: run.domain } : {}),
-      ...(slotVars.domain ? { slotDomain: slotVars.domain } : {}),
-      ...(run.executionTemplateId ? { explicitId: run.executionTemplateId } : {}),
-    });
+    const selected = await resolveConfiguredExecutionTemplateForRunSlot(
+      projectVars,
+      resolvedSlotVars,
+      {
+        flowType: run.flowType,
+        mode: run.mode,
+        domain: run.domain,
+        executionTemplateId: run.executionTemplateId,
+        candidateTemplate: run.engineState?.evalExperiment?.candidateTemplate,
+        skillsSourceOverride: run.skillsSourceOverride,
+      },
+    );
     selectedExecutionTemplate = selected.reference;
     if (
       run.executionTemplate &&
       (run.executionTemplate.id !== selected.reference.id ||
         run.executionTemplate.sourceId !== selected.reference.sourceId ||
-        run.executionTemplate.sha256 !== selected.reference.sha256)
+        run.executionTemplate.sha256 !== selected.reference.sha256 ||
+        run.executionTemplate.skillsSourceOverride?.digest !==
+          selected.reference.skillsSourceOverride?.digest)
     ) {
       throw new Error(
         `Execution template changed before slot claim: expected ${run.executionTemplate.id} from ${run.executionTemplate.sourceId} at ${run.executionTemplate.sha256}, got ${selected.reference.id} from ${selected.reference.sourceId} at ${selected.reference.sha256}. Dispatch the run again.`,
@@ -1506,6 +1523,26 @@ async function findSlotAttempt(
       throw new Error('Selected slot does not belong to the native profile execution node');
     run = updateRun(runId, { allowedSlots });
     await persistRunNow(run, 'native profile slot eligibility');
+  }
+  if (run.skillsSourceOverride) {
+    const { hasProjectSlots, localSlotIds } = await localSkillsOverrideAllowedSlots(
+      run.project,
+      run.allowedSlots ?? undefined,
+    );
+    if (hasProjectSlots && localSlotIds.length === 0) {
+      throw new Error(
+        `Local skillsSourceOverride (${run.skillsSourceOverride.resolvedPath}) requires a slot on the gateway host, but project "${run.project}" has no eligible local slots.`,
+      );
+    }
+    if (run.slotId && hasProjectSlots && !localSlotIds.includes(run.slotId)) {
+      throw new Error(
+        `Local skillsSourceOverride (${run.skillsSourceOverride.resolvedPath}) cannot be applied to remote slot "${run.slotId}": local Skills overrides require a slot on the gateway host.`,
+      );
+    }
+    if (localSlotIds.length > 0) {
+      run = updateRun(runId, { allowedSlots: localSlotIds });
+      await persistRunNow(run, 'local skills override slot eligibility');
+    }
   }
   const {
     broadcastFn,

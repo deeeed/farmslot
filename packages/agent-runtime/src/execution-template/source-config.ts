@@ -43,7 +43,15 @@ export interface ExecutionTemplateGitResult {
 export type ExecutionTemplateGitRunner = (args: string[]) => Promise<ExecutionTemplateGitResult>;
 type SourceWalk<T> = Generator<string[], T, ExecutionTemplateGitResult>;
 
-function runSourceWalk<T>(walk: SourceWalk<T>): T {
+export const ISOLATED_GIT_ENV: Record<string, string> = {
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_ATTR_NOSYSTEM: '1',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_PAGER: 'cat',
+};
+
+function runSourceWalk<T>(walk: SourceWalk<T>, isolateEnv = false): T {
   let step = walk.next();
   while (!step.done) {
     let result: ExecutionTemplateGitResult;
@@ -51,6 +59,7 @@ function runSourceWalk<T>(walk: SourceWalk<T>): T {
       result = spawnSync('git', step.value, {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
+        ...(isolateEnv ? { env: { ...process.env, ...ISOLATED_GIT_ENV } } : {}),
       });
     } catch (error) {
       step = walk.throw(error);
@@ -77,14 +86,77 @@ async function runSourceWalkAsync<T>(
   }
   return step.value;
 }
-function* sourceRevision(root: string): SourceWalk<string | undefined> {
-  const result = yield ['-C', root, 'rev-parse', 'HEAD'];
+export const HARDENED_GIT_ARGS = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'core.pager=cat',
+  '-c',
+  'core.sshCommand=/bin/false',
+  '-c',
+  'core.askPass=/bin/false',
+  '-c',
+  'core.editor=/bin/false',
+  '-c',
+  'credential.helper=',
+  '-c',
+  'diff.external=',
+  '--no-optional-locks',
+] as const;
+
+export function parseNeutralizingConfigArgs(stdout: string): string[] | undefined {
+  const args: string[] = [];
+  for (const key of stdout.split('\0').filter(Boolean)) {
+    if (key.includes('=')) return undefined;
+    if (/\.required$/i.test(key)) {
+      args.push('-c', `${key}=false`);
+    } else if (/\.(clean|smudge|process|textconv|command|driver|external)$/i.test(key)) {
+      args.push('-c', `${key}=`);
+    }
+  }
+  return args;
+}
+
+function* sourceRevision(root: string, hardened = false): SourceWalk<string | undefined> {
+  const result = yield [...(hardened ? HARDENED_GIT_ARGS : []), '-C', root, 'rev-parse', 'HEAD'];
   if (result.status !== 0) return undefined;
   const revision = result.stdout.trim();
   return /^[0-9a-f]{40}$/i.test(revision) ? revision : undefined;
 }
-function* sourceDirty(root: string): SourceWalk<boolean | undefined> {
-  const result = yield ['-C', root, 'status', '--porcelain', '--', '.'];
+function* sourceDirty(root: string, hardened = false): SourceWalk<boolean | undefined> {
+  if (!hardened) {
+    const result = yield ['-C', root, 'status', '--porcelain', '--', '.'];
+    if (result.status !== 0) return undefined;
+    return result.stdout.trim().length > 0;
+  }
+  const configProbe = yield [
+    ...HARDENED_GIT_ARGS,
+    '-C',
+    root,
+    'config',
+    '--includes',
+    '--null',
+    '--name-only',
+    '--get-regexp',
+    '^(filter|diff|merge)\\.',
+  ];
+  if (configProbe.status !== 0 && configProbe.status !== 1) return undefined;
+  const neutralArgs =
+    configProbe.status === 0 ? parseNeutralizingConfigArgs(configProbe.stdout) : [];
+  if (!neutralArgs) return undefined;
+  const result = yield [
+    ...HARDENED_GIT_ARGS,
+    ...neutralArgs,
+    '-C',
+    root,
+    'status',
+    '--porcelain',
+    '--ignore-submodules=all',
+    '--',
+    '.',
+  ];
   if (result.status !== 0) return undefined;
   return result.stdout.trim().length > 0;
 }
@@ -107,6 +179,18 @@ export function executionTemplateSourceDirtyAsync(
   return runSourceWalkAsync(sourceDirty(root), git);
 }
 
+function hasActiveSkillsOverrideForEnvSource(
+  source: ConfiguredExecutionTemplateSource,
+  options: ResolveConfiguredExecutionTemplateSourcesOptions,
+): boolean {
+  const env = options.env ?? process.env;
+  return Boolean(
+    source.root.env === 'METAMASK_SKILLS_DIR' &&
+    env.FARMSLOT_SKILLS_SOURCE_OVERRIDE?.trim() &&
+    env.METAMASK_SKILLS_DIR?.trim(),
+  );
+}
+
 function configuredRoot(
   source: ConfiguredExecutionTemplateSource,
   options: ResolveConfiguredExecutionTemplateSourcesOptions,
@@ -121,7 +205,9 @@ function configuredRoot(
     };
   }
   if (typeof source.root.env === 'string') {
-    if (options.resolveSourceBinding) return { reason: 'invalid-root' };
+    if (options.resolveSourceBinding && !hasActiveSkillsOverrideForEnvSource(source, options)) {
+      return { reason: 'invalid-root' };
+    }
     const value = (options.env ?? process.env)[source.root.env]?.trim();
     if (!value) return { reason: 'missing-environment' };
     if (!path.isAbsolute(value)) return { reason: 'invalid-root' };
@@ -140,7 +226,8 @@ export function resolveConfiguredExecutionTemplateSources(
   config: ProjectExecutionTemplatesConfig | undefined,
   options: ResolveConfiguredExecutionTemplateSourcesOptions,
 ): ResolvedExecutionTemplateSources {
-  return runSourceWalk(configuredSources(config, options));
+  const isolateEnv = Boolean((options.env ?? process.env).FARMSLOT_SKILLS_SOURCE_OVERRIDE?.trim());
+  return runSourceWalk(configuredSources(config, options), isolateEnv);
 }
 
 /** The same ordered source resolution, with git supplied by the async host driver. */
@@ -163,7 +250,7 @@ function* configuredSources(
     : readBundledExecutionTemplateCatalog(options.catalogRoot ?? options.projectPackRoot);
 
   for (const source of config?.sources ?? []) {
-    if (bundled && source.root.env) {
+    if (bundled && source.root.env && !hasActiveSkillsOverrideForEnvSource(source, options)) {
       const selected = bundledExecutionTemplateSource(source, bundled);
       if ('reason' in selected) unavailable.push(selected);
       else resolved.push(selected);
@@ -201,8 +288,9 @@ function* configuredSources(
       unavailable.push({ id: source.id, reason: 'invalid-root' });
       continue;
     }
-    const revision = yield* sourceRevision(canonicalScanPath);
-    const dirty = yield* sourceDirty(canonicalScanPath);
+    const hardened = hasActiveSkillsOverrideForEnvSource(source, options);
+    const revision = yield* sourceRevision(canonicalScanPath, hardened);
+    const dirty = yield* sourceDirty(canonicalScanPath, hardened);
 
     resolved.push({
       id: source.id,

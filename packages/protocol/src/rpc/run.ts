@@ -128,6 +128,13 @@ export interface RunCreateParams {
   taskTemplate?: import('../contracts/index.js').TaskTemplateSelection;
   /** Exact shared-catalog template id. Valid only for configured projects. */
   executionTemplateId?: string;
+  /**
+   * Optional per-run local Skills checkout/worktree path or structured `{ path?, ref? }`
+   * override for comparison / eval isolation without mutating `METAMASK_SKILLS_DIR`.
+   */
+  skillsSourceOverride?: string | import('../contracts/execution-templates.js').SkillsSourceOverride;
+  /** Optional local Skills git ref shorthand (mutually validated with `skillsSourceOverride.ref`). */
+  skillsRef?: string;
   /** Static-review machine selection, mutually exclusive with slot placement. */
   reviewWorkspaceTarget?: import('../contracts/review-workspace.js').ReviewWorkspaceTarget;
   slotId?: string;

@@ -45,6 +45,15 @@ import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmu
 import { farmCommandRootsForSlot } from '../../fleet/farm-paths.js';
 import { excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { waitForSlotGitIndex } from '../../host-services/parked-work.js';
+import {
+  assertSkillsOverrideDisjointFromSlotRepo,
+  assertSkillsOverrideSlotHostCompatible,
+  normalizeSkillsSourceOverrideInput,
+  resolveSkillsSourceOverride,
+  type RunSkillsSourceOverride,
+  skillsOverrideEnv,
+  verifyResolvedSkillsSourceOverride,
+} from '../../host-services/skills-source-override.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import {
   assertNoOperatorCollision,
@@ -205,8 +214,21 @@ export async function slotPrepare(
   const run = [params.runId, params.bindRunId]
     .map((id) => (id ? getRun(id) : undefined))
     .find((found) => found !== undefined);
+  const explicitCallerSkillsOverride =
+    params.skillsSourceOverride !== undefined || params.skillsRef !== undefined;
+  const boundSkillsOverride = opts?.resolvedSkillsOverride ?? run?.skillsSourceOverride;
   const forRun = withRunPrepareContext(params, run);
-  return withSlotSources(params.slotId, () => slotPrepareWithSources(forRun, emit, signal, opts));
+  // Do not spread `opts`: callers pass live getters such as `get blindRepoKey()`.
+  return withSlotSources(params.slotId, () =>
+    slotPrepareWithSources(
+      forRun,
+      emit,
+      signal,
+      opts,
+      explicitCallerSkillsOverride,
+      boundSkillsOverride,
+    ),
+  );
 }
 
 async function slotPrepareWithSources(
@@ -214,6 +236,8 @@ async function slotPrepareWithSources(
   emit: EventEmitter,
   signal?: AbortSignal,
   opts?: SlotPrepareInternalOptions,
+  explicitCallerSkillsOverride = false,
+  boundSkillsOverride?: RunSkillsSourceOverride,
 ): Promise<SlotPrepareResult> {
   if (activePrepareSlots.has(params.slotId)) {
     throw new Error(`Slot ${params.slotId} is already preparing`);
@@ -306,6 +330,45 @@ async function slotPrepareWithSources(
           undefined,
         );
     }
+    // Validate any per-run or direct Skills override before acquiring the sentinel
+    // or retiring an existing native worker so a refusal has zero replacement side effects.
+    const effectiveBoundSkillsOverride = boundSkillsOverride ?? opts?.resolvedSkillsOverride;
+    let resolvedSkillsOverride: RunSkillsSourceOverride | undefined;
+    if (effectiveBoundSkillsOverride && !explicitCallerSkillsOverride) {
+      assertSkillsOverrideSlotHostCompatible(vars, effectiveBoundSkillsOverride);
+      await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, effectiveBoundSkillsOverride);
+      resolvedSkillsOverride = await verifyResolvedSkillsSourceOverride(
+        effectiveBoundSkillsOverride,
+      );
+    } else {
+      const skillsOverrideInput = normalizeSkillsSourceOverrideInput(params);
+      if (skillsOverrideInput) {
+        assertSkillsOverrideSlotHostCompatible(vars, {
+          resolvedPath:
+            skillsOverrideInput.path ?? skillsOverrideInput.ref ?? 'local-skills-override',
+        });
+        if (skillsOverrideInput.path) {
+          await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, {
+            resolvedPath: skillsOverrideInput.path,
+          });
+        }
+        resolvedSkillsOverride = await resolveSkillsSourceOverride(skillsOverrideInput, {
+          baseSkillsDir: vars.machineEnv?.METAMASK_SKILLS_DIR,
+        });
+        assertSkillsOverrideSlotHostCompatible(vars, resolvedSkillsOverride);
+        await assertSkillsOverrideDisjointFromSlotRepo(vars.remoteRepo, resolvedSkillsOverride);
+        if (
+          effectiveBoundSkillsOverride &&
+          (resolvedSkillsOverride.resolvedSha !== effectiveBoundSkillsOverride.resolvedSha ||
+            resolvedSkillsOverride.dirty !== effectiveBoundSkillsOverride.dirty ||
+            resolvedSkillsOverride.digest !== effectiveBoundSkillsOverride.digest)
+        ) {
+          throw new Error(
+            `Explicit slot.prepare Skills override (${resolvedSkillsOverride.resolvedSha}, digest ${resolvedSkillsOverride.digest}) does not match run binding (${effectiveBoundSkillsOverride.resolvedSha}, digest ${effectiveBoundSkillsOverride.digest}); refusing fail-closed.`,
+          );
+        }
+      }
+    }
     if (vars.slotEnabled) {
       const prerequisites = await checkProjectPrerequisites(
         vars,
@@ -323,7 +386,7 @@ async function slotPrepareWithSources(
     await retireNativeWorkersForSlot(params.slotId, params.runId);
     const result = await slotPrepareInner(
       params,
-      { vars, projectVars, selectedApp },
+      { vars, projectVars, selectedApp, resolvedSkillsOverride },
       stream,
       prepareSignal,
       opts,
@@ -376,6 +439,7 @@ interface PrepareProjectContext {
   vars: SlotVars;
   projectVars?: ProjectVars;
   selectedApp: string;
+  resolvedSkillsOverride?: RunSkillsSourceOverride;
 }
 
 async function slotPrepareInner(
@@ -446,8 +510,15 @@ async function slotPrepareInner(
   let lockfilesRewritten: string[] = [];
   const runtimeDir = projectVars?.runtimeDir || '.agent';
   const effectiveDomain = resolveEffectiveDomain(params.domain, vars.domain);
+  const skillsEnv = context.resolvedSkillsOverride
+    ? skillsOverrideEnv(context.resolvedSkillsOverride)
+    : undefined;
+  const effectiveVars: SlotVars =
+    skillsEnv && Object.keys(skillsEnv).length > 0
+      ? { ...vars, machineEnv: { ...vars.machineEnv, ...skillsEnv } }
+      : vars;
   const applyCommandEnv = (command: string) =>
-    withProjectMachineEnv(command, vars, projectJson, projectVars, effectiveDomain);
+    withProjectMachineEnv(command, effectiveVars, projectJson, projectVars, effectiveDomain);
   const slotIsLocal = isLocal(vars.host, vars.machine);
   const prepareLogDir = slotIsLocal
     ? path.join(vars.remoteRepo, runtimeDir, 'prepare-logs')
@@ -707,7 +778,7 @@ async function slotPrepareInner(
     // current HEAD. prepareRef is the run's work branch (empty when none);
     // prepareDefaultRef lets a probe fall back to the default branch's artifact.
     {
-      vars,
+      vars: effectiveVars,
       projectJson,
       projectVars,
       runtimeDir,
@@ -785,6 +856,7 @@ async function slotPrepareInner(
         signal,
         prepareProfile: profileName(),
         nodeSupportDir: hookSupportDir,
+        ...(skillsEnv ? { env: skillsEnv } : {}),
       });
     if (projectVars) {
       await syncPrepareFixtures(vars, {

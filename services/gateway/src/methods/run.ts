@@ -98,6 +98,15 @@ import { shellQuote } from '../core/tmux.js';
 import { buildFollowUpLineage, isFollowUpFlow } from '../family-observability/context.js';
 import { findFollowUpParentRun } from '../family-observability/state.js';
 import { loadFleetStatus, loadProjectConfig } from '../fleet/state.js';
+import {
+  assertSkillsOverrideDisjointFromSlotRepo,
+  assertSkillsOverrideSlotHostCompatible,
+  localSkillsOverrideAllowedSlots,
+  normalizeSkillsSourceOverrideInput,
+  resolveSkillsSourceOverride,
+  type RunSkillsSourceOverride,
+  verifyResolvedSkillsSourceOverride,
+} from '../host-services/skills-source-override.js';
 import { readTriagePolicy } from '../intelligence/triage/policy.js';
 import { admittedFailureSnapshot } from '../intelligence/triage/snapshot.js';
 import type { MachineParkGateRestoreResult } from '../machine-parking/service.js';
@@ -229,7 +238,7 @@ import {
   withSourceCreationPlan,
   withSourcePlanning,
 } from '../sources/runtime.js';
-import { resolveConfiguredExecutionTemplateForSlot } from '../tasks/execution-template-catalog.js';
+import { resolveConfiguredExecutionTemplateForRunSlot } from '../tasks/execution-template-catalog.js';
 import { resolveWorkerTemplateSelectionForRun } from '../tasks/worker-template-options.js';
 
 import { assertAllowedSlotSelection } from './dispatch/slot-scoring.js';
@@ -396,6 +405,8 @@ export interface RunCreateInternalOptions {
   sourceCreationPins?: import('../sources/authority.js').PreparedSourcePins;
   /** Revalidate an existing provisional run without treating it as a competing dispatch. */
   replanningRunId?: string;
+  /** Carry and verify the original Skills override binding across source replans. */
+  expectedSkillsSourceOverride?: RunSkillsSourceOverride;
   prWork?: Run['prWork'];
   expectedQa?: QueuedQaExpectation;
   reviewQaContract?: import('@farmslot/protocol').ReviewQaContract;
@@ -436,7 +447,8 @@ export function assertExpectedExecutionTemplate(
     !current ||
     current.id !== expected.id ||
     current.sourceId !== expected.sourceId ||
-    current.sha256 !== expected.sha256
+    current.sha256 !== expected.sha256 ||
+    current.skillsSourceOverride?.digest !== expected.skillsSourceOverride?.digest
   ) {
     const actual = current
       ? `${current.id} from ${current.sourceId} at ${current.sha256}`
@@ -476,6 +488,7 @@ export interface RunCreationPlan {
   qaAfterReview: ReturnType<typeof captureQaAfterReview> | undefined;
   directReviewPublication: ReturnType<typeof captureDirectReviewPublication> | undefined;
   executionTemplateSnapshot: ExecutionTemplateReference | undefined;
+  skillsSourceOverride?: RunSkillsSourceOverride;
   workspaceAdmission: ReviewWorkspaceAdmission | undefined;
   staticReviewOwner: StaticReviewOwner | undefined;
 }
@@ -660,6 +673,79 @@ export async function planRunCreation(
       'Configured execution-template projects require executionTemplateId, not taskTemplate.',
     );
   }
+  const skillsOverrideInput = normalizeSkillsSourceOverrideInput(params);
+  if (params.taskFile !== undefined && skillsOverrideInput) {
+    throw new Error(
+      'skillsSourceOverride cannot be combined with a pre-authored taskFile: authored and retained tasks skip write-task and cannot stamp per-run Skills override provenance into both handoff records.',
+    );
+  }
+  let skillsSourceOverride: RunSkillsSourceOverride | undefined;
+  let loadedSlotVars: Awaited<ReturnType<typeof loadSlotVars>> | undefined;
+  if (options.expectedSkillsSourceOverride) {
+    if (!skillsOverrideInput) {
+      throw new Error(
+        'Skills source override disappeared during source revalidation; refusing replan fail-closed.',
+      );
+    }
+    skillsSourceOverride = await verifyResolvedSkillsSourceOverride(
+      options.expectedSkillsSourceOverride,
+    );
+    if (params.slotId) {
+      loadedSlotVars = await loadSlotVars(params.slotId);
+    }
+  } else if (skillsOverrideInput) {
+    let baseSkillsDir: string | undefined;
+    if (params.slotId) {
+      loadedSlotVars = await loadSlotVars(params.slotId);
+      assertSkillsOverrideSlotHostCompatible(loadedSlotVars, {
+        resolvedPath: skillsOverrideInput.path ?? loadedSlotVars.machineEnv?.METAMASK_SKILLS_DIR ?? '',
+      });
+      if (skillsOverrideInput.path) {
+        await assertSkillsOverrideDisjointFromSlotRepo(loadedSlotVars.remoteRepo, {
+          resolvedPath: skillsOverrideInput.path,
+        });
+      }
+      baseSkillsDir = loadedSlotVars.machineEnv?.METAMASK_SKILLS_DIR;
+    } else {
+      const { hasProjectSlots, localSlotIds, baseSkillsDirs } =
+        await localSkillsOverrideAllowedSlots(params.project, params.allowedSlots);
+      if (hasProjectSlots && localSlotIds.length === 0) {
+        throw new Error(
+          `Local skillsSourceOverride requires a slot on the gateway host, but project "${params.project}" has no eligible local slots.`,
+        );
+      }
+      if (!skillsOverrideInput.path) {
+        if (baseSkillsDirs.length > 1) {
+          throw new Error(
+            `Eligible local pools for project "${params.project}" configure conflicting METAMASK_SKILLS_DIR values (${baseSkillsDirs.join(', ')}); pass an explicit slotId or skillsSourceOverride.path.`,
+          );
+        }
+        baseSkillsDir = baseSkillsDirs[0];
+      }
+    }
+    skillsSourceOverride = await resolveSkillsSourceOverride(skillsOverrideInput, {
+      baseSkillsDir,
+    });
+  }
+  if (skillsSourceOverride) {
+    if (loadedSlotVars) {
+      assertSkillsOverrideSlotHostCompatible(loadedSlotVars, skillsSourceOverride);
+      await assertSkillsOverrideDisjointFromSlotRepo(
+        loadedSlotVars.remoteRepo,
+        skillsSourceOverride,
+      );
+    } else if (!params.slotId && options.expectedSkillsSourceOverride) {
+      const { hasProjectSlots, localSlotIds } = await localSkillsOverrideAllowedSlots(
+        params.project,
+        params.allowedSlots,
+      );
+      if (hasProjectSlots && localSlotIds.length === 0) {
+        throw new Error(
+          `Local skillsSourceOverride (${skillsSourceOverride.resolvedPath}) requires a slot on the gateway host, but project "${params.project}" has no eligible local slots.`,
+        );
+      }
+    }
+  }
   let executionTemplateSnapshot: Run['executionTemplate'];
   if (
     workspaceAdmission &&
@@ -676,20 +762,16 @@ export async function planRunCreation(
   if (projectConfig?.executionTemplates && params.slotId) {
     const [projectVars, slotVars] = await Promise.all([
       loadProjectVars(params.project),
-      loadSlotVars(params.slotId),
+      loadedSlotVars ? Promise.resolve(loadedSlotVars) : loadSlotVars(params.slotId),
     ]);
-    if (!params.mode) {
-      throw new Error('Configured execution-template selection requires an explicit run mode.');
-    }
     executionTemplateSnapshot = (
-      await resolveConfiguredExecutionTemplateForSlot(projectVars, {
-        flow: params.flowType,
+      await resolveConfiguredExecutionTemplateForRunSlot(projectVars, slotVars, {
+        flowType: params.flowType,
+        mode: params.mode,
+        domain: params.domain,
+        executionTemplateId: params.executionTemplateId,
         candidateTemplate: params.engineState?.evalExperiment?.candidateTemplate,
-        platform: slotVars.platform,
-        runMode: params.mode,
-        ...(params.domain ? { explicitDomain: params.domain } : {}),
-        ...(slotVars.domain ? { slotDomain: slotVars.domain } : {}),
-        ...(params.executionTemplateId ? { explicitId: params.executionTemplateId } : {}),
+        skillsSourceOverride,
       })
     ).reference;
   }
@@ -928,6 +1010,7 @@ export async function planRunCreation(
     qaAfterReview,
     directReviewPublication: directPublication,
     executionTemplateSnapshot,
+    skillsSourceOverride,
     workspaceAdmission,
     staticReviewOwner,
   };
@@ -964,6 +1047,7 @@ async function runCreateWithSources(
       reviewQa: plan.reviewQa,
       qaAfterReview: plan.qaAfterReview,
       directReviewPublication: plan.directReviewPublication,
+      ...(plan.skillsSourceOverride ? { skillsSourceOverride: plan.skillsSourceOverride } : {}),
       ...(plan.staticReviewOwner?.requester
         ? { delegatedReviewOwner: plan.staticReviewOwner.ownerId }
         : {}),

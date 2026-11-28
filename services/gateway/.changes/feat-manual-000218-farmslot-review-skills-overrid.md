@@ -1,0 +1,1 @@
+- Support per-run local Skills source overrides (`skillsSourceOverride` / `skillsRef`) on `run.create`, propagating isolated read-only checkout/snapshot bindings through `write-task` and `prepare` without mutating node-wide `METAMASK_SKILLS_DIR`, and recording resolved revision + digest provenance.

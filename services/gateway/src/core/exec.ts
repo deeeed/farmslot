@@ -90,6 +90,7 @@ export const EXEC_TIMEOUT_EXIT_CODE = 124;
 
 export interface ExecOptions {
   cwd?: string;
+  env?: Record<string, string>;
   timeout?: number;
   onOutput?: (stream: string, data: string) => void;
   onSpawn?: () => void;
@@ -249,7 +250,9 @@ function spawnLocalProcess(
     new Promise((resolve) => {
       const owner = localCommandOwner;
       const useProcessGroup = owner !== undefined || opts?.signal != null || opts?.timeout != null;
-      const env = localCommandEnvironment();
+      const env = opts?.env
+        ? { ...localCommandEnvironment(), ...opts.env }
+        : localCommandEnvironment();
       const proc = spawn(executable, argv, {
         cwd: opts?.cwd,
         env,

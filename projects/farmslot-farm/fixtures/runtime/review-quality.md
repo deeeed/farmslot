@@ -94,10 +94,10 @@ Respect the selected validation depth. A static review reads retained source, te
 
 ### FSR-09. Keep default tests fast and control time
 
-- Applies to new or changed default tests, especially sleeps, polling, retry, timeout and cleanup timing.
-- Inspect the clock and scheduler the code actually reads. Drive elapsed time with fake timers or injected time, restore them on every exit, and wait for observable completion rather than a guessed delay. Measure each changed test and default-suite duration. Tests over five seconds belong in the live tier outside default/CI; default suites stay within five minutes. Live proof of external processes uses bounded condition checks in its authorized scope and does not substitute for a timer regression test.
-- Contradicted by waiting out a production delay in a unit/CI test, a fixed sleep presented as proof that an effect finished, or fake timers that leave an asynchronous completion path untested.
-- Failure: review of [#1708](https://github.com/deeeed/farmslot/pull/1708) caught a fixed-sleep proof; F382 imports the standing real-timer prohibition after repeated slow and flaky tests.
+- Applies to new or changed default tests, especially sleeps, polling, retry, timeout, subprocess, FSEvents and cleanup timing.
+- Inspect the clock and scheduler the code actually reads. Drive elapsed time with fake timers or injected time, restore them on every exit, and wait for observable completion rather than a guessed delay. Measure each changed test and default-suite duration. Tests over five seconds belong in the live tier outside default/CI; default suites stay within five minutes. Live proof of external processes uses bounded condition checks in its authorized scope and does not substitute for a timer regression test. In `scripts/tests/` and `scripts/quality/`, child subprocess and FSEvents watchdogs must leave a `>=15s` floor (`>=15_000` ms) so loaded multi-slot hosts do not flake with `ETIMEDOUT`. Parallel tests must not use bare short wall-clock deadlines such as `Date.now() + 500` to gate subprocess or async convergence.
+- Contradicted by waiting out a production delay in a unit/CI test, a fixed sleep presented as proof that an effect finished, fake timers that leave an asynchronous completion path untested, a `<15s` hardcoded subprocess or FSEvents timeout in `scripts/tests/` or `scripts/quality/`, or a bare `Date.now() + 500` wall-clock deadline in parallel tests.
+- Failure: review of [#1708](https://github.com/deeeed/farmslot/pull/1708) caught a fixed-sleep proof; F382 imports the standing real-timer prohibition after repeated slow and flaky tests; [#2554](https://github.com/deeeed/farmslot/pull/2554) fixed 500 ms wall-clock budgets flaking under load; [#2575](https://github.com/deeeed/farmslot/pull/2575) and [#2576](https://github.com/deeeed/farmslot/pull/2576) raised `<15s` subprocess and FSEvents timeouts in `scripts/tests/` and `scripts/quality/`.
 
 <a id="fsr-10"></a>
 
@@ -117,7 +117,34 @@ Respect the selected validation depth. A static review reads retained source, te
 - Contradicted by a persistent choice missing from the URL, a duplicate per-view mechanism, encoded defaults, restoration after paint, or private/unsaved form content in the URL.
 - Failure: F386's run-detail panels did not update the URL and sharing could not carry the selected options. F341's missing artifact URL state was corrected in [#1794](https://github.com/deeeed/farmslot/pull/1794).
 
+<a id="fsr-12"></a>
+
+### FSR-12. Bind native-owner and package-hash authority fail-closed
+
+- Applies to native worker/session ownership, background run actions, approval/attestation gates and publication package bindings.
+- Inspect that principal authority bindings stay distinct and fail-closed: background and run-creator actions bind `createdByPrincipalId` to `createdByPrincipalGeneration` (never falling back to ambient `system` or skipping creator checks); delegated static reviews record the delegated native owner as `createdByPrincipalId` (with `createdByPrincipalGeneration` cleared) while keeping `requestedByPrincipalId` / `requestedByPrincipalGeneration` for audit only without granting authority; and native worker/session profile ownership separately resolves `nativeOwnerPrincipalId` through a generation-zero owner check (`resolveNativeWorkerOwner` / `resolveReviewWorkspaceOwner`) and matches every native session context to that owner even when `createdByPrincipalId` and `nativeOwnerPrincipalId` differ (such as a follow-up run created by another principal that inherits a live parent's `nativeOwnerPrincipalId`). Inspect that package-bound gates, attestations and refreshes verify the exact `packageHash`, `packageHeadSha` and `reviewSubjectHash` against the displayed package and current owned head, refusing missing, stale or mismatched hashes instead of silently adopting latest state.
+- Contradicted by acting on an unverified or retired principal owner, cross-validating `nativeOwnerPrincipalId` against `createdByPrincipalGeneration`, granting authority from audit-only `requestedByPrincipalId`, inventing a synthetic or ambient `system` owner, or accepting a gate approval, attestation or refresh when `packageHash` or head SHA is missing or changed.
+- Failure: [#1260](https://github.com/deeeed/farmslot/pull/1260) bound stored creator owners to `createdByPrincipalGeneration` while keeping native profile authorization on its generation-zero owner check (ADR-051 A5); [#1111](https://github.com/deeeed/farmslot/pull/1111) and [#1815](https://github.com/deeeed/farmslot/pull/1815) enforced fail-closed package-hash and head bindings at refresh and publication.
+
+<a id="fsr-13"></a>
+
+### FSR-13. Keep synced multi-copy scripts in verified parity
+
+- Applies to lifecycle wrappers, checklist markers, pack generators and scripts that exist in more than one package or mirror (`packages/agent-runtime`, `packages/skills`, `scripts/quality`, `projects/farmslot-farm`).
+- Inspect whether a single canonical owner can replace duplicated scripts. Where distribution requires synced copies or a generated companion artifact (`review-pack.json`, packaged skill scripts), update every copy in the same commit and assert byte or contract parity with a deterministic check (`single-canonical-worker-scripts.test.mjs`, `review-pack.mjs --check`, CJS/ESM export guards).
+- Contradicted by editing one copy of a shared worker/runtime script while leaving a mirrored copy stale, committing a hand-edited generated pack out of sync with its source, or introducing a new copied script without a parity test.
+- Failure: [#274](https://github.com/deeeed/farmslot/pull/274) added `single-canonical-worker-scripts.test.mjs` after duplicated worker lifecycle scripts drifted; [#2346](https://github.com/deeeed/farmslot/pull/2346) enforced generated pack parity via `review-pack.mjs --check`.
+
 ## Maintaining the rules
+
+### Closed recursive self-improvement loop (ADR-026)
+
+Farmslot improves its own dogfooding pack through one closed, human-gated loop:
+
+1. **Production friction** — a real run, CI check, review miss or gate failure exposes a recurring defect with retained evidence (run ID, artifact path, file and line).
+2. **Root-cause fix** — fix the defect at its shared code owner first (`FSR-01`) and add a deterministic test or hygiene check that contradicts the bug (`FSR-08`).
+3. **ADR-026 learnings curation & human-approved proposal** — workers emit structured `# Learnings v1` entries (`evidence`, `family`/`examined`, outside `confirmation`); bulk or per-run curation (`fs-retro-bulk` Pass 2 and `docs/reference/learning-curation.md`) verifies outside confirmation against retained run records and presents a rule proposal for human decision before any repository rule edit.
+4. **Approved checklist & review-rule update** — only after human approval, and only for residual failure classes that code alone does not eliminate, sharpen an existing FSR rule or add a new anchored rule here, update affected review/worker checklists, and regenerate `projects/farmslot-farm/fixtures/runtime/review-pack.json` with `node projects/farmslot-farm/scripts/review-pack.mjs`. Verify with `node projects/farmslot-farm/scripts/review-pack.mjs --check` and `node scripts/quality/check-worker-template-contract.mjs`.
 
 Use `.agents/skills/fs-retro-bulk/SKILL.md` Pass 2. After a review miss or incident, verify the claim against the actual run, diff, tests, review or gate outcome. Add or sharpen a rule only for a confirmed real failure likely to recur and only when the new wording changes a future diff review. Link the F-entry or PR, retain the four fields above and update an existing rule before adding another. A code fix that removes the entire class replaces the instruction; keep a broader check only when its remaining scope is demonstrated.
 

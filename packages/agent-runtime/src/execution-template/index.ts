@@ -64,6 +64,9 @@ export {
   executionTemplateSourceDirtyAsync,
   executionTemplateSourceRevision,
   executionTemplateSourceRevisionAsync,
+  HARDENED_GIT_ARGS,
+  ISOLATED_GIT_ENV,
+  parseNeutralizingConfigArgs,
   resolveConfiguredExecutionTemplateSources,
   resolveConfiguredExecutionTemplateSourcesAsync,
 } from './source-config.js';

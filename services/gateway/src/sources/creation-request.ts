@@ -15,6 +15,8 @@ const REQUEST_FIELDS = {
   variant: true,
   taskTemplate: true,
   executionTemplateId: true,
+  skillsSourceOverride: true,
+  skillsRef: true,
   reviewWorkspaceTarget: true,
   slotId: true,
   taskFile: true,

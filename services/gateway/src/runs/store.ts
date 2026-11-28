@@ -905,6 +905,8 @@ export interface RunRecordOptions {
   workflowExecution?: import('@farmslot/protocol').PRExecutionProfile;
   qaAfterReview?: import('@farmslot/protocol').QaAfterReview;
   directReviewPublication?: import('@farmslot/protocol').DirectReviewPublication;
+  /** Resolved per-run local Skills source override (validated in planRunCreation). */
+  skillsSourceOverride?: import('@farmslot/protocol').RunSkillsSourceOverride;
 }
 
 export interface RunRecordBuildOptions extends RunRecordOptions {
@@ -1224,6 +1226,9 @@ export function buildRunRecord(params: RunCreateParams, options?: RunRecordBuild
     variant,
     taskTemplate: params.taskTemplate ? { ...params.taskTemplate } : undefined,
     executionTemplateId: params.executionTemplateId,
+    ...(options?.skillsSourceOverride
+      ? { skillsSourceOverride: structuredClone(options.skillsSourceOverride) }
+      : {}),
     flowType: params.flowType,
     ...(options?.reviewQa
       ? {

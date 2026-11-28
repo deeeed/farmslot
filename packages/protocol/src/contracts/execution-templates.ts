@@ -4,6 +4,233 @@ export type ExecutionTemplateRunMode = 'autonomous' | 'interactive' | 'validatio
 
 export const EXECUTION_TEMPLATE_DOMAIN_LABEL_PREFIX = 'domain:';
 
+/**
+ * Per-run local Skills source override for comparison / eval isolation.
+ * Targets an isolated local read-only checkout/worktree path and/or local git ref
+ * without mutating the shared node-wide `METAMASK_SKILLS_DIR` checkout.
+ */
+export interface SkillsSourceOverride {
+  /** Absolute local filesystem path to a read-only Skills checkout or worktree. */
+  path?: string;
+  /** Safe local git ref (branch, tag, or commit SHA). */
+  ref?: string;
+}
+
+/**
+ * Portable resolved provenance for a per-run Skills source override.
+ * Raw local filesystem paths never belong in portable records.
+ */
+export interface SkillsSourceOverrideProvenance {
+  mode: 'path' | 'ref';
+  requestedRef?: string;
+  /** Exact 40-char git commit SHA resolved for the override. */
+  resolvedSha: string;
+  /** True when a path-mode checkout had uncommitted changes. */
+  dirty: boolean;
+  /** SHA-256 hex digest of the resolved override revision + tree/status identity. */
+  digest: string;
+}
+
+/** Gateway-owned run record carrying both portable provenance and the validated local path. */
+export interface RunSkillsSourceOverride extends SkillsSourceOverrideProvenance {
+  /** Canonical local path used by write-task and prepare on the execution host. */
+  resolvedPath: string;
+}
+
+const SKILLS_OVERRIDE_PATH_RE = /^\/[A-Za-z0-9._/@:+-]+$/;
+const SKILLS_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+const HEX_SHA1_RE = /^[0-9a-f]{40}$/i;
+const HEX_SHA256_RE = /^[0-9a-f]{64}$/i;
+const FORBIDDEN_SKILLS_EXACT_ROOTS = new Set([
+  '/',
+  '/Users',
+  '/Volumes',
+  '/home',
+  '/opt',
+  '/private',
+  '/private/tmp',
+  '/private/var',
+  '/private/var/folders',
+  '/private/var/tmp',
+  '/tmp',
+  '/var',
+  '/var/folders',
+  '/var/tmp',
+]);
+const FORBIDDEN_SKILLS_TREE_PREFIXES = [
+  '/Applications',
+  '/Library',
+  '/System',
+  '/bin',
+  '/boot',
+  '/dev',
+  '/etc',
+  '/lib',
+  '/lib64',
+  '/private/etc',
+  '/proc',
+  '/root',
+  '/sbin',
+  '/sys',
+  '/usr',
+] as const;
+const ALLOWED_VAR_TEMP_PREFIXES = [
+  '/var/tmp/',
+  '/var/folders/',
+  '/private/var/tmp/',
+  '/private/var/folders/',
+] as const;
+
+/** Fail-closed validation for local Skills checkout/worktree paths (blocks shell injection, traversal, and forbidden system trees). */
+export function isValidSkillsOverridePath(value: string): boolean {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 512) return false;
+  if (!SKILLS_OVERRIDE_PATH_RE.test(value)) return false;
+  if (value.includes('//')) return false;
+  const trimmed = value.length > 1 && value.endsWith('/') ? value.slice(0, -1) : value;
+  if (FORBIDDEN_SKILLS_EXACT_ROOTS.has(trimmed)) return false;
+  const segments = trimmed.split('/').slice(1);
+  if (segments.length === 0) return false;
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..'))
+    return false;
+  if (
+    FORBIDDEN_SKILLS_TREE_PREFIXES.some(
+      (prefix) => trimmed === prefix || trimmed.startsWith(`${prefix}/`),
+    )
+  )
+    return false;
+  if (trimmed.startsWith('/var/') || trimmed.startsWith('/private/var/')) {
+    if (!ALLOWED_VAR_TEMP_PREFIXES.some((prefix) => trimmed.startsWith(prefix))) return false;
+  }
+  if (
+    trimmed.startsWith('/private/') &&
+    !trimmed.startsWith('/private/tmp/') &&
+    !trimmed.startsWith('/private/var/tmp/') &&
+    !trimmed.startsWith('/private/var/folders/')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** Fail-closed validation for local git refs (blocks option injection, traversal, and shell metacharacters). */
+export function isValidSkillsRef(value: string): boolean {
+  if (typeof value !== 'string' || value.length === 0) return false;
+  if (!SKILLS_REF_RE.test(value)) return false;
+  if (value.includes('..') || value.includes('//') || value.includes('@{')) return false;
+  if (value.endsWith('/') || value.endsWith('.')) return false;
+  if (value.split('/').some((part) => part.startsWith('.') || part.endsWith('.lock'))) return false;
+  return true;
+}
+
+/** Normalize and fail-closed validate `skillsSourceOverride` / `skillsRef` inputs. */
+export function normalizeSkillsSourceOverrideInput(input: {
+  skillsSourceOverride?: unknown;
+  skillsRef?: unknown;
+}): SkillsSourceOverride | undefined {
+  const { skillsSourceOverride, skillsRef } = input;
+  if (skillsSourceOverride === undefined && skillsRef === undefined) return undefined;
+
+  let rawPath: string | undefined;
+  let rawRef: string | undefined;
+
+  if (skillsSourceOverride !== undefined) {
+    if (typeof skillsSourceOverride === 'string') {
+      rawPath = skillsSourceOverride;
+    } else if (
+      skillsSourceOverride !== null &&
+      typeof skillsSourceOverride === 'object' &&
+      !Array.isArray(skillsSourceOverride)
+    ) {
+      const record = skillsSourceOverride as Record<string, unknown>;
+      const extraKeys = Object.keys(record).filter((key) => key !== 'path' && key !== 'ref');
+      if (extraKeys.length > 0) {
+        throw new Error(
+          `skillsSourceOverride contains unsupported field(s): ${extraKeys.join(', ')}.`,
+        );
+      }
+      if (record.path !== undefined) {
+        if (typeof record.path !== 'string') {
+          throw new Error('skillsSourceOverride.path must be a non-empty absolute local path.');
+        }
+        rawPath = record.path;
+      }
+      if (record.ref !== undefined) {
+        if (typeof record.ref !== 'string') {
+          throw new Error('skillsSourceOverride.ref must be a non-empty git ref string.');
+        }
+        rawRef = record.ref;
+      }
+    } else {
+      throw new Error('skillsSourceOverride must be an absolute local path or { path?, ref? }.');
+    }
+  }
+
+  if (skillsRef !== undefined) {
+    if (typeof skillsRef !== 'string') {
+      throw new Error('skillsRef must be a non-empty git ref string.');
+    }
+    if (rawRef !== undefined && rawRef !== skillsRef) {
+      throw new Error(
+        `Conflicting Skills refs: skillsSourceOverride.ref (${rawRef}) differs from skillsRef (${skillsRef}).`,
+      );
+    }
+    rawRef = skillsRef;
+  }
+
+  if (rawPath === undefined && rawRef === undefined) {
+    throw new Error('skillsSourceOverride requires a local path, a local ref, or both.');
+  }
+
+  if (rawPath !== undefined && !isValidSkillsOverridePath(rawPath)) {
+    throw new Error(
+      `Invalid skillsSourceOverride path "${rawPath}": must be a safe absolute local directory path without traversal or shell metacharacters.`,
+    );
+  }
+
+  if (rawRef !== undefined && !isValidSkillsRef(rawRef)) {
+    throw new Error(
+      `Invalid skillsRef "${rawRef}": must be a safe git branch, tag, or commit ref without leading dashes or shell metacharacters.`,
+    );
+  }
+
+  return {
+    ...(rawPath !== undefined ? { path: rawPath } : {}),
+    ...(rawRef !== undefined ? { ref: rawRef } : {}),
+  };
+}
+
+/** Portable wire guard for Skills override provenance (never allows local paths). */
+export function isSkillsSourceOverrideProvenance(
+  value: unknown,
+): value is SkillsSourceOverrideProvenance {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if ('resolvedPath' in record && record.resolvedPath !== undefined) return false;
+  if (record.mode !== 'path' && record.mode !== 'ref') return false;
+  if (
+    record.requestedRef !== undefined &&
+    (typeof record.requestedRef !== 'string' || !isValidSkillsRef(record.requestedRef))
+  )
+    return false;
+  if (typeof record.resolvedSha !== 'string' || !HEX_SHA1_RE.test(record.resolvedSha)) return false;
+  if (typeof record.dirty !== 'boolean') return false;
+  if (typeof record.digest !== 'string' || !HEX_SHA256_RE.test(record.digest)) return false;
+  return true;
+}
+
+/** Strip host-local path before embedding Skills override provenance in portable records. */
+export function toPortableSkillsSourceOverride(
+  override: SkillsSourceOverrideProvenance & { resolvedPath?: string },
+): SkillsSourceOverrideProvenance {
+  return {
+    mode: override.mode,
+    ...(override.requestedRef !== undefined ? { requestedRef: override.requestedRef } : {}),
+    resolvedSha: override.resolvedSha,
+    dirty: override.dirty,
+    digest: override.digest,
+  };
+}
+
 export type ConfiguredExecutionTemplateSourceKind = 'workspace' | 'user' | 'package' | 'fallback';
 
 export type ExecutionTemplateSourceRoot =
@@ -72,6 +299,8 @@ export interface ExecutionTemplateReference {
   sha256: string;
   /** SHA-256 of the exact rendered Markdown copied into the task. */
   renderedSha256?: string;
+  /** Resolved per-run local Skills source override provenance when active. */
+  skillsSourceOverride?: SkillsSourceOverrideProvenance;
 }
 
 export type ExecutionTemplateSourceKind =

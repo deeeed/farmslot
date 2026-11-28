@@ -235,6 +235,9 @@ export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): 
       },
       {
         replanningRunId: run.id,
+        ...(run.skillsSourceOverride
+          ? { expectedSkillsSourceOverride: run.skillsSourceOverride }
+          : {}),
         prWork: run.prWork,
         workflowExecution: run.workflowExecution,
         reviewQaContract: run.reviewQaContract,
@@ -264,6 +267,7 @@ export async function replanSourceRun(run: Run, target: SourceAdmissionTarget): 
     reviewQa: plan.reviewQa,
     qaAfterReview: originalQa,
     directReviewPublication: plan.directReviewPublication,
+    ...(plan.skillsSourceOverride ? { skillsSourceOverride: plan.skillsSourceOverride } : {}),
   });
   return {
     ...run,

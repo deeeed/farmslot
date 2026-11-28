@@ -21,6 +21,8 @@ import {
   type ExecutionTemplateCatalogOption,
   type ExecutionTemplateOptions,
   type ExecutionTemplateRunMode,
+  type RunSkillsSourceOverride,
+  toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 import {
   currentProjectSources,
@@ -28,12 +30,13 @@ import {
   resolveSourceBinding,
 } from '@farmslot/slot-config';
 
-import type { ProjectVars } from '../core/config.js';
+import type { ProjectVars, SlotVars } from '../core/config.js';
 import {
   executionTemplateSourceDirty,
   executionTemplateSourceRevision,
   resolveConfiguredExecutionTemplateSources,
 } from '../host-services/execution-template-sources.js';
+import { skillsOverrideEnv } from '../host-services/skills-source-override.js';
 
 import {
   type EvalCandidateTemplate,
@@ -52,6 +55,8 @@ export interface ExecutionTemplateCatalogQuery {
   explicitId?: string;
   /** Include domain-restricted sources and skip flow/platform/domain filters. */
   unfiltered?: boolean;
+  /** Optional per-run environment override (e.g. isolated local Skills checkout). */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface ResolvedConfiguredExecutionTemplate extends SelectedExecutionTemplate {
@@ -74,11 +79,13 @@ function projectPackRoot(projectVars: ProjectVars): string {
 /** Preview, selection and node support resolve the same configured source bindings. */
 export async function configuredExecutionTemplateSources(
   projectVars: ProjectVars,
+  options?: { env?: NodeJS.ProcessEnv },
 ): Promise<ResolvedExecutionTemplateSources> {
   const root = projectPackRoot(projectVars);
   const sources = currentProjectSources() ?? projectVars.sourceContext;
   return resolveConfiguredExecutionTemplateSources(projectVars.projectJson.execution_templates, {
     projectPackRoot: root,
+    ...(options?.env ? { env: options.env } : {}),
     resolveSourceBinding: sources
       ? (selection) => resolveSourceBinding(selection, sources.materialization)
       : undefined,
@@ -87,9 +94,10 @@ export async function configuredExecutionTemplateSources(
 
 async function configuredCatalog(
   projectVars: ProjectVars,
+  options?: { env?: NodeJS.ProcessEnv },
 ): Promise<ResolvedExecutionTemplateSources> {
   const root = projectPackRoot(projectVars);
-  const configured = await configuredExecutionTemplateSources(projectVars);
+  const configured = await configuredExecutionTemplateSources(projectVars, options);
   return {
     sources: [
       projectWorkerTemplateSource(
@@ -283,12 +291,12 @@ export async function configuredExecutionTemplateOptions(
 export async function resolveConfiguredExecutionTemplate(
   projectVars: ProjectVars,
   query: Required<Pick<ExecutionTemplateCatalogQuery, 'flow' | 'runMode'>> &
-    Pick<ExecutionTemplateCatalogQuery, 'platform' | 'domain' | 'explicitId'>,
+    Pick<ExecutionTemplateCatalogQuery, 'platform' | 'domain' | 'explicitId' | 'env'>,
 ): Promise<ResolvedConfiguredExecutionTemplate> {
   if (!projectUsesExecutionTemplateCatalog(projectVars)) {
     throw new Error(`Project "${projectVars.projectName}" has no execution-template catalog.`);
   }
-  const { sources } = await configuredCatalog(projectVars);
+  const { sources } = await configuredCatalog(projectVars, query.env ? { env: query.env } : undefined);
   const selected = selectExecutionTemplate({
     sources,
     flow: executionTemplateCatalogFlow(
@@ -358,6 +366,7 @@ export async function resolveConfiguredExecutionTemplateForSlot(
     slotDomain?: string;
     explicitId?: string;
     candidateTemplate?: EvalCandidateTemplate;
+    env?: NodeJS.ProcessEnv;
   },
 ): Promise<ResolvedSlotExecutionTemplate> {
   const effectiveDomain = resolveEffectiveDomain(query.explicitDomain, query.slotDomain);
@@ -376,7 +385,63 @@ export async function resolveConfiguredExecutionTemplateForSlot(
       runMode: query.runMode,
       ...(effectiveDomain ? { domain: effectiveDomain } : {}),
       ...(query.explicitId ? { explicitId: query.explicitId } : {}),
+      ...(query.env ? { env: query.env } : {}),
     })),
     ...(effectiveDomain ? { effectiveDomain } : {}),
+  };
+}
+
+/**
+ * Single run-aware execution-template selection path shared by run creation,
+ * slot claim, write-task, and existing-runtime hydration so every lifecycle
+ * phase resolves against the exact same per-run Skills override and provenance.
+ */
+export async function resolveConfiguredExecutionTemplateForRunSlot(
+  projectVars: ProjectVars,
+  slotVars: Pick<SlotVars, 'platform' | 'domain'>,
+  runContext: {
+    flowType: string;
+    mode?: ExecutionTemplateRunMode;
+    domain?: string;
+    executionTemplateId?: string;
+    candidateTemplate?: EvalCandidateTemplate;
+    skillsSourceOverride?: RunSkillsSourceOverride;
+  },
+): Promise<ResolvedSlotExecutionTemplate> {
+  if (!runContext.mode) {
+    throw new Error('Configured execution-template selection requires an explicit run mode.');
+  }
+  const skillsEnv = runContext.skillsSourceOverride
+    ? { ...process.env, ...skillsOverrideEnv(runContext.skillsSourceOverride) }
+    : undefined;
+  const selected = await resolveConfiguredExecutionTemplateForSlot(projectVars, {
+    flow: runContext.flowType,
+    candidateTemplate: runContext.candidateTemplate,
+    platform: slotVars.platform,
+    runMode: runContext.mode,
+    ...(runContext.domain ? { explicitDomain: runContext.domain } : {}),
+    ...(slotVars.domain ? { slotDomain: slotVars.domain } : {}),
+    ...(runContext.executionTemplateId ? { explicitId: runContext.executionTemplateId } : {}),
+    ...(skillsEnv ? { env: skillsEnv } : {}),
+  });
+  if (!runContext.skillsSourceOverride) return selected;
+  const selectedSourceConfig = projectVars.projectJson.execution_templates?.sources?.find(
+    (source) => source.id === selected.entry.sourceId,
+  );
+  if (selectedSourceConfig?.root.sourceId) {
+    throw new Error(
+      `skillsSourceOverride cannot override source-managed execution-template source "${selectedSourceConfig.id}" (sourceId "${selectedSourceConfig.root.sourceId}"); configure an env-backed METAMASK_SKILLS_DIR source or omit skillsSourceOverride.`,
+    );
+  }
+  if (selectedSourceConfig?.root.env !== 'METAMASK_SKILLS_DIR') {
+    return selected;
+  }
+  const portable = toPortableSkillsSourceOverride(runContext.skillsSourceOverride);
+  return {
+    ...selected,
+    reference: {
+      ...selected.reference,
+      skillsSourceOverride: portable,
+    },
   };
 }

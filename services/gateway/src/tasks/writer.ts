@@ -8,8 +8,11 @@ import path from 'node:path';
 import {
   buildOperatorWaitInstructions,
   type HandoffSourceKind,
+  HARDENED_GIT_ARGS,
   inspectTaskAcceptanceState,
+  ISOLATED_GIT_ENV,
   OPERATOR_NOTE_RUNTIME_VERSION,
+  parseNeutralizingConfigArgs,
   parseProjectWorkerTemplateFileName,
   portableProjectRepo,
   readTaskDocumentAddendum,
@@ -61,7 +64,7 @@ import {
   expandTemplateWithReservedLast,
 } from '../core/hooks.js';
 import {
-  execLocal,
+  execFileArgv,
   execOnSlot,
   farmslotRoot,
   getOrchestratorTaskRoot,
@@ -82,6 +85,11 @@ import {
   materializeInheritedContext,
 } from '../family-observability/context.js';
 import { getNode } from '../fleet/machine-registry.js';
+import {
+  assertSkillsOverrideDisjointFromSlotRepo,
+  assertSkillsOverrideSlotHostCompatible,
+  verifyResolvedSkillsSourceOverride,
+} from '../host-services/skills-source-override.js';
 import {
   buildSmartBranch,
   flowDir as computeFlowDir,
@@ -106,7 +114,7 @@ import { agentRuntimeScriptForSlot, farmslotDirectoryForSlot } from './agent-run
 import { fetchPRCompletionIntake, originalPRCompletionCriteria } from './completion-intake.js';
 import {
   projectUsesExecutionTemplateCatalog,
-  resolveConfiguredExecutionTemplateForSlot,
+  resolveConfiguredExecutionTemplateForRunSlot,
 } from './execution-template-catalog.js';
 import {
   type HostedTaskInput,
@@ -709,15 +717,56 @@ function sha256Text(input: string): string {
   return createHash('sha256').update(input).digest('hex');
 }
 
-async function readGitHead(cwd: string): Promise<string | undefined> {
-  const result = await execLocal('git rev-parse HEAD', { cwd, timeout: 10_000 });
+async function readGitHead(cwd: string, hardened = false): Promise<string | undefined> {
+  const result = await execFileArgv(
+    ['git', ...(hardened ? HARDENED_GIT_ARGS : []), '-C', cwd, 'rev-parse', 'HEAD'],
+    hardened ? { timeout: 10_000, env: ISOLATED_GIT_ENV } : { timeout: 10_000 },
+  );
   if (result.exitCode !== 0) return undefined;
   const sha = result.stdout.trim();
   return sha || undefined;
 }
 
-async function readGitDirty(cwd: string): Promise<boolean | undefined> {
-  const result = await execLocal('git status --porcelain', { cwd, timeout: 10_000 });
+async function readGitDirty(cwd: string, hardened = false): Promise<boolean | undefined> {
+  if (!hardened) {
+    const result = await execFileArgv(['git', '-C', cwd, 'status', '--porcelain'], {
+      timeout: 10_000,
+    });
+    if (result.exitCode !== 0) return undefined;
+    return result.stdout.trim().length > 0;
+  }
+  const configProbe = await execFileArgv(
+    [
+      'git',
+      ...HARDENED_GIT_ARGS,
+      '-C',
+      cwd,
+      'config',
+      '--includes',
+      '--null',
+      '--name-only',
+      '--get-regexp',
+      '^(filter|diff|merge)\\.',
+    ],
+    { timeout: 10_000, env: ISOLATED_GIT_ENV },
+  );
+  if (configProbe.exitCode !== 0 && configProbe.exitCode !== 1) return undefined;
+  const neutralArgs =
+    configProbe.exitCode === 0 ? parseNeutralizingConfigArgs(configProbe.stdout) : [];
+  if (!neutralArgs) return undefined;
+  const result = await execFileArgv(
+    [
+      'git',
+      ...HARDENED_GIT_ARGS,
+      ...neutralArgs,
+      '-C',
+      cwd,
+      'status',
+      '--porcelain',
+      '--ignore-submodules=all',
+    ],
+    { timeout: 10_000, env: ISOLATED_GIT_ENV },
+  );
   if (result.exitCode !== 0) return undefined;
   return result.stdout.trim().length > 0;
 }
@@ -732,15 +781,17 @@ export async function buildTemplateProvenance(input: {
   templateIsDefault?: boolean;
   templateSelectionSource?: TemplateProvenance['templateSelectionSource'];
   templateSelectionReason?: string;
+  skillsSourceOverride?: TemplateProvenance['skillsSourceOverride'];
   role?: TemplateProvenance['role'];
   source?: TemplateProvenance['source'];
   projectRepoPath?: string;
   renderedAt?: string;
 }): Promise<TemplateProvenance> {
   const projectRepoPath = input.projectRepoPath ?? path.dirname(path.dirname(input.templatePath));
+  const hardenedProjectRepo = Boolean(input.skillsSourceOverride);
   const [projectRepoHeadSha, projectRepoDirty, farmslotHeadSha] = await Promise.all([
-    readGitHead(projectRepoPath),
-    readGitDirty(projectRepoPath),
+    readGitHead(projectRepoPath, hardenedProjectRepo),
+    readGitDirty(projectRepoPath, hardenedProjectRepo),
     readGitHead(farmslotRoot()),
   ]);
   return {
@@ -757,6 +808,7 @@ export async function buildTemplateProvenance(input: {
     templateSelectionSource: input.templateSelectionSource,
     templateSelectionReason: input.templateSelectionReason,
     contentHash: sha256Text(input.templateContent),
+    ...(input.skillsSourceOverride ? { skillsSourceOverride: input.skillsSourceOverride } : {}),
     projectRepoPath,
     projectRepoHeadSha,
     projectRepoDirty,
@@ -820,15 +872,19 @@ export async function writeTaskFile(
   if (usesConfiguredCatalog && !run.mode) {
     throw new Error('Configured execution-template selection requires an explicit run mode.');
   }
+  if (run.skillsSourceOverride) {
+    assertSkillsOverrideSlotHostCompatible(slotVars, run.skillsSourceOverride);
+    await assertSkillsOverrideDisjointFromSlotRepo(slotVars.remoteRepo, run.skillsSourceOverride);
+    await verifyResolvedSkillsSourceOverride(run.skillsSourceOverride);
+  }
   const configuredTemplate = usesConfiguredCatalog
-    ? await resolveConfiguredExecutionTemplateForSlot(projectVars, {
-        flow: run.flowType,
+    ? await resolveConfiguredExecutionTemplateForRunSlot(projectVars, slotVars, {
+        flowType: run.flowType,
+        mode: run.mode,
+        domain: run.domain,
+        executionTemplateId: run.executionTemplateId,
         candidateTemplate: run.engineState?.evalExperiment?.candidateTemplate,
-        platform: slotVars.platform,
-        runMode: run.mode!,
-        ...(run.domain ? { explicitDomain: run.domain } : {}),
-        ...(slotVars.domain ? { slotDomain: slotVars.domain } : {}),
-        ...(run.executionTemplateId ? { explicitId: run.executionTemplateId } : {}),
+        skillsSourceOverride: run.skillsSourceOverride,
       })
     : undefined;
   const effectiveDomain =
@@ -838,7 +894,9 @@ export async function writeTaskFile(
     if (
       currentReference.id !== run.executionTemplate.id ||
       currentReference.sourceId !== run.executionTemplate.sourceId ||
-      currentReference.sha256 !== run.executionTemplate.sha256
+      currentReference.sha256 !== run.executionTemplate.sha256 ||
+      currentReference.skillsSourceOverride?.digest !==
+        run.executionTemplate.skillsSourceOverride?.digest
     ) {
       throw new Error(
         `Execution template changed after selection: expected ${run.executionTemplate.id} from ${run.executionTemplate.sourceId} at ${run.executionTemplate.sha256}, got ${currentReference.id} from ${currentReference.sourceId} at ${currentReference.sha256}. Preview or create the run again.`,
@@ -865,6 +923,9 @@ export async function writeTaskFile(
     templateIsDefault: templateIdentity?.isDefault,
     templateSelectionSource: configuredTemplate.reason === 'explicit' ? 'explicit' : 'default',
     templateSelectionReason: configuredTemplate.reason,
+    ...(configuredTemplate.reference.skillsSourceOverride
+      ? { skillsSourceOverride: configuredTemplate.reference.skillsSourceOverride }
+      : {}),
     role: shouldApplyArtifactOnlyTaskPolicy(run) ? 'eval-candidate' : 'worker',
     source: configuredTemplate.entry.sourceKind === 'project' ? 'current-project' : 'external',
     projectRepoPath: path.dirname(configuredTemplate.entry.path),

@@ -1,4 +1,8 @@
-import type { PrepareStepRecord, TempScrubReceipt } from '@farmslot/protocol';
+import type {
+  PrepareStepRecord,
+  RunSkillsSourceOverride,
+  TempScrubReceipt,
+} from '@farmslot/protocol';
 
 import {
   type ProjectVars,
@@ -62,6 +66,8 @@ export interface SlotPrepareInternalOptions {
   onStackBaseResolved?: (resolution: StartRefResolution) => Promise<void>;
   /** Called as soon as prepare keeps a branch's unpushed commits, before any later phase can fail. */
   onBranchKept?: (branch: string) => void;
+  /** Verified per-run Skills override binding carried from run creation without re-resolving symbolic refs. */
+  resolvedSkillsOverride?: RunSkillsSourceOverride;
   /** Called as soon as the new run's temp/ clear-out ends, before it can refuse or a later phase fail. */
   onTempScrubbed?: (receipt: TempScrubReceipt) => void;
 }

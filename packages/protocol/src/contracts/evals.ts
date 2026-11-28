@@ -1,5 +1,9 @@
 import type { WorkerTransport } from './agents.js';
-import type { ExecutionTemplateReference } from './execution-templates.js';
+import {
+  type ExecutionTemplateReference,
+  isSkillsSourceOverrideProvenance,
+  type SkillsSourceOverrideProvenance,
+} from './execution-templates.js';
 import { type QaProfileSelection, validateQaConfig } from './qa.js';
 import {
   type FamilyDiffProvenance,
@@ -146,6 +150,8 @@ export interface TemplateProvenance {
   contentHash: string;
   /** Portable source-aware identity. Legacy absolute paths are internal compatibility fields. */
   executionTemplate?: ExecutionTemplateReference;
+  /** Resolved per-run local Skills source override provenance when active. */
+  skillsSourceOverride?: SkillsSourceOverrideProvenance;
   projectRepoPath?: string;
   projectRepoHeadSha?: string;
   projectRepoDirty?: boolean;
@@ -617,6 +623,8 @@ export function isTemplateProvenance(value: unknown): value is PortableTemplateP
     (value.templateIsDefault === undefined || typeof value.templateIsDefault === 'boolean') &&
     typeof value.contentHash === 'string' &&
     (value.executionTemplate == null || isExecutionTemplateReference(value.executionTemplate)) &&
+    (value.skillsSourceOverride == null ||
+      isSkillsSourceOverrideProvenance(value.skillsSourceOverride)) &&
     value.projectRepoPath == null &&
     isOptionalString(value.projectRepoHeadSha) &&
     (value.projectRepoDirty == null || typeof value.projectRepoDirty === 'boolean') &&
@@ -649,7 +657,9 @@ export function isExecutionTemplateReference(value: unknown): value is Execution
     typeof value.sha256 === 'string' &&
     /^[0-9a-f]{64}$/i.test(value.sha256) &&
     (value.renderedSha256 == null ||
-      (typeof value.renderedSha256 === 'string' && /^[0-9a-f]{64}$/i.test(value.renderedSha256)))
+      (typeof value.renderedSha256 === 'string' && /^[0-9a-f]{64}$/i.test(value.renderedSha256))) &&
+    (value.skillsSourceOverride == null ||
+      isSkillsSourceOverrideProvenance(value.skillsSourceOverride))
   );
 }
 

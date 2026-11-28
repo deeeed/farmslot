@@ -9,14 +9,26 @@ import type { Run, SlotPrepareParams } from '@farmslot/protocol';
  */
 export function withRunPrepareContext(
   params: SlotPrepareParams,
-  run: Pick<Run, 'flowType' | 'domain' | 'app'> | undefined,
+  run: Pick<Run, 'flowType' | 'domain' | 'app' | 'skillsSourceOverride'> | undefined,
 ): SlotPrepareParams {
   if (!run) return params;
+  const inheritedSkillsOverride =
+    params.skillsSourceOverride === undefined &&
+    params.skillsRef === undefined &&
+    run.skillsSourceOverride
+      ? {
+          path: run.skillsSourceOverride.resolvedPath,
+          // Always pass the exact persisted commit SHA rather than a symbolic branch ref,
+          // which may not exist as a local branch inside a detached ref snapshot.
+          ref: run.skillsSourceOverride.resolvedSha,
+        }
+      : undefined;
   return {
     ...params,
     ...(!params.flowType?.trim() && run.flowType ? { flowType: run.flowType } : {}),
     ...(!params.domain?.trim() && run.domain ? { domain: run.domain } : {}),
     ...(!params.app?.trim() && run.app ? { app: run.app } : {}),
+    ...(inheritedSkillsOverride ? { skillsSourceOverride: inheritedSkillsOverride } : {}),
   };
 }
 
