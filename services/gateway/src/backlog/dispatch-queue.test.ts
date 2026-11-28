@@ -2829,14 +2829,13 @@ test('manual recovery clears lastDispatchError, cancelled prWork/launchCandidate
   await backlog.deleteBacklogItem(created.item.id);
 
   // Cancelled prWork and launchCandidateId rows must not block addItem() retry.
-  const prWork = {
+  const prWork: NonNullable<QueueItem['prWork']> = {
     id: 'pr-work-retry-1',
-    ruleId: 'rule-1',
-    repo: 'owner/repo',
-    prNumber: 99,
+    kind: 'review',
+    sourceId: 'rule-1',
+    pr: { host: 'github.com', repo: 'owner/repo', number: 99 },
     headSha: 'abc1234',
-    action: 'review',
-  } as NonNullable<QueueItem['prWork']>;
+  };
   const firstPr = addItem(
     {
       flowType: 'review-pr',
