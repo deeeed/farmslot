@@ -6,6 +6,7 @@ import {
   type AgentContext,
   type ArtifactRef,
   Events,
+  type FrozenTaskDebriefPolicy,
   type ManagedTaskDebrief,
   type Run,
   type RunArtifactBundleRef,
@@ -24,13 +25,19 @@ import {
   completeTaskDebrief,
   debriefPath,
   resolveDebriefScrubOptions,
+  resolveProjectDebriefPromptOverride,
   scrubDebriefText,
   settleTaskDebrief,
+  TASK_DEBRIEF_PROMPT,
   type TaskDebriefOptions,
+  type TaskDebriefPromptInput,
+  type TaskDebriefPromptOverride,
   type TaskDebriefRequest,
+  toFrozenTaskDebriefPrompt,
   validateTaskDebrief,
 } from '../../../../packages/handoff/src/debrief/index.js';
 import { selectAgentContext } from '../agents/contexts.js';
+import { isMissingProjectConfigError, loadProjectVars, type ProjectVars } from '../core/config.js';
 import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../core/index.js';
 import { resolveAuth } from '../llm/auth-resolve.js';
@@ -97,7 +104,22 @@ export function taskDebriefEvidenceBundle(
 
 function readSidecar(run: Run, ref: RunArtifactBundleRef): TaskDebrief | undefined {
   const sidecar = readRunBundleDebrief(runBundleStoreRoot(), run.id, ref.bundleDigest);
-  return sidecar && validateTaskDebrief(JSON.parse(sidecar.bytes.toString('utf8')));
+  if (!sidecar) return undefined;
+  const record = validateTaskDebrief(JSON.parse(sidecar.bytes.toString('utf8')), undefined, {
+    allowUnboundCustomPrompt: true,
+  });
+  const journal = run.taskDebrief;
+  if (
+    journal &&
+    journal.status !== 'preparing' &&
+    journal.bundle.bundleDigest === ref.bundleDigest
+  ) {
+    const expectedSha = journal.frozenPolicy?.prompt?.sha256 ?? TASK_DEBRIEF_PROMPT.sha256;
+    if (record.prompt.sha256 !== expectedSha) {
+      throw new Error('Debrief sidecar prompt digest disagrees with the frozen accepted policy.');
+    }
+  }
+  return record;
 }
 
 export function readTaskDebriefSidecar(
@@ -128,12 +150,89 @@ export function readTaskDebriefSidecar(
   };
 }
 
+export interface ResolvedRunDebriefPolicy {
+  askOnClean: boolean;
+  promptOverride?: TaskDebriefPromptOverride;
+}
+
+export function resolveTaskDebriefPolicy(
+  run: Pick<Run, 'executionTemplate'>,
+  projectVars?: Pick<ProjectVars, 'projectConfig' | 'debrief'> | null,
+): ResolvedRunDebriefPolicy {
+  const askOnClean =
+    run.executionTemplate?.debriefAskOnClean ?? projectVars?.debrief?.askOnClean ?? false;
+  const templatePromptFile = run.executionTemplate?.debriefPromptFile;
+  const projectPromptFile = projectVars?.debrief?.promptFile;
+  const projectDir =
+    typeof projectVars?.projectConfig === 'string' && projectVars.projectConfig
+      ? path.dirname(projectVars.projectConfig)
+      : undefined;
+  if (!projectDir) {
+    const requested = templatePromptFile ?? projectPromptFile;
+    if (requested !== undefined) {
+      throw new Error(
+        `Debrief prompt override "${requested}" requires a configured project directory.`,
+      );
+    }
+    return { askOnClean };
+  }
+  const promptOverride = resolveProjectDebriefPromptOverride({
+    projectDir,
+    templatePromptFile,
+    projectPromptFile,
+    checkConvention: Boolean(projectVars?.debrief || run.executionTemplate?.postRunDebrief),
+  });
+  return { askOnClean, ...(promptOverride ? { promptOverride } : {}) };
+}
+
+async function loadDebriefProjectVars(run: Run): Promise<ProjectVars | null> {
+  if (!run.project) return null;
+  try {
+    return await loadProjectVars(run.project);
+  } catch (error) {
+    // Missing project config is acceptable only when no template prompt override must resolve in it.
+    if (
+      isMissingProjectConfigError(error) &&
+      run.executionTemplate?.debriefPromptFile === undefined
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 async function retainedRequest(
   run: Run,
-  subject: Pick<ManagedTaskDebrief, 'bundle' | 'manifestDigest' | 'attemptId' | 'reportPath'>,
-): Promise<{ request: TaskDebriefRequest; options: TaskDebriefOptions }> {
+  subject: Pick<
+    ManagedTaskDebrief,
+    'status' | 'bundle' | 'manifestDigest' | 'attemptId' | 'reportPath'
+  > & {
+    frozenPolicy?: FrozenTaskDebriefPolicy;
+  },
+): Promise<{
+  request: TaskDebriefRequest;
+  options: TaskDebriefOptions;
+  askOnClean: boolean;
+  frozenPolicy: FrozenTaskDebriefPolicy;
+}> {
   const ref = resolveRetainedRunBundleRef(run, subject.bundle);
   const bundle = await readRetainedRunBundle(await runBundleStore(), ref, run.id);
+  let askOnClean: boolean;
+  let promptInput: TaskDebriefPromptInput | undefined;
+  if (subject.frozenPolicy) {
+    // Reuse the prompt bytes, provenance and askOnClean frozen when the result was accepted.
+    askOnClean = subject.frozenPolicy.askOnClean;
+    promptInput = subject.frozenPolicy.prompt ? { frozen: subject.frozenPolicy.prompt } : undefined;
+  } else if (subject.status !== 'preparing') {
+    // Legacy journals created before frozenPolicy already committed debriefId under legacy defaults.
+    askOnClean = false;
+    promptInput = undefined;
+  } else {
+    const projectVars = await loadDebriefProjectVars(run);
+    const policy = resolveTaskDebriefPolicy(run, projectVars);
+    askOnClean = policy.askOnClean;
+    promptInput = policy.promptOverride;
+  }
   const files = [...acceptedFiles, ...(subject.reportPath ? [subject.reportPath] : [])];
   const fileDigests = new Map<string, string>();
   const mirroredPaths = new Map<string, string>();
@@ -154,6 +253,7 @@ async function retainedRequest(
   }
   const options: TaskDebriefOptions = {
     scrub: resolveDebriefScrubOptions(),
+    ...(promptInput ? { prompt: promptInput } : {}),
     retained: {
       runId: run.id,
       attemptId: subject.attemptId,
@@ -169,7 +269,18 @@ async function retainedRequest(
       workspace: run.taskFile ? path.dirname(run.taskFile) : undefined,
     },
   };
-  return { request: collectTaskDebrief(bundle.taskDir, options), options };
+  const request = collectTaskDebrief(bundle.taskDir, options);
+  const frozenPrompt = toFrozenTaskDebriefPrompt(request.resolvedPrompt);
+  const frozenPolicy: FrozenTaskDebriefPolicy = subject.frozenPolicy ?? {
+    askOnClean,
+    ...(frozenPrompt ? { prompt: frozenPrompt } : {}),
+  };
+  return {
+    request,
+    options,
+    askOnClean,
+    frozenPolicy,
+  };
 }
 
 export function acceptedTaskDebriefPatch(run: Run): TaskDebriefAcceptancePatch {
@@ -218,11 +329,12 @@ export async function prepareDebriefForAcceptedResult(run: Run): Promise<void> {
   if (subject?.status !== 'preparing') return;
   const prior = run.taskDebrief;
   try {
-    const { request } = await retainedRequest(run, subject);
+    const { request, frozenPolicy } = await retainedRequest(run, subject);
     const prepared: PreparedTaskDebrief = {
       ...subject,
       status: 'prepared',
       debriefId: request.requestId,
+      frozenPolicy,
     };
     await commitRunTaskDebrief(
       run.id,
@@ -338,7 +450,7 @@ async function awaitAnswer(
 async function settleAfterRelease(
   run: Run,
   journal: PreparedTaskDebrief,
-  { request, options }: Awaited<ReturnType<typeof retainedRequest>>,
+  { request, options, askOnClean }: Awaited<ReturnType<typeof retainedRequest>>,
 ): Promise<void> {
   const ref = resolveRetainedRunBundleRef(run, journal.bundle);
   if (request.requestId !== journal.debriefId)
@@ -349,7 +461,7 @@ async function settleAfterRelease(
     validateTaskDebrief(record, request);
   } else {
     const context = selectAgentContext(run, { contextId: journal.contextId });
-    if (!request.record.requestedObservationIds.length)
+    if (!request.record.requestedObservationIds.length && !askOnClean)
       record = settleTaskDebrief(request, 'no-observations');
     else if (request.record.identity.binding !== 'hosted' || !context)
       record = settleTaskDebrief(
@@ -422,6 +534,7 @@ function continueTaskDebrief(runId: string, recoverRelease: boolean): void {
         ...pending,
         debriefId: preparedInput.request.requestId,
         status: 'prepared',
+        frozenPolicy: preparedInput.frozenPolicy,
       };
       await commitRunTaskDebrief(
         runId,
