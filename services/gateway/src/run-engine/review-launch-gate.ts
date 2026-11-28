@@ -29,7 +29,8 @@ function isRecoverableReviewLaunchCode(
   return (
     code === PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.launchRejected ||
     code === PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.gitProbeFailed ||
-    code === PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.roundLimitReached
+    code === PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.roundLimitReached ||
+    code === PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.runnerAuthRequired
   );
 }
 

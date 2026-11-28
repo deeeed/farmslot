@@ -1,0 +1,1 @@
+- Add `--prompt-file` and `--project-dir` options to `farmslot task debrief prepare|finalize|validate`.

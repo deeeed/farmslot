@@ -3,9 +3,27 @@ import { isTerminalRunStatus, type Run } from '@farmslot/protocol';
 import { GatewayMethodError } from '../core/method-error.js';
 
 import { isAdminPrincipal } from './authorization.js';
-import { readCredentialStoreSnapshot } from './credential-store.js';
-import { nativeOwnerAssignedMachines, requireGenerationZeroOwner } from './native-node.js';
+import { credentialStorePath, readCredentialStoreSnapshot } from './credential-store.js';
+import {
+  isGenerationZeroPrincipal,
+  nativeOwnerAssignedMachines,
+  requireGenerationZeroOwner,
+} from './native-node.js';
+import {
+  configuredLocalNativeOwner,
+  type NativeOwnerPolicyContext,
+  type NativeOwnerPosture,
+  ownsLocalNativeProfile,
+  resolveNativeOwnerPosture,
+} from './native-owner.js';
 import { currentSessionOriginator, currentSessionPrincipal } from './work-originator.js';
+
+export {
+  configuredLocalNativeOwner,
+  type NativeOwnerPolicyContext,
+  type NativeOwnerPosture,
+  resolveNativeOwnerPosture,
+};
 
 function nativeControlOwner(expectedOwner?: string): string | undefined {
   const originator = currentSessionOriginator();
@@ -19,14 +37,57 @@ export function isAdminSupervisor(): boolean {
   return principal?.subject.type === 'person' && isAdminPrincipal(principal);
 }
 
-export function requireNativeProfileOwner(principalId: string | undefined): string {
-  const configured = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
-  if (!configured || !principalId || principalId !== configured)
+export function requireNativeProfileOwner(
+  principalId: string | undefined,
+  context?: NativeOwnerPolicyContext,
+): string {
+  const env = context?.env ?? process.env;
+  const configured = configuredLocalNativeOwner(env);
+  const principals =
+    context?.principals ?? readCredentialStoreSnapshot(credentialStorePath(env)).principals;
+  if (!configured) {
     throw new GatewayMethodError(
       'AUTH_FORBIDDEN',
-      'Native execution requires this principal to own the configured native runner profile',
+      'Native execution requires this principal to own the configured native runner profile ' +
+        '(FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID is not configured)',
+      {
+        userAction:
+          'Set FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID to the principal that owns the local native runner profile and restart the gateway.',
+      },
     );
-  return requireGenerationZeroOwner(principalId);
+  }
+  if (!principalId) {
+    throw new GatewayMethodError(
+      'AUTH_FORBIDDEN',
+      'Native execution requires this principal to own the configured native runner profile: ' +
+        `no authenticated principal matches configured native runner owner '${configured}'`,
+      {
+        userAction: `Authenticate as principal '${configured}' and retry.`,
+      },
+    );
+  }
+  if (principalId === configured || ownsLocalNativeProfile(principalId, context)) {
+    return requireGenerationZeroOwner(principalId, principals);
+  }
+  if (
+    resolveNativeOwnerPosture(env) === 'single-operator-local' &&
+    !isGenerationZeroPrincipal(principals, principalId) &&
+    principals.some(
+      (principal) => principal.id === principalId && principal.subject.type === 'person',
+    )
+  ) {
+    return requireGenerationZeroOwner(principalId, principals);
+  }
+  throw new GatewayMethodError(
+    'AUTH_FORBIDDEN',
+    'Native execution requires this principal to own the configured native runner profile: ' +
+      `current principal '${principalId}' does not match configured native runner owner '${configured}'`,
+    {
+      userAction:
+        `Authenticate as '${configured}', set FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID='${principalId}', ` +
+        'or on an explicitly loopback-bound single-operator gateway set FARMSLOT_NATIVE_OWNER_POSTURE=single-operator-local.',
+    },
+  );
 }
 
 /** Network requests use their authenticated principal; internal continuations need stored ownership. */
@@ -47,7 +108,7 @@ export function resolveReviewWorkspaceOwner(expectedOwner?: string): string {
     throw new GatewayMethodError('AUTH_FORBIDDEN', 'Workspace review belongs to another principal');
   }
   requireGenerationZeroOwner(owner);
-  if (process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID === owner) return owner;
+  if (ownsLocalNativeProfile(owner)) return owner;
   if (!nativeOwnerAssignedMachines(readCredentialStoreSnapshot().principals, owner).size) {
     throw new GatewayMethodError(
       'AUTH_FORBIDDEN',

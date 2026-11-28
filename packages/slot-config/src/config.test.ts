@@ -618,6 +618,62 @@ test('loadProjectVars validates roadmap farmslot_command config', async (t) => {
   );
 });
 
+test('loadProjectVars validates debrief prompt_file and ask_on_clean config', async (t) => {
+  const project = `debrief-config-${process.pid}`;
+  const projectDir = path.join(farmslotRoot(), 'projects', project);
+  await mkdir(projectDir, { recursive: true });
+  t.after(async () => {
+    await rm(projectDir, { recursive: true, force: true });
+  });
+  await writeFile(
+    path.join(projectDir, 'project.json'),
+    JSON.stringify({
+      name: project,
+      debrief: {
+        prompt_file: 'templates/debrief.md',
+        ask_on_clean: true,
+      },
+    }),
+  );
+  const vars = await loadProjectVars(project);
+  assert.deepEqual(vars.debrief, {
+    promptFile: 'templates/debrief.md',
+    askOnClean: true,
+  });
+
+  for (const [suffix, debrief, pattern] of [
+    [
+      'traversal',
+      { prompt_file: '../escape.md' },
+      /debrief\.prompt_file must be a project-relative \.md path/,
+    ],
+    [
+      'absolute',
+      { prompt_file: '/tmp/debrief.md' },
+      /debrief\.prompt_file must be a project-relative \.md path/,
+    ],
+    [
+      'non-md',
+      { prompt_file: 'templates/debrief.txt' },
+      /debrief\.prompt_file must be a project-relative \.md path/,
+    ],
+    ['ask-type', { ask_on_clean: 'yes' }, /debrief\.ask_on_clean must be a boolean/],
+    ['unknown', { extra: true }, /unknown debrief key/],
+  ] as const) {
+    const badProject = `${project}-${suffix}`;
+    const badDir = path.join(farmslotRoot(), 'projects', badProject);
+    await mkdir(badDir, { recursive: true });
+    t.after(async () => {
+      await rm(badDir, { recursive: true, force: true });
+    });
+    await writeFile(
+      path.join(badDir, 'project.json'),
+      JSON.stringify({ name: badProject, debrief }),
+    );
+    await assert.rejects(() => loadProjectVars(badProject), pattern);
+  }
+});
+
 const PREPARE_CONFIG_PATH = 'projects/test/project.json';
 
 function prepareJson(prepare: unknown) {

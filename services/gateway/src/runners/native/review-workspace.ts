@@ -54,6 +54,7 @@ import {
 } from '../launch-command.js';
 import { reviewerLaunchEnvironmentKeys, runnerSupportsEffort } from '../registry.js';
 
+import { classifyRunnerAuthRequiredError } from './auth-preflight.js';
 import { validateNativeRunner } from './manager.js';
 import { routeNativeExecution } from './node.js';
 import { assertNativeWorkerSnapshot } from './worker-control.js';
@@ -430,28 +431,40 @@ export async function launchReviewWorkspaceWorker(input: {
       }
     }
   }
-  const created =
-    continueLive && continueLive.workerLaunchDigest === digest
-      ? { session: continueLive }
-      : ((await route(
-          binding.ownerPrincipalId,
-          input.resumeCommandId && !continueLive ? NATIVE_WORKER_RESUME : NATIVE_WORKER_ENSURE,
-          {
-            ...target(binding),
-            ...nativeProfileSessionParams(binding.profile),
-            runner,
-            model,
-            cwd: workspace.checkoutPath,
-            launch,
-            ...(input.resumeCommandId && !continueLive
-              ? {
-                  generation: binding.recovery?.fromGeneration ?? binding.generation,
-                  commandId: input.resumeCommandId,
-                  resumeSessionId,
-                }
-              : {}),
-          },
-        )) as { session: NativeSessionInfo });
+  let created: { session: NativeSessionInfo };
+  try {
+    created =
+      continueLive && continueLive.workerLaunchDigest === digest
+        ? { session: continueLive }
+        : ((await route(
+            binding.ownerPrincipalId,
+            input.resumeCommandId && !continueLive ? NATIVE_WORKER_RESUME : NATIVE_WORKER_ENSURE,
+            {
+              ...target(binding),
+              ...nativeProfileSessionParams(binding.profile),
+              runner,
+              model,
+              cwd: workspace.checkoutPath,
+              launch,
+              ...(input.resumeCommandId && !continueLive
+                ? {
+                    generation: binding.recovery?.fromGeneration ?? binding.generation,
+                    commandId: input.resumeCommandId,
+                    resumeSessionId,
+                  }
+                : {}),
+            },
+          )) as { session: NativeSessionInfo });
+  } catch (error) {
+    const authError = classifyRunnerAuthRequiredError({
+      error,
+      runner,
+      node: binding.executionNodeId,
+      profileId: binding.profile?.profileId,
+    });
+    if (authError) throw authError;
+    throw error;
+  }
   assertNativeWorkerSnapshot({ ...binding, generation: created.session.generation }, {
     session: created.session,
   } as NativeSessionReadResult);
@@ -461,10 +474,22 @@ export async function launchReviewWorkspaceWorker(input: {
     binding.generation !== created.session.generation
   )
     throw new Error('Static review worker generation changed during creation');
-  if (['closed', 'failed'].includes(created.session.state))
+  if (['closed', 'failed'].includes(created.session.state)) {
+    if (created.session.processStopped || !created.session.processPid) {
+      const authError = classifyRunnerAuthRequiredError({
+        errorCode: created.session.errorCode,
+        errorUserAction: created.session.errorUserAction,
+        runner,
+        node: binding.executionNodeId,
+        profileId: binding.profile?.profileId,
+        detail: created.session.error,
+      });
+      if (authError) throw authError;
+    }
     throw new Error(
       `Static review native ${runner} session on ${binding.executionNodeId} ${created.session.state}: ${created.session.error || created.session.recovery || 'No startup diagnostic was reported'}`,
     );
+  }
   if (created.session.cwd !== workspace.checkoutPath)
     throw new Error(
       `Static review workspace mismatch: session uses ${JSON.stringify(created.session.cwd)}, expected ${JSON.stringify(workspace.checkoutPath)}`,

@@ -2,6 +2,7 @@ import { chmodSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 
+import { RUNNER_AUTH_REQUIRED_CODE } from './auth-error.js';
 import { NativeConversationSubscription } from './conversation.js';
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
 import { authenticated, decodeRequest, type HostIdentity, object } from './ipc.js';
@@ -226,8 +227,15 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
               error: error instanceof Error ? error.message : String(error),
               ...(error instanceof Error &&
               'code' in error &&
-              (error.code === 'NOT_FOUND' || error.code === NATIVE_HOST_VERSION_SKEW)
-                ? { errorCode: error.code }
+              (error.code === 'NOT_FOUND' ||
+                error.code === NATIVE_HOST_VERSION_SKEW ||
+                error.code === RUNNER_AUTH_REQUIRED_CODE)
+                ? {
+                    errorCode: error.code,
+                    ...('userAction' in error && typeof error.userAction === 'string'
+                      ? { userAction: error.userAction }
+                      : {}),
+                  }
                 : {}),
             }),
           );

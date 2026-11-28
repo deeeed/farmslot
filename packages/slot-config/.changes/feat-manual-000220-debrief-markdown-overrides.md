@@ -1,0 +1,1 @@
+- Validate and normalize project-level `debrief` (`prompt_file`, `ask_on_clean`) configuration fail-closed against path traversal.

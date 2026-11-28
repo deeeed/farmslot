@@ -1068,3 +1068,59 @@ test('locked template resolution refuses an environment checkout even when it ex
   assert.deepEqual(result.sources, []);
   assert.deepEqual(result.unavailable, [{ id: 'loose', reason: 'invalid-root' }]);
 });
+
+test('executionTemplateReference freezes debriefPromptFile and debriefAskOnClean and rejects traversal', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'et-debrief-'));
+  try {
+    const file = join(dir, 'dev.md');
+    writeFileSync(
+      file,
+      [
+        '---',
+        'postRunDebrief: true',
+        'debriefPromptFile: templates/debrief-dev.md',
+        'debriefAskOnClean: true',
+        '---',
+        '',
+        '# Dev template',
+        '',
+        '- [ ] 1. Step one',
+      ].join('\n'),
+    );
+    const selected = selectExecutionTemplate({
+      sources: [{ id: 'project:demo', kind: 'project', root: dir, layout: 'worker-flat' }],
+      flow: 'dev',
+    });
+    assert.equal(selected.reference.postRunDebrief, true);
+    assert.equal(selected.reference.debriefPromptFile, 'templates/debrief-dev.md');
+    assert.equal(selected.reference.debriefAskOnClean, true);
+
+    writeFileSync(
+      file,
+      '---\npostRunDebrief: true\ndebriefPromptFile: ../escape.md\n---\n\n# Bad\n\n- [ ] 1. Step\n',
+    );
+    assert.throws(
+      () =>
+        selectExecutionTemplate({
+          sources: [{ id: 'project:demo', kind: 'project', root: dir, layout: 'worker-flat' }],
+          flow: 'dev',
+        }),
+      /debriefPromptFile must be a relative \.md path/,
+    );
+
+    writeFileSync(
+      file,
+      '---\npostRunDebrief: true\ndebriefAskOnClean: yes\n---\n\n# Bad bool\n\n- [ ] 1. Step\n',
+    );
+    assert.throws(
+      () =>
+        selectExecutionTemplate({
+          sources: [{ id: 'project:demo', kind: 'project', root: dir, layout: 'worker-flat' }],
+          flow: 'dev',
+        }),
+      /debriefAskOnClean must be a boolean/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

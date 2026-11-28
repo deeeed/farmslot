@@ -260,6 +260,8 @@ export interface NativeSessionInfo extends Partial<NativeProcessExitEvidence> {
   processStopped?: boolean;
   processStopReason?: 'process-exit' | 'process-missing' | 'process-missing-attested';
   error?: string;
+  errorCode?: string;
+  errorUserAction?: string;
   recovery?: string;
   runner: string;
   nativeSessionId: string;

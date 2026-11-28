@@ -16,6 +16,7 @@ import {
   isScriptedCommandRuntime,
   isValidDomainName,
   normalizeProjectWorkflowDefaults,
+  parseProjectDebriefConfig,
   parseRequiredSkillsConfig,
   parseReviewRuleDeclaration,
   PHYSICAL_DEVICE_SLOT_POLICIES,
@@ -470,6 +471,10 @@ export interface RawProjectJson {
     runner_command?: string;
     farmslot_command?: string;
   };
+  debrief?: {
+    prompt_file?: string;
+    ask_on_clean?: boolean;
+  };
   prepare?: {
     core?: {
       label?: string;
@@ -592,6 +597,7 @@ export interface ProjectVars {
   projectTemplatesDir: string;
   projectJson: RawProjectJson;
   roadmap?: ProjectConfig['roadmap'];
+  debrief?: ProjectConfig['debrief'];
   runtimeDir: string;
   artifactDir: string;
   recipeDir?: string;
@@ -1004,6 +1010,7 @@ export async function loadProjectVars(projectName: string): Promise<ProjectVars>
   validateBacklogConfig(projectJson, projectConfig);
   normalizeRawSlotSelection(projectJson.slot_selection, projectConfig);
   validateRoadmapConfig(projectJson, projectConfig);
+  const debrief = normalizeRawProjectDebrief(projectJson.debrief, projectConfig);
   validateScriptedConfig(projectJson, projectConfig);
   validateEvalHarnessesConfig(projectJson, projectConfig);
   resolveApprovalPolicy(projectJson.approvalPolicy);
@@ -1056,6 +1063,7 @@ export async function loadProjectVars(projectName: string): Promise<ProjectVars>
     // Every later call with this version gets the same document: freeze it so a write throws.
     projectJson: deepFreeze(projectJson),
     ...(roadmap ? { roadmap: deepFreeze(roadmap) } : {}),
+    ...(debrief ? { debrief: deepFreeze(debrief) } : {}),
     runtimeDir,
     artifactDir,
     recipeDir,
@@ -2394,6 +2402,13 @@ export function normalizeRawProjectRoadmap(
     ...(runnerCommand ? { runnerCommand } : {}),
     ...(farmslotCommand ? { farmslotCommand } : {}),
   };
+}
+
+export function normalizeRawProjectDebrief(
+  raw: RawProjectJson['debrief'],
+  projectConfig = 'project.json',
+): ProjectConfig['debrief'] | undefined {
+  return parseProjectDebriefConfig(raw, projectConfig);
 }
 
 export function normalizeRawProjectPrepare(

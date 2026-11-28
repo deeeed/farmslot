@@ -1,8 +1,14 @@
 import type { Principal } from '@farmslot/protocol';
 
+import {
+  getGatewayListenSnapshot,
+  isLoopbackGatewayHost,
+  normalizeListenHost,
+  shouldTrustProxyHeaders,
+} from '../core/listen-address.js';
 import { GatewayMethodError } from '../core/method-error.js';
 
-import { readCredentialStoreSnapshot } from './credential-store.js';
+import { credentialStorePath, readCredentialStoreSnapshot } from './credential-store.js';
 import {
   isGenerationZeroPrincipal,
   nativeOwnerAssignedMachines,
@@ -10,12 +16,122 @@ import {
 } from './native-node.js';
 import { currentSessionOriginator } from './work-originator.js';
 
-export function ownsLocalNativeProfile(owner: string): boolean {
-  return Boolean(
-    owner &&
-    process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID === owner &&
-    isGenerationZeroPrincipal(readCredentialStoreSnapshot().principals, owner),
+export type NativeOwnerPosture = 'strict' | 'single-operator-local';
+
+export interface NativeOwnerPolicyContext {
+  env?: NodeJS.ProcessEnv;
+  principals?: readonly Principal[];
+  listenHost?: string;
+  isActivated?: boolean;
+}
+
+const NATIVE_OWNER_POSTURE_ENV = 'FARMSLOT_NATIVE_OWNER_POSTURE';
+
+export function configuredLocalNativeOwner(
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const configured = env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID?.trim();
+  return configured ? configured : undefined;
+}
+
+export function resolveNativeOwnerPosture(
+  env: NodeJS.ProcessEnv = process.env,
+): NativeOwnerPosture {
+  const raw = env[NATIVE_OWNER_POSTURE_ENV]?.trim().toLowerCase();
+  return raw === 'single-operator-local' ? 'single-operator-local' : 'strict';
+}
+
+function resolveEffectiveListenHost(
+  env: NodeJS.ProcessEnv,
+  isActivated: boolean,
+  context?: Pick<NativeOwnerPolicyContext, 'env' | 'listenHost'>,
+): string {
+  if (context?.listenHost !== undefined) {
+    return normalizeListenHost(context.listenHost);
+  }
+  if (context?.env === undefined) {
+    const listenSnapshot = getGatewayListenSnapshot();
+    if (listenSnapshot) {
+      return listenSnapshot.remotePairingAllowed ? '0.0.0.0' : listenSnapshot.host;
+    }
+  }
+  const configuredHost = env.GATEWAY_HOST?.trim();
+  if (configuredHost) return configuredHost;
+  // Mirrors services/gateway/src/index.ts and assertGatewayBindAllowed(): an activated gateway
+  // (or an unauthenticated gateway with FARMSLOT_GATEWAY_ALLOW_UNAUTHENTICATED_ANY_HOST=1) with
+  // unset GATEWAY_HOST binds all interfaces (0.0.0.0).
+  if (isActivated || env.FARMSLOT_GATEWAY_ALLOW_UNAUTHENTICATED_ANY_HOST === '1') {
+    return '0.0.0.0';
+  }
+  return '127.0.0.1';
+}
+
+/**
+ * Progressive single-operator local posture: only admits the sole local admin person
+ * (or solo loopback `local-admin` when no credentials are activated) when explicitly opted in
+ * via `FARMSLOT_NATIVE_OWNER_POSTURE=single-operator-local` on a loopback-only gateway with no
+ * reverse-proxy trust and no multi-user / enterprise principals.
+ */
+export function isSingleOperatorLocalNativeOwner(
+  principalId: string,
+  configured: string,
+  principals: readonly Principal[],
+  env: NodeJS.ProcessEnv = process.env,
+  context?: Pick<NativeOwnerPolicyContext, 'env' | 'listenHost' | 'isActivated'>,
+): boolean {
+  if (resolveNativeOwnerPosture(env) !== 'single-operator-local') return false;
+  const isActivated =
+    context?.isActivated ??
+    (principals.length > 0 ||
+      readCredentialStoreSnapshot(credentialStorePath(env)).activatedAt !== null);
+  const listenHost = resolveEffectiveListenHost(env, isActivated, context);
+  if (!isLoopbackGatewayHost(listenHost) || shouldTrustProxyHeaders(env)) {
+    return false;
+  }
+  const nonNodePrincipals = principals.filter((principal) => principal.subject.type !== 'node');
+  if (nonNodePrincipals.length === 0) {
+    // True unactivated solo loopback mode: only the virtual local-admin principal qualifies.
+    return !isActivated && principals.length === 0 && principalId === 'local-admin';
+  }
+  const personPrincipals = nonNodePrincipals.filter(
+    (principal) => principal.subject.type === 'person',
   );
+  // Multi-user deployment (>1 person): strictly fail closed.
+  if (personPrincipals.length > 1) return false;
+  // Enterprise / role-restricted deployment (any non-admin non-node principal): strictly fail closed.
+  if (nonNodePrincipals.some((principal) => !nativeOwnerCanUseWorkers(principal))) return false;
+  // Extra service principals beyond the configured native owner: strictly fail closed.
+  if (
+    nonNodePrincipals.some(
+      (principal) => principal.subject.type === 'service' && principal.id !== configured,
+    )
+  ) {
+    return false;
+  }
+  const matchedPerson = personPrincipals.find((principal) => principal.id === principalId);
+  if (!matchedPerson) return false;
+  return isGenerationZeroPrincipal(principals, principalId);
+}
+
+export function ownsLocalNativeProfile(owner: string, context?: NativeOwnerPolicyContext): boolean {
+  if (!owner) return false;
+  const env = context?.env ?? process.env;
+  const configured = configuredLocalNativeOwner(env);
+  if (!configured) return false;
+  const storeSnapshot =
+    context?.principals === undefined || context?.isActivated === undefined
+      ? readCredentialStoreSnapshot(credentialStorePath(env))
+      : undefined;
+  const principals = context?.principals ?? storeSnapshot!.principals;
+  const isActivated =
+    context?.isActivated ?? (storeSnapshot!.activatedAt !== null || principals.length > 0);
+  if (!isGenerationZeroPrincipal(principals, owner)) return false;
+  if (owner === configured) return true;
+  return isSingleOperatorLocalNativeOwner(owner, configured, principals, env, {
+    env: context?.env,
+    listenHost: context?.listenHost,
+    isActivated,
+  });
 }
 
 /** Enrollment allows entering native RPCs; each requested execution target is checked separately. */

@@ -42,6 +42,14 @@ import {
   nativeProfileEnvironment,
   requireNativeProfile,
 } from './account-profiles.js';
+import { AcpRpcError } from './acp-rpc.js';
+import {
+  ACP_AUTH_REQUIRED_CODE,
+  detectNativeAuthFailureDetail,
+  formatTerminalDiagnostics,
+  NativeRunnerAuthError,
+  RUNNER_AUTH_REQUIRED_CODE,
+} from './auth-error.js';
 import { NATIVE_CHECKPOINT_WAIT_MS, NativeCheckpoints, withinMs } from './checkpoint.js';
 import { NativeConversationJournal, splitNativeText } from './conversation.js';
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
@@ -1070,13 +1078,94 @@ export class NativeSessionManager {
           resumeAcrossWorkspaces: info.capabilities.resumeAcrossWorkspaces,
         };
       if (info.state === 'starting') info.state = 'idle';
+      delete info.error;
+      delete info.errorCode;
+      delete info.errorUserAction;
       this.persist(record);
       this.scheduleQueuedInput(record);
       return this.snapshot(record);
     } catch (error) {
+      const errorStdoutLines =
+        error &&
+        typeof error === 'object' &&
+        'stdoutLines' in error &&
+        Array.isArray((error as { stdoutLines?: unknown }).stdoutLines)
+          ? ((error as { stdoutLines: unknown[] }).stdoutLines.filter(
+              (line): line is string => typeof line === 'string',
+            ) as string[])
+          : undefined;
+      const errorStderrTail =
+        error &&
+        typeof error === 'object' &&
+        'stderrTail' in error &&
+        Array.isArray((error as { stderrTail?: unknown }).stderrTail)
+          ? ((error as { stderrTail: unknown[] }).stderrTail.filter(
+              (line): line is string => typeof line === 'string',
+            ) as string[])
+          : undefined;
+      const terminalDiagnostic = formatTerminalDiagnostics(
+        record.info.stderrTail?.length ? record.info.stderrTail : errorStderrTail,
+        errorStdoutLines,
+      );
+      let authDetail = detectNativeAuthFailureDetail({ error });
+      const isNonAuthAcpError =
+        error instanceof AcpRpcError && error.code !== ACP_AUTH_REQUIRED_CODE;
+      const hasStructuredNonAuthCode =
+        error instanceof Error &&
+        'code' in error &&
+        typeof (error as { code?: unknown }).code === 'string' &&
+        (error as { code: string }).code.length > 0 &&
+        (error as { code: string }).code !== RUNNER_AUTH_REQUIRED_CODE;
+      if (
+        !authDetail &&
+        !isNonAuthAcpError &&
+        !hasStructuredNonAuthCode &&
+        transport.account.observe
+      ) {
+        try {
+          const observed = await transport.account.observe({
+            cwd: params.cwd,
+            executable: resolved.executable,
+            env: runnerEnvironment,
+          });
+          if (observed.login === 'signed-out') {
+            authDetail = terminalDiagnostic ?? 'CLI is not signed in';
+          }
+        } catch {
+          // Account observation failure must never mask the original startup error.
+        }
+      }
+      const baseError = error instanceof Error ? error : new Error(String(error));
+      const finalError = authDetail
+        ? new NativeRunnerAuthError({
+            runner: params.runner,
+            node: this.executionNodeId,
+            profileId: profile?.id,
+            accountLabel: workerLaunch?.accountLabel,
+            login: {
+              binary: transport.binary,
+              loginArgs: transport.account.loginArgs,
+            },
+            detail: authDetail,
+            cause: error,
+          })
+        : terminalDiagnostic &&
+            !hasStructuredNonAuthCode &&
+            !(baseError instanceof AcpRpcError) &&
+            !baseError.message.includes(terminalDiagnostic)
+          ? new Error(`${baseError.message} (${terminalDiagnostic})`, { cause: error })
+          : baseError;
       info.state = 'failed';
-      this.append(record, { type: 'error', text: (error as Error).message });
-      throw error;
+      info.error = finalError.message;
+      if (finalError instanceof NativeRunnerAuthError) {
+        info.errorCode = finalError.code;
+        info.errorUserAction = finalError.userAction;
+      } else {
+        delete info.errorCode;
+        delete info.errorUserAction;
+      }
+      this.append(record, { type: 'error', text: finalError.message });
+      throw finalError;
     }
   }
 
@@ -1491,12 +1580,20 @@ export class NativeSessionManager {
     if (event.type === 'command.submitted' || event.type === 'turn.started')
       record.info.nativeSessionHasInput = true;
     record.events.push(enriched);
-    if (event.type === 'session.started' && event.nativeId)
+    if (event.type === 'session.started' && event.nativeId) {
       record.info.nativeSessionId = event.nativeId;
+      delete record.info.error;
+      delete record.info.errorCode;
+      delete record.info.errorUserAction;
+    }
     if (event.type === 'session.started' && typeof event.data?.sessionPath === 'string')
       record.info.nativeSessionPath = event.data.sessionPath;
-    if (event.type === 'turn.started' && record.info.state !== 'closing')
+    if (event.type === 'turn.started' && record.info.state !== 'closing') {
       record.info.state = 'running';
+      delete record.info.error;
+      delete record.info.errorCode;
+      delete record.info.errorUserAction;
+    }
     if (event.type === 'error' && event.status === 'failed') record.info.state = 'closing';
     if (event.type === 'turn.completed') {
       if (record.info.state !== 'closing') record.info.state = 'idle';
@@ -1535,8 +1632,10 @@ export class NativeSessionManager {
               ? 'process-missing'
               : 'process-exit';
       record.info.state = event.status === 'failed' ? 'failed' : 'closed';
-      if (event.status === 'failed')
-        record.info.error = typeof event.data?.error === 'string' ? event.data.error : event.text;
+      if (event.status === 'failed') {
+        const closedError = typeof event.data?.error === 'string' ? event.data.error : event.text;
+        if (closedError) record.info.error ??= closedError;
+      }
       if (event.status === 'failed')
         record.info.recovery ??= record.info.nativeSessionId
           ? 'Native runner stopped. Explicitly resume the saved identity after verifying its process group is stopped.'

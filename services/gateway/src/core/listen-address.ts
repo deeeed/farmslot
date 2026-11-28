@@ -6,6 +6,8 @@ export interface GatewayListenSnapshot {
   remotePairingAllowed: boolean;
 }
 
+const TRUST_PROXY_HEADERS_ENV = 'FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS';
+
 let listenSnapshot: GatewayListenSnapshot | null = null;
 
 export function setGatewayListenAddress(host: string | undefined, port: number): void {
@@ -19,6 +21,15 @@ export function setGatewayListenAddress(host: string | undefined, port: number):
 
 export function getGatewayListenSnapshot(): GatewayListenSnapshot | null {
   return listenSnapshot;
+}
+
+export function clearGatewayListenAddressForTests(): void {
+  listenSnapshot = null;
+}
+
+export function shouldTrustProxyHeaders(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = env[TRUST_PROXY_HEADERS_ENV]?.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
 }
 
 export function normalizeListenHost(host: string | undefined): string {

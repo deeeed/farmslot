@@ -34,6 +34,7 @@ let run: Run;
 /** Replies the host gives, in order: a restart, then the host that came back. */
 let hostDown: number;
 let ensureFailure: Error | undefined;
+let ensureSnapshot: NativeSessionInfo | undefined;
 let session: NativeSessionInfo | undefined;
 const calls: string[] = [];
 let onProbe: (() => void) | undefined;
@@ -108,7 +109,7 @@ mock.module('./node.js', {
       if (method === NATIVE_WORKER_STATE) return { stateDirectory: '/owned/state' };
       if (method === NATIVE_WORKER_ENSURE) {
         if (ensureFailure) throw ensureFailure;
-        session = hostInfo();
+        session = ensureSnapshot ?? hostInfo();
         return { session };
       }
       // The launch got past ENSURE; what it does with a live worker is tested elsewhere.
@@ -200,6 +201,7 @@ beforeEach(() => {
   hostDown = 0;
   session = undefined;
   ensureFailure = undefined;
+  ensureSnapshot = undefined;
   onProbe = undefined;
 });
 const dispatch = (extra: Partial<Parameters<typeof dispatchNativeWorker>[0]> = {}) =>
@@ -304,4 +306,37 @@ test('a SOURCE failure from ENSURE is not retried as a passive preflight read', 
   await assert.rejects(dispatch(), /Native source changed after a request/);
   assert.equal(ensures(), 1);
   assert.equal(clock, 0, 'a possibly served mutation must not be retried');
+});
+
+test('initial thrown ENSURE and replayed failed ENSURE reservation both surface RUNNER_AUTH_REQUIRED', async () => {
+  ensureFailure = Object.assign(
+    new Error('Native runner claude on local requires authentication: CLI is not signed in'),
+    {
+      code: 'RUNNER_AUTH_REQUIRED',
+      userAction: 'Sign in to claude on local by running `claude auth login`, then retry.',
+    },
+  );
+  await assert.rejects(dispatch(), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal((error as { code?: string }).code, 'RUNNER_AUTH_REQUIRED');
+    assert.match((error as { userAction?: string }).userAction ?? '', /claude auth login/);
+    return true;
+  });
+
+  // Idempotent replay returning the saved stopped/failed reservation with errorCode intact.
+  ensureFailure = undefined;
+  ensureSnapshot = hostInfo({
+    state: 'failed',
+    processStopped: true,
+    errorCode: 'RUNNER_AUTH_REQUIRED',
+    error: 'Native runner claude on local requires authentication: CLI is not signed in',
+    errorUserAction: 'Sign in to claude on local by running `claude auth login`, then retry.',
+  });
+  await assert.rejects(dispatch(), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal((error as { code?: string }).code, 'RUNNER_AUTH_REQUIRED');
+    assert.match((error as { userAction?: string }).userAction ?? '', /claude auth login/);
+    assert.doesNotMatch(error.message, /Native worker reservation is terminal/);
+    return true;
+  });
 });

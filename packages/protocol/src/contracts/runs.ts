@@ -932,6 +932,7 @@ export const PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES = {
   launchRejected: 'PUBLICATION_REVIEW_LAUNCH_REJECTED',
   gitProbeFailed: 'PUBLICATION_REVIEW_GIT_PROBE_FAILED',
   roundLimitReached: 'REVIEW_ROUND_LIMIT_REACHED',
+  runnerAuthRequired: 'RUNNER_AUTH_REQUIRED',
 } as const;
 
 export type PublicationReviewLaunchRejectionCode =

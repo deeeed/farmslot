@@ -20,8 +20,7 @@ import {
   AcpRpcError,
   setAcpConfigOption,
 } from './acp-rpc.js';
-
-const ACP_AUTH_REQUIRED_CODE = -32000;
+import { ACP_AUTH_REQUIRED_CODE } from './auth-error.js';
 
 export function antigravityBinary(environment: NodeJS.ProcessEnv = process.env): string {
   return environment.FARMSLOT_AGY_EXECUTABLE || 'agy';
@@ -168,15 +167,15 @@ export function observeAntigravityAccount(options: NativeAccountProbeOptions) {
       return accountProtocolProbe(
         child,
         async () => {
-          const init = accountObject(
-            await child.request('initialize', {
-              protocolVersion: 1,
-              clientCapabilities: {},
-              clientInfo: { name: 'farmslot-account-status', version: '1' },
-            }),
-          );
-          if (init.protocolVersion !== 1) throw new AccountProbeError('malformed-status');
           try {
+            const init = accountObject(
+              await child.request('initialize', {
+                protocolVersion: 1,
+                clientCapabilities: {},
+                clientInfo: { name: 'farmslot-account-status', version: '1' },
+              }),
+            );
+            if (init.protocolVersion !== 1) throw new AccountProbeError('malformed-status');
             const listed = accountObject(await child.request('session/list', { cwd: context.cwd }));
             if (!Array.isArray(listed.sessions)) throw new AccountProbeError('malformed-status');
             return {

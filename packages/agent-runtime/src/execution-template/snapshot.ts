@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import type { ExecutionTemplateReference } from '@farmslot/protocol';
+import {
+  type ExecutionTemplateReference,
+  isTaskDebriefPromptRelativePath,
+} from '@farmslot/protocol';
 
 import { inferTemplateMetadata } from './infer.js';
 import { executionTemplateEntryCompatible } from './select.js';
@@ -20,6 +23,12 @@ export function executionTemplateReference(
   const postRunDebrief = entry.frontmatter?.postRunDebrief;
   if (postRunDebrief !== undefined && typeof postRunDebrief !== 'boolean')
     throw new Error('postRunDebrief must be a boolean');
+  const debriefPromptFile = entry.frontmatter?.debriefPromptFile;
+  if (debriefPromptFile !== undefined && !isTaskDebriefPromptRelativePath(debriefPromptFile))
+    throw new Error('debriefPromptFile must be a relative .md path without traversal');
+  const debriefAskOnClean = entry.frontmatter?.debriefAskOnClean;
+  if (debriefAskOnClean !== undefined && typeof debriefAskOnClean !== 'boolean')
+    throw new Error('debriefAskOnClean must be a boolean');
   const firstSubtask = entry.frontmatter?.firstSubtask;
   if (
     firstSubtask !== undefined &&
@@ -34,6 +43,8 @@ export function executionTemplateReference(
     labels: entry.labels,
     relativePath: entry.relativePath,
     ...(postRunDebrief === undefined ? {} : { postRunDebrief }),
+    ...(debriefPromptFile === undefined ? {} : { debriefPromptFile }),
+    ...(debriefAskOnClean === undefined ? {} : { debriefAskOnClean }),
     ...(firstSubtask ? { firstSubtask } : {}),
     ...(entry.sourceRevision ? { sourceRevision: entry.sourceRevision } : {}),
     ...(entry.sourceDirty === undefined ? {} : { sourceDirty: entry.sourceDirty }),

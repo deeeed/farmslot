@@ -11,11 +11,11 @@ import {
   type RunnerSessionUsage,
 } from '@farmslot/protocol';
 import { reviewArtifactDir } from '@farmslot/review-dispatch';
-import { resolveEffectiveDomain } from '@farmslot/slot-config';
+import { resolveEffectiveDomain, resolveRunnerPath } from '@farmslot/slot-config';
 
 import { markAgentContextStatus, upsertAgentContext } from '../agents/contexts.js';
 import { getProjectField, loadProjectVars, loadSlotVars } from '../core/config.js';
-import { execOnSlot } from '../core/exec.js';
+import { execOnSlot, isLocal } from '../core/exec.js';
 import { slotFileExists } from '../core/slot-io.js';
 import { shellQuote } from '../core/tmux.js';
 import { readEvalReviewContribution, recordEvalJudgeResult } from '../evals/judge.js';
@@ -31,6 +31,7 @@ import { probeWorkerSignalForRun } from '../run-engine/run-monitor.js';
 import { stackPrBase } from '../run-engine/stack-base.js';
 import { copyTaskFilesToSlot } from '../run-engine/task-sync.js';
 import { captureSessionAtEnd } from '../run-traces/session-capture.js';
+import { assertNativeRunnerAuthReady } from '../runners/native/auth-preflight.js';
 import { validateNativeRunner } from '../runners/native/manager.js';
 import { nativeReviewerOwner, nativeReviewerResultSchema } from '../runners/native/review-owner.js';
 import { cancelNativeWorkerContext, dispatchNativeWorker } from '../runners/native/worker.js';
@@ -42,6 +43,10 @@ import {
   NativeReviewerEmptyThreadError,
   NativeWorkerOperationUncertainError,
 } from '../runners/native/worker-error.js';
+import {
+  inspectNativeWorkerProfile,
+  nativeWorkerProfileForRunner,
+} from '../runners/native/worker-profile.js';
 import { resumeNativeWorker } from '../runners/native/worker-recovery.js';
 import { PromptDeliveryUncertainError, runnerDefaultSafetyTier } from '../runners/registry.js';
 import {
@@ -508,6 +513,20 @@ async function runNativeReviewAttempt(
       fallbackRecord = fallback
         ? { reason: fallback.reason, detail: fallback.detail, comparedRanges: comparedRanges ?? [] }
         : undefined;
+      if (!recovering && !retained) {
+        const selectedProfile = nativeWorkerProfileForRunner(original, runner);
+        if (selectedProfile) {
+          await inspectNativeWorkerProfile(ownerPrincipalId, selectedProfile);
+        } else if (runner !== 'codex') {
+          await assertNativeRunnerAuthReady({
+            runner,
+            executionNodeId: isLocal(vars.host, vars.machine) ? 'local' : vars.machine,
+            executable: resolveRunnerPath(vars, runner).trim() || undefined,
+            env: vars.machineEnv,
+          });
+        }
+        admit();
+      }
       await admitReviewRound(runId, roundId);
       if (retained) retained = claimWarmReviewerSession(scope, { consume: true });
       launchEffort = resolveNativeReviewLaunchEffort({

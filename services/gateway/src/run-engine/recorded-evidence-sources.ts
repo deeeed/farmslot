@@ -14,6 +14,10 @@ import {
   type RunArtifactBundleRef,
   sanitizeLatestValidRecipeRunPointer,
 } from '@farmslot/protocol';
+import {
+  resolveRecipePackageRoots,
+  type ResolveRecipePackageRootsOptions,
+} from '@farmslot/recipe-runner/evidence';
 
 import { parseQaResult } from '../qa/completion.js';
 import {
@@ -161,18 +165,12 @@ export async function readVisualReviewSource(
 export function recordedEvidenceRoots(
   inventory: readonly ArtifactRef[],
   selectedEvidenceKeys: readonly string[] = [],
+  options?: ResolveRecipePackageRootsOptions,
 ): string[] {
-  const roots = [
-    ...new Set(
-      inventory
-        .filter(
-          (file) =>
-            path.posix.basename(file.path) === 'summary.json' &&
-            !file.path.split('/').includes('comparison-dependencies'),
-        )
-        .map((file) => path.posix.dirname(file.path)),
-    ),
-  ];
+  const roots = resolveRecipePackageRoots(
+    inventory.map((file) => file.path),
+    options,
+  );
   if (!selectedEvidenceKeys.length) return roots;
   return [
     ...new Set(
@@ -246,7 +244,8 @@ export async function readFrozenPublicationRecipeSources(
         'evidence-selection-invalid',
         'The frozen selected recipe attempt pointer is invalid.',
       );
-    const prefix = `artifacts/${pointer.relativeArtifactRoot}/`;
+    const selectedRoot = `artifacts/${pointer.relativeArtifactRoot}`;
+    const prefix = `${selectedRoot}/`;
     const roots = recordedEvidenceRoots(inventory);
     const external: string[] = [];
     for (const key of selectedKeys) {
@@ -311,6 +310,7 @@ export async function readFrozenPublicationRecipeSources(
       inventory.filter((artifact) => artifact.path.startsWith(prefix)),
       [],
       bundleRef,
+      { selectedArtifactRoot: selectedRoot },
     );
     // Acceptance keeps the selected attempt as authority; publication qualifies every package.
     return sourceScope === 'published'
@@ -334,6 +334,7 @@ export async function readFrozenPublicationRecipeSources(
       inventory.filter((artifact) => artifact.path.startsWith(`${root}/`)),
       [],
       bundleRef,
+      { selectedArtifactRoot: root },
     );
   }
   if (!recordedEvidenceRoots(inventory, selectedKeys).length) return [];
@@ -346,12 +347,13 @@ export async function readFrozenRecordedEvidenceSources(
   evidenceManifest: readonly ArtifactRef[],
   selectedEvidenceKeys: readonly string[] = [],
   bundleRef?: RunArtifactBundleRef,
+  options?: ResolveRecipePackageRootsOptions,
 ): Promise<RecordedEvidenceSource[]> {
   if (!run.taskFile) throw new Error('The frozen evidence has no retained task directory.');
   const ref = bundleRef ?? retainedRunBundleRef(run);
   const taskDir = await retainedRunTaskDirectory(run, ref);
   const inventory = new Map(evidenceManifest.map((artifact) => [artifact.path, artifact.sha256]));
-  const roots = recordedEvidenceRoots(evidenceManifest, selectedEvidenceKeys);
+  const roots = recordedEvidenceRoots(evidenceManifest, selectedEvidenceKeys, options);
   if (!roots.length) throw new Error('The gate package has no retained recipe evidence closure.');
   for (const key of selectedEvidenceKeys) {
     const selected = resolveSelectedEvidenceRef(key, [...evidenceManifest]);
