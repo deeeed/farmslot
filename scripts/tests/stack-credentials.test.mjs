@@ -67,7 +67,8 @@ function fixture(t, auth = '') {
   const env = {
     ...process.env,
     HOME: path.join(root, 'user'),
-    PATH: bin + path.delimiter + process.env.PATH,
+    // The running node first: a fixture HOME breaks a version-manager (asdf) node shim.
+    PATH: [bin, path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
     GATEWAY_PORT: '0',
     VITE_PORT: '0',
     GATEWAY_URL: 'ws://parent.example:7801',

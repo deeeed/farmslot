@@ -1,0 +1,4 @@
+- `mark sub start` serializes the shared `subtasks/index.json` registry, so reviewer lanes registering children in one task directory at once keep every unit. The lock is a directory beside `subtasks/` whose every step is one atomic rename or unlink, so a refused registration writes nothing and a `mark` killed at any point never leaves it held.
+- `mark sub start --sha256 <hex>` refuses a source whose text, read once and rendered, has another digest.
+- The child checklist is written after its registry entry and signal; the same start finishes a registration cut short before it.
+- A declared `[PROOF:]` path written within the millisecond of its step's mark is current, not newer than the claim, so a child completion that ticks its last row and then its parent step passes completion.

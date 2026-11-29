@@ -15,13 +15,18 @@ test('Farmslot Farm keeps gateway quality separate from worker evidence', () => 
     ),
   );
   const contract = resolveWorkerTerminalContract(project.worker_terminal, 'fix-bug');
-  assert.equal(contract.whenPresent.length, 1);
+  assert.equal(contract.whenPresent.length, 2);
   assert.equal(contract.whenPresent[0].path, 'artifacts/recipe.json');
   assert.notEqual(contract.whenPresent[0].requireRecipeQuality, true);
   assert.equal(contract.whenPresent[0].requireRecipeCoverage, true);
   assert.deepEqual(contract.whenPresent[0].alsoRequire, [
     'artifacts/recipe-coverage.md',
     'artifacts/evidence-manifest.json',
+  ]);
+  assert.equal(contract.whenPresent[1].path, 'subtasks/fs-review.md');
+  assert.deepEqual(contract.whenPresent[1].alsoRequire, [
+    'subtasks/fs-review-SIGNAL.json',
+    'artifacts/review.md',
   ]);
   assert.equal(contract.requireSignal, true);
   assert.deepEqual(contract.acceptance, { require: true });

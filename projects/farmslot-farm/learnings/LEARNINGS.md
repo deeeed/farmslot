@@ -4,6 +4,54 @@ Historical record of accepted template improvements.
 
 ---
 
+## Retros MANUAL-000221 to MANUAL-000224, 2026-11-29
+
+Four dev runs (#2592, #2593, #2594, #2595). MANUAL-000223 (`0c517a9e`) took 5 review rounds and
+about 5 hours, MANUAL-000224 (`2fb45379`) 4 rounds and about 4 hours. The rounds found the same
+classes again and again, so the dev checklist now runs a domain self-review
+(`.agents/skills/fs-review-pr/SKILL.md`, a `mark sub` child) before validation instead of after proof.
+
+### The review rounds kept finding the same four classes
+
+- **Durable state and crash windows.** MANUAL-000224's spool needed replay hardening, cold-owner
+  binding for flush and its intent cleanup moved off `STORE_LOCK`. MANUAL-000221 lost the
+  operator's evidence selection across a restart and a package refresh. Table every write,
+  rename, delete and marker with crash-before, crash-after, foreign volume and lock scope before
+  review asks.
+- **Identity and trust.** MANUAL-000223 bound Antigravity receipts to the owner journal, assembled
+  them from one journal snapshot and stopped pricing cache writes it could not price.
+  MANUAL-000222 had to read the authority's current source lock and keep bound-pack exclusions
+  when the authority read fails. Read the authoritative record, and fail closed when it is
+  missing.
+- **Filesystem edges.** MANUAL-000221 passed a symlink to Prettier's explicit file list. Choose
+  `lstatSync` or `existsSync` on purpose, and check paths outside `/Volumes` and remote node paths.
+- **Tests and description claims.** A fix needs default-suite `.test.ts` coverage that fails with
+  the fix reverted, and each PR-description claim needs retained evidence.
+
+### Worker environment traps
+
+- Shell tests that set `HOME` broke the asdf `node` shim (exit 126) under `ci:local` in both
+  MANUAL-000223 and MANUAL-000224. The tests now put the running node's directory first on `PATH`.
+- Worker shells inherited the operator's `FARMSLOT_HOME`, `FARMSLOT_POOL_DIR` and
+  `FARMSLOT_PROJECTS_DIR`, so hand-run gateway tests read the live store: 29 false failures in
+  MANUAL-000224. `run-tsx-tests.mjs` now drops them unless `FARMSLOT_TEST_INHERIT_FARM_ENV=1`.
+- The unsharded gateway suite ran past 35 minutes on `macwork`, outliving the fix idle timeout.
+  Run targeted files through `run-tsx-tests.mjs` and let PR CI run its 9 shards. Rebuild
+  `@farmslot/protocol` or `@farmslot/agent-runtime` `dist/` after editing them.
+- `task-debrief.test.ts` test 3 flaked in `gateway-3`: it read the broadcast before settlement
+  had sent it. It now waits for the settlement's broadcast.
+
+### Checklist order
+
+- REVIEW-FIX told the worker to `git push` before the publication gate, and merged `origin/main`
+  after `ci:local` and the recipe runs, which made their receipts stale. It now commits locally,
+  merges first, then validates.
+- The dev artifact-contract step ran the checker without `--contract`, which rejects the optional
+  skips the frozen contract grants. It now runs the pinned `artifact-check --contract`, after
+  the description and learnings exist.
+
+---
+
 ## Bulk retro curation, 2026-10-12
 
 Companion runs `63dc9c3f` and `45988980` ended partial with CI green.

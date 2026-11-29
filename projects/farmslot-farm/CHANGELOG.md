@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Review before validating. The dev checklist runs self-review and the `fs-review-pr` domain review (a `mark sub` child that writes `artifacts/review.md`) before `ci:local` and recipe proof, and its artifact-contract step runs the pinned `artifact-check --contract` after the description and learnings exist. `review.md` runs structured validation, test-mutation, antipattern, domain and evidence steps. `review-fix.md` commits without pushing, merges `origin/main` before `ci:local`, and re-runs the recipe only when exercised behavior changed. Managed review defaults to a cold Codex `gpt-6.2-sol` review at high effort.
+
 - Reach the observability and Level-2 debrief baseline: `project.json` declares `monitoring`, `auto_recovery`, `evidence_prefilter` and `debrief` (`templates/debrief.md`, `ask_on_clean: true`). Add a project `templates/worker/ci-fix.md` (reproduce first, minimal fix, FSR hygiene rules) and the `templates/debrief.md` prompt for checklist friction, tool-call churn, flakes and template improvement candidates.
 
 - Declare the FSR review rule pack at level 2 on the static review (`static_review.rule_pack`). The review validates `runtime/review-pack.json` from the farm installation, freezes it with its digest in the handoff, and refuses a missing or invalid pack. Reviewed branches are not involved.

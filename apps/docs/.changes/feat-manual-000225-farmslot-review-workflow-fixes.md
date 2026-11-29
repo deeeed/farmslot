@@ -1,0 +1,1 @@
+- Agent runtime reference: `mark sub start` serializes the child registry, takes `--sha256`, and finishes a registration cut short.

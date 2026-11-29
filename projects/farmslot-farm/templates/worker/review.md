@@ -44,9 +44,18 @@ VALIDATION_DEPTH: {{VALIDATION_DEPTH}}
   cat {{TASK_DIR}}/artifacts/recipe-quality.json 2>/dev/null || true
   ```
 - [ ] **4. Inspect recorded validation** - read existing CI results and `artifacts/deterministic-checks/` receipts and logs. Do not execute validation. Missing evidence is a finding or marked unverified.
-- [ ] **5. Audit recorded evidence** - read supplied artifact-contract results and inspect supplied screenshots for the claimed UI. Mark missing proof unverified; do not run artifact checkers or recipes.
-- [ ] **6. Judge the change** - check correctness, minimality, test coverage, recipe quality, evidence quality, and whether any introduced issue should block publishing.
-- [ ] **7. Write `{{TASK_DIR}}/{{REVIEW_FEEDBACK}}`**:
+- [ ] **5. Test mutation and regression review** - for each fix, decide from the diff whether its tests would fail with the production hunk reverted, and whether the changed package's default suite (not only an opt-in live script) covers it. Never run them to find out: an answer the diff cannot settle is unverified.
+- [ ] **6. Code and antipattern review** - check correctness, minimality and the `review-quality.md` antipatterns, and fill the Diff scope table the shared scope check below describes. A scope BLOCKER makes the verdict ISSUES.
+- [ ] **7. Domain review** - register the Farmslot domain review skill as this step's child, in this lane's checklist. The skill is the copy fixture sync installs from the farm pack. `--sha256` pins it: `mark` compares the digest of the bytes it reads and renders, so a missing or changed copy refuses registration. Report that blocker; never read the checkout's own skill.
+  ```bash
+  cd "{{REPO}}" || exit 1
+  skill="{{RUNTIME_DIR}}/fs-review-pr.md"
+  lane="fs-domain-$(basename "{{REVIEW_CHECKLIST}}" .md | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-')"
+  {{TASK_DIR}}/mark sub start "$lane" --step 7 --checklist {{REVIEW_CHECKLIST}} --from "$skill" --sha256 fee905382ef05b34540e5320bb133c63fc9b1254ccbbda22ee20710fc9a0b90d
+  ```
+  Answer its rows from source, the diff and recorded evidence only, ticking them with `{{TASK_DIR}}/mark sub <id> <rows>` (the id `sub start` printed; a resumed attempt whose unit already exists continues it, see `mark sub <id> status`), then `{{TASK_DIR}}/mark sub <id> complete --mark-last`, which ticks this step. Its tables go into the feedback's `## Domain review` section.
+- [ ] **8. Recipe and evidence audit** - read supplied artifact-contract results, `artifacts/recipe-coverage.md`, the attempt `artifacts/latest-valid-recipe-run.json` selects, and supplied screenshots for the claimed UI. Check each AC is proven by an assertion that would fail without the change. Mark missing proof unverified; do not run artifact checkers or recipes.
+- [ ] **9. Write `{{TASK_DIR}}/{{REVIEW_FEEDBACK}}`**:
   ```markdown
   # Review: {{TICKET}}
 
@@ -58,6 +67,12 @@ VALIDATION_DEPTH: {{VALIDATION_DEPTH}}
   ## Validation
   - <recorded CI results, receipts and evidence limits>
 
+  ## Tests
+  - <would each fix's tests fail with it reverted; default-suite coverage>
+
+  ## Domain review
+  <the fs-review-pr tables, or N/A with the reason per section>
+
   ## Evidence
   - <artifact/evidence assessment>
 
@@ -65,7 +80,7 @@ VALIDATION_DEPTH: {{VALIDATION_DEPTH}}
   - <empty for PASS, or file:line findings for ISSUES>
   ```
   Use `## Verdict: ISSUES` when any blocking issue or cheap introduced nit remains.
-- [ ] **8. Complete** - run:
+- [ ] **10. Complete** - run:
   ```bash
   {{TASK_DIR}}/mark --checklist {{REVIEW_CHECKLIST}} --signal {{REVIEW_SIGNAL}} complete --mark-last
   ```

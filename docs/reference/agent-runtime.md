@@ -149,7 +149,7 @@ files and reads signals; it never spawns the child, so who executes the rows —
 the same session, a runner sub-agent, a harness script — is outside the contract.
 
 ```bash
-./mark sub start <id> --step N --from <path|inline:<text>> [--var KEY=VALUE ...]
+./mark sub start <id> --step N --from <path|inline:<text>> [--var KEY=VALUE ...] [--sha256 HEX]
 ./mark sub <id> <rows>                      # n, or a comma list of n and a-b: 2,4-6
 ./mark sub <id> complete [--report <artifact>] [--mark-last | --rows <rows>]
 ./mark sub <id> blocked --reason "..."
@@ -179,6 +179,17 @@ Ownership rules, all enforced by `mark`:
 
 - A step owns one child for the life of the task directory. Registering on a step
   that already has one, or on a checked box, is refused.
+- Registration holds `.subtask-registry.lock`, a directory in the task directory
+  holding one file named by its owner, while it reads and replaces the registry, so
+  reviewer lanes registering at once keep every unit. A refused registration writes
+  nothing. Each lock step is one atomic rename or unlink, so a `mark` killed at any
+  point leaves either an exited owner's token, which the next waiter clears, or an
+  empty lock, which the next registration replaces.
+- `--sha256` refuses a source whose text, read once and rendered, has another
+  digest; that digest is the one recorded for the unit.
+- The child checklist is written after its registry entry and signal, so its
+  presence means the unit is registered. A start cut short before that write is
+  finished by the same start from the same source.
 - While the child is unsettled, `mark N` for that step is refused with a pointer
   to the child. Settled means `complete` or `done`; a `blocked` child is terminal
   for the run yet keeps its step, so the parent still cannot mark past it.

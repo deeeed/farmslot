@@ -136,6 +136,10 @@
         "dst": "{{runtime_dir}}/review-quality.md"
       },
       {
+        "src": "runtime/fs-review-pr.md",
+        "dst": "{{runtime_dir}}/fs-review-pr.md"
+      },
+      {
         "dst": ".sandbox/farmslot-farm/claude/CLAUDE.local.md",
         "compose": {
           "var": "FLOW_TYPE",
@@ -175,9 +179,13 @@
     "fixtures_dir": "test-data"
   },
   "review": {
-    "enabled": false,
-    "max_retries": 3,
-    "review_timeout_min": 75
+    "enabled": true,
+    "runner": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "high",
+    "mode": "cold",
+    "max_retries": 2,
+    "review_timeout_min": 60
   },
   "ci": {
     "enabled": true,
@@ -632,6 +640,10 @@
         "path": "artifacts/recipe.json",
         "alsoRequire": ["artifacts/recipe-coverage.md", "artifacts/evidence-manifest.json"],
         "requireRecipeCoverage": true
+      },
+      {
+        "path": "subtasks/fs-review.md",
+        "alsoRequire": ["subtasks/fs-review-SIGNAL.json", "artifacts/review.md"]
       }
     ]
   }

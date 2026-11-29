@@ -1,6 +1,6 @@
 # Worker: Review Fix Pass
 
-> Review found issues. Fix them, verify, update artifacts, commit and push.
+> Review found issues. Fix them, bring the branch up to date, verify, update artifacts and commit locally. Never `git push`: the publication gate publishes the branch.
 
 > **Checklist/signal target:** Always run `{{TASK_DIR}}/mark --checklist REVIEW-FIX.md --signal REVIEW-FIX-SIGNAL.json …`. This explicit target survives nested review recovery and keeps progress visible even if the ambient worker checklist changes.
 > **Checklist marker:** Start with `{{TASK_DIR}}/mark --checklist REVIEW-FIX.md --signal REVIEW-FIX-SIGNAL.json start`. After each item, replace `…` with its visible 1-based step number. Terminal actions use the same prefix followed by `complete`, `no-change --reason "…"`, or `blocked --reason "…"` (never hand-write a signal file).
@@ -40,7 +40,7 @@ TICKET: {{TICKET}}
 
 > If the review issues turn out to require no code changes, write `{{TASK_DIR}}/artifacts/no-change-report.md` explaining why before running `{{TASK_DIR}}/mark --checklist REVIEW-FIX.md --signal REVIEW-FIX-SIGNAL.json no-change --reason "..."`.
 
-### Fix (steps 1-3)
+### Fix (steps 1-4)
 
 - [ ] **1. Start** — run the explicit checklist/signal marker with `start`, followed by `1`.
 - [ ] **2. Read the review feedback** — Read every lane feedback file below and understand each issue.
@@ -51,46 +51,19 @@ TICKET: {{TICKET}}
       For each issue above:
   - Open the file, make the smallest possible fix
   - Diff discipline: only the lines required by the issue. Nothing more.
-
-### Verify (steps 4-5)
-
-- [ ] **4. Changed-file CI** [DETERMINISTIC: ci.local_check] - call `{{TASK_DIR}}/mark --checklist REVIEW-FIX.md --signal REVIEW-FIX-SIGNAL.json 4`. The engine runs the frozen command and records its receipt. Read the retained failure log and fix failures, then repeat this mark. Do not select or launch tests, builds, lint or validation scripts yourself.
-- [ ] **5. Artifact contract gate:**
-  ```bash
-  cd {{REPO}}
-  node {{farmslot_dir}}/scripts/quality/check-task-artifact-contract.mjs {{TASK_DIR}} --require-recipe-coverage-if-recipe
-  ```
-  Fix any failure before signaling completion.
-
-### Update artifacts (steps 6-8)
-
-- [ ] **6. Append to report.md** — add a "Review Fixes" section to `{{TASK_DIR}}/artifacts/report.md`:
-
-  ```markdown
-  ## Review Fixes
-
-  - <file:line> — <what you fixed>
-  ```
-
-- [ ] **7. Refresh the PR description** — if the fixes changed behavior, tests, or
-      validation evidence, update `{{TASK_DIR}}/artifacts/pr-description.md` to match
-      (local artifact only; the pipeline owns publication).
-
-- [ ] **8. Commit and push:**
+- [ ] **4. Commit the fixes locally:**
   ```bash
   cd {{REPO}}
   git add -A && git commit -m "fix: address review findings for {{TICKET}}"
-  git push
   ```
-  Conventional Commits; never `--amend`; never commit secrets or `{{TASK_DIR}}` contents into the repo.
+  Conventional Commits; never `--amend`; never commit secrets or `{{TASK_DIR}}` contents into the repo. Do not push.
 
-### Branch freshness before re-review ready (step 9) — HARD GATE
+### Branch freshness (step 5) — HARD GATE
 
-Long fix/review loops leave the feature branch behind `origin/main`. Surface that
-**before** signaling re-review ready so merge pain is not deferred to CI.
+Bring the branch up to date with `origin/main` **before** the local check and any recipe re-run,
+so a merge never invalidates the receipts and evidence those steps record.
 
-- [ ] **9. Behind-main + merge-tree conflict probe** — after each must-fix commit and
-      before signaling re-review ready:
+- [ ] **5. Branch freshness: behind-main + merge-tree conflict probe** — after the fix commit:
   ```bash
   cd {{REPO}}
   # Fail closed on fetch: do not trust a stale origin/main tracking ref.
@@ -124,27 +97,44 @@ Long fix/review loops leave the feature branch behind `origin/main`. Surface tha
     echo "$mt_out" | sed -n 's/^CONFLICT ([^)]*): Merge conflict in //p'
   fi
   ```
-  **Failure path (must fix before re-review ready):**
-  - If `mergeConflicts=unknown`, stop and fix the probe; do not mark complete or
-    report the branch clean.
-  - If `mergeConflicts=true` **or** `behindMain` is above the project threshold
-    (default: any behindMain > 0 when continuing a re-review loop):
-    - **Prefer merge** into the feature branch during open review loops (avoids
-      force-push): `git merge origin/main`, resolve conflicts, commit, push.
-    - Use **rebase** only when the project already standardizes on it
-      (`merge_main_strategy: rebase` / BRANCH_UPDATE_STRATEGY):
-      `git rebase origin/main` then `git push --force-with-lease` — never bare
-      `--force`, and never auto force-push mid-loop without project policy.
-  - Record `behindMain`, `mergeConflicts`, conflict path samples, and the
-    concrete next command you ran in `{{TASK_DIR}}/artifacts/report.md`.
-  - Do **not** mark complete while merge conflicts remain unresolved.
+  **Failure path (must fix before step 6):**
+  - If `mergeConflicts=unknown`, stop and fix the probe; do not continue or report the branch clean.
+  - If `mergeConflicts=true` **or** `behindMain` is above the project threshold (default: any
+    behindMain > 0 when continuing a re-review loop), run `git merge origin/main`, resolve the
+    conflicts and commit the merge locally. Use `git rebase origin/main` instead only when the
+    project standardizes on it (`merge_main_strategy: rebase` / BRANCH_UPDATE_STRATEGY).
+  - Record `behindMain`, `mergeConflicts`, conflict path samples, and the concrete next command you
+    ran in `{{TASK_DIR}}/artifacts/report.md`.
+  - Do **not** continue while merge conflicts remain unresolved.
 
-### Complete
+### Verify (steps 6-7)
 
-- [ ] **10. Signal completion:**
+- [ ] **6. Changed-file CI** [DETERMINISTIC: ci.local_check] - call `{{TASK_DIR}}/mark --checklist REVIEW-FIX.md --signal REVIEW-FIX-SIGNAL.json 6`. The engine runs the frozen command and records its receipt. Read the retained failure log, fix and commit the failures, then repeat this mark. Do not select or launch tests, builds, lint or validation scripts yourself.
+- [ ] **7. Recipe re-run** [OPTIONAL: the task has no recipe, or the live recipe re-run is not required below] — decide from the task's records, in this order:
+  1. **No recipe.** Without `{{TASK_DIR}}/artifacts/recipe.json` (the run skipped recipe proof under its own checklist), skip with `--skip "no recipe in this task"`.
+  2. **Base.** Use the `git_ref` of a clean `product-provenance.json` in the attempt `artifacts/latest-valid-recipe-run.json` selects. A direct CLI attempt records none: then use the reviewed head this fix started from, the `FARMSLOT_CI_BASE_REF` the gateway froze into step 6's command in `inputs/worker-terminal-contract.REVIEW-FIX.json`. With neither, re-run.
+  3. **Re-run** with the recipe command TASK.md names when `git diff --name-only <base>..HEAD` (the fix commits and the step-5 merge or rebase) changes behavior a recipe node exercises, when a finding asked for a new node (extend `{{TASK_DIR}}/artifacts/recipe.json` first), or when `artifacts/evidence-manifest.json` declares any screenshot or recording inside a `recipe-runs/` attempt other than the selected one. Publication accepts such media, after or before alike, only when the selected attempt carries the clean published head.
+  4. **Otherwise** the range is doc, comment, formatting or unit-test-only, and the live re-run is required only when step 3 says so. When the selected attempt has `product-provenance.json`, write `{{TASK_DIR}}/artifacts/no-rerun.json` as `{"decision": "no-rerun", "reason": "<base>..HEAD: <why no exercised behavior changed>"}` so the artifact check accepts the moved HEAD. Then skip with `--skip "<same reason>"`.
+
+### Update artifacts (steps 8-10)
+
+- [ ] **8. Append to report.md** — add a "Review Fixes" section to `{{TASK_DIR}}/artifacts/report.md`:
+
+  ```markdown
+  ## Review Fixes
+
+  - <file:line> — <what you fixed>
+  ```
+
+- [ ] **9. Refresh the PR description** — if the fixes changed behavior, tests, or
+      validation evidence, update `{{TASK_DIR}}/artifacts/pr-description.md` to match
+      (local artifact only; the pipeline owns publication).
+
+- [ ] **10. Signal completion** — the task's pinned `mark` runs the artifact contract for this checklist, its signal and its frozen contract (`inputs/worker-terminal-contract.REVIEW-FIX.json`) before it records completion:
   ```bash
   {{TASK_DIR}}/mark --checklist REVIEW-FIX.md --signal REVIEW-FIX-SIGNAL.json complete --mark-last
   ```
+  If it refuses, fix each reported failure and run it again.
 
 ## Recipe proof + acceptance review
 

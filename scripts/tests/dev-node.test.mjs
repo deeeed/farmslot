@@ -22,7 +22,8 @@ process.stdout.write(JSON.stringify({args:process.argv.slice(2),owner:process.en
   );
   const env = {
     HOME: root,
-    PATH: bin + path.delimiter + process.env.PATH,
+    // The running node first: a fixture HOME breaks a version-manager (asdf) node shim.
+    PATH: [bin, path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
     FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'farm-automation',
     FARMSLOT_NODE_TOKEN: 'fixture-node-token',
     FARMSLOT_NATIVE_STATE_DIR: path.join(root, 'native'),

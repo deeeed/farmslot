@@ -112,6 +112,13 @@ export const GIT_LOCATION_ENV = [
   'GIT_PREFIX',
 ];
 
+// A worker shell inherits the operator's farm paths, so a hand-run suite would
+// read and write the live farm home, pool and projects (29 false failures in
+// MANUAL-000224). Test files start without them, as in CI; a test that needs
+// the caller's farm opts in with FARMSLOT_TEST_INHERIT_FARM_ENV=1.
+export const OPERATOR_FARM_ENV = ['FARMSLOT_HOME', 'FARMSLOT_POOL_DIR', 'FARMSLOT_PROJECTS_DIR'];
+export const INHERIT_FARM_ENV = 'FARMSLOT_TEST_INHERIT_FARM_ENV';
+
 /**
  * Read the value that must follow `flag`.
  *
@@ -443,6 +450,7 @@ function childEnvironment() {
   delete env.TMUX;
   delete env.TMUX_PANE;
   for (const key of GIT_LOCATION_ENV) delete env[key];
+  if (env[INHERIT_FARM_ENV] !== '1') for (const key of OPERATOR_FARM_ENV) delete env[key];
   delete env.FARMSLOT_CI_TEST_SELECTION;
   delete env.FARMSLOT_QUALITY_TIMINGS_DIR;
   return env;
