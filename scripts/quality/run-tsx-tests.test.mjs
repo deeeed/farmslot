@@ -406,6 +406,10 @@ const SHARED_STATE_READ_ONLY = {
   'src/methods/slot/workspace-cache.test.ts': 'writes only its private mkdtemp farm status file',
   'src/methods/slot/check-active.test.ts':
     'sets a private mkdtemp status path before state imports',
+  'src/run-engine/find-slot-machine-cap.test.ts':
+    'redirects farm root, pool, runs, and status to a private mkdtemp root before gateway imports',
+  'src/run-lifecycle/stale-hold-reconcile.test.ts':
+    'redirects farm root, pool, runs, and status to a private mkdtemp root before gateway imports',
   'src/node-support/remote-command-bundle-cache.test.ts':
     'redirects pool and farm home to a private mkdtemp root',
   'src/run-lifecycle/idle-devserver-service.test.ts':
