@@ -19,8 +19,16 @@ test('Antigravity model IDs price at their Gemini family reference rate', () => 
   assert.equal(geminiReferenceRates('gemini-2.5-flash-lite', '2026-11-29T00:00:00Z')?.input, 0.1);
   assert.equal(geminiReferenceRates('gemini-2.5-flash', '2026-11-29T00:00:00Z')?.input, 0.3);
   // Cached reads bill at the cache rate, outside input.
-  const cached = { inputTokens: 0, outputTokens: 0, cachedReadTokens: 1_000_000, totalTokens: 1_000_000 };
-  assert.equal(geminiReferenceCostUsd('gemini-4-neon-medium', cached, '2026-11-29T00:00:00Z'), 0.15);
+  const cached = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cachedReadTokens: 1_000_000,
+    totalTokens: 1_000_000,
+  };
+  assert.equal(
+    geminiReferenceCostUsd('gemini-4-neon-medium', cached, '2026-11-29T00:00:00Z'),
+    0.15,
+  );
   // Cache-write semantics are unverified on the wire, so a turn reporting writes is unpriced.
   assert.equal(
     geminiReferenceCostUsd(
