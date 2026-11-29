@@ -429,12 +429,11 @@ export async function captureRunEpisode(run: Run, now = new Date()): Promise<Run
   const unreadable: UnreadableEpisodeBundle[] = [];
   if (refs.size) {
     // Loaded on demand: the transition modules that run this effect must not pull in capture.
-    const { runBundleStore } = await import('./retained-artifacts.js');
-    const store = await runBundleStore();
+    const { runBundleStoreFor } = await import('./retained-artifacts.js');
     for (const ref of refs.values()) {
       try {
         // Reads and verifies the small manifest only; payload bytes are never opened.
-        const snapshot = await readRetainedRunBundle(store, ref, run.id);
+        const snapshot = await readRetainedRunBundle(await runBundleStoreFor(ref), ref, run.id);
         bundles.push({
           digest: ref.bundleDigest,
           taskKey: ref.taskKey,

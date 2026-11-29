@@ -24,6 +24,7 @@ import { cleanupReviewWorkspaceCaches } from '../../review-workspaces/cache-clea
 import { reclaimReviewWorkspaceStorage } from '../../review-workspaces/storage-use.js';
 import {
   archiveRunArtifactHousekeeping,
+  requestRunBundleSpoolFlush,
   runBundleHome,
   runBundleStore,
   warnRunBundleCapacity,
@@ -338,7 +339,10 @@ export async function runRetentionPass(
   }
   const roots = options.roots ?? (await gatewayRetentionRoots());
   if (options.apply) {
-    if (!options.roots) await warnRunBundleCapacity();
+    if (!options.roots) {
+      await warnRunBundleCapacity();
+      requestRunBundleSpoolFlush('hourly retention pass');
+    }
     await assertArchiveRoot(roots.archiveRoot);
     await resumeStorageArchives(roots.archiveRoot);
     if (!options.roots) {

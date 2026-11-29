@@ -15,7 +15,7 @@ import { sha256File } from '../core/file-hash.js';
 import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';
 import { getRun } from '../runs/store.js';
 
-import { retainedRunBundleRef, runBundleStore, withTaskDirWrite } from './retained-artifacts.js';
+import { retainedRunBundleRef, runBundleStoreFor, withTaskDirWrite } from './retained-artifacts.js';
 
 const PROVENANCE = 'artifacts/harness-provenance.json';
 const HANDOFF = 'inputs/handoff.json';
@@ -64,14 +64,13 @@ function predecessor(record: Record<string, unknown>): RunArtifactBundleRef | un
 }
 
 async function sourceBundle(run: Run): Promise<TaskArtifactSource | undefined> {
-  const store = await runBundleStore();
   let ref: RunArtifactBundleRef | undefined = retainedRunBundleRef(run);
   let latest: TaskArtifactSource | undefined;
   const seen = new Set<string>();
   while (ref) {
     if (seen.has(ref.bundleDigest)) throw new Error('Retained predecessor cycle.');
     seen.add(ref.bundleDigest);
-    const bundle = await readRetainedRunBundle(store, ref, run.id);
+    const bundle = await readRetainedRunBundle(await runBundleStoreFor(ref), ref, run.id);
     const record = await retainedRunRecord(bundle, run.id);
     // Earlier evidence belongs to this exact frozen task, never to a replacement task: a
     // capture of the task a replay replaced, and everything before it, restores nothing.
@@ -130,7 +129,7 @@ export async function restoreRetainedTaskArtifacts(run: Run): Promise<number> {
   const retained = await sourceBundle(run);
   if (!retained) return 0;
   const { bundle, ref } = retained;
-  const availability = await readRunBundleAvailability(await runBundleStore(), ref, run.id);
+  const availability = await readRunBundleAvailability(await runBundleStoreFor(ref), ref, run.id);
   const unavailableMedia = new Set([
     ...[...(bundle.manifest.missingData ?? []), ...(run.output?.retentionMissingData ?? [])].map(
       (value) => `tasks/${ref.taskKey}/${parseRunBundleMissingData(value).path}`,

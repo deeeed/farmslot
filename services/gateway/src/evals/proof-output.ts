@@ -13,7 +13,7 @@ import {
 import { readRetainedRunBundle } from '@farmslot/run-bundle';
 
 import { sha256File } from '../core/file-hash.js';
-import { runBundleStore } from '../run-completion/retained-artifacts.js';
+import { runBundleStoreFor } from '../run-completion/retained-artifacts.js';
 import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 
 import { MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES, sha256Text } from './package-store.js';
@@ -33,7 +33,7 @@ async function proofInventory(run: Run) {
       missing: [],
     };
   }
-  const bundle = await readRetainedRunBundle(await runBundleStore(), ref, run.id);
+  const bundle = await readRetainedRunBundle(await runBundleStoreFor(ref), ref, run.id);
   const prefix = `tasks/${ref.taskKey}/artifacts/`;
   const artifacts: FamilyObservabilityArtifact[] = Object.entries(bundle.manifest.entries)
     .filter(([file]) => file.startsWith(prefix))
@@ -119,7 +119,11 @@ export async function readProofOutput(
   const bundle =
     value.bundle === undefined
       ? undefined
-      : await readRetainedRunBundle(await runBundleStore(), bundleRef(value.bundle), run.id);
+      : await readRetainedRunBundle(
+          await runBundleStoreFor(bundleRef(value.bundle)),
+          bundleRef(value.bundle),
+          run.id,
+        );
   const root = bundle ? undefined : await realpath(path.dirname(run.taskFile));
   // Verify exactly the frozen inventory. Later judge files are not worker output.
   for (const expected of value.artifacts) {

@@ -88,11 +88,16 @@ export const DEFAULT_RUN_BUNDLE_RETENTION: Readonly<RunBundleRetentionPolicy> = 
 /** Days a settled run keeps its storage before the gateway's hourly pass may move it (ADR-039 Amendment 8). */
 export const DEFAULT_RUN_RETENTION_DAYS = 7;
 
+/** Local hot-spool budget used while a separate-volume `storeRoot` cannot take captures. */
+export const DEFAULT_RUN_BUNDLE_SPOOL_BYTES = 5 * 1024 ** 3;
+
 export interface RunBundleRetentionSettings {
   policy: RunBundleRetentionPolicy;
   storeRoot?: string;
   /** `runBundleRetention.runRetentionDays`: how long a settled run keeps its storage. */
   runRetentionDays: number;
+  /** `runBundleRetention.maxSpoolBytes`: the local hot spool's admission cap. */
+  maxSpoolBytes: number;
 }
 
 function absoluteStoreRoot(root: string): string {
@@ -165,9 +170,17 @@ export function runBundleRetentionSettings(home: string): RunBundleRetentionSett
     runRetentionDays <= 0
   )
     throw new Error('Invalid runBundleRetention.runRetentionDays: a positive number of days.');
+  const maxSpoolBytes = settings.maxSpoolBytes ?? DEFAULT_RUN_BUNDLE_SPOOL_BYTES;
+  if (
+    typeof maxSpoolBytes !== 'number' ||
+    !Number.isSafeInteger(maxSpoolBytes) ||
+    maxSpoolBytes <= 0
+  )
+    throw new Error('Invalid runBundleRetention.maxSpoolBytes: a positive number of bytes.');
   return {
     policy,
     runRetentionDays,
+    maxSpoolBytes,
     ...(settings.storeRoot === undefined
       ? {}
       : { storeRoot: absoluteStoreRoot(settings.storeRoot) }),
@@ -179,6 +192,11 @@ export interface RunBundleStore {
   id: string;
   runsDir: string;
   root: string;
+  /**
+   * A hot local spool shares the Run store's pairing id and lock but holds bundles in its own
+   * root until they are flushed to the paired cold root. Absent on the paired store itself.
+   */
+  tier?: 'spool';
 }
 
 interface CaptureIntent {
@@ -420,6 +438,40 @@ export async function openRunBundleStore(input: {
   }
   if (!owner || JSON.stringify(JSON.parse(owner)) !== JSON.stringify(binding))
     throw new Error('Run bundle root belongs to a different Run store.');
+  return binding;
+}
+
+/**
+ * The hot local spool of the paired Run store. It never creates or repairs the pairing: a Run
+ * store without `bundle-store.json` has no spool. Its `store.json` names the spool binding.
+ */
+export async function openRunBundleSpool(input: {
+  runsDir: string;
+  root: string;
+  create?: boolean;
+}): Promise<RunBundleStore> {
+  const runsDir = await realpath(input.runsDir);
+  const raw = await readOptional(path.join(runsDir, 'bundle-store.json'));
+  if (!raw) throw new Error('Run bundle store pairing is missing; start the owning gateway.');
+  const paired: RunBundleStore = JSON.parse(raw);
+  if (paired.version !== 1 || !paired.id || paired.runsDir !== runsDir)
+    throw new Error('Run bundle store pairing does not match the canonical Run store.');
+  if (input.create) await mkdir(input.root, { recursive: true });
+  const root = await realpath(input.root);
+  if (root === paired.root) throw new Error('Run bundle spool cannot be the paired store root.');
+  const binding: RunBundleStore = { version: 1, id: paired.id, runsDir, root, tier: 'spool' };
+  const ownerPath = path.join(root, 'store.json');
+  let owner = await readOptional(ownerPath);
+  if (!owner && input.create) {
+    try {
+      await writeFile(ownerPath, `${JSON.stringify(binding)}\n`, { flag: 'wx', mode: 0o600 });
+    } catch (error) {
+      if (!hasCode(error, 'EEXIST')) throw error;
+    }
+    owner = await readFile(ownerPath, 'utf8');
+  }
+  if (!owner || JSON.stringify(JSON.parse(owner)) !== JSON.stringify(binding))
+    throw new Error('Run bundle spool belongs to a different Run store.');
   return binding;
 }
 
@@ -692,7 +744,7 @@ async function withBundleLock<T>(
           const current: RunBundleStore = JSON.parse(
             await readFile(path.join(store.runsDir, 'bundle-store.json'), 'utf8'),
           );
-          if (current.id !== store.id || current.root !== store.root)
+          if (current.id !== store.id || (!store.tier && current.root !== store.root))
             throw new Error('Run bundle store pairing changed; reopen the store.');
         });
       return await fn();
@@ -847,6 +899,45 @@ async function copyStoreTree(source: string, target: string): Promise<void> {
   await syncPath(target);
 }
 
+/** Every retained payload, wherever it lives, still matches the bundle's manifest entry. */
+async function verifyRetainedBundle(
+  store: RunBundleStore,
+  digest: string,
+  label = 'Run bundle migration',
+): Promise<void> {
+  const { directory, manifest } = await readRetainedManifest(store, digest);
+  const raw = await readOptional(path.join(store.root, 'availability', `${digest}.json`));
+  const availability: RunBundleAvailability = raw
+    ? JSON.parse(raw)
+    : { revision: 0, prunedPaths: [] };
+  for (const [key, meta] of Object.entries(manifest.entries)) {
+    let file = resolvePathInsideRoot(directory, key);
+    if (!existsSync(file)) {
+      const archived = availability.archivedPaths?.[key];
+      if (archived) file = archived;
+      else if (
+        availability.prunedPaths.includes(key) ||
+        manifest.missingData?.some((value) =>
+          key.endsWith(`/${parseRunBundleMissingData(value).path}`),
+        )
+      )
+        continue;
+      else throw new Error(`${label} verification missing entry: ${key}`);
+    }
+    if ((await realpath(file)) !== file || !(await lstat(file)).isFile())
+      throw new Error(`${label} verification redirected entry: ${key}`);
+    const actual = await copyHashed(file, null, meta.bytes);
+    if (actual.bytes !== meta.bytes || actual.sha256 !== meta.sha256)
+      throw new Error(`${label} entry verification failed: ${key}`);
+  }
+  const recorded = await readBundleRecord(store, digest);
+  if (
+    (recorded === undefined && existsSync(bundleUsagePath(store, digest))) ||
+    (recorded !== undefined && recorded !== (await physicalBytes(directory)))
+  )
+    throw new Error(`${label} recorded bytes differ: ${digest}`);
+}
+
 async function verifyMigratedBundles(store: RunBundleStore): Promise<number> {
   let count = 0;
   const digests = await readdir(path.join(store.root, 'sha256')).catch((error: unknown) => {
@@ -855,37 +946,7 @@ async function verifyMigratedBundles(store: RunBundleStore): Promise<number> {
   });
   for (const digest of digests) {
     if (!BUNDLE_DIGEST.test(digest)) continue;
-    const { directory, manifest } = await readRetainedManifest(store, digest);
-    const raw = await readOptional(path.join(store.root, 'availability', `${digest}.json`));
-    const availability: RunBundleAvailability = raw
-      ? JSON.parse(raw)
-      : { revision: 0, prunedPaths: [] };
-    for (const [key, meta] of Object.entries(manifest.entries)) {
-      let file = resolvePathInsideRoot(directory, key);
-      if (!existsSync(file)) {
-        const archived = availability.archivedPaths?.[key];
-        if (archived) file = archived;
-        else if (
-          availability.prunedPaths.includes(key) ||
-          manifest.missingData?.some((value) =>
-            key.endsWith(`/${parseRunBundleMissingData(value).path}`),
-          )
-        )
-          continue;
-        else throw new Error(`Run bundle migration verification missing entry: ${key}`);
-      }
-      if ((await realpath(file)) !== file || !(await lstat(file)).isFile())
-        throw new Error(`Run bundle migration verification redirected entry: ${key}`);
-      const actual = await copyHashed(file, null, meta.bytes);
-      if (actual.bytes !== meta.bytes || actual.sha256 !== meta.sha256)
-        throw new Error(`Run bundle migration entry verification failed: ${key}`);
-    }
-    const recorded = await readBundleRecord(store, digest);
-    if (
-      (recorded === undefined && existsSync(bundleUsagePath(store, digest))) ||
-      (recorded !== undefined && recorded !== (await physicalBytes(directory)))
-    )
-      throw new Error(`Run bundle migration recorded bytes differ: ${digest}`);
+    await verifyRetainedBundle(store, digest);
     count++;
   }
   return count;
@@ -1935,6 +1996,11 @@ function recordExpectedArtifact(
 }
 
 async function assertStorePairing(store: RunBundleStore): Promise<void> {
+  if (store.tier === 'spool') {
+    const spool = await openRunBundleSpool({ runsDir: store.runsDir, root: store.root });
+    if (spool.id !== store.id) throw new Error('Run bundle store pairing changed.');
+    return;
+  }
   const binding = await openRunBundleStore({
     runsDir: store.runsDir,
     home: path.dirname(store.root),
@@ -2253,7 +2319,8 @@ export async function readRunBundleAvailability(
 async function readRetainedManifestUntimed(store: RunBundleStore, digest: string) {
   const directory = bundleDirectory(store, digest);
   const file = path.join(directory, 'manifest.json');
-  const cacheKey = `${store.id}:${digest}`;
+  // The spool shares its paired store's id, so the root keeps the two tiers' reads apart.
+  const cacheKey = `${store.root}:${digest}`;
   const stamp = await fileStamp(file, Date.now());
   const cached = manifestCache.get(cacheKey);
   if (!stamp.racy && cached?.stamp === stamp.key) return { directory, ...cached };
@@ -3488,6 +3555,106 @@ function readRetainedManifest(
  * trace export. Returns null when the bundle or the file is not in place, or its bytes do not
  * match the manifest; it never writes, migrates or repairs anything.
  */
+
+export interface RunBundleSpoolUsage {
+  bundles: number;
+  /** Recorded bundle bytes: what spool admission charges for published bundles. */
+  bytes: number;
+}
+
+async function spoolDigests(spool: RunBundleStore): Promise<string[]> {
+  if (spool.tier !== 'spool') throw new Error('Not a run bundle spool.');
+  const names = await readdir(path.join(spool.root, 'sha256')).catch((error: unknown) => {
+    if (hasCode(error, 'ENOENT')) return [];
+    throw error;
+  });
+  return names.filter((name) => BUNDLE_DIGEST.test(name)).sort();
+}
+
+/** One small record read per spooled bundle; the spool is bounded by its own byte cap. */
+export async function runBundleSpoolUsage(spool: RunBundleStore): Promise<RunBundleSpoolUsage> {
+  const digests = await spoolDigests(spool);
+  let bytes = 0;
+  for (const digest of digests) bytes += (await readBundleRecord(spool, digest)) ?? 0;
+  return { bundles: digests.length, bytes };
+}
+
+export interface RunBundleSpoolFlushRequest {
+  spool: RunBundleStore;
+  /** The paired store, opened after its `bundle-store.json` pairing verified. */
+  cold: RunBundleStore;
+  /** Settled bundles only: one a live run may still extend or read stays in the spool. */
+  flushable(manifest: RunBundleManifest): boolean;
+  assertColdWriteRoom?(root: string, copyBytes: number): Promise<void>;
+}
+
+export interface RunBundleSpoolFlushResult {
+  archivedDigests: string[];
+  pendingDigests: string[];
+}
+
+/**
+ * Moves settled spool bundles into the paired store. Each copy is staged and verified outside
+ * the store lock, then published, verified again in place and only then removed from the
+ * spool. A failure at any point, the cold volume dropping included, leaves the spool copy
+ * intact; the next flush reuses identical staged files and continues.
+ */
+export async function flushRunBundleSpool(
+  request: RunBundleSpoolFlushRequest,
+): Promise<RunBundleSpoolFlushResult> {
+  const { spool, cold } = request;
+  if (spool.tier !== 'spool' || cold.tier || spool.id !== cold.id || spool.runsDir !== cold.runsDir)
+    throw new Error('Run bundle spool does not belong to this paired store.');
+  await assertStorePairing(cold);
+  await assertStorePairing(spool);
+  const result: RunBundleSpoolFlushResult = { archivedDigests: [], pendingDigests: [] };
+  for (const digest of await spoolDigests(spool)) {
+    const { directory, manifest } = await readRetainedManifest(spool, digest);
+    if (!request.flushable(manifest)) {
+      result.pendingDigests.push(digest);
+      continue;
+    }
+    await verifyRetainedBundle(spool, digest, 'Run bundle spool');
+    const destination = bundleDirectory(cold, digest);
+    const published = () => existsSync(path.join(destination, 'manifest.json'));
+    const stage = path.join(cold.root, 'staging', `spool-${digest}`);
+    if (!published()) {
+      await request.assertColdWriteRoom?.(cold.root, await physicalBytes(directory));
+      await copyStoreTree(directory, stage);
+    }
+    await withBundleLock(
+      cold,
+      STORE_LOCK,
+      { label: `spool flush of bundle ${digest}` },
+      async () => {
+        if (!published()) {
+          await recordBundleBytes(cold, digest, await physicalBytes(stage));
+          await mkdir(path.dirname(destination), { recursive: true });
+          await publishBundleDirectory(cold, digest, stage, destination);
+        } else await rm(stage, { recursive: true, force: true });
+        const availability = await readOptional(
+          path.join(spool.root, 'availability', `${digest}.json`),
+        );
+        const coldAvailability = path.join(cold.root, 'availability', `${digest}.json`);
+        if (availability && !existsSync(coldAvailability))
+          await writeAvailabilityRecord(cold, coldAvailability, JSON.parse(availability));
+        const debrief = await readOptional(path.join(spool.root, 'task-debrief', `${digest}.json`));
+        const coldDebrief = path.join(cold.root, 'task-debrief', `${digest}.json`);
+        if (debrief && !existsSync(coldDebrief)) await atomicJson(coldDebrief, JSON.parse(debrief));
+        await verifyRetainedBundle(cold, digest, 'Run bundle spool flush');
+        // The directory leaves first: an interruption leaves records that spool housekeeping
+        // archives as orphans, never a spooled bundle without its availability record.
+        await rm(directory, { recursive: true, force: true });
+        for (const record of runBundleRecordPaths(spool.root, digest))
+          await rm(record, { force: true });
+        stableStoreCharges.delete(stableChargeKey(spool));
+      },
+    );
+    result.archivedDigests.push(digest);
+  }
+  return result;
+}
+
 export async function readRetainedTaskFileReadOnly(input: {
   storeRoot: string;
   bundleDigest: string;

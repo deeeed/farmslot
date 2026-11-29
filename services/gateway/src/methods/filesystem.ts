@@ -900,7 +900,7 @@ export async function resolveRetainedRunArtifact(
   )
     throw Object.assign(new Error('Path traversal not allowed'), { code: 'EACCES' });
   const runId = run.id;
-  const { retainedRunTaskDirectory, runBundleStore, selectedRetainedRecipeGroup } =
+  const { retainedRunTaskDirectory, runBundleStoreFor, selectedRetainedRecipeGroup } =
     await loadRetainedArtifacts();
   const recipeRunId = selectors.get('recipeRunId');
   const ref = await retainedRunArtifactRef(run, selectors);
@@ -939,7 +939,7 @@ export async function resolveRetainedRunArtifact(
       );
   }
   const entry = await resolveRunBundleEntry({
-    store: await runBundleStore(),
+    store: await runBundleStoreFor(ref),
     ref,
     runId,
     path: artifactPath,
@@ -968,9 +968,9 @@ async function resolveGrantedRunArtifact(
   if (!storeId || !taskKey || !bundleDigest || !manifestDigest)
     throw new Error('Playback URL is missing its retained snapshot.');
   const ref: RunArtifactBundleRef = { storeId, taskKey, bundleDigest, manifestDigest };
-  const { runBundleStore } = await loadRetainedArtifacts();
+  const { runBundleStoreFor } = await loadRetainedArtifacts();
   const entry = await resolveRunBundleEntry({
-    store: await runBundleStore(),
+    store: await runBundleStoreFor(ref),
     ref,
     runId,
     path: artifactPath,

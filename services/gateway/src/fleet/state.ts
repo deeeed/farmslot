@@ -1267,6 +1267,11 @@ export function startFileWatcher() {
     const currentErrors = new Set(gatewayStorageVolumeErrors());
     for (const error of currentErrors)
       if (!storeErrors.has(error)) console.error(`[storage] ${error}`);
+    // A store volume came back: spooled run bundles can move to their cold store.
+    if ([...storeErrors].some((error) => !currentErrors.has(error)))
+      void import('../run-completion/retained-artifacts.js').then(
+        ({ requestRunBundleSpoolFlush }) => requestRunBundleSpoolFlush('storage volume returned'),
+      );
     storeErrors = currentErrors;
     if (changed) for (const handler of changeHandlers) handler(fleet);
   });
