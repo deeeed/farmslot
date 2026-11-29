@@ -2116,6 +2116,31 @@ export function getCachedRunWithArchived(id: string): Run | undefined {
   return getRun(id) ?? archivedRunsById.get(id);
 }
 
+/**
+ * Whether no record of `id` exists: not live, and no live, archived or quarantined file. A
+ * lookup miss alone is not absence, since an archive scan skips records it cannot read.
+ */
+export async function runRecordAbsent(id: string): Promise<boolean> {
+  if (getRun(id)) return false;
+  for (const file of [runRecordPath(id), path.join(archivedRunsDirectory(), `${id}.json`)]) {
+    try {
+      await stat(file);
+      return false;
+    } catch (error) {
+      // Only a missing file shows absence; any other failure leaves the record possibly present.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+    }
+  }
+  let quarantined: string[];
+  try {
+    quarantined = await readdir(quarantineDirectory());
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+    quarantined = [];
+  }
+  return !quarantined.some((file) => file.startsWith(`${id}-`)) && !getRun(id);
+}
+
 /** Read historical authority without making archived runs eligible for execution. */
 export async function getRunWithArchived(id: string): Promise<Run | undefined> {
   const live = getRun(id);

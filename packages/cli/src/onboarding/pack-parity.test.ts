@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { cp, mkdir, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -463,4 +471,54 @@ test('template-folder packs and the farmslot-farm catalog have no ambiguous flow
     evaluatePackParity(join(PROJECTS_DIR, 'farmslot-farm'), 'farmslot-farm').templateAmbiguities,
     [],
   );
+});
+
+test('a source-bound pack resolves its configured template sources through the verified copy', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-bound-templates-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const tree = join(root, 'source-tree');
+  // The competing template lives in another entry of the same source, as dispatch resolves it.
+  writePack(tree, 'bound-farm', {
+    'project.json': JSON.stringify({
+      name: 'bound-farm',
+      execution_templates: {
+        sources: [{ id: 'shared', kind: 'package', root: { sourceId: 'packs', entry: 'shared' } }],
+        defaults: [],
+      },
+    }),
+    'templates/worker/dev.md': '# dev\n',
+  });
+  writePack(tree, 'shared', { 'dev/shared.md': '# shared dev\n' });
+  const { stateRoot, volume } = await materializePacks(root, ['bound-farm'], tree);
+  const configFile = join(root, 'sources.json');
+  writeFileSync(configFile, sourcesJson(1, ['bound-farm']));
+
+  const { section, reports } = await packParitySection(join(root, 'no-projects'), {
+    configFile,
+    stateRoot,
+    volume,
+  });
+  assert.deepEqual(reports[0]!.unavailableTemplateSources, []);
+  assert.deepEqual(
+    reports[0]!.templateAmbiguities.map((a) => [a.flow, a.runMode, a.templateIds]),
+    [
+      ['dev', 'autonomous', ['dev/default', 'dev/shared']],
+      ['dev', 'interactive', ['dev/default', 'dev/shared']],
+    ],
+  );
+  assert.equal(section.checks.find((c) => c.name === 'bound-farm execution templates')?.ok, false);
+
+  // Read as a plain directory, the source-rooted entry has no verified binding and says so.
+  const local = evaluatePackParity(join(tree, 'bound-farm'), 'bound-farm');
+  assert.deepEqual(local.templateAmbiguities, []);
+  assert.deepEqual(local.unavailableTemplateSources, [{ id: 'shared', reason: 'invalid-root' }]);
+  const projects = join(root, 'projects');
+  writePack(projects, 'bound-farm', {
+    'project.json': readFileSync(join(tree, 'bound-farm/project.json'), 'utf8'),
+  });
+  const warned = (await packParitySection(projects)).section.checks.find(
+    (c) => c.name === 'bound-farm execution template sources',
+  );
+  assert.equal(warned?.warn, true);
+  assert.match(warned?.detail ?? '', /not evaluated for ambiguity: shared \(invalid-root\)/);
 });

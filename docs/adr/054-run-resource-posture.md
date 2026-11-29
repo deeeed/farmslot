@@ -597,19 +597,21 @@ Replays reset the dispatch step, not these markers. 510ed181 kept macpro-mmt-6 h
 
 **Status:** Proposed, MANUAL-000227.
 
-Orphan reconciliation reclaims an occupied hold that no run can use any more. A hold whose
-run is gone from the live and archived stores is reset to ready. A done or failed run's hold
-keeps its guarded cleanup retry. A cancelled run's replay hold is reclaimed through the
-on-demand path above once the run has been cancelled for 30 minutes. Holds that name no run,
-live runs and their gates, handoffs, workspace recoveries and unconfirmed stops are left
-alone. The 10-19 amendment's "automatic slot reconciliation leaves it alone" now holds for
-those 30 minutes. Each reclaim logs one `slot.stale-hold-reclaimed` JSON record.
+Orphan reconciliation reclaims an occupied hold whose run is gone. Lookup misses do not
+count: the run must have no live, archived or quarantined record, and a fresh census, run as a
+terminal teardown, must find no live pane or process in the checkout beyond tmux and declared
+slot resources. The reset is a conditional write bound to the inspected epoch, owner and reason.
+A done or failed run's hold keeps its guarded cleanup retry, bound to the run the pass inspected.
+Cancelled replay holds are untouched: the 10-19 and 10-22 amendments stand, and they are released
+only when another run needs the slot or on release, delete or archive. Holds that name no run,
+non-terminal runs (including blocked and needs-decision), handoffs, workspace recoveries and
+unconfirmed stops are left alone. Each reclaim logs one `slot.stale-hold-reclaimed` JSON record.
 
 A machine's `pool/<machine>.json` may set `dispatch_priority` (integer, lower fills first,
 default 0) and `max_concurrent_runs` (positive integer). Automatic selection ranks by model
 availability, then priority, then load and score. A machine whose busy slots reach its cap is
 skipped like a node under the CPU-idle minimum: a dispatch waits for it, and an explicit pin
-bypasses it.
+bypasses it. The claim write rechecks the cap over every status row, so concurrent automatic
+claims on different slots cannot exceed it. PR-affinity reuse ranks priority the same way.
 
-**Public surface:** Two optional pool keys and `SlotStatus.machineDispatch`. `Run.slotReclaimed.byRunId`
-becomes optional. No new RPC or CLI flag.
+**Public surface:** Two optional pool keys and `SlotStatus.machineDispatch`. No new RPC or CLI flag.

@@ -9,7 +9,9 @@ import {
   listExecutionTemplates,
   projectWorkerTemplateSource,
   resolveConfiguredExecutionTemplateSources,
+  type ResolveConfiguredExecutionTemplateSourcesOptions,
   selectExecutionTemplate,
+  type UnavailableExecutionTemplateSource,
 } from '@farmslot/agent-runtime';
 import { resolveProjectDebriefPromptOverride, resolveTaskDebriefPrompt } from '@farmslot/handoff';
 import {
@@ -57,6 +59,8 @@ export interface PackParityReport {
    * no matching `execution_templates.defaults` rule. Each one blocks that dispatch.
    */
   templateAmbiguities: PackTemplateAmbiguity[];
+  /** Configured template sources doctor could not read, so their templates were not evaluated. */
+  unavailableTemplateSources: UnavailableExecutionTemplateSource[];
   /** Present for a source-bound pack: the verified source copy that was evaluated. */
   source?: SourceEntryRef & { commit: string; lockDigest: string };
   /** Number of baseline items checked. */
@@ -135,21 +139,31 @@ const IMPLICIT_RUN_MODES: readonly ExecutionTemplateRunMode[] = ['autonomous', '
 /** Stands for a platform no template names: only `*` templates are compatible with it. */
 const ANY_OTHER_PLATFORM = '*';
 
+/** Resolves a configured source bound to a source entry, from a verified materialization. */
+export type PackSourceBindingResolver =
+  ResolveConfiguredExecutionTemplateSourcesOptions['resolveSourceBinding'];
+
 /**
  * Replay the gateway's implicit selection for every flow and run mode of a pack that uses an
  * execution-template catalog, over the same sources (the pack's worker templates plus its
- * configured sources). Template-folder packs pick the flow's default file and cannot be ambiguous.
+ * configured sources, source-bound ones through `resolveSourceBinding`). Template-folder packs
+ * pick the flow's default file and cannot be ambiguous.
  */
 function templateAmbiguities(
   projectDir: string,
   project: string,
   projectJson: Record<string, unknown>,
-): PackTemplateAmbiguity[] {
+  resolveSourceBinding: PackSourceBindingResolver,
+): Pick<PackParityReport, 'templateAmbiguities' | 'unavailableTemplateSources'> {
   const config = projectJson.execution_templates as ProjectExecutionTemplatesConfig | undefined;
-  if (config === undefined) return [];
+  if (config === undefined) return { templateAmbiguities: [], unavailableTemplateSources: [] };
+  const configured = resolveConfiguredExecutionTemplateSources(config, {
+    projectPackRoot: projectDir,
+    ...(resolveSourceBinding ? { resolveSourceBinding } : {}),
+  });
   const sources = [
     projectWorkerTemplateSource(project, join(projectDir, 'templates')),
-    ...resolveConfiguredExecutionTemplateSources(config, { projectPackRoot: projectDir }).sources,
+    ...configured.sources,
   ];
   const entries = listExecutionTemplates({ sources, includeShadowed: false });
   const ambiguities: PackTemplateAmbiguity[] = [];
@@ -185,14 +199,18 @@ function templateAmbiguities(
       }
     }
   }
-  return ambiguities;
+  return { templateAmbiguities: ambiguities, unavailableTemplateSources: configured.unavailable };
 }
 
 /** Baseline items checked per pack: templates, observability sections, debrief + learnings. */
 const BASELINE_ITEMS = WORKFLOW_TEMPLATES.length + OBSERVABILITY_SECTIONS.length + 3;
 
 /** Evaluate one pack directory (`projects/<name>`). Throws when project.json cannot be read. */
-export function evaluatePackParity(projectDir: string, project: string): PackParityReport {
+export function evaluatePackParity(
+  projectDir: string,
+  project: string,
+  resolveSourceBinding?: PackSourceBindingResolver,
+): PackParityReport {
   const parsed: unknown = JSON.parse(readFileSync(join(projectDir, 'project.json'), 'utf8'));
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('project.json must be a JSON object');
@@ -224,7 +242,7 @@ export function evaluatePackParity(projectDir: string, project: string): PackPar
   }
   return {
     project,
-    templateAmbiguities: templateAmbiguities(projectDir, project, projectJson),
+    ...templateAmbiguities(projectDir, project, projectJson, resolveSourceBinding),
     checked: BASELINE_ITEMS,
     score: Math.round(((BASELINE_ITEMS - findings.length) / BASELINE_ITEMS) * 100),
     findings,
@@ -358,12 +376,28 @@ function reportCheck(report: PackParityReport, where?: string): DoctorCheck {
   };
 }
 
-/** A failing check per pack whose catalog leaves an implicit dispatch ambiguous. */
+/**
+ * A failing check per pack whose catalog leaves an implicit dispatch ambiguous, and a warning
+ * when configured sources could not be read, since their templates were not evaluated.
+ */
 function templateAmbiguityChecks(report: PackParityReport): DoctorCheck[] {
-  if (report.templateAmbiguities.length === 0) return [];
+  const checks: DoctorCheck[] = report.unavailableTemplateSources.length
+    ? [
+        {
+          name: `${report.project} execution template sources`,
+          ok: true,
+          warn: true,
+          detail: `not evaluated for ambiguity: ${report.unavailableTemplateSources
+            .map((source) => `${source.id} (${source.reason})`)
+            .join(', ')}`,
+        },
+      ]
+    : [];
+  if (report.templateAmbiguities.length === 0) return checks;
   const where = (ambiguity: PackTemplateAmbiguity) =>
     [ambiguity.runMode, ambiguity.platform].filter(Boolean).join(', ');
   return [
+    ...checks,
     {
       name: `${report.project} execution templates`,
       ok: false,
@@ -455,7 +489,10 @@ async function sourceBoundParity(
     let root: ReturnType<typeof resolveSourceBinding>;
     try {
       root = resolveSourceBinding(binding, materialization);
-      report = evaluatePackParity(root.root, project);
+      // Its configured sources resolve through the same verified materialization dispatch uses.
+      report = evaluatePackParity(root.root, project, (selection) =>
+        resolveSourceBinding(selection, materialization),
+      );
     } catch (error) {
       // Advisory: a verified copy whose pack cannot be read is reported with its reason.
       notEvaluated(error instanceof Error ? error.message : String(error));

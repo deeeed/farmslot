@@ -89,6 +89,7 @@ import {
   automaticSlotLoadWait,
   AutomaticSlotLoadWaitError,
   companionResourceBlocker,
+  compareDispatchPriority,
   compareSlotLoads,
   compareSlotModelAvailability,
   findBestSlot,
@@ -245,7 +246,10 @@ export function findAffinitySlot(
         );
       })
       .sort(
-        (a, b) => compareSlotModelAvailability(a, b, options) || compareSlotLoads(a, b, options),
+        (a, b) =>
+          compareSlotModelAvailability(a, b, options) ||
+          compareDispatchPriority(a, b) ||
+          compareSlotLoads(a, b, options),
       )[0] ?? null
   );
 }
@@ -1501,6 +1505,7 @@ export function resolveDispatchPreviewFromFleet(
         !pressureRejectedMachines.has(affinitySlot.machine) &&
         (!best ||
           (compareSlotModelAvailability(affinitySlot, best, selectionOptions) ||
+            compareDispatchPriority(affinitySlot, best) ||
             compareSlotLoads(affinitySlot, best, selectionOptions)) <= 0) &&
         !validateSlotForDispatch(
           affinitySlot,
