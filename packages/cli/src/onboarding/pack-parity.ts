@@ -1,9 +1,14 @@
 // onboarding/pack-parity.ts — advisory parity of a project pack against the Farmslot
 // baseline: workflow templates, observability/recovery config and Level-2 debrief wiring.
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { parseProjectDebriefConfig } from '@farmslot/protocol';
+import { resolveProjectDebriefPromptOverride, resolveTaskDebriefPrompt } from '@farmslot/handoff';
+import {
+  assertSourceConfiguration,
+  parseProjectDebriefConfig,
+  type SourceEntryRef,
+} from '@farmslot/protocol';
 
 import type { DoctorCheck, DoctorSection } from './doctor.js';
 
@@ -72,11 +77,15 @@ function debriefFindings(projectDir: string, projectJson: Record<string, unknown
   if (!debrief?.promptFile) {
     finding('debrief.prompt_file', 'no Level-2 debrief prompt (set "templates/debrief.md")');
   } else {
-    const promptPath = join(projectDir, debrief.promptFile);
-    if (!isRegularFile(promptPath)) {
-      finding(debrief.promptFile, `debrief.prompt_file ${debrief.promptFile} is not a file`);
-    } else if (!readFileSync(promptPath, 'utf8').trim()) {
-      finding(debrief.promptFile, `debrief prompt ${debrief.promptFile} is empty`);
+    try {
+      // The production read: confined to the pack, no symlinked component, size-capped, nonempty.
+      resolveTaskDebriefPrompt(
+        resolveProjectDebriefPromptOverride({ projectDir, projectPromptFile: debrief.promptFile }),
+      );
+    } catch (error) {
+      // A prompt the resolver refuses would fail the run's debrief; report it as a finding.
+      const message = error instanceof Error ? error.message : String(error);
+      finding(debrief.promptFile, `debrief.prompt_file ${debrief.promptFile}: ${message}`);
     }
   }
   if (debrief?.askOnClean !== true) {
@@ -127,32 +136,83 @@ export function evaluatePackParity(projectDir: string, project: string): PackPar
   };
 }
 
-/** Advisory doctor section: one check per pack, warning (never failing) on parity gaps. */
-export function packParitySection(projectsDir: string): {
+/** Packs `sources.json` binds to a source checkout; an absent file declares none. */
+function readSourceBoundPacks(sourcesConfigFile: string): Record<string, SourceEntryRef> {
+  let raw: string;
+  try {
+    raw = readFileSync(sourcesConfigFile, 'utf8');
+  } catch (error) {
+    // No declaration file is the legacy farm: every pack is read from the projects directory.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw error;
+  }
+  const configuration: unknown = JSON.parse(raw);
+  assertSourceConfiguration(configuration);
+  return configuration.packs;
+}
+
+/**
+ * Advisory doctor section: one check per pack, warning (never failing) on parity gaps.
+ * Packs `sourcesConfigFile` binds to a source checkout are listed, not scanned: the gateway
+ * runs their materialized copy, so a same-named directory under `projectsDir` is not it.
+ */
+export function packParitySection(
+  projectsDir: string,
+  sourcesConfigFile?: string,
+): {
   section: DoctorSection;
   reports: PackParityReport[];
 } {
   const title = 'Pack parity';
-  if (!existsSync(projectsDir)) {
-    return {
-      section: {
-        title,
-        checks: [{ name: 'projects', ok: true, warn: true, detail: `${projectsDir} not found` }],
-      },
-      reports: [],
-    };
+  const checks: DoctorCheck[] = [];
+  let sourceBoundPacks: Record<string, SourceEntryRef> = {};
+  if (sourcesConfigFile) {
+    try {
+      sourceBoundPacks = readSourceBoundPacks(sourcesConfigFile);
+    } catch (error) {
+      // Advisory: an unreadable declaration is reported and the local packs are still scanned.
+      const message = error instanceof Error ? error.message : String(error);
+      checks.push({
+        name: 'sources',
+        ok: true,
+        warn: true,
+        detail: `cannot read ${sourcesConfigFile}: ${message}`,
+      });
+    }
   }
-  const projects = readdirSync(projectsDir, { withFileTypes: true })
+  const advisory = (detail: string) => ({
+    section: { title, checks: [...checks, { name: 'projects', ok: true, warn: true, detail }] },
+    reports: [],
+  });
+  if (!existsSync(projectsDir)) return advisory(`${projectsDir} not found`);
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(projectsDir, { withFileTypes: true });
+  } catch (error) {
+    // Discovery is advisory too: an unreadable projects root must not abort the doctor report.
+    const message = error instanceof Error ? error.message : String(error);
+    return advisory(`cannot read ${projectsDir}: ${message}`);
+  }
+  const projects = entries
     .filter(
       (entry) =>
         !entry.name.startsWith('.') &&
+        !Object.hasOwn(sourceBoundPacks, entry.name) &&
         entry.isDirectory() &&
         existsSync(join(projectsDir, entry.name, 'project.json')),
     )
     .map((entry) => entry.name)
     .sort();
-  const checks: DoctorCheck[] = [];
   const reports: PackParityReport[] = [];
+  for (const [project, binding] of Object.entries(sourceBoundPacks).sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    checks.push({
+      name: project,
+      ok: true,
+      detail: `source-bound to ${binding.sourceId}/${binding.entry}; parity not evaluated (the gateway runs its materialized copy, not ${projectsDir})`,
+    });
+  }
   for (const project of projects) {
     let report: PackParityReport;
     try {
@@ -180,7 +240,7 @@ export function packParitySection(projectsDir: string): {
         : {}),
     });
   }
-  if (checks.length === 0) {
+  if (projects.length === 0 && Object.keys(sourceBoundPacks).length === 0) {
     checks.push({ name: 'projects', ok: true, detail: `no packs in ${projectsDir}` });
   }
   return { section: { title, checks }, reports };

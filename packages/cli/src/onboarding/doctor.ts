@@ -611,15 +611,12 @@ async function gatewaySection(): Promise<DoctorSection> {
   return { title: 'Gateways', checks };
 }
 
-/** Packs the gateway loads: an explicit FARMSLOT_PROJECTS_DIR, else the workspace clone's, else this checkout's. */
-function projectsDir(ws: Workspace | null): string {
-  if (ws && !process.env.FARMSLOT_PROJECTS_DIR?.trim()) return join(ws.farmslotDir, 'projects');
-  return currentFarmPaths('gateway').projects;
-}
-
 export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
   const { section: workspace, state } = workspaceSection(ws);
-  const parity = packParitySection(projectsDir(ws));
+  // Packs as the gateway resolves them: the active farm layout, with the workspace clone as
+  // the legacy checkout root, plus the source-bound packs its sources.json declares.
+  const gatewayPaths = currentFarmPaths('gateway', process.env, ws?.farmslotDir);
+  const parity = packParitySection(gatewayPaths.projects, gatewayPaths.configFiles.sources);
   const sections = [
     prereqSection(),
     runnerSection(),

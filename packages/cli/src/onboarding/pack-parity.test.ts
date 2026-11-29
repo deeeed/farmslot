@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -90,6 +90,88 @@ test('debrief wiring is validated: prompt file must exist and an invalid block i
   for (const finding of selfImprovement.slice(0, 2)) {
     assert.match(finding.message, /ask_on_clean must be a boolean/);
   }
+});
+
+test('a debrief prompt the production resolver refuses is a parity finding', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-prompt-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const debrief = JSON.stringify({
+    debrief: { prompt_file: 'templates/debrief.md', ask_on_clean: true },
+  });
+  const promptFinding = (dir: string, project: string) =>
+    evaluatePackParity(dir, project).findings.find((f) => f.item === 'templates/debrief.md');
+
+  const oversized = writePack(root, 'oversized-farm', {
+    'project.json': debrief,
+    'templates/debrief.md': `# Debrief\n${'x'.repeat(64 * 1024)}\n`,
+  });
+  assert.match(promptFinding(oversized, 'oversized-farm')?.message ?? '', /debrief\.prompt_file/);
+
+  // The prompt file is regular, but its parent directory is a symlink out of the pack.
+  const outside = writePack(root, 'outside', { 'debrief.md': '# Debrief\n' });
+  const linked = writePack(root, 'linked-farm', { 'project.json': debrief });
+  symlinkSync(outside, join(linked, 'templates'));
+  assert.ok(promptFinding(linked, 'linked-farm'), 'a symlinked parent is refused');
+
+  const valid = writePack(root, 'valid-farm', {
+    'project.json': debrief,
+    'templates/debrief.md': '# Debrief\n',
+  });
+  assert.equal(promptFinding(valid, 'valid-farm'), undefined);
+});
+
+test('pack discovery stays advisory and lists source-bound packs without scanning them', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-discovery-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // A regular file where the projects directory should be is reported, not thrown.
+  const notADir = join(root, 'projects-file');
+  writeFileSync(notADir, 'not a directory\n');
+  const fileRoot = packParitySection(notADir);
+  assert.deepEqual(fileRoot.reports, []);
+  assert.equal(fileRoot.section.checks.length, 1);
+  assert.equal(fileRoot.section.checks[0].ok, true);
+  assert.equal(fileRoot.section.checks[0].warn, true);
+  assert.match(fileRoot.section.checks[0].detail ?? '', /^cannot read .*projects-file: .*ENOTDIR/);
+
+  const projects = join(root, 'projects');
+  writePack(projects, 'local-farm', { 'project.json': '{}' });
+  writePack(projects, 'bound-farm', { 'project.json': '{}' });
+  const sources = join(root, 'sources.json');
+  writeFileSync(
+    sources,
+    JSON.stringify({
+      schemaVersion: 1,
+      revision: 1,
+      pollIntervalMs: 60000,
+      sources: [{ id: 'packs', kind: 'pack', repo: 'https://github.com/example/packs.git' }],
+      packs: { 'bound-farm': { sourceId: 'packs', entry: 'bound-farm' } },
+    }),
+  );
+  const bound = packParitySection(projects, sources);
+  assert.deepEqual(
+    bound.reports.map((r) => r.project),
+    ['local-farm'],
+  );
+  const boundCheck = bound.section.checks.find((c) => c.name === 'bound-farm');
+  assert.equal(boundCheck?.ok, true);
+  assert.match(
+    boundCheck?.detail ?? '',
+    /^source-bound to packs\/bound-farm; parity not evaluated/,
+  );
+
+  // A missing declaration means a legacy farm; an invalid one is reported and local packs still scan.
+  assert.deepEqual(
+    packParitySection(projects, join(root, 'absent.json')).reports.map((r) => r.project),
+    ['bound-farm', 'local-farm'],
+  );
+  writeFileSync(sources, '{ not json');
+  const invalid = packParitySection(projects, sources);
+  assert.equal(invalid.section.checks[0].name, 'sources');
+  assert.equal(invalid.section.checks[0].warn, true);
+  assert.deepEqual(
+    invalid.reports.map((r) => r.project),
+    ['bound-farm', 'local-farm'],
+  );
 });
 
 test('doctor section stays fail-open for an unreadable legacy pack', (t) => {

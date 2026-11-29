@@ -6,11 +6,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import type { EvalExperimentManifest, EvalTrialStartParams } from '@farmslot/protocol';
+import {
+  type EvalExperimentManifest,
+  type EvalTrialStartParams,
+  toPortableSkillsSourceOverride,
+} from '@farmslot/protocol';
 
 import { writeEvalExperimentManifest, writeResultPackageManifest } from '../evals/package-store.js';
 import { removeProtectedSkillsSnapshot } from '../host-services/skills-source-override.js';
 import { deleteRun, getRun, updateRun } from '../runs/store.js';
+import { taskTemplateSkillsSource } from '../tasks/writer.js';
 
 import { evalTrialStart } from './eval.js';
 
@@ -238,6 +243,22 @@ test('evalTrialStart forwards a Skills override to run creation and keeps trials
     ),
   ) as { skillsSourceOverride?: { digest?: string } };
   assert.equal(inputProvenance.skillsSourceOverride?.digest, bound.digest);
+  // A project-owned or uploaded template reference carries no Skills stamp; the task writer
+  // records the run's binding instead, so the authored handoff keeps it through finalization.
+  const unstampedReference = {
+    id: 'fix-bug/candidate',
+    sourceId: 'eval-candidate',
+    flow: 'fix-bug',
+    platforms: ['cli'],
+    labels: [],
+    relativePath: 'fix-bug/candidate.md',
+    sha256: 'c'.repeat(64),
+  };
+  assert.deepEqual(
+    taskTemplateSkillsSource(unstampedReference, bound),
+    toPortableSkillsSourceOverride(bound),
+  );
+  assert.equal(taskTemplateSkillsSource(unstampedReference, undefined), undefined);
 
   const same = await evalTrialStart({ ...trialBase, skillsSourceOverride: skillsRepo }, () => {});
   assert.equal(same.deduped, true);
@@ -262,6 +283,9 @@ test('evalTrialStart forwards a Skills override to run creation and keeps trials
     { ...trialBase, skillsSourceOverride: skillsRepo },
     () => {},
   );
+  if (mutated.run) runIds.push(mutated.run.id);
+  if (mutated.run?.skillsSourceOverride)
+    snapshots.add(mutated.run.skillsSourceOverride.resolvedPath);
   assert.equal(mutated.deduped, false);
   assert.notEqual(mutated.candidateStrategyFingerprint, overridden.candidateStrategyFingerprint);
   assert.notEqual(mutated.run?.id, overridden.run?.id);
