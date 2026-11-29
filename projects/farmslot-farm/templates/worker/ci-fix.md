@@ -46,7 +46,7 @@ Read `{{review_quality_path}}` before changing code. These FSR rules apply to ev
   - Review comments: `unset GH_TOKEN && gh api "repos/{{GH_REPO}}/pulls/{{PR_NUMBER}}/comments" --jq '.[] | select(.in_reply_to_id == null) | {id: .id, author: .user.login, body: .body, path: .path, line: .line}'`
   - Failing checks: `unset GH_TOKEN && gh pr checks {{PR_NUMBER}} --repo {{GH_REPO}} 2>&1 | grep -iE 'fail|error'`, then open each failing job log and copy the first real error line into `{{TASK_DIR}}/artifacts/report.md`.
   - Before changing code, run the generated branch-update operation from TASK.md or the branch-update instructions below. It performs the verified rebase onto the pinned publication base; do not run a second rebase.
-- [ ] **3. Reproduce and classify** — for each issue, reproduce it locally (the failing test file, typecheck or lint command scoped to the changed package) and classify it as REAL (reproduced or confirmed by the log), FLAKE (passes on rerun with a named nondeterministic cause) or FALSE POSITIVE (with evidence). Record the command and its result per issue in `report.md`.
+- [ ] **3. Reproduce and classify** — for each issue, reproduce only that failure: quote its CI log line, or run the single failing test file or the one failing command scoped to the changed package. This is reproduction, not validation; step 5 owns the validation run. Classify it as REAL (reproduced or confirmed by the log), FLAKE (passes on rerun with a named nondeterministic cause) or FALSE POSITIVE (with evidence). Record the command and its result per issue in `report.md`.
 
 ### Fix (step 4)
 

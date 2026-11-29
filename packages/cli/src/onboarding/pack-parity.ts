@@ -82,9 +82,6 @@ function debriefFindings(projectDir: string, projectJson: Record<string, unknown
   if (debrief?.askOnClean !== true) {
     finding('debrief.ask_on_clean', 'clean runs skip the debrief (set ask_on_clean: true)');
   }
-  if (!isRegularFile(join(projectDir, LEARNINGS_FILE))) {
-    finding(LEARNINGS_FILE, `no curated ${LEARNINGS_FILE}`);
-  }
   return findings;
 }
 
@@ -115,6 +112,13 @@ export function evaluatePackParity(projectDir: string, project: string): PackPar
     }
   }
   findings.push(...debriefFindings(projectDir, projectJson));
+  if (!isRegularFile(join(projectDir, LEARNINGS_FILE))) {
+    findings.push({
+      area: 'self-improvement',
+      item: LEARNINGS_FILE,
+      message: `no curated ${LEARNINGS_FILE}`,
+    });
+  }
   return {
     project,
     checked: BASELINE_ITEMS,

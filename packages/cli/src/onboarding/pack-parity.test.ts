@@ -79,11 +79,16 @@ test('debrief wiring is validated: prompt file must exist and an invalid block i
   const invalid = writePack(root, 'invalid-debrief-farm', {
     'project.json': JSON.stringify({ debrief: { ask_on_clean: 'yes' } }),
   });
-  const findings = evaluatePackParity(invalid, 'invalid-debrief-farm').findings.filter(
-    (f) => f.item.startsWith('debrief.'),
+  const invalidReport = evaluatePackParity(invalid, 'invalid-debrief-farm');
+  const selfImprovement = invalidReport.findings.filter((f) => f.area === 'self-improvement');
+  // An invalid block must not hide the learnings check that follows it.
+  assert.deepEqual(
+    selfImprovement.map((f) => f.item),
+    ['debrief.prompt_file', 'debrief.ask_on_clean', 'learnings/LEARNINGS.md'],
   );
-  assert.equal(findings.length, 2);
-  for (const finding of findings) assert.match(finding.message, /ask_on_clean must be a boolean/);
+  for (const finding of selfImprovement.slice(0, 2)) {
+    assert.match(finding.message, /ask_on_clean must be a boolean/);
+  }
 });
 
 test('doctor section stays fail-open for an unreadable legacy pack', (t) => {

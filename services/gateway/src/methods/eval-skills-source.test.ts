@@ -256,12 +256,11 @@ test('evalTrialStart forwards a Skills override to run creation and keeps trials
   assert.notEqual(pinned.candidateStrategyFingerprint, overridden.candidateStrategyFingerprint);
   assert.notEqual(pinned.run?.id, overridden.run?.id);
 
+  // An existing directory that is not a git checkout is refused by the checkout check itself.
+  const notACheckout = path.join(root, 'not-a-checkout');
+  mkdirSync(notACheckout);
   await assert.rejects(
-    () =>
-      evalTrialStart(
-        { ...trialBase, skillsSourceOverride: path.join(root, 'not-a-checkout') },
-        () => {},
-      ),
-    /skills|git|not found|ENOENT/i,
+    () => evalTrialStart({ ...trialBase, skillsSourceOverride: notACheckout }, () => {}),
+    /is not a valid git checkout: .*not-a-checkout\.$/,
   );
 });
