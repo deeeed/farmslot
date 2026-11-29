@@ -51,25 +51,28 @@ export async function lintRecipe(options: RecipeLintOptions): Promise<RecipeVali
 
 function claimFindings(recipe: unknown, taskDir: string): RecipeValidationFinding[] {
   const registered = new Map(
-    (registeredTaskClaims(taskDir) ?? []).map((claim) => [claim.id, claim.claim]),
+    (registeredTaskClaims(taskDir) ?? []).map((claim) => [
+      normalizeRecipeClaimId(claim.id),
+      claim.claim,
+    ]),
   );
   const targets = isRecord(recipe) && Array.isArray(recipe.proofTargets) ? recipe.proofTargets : [];
   const findings: RecipeValidationFinding[] = [];
+  // The same rules the runner applies when it plans the recipe's evidence (planRecipeEvidence).
   for (const [index, target] of targets.entries()) {
     if (!isRecord(target) || typeof target.id !== 'string' || typeof target.claim !== 'string')
       continue;
-    if ((target.kind ?? 'acceptance') !== 'acceptance') continue;
     const id = normalizeRecipeClaimId(target.id);
     const expected = registered.get(id);
     const path = `proofTargets[${index}].claim`;
-    if (expected === undefined) {
+    if (expected === undefined && (target.kind ?? 'acceptance') === 'acceptance') {
       findings.push({
         severity: 'error',
         code: 'recipe.claim_unregistered',
         path: `proofTargets[${index}].id`,
         message: `Claim ${id} is not registered by the task. Registered: ${[...registered.keys()].join(', ') || 'none'}.`,
       });
-    } else if (expected !== target.claim) {
+    } else if (expected !== undefined && expected !== target.claim) {
       findings.push({
         severity: 'error',
         code: 'recipe.claim_mismatch',
@@ -258,7 +261,9 @@ function shellProblems(command: string): ShellProblem[] {
     if (!isNodeExecutable(word)) continue;
     for (let next = index + 1; next < words.length && !words[next]!.operator; next++) {
       const flag = plainText(words[next]!);
-      if (flag === undefined || !/^(?:-e|--eval|-p|--print|-pe)$/u.test(flag)) continue;
+      // Node's own options end at the script path; later flags belong to the script.
+      if (flag === undefined || !flag.startsWith('-')) break;
+      if (!/^(?:-e|--eval|-p|--print|-pe)$/u.test(flag)) continue;
       const payload = words[next + 1];
       const problem = payload && !payload.operator ? evalPayloadProblem(flag, payload) : undefined;
       if (problem) problems.push(problem);

@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
+import { type RecipeClaimDeclaration } from '@farmslot/protocol';
+
 import { lintRecipe } from '../src/lint.js';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
@@ -32,7 +34,7 @@ async function recipe(
   root: string,
   name: string,
   nodes: Record<string, FixtureNode>,
-  proofTargets?: { id: string; claim: string }[],
+  proofTargets?: RecipeClaimDeclaration[],
 ): Promise<string> {
   const file = path.join(root, `${name}.json`);
   const ids = Object.keys(nodes);
@@ -96,10 +98,13 @@ test('a claim that drifts from the registered criterion fails with the exact tex
   const file = await recipe(root, 'drift', { run: { action: 'command', cmd: 'true' } }, [
     { id: 'AC-2', claim: 'Lint reports drifted claims.' },
     { id: 'AC-3', claim: 'Not registered.' },
+    // The runner compares any target whose id the task registers, whatever its kind.
+    { id: 'ac1', kind: 'qa-check', claim: 'The run records a commit.' },
+    { id: 'QA-1', kind: 'qa-check', claim: 'Unregistered QA checks are allowed.' },
   ]);
   const result = await lintRecipe({ recipePath: file, taskDir: path.join(root, 'task') });
   assert.equal(result.status, 'invalid');
-  const [mismatch, unregistered] = errors(result, 'recipe.claim_');
+  const [mismatch, unregistered, qaMismatch, ...rest] = errors(result, 'recipe.claim_');
   assert.equal(mismatch?.code, 'recipe.claim_mismatch');
   assert.equal(mismatch?.path, 'proofTargets[0].claim');
   assert.match(mismatch!.message, /at character 19/u);
@@ -107,6 +112,9 @@ test('a claim that drifts from the registered criterion fails with the exact tex
   assert.match(mismatch!.message, /\+ Supplied: "Lint reports drifted claims\."/u);
   assert.equal(unregistered?.code, 'recipe.claim_unregistered');
   assert.match(unregistered!.message, /Registered: AC-1, AC-2/u);
+  assert.equal(qaMismatch?.path, 'proofTargets[2].claim');
+  assert.match(qaMismatch!.message, /^Claim AC-1 differs/u);
+  assert.deepEqual(rest, []);
 });
 
 test('broken node -e payloads and unbalanced quotes fail per node', async (t) => {
@@ -118,6 +126,7 @@ test('broken node -e payloads and unbalanced quotes fail per node', async (t) =>
     single: { action: 'command', cmd: "echo 'it's broken'" },
     double: { action: 'command', cmd: 'echo "artifacts at $RECIPE_ARTIFACTS_DIR' },
     expanded: { action: 'command', cmd: 'node -e "$SCRIPT" && node -p "{{params.value}} + 1"' },
+    scriptFlag: { action: 'command', cmd: "node --no-warnings tool.js -e 'not( javascript'" },
   });
   const result = await lintRecipe({ recipePath: file });
   assert.deepEqual(
