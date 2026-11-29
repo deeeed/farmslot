@@ -1,6 +1,8 @@
-import type { PoolConfig } from '@farmslot/protocol';
+import path from 'node:path';
+
+import type { MachineDispatchPolicy, PoolConfig } from '@farmslot/protocol';
 import type { PoolFileEntry } from '@farmslot/protocol/node/slot-by-repo';
-import { resolveMachinePool } from '@farmslot/slot-config';
+import { machinePoolFileName, resolveMachinePool } from '@farmslot/slot-config';
 
 // Retain loader provenance without exposing file paths in the public pool DTO.
 const sourceFiles = new WeakMap<PoolConfig, string>();
@@ -36,4 +38,31 @@ export function resolveMachinePoolConfigs(pools: readonly PoolConfig[]): Map<str
     if (pool) resolved.set(machine, pool);
   }
   return resolved;
+}
+
+/**
+ * Each machine's dispatch policy, by the rule of `resolveMachinePool`. A machine whose pool
+ * settings are ambiguous gets none here: the fleet read must not fail over it, and every
+ * machine-settings reader already refuses that machine with the ambiguity error.
+ */
+export function machineDispatchPolicies(
+  pools: readonly PoolConfig[],
+): Map<string, MachineDispatchPolicy> {
+  const byMachine = new Map<string, PoolConfig[]>();
+  for (const pool of pools)
+    byMachine.set(pool.machine, [...(byMachine.get(pool.machine) ?? []), pool]);
+  const policies = new Map<string, MachineDispatchPolicy>();
+  for (const [machine, entries] of byMachine) {
+    const canonical = entries.filter(
+      (pool) => path.basename(sourceFiles.get(pool) ?? '') === machinePoolFileName(machine),
+    );
+    const pool =
+      canonical.length === 1
+        ? canonical[0]
+        : canonical.length === 0 && entries.length === 1
+          ? entries[0]
+          : undefined;
+    if (pool?.dispatch) policies.set(machine, pool.dispatch);
+  }
+  return policies;
 }

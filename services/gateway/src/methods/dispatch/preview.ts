@@ -107,6 +107,7 @@ import {
   slotSelectionOptionsFor,
   type SlotSelectionPlans,
   validateSlotForDispatch,
+  withMachineRunCaps,
 } from './slot-scoring.js';
 import { resolveDispatchTargetBranch } from './target-branch.js';
 import { normalizeTicketRef, resolvePrBoundTicketRef } from './ticket-ref.js';
@@ -1429,9 +1430,13 @@ export function resolveDispatchPreviewFromFleet(
     projectConfigs,
     pressureRejectedMachines,
     pinnedSlotSelection,
-    ...(pressureDecisions
-      ? { automaticLoads: automaticSlotLoads(pressureDecisions, undefined, pinnedSlotSelection) }
-      : {}),
+    automaticLoads: withMachineRunCaps(
+      slots,
+      pressureDecisions
+        ? automaticSlotLoads(pressureDecisions, undefined, pinnedSlotSelection)
+        : undefined,
+      pinnedSlotSelection,
+    ),
     parkPreservedSlotIds: options?.parkPreservedSlotIds,
     plans: options?.plans,
   };

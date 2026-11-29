@@ -1,0 +1,1 @@
+- `farmslot doctor` fails a pack whose execution templates leave a flow ambiguous without a matching `execution_templates.defaults` rule, naming the pack, flow, run mode and template ids.

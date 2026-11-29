@@ -99,6 +99,7 @@ import {
   type SlotSelectionOptions,
   slotSelectionOptionsFor,
   validateSlotForDispatch,
+  withMachineRunCaps,
 } from '../methods/dispatch/slot-scoring.js';
 import { resolveDispatchTargetBranch } from '../methods/dispatch/target-branch.js';
 import {
@@ -1588,7 +1589,11 @@ async function findSlotAttempt(
       branchFleet.slots.filter((slot) => slot.project === run.project).map((slot) => slot.machine),
     ),
   ]);
-  const automaticLoads = automaticSlotLoads(pressureDecisions, undefined, automaticLoadPinned);
+  const automaticLoads = withMachineRunCaps(
+    branchFleet.slots,
+    automaticSlotLoads(pressureDecisions, undefined, automaticLoadPinned),
+    automaticLoadPinned,
+  );
   if (automaticLoads?.size) {
     inputs.hostLoadSelection = Object.fromEntries(automaticLoads);
     // Persist exclusions before waiting when every allowed node is overloaded.

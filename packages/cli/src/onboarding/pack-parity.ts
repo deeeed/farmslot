@@ -3,10 +3,21 @@
 import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import {
+  ExecutionTemplateSelectionError,
+  listCompatibleExecutionTemplates,
+  listExecutionTemplates,
+  projectWorkerTemplateSource,
+  resolveConfiguredExecutionTemplateSources,
+  selectExecutionTemplate,
+} from '@farmslot/agent-runtime';
 import { resolveProjectDebriefPromptOverride, resolveTaskDebriefPrompt } from '@farmslot/handoff';
 import {
   assertSourceConfiguration,
+  EXECUTION_TEMPLATE_DOMAIN_LABEL_PREFIX,
+  type ExecutionTemplateRunMode,
   parseProjectDebriefConfig,
+  type ProjectExecutionTemplatesConfig,
   type SourceConfiguration,
   type SourceEntryRef,
   type SourceLock,
@@ -30,8 +41,22 @@ export interface PackParityFinding {
   message: string;
 }
 
+/** A dispatch the pack's execution-template catalog cannot resolve without an exact id. */
+export interface PackTemplateAmbiguity {
+  flow: string;
+  runMode: ExecutionTemplateRunMode;
+  /** Absent when the ambiguity holds on every platform. */
+  platform?: string;
+  templateIds: string[];
+}
+
 export interface PackParityReport {
   project: string;
+  /**
+   * Flows whose implicit dispatch fails as ambiguous: more than one general template and
+   * no matching `execution_templates.defaults` rule. Each one blocks that dispatch.
+   */
+  templateAmbiguities: PackTemplateAmbiguity[];
   /** Present for a source-bound pack: the verified source copy that was evaluated. */
   source?: SourceEntryRef & { commit: string; lockDigest: string };
   /** Number of baseline items checked. */
@@ -105,6 +130,64 @@ function debriefFindings(projectDir: string, projectJson: Record<string, unknown
   return findings;
 }
 
+/** The modes a dispatch resolves a template for without naming one. */
+const IMPLICIT_RUN_MODES: readonly ExecutionTemplateRunMode[] = ['autonomous', 'interactive'];
+/** Stands for a platform no template names: only `*` templates are compatible with it. */
+const ANY_OTHER_PLATFORM = '*';
+
+/**
+ * Replay the gateway's implicit selection for every flow and run mode of a pack that uses an
+ * execution-template catalog, over the same sources (the pack's worker templates plus its
+ * configured sources). Template-folder packs pick the flow's default file and cannot be ambiguous.
+ */
+function templateAmbiguities(
+  projectDir: string,
+  project: string,
+  projectJson: Record<string, unknown>,
+): PackTemplateAmbiguity[] {
+  const config = projectJson.execution_templates as ProjectExecutionTemplatesConfig | undefined;
+  if (config === undefined) return [];
+  const sources = [
+    projectWorkerTemplateSource(project, join(projectDir, 'templates')),
+    ...resolveConfiguredExecutionTemplateSources(config, { projectPackRoot: projectDir }).sources,
+  ];
+  const entries = listExecutionTemplates({ sources, includeShadowed: false });
+  const ambiguities: PackTemplateAmbiguity[] = [];
+  for (const flow of [...new Set(entries.map((entry) => entry.flow))].sort()) {
+    const named = entries
+      .filter((entry) => entry.flow === flow)
+      .flatMap((entry) => entry.platforms)
+      .filter((platform) => platform !== ANY_OTHER_PLATFORM);
+    for (const platform of [ANY_OTHER_PLATFORM, ...[...new Set(named)].sort()]) {
+      for (const runMode of IMPLICIT_RUN_MODES) {
+        try {
+          selectExecutionTemplate({ sources, flow, platform, runMode, defaults: config.defaults });
+        } catch (error) {
+          // Only ambiguity is this check's finding; other refusals have their own diagnostics.
+          if (!(error instanceof ExecutionTemplateSelectionError)) throw error;
+          if (error.code !== 'ambiguous') continue;
+          const templateIds = listCompatibleExecutionTemplates({ sources, flow, platform })
+            .filter(
+              (entry) =>
+                !entry.labels.some((label) =>
+                  label.startsWith(EXECUTION_TEMPLATE_DOMAIN_LABEL_PREFIX),
+                ),
+            )
+            .map((entry) => entry.id)
+            .sort();
+          ambiguities.push({
+            flow,
+            runMode,
+            ...(platform !== ANY_OTHER_PLATFORM ? { platform } : {}),
+            templateIds,
+          });
+        }
+      }
+    }
+  }
+  return ambiguities;
+}
+
 /** Baseline items checked per pack: templates, observability sections, debrief + learnings. */
 const BASELINE_ITEMS = WORKFLOW_TEMPLATES.length + OBSERVABILITY_SECTIONS.length + 3;
 
@@ -141,6 +224,7 @@ export function evaluatePackParity(projectDir: string, project: string): PackPar
   }
   return {
     project,
+    templateAmbiguities: templateAmbiguities(projectDir, project, projectJson),
     checked: BASELINE_ITEMS,
     score: Math.round(((BASELINE_ITEMS - findings.length) / BASELINE_ITEMS) * 100),
     findings,
@@ -274,6 +358,26 @@ function reportCheck(report: PackParityReport, where?: string): DoctorCheck {
   };
 }
 
+/** A failing check per pack whose catalog leaves an implicit dispatch ambiguous. */
+function templateAmbiguityChecks(report: PackParityReport): DoctorCheck[] {
+  if (report.templateAmbiguities.length === 0) return [];
+  const where = (ambiguity: PackTemplateAmbiguity) =>
+    [ambiguity.runMode, ambiguity.platform].filter(Boolean).join(', ');
+  return [
+    {
+      name: `${report.project} execution templates`,
+      ok: false,
+      detail: report.templateAmbiguities
+        .map(
+          (ambiguity) =>
+            `flow ${ambiguity.flow} (${where(ambiguity)}) is ambiguous between ${ambiguity.templateIds.join(', ')}`,
+        )
+        .join('; '),
+      hint: `add an execution_templates.defaults rule per flow and run mode to projects/${report.project}/project.json, e.g. {"when":{"flow":"${report.templateAmbiguities[0]!.flow}","runMode":"${report.templateAmbiguities[0]!.runMode}"},"templateId":"${report.templateAmbiguities[0]!.templateIds[0]}"}`,
+    },
+  ];
+}
+
 /**
  * Evaluate each pack `sources.json` binds from the gateway's current, verified copy. It
  * reads one authority file and only the current locks' receipts, and checks each distinct
@@ -363,12 +467,14 @@ async function sourceBoundParity(
     };
     reports.push(report);
     checks.push(reportCheck(report, `source ${binding.sourceId}@${root.commit.slice(0, 12)}`));
+    checks.push(...templateAmbiguityChecks(report));
   }
   return configuration.packs;
 }
 
 /**
- * Advisory doctor section: one check per pack, warning (never failing) on parity gaps.
+ * Doctor section: one advisory check per pack, warning (never failing) on parity gaps, plus a
+ * failing check for a pack whose execution templates leave an implicit dispatch ambiguous.
  * A pack `sources.json` binds to a source checkout is evaluated from the gateway's verified
  * materialization of it, not a same-named directory under `projectsDir`; when no verified
  * copy exists the check says why.
@@ -425,7 +531,7 @@ export async function packParitySection(
       continue;
     }
     reports.push(report);
-    checks.push(reportCheck(report));
+    checks.push(reportCheck(report), ...templateAmbiguityChecks(report));
   }
   if (projects.length === 0 && Object.keys(sourceBoundPacks).length === 0) {
     checks.push({ name: 'projects', ok: true, detail: `no packs in ${projectsDir}` });

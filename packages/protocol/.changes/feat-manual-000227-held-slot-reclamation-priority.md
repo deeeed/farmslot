@@ -1,0 +1,1 @@
+- Add `MachineDispatchPolicy` (`PoolConfig.dispatch`, `SlotStatus.machineDispatch`) and make `Run.slotReclaimed.byRunId` optional for reconciliation reclaims.

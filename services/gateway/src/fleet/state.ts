@@ -39,6 +39,7 @@ import {
   declaredProjectNames,
   invalidateProjectVarsCache,
   isIgnoredPoolFile,
+  normalizeRawMachineDispatch,
   normalizeRawProjectAutoRecovery,
   normalizeRawProjectBacklog,
   normalizeRawProjectDebrief,
@@ -80,7 +81,11 @@ import {
 } from '../resources/slot-run-bindings.js';
 import { publishWorkerResources } from '../resources/worker-changes.js';
 
-import { rememberPoolFile, resolveMachinePoolConfig } from './machine-pool.js';
+import {
+  machineDispatchPolicies,
+  rememberPoolFile,
+  resolveMachinePoolConfig,
+} from './machine-pool.js';
 import {
   invalidateMachinePoolSnapshot,
   observeMachinePoolSnapshot,
@@ -741,6 +746,19 @@ export function markGhostSlots(fleet: FleetStatus, liveIds: ReadonlySet<string>)
   };
 }
 
+/** Attach each slot's machine dispatch policy; machines without one keep the default. */
+export function withMachineDispatch(fleet: FleetStatus, pools: readonly PoolConfig[]): FleetStatus {
+  const policies = machineDispatchPolicies(pools);
+  if (policies.size === 0) return fleet;
+  return {
+    ...fleet,
+    slots: fleet.slots.map((slot) => {
+      const machineDispatch = policies.get(slot.machine);
+      return machineDispatch ? { ...slot, machineDispatch } : slot;
+    }),
+  };
+}
+
 // ─── Public API ───
 
 /**
@@ -792,7 +810,7 @@ export async function loadFleetStatus(
       )
         for (const handler of storageBindingHandlers) handler();
     }
-    next = markGhostSlots(transformFleet(raw), liveIds);
+    next = withMachineDispatch(markGhostSlots(transformFleet(raw), liveIds), pools);
     workspaceRecoveryIds.set(
       next,
       new Map(
@@ -1345,6 +1363,7 @@ export async function loadPoolConfigs(directory = poolDirectory()): Promise<Pool
           raw.review_workspaces,
           path.join(directory, file),
         );
+        const dispatch = normalizeRawMachineDispatch(raw, path.join(directory, file));
         const pool: PoolConfig = deepFreeze({
           machine: raw.machine,
           project: raw.project,
@@ -1354,6 +1373,7 @@ export async function loadPoolConfigs(directory = poolDirectory()): Promise<Pool
           sshUser: raw.ssh_user,
           ...(tmuxWorkers ? { tmuxWorkers } : {}),
           ...(reviewWorkspaces ? { reviewWorkspaces } : {}),
+          ...(dispatch ? { dispatch } : {}),
           slots: (raw.slots || []).map((s: any) => ({
             id: s.id,
             enabled: s.enabled,

@@ -7,6 +7,7 @@ import {
   activeRunIds,
   activeRunSlotIds,
   branchContainsJiraKey,
+  compareDispatchPriority,
   evaluateSlotIdentityPolicy,
   failedRunSlotCleanup,
   findBestSlot,
@@ -28,6 +29,7 @@ import {
   unattachedDeviceBlocker,
   validateSlot,
   validateSlotForDispatch,
+  withMachineRunCaps,
 } from './slot-scoring.js';
 
 function slot(overrides: Partial<SlotStatus> & { slot: string }): SlotStatus {
@@ -980,4 +982,81 @@ test('a failed completion gate retains its owner id without claiming a released 
   );
   assert.ok(activeRunIds([run]).has(run.id));
   assert.equal(activeRunSlotIds([{ ...run, status: 'done' }]).size, 0);
+});
+
+test('machine dispatch priority fills lower values first and beats a later-listed idle slot', () => {
+  const overflow = { dispatchPriority: 10 };
+  const slots = [
+    slot({ slot: 'macwork-1', machine: 'macwork', machineDispatch: overflow }),
+    slot({ slot: 'macwork-2', machine: 'macwork', machineDispatch: overflow }),
+    slot({ slot: 'mini-1', machine: 'mini', machineDispatch: { dispatchPriority: 0 } }),
+    slot({ slot: 'macpro-1', machine: 'macpro' }),
+  ];
+  assert.equal(compareDispatchPriority(slots[0]!, slots[3]!) > 0, true);
+  assert.equal(compareDispatchPriority(slots[2]!, slots[3]!), 0, 'omitted ranks as 0');
+  // mini and macpro tie on priority; the existing order and tie-breaks decide between them.
+  assert.equal(findBestSlot(slots, 'demo-farm')?.slot, 'mini-1');
+  assert.equal(findBestSlot([...slots].reverse(), 'demo-farm')?.slot, 'macpro-1');
+  // Live CDP is preferred only among slots that tie on priority.
+  const cdpOnOverflow = [
+    slot({ slot: 'macwork-1', machine: 'macwork', machineDispatch: overflow }),
+    slot({
+      slot: 'mini-1',
+      machine: 'mini',
+      health: { ...slot({ slot: 'x' }).health, cdp: 'OFF' },
+    }),
+  ];
+  assert.equal(findBestSlot(cdpOnOverflow, 'demo-farm')?.slot, 'mini-1');
+  assert.equal(
+    findBestSlot(slots.slice(0, 2), 'demo-farm')?.slot.startsWith('macwork'),
+    true,
+    'overflow still dispatches when it is all there is',
+  );
+});
+
+test('a fleet without dispatch policies keeps the existing selection', () => {
+  const slots = [slot({ slot: 'a', machine: 'macwork' }), slot({ slot: 'b', machine: 'mini' })];
+  assert.equal(withMachineRunCaps(slots, undefined, false), undefined);
+  assert.equal(findBestSlot(slots, 'demo-farm')?.slot, 'a');
+});
+
+test('max_concurrent_runs skips a capped machine for automatic selection; a pin is only warned', () => {
+  const capped = { dispatchPriority: 10, maxConcurrentRuns: 1 };
+  const fleet = [
+    slot({ slot: 'macwork-1', machine: 'macwork', machineDispatch: capped }),
+    slot({ slot: 'macwork-2', machine: 'macwork', machineDispatch: capped }),
+    slot({ slot: 'mini-1', machine: 'mini' }),
+  ];
+  assert.equal(withMachineRunCaps(fleet, undefined, false), undefined, 'under the cap');
+
+  // A busy slot of another project on the machine still counts.
+  const busy = { lifecycle: 'busy', phase: 'working', agent: 'working' } as const;
+  fleet[0] = { ...fleet[0]!, ...busy, project: 'other-farm' };
+  const loads = withMachineRunCaps(fleet, undefined, false)!;
+  assert.deepEqual([...loads.keys()], ['macwork']);
+  assert.equal(loads.get('macwork')!.skipped, true);
+  assert.match(loads.get('macwork')!.reason, /runs 1 of max_concurrent_runs 1/);
+  assert.equal(findBestSlot(fleet, 'demo-farm', { automaticLoads: loads })?.slot, 'mini-1');
+  fleet[2] = { ...fleet[2]!, ...busy };
+  assert.equal(findBestSlot(fleet, 'demo-farm', { automaticLoads: loads }), null);
+  assert.match(
+    validateSlotForDispatch(fleet[1]!, fleet, { automaticLoads: loads }) ?? '',
+    /max_concurrent_runs/,
+  );
+
+  const pinned = withMachineRunCaps(fleet, undefined, true)!;
+  assert.equal(pinned.get('macwork')!.skipped, false);
+  assert.equal(validateSlotForDispatch(fleet[1]!, fleet, { automaticLoads: pinned }), null);
+
+  // An existing CPU-idle entry for the machine keeps its sample.
+  const sampled = new Map([
+    [
+      'macwork',
+      { cpuIdlePercent: 40, sampledAt: 't', threshold: 15, skipped: false, reason: 'idle' },
+    ],
+  ]);
+  const merged = withMachineRunCaps(fleet, sampled, false)!;
+  assert.equal(merged.get('macwork')!.cpuIdlePercent, 40);
+  assert.equal(merged.get('macwork')!.skipped, true);
+  assert.equal(sampled.get('macwork')!.skipped, false, 'the input map is not mutated');
 });

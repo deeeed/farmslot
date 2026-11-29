@@ -1,0 +1,2 @@
+- Automatic slot selection fills machines by `dispatch_priority` and holds a machine at its `max_concurrent_runs` cap; explicit pins bypass the cap.
+- Orphan reconciliation reclaims held slots whose run is gone, or was cancelled over 30 minutes ago, and logs a `slot.stale-hold-reclaimed` record for each reclaimed hold.

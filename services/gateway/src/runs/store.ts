@@ -2120,7 +2120,10 @@ export function getCachedRunWithArchived(id: string): Run | undefined {
 export async function getRunWithArchived(id: string): Promise<Run | undefined> {
   const live = getRun(id);
   if (live) return live;
-  const archived = (await getArchivedRuns()).find((run) => run.id === id);
+  const loaded = await getArchivedRuns();
+  // The cache is indexed by id; only a scan the store has since forgotten needs a search.
+  const archived =
+    loaded === archivedRunsCache ? archivedRunsById.get(id) : loaded.find((run) => run.id === id);
   return getRun(id) ?? archived;
 }
 

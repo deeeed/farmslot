@@ -268,7 +268,9 @@ in-flight release fences MUST retain their guards; failed cleanup MUST NOT grant
 Reclamation MUST preserve the checkout, cancelled record and evidence. The gateway MUST
 persist the read-only `Run.slotReclaimed` result before freeing ownership; later replay of
 that cancelled run MUST refuse with the slot and requesting run identity. Cancel alone
-MUST NOT mark the slot reclaimed.
+MUST NOT mark the slot reclaimed. Orphan reconciliation MAY reclaim a replay hold through the
+same guarded path once the run has been cancelled for 30 minutes; it records
+`Run.slotReclaimed` without a requesting run, and replay refusal names the reconciliation.
 
 - A successful release-mode machine park, including `free-slot`, MUST release the
   run's slot occupancy and capability leases. Monitor and CI-watch runs MUST pause
@@ -333,7 +335,10 @@ MUST NOT mark the slot reclaimed.
 - A deferred terminal workspace cleanup MUST keep a durable cleanup identity and
   slot epoch. Reconciliation MUST recheck it through the same cleanup owner and
   use a conditional release. A live owner, changed epoch, unknown identity or
-  in-flight teardown MUST prevent reclamation. Archive MUST NOT erase authority
+  in-flight teardown MUST prevent reclamation. An occupied hold that names a run absent
+  from the live and archived run stores MUST be reset to ready by a conditional write,
+  and every reclaimed stale hold MUST be logged as a `slot.stale-hold-reclaimed` record.
+  A hold that names no run MUST be left alone. Archive MUST NOT erase authority
   for terminal capability recovery. A hold whose runtime shutdown was not
   confirmed (`cleanup_stop_unconfirmed`) is recorded once and is not rechecked:
   an operator release clears it, and slot cleanup reruns the stop.

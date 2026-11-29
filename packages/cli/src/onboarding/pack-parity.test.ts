@@ -401,3 +401,66 @@ test('doctor section stays fail-open for an unreadable legacy pack', async (t) =
   assert.equal(section.checks[0].warn, true);
   assert.match(section.checks[0].detail ?? '', /^project\.json unreadable: /);
 });
+
+test('a flow with several templates and no matching default fails doctor until a default exists', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-templates-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = (defaults: unknown[]) =>
+    JSON.stringify({ name: 'audio-farm', execution_templates: { sources: [], defaults } });
+  writePack(root, 'audio-farm', {
+    'project.json': project([]),
+    'templates/worker/dev.md': '# dev\n',
+    'templates/worker/dev-interactive.md': '# dev interactive\n',
+    'templates/worker/review.md': '# review\n',
+  });
+  const ambiguous = await packParitySection(root);
+  assert.deepEqual(ambiguous.reports[0]!.templateAmbiguities, [
+    { flow: 'dev', runMode: 'autonomous', templateIds: ['dev/default', 'dev/interactive'] },
+    { flow: 'dev', runMode: 'interactive', templateIds: ['dev/default', 'dev/interactive'] },
+  ]);
+  const failing = ambiguous.section.checks.filter((check) => !check.ok);
+  assert.equal(failing.length, 1);
+  assert.equal(failing[0]!.name, 'audio-farm execution templates');
+  assert.match(
+    failing[0]!.detail ?? '',
+    /^flow dev \(autonomous\) is ambiguous between dev\/default, dev\/interactive; /,
+  );
+  assert.match(failing[0]!.hint ?? '', /"when":\{"flow":"dev","runMode":"autonomous"\}/);
+
+  // A default for one run mode leaves the other ambiguous.
+  writeFileSync(
+    join(root, 'audio-farm/project.json'),
+    project([{ when: { flow: 'dev', runMode: 'autonomous' }, templateId: 'dev/default' }]),
+  );
+  assert.deepEqual(
+    (await packParitySection(root)).reports[0]!.templateAmbiguities.map((a) => a.runMode),
+    ['interactive'],
+  );
+
+  writeFileSync(
+    join(root, 'audio-farm/project.json'),
+    project([{ when: { flow: 'dev' }, templateId: 'dev/default' }]),
+  );
+  const resolved = await packParitySection(root);
+  assert.deepEqual(resolved.reports[0]!.templateAmbiguities, []);
+  assert.equal(
+    resolved.section.checks.every((check) => check.ok),
+    true,
+  );
+});
+
+test('template-folder packs and the farmslot-farm catalog have no ambiguous flow', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-folder-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // Without execution_templates the gateway picks the flow's default file.
+  const folder = writePack(root, 'folder-farm', {
+    'project.json': JSON.stringify({ name: 'folder-farm' }),
+    'templates/worker/dev.md': '# dev\n',
+    'templates/worker/dev-interactive.md': '# dev interactive\n',
+  });
+  assert.deepEqual(evaluatePackParity(folder, 'folder-farm').templateAmbiguities, []);
+  assert.deepEqual(
+    evaluatePackParity(join(PROJECTS_DIR, 'farmslot-farm'), 'farmslot-farm').templateAmbiguities,
+    [],
+  );
+});

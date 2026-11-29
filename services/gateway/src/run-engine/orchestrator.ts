@@ -1876,6 +1876,10 @@ function buildRecoveryDeps(): RunRecoveryCollaborators {
       const { retryOccupiedRunSlot } = await import('../run-lifecycle/slot-teardown.js');
       return retryOccupiedRunSlot(slotId);
     },
+    reconcileOccupiedHold: async (slotId) => {
+      const { reconcileOccupiedHold } = await import('../run-lifecycle/stale-hold-reclaim.js');
+      return reconcileOccupiedHold(slotId);
+    },
     resumeInterruptedRecovery: (slotId) => {
       void (async () => {
         const { reuseSafeIdleSlot } = await import('../run-lifecycle/safe-idle-slot.js');

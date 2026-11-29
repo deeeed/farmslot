@@ -592,3 +592,24 @@ A cancel keeps the slot for replay only once the run's worker was dispatched. A 
 - a worker context carries a start, a prompt delivery, a runner session or a native session.
 
 Replays reset the dispatch step, not these markers. 510ed181 kept macpro-mmt-6 held after a cancel during prepare on 2026-11-23. The engine's prepare now also refuses a slot its run no longer holds, so a cancel that frees the slot early can't be followed by the cancelled run resetting it.
+
+## Amendment: stale held slots and machine dispatch policy (2026-11-29)
+
+**Status:** Proposed, MANUAL-000227.
+
+Orphan reconciliation reclaims an occupied hold that no run can use any more. A hold whose
+run is gone from the live and archived stores is reset to ready. A done or failed run's hold
+keeps its guarded cleanup retry. A cancelled run's replay hold is reclaimed through the
+on-demand path above once the run has been cancelled for 30 minutes. Holds that name no run,
+live runs and their gates, handoffs, workspace recoveries and unconfirmed stops are left
+alone. The 10-19 amendment's "automatic slot reconciliation leaves it alone" now holds for
+those 30 minutes. Each reclaim logs one `slot.stale-hold-reclaimed` JSON record.
+
+A machine's `pool/<machine>.json` may set `dispatch_priority` (integer, lower fills first,
+default 0) and `max_concurrent_runs` (positive integer). Automatic selection ranks by model
+availability, then priority, then load and score. A machine whose busy slots reach its cap is
+skipped like a node under the CPU-idle minimum: a dispatch waits for it, and an explicit pin
+bypasses it.
+
+**Public surface:** Two optional pool keys and `SlotStatus.machineDispatch`. `Run.slotReclaimed.byRunId`
+becomes optional. No new RPC or CLI flag.

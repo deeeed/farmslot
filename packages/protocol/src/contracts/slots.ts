@@ -1,6 +1,7 @@
 import type { RecipeRuntimeCapabilityDeclaration } from '../recipe/common.js';
 
 import type { AgentContextSummary, SlotAgent } from './agents.js';
+import type { MachineDispatchPolicy } from './config.js';
 import type { ReadinessRecord } from './readiness.js';
 import type { ResourceRollup, ResourceWatchRuntimeStats } from './resources.js';
 import type { RunLane } from './runs.js';
@@ -71,6 +72,8 @@ export interface SlotStatus {
   handoffRunId?: string | null;
   slot: string;
   machine: string;
+  /** The machine's dispatch policy from its pool file, attached when the fleet is read. */
+  machineDispatch?: MachineDispatchPolicy;
   platform: string;
   project: string;
   health: SlotHealth;

@@ -1,0 +1,1 @@
+- Read optional `dispatch_priority` and `max_concurrent_runs` from machine pool files, rejecting malformed values.
