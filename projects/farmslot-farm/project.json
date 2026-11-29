@@ -590,6 +590,28 @@
     }
   },
   "task_dir": ".sandbox/farmslot-farm/worker-task",
+  "monitoring": {
+    "flows": {
+      "dev": { "total_timeout_min": 180 },
+      "pr-complete": { "total_timeout_min": 150 }
+    }
+  },
+  "auto_recovery": {
+    "enabled": true,
+    "maxAttempts": 1,
+    "allowedSteps": ["prepare", "monitor", "ci-watch"],
+    "allowedCategories": ["infra", "timeout", "env-drift", "flake"],
+    "disabled_patterns": [],
+    "llm": { "enabled": true, "dailyUsdCap": 0.25, "timeoutMs": 20000 }
+  },
+  "evidence_prefilter": {
+    "mode": "suggest",
+    "min_runs_for_autonomous": 20
+  },
+  "debrief": {
+    "prompt_file": "templates/debrief.md",
+    "ask_on_clean": true
+  },
   "vars": {
     "recipe_runner_resolve_cmd": "{{repo}}/apps/command-center/scripts/agentic/run-recipe.mjs",
     "recipe_manifest_path": "{{farmslot_dir}}/docs/examples/recipes/farmslot-v1.action-manifest.json",

@@ -20,6 +20,7 @@ import {
   EXECUTION_TEMPLATE_DOMAIN_LABEL_PREFIX,
   type ExecutionTemplateCatalogOption,
   type ExecutionTemplateOptions,
+  type ExecutionTemplateReference,
   type ExecutionTemplateRunMode,
   type RunSkillsSourceOverride,
   toPortableSkillsSourceOverride,
@@ -201,7 +202,10 @@ export async function configuredExecutionTemplateOptions(
     throw new Error(`Project "${projectVars.projectName}" has no execution-template catalog.`);
   }
 
-  const { sources, unavailable } = await configuredCatalog(projectVars);
+  const { sources, unavailable } = await configuredCatalog(
+    projectVars,
+    query.env ? { env: query.env } : undefined,
+  );
   const sourceById = new Map(sources.map((source) => [source.id, source]));
   const defaults = projectVars.projectJson.execution_templates?.defaults;
   const toOptions = (entries: ExecutionTemplateEntry[]): ExecutionTemplateCatalogOption[] =>
@@ -296,7 +300,10 @@ export async function resolveConfiguredExecutionTemplate(
   if (!projectUsesExecutionTemplateCatalog(projectVars)) {
     throw new Error(`Project "${projectVars.projectName}" has no execution-template catalog.`);
   }
-  const { sources } = await configuredCatalog(projectVars, query.env ? { env: query.env } : undefined);
+  const { sources } = await configuredCatalog(
+    projectVars,
+    query.env ? { env: query.env } : undefined,
+  );
   const selected = selectExecutionTemplate({
     sources,
     flow: executionTemplateCatalogFlow(
@@ -425,23 +432,35 @@ export async function resolveConfiguredExecutionTemplateForRunSlot(
     ...(skillsEnv ? { env: skillsEnv } : {}),
   });
   if (!runContext.skillsSourceOverride) return selected;
+  const reference = withSkillsSourceOverrideProvenance(
+    projectVars,
+    selected.reference,
+    runContext.skillsSourceOverride,
+  );
+  return reference === selected.reference ? selected : { ...selected, reference };
+}
+
+/**
+ * Stamp the portable override onto a template selected from the env-backed
+ * `METAMASK_SKILLS_DIR` source; other sources keep their reference unchanged.
+ * Source-managed sources cannot be overridden and are refused.
+ */
+export function withSkillsSourceOverrideProvenance(
+  projectVars: ProjectVars,
+  reference: ExecutionTemplateReference,
+  skillsSourceOverride: RunSkillsSourceOverride,
+): ExecutionTemplateReference {
   const selectedSourceConfig = projectVars.projectJson.execution_templates?.sources?.find(
-    (source) => source.id === selected.entry.sourceId,
+    (source) => source.id === reference.sourceId,
   );
   if (selectedSourceConfig?.root.sourceId) {
     throw new Error(
       `skillsSourceOverride cannot override source-managed execution-template source "${selectedSourceConfig.id}" (sourceId "${selectedSourceConfig.root.sourceId}"); configure an env-backed METAMASK_SKILLS_DIR source or omit skillsSourceOverride.`,
     );
   }
-  if (selectedSourceConfig?.root.env !== 'METAMASK_SKILLS_DIR') {
-    return selected;
-  }
-  const portable = toPortableSkillsSourceOverride(runContext.skillsSourceOverride);
+  if (selectedSourceConfig?.root.env !== 'METAMASK_SKILLS_DIR') return reference;
   return {
-    ...selected,
-    reference: {
-      ...selected.reference,
-      skillsSourceOverride: portable,
-    },
+    ...reference,
+    skillsSourceOverride: toPortableSkillsSourceOverride(skillsSourceOverride),
   };
 }

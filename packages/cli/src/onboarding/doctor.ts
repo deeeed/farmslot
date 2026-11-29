@@ -9,12 +9,14 @@ import {
   captureHelperPathInfo,
   type CaptureHelperSource,
 } from '@farmslot/protocol/node/capture-helper-path';
+import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
 import { probeGatewayAuth } from '../gateway-auth.js';
 import { probeLocalGatewayListen } from '../gateway-health.js';
 import { loadProfiles, profilesPath, storedProfileCredential } from '../gateway-profiles.js';
 
+import { type PackParityReport, packParitySection } from './pack-parity.js';
 import { readPool } from './pool-config.js';
 import { checkPrereqs, commandPath, detectRunners, runnerHint } from './prereqs.js';
 import { CLI_DEPENDENCY_BUILD_ARGS } from './update.js';
@@ -37,6 +39,8 @@ export interface DoctorSection {
 export interface DoctorReport {
   sections: DoctorSection[];
   ok: boolean;
+  /** Structured per-pack parity findings behind the advisory "Pack parity" section. */
+  packParity: PackParityReport[];
 }
 
 function prereqSection(): DoctorSection {
@@ -607,18 +611,30 @@ async function gatewaySection(): Promise<DoctorSection> {
   return { title: 'Gateways', checks };
 }
 
+/** Packs the gateway loads: an explicit FARMSLOT_PROJECTS_DIR, else the workspace clone's, else this checkout's. */
+function projectsDir(ws: Workspace | null): string {
+  if (ws && !process.env.FARMSLOT_PROJECTS_DIR?.trim()) return join(ws.farmslotDir, 'projects');
+  return currentFarmPaths('gateway').projects;
+}
+
 export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
   const { section: workspace, state } = workspaceSection(ws);
+  const parity = packParitySection(projectsDir(ws));
   const sections = [
     prereqSection(),
     runnerSection(),
     workspace,
     poolSection(ws, state),
     packSection(ws, state),
+    parity.section,
     cliSection(ws, state),
     captureHelperSection(),
     updatesSection(ws),
     await gatewaySection(),
   ];
-  return { sections, ok: sections.every((s) => s.checks.every((c) => c.ok)) };
+  return {
+    sections,
+    ok: sections.every((s) => s.checks.every((c) => c.ok)),
+    packParity: parity.reports,
+  };
 }

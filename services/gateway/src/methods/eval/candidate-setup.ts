@@ -12,12 +12,15 @@ import {
   type ExecutionTemplateReference,
   type ExecutionTemplateRunMode,
   resolveRunCreateMode,
+  type RunSkillsSourceOverride,
   type TaskTemplateSelection,
   type TemplateProvenance,
+  toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 
 import { loadProjectVars } from '../../core/config.js';
 import { fileExists } from '../../evals/package-store.js';
+import { skillsOverrideEnv } from '../../host-services/skills-source-override.js';
 import { harnessRoot } from '../../projects/harness-root.js';
 import { assertFetchableHarnessRef } from '../../run-engine/eval-harness-lifecycle.js';
 import {
@@ -31,6 +34,7 @@ import {
   projectUsesExecutionTemplateCatalog,
   readConfiguredExecutionTemplateSnapshot,
   resolveConfiguredExecutionTemplate,
+  withSkillsSourceOverrideProvenance,
 } from '../../tasks/execution-template-catalog.js';
 import {
   listWorkerTemplateOptions,
@@ -127,14 +131,7 @@ function resolveTemplateFileName(
   return FLOW_TO_TEMPLATE[taskProfile] ?? `${taskProfile}.md`;
 }
 
-export async function resolveCandidateTemplateProvenance(
-  project: string,
-  taskProfile: EvalExperimentCreateParams['taskProfile'],
-  axes: EvalPackageAxes,
-  proof?: EvalProofInput,
-  candidateTemplatePath?: string,
-  domain?: string,
-): Promise<{
+interface CandidateTemplateResolution {
   axes: EvalPackageAxes;
   provenance?: TemplateProvenance;
   templateContent?: string;
@@ -142,7 +139,64 @@ export async function resolveCandidateTemplateProvenance(
   executionTemplate?: ExecutionTemplateReference;
   mode?: ExecutionTemplateRunMode;
   missingData: string[];
-}> {
+}
+
+/**
+ * Resolve the candidate template. With a Skills override, catalog templates resolve from
+ * the override checkout and carry the same provenance run creation stamps, so queued and
+ * slot-bound admission compare equal snapshots.
+ */
+export async function resolveCandidateTemplateProvenance(
+  project: string,
+  taskProfile: EvalExperimentCreateParams['taskProfile'],
+  axes: EvalPackageAxes,
+  proof?: EvalProofInput,
+  candidateTemplatePath?: string,
+  domain?: string,
+  skillsSourceOverride?: RunSkillsSourceOverride,
+): Promise<CandidateTemplateResolution> {
+  const resolved = await resolveCandidateTemplate(
+    project,
+    taskProfile,
+    axes,
+    proof,
+    candidateTemplatePath,
+    domain,
+    skillsSourceOverride
+      ? { ...process.env, ...skillsOverrideEnv(skillsSourceOverride) }
+      : undefined,
+  );
+  if (!skillsSourceOverride) return resolved;
+  const projectVars = await loadProjectVars(project);
+  const executionTemplate = resolved.executionTemplate
+    ? withSkillsSourceOverrideProvenance(
+        projectVars,
+        resolved.executionTemplate,
+        skillsSourceOverride,
+      )
+    : undefined;
+  return {
+    ...resolved,
+    executionTemplate,
+    provenance: resolved.provenance
+      ? {
+          ...resolved.provenance,
+          skillsSourceOverride: toPortableSkillsSourceOverride(skillsSourceOverride),
+          ...(resolved.provenance.executionTemplate ? { executionTemplate } : {}),
+        }
+      : undefined,
+  };
+}
+
+async function resolveCandidateTemplate(
+  project: string,
+  taskProfile: EvalExperimentCreateParams['taskProfile'],
+  axes: EvalPackageAxes,
+  proof: EvalProofInput | undefined,
+  candidateTemplatePath: string | undefined,
+  domain: string | undefined,
+  env: NodeJS.ProcessEnv | undefined,
+): Promise<CandidateTemplateResolution> {
   if (candidateTemplatePath) {
     if (taskProfile === 'proof')
       throw new Error('Proof template cannot override the admitted QA snapshot.');
@@ -252,6 +306,7 @@ export async function resolveCandidateTemplateProvenance(
       const { options } = await configuredExecutionTemplateOptions(projectVars, {
         flow: taskProfile,
         ...(requestedDomain ? { domain: requestedDomain } : {}),
+        ...(env ? { env } : {}),
       });
       const exact = options.filter((entry) => entry.relativePath === requestedPath);
       const matches = exact.length
@@ -278,6 +333,7 @@ export async function resolveCandidateTemplateProvenance(
       runMode: 'autonomous',
       explicitId,
       ...(requestedDomain ? { domain: requestedDomain } : {}),
+      ...(env ? { env } : {}),
     });
     const expectedHash = axes.template?.hash?.trim();
     if (expectedHash && expectedHash !== snapshot.entry.sha256) {

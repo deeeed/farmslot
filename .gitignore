@@ -87,6 +87,7 @@ projects/farmslot-farm/learnings/*
 !projects/farmslot-farm/templates/
 projects/farmslot-farm/templates/*
 !projects/farmslot-farm/templates/task-document.md
+!projects/farmslot-farm/templates/debrief.md
 !projects/farmslot-farm/templates/worker/
 projects/farmslot-farm/templates/worker/*
 !projects/farmslot-farm/templates/prompts/
@@ -104,6 +105,7 @@ projects/farmslot-farm/fixtures/*
 !projects/farmslot-farm/templates/worker/review-pr.md
 !projects/farmslot-farm/templates/worker/merge-main.md
 !projects/farmslot-farm/templates/worker/pr-complete.md
+!projects/farmslot-farm/templates/worker/ci-fix.md
 !projects/farmslot-farm/fixtures/CLAUDE.local.base.md
 !projects/farmslot-farm/fixtures/CLAUDE.local.agent.fix-bug.md
 !projects/farmslot-farm/fixtures/CLAUDE.local.agent.feature.md

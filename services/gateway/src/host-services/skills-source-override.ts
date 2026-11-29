@@ -1385,6 +1385,49 @@ export async function localSkillsOverrideAllowedSlots(
   return { hasProjectSlots, localSlotIds, baseSkillsDirs: [...baseSkillsDirs] };
 }
 
+/**
+ * Resolve a requested override against the Skills checkout of its placement: the explicit
+ * slot when `slotVars` is given, otherwise the project's eligible local slots. Shared by
+ * run creation and eval trial admission so both bind the same base checkout and refusals.
+ */
+export async function resolveSkillsSourceOverrideForPlacement(
+  input: SkillsSourceOverride,
+  placement: { project: string; allowedSlots?: readonly string[]; slotVars?: SlotVars },
+): Promise<RunSkillsSourceOverride> {
+  const { slotVars } = placement;
+  let baseSkillsDir: string | undefined;
+  if (slotVars) {
+    assertSkillsOverrideSlotHostCompatible(slotVars, {
+      resolvedPath: input.path ?? slotVars.machineEnv?.METAMASK_SKILLS_DIR ?? '',
+    });
+    if (input.path) {
+      await assertSkillsOverrideDisjointFromSlotRepo(slotVars.remoteRepo, {
+        resolvedPath: input.path,
+      });
+    }
+    baseSkillsDir = slotVars.machineEnv?.METAMASK_SKILLS_DIR;
+  } else {
+    const { hasProjectSlots, localSlotIds, baseSkillsDirs } = await localSkillsOverrideAllowedSlots(
+      placement.project,
+      placement.allowedSlots,
+    );
+    if (hasProjectSlots && localSlotIds.length === 0) {
+      throw new Error(
+        `Local skillsSourceOverride requires a slot on the gateway host, but project "${placement.project}" has no eligible local slots.`,
+      );
+    }
+    if (!input.path) {
+      if (baseSkillsDirs.length > 1) {
+        throw new Error(
+          `Eligible local pools for project "${placement.project}" configure conflicting METAMASK_SKILLS_DIR values (${baseSkillsDirs.join(', ')}); pass an explicit slotId or skillsSourceOverride.path.`,
+        );
+      }
+      baseSkillsDir = baseSkillsDirs[0];
+    }
+  }
+  return resolveSkillsSourceOverride(input, { baseSkillsDir });
+}
+
 /** Per-run environment bindings exported to write-task, hosted-task-init, fixtures, and prepare hooks. */
 export function skillsOverrideEnv(
   override: Pick<RunSkillsSourceOverride, 'resolvedPath' | 'requestedRef'> | undefined,

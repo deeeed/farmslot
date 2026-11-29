@@ -1,0 +1,1 @@
+- `eval.trial.start` accepts `skillsSourceOverride` and `skillsRef`. They are validated like `run.create` before the trial reads its experiment, resolved once, used to select the candidate template, recorded in the trial template provenance and passed to run creation. A trial with a different Skills source or ref gets its own fingerprint, trial and run.
