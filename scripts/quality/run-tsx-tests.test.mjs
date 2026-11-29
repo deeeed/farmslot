@@ -15,7 +15,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { buildDistAtomic, inputHash, workspacePackages } from '../build-dist-atomic.mjs';
+
 import { compileCacheEnv } from './lib/compile-cache.mjs';
+import { localPreflightSteps } from './ci-local.mjs';
 import {
   assignmentDiagnosticLines,
   assignments,
@@ -29,6 +32,7 @@ import {
   discoverTests,
   FILE_TIMEOUT_ENV,
   finish,
+  GIT_LOCATION_ENV,
   INHERIT_FARM_ENV,
   knownLeakerNotice,
   laneUnits,
@@ -393,51 +397,76 @@ export function reachesSharedState(source) {
   return SHARED_STATE_PATTERNS.some((pattern) => pattern.test(source));
 }
 
-const escapeName = (name) => name.replace(/[$]/g, '\\$&');
-const mentions = (expression, names) =>
-  [...names].some((name) =>
-    new RegExp(`(?<![\\w$])${escapeName(name)}(?![\\w$])`).test(expression),
-  );
+/** A literal path segment that stays below its parent: relative, with no '..' part. */
+const staysInside = (segment) => !segment.startsWith('/') && !segment.split(/[\\/]/).includes('..');
 
 /**
- * Variables holding a private mkdtemp directory, or a path built from one
- * (`path.join(root, 'status.json')`). A path that climbs out with '..' is not private.
+ * Whether `expression` is provably a path inside one of `directories`: one of the
+ * names, `join`/`resolve` of one with literal segments that stay inside, or a
+ * template `${name}/literal`. Anything else is unknown, so not contained.
+ */
+function containedIn(expression, directories) {
+  const value = expression.trim();
+  if (directories.has(value)) return true;
+  const call =
+    /^(?:path\.)?(?:join|resolve)\(\s*([\w$]+)\s*((?:,\s*(['"`])[^'"`$\\]*\3\s*)*),?\s*\)$/.exec(
+      value,
+    );
+  if (call)
+    return (
+      directories.has(call[1]) &&
+      [...call[2].matchAll(/(['"`])([^'"`$\\]*)\1/g)].every((segment) => staysInside(segment[2]))
+    );
+  const template = /^`\$\{([\w$]+)\}\/([^`$\\]*)`$/.exec(value);
+  return Boolean(template) && directories.has(template[1]) && staysInside(template[2]);
+}
+
+/**
+ * `const` names holding a private mkdtemp directory (optionally through
+ * realpath), or a path provably inside one.
  */
 function privateDirectories(source) {
+  const declarations = [...source.matchAll(/\bconst\s+([\w$]+)\s*=\s*([^;]*);/g)];
+  const mkdtemp =
+    /^(?:await\s+)?(?:(?:[\w$]+\.)*realpath(?:Sync)?\(\s*(?:await\s+)?)?(?:[\w$]+\.)*mkdtemp(?:Sync)?\(/;
   const names = new Set(
-    [...source.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=[^;]*\bmkdtemp(?:Sync)?\s*\(/g)].map(
-      (match) => match[1],
-    ),
+    declarations.filter(([, , value]) => mkdtemp.test(value.trim())).map(([, name]) => name),
   );
-  const declarations = [...source.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=([^;]*);/g)];
   for (let grew = true; grew; ) {
     grew = false;
-    for (const [, name, expression] of declarations) {
-      if (names.has(name) || /['"`]\.\.(?:[/'"`])/.test(expression)) continue;
-      if (mentions(expression, names)) {
-        names.add(name);
-        grew = true;
-      }
+    for (const [, name, value] of declarations) {
+      if (names.has(name) || !containedIn(value, names)) continue;
+      names.add(name);
+      grew = true;
     }
   }
   return names;
 }
 
-/** Where `key` is set in process.env (directly or by Object.assign), with the value set. */
+/**
+ * Every value `key` is given in process.env (directly or by an Object.assign
+ * literal), with where. A literal that names the key in another form records an
+ * unknown value, so it fails containment.
+ */
 function envAssignments(source, key) {
   const found = [];
   for (const match of source.matchAll(
-    new RegExp(`process\\.env(?:\\.${key}|\\[['"]${key}['"]\\])\\s*=(?!=)([^;\\n]+)`, 'g'),
+    new RegExp(`process\\.env(?:\\.${key}|\\[['"]${key}['"]\\])\\s*=(?!=)([^;]+);`, 'g'),
   ))
     found.push({ index: match.index, value: match[1] });
   for (const block of source.matchAll(
     /Object\.assign\(\s*process\.env\s*,\s*\{([\s\S]*?)\}\s*\)/g,
   )) {
-    const entry = new RegExp(`(?<![\\w$])${key}\\s*:([^,\\n}]+)`).exec(block[1]);
-    if (entry) found.push({ index: block.index, value: entry[1] });
+    if (!new RegExp(`(?<![\\w$])${key}(?![\\w$])`).test(block[1])) continue;
+    const entry = new RegExp(`^\\s*${key}\\s*:\\s*(.+?),?\\s*$`, 'm').exec(block[1]);
+    found.push({ index: block.index, value: entry ? entry[1] : '<unknown>' });
   }
   return found;
 }
+
+/** Variables that decide where the suite's farm state lives. */
+const FARM_ROOT_ENV = ['FARMSLOT_ROOT', TEST_STATUS_ENV];
+const FARM_OVERRIDE_ENV = ['FARMSLOT_POOL_DIR', 'FARMSLOT_PROJECTS_DIR'];
 
 /**
  * Whether a gateway suite moves FARMSLOT_ROOT and the fleet status file
@@ -446,20 +475,33 @@ function envAssignments(source, key) {
  * resolve and the status file is the fleet's, so such a suite reaches only paths
  * no other lane can name, and needs no SHARED_STATE_READ_ONLY entry.
  *
- * Strict on purpose: a static import of a relative module runs before any
- * statement and could read the shared paths first, so a suite with one does not
- * qualify; both variables must take a value built from a mkdtemp directory; and
- * both must be set before the first dynamic import of a relative module.
+ * Fails closed: a static import of a relative module runs before any statement,
+ * so a suite with one does not qualify; an env write the check cannot read
+ * (`process.env = …`, a computed key, Object.assign of a non-literal) does not
+ * qualify; every value of the farm root, the status file and the pool/projects
+ * overrides must be provably inside a mkdtemp directory; and the root and the
+ * status file must be set before the first dynamic import of a relative module.
  */
 export function isolatesFarmRoot(source) {
   if (/^import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?['"]\.\.?\//m.test(source)) return false;
+  if (
+    /process\.env\s*=(?!=)|process\.env\[(?!['"])|Object\.assign\(\s*process\.env\s*,(?!\s*\{)|Object\.assign\(\s*process\.env\s*,\s*\{[^}]*\.\.\./.test(
+      source,
+    )
+  )
+    return false;
   const directories = privateDirectories(source);
   if (directories.size === 0) return false;
   const firstLoad = source.search(/\bimport\(\s*['"]\.\.?\//);
-  return ['FARMSLOT_ROOT', TEST_STATUS_ENV].every((key) =>
-    envAssignments(source, key).some(
-      ({ index, value }) => mentions(value, directories) && (firstLoad < 0 || index < firstLoad),
-    ),
+  const assignments = (key) => envAssignments(source, key);
+  if (
+    ![...FARM_ROOT_ENV, ...FARM_OVERRIDE_ENV].every((key) =>
+      assignments(key).every(({ value }) => containedIn(value, directories)),
+    )
+  )
+    return false;
+  return FARM_ROOT_ENV.every((key) =>
+    assignments(key).some(({ index }) => firstLoad < 0 || index < firstLoad),
   );
 }
 
@@ -609,6 +651,18 @@ test('a suite that moves its farm root and status file into mkdtemp first needs 
     "const { statusFile } = await import('../core/state.js');",
   ].join('\n');
   assert.equal(isolatesFarmRoot(direct), true, 'process.env assignment form');
+  const overrides = [
+    "const root = realpathSync(mkdtempSync(join(tmpdir(), 'fixture-')));",
+    "const pool = join(root, 'pool');",
+    'Object.assign(process.env, {',
+    '  FARMSLOT_ROOT: root,',
+    "  FARMSLOT_TEST_STATUS_FILE: join(root, 'status.json'),",
+    '  FARMSLOT_POOL_DIR: pool,',
+    '  FARMSLOT_PROJECTS_DIR: `${root}/projects`,',
+    '});',
+    "const { statusFile } = await import('../core/state.js');",
+  ].join('\n');
+  assert.equal(isolatesFarmRoot(overrides), true, 'private pool and projects overrides');
 });
 
 test('the mkdtemp isolation check refuses every way a suite can still reach shared state', () => {
@@ -648,6 +702,39 @@ test('the mkdtemp isolation check refuses every way a suite can still reach shar
       "const root = path.join(os.tmpdir(), 'fixed-farm');",
       'process.env.FARMSLOT_ROOT = root;',
       "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
+      load,
+    ],
+    'the status file climbs out of the mkdtemp directory in place': [
+      "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      'process.env.FARMSLOT_ROOT = root;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.resolve(root, '..', '.farm-status.json');",
+      load,
+    ],
+    'an absolute segment leaves the mkdtemp directory': [
+      ...setup('root', "path.resolve(root, '/repo/.farm-status.json')"),
+      load,
+    ],
+    'the status path is an expression the check cannot follow': [
+      ...setup('root', 'statusPathFor(root)'),
+      load,
+    ],
+    'the pool directory is overridden with a shared path': [
+      "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      'Object.assign(process.env, {',
+      '  FARMSLOT_ROOT: root,',
+      "  FARMSLOT_TEST_STATUS_FILE: path.join(root, 'status.json'),",
+      "  FARMSLOT_POOL_DIR: path.join(repoRoot, 'pool'),",
+      '});',
+      load,
+    ],
+    'the projects directory is overridden after the redirect': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      "process.env.FARMSLOT_PROJECTS_DIR = '/repo/projects';",
+      load,
+    ],
+    'farm paths come from an object the check cannot read': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'Object.assign(process.env, overrides);',
       load,
     ],
     'the root climbs out of the mkdtemp directory': [
@@ -1768,9 +1855,11 @@ test('a batch runs its files one at a time, each with the per-file preload, unde
   const cmd = batchCommand(['/repo/src/a.test.ts', '/repo/src/b.test.ts'], {
     cwd: '/repo',
     events: '/run/events.jsonl',
+    fileTimeoutMs: 180_000,
   });
   assert.equal(cmd.filter((part) => part === '--test').length, 1);
   assert.ok(cmd.includes('--test-concurrency=1'), 'files of a batch never overlap');
+  assert.ok(cmd.includes('--test-timeout=180000'), 'each file keeps the per-file deadline');
   const preload = cmd.findIndex((part) => part.endsWith('/lib/tsx-batch-file.mjs'));
   assert.ok(preload > 0 && preload < cmd.indexOf('tsx'), 'the preload sets TMPDIR before tsx');
   assert.ok(cmd.includes('--test-reporter-destination=/run/events.jsonl'));
@@ -1793,12 +1882,18 @@ test('batch outcomes keep each file result and fail a file that never reported',
     JSON.stringify({ name: 'inner', file: a, ms: 1, passed: false, exitCode: null }),
     line(a, { passed: true, exitCode: null }),
     line(b, { passed: false, exitCode: 3 }),
+    JSON.stringify({ name: path.relative(dir, c), file: c, started: true }),
   ];
   assert.deepEqual(batchOutcomes(lines, [a, b, c], dir), [
     { file: a, ms: 5, status: 0 },
     { file: b, ms: 5, status: 3 },
-    { file: c, missing: true },
+    { file: c, missing: true, started: true },
   ]);
+  assert.deepEqual(batchOutcomes([], [a], dir), [{ file: a, missing: true, started: false }]);
+  assert.deepEqual(
+    batchOutcomes([line(a, { passed: false, exitCode: null, timedOut: true })], [a], dir),
+    [{ file: a, ms: 5, status: 1, timedOut: true }],
+  );
 });
 
 test('NODE_COMPILE_CACHE defaults to the checkout cache and keeps a caller choice', () => {
@@ -1942,4 +2037,159 @@ test('a failing or leaking file in a batch is reported by name with its own exit
     run.out,
   );
   assert.ok(!failures.some((line) => /-passes\.test\.ts/.test(line)), run.out);
+});
+
+test('a stalled batched file hits its own deadline; the next file still runs and passes', (t) => {
+  const pass = "import { test } from 'node:test';\ntest('passes', () => {});\n";
+  const run = countedRun(
+    t,
+    {
+      // Never exits, and leaves a process holding its output.
+      'a-stalls.test.ts': `import { spawn } from 'node:child_process';\nspawn('sleep', ['60'], { stdio: 'inherit' });\nsetInterval(() => {}, 1000);\n${pass}`,
+      'b-healthy.test.ts': pass,
+    },
+    [],
+    { [FILE_TIMEOUT_ENV]: '2000' },
+  );
+  assert.notEqual(run.result.status, 0, run.out);
+  assert.match(run.out, /batch_size=16 invocations=1/);
+  assert.match(
+    run.out,
+    /a-stalls\.test\.ts did not finish within 2000 ms \(FARMSLOT_TSX_TEST_FILE_TIMEOUT_MS\); its batch stopped it and went on/,
+  );
+  assert.match(run.out, /discovered=2 assigned=2 .*failed=1/);
+  const failures = run.out.split('\n').filter((line) => line.startsWith('[tsx-tests]   - '));
+  assert.deepEqual(
+    failures.map((line) => line.replace(/^.*\//, '')),
+    ['a-stalls.test.ts exit=1'],
+    'only the stalled file fails; the healthy file after it passes',
+  );
+  assert.match(run.out, /a process started by one of these batched files outlived its batch/);
+  // One deadline, not one per file of the batch.
+  assert.ok(Number(/total_ms=(\d+)/.exec(run.out)[1]) < 2 * 2000 + 3000, run.out);
+});
+
+// ci:local's local preflight (scripts/quality/ci-local.mjs). These cases live in this file
+// because it is the one the root quality run and PR selection both run.
+const CHANGELOG_CHECK = path.join(QUALITY_DIR, 'check-workspace-changelogs.mjs');
+
+/** The caller's environment without Git's location variables: fixture Git stays in its cwd. */
+function fixtureGitEnv() {
+  const { GITHUB_EVENT_PATH: _event, FARMSLOT_CI_BASE_REF: _base, ...env } = process.env;
+  for (const key of GIT_LOCATION_ENV) delete env[key];
+  return { ...env, GIT_CONFIG_GLOBAL: '/dev/null' };
+}
+
+/** A checkout with one @farmslot/* workspace, committed and published as origin/main. */
+function notesRepo(t) {
+  const root = mkdtempSync(path.join(tmpdir(), 'ci-local-notes-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (file, content) => {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), content);
+  };
+  write('package.json', JSON.stringify({ private: true, workspaces: ['packages/*'] }));
+  write('packages/a/package.json', JSON.stringify({ name: '@farmslot/a', version: '1.0.0' }));
+  write('packages/a/CHANGELOG.md', '# Changelog\n\n## Unreleased\n');
+  write('packages/a/src/index.ts', 'export const a = 1;\n');
+  const env = fixtureGitEnv();
+  const git = (...args) => {
+    const result = spawnSync(
+      'git',
+      ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', ...args],
+      { cwd: root, encoding: 'utf8', env },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git('init', '-q', '-b', 'main');
+  git('add', '.');
+  git('commit', '-q', '--no-gpg-sign', '-m', 'chore: fixture');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const check = (...flags) =>
+    spawnSync(process.execPath, [CHANGELOG_CHECK, ...flags], { cwd: root, encoding: 'utf8', env });
+  return { root, write, git, check };
+}
+
+test('local CI checks the branch release notes, committed or not, before the parity guards', (t) => {
+  const repo = notesRepo(t);
+  const step = localPreflightSteps([], repo.root).find(([name]) => name === 'branch release notes');
+  assert.deepEqual(step[1].slice(1), [
+    'scripts/quality/check-workspace-changelogs.mjs',
+    '--pr-diff',
+    '--working-tree',
+  ]);
+  assert.ok(
+    !localPreflightSteps(null, repo.root).some(([name]) => name === 'branch release notes'),
+    'without a diff base there is no branch to check',
+  );
+
+  // An uncommitted source change: the committed diff is empty, so only the working tree shows it.
+  repo.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  assert.equal(repo.check('--pr-diff').status, 0);
+  const missing = repo.check('--pr-diff', '--working-tree');
+  assert.equal(missing.status, 1, missing.stdout);
+  assert.match(missing.stderr, /packages\/a code changed .* but it has no release note/);
+  // A new, untracked fragment is the note.
+  repo.write('packages/a/.changes/feat-local.md', '- Faster local checks.\n');
+  const noted = repo.check('--pr-diff', '--working-tree');
+  assert.equal(noted.status, 0, noted.stderr);
+});
+
+test('a release commit does not excuse uncommitted code without a note', (t) => {
+  const repo = notesRepo(t);
+  repo.write('packages/a/CHANGELOG.md', '# Changelog\n\n## Unreleased\n\n## 1.0.1\n\n- Cut.\n');
+  repo.git('commit', '-q', '--no-gpg-sign', '-am', 'chore(release): cut a@1.0.1');
+  assert.equal(repo.check('--pr-diff', '--working-tree').status, 0, 'a clean release passes');
+  repo.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  const dirty = repo.check('--pr-diff', '--working-tree');
+  assert.equal(dirty.status, 1, dirty.stdout);
+  assert.match(dirty.stderr, /packages\/a must add at least one new non-placeholder bullet/);
+});
+
+test('an untracked file Git would quote still counts as a workspace change', (t) => {
+  const repo = notesRepo(t);
+  repo.write('packages/a/src/café.ts', 'export const café = 1;\n');
+  const missing = repo.check('--pr-diff', '--working-tree');
+  assert.equal(missing.status, 1, missing.stdout);
+  assert.match(missing.stderr, /packages\/a code changed \(packages\/a\/src\/café\.ts\)/);
+});
+
+test('local CI rebuilds only the workspace dist/ that is stale, before the parity guards', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ci-local-dist-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (file, content) => {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), content);
+  };
+  const build = 'rm -rf dist && tsc --project tsconfig.json';
+  for (const name of ['fresh', 'stale', 'unbuilt']) {
+    write(
+      `packages/${name}/package.json`,
+      JSON.stringify({ name: `@f/${name}`, scripts: { build } }),
+    );
+    write(`packages/${name}/src/index.ts`, `export const ${name} = 1;\n`);
+  }
+  // A stand-in compiler that writes an empty build, so the fixture needs no TypeScript.
+  write(
+    'node_modules/.bin/tsc',
+    '#!/bin/sh\nwhile [ "$1" != "--outDir" ]; do shift; done\nmkdir -p "$2"\n',
+  );
+  spawnSync('chmod', ['+x', path.join(root, 'node_modules/.bin/tsc')]);
+  await buildDistAtomic(root, ['@f/fresh', '@f/stale'], () => {});
+  const refresh = () =>
+    localPreflightSteps(null, root).find(([name]) => name === 'refresh stale workspace dist');
+  assert.equal(refresh(), undefined, 'every dist/ is current');
+
+  write('packages/stale/src/index.ts', 'export const stale = 2;\n');
+  assert.deepEqual(refresh()[1], ['node', 'scripts/build-dist-atomic.mjs', root, '@f/stale']);
+  // A legacy dist/ without a recorded hash is stale too; a package never built is left alone.
+  rmSync(path.join(root, 'packages/fresh/dist/.build-hash'));
+  assert.deepEqual(refresh()[1].slice(3), ['@f/fresh', '@f/stale']);
+
+  await buildDistAtomic(root, ['@f/fresh', '@f/stale'], () => {});
+  assert.equal(refresh(), undefined);
+  assert.equal(
+    readFileSync(path.join(root, 'packages/stale/dist/.build-hash'), 'utf8').trim(),
+    inputHash(root, '@f/stale', workspacePackages(root)),
+  );
 });

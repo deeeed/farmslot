@@ -6,10 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { buildDistAtomic, inputHash, workspacePackages } from '../build-dist-atomic.mjs';
-
 import { runTimedSteps } from './lib/step-timing.mjs';
-import { ciParitySteps, localPreflightSteps } from './ci-local.mjs';
+import { ciParitySteps } from './ci-local.mjs';
 import { testFiles } from './full-ci-commands.mjs';
 import { workspaceSuiteFiles } from './workspace-test-targets.mjs';
 
@@ -194,107 +192,4 @@ test('ciParitySteps excludes symlinks from explicit prettier arguments', (t) => 
       path.join(dir, 'CLAUDE.md'),
     ],
   ]);
-});
-
-const CHANGELOG_CHECK = fileURLToPath(new URL('./check-workspace-changelogs.mjs', import.meta.url));
-
-/** A checkout with one @farmslot/* workspace, committed and published as origin/main. */
-function notesRepo(t) {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'ci-local-notes-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const write = (file, content) => {
-    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-    writeFileSync(path.join(root, file), content);
-  };
-  write('package.json', JSON.stringify({ private: true, workspaces: ['packages/*'] }));
-  write('packages/a/package.json', JSON.stringify({ name: '@farmslot/a', version: '1.0.0' }));
-  write('packages/a/CHANGELOG.md', '# Changelog\n\n## Unreleased\n');
-  write('packages/a/src/index.ts', 'export const a = 1;\n');
-  const git = (...args) => {
-    const result = spawnSync(
-      'git',
-      ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', ...args],
-      { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } },
-    );
-    assert.equal(result.status, 0, result.stderr);
-  };
-  git('init', '-q', '-b', 'main');
-  git('add', '.');
-  git('commit', '-q', '--no-gpg-sign', '-m', 'chore: fixture');
-  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  const check = (...flags) => {
-    const { GITHUB_EVENT_PATH: _event, ...env } = process.env;
-    return spawnSync(process.execPath, [CHANGELOG_CHECK, ...flags], {
-      cwd: root,
-      encoding: 'utf8',
-      env,
-    });
-  };
-  return { root, write, check };
-}
-
-test('local CI checks the branch release notes, committed or not, before the parity guards', (t) => {
-  const repo = notesRepo(t);
-  const step = localPreflightSteps([], repo.root).find(([name]) => name === 'branch release notes');
-  assert.deepEqual(step[1].slice(1), [
-    'scripts/quality/check-workspace-changelogs.mjs',
-    '--pr-diff',
-    '--working-tree',
-  ]);
-  assert.ok(
-    !localPreflightSteps(null, repo.root).some(([name]) => name === 'branch release notes'),
-    'without a diff base there is no branch to check',
-  );
-
-  // An uncommitted source change: the committed diff is empty, so only the working tree shows it.
-  repo.write('packages/a/src/index.ts', 'export const a = 2;\n');
-  assert.equal(repo.check('--pr-diff').status, 0);
-  const missing = repo.check('--pr-diff', '--working-tree');
-  assert.equal(missing.status, 1, missing.stdout);
-  assert.match(missing.stderr, /packages\/a code changed .* but it has no release note/);
-  // A new, untracked fragment is the note.
-  repo.write('packages/a/.changes/feat-local.md', '- Faster local checks.\n');
-  const noted = repo.check('--pr-diff', '--working-tree');
-  assert.equal(noted.status, 0, noted.stderr);
-});
-
-test('local CI rebuilds only the workspace dist/ that is stale, before the parity guards', async (t) => {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'ci-local-dist-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const write = (file, content) => {
-    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-    writeFileSync(path.join(root, file), content);
-  };
-  const build = 'rm -rf dist && tsc --project tsconfig.json';
-  for (const name of ['fresh', 'stale', 'unbuilt']) {
-    write(
-      `packages/${name}/package.json`,
-      JSON.stringify({ name: `@f/${name}`, scripts: { build } }),
-    );
-    write(`packages/${name}/src/index.ts`, `export const ${name} = 1;\n`);
-  }
-  // A stand-in compiler that writes an empty build, so the fixture needs no TypeScript.
-  write(
-    'node_modules/.bin/tsc',
-    '#!/bin/sh\nwhile [ "$1" != "--outDir" ]; do shift; done\nmkdir -p "$2"\n',
-  );
-  spawnSync('chmod', ['+x', path.join(root, 'node_modules/.bin/tsc')]);
-  await buildDistAtomic(root, ['@f/fresh', '@f/stale'], () => {});
-  const refresh = () =>
-    localPreflightSteps(null, root).find(([name]) => name === 'refresh stale workspace dist');
-  assert.equal(refresh(), undefined, 'every dist/ is current');
-
-  write('packages/stale/src/index.ts', 'export const stale = 2;\n');
-  assert.deepEqual(refresh()[1], ['node', 'scripts/build-dist-atomic.mjs', root, '@f/stale']);
-  // A legacy dist/ without a recorded hash is stale too; a package never built is left alone.
-  rmSync(path.join(root, 'packages/fresh/dist/.build-hash'));
-  assert.deepEqual(refresh()[1].slice(3), ['@f/fresh', '@f/stale']);
-
-  await buildDistAtomic(root, ['@f/fresh', '@f/stale'], () => {});
-  assert.equal(refresh(), undefined);
-  const byName = workspacePackages(root);
-  assert.equal(
-    readFileSync(path.join(root, 'packages/stale/dist/.build-hash'), 'utf8').trim(),
-    inputHash(root, '@f/stale', byName),
-  );
 });

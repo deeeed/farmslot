@@ -124,6 +124,8 @@ const args = process.argv.slice(2);
 const home = process.env.FAKE_TSC_HOME || process.env.HOME;
 fs.appendFileSync(path.join(home, 'tsc.log'), path.basename(process.cwd()) + '\\n');
 if (fs.existsSync(path.join(home, 'tsc-fails'))) process.exit(1);
+// An edit while the compiler runs.
+if (fs.existsSync(path.join(home, 'tsc-mutates'))) fs.appendFileSync('src/index.ts', '// edited\\n');
 const out = args[args.indexOf('--outDir') + 1];
 if (fs.existsSync('dist')) fs.cpSync('dist', out, { recursive: true, dereference: true });
 else fs.mkdirSync(out, { recursive: true });
@@ -2369,6 +2371,45 @@ test('build-dist-atomic rebuilds and exchanges dist/ when a source or an upstrea
   assert.deepEqual(atomicModule.staleDists(f.root, ['@fixture/a', '@fixture/b']), []);
   f.write('packages/b/tsconfig.json', '{}');
   assert.deepEqual(atomicModule.staleDists(f.root, ['@fixture/a', '@fixture/b']), ['@fixture/b']);
+});
+
+test('build-dist-atomic refuses a build whose inputs changed while it compiled', async (t) => {
+  const f = atomicFixture(t);
+  f.write('packages/a/src/index.ts', 'export const a = 1;\n');
+  fs.writeFileSync(path.join(f.root, 'tsc-mutates'), '');
+  await assert.rejects(
+    f.build('@fixture/a'),
+    /inputs changed while it built; its dist\/ is unchanged/,
+  );
+  assert.equal(f.built(), 'legacy', 'the build from the older inputs was not published');
+  assert.equal(fs.existsSync(path.join(f.dir, 'dist/.build-hash')), false);
+  assert.deepEqual(f.leftovers(), []);
+  fs.rmSync(path.join(f.root, 'tsc-mutates'));
+  assert.deepEqual(await f.build('@fixture/a'), { built: ['@fixture/a'], skipped: [] });
+});
+
+test('build-dist-atomic builds the dependencies a package compiles against, chained or not', async (t) => {
+  const f = atomicFixture(t);
+  // d depends on a without chaining its build, as handoff does with protocol.
+  f.write(
+    'packages/d/package.json',
+    JSON.stringify({
+      name: '@fixture/d',
+      dependencies: { '@fixture/a': 'workspace:*' },
+      scripts: { build: 'rm -rf dist && tsc --project tsconfig.json' },
+    }),
+  );
+  fs.rmSync(path.join(f.dir, 'dist'), { recursive: true });
+  assert.deepEqual(await f.build('@fixture/d'), {
+    built: ['@fixture/a', '@fixture/d'],
+    skipped: [],
+  });
+  assert.deepEqual(f.builds(), ['a', 'd']);
+  // A current d is not trusted while the a it compiles against has no dist/.
+  fs.rmSync(path.join(f.dir, 'dist'), { recursive: true });
+  assert.deepEqual(atomicModule.staleDists(f.root, ['@fixture/d']), ['@fixture/d']);
+  assert.deepEqual(await f.build('@fixture/d'), { built: ['@fixture/a'], skipped: ['@fixture/d'] });
+  assert.deepEqual(atomicModule.staleDists(f.root, ['@fixture/d']), []);
 });
 
 test('build-dist-atomic --force rebuilds a current dist/', (t) => {

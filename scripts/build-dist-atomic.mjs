@@ -141,22 +141,38 @@ export function distMatches(dir, hash) {
 }
 
 /**
- * The packages among `names` whose dist/ exists but was not built from their current inputs
- * (no recorded hash, or another one): what an incremental build would rebuild.
+ * The packages among `names` whose dist/ exists but is not current: it was not built from their
+ * current inputs (no recorded hash, or another one), or a buildable package they build against
+ * has no current dist/. An incremental build of them rebuilds what is missing or stale.
  */
 export function staleDists(repoRoot, names) {
   const byName = workspacePackages(repoRoot);
   const memo = new Map();
+  const current = new Map();
+  const isCurrent = (name) => {
+    if (current.has(name)) return current.get(name);
+    const entry = byName.get(name);
+    const own = distMatches(entry.dir, inputHash(repoRoot, name, byName, memo));
+    const deps = upstream(entry, byName).filter((dep) => buildable(byName.get(dep)));
+    current.set(name, own && deps.every(isCurrent));
+    return current.get(name);
+  };
   return names.filter((name) => {
     const entry = byName.get(name);
     if (!entry || !fs.existsSync(path.join(entry.dir, 'dist'))) return false;
-    return !distMatches(entry.dir, inputHash(repoRoot, name, byName, memo));
+    return !isCurrent(name);
   });
 }
 
-/** The named packages and the builds they chain, each after the packages it depends on. */
+/** Whether a workspace package has a build of its own (packages without one ship source). */
+const buildable = (entry) => Boolean(entry.pkg.scripts?.build);
+
+/**
+ * The named packages and every buildable workspace package they build against (chained in the
+ * build script or depended on), each after the packages it depends on. A dependency's dist/ is
+ * what a dependent compiles against, so it is built (or found current) first.
+ */
 export function buildOrder(names, byName) {
-  const wanted = new Set(names);
   const ordered = [];
   const visiting = new Set();
   const visit = (name) => {
@@ -166,7 +182,7 @@ export function buildOrder(names, byName) {
     if (!entry) throw new Error(`build-dist-atomic: unknown workspace package ${name}`);
     visiting.add(name);
     const chain = parseBuild(entry.pkg.scripts?.build)?.chain ?? [];
-    const deps = Object.keys(entry.pkg.dependencies ?? {}).filter((dep) => wanted.has(dep));
+    const deps = upstream(entry, byName).filter((dep) => buildable(byName.get(dep)));
     for (const dep of [...chain, ...deps]) visit(dep);
     visiting.delete(name);
     ordered.push(name);
@@ -264,12 +280,25 @@ function run(command, args, options) {
   });
 }
 
+/**
+ * Whether the inputs still hash to `hash` after a compile. The hash was taken before the compiler
+ * read them; an edit meanwhile (or a newer build of other inputs) means the output may not match
+ * the hash, so it is never recorded under it.
+ */
+const inputsUnchanged = (repoRoot, name, hash) =>
+  inputHash(repoRoot, name, workspacePackages(repoRoot)) === hash;
+
 async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
   const plan = parseBuild(pkg.scripts?.build);
   if (!plan) {
     log(`[build-dist-atomic] ${name}: build script is not a plain tsc build, using it as is`);
     if ((await run('yarn', ['workspace', name, 'build'], { cwd: repoRoot })) !== 0)
       throw new Error(`build-dist-atomic: ${name} build failed`);
+    // This build writes dist/ in place, so only its hash can be withheld.
+    if (!inputsUnchanged(repoRoot, name, hash))
+      throw new Error(
+        `build-dist-atomic: ${name} inputs changed while it built; its dist/ records no hash, build again`,
+      );
     if (fs.existsSync(path.join(dir, 'dist')))
       fs.writeFileSync(path.join(dir, 'dist', BUILD_HASH_FILE), `${hash}\n`);
     return;
@@ -287,6 +316,12 @@ async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
   if (status !== 0) {
     fs.rmSync(path.join(dir, buildName), { recursive: true, force: true });
     throw new Error(`build-dist-atomic: ${name} build failed; its dist/ is unchanged`);
+  }
+  if (!inputsUnchanged(repoRoot, name, hash)) {
+    fs.rmSync(path.join(dir, buildName), { recursive: true, force: true });
+    throw new Error(
+      `build-dist-atomic: ${name} inputs changed while it built; its dist/ is unchanged, build again`,
+    );
   }
   // Inside the new build, so dist/ and its hash change together in the exchange.
   fs.mkdirSync(path.join(dir, buildName), { recursive: true });

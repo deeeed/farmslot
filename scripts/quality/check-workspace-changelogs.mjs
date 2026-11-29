@@ -226,11 +226,28 @@ function releasedVersionCoversPr(mergeBase, headSha, workspace) {
   return section ? meaningfulBullets(section.body).length > 0 : false;
 }
 
+/** NUL-separated path output (`-z`), so Git never quotes a name (non-ASCII, spaces, quotes). */
+function gitPaths(args) {
+  const result = spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
+  if (result.status !== 0) return [];
+  return result.stdout.split('\0').filter(Boolean);
+}
+
+/** Uncommitted and untracked files: what the working tree holds beyond `HEAD`. */
+const dirtyFiles = () => [
+  ...new Set([
+    ...gitPaths(['diff', '--name-only', '-z', 'HEAD']),
+    ...gitPaths(['ls-files', '-z', '--others', '--exclude-standard']),
+  ]),
+];
+
 /** Files changed since the merge base: committed, or (--working-tree) also uncommitted and new. */
 function changedSince(mergeBase, headSha, extra = []) {
   if (!workingTree) return gitLines(['diff', '--name-only', ...extra, `${mergeBase}...${headSha}`]);
-  const untracked = gitLines(['ls-files', '--others', '--exclude-standard']);
-  return [...new Set([...gitLines(['diff', '--name-only', ...extra, mergeBase]), ...untracked])];
+  const untracked = gitPaths(['ls-files', '-z', '--others', '--exclude-standard']);
+  return [
+    ...new Set([...gitPaths(['diff', '--name-only', '-z', ...extra, mergeBase]), ...untracked]),
+  ];
 }
 
 function checkPrDiff() {
@@ -240,9 +257,11 @@ function checkPrDiff() {
   const changedFiles = changedSince(mergeBase, headSha);
   if (changedFiles.length === 0) return;
   const commitSubjects = gitLines(['log', '--pretty=%s', `${mergeBase}..${headSha}`]);
-  // Uncommitted work alone is no release, however few commits it sits on.
+  // Only committed work can be a release cut: uncommitted or new files on top of release commits,
+  // or on no commit at all, are ordinary changes that need their notes.
   const releaseSubjects =
     commitSubjects.length > 0 &&
+    !(workingTree && dirtyFiles().length > 0) &&
     commitSubjects.every((subject) => /^chore\(release\):/i.test(subject));
   // Before the release exemption, so a cut that loses a note fails.
   checkFragmentsKept(

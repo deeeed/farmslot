@@ -610,7 +610,7 @@ function runYarn(args, { cwd, env, buffered, timeoutMs, invocations }) {
     }
     child.on('error', rejectPromise);
     child.on('close', (code) => {
-      resolvePromise({ status: timedOut ? 1 : (code ?? 1), output, timedOut });
+      resolvePromise({ status: timedOut ? 1 : (code ?? 1), output, timedOut, pid: child.pid });
     });
   });
 }
@@ -646,10 +646,14 @@ const BATCH_REPORTER = pathToFileURL(
  * time, each in its own child process. The preload gives each child its own
  * file's environment and NODE_TEST_CONTEXT=1, so a child runs and reports as a
  * file run on its own does (the recursive-run skip above needs the `--test`
- * context, which the child no longer has). The parent records each file's exit
- * status and duration in `events`, and prints the files' output to stdout.
+ * context, which the child no longer has). The parent records each file's start,
+ * exit status and duration in `events`, and prints the files' output to stdout.
+ * `--test-timeout` keeps the per-file deadline: a file still running after it is
+ * stopped and reported, and the batch goes on with the next file. With
+ * `--test-force-exit` the parent ends once every file has, even when a process a
+ * file started still holds that file's output; runBatch then ends such leftovers.
  */
-export function batchCommand(files, { cwd, events }) {
+export function batchCommand(files, { cwd, events, fileTimeoutMs }) {
   return [
     'exec',
     'node',
@@ -659,6 +663,8 @@ export function batchCommand(files, { cwd, events }) {
     'tsx',
     '--test',
     '--test-concurrency=1',
+    `--test-timeout=${fileTimeoutMs}`,
+    '--test-force-exit',
     '--test-reporter=spec',
     '--test-reporter-destination=stdout',
     `--test-reporter=${BATCH_REPORTER}`,
@@ -680,11 +686,13 @@ const BATCH_FILE_ENV = [
 
 /**
  * Each batched file's result, from the batch reporter's lines: its own child's
- * duration and exit status. A file with no line never finished (the batch was
- * killed or could not start it) and counts as failed.
+ * duration and exit status, and whether its per-file deadline stopped it. A file
+ * with no result is `missing` (the batch was killed or could not run it), and
+ * `started` tells whether it ever began.
  */
 export function batchOutcomes(lines, files, cwd) {
   const byFile = new Map();
+  const started = new Set();
   for (const line of lines) {
     if (!line.trim()) continue;
     const result = JSON.parse(line);
@@ -693,12 +701,31 @@ export function batchOutcomes(lines, files, cwd) {
     // Tests of a child that kept the `--test` context report at the same level.
     const named = resolve(cwd, result.name);
     if (!existsSync(named) || realpathSync(named) !== file) continue;
+    if (result.started) {
+      started.add(file);
+      continue;
+    }
     byFile.set(file, {
       ms: result.ms,
       status: result.passed ? 0 : (result.exitCode ?? 1) || 1,
+      ...(result.timedOut ? { timedOut: true } : {}),
     });
   }
-  return files.map((file) => ({ file, ...(byFile.get(realpathSync(file)) ?? { missing: true }) }));
+  return files.map((file) => {
+    const real = realpathSync(file);
+    return { file, ...(byFile.get(real) ?? { missing: true, started: started.has(real) }) };
+  });
+}
+
+/** Whether any process of a process group is still alive. */
+function groupAlive(pid) {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return false;
+    throw error;
+  }
 }
 
 /**
@@ -931,8 +958,11 @@ async function runOne(file, context) {
 /**
  * Run parallel files through one `node --test` process (batchCommand). Every file
  * gets the sandbox runOne would give it, handed to its own child through the
- * batch plan, and is checked and reported on its own. The batch may run for the
- * per-file timeout once per file; files it had not finished when killed fail.
+ * batch plan, and is checked and reported on its own. Each file keeps the
+ * per-file deadline (FARMSLOT_TSX_TEST_FILE_TIMEOUT_MS); the whole batch is killed
+ * only if it outlives one deadline per file plus one, and its unfinished files
+ * then fail as started-but-unfinished or never started. Processes a file left
+ * running after its batch ended are killed and fail the run.
  */
 async function runBatch(files, context) {
   const started = performance.now();
@@ -967,13 +997,24 @@ async function runBatch(files, context) {
       TMP: batchTmp,
       TEMP: batchTmp,
     };
-    result = await runYarn(batchCommand(files, { cwd: context.cwd, events }), {
+    const command = batchCommand(files, {
+      cwd: context.cwd,
+      events,
+      fileTimeoutMs: context.fileTimeoutMs,
+    });
+    result = await runYarn(command, {
       cwd: context.cwd,
       env,
       buffered: context.buffered,
-      timeoutMs: Math.min(context.fileTimeoutMs * files.length, MAX_TIMER_MS),
+      timeoutMs: Math.min(context.fileTimeoutMs * (files.length + 1), MAX_TIMER_MS),
       invocations: context.invocations,
     });
+    if (groupAlive(result.pid)) {
+      signalGroup({ pid: result.pid }, 'SIGKILL');
+      context.runFailures.push(
+        `[tsx-tests] a process started by one of these batched files outlived its batch; killed its process group: ${files.map((file) => relative(context.cwd, file)).join(', ')}`,
+      );
+    }
     const lines = existsSync(events) ? readFileSync(events, 'utf8').split('\n') : [];
     outcomes = batchOutcomes(lines, files, context.cwd);
   } finally {
@@ -984,11 +1025,18 @@ async function runBatch(files, context) {
   const verdicts = outcomes.map((outcome) => {
     const label = `${basename(context.cwd)}/${relative(context.cwd, outcome.file)}`;
     const notes = [];
-    if (outcome.missing)
+    const batchEnd = result.timedOut
+      ? `its batch of ${files.length} ran past ${files.length + 1} x ${context.fileTimeoutMs} ms and was killed`
+      : `its batch exited ${result.status}`;
+    if (outcome.timedOut)
       notes.push(
-        result.timedOut
-          ? `[tsx-tests] ${label} did not finish: its batch of ${files.length} ran past ${files.length} x ${context.fileTimeoutMs} ms (${FILE_TIMEOUT_ENV}); killed its process group`
-          : `[tsx-tests] ${label} reported no result: its batch exited ${result.status}`,
+        `[tsx-tests] ${label} did not finish within ${context.fileTimeoutMs} ms (${FILE_TIMEOUT_ENV}); its batch stopped it and went on`,
+      );
+    else if (outcome.missing)
+      notes.push(
+        outcome.started
+          ? `[tsx-tests] ${label} started but reported no result: ${batchEnd}`
+          : `[tsx-tests] ${label} never started: ${batchEnd}`,
       );
     // A batch that failed with every file reported green fails every file, never none.
     else if (result.status !== 0 && !anyFailed)
@@ -1259,6 +1307,7 @@ async function main() {
     fileTimeoutMs,
     files: { count: 0 },
     invocations: { count: 0 },
+    runFailures: [],
   };
   const started = performance.now();
   const records = [];
@@ -1307,13 +1356,14 @@ async function main() {
   for (const line of summaryLines(report)) console.log(line);
   const poolFailure = sharedPoolFailure(sharedPool.stop());
   if (poolFailure) console.error(poolFailure);
+  for (const failure of context.runFailures) console.error(failure);
   const artifactPath = writeTimingArtifact(
     `tsx-tests-${report.workspace}${selectionFile ? `-${createHash('sha256').update(roots.join('\0')).digest('hex').slice(0, 12)}` : ''}.json`,
     buildArtifact(report),
   );
   if (artifactPath) console.log(`[tsx-tests] timings artifact: ${artifactPath}`);
 
-  finish(failures.length > 0 || poolFailure ? 1 : 0);
+  finish(failures.length > 0 || poolFailure || context.runFailures.length > 0 ? 1 : 0);
 }
 
 if (isMainModule(import.meta.url)) await main();
