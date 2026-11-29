@@ -455,7 +455,7 @@ function privateDirectories(source) {
  */
 function envAssignments(source, key) {
   const found = [];
-  const keyRef = `process\\.env(?:\\.${key}(?![\\w$])|\\[\\s*['"]${key}['"]\\s*\\])`;
+  const keyRef = `process\\s*\\.\\s*env(?:\\s*\\.\\s*${key}(?![\\w$])|\\s*\\[\\s*['"]${key}['"]\\s*\\])`;
   for (const match of source.matchAll(new RegExp(`${keyRef}\\s*=(?!=)([^;]+);`, 'g')))
     found.push({ index: match.index, value: match[1] });
   // Reject compound/logical assignments (??=, ||=, &&=, +=, etc.) and delete on farm env keys:
@@ -464,7 +464,7 @@ function envAssignments(source, key) {
     new RegExp(`${keyRef}\\s*(?:\\?\\?=|\\|\\|=|&&=|[+\\-*/%&|^]=|<<=|>>=|>>>=|\\*\\*=)`, 'g'),
   ))
     found.push({ index: match.index, value: '<unsupported-write>' });
-  for (const match of source.matchAll(new RegExp(`\\bdelete\\s+${keyRef}`, 'g')))
+  for (const match of source.matchAll(new RegExp(`\\bdelete(?:\\s+|\\s*\\(\\s*)${keyRef}`, 'g')))
     found.push({ index: match.index, value: '<deleted>' });
   for (const block of source.matchAll(
     /Object\.assign\(\s*process\.env\s*,\s*\{([\s\S]*?)\}\s*\)/g,
@@ -526,7 +526,7 @@ export function isolatesFarmRoot(source) {
   if (/^import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?['"]\.\.?\//m.test(source)) return false;
   if (!envWritesVisible(source)) return false;
   if (
-    /process\.env\s*=(?!=)|process\.env\[(?!['"])|Object\.assign\(\s*process\.env\s*,(?!\s*\{)|Object\.assign\(\s*process\.env\s*,\s*\{[^}]*\.\.\./.test(
+    /process\s*\.\s*env\s*=(?!=)|process\s*\.\s*env\s*\[(?!\s*['"])|Object\.assign\(\s*process\.env\s*,(?!\s*\{)|Object\.assign\(\s*process\.env\s*,\s*\{[^}]*\.\.\./.test(
       source,
     )
   )
@@ -833,6 +833,16 @@ test('the mkdtemp isolation check refuses every way a suite can still reach shar
     'the status file env is deleted via bracket access': [
       ...setup('root', "path.join(root, 'status.json')"),
       "delete process.env['FARMSLOT_TEST_STATUS_FILE'];",
+      load,
+    ],
+    'the farm root is deleted through parentheses': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'delete (process.env.FARMSLOT_ROOT);',
+      load,
+    ],
+    'the pool directory is written with whitespace before the dot': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'process.env\n  .FARMSLOT_POOL_DIR = sharedPool;',
       load,
     ],
   };
@@ -2007,7 +2017,12 @@ function countedRun(t, files, args, extraEnv = {}) {
     counter,
     `require('node:fs').appendFileSync(${JSON.stringify(log)}, process.pid + '\\n');\n`,
   );
-  const { NODE_COMPILE_CACHE: _cache, [BATCH_SIZE_ENV]: _size, ...env } = process.env;
+  const {
+    NODE_COMPILE_CACHE: _cache,
+    [BATCH_SIZE_ENV]: _size,
+    [WORKERS_ENV]: _workers,
+    ...env
+  } = process.env;
   const result = spawnSync(
     process.execPath,
     [RUNNER_PATH, '--cwd', REPO_ROOT, ...args, path.relative(REPO_ROOT, fixtureDir)],

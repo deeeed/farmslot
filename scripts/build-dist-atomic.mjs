@@ -304,9 +304,12 @@ function isPidAlive(pid) {
   }
 }
 
-function readLockOwner(lockDir) {
+function readLockOwner(lockPath) {
   try {
-    const raw = fs.readFileSync(path.join(lockDir, PUBLISH_LOCK_OWNER), 'utf8');
+    const stat = fs.lstatSync(lockPath, { throwIfNoEntry: false });
+    if (!stat) return null;
+    const ownerFile = stat.isDirectory() ? path.join(lockPath, PUBLISH_LOCK_OWNER) : lockPath;
+    const raw = fs.readFileSync(ownerFile, 'utf8');
     const parsed = JSON.parse(raw);
     if (
       parsed &&
@@ -318,7 +321,7 @@ function readLockOwner(lockDir) {
     )
       return parsed;
   } catch {
-    // Missing or partially written owner file.
+    // Missing or unreadable owner record (e.g. external directory lock).
   }
   return null;
 }
@@ -337,14 +340,22 @@ function tryReclaimStaleLock(dir, lock) {
   } catch {
     return false;
   }
-  // Re-verify ownership on the moved directory before deleting so a brand-new live holder
-  // cannot be lost in a race.
   const movedOwner = readLockOwner(reclaimed);
-  if (movedOwner && isPidAlive(movedOwner.pid)) {
+  const stillSameDeadLock = owner
+    ? movedOwner !== null &&
+      movedOwner.token === owner.token &&
+      movedOwner.pid === owner.pid &&
+      !isPidAlive(movedOwner.pid)
+    : movedOwner === null &&
+      (() => {
+        const movedStat = fs.lstatSync(reclaimed, { throwIfNoEntry: false });
+        return Boolean(movedStat && Date.now() - movedStat.mtimeMs >= LOCK_OWNER_GRACE_MS);
+      })();
+  if (!stillSameDeadLock) {
     try {
       fs.renameSync(reclaimed, lock);
     } catch {
-      // Lock path already re-acquired; leave reclaimed untouched for inspection.
+      // Lock path already re-acquired; leave reclaimed untouched.
     }
     return false;
   }
@@ -353,36 +364,38 @@ function tryReclaimStaleLock(dir, lock) {
 }
 
 /**
- * Run `publish` holding the package's publication lock (an exclusive directory carrying its
- * owner PID and token), so builders in other processes check and switch dist/ one at a time.
- * Locks owned by dead PIDs are reclaimed immediately; live holders are never evicted by age,
- * and release checks the owner token before removing the lock directory.
+ * Run `publish` holding the package's publication lock, acquired atomically via hard-linking a
+ * pre-populated owner file ({ pid, token }) onto `.dist-publish.lock` so there is no empty-lock
+ * window. Locks owned by dead PIDs are reclaimed immediately; live holders are never evicted by
+ * age, and release verifies token ownership before removing the lock.
  */
 async function withPublishLock(dir, name, publish) {
   const lock = path.join(dir, PUBLISH_LOCK);
   const token = `${process.pid}-${Date.now()}-${lockSeq++}`;
+  const staged = path.join(dir, `.dist-lock-stage-${token}`);
   const until = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      fs.mkdirSync(lock);
-      const ownerPath = path.join(lock, PUBLISH_LOCK_OWNER);
-      const tmpOwner = path.join(lock, `.owner-${token}.tmp`);
-      fs.writeFileSync(tmpOwner, JSON.stringify({ pid: process.pid, token }) + '\n');
-      fs.renameSync(tmpOwner, ownerPath);
-      break;
-    } catch (error) {
-      // Held by another builder: reclaim immediately if its owner PID is dead, otherwise wait.
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
-      if (tryReclaimStaleLock(dir, lock)) continue;
-      if (Date.now() > until)
-        throw new Error(
-          `build-dist-atomic: ${name}: ${lock} is still held after ${LOCK_WAIT_MS} ms`,
-        );
-      await new Promise((resolve) => setTimeout(resolve, 50));
+  fs.writeFileSync(staged, JSON.stringify({ pid: process.pid, token }) + '\n');
+  try {
+    for (;;) {
+      try {
+        fs.linkSync(staged, lock);
+        break;
+      } catch (error) {
+        // Held by another builder: reclaim immediately if its owner PID is dead, otherwise wait.
+        if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+        if (tryReclaimStaleLock(dir, lock)) continue;
+        if (Date.now() > until)
+          throw new Error(
+            `build-dist-atomic: ${name}: ${lock} is still held after ${LOCK_WAIT_MS} ms`,
+          );
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
     }
+  } finally {
+    fs.rmSync(staged, { force: true });
   }
   try {
-    return publish();
+    return await publish();
   } finally {
     if (readLockOwner(lock)?.token === token) fs.rmSync(lock, { recursive: true, force: true });
   }

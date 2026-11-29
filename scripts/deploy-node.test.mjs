@@ -2448,31 +2448,30 @@ test('build-dist-atomic immediately reclaims a dead-owner publish lock and never
   assert.equal(f.built(), 'recovered');
   assert.deepEqual(f.leftovers(), []);
 
-  // 2. Live-PID lock older than 2 hours is NEVER pruned or evicted; contenders wait until released.
-  fs.mkdirSync(lockDir);
-  const liveOwner = path.join(lockDir, PUBLISH_LOCK_OWNER);
+  // 2. Live-PID lock older than 2 hours is NEVER pruned by buildOne/pruneStale or evicted;
+  // contenders compile (triggering pruneStale) and wait until the live holder releases.
   fs.writeFileSync(
-    liveOwner,
+    lockDir,
     JSON.stringify({ pid: process.pid, token: 'live-paused-owner' }) + '\n',
   );
   const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
   fs.utimesSync(lockDir, twoHoursAgo, twoHoursAgo);
-  f.write('packages/a/.dist-build-after-live/BUILT', 'after-live');
+  f.write('packages/a/src/index.ts', 'export const a = 2;\n');
   let done = false;
-  const pending = publishBuild(
-    f.root,
-    '@fixture/a',
-    f.dir,
-    '.dist-build-after-live',
-    hash,
-    () => {},
-  ).then(() => (done = true));
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  assert.equal(done, false, 'live paused owner lock must not be evicted regardless of age');
-  assert.equal(fs.existsSync(liveOwner), true);
-  fs.rmSync(lockDir, { recursive: true, force: true });
-  await pending;
-  assert.equal(f.built(), 'after-live');
+  const pending = f.build('@fixture/a').then((res) => {
+    done = true;
+    return res;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.equal(
+    done,
+    false,
+    'live paused owner lock must not be pruned or evicted regardless of age',
+  );
+  assert.equal(fs.existsSync(lockDir), true);
+  fs.rmSync(lockDir, { force: true });
+  const res = await pending;
+  assert.deepEqual(res, { built: ['@fixture/a'], skipped: [] });
   assert.deepEqual(f.leftovers(), []);
 });
 
