@@ -389,24 +389,41 @@ export async function openRunBundleStore(input: {
     .runBundles;
   const bindingPath = path.join(runsDir, 'bundle-store.json');
   let raw = await readOptional(bindingPath);
-  let pairedNow = false;
   if (!raw) {
     if (!input.create)
       throw new Error('Run bundle store pairing is missing; start the owning gateway.');
     if (configured) await assertStoreRootParent(configured);
     const root = configured ?? defaultRoot;
     await mkdir(root, { recursive: true });
-    const binding: RunBundleStore = {
+    let binding: RunBundleStore = {
       version: 1,
       id: randomUUID(),
       runsDir,
       root: await realpath(root),
     };
+    // The root's owner marker is written before the local pairing. An interrupted first pairing
+    // leaves a marker naming this Run store, which the next opener adopts; once paired, a root
+    // without its marker is never given a new one.
+    const firstOwner = path.join(binding.root, 'store.json');
+    try {
+      await writeFile(firstOwner, `${JSON.stringify(binding)}\n`, { flag: 'wx', mode: 0o600 });
+    } catch (error) {
+      if (!hasCode(error, 'EEXIST')) throw error;
+      const existing: unknown = JSON.parse(await readFile(firstOwner, 'utf8'));
+      if (
+        isRecord(existing) &&
+        existing.version === 1 &&
+        typeof existing.id === 'string' &&
+        existing.runsDir === runsDir &&
+        existing.root === binding.root &&
+        existing.tier === undefined
+      )
+        binding = { version: 1, id: existing.id, runsDir, root: binding.root };
+    }
     const text = `${JSON.stringify(binding, null, 2)}\n`;
     try {
       await writeFile(bindingPath, text, { flag: 'wx', mode: 0o600 });
       raw = text;
-      pairedNow = true;
     } catch (error) {
       if (!hasCode(error, 'EEXIST')) throw error;
       raw = await readFile(bindingPath, 'utf8');
@@ -430,12 +447,12 @@ export async function openRunBundleStore(input: {
   }
   const ownerPath = path.join(binding.root, 'store.json');
   let owner = await readOptional(ownerPath);
-  // A configured root gets its marker only with its first pairing. An already-paired root without
-  // one is a replacement disk mounted at the same path, never a new owner.
+  // A configured root gets its marker only with its first pairing, above. An already-paired root
+  // without one is a replacement disk mounted at the same path, never a new owner.
   if (
     !owner &&
     input.create &&
-    (pairedNow || !configured) &&
+    !configured &&
     binding.root === (await realpath(configured ?? defaultRoot))
   ) {
     try {
@@ -3639,6 +3656,16 @@ export async function flushRunBundleSpool(
     throw new Error('Run bundle spool does not belong to this paired store.');
   await assertStorePairing(cold);
   await assertStorePairing(spool);
+  // Staging, publication and the spool copy's retirement are bound to the volume and owner
+  // verified here: a different disk mounted at the same path mid-pass refuses the handoff.
+  const coldDevice = (await stat(cold.root)).dev;
+  const assertColdBinding = async () => {
+    if ((await stat(cold.root)).dev !== coldDevice)
+      throw new Error(`Cold run bundle store volume changed during the flush: ${cold.root}`);
+    const owner = await readOptional(path.join(cold.root, 'store.json'));
+    if (!owner || JSON.stringify(JSON.parse(owner)) !== JSON.stringify(cold))
+      throw new Error(`Cold run bundle store owner changed during the flush: ${cold.root}`);
+  };
   // Copies an earlier pass already moved out of the spool namespace, but did not finish deleting.
   const flushed = path.join(spool.root, 'flushed');
   for (const name of await readdir(flushed).catch((error: unknown) => {
@@ -3662,6 +3689,7 @@ export async function flushRunBundleSpool(
     if (!published()) {
       await verifyRetainedBundle(spool, digest, 'Run bundle spool');
       await request.assertColdWriteRoom?.(cold.root, await physicalBytes(directory));
+      await assertColdBinding();
       await copyStoreTree(directory, stage);
       await verifyRetainedBundle(spool, digest, 'Run bundle spool copy', stage);
       stagedBytes = await physicalBytes(stage);
@@ -3674,6 +3702,7 @@ export async function flushRunBundleSpool(
       async () => {
         // A run can come back to life between selection and this turn; its bundle stays.
         if (!request.flushable(manifest)) return false;
+        await assertColdBinding();
         if (!published()) {
           await recordBundleBytes(cold, digest, stagedBytes);
           await mkdir(path.dirname(destination), { recursive: true });
@@ -3689,12 +3718,25 @@ export async function flushRunBundleSpool(
         const debrief = await readOptional(path.join(spool.root, 'task-debrief', `${digest}.json`));
         const coldDebrief = path.join(cold.root, 'task-debrief', `${digest}.json`);
         if (debrief && !existsSync(coldDebrief)) await atomicJson(coldDebrief, JSON.parse(debrief));
+        await assertColdBinding();
         // One rename takes the copy out of every reader's and the next pass's view at once.
         await mkdir(flushed, { recursive: true });
         await rename(directory, trash);
         await syncPath(path.dirname(directory));
         for (const record of runBundleRecordPaths(spool.root, digest))
           await rm(record, { force: true });
+        // Its capture intents leave with it: a later outage replaying the same capture key starts
+        // a fresh spool capture instead of naming a bundle the spool no longer holds.
+        const intents = captureIntentsDirectory(spool);
+        for (const name of await readdir(intents).catch((error: unknown) => {
+          if (hasCode(error, 'ENOENT')) return [];
+          throw error;
+        })) {
+          if (!name.endsWith('.json')) continue;
+          const raw = await readOptional(path.join(intents, name));
+          if (raw && (JSON.parse(raw) as CaptureIntent).bundleDigest === digest)
+            await rm(path.join(intents, name), { force: true });
+        }
         manifestCache.delete(`${spool.root}:${digest}`);
         stableStoreCharges.delete(stableChargeKey(spool));
         return true;

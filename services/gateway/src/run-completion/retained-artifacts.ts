@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { constants, existsSync, readFileSync } from 'node:fs';
+import { constants, existsSync, readFileSync, statSync } from 'node:fs';
 import {
   lstat,
   mkdir,
@@ -88,6 +88,7 @@ import {
   assertStorageVolumePresent,
   isSeparateStorageVolume,
   storageVolumeError,
+  storageVolumeRoot,
 } from '../core/storage-volume.js';
 import { loadContextFromArtifactRoot } from '../live-recipe/context.js';
 import { farmslotRoot } from '../projects/repo-root.js';
@@ -249,22 +250,66 @@ async function recordSeparateStoreRoot(root: string): Promise<void> {
   await rename(temp, file);
 }
 
-/** Why the tiered cold store cannot be used now; undefined while it is mounted and present. */
-export function coldRunBundleStoreOffline(home = runBundleHome()): string | undefined {
-  if (!runBundleTiered(home)) return undefined;
+interface ColdStoreState {
+  offline?: string;
+  /** Mounted, but its store.json names another Run store. */
+  foreign?: boolean;
+}
+
+let ownerCheck: { key: string; paired: boolean } | undefined;
+
+/** Whether the root's marker is this Run store's pairing; re-read only when either file changes. */
+function coldOwnerPaired(owner: string, binding: string): boolean | undefined {
+  const ownerInfo = statSync(owner, { throwIfNoEntry: false });
+  if (!ownerInfo) return undefined;
+  const bindingInfo = statSync(binding);
+  const key = [ownerInfo, bindingInfo].map((i) => `${i.ino}:${i.mtimeMs}:${i.size}`).join('/');
+  if (ownerCheck?.key === key) return ownerCheck.paired;
+  let paired: boolean;
+  try {
+    paired =
+      JSON.stringify(JSON.parse(readFileSync(owner, 'utf8'))) ===
+      JSON.stringify(JSON.parse(readFileSync(binding, 'utf8')));
+  } catch (error) {
+    // A marker that is not JSON is not this store's pairing either.
+    if (!(error instanceof SyntaxError)) throw error;
+    paired = false;
+  }
+  ownerCheck = { key, paired };
+  return paired;
+}
+
+function coldStoreState(home: string): ColdStoreState {
+  if (!runBundleTiered(home)) return {};
   const root = runBundleStoreRoot(home);
   const volume = storageVolumeError(root);
-  if (volume) return volume;
-  // Once paired, the root must still hold its owner marker: an empty mount point or a blank
-  // replacement disk at the same path is offline, never a new owner. Before the first pairing
-  // a missing root inside an existing parent is created, as before tiering.
-  if (existsSync(path.join(runsDirectory(), 'bundle-store.json')))
-    return existsSync(path.join(root, 'store.json'))
-      ? undefined
-      : `Storage unavailable: ${root} has no store.json; its paired volume is not mounted.`;
+  if (volume) return { offline: volume };
+  // Once paired, the root must still hold this store's owner marker. An empty mount point or a
+  // blank disk at the same path is offline, and so is a disk owned by another Run store: live
+  // capture and reads use the spool, while archival refuses it by name. Before the first
+  // pairing a missing root inside an existing parent is created, as before tiering.
+  const binding = path.join(runsDirectory(), 'bundle-store.json');
+  if (existsSync(binding)) {
+    const paired = coldOwnerPaired(path.join(root, 'store.json'), binding);
+    if (paired === undefined)
+      return {
+        offline: `Storage unavailable: ${root} has no store.json; its paired volume is not mounted.`,
+      };
+    return paired
+      ? {}
+      : {
+          offline: `Storage unavailable: ${root} belongs to a different Run store; it is not the paired archive.`,
+          foreign: true,
+        };
+  }
   return existsSync(root) || existsSync(path.dirname(root))
-    ? undefined
-    : `Storage unavailable: ${root} and its parent are missing.`;
+    ? {}
+    : { offline: `Storage unavailable: ${root} and its parent are missing.` };
+}
+
+/** Why the tiered cold store cannot be used now; undefined while it is mounted and paired. */
+export function coldRunBundleStoreOffline(home = runBundleHome()): string | undefined {
+  return coldStoreState(home).offline;
 }
 
 function spooledBundle(home: string, digest: string): boolean {
@@ -449,7 +494,11 @@ export async function archiveRunBundleSpool(): Promise<RunBundleSpoolFlushResult
   const home = runBundleHome();
   if (!runBundleTiered(home) || !existsSync(path.join(runBundleSpoolRoot(home), 'store.json')))
     return undefined;
-  if (coldRunBundleStoreOffline(home)) return undefined;
+  const cold = coldStoreState(home);
+  // A foreign disk at the paired path is refused by name; an absent one just waits.
+  if (cold.foreign)
+    throw new Error(`Run bundle root belongs to a different Run store. ${cold.offline}`);
+  if (cold.offline) return undefined;
   spoolFlush ??= (async () => {
     const spool = await runBundleSpool(false);
     const cold = await runBundleStore();
@@ -540,32 +589,58 @@ let coldStoreWatch: NodeJS.Timeout | undefined;
 let coldSeenOffline = false;
 
 /**
- * Remount trigger for any mount type, /Volumes or not. Mount changes carry no event a stat diff
- * can trust (a remounted store.json has the same stats as before), so the store's own
- * availability is compared once a second, only while the store is tiered.
+ * Remount trigger for a store mounted outside /Volumes, where no mount notice exists; /Volumes
+ * mounts are observed by the fleet's storage-volume watcher. One asynchronous stat a second of
+ * the store's marker, off the event loop's synchronous path, for the owning gateway's lifetime.
  */
 function watchColdStoreOwner(): void {
   if (coldStoreWatch || !runBundleTiered()) return;
-  coldSeenOffline = Boolean(coldRunBundleStoreOffline());
+  const root = runBundleStoreRoot();
+  if (storageVolumeRoot(root)) return;
+  const marker = path.join(root, 'store.json');
+  coldSeenOffline = !existsSync(marker);
+  let checking = false;
   coldStoreWatch = setInterval(() => {
-    let offline: boolean;
-    try {
-      offline = Boolean(coldRunBundleStoreOffline());
-    } catch (error) {
-      // The next tick reads again; the warning names why availability is unknown meanwhile.
-      reportGatewayWarning(
-        'run-bundle.spool',
-        `Cold run-bundle store availability unreadable: ${(error as Error).message}`,
-      );
-      return;
-    }
-    if (!offline && coldSeenOffline) {
-      console.info('[run-retention] cold run-bundle store returned; archiving spooled bundles');
-      requestRunBundleSpoolFlush('cold store returned');
-    }
-    coldSeenOffline = offline;
+    if (checking) return;
+    checking = true;
+    stat(marker)
+      .then(
+        () => true,
+        (error: unknown) => {
+          // Absence is the unmounted state this watch exists to see; anything else is reported.
+          if (
+            error instanceof Error &&
+            'code' in error &&
+            ['ENOENT', 'ENOTDIR'].includes(String(error.code))
+          )
+            return false;
+          throw error;
+        },
+      )
+      .then((present) => {
+        if (present && coldSeenOffline) {
+          console.info('[run-retention] cold run-bundle store returned; archiving spooled bundles');
+          requestRunBundleSpoolFlush('cold store returned');
+        }
+        coldSeenOffline = !present;
+      })
+      .catch((error: unknown) =>
+        reportGatewayWarning(
+          'run-bundle.spool',
+          `Cold run-bundle store availability unreadable: ${(error as Error).message}`,
+        ),
+      )
+      .finally(() => {
+        checking = false;
+      });
   }, 1000);
   coldStoreWatch.unref();
+}
+
+/** Gateway shutdown ends the owner's remount watch. */
+export function stopRunBundleStoreWatch(): void {
+  if (coldStoreWatch) clearInterval(coldStoreWatch);
+  coldStoreWatch = undefined;
 }
 
 async function assertRunBundleWriteRoom(root: string, copyBytes = 0): Promise<void> {

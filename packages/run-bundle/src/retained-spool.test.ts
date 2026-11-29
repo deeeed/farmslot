@@ -8,6 +8,7 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -277,4 +278,62 @@ test('a copy left by an interrupted spool cleanup is outside the spool and remov
   assert.deepEqual(result.archivedDigests, [f.ref.bundleDigest]);
   assert.equal(existsSync(leftover), false);
   assert.deepEqual(await readdir(path.join(f.spool.root, 'flushed')), []);
+});
+
+test('a different owner mounted at the cold path after the batch check refuses the handoff', async (t) => {
+  const f = await fixture(t);
+  const original = `${f.cold.root}.original`;
+  await assert.rejects(
+    bundles.flushRunBundleSpool({
+      spool: f.spool,
+      cold: f.cold,
+      flushable: () => true,
+      // The paired disk leaves and another appears at the same path before the copy.
+      assertColdWriteRoom: async (root) => {
+        await rename(root, original);
+        await mkdir(root);
+        await writeFile(
+          path.join(root, 'store.json'),
+          JSON.stringify({ ...f.cold, id: 'replacement' }),
+        );
+      },
+    }),
+    /owner changed during the flush/,
+  );
+  assert.ok(existsSync(path.join(f.bundleIn(f.spool), 'manifest.json')));
+  assert.equal(existsSync(path.join(f.cold.root, 'sha256')), false);
+  assert.equal(existsSync(path.join(f.cold.root, 'staging')), false);
+});
+
+test('an interrupted first pairing of a configured root is adopted from its owner marker', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'bundle-spool-first-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = path.join(root, 'home');
+  const runsDir = path.join(root, 'runs');
+  const storeRoot = path.join(root, 'external', 'store');
+  await mkdir(home, { recursive: true });
+  await mkdir(path.dirname(storeRoot), { recursive: true });
+  await writeFile(
+    path.join(home, 'run-bundle-retention.json'),
+    JSON.stringify({ runBundleRetention: { storeRoot } }),
+  );
+  const first = await bundles.openRunBundleStore({ home, runsDir, create: true });
+  // The marker was written; the local pairing was not.
+  await rm(path.join(await realpath(runsDir), 'bundle-store.json'));
+  const recovered = await bundles.openRunBundleStore({ home, runsDir, create: true });
+  assert.equal(recovered.id, first.id);
+  assert.ok(existsSync(path.join(runsDir, 'bundle-store.json')));
+});
+
+test('the same capture key spools again after its first spooled bundle flushed', async (t) => {
+  const f = await fixture(t);
+  await bundles.flushRunBundleSpool({ spool: f.spool, cold: f.cold, flushable: () => true });
+  assert.deepEqual(await readdir(path.join(f.runsDir, 'bundle-intents', 'spool')), []);
+  // A second outage replays the capture key the first outage spooled.
+  const again = await f.capture(f.spool);
+  assert.ok(existsSync(path.join(f.spool.root, 'sha256', again.ref.bundleDigest, 'manifest.json')));
+  assert.equal(
+    await (await bundles.readRetainedRunBundle(f.spool, again.ref, f.run.id)).readText(MEDIA),
+    'spooled media bytes',
+  );
 });

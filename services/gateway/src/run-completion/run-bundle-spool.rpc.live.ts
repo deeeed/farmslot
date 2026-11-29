@@ -36,7 +36,19 @@ const waitFor = async (check: () => boolean, ms: number) => {
   return true;
 };
 
+/** The checkout this proof ran from, so its results bind to a recorded source identity. */
+function sourceIdentity() {
+  const repo = fileURLToPath(new URL('../../../../', import.meta.url));
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  return {
+    commit: git('rev-parse', 'HEAD'),
+    clean: git('status', '--porcelain', '--untracked-files=no') === '',
+  };
+}
+
 test('run bundles spool locally while the archive volume is detached', async (t) => {
+  const source = sourceIdentity();
   const output = process.env.FARMSLOT_SPOOL_PROOF_OUT;
   assert.ok(output, 'FARMSLOT_SPOOL_PROOF_OUT names the proof output directory');
   await mkdir(output, { recursive: true });
@@ -119,6 +131,14 @@ test('run bundles spool locally while the archive volume is detached', async (t)
   const retained = await import('./retained-artifacts.js');
   const { getRecentEvents } = await import('../chat/copilot-observer.js');
   await retained.initializeRunBundleStore();
+  t.after(retained.stopRunBundleStoreWatch);
+  if (mode === 'tiered') {
+    // The gateway's own storage-volume watcher is the /Volumes remount trigger.
+    const { startFileWatcher } = await import('../fleet/state.js');
+    const observation = startFileWatcher();
+    await observation.ready;
+    t.after(() => observation.close());
+  }
   const spoolRoot = retained.runBundleSpoolRoot();
   const rpcGet = (runId: string) => fixture.client.call<RunGetResult>(Methods.RUN_GET, { runId });
   const doctorSpool = async () => {
@@ -184,6 +204,7 @@ test('run bundles spool locally while the archive volume is detached', async (t)
     detach();
     const proof = {
       status: 'pass',
+      source,
       mountpoint,
       mountedTiered,
       historicalInCold,
@@ -224,6 +245,7 @@ test('run bundles spool locally while the archive volume is detached', async (t)
     const readback = await rpcGet(single.id);
     const proof = {
       status: 'pass',
+      source,
       tiered: retained.runBundleTiered(),
       storeRoot: retained.runBundleStoreRoot(),
       bundleInStoreRoot: inRoot(coldRoot, digest),
@@ -345,6 +367,18 @@ test('run bundles spool locally while the archive volume is detached', async (t)
     path.join(coldRoot, 'store.json'),
     JSON.stringify({ version: 1, id: 'other-store', runsDir: '/elsewhere', root: coldRoot }),
   );
+  // Live capture and reads treat the foreign disk as offline; archival refuses it by name.
+  await retained.initializeRunBundleStore();
+  const foreignRun = await taskRun('foreign volume mounted');
+  await retained.reserveRunArtifactMetadata(getRun(foreignRun.id)!);
+  const foreignDigest = await capture(foreignRun.id);
+  const foreignHistorical = await rpcGet(historical.id);
+  const foreignVolume = {
+    offline: retained.coldRunBundleStoreOffline() ?? null,
+    captureInSpool: inRoot(spoolRoot, foreignDigest),
+    historicalOffline: foreignHistorical.retainedArtifactsOffline ?? null,
+  };
+  await finish(foreignRun.id);
   const unpaired = await retained.archiveRunBundleSpool().then(
     () => 'flushed',
     (error: Error) => error.message,
@@ -375,7 +409,12 @@ test('run bundles spool locally while the archive volume is detached', async (t)
   // Remount: the paired volume returns and the store.json watcher flushes every settled bundle.
   await attach(image);
   assert.equal(retained.coldRunBundleStoreOffline(), undefined);
-  const flushedByWatcher = await autoFlushed([activeDigest, heavyDigest, earlyReplayDigest]);
+  const flushedByWatcher = await autoFlushed([
+    activeDigest,
+    heavyDigest,
+    earlyReplayDigest,
+    foreignDigest,
+  ]);
   const flushed = await retained.archiveRunBundleSpool();
   const afterFlush = {
     activeInCold: inRoot(coldRoot, activeDigest),
@@ -400,6 +439,7 @@ test('run bundles spool locally while the archive volume is detached', async (t)
 
   const proof = {
     status: 'pass',
+    source,
     target: 'isolated gateway, real APFS disk image under /Volumes',
     coldRoot,
     spoolRoot,
@@ -430,6 +470,7 @@ test('run bundles spool locally while the archive volume is detached', async (t)
       spoolWarnings,
     },
     ac3: {
+      foreignVolume,
       blankReplacement,
       flushedByWatcher,
       unpaired,
@@ -462,6 +503,9 @@ test('run bundles spool locally while the archive volume is detached', async (t)
   assert.ok(spoolWarnings.some((warning) => /reached its .* cap/.test(warning)));
   assert.ok(cappedUsage && cappedUsage.bytes <= 1792 * 1024);
   assert.match(proof.ac3.unpaired, /different Run store/);
+  assert.match(String(foreignVolume.offline), /different Run store/);
+  assert.equal(foreignVolume.captureInSpool, true);
+  assert.match(String(foreignVolume.historicalOffline), /offline volume/);
   assert.equal(earlyReplay.keyStable, true);
   assert.equal(earlyReplay.replayInSpool, true);
   assert.equal(blankReplacement.ownerCreated, false);

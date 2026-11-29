@@ -25,7 +25,7 @@ function storagePath(target: string, links = 0): string {
   }
 }
 
-function storageVolumeRoot(
+export function storageVolumeRoot(
   target: string,
   volumesRoot = process.platform === 'darwin' ? '/Volumes' : undefined,
 ): string | undefined {
