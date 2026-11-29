@@ -1,8 +1,15 @@
+// The orphan reconciler\x27s runless workspace census: verifies that only tmux, declared
+// slot resources, and genuinely idle interactive shell panes can share a quiet checkout,
+// while non-interactive shells, unknown PIDs, and unusable cwd captures keep the hold.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { processInSlotRepoReason, UNREADABLE_CENSUS_REASON } from './cleanup-hold.js';
-import { type RunlessCensus, runlessCensusOccupant } from './slot-teardown.js';
+import {
+  parseUsableRunlessCwds,
+  type RunlessCensus,
+  runlessCensusOccupant,
+} from './slot-teardown.js';
 
 const REPO = '/slots/mini-1';
 const started = 'Sun Nov 29 10:00:00 2026';
@@ -21,12 +28,12 @@ const census = (overrides: Partial<RunlessCensus>): RunlessCensus => ({
   ...overrides,
 });
 
-test('a checkout with only tmux, an idle shell pane and declared resources is quiet', () => {
+test('a checkout with only tmux, an idle interactive shell pane and declared resources is quiet', () => {
   assert.equal(runlessCensusOccupant(census({})), null);
   assert.equal(
     runlessCensusOccupant(
       census({
-        panes: [{ paneId: '%3', panePid: '60' }],
+        panes: [{ paneId: '%3', panePid: '60', paneCurrentCommand: 'zsh' }],
         processes: ps(
           [50, 1, 50, 'tmux'],
           [60, 50, 60, '-zsh'],
@@ -39,25 +46,47 @@ test('a checkout with only tmux, an idle shell pane and declared resources is qu
     ),
     null,
   );
+  assert.equal(
+    runlessCensusOccupant(
+      census({
+        panes: [{ paneId: '%3', panePid: '60', paneCurrentCommand: 'bash' }],
+        processes: ps([50, 1, 50, 'tmux'], [60, 50, 60, '/bin/bash -il']),
+        cwds: lsof([60, REPO]),
+      }),
+    ),
+    null,
+  );
 });
 
-test('a pane is exempt only as a childless shell', () => {
-  const pane = { paneId: '%4', panePid: '60' };
+test('a pane is exempt only as a childless interactive shell (never a childless shell script)', () => {
+  const pane = { paneId: '%4', panePid: '60', paneCurrentCommand: 'bash' };
   for (const processes of [
     ps([60, 50, 60, 'vim']), // a non-shell command launched as the pane process
     ps([60, 50, 60, '-zsh'], [61, 60, 61, 'make']), // a shell running a job
+    ps([60, 50, 60, 'bash -c while true; do :; done']), // childless non-interactive shell loop
+    ps([60, 50, 60, '/bin/sh ./scripts/build.sh']), // childless shell executing a script file
     ps([50, 1, 50, 'tmux']), // the pane process has no readable identity
   ])
     assert.match(
       runlessCensusOccupant(census({ panes: [pane], processes, cwds: lsof([60, REPO]) })) ?? '',
       /Pane %4 in the checkout is not an idle shell/,
     );
+  assert.match(
+    runlessCensusOccupant(
+      census({
+        panes: [{ paneId: '%4', panePid: '60', paneCurrentCommand: 'node' }],
+        processes: ps([60, 50, 60, '-zsh']),
+        cwds: lsof([60, REPO]),
+      }),
+    ) ?? '',
+    /Pane %4 in the checkout is not an idle shell/,
+  );
 });
 
 test('a process in the checkout keeps the hold, and so does one the process sample missed', () => {
   assert.equal(
     runlessCensusOccupant(
-      census({ processes: ps([80, 1, 80, 'sleep']), cwds: lsof([80, `${REPO}/src`]) }),
+      census({ processes: ps([80, 1, 80, 'sleep 60']), cwds: lsof([80, `${REPO}/src`]) }),
     ),
     processInSlotRepoReason('80'),
   );
@@ -65,4 +94,25 @@ test('a process in the checkout keeps the hold, and so does one the process samp
   assert.equal(runlessCensusOccupant(census({ cwds: lsof([90, REPO]) })), UNREADABLE_CENSUS_REASON);
   // Outside the checkout, a sibling path with the same prefix is not inside it.
   assert.equal(runlessCensusOccupant(census({ cwds: lsof([90, `${REPO}-old`]) })), null);
+});
+
+test('an empty or failed lsof cwd capture keeps the hold and preserves diagnostics', () => {
+  const emptyExit1 = parseUsableRunlessCwds({
+    exitCode: 1,
+    stdout: '',
+    stderr: 'lsof: status error on cwd: Permission denied\n',
+  });
+  assert.equal(emptyExit1.ok, false);
+  assert.match(emptyExit1.reason, /no usable cwd records.*Permission denied/);
+
+  const emptyExit0 = runlessCensusOccupant(census({ cwds: '', cwdsExitCode: 0 }));
+  assert.match(emptyExit0 ?? '', /no usable cwd records/);
+
+  const failedExit2 = runlessCensusOccupant(
+    census({ cwds: lsof([1, '/']), cwdsExitCode: 2, cwdsStderr: 'lsof: illegal option' }),
+  );
+  assert.match(failedExit2 ?? '', /failed with exit 2.*illegal option/);
+
+  // Empty process table is never treated as quiet either.
+  assert.equal(runlessCensusOccupant(census({ processes: '' })), UNREADABLE_CENSUS_REASON);
 });
