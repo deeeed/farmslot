@@ -1,14 +1,12 @@
 // Native session journal: `tool.started` / `tool.completed` events are already the stream's
 // shape, paired by nativeId. Turn usage comes from `turn.completed` when the runner reported it.
-import { stat } from 'node:fs/promises';
-
 import {
   geminiReferenceCostUsd,
   type NativeTurnTokens,
   nativeTurnTokens,
 } from '@farmslot/protocol';
 
-import type { TokenSample, ToolCallEvent, ToolUsageAdapter } from '../stream.js';
+import type { TokenSample, ToolCallEvent, ToolUsageAdapter, ToolUsageStream } from '../stream.js';
 
 import { isRecord, readJsonLines, text } from './jsonl.js';
 
@@ -30,23 +28,11 @@ export interface NativeJournal {
   tools: ToolCallEvent[];
 }
 
-let lastRead: { file: string; size: number; mtimeMs: number; journal: NativeJournal } | undefined;
-
 /**
- * Reads a native session journal; an event restated under the same sequence counts once. One
- * receipt asks for totals, line count and tool split, so an unchanged journal is parsed once and
- * each caller gets its own copy.
+ * Reads a native session journal once; an event restated under the same sequence counts once.
+ * A receipt reads it once and derives its totals, line count and step split from this snapshot.
  */
 export async function readNativeJournal(file: string): Promise<NativeJournal> {
-  const { size, mtimeMs } = await stat(file);
-  if (lastRead?.file === file && lastRead.size === size && lastRead.mtimeMs === mtimeMs)
-    return structuredClone(lastRead.journal);
-  const journal = await parseNativeJournal(file);
-  lastRead = { file, size, mtimeMs, journal };
-  return structuredClone(journal);
-}
-
-async function parseNativeJournal(file: string): Promise<NativeJournal> {
   const records = await readJsonLines(file);
   const journal: NativeJournal = { lines: records.length, conversations: [], turns: [], tools: [] };
   const byId = new Map<string, ToolCallEvent>();
@@ -113,29 +99,34 @@ export const nativeToolUsage: ToolUsageAdapter = {
 };
 
 /**
- * Antigravity's transcript is its native journal. Each turn's tokens are priced at the Gemini
- * reference rate in force when it completed; a turn without reported usage has unknown cost.
+ * Antigravity's tool and token stream from one journal snapshot. Each turn's tokens are priced at
+ * the Gemini reference rate in force when it completed; a turn without reported usage has unknown
+ * cost.
  */
+export function antigravityToolUsageStream(journal: NativeJournal): ToolUsageStream {
+  const tokens: TokenSample[] = journal.turns.flatMap(({ at, model, tokens }) =>
+    at
+      ? [
+          {
+            at,
+            tokens: tokens?.totalTokens ?? 0,
+            costUsd: tokens && model ? geminiReferenceCostUsd(model, tokens, at) : null,
+          },
+        ]
+      : [],
+  );
+  return {
+    tools: journal.tools,
+    tokens,
+    compactions: null,
+    compactionsUnavailable: NO_COMPACTIONS,
+  };
+}
+
+/** Antigravity's transcript is its native journal. */
 export const antigravityToolUsage: ToolUsageAdapter = {
   runner: 'antigravity',
   async read(sessionPath) {
-    const journal = await readNativeJournal(sessionPath);
-    const tokens: TokenSample[] = journal.turns.flatMap(({ at, model, tokens }) =>
-      at
-        ? [
-            {
-              at,
-              tokens: tokens?.totalTokens ?? 0,
-              costUsd: tokens && model ? geminiReferenceCostUsd(model, tokens, at) : null,
-            },
-          ]
-        : [],
-    );
-    return {
-      tools: journal.tools,
-      tokens,
-      compactions: null,
-      compactionsUnavailable: NO_COMPACTIONS,
-    };
+    return antigravityToolUsageStream(await readNativeJournal(sessionPath));
   },
 };

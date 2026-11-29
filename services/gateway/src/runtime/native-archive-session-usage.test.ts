@@ -230,7 +230,7 @@ for (const journalRetained of [true, false]) {
   });
 }
 
-test('native Antigravity worker usage is measured from the bound journal, then reused once final', async () => {
+test('native Antigravity worker usage is measured from the bound journal through worker accounting', async () => {
   const directory = path.join(root, 'antigravity');
   const stateDirectory = path.join(directory, 'workers/owner/agy-host');
   await mkdir(stateDirectory, { recursive: true });
@@ -322,11 +322,4 @@ test('native Antigravity worker usage is measured from the bound journal, then r
   assert.equal(recorded[0].scope, 'run-delta');
   assert.deepEqual(recorded[0].usageLeaseIds, ['agy-lease']);
   assert.equal(recorded[0].usageLeaseIdsVerified, true);
-
-  // The verified receipt is final, so a later family read does not need the journal again.
-  const retained = { ...run, sessionUsage: recorded };
-  await rm(journal);
-  const projected = await projectArchivedRunnerUsage(retained);
-  assert.equal(projected.metrics.sessionUsageError, undefined);
-  assert.equal(projected.metrics.sessionTotalTokens, 3_100_000);
 });

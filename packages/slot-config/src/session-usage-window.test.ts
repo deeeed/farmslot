@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -311,3 +312,39 @@ test('Antigravity session totals keep tokens of unpriced models and of unreporte
   ]);
   await assert.rejects(total(), /more than one conversation/);
 });
+
+test(
+  'an Antigravity receipt takes its totals, line count and step split from one journal read',
+  { timeout: 10_000 },
+  async (t) => {
+    // A FIFO yields its bytes to one reader only: a second read while assembling the receipt would
+    // block, and the test would time out instead of reporting a receipt mixed from two reads.
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'antigravity-fifo-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const fifo = path.join(dir, 'host.journal');
+    execFileSync('mkfifo', [fifo]);
+    const written = writeFile(
+      fifo,
+      antigravityJournal.map((row) => JSON.stringify(row)).join('\n') + '\n',
+    );
+    const output = await runSessionUsage({
+      repo: '',
+      slotId: 'fixture',
+      action: 'total',
+      forcedRunner: 'antigravity',
+      forcedPath: fifo,
+      usageWindow,
+      checklistMarks: [{ stepNumber: 1, label: '1. Read', checkedAt: '2026-01-02T00:15:00Z' }],
+    });
+    await written;
+    assert.match(output, /Lines: {4}9\n/);
+    assert.match(output, /total_tokens=3100000\n/);
+    const line = output.split('\n').find((row) => row.startsWith('tool_usage='));
+    assert.ok(line, output);
+    const steps: Array<{ totalTokens: number }> = JSON.parse(line.slice(11)).steps;
+    assert.equal(
+      steps.reduce((sum, step) => sum + step.totalTokens, 0),
+      3_100_000,
+    );
+  },
+);

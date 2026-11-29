@@ -1,7 +1,7 @@
 // Minimal guards: one record shape per adapter, and the counter's segmentation. Real-transcript
 // results are in the PR, not here.
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -235,8 +235,8 @@ test('antigravity: journal turns split per step at the Gemini reference rate', a
   assert.equal(second.costUsd, null);
 });
 
-test('antigravity: one receipt parses an unchanged journal once; each reader gets its own copy', async () => {
-  const file = await jsonl('antigravity-once.journal', [
+test('antigravity: each journal read sees its current bytes, even at the same size and mtime', async () => {
+  const file = await jsonl('antigravity-fresh.journal', [
     { info: { nativeSessionId: 'conversation', model: 'gemini-4-neon-high' } },
     { event: { type: 'tool.started', sequence: 1, at: t(1), nativeId: 'a', tool: { name: 'x' } } },
   ]);
@@ -244,24 +244,14 @@ test('antigravity: one receipt parses an unchanged journal once; each reader get
   await utimes(file, pinned, pinned);
   const first = await readNativeJournal(file);
   assert.equal(first.lines, 2);
-  first.tools.splice(0);
-  // Same bytes count and timestamp: the cached parse answers, untouched by the caller above.
-  const same = (await readFile(file, 'utf8')).replace('"name":"x"', '"name":"y"');
-  await writeFile(file, same);
+  assert.deepEqual(
+    first.tools.map((tool) => tool.name),
+    ['x'],
+  );
+  await writeFile(file, (await readFile(file, 'utf8')).replace('"name":"x"', '"name":"y"'));
   await utimes(file, pinned, pinned);
   assert.deepEqual(
     (await readNativeJournal(file)).tools.map((tool) => tool.name),
-    ['x'],
-  );
-  // An appended record changes the journal, so it is parsed again.
-  await appendFile(
-    file,
-    JSON.stringify({ event: { type: 'turn.completed', sequence: 2, at: t(2) } }) + '\n',
-  );
-  const grown = await readNativeJournal(file);
-  assert.equal(grown.lines, 3);
-  assert.deepEqual(
-    grown.tools.map((tool) => tool.name),
     ['y'],
   );
 });
