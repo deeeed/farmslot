@@ -256,6 +256,27 @@ export class SourceMaterializer {
     return this.verifyMaterialization(lock, new Map());
   }
 
+  /**
+   * Verify several locks in one read: each distinct protected tree is checked once. A lock
+   * that fails maps to its error, so one refusal does not hide the others' results.
+   */
+  async verifyEach(
+    locks: readonly SourceLock[],
+  ): Promise<Map<string, SourceMaterialization | Error>> {
+    const verifiedTrees = new Map<string, Promise<boolean>>();
+    const results = new Map<string, SourceMaterialization | Error>();
+    for (const lock of locks) {
+      if (results.has(lock.digest)) continue;
+      try {
+        results.set(lock.digest, await this.verifyMaterialization(lock, verifiedTrees));
+      } catch (error) {
+        // Recorded per lock: the caller reports each refusal with its own reason.
+        results.set(lock.digest, error instanceof Error ? error : new Error(String(error)));
+      }
+    }
+    return results;
+  }
+
   private async verifyMaterialization(
     lock: SourceLock,
     verifiedTrees: Map<string, Promise<boolean>>,

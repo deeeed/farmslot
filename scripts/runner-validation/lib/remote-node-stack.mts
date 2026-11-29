@@ -102,6 +102,88 @@ export interface RemoteNodeStackOptions {
   log: (event: string, detail?: Record<string, unknown>) => Promise<void>;
 }
 
+export interface StackPoolLayout {
+  machine: string;
+  /** The gateway's name for the node host. */
+  proofHost: string;
+  sshUser: string;
+  projects: string[];
+  slots: string[];
+  slotRepo: (slotId: string) => string;
+  /** A fixture `claude` binary, when the stack provides one. */
+  claudePath?: string;
+  nodeLink?: boolean;
+}
+
+export interface StackPoolFile {
+  /** `pool` is the gateway's view, `node-pool` the node's. */
+  dir: 'pool' | 'node-pool';
+  file: string;
+  pool: Record<string, unknown>;
+}
+
+/**
+ * One pool per project for each view. Several of them name the same machine, so the machine's
+ * settings then live in its canonical `<machine>.json`: without it the machine is ambiguous.
+ */
+export function stackPoolFiles(layout: StackPoolLayout): StackPoolFile[] {
+  const { machine, projects } = layout;
+  const views = [
+    // Gateway view: not this host's name, so every slot command routes through the node.
+    ['pool', layout.proofHost],
+    // Node view: its slots are local to it (node-side commands check this).
+    ['node-pool', 'localhost'],
+  ] as const;
+  const settings = (host: string) => ({
+    machine,
+    host,
+    ssh_user: layout.sshUser,
+    os: process.platform,
+    // A fixture `claude` by its path: a login shell can put a real one first on PATH. Claude
+    // launches only through dispatch_cmd, and no other runner's launch reads {claude_path}.
+    ...(layout.claudePath
+      ? {
+          claude_path: layout.claudePath,
+          dispatch_cmd: 'cd {repo} && {claude_path} {safety_flags}',
+        }
+      : {}),
+  });
+  const files: StackPoolFile[] = [];
+  for (const [dir, host] of views) {
+    for (const project of projects)
+      files.push({
+        dir,
+        file: `${project}.json`,
+        pool: {
+          ...settings(host),
+          project,
+          platform: 'cli',
+          slots: layout.slots
+            .filter((slotId) => slotId.startsWith(`${project}-`))
+            .map((slotId) => ({
+              id: slotId,
+              enabled: true,
+              mode: 'dispatch',
+              repo: layout.slotRepo(slotId),
+              session: slotId,
+              resources: {},
+            })),
+        },
+      });
+    if (projects.length > 1 || layout.nodeLink)
+      files.push({
+        dir,
+        file: `${machine}.json`,
+        pool: {
+          ...settings(host),
+          slots: [],
+          ...(layout.nodeLink ? { env: { FARMSLOT_NODE_LINK_ENABLED: '1' } } : {}),
+        },
+      });
+  }
+  return files;
+}
+
 export interface RemoteNodeStack {
   fixture: string;
   holds: string;
@@ -686,52 +768,19 @@ export async function startRemoteNodeStack(
         repo_url: origin(pack.name),
         default_branch: 'main',
       });
-      const pool = (host: string) => ({
-        machine,
-        host,
-        ssh_user: userInfo().username,
-        project: pack.name,
-        platform: 'cli',
-        os: process.platform,
-        // A fixture `claude` by its path: a login shell can put a real one first on PATH. Claude
-        // launches only through dispatch_cmd, and no other runner's launch reads {claude_path}.
-        ...(options.binFiles?.(holds).claude
-          ? {
-              claude_path: path.join(fakeBin, 'claude'),
-              dispatch_cmd: 'cd {repo} && {claude_path} {safety_flags}',
-            }
-          : {}),
-        slots: options.slots
-          .filter((slotId) => slotId.startsWith(`${pack.name}-`))
-          .map((slotId) => ({
-            id: slotId,
-            enabled: true,
-            mode: 'dispatch',
-            repo: slotRepo(slotId),
-            session: slotId,
-            resources: {},
-          })),
-      });
-      // Gateway view: not this host's name, so every slot command routes through the node.
-      await writeJson(path.join(fixture, 'pool', `${pack.name}.json`), pool(proofHost));
-      // Node view: its slots are local to it (node-side commands check this).
-      await writeJson(path.join(nodePoolDir, `${pack.name}.json`), pool('localhost'));
     }
-
-    if (options.nodeLink) {
-      for (const [directory, host] of [
-        [path.join(fixture, 'pool'), proofHost],
-        [nodePoolDir, 'localhost'],
-      ])
-        await writeJson(path.join(directory, `${machine}.json`), {
-          machine,
-          host,
-          ssh_user: userInfo().username,
-          os: process.platform,
-          slots: [],
-          env: { FARMSLOT_NODE_LINK_ENABLED: '1' },
-        });
-    }
+    const poolDirs = { pool: path.join(fixture, 'pool'), 'node-pool': nodePoolDir };
+    for (const { dir, file, pool } of stackPoolFiles({
+      machine,
+      proofHost,
+      sshUser: userInfo().username,
+      projects: packs.map((pack) => pack.name),
+      slots: options.slots,
+      slotRepo,
+      ...(options.binFiles?.(holds).claude ? { claudePath: path.join(fakeBin, 'claude') } : {}),
+      nodeLink: options.nodeLink,
+    }))
+      await writeJson(path.join(poolDirs[dir], file), pool);
 
     // ---------------------------------------------------------------- processes
     let port = await freePort();

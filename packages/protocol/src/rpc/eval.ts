@@ -91,6 +91,10 @@ export interface EvalTrialStartParams {
   domain?: string;
   /** Named prepare profile. Blank matches the omitted default. A named profile is a separate trial. */
   prepareProfile?: string;
+  /** Absolute local Skills checkout for this trial, forwarded to `run.create`. A distinct value is a separate trial. */
+  skillsSourceOverride?: string;
+  /** Local Skills git ref for this trial, forwarded to `run.create`. A distinct value is a separate trial. */
+  skillsRef?: string;
   slotId?: string;
   allowedSlots?: string[];
   safetyTier?: SafetyTier;

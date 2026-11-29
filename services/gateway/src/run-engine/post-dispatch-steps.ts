@@ -376,13 +376,16 @@ export async function reconcilePublishGateReviewPlanResult(
       diffStat,
       reviewPolicy: getRun(runId)?.engineState?.publishGate?.reviewPolicy,
       publicationTarget: getRun(runId)?.engineState?.publishGate?.publicationTarget,
-      ...(options.stampFreshReviews
+      // The reviewed package's evidence selection carries over whether or not this pass stamps
+      // fresh reviews: a restart replay of a pending review rebuilds the same gate package.
+      ...(options.reviewedPackage
         ? {
-            selectedEvidenceKeys: options.reviewedPackage?.selectedEvidenceKeys,
-            priorEvidenceManifest: options.reviewedPackage?.evidenceManifest,
-            stampReviews: false,
+            selectedEvidenceKeys: options.reviewedPackage.selectedEvidenceKeys,
+            operatorSelectedEvidence: options.reviewedPackage.operatorSelectedEvidence,
+            priorEvidenceManifest: options.reviewedPackage.evidenceManifest,
           }
         : {}),
+      ...(options.stampFreshReviews ? { stampReviews: false } : {}),
       requireArtifactMirror: true,
     }),
   );
@@ -1660,6 +1663,7 @@ export async function executeHumanGateStep(
             : dispatchPlan,
           reviewPlanResult,
           context,
+          requestedPackage ? { reviewedPackage: requestedPackage } : {},
         );
       } else if (recoveredReviewIds.length > 0) {
         const beforeRefresh = await readReadyGatePreparedPackage(getRun(runId)!);
@@ -1670,6 +1674,7 @@ export async function executeHumanGateStep(
             reviewPolicy: getRun(runId)?.engineState?.publishGate?.reviewPolicy,
             publicationTarget: getRun(runId)?.engineState?.publishGate?.publicationTarget,
             selectedEvidenceKeys: beforeRefresh?.selectedEvidenceKeys,
+            operatorSelectedEvidence: beforeRefresh?.operatorSelectedEvidence,
             priorEvidenceManifest: beforeRefresh?.evidenceManifest,
             stampReviews: false,
             requireArtifactMirror: true,

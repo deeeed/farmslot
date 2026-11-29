@@ -1755,7 +1755,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
 });
 
-test('stale in-flight local executable refresh cannot clear newer pool ambiguity error or reopen PATH fallback', async () => {
+test('stale in-flight local executable refresh cannot clear newer pool ambiguity error or reopen PATH fallback', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'agy-local-fence-race-'));
   const farmHome = join(root, 'farm-home');
   const tempPoolRoot = join(root, 'pool');
@@ -1877,6 +1877,24 @@ done
     );
   };
   writeCanonical(fastAgy);
+
+  // Each configure settles only after its account sample loop ends, so a held refresh is awaited
+  // through the promise its caller awaits instead of a wall-clock delay. The caller registered
+  // first, so its continuation runs before the test's.
+  const configureCalls: Array<{ promise: Promise<unknown>; settled: () => boolean }> = [];
+  const setExecutableConfig = NativeHostObservation.prototype.setExecutableConfig;
+  t.mock.method(
+    NativeHostObservation.prototype,
+    'setExecutableConfig',
+    function (this: NativeHostObservation, digest: string) {
+      let settled = false;
+      const promise = setExecutableConfig.call(this, digest).finally(() => {
+        settled = true;
+      });
+      configureCalls.push({ promise, settled: () => settled });
+      return promise;
+    },
+  );
 
   const prevPoolDir = process.env.FARMSLOT_POOL_DIR;
   const prevFarmHome = process.env.FARMSLOT_HOME;
@@ -2076,9 +2094,13 @@ done
     assert.equal((await readLocalProfile()).account.version, '1.5.19');
 
     // 2) Start a valid refresh pointing to `heldAgy` (B) and wait until its probe is genuinely in flight.
+    const configuresBeforeHeld = configureCalls.length;
     writeCanonical(heldAgy);
     observations.catalogChanged({ scope: 'all', reason: 'pool' });
+    assert.equal(configureCalls.length, configuresBeforeHeld + 1);
+    const heldConfigure = configureCalls[configuresBeforeHeld];
     await pollFor(() => existsSync(holdStartedMarker), 'in-flight held refresh to start');
+    assert.equal(heldConfigure.settled(), false, 'the held probe runs inside configure B');
 
     // 3) While B is still in flight, remove the canonical file so the local pool becomes ambiguous.
     unlinkSync(canonicalFile);
@@ -2088,7 +2110,7 @@ done
     // 4) Release B and wait until its ACP probe finishes and the inner observer settles.
     writeFileSync(holdReleaseMarker, 'release');
     await pollFor(() => existsSync(holdDoneMarker), 'held refresh ACP probe to finish');
-    await new Promise((r) => setTimeout(r, 80));
+    await heldConfigure.promise;
 
     // BEFORE any `readLocalProfile()` call can repair state:
     // - Releasing stale B must NOT publish a stale `profiles` invalidation.
@@ -2126,6 +2148,19 @@ done
           .some((k) => k.family === 'native-session' && k.nodeId === 'local'),
       'post-ambiguity background re-arm sample',
     );
+    // That notice can be the failure that starts the re-arm. Join the re-arm through a session
+    // read so its sample has run before step 6 edits the pool: a pool edit during arming fails
+    // that arming with `arming-source-changed`, and its notice would be read as the recovery.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await readLocalSessionList();
+        break;
+      } catch (error) {
+        // A late provider-accounts.json watcher event fails one arming; the next read re-arms.
+        const reason = (error as { reason?: string } | undefined)?.reason;
+        if (reason !== 'arming-source-changed' || attempt === 2) throw error;
+      }
+    }
     assert.equal(
       existsSync(pathProbeLog),
       false,

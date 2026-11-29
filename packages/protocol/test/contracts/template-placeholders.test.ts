@@ -78,9 +78,15 @@ test('legacy CI renumbering preserves replacement patterns in checklist labels',
 
 test('bundled implementation checklists retain explicit local checks while the legacy token stays retired', () => {
   const templates = [
-    ...['dev', 'dev-interactive', 'fix-bug', 'pr-complete', 'review-fix', 'update-branch'].map(
-      (name) => `projects/farmslot-farm/templates/worker/${name}.md`,
-    ),
+    ...[
+      'ci-fix',
+      'dev',
+      'dev-interactive',
+      'fix-bug',
+      'pr-complete',
+      'review-fix',
+      'update-branch',
+    ].map((name) => `projects/farmslot-farm/templates/worker/${name}.md`),
     'templates/worker/ci-fix.md',
   ];
   for (const file of templates) {

@@ -27,6 +27,7 @@ import {
   sourceDigest,
   SourceGitStore,
   sourceLockDigest,
+  sourceLockEntryCurrent,
 } from '@farmslot/slot-config/sources';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -714,11 +715,9 @@ export class SourceAuthority {
     for (const entry of lock.entries) {
       const declaration = this.configuration.sources.find((source) => source.id === entry.sourceId);
       if (!declaration) throw new Error('Source declaration disappeared before admission');
-      const effective = selectEffectiveSource(declaration, pins, lock.context);
-      const record = this.state.records[this.key(entry.sourceId, effective.effectiveRef)];
+      const record = this.state.records[this.key(entry.sourceId, entry.effectiveRef)];
       if (
-        effective.effectiveRef !== entry.effectiveRef ||
-        sourceDigest(effective.pin ?? null) !== sourceDigest(entry.pin ?? null) ||
+        !sourceLockEntryCurrent(entry, declaration, pins, lock.context) ||
         record?.resolution.status !== 'resolved' ||
         record.resolution.generation !== entry.resolutionGeneration ||
         record.tree?.commit !== entry.commit ||

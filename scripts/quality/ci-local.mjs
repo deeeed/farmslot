@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { isMainModule, renderTimingSummary, runTimedSteps } from './lib/step-timing.mjs';
@@ -50,10 +50,10 @@ export const CI_PARITY_STEPS = [
   ['project hook conformance', ['yarn', 'test:project-hooks']],
 ];
 
-/** Scope only the directory and ignore rules used by the CI format guard. */
+/** Check every changed file in every workspace against the repository ignore rules. */
 export function ciParitySteps(files, cwd) {
-  const formatFiles = files?.filter(
-    (file) => file.startsWith('apps/command-center/') && existsSync(path.join(cwd, file)),
+  const formatFiles = files?.filter((file) =>
+    lstatSync(path.join(cwd, file), { throwIfNoEntry: false })?.isFile(),
   );
   const format = formatFiles?.length
     ? [
@@ -64,6 +64,8 @@ export function ciParitySteps(files, cwd) {
         'prettier',
         '--check',
         '--ignore-unknown',
+        '--ignore-path',
+        path.join(cwd, '.prettierignore'),
         ...formatFiles.map((file) => path.join(cwd, file)),
       ]
     : CI_PARITY_STEPS[0][1];

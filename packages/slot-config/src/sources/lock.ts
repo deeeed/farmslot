@@ -2,10 +2,52 @@ import {
   assertSourceEntry,
   canonicalSourceRepo,
   isContainedSourceEntry,
+  selectEffectiveSource,
+  type SourceConfiguration,
+  type SourceDeclaration,
   type SourceLock,
+  type SourceLockEntry,
+  type SourcePin,
 } from '@farmslot/protocol';
 
 import { sourceDigest } from './git.js';
+
+/** A lock entry still selects what its declaration and the current pins select. */
+export function sourceLockEntryCurrent(
+  entry: SourceLockEntry,
+  declaration: SourceDeclaration,
+  pins: readonly SourcePin[],
+  context: SourceLock['context'],
+): boolean {
+  const effective = selectEffectiveSource(declaration, pins, context);
+  return (
+    effective.effectiveRef === entry.effectiveRef &&
+    sourceDigest(effective.pin ?? null) === sourceDigest(entry.pin ?? null)
+  );
+}
+
+/**
+ * Why a persisted lock is no longer the authority's current selection, or undefined when it
+ * still is. Resolution freshness and records stay the authority's own admission check.
+ */
+export function sourceLockSelectionChange(
+  lock: SourceLock,
+  configuration: SourceConfiguration,
+  pins: readonly SourcePin[],
+  pinRevision: number,
+): string | undefined {
+  if (lock.declarationRevision !== configuration.revision)
+    return `declaration revision ${configuration.revision} replaced ${lock.declarationRevision}`;
+  if (lock.pinRevision !== pinRevision)
+    return `pin revision ${pinRevision} replaced ${lock.pinRevision}`;
+  for (const entry of lock.entries) {
+    const declaration = configuration.sources.find((source) => source.id === entry.sourceId);
+    if (!declaration) return `source ${entry.sourceId} is no longer declared`;
+    if (!sourceLockEntryCurrent(entry, declaration, pins, lock.context))
+      return `source ${entry.sourceId} no longer selects ${entry.effectiveRef}`;
+  }
+  return undefined;
+}
 
 export function sourceLockDigest(lock: Omit<SourceLock, 'digest'>): string {
   return sourceDigest(lock);
