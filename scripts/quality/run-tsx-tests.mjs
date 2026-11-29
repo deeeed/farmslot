@@ -1009,16 +1009,18 @@ async function runBatch(files, context) {
       timeoutMs: Math.min(context.fileTimeoutMs * (files.length + 1), MAX_TIMER_MS),
       invocations: context.invocations,
     });
-    if (groupAlive(result.pid)) {
+    const lines = existsSync(events) ? readFileSync(events, 'utf8').split('\n') : [];
+    outcomes = batchOutcomes(lines, files, context.cwd);
+  } finally {
+    // Close each file's tmux sandbox first so legitimate private tmux servers shut down
+    // before checking whether an unowned child process outlived the batch.
+    for (const [file, sandbox] of sandboxes) closed.set(file, closeFileSandbox(sandbox));
+    if (result && groupAlive(result.pid)) {
       signalGroup({ pid: result.pid }, 'SIGKILL');
       context.runFailures.push(
         `a process started by one of these batched files outlived its batch; killed its process group: ${files.map((file) => relative(context.cwd, file)).join(', ')}`,
       );
     }
-    const lines = existsSync(events) ? readFileSync(events, 'utf8').split('\n') : [];
-    outcomes = batchOutcomes(lines, files, context.cwd);
-  } finally {
-    for (const [file, sandbox] of sandboxes) closed.set(file, closeFileSandbox(sandbox));
     rmSync(batchDir, { recursive: true, force: true });
   }
   const anyFailed = outcomes.some((outcome) => outcome.missing || outcome.status !== 0);

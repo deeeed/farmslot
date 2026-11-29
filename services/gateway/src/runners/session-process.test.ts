@@ -236,6 +236,18 @@ test('a probe failure that a retry would only repeat is not retried', async () =
   assert.equal(calls, 1);
 });
 
+const killProcessGroup = (child: { pid?: number; kill: (signal?: NodeJS.Signals) => boolean }) => {
+  if (child.pid) {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+      return;
+    } catch {
+      // Fall back to direct kill if the process group already exited.
+    }
+  }
+  child.kill('SIGKILL');
+};
+
 test('runner descendant scan ignores the diagnostic wrapper after child exit', async () => {
   const wrapper = spawn(
     'bash',
@@ -250,7 +262,7 @@ test('runner descendant scan ignores the diagnostic wrapper after child exit', a
         'fi',
       ].join('\n'),
     ],
-    { stdio: 'ignore' },
+    { stdio: 'ignore', detached: true },
   );
 
   try {
@@ -258,13 +270,14 @@ test('runner descendant scan ignores the diagnostic wrapper after child exit', a
     const command = buildFindRunnerDescendantPidCommand(String(process.pid), 'codex');
     await assert.rejects(execFile('bash', ['-lc', command]), /Command failed/);
   } finally {
-    wrapper.kill('SIGKILL');
+    killProcessGroup(wrapper);
   }
 });
 
 test('runner descendant scan returns the leaf runner instead of a matching shell wrapper', async () => {
   const wrapper = spawn('bash', ['-c', `bash -lc 'exec -a claude sleep 3' & wait`], {
     stdio: 'ignore',
+    detached: true,
   });
 
   try {
@@ -274,7 +287,7 @@ test('runner descendant scan returns the leaf runner instead of a matching shell
     assert.match(stdout.trim(), /^\d+$/);
     assert.notEqual(stdout.trim(), String(wrapper.pid));
   } finally {
-    wrapper.kill('SIGKILL');
+    killProcessGroup(wrapper);
   }
 });
 
@@ -282,7 +295,7 @@ test('runner descendant scan prefers the runner executable over matching child a
   const runner = spawn(
     'bash',
     ['-c', `exec -a claude bash -c 'node -e "setTimeout(() => {}, 3000)" claude & wait'`],
-    { stdio: 'ignore' },
+    { stdio: 'ignore', detached: true },
   );
 
   try {
@@ -291,7 +304,7 @@ test('runner descendant scan prefers the runner executable over matching child a
     const { stdout } = await execFile('bash', ['-lc', command]);
     assert.equal(stdout.trim(), String(runner.pid));
   } finally {
-    runner.kill('SIGKILL');
+    killProcessGroup(runner);
   }
 });
 
