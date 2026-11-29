@@ -930,12 +930,17 @@ async function prepareCompletionPackageWithStorageBudget(
   }
   const packageId = `pkg-${run.id.slice(0, 8)}-${Date.now().toString(36)}`;
   const artifactPath = `artifacts/publication-packages/${packageId}.json`;
-  const preservedEvidenceKeys = preserveSelectedEvidenceKeys(
-    options?.selectedEvidenceKeys,
-    evidenceManifest,
-    runEvidenceManifest,
-    options?.priorEvidenceManifest,
-  );
+  // The operator's none stays none: captures that arrive later are not appended to it.
+  const operatorChoseNone =
+    options?.operatorSelectedEvidence === true && options.selectedEvidenceKeys?.length === 0;
+  const preservedEvidenceKeys = operatorChoseNone
+    ? []
+    : preserveSelectedEvidenceKeys(
+        options?.selectedEvidenceKeys,
+        evidenceManifest,
+        runEvidenceManifest,
+        options?.priorEvidenceManifest,
+      );
   // An inherited selection that keeps nothing was no choice an approval can accept, so the
   // package selects its default evidence, the selected recipe attempt's proof captures included.
   const operatorSelectedEvidence = Boolean(

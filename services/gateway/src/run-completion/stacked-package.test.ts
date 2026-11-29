@@ -683,4 +683,24 @@ test('an inherited empty selection gives way to the proof captures; an operator 
   assert.equal(operatorNone.operatorSelectedEvidence, true);
   assert.equal(first.prPackage.operatorSelectedEvidence, undefined);
   assert.equal((await inherit([])).prPackage.operatorSelectedEvidence, undefined);
+  // A capture absent from the prior package is newly eligible: it joins a curated selection, but
+  // the operator's none stays none.
+  const withoutProof = first.prPackage.evidenceManifest?.filter(
+    (artifact) => artifact.path !== 'artifacts/after-proof.png',
+  );
+  const afterNewCapture = (selectedEvidenceKeys: string[], operatorSelectedEvidence?: true) =>
+    prepareCompletionPackage(run.id, {
+      diffStat: fullDiff,
+      reviewPolicy,
+      selectedEvidenceKeys,
+      priorEvidenceManifest: withoutProof,
+      ...(operatorSelectedEvidence ? { operatorSelectedEvidence } : {}),
+    });
+  assert.deepEqual(
+    (await afterNewCapture(['artifacts/after-detail.png'], true)).prPackage.selectedEvidenceKeys,
+    proof,
+  );
+  const operatorNoneAfterCapture = (await afterNewCapture([], true)).prPackage;
+  assert.deepEqual(operatorNoneAfterCapture.selectedEvidenceKeys, []);
+  assert.equal(operatorNoneAfterCapture.operatorSelectedEvidence, true);
 });
