@@ -22,6 +22,9 @@ import {
 const repoRoot = process.cwd();
 const failures = [];
 const prDiff = process.argv.includes('--pr-diff');
+// With --pr-diff: the branch's changes as the working tree holds them, committed or not
+// (`yarn ci:local` checks the release notes before the work is committed).
+const workingTree = process.argv.includes('--working-tree');
 
 function fail(message) {
   failures.push(message);
@@ -223,18 +226,29 @@ function releasedVersionCoversPr(mergeBase, headSha, workspace) {
   return section ? meaningfulBullets(section.body).length > 0 : false;
 }
 
+/** Files changed since the merge base: committed, or (--working-tree) also uncommitted and new. */
+function changedSince(mergeBase, headSha, extra = []) {
+  if (!workingTree) return gitLines(['diff', '--name-only', ...extra, `${mergeBase}...${headSha}`]);
+  const untracked = gitLines(['ls-files', '--others', '--exclude-standard']);
+  return [...new Set([...gitLines(['diff', '--name-only', ...extra, mergeBase]), ...untracked])];
+}
+
 function checkPrDiff() {
   const mergeBase = resolveMergeBase();
-  const headSha = resolveHeadSha();
-  const changedFiles = gitLines(['diff', '--name-only', `${mergeBase}...${headSha}`]);
+  // The working tree is what `HEAD` reads in notesAt and packageVersionAt.
+  const headSha = workingTree ? 'HEAD' : resolveHeadSha();
+  const changedFiles = changedSince(mergeBase, headSha);
   if (changedFiles.length === 0) return;
   const commitSubjects = gitLines(['log', '--pretty=%s', `${mergeBase}..${headSha}`]);
-  const releaseSubjects = commitSubjects.every((subject) => /^chore\(release\):/i.test(subject));
+  // Uncommitted work alone is no release, however few commits it sits on.
+  const releaseSubjects =
+    commitSubjects.length > 0 &&
+    commitSubjects.every((subject) => /^chore\(release\):/i.test(subject));
   // Before the release exemption, so a cut that loses a note fails.
   checkFragmentsKept(
     mergeBase,
     headSha,
-    gitLines(['diff', '--name-only', '--no-renames', `${mergeBase}...${headSha}`]),
+    changedSince(mergeBase, headSha, ['--no-renames']),
     releaseSubjects,
   );
 

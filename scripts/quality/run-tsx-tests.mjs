@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -15,7 +16,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
+import { compileCacheEnv } from './lib/compile-cache.mjs';
 import {
   finish,
   formatDuration,
@@ -24,6 +27,7 @@ import {
   rankSlowest,
   writeTimingArtifact,
 } from './lib/step-timing.mjs';
+import { BATCH_PLAN_ENV } from './lib/tsx-batch-file.mjs';
 
 export { finish };
 
@@ -72,6 +76,15 @@ export function sharedPoolFailure(touched, directory = SHARED_POOL) {
 export const WORKERS_ENV = 'FARMSLOT_TSX_TEST_WORKERS';
 export const TEST_STATUS_ENV = 'FARMSLOT_TEST_STATUS_FILE';
 export const FILE_TIMEOUT_ENV = 'FARMSLOT_TSX_TEST_FILE_TIMEOUT_MS';
+export const BATCH_SIZE_ENV = 'FARMSLOT_TSX_TEST_BATCH_SIZE';
+
+/**
+ * Parallel files a worker starts in one `node --test` invocation. Each file still
+ * runs in its own child process with its own TMPDIR, status file and tmux server;
+ * the batch saves the yarn and Node start-up of every file but the first, which is
+ * most of a file's cost where each process start is screened (JumpCloud hosts).
+ */
+export const DEFAULT_BATCH_SIZE = 16;
 
 /**
  * How long one test file may run before its process group is killed. A file
@@ -144,6 +157,8 @@ export function parseArgs(argv) {
   let nodeTest = false;
   let workers;
   let shard;
+  let batchSize;
+  let noBatch = false;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -166,6 +181,15 @@ export function parseArgs(argv) {
       nodeTest = true;
       continue;
     }
+    if (arg === '--batch-size') {
+      batchSize = requireFlagValue(argv, index, '--batch-size');
+      index += 1;
+      continue;
+    }
+    if (arg === '--no-batch') {
+      noBatch = true;
+      continue;
+    }
     if (arg === '--shard') {
       shard = parseShard(requireFlagValue(argv, index, '--shard'));
       index += 1;
@@ -174,7 +198,7 @@ export function parseArgs(argv) {
     roots.push(arg);
   }
 
-  return { roots, cwd, tsconfig, nodeTest, workers, shard };
+  return { roots, cwd, tsconfig, nodeTest, workers, shard, batchSize, noBatch };
 }
 
 export function parseShard(value) {
@@ -197,6 +221,21 @@ export function resolveWorkers(rawValue, env = process.env) {
   const parsed = Number(source);
   if (!Number.isInteger(parsed) || parsed < 1) {
     throw new Error(`Worker count must be a positive integer, received: ${source}`);
+  }
+  return parsed;
+}
+
+/** Files per batch; `--no-batch` (or 1) starts one process per file, as before batching. */
+export function resolveBatchSize(rawValue, noBatch = false, env = process.env) {
+  if (noBatch) {
+    if (rawValue !== undefined) throw new Error('--no-batch and --batch-size cannot be combined');
+    return 1;
+  }
+  const source = rawValue ?? env[BATCH_SIZE_ENV];
+  if (source == null || source === '') return DEFAULT_BATCH_SIZE;
+  const parsed = Number(source);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`Batch size must be a positive integer, received: ${source}`);
   }
   return parsed;
 }
@@ -302,6 +341,32 @@ export function workerLanes(partition) {
       : []),
     ...files.map((file) => ({ file, moduleMock: false })),
   ]);
+}
+
+/**
+ * The processes a worker lane starts, in order: each module-mock file on its own,
+ * and runs of consecutive parallel files grouped into batches of up to `batchSize`
+ * files. A group of one file runs on its own: a batch would only add a process.
+ */
+export function laneUnits(lane, batchSize) {
+  const units = [];
+  let batch = [];
+  const flush = () => {
+    if (batch.length === 1) units.push({ file: batch[0], moduleMock: false });
+    else if (batch.length > 1) units.push({ batch });
+    batch = [];
+  };
+  for (const entry of lane) {
+    if (entry.moduleMock || batchSize <= 1) {
+      flush();
+      units.push(entry);
+      continue;
+    }
+    batch.push(entry.file);
+    if (batch.length === batchSize) flush();
+  }
+  flush();
+  return units;
 }
 
 /** Flat {file, lane, worker} view used for reporting and assignment checks. */
@@ -444,9 +509,9 @@ export function openTmuxSandbox(uid = process.getuid?.() ?? 0) {
   return dir;
 }
 
-/** The environment every test file starts from; runOne adds its own tmux sandbox. */
+/** The environment every test file starts from; openFileSandbox adds its own tmux sandbox. */
 function childEnvironment() {
-  const env = { ...process.env, NODE_TEST_CONTEXT: '1' };
+  const env = { ...process.env, ...compileCacheEnv(), NODE_TEST_CONTEXT: '1' };
   delete env.TMUX;
   delete env.TMUX_PANE;
   for (const key of GIT_LOCATION_ENV) delete env[key];
@@ -505,13 +570,14 @@ function signalGroup(child, signal) {
   }
 }
 
-function runYarn(args, { cwd, env, buffered, timeoutMs }) {
+function runYarn(args, { cwd, env, buffered, timeoutMs, invocations }) {
   return new Promise((resolvePromise, rejectPromise) => {
     // An interrupted run starts nothing new: it could outlive the shutdown.
     if (interrupted) {
       resolvePromise({ status: 1, output: '' });
       return;
     }
+    invocations.count += 1;
     // Its own process group, so a timeout or an interrupt reaches every process
     // the file started. No stdin: a background group reading the terminal stops.
     const child = spawn('yarn', args, {
@@ -568,6 +634,71 @@ export function testCommand(file, { cwd, moduleMock = false }) {
   if (moduleMock) command.push('--experimental-test-module-mocks');
   command.push(relative(cwd, file));
   return command;
+}
+
+const BATCH_PRELOAD = pathToFileURL(resolve(import.meta.dirname, 'lib/tsx-batch-file.mjs')).href;
+const BATCH_REPORTER = pathToFileURL(
+  resolve(import.meta.dirname, 'lib/tsx-batch-reporter.mjs'),
+).href;
+
+/**
+ * Command for a batch of parallel files: one `node --test` that runs them one at a
+ * time, each in its own child process. The preload gives each child its own
+ * file's environment and NODE_TEST_CONTEXT=1, so a child runs and reports as a
+ * file run on its own does (the recursive-run skip above needs the `--test`
+ * context, which the child no longer has). The parent records each file's exit
+ * status and duration in `events`, and prints the files' output to stdout.
+ */
+export function batchCommand(files, { cwd, events }) {
+  return [
+    'exec',
+    'node',
+    '--import',
+    BATCH_PRELOAD,
+    '--import',
+    'tsx',
+    '--test',
+    '--test-concurrency=1',
+    '--test-reporter=spec',
+    '--test-reporter-destination=stdout',
+    `--test-reporter=${BATCH_REPORTER}`,
+    `--test-reporter-destination=${events}`,
+    ...files.map((file) => relative(cwd, file)),
+  ];
+}
+
+/** The per-file environment a batch child takes over from its parent. */
+const BATCH_FILE_ENV = [
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  TEST_STATUS_ENV,
+  'TMUX_TMPDIR',
+  'FARMSLOT_TMUX_SANDBOX',
+  'NODE_TEST_CONTEXT',
+];
+
+/**
+ * Each batched file's result, from the batch reporter's lines: its own child's
+ * duration and exit status. A file with no line never finished (the batch was
+ * killed or could not start it) and counts as failed.
+ */
+export function batchOutcomes(lines, files, cwd) {
+  const byFile = new Map();
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const result = JSON.parse(line);
+    if (typeof result.file !== 'string' || !existsSync(result.file)) continue;
+    const file = realpathSync(result.file);
+    // Tests of a child that kept the `--test` context report at the same level.
+    const named = resolve(cwd, result.name);
+    if (!existsSync(named) || realpathSync(named) !== file) continue;
+    byFile.set(file, {
+      ms: result.ms,
+      status: result.passed ? 0 : (result.exitCode ?? 1) || 1,
+    });
+  }
+  return files.map((file) => ({ file, ...(byFile.get(realpathSync(file)) ?? { missing: true }) }));
 }
 
 /**
@@ -700,11 +831,14 @@ export function knownLeakerNotice(label, entries, known = KNOWN_TMPDIR_LEAKERS) 
     : null;
 }
 
-async function runOne(file, context) {
-  const started = performance.now();
-  // Per-file state and a private TMPDIR, inside the run's root: anything the
-  // file (or a process it starts) creates under os.tmpdir() lands there, is
-  // checked, and is removed with it. Short names keep socket paths in range.
+/**
+ * Per-file state and a private TMPDIR, inside the run's root: anything the file
+ * (or a process it starts) creates under os.tmpdir() lands there, is checked, and
+ * is removed with it. Short names keep socket paths in range. One tmux server per
+ * file: files running at the same time never share its sessions, panes or paste
+ * buffers.
+ */
+function openFileSandbox(context) {
   // A counter shared by every lane (each lane's context is a copy).
   context.files.count += 1;
   const stateDir = join(context.runRoot, String(context.files.count));
@@ -714,8 +848,6 @@ async function runOne(file, context) {
   linkToolCaches(fileTmp);
   const testStatusFile = join(stateDir, '.farm-status.json');
   writeFileSync(testStatusFile, '{"slots":[]}\n');
-  // One tmux server per file: files running at the same time never share its
-  // sessions, panes or paste buffers.
   const env = tmuxSandboxEnvironment(
     {
       ...context.env,
@@ -728,17 +860,15 @@ async function runOne(file, context) {
     openTmuxSandbox(),
   );
   openSandboxes.set(env.TMUX_TMPDIR, env);
-  let result;
+  return { stateDir, fileTmp, env };
+}
+
+/** What a file left in its TMPDIR; then its state and tmux server are removed. */
+function closeFileSandbox({ stateDir, fileTmp, env }) {
+  const caches = new Set([...sharedToolCaches(), ...toolOutputs()]);
   let leaked = [];
   let tmuxFailure;
   try {
-    result = await runYarn(testCommand(file, context), {
-      cwd: context.cwd,
-      env,
-      buffered: context.buffered,
-      timeoutMs: context.fileTimeoutMs,
-    });
-    const caches = new Set([...sharedToolCaches(), ...toolOutputs()]);
     // A test that removed its whole TMPDIR left nothing behind.
     leaked = existsSync(fileTmp) ? readdirSync(fileTmp).filter((entry) => !caches.has(entry)) : [];
   } finally {
@@ -751,21 +881,44 @@ async function runOne(file, context) {
       openSandboxes.delete(env.TMUX_TMPDIR);
     }
   }
+  return { leaked, tmuxFailure };
+}
+
+/** A file's status and runner messages, from its exit status and what its sandbox held. */
+function fileVerdict(file, context, status, { leaked, tmuxFailure }, notes = []) {
   const label = `${basename(context.cwd)}/${relative(context.cwd, file)}`;
   const leakFailure = tmpdirLeakFailure(label, leaked);
-  const leakMessage = [
+  const message = [...notes, leakFailure ?? knownLeakerNotice(label, leaked), tmuxFailure]
+    .filter(Boolean)
+    .join('\n');
+  return { status: (leakFailure || tmuxFailure) && status === 0 ? 1 : status, message };
+}
+
+async function runOne(file, context) {
+  const started = performance.now();
+  const sandbox = openFileSandbox(context);
+  let result;
+  let closed;
+  try {
+    result = await runYarn(testCommand(file, context), {
+      cwd: context.cwd,
+      env: sandbox.env,
+      buffered: context.buffered,
+      timeoutMs: context.fileTimeoutMs,
+      invocations: context.invocations,
+    });
+  } finally {
+    closed = closeFileSandbox(sandbox);
+  }
+  const label = `${basename(context.cwd)}/${relative(context.cwd, file)}`;
+  const { status, message } = fileVerdict(file, context, result.status, closed, [
     result.timedOut
       ? `[tsx-tests] ${label} did not finish within ${context.fileTimeoutMs} ms (${FILE_TIMEOUT_ENV}); killed its process group`
       : undefined,
-    leakFailure ?? knownLeakerNotice(label, leaked),
-    tmuxFailure,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  ]);
   // Buffered lanes print the message inside this file's own output block.
-  if (leakMessage && !context.buffered) console.error(leakMessage);
-  const status = (leakFailure || tmuxFailure) && result.status === 0 ? 1 : result.status;
-  const output = leakMessage ? `${result.output}${leakMessage}\n` : result.output;
+  if (message && !context.buffered) console.error(message);
+  const output = message ? `${result.output}${message}\n` : result.output;
   const ms = performance.now() - started;
   if (context.buffered) {
     process.stdout.write(
@@ -775,10 +928,100 @@ async function runOne(file, context) {
   return { file, ms, status };
 }
 
+/**
+ * Run parallel files through one `node --test` process (batchCommand). Every file
+ * gets the sandbox runOne would give it, handed to its own child through the
+ * batch plan, and is checked and reported on its own. The batch may run for the
+ * per-file timeout once per file; files it had not finished when killed fail.
+ */
+async function runBatch(files, context) {
+  const started = performance.now();
+  context.files.count += 1;
+  const batchDir = join(context.runRoot, String(context.files.count));
+  const batchTmp = join(batchDir, 't');
+  mkdirSync(batchTmp, { recursive: true });
+  linkToolCaches(batchTmp);
+  const events = join(batchDir, 'events.jsonl');
+  const planFile = join(batchDir, 'plan.json');
+  const sandboxes = new Map();
+  const closed = new Map();
+  let result;
+  let outcomes;
+  try {
+    for (const file of files) sandboxes.set(file, openFileSandbox(context));
+    const plan = Object.fromEntries(
+      [...sandboxes].map(([file, { env }]) => [
+        realpathSync(file),
+        Object.fromEntries(BATCH_FILE_ENV.map((key) => [key, env[key]])),
+      ]),
+    );
+    writeFileSync(planFile, JSON.stringify(plan));
+    // The parent runs no test: it gets the batch's own TMPDIR, and no NODE_TEST_CONTEXT,
+    // which would make `node --test` skip every file.
+    const { NODE_TEST_CONTEXT: _context, ...base } = context.env;
+    const env = {
+      ...base,
+      ...(context.tsconfig ? { TSX_TSCONFIG_PATH: resolve(context.cwd, context.tsconfig) } : {}),
+      [BATCH_PLAN_ENV]: planFile,
+      TMPDIR: batchTmp,
+      TMP: batchTmp,
+      TEMP: batchTmp,
+    };
+    result = await runYarn(batchCommand(files, { cwd: context.cwd, events }), {
+      cwd: context.cwd,
+      env,
+      buffered: context.buffered,
+      timeoutMs: Math.min(context.fileTimeoutMs * files.length, MAX_TIMER_MS),
+      invocations: context.invocations,
+    });
+    const lines = existsSync(events) ? readFileSync(events, 'utf8').split('\n') : [];
+    outcomes = batchOutcomes(lines, files, context.cwd);
+  } finally {
+    for (const [file, sandbox] of sandboxes) closed.set(file, closeFileSandbox(sandbox));
+    rmSync(batchDir, { recursive: true, force: true });
+  }
+  const anyFailed = outcomes.some((outcome) => outcome.missing || outcome.status !== 0);
+  const verdicts = outcomes.map((outcome) => {
+    const label = `${basename(context.cwd)}/${relative(context.cwd, outcome.file)}`;
+    const notes = [];
+    if (outcome.missing)
+      notes.push(
+        result.timedOut
+          ? `[tsx-tests] ${label} did not finish: its batch of ${files.length} ran past ${files.length} x ${context.fileTimeoutMs} ms (${FILE_TIMEOUT_ENV}); killed its process group`
+          : `[tsx-tests] ${label} reported no result: its batch exited ${result.status}`,
+      );
+    // A batch that failed with every file reported green fails every file, never none.
+    else if (result.status !== 0 && !anyFailed)
+      notes.push(`[tsx-tests] ${label}: its batch exited ${result.status} with no failing file`);
+    const status = notes.length > 0 ? 1 : outcome.status;
+    return {
+      file: outcome.file,
+      ms: outcome.ms ?? performance.now() - started,
+      ...fileVerdict(outcome.file, context, status, closed.get(outcome.file), notes),
+    };
+  });
+  if (context.buffered) {
+    process.stdout.write(
+      `\n[tsx-tests] batch of ${files.length} status=${result.status === 0 ? 'ok' : 'fail'} ms=${Math.round(performance.now() - started)}\n${result.output}`,
+    );
+  }
+  for (const verdict of verdicts) {
+    const line = `[tsx-tests] ${relative(context.cwd, verdict.file)} status=${verdict.status === 0 ? 'ok' : 'fail'} ms=${Math.round(verdict.ms)}`;
+    if (context.buffered)
+      process.stdout.write(`${line}\n${verdict.message ? `${verdict.message}\n` : ''}`);
+    else if (verdict.message) console.error(verdict.message);
+  }
+  return verdicts.map(({ file, ms, status }) => ({ file, ms, status }));
+}
+
 async function runLaneSequentially(files, context) {
   const records = [];
   for (const entry of files) {
     if (interrupted) break;
+    if (entry.batch) {
+      records.push(...(await runBatch(entry.batch, context)));
+      continue;
+    }
     const { file, moduleMock = false } = typeof entry === 'string' ? { file: entry } : entry;
     records.push(await runOne(file, moduleMock ? { ...context, moduleMock } : context));
   }
@@ -789,7 +1032,7 @@ async function runLaneSequentially(files, context) {
  * Reporting view over one run.
  *
  * `records` carries per-execution timings: one entry per file, in every lane —
- * module-mock files included, now that they run one process per file.
+ * batched files included, each timed and judged by its own child process.
  *
  * `discovered` is the pre-partition file list; reporting it separately from the
  * assignment count is what makes `discovered=N assigned=N` a real claim.
@@ -802,6 +1045,8 @@ export function summaryLines({
   records,
   failures,
   totalMs,
+  batchSize,
+  invocations,
 }) {
   const check = verifyAssignment(discovered, partition);
   const parallelCount = partition.parallel.reduce((sum, lane) => sum + lane.length, 0);
@@ -812,6 +1057,8 @@ export function summaryLines({
       ` parallel=${parallelCount}` +
       ` failed=${failures.length} total_ms=${Math.round(totalMs)} total=${formatDuration(totalMs)}`,
   ];
+  if (invocations !== undefined)
+    lines.push(`[tsx-tests] batch_size=${batchSize} invocations=${invocations}`);
   if (records.length > 0) {
     lines.push('[tsx-tests] slowest:');
     rankSlowest(records).forEach((record, index) => {
@@ -840,6 +1087,8 @@ export function buildArtifact({
   totalMs,
   toLabel,
   shard,
+  batchSize,
+  invocations,
 }) {
   const byFile = new Map(records.filter((record) => record.file).map((r) => [r.file, r]));
   const check = verifyAssignment(discovered, partition);
@@ -849,6 +1098,7 @@ export function buildArtifact({
     invocation: invocation ?? null,
     workers,
     ...(shard ? { shard } : {}),
+    ...(invocations !== undefined ? { batchSize, invocations } : {}),
     discoveredCount: check.discoveredCount,
     assignedCount: check.assignedUniqueCount,
     assignment: {
@@ -860,9 +1110,9 @@ export function buildArtifact({
     },
     status: failures.length > 0 ? 'fail' : 'ok',
     totalMs: Math.round(totalMs),
-    // Every lane now runs one process per file, so each file carries its own
-    // duration and verdict. A file with no record is genuinely 'skipped' — which
-    // is a real signal, not a reporting artefact of a shared batch process.
+    // Every file runs in its own process, batched or not, so each file carries
+    // its own duration and verdict. A file with no record is genuinely 'skipped'
+    // — a real signal, not a reporting artefact of a shared batch process.
     files: assignments(partition).map((entry) => {
       const record = byFile.get(entry.file);
       return {
@@ -887,9 +1137,11 @@ async function main() {
   // stack burying it.
   let parsed;
   let fileTimeoutMs;
+  let batchSize;
   try {
     parsed = parseArgs(process.argv.slice(2));
     fileTimeoutMs = resolveFileTimeout();
+    batchSize = resolveBatchSize(parsed.batchSize, parsed.noBatch);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
@@ -900,7 +1152,7 @@ async function main() {
 
   if (roots.length === 0) {
     console.error(
-      'Usage: run-tsx-tests.mjs [--cwd <dir>] [--tsconfig <file>] [--node-test] [--workers <n>] [--shard <index/total>] <dir-or-test-file> [...]',
+      'Usage: run-tsx-tests.mjs [--cwd <dir>] [--tsconfig <file>] [--node-test] [--workers <n>] [--batch-size <n> | --no-batch] [--shard <index/total>] <dir-or-test-file> [...]',
     );
     process.exitCode = 1;
     return;
@@ -1006,6 +1258,7 @@ async function main() {
     runRoot,
     fileTimeoutMs,
     files: { count: 0 },
+    invocations: { count: 0 },
   };
   const started = performance.now();
   const records = [];
@@ -1027,7 +1280,9 @@ async function main() {
     )),
   );
   const parallelRecords = await Promise.all(
-    activeLanes.map((lane) => runLaneSequentially(lane, { ...context, buffered })),
+    activeLanes.map((lane) =>
+      runLaneSequentially(laneUnits(lane, batchSize), { ...context, buffered }),
+    ),
   );
   records.push(...parallelRecords.flat());
 
@@ -1045,6 +1300,8 @@ async function main() {
     totalMs,
     toLabel,
     shard,
+    batchSize,
+    invocations: context.invocations.count,
   };
 
   for (const line of summaryLines(report)) console.log(line);

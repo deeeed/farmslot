@@ -15,21 +15,28 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { compileCacheEnv } from './lib/compile-cache.mjs';
 import {
   assignmentDiagnosticLines,
   assignments,
+  BATCH_SIZE_ENV,
+  batchCommand,
+  batchOutcomes,
   buildArtifact,
   classifyTest,
+  DEFAULT_BATCH_SIZE,
   DEFAULT_FILE_TIMEOUT_MS,
   discoverTests,
   FILE_TIMEOUT_ENV,
   finish,
   INHERIT_FARM_ENV,
   knownLeakerNotice,
+  laneUnits,
   OPERATOR_FARM_ENV,
   parseArgs,
   parseShard,
   partitionTests,
+  resolveBatchSize,
   resolveFileTimeout,
   resolveWorkers,
   selectShard,
@@ -74,6 +81,8 @@ test('parseArgs separates flags from test roots', () => {
       nodeTest: false,
       workers: '4',
       shard: undefined,
+      batchSize: undefined,
+      noBatch: false,
     },
   );
   assert.deepEqual(parseArgs(['--node-test', 'src']), {
@@ -83,7 +92,11 @@ test('parseArgs separates flags from test roots', () => {
     nodeTest: true,
     workers: undefined,
     shard: undefined,
+    batchSize: undefined,
+    noBatch: false,
   });
+  assert.equal(parseArgs(['--batch-size', '4', 'src']).batchSize, '4');
+  assert.equal(parseArgs(['--no-batch', 'src']).noBatch, true);
 });
 
 test('every value-taking flag rejects a missing or flag-like value', () => {
@@ -108,6 +121,10 @@ test('every value-taking flag rejects a missing or flag-like value', () => {
     () => parseArgs(['src', '--tsconfig']),
     /--tsconfig requires a value but none was given/,
   );
+  assert.throws(
+    () => parseArgs(['src', '--batch-size']),
+    /--batch-size requires a value but none was given/,
+  );
 
   // The valid form is unaffected.
   assert.deepEqual(
@@ -119,6 +136,8 @@ test('every value-taking flag rejects a missing or flag-like value', () => {
       nodeTest: false,
       workers: '4',
       shard: undefined,
+      batchSize: undefined,
+      noBatch: false,
     },
   );
 });
@@ -374,6 +393,76 @@ export function reachesSharedState(source) {
   return SHARED_STATE_PATTERNS.some((pattern) => pattern.test(source));
 }
 
+const escapeName = (name) => name.replace(/[$]/g, '\\$&');
+const mentions = (expression, names) =>
+  [...names].some((name) =>
+    new RegExp(`(?<![\\w$])${escapeName(name)}(?![\\w$])`).test(expression),
+  );
+
+/**
+ * Variables holding a private mkdtemp directory, or a path built from one
+ * (`path.join(root, 'status.json')`). A path that climbs out with '..' is not private.
+ */
+function privateDirectories(source) {
+  const names = new Set(
+    [...source.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=[^;]*\bmkdtemp(?:Sync)?\s*\(/g)].map(
+      (match) => match[1],
+    ),
+  );
+  const declarations = [...source.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=([^;]*);/g)];
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [, name, expression] of declarations) {
+      if (names.has(name) || /['"`]\.\.(?:[/'"`])/.test(expression)) continue;
+      if (mentions(expression, names)) {
+        names.add(name);
+        grew = true;
+      }
+    }
+  }
+  return names;
+}
+
+/** Where `key` is set in process.env (directly or by Object.assign), with the value set. */
+function envAssignments(source, key) {
+  const found = [];
+  for (const match of source.matchAll(
+    new RegExp(`process\\.env(?:\\.${key}|\\[['"]${key}['"]\\])\\s*=(?!=)([^;\\n]+)`, 'g'),
+  ))
+    found.push({ index: match.index, value: match[1] });
+  for (const block of source.matchAll(
+    /Object\.assign\(\s*process\.env\s*,\s*\{([\s\S]*?)\}\s*\)/g,
+  )) {
+    const entry = new RegExp(`(?<![\\w$])${key}\\s*:([^,\\n}]+)`).exec(block[1]);
+    if (entry) found.push({ index: block.index, value: entry[1] });
+  }
+  return found;
+}
+
+/**
+ * Whether a gateway suite moves FARMSLOT_ROOT and the fleet status file
+ * (FARMSLOT_TEST_STATUS_FILE) into its own mkdtemp directory before it loads any
+ * gateway module. The farm root decides where pool/, projects/ and templates/
+ * resolve and the status file is the fleet's, so such a suite reaches only paths
+ * no other lane can name, and needs no SHARED_STATE_READ_ONLY entry.
+ *
+ * Strict on purpose: a static import of a relative module runs before any
+ * statement and could read the shared paths first, so a suite with one does not
+ * qualify; both variables must take a value built from a mkdtemp directory; and
+ * both must be set before the first dynamic import of a relative module.
+ */
+export function isolatesFarmRoot(source) {
+  if (/^import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?['"]\.\.?\//m.test(source)) return false;
+  const directories = privateDirectories(source);
+  if (directories.size === 0) return false;
+  const firstLoad = source.search(/\bimport\(\s*['"]\.\.?\//);
+  return ['FARMSLOT_ROOT', TEST_STATUS_ENV].every((key) =>
+    envAssignments(source, key).some(
+      ({ index, value }) => mentions(value, directories) && (firstLoad < 0 || index < firstLoad),
+    ),
+  );
+}
+
 // Justified exceptions. A suite lands here only when it cannot collide with a
 // parallel lane; "it happens to pass today" is not a reason. Note the asymmetry
 // with the serial inventory: mkdtemp names are unique per call, so two lanes
@@ -386,15 +475,11 @@ const SHARED_STATE_READ_ONLY = {
   'src/methods/run/blocked-worker-resume.test.ts':
     'writes only the isolated per-file fleet status supplied by the test runner',
   'src/core/cleanup-scope.test.ts': 'sets a private mkdtemp status path before state imports',
-  'src/fleet/file-watcher.test.ts':
-    'redirects all farm paths and status to a private mkdtemp root before state imports',
   'src/fleet/stale-publication.test.ts':
     'writes only the private status path supplied per file by the runner',
   'src/fleet/status-bindings.test.ts': 'uses a private mkdtemp farm root and status path',
   'src/core/state-read-cache.test.ts': 'sets a private mkdtemp status path before state imports',
   'src/fleet/status-commit-race.test.ts': 'uses a private mkdtemp farm root and status path',
-  'src/live-recipe/pending-flow-slot.test.ts':
-    'writes only its private mkdtemp pool and fleet status selected before Gateway imports',
   'src/methods/native-catalog-targets.test.ts':
     'mocks core config and fleet state; poolDir is an inert fixture value',
   'src/methods/run/extend-review-budget.test.ts':
@@ -403,13 +488,8 @@ const SHARED_STATE_READ_ONLY = {
     'selects a private mkdtemp status path before imports',
   'src/methods/runner-models-pi-cli.test.ts':
     'redirects pool and projects to a private mkdtemp farm root',
-  'src/methods/slot/workspace-cache.test.ts': 'writes only its private mkdtemp farm status file',
   'src/methods/slot/check-active.test.ts':
     'sets a private mkdtemp status path before state imports',
-  'src/run-engine/find-slot-machine-cap.test.ts':
-    'redirects farm root, pool, runs, and status to a private mkdtemp root before gateway imports',
-  'src/run-lifecycle/stale-hold-reconcile.test.ts':
-    'redirects farm root, pool, runs, and status to a private mkdtemp root before gateway imports',
   'src/node-support/remote-command-bundle-cache.test.ts':
     'redirects pool and farm home to a private mkdtemp root',
   'src/run-lifecycle/idle-devserver-service.test.ts':
@@ -506,6 +586,85 @@ test('the shared-state matcher sees pool paths built from farmslotRoot', () => {
   assert.equal(reachesSharedState('const x = 1;'), false);
 });
 
+test('a suite that moves its farm root and status file into mkdtemp first needs no allowlist entry', () => {
+  const isolated = [
+    "import path from 'node:path';",
+    "import { mkdtemp } from 'node:fs/promises';",
+    "import type { Run } from '../runs/types.js';",
+    "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+    'const statusPath = path.join(root, "status.json");',
+    'Object.assign(process.env, {',
+    '  FARMSLOT_ROOT: root,',
+    '  FARMSLOT_TEST_STATUS_FILE: statusPath,',
+    '});',
+    "const state = await import('../core/state.js');",
+    'await writeFile(state.statusFile, "{}");',
+  ].join('\n');
+  assert.equal(reachesSharedState(isolated), true);
+  assert.equal(isolatesFarmRoot(isolated), true, 'Object.assign form');
+  const direct = [
+    "const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fixture-')));",
+    'process.env.FARMSLOT_ROOT = dir;',
+    "process.env.FARMSLOT_TEST_STATUS_FILE = join(dir, 'status.json');",
+    "const { statusFile } = await import('../core/state.js');",
+  ].join('\n');
+  assert.equal(isolatesFarmRoot(direct), true, 'process.env assignment form');
+});
+
+test('the mkdtemp isolation check refuses every way a suite can still reach shared state', () => {
+  const setup = (root, status) => [
+    "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+    `process.env.FARMSLOT_ROOT = ${root};`,
+    `process.env.FARMSLOT_TEST_STATUS_FILE = ${status};`,
+  ];
+  const load = "const state = await import('../core/state.js');";
+  const cases = {
+    'a static gateway import runs before the redirect': [
+      "import { statusFile } from '../core/state.js';",
+      ...setup('root', "path.join(root, 'status.json')"),
+    ],
+    'a static side-effect import runs before the redirect': [
+      "import '../runtime/mock-pty.test-support.js';",
+      ...setup('root', "path.join(root, 'status.json')"),
+      load,
+    ],
+    'the redirect comes after the first gateway import': [
+      "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      load,
+      'process.env.FARMSLOT_ROOT = root;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
+    ],
+    'the status file stays shared': [
+      "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      'process.env.FARMSLOT_ROOT = root;',
+      load,
+    ],
+    'the farm root stays shared': [
+      "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
+      load,
+    ],
+    'the root is a fixed path, not a mkdtemp directory': [
+      "const root = path.join(os.tmpdir(), 'fixed-farm');",
+      'process.env.FARMSLOT_ROOT = root;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
+      load,
+    ],
+    'the root climbs out of the mkdtemp directory': [
+      "const tmp = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      "const repo = path.resolve(tmp, '..', '..');",
+      'process.env.FARMSLOT_ROOT = repo;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(repo, '.farm-status.json');",
+      load,
+    ],
+  };
+  for (const [reason, lines] of Object.entries(cases)) {
+    const source = [...lines, 'await writeFile(state.statusFile, "{}");'].join('\n');
+    assert.equal(reachesSharedState(source), true, reason);
+    assert.equal(isolatesFarmRoot(source), false, reason);
+  }
+});
+
 test('every gateway suite that can reach shared state is serial or justified', () => {
   const gatewaySrc = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -518,14 +677,16 @@ test('every gateway suite that can reach shared state is serial or justified', (
     const rel = `src/${path.relative(gatewaySrc, file).split(path.sep).join('/')}`;
     if (source.includes(SERIAL_PRAGMA)) continue;
     if (rel in SHARED_STATE_READ_ONLY) continue;
+    if (isolatesFarmRoot(source)) continue;
     unguarded.push(rel);
   }
   assert.deepEqual(
     unguarded,
     [],
     'these gateway suites touch the shared .farm-status.json or repo pool/ but run on parallel ' +
-      'lanes — add the @farmslot:serial pragma, or record why they are read-only in ' +
-      'SHARED_STATE_READ_ONLY',
+      'lanes — add the @farmslot:serial pragma, set FARMSLOT_ROOT and FARMSLOT_TEST_STATUS_FILE ' +
+      'to a private mkdtemp directory before any gateway import, or record why they are ' +
+      'read-only in SHARED_STATE_READ_ONLY',
   );
 });
 
@@ -539,6 +700,10 @@ test('the shared-state read-only allowlist stays honest', () => {
     assert.ok(
       reachesSharedState(source),
       `${rel} no longer touches shared state — drop it from the allowlist`,
+    );
+    assert.ok(
+      !isolatesFarmRoot(source),
+      `${rel} isolates its farm root and status file, which the guard sees — drop it from the allowlist`,
     );
     assert.ok(reason.length > 0, `${rel} needs a reason`);
   }
@@ -1572,4 +1737,209 @@ test('a run that leaves the shared pool alone passes the pool watch', () => {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+// Batching: parallel files share one `node --test` invocation per batch, while
+// every file keeps its own child process, sandbox and verdict.
+test('batch size defaults, honours the flag and env, and --no-batch means one file per process', () => {
+  assert.equal(resolveBatchSize(undefined, false, {}), DEFAULT_BATCH_SIZE);
+  assert.equal(resolveBatchSize('4', false, {}), 4);
+  assert.equal(resolveBatchSize(undefined, false, { [BATCH_SIZE_ENV]: '2' }), 2);
+  assert.equal(resolveBatchSize(undefined, true, { [BATCH_SIZE_ENV]: '8' }), 1);
+  assert.throws(() => resolveBatchSize('0', false, {}), /positive integer/);
+  assert.throws(() => resolveBatchSize('2', true, {}), /cannot be combined/);
+});
+
+test('only runs of parallel files are batched; module-mock files and lone files run alone', () => {
+  const lane = [
+    { file: 'm1', moduleMock: true },
+    ...['p1', 'p2', 'p3', 'p4', 'p5'].map((file) => ({ file, moduleMock: false })),
+  ];
+  assert.deepEqual(laneUnits(lane, 2), [
+    { file: 'm1', moduleMock: true },
+    { batch: ['p1', 'p2'] },
+    { batch: ['p3', 'p4'] },
+    { file: 'p5', moduleMock: false },
+  ]);
+  assert.deepEqual(laneUnits(lane, 1), lane, 'batch size 1 keeps the per-file processes');
+});
+
+test('a batch runs its files one at a time, each with the per-file preload, under one --test', () => {
+  const cmd = batchCommand(['/repo/src/a.test.ts', '/repo/src/b.test.ts'], {
+    cwd: '/repo',
+    events: '/run/events.jsonl',
+  });
+  assert.equal(cmd.filter((part) => part === '--test').length, 1);
+  assert.ok(cmd.includes('--test-concurrency=1'), 'files of a batch never overlap');
+  const preload = cmd.findIndex((part) => part.endsWith('/lib/tsx-batch-file.mjs'));
+  assert.ok(preload > 0 && preload < cmd.indexOf('tsx'), 'the preload sets TMPDIR before tsx');
+  assert.ok(cmd.includes('--test-reporter-destination=/run/events.jsonl'));
+  assert.deepEqual(cmd.slice(-2), ['src/a.test.ts', 'src/b.test.ts']);
+  assert.ok(!cmd.includes('--experimental-test-module-mocks'));
+});
+
+test('batch outcomes keep each file result and fail a file that never reported', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'batch-outcomes-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [a, b, c] = ['a', 'b', 'c'].map((name) => {
+    const file = path.join(dir, `${name}.test.ts`);
+    writeFileSync(file, '');
+    return file;
+  });
+  const line = (file, fields) =>
+    JSON.stringify({ name: path.relative(dir, file), file, ms: 5, ...fields });
+  const lines = [
+    // A nested test of a child that kept the --test context: not a file result.
+    JSON.stringify({ name: 'inner', file: a, ms: 1, passed: false, exitCode: null }),
+    line(a, { passed: true, exitCode: null }),
+    line(b, { passed: false, exitCode: 3 }),
+  ];
+  assert.deepEqual(batchOutcomes(lines, [a, b, c], dir), [
+    { file: a, ms: 5, status: 0 },
+    { file: b, ms: 5, status: 3 },
+    { file: c, missing: true },
+  ]);
+});
+
+test('NODE_COMPILE_CACHE defaults to the checkout cache and keeps a caller choice', () => {
+  assert.deepEqual(compileCacheEnv({}, '/repo'), {
+    NODE_COMPILE_CACHE: '/repo/.cache/node-compile',
+  });
+  assert.deepEqual(compileCacheEnv({ NODE_COMPILE_CACHE: '/mine' }, '/repo'), {});
+});
+
+/** Run the runner over fixture files, counting every Node process the run starts. */
+function countedRun(t, files, args, extraEnv = {}) {
+  const fixtureDir = path.join(REPO_ROOT, 'temp', `tsx-runner-batch-${process.pid}-${Date.now()}`);
+  mkdirSync(fixtureDir, { recursive: true });
+  t.after(() => rmSync(fixtureDir, { recursive: true, force: true }));
+  for (const [name, body] of Object.entries(files))
+    writeFileSync(path.join(fixtureDir, name), body);
+  const counter = path.join(fixtureDir, 'count.cjs');
+  const log = path.join(fixtureDir, 'processes.log');
+  writeFileSync(
+    counter,
+    `require('node:fs').appendFileSync(${JSON.stringify(log)}, process.pid + '\\n');\n`,
+  );
+  const { NODE_COMPILE_CACHE: _cache, [BATCH_SIZE_ENV]: _size, ...env } = process.env;
+  const result = spawnSync(
+    process.execPath,
+    [RUNNER_PATH, '--cwd', REPO_ROOT, ...args, path.relative(REPO_ROOT, fixtureDir)],
+    {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120_000,
+      env: { ...env, NODE_OPTIONS: `--require ${counter}`, ...extraEnv },
+    },
+  );
+  // Unique pids: tsx loads the counter again in its loader thread.
+  const processes = existsSync(log)
+    ? new Set(readFileSync(log, 'utf8').trim().split('\n')).size
+    : 0;
+  return { result, out: `${result.stdout ?? ''}${result.stderr ?? ''}`, processes, fixtureDir };
+}
+
+const recordEnv = (report, name) =>
+  [
+    "import { readFileSync, writeFileSync } from 'node:fs';",
+    "import { test } from 'node:test';",
+    `test('${name} records its environment', () => {`,
+    `  const status = process.env.FARMSLOT_TEST_STATUS_FILE;`,
+    `  const seen = { ppid: process.ppid, status, statusText: readFileSync(status, 'utf8'),`,
+    `    TMPDIR: process.env.TMPDIR, SANDBOX: process.env.FARMSLOT_TMUX_SANDBOX,`,
+    `    TMUX: process.env.TMUX ?? null, HOME: process.env.FARMSLOT_HOME ?? null,`,
+    `    CONTEXT: process.env.NODE_TEST_CONTEXT, CACHE: process.env.NODE_COMPILE_CACHE };`,
+    // Dirty the status file: the next file of the batch must still start from an empty one.
+    `  writeFileSync(status, '{"slots":[{"id":"dirty"}]}');`,
+    `  writeFileSync(${JSON.stringify(report)} + '.${name}.json', JSON.stringify(seen));`,
+    '});',
+  ].join('\n') + '\n';
+
+test('batching starts fewer processes than one process per file, for the same verdicts', (t) => {
+  const files = Object.fromEntries(
+    ['a', 'b', 'c'].map((name) => [
+      `${name}.test.ts`,
+      "import { test } from 'node:test';\ntest('passes', () => {});\n",
+    ]),
+  );
+  const unbatched = countedRun(t, files, ['--no-batch']);
+  const batched = countedRun(t, files, []);
+  assert.equal(unbatched.result.status, 0, unbatched.out);
+  assert.equal(batched.result.status, 0, batched.out);
+  assert.match(unbatched.out, /batch_size=1 invocations=3/);
+  assert.match(batched.out, /batch_size=16 invocations=1/);
+  for (const run of [unbatched, batched])
+    assert.match(run.out, /discovered=3 assigned=3 .*parallel=3 failed=0/);
+  // The runner, then per file yarn and Node unbatched; one yarn and `node --test` parent
+  // for the batch, which starts one child per file.
+  assert.equal(unbatched.processes, 1 + 2 * 3, `unbatched started ${unbatched.processes}`);
+  assert.equal(batched.processes, 1 + 2 + 3, `batched started ${batched.processes}`);
+  assert.ok(batched.processes < unbatched.processes);
+});
+
+test('a batched file keeps its own sandbox, status file and stripped farm env', (t) => {
+  const report = path.join(REPO_ROOT, 'temp', `tsx-runner-batch-env-${process.pid}`);
+  t.after(() => {
+    for (const name of ['a', 'b']) rmSync(`${report}.${name}.json`, { force: true });
+  });
+  const run = countedRun(
+    t,
+    { 'a.test.ts': recordEnv(report, 'a'), 'b.test.ts': recordEnv(report, 'b') },
+    [],
+    { TMUX: '/no/server,1,0', FARMSLOT_HOME: '/operator/home' },
+  );
+  assert.equal(run.result.status, 0, run.out);
+  const [a, b] = ['a', 'b'].map((name) =>
+    JSON.parse(readFileSync(`${report}.${name}.json`, 'utf8')),
+  );
+  assert.equal(a.ppid, b.ppid, 'both files ran under one batch process');
+  for (const key of ['status', 'TMPDIR', 'SANDBOX']) assert.notEqual(a[key], b[key], key);
+  for (const seen of [a, b]) {
+    assert.equal(seen.statusText, '{"slots":[]}\n', 'each file starts from an empty status file');
+    assert.equal(seen.TMUX, null);
+    assert.equal(seen.HOME, null);
+    assert.equal(seen.CONTEXT, '1');
+    assert.equal(seen.CACHE, path.join(REPO_ROOT, '.cache', 'node-compile'));
+    assert.equal(existsSync(seen.TMPDIR), false, 'the run removes each file TMPDIR');
+    assert.equal(existsSync(path.dirname(path.dirname(seen.SANDBOX))), false);
+  }
+  const chosen = countedRun(t, { 'a.test.ts': recordEnv(report, 'a') }, [], {
+    NODE_COMPILE_CACHE: path.join(REPO_ROOT, 'temp', 'own-cache'),
+  });
+  assert.equal(chosen.result.status, 0, chosen.out);
+  assert.equal(
+    JSON.parse(readFileSync(`${report}.a.json`, 'utf8')).CACHE,
+    path.join(REPO_ROOT, 'temp', 'own-cache'),
+  );
+});
+
+test('a failing or leaking file in a batch is reported by name with its own exit status', (t) => {
+  const pass = "import { test } from 'node:test';\ntest('passes', () => {});\n";
+  const run = countedRun(
+    t,
+    {
+      'a-passes.test.ts': pass,
+      'b-fails.test.ts':
+        "import { test } from 'node:test';\nconsole.log('B-DIAGNOSTIC');\ntest('fails', () => { process.exitCode = 3; });\n",
+      'c-leaks.test.ts': `import { mkdtempSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\nmkdtempSync(join(tmpdir(), 'batch-leak-'));\n${pass}`,
+      'd-passes.test.ts': pass,
+    },
+    [],
+  );
+  assert.notEqual(run.result.status, 0, run.out);
+  assert.match(run.out, /batch_size=16 invocations=1/);
+  assert.match(run.out, /discovered=4 assigned=4 .*failed=2/);
+  assert.ok(run.out.includes('B-DIAGNOSTIC'), `the failing file's own output is shown\n${run.out}`);
+  assert.match(run.out, /c-leaks\.test\.ts left 1 entry in its TMPDIR: batch-leak-/);
+  const failures = run.out.slice(run.out.indexOf('[tsx-tests] failures:')).split('\n');
+  assert.ok(
+    failures.some((line) => /b-fails\.test\.ts exit=3$/.test(line)),
+    run.out,
+  );
+  assert.ok(
+    failures.some((line) => /c-leaks\.test\.ts exit=1$/.test(line)),
+    run.out,
+  );
+  assert.ok(!failures.some((line) => /-passes\.test\.ts/.test(line)), run.out);
 });

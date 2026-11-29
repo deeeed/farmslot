@@ -3,6 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { staleDists, workspacePackages } from '../build-dist-atomic.mjs';
+
+import { compileCacheEnv } from './lib/compile-cache.mjs';
 import { isMainModule, renderTimingSummary, runTimedSteps } from './lib/step-timing.mjs';
 
 /** The repository quality job and workers call this same check list. */
@@ -133,6 +136,34 @@ export function ciParitySteps(files, cwd) {
   return [...formatSteps, ...reviewPolicy, ...deterministic, ...guards];
 }
 
+/**
+ * Local-only checks that run before the parity guards. CI builds every dist/ fresh and checks
+ * release notes on the pushed diff; a local checkout has neither, so:
+ * - the branch's release notes, committed or not, against origin/main: a missing `.changes/`
+ *   fragment fails here instead of at push or in CI;
+ * - workspace packages whose dist/ was not built from their current inputs (after a merge or a
+ *   source edit) are rebuilt with build-dist-atomic, so tests and typechecks that import them do
+ *   not run against a stale or half-built dist/.
+ */
+export function localPreflightSteps(files, cwd) {
+  const steps = [];
+  if (files)
+    steps.push([
+      'branch release notes',
+      ['node', 'scripts/quality/check-workspace-changelogs.mjs', '--pr-diff', '--working-tree'],
+    ]);
+  const built = [...workspacePackages(cwd)]
+    .filter(([, { dir, pkg }]) => pkg.scripts?.build && existsSync(path.join(dir, 'dist')))
+    .map(([name]) => name);
+  const stale = staleDists(cwd, built);
+  if (stale.length > 0)
+    steps.push([
+      'refresh stale workspace dist',
+      ['node', 'scripts/build-dist-atomic.mjs', cwd, ...stale],
+    ]);
+  return steps;
+}
+
 function changedFiles(cwd) {
   const eventFile = process.env.GITHUB_EVENT_PATH;
   const event =
@@ -150,7 +181,10 @@ function changedFiles(cwd) {
 
 if (isMainModule(import.meta.url)) {
   const cwd = process.cwd();
-  const { records, failure } = runTimedSteps(ciParitySteps(changedFiles(cwd), cwd), {
+  Object.assign(process.env, compileCacheEnv());
+  const files = changedFiles(cwd);
+  const steps = [...localPreflightSteps(files, cwd), ...ciParitySteps(files, cwd)];
+  const { records, failure } = runTimedSteps(steps, {
     prefix: 'ci-local',
     spawn: spawnSync,
     cwd,
