@@ -508,26 +508,63 @@ const NO_RERUN_DECISION_PATHS = [
   'artifacts/recipe-no-rerun.json',
 ];
 
+function normalizeRemoteIdentity(raw, cwd) {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return null;
+  if (/^(?:https?|ssh|git):\/\//u.test(trimmed) || /^[^@\s]+@[^:\s]+:/u.test(trimmed)) {
+    return trimmed
+      .replace(/^git@([^:]+):/u, 'https://$1/')
+      .replace(/^ssh:\/\/git@/u, 'https://')
+      .replace(/\.git$/u, '')
+      .toLowerCase();
+  }
+  const resolved = path.resolve(cwd, trimmed);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 /**
- * HEAD of the checkout at `cwd` and its repository lineage: the root commits it descends from,
- * shared by every clone and worktree of one repository. Null outside Git.
+ * Bounded O(1) checkout metadata for `cwd`: common git dir, toplevel, optional origin URL, and HEAD.
+ * Works on shallow clones without walking commit history. Null outside Git.
  */
 function gitCheckoutIdentity(cwd) {
-  const result = spawnSync('git', ['rev-list', '--max-parents=0', 'HEAD'], {
-    cwd,
+  const rev = spawnSync(
+    'git',
+    ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel', 'HEAD'],
+    { cwd, encoding: 'utf8' },
+  );
+  if (rev.status !== 0) return null;
+  const [rawCommon, rawTop, rawHead] = rev.stdout.trim().split('\n');
+  const sha = (rawHead || '').trim().toLowerCase();
+  if (!rawCommon || !rawTop || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha)) return null;
+  const toReal = (target) => {
+    try {
+      return realpathSync(target);
+    } catch {
+      return path.resolve(target);
+    }
+  };
+  const commonDir = toReal(rawCommon);
+  const toplevel = toReal(rawTop);
+  const remote = spawnSync('git', ['config', '--get', 'remote.origin.url'], {
+    cwd: toplevel,
     encoding: 'utf8',
   });
-  if (result.status !== 0) return null;
-  const roots = result.stdout.trim().toLowerCase().split('\n').filter(Boolean);
-  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' });
-  const sha = head.status === 0 ? head.stdout.trim().toLowerCase() : '';
-  return roots.length && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha)
-    ? { roots: new Set(roots), head: sha }
-    : null;
+  const origin = remote.status === 0 ? normalizeRemoteIdentity(remote.stdout, toplevel) : null;
+  return { commonDir, toplevel, origin, head: sha };
 }
 
 function sameRepository(left, right) {
-  return [...left.roots].some((root) => right.roots.has(root));
+  if (left.commonDir === right.commonDir) return true;
+  if (left.origin && right.origin && left.origin === right.origin) return true;
+  if (left.origin && (left.origin === right.toplevel || left.origin === right.commonDir))
+    return true;
+  if (right.origin && (right.origin === left.toplevel || right.origin === left.commonDir))
+    return true;
+  return false;
 }
 
 const RUNNER_SOURCE_FIELDS = ['sourceCommit', 'sourceDirty', 'sourceRoot'];
@@ -749,7 +786,20 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
   // Any clone or worktree of the task's repository answers to the task's publication head. Only a
   // checkout of another repository answers to its own HEAD: the task records no target binding to
   // corroborate it further.
-  const observed = sourceRoot ? gitCheckoutIdentity(sourceRoot) : null;
+  let resolvedSourceRoot = null;
+  if (sourceRoot) {
+    try {
+      resolvedSourceRoot = realpathSync(sourceRoot);
+    } catch {
+      resolvedSourceRoot = path.resolve(sourceRoot);
+    }
+  }
+  const observed =
+    sourceRoot && task && resolvedSourceRoot === task.toplevel
+      ? task
+      : sourceRoot
+        ? gitCheckoutIdentity(sourceRoot)
+        : null;
   const sourceHead =
     observed && task && sameRepository(observed, task) ? taskHead : (observed?.head ?? null);
   for (const entry of shaFields) entry.headSha = entry.sourceRoot ? sourceHead : taskHead;
