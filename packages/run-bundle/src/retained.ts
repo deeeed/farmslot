@@ -457,6 +457,11 @@ export async function openRunBundleSpool(input: {
   if (paired.version !== 1 || !paired.id || paired.runsDir !== runsDir)
     throw new Error('Run bundle store pairing does not match the canonical Run store.');
   if (input.create) await mkdir(input.root, { recursive: true });
+  else if (!existsSync(input.root))
+    throw Object.assign(
+      new Error(`Run bundle spool ${input.root} does not exist yet: nothing has been spooled.`),
+      { code: 'ENOENT' },
+    );
   const root = await realpath(input.root);
   if (root === paired.root) throw new Error('Run bundle spool cannot be the paired store root.');
   const binding: RunBundleStore = { version: 1, id: paired.id, runsDir, root, tier: 'spool' };
@@ -470,7 +475,11 @@ export async function openRunBundleSpool(input: {
     }
     owner = await readFile(ownerPath, 'utf8');
   }
-  if (!owner || JSON.stringify(JSON.parse(owner)) !== JSON.stringify(binding))
+  if (!owner)
+    throw Object.assign(new Error(`Run bundle spool ${root} has no store.json yet.`), {
+      code: 'ENOENT',
+    });
+  if (JSON.stringify(JSON.parse(owner)) !== JSON.stringify(binding))
     throw new Error('Run bundle spool belongs to a different Run store.');
   return binding;
 }
@@ -3021,7 +3030,7 @@ export async function collectRunBundleGarbage(
         // A reclaimed payload cannot satisfy its old retry intent. Future explicit
         // acquisition of these bytes starts a new capture instead of a lost stage.
         for (const intent of committedIntents.get(digest) ?? []) await rm(intent);
-        manifestCache.delete(`${store.id}:${digest}`);
+        manifestCache.delete(`${store.root}:${digest}`);
         continue;
       }
     }
@@ -3647,6 +3656,7 @@ export async function flushRunBundleSpool(
         await rm(directory, { recursive: true, force: true });
         for (const record of runBundleRecordPaths(spool.root, digest))
           await rm(record, { force: true });
+        manifestCache.delete(`${spool.root}:${digest}`);
         stableStoreCharges.delete(stableChargeKey(spool));
       },
     );

@@ -327,7 +327,7 @@ async function runBundleWriteStore(run: Run): Promise<RunBundleStore> {
 }
 
 /** The spool admits against its own budget, never more than the paired store's cap. */
-async function retentionPolicyFor(store: RunBundleStore): Promise<RunBundleRetentionPolicy> {
+export async function retentionPolicyFor(store: RunBundleStore): Promise<RunBundleRetentionPolicy> {
   const policy = await retentionPolicy();
   if (store.tier !== 'spool') return policy;
   const { maxSpoolBytes } = runBundleRetentionSettings(runBundleHome());

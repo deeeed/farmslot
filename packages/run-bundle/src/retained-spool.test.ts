@@ -87,6 +87,16 @@ test('the spool shares the pairing id and refuses a missing pairing, the paired 
     bundles.openRunBundleSpool({ runsDir: f.runsDir, root: f.cold.root }),
     /cannot be the paired store root/,
   );
+  const unspooled = path.join(f.root, 'unspooled');
+  await assert.rejects(bundles.openRunBundleSpool({ runsDir: f.runsDir, root: unspooled }), {
+    code: 'ENOENT',
+    message: /does not exist yet: nothing has been spooled/,
+  });
+  await mkdir(unspooled);
+  await assert.rejects(bundles.openRunBundleSpool({ runsDir: f.runsDir, root: unspooled }), {
+    code: 'ENOENT',
+    message: /has no store\.json yet/,
+  });
   await writeFile(path.join(f.spool.root, 'store.json'), JSON.stringify({ id: 'other' }));
   await assert.rejects(
     bundles.openRunBundleSpool({ runsDir: f.runsDir, root: f.spool.root }),

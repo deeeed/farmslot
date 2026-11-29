@@ -206,6 +206,18 @@ test('run bundles spool locally while the archive volume is detached', async (t)
     return files.length;
   };
   const activeEvidence = await readAll(active.id);
+  // The engine's complete step: its capture and report readers run against the spool. No slot,
+  // so the best-effort mirror refresh is skipped as the pipeline allows; PR mutation is off.
+  const { runCompletionPipeline } = await import('./orchestrator.js');
+  const completion = await runCompletionPipeline(active.id, {
+    suppressPrMutation: true,
+    skipRetrospective: true,
+  }).then(
+    (result) => ({ ok: true, artifacts: result.artifacts.length }),
+    (error: Error) => ({ ok: false, error: `${error.name}: ${error.message}` }),
+  );
+  const completedDigest = getRun(active.id)!.artifactBundle!.bundleDigest;
+  const completionInSpool = inRoot(spoolRoot, completedDigest);
   // AC-2: run.get serves the spooled run and keeps the archived one readable.
   const activeGet = await rpcGet(active.id);
   const historicalGet = await rpcGet(historical.id);
@@ -302,6 +314,8 @@ test('run bundles spool locally while the archive volume is detached', async (t)
       ...ac1Tiers,
       acceptanceRead: activeAcceptance === active.acceptance,
       verifiedFiles: activeEvidence,
+      completion,
+      completionInSpool,
     },
     ac2: {
       activeRunGetBundle:

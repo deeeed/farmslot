@@ -45,7 +45,7 @@ import { callLLM, piModels } from '../llm/index.js';
 import { readRetainedDebriefConversation } from '../runners/debrief-context.js';
 import { commitRunTaskDebrief, getAllRuns, getRun } from '../runs/store.js';
 
-import { retentionPolicy, runBundleRootFor, runBundleStoreFor } from './retained-artifacts.js';
+import { retentionPolicyFor, runBundleRootFor, runBundleStoreFor } from './retained-artifacts.js';
 
 type TaskDebriefPreparation = Extract<ManagedTaskDebrief, { status: 'preparing' }>;
 type PreparedTaskDebrief = Exclude<ManagedTaskDebrief, TaskDebriefPreparation>;
@@ -478,7 +478,7 @@ async function settleAfterRelease(
     else record = await awaitAnswer(run, journal, request, options, context);
     const store = await runBundleStoreFor(ref);
     await assertHeavyWriteRoom(store.root);
-    await retainRunBundleDebrief(store, ref, record, await retentionPolicy(), () =>
+    await retainRunBundleDebrief(store, ref, record, await retentionPolicyFor(store), () =>
       assertSubject(getRun(run.id), journal),
     );
   }
