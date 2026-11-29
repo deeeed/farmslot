@@ -265,12 +265,22 @@ function coldOwnerPaired(owner: string, binding: string): boolean | undefined {
   const bindingInfo = statSync(binding);
   const key = [ownerInfo, bindingInfo].map((i) => `${i.ino}:${i.mtimeMs}:${i.size}`).join('/');
   if (ownerCheck?.key === key) return ownerCheck.paired;
+  const bindingJson = JSON.stringify(JSON.parse(readFileSync(binding, 'utf8')));
   let paired: boolean;
   try {
-    paired =
-      JSON.stringify(JSON.parse(readFileSync(owner, 'utf8'))) ===
-      JSON.stringify(JSON.parse(readFileSync(binding, 'utf8')));
+    paired = JSON.stringify(JSON.parse(readFileSync(owner, 'utf8'))) === bindingJson;
   } catch (error) {
+    // If the cold volume detached between statSync and readFileSync, treat it as offline.
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (
+      code === 'ENOENT' ||
+      code === 'ENXIO' ||
+      code === 'EIO' ||
+      code === 'ENOTDIR' ||
+      code === 'ESTALE'
+    ) {
+      return undefined;
+    }
     // A marker that is not JSON is not this store's pairing either.
     if (!(error instanceof SyntaxError)) throw error;
     paired = false;

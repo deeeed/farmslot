@@ -3206,6 +3206,23 @@ export async function materializeRunBundle(
       await atomicJson(intentPath, original);
       prior = JSON.stringify(original);
     }
+    if (prior && store.tier === 'spool') {
+      // A flush interrupted between renaming a retired spool bundle out of sha256 and deleting
+      // its spool intent leaves an intent naming a bundle the spool no longer holds; clear it so
+      // a later outage replaying the same capture key starts a fresh capture cleanly.
+      const existingIntent = JSON.parse(prior) as CaptureIntent;
+      if (existingIntent.bundleDigest) {
+        const destination = bundleDirectory(store, existingIntent.bundleDigest);
+        const stage = path.join(store.root, 'staging', existingIntent.bundleId);
+        if (
+          !(await readOptional(path.join(destination, 'manifest.json'))) &&
+          !(await readOptional(path.join(stage, 'manifest.json')))
+        ) {
+          await rm(intentPath, { force: true });
+          prior = undefined;
+        }
+      }
+    }
     const liveHistory = decisionHistoryFile(path.join(store.runsDir, `${run.id}.json`));
     const historyFile = existsSync(liveHistory)
       ? liveHistory
@@ -3725,18 +3742,6 @@ export async function flushRunBundleSpool(
         await syncPath(path.dirname(directory));
         for (const record of runBundleRecordPaths(spool.root, digest))
           await rm(record, { force: true });
-        // Its capture intents leave with it: a later outage replaying the same capture key starts
-        // a fresh spool capture instead of naming a bundle the spool no longer holds.
-        const intents = captureIntentsDirectory(spool);
-        for (const name of await readdir(intents).catch((error: unknown) => {
-          if (hasCode(error, 'ENOENT')) return [];
-          throw error;
-        })) {
-          if (!name.endsWith('.json')) continue;
-          const raw = await readOptional(path.join(intents, name));
-          if (raw && (JSON.parse(raw) as CaptureIntent).bundleDigest === digest)
-            await rm(path.join(intents, name), { force: true });
-        }
         manifestCache.delete(`${spool.root}:${digest}`);
         stableStoreCharges.delete(stableChargeKey(spool));
         return true;
@@ -3746,7 +3751,17 @@ export async function flushRunBundleSpool(
       result.pendingDigests.push(digest);
       continue;
     }
-    // Cleanup runs unlocked; an interrupted delete is finished by the next pass.
+    // Cleanup runs unlocked; an interrupted delete or stale spool intent is recovered on retry.
+    const intents = captureIntentsDirectory(spool);
+    for (const name of await readdir(intents).catch((error: unknown) => {
+      if (hasCode(error, 'ENOENT')) return [];
+      throw error;
+    })) {
+      if (!name.endsWith('.json')) continue;
+      const raw = await readOptional(path.join(intents, name));
+      if (raw && (JSON.parse(raw) as CaptureIntent).bundleDigest === digest)
+        await rm(path.join(intents, name), { force: true });
+    }
     await rm(trash, { recursive: true, force: true });
     await rm(stage, { recursive: true, force: true });
     result.archivedDigests.push(digest);
