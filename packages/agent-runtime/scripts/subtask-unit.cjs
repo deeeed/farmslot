@@ -1,4 +1,4 @@
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
@@ -123,91 +123,97 @@ const INDEX_LOCK_WAIT_MS = 30_000;
  * Registration reads the registry, checks ownership and replaces it, and parallel
  * reviewer lanes register children in one task directory. Unserialized, two starts
  * both succeed and the later write drops the other's unit, whose lane then cannot
- * tick or finish it. The lock is a file created exclusively beside the registry,
- * holding its owner's pid.
+ * tick or finish it.
+ *
+ * The lock is a symlink in the task directory whose target is the owner's
+ * `<pid>:<nonce>` token, so creating it and naming its owner are one atomic step
+ * and a lock never exists without an owner. It lives beside `subtasks/`, not in
+ * it, so a refused registration leaves the task directory as it was. Only the
+ * owner removes a held lock, and only when it still names its token. A lock whose
+ * owner has exited is removed by a waiter holding the separate recovery lock, so
+ * two waiters can never both clear it, and no live owner's lock is ever touched.
  */
 function withSubtaskIndexLock(taskDir, action) {
-  const lock = `${subtaskIndexPath(taskDir)}.lock`;
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const lock = path.join(taskDir, '.subtask-registry.lock');
+  const token = `${process.pid}:${randomUUID()}`;
   const deadline = Date.now() + INDEX_LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      fs.writeFileSync(lock, `${process.pid}\n`, { flag: 'wx' });
-      break;
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-    }
-    if (clearExitedLock(lock)) continue;
+  while (!tryLock(lock, token)) {
+    clearExitedLock(lock);
     if (Date.now() > deadline)
       throw new SubtaskRefusal(
-        `${SUBTASK_INDEX_REL} is locked by another mark (${lock}); retry when it finishes`,
+        `${SUBTASK_INDEX_REL} is locked by ${lockDescription(lock)}; retry when it finishes. ` +
+          `If that process has exited and the lock remains, remove ${lock} and ${lock}.recover.`,
       );
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   }
   try {
     return action();
   } finally {
-    fs.rmSync(lock, { force: true });
+    releaseLock(lock, token);
   }
 }
 
-/** The live pid a lock names, or null for a lock still being written. */
-function lockOwner(file) {
-  const pid = Number(fs.readFileSync(file, 'utf8').trim());
-  return Number.isInteger(pid) && pid > 0 ? pid : null;
-}
-
-function processRuns(pid) {
+function tryLock(lock, token) {
   try {
-    process.kill(pid, 0);
+    fs.symlinkSync(token, lock);
     return true;
   } catch (error) {
-    if (error.code === 'ESRCH') return false;
+    if (error.code === 'EEXIST') return false;
+    throw error;
+  }
+}
+
+/** The lock's owner token, or null once it is gone. A lock that is not our symlink is refused. */
+function lockToken(lock) {
+  try {
+    return fs.readlinkSync(lock);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    if (error.code === 'EINVAL')
+      throw new SubtaskRefusal(`${lock} is not a mark registry lock; remove it, then retry`);
+    throw error;
+  }
+}
+
+function releaseLock(lock, token) {
+  if (lockToken(lock) === token) fs.unlinkSync(lock);
+}
+
+function lockDescription(lock) {
+  const token = lockToken(lock);
+  return token ? `process ${token.split(':')[0]}` : 'another mark';
+}
+
+function ownerExited(token) {
+  const pid = Number(token.split(':')[0]);
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    if (error.code === 'ESRCH') return true;
     // EPERM: the pid runs under another user.
-    if (error.code === 'EPERM') return true;
+    if (error.code === 'EPERM') return false;
     throw error;
   }
 }
 
 /**
- * A `mark` killed while registering leaves its lock behind; remove it only when its
- * owner is gone. The lock is first renamed to a name of this process's own, so two
- * waiters cannot both remove it, and one renamed after a new owner took it is put back.
+ * Remove a lock left by a `mark` that exited while registering. While the recovery
+ * lock is held, nothing else may remove the registry lock, and an acquirer cannot
+ * replace it while it exists, so the token read here is still the one unlinked.
  */
 function clearExitedLock(lock) {
-  let owner;
+  const seen = lockToken(lock);
+  if (seen === null || !ownerExited(seen)) return;
+  const recovery = `${lock}.recover`;
+  const token = `${process.pid}:${randomUUID()}`;
+  if (!tryLock(recovery, token)) return;
   try {
-    owner = lockOwner(lock);
-  } catch (error) {
-    // Released since the create attempt: the next attempt can take it.
-    if (error.code === 'ENOENT') return true;
-    throw error;
+    if (lockToken(lock) === seen) fs.unlinkSync(lock);
+  } finally {
+    releaseLock(recovery, token);
   }
-  if (owner === null || processRuns(owner)) return false;
-  const claimed = `${lock}.${process.pid}`;
-  try {
-    fs.renameSync(lock, claimed);
-  } catch (error) {
-    // Another waiter cleared it first.
-    if (error.code === 'ENOENT') return true;
-    throw error;
-  }
-  // Anything but the exited owner's pid is another mark's lock, possibly mid-write.
-  if (lockOwner(claimed) !== owner) {
-    try {
-      fs.linkSync(claimed, lock);
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      throw new SubtaskRefusal(
-        `${SUBTASK_INDEX_REL} lock changed owner twice while clearing ${lock}; retry`,
-      );
-    } finally {
-      fs.rmSync(claimed, { force: true });
-    }
-    return false;
-  }
-  fs.rmSync(claimed, { force: true });
-  return true;
 }
 
 function unitById(index, id) {
@@ -673,8 +679,9 @@ function registerSubtask(taskDir, id, stepNumber, flags) {
     registeredAt: now,
   };
 
-  atomicWrite(path.join(taskDir, paths.checklist), rendered);
-  writeSubtaskIndex(taskDir, { schemaVersion: 1, units: [...index.units, unit] });
+  // The child checklist is written last: a parent step that declares it as proof
+  // (`[PROOF: subtasks/<id>.md]`) then also has its registry entry and signal, so a
+  // registration cut short can only leave a step owned by an unfinished unit.
   const parentSignal = readJson(path.join(taskDir, target.signal));
   writeSignal(path.join(taskDir, paths.signal), {
     role: 'subtask',
@@ -687,6 +694,8 @@ function registerSubtask(taskDir, id, stepNumber, flags) {
     checklistTiming: { schemaVersion: 1, source: paths.checklist, events: [] },
     timestamp: now,
   });
+  writeSubtaskIndex(taskDir, { schemaVersion: 1, units: [...index.units, unit] });
+  atomicWrite(path.join(taskDir, paths.checklist), rendered);
 
   console.log(
     `subtask ${id} registered on ${target.checklist} step ${stepNumber}: ${paths.checklist} (${childItems.length} step(s))`,

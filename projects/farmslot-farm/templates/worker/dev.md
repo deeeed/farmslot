@@ -94,7 +94,7 @@ Review here, while a finding is cheap to fix; steps 12-17 then validate and prov
   {{TASK_DIR}}/mark sub fs-review 1-12   # rows as you finish them: n or 2,4-6
   {{TASK_DIR}}/mark sub fs-review complete --mark-last --report artifacts/review.md
   ```
-  `complete --mark-last` ticks the last row and this step; `mark 11` alone is refused until the child exists. Fix every BLOCKER first.
+  `complete --mark-last` ticks the last row and this step; `mark 11` alone is refused until the child is registered, and completion requires its settled signal and `artifacts/review.md`. Fix every BLOCKER first.
 
 ### Phase 5: Validate
 

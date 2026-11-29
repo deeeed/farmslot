@@ -46,11 +46,13 @@ VALIDATION_DEPTH: full-live
 - [ ] **4. Inspect recorded validation** - read existing CI results and `artifacts/deterministic-checks/` receipts and logs. Do not execute validation. Missing evidence is a finding or marked unverified.
 - [ ] **5. Test mutation and regression review** - for each fix, decide from the diff whether its tests would fail with the production hunk reverted, and whether the changed package's default suite (not only an opt-in live script) covers it. Never run them to find out: an answer the diff cannot settle is unverified.
 - [ ] **6. Code and antipattern review** - check correctness, minimality and the `review-quality.md` antipatterns, and fill the Diff scope table the shared scope check below describes. A scope BLOCKER makes the verdict ISSUES.
-- [ ] **7. Domain review** - register the Farmslot domain review skill as this step's child, in this lane's checklist. The skill comes from the installed farm pack the slot runtime holds, never from the checkout under review; if that copy is missing, registration refuses: report the blocker.
+- [ ] **7. Domain review** - register the Farmslot domain review skill as this step's child, in this lane's checklist. The skill is the copy fixture sync installs from the farm pack, pinned here by its digest: a missing or changed copy refuses registration, so report the blocker instead of reading the checkout's own skill.
   ```bash
   cd "/nonexistent/golden-repo" || exit 1
+  skill=".sandbox/farmslot-farm/agent/fs-review-pr.md"
+  node -e 'const [file, want] = process.argv.slice(1); const got = require("crypto").createHash("sha256").update(require("fs").readFileSync(file)).digest("hex"); if (got !== want) { console.error(`${file} is sha256 ${got}, not the installed pack copy ${want}`); process.exit(1); }' "$skill" fee905382ef05b34540e5320bb133c63fc9b1254ccbbda22ee20710fc9a0b90d || exit 1
   lane="fs-domain-$(basename "REVIEW.md" .md | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-')"
-  temp/tasks/golden/review/mark sub start "$lane" --step 7 --checklist REVIEW.md --from ".sandbox/farmslot-farm/agent/fs-review-pr.md"
+  temp/tasks/golden/review/mark sub start "$lane" --step 7 --checklist REVIEW.md --from "$skill"
   ```
   Answer its rows from source, the diff and recorded evidence only, ticking them with `temp/tasks/golden/review/mark sub <id> <rows>` (the id `sub start` printed; a resumed attempt whose unit already exists continues it, see `mark sub <id> status`), then `temp/tasks/golden/review/mark sub <id> complete --mark-last`, which ticks this step. Its tables go into the feedback's `## Domain review` section.
 - [ ] **8. Recipe and evidence audit** - read supplied artifact-contract results, `artifacts/recipe-coverage.md`, the attempt `artifacts/latest-valid-recipe-run.json` selects, and supplied screenshots for the claimed UI. Check each AC is proven by an assertion that would fail without the change. Mark missing proof unverified; do not run artifact checkers or recipes.

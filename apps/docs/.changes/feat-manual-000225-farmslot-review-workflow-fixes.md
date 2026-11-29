@@ -1,1 +1,1 @@
-- Agent runtime reference: `mark sub start` serializes the child registry with `subtasks/index.json.lock`.
+- Agent runtime reference: `mark sub start` serializes the child registry with `.subtask-registry.lock` and writes the child checklist last.

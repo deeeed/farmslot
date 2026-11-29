@@ -110,7 +110,12 @@ so a merge never invalidates the receipts and evidence those steps record.
 ### Verify (steps 6-7)
 
 - [ ] **6. Changed-file CI** [DETERMINISTIC: ci.local_check] - call `{{TASK_DIR}}/mark --checklist REVIEW-FIX.md --signal REVIEW-FIX-SIGNAL.json 6`. The engine runs the frozen command and records its receipt. Read the retained failure log, fix and commit the failures, then repeat this mark. Do not select or launch tests, builds, lint or validation scripts yourself.
-- [ ] **7. Recipe re-run** [OPTIONAL: no change since the selected attempt alters behavior the recipe exercises] — list what changed since the attempt `artifacts/latest-valid-recipe-run.json` selects ran, the step-5 merge or rebase included: `git diff --name-only <its product-provenance.json git_ref>..HEAD`. Re-run the live recipe only when that range changes behavior a recipe node exercises, or a finding asked for a new node: extend `{{TASK_DIR}}/artifacts/recipe.json` and re-run it with the recipe command TASK.md names. A pure doc, comment, formatting or unit-test-only range needs no live re-run, but its new HEAD still needs a decision the artifact check accepts: write `{{TASK_DIR}}/artifacts/no-rerun.json` as `{"decision": "no-rerun", "reason": "<range>: <why no exercised behavior changed>"}`, then skip with `--skip "<same reason>"`.
+- [ ] **7. Recipe re-run** [OPTIONAL: no change since the selected attempt alters behavior the recipe exercises, and publication accepts the selected attempt at the new head] — the selected attempt is the one `artifacts/latest-valid-recipe-run.json` names. Re-run the live recipe with the recipe command TASK.md names, extending `{{TASK_DIR}}/artifacts/recipe.json` first when a finding asked for a new node, when any of these holds:
+  - the attempt has no `product-provenance.json` with a clean `git_ref` (a direct CLI run records none): the head it proved is unknown;
+  - `git diff --name-only <git_ref>..HEAD`, which includes the fix commits and the step-5 merge or rebase, changes behavior a recipe node exercises;
+  - `artifacts/evidence-manifest.json` declares after or standalone screenshots or recordings inside another `recipe-runs/` attempt: publication accepts that only when the selected attempt carries the published head.
+
+  Otherwise the range is doc, comment, formatting or unit-test-only, and the live re-run is required only when one of the cases above holds: write `{{TASK_DIR}}/artifacts/no-rerun.json` as `{"decision": "no-rerun", "reason": "<range>: <why no exercised behavior changed>"}` so the artifact check accepts the moved HEAD, then skip with `--skip "<same reason>"`.
 
 ### Update artifacts (steps 8-10)
 

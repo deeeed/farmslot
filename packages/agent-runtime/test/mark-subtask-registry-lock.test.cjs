@@ -1,8 +1,9 @@
 // `mark sub start` serializes the shared registry: parallel reviewer lanes register
 // children in one task directory, and an unserialized read-replace of
-// subtasks/index.json kept only the last writer's units.
+// subtasks/index.json kept only the last writer's units. The lock is a symlink
+// naming its owner, beside subtasks/.
 const { spawn, spawnSync } = require('node:child_process');
-const { mkdirSync } = require('node:fs');
+const { lstatSync, mkdirSync, symlinkSync } = require('node:fs');
 const test = require('node:test');
 
 const {
@@ -46,15 +47,31 @@ function startLane(dir, lane) {
   });
 }
 
-test('lanes registering at once all keep their child and can finish it', async () => {
+function lockPath(dir) {
+  return path.join(dir, '.subtask-registry.lock');
+}
+
+function lockExists(dir) {
+  try {
+    lstatSync(lockPath(dir));
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function laneTask() {
   const dir = makeTask();
   for (let lane = 0; lane < LANES; lane += 1)
     writeFileSync(path.join(dir, `REVIEW.lane-${lane}.md`), laneChecklist);
+  return dir;
+}
 
+async function startAllLanes(dir) {
   const started = await Promise.all(
     Array.from({ length: LANES }, (_, lane) => startLane(dir, lane)),
   );
-
   for (const { status, output } of started) assert.equal(status, 0, output);
   assert.deepEqual(
     index(dir)
@@ -62,22 +79,36 @@ test('lanes registering at once all keep their child and can finish it', async (
       .sort(),
     Array.from({ length: LANES }, (_, lane) => `lane-${lane}`).sort(),
   );
-  assert.equal(existsSync(path.join(dir, 'subtasks', 'index.json.lock')), false);
+  assert.equal(lockExists(dir), false);
+}
+
+test('lanes registering at once all keep their child and can finish it', async () => {
+  const dir = laneTask();
+
+  await startAllLanes(dir);
+
   for (let lane = 0; lane < LANES; lane += 1) {
     const done = mark(dir, 'sub', `lane-${lane}`, 'complete', '--mark-last');
     assert.equal(done.status, 0, done.stderr);
   }
 });
 
-test('a registry lock left by an exited mark is cleared', () => {
-  const dir = makeTask();
-  writeFileSync(path.join(dir, 'REVIEW.lane-0.md'), laneChecklist);
+test('lanes racing to clear a lock left by an exited mark all register', async () => {
+  const dir = laneTask();
   const exited = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
     encoding: 'utf8',
   });
-  const lock = path.join(dir, 'subtasks', 'index.json.lock');
-  mkdirSync(path.dirname(lock), { recursive: true });
-  writeFileSync(lock, `${exited.stdout}\n`);
+  symlinkSync(`${exited.stdout}:left-by-a-killed-mark`, lockPath(dir));
+
+  await startAllLanes(dir);
+
+  assert.equal(lockExists(dir) || existsSync(`${lockPath(dir)}.recover`), false);
+});
+
+test('a lock that is not a registry symlink is refused without touching the task', () => {
+  const dir = makeTask();
+  writeFileSync(path.join(dir, 'REVIEW.lane-0.md'), laneChecklist);
+  writeFileSync(lockPath(dir), '');
 
   const started = mark(
     dir,
@@ -92,10 +123,26 @@ test('a registry lock left by an exited mark is cleared', () => {
     childSource,
   );
 
-  assert.equal(started.status, 0, started.stderr);
-  assert.equal(existsSync(lock), false);
+  assert.notEqual(started.status, 0);
+  assert.match(started.stderr + started.stdout, /is not a mark registry lock/);
+  assert.equal(existsSync(path.join(dir, 'subtasks')), false);
+});
+
+test('a registration cut short before its checklist leaves the parent step owned', () => {
+  const dir = makeTask();
+  assert.equal(mark(dir, 'start').status, 0);
+  assert.equal(mark(dir, '1').status, 0);
+  // The child checklist is the last write; a directory in its place makes that write fail.
+  mkdirSync(path.join(dir, 'subtasks', 'review.md'), { recursive: true });
+
+  const started = mark(dir, 'sub', 'start', 'review', '--step', '2', '--from', 'skill.md');
+  const parent = mark(dir, '2');
+
+  assert.notEqual(started.status, 0);
   assert.deepEqual(
     index(dir).units.map((unit) => unit.id),
-    ['lane-0'],
+    ['review'],
   );
+  assert.notEqual(parent.status, 0);
+  assert.match(parent.stderr + parent.stdout, /owned by subtask review/);
 });

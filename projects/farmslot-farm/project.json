@@ -640,6 +640,10 @@
         "path": "artifacts/recipe.json",
         "alsoRequire": ["artifacts/recipe-coverage.md", "artifacts/evidence-manifest.json"],
         "requireRecipeCoverage": true
+      },
+      {
+        "path": "subtasks/fs-review.md",
+        "alsoRequire": ["subtasks/fs-review-SIGNAL.json", "artifacts/review.md"]
       }
     ]
   }

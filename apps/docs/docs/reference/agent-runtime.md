@@ -182,9 +182,12 @@ Ownership rules, all enforced by `mark`:
 
 - A step owns one child for the life of the task directory. Registering on a step
   that already has one, or on a checked box, is refused.
-- Registration holds `subtasks/index.json.lock` while it reads and replaces the
-  registry, so reviewer lanes registering at once keep every unit. A lock whose
-  owning process has exited is removed.
+- Registration holds `.subtask-registry.lock`, a symlink in the task directory
+  naming its owner, while it reads and replaces the registry, so reviewer lanes
+  registering at once keep every unit. A refused registration writes nothing. A
+  lock whose owner has exited is removed by one waiter holding
+  `.subtask-registry.lock.recover`. The child checklist is written after its
+  registry entry and signal, so its presence means the unit is registered.
 - While the child is unsettled, `mark N` for that step is refused with a pointer
   to the child. Settled means `complete` or `done`; a `blocked` child is terminal
   for the run yet keeps its step, so the parent still cannot mark past it.

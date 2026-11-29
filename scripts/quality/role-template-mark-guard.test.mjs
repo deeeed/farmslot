@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -84,4 +85,15 @@ test('the pack runtime copy of fs-review-pr matches the repository skill', () =>
     ),
     readFileSync(path.join(repoRoot, '.agents/skills/fs-review-pr/SKILL.md'), 'utf8'),
   );
+});
+
+test('review.md pins the fs-review-pr digest it accepts from the runtime copy', () => {
+  const digest = createHash('sha256')
+    .update(readFileSync(path.join(repoRoot, '.agents/skills/fs-review-pr/SKILL.md')))
+    .digest('hex');
+  const review = readFileSync(
+    path.join(repoRoot, 'projects/farmslot-farm/templates/worker/review.md'),
+    'utf8',
+  );
+  assert.match(review, new RegExp(`"\\$skill" ${digest} \\|\\| exit 1`));
 });
