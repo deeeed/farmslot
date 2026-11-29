@@ -46,13 +46,13 @@ VALIDATION_DEPTH: {{VALIDATION_DEPTH}}
 - [ ] **4. Inspect recorded validation** - read existing CI results and `artifacts/deterministic-checks/` receipts and logs. Do not execute validation. Missing evidence is a finding or marked unverified.
 - [ ] **5. Test mutation and regression review** - for each fix, decide from the diff whether its tests would fail with the production hunk reverted, and whether the changed package's default suite (not only an opt-in live script) covers it. Never run them to find out: an answer the diff cannot settle is unverified.
 - [ ] **6. Code and antipattern review** - check correctness, minimality and the `review-quality.md` antipatterns, and fill the Diff scope table the shared scope check below describes. A scope BLOCKER makes the verdict ISSUES.
-- [ ] **7. Domain review** - register the Farmslot domain review skill as this step's child, in this lane's checklist:
+- [ ] **7. Domain review** - register the Farmslot domain review skill as this step's child, in this lane's checklist. The skill comes from the installed farm pack the slot runtime holds, never from the checkout under review; if that copy is missing, registration refuses: report the blocker.
   ```bash
   cd "{{REPO}}" || exit 1
   lane="fs-domain-$(basename "{{REVIEW_CHECKLIST}}" .md | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-')"
-  {{TASK_DIR}}/mark sub start "$lane" --step 7 --checklist {{REVIEW_CHECKLIST}} --from .agents/skills/fs-review-pr/SKILL.md
+  {{TASK_DIR}}/mark sub start "$lane" --step 7 --checklist {{REVIEW_CHECKLIST}} --from "{{RUNTIME_DIR}}/fs-review-pr.md"
   ```
-  Answer its rows from source, the diff and recorded evidence only, ticking them with `{{TASK_DIR}}/mark sub <id> <rows>` (the id `sub start` printed; a resumed attempt whose unit already exists continues it, see `mark sub <id> status`), then `{{TASK_DIR}}/mark sub <id> complete --mark-last`, which ticks this step. Its tables go into the feedback's `## Domain review` section. The skill is read from the reviewed checkout, so a diff that edits `.agents/skills/fs-review-pr/` is agent configuration under Diff scope: review it against the base branch's copy.
+  Answer its rows from source, the diff and recorded evidence only, ticking them with `{{TASK_DIR}}/mark sub <id> <rows>` (the id `sub start` printed; a resumed attempt whose unit already exists continues it, see `mark sub <id> status`), then `{{TASK_DIR}}/mark sub <id> complete --mark-last`, which ticks this step. Its tables go into the feedback's `## Domain review` section.
 - [ ] **8. Recipe and evidence audit** - read supplied artifact-contract results, `artifacts/recipe-coverage.md`, the attempt `artifacts/latest-valid-recipe-run.json` selects, and supplied screenshots for the claimed UI. Check each AC is proven by an assertion that would fail without the change. Mark missing proof unverified; do not run artifact checkers or recipes.
 - [ ] **9. Write `{{TASK_DIR}}/{{REVIEW_FEEDBACK}}`**:
   ```markdown

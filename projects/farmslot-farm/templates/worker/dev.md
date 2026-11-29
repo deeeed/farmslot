@@ -87,14 +87,14 @@ the limitation and replacement validation here, then skip the recipe steps (6, 7
 Review here, while a finding is cheap to fix; steps 12-17 then validate and prove the reviewed code.
 
 - [ ] **10. Self-review** — read the diff against `{{review_quality_path}}` antipatterns (no inline protocol duplication or comment noise) and write `{{TASK_DIR}}/artifacts/review.md` with the `## Diff scope` table TASK.md describes. Fix each finding before step 11.
-- [ ] **11. Domain review** — register the Farmslot domain review skill as this step's child and work its rows into `artifacts/review.md`:
+- [ ] **11. Domain review** [PROOF: subtasks/fs-review.md] — register the Farmslot domain review skill as this step's child and work its rows into `artifacts/review.md`:
   ```bash
   cd {{REPO}}
   {{TASK_DIR}}/mark sub start fs-review --step 11 --from .agents/skills/fs-review-pr/SKILL.md
   {{TASK_DIR}}/mark sub fs-review 1-12   # rows as you finish them: n or 2,4-6
   {{TASK_DIR}}/mark sub fs-review complete --mark-last --report artifacts/review.md
   ```
-  `complete --mark-last` ticks the last row and this step. Fix every BLOCKER first.
+  `complete --mark-last` ticks the last row and this step; `mark 11` alone is refused until the child exists. Fix every BLOCKER first.
 
 ### Phase 5: Validate
 

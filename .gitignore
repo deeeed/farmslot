@@ -116,6 +116,7 @@ projects/farmslot-farm/fixtures/runtime/*
 !projects/farmslot-farm/fixtures/runtime/recipe-quality.md
 !projects/farmslot-farm/fixtures/runtime/review-quality.md
 !projects/farmslot-farm/fixtures/runtime/review-pack.json
+!projects/farmslot-farm/fixtures/runtime/fs-review-pr.md
 !projects/farmslot-farm/scripts/
 projects/farmslot-farm/scripts/*
 !projects/farmslot-farm/scripts/review-pack.mjs

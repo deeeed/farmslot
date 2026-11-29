@@ -73,3 +73,15 @@ for (const [rel, steps] of [
     );
   });
 }
+
+// The dev self-review reads the skill from its own checkout; reviewers read the copy the
+// installed pack syncs to the slot runtime, never the checkout under review. One rule set.
+test('the pack runtime copy of fs-review-pr matches the repository skill', () => {
+  assert.equal(
+    readFileSync(
+      path.join(repoRoot, 'projects/farmslot-farm/fixtures/runtime/fs-review-pr.md'),
+      'utf8',
+    ),
+    readFileSync(path.join(repoRoot, '.agents/skills/fs-review-pr/SKILL.md'), 'utf8'),
+  );
+});

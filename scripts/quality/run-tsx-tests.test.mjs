@@ -1165,9 +1165,11 @@ test('test files run without the operator farm paths unless a run opts in', (t) 
     OPERATOR_FARM_ENV.map((key) => [key, path.join(fixture, 'operator', key)]),
   );
   const seen = (extra) => {
+    // The parent may run with the opt-in exported: only `extra` decides it here.
+    const { [INHERIT_FARM_ENV]: _inherited, ...base } = env;
     const run = spawnSync(process.execPath, args, {
       encoding: 'utf8',
-      env: { ...env, ...operator, ...extra },
+      env: { ...base, ...operator, ...extra },
     });
     assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
     return JSON.parse(readFileSync(report, 'utf8')).FARM;

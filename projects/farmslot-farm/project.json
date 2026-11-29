@@ -136,6 +136,10 @@
         "dst": "{{runtime_dir}}/review-quality.md"
       },
       {
+        "src": "runtime/fs-review-pr.md",
+        "dst": "{{runtime_dir}}/fs-review-pr.md"
+      },
+      {
         "dst": ".sandbox/farmslot-farm/claude/CLAUDE.local.md",
         "compose": {
           "var": "FLOW_TYPE",

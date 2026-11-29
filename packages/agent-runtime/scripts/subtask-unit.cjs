@@ -116,6 +116,100 @@ function writeSubtaskIndex(taskDir, index) {
   writeIndex(subtaskIndexPath(taskDir), index);
 }
 
+/** How long a registration waits for another `mark` to release the registry. */
+const INDEX_LOCK_WAIT_MS = 30_000;
+
+/**
+ * Registration reads the registry, checks ownership and replaces it, and parallel
+ * reviewer lanes register children in one task directory. Unserialized, two starts
+ * both succeed and the later write drops the other's unit, whose lane then cannot
+ * tick or finish it. The lock is a file created exclusively beside the registry,
+ * holding its owner's pid.
+ */
+function withSubtaskIndexLock(taskDir, action) {
+  const lock = `${subtaskIndexPath(taskDir)}.lock`;
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const deadline = Date.now() + INDEX_LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      fs.writeFileSync(lock, `${process.pid}\n`, { flag: 'wx' });
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    if (clearExitedLock(lock)) continue;
+    if (Date.now() > deadline)
+      throw new SubtaskRefusal(
+        `${SUBTASK_INDEX_REL} is locked by another mark (${lock}); retry when it finishes`,
+      );
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+  try {
+    return action();
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
+
+/** The live pid a lock names, or null for a lock still being written. */
+function lockOwner(file) {
+  const pid = Number(fs.readFileSync(file, 'utf8').trim());
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
+function processRuns(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    // EPERM: the pid runs under another user.
+    if (error.code === 'EPERM') return true;
+    throw error;
+  }
+}
+
+/**
+ * A `mark` killed while registering leaves its lock behind; remove it only when its
+ * owner is gone. The lock is first renamed to a name of this process's own, so two
+ * waiters cannot both remove it, and one renamed after a new owner took it is put back.
+ */
+function clearExitedLock(lock) {
+  let owner;
+  try {
+    owner = lockOwner(lock);
+  } catch (error) {
+    // Released since the create attempt: the next attempt can take it.
+    if (error.code === 'ENOENT') return true;
+    throw error;
+  }
+  if (owner === null || processRuns(owner)) return false;
+  const claimed = `${lock}.${process.pid}`;
+  try {
+    fs.renameSync(lock, claimed);
+  } catch (error) {
+    // Another waiter cleared it first.
+    if (error.code === 'ENOENT') return true;
+    throw error;
+  }
+  // Anything but the exited owner's pid is another mark's lock, possibly mid-write.
+  if (lockOwner(claimed) !== owner) {
+    try {
+      fs.linkSync(claimed, lock);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      throw new SubtaskRefusal(
+        `${SUBTASK_INDEX_REL} lock changed owner twice while clearing ${lock}; retry`,
+      );
+    } finally {
+      fs.rmSync(claimed, { force: true });
+    }
+    return false;
+  }
+  fs.rmSync(claimed, { force: true });
+  return true;
+}
+
 function unitById(index, id) {
   return index?.units.find((unit) => unit.id === id) ?? null;
 }
@@ -482,7 +576,10 @@ function subStart(taskDir, rest) {
   );
   if (!flags.step) throw usageRefusal('sub start requires --step N');
   const stepNumber = parseStepNumber(flags.step, '--step');
+  return withSubtaskIndexLock(taskDir, () => registerSubtask(taskDir, id, stepNumber, flags));
+}
 
+function registerSubtask(taskDir, id, stepNumber, flags) {
   const target = resolveChecklistTargetWithOverrides(taskDir, {
     ...(flags.checklist ? { checklist: flags.checklist } : {}),
     ...(flags.signal ? { signal: flags.signal } : {}),

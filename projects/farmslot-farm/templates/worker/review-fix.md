@@ -110,9 +110,9 @@ so a merge never invalidates the receipts and evidence those steps record.
 ### Verify (steps 6-7)
 
 - [ ] **6. Changed-file CI** [DETERMINISTIC: ci.local_check] - call `{{TASK_DIR}}/mark --checklist REVIEW-FIX.md --signal REVIEW-FIX-SIGNAL.json 6`. The engine runs the frozen command and records its receipt. Read the retained failure log, fix and commit the failures, then repeat this mark. Do not select or launch tests, builds, lint or validation scripts yourself.
-- [ ] **7. Recipe re-run** [OPTIONAL: no fix changed behavior the recipe exercises] — re-run the live recipe only when a fix changed behavior a recipe node exercises, or a finding asked for a new node: extend `{{TASK_DIR}}/artifacts/recipe.json` and re-run it with the recipe command TASK.md names. A pure doc, comment, formatting or unit-test-only fix needs no live re-run: skip with `--skip "<files> change no exercised behavior"`.
+- [ ] **7. Recipe re-run** [OPTIONAL: no change since the selected attempt alters behavior the recipe exercises] — list what changed since the attempt `artifacts/latest-valid-recipe-run.json` selects ran, the step-5 merge or rebase included: `git diff --name-only <its product-provenance.json git_ref>..HEAD`. Re-run the live recipe only when that range changes behavior a recipe node exercises, or a finding asked for a new node: extend `{{TASK_DIR}}/artifacts/recipe.json` and re-run it with the recipe command TASK.md names. A pure doc, comment, formatting or unit-test-only range needs no live re-run, but its new HEAD still needs a decision the artifact check accepts: write `{{TASK_DIR}}/artifacts/no-rerun.json` as `{"decision": "no-rerun", "reason": "<range>: <why no exercised behavior changed>"}`, then skip with `--skip "<same reason>"`.
 
-### Update artifacts (steps 8-11)
+### Update artifacts (steps 8-10)
 
 - [ ] **8. Append to report.md** — add a "Review Fixes" section to `{{TASK_DIR}}/artifacts/report.md`:
 
@@ -126,17 +126,11 @@ so a merge never invalidates the receipts and evidence those steps record.
       validation evidence, update `{{TASK_DIR}}/artifacts/pr-description.md` to match
       (local artifact only; the pipeline owns publication).
 
-- [ ] **10. Artifact contract gate** — the checker against this checklist's frozen contract, so the skips it declares pass:
-  ```bash
-  cd {{REPO}}
-  node {{farmslot_dir}}/packages/agent-runtime/bin/farmslot-agent.mjs artifact-check {{TASK_DIR}} --contract {{TASK_DIR}}/inputs/worker-terminal-contract.REVIEW-FIX.json --terminal complete --require-recipe-coverage-if-recipe
-  ```
-  Fix any failure before signaling completion.
-
-- [ ] **11. Signal completion:**
+- [ ] **10. Signal completion** — the task's pinned `mark` runs the artifact contract for this checklist, its signal and its frozen contract (`inputs/worker-terminal-contract.REVIEW-FIX.json`) before it records completion:
   ```bash
   {{TASK_DIR}}/mark --checklist REVIEW-FIX.md --signal REVIEW-FIX-SIGNAL.json complete --mark-last
   ```
+  If it refuses, fix each reported failure and run it again.
 
 ## Recipe proof + acceptance review
 
