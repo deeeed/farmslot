@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { constants as fsConstants } from 'node:fs';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -155,3 +157,219 @@ test('Codex usage-free cancellation notifications are skipped before and inside 
   await f.write([notification('2026-01-02T00:00:01Z')]);
   await assert.rejects(f.measure, /no cumulative usage evidence/);
 });
+
+/** A native journal line as the host writes it: `info` rows, then sequenced events. */
+function journalEvent(sequence: number, at: string, event: object) {
+  return { event: { generation: 'g1', sequence, at, ...event } };
+}
+
+// Verified wire: total = input + output + cache reads; live `agy` reports zero cache writes.
+function antigravityTurn(sequence: number, at: string, input: number, cachedWriteTokens = 0) {
+  return journalEvent(sequence, at, {
+    type: 'turn.completed',
+    status: 'completed',
+    usage: {
+      tokens: {
+        inputTokens: input,
+        outputTokens: input / 10,
+        cachedReadTokens: input * 2,
+        cachedWriteTokens,
+        thoughtTokens: input / 20,
+        totalTokens: input + input / 10 + input * 2,
+      },
+      context: { used: input, size: 1048576 },
+    },
+    data: { stopReason: 'end_turn' },
+  });
+}
+
+const antigravityJournal = [
+  { info: { nativeSessionId: '', runner: 'antigravity', model: 'gemini-4-neon-high' } },
+  {
+    info: { nativeSessionId: 'conversation', runner: 'antigravity' },
+    ...journalEvent(1, '2026-01-01T00:00:00Z', {
+      type: 'session.started',
+      nativeId: 'conversation',
+      data: { model: 'gemini-4-neon-high' },
+    }),
+  },
+  antigravityTurn(2, '2026-01-01T00:05:00Z', 100_000),
+  journalEvent(3, '2026-01-02T00:10:00Z', {
+    type: 'tool.started',
+    nativeId: 'call-1',
+    tool: { name: 'read_file' },
+  }),
+  journalEvent(4, '2026-01-02T00:20:00Z', {
+    type: 'tool.started',
+    nativeId: 'call-2',
+    tool: { name: 'run_command' },
+  }),
+  antigravityTurn(5, '2026-01-02T00:30:00Z', 1_000_000),
+  // The host restates journal events on reset; the same sequence is one turn.
+  antigravityTurn(5, '2026-01-02T00:30:00Z', 1_000_000),
+  // A later relaunch confirms another model; the run's turns keep the model they ran on.
+  journalEvent(6, '2026-01-03T00:00:00Z', {
+    type: 'session.started',
+    nativeId: 'conversation',
+    data: { model: 'gemini-4-carbon-high' },
+  }),
+  antigravityTurn(7, '2026-01-03T00:05:00Z', 300_000),
+];
+
+test('Antigravity run usage counts only journal turns inside the run window, priced at the Gemini reference rate', async (t) => {
+  const f = await fixture(t, 'antigravity', antigravityJournal);
+  const output = await runSessionUsage({
+    repo: '',
+    slotId: 'fixture',
+    action: 'total',
+    forcedRunner: 'antigravity',
+    forcedPath: f.file,
+    usageWindow,
+    checklistMarks: [{ stepNumber: 1, label: '1. Read', checkedAt: '2026-01-02T00:15:00Z' }],
+  });
+  assert.doesNotMatch(output, /Unsupported runner/);
+  assert.match(output, /turns=1\nmodel=gemini-4-neon-high\n/);
+  assert.match(
+    output,
+    /input_tokens=1000000\noutput_tokens=100000\ncache_creation=0\ncache_read=2000000\nreasoning_output_tokens=50000\ntotal_tokens=3100000\n/,
+  );
+  // 1M x $3 + 100K x $15 + 2M x $0.15 per million.
+  assert.match(output, /cost_usd=4\.8000000000\n/);
+  const toolUsage = JSON.parse(
+    output
+      .split('\n')
+      .find((line) => line.startsWith('tool_usage='))!
+      .slice(11),
+  );
+  assert.equal(toolUsage.toolCalls, 2);
+  assert.deepEqual(
+    toolUsage.steps.map((step: { segment: string; toolCalls: number; totalTokens: number }) => [
+      step.segment,
+      step.toolCalls,
+      step.totalTokens,
+    ]),
+    [
+      ['before-first-mark', 1, 0],
+      ['after-last-mark', 1, 3_100_000],
+    ],
+  );
+  assert.equal(await f.measure().then((again) => again.split('\n')[4]), output.split('\n')[4]);
+});
+
+test('Antigravity session totals keep tokens of unpriced models and of unreported turns explicit', async (t) => {
+  const f = await fixture(t, 'antigravity', [
+    { info: { nativeSessionId: 'conversation', model: 'gemini-pro-orchestrator' } },
+    antigravityTurn(1, '2026-01-02T00:30:00Z', 1_000),
+  ]);
+  const total = () =>
+    runSessionUsage({
+      repo: '',
+      slotId: 'fixture',
+      action: 'total',
+      forcedRunner: 'antigravity',
+      forcedPath: f.file,
+    });
+  const unpriced = await total();
+  assert.match(unpriced, /turns=1\nmodel=gemini-pro-orchestrator\ninput_tokens=1000\n/);
+  assert.doesNotMatch(unpriced, /cost_usd=/);
+  assert.match(unpriced, /cost_reason=No reference API price for model gemini-pro-orchestrator/);
+
+  await f.write([
+    { info: { nativeSessionId: 'conversation', model: 'gemini-4-neon-preview-v2' } },
+    antigravityTurn(1, '2026-01-02T00:30:00Z', 1_000),
+  ]);
+  const unknownSuffix = await total();
+  assert.match(unknownSuffix, /model=gemini-4-neon-preview-v2\ninput_tokens=1000\n/);
+  assert.doesNotMatch(unknownSuffix, /cost_usd=/);
+  assert.match(
+    unknownSuffix,
+    /cost_reason=No reference API price for model gemini-4-neon-preview-v2/,
+  );
+
+  await f.write([antigravityJournal[0], antigravityTurn(1, '2026-01-02T00:30:00Z', 1_000, 10)]);
+  const writes = await total();
+  assert.match(writes, /cache_creation=10\n/);
+  assert.doesNotMatch(writes, /cost_usd=/);
+  assert.match(writes, /cost_reason=Antigravity cache-write token semantics are unverified/);
+
+  await f.write([
+    ...antigravityJournal.slice(0, 3),
+    journalEvent(3, '2026-01-01T00:06:00Z', { type: 'turn.completed', status: 'failed' }),
+  ]);
+  const partial = await total();
+  assert.match(partial, /turns=2\n/);
+  assert.match(partial, /input_tokens=100000\n/);
+  assert.match(partial, /cost_reason=1 of 2 turns reported no token usage/);
+
+  await f.write([
+    antigravityJournal[0],
+    journalEvent(1, '2026-01-01T00:06:00Z', { type: 'turn.completed', status: 'completed' }),
+  ]);
+  await assert.rejects(total(), /Antigravity journal records no turn usage/);
+
+  await f.write([
+    ...antigravityJournal.slice(0, 3),
+    { info: { nativeSessionId: 'another-conversation' } },
+  ]);
+  await assert.rejects(total(), /more than one conversation/);
+});
+
+test(
+  'an Antigravity receipt takes its totals, line count and step split from one journal read',
+  { timeout: 10_000 },
+  async (t) => {
+    // A FIFO yields its bytes to one reader only: if a second read attempts to open it, the
+    // watchdog opens the write end briefly so the blocked reader receives EOF and fails cleanly
+    // instead of hanging the process until node:test's outer watchdog expires.
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'antigravity-fifo-'));
+    const fifo = path.join(dir, 'host.journal');
+    const unblockFifoReader = async () => {
+      try {
+        const handle = await open(fifo, fsConstants.O_WRONLY | fsConstants.O_NONBLOCK);
+        await handle.close();
+      } catch {
+        // No reader was waiting or the FIFO was already removed.
+      }
+    };
+    t.after(async () => {
+      await unblockFifoReader();
+      await rm(dir, { recursive: true, force: true });
+    });
+    execFileSync('mkfifo', [fifo]);
+    const written = writeFile(
+      fifo,
+      antigravityJournal.map((row) => JSON.stringify(row)).join('\n') + '\n',
+    );
+    let secondReadBlocked = false;
+    const watchdog = setTimeout(() => {
+      secondReadBlocked = true;
+      void unblockFifoReader();
+    }, 3_000);
+    watchdog.unref();
+    let output: string;
+    try {
+      output = await runSessionUsage({
+        repo: '',
+        slotId: 'fixture',
+        action: 'total',
+        forcedRunner: 'antigravity',
+        forcedPath: fifo,
+        usageWindow,
+        checklistMarks: [{ stepNumber: 1, label: '1. Read', checkedAt: '2026-01-02T00:15:00Z' }],
+      });
+      await written;
+    } finally {
+      clearTimeout(watchdog);
+    }
+    assert.equal(secondReadBlocked, false, 'receipt attempted a second read of the journal');
+    assert.match(output, /Lines: {4}9\n/);
+    assert.match(output, /total_tokens=3100000\n/);
+    const line = output.split('\n').find((row) => row.startsWith('tool_usage='));
+    assert.ok(line, output);
+    const steps: Array<{ totalTokens: number }> = JSON.parse(line.slice(11)).steps;
+    assert.equal(
+      steps.reduce((sum, step) => sum + step.totalTokens, 0),
+      3_100_000,
+    );
+  },
+);

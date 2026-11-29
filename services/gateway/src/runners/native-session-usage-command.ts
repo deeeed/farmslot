@@ -213,7 +213,7 @@ async function contextFor(request) {
         const info = entry.info;
         if (info.id !== binding.sessionId || info.ownerPrincipalId !== binding.ownerPrincipalId || info.executionNodeId !== binding.executionNodeId || info.runner !== request.runner)
           throw Error('Native accounting session identity does not match its owner/node');
-        matched = { ...context, cwd: info.cwd };
+        matched = { ...context, cwd: info.cwd, journal };
       }
     }
   } finally { lines.close(); stream.destroy(); }
@@ -242,7 +242,7 @@ async function verifyConversation(file, request) {
     for await (const line of lines) {
       if (!line.trim()) continue;
       const row = record(line, 'Transcript');
-      const id = request.provider === 'codex-jsonl' ? (row.type === 'session_meta' ? row.payload?.id : undefined) : request.provider === 'pi-jsonl' ? (row.type === 'session' ? row.id : undefined) : row.sessionId;
+      const id = request.provider === 'codex-jsonl' ? (row.type === 'session_meta' ? row.payload?.id : undefined) : request.provider === 'pi-jsonl' ? (row.type === 'session' ? row.id : undefined) : request.provider === 'native-journal' ? (row.info?.nativeSessionId || undefined) : row.sessionId;
       if (typeof id === 'string') {
         if (id !== request.runnerSessionId) throw Error('Transcript conversation identity mismatch');
         return;
@@ -253,6 +253,14 @@ async function verifyConversation(file, request) {
   } finally { lines.close(); stream.destroy(); }
 }
 async function locate(request, context) {
+  if (request.provider === 'native-journal') {
+    // Turn usage lives in the owner-bound host journal whose leases contextFor verified; a recorded
+    // path cannot substitute another journal that names the same conversation.
+    if (!context.journal) throw Error('Native usage journal is unavailable');
+    const file = await realpath(context.journal);
+    await verifyConversation(file, request);
+    return file;
+  }
   if (request.sessionPath) {
     try {
       const file = await realpath(request.sessionPath);

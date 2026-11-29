@@ -376,6 +376,50 @@ export interface NativeTurnChanges {
   unavailable?: string;
 }
 
+/**
+ * Token counts a runner reported for one turn, with ACP `Usage` field names. Antigravity counts
+ * cached reads outside `inputTokens` and thought tokens inside `outputTokens`; each runner's
+ * accounting provider owns those semantics.
+ */
+export interface NativeTurnTokens {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cachedReadTokens?: number;
+  cachedWriteTokens?: number;
+  thoughtTokens?: number;
+}
+
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/** A reported token count, or undefined unless input, output and total are all counts. */
+export function nativeTurnTokens(value: unknown): NativeTurnTokens | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const report: Partial<Record<keyof NativeTurnTokens, unknown>> = value;
+  const inputTokens = tokenCount(report.inputTokens);
+  const outputTokens = tokenCount(report.outputTokens);
+  const totalTokens = tokenCount(report.totalTokens);
+  if (inputTokens === undefined || outputTokens === undefined || totalTokens === undefined)
+    return undefined;
+  const tokens: NativeTurnTokens = { inputTokens, outputTokens, totalTokens };
+  for (const key of ['cachedReadTokens', 'cachedWriteTokens', 'thoughtTokens'] as const) {
+    const count = tokenCount(report[key]);
+    if (count !== undefined) tokens[key] = count;
+  }
+  return tokens;
+}
+
+/** Usage a runner reported during a turn. Absent fields were not reported. */
+export interface NativeTurnUsage {
+  tokens?: NativeTurnTokens;
+  /** The last context-window reading (ACP `usage_update`). */
+  context?: { used: number; size: number };
+  /** The last cumulative session cost the runner reported (ACP `usage_update.cost`). */
+  cost?: { amount: number; currency: string };
+}
+
 export interface NativeSessionEvent {
   sessionId: string;
   sequence: number;
@@ -413,6 +457,8 @@ export interface NativeSessionEvent {
   status?: 'completed' | 'failed' | 'interrupted';
   /** Only a schema-bound completed provider turn may supply this value. */
   structuredResult?: NativeStructuredResult;
+  /** On `turn.completed`: what the runner reported the turn used. */
+  usage?: NativeTurnUsage;
   /** Runner-specific diagnostics; clients render normalized fields above. */
   data?: Record<string, unknown>;
 }

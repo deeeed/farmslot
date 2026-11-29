@@ -1,7 +1,7 @@
 // Minimal guards: one record shape per adapter, and the counter's segmentation. Real-transcript
 // results are in the PR, not here.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -12,6 +12,7 @@ import {
   createLiveToolUsage,
   measureToolUsage,
   mergeToolUsage,
+  readNativeJournal,
 } from './index.js';
 import { OPENAI_PRICING } from './prices.js';
 
@@ -181,6 +182,78 @@ test('native: tool.started paired by nativeId', async () => {
   ]);
   const usage = await measureToolUsage({ runner: 'native', sessionPath: file });
   assert.deepEqual(usage.toolCallsByName, { Bash: 1 });
+});
+
+test('antigravity: journal turns split per step at the Gemini reference rate', async () => {
+  const tokens = {
+    inputTokens: 1_000_000,
+    outputTokens: 100_000,
+    cachedReadTokens: 2_000_000,
+    totalTokens: 3_100_000,
+  };
+  const file = await jsonl('antigravity.journal', [
+    { info: { nativeSessionId: '', model: 'gemini-4-neon-high' } },
+    {
+      info: { nativeSessionId: 'conversation' },
+      event: {
+        type: 'session.started',
+        sequence: 1,
+        at: t(0),
+        data: { model: 'gemini-4-neon-high' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 2,
+        at: t(1),
+        nativeId: 'n1',
+        tool: { name: 'read_file' },
+      },
+    },
+    { event: { type: 'turn.completed', sequence: 3, at: t(5), usage: { tokens } } },
+    // A restated event counts once.
+    { event: { type: 'turn.completed', sequence: 3, at: t(5), usage: { tokens } } },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 4,
+        at: t(12),
+        nativeId: 'n2',
+        tool: { name: 'run_command' },
+      },
+    },
+    // A turn that reported no usage leaves its step's cost unknown.
+    { event: { type: 'turn.completed', sequence: 5, at: t(15) } },
+  ]);
+  const usage = await measureToolUsage({ runner: 'antigravity', sessionPath: file, marks });
+  assert.deepEqual(usage.toolCallsByName, { read_file: 1, run_command: 1 });
+  const [first, second] = usage.steps;
+  assert.equal(first.totalTokens, 3_100_000);
+  // $3 input + $15 output + $0.15 cache read per million tokens.
+  assert.ok(Math.abs((first.costUsd ?? 0) - (3 + 1.5 + 0.3)) < 1e-9);
+  assert.equal(second.costUsd, null);
+});
+
+test('antigravity: each journal read sees its current bytes, even at the same size and mtime', async () => {
+  const file = await jsonl('antigravity-fresh.journal', [
+    { info: { nativeSessionId: 'conversation', model: 'gemini-4-neon-high' } },
+    { event: { type: 'tool.started', sequence: 1, at: t(1), nativeId: 'a', tool: { name: 'x' } } },
+  ]);
+  const pinned = new Date('2026-01-01T00:00:00Z');
+  await utimes(file, pinned, pinned);
+  const first = await readNativeJournal(file);
+  assert.equal(first.lines, 2);
+  assert.deepEqual(
+    first.tools.map((tool) => tool.name),
+    ['x'],
+  );
+  await writeFile(file, (await readFile(file, 'utf8')).replace('"name":"x"', '"name":"y"'));
+  await utimes(file, pinned, pinned);
+  assert.deepEqual(
+    (await readNativeJournal(file)).tools.map((tool) => tool.name),
+    ['y'],
+  );
 });
 
 const marks: ChecklistMark[] = [
