@@ -24,6 +24,7 @@ import {
   type ResultPackageMetrics,
   type Run,
   type TemplateProvenance,
+  type toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 
 import { inferArtifactPurpose } from '../core/index.js';
@@ -167,6 +168,8 @@ export function computeCandidateStrategyFingerprint(input: {
   /** Omitted and blank stay out of the hash so existing default trials still match. */
   prepareProfile?: string;
   domain?: string;
+  /** Normalized Skills override request; omitted keeps default-Skills trials unchanged. */
+  skillsSource?: ReturnType<typeof toPortableSkillsSourceOverride>;
 }): string {
   const prepareProfile = input.prepareProfile?.trim() || undefined;
   const domain = input.domain?.trim() || undefined;
@@ -179,6 +182,7 @@ export function computeCandidateStrategyFingerprint(input: {
       taskProfile: input.taskProfile,
       ...(prepareProfile ? { prepareProfile } : {}),
       ...(domain ? { domain } : {}),
+      ...(input.skillsSource ? { skillsSource: input.skillsSource } : {}),
     }),
   );
 }

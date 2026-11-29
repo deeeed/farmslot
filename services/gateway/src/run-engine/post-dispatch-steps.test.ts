@@ -1838,6 +1838,81 @@ test('human-gate partial review refusal retains only unconsumed work and rebuild
   assert.deepEqual(replayedPlan, [plan[1]], 'restart must retain the net remaining reviewer');
 });
 
+test('a restart replay of a pending review rebuilds the gate package with the operator selection', async (t) => {
+  const plan: ReviewSelection[] = [{ runner: 'codex', model: null, effort: null, mode: 'cold' }];
+  const reviewPolicy = { minimumReviews: 1, requestedBy: 'human-gate' as const };
+  const held = {
+    ...makeReadyGatePackage({ selectedEvidenceKeys: [] }),
+    operatorSelectedEvidence: true as const,
+  };
+  const run = createRun({
+    flowType: 'fix-bug',
+    mode: 'autonomous',
+    project: 'example-mobile-farm',
+    ticketOrPr: 'PROJ-REPLAY-SELECTION',
+    runner: 'claude',
+    slotId: 'remote-mobile-1',
+    engineState: {
+      publishGate: {
+        packageId: held.id,
+        packageHash: held.packageHash,
+        publicationTarget: 'ready',
+        publicationStatus: 'not_published',
+        reviewPolicy,
+        // The operator's review request persisted its plan before the restart.
+        reviewSequence: plan,
+        reviewSequenceRequestedAt: '2026-11-29T00:00:00.000Z',
+      },
+    },
+  });
+  t.after(() => deleteTestRunIfPresent(run.id));
+  updateRun(run.id, {
+    decisions: [
+      {
+        id: 'held-gate',
+        type: 'engine_human_gate',
+        title: 'Publication gate',
+        description: '',
+        actions: [],
+        createdAt: held.createdAt,
+        payload: {
+          kind: 'ready',
+          prNumber: null,
+          repo: null,
+          branch: held.branch,
+          diffStat: held.diffStat,
+          workerReport: '',
+          prPackage: held,
+        },
+      },
+    ],
+  });
+  const rebuilt: Array<[string[] | undefined, boolean | undefined]> = [];
+  await executeHumanGateStep(run.id, {
+    ...restartReplayContext(),
+    prepareCompletionPackageForRun: async (_runId, options) => {
+      rebuilt.push([options?.selectedEvidenceKeys, options?.operatorSelectedEvidence]);
+      return {
+        completion: {
+          prNumber: null,
+          ciRepo: null,
+          artifactsCopied: true,
+          prCommentPosted: false,
+          prTitleUpdated: false,
+          prMarkedReady: false,
+          retrospectiveCreated: false,
+          artifacts: [],
+        },
+        prPackage: held,
+        reviewPolicy,
+        reviews: [],
+      };
+    },
+  });
+  // The package rebuilt for the replayed review keeps the operator's none, not the default.
+  assert.deepEqual(rebuilt[0], [[], true]);
+});
+
 for (const operatorRequest of [false, true]) {
   test(`at the no-verdict cap, restart re-entry ${operatorRequest ? 'still launches an unconsumed operator request' : 'presents the gate without relaunching a reviewer'}`, async (t) => {
     const plan: ReviewSelection[] = [{ runner: 'codex', model: null, effort: null, mode: 'cold' }];

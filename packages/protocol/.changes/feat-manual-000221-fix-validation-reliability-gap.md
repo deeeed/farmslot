@@ -1,0 +1,1 @@
+- `ReadyGatePrPackage.operatorSelectedEvidence` marks a package whose evidence selection the operator chose, so package rebuilds keep that selection, an empty one included.

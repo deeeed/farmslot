@@ -255,3 +255,16 @@ test('project schema accepts debrief prompt_file and ask_on_clean and rejects tr
   assert.equal(validate(project({ ask_on_clean: 'true' })), false);
   assert.equal(validate(project({ prompt_file: 'templates/debrief.md', extra: 1 })), false);
 });
+
+test('committed farmslot-farm pack validates with observability, recovery and Level-2 debrief', async () => {
+  const schema = await readProjectSchema();
+  const validate = new Ajv2020({ allErrors: true, strict: false }).compile(schema);
+  const project = JSON.parse(
+    await readFile(path.join(farmslotRoot(), 'projects', 'farmslot-farm', 'project.json'), 'utf-8'),
+  ) as Record<string, unknown>;
+
+  assert.equal(validate(project), true, JSON.stringify(validate.errors));
+  for (const key of ['monitoring', 'auto_recovery', 'evidence_prefilter', 'worker_terminal'])
+    assert.equal(typeof project[key], 'object', `farmslot-farm declares ${key}`);
+  assert.deepEqual(project.debrief, { prompt_file: 'templates/debrief.md', ask_on_clean: true });
+});

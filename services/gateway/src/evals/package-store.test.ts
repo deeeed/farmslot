@@ -397,6 +397,13 @@ test('package hashes ignore volatile source paths and capture timestamps', () =>
   assert.equal(computePackageHash(first), computePackageHash(second));
 });
 
+const SKILLS_BINDING = {
+  mode: 'path' as const,
+  resolvedSha: 'b'.repeat(40),
+  dirty: false,
+  digest: 'd'.repeat(64),
+};
+
 test('finalizeEvalResultPackageForRun hashes artifacts and updates experiment trial package hash', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'farmslot-eval-package-'));
   try {
@@ -442,6 +449,7 @@ test('finalizeEvalResultPackageForRun hashes artifacts and updates experiment tr
         },
         source: 'current-project',
         renderedAt: '2026-05-09T00:00:00.000Z',
+        skillsSourceOverride: SKILLS_BINDING,
       }),
     );
 
@@ -564,6 +572,8 @@ test('finalizeEvalResultPackageForRun hashes artifacts and updates experiment tr
     assert.equal(finalized.axes.template?.path, 'fix-bug/autonomous.mobile.md');
     assert.equal(finalized.templateProvenance?.contentHash, 'template-hash-123');
     assert.equal(finalized.templateProvenance?.templatePath, 'fix-bug/autonomous.mobile.md');
+    // The authored task's Skills binding survives final package capture.
+    assert.deepEqual(finalized.templateProvenance?.skillsSourceOverride, SKILLS_BINDING);
     assert.equal(
       finalized.templateProvenance && 'projectRepoPath' in finalized.templateProvenance,
       false,

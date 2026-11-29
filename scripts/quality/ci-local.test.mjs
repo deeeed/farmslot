@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -51,22 +52,52 @@ test('CI consumes the shared parity steps and has no second list of those guards
   }
 });
 
-test('local format excludes farm templates and frozen evidence, just like the CI guard', (t) => {
+test('a mixed PR checks every changed workspace file and honours the repository ignore file', (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'ci-format-scope-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const outside = [
-    'projects/farm/templates/worker/dev.md',
-    'docs/operations/evidence/receipt.json',
-  ];
-  const changed = 'apps/command-center/ui/changed.ts';
-  for (const file of [...outside, changed]) {
+  const repo = fileURLToPath(new URL('../..', import.meta.url));
+  writeFileSync(
+    path.join(root, '.prettierignore'),
+    readFileSync(path.join(repo, '.prettierignore'), 'utf8'),
+  );
+  const unformatted = 'export const  value={a:1}\n';
+  const files = {
+    'apps/command-center/ui/changed.ts': 'export {};\n',
+    'packages/protocol/src/changed.ts': unformatted,
+    'packages/agent-runtime/scripts/changed.mjs': unformatted,
+    // Ignored by the repository rules: farm templates and frozen evidence keep their bytes.
+    'projects/farm/templates/worker/dev.md': 'fixture',
+    'docs/operations/evidence/receipt.json': '{"a":1}',
+  };
+  for (const [file, content] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-    writeFileSync(path.join(root, file), 'fixture');
+    writeFileSync(path.join(root, file), content);
   }
-  const scoped = ciParitySteps([...outside, changed], root)[0][1];
-  assert.ok(scoped.includes(path.join(root, changed)));
-  for (const file of outside) assert.ok(!scoped.includes(path.join(root, file)));
-  assert.ok(!ciParitySteps(outside, root).some(([name]) => name === 'format'));
+  const changed = [...Object.keys(files), 'packages/protocol/src/deleted.ts'];
+  const format = ciParitySteps(changed, root).find(([name]) => name === 'format')[1];
+  assert.deepEqual(
+    format.slice(format.indexOf('--ignore-path'), format.indexOf('--ignore-path') + 2),
+    ['--ignore-path', path.join(root, '.prettierignore')],
+  );
+  for (const file of Object.keys(files)) assert.ok(format.includes(path.join(root, file)), file);
+  assert.ok(!format.includes(path.join(root, 'packages/protocol/src/deleted.ts')));
+  const check = (argv) =>
+    spawnSync(argv[0], argv.slice(1), { cwd: repo, encoding: 'utf8', timeout: 60_000 });
+
+  const failed = check(format);
+  assert.equal(failed.status, 1, failed.stderr);
+  const flagged = failed.stderr + failed.stdout;
+  assert.match(flagged, /packages\/protocol\/src\/changed\.ts/);
+  assert.match(flagged, /packages\/agent-runtime\/scripts\/changed\.mjs/);
+  assert.doesNotMatch(flagged, /projects\/farm|docs\/operations\/evidence|apps\/command-center/);
+
+  for (const file of [
+    'packages/protocol/src/changed.ts',
+    'packages/agent-runtime/scripts/changed.mjs',
+  ])
+    writeFileSync(path.join(root, file), 'export const value = { a: 1 };\n');
+  const passed = check(format);
+  assert.equal(passed.status, 0, passed.stderr + passed.stdout);
   assert.deepEqual(ciParitySteps(null, root)[0], ['format', ['yarn', 'format:check']]);
 });
 
@@ -138,4 +169,27 @@ test('offline read analysis follows its client, protocol and tooling inputs', ()
     assert.equal(selected([file]), true, file);
   }
   assert.equal(selected(null), true);
+});
+
+test('ciParitySteps excludes symlinks from explicit prettier arguments', (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ci-local-symlink-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'CLAUDE.md'), '# Guide\n');
+  symlinkSync('CLAUDE.md', path.join(dir, 'AGENTS.md'));
+  const steps = ciParitySteps(['CLAUDE.md', 'AGENTS.md'], dir);
+  assert.deepEqual(steps[0], [
+    'format',
+    [
+      'yarn',
+      '--cwd',
+      'apps/command-center',
+      'exec',
+      'prettier',
+      '--check',
+      '--ignore-unknown',
+      '--ignore-path',
+      path.join(dir, '.prettierignore'),
+      path.join(dir, 'CLAUDE.md'),
+    ],
+  ]);
 });
