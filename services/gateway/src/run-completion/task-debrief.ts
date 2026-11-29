@@ -45,7 +45,7 @@ import { callLLM, piModels } from '../llm/index.js';
 import { readRetainedDebriefConversation } from '../runners/debrief-context.js';
 import { commitRunTaskDebrief, getAllRuns, getRun } from '../runs/store.js';
 
-import { retentionPolicy, runBundleStore, runBundleStoreRoot } from './retained-artifacts.js';
+import { retentionPolicyFor, runBundleRootFor, runBundleStoreFor } from './retained-artifacts.js';
 
 type TaskDebriefPreparation = Extract<ManagedTaskDebrief, { status: 'preparing' }>;
 type PreparedTaskDebrief = Exclude<ManagedTaskDebrief, TaskDebriefPreparation>;
@@ -103,7 +103,7 @@ export function taskDebriefEvidenceBundle(
 }
 
 function readSidecar(run: Run, ref: RunArtifactBundleRef): TaskDebrief | undefined {
-  const sidecar = readRunBundleDebrief(runBundleStoreRoot(), run.id, ref.bundleDigest);
+  const sidecar = readRunBundleDebrief(runBundleRootFor(ref), run.id, ref.bundleDigest);
   if (!sidecar) return undefined;
   const record = validateTaskDebrief(JSON.parse(sidecar.bytes.toString('utf8')), undefined, {
     allowUnboundCustomPrompt: true,
@@ -216,7 +216,7 @@ async function retainedRequest(
   frozenPolicy: FrozenTaskDebriefPolicy;
 }> {
   const ref = resolveRetainedRunBundleRef(run, subject.bundle);
-  const bundle = await readRetainedRunBundle(await runBundleStore(), ref, run.id);
+  const bundle = await readRetainedRunBundle(await runBundleStoreFor(ref), ref, run.id);
   let askOnClean: boolean;
   let promptInput: TaskDebriefPromptInput | undefined;
   if (subject.frozenPolicy) {
@@ -476,8 +476,9 @@ async function settleAfterRelease(
         'Provider dispatch was uncertain after restart.',
       );
     else record = await awaitAnswer(run, journal, request, options, context);
-    await assertHeavyWriteRoom(runBundleStoreRoot());
-    await retainRunBundleDebrief(await runBundleStore(), ref, record, await retentionPolicy(), () =>
+    const store = await runBundleStoreFor(ref);
+    await assertHeavyWriteRoom(store.root);
+    await retainRunBundleDebrief(store, ref, record, await retentionPolicyFor(store), () =>
       assertSubject(getRun(run.id), journal),
     );
   }

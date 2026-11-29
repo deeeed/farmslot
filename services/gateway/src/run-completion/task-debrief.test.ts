@@ -67,16 +67,20 @@ mock.module('../core/heavy-write-room.js', {
 });
 
 const realRetained = await import('./retained-artifacts.js');
+const fixturePolicy = {
+  maxBundles: 20,
+  maxBytes: 64 * 1024 * 1024,
+  minFreeBytes: 0,
+};
 mock.module('./retained-artifacts.js', {
   namedExports: {
     ...realRetained,
     runBundleStoreRoot: () => storeRoot,
+    runBundleRootFor: () => storeRoot,
     runBundleStore: async () => bundleStore,
-    retentionPolicy: async () => ({
-      maxBundles: 20,
-      maxBytes: 64 * 1024 * 1024,
-      minFreeBytes: 0,
-    }),
+    runBundleStoreFor: async () => bundleStore,
+    retentionPolicy: async () => fixturePolicy,
+    retentionPolicyFor: async () => fixturePolicy,
   },
 });
 

@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { assertStorageVolumePresent, storageVolumeError } from './storage-volume.js';
+import {
+  assertStorageVolumePresent,
+  isSeparateStorageVolume,
+  storageVolumeError,
+} from './storage-volume.js';
 
 test('missing and recreated mount points remain unavailable, including dangling store links', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'storage-volume-'));
@@ -25,4 +29,21 @@ test('missing and recreated mount points remain unavailable, including dangling 
   assert(error);
   assert.match(error, /not mounted/);
   assert.equal(storageVolumeError(path.join(root, 'new-store'), volumes), undefined);
+});
+
+test('a store under an unmounted external volume is separate; one beside the home is not', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'storage-volume-tier-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const volumes = path.join(root, 'Volumes');
+  await mkdir(volumes);
+  const home = path.join(root, 'home', 'run-bundles');
+  assert.equal(
+    isSeparateStorageVolume(path.join(volumes, 'archive', 'store'), home, volumes),
+    true,
+  );
+  assert.equal(
+    isSeparateStorageVolume(path.join(root, 'elsewhere', 'store'), home, volumes),
+    false,
+  );
+  assert.equal(isSeparateStorageVolume(home, home, volumes), false);
 });

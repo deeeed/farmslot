@@ -22,7 +22,7 @@ import {
 } from '../core/config.js';
 import { execArgvOnSlot } from '../core/exec.js';
 import { slotFileExists, slotReadFile, slotRealpath, slotStat } from '../core/slot-io.js';
-import { retainedRunBundleRef, runBundleStore } from '../run-completion/retained-artifacts.js';
+import { retainedRunBundleRef, runBundleStoreFor } from '../run-completion/retained-artifacts.js';
 import { BlockedRunError } from '../run-engine/errors.js';
 import { getRun } from '../runs/store.js';
 import { qaEvidenceStartedAt } from '../runs/task-execution.js';
@@ -452,7 +452,7 @@ async function workerQaCompletionIO(run: Run): Promise<QaCompletionIO> {
 async function retainedQaCompletionIO(run: Run): Promise<QaCompletionIO> {
   requireProof(run.qaSource, 'the retained QA execution has no frozen source identity');
   const ref = run.output?.artifactBundle ?? retainedRunBundleRef(run);
-  const store = await runBundleStore();
+  const store = await runBundleStoreFor(ref);
   const bundle = await readRetainedRunBundle(store, ref, run.id);
   return {
     read: async (name, optional = false) => {

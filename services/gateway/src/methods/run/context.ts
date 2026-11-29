@@ -62,8 +62,13 @@ import {
 
 import { readRunRecordedEvidence } from './evidence-review.js';
 
+interface PresentedRun {
+  run: Run;
+  retainedArtifactsOffline?: string;
+}
+
 /** Serve a run to the UI with live-recipe context + lazy gate-summary backfill. */
-async function presentRun(run: Run): Promise<Run> {
+async function presentRun(run: Run): Promise<PresentedRun> {
   run = presentTaskDebriefHistory(inspectedRun(run));
   if (run.repeatReviewContext) {
     const chain = reviewChainForRun(run);
@@ -88,16 +93,35 @@ async function presentRun(run: Run): Promise<Run> {
     };
   }
   if (run.artifactBundle || run.output?.artifactBundle) {
-    const groups = await retainedRecipeRunGroups(run);
+    let groups: RecipeRunArtifactGroup[];
+    try {
+      groups = await retainedRecipeRunGroups(run);
+    } catch (error) {
+      // An archived run whose volume is unmounted keeps its record readable; only the
+      // retained evidence waits for the volume, and the result says so.
+      if (!(error instanceof GatewayMethodError && error.code === 'RUN_ARTIFACTS_OFFLINE'))
+        throw error;
+      return {
+        run: enrichDecisionsWithGateSummary({
+          ...(await attachReviewRoundBudget(run)),
+          liveRecipeContext: null,
+        }),
+        retainedArtifactsOffline: error.message,
+      };
+    }
     const selected = selectedRetainedRecipeGroup(groups);
-    return enrichDecisionsWithGateSummary({
-      ...(await attachReviewRoundBudget(run)),
-      liveRecipeContext: selected ?? null,
-    });
+    return {
+      run: enrichDecisionsWithGateSummary({
+        ...(await attachReviewRoundBudget(run)),
+        liveRecipeContext: selected ?? null,
+      }),
+    };
   }
-  return enrichDecisionsWithGateSummary(
-    attachRetainedLiveRecipeContext(await attachReviewRoundBudget(run)),
-  );
+  return {
+    run: enrichDecisionsWithGateSummary(
+      attachRetainedLiveRecipeContext(await attachReviewRoundBudget(run)),
+    ),
+  };
 }
 
 function isReviewableTerminalRun(run: Run): boolean {
@@ -127,11 +151,12 @@ export async function runGet(params: RunGetParams): Promise<RunGetResult> {
       },
     };
   const listVersion = runListVersion(run);
-  const view = await presentRun(run);
+  const { run: view, retainedArtifactsOffline } = await presentRun(run);
   return {
     run: { ...view, costAccountingRevision: readCostAccountingRevision(run, view) },
     listVersion,
     recoveryHints: runRecoveryHints(run),
+    ...(retainedArtifactsOffline ? { retainedArtifactsOffline } : {}),
   };
 }
 
@@ -189,10 +214,10 @@ export async function runForSlot(params: RunForSlotParams): Promise<RunForSlotRe
   const slot = (await loadFleetStatus(true, true)).slots.find((s) => s.slot === params.slotId);
   const boundTerminal = resolveBoundTerminalRunForSlot(slot?.currentRunId);
   if (boundTerminal) {
-    return { run: await presentRun(boundTerminal) };
+    return { run: (await presentRun(boundTerminal)).run };
   }
   const activeRun = selectActiveRunForSlot(params.slotId, active, slot?.currentRunId);
-  if (activeRun) return { run: await presentRun(activeRun) };
+  if (activeRun) return { run: (await presentRun(activeRun)).run };
   // Fall back to the most-recent reviewable run that ran on this slot so an
   // idle slot still surfaces its just-completed task's recipe panel + evidence.
   // Filter to runs that actually completed enough to be reviewable (taskFile
@@ -206,7 +231,7 @@ export async function runForSlot(params: RunForSlotParams): Promise<RunForSlotRe
     (r) => r.taskFile != null && (r.status === 'done' || r.status === 'failed'),
   );
   if (!reviewable) return { run: null };
-  return { run: await presentRun(reviewable) };
+  return { run: (await presentRun(reviewable)).run };
 }
 
 export async function runRecipeRunsForSlot(

@@ -147,7 +147,10 @@ import { initReview } from './review/orchestrator.js';
 import { roadmapRoot, setRoadmapObservationGuard } from './roadmap/store.js';
 import { watchRoadmapItems } from './roadmap/watcher.js';
 import { initRunCompletion } from './run-completion/orchestrator.js';
-import { initializeRunBundleStore } from './run-completion/retained-artifacts.js';
+import {
+  initializeRunBundleStore,
+  stopRunBundleStoreWatch,
+} from './run-completion/retained-artifacts.js';
 import {
   initRunEngine,
   rearmPublicationReviewRecoveryForRun,
@@ -296,6 +299,7 @@ async function main(): Promise<void> {
     if (isGatewayShuttingDown()) return;
     beginGatewayShutdown();
     stopIdleDevServerSweep();
+    stopRunBundleStoreWatch();
     stopUpstreamInterest();
     stopPRListCollection();
     try {

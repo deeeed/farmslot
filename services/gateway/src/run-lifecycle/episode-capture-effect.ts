@@ -5,6 +5,17 @@ import { getRun } from '../runs/store.js';
 
 import type { RunTransitionEffect, RunTransitionEffectOutcome } from './transition-router.js';
 
+/**
+ * Run end settles the run's spooled bundles. Archival runs in the background after the
+ * episode read them, so it never delays the transition; loaded on demand so transition
+ * modules do not pull in capture.
+ */
+function requestSpoolArchival(): void {
+  void import('../run-completion/retained-artifacts.js').then(({ requestRunBundleSpoolFlush }) =>
+    requestRunBundleSpoolFlush('run end'),
+  );
+}
+
 /** Why an operator completion's transition leaves the episode to its caller. */
 export const EPISODE_AFTER_CALLER_RELEASE =
   'the caller releases the slot after this transition and then captures the episode';
@@ -25,7 +36,9 @@ export function episodeCaptureEffect(deferred?: string): RunTransitionEffect {
     severity: 'advisory',
     apply: async ({ run }) => {
       if (deferred) return { status: 'skipped', detail: deferred };
-      return (await captureRunEpisode(run)) ? 'ok' : 'skipped';
+      const captured = await captureRunEpisode(run);
+      requestSpoolArchival();
+      return captured ? 'ok' : 'skipped';
     },
   };
 }
@@ -41,7 +54,9 @@ export async function captureEpisodeAfterRelease(
   const run = getRun(runId);
   if (!run) return { name: 'episode-capture', status: 'skipped', detail: 'run not found' };
   try {
-    return (await captureRunEpisode(run))
+    const captured = await captureRunEpisode(run);
+    requestSpoolArchival();
+    return captured
       ? { name: 'episode-capture', status: 'ok' }
       : { name: 'episode-capture', status: 'skipped', detail: 'the run has not ended' };
   } catch (error) {

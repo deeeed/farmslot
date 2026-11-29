@@ -19,6 +19,7 @@ import { gatewayStorageVolumeErrors, storageVolumeError } from '../core/storage-
 import { getAllNodes } from '../fleet/machine-registry.js';
 import { loadPoolConfigs, loadProjectConfigs } from '../fleet/state.js';
 import { backgroundHost, type BackgroundHostStatus } from '../host-services/background/client.js';
+import type { RunBundleSpoolStatus } from '../run-completion/retained-artifacts.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
 import { activeAdminCredentialCount } from '../security/credential-store.js';
 
@@ -287,6 +288,9 @@ async function workspaceSection(): Promise<GatewayDoctorSection> {
       return error ? [`${slot.id}: ${error}`] : [];
     }),
   ];
+  const spool = await (
+    await import('../run-completion/retained-artifacts.js')
+  ).runBundleSpoolStatus();
   return {
     id: 'workspace',
     label: 'Workspace',
@@ -320,6 +324,7 @@ async function workspaceSection(): Promise<GatewayDoctorSection> {
           ? 'Reconnect the missing volume. Do not recreate its storage folders on another disk.'
           : undefined,
       },
+      ...(spool ? [runBundleSpoolCheck(spool)] : []),
       {
         id: 'projects',
         label: 'Projects',
@@ -339,6 +344,27 @@ async function workspaceSection(): Promise<GatewayDoctorSection> {
             : undefined,
       },
     ],
+  };
+}
+
+const mib = (bytes: number) => `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+
+/** The hot run-bundle spool: pending archival, bytes against its cap, and a cold-offline notice. */
+export function runBundleSpoolCheck(spool: RunBundleSpoolStatus): GatewayDoctorCheck {
+  const full = spool.bytes >= spool.maxBytes;
+  return {
+    id: 'run-bundle-spool',
+    label: 'Run-bundle spool',
+    ok: !full && !spool.error,
+    ...(spool.coldOffline || spool.bundles ? { warn: true } : {}),
+    detail: [
+      `${spool.bundles} bundle(s) pending archive, ${mib(spool.bytes)} of ${mib(spool.maxBytes)} in ${spool.root}`,
+      ...(spool.coldOffline ? [`Cold store offline: ${spool.coldOffline}`] : []),
+      ...(spool.error ? [`Spool unreadable: ${spool.error}`] : []),
+    ].join('\n'),
+    hint: spool.coldOffline
+      ? 'Reconnect the run-bundle archive volume; settled bundles then move out of the spool.'
+      : undefined,
   };
 }
 

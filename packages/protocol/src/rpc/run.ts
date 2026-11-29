@@ -299,6 +299,8 @@ export interface RunGetResult {
   /** Version of the stored list row before presentation-only enrichment. */
   listVersion?: string;
   recoveryHints?: string[];
+  /** Set when the run's retained artifacts sit on an unmounted archive volume; the run stays readable. */
+  retainedArtifactsOffline?: string;
 }
 
 export interface RunListParams {

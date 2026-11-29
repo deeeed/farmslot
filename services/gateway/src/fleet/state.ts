@@ -1249,6 +1249,16 @@ export function startFileWatcher() {
   for (const error of storeErrors) console.error(`[storage] ${error}`);
   const storageTargets = () => [...localSlotRepos.values(), ...gatewayStorageRoots()];
   const volumesWatcher = watchStorageVolumes(storageTargets(), () => {
+    // Gateway stores do not depend on the fleet snapshot, so they are tracked before it.
+    const currentErrors = new Set(gatewayStorageVolumeErrors());
+    for (const error of currentErrors)
+      if (!storeErrors.has(error)) console.error(`[storage] ${error}`);
+    // A store volume came back: spooled run bundles can move to their cold store.
+    if ([...storeErrors].some((error) => !currentErrors.has(error)))
+      void import('../run-completion/retained-artifacts.js').then(
+        ({ requestRunBundleSpoolFlush }) => requestRunBundleSpoolFlush('storage volume returned'),
+      );
+    storeErrors = currentErrors;
     const fleet = getCachedFleet();
     if (!fleet) return;
     let changed = false;
@@ -1264,10 +1274,6 @@ export function startFileWatcher() {
       slotResources.overlayChanged(slotId);
       changed = true;
     }
-    const currentErrors = new Set(gatewayStorageVolumeErrors());
-    for (const error of currentErrors)
-      if (!storeErrors.has(error)) console.error(`[storage] ${error}`);
-    storeErrors = currentErrors;
     if (changed) for (const handler of changeHandlers) handler(fleet);
   });
   const refreshStorageBindings = () => volumesWatcher.refresh(storageTargets());

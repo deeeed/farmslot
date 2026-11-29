@@ -7,6 +7,7 @@ import test, { type TestContext } from 'node:test';
 
 import {
   DEFAULT_RUN_BUNDLE_RETENTION,
+  DEFAULT_RUN_BUNDLE_SPOOL_BYTES,
   DEFAULT_RUN_RETENTION_DAYS,
   runBundleRetentionSettings,
 } from './retained.js';
@@ -54,6 +55,7 @@ test('unchanged settled retention settings are read once and policies remain cal
 const defaults = {
   policy: DEFAULT_RUN_BUNDLE_RETENTION,
   runRetentionDays: DEFAULT_RUN_RETENTION_DAYS,
+  maxSpoolBytes: DEFAULT_RUN_BUNDLE_SPOOL_BYTES,
 };
 
 test('retention settings see edits, atomic replacement, removal and recreation immediately', (t) => {

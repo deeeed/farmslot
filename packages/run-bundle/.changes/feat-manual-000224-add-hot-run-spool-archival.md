@@ -1,0 +1,1 @@
+- Run bundles keep capturing into a local hot spool (`<home>/run-bundles-spool`, capped by `runBundleRetention.maxSpoolBytes`, default 5 GiB) when a separate-volume `storeRoot` is unmounted, and `flushRunBundleSpool` moves settled spooled bundles to the paired store after verifying pairing and every payload.
