@@ -1,1 +1,1 @@
-- Agent runtime reference: `mark sub start` serializes the child registry with `.subtask-registry.lock` and writes the child checklist last.
+- Agent runtime reference: `mark sub start` serializes the child registry, takes `--sha256`, and finishes a registration cut short.

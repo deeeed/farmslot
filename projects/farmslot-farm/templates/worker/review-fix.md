@@ -110,12 +110,11 @@ so a merge never invalidates the receipts and evidence those steps record.
 ### Verify (steps 6-7)
 
 - [ ] **6. Changed-file CI** [DETERMINISTIC: ci.local_check] - call `{{TASK_DIR}}/mark --checklist REVIEW-FIX.md --signal REVIEW-FIX-SIGNAL.json 6`. The engine runs the frozen command and records its receipt. Read the retained failure log, fix and commit the failures, then repeat this mark. Do not select or launch tests, builds, lint or validation scripts yourself.
-- [ ] **7. Recipe re-run** [OPTIONAL: no change since the selected attempt alters behavior the recipe exercises, and publication accepts the selected attempt at the new head] — the selected attempt is the one `artifacts/latest-valid-recipe-run.json` names. Re-run the live recipe with the recipe command TASK.md names, extending `{{TASK_DIR}}/artifacts/recipe.json` first when a finding asked for a new node, when any of these holds:
-  - the attempt has no `product-provenance.json` with a clean `git_ref` (a direct CLI run records none): the head it proved is unknown;
-  - `git diff --name-only <git_ref>..HEAD`, which includes the fix commits and the step-5 merge or rebase, changes behavior a recipe node exercises;
-  - `artifacts/evidence-manifest.json` declares after or standalone screenshots or recordings inside another `recipe-runs/` attempt: publication accepts that only when the selected attempt carries the published head.
-
-  Otherwise the range is doc, comment, formatting or unit-test-only, and the live re-run is required only when one of the cases above holds: write `{{TASK_DIR}}/artifacts/no-rerun.json` as `{"decision": "no-rerun", "reason": "<range>: <why no exercised behavior changed>"}` so the artifact check accepts the moved HEAD, then skip with `--skip "<same reason>"`.
+- [ ] **7. Recipe re-run** [OPTIONAL: the task has no recipe, or the live recipe re-run is not required below] — decide from the task's records, in this order:
+  1. **No recipe.** Without `{{TASK_DIR}}/artifacts/recipe.json` (the run skipped recipe proof under its own checklist), skip with `--skip "no recipe in this task"`.
+  2. **Base.** Use the `git_ref` of a clean `product-provenance.json` in the attempt `artifacts/latest-valid-recipe-run.json` selects. A direct CLI attempt records none: then use the reviewed head this fix started from, the `FARMSLOT_CI_BASE_REF` the gateway froze into step 6's command in `inputs/worker-terminal-contract.REVIEW-FIX.json`. With neither, re-run.
+  3. **Re-run** with the recipe command TASK.md names when `git diff --name-only <base>..HEAD` (the fix commits and the step-5 merge or rebase) changes behavior a recipe node exercises, when a finding asked for a new node (extend `{{TASK_DIR}}/artifacts/recipe.json` first), or when `artifacts/evidence-manifest.json` declares any screenshot or recording inside a `recipe-runs/` attempt other than the selected one. Publication accepts such media, after or before alike, only when the selected attempt carries the clean published head.
+  4. **Otherwise** the range is doc, comment, formatting or unit-test-only, and the live re-run is required only when step 3 says so. When the selected attempt has `product-provenance.json`, write `{{TASK_DIR}}/artifacts/no-rerun.json` as `{"decision": "no-rerun", "reason": "<base>..HEAD: <why no exercised behavior changed>"}` so the artifact check accepts the moved HEAD. Then skip with `--skip "<same reason>"`.
 
 ### Update artifacts (steps 8-10)
 

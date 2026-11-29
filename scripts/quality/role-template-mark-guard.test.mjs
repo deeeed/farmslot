@@ -95,5 +95,5 @@ test('review.md pins the fs-review-pr digest it accepts from the runtime copy', 
     path.join(repoRoot, 'projects/farmslot-farm/templates/worker/review.md'),
     'utf8',
   );
-  assert.match(review, new RegExp(`"\\$skill" ${digest} \\|\\| exit 1`));
+  assert.match(review, new RegExp(`--from "\\$skill" --sha256 ${digest}$`, 'm'));
 });
