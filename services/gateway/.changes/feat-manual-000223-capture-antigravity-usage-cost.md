@@ -1,0 +1,1 @@
+- Antigravity native worker and reviewer sessions now produce usage receipts from the bound host journal, scoped to the run's task leases, instead of reporting no accounting provider.

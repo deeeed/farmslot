@@ -91,7 +91,7 @@ test('native run accounting keeps the earliest conversation launch through retri
 });
 
 test('native accounting follows the recorded reviewer owner/node rather than the producing slot', async () => {
-  for (const runner of ['claude', 'codex']) {
+  for (const runner of ['claude', 'codex', 'antigravity']) {
     const result = await extractNativeAgentSessionUsage({
       vars: { ...makeVars(), machine: 'producing-node' },
       runner,
@@ -110,6 +110,10 @@ test('native accounting follows the recorded reviewer owner/node rather than the
     assert.equal(calls.at(-1)?.node, 'reviewer-node');
     assert.equal(calls.at(-1)?.owner, 'review-owner');
     assert.equal(JSON.parse(calls.at(-1)!.argv.at(-2)!)[0].runner, runner);
+    assert.equal(
+      JSON.parse(calls.at(-1)!.argv.at(-2)!)[0].provider,
+      { claude: 'claude-jsonl', codex: 'codex-jsonl', antigravity: 'native-journal' }[runner],
+    );
   }
   returnedSession = 'foreign-conversation';
   const failed = await extractNativeAgentSessionUsage({

@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   type AgentContext,
   type AgentRole,
+  nativeTurnTokens,
   primaryRoleForFlow,
   type Run,
 } from '@farmslot/protocol';
@@ -223,6 +224,89 @@ export const piSessionUsageProvider = {
   },
 } satisfies RunnerSessionUsageProvider;
 
+/**
+ * Antigravity's transcript is its native session journal: each `turn.completed` carries the turn's
+ * own ACP usage. Thought tokens are inside output, so they are not added again.
+ *
+ * This incremental fold does not drop an event the host restates under the same generation and
+ * sequence; receipts come from the node program, whose journal reader does. No caller folds a
+ * native journal today (native transport skips budget sampling and warm pins); one that starts
+ * to must carry the same dedup first.
+ */
+function antigravityJournalPath(
+  explicitPath?: string | null,
+  nativeSession?: { sessionId?: string | null; stateDirectory?: string | null } | null,
+): string | null {
+  if (explicitPath) return explicitPath;
+  if (nativeSession?.stateDirectory && nativeSession?.sessionId) {
+    return path.resolve(
+      nativeSession.stateDirectory,
+      '../../..',
+      'sessions',
+      `${nativeSession.sessionId}.journal`,
+    );
+  }
+  return null;
+}
+
+export const antigravitySessionUsageProvider = {
+  id: 'native-journal',
+  restatesSessionTotals: false,
+  async recoverSessions(run: Run): Promise<RecoveredUsageSession[]> {
+    const sessions = new Map<string, RecoveredUsageSession>();
+    const primary = primaryRoleForFlow(run.flowType);
+    const add = (contextId: string, id?: string | null, file?: string | null) => {
+      if (id && file) sessions.set(id, { contextId, runnerSessionId: id, runnerSessionPath: file });
+    };
+    add(primary, run.metrics.runnerSessionId, run.metrics.runnerSessionPath);
+    for (const { context } of workerUsageScope(run, 'antigravity').contexts) {
+      add(
+        context.id,
+        context.runnerSessionId,
+        antigravityJournalPath(context.runnerSessionPath, context.nativeSession),
+      );
+    }
+    const roles = new Set([primary, 'primary', 'worker', 'review-fix', 'ci-fix']);
+    for (const row of run.sessionUsage ?? []) {
+      if (
+        row.runner !== 'antigravity' ||
+        row.kind === 'helper' ||
+        ![row.role, ...(row.roles ?? [])].some((role) => role && roles.has(role))
+      )
+        continue;
+      if (row.runnerSessionId && !sessions.has(row.runnerSessionId))
+        add(row.contextIds?.[0] ?? primary, row.runnerSessionId, row.runnerSessionPath);
+    }
+    return [...sessions.values()];
+  },
+  applyRecord(state, record) {
+    const event = record.event;
+    if (
+      !event ||
+      typeof event !== 'object' ||
+      !('type' in event) ||
+      event.type !== 'turn.completed'
+    )
+      return state;
+    const usage =
+      'usage' in event && event.usage && typeof event.usage === 'object' ? event.usage : {};
+    const tokens = 'tokens' in usage ? nativeTurnTokens(usage.tokens) : undefined;
+    return {
+      ...state,
+      turns: state.turns + 1,
+      ...(tokens
+        ? {
+            inputTokens: state.inputTokens + tokens.inputTokens,
+            outputTokens: state.outputTokens + tokens.outputTokens,
+            cacheCreation: state.cacheCreation + (tokens.cachedWriteTokens ?? 0),
+            cacheRead: state.cacheRead + (tokens.cachedReadTokens ?? 0),
+            totalTokens: state.totalTokens + tokens.totalTokens,
+          }
+        : {}),
+    };
+  },
+} satisfies RunnerSessionUsageProvider;
+
 /** One pure accounting catalog for runner controls and offline maintenance. */
 export const runnerSessionUsageProviders: ReadonlyMap<string, RunnerSessionUsageProvider> = new Map<
   string,
@@ -231,4 +315,5 @@ export const runnerSessionUsageProviders: ReadonlyMap<string, RunnerSessionUsage
   ['claude', claudeSessionUsageProvider],
   ['codex', codexSessionUsageProvider],
   ['pi', piSessionUsageProvider],
+  ['antigravity', antigravitySessionUsageProvider],
 ]);

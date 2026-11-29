@@ -1,0 +1,1 @@
+- Session usage supports `antigravity` from its native journal, including run-window scoping, cache reads and writes, thought tokens, totals and tool calls.

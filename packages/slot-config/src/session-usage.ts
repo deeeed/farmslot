@@ -20,13 +20,19 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  antigravityToolUsageStream,
   type ChecklistMark,
   CLAUDE_PRICING,
+  countToolUsage,
   measureToolUsage,
+  type NativeJournal,
   OPENAI_PRICING,
   openaiCostUsd,
+  readNativeJournal,
   toolUsageAdapter,
+  type ToolUsageStream,
 } from '@farmslot/agent-runtime/tool-usage';
+import { geminiReferenceCostUsd } from '@farmslot/protocol';
 
 import {
   isLiteLlmPriceField,
@@ -1195,7 +1201,81 @@ async function summarizeCursor(filePath: string): Promise<SessionTotals> {
   return totals;
 }
 
+// ─── Antigravity summarizer ───────────────────────────────────────────────────
+
+/**
+ * Antigravity's native journal records each turn's ACP usage on `turn.completed`: uncached input,
+ * output with thought tokens inside it, cache reads beside input, cache writes (unverified, so
+ * unpriced) and the total of input, output and cache reads.
+ * A run window counts the turns that completed inside it.
+ */
+async function summarizeAntigravity(
+  filePath: string,
+  window?: ParsedSessionUsageWindow,
+): Promise<SessionTotals> {
+  return summarizeAntigravityJournal(await readNativeJournal(filePath), window);
+}
+
+function summarizeAntigravityJournal(
+  journal: NativeJournal,
+  window?: ParsedSessionUsageWindow,
+): SessionTotals {
+  if (journal.conversations.length > 1)
+    throw new Error('Antigravity journal binds more than one conversation');
+  const totals = emptyTotals();
+  if (journal.model) totals.model = journal.model;
+  let cost: number | null = 0;
+  let unpriced: string | undefined;
+  let unreported = 0;
+  for (const turn of journal.turns) {
+    if (window) {
+      const at = turn.at ? Date.parse(turn.at) : NaN;
+      if (!Number.isFinite(at)) throw new Error('Run usage requires timestamped journal turns');
+      if (!inUsageWindow(at, window)) continue;
+    }
+    totals.turns += 1;
+    // The model in force for this run's turns, not one confirmed after the window.
+    if (turn.model) totals.model = turn.model;
+    const tokens = turn.tokens;
+    if (!tokens) {
+      unreported += 1;
+      continue;
+    }
+    totals.input_tokens += tokens.inputTokens;
+    totals.output_tokens += tokens.outputTokens;
+    totals.cache_read += tokens.cachedReadTokens ?? 0;
+    totals.cache_creation += tokens.cachedWriteTokens ?? 0;
+    totals.reasoning_output_tokens += tokens.thoughtTokens ?? 0;
+    totals.total_tokens += tokens.totalTokens;
+    const turnCost =
+      turn.model && turn.at ? geminiReferenceCostUsd(turn.model, tokens, turn.at) : null;
+    if (turnCost !== null) cost = cost === null ? null : cost + turnCost;
+    else if (tokens.totalTokens > 0) {
+      cost = null;
+      unpriced =
+        (tokens.cachedWriteTokens ?? 0) > 0
+          ? 'Antigravity cache-write token semantics are unverified'
+          : `No reference API price for model ${turn.model ?? 'unknown'}`;
+    }
+  }
+  if (totals.turns > 0 && unreported === totals.turns)
+    throw new Error('ERROR: Antigravity journal records no turn usage');
+  totals.cost_usd = unreported ? null : cost;
+  if (totals.cost_usd === null)
+    totals.cost_reason = unreported
+      ? `${unreported} of ${totals.turns} turns reported no token usage`
+      : unpriced;
+  return totals;
+}
+
 // ─── Runner dispatch ──────────────────────────────────────────────────────────
+
+function parseUsageWindow(window: SessionUsageWindow): ParsedSessionUsageWindow {
+  return {
+    startedAt: Date.parse(window.startedAt),
+    completedAt: window.completedAt === undefined ? undefined : Date.parse(window.completedAt),
+  };
+}
 
 async function summarize(
   runner: string,
@@ -1206,16 +1286,12 @@ async function summarize(
   window?: SessionUsageWindow,
   liteLlmRoute?: LiteLlmRoutePrices,
 ): Promise<SessionTotals> {
-  const parsed = window
-    ? {
-        startedAt: Date.parse(window.startedAt),
-        completedAt: window.completedAt === undefined ? undefined : Date.parse(window.completedAt),
-      }
-    : undefined;
+  const parsed = window && parseUsageWindow(window);
   if (runner === 'claude') return summarizeClaude(sessionPath, parsed);
   if (runner === 'codex') return summarizeCodex(sessionPath, parsed);
   if (runner === 'pi')
     return summarizePi(sessionPath, environment, liteLlmPrices, parsed, liteLlmRoute);
+  if (runner === 'antigravity') return summarizeAntigravity(sessionPath, parsed);
   if (window) throw new Error('Runner has no run-window accounting provider');
   if (runner === 'grok') return summarizeGrok(sessionPath, home);
   if (runner === 'cursor') return summarizeCursor(sessionPath);
@@ -1707,16 +1783,22 @@ async function toolUsageLines(
   home: string,
   window: SessionUsageWindow | undefined,
   marks: ChecklistMark[] | undefined,
+  snapshot?: ToolUsageStream,
 ): Promise<string[]> {
   if (!toolUsageAdapter(runner)) return [];
   try {
-    const usage = await measureToolUsage({
-      runner,
-      sessionPath: sessionFile,
-      marks,
-      home,
-      window: window ? { startedAt: window.startedAt, completedAt: window.completedAt } : undefined,
-    });
+    const toolWindow = window
+      ? { startedAt: window.startedAt, completedAt: window.completedAt }
+      : undefined;
+    const usage = snapshot
+      ? countToolUsage(snapshot, marks ?? [], toolWindow)
+      : await measureToolUsage({
+          runner,
+          sessionPath: sessionFile,
+          marks,
+          home,
+          window: toolWindow,
+        });
     return [`tool_usage=${JSON.stringify(usage)}`];
   } catch (error) {
     // Token totals above are complete without tool counts; the receipt names the gap instead.
@@ -1854,23 +1936,35 @@ export async function runSessionUsage(params: {
             Date.parse(window.completedAt) < Date.parse(window.startedAt))))
     )
       throw new Error('Invalid run usage window');
-    const current = await summarize(
-      runner,
-      sessionFile,
-      home,
-      environment,
-      params.liteLlmPrices,
-      window,
-      params.liteLlmRoute,
-    );
-    const lines = await sessionLineCount(sessionFile);
+    // One native journal snapshot supplies the totals, line count and step split, so a turn
+    // appended while the receipt is assembled cannot reach only some of them.
+    const journal = runner === 'antigravity' ? await readNativeJournal(sessionFile) : undefined;
+    const current = journal
+      ? summarizeAntigravityJournal(journal, window && parseUsageWindow(window))
+      : await summarize(
+          runner,
+          sessionFile,
+          home,
+          environment,
+          params.liteLlmPrices,
+          window,
+          params.liteLlmRoute,
+        );
+    const lines = journal ? journal.lines : await sessionLineCount(sessionFile);
     const header = [`Session:  ${name}`, `Runner:   ${runner}`, `Lines:    ${lines}`, `---`];
     return (
       [
         ...header,
         ...(window ? [`usage_window=${JSON.stringify(window)}`] : []),
         ...formatTotals(current),
-        ...(await toolUsageLines(runner, sessionFile, home, window, params.checklistMarks)),
+        ...(await toolUsageLines(
+          runner,
+          sessionFile,
+          home,
+          window,
+          params.checklistMarks,
+          journal && antigravityToolUsageStream(journal),
+        )),
       ].join('\n') + '\n'
     );
   }
