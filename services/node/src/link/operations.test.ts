@@ -28,10 +28,13 @@ test('typed process accepts exact argv and refuses shell-string and widening fie
     maxOutputBytes: 1024,
   };
   assert.deepEqual(parseNodeLinkOperation(command('process.run', input)).input, input);
+  const maxAllowed = { ...input, maxOutputBytes: 64 * 1024 * 1024 };
+  assert.deepEqual(parseNodeLinkOperation(command('process.run', maxAllowed)).input, maxAllowed);
   for (const invalid of [
     { ...input, cmd: 'unrestricted shell' },
     { ...input, argv: [] },
     { ...input, timeoutMs: Infinity },
+    { ...input, maxOutputBytes: 64 * 1024 * 1024 + 1 },
     { ...input, model: 'unrelated' },
   ])
     assert.throws(() => parseNodeLinkOperation(command('process.run', invalid)), {
