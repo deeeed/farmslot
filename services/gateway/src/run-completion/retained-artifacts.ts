@@ -51,6 +51,7 @@ import {
   readRunBundleAvailability,
   reserveRunBundleMetadata,
   resolveRetainedRunBundleRef as localBundleRef,
+  type RetainedRunBundleSnapshot,
   runBundleAdmissionUsage,
   RunBundleCapacityError,
   runBundleHousekeepingPaths,
@@ -59,7 +60,6 @@ import {
   runBundleRetentionSettings,
   type RunBundleSpoolFlushResult,
   runBundleSpoolUsage,
-  type RetainedRunBundleSnapshot,
   type RunBundleStore,
   withRunBundleStoreLock,
 } from '@farmslot/run-bundle';
