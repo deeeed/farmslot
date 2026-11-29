@@ -1,1 +1,0 @@
-- An unmounted run-bundle archive volume no longer blocks runs: captures, review, completion and `run.get` use the local hot spool, archived runs stay readable with an offline notice, settled bundles archive at run end, hourly and on remount, and `farmslot doctor` reports the spool.

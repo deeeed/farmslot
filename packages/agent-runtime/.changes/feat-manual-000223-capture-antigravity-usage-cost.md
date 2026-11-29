@@ -1,1 +1,0 @@
-- ACP sessions journal each turn's reported token usage and the latest context-window reading on `turn.completed`; the Antigravity tool-usage adapter splits those tokens and their Gemini reference cost per checklist step.

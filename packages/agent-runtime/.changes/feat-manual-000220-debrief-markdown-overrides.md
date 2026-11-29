@@ -1,1 +1,0 @@
-- Freeze optional `debriefPromptFile` (fail-closed relative `.md`) and `debriefAskOnClean` frontmatter fields on execution-template snapshots.
