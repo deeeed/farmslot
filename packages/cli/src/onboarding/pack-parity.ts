@@ -173,10 +173,18 @@ export interface PackSourceInputs {
 }
 
 /** The authority's persisted selection: current locks keyed by context, and its pins. */
+interface AuthorityResolutionSummary {
+  status?: string;
+  commit?: string;
+  generation?: number;
+  error?: string;
+}
+
 interface AuthoritySelection {
   locks: Record<string, SourceLock>;
   pins: SourcePin[];
   pinRevision: number;
+  records: Record<string, { resolution?: AuthorityResolutionSummary }>;
 }
 
 function readAuthoritySelection(stateRoot: string): AuthoritySelection | undefined {
@@ -193,6 +201,7 @@ function readAuthoritySelection(stateRoot: string): AuthoritySelection | undefin
     locks: Record<string, SourceLock>;
     pins: Record<string, SourcePin>;
     pinRevision: number;
+    records: Record<string, { resolution?: AuthorityResolutionSummary }>;
   }>;
   if (state.schemaVersion !== 1 || !state.locks || typeof state.locks !== 'object')
     throw new Error(`Unsupported source authority state in ${stateRoot}`);
@@ -200,6 +209,7 @@ function readAuthoritySelection(stateRoot: string): AuthoritySelection | undefin
     locks: state.locks,
     pins: Object.values(state.pins ?? {}),
     pinRevision: state.pinRevision ?? 0,
+    records: state.records && typeof state.records === 'object' ? state.records : {},
   };
 }
 
@@ -225,7 +235,27 @@ function currentPackLock(
     selection.pins,
     selection.pinRevision,
   );
-  return change ? `the gateway's lock is out of date (${change})` : lock;
+  if (change) return `the gateway's lock is out of date (${change})`;
+  const currentResolution = selection.records[binding.sourceId]?.resolution;
+  if (currentResolution) {
+    if (
+      currentResolution.error ||
+      (currentResolution.status &&
+        currentResolution.status !== 'resolved' &&
+        currentResolution.status !== 'ready')
+    ) {
+      return `the gateway's current resolution for ${binding.sourceId} is not ready (${currentResolution.error ?? currentResolution.status})`;
+    }
+    const lockedEntry = lock.entries.find((entry) => entry.sourceId === binding.sourceId);
+    if (
+      currentResolution.commit &&
+      lockedEntry?.commit &&
+      currentResolution.commit !== lockedEntry.commit
+    ) {
+      return `the gateway's lock is behind the authority's resolved commit for ${binding.sourceId}`;
+    }
+  }
+  return lock;
 }
 
 function reportCheck(report: PackParityReport, where?: string): DoctorCheck {
@@ -255,12 +285,10 @@ async function sourceBoundParity(
   reports: PackParityReport[],
 ): Promise<Record<string, SourceEntryRef>> {
   let configuration: SourceConfiguration | undefined;
-  let selection: AuthoritySelection | undefined;
   try {
     configuration = readSourceConfiguration(sources.configFile);
-    selection = configuration ? readAuthoritySelection(sources.stateRoot) : undefined;
   } catch (error) {
-    // Advisory: an unreadable declaration or authority state is reported, local packs still scan.
+    // Advisory: an unreadable declaration is reported, local packs still scan.
     const message = error instanceof Error ? error.message : String(error);
     checks.push({
       name: 'sources',
@@ -271,6 +299,20 @@ async function sourceBoundParity(
     return {};
   }
   if (!configuration) return {};
+  let selection: AuthoritySelection | undefined;
+  try {
+    selection = readAuthoritySelection(sources.stateRoot);
+  } catch (error) {
+    // Preserve declared bindings so local shadow directories are never evaluated as source-bound packs.
+    const message = error instanceof Error ? error.message : String(error);
+    checks.push({
+      name: 'sources',
+      ok: true,
+      warn: true,
+      detail: `cannot read source authority: ${message}`,
+    });
+    return configuration.packs;
+  }
   const bound = Object.entries(configuration.packs).sort(([a], [b]) => a.localeCompare(b));
   const locks = new Map(
     bound.map(([project, binding]) => [
