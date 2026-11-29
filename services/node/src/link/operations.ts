@@ -97,7 +97,7 @@ export function parseNodeLinkProcess(value: unknown): NodeLinkProcessInput {
     !path.isAbsolute(value.cwd) ||
     value.cwd.includes('\0') ||
     !integer(value.timeoutMs, 24 * 60 * 60 * 1000, 1) ||
-    !integer(value.maxOutputBytes, 32 * 1024 * 1024, 1) ||
+    !integer(value.maxOutputBytes, 64 * 1024 * 1024, 1) ||
     (value.closeoutTimeoutMs !== undefined && !integer(value.closeoutTimeoutMs, 60_000, 1)) ||
     (value.environment !== undefined &&
       value.environment !== 'service' &&

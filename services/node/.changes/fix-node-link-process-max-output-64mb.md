@@ -1,0 +1,1 @@
+- Allow `process.run` over `node-link` to request up to `64 MiB` `maxOutputBytes`, matching `parked-work` prepare commands (`maxBuffer: 64 MiB`).
