@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -169,4 +169,27 @@ test('offline read analysis follows its client, protocol and tooling inputs', ()
     assert.equal(selected([file]), true, file);
   }
   assert.equal(selected(null), true);
+});
+
+test('ciParitySteps excludes symlinks from explicit prettier arguments', (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ci-local-symlink-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'CLAUDE.md'), '# Guide\n');
+  symlinkSync('CLAUDE.md', path.join(dir, 'AGENTS.md'));
+  const steps = ciParitySteps(['CLAUDE.md', 'AGENTS.md'], dir);
+  assert.deepEqual(steps[0], [
+    'format',
+    [
+      'yarn',
+      '--cwd',
+      'apps/command-center',
+      'exec',
+      'prettier',
+      '--check',
+      '--ignore-unknown',
+      '--ignore-path',
+      path.join(dir, '.prettierignore'),
+      path.join(dir, 'CLAUDE.md'),
+    ],
+  ]);
 });

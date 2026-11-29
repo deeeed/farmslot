@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { isMainModule, renderTimingSummary, runTimedSteps } from './lib/step-timing.mjs';
@@ -52,7 +52,9 @@ export const CI_PARITY_STEPS = [
 
 /** Check every changed file in every workspace against the repository ignore rules. */
 export function ciParitySteps(files, cwd) {
-  const formatFiles = files?.filter((file) => existsSync(path.join(cwd, file)));
+  const formatFiles = files?.filter((file) =>
+    lstatSync(path.join(cwd, file), { throwIfNoEntry: false })?.isFile(),
+  );
   const format = formatFiles?.length
     ? [
         'yarn',
