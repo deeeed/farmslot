@@ -799,6 +799,19 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
         { sourceCommit: headSha, sourceDirty: true },
         [/summary\.json records sourceDirty=true at sourceCommit=[0-9a-f]{40}/],
       ],
+      // The runner writes the same observation into both documents.
+      'invocation records provenance the summary lost': [
+        {},
+        [/summary\.json sourceCommit, sourceDirty differ from .*recipe-invocation\.json/],
+        undefined,
+        { sourceCommit: headSha, sourceDirty: false },
+      ],
+      'summary provenance without an invocation': [
+        { sourceCommit: headSha, sourceDirty: false },
+        [/summary\.json sourceCommit, sourceDirty, sourceRoot differ from/],
+        undefined,
+        null,
+      ],
       'dirty at HEAD with a no-rerun decision': [
         { sourceCommit: headSha, sourceDirty: true },
         [],
@@ -809,9 +822,13 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       ],
     };
     const summaryProvenanceDirs = Object.entries(summaryProvenanceCases).map(
-      ([name, [summary, expected, noRerunFile]], index) => [
+      ([name, [summary, expected, noRerunFile, invocation = summary]], index) => [
         name,
-        makeGuardCase(`summary-provenance-${index}`, { summary, noRerunFile }),
+        makeGuardCase(`summary-provenance-${index}`, {
+          summary,
+          noRerunFile,
+          ...(invocation ? { invocation } : {}),
+        }),
         expected,
       ],
     );
@@ -981,6 +998,9 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
     // A worktree of the task's own repository answers to the task's publication head.
     const staleWorktree = path.join(outsideRepo, 'stale-worktree');
     targetGit(['worktree', 'add', '--quiet', '--detach', staleWorktree, 'HEAD']);
+    // An independent clone has its own Git directory but the same repository lineage.
+    const staleClone = path.join(outsideRepo, 'stale-clone');
+    targetGit(['clone', '--quiet', targetRepo, staleClone]);
     targetGit([
       '-c',
       'user.name=Test',
@@ -1004,6 +1024,16 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
     );
     assert.equal(worktreeStale.length, 2, worktreeStale.join('\n'));
     for (const issue of worktreeStale)
+      assert.match(issue, new RegExp(`does not match current HEAD ${advancedSha}`));
+    const cloneStale = evaluateArtifactContractGuards(
+      boundCase(
+        'clone-stale',
+        { sourceCommit: targetSha, sourceDirty: false, sourceRoot: staleClone },
+        { repo: targetRepo, provenance: { schemaVersion: 1, git_ref: targetSha, dirty: false } },
+      ),
+    );
+    assert.equal(cloneStale.length, 2, cloneStale.join('\n'));
+    for (const issue of cloneStale)
       assert.match(issue, new RegExp(`does not match current HEAD ${advancedSha}`));
 
     // End-to-end CLI verification through both delegated entrypoints in parallel.

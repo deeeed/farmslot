@@ -225,6 +225,12 @@ test('required runtime parameters are left to the run; names and the document ar
   );
   assert.match(typo!.message, /\{\{params\.notificaton_id\}\} names no parameter declared/u);
   assert.deepEqual(others, []);
+  // Without paramsSchema a recipe accepts no parameters, so any reference fails every run.
+  const schemaFree = await recipe(root, 'schema-free', {
+    show: { action: 'command', cmd: 'echo {{params.name}}' },
+  });
+  const [unaccepted] = errors(await lintRecipe({ recipePath: schemaFree }));
+  assert.match(unaccepted!.message, /\{\{params\.name\}\} names no parameter declared/u);
   document.workflow.nodes.show.cmd = 'echo {{params.notification_id}}';
   document.workflow.nodes.show.next = 'missing';
   await writeFile(file, JSON.stringify(document));

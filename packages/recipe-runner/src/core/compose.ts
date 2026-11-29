@@ -96,12 +96,13 @@ function assertDeclaredParams(
   params: Record<string, unknown>,
   nodeId: string,
 ): void {
-  const schema = isRecord(document.paramsSchema) ? document.paramsSchema : {};
-  // An open schema accepts any name at run time.
-  if (schema.additionalProperties !== false) return;
+  // As in validateRecipeParams, a recipe without paramsSchema accepts no parameters, and only a
+  // schema that sets additionalProperties: false closes the set of names.
+  const schema = isRecord(document.paramsSchema) ? document.paramsSchema : undefined;
+  if (schema && schema.additionalProperties !== false) return;
   const declared = new Set([
     ...Object.keys(params),
-    ...(isRecord(schema.properties) ? Object.keys(schema.properties) : []),
+    ...(schema && isRecord(schema.properties) ? Object.keys(schema.properties) : []),
   ]);
   const check = (item: unknown): void => {
     if (typeof item === 'string')

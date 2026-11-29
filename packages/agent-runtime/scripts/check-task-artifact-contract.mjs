@@ -508,20 +508,29 @@ const NO_RERUN_DECISION_PATHS = [
   'artifacts/recipe-no-rerun.json',
 ];
 
-/** The repository (common Git directory) and HEAD of the checkout at `cwd`; null outside Git. */
+/**
+ * HEAD of the checkout at `cwd` and its repository lineage: the root commits it descends from,
+ * shared by every clone and worktree of one repository. Null outside Git.
+ */
 function gitCheckoutIdentity(cwd) {
-  const result = spawnSync(
-    'git',
-    ['rev-parse', '--path-format=absolute', '--git-common-dir', 'HEAD'],
-    { cwd, encoding: 'utf8' },
-  );
+  const result = spawnSync('git', ['rev-list', '--max-parents=0', 'HEAD'], {
+    cwd,
+    encoding: 'utf8',
+  });
   if (result.status !== 0) return null;
-  const [commonDir, head] = result.stdout.trim().split('\n');
-  const sha = head?.trim().toLowerCase() ?? '';
-  return commonDir && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha)
-    ? { commonDir, head: sha }
+  const roots = result.stdout.trim().toLowerCase().split('\n').filter(Boolean);
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' });
+  const sha = head.status === 0 ? head.stdout.trim().toLowerCase() : '';
+  return roots.length && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha)
+    ? { roots: new Set(roots), head: sha }
     : null;
 }
+
+function sameRepository(left, right) {
+  return [...left.roots].some((root) => right.roots.has(root));
+}
+
+const RUNNER_SOURCE_FIELDS = ['sourceCommit', 'sourceDirty', 'sourceRoot'];
 
 const AFFIRMATIVE_NO_RERUN_DECISIONS = new Set([
   'no-rerun',
@@ -675,21 +684,35 @@ function runnerSourceSha(packageRoot) {
   const summaryRel = `${packageRoot}/summary.json`;
   if (!fileExists(summaryRel)) return [];
   const summary = readJsonArtifact(summaryRel, 'recipe-run/summary.json');
-  if (!isRecord(summary) || typeof summary.sourceCommit !== 'string') return [];
-  const recordedSha = summary.sourceCommit.toLowerCase();
-  if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(recordedSha)) return [];
-  // The runner writes one observation into both documents; a summary that differs was edited.
+  if (!isRecord(summary)) return [];
+  // The runner writes one observation into both documents. Both omitting it is a legacy or
+  // non-Git attempt; any other difference means one of them was edited or lost.
   const invocationRel = `${packageRoot}/recipe-invocation.json`;
   const invocation = fileExists(invocationRel)
     ? readJsonArtifact(invocationRel, 'recipe-run/recipe-invocation.json')
     : undefined;
-  const differs = ['sourceCommit', 'sourceDirty', 'sourceRoot'].filter(
-    (field) => isRecord(invocation) && invocation[field] !== summary[field],
+  const invocationFields = isRecord(invocation) ? invocation : {};
+  const recorded = RUNNER_SOURCE_FIELDS.some(
+    (field) => field in summary || field in invocationFields,
   );
-  if (differs.length > 0)
+  if (!recorded) return [];
+  const differs = RUNNER_SOURCE_FIELDS.filter(
+    (field) => !isRecord(invocation) || invocation[field] !== summary[field],
+  );
+  if (differs.length > 0) {
     issues.push(
       `evidence provenance: ${summaryRel} ${differs.join(', ')} differ from ${invocationRel}; both come from one runner observation, so re-run the recipe.`,
     );
+    return [];
+  }
+  const recordedSha =
+    typeof summary.sourceCommit === 'string' ? summary.sourceCommit.toLowerCase() : '';
+  if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(recordedSha)) {
+    issues.push(
+      `evidence provenance: ${summaryRel} records source fields without a valid sourceCommit; re-run the recipe.`,
+    );
+    return [];
+  }
   // The checkout the runner observed, relative to the attempt.
   const sourceRoot =
     typeof summary.sourceRoot === 'string'
@@ -723,11 +746,12 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
       : undefined;
   const task = gitCheckoutIdentity(taskDir);
   const taskHead = override ?? task?.head ?? null;
-  // A checkout of the task's own repository (any worktree) answers to the task's publication head;
-  // only a separate repository, bound as the run's target, answers to its own HEAD.
+  // Any clone or worktree of the task's repository answers to the task's publication head. Only a
+  // checkout of another repository answers to its own HEAD: the task records no target binding to
+  // corroborate it further.
   const observed = sourceRoot ? gitCheckoutIdentity(sourceRoot) : null;
   const sourceHead =
-    observed && task && observed.commonDir === task.commonDir ? taskHead : (observed?.head ?? null);
+    observed && task && sameRepository(observed, task) ? taskHead : (observed?.head ?? null);
   for (const entry of shaFields) entry.headSha = entry.sourceRoot ? sourceHead : taskHead;
   // A recorded checkout that no longer resolves cannot bind the attempt to any head.
   const unreadable = shaFields.filter((entry) => entry.sourceRoot && !entry.headSha);
