@@ -61,7 +61,9 @@ export function geminiReferenceRates(model: string, at: string): GeminiReference
 
 /**
  * API-equivalent cost of one turn's tokens, counted as Antigravity reports them: cached reads
- * outside input, thought tokens inside output. Null when the model has no reference rate.
+ * outside input, thought tokens inside output. Null when the model has no reference rate, and
+ * when the turn reports cache writes: `agy` has only ever reported zero, so whether writes sit
+ * inside input or beside it is unverified and neither guess is billed.
  */
 export function geminiReferenceCostUsd(
   model: string,
@@ -69,9 +71,9 @@ export function geminiReferenceCostUsd(
   at: string,
 ): number | null {
   const rates = geminiReferenceRates(model, at);
-  if (!rates) return null;
+  if (!rates || (tokens.cachedWriteTokens ?? 0) > 0) return null;
   return (
-    ((tokens.inputTokens + (tokens.cachedWriteTokens ?? 0)) * rates.input +
+    (tokens.inputTokens * rates.input +
       tokens.outputTokens * rates.output +
       (tokens.cachedReadTokens ?? 0) * rates.cacheRead) /
     1_000_000

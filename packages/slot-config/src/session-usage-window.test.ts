@@ -161,7 +161,8 @@ function journalEvent(sequence: number, at: string, event: object) {
   return { event: { generation: 'g1', sequence, at, ...event } };
 }
 
-function antigravityTurn(sequence: number, at: string, input: number) {
+// Verified wire: total = input + output + cache reads; live `agy` reports zero cache writes.
+function antigravityTurn(sequence: number, at: string, input: number, cachedWriteTokens = 0) {
   return journalEvent(sequence, at, {
     type: 'turn.completed',
     status: 'completed',
@@ -170,9 +171,9 @@ function antigravityTurn(sequence: number, at: string, input: number) {
         inputTokens: input,
         outputTokens: input / 10,
         cachedReadTokens: input * 2,
-        cachedWriteTokens: input / 100,
+        cachedWriteTokens,
         thoughtTokens: input / 20,
-        totalTokens: input + input / 10 + input * 2 + input / 100,
+        totalTokens: input + input / 10 + input * 2,
       },
       context: { used: input, size: 1048576 },
     },
@@ -228,10 +229,10 @@ test('Antigravity run usage counts only journal turns inside the run window, pri
   assert.match(output, /turns=1\nmodel=gemini-4-neon-high\n/);
   assert.match(
     output,
-    /input_tokens=1000000\noutput_tokens=100000\ncache_creation=10000\ncache_read=2000000\nreasoning_output_tokens=50000\ntotal_tokens=3110000\n/,
+    /input_tokens=1000000\noutput_tokens=100000\ncache_creation=0\ncache_read=2000000\nreasoning_output_tokens=50000\ntotal_tokens=3100000\n/,
   );
-  // (1M + 10K cache writes) x $3 + 100K x $15 + 2M x $0.15 per million.
-  assert.match(output, /cost_usd=4\.8300000000\n/);
+  // 1M x $3 + 100K x $15 + 2M x $0.15 per million.
+  assert.match(output, /cost_usd=4\.8000000000\n/);
   const toolUsage = JSON.parse(
     output
       .split('\n')
@@ -247,7 +248,7 @@ test('Antigravity run usage counts only journal turns inside the run window, pri
     ]),
     [
       ['before-first-mark', 1, 0],
-      ['after-last-mark', 1, 3_110_000],
+      ['after-last-mark', 1, 3_100_000],
     ],
   );
   assert.equal(await f.measure().then((again) => again.split('\n')[4]), output.split('\n')[4]);
@@ -270,6 +271,12 @@ test('Antigravity session totals keep tokens of unpriced models and of unreporte
   assert.match(unpriced, /turns=1\nmodel=gemini-pro-orchestrator\ninput_tokens=1000\n/);
   assert.doesNotMatch(unpriced, /cost_usd=/);
   assert.match(unpriced, /cost_reason=No reference API price for model gemini-pro-orchestrator/);
+
+  await f.write([antigravityJournal[0], antigravityTurn(1, '2026-01-02T00:30:00Z', 1_000, 10)]);
+  const writes = await total();
+  assert.match(writes, /cache_creation=10\n/);
+  assert.doesNotMatch(writes, /cost_usd=/);
+  assert.match(writes, /cost_reason=Antigravity cache-write token semantics are unverified/);
 
   await f.write([
     ...antigravityJournal.slice(0, 3),

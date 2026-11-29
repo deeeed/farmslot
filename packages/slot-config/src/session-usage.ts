@@ -1201,7 +1201,8 @@ async function summarizeCursor(filePath: string): Promise<SessionTotals> {
 
 /**
  * Antigravity's native journal records each turn's ACP usage on `turn.completed`: uncached input,
- * output with thought tokens inside it, cache reads and writes beside input, and their total.
+ * output with thought tokens inside it, cache reads beside input, cache writes (unverified, so
+ * unpriced) and the total of input, output and cache reads.
  * A run window counts the turns that completed inside it.
  */
 async function summarizeAntigravity(
@@ -1241,7 +1242,10 @@ async function summarizeAntigravity(
     if (turnCost !== null) cost = cost === null ? null : cost + turnCost;
     else if (tokens.totalTokens > 0) {
       cost = null;
-      unpriced = `No reference API price for model ${turn.model ?? 'unknown'}`;
+      unpriced =
+        (tokens.cachedWriteTokens ?? 0) > 0
+          ? 'Antigravity cache-write token semantics are unverified'
+          : `No reference API price for model ${turn.model ?? 'unknown'}`;
     }
   }
   if (totals.turns > 0 && unreported === totals.turns)

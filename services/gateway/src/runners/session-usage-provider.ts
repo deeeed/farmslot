@@ -227,6 +227,11 @@ export const piSessionUsageProvider = {
 /**
  * Antigravity's transcript is its native session journal: each `turn.completed` carries the turn's
  * own ACP usage. Thought tokens are inside output, so they are not added again.
+ *
+ * This incremental fold does not drop an event the host restates under the same generation and
+ * sequence; receipts come from the node program, whose journal reader does. No caller folds a
+ * native journal today (native transport skips budget sampling and warm pins); one that starts
+ * to must carry the same dedup first.
  */
 export const antigravitySessionUsageProvider = {
   id: 'native-journal',
