@@ -1,1 +1,0 @@
-- Add `MachineDispatchPolicy` (`PoolConfig.dispatch`, `SlotStatus.machineDispatch`) for per-machine dispatch priority and run caps.

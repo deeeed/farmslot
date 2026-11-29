@@ -6,6 +6,12 @@ All notable changes to `@farmslot/recipe-runner` (published as `@farmslot/recipe
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.52.7 - 2026-11-29
+
+- Record the target checkout at the start of each run as `sourceCommit`, `sourceDirty` (tracked changes) and `sourceRoot` (the project root, relative to the attempt) in `recipe-invocation.json` and `summary.json`, with at most one Git process per run. Non-Git targets keep the previous shape.
+- `recipe validate` and lint now reject a supplied action manifest whose JSON value is `null` or `false` instead of validating without a manifest.
+- Command nodes receive `RECIPE_ARTIFACTS_DIR`, the absolute attempt directory. `index_artifacts` indexes files written there in place, accepts absolute paths inside the project or the attempt, and still refuses paths that resolve outside both.
+
 ## 0.52.6 - 2026-11-29
 
 - mm-harness 0.96.47 consumes the recipe-runner 0.52.5 cohort: recipe-runner 0.52.5, Recipe CLI 0.35.35, agent-runtime 0.51.2, adapter-sdk 0.31.4, adapter-web 0.19.35, adapter-rn 0.31.37, adapter-node 0.8.36, protocol 0.92.1 (one copy of each). `ui.wait_for` on a busy page reports its own timeout instead of a raw CDP timeout.

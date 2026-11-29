@@ -6,6 +6,10 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.92.5 - 2026-11-29
+
+- Add `MachineDispatchPolicy` (`PoolConfig.dispatch`, `SlotStatus.machineDispatch`) for per-machine dispatch priority and run caps.
+
 ## 0.92.4 - 2026-11-29
 
 - `ReadyGatePrPackage.operatorSelectedEvidence` marks a package whose evidence selection the operator chose, so package rebuilds keep that selection, an empty one included.

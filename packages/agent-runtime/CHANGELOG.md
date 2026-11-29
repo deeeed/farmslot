@@ -4,6 +4,14 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.51.5 - 2026-11-29
+
+- `mark sub start` serializes the shared `subtasks/index.json` registry, so reviewer lanes registering children in one task directory at once keep every unit. The lock is a directory beside `subtasks/` whose every step is one atomic rename or unlink, so a refused registration writes nothing and a `mark` killed at any point never leaves it held.
+- `mark sub start --sha256 <hex>` refuses a source whose text, read once and rendered, has another digest.
+- The child checklist is written after its registry entry and signal; the same start finishes a registration cut short before it.
+- A declared `[PROOF:]` path written within the millisecond of its step's mark is current, not newer than the claim, so a child completion that ticks its last row and then its parent step passes completion.
+- `artifact-check` binds the selected recipe attempt through the runner-recorded `summary.json` `sourceCommit`/`sourceDirty`, together with `product-provenance.json` from the same attempt. Any clone or worktree of the task's repository (sharing its root commit) is compared with the task's HEAD; a checkout of another repository named by `sourceRoot` is compared with its own HEAD. Source fields missing from either `summary.json` or `recipe-invocation.json`, or differing between them, are refused; attempts where both omit them keep the old behavior. An attempt recorded at a different commit, or with uncommitted tracked changes, is stale unless an explicit no-rerun decision is recorded. No hand-written clean-HEAD node is needed.
+
 ## 0.51.4 - 2026-11-29
 
 - Add the Antigravity ACP native adapter, structured account probe (`session/list`), model confirmation, and workspace trust configuration for workers and Copilot sessions.

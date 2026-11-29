@@ -6,6 +6,12 @@ All notable changes to `@farmslot/gateway` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.39.16 - 2026-11-29
+
+- Update Farmslot Farm review-template fixtures and deflake clean-run worker debrief broadcast assertions.
+- Automatic slot selection and PR-affinity reuse fill machines by `dispatch_priority`, and a machine at its `max_concurrent_runs` cap is skipped and rechecked at the claim write; explicit pins bypass the cap.
+- Orphan reconciliation resets a held slot whose run has no record left once a fresh census finds its checkout quiet, and logs a `slot.stale-hold-reclaimed` record for each reclaimed hold. Cancelled replay holds stay on-demand only.
+
 ## 0.39.15 - 2026-11-29
 
 - Publication gate: a package that inherits an empty evidence selection, or enters the gate with no prior package, now selects its proof captures by default, so approval is no longer blocked with "visual evidence is required but none is selected". An evidence selection the operator sends is kept as sent. An operator's empty selection stays empty when the package is rebuilt (the gate's automatic refresh, a review rebuild including a restart replay of a pending review) and when new captures arrive; new captures still join a non-empty selection.
