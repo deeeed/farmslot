@@ -2428,6 +2428,54 @@ test('build-dist-atomic publishes one build at a time and refuses an older build
   assert.deepEqual(f.leftovers(), []);
 });
 
+test('build-dist-atomic immediately reclaims a dead-owner publish lock and never evicts a live paused owner', async (t) => {
+  const f = atomicFixture(t);
+  const { inputHash, publishBuild, workspacePackages, PUBLISH_LOCK, PUBLISH_LOCK_OWNER } =
+    atomicModule;
+  f.write('packages/a/src/index.ts', 'export const a = 1;\n');
+  await f.build('@fixture/a');
+  const hash = inputHash(f.root, '@fixture/a', workspacePackages(f.root));
+
+  // 1. Dead-PID lock (from a killed builder) is reclaimed immediately without waiting 120s.
+  const lockDir = path.join(f.dir, PUBLISH_LOCK);
+  fs.mkdirSync(lockDir);
+  fs.writeFileSync(
+    path.join(lockDir, PUBLISH_LOCK_OWNER),
+    JSON.stringify({ pid: 999_999_999, token: 'dead-owner' }) + '\n',
+  );
+  f.write('packages/a/.dist-build-recovered/BUILT', 'recovered');
+  await publishBuild(f.root, '@fixture/a', f.dir, '.dist-build-recovered', hash, () => {});
+  assert.equal(f.built(), 'recovered');
+  assert.deepEqual(f.leftovers(), []);
+
+  // 2. Live-PID lock older than 2 hours is NEVER pruned or evicted; contenders wait until released.
+  fs.mkdirSync(lockDir);
+  const liveOwner = path.join(lockDir, PUBLISH_LOCK_OWNER);
+  fs.writeFileSync(
+    liveOwner,
+    JSON.stringify({ pid: process.pid, token: 'live-paused-owner' }) + '\n',
+  );
+  const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  fs.utimesSync(lockDir, twoHoursAgo, twoHoursAgo);
+  f.write('packages/a/.dist-build-after-live/BUILT', 'after-live');
+  let done = false;
+  const pending = publishBuild(
+    f.root,
+    '@fixture/a',
+    f.dir,
+    '.dist-build-after-live',
+    hash,
+    () => {},
+  ).then(() => (done = true));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(done, false, 'live paused owner lock must not be evicted regardless of age');
+  assert.equal(fs.existsSync(liveOwner), true);
+  fs.rmSync(lockDir, { recursive: true, force: true });
+  await pending;
+  assert.equal(f.built(), 'after-live');
+  assert.deepEqual(f.leftovers(), []);
+});
+
 test('build-dist-atomic builds the dependencies a package compiles against, chained or not', async (t) => {
   const f = atomicFixture(t);
   // d depends on a without chaining its build, as handoff does with protocol.

@@ -455,10 +455,17 @@ function privateDirectories(source) {
  */
 function envAssignments(source, key) {
   const found = [];
-  for (const match of source.matchAll(
-    new RegExp(`process\\.env(?:\\.${key}|\\[['"]${key}['"]\\])\\s*=(?!=)([^;]+);`, 'g'),
-  ))
+  const keyRef = `process\\.env(?:\\.${key}(?![\\w$])|\\[\\s*['"]${key}['"]\\s*\\])`;
+  for (const match of source.matchAll(new RegExp(`${keyRef}\\s*=(?!=)([^;]+);`, 'g')))
     found.push({ index: match.index, value: match[1] });
+  // Reject compound/logical assignments (??=, ||=, &&=, +=, etc.) and delete on farm env keys:
+  // envAssignments cannot prove containment after a conditional write or an invalidating delete.
+  for (const match of source.matchAll(
+    new RegExp(`${keyRef}\\s*(?:\\?\\?=|\\|\\|=|&&=|[+\\-*/%&|^]=|<<=|>>=|>>>=|\\*\\*=)`, 'g'),
+  ))
+    found.push({ index: match.index, value: '<unsupported-write>' });
+  for (const match of source.matchAll(new RegExp(`\\bdelete\\s+${keyRef}`, 'g')))
+    found.push({ index: match.index, value: '<deleted>' });
   for (const block of source.matchAll(
     /Object\.assign\(\s*process\.env\s*,\s*\{([\s\S]*?)\}\s*\)/g,
   )) {
@@ -806,6 +813,26 @@ test('the mkdtemp isolation check refuses every way a suite can still reach shar
       "const repo = path.resolve(tmp, '..', '..');",
       'process.env.FARMSLOT_ROOT = repo;',
       "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(repo, '.farm-status.json');",
+      load,
+    ],
+    'the pool directory is conditionally assigned with ??=': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'process.env.FARMSLOT_POOL_DIR ??= sharedPool;',
+      load,
+    ],
+    'the pool directory is conditionally assigned with ||=': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      "process.env['FARMSLOT_POOL_DIR'] ||= sharedPool;",
+      load,
+    ],
+    'the farm root is deleted before the first gateway import': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'delete process.env.FARMSLOT_ROOT;',
+      load,
+    ],
+    'the status file env is deleted via bracket access': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      "delete process.env['FARMSLOT_TEST_STATUS_FILE'];",
       load,
     ],
   };
