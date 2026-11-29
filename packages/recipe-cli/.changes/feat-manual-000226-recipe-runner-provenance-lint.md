@@ -1,0 +1,1 @@
+- Add `lint <recipe>`: checks schema and action-manifest validity, `proofTargets` claims against the registered criteria of `--task-dir` (with the exact registered and supplied text), and command-node shell quoting, including split `node -e` payloads. Nothing in the recipe runs.

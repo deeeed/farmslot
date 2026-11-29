@@ -34,6 +34,12 @@ export {
   type ResolvedDiscoveryLibrary,
   resolveDiscoveryLibraries,
 } from './libraries.js';
+export {
+  formatRecipeLintResult,
+  lintRecipe,
+  type RecipeLintOptions,
+  registerLintCommand,
+} from './lint.js';
 export { searchIndex } from './search.js';
 export type * from './types.js';
 export { DISCOVERY_SCHEMA_VERSION } from './types.js';

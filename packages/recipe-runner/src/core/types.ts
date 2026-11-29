@@ -4,6 +4,7 @@ import type {
   RecipeArtifactManifestEntry,
   RecipeClaimDeclaration,
   RecipeClaimLedger,
+  RecipeEvidenceCaptureBinding,
   RecipeExecutionApproval,
   RecipeExecutionCapability,
   RecipeExecutionPlan,
@@ -444,7 +445,10 @@ export interface TraceWriter {
   write(): Promise<string>;
 }
 
-export interface SummaryDocument {
+/** Checkout the engine observed for a run; absent when the target is not a Git checkout. */
+export type RecipeRunSource = Pick<RecipeEvidenceCaptureBinding, 'sourceCommit' | 'sourceDirty'>;
+
+export interface SummaryDocument extends RecipeRunSource {
   flow?: RecipeFlowUpdate;
   hud?: RecipeHudUnavailable;
   recipeRunId?: string;

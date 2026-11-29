@@ -1,0 +1,1 @@
+- `artifact-check` binds the selected recipe attempt through the runner-recorded `summary.json` `sourceCommit`/`sourceDirty`: an attempt recorded at a different commit, or with uncommitted tracked changes, is stale unless an explicit no-rerun decision is recorded. No hand-written clean-HEAD node is needed.

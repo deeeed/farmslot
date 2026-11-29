@@ -125,8 +125,9 @@ import {
 } from '../src/harness/run-engine.js';
 
 const DEFAULT_HOST = harnessHost();
-// Child processes one stubbed call may start: the checkout's provenance reads through git.
-const CALL_PROCESS_BUDGET = 7;
+// Child processes one stubbed call may start: the checkout's provenance reads through git, plus
+// the one `git status` the runner takes to record the run's sourceCommit and sourceDirty.
+const CALL_PROCESS_BUDGET = 8;
 const roots: string[] = [];
 
 function tempRoot(prefix: string): string {

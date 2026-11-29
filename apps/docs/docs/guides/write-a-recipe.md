@@ -92,7 +92,11 @@ alone does not prove contents. See
 ## JSON artifact proof
 
 `index_artifacts` copies `projectRoot/<path>` to `artifactsDir/<path>`, preserving
-subdirectories, and registers that relative path. `assert_json` also reads the
+subdirectories, and registers that relative path. A `command` node can instead
+write proof files straight into the attempt through `$RECIPE_ARTIFACTS_DIR`, the
+absolute attempt directory; when `<path>` is not in the project, `index_artifacts`
+registers the attempt file in place. Absolute paths must resolve inside the project
+or the attempt, and paths that resolve outside both are refused. `assert_json` also reads the
 project-relative file. To use its result as claim proof, the attempt's manifest
 must contain the exact literal `assert_json.path` with `category: "proof"`.
 
@@ -128,9 +132,16 @@ that is the literal assertion path to use.
 ## Validate
 
 ```sh
-farmslot recipe validate ./proof.recipe.json --action-manifest <manifest.json>
+farmslot recipe lint ./proof.recipe.json --action-manifest <manifest.json> --task-dir <task>
 farmslot recipe run ./proof.recipe.json --adapter <adapter>
 ```
+
+`lint` runs nothing. It reports schema and manifest findings, `proofTargets`
+claims that differ from the task's registered criteria (with both texts), and
+command nodes with unterminated quotes or a `node -e` payload split by its own
+single quotes. Omit `--task-dir` outside a task. Every run records the checkout
+it ran against as `sourceCommit` and `sourceDirty` in `recipe-invocation.json`
+and `summary.json`.
 
 Read the trace and actual evidence. A passing command is not sufficient when the claim is visual or runtime-specific.
 

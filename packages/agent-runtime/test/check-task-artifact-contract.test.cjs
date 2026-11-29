@@ -589,6 +589,7 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
           passed: 1,
           failed: 0,
           cause_counts: { subject: 0, harness: 0, environment: 0, unknown: 0 },
+          ...options.summary,
         })}\n`,
       );
       writeFileSync(
@@ -780,6 +781,34 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
           '```',
         ].join('\n') + '\n',
     });
+    // Runner-recorded summary provenance binds attempts that carry no product-provenance.json.
+    const summaryProvenanceCases = {
+      'clean at HEAD': [{ sourceCommit: headSha, sourceDirty: false }, []],
+      'non-Git target': [{}, []],
+      'older commit': [
+        { sourceCommit: olderSha, sourceDirty: false },
+        [/summary\.json records sourceCommit=[0-9a-f]{40} which does not match current HEAD/],
+      ],
+      'dirty at HEAD': [
+        { sourceCommit: headSha, sourceDirty: true },
+        [/summary\.json records sourceDirty=true at sourceCommit=[0-9a-f]{40}/],
+      ],
+      'dirty at HEAD with a no-rerun decision': [
+        { sourceCommit: headSha, sourceDirty: true },
+        [],
+        {
+          name: 'no-rerun.md',
+          content: 'decision: no-rerun\nreason: Docs-only edit after proof.\n',
+        },
+      ],
+    };
+    const summaryProvenanceDirs = Object.entries(summaryProvenanceCases).map(
+      ([name, [summary, expected, noRerunFile]], index) => [
+        name,
+        makeGuardCase(`summary-provenance-${index}`, { summary, noRerunFile }),
+        expected,
+      ],
+    );
 
     // Fast in-process evaluation of all guard cases (avoids per-case Node startup overhead).
     const { evaluateArtifactContractGuards } = await import(pathToFileURL(checker).href);
@@ -852,6 +881,17 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       [],
       'clean mixed-count multi-receipt PR description must pass',
     );
+    for (const [name, dir, expected] of summaryProvenanceDirs) {
+      const issues = evaluateArtifactContractGuards(dir, { headSha });
+      assert.equal(
+        issues.length,
+        expected.length,
+        `summary provenance ${name}: ${issues.join('\n')}`,
+      );
+      expected.forEach((pattern, index) =>
+        assert.match(issues[index], pattern, `summary provenance ${name}`),
+      );
+    }
 
     // End-to-end CLI verification through both delegated entrypoints in parallel.
     const outsideTaskDir = path.join(outsideRepo, 'task-outside');

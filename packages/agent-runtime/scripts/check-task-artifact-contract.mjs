@@ -644,20 +644,45 @@ function resolveSelectedRecipeRootFromPointer() {
   return null;
 }
 
-function validateEvidenceProvenanceFreshness(overrideHeadSha) {
-  const packageRoot = resolveSelectedRecipeRootFromPointer();
-  if (!packageRoot) return;
+/** SHA fields product-provenance.json records for the selected attempt. */
+function productProvenanceShas(packageRoot) {
   const provenanceRel = `${packageRoot}/product-provenance.json`;
-  if (!fileExists(provenanceRel)) return;
+  if (!fileExists(provenanceRel)) return [];
   const provenance = readJsonArtifact(provenanceRel, 'recipe-run/product-provenance.json');
-  if (!isRecord(provenance)) return;
-  const shaFields = ['git_ref', 'sourceSha']
+  if (!isRecord(provenance)) return [];
+  return ['git_ref', 'sourceSha']
     .map((field) => {
       const raw =
         typeof provenance[field] === 'string' ? provenance[field].trim().toLowerCase() : '';
-      return /^[a-f0-9]{7,64}$/u.test(raw) ? { field, recordedSha: raw } : null;
+      return /^[a-f0-9]{7,64}$/u.test(raw)
+        ? { file: provenanceRel, field, recordedSha: raw }
+        : null;
     })
     .filter(Boolean);
+}
+
+/** The checkout the recipe runner observed for the selected attempt; absent outside Git. */
+function runnerSourceSha(packageRoot) {
+  const summaryRel = `${packageRoot}/summary.json`;
+  if (!fileExists(summaryRel)) return [];
+  const summary = readJsonArtifact(summaryRel, 'recipe-run/summary.json');
+  if (!isRecord(summary) || typeof summary.sourceCommit !== 'string') return [];
+  const recordedSha = summary.sourceCommit.toLowerCase();
+  if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(recordedSha)) return [];
+  return [
+    {
+      file: summaryRel,
+      field: 'sourceCommit',
+      recordedSha,
+      dirty: summary.sourceDirty !== false,
+    },
+  ];
+}
+
+function validateEvidenceProvenanceFreshness(overrideHeadSha) {
+  const packageRoot = resolveSelectedRecipeRootFromPointer();
+  if (!packageRoot) return;
+  const shaFields = [...productProvenanceShas(packageRoot), ...runnerSourceSha(packageRoot)];
   if (shaFields.length === 0) return;
   const headSha =
     typeof overrideHeadSha === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/iu.test(overrideHeadSha)
@@ -669,10 +694,17 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
       ? recordedSha !== headSha
       : !headSha.startsWith(recordedSha),
   );
-  if (mismatched.length > 0 && !hasExplicitNoRerunDecision()) {
-    for (const { field, recordedSha } of mismatched) {
+  // Runner provenance at HEAD binds the attempt only when its tracked tree was clean.
+  const dirtyAtHead = shaFields.filter((entry) => entry.dirty && !mismatched.includes(entry));
+  if ((mismatched.length > 0 || dirtyAtHead.length > 0) && !hasExplicitNoRerunDecision()) {
+    for (const { file, field, recordedSha } of mismatched) {
       issues.push(
-        `stale evidence provenance: ${provenanceRel} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
+        `stale evidence provenance: ${file} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
+      );
+    }
+    for (const { file, recordedSha } of dirtyAtHead) {
+      issues.push(
+        `stale evidence provenance: ${file} records sourceDirty=true at sourceCommit=${recordedSha}; the attempt ran with uncommitted tracked changes. Re-run the recipe on a clean HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
       );
     }
   }
