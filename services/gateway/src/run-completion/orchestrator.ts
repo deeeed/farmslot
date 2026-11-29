@@ -783,6 +783,8 @@ export interface PrepareCompletionPackageOptions {
   publicationTarget?: PublicationTarget;
   reviewPolicy?: ReviewPolicy;
   selectedEvidenceKeys?: string[];
+  /** `selectedEvidenceKeys` is the operator's own choice, kept even when it selects nothing. */
+  operatorSelectedEvidence?: boolean;
   priorEvidenceManifest?: ArtifactRef[];
   stampReviews?: boolean;
   requireArtifactMirror?: boolean;
@@ -928,12 +930,24 @@ async function prepareCompletionPackageWithStorageBudget(
   }
   const packageId = `pkg-${run.id.slice(0, 8)}-${Date.now().toString(36)}`;
   const artifactPath = `artifacts/publication-packages/${packageId}.json`;
-  const validSelectedEvidenceKeys = preserveSelectedEvidenceKeys(
-    options?.selectedEvidenceKeys,
-    evidenceManifest,
-    runEvidenceManifest,
-    options?.priorEvidenceManifest,
+  // The operator's none stays none: captures that arrive later are not appended to it.
+  const operatorChoseNone =
+    options?.operatorSelectedEvidence === true && options.selectedEvidenceKeys?.length === 0;
+  const preservedEvidenceKeys = operatorChoseNone
+    ? []
+    : preserveSelectedEvidenceKeys(
+        options?.selectedEvidenceKeys,
+        evidenceManifest,
+        runEvidenceManifest,
+        options?.priorEvidenceManifest,
+      );
+  // An inherited selection that keeps nothing was no choice an approval can accept, so the
+  // package selects its default evidence, the selected recipe attempt's proof captures included.
+  const operatorSelectedEvidence = Boolean(
+    options?.operatorSelectedEvidence && preservedEvidenceKeys,
   );
+  const validSelectedEvidenceKeys =
+    preservedEvidenceKeys?.length || operatorSelectedEvidence ? preservedEvidenceKeys : undefined;
   const draftBodyArtifacts = evidenceManifest.length
     ? evidenceManifest
     : mergeEvidenceManifestArtifactRefs(artifacts, runEvidenceManifest);
@@ -991,6 +1005,8 @@ async function prepareCompletionPackageWithStorageBudget(
         evidenceManifest,
         trustedEvidenceManifest: runEvidenceManifest,
       }),
+    // The package records whose selection it carries, so a later rebuild keeps the operator's.
+    ...(operatorSelectedEvidence ? { operatorSelectedEvidence: true as const } : {}),
     validationSummaryPath: validation.path,
     validationSummaryHash: validation.hash,
     ...(deterministicChecks.length ? { deterministicChecks } : {}),

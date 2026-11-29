@@ -578,11 +578,11 @@ async function refreshPublishPackageTransitionLocked(
       ? new OwnedWorkerBusyError()
       : new BlockedRunError(`${OWNED_WORKER_NOT_IDLE}. Observed state: ${progress.kind}.`);
   if (params.refreshTicket) run = await refreshRunTicket(run);
+  // Without a prior package there is nothing to inherit: the package selects its default evidence.
   const selectedBefore =
     params.selectedEvidenceKeys ??
     oldPayload.prPackage?.selectedEvidenceKeys ??
-    oldPayload.prPackage?.evidenceManifest?.map((artifact) => artifact.path) ??
-    [];
+    oldPayload.prPackage?.evidenceManifest?.map((artifact) => artifact.path);
   const target =
     params.publicationTarget === 'draft' || params.publicationTarget === 'ready'
       ? params.publicationTarget
@@ -598,6 +598,9 @@ async function refreshPublishPackageTransitionLocked(
     publicationTarget: target,
     reviewPolicy: reviewPolicyForRefresh,
     selectedEvidenceKeys: selectedBefore,
+    operatorSelectedEvidence:
+      params.selectedEvidenceKeys !== undefined ||
+      oldPayload.prPackage?.operatorSelectedEvidence === true,
     priorEvidenceManifest: oldPayload.prPackage?.evidenceManifest,
     stampReviews: false,
     requireArtifactMirror: slotAvailable,
@@ -619,7 +622,7 @@ async function refreshPublishPackageTransitionLocked(
   const refreshedRun = getRun(params.runId)!;
   const prPackage = prepared.prPackage;
   const { preservedEvidenceKeys, droppedEvidence, droppedEvidenceKeys, addedEvidenceKeys } =
-    summarizePublishPackageRefreshEvidence(oldPayload.prPackage, prPackage, selectedBefore);
+    summarizePublishPackageRefreshEvidence(oldPayload.prPackage, prPackage, selectedBefore ?? []);
   const reviewPolicy =
     prPackage.reviewPolicy ?? reviewPolicyForRefresh ?? publicationReviewPolicyForRun(refreshedRun);
   const historicalReadyGatePackages = refreshedRun.decisions
