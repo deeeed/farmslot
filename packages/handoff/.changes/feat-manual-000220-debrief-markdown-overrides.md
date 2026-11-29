@@ -1,1 +1,0 @@
-- Extract the default Level 2 debrief prompt to `templates/debrief-default.md`, support fail-closed `.md` debrief prompt overrides in collection/validation/CLI, and allow clean-run debrief workflow candidates.

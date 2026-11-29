@@ -1,1 +1,0 @@
-- Format check-task-artifact-contract script and tests with Prettier.

@@ -6,6 +6,13 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.92.4 - 2026-11-29
+
+- `ReadyGatePrPackage.operatorSelectedEvidence` marks a package whose evidence selection the operator chose, so package rebuilds keep that selection, an empty one included.
+- Add optional `skillsSourceOverride` and `skillsRef` to `EvalTrialStartParams`.
+- Native turn events carry runner-reported usage (`NativeTurnUsage`), and Gemini model families have API reference prices (`geminiReferenceCostUsd`) so Antigravity runs show an API-equivalent cost; unlisted or prompt-tiered models stay unpriced.
+- `run.get` returns `retainedArtifactsOffline` when a run's retained artifacts sit on an unmounted archive volume.
+
 ## 0.92.3 - 2026-11-28
 
 - Register the `agy` runner alias for `antigravity` and add optional `modelLabels` and `nativeOnly` metadata to `NativeRunnerOption`.

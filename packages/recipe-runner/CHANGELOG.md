@@ -6,6 +6,17 @@ All notable changes to `@farmslot/recipe-runner` (published as `@farmslot/recipe
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.52.6 - 2026-11-29
+
+- mm-harness 0.96.47 consumes the recipe-runner 0.52.5 cohort: recipe-runner 0.52.5, Recipe CLI 0.35.35, agent-runtime 0.51.2, adapter-sdk 0.31.4, adapter-web 0.19.35, adapter-rn 0.31.37, adapter-node 0.8.36, protocol 0.92.1 (one copy of each). `ui.wait_for` on a busy page reports its own timeout instead of a raw CDP timeout.
+- mm-harness 0.96.48 consumes the same cohort as 0.96.47 (recipe-runner 0.52.5, Recipe CLI 0.35.35, agent-runtime 0.51.2, adapter-sdk 0.31.4, adapter-web 0.19.35, adapter-rn 0.31.37, adapter-node 0.8.36, protocol 0.92.1). It resolves Node from PATH or nvm as well as asdf, and names a wrong unlock password.
+- mm-harness 0.96.49 pins adapter-web 0.19.36 for Terminal browser recovery and updates Extension wallet lock navigation. It keeps recipe-runner 0.52.5 and Recipe CLI 0.35.35.
+- mm-harness 0.96.50 pins adapter-rn 0.31.38 so iOS recording reports its simctl fallback reason. The other Farmslot pins match mm-harness 0.96.49.
+- mm-harness 0.96.51 uses the existing recipe-runner 0.52.5 cohort. Recipe help shows how to bind registered acceptance criteria and index JSON proof. The Core guide documents HIP-3 setup. Locked Mobile and Extension actions point back to the selected checkout and runtime.
+- mm-harness 0.96.52 uses the existing recipe-runner 0.52.5 cohort. Updated Core, Mobile and Extension runner shims skip executable paths that point back to the running shim, including symlinks, and continue through the configured runner order.
+- Resolve Recipe v1 artifact package roots deterministically from `latest-valid-recipe-run.json` or the shallowest complete triad (`summary.json`, `trace.json`, `artifact-manifest.json`), preventing nested `summary.json` files from breaking package validation.
+- A WebP still worker error that is not an `Error` is wrapped in one before it rejects the pending encodes, so the module type-checks against @types/node 22 and 24+.
+
 ## 0.52.5 - 2026-11-25
 
 - mm-harness 0.96.46 consumes the protocol 0.92.1 cohort: recipe-runner 0.52.4, Recipe CLI 0.35.34, agent-runtime 0.51.1, adapter-web 0.19.34 (one copy of each). The recipe HUD works on LavaMoat-scuttled MetaMask Extension dist builds, so Extension full prepares pass the runner smoke again.
