@@ -17,7 +17,11 @@ import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { createNativeProofFixture } from '../runtime/native-proof-fixture.live-support.js';
 
-const singleTier = process.env.FARMSLOT_SPOOL_PROOF_MODE === 'single-tier';
+// tiered: the store on a disk image under /Volumes. device-mount: the same image mounted at a
+// plain directory, so only its device identity marks it separate. single-tier: a local store.
+const mode = process.env.FARMSLOT_SPOOL_PROOF_MODE ?? 'tiered';
+const singleTier = mode === 'single-tier';
+const deviceMount = mode === 'device-mount';
 
 function hdiutil(...args: string[]): string {
   return execFileSync('hdiutil', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -36,15 +40,25 @@ test('run bundles spool locally while the archive volume is detached', async (t)
   const output = process.env.FARMSLOT_SPOOL_PROOF_OUT;
   assert.ok(output, 'FARMSLOT_SPOOL_PROOF_OUT names the proof output directory');
   await mkdir(output, { recursive: true });
-  const proofFile = path.join(output, singleTier ? 'single-tier.json' : 'proof.json');
+  const proofFile = path.join(output, mode === 'tiered' ? 'proof.json' : `${mode}.json`);
   await writeFile(proofFile, JSON.stringify({ status: 'fail' }) + '\n');
   const root = await mkdtemp(path.join(os.tmpdir(), 'run-bundle-spool-'));
   const volume = `FSSPOOL${randomBytes(4).toString('hex')}`;
-  const mountpoint = `/Volumes/${volume}`;
+  const mountpoint = deviceMount ? path.join(root, 'mnt') : `/Volumes/${volume}`;
   const image = path.join(root, 'archive.dmg');
   const impostor = path.join(root, 'impostor.dmg');
+  const blank = path.join(root, 'blank.dmg');
+  let mounted = false;
+  const attach = async (disk: string) => {
+    if (deviceMount) {
+      await mkdir(mountpoint, { recursive: true });
+      hdiutil('attach', '-nobrowse', '-mountpoint', mountpoint, disk);
+    } else hdiutil('attach', '-nobrowse', disk);
+    mounted = true;
+  };
   const detach = () => {
-    if (existsSync(mountpoint)) hdiutil('detach', mountpoint, '-force');
+    if (mounted) hdiutil('detach', mountpoint, '-force');
+    mounted = false;
   };
   t.after(detach);
   for (const key of Object.keys(process.env))
@@ -90,7 +104,7 @@ test('run bundles spool locally while the archive volume is detached', async (t)
   };
   if (!singleTier) {
     hdiutil('create', '-size', '256m', '-fs', 'APFS', '-volname', volume, image);
-    hdiutil('attach', '-nobrowse', image);
+    await attach(image);
     assert.ok(existsSync(mountpoint), 'archive volume mounted');
   }
   await writeSettings();
@@ -135,8 +149,8 @@ test('run bundles spool locally while the archive volume is detached', async (t)
     updateRun(run.id, { taskFile: path.join(taskDir, 'TASK.md') });
     return { id: run.id, taskDir, acceptance };
   };
-  const capture = async (runId: string) => {
-    await captureRunOutput(runId, false, true);
+  const capture = async (runId: string, workerFinished = true) => {
+    await captureRunOutput(runId, false, workerFinished);
     const run = getRun(runId)!;
     assert.ok(run.artifactBundle, `run ${runId} retained a bundle`);
     return run.artifactBundle.bundleDigest;
@@ -145,6 +159,63 @@ test('run bundles spool locally while the archive volume is detached', async (t)
     existsSync(path.join(store, 'sha256', digest, 'manifest.json'));
   const finish = async (runId: string) =>
     persistRunNow(updateRun(runId, { status: 'done' }), 'spool proof terminal');
+  const readAll = async (runId: string) => {
+    const run = getRun(runId)!;
+    const files = await retained.retainedRunArtifactManifest(run);
+    // Each read hashes the payload against its manifest entry.
+    for (const file of files) await retained.readRetainedRunText(run, file.path);
+    return files.length;
+  };
+  /** The gateway's cold-store watch, not the proof, starts the flush that empties the spool on remount. */
+  const autoFlushed = (digests: string[]) =>
+    waitFor(
+      () => digests.every((digest) => inRoot(coldRoot, digest) && !inRoot(spoolRoot, digest)),
+      30_000,
+    );
+
+  if (deviceMount) {
+    // A separate mount outside /Volumes: only its device marks it. Detaching it must keep the
+    // tier, spool captures, and remounting must flush them through the store.json watcher.
+    const historical = await taskRun('device historical');
+    const historicalDigest = await capture(historical.id);
+    await finish(historical.id);
+    const mountedTiered = retained.runBundleTiered();
+    const historicalInCold = inRoot(coldRoot, historicalDigest);
+    detach();
+    const proof = {
+      status: 'pass',
+      mountpoint,
+      mountedTiered,
+      historicalInCold,
+      detachedTiered: retained.runBundleTiered(),
+      detachedOffline: retained.coldRunBundleStoreOffline() ?? null,
+      active: {} as Record<string, unknown>,
+    };
+    const active = await taskRun('device active');
+    const activeDigest = await capture(active.id);
+    const historicalGet = await rpcGet(historical.id);
+    await finish(active.id);
+    proof.active = {
+      inSpool: inRoot(spoolRoot, activeDigest),
+      historicalOffline: historicalGet.retainedArtifactsOffline ?? null,
+    };
+    await attach(image);
+    const flushedByWatcher = await autoFlushed([activeDigest]);
+    const coldGet = await rpcGet(active.id);
+    Object.assign(proof.active, {
+      flushedByWatcher,
+      coldVerifiedFiles: await readAll(active.id),
+      coldRunGetOffline: coldGet.retainedArtifactsOffline ?? null,
+    });
+    await writeFile(proofFile, JSON.stringify(proof, null, 2) + '\n');
+    assert.equal(proof.mountedTiered, true);
+    assert.equal(proof.detachedTiered, true);
+    assert.ok(proof.detachedOffline);
+    assert.equal(proof.active.inSpool, true);
+    assert.match(String(proof.active.historicalOffline), /offline volume/);
+    assert.equal(flushedByWatcher, true);
+    return;
+  }
 
   if (singleTier) {
     // AC-4: a store on the gateway's own volume stays the one store it always was.
@@ -174,6 +245,10 @@ test('run bundles spool locally while the archive volume is detached', async (t)
   const historicalDigest = await capture(historical.id);
   await finish(historical.id);
   const historicalInCold = inRoot(coldRoot, historicalDigest);
+  // A run already live, and capturing to the cold store, when the volume drops.
+  const early = await taskRun('live before detach');
+  const earlyColdDigest = await capture(early.id, false);
+  const earlyKeyStable = (await capture(early.id, false)) === earlyColdDigest;
 
   // The archive volume drops off the bus.
   detach();
@@ -198,14 +273,18 @@ test('run bundles spool locally while the archive volume is detached', async (t)
     activeRun,
     'artifacts/acceptance-status.json',
   );
-  const readAll = async (runId: string) => {
-    const run = getRun(runId)!;
-    const files = await retained.retainedRunArtifactManifest(run);
-    // Each read hashes the payload against its manifest entry.
-    for (const file of files) await retained.readRetainedRunText(run, file.path);
-    return files.length;
-  };
   const activeEvidence = await readAll(active.id);
+  // The same capture key replayed after the gateway switched tiers, then publication inputs.
+  const earlyReplayDigest = await capture(early.id, false);
+  await captureRunOutput(early.id, false, true, { forPublication: true });
+  await retained.qualifyRetainedRunMetadata(getRun(early.id)!);
+  const earlyReplay = {
+    keyStable: earlyKeyStable,
+    coldDigest: earlyColdDigest,
+    replayInSpool: inRoot(spoolRoot, earlyReplayDigest),
+    publicationInSpool: inRoot(spoolRoot, getRun(early.id)!.artifactBundle!.bundleDigest),
+    verifiedFiles: await readAll(early.id),
+  };
   // The engine's complete step: its capture and report readers run against the spool. No slot,
   // so the best-effort mirror refresh is skipped as the pipeline allows; PR mutation is off.
   const { runCompletionPipeline } = await import('./orchestrator.js');
@@ -243,8 +322,24 @@ test('run bundles spool locally while the archive volume is detached', async (t)
   // AC-3: settled runs archive; first prove an unpaired volume and a mid-flush drop keep the spool.
   await finish(active.id);
   await finish(capped.id);
+  await finish(early.id);
+  // A blank replacement disk at the paired path: startup and the hourly check must not adopt it.
+  hdiutil('create', '-size', '32m', '-fs', 'APFS', '-volname', volume, blank);
+  await attach(blank);
+  await mkdir(coldRoot, { recursive: true });
+  await retained.initializeRunBundleStore();
+  await retained.warnRunBundleCapacity();
+  const blankFlush = await retained.archiveRunBundleSpool();
+  const blankReplacement = {
+    ownerCreated: existsSync(path.join(coldRoot, 'store.json')),
+    offline: retained.coldRunBundleStoreOffline() ?? null,
+    flush: blankFlush ?? null,
+    spoolKept: inRoot(spoolRoot, activeDigest),
+    bundlesWritten: existsSync(path.join(coldRoot, 'sha256')),
+  };
+  detach();
   hdiutil('create', '-size', '32m', '-fs', 'APFS', '-volname', volume, impostor);
-  hdiutil('attach', '-nobrowse', impostor);
+  await attach(impostor);
   await mkdir(coldRoot, { recursive: true });
   await writeFile(
     path.join(coldRoot, 'store.json'),
@@ -264,7 +359,7 @@ test('run bundles spool locally while the archive volume is detached', async (t)
   );
   const heavyDigest = await capture(heavy.id);
   await finish(heavy.id);
-  hdiutil('attach', '-nobrowse', image);
+  await attach(image);
   const flushing = retained.archiveRunBundleSpool().then(
     () => 'flushed',
     (error: Error) => error.message,
@@ -277,9 +372,10 @@ test('run bundles spool locally while the archive volume is detached', async (t)
   // The spool copy still verifies byte for byte after the interrupted flush.
   const heavyBundle = await readAll(heavy.id);
 
-  // Remount: the paired volume returns and every settled bundle moves out of the spool.
-  hdiutil('attach', '-nobrowse', image);
+  // Remount: the paired volume returns and the store.json watcher flushes every settled bundle.
+  await attach(image);
   assert.equal(retained.coldRunBundleStoreOffline(), undefined);
+  const flushedByWatcher = await autoFlushed([activeDigest, heavyDigest, earlyReplayDigest]);
   const flushed = await retained.archiveRunBundleSpool();
   const afterFlush = {
     activeInCold: inRoot(coldRoot, activeDigest),
@@ -287,6 +383,7 @@ test('run bundles spool locally while the archive volume is detached', async (t)
     heavyInCold: inRoot(coldRoot, heavyDigest),
     heavyInSpool: inRoot(spoolRoot, heavyDigest),
     liveStillSpooled: inRoot(spoolRoot, liveDigest),
+    earlyColdKept: inRoot(coldRoot, earlyColdDigest),
     staging: (await readdir(path.join(coldRoot, 'staging'))).filter((name) =>
       name.startsWith('spool-'),
     ),
@@ -314,6 +411,7 @@ test('run bundles spool locally while the archive volume is detached', async (t)
       ...ac1Tiers,
       acceptanceRead: activeAcceptance === active.acceptance,
       verifiedFiles: activeEvidence,
+      earlyReplay,
       completion,
       completionInSpool,
     },
@@ -332,6 +430,8 @@ test('run bundles spool locally while the archive volume is detached', async (t)
       spoolWarnings,
     },
     ac3: {
+      blankReplacement,
+      flushedByWatcher,
       unpaired,
       impostorUntouched,
       spoolAfterUnpaired,
@@ -362,6 +462,12 @@ test('run bundles spool locally while the archive volume is detached', async (t)
   assert.ok(spoolWarnings.some((warning) => /reached its .* cap/.test(warning)));
   assert.ok(cappedUsage && cappedUsage.bytes <= 1792 * 1024);
   assert.match(proof.ac3.unpaired, /different Run store/);
+  assert.equal(earlyReplay.keyStable, true);
+  assert.equal(earlyReplay.replayInSpool, true);
+  assert.equal(blankReplacement.ownerCreated, false);
+  assert.ok(blankReplacement.offline);
+  assert.equal(blankReplacement.spoolKept, true);
+  assert.equal(flushedByWatcher, true);
   assert.equal(proof.ac3.spoolAfterUnpaired, true);
   assert.equal(proof.ac3.caughtMidFlush, true);
   assert.notEqual(proof.ac3.midFlush, 'flushed');

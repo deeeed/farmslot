@@ -355,11 +355,12 @@ export function runBundleSpoolCheck(spool: RunBundleSpoolStatus): GatewayDoctorC
   return {
     id: 'run-bundle-spool',
     label: 'Run-bundle spool',
-    ok: !full,
+    ok: !full && !spool.error,
     ...(spool.coldOffline || spool.bundles ? { warn: true } : {}),
     detail: [
       `${spool.bundles} bundle(s) pending archive, ${mib(spool.bytes)} of ${mib(spool.maxBytes)} in ${spool.root}`,
       ...(spool.coldOffline ? [`Cold store offline: ${spool.coldOffline}`] : []),
+      ...(spool.error ? [`Spool unreadable: ${spool.error}`] : []),
     ].join('\n'),
     hint: spool.coldOffline
       ? 'Reconnect the run-bundle archive volume; settled bundles then move out of the spool.'

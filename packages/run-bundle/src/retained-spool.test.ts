@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -47,29 +56,31 @@ async function fixture(t: TestContext) {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
-  const captured = await bundles.materializeRunBundle({
-    store: spool,
-    farmslotRoot: root,
-    run,
-    taskDir,
-    artifacts: [
-      { path: 'TASK.md', purpose: 'task-input' },
-      {
-        path: MEDIA,
-        purpose: 'video',
-        sha256: createHash('sha256').update(media).digest('hex'),
-        sizeBytes: media.byteLength,
+  const capture = (store: bundles.RunBundleStore, captureKey = 'spooled') =>
+    bundles.materializeRunBundle({
+      store,
+      farmslotRoot: root,
+      run,
+      taskDir,
+      artifacts: [
+        { path: 'TASK.md', purpose: 'task-input' },
+        {
+          path: MEDIA,
+          purpose: 'video',
+          sha256: createHash('sha256').update(media).digest('hex'),
+          sizeBytes: media.byteLength,
+        },
+      ],
+      captureKey,
+      manifestDigest: 'spooled',
+      commit: async (ref) => {
+        run.artifactBundle = ref;
       },
-    ],
-    captureKey: 'spooled',
-    manifestDigest: 'spooled',
-    commit: async (ref) => {
-      run.artifactBundle = ref;
-    },
-  });
+    });
+  const captured = await capture(spool);
   const bundleIn = (store: bundles.RunBundleStore) =>
     path.join(store.root, 'sha256', captured.ref.bundleDigest);
-  return { root, home, runsDir, cold, spool, run, ref: captured.ref, bundleIn };
+  return { root, home, runsDir, cold, spool, run, ref: captured.ref, bundleIn, capture };
 }
 
 test('the spool shares the pairing id and refuses a missing pairing, the paired root or another owner', async (t) => {
@@ -193,4 +204,77 @@ test('maxSpoolBytes defaults to 5 GiB and must be a positive byte count', async 
   assert.equal(bundles.runBundleRetentionSettings(home).maxSpoolBytes, 1024);
   await writeFile(file, JSON.stringify({ runBundleRetention: { maxSpoolBytes: 0, x: 1 } }));
   assert.throws(() => bundles.runBundleRetentionSettings(home), /maxSpoolBytes/);
+});
+
+test('a capture already committed to the cold store replays into the spool and keeps the cold intent', async (t) => {
+  const f = await fixture(t);
+  const coldCapture = await f.capture(f.cold, 'before-detach');
+  const coldIntents = path.join(f.runsDir, 'bundle-intents');
+  const coldIntent = (await readdir(coldIntents)).filter((name) => name.endsWith('.json'));
+  const before = await readFile(path.join(coldIntents, coldIntent[0]!), 'utf8');
+  // The same capture key after the gateway switched to the spool.
+  const replay = await f.capture(f.spool, 'before-detach');
+  assert.ok(existsSync(path.join(f.spool.root, 'sha256', replay.ref.bundleDigest)));
+  assert.equal(
+    await (await bundles.readRetainedRunBundle(f.spool, replay.ref, f.run.id)).readText('TASK.md'),
+    'spooled proof',
+  );
+  assert.equal(await readFile(path.join(coldIntents, coldIntent[0]!), 'utf8'), before);
+  assert.ok(existsSync(path.join(f.cold.root, 'sha256', coldCapture.ref.bundleDigest)));
+});
+
+test('a paired configured root never recreates its owner marker', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'bundle-spool-owner-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = path.join(root, 'home');
+  const runsDir = path.join(root, 'runs');
+  const storeRoot = path.join(root, 'external', 'store');
+  await mkdir(home, { recursive: true });
+  await mkdir(path.dirname(storeRoot), { recursive: true });
+  await writeFile(
+    path.join(home, 'run-bundle-retention.json'),
+    JSON.stringify({ runBundleRetention: { storeRoot } }),
+  );
+  await bundles.openRunBundleStore({ home, runsDir, create: true });
+  assert.ok(existsSync(path.join(storeRoot, 'store.json')));
+  // A blank replacement disk mounted at the same path.
+  await rm(storeRoot, { recursive: true, force: true });
+  await mkdir(storeRoot);
+  await assert.rejects(
+    bundles.openRunBundleStore({ home, runsDir, create: true }),
+    /belongs to a different Run store/,
+  );
+  assert.equal(existsSync(path.join(storeRoot, 'store.json')), false);
+});
+
+test('a run that comes back to life before the lock keeps its bundle spooled', async (t) => {
+  const f = await fixture(t);
+  let checks = 0;
+  const result = await bundles.flushRunBundleSpool({
+    spool: f.spool,
+    cold: f.cold,
+    flushable: () => ++checks === 1,
+  });
+  assert.equal(checks, 2);
+  assert.deepEqual(result, { archivedDigests: [], pendingDigests: [f.ref.bundleDigest] });
+  assert.ok(existsSync(path.join(f.bundleIn(f.spool), 'manifest.json')));
+});
+
+test('a copy left by an interrupted spool cleanup is outside the spool and removed by the next pass', async (t) => {
+  const f = await fixture(t);
+  const leftover = path.join(f.spool.root, 'flushed', `${'0'.repeat(64)}-interrupted`);
+  await mkdir(path.join(leftover, 'tasks'), { recursive: true });
+  await writeFile(path.join(leftover, 'tasks', 'partial'), 'half deleted');
+  assert.deepEqual(await bundles.runBundleSpoolUsage(f.spool), {
+    bundles: 1,
+    bytes: (await bundles.runBundleSpoolUsage(f.spool)).bytes,
+  });
+  const result = await bundles.flushRunBundleSpool({
+    spool: f.spool,
+    cold: f.cold,
+    flushable: () => true,
+  });
+  assert.deepEqual(result.archivedDigests, [f.ref.bundleDigest]);
+  assert.equal(existsSync(leftover), false);
+  assert.deepEqual(await readdir(path.join(f.spool.root, 'flushed')), []);
 });

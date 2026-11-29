@@ -389,6 +389,7 @@ export async function openRunBundleStore(input: {
     .runBundles;
   const bindingPath = path.join(runsDir, 'bundle-store.json');
   let raw = await readOptional(bindingPath);
+  let pairedNow = false;
   if (!raw) {
     if (!input.create)
       throw new Error('Run bundle store pairing is missing; start the owning gateway.');
@@ -405,6 +406,7 @@ export async function openRunBundleStore(input: {
     try {
       await writeFile(bindingPath, text, { flag: 'wx', mode: 0o600 });
       raw = text;
+      pairedNow = true;
     } catch (error) {
       if (!hasCode(error, 'EEXIST')) throw error;
       raw = await readFile(bindingPath, 'utf8');
@@ -428,7 +430,14 @@ export async function openRunBundleStore(input: {
   }
   const ownerPath = path.join(binding.root, 'store.json');
   let owner = await readOptional(ownerPath);
-  if (!owner && input.create && binding.root === (await realpath(configured ?? defaultRoot))) {
+  // A configured root gets its marker only with its first pairing. An already-paired root without
+  // one is a replacement disk mounted at the same path, never a new owner.
+  if (
+    !owner &&
+    input.create &&
+    (pairedNow || !configured) &&
+    binding.root === (await realpath(configured ?? defaultRoot))
+  ) {
     try {
       await writeFile(ownerPath, `${JSON.stringify(binding)}\n`, { flag: 'wx', mode: 0o600 });
     } catch (error) {
@@ -502,6 +511,16 @@ async function assertStoreRootParent(root: string): Promise<void> {
 }
 
 const STORE_LOCK = 'bundle-store.lock';
+
+/**
+ * Capture intents, per tier. The spool keeps its own: a capture key replayed while the cold
+ * store is offline starts over in the spool, and the cold store's committed intent stays as is.
+ */
+function captureIntentsDirectory(store: RunBundleStore): string {
+  return store.tier === 'spool'
+    ? path.join(store.runsDir, 'bundle-intents', 'spool')
+    : path.join(store.runsDir, 'bundle-intents');
+}
 
 /** One cross-process lock covers capacity reservations, commit and GC. */
 export function withRunBundleStoreLock<T>(
@@ -913,8 +932,14 @@ async function verifyRetainedBundle(
   store: RunBundleStore,
   digest: string,
   label = 'Run bundle migration',
+  /** A staged copy of the bundle to verify in place of the published directory. */
+  copy?: string,
 ): Promise<void> {
-  const { directory, manifest } = await readRetainedManifest(store, digest);
+  const published = await readRetainedManifest(store, digest);
+  const { manifest } = published;
+  const directory = copy ?? published.directory;
+  if (copy && sha256Text(await readFile(path.join(copy, 'manifest.json'), 'utf8')) !== digest)
+    throw new Error(`${label} manifest digest mismatch: ${digest}`);
   const raw = await readOptional(path.join(store.root, 'availability', `${digest}.json`));
   const availability: RunBundleAvailability = raw
     ? JSON.parse(raw)
@@ -2634,7 +2659,7 @@ async function runBundleHousekeepingInventoryUntimed(store: RunBundleStore, now:
       for (const { ref, pin } of run.refs) retainReference(ref, pin);
     }
   }
-  const intentsDir = path.join(store.runsDir, 'bundle-intents');
+  const intentsDir = captureIntentsDirectory(store);
   await mkdir(intentsDir, { recursive: true });
   const activeStages = new Set<string>();
   const captureRuns = new Set<string>();
@@ -3142,8 +3167,7 @@ export async function materializeRunBundle(
     await archiveCaptureMedia(request, acquisitionSize);
     const taskKey = run.id;
     const intentPath = path.join(
-      store.runsDir,
-      'bundle-intents',
+      captureIntentsDirectory(store),
       `${sha256Text(`${run.id}:${request.captureKey}`)}.json`,
     );
     let prior = await readOptional(intentPath);
@@ -3476,8 +3500,7 @@ export async function materializeRunBundle(
       await readRetainedRunBundle(store, captured.ref, run.id);
       await request.commit(captured.ref, missingData);
       const intentPath = path.join(
-        store.runsDir,
-        'bundle-intents',
+        captureIntentsDirectory(store),
         `${sha256Text(`${run.id}:${request.captureKey}`)}.json`,
       );
       const intent: CaptureIntent = JSON.parse(await readFile(intentPath, 'utf8'));
@@ -3616,6 +3639,13 @@ export async function flushRunBundleSpool(
     throw new Error('Run bundle spool does not belong to this paired store.');
   await assertStorePairing(cold);
   await assertStorePairing(spool);
+  // Copies an earlier pass already moved out of the spool namespace, but did not finish deleting.
+  const flushed = path.join(spool.root, 'flushed');
+  for (const name of await readdir(flushed).catch((error: unknown) => {
+    if (hasCode(error, 'ENOENT')) return [];
+    throw error;
+  }))
+    await rm(path.join(flushed, name), { recursive: true, force: true });
   const result: RunBundleSpoolFlushResult = { archivedDigests: [], pendingDigests: [] };
   for (const digest of await spoolDigests(spool)) {
     const { directory, manifest } = await readRetainedManifest(spool, digest);
@@ -3623,24 +3653,33 @@ export async function flushRunBundleSpool(
       result.pendingDigests.push(digest);
       continue;
     }
-    await verifyRetainedBundle(spool, digest, 'Run bundle spool');
     const destination = bundleDirectory(cold, digest);
     const published = () => existsSync(path.join(destination, 'manifest.json'));
     const stage = path.join(cold.root, 'staging', `spool-${digest}`);
+    // Every payload hash and byte walk happens here, outside the store lock that captures in
+    // both tiers share. The lock below only publishes, records and renames.
+    let stagedBytes = 0;
     if (!published()) {
+      await verifyRetainedBundle(spool, digest, 'Run bundle spool');
       await request.assertColdWriteRoom?.(cold.root, await physicalBytes(directory));
       await copyStoreTree(directory, stage);
-    }
-    await withBundleLock(
+      await verifyRetainedBundle(spool, digest, 'Run bundle spool copy', stage);
+      stagedBytes = await physicalBytes(stage);
+    } else await verifyRetainedBundle(cold, digest, 'Run bundle spool flush');
+    const trash = path.join(flushed, `${digest}-${randomUUID()}`);
+    const moved = await withBundleLock(
       cold,
       STORE_LOCK,
       { label: `spool flush of bundle ${digest}` },
       async () => {
+        // A run can come back to life between selection and this turn; its bundle stays.
+        if (!request.flushable(manifest)) return false;
         if (!published()) {
-          await recordBundleBytes(cold, digest, await physicalBytes(stage));
+          await recordBundleBytes(cold, digest, stagedBytes);
           await mkdir(path.dirname(destination), { recursive: true });
           await publishBundleDirectory(cold, digest, stage, destination);
-        } else await rm(stage, { recursive: true, force: true });
+        }
+        await readRetainedManifest(cold, digest);
         const availability = await readOptional(
           path.join(spool.root, 'availability', `${digest}.json`),
         );
@@ -3650,16 +3689,24 @@ export async function flushRunBundleSpool(
         const debrief = await readOptional(path.join(spool.root, 'task-debrief', `${digest}.json`));
         const coldDebrief = path.join(cold.root, 'task-debrief', `${digest}.json`);
         if (debrief && !existsSync(coldDebrief)) await atomicJson(coldDebrief, JSON.parse(debrief));
-        await verifyRetainedBundle(cold, digest, 'Run bundle spool flush');
-        // The directory leaves first: an interruption leaves records that spool housekeeping
-        // archives as orphans, never a spooled bundle without its availability record.
-        await rm(directory, { recursive: true, force: true });
+        // One rename takes the copy out of every reader's and the next pass's view at once.
+        await mkdir(flushed, { recursive: true });
+        await rename(directory, trash);
+        await syncPath(path.dirname(directory));
         for (const record of runBundleRecordPaths(spool.root, digest))
           await rm(record, { force: true });
         manifestCache.delete(`${spool.root}:${digest}`);
         stableStoreCharges.delete(stableChargeKey(spool));
+        return true;
       },
     );
+    if (!moved) {
+      result.pendingDigests.push(digest);
+      continue;
+    }
+    // Cleanup runs unlocked; an interrupted delete is finished by the next pass.
+    await rm(trash, { recursive: true, force: true });
+    await rm(stage, { recursive: true, force: true });
     result.archivedDigests.push(digest);
   }
   return result;

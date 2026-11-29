@@ -60,4 +60,13 @@ test('the run-bundle spool check warns while bundles wait or the cold store is o
     maxBytes: 1024 ** 2,
   });
   assert.equal(full.ok, false);
+  const corrupt = runBundleSpoolCheck({
+    root: '/spool',
+    bundles: 0,
+    bytes: 0,
+    maxBytes: 1024 ** 2,
+    error: 'Run bundle spool belongs to a different Run store.',
+  });
+  assert.equal(corrupt.ok, false);
+  assert.match(corrupt.detail ?? '', /Spool unreadable: .*different Run store/);
 });

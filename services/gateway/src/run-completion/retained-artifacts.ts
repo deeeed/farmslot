@@ -1,6 +1,16 @@
 import { createHash } from 'node:crypto';
-import { constants, existsSync } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { constants, existsSync, readFileSync } from 'node:fs';
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -49,6 +59,7 @@ import {
   runBundleRetentionSettings,
   type RunBundleSpoolFlushResult,
   runBundleSpoolUsage,
+  type RetainedRunBundleSnapshot,
   type RunBundleStore,
   withRunBundleStoreLock,
 } from '@farmslot/run-bundle';
@@ -202,20 +213,58 @@ export function runBundleSpoolRoot(home = runBundleHome()): string {
  */
 export function runBundleTiered(home = runBundleHome()): boolean {
   const configured = runBundleRetentionSettings(home).storeRoot;
-  return configured !== undefined && isSeparateStorageVolume(configured, localRunBundleRoot(home));
+  if (configured === undefined) return false;
+  if (separateStoreRoots.has(configured)) return true;
+  // An unmounted store outside /Volumes reads as the device beneath its mount point, so the
+  // identity recorded while it was mounted decides; otherwise detach would drop the tier.
+  const separate =
+    isSeparateStorageVolume(configured, localRunBundleRoot(home)) ||
+    recordedSeparateStoreRoot() === configured;
+  if (separate) separateStoreRoots.add(configured);
+  return separate;
+}
+
+/** Roots this process has seen on their own volume; a detach never makes them local again. */
+const separateStoreRoots = new Set<string>();
+
+const separateStoreRecord = () => path.join(runsDirectory(), 'bundle-store-volume.json');
+
+function recordedSeparateStoreRoot(): string | undefined {
+  try {
+    const value: unknown = JSON.parse(readFileSync(separateStoreRecord(), 'utf8'));
+    return isRecord(value) && typeof value.root === 'string' ? value.root : undefined;
+  } catch (error) {
+    // No record yet: the store has never been seen mounted on a separate volume.
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/** Kept beside the pairing once the mounted store is seen on its own volume. */
+async function recordSeparateStoreRoot(root: string): Promise<void> {
+  if (recordedSeparateStoreRoot() === root) return;
+  const file = separateStoreRecord();
+  const temp = `${file}.${process.pid}.tmp`;
+  await writeFile(temp, `${JSON.stringify({ root })}\n`, { mode: 0o600 });
+  await rename(temp, file);
 }
 
 /** Why the tiered cold store cannot be used now; undefined while it is mounted and present. */
 export function coldRunBundleStoreOffline(home = runBundleHome()): string | undefined {
   if (!runBundleTiered(home)) return undefined;
   const root = runBundleStoreRoot(home);
-  // A missing root inside an existing parent is created on first open, as before tiering.
-  return (
-    storageVolumeError(root) ??
-    (existsSync(root) || existsSync(path.dirname(root))
+  const volume = storageVolumeError(root);
+  if (volume) return volume;
+  // Once paired, the root must still hold its owner marker: an empty mount point or a blank
+  // replacement disk at the same path is offline, never a new owner. Before the first pairing
+  // a missing root inside an existing parent is created, as before tiering.
+  if (existsSync(path.join(runsDirectory(), 'bundle-store.json')))
+    return existsSync(path.join(root, 'store.json'))
       ? undefined
-      : `Storage unavailable: ${root} and its parent are missing.`)
-  );
+      : `Storage unavailable: ${root} has no store.json; its paired volume is not mounted.`;
+  return existsSync(root) || existsSync(path.dirname(root))
+    ? undefined
+    : `Storage unavailable: ${root} and its parent are missing.`;
 }
 
 function spooledBundle(home: string, digest: string): boolean {
@@ -239,6 +288,7 @@ async function runBundleSpool(create: boolean, reason?: string): Promise<RunBund
   }
   assertStorageVolumePresent(root);
   const spool = await openRunBundleSpool({ runsDir: runsDirectory(), root, create });
+  if (reason) coldSeenOffline = true;
   if (reason && reason !== spoolNotice) {
     spoolNotice = reason;
     reportGatewayWarning(
@@ -258,7 +308,13 @@ export async function runBundleStore(create = false): Promise<RunBundleStore> {
   const root = runBundleStoreRoot(home);
   try {
     const offline = coldRunBundleStoreOffline(home);
-    if (offline) return await runBundleSpool(create, offline);
+    // The owning gateway opens the spool as startup does, so reads after a detach never fail
+    // only because nothing has spooled yet; sandbox gateways stay read-only.
+    if (offline)
+      return await runBundleSpool(
+        create || (!process.env.FARMSLOT_SANDBOX_HOME && !existsSync(runBundleSpoolRoot(home))),
+        offline,
+      );
     spoolNotice = undefined;
     if (configured) await assertHeavyWriteRootPresent(root, 'runBundleRetention.storeRoot');
     assertStorageVolumePresent(root);
@@ -277,7 +333,9 @@ export async function runBundleStore(create = false): Promise<RunBundleStore> {
         assertConfiguredRootPresent(runsDirectory()),
       ]);
     }
-    return await open();
+    const store = await open();
+    if (create && configured && runBundleTiered(home)) await recordSeparateStoreRoot(configured);
+    return store;
   } catch (error) {
     if (error instanceof HeavyWriteRefusedError)
       reportGatewayWarning(
@@ -311,6 +369,51 @@ export async function runBundleStoreFor(ref: RunArtifactBundleRef): Promise<RunB
       { userAction: 'Reconnect the run-bundle archive volume to read these artifacts.' },
     );
   return runBundleStore();
+}
+
+/**
+ * A retained bundle read that survives a concurrent flush: when the spool copy disappears
+ * mid-read because it moved to the cold store, the read resolves again from there.
+ */
+export async function readRetainedBundleFor(
+  ref: RunArtifactBundleRef,
+  runId: string,
+): Promise<RetainedRunBundleSnapshot> {
+  const store = await runBundleStoreFor(ref);
+  const flushedAway = (error: unknown) =>
+    store.tier === 'spool' &&
+    error instanceof Error &&
+    'code' in error &&
+    error.code === 'ENOENT' &&
+    !spooledBundle(runBundleHome(), ref.bundleDigest);
+  const cold = async () => readRetainedRunBundle(await runBundleStoreFor(ref), ref, runId);
+  let snapshot: RetainedRunBundleSnapshot;
+  try {
+    snapshot = await readRetainedRunBundle(store, ref, runId);
+  } catch (error) {
+    if (!flushedAway(error)) throw error;
+    return cold();
+  }
+  if (store.tier !== 'spool') return snapshot;
+  return {
+    ...snapshot,
+    resolveEntry: async (file, options) => {
+      try {
+        return await snapshot.resolveEntry(file, options);
+      } catch (error) {
+        if (!flushedAway(error)) throw error;
+        return (await cold()).resolveEntry(file, options);
+      }
+    },
+    readText: async (file) => {
+      try {
+        return await snapshot.readText(file);
+      } catch (error) {
+        if (!flushedAway(error)) throw error;
+        return (await cold()).readText(file);
+      }
+    },
+  };
 }
 
 /** A run keeps capturing into the tier holding its current bundle until that bundle settles. */
@@ -357,7 +460,15 @@ export async function archiveRunBundleSpool(): Promise<RunBundleSpoolFlushResult
       flushable: (manifest) =>
         manifest.runs.every(({ originalRunId }) => {
           const run = getRun(originalRunId);
-          return !run || isTerminalRunStatus(run.status);
+          // A debrief still being prepared or answered writes its sidecar beside the bundle.
+          const debrief = run?.taskDebrief?.status;
+          return (
+            !run ||
+            (isTerminalRunStatus(run.status) &&
+              debrief !== 'preparing' &&
+              debrief !== 'prepared' &&
+              debrief !== 'submitted')
+          );
         }),
       assertColdWriteRoom: assertRunBundleWriteRoom,
     });
@@ -390,6 +501,8 @@ export interface RunBundleSpoolStatus {
   bytes: number;
   maxBytes: number;
   coldOffline?: string;
+  /** The spool exists but cannot be opened (for example a corrupt store.json). */
+  error?: string;
 }
 
 /** The hot spool's state, or undefined when the store is single-tier. */
@@ -399,10 +512,14 @@ export async function runBundleSpoolStatus(): Promise<RunBundleSpoolStatus | und
   const root = runBundleSpoolRoot(home);
   const coldOffline = coldRunBundleStoreOffline(home);
   const { maxSpoolBytes } = runBundleRetentionSettings(home);
-  const usage = existsSync(path.join(root, 'store.json'))
-    ? await runBundleSpoolUsage(await runBundleSpool(false))
-    : { bundles: 0, bytes: 0 };
-  return { root, ...usage, maxBytes: maxSpoolBytes, ...(coldOffline ? { coldOffline } : {}) };
+  const base = { root, maxBytes: maxSpoolBytes, ...(coldOffline ? { coldOffline } : {}) };
+  if (!existsSync(path.join(root, 'store.json'))) return { ...base, bundles: 0, bytes: 0 };
+  try {
+    return { ...base, ...(await runBundleSpoolUsage(await runBundleSpool(false))) };
+  } catch (error) {
+    // Doctor reports a spool it cannot open as a failed check instead of failing its section.
+    return { ...base, bundles: 0, bytes: 0, error: (error as Error).message };
+  }
 }
 
 /** A disconnected store pauses capture without preventing the gateway from running. */
@@ -416,6 +533,39 @@ export async function initializeRunBundleStore(): Promise<void> {
   }
   // The cold volume may have returned while the gateway was down.
   requestRunBundleSpoolFlush('startup');
+  watchColdStoreOwner();
+}
+
+let coldStoreWatch: NodeJS.Timeout | undefined;
+let coldSeenOffline = false;
+
+/**
+ * Remount trigger for any mount type, /Volumes or not. Mount changes carry no event a stat diff
+ * can trust (a remounted store.json has the same stats as before), so the store's own
+ * availability is compared once a second, only while the store is tiered.
+ */
+function watchColdStoreOwner(): void {
+  if (coldStoreWatch || !runBundleTiered()) return;
+  coldSeenOffline = Boolean(coldRunBundleStoreOffline());
+  coldStoreWatch = setInterval(() => {
+    let offline: boolean;
+    try {
+      offline = Boolean(coldRunBundleStoreOffline());
+    } catch (error) {
+      // The next tick reads again; the warning names why availability is unknown meanwhile.
+      reportGatewayWarning(
+        'run-bundle.spool',
+        `Cold run-bundle store availability unreadable: ${(error as Error).message}`,
+      );
+      return;
+    }
+    if (!offline && coldSeenOffline) {
+      console.info('[run-retention] cold run-bundle store returned; archiving spooled bundles');
+      requestRunBundleSpoolFlush('cold store returned');
+    }
+    coldSeenOffline = offline;
+  }, 1000);
+  coldStoreWatch.unref();
 }
 
 async function assertRunBundleWriteRoom(root: string, copyBytes = 0): Promise<void> {
@@ -480,7 +630,7 @@ export async function retainedRunTaskDirectory(
   ref = retainedRunBundleRef(run),
 ): Promise<string> {
   ref = localBundleRef(run, ref);
-  return (await readRetainedRunBundle(await runBundleStoreFor(ref), ref, run.id)).taskDir;
+  return (await readRetainedBundleFor(ref, run.id)).taskDir;
 }
 
 /** Verify only the requested file, never all media just to open a report. */
@@ -490,7 +640,7 @@ export async function readRetainedRunText(
   ref = retainedRunBundleRef(run),
 ): Promise<string> {
   ref = localBundleRef(run, ref);
-  const bundle = await readRetainedRunBundle(await runBundleStoreFor(ref), ref, run.id);
+  const bundle = await readRetainedBundleFor(ref, run.id);
   return bundle.readText(file);
 }
 
@@ -541,7 +691,7 @@ export async function retainedRunExcludedPaths(
   ref = retainedRunBundleRef(run),
 ): Promise<Set<string>> {
   ref = localBundleRef(run, ref);
-  const { manifest } = await readRetainedRunBundle(await runBundleStoreFor(ref), ref, run.id);
+  const { manifest } = await readRetainedBundleFor(ref, run.id);
   return new Set(
     (manifest.missingData ?? [])
       .map(parseRunBundleMissingData)
@@ -558,7 +708,7 @@ export async function readOptionalRetainedRunText(
 ): Promise<string | undefined> {
   if (!selectedRef && !run.artifactBundle && !run.output?.artifactBundle) return undefined;
   const ref = selectedRef ? localBundleRef(run, selectedRef) : retainedRunBundleRef(run);
-  const bundle = await readRetainedRunBundle(await runBundleStoreFor(ref), ref, run.id);
+  const bundle = await readRetainedBundleFor(ref, run.id);
   if (!bundle.manifest.entries[`tasks/${ref.taskKey}/${file}`]) return undefined;
   return readRetainedRunText(run, file, ref);
 }
@@ -570,8 +720,7 @@ export async function retainedEvidenceReadIO(
   ref = retainedRunBundleRef(run),
 ): Promise<RecordedEvidencePackageReadIO> {
   ref = localBundleRef(run, ref);
-  const store = await runBundleStoreFor(ref);
-  const bundle = await readRetainedRunBundle(store, ref, run.id);
+  const bundle = await readRetainedBundleFor(ref, run.id);
   const prefix = `tasks/${ref.taskKey}/${root.replace(/\/$/u, '')}/`;
   const paths = Object.keys(bundle.manifest.entries)
     .filter((key) => key.startsWith(prefix))
@@ -656,7 +805,9 @@ export async function archiveRunArtifactHousekeeping(includeReferencedMedia = tr
       );
     }
   }
-  if (includeReferencedMedia)
+  // Spooled media stays in the spool: moving it to the local run archive would bypass the spool
+  // cap and leave it on this disk after the bundle flushes.
+  if (includeReferencedMedia && store.tier !== 'spool')
     reportRunMediaArchive(
       await archiveRunBundleMedia({
         store,
@@ -980,7 +1131,9 @@ export async function retainCapturedRunArtifacts(input: {
     housekeepBeforeCapture: () => tryArchiveRunArtifactHousekeeping(false),
     farmslotRoot: farmslotRoot(),
     acquisitionTaskDirs: acquisitionTaskDirToken,
-    archiveRoot: (await import('../runs/storage-archive.js')).runArchiveRoot(),
+    ...(store.tier === 'spool'
+      ? {}
+      : { archiveRoot: (await import('../runs/storage-archive.js')).runArchiveRoot() }),
     assertArchiveWriteRoom: assertRunBundleWriteRoom,
     onMediaArchived: reportRunMediaArchive,
     run: input.run,
@@ -1001,7 +1154,13 @@ export async function retainCapturedRunArtifacts(input: {
     policy: await retentionPolicyFor(store),
     allowChanged: input.allowChanged,
     acquireMedia: input.acquireMedia,
-    existingRef: input.existingRef,
+    // An existing bundle in the other tier is not this capture's to reuse.
+    existingRef:
+      input.existingRef &&
+      (store.tier === 'spool') ===
+        spooledBundle(runBundleHome(), localBundleRef(input.run, input.existingRef).bundleDigest)
+        ? input.existingRef
+        : undefined,
     commit: async (ref, missingData) => {
       const latest = getRun(input.run.id);
       if (
@@ -1087,7 +1246,7 @@ export async function retainRunArtifacts(runId: string): Promise<RunBundleRetain
   };
   if (output.artifactBundle) {
     const ref = localBundleRef(run, output.artifactBundle);
-    const bundle = await readRetainedRunBundle(await runBundleStoreFor(ref), ref, run.id);
+    const bundle = await readRetainedBundleFor(ref, run.id);
     const entries = Object.keys(bundle.manifest.entries);
     const present = await Promise.all(
       entries.map(async (file) => {
@@ -1241,6 +1400,7 @@ export async function retainedRecipeRunGroups(
         run.id,
         run.updatedAt,
         localBundleRef(run, ref).bundleDigest,
+        runBundleRootFor(localBundleRef(run, ref)),
         inventory.map((artifact) => [
           artifact.path,
           artifact.availability,
