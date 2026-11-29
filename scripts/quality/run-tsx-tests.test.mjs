@@ -24,7 +24,9 @@ import {
   discoverTests,
   FILE_TIMEOUT_ENV,
   finish,
+  INHERIT_FARM_ENV,
   knownLeakerNotice,
+  OPERATOR_FARM_ENV,
   parseArgs,
   parseShard,
   partitionTests,
@@ -1122,6 +1124,7 @@ test('records its tmux environment', async () => {
     TMUX_TMPDIR: process.env.TMUX_TMPDIR ?? null,
     FARMSLOT_TMUX_SANDBOX: process.env.FARMSLOT_TMUX_SANDBOX ?? null,
     TMPDIR: process.env.TMPDIR ?? null,
+    FARM: Object.fromEntries(${JSON.stringify(OPERATOR_FARM_ENV)}.map((key) => [key, process.env[key] ?? null])),
   }));
   ${testBody}
 });
@@ -1153,6 +1156,25 @@ test('test processes get the private tmux sandbox environment and no $TMUX, and 
     path.join(seen.TMUX_TMPDIR, `tmux-${process.getuid?.() ?? 0}`, 'default'),
   );
   assert.equal(existsSync(seen.TMUX_TMPDIR), false, 'the run removes its sandbox directory');
+});
+
+test('test files run without the operator farm paths unless a run opts in', (t) => {
+  const { fixture, report, env, args } = sandboxFixture('');
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const operator = Object.fromEntries(
+    OPERATOR_FARM_ENV.map((key) => [key, path.join(fixture, 'operator', key)]),
+  );
+  const seen = (extra) => {
+    const run = spawnSync(process.execPath, args, {
+      encoding: 'utf8',
+      env: { ...env, ...operator, ...extra },
+    });
+    assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+    return JSON.parse(readFileSync(report, 'utf8')).FARM;
+  };
+
+  assert.deepEqual(seen({}), Object.fromEntries(OPERATOR_FARM_ENV.map((key) => [key, null])));
+  assert.deepEqual(seen({ [INHERIT_FARM_ENV]: '1' }), operator);
 });
 
 test(

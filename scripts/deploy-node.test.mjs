@@ -1387,7 +1387,11 @@ for (const mode of ['--packs-only', '--cli-only']) {
     const deploy = (cwd) =>
       spawnSync('bash', [script, 'fixture', '--home', home, mode, '--dry-run'], {
         cwd,
-        env: { HOME: path.join(root, 'home'), PATH: process.env.PATH },
+        // The running node first: a fixture HOME breaks a version-manager (asdf) node shim.
+        env: {
+          HOME: path.join(root, 'home'),
+          PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
+        },
         encoding: 'utf8',
         timeout: 5000,
       });

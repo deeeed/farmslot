@@ -23,11 +23,16 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
+// The running node's directory goes first on PATH: these shells get a fixture
+// HOME, and a version-manager shim (asdf) that `node` would otherwise resolve to
+// reads its install from HOME and exits 126.
+const nodePath = [path.dirname(process.execPath), process.env.PATH].join(path.delimiter);
+
 // A refresh resolves every link it wrote through its own `node -e`, so a run's
 // cost is a node start per link. Keep enough headroom for loaded farm hosts.
 function run(args, env, input, timeout = 30_000) {
   const result = spawnSync('bash', args, {
-    env: { PATH: process.env.PATH, ...env },
+    env: { PATH: nodePath, ...env },
     encoding: 'utf8',
     input,
     timeout,
@@ -35,6 +40,12 @@ function run(args, env, input, timeout = 30_000) {
   assert.ifError(result.error);
   return result;
 }
+
+test('child shells resolve the running node when HOME is overridden', (t) => {
+  const result = run(['-c', 'node -p process.execPath'], { HOME: fixture(t) });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), process.execPath);
+});
 
 test('relocated shell helpers select the legacy pool through the resolver', (t) => {
   const root = fixture(t);
