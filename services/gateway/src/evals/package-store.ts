@@ -23,8 +23,8 @@ import {
   type ResultPackageManifest,
   type ResultPackageMetrics,
   type Run,
-  type SkillsSourceOverride,
   type TemplateProvenance,
+  type toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 
 import { inferArtifactPurpose } from '../core/index.js';
@@ -169,7 +169,7 @@ export function computeCandidateStrategyFingerprint(input: {
   prepareProfile?: string;
   domain?: string;
   /** Normalized Skills override request; omitted keeps default-Skills trials unchanged. */
-  skillsSource?: SkillsSourceOverride;
+  skillsSource?: ReturnType<typeof toPortableSkillsSourceOverride>;
 }): string {
   const prepareProfile = input.prepareProfile?.trim() || undefined;
   const domain = input.domain?.trim() || undefined;

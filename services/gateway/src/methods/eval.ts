@@ -37,6 +37,7 @@ import {
   type RunStartRefSource,
   type SkillsSourceOverride,
   type TemplateProvenance,
+  toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 
 import { getQueueSnapshot, tryDispatchNext } from '../backlog/dispatch-queue.js';
@@ -766,6 +767,8 @@ export async function evalTrialStart(
       throw new Error('Frozen proof admission differs from its reference input.');
     if (params.source)
       throw new Error('Proof trials cannot override the supplied implementation source.');
+    if (params.skillsSourceOverride !== undefined || params.skillsRef !== undefined)
+      throw new Error('Proof trials cannot override the Skills source.');
     const expected = computeExperimentKey({
       project: experimentManifest.project,
       source: evalCase.source,
@@ -814,7 +817,9 @@ export async function evalTrialStart(
     taskProfile: evalCase.taskProfile,
     prepareProfile,
     domain,
-    skillsSource,
+    ...(skillsSourceOverride
+      ? { skillsSource: toPortableSkillsSourceOverride(skillsSourceOverride) }
+      : {}),
   });
   const explicitTrialId = params.trialId?.trim() || undefined;
   const strategyId = strategyIdFor(candidateStrategyFingerprint);

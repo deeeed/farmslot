@@ -256,6 +256,16 @@ test('evalTrialStart forwards a Skills override to run creation and keeps trials
   assert.notEqual(pinned.candidateStrategyFingerprint, overridden.candidateStrategyFingerprint);
   assert.notEqual(pinned.run?.id, overridden.run?.id);
 
+  // Editing the local Skills checkout changes its digest and produces a new non-deduped trial.
+  writeFileSync(path.join(skillsRepo, 'SKILL.md'), '# mutated skill\n');
+  const mutated = await evalTrialStart(
+    { ...trialBase, skillsSourceOverride: skillsRepo },
+    () => {},
+  );
+  assert.equal(mutated.deduped, false);
+  assert.notEqual(mutated.candidateStrategyFingerprint, overridden.candidateStrategyFingerprint);
+  assert.notEqual(mutated.run?.id, overridden.run?.id);
+
   // An existing directory that is not a git checkout is refused by the checkout check itself.
   const notACheckout = path.join(root, 'not-a-checkout');
   mkdirSync(notACheckout);

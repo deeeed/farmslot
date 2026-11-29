@@ -50,6 +50,7 @@ test('a minimal pack reports each missing baseline item as an advisory finding',
   );
   assert.equal(report.score, 17);
 
+  writePack(root, '.backup-farm', { 'project.json': JSON.stringify({ name: 'backup' }) });
   const { section, reports } = packParitySection(root);
   assert.equal(section.title, 'Pack parity');
   assert.deepEqual(reports, [report]);

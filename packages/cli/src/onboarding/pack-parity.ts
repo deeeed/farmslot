@@ -144,7 +144,10 @@ export function packParitySection(projectsDir: string): {
   }
   const projects = readdirSync(projectsDir, { withFileTypes: true })
     .filter(
-      (entry) => entry.isDirectory() && existsSync(join(projectsDir, entry.name, 'project.json')),
+      (entry) =>
+        !entry.name.startsWith('.') &&
+        entry.isDirectory() &&
+        existsSync(join(projectsDir, entry.name, 'project.json')),
     )
     .map((entry) => entry.name)
     .sort();
