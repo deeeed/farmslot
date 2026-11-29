@@ -379,6 +379,7 @@ export async function reconcilePublishGateReviewPlanResult(
       ...(options.stampFreshReviews
         ? {
             selectedEvidenceKeys: options.reviewedPackage?.selectedEvidenceKeys,
+            operatorSelectedEvidence: options.reviewedPackage?.operatorSelectedEvidence,
             priorEvidenceManifest: options.reviewedPackage?.evidenceManifest,
             stampReviews: false,
           }
@@ -1670,6 +1671,7 @@ export async function executeHumanGateStep(
             reviewPolicy: getRun(runId)?.engineState?.publishGate?.reviewPolicy,
             publicationTarget: getRun(runId)?.engineState?.publishGate?.publicationTarget,
             selectedEvidenceKeys: beforeRefresh?.selectedEvidenceKeys,
+            operatorSelectedEvidence: beforeRefresh?.operatorSelectedEvidence,
             priorEvidenceManifest: beforeRefresh?.evidenceManifest,
             stampReviews: false,
             requireArtifactMirror: true,

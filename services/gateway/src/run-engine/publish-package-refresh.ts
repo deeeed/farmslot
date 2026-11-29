@@ -598,7 +598,9 @@ async function refreshPublishPackageTransitionLocked(
     publicationTarget: target,
     reviewPolicy: reviewPolicyForRefresh,
     selectedEvidenceKeys: selectedBefore,
-    operatorSelectedEvidence: params.selectedEvidenceKeys !== undefined,
+    operatorSelectedEvidence:
+      params.selectedEvidenceKeys !== undefined ||
+      oldPayload.prPackage?.operatorSelectedEvidence === true,
     priorEvidenceManifest: oldPayload.prPackage?.evidenceManifest,
     stampReviews: false,
     requireArtifactMirror: slotAvailable,

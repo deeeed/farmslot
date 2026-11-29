@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import type { RunDecision } from '@farmslot/protocol';
+import type { ReadyGatePrPackage, RunDecision } from '@farmslot/protocol';
 
 import '../core/private-pool.test-support.js';
 
@@ -50,23 +50,24 @@ test('the refresh marks only a selection the caller sent as the operator choice'
   t.after(() => deleteTestRunIfPresent(run.id));
   // The held package selected nothing; without a slot the refresh keeps its HEAD.
   const held = makeReadyGatePackage({ selectedEvidenceKeys: [] });
-  const decision: RunDecision = {
+  const gateFor = (prPackage: ReadyGatePrPackage): RunDecision => ({
     id: 'ready',
     type: 'engine_human_gate',
     title: 'Ready',
     description: '',
-    createdAt: held.createdAt,
+    createdAt: prPackage.createdAt,
     actions: [{ id: 'approve-publish', label: 'Approve', style: 'primary' }],
     payload: {
       kind: 'ready',
       prNumber: null,
       repo: null,
-      branch: held.branch,
-      diffStat: held.diffStat,
+      branch: prPackage.branch,
+      diffStat: prPackage.diffStat,
       workerReport: '',
-      prPackage: held,
+      prPackage,
     },
-  };
+  });
+  const decision = gateFor(held);
   updateRun(run.id, { status: 'human-gating', decisions: [decision] });
 
   const refresh = (selectedEvidenceKeys?: string[]) =>
@@ -80,6 +81,9 @@ test('the refresh marks only a selection the caller sent as the operator choice'
     );
   await refresh([]);
   await refresh();
+  // A package that carries the operator's choice passes it on to the next automatic rebuild.
+  updateRun(run.id, { decisions: [gateFor({ ...held, operatorSelectedEvidence: true })] });
+  await refresh();
   assert.deepEqual(
     prepared.map((options) => [options?.selectedEvidenceKeys, options?.operatorSelectedEvidence]),
     [
@@ -87,6 +91,8 @@ test('the refresh marks only a selection the caller sent as the operator choice'
       [[], true],
       // The inherited empty selection is not, so preparation may select the default evidence.
       [[], false],
+      // The held package records that its empty selection was the operator's.
+      [[], true],
     ],
   );
 });

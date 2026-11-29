@@ -938,10 +938,11 @@ async function prepareCompletionPackageWithStorageBudget(
   );
   // An inherited selection that keeps nothing was no choice an approval can accept, so the
   // package selects its default evidence, the selected recipe attempt's proof captures included.
+  const operatorSelectedEvidence = Boolean(
+    options?.operatorSelectedEvidence && preservedEvidenceKeys,
+  );
   const validSelectedEvidenceKeys =
-    preservedEvidenceKeys?.length || options?.operatorSelectedEvidence
-      ? preservedEvidenceKeys
-      : undefined;
+    preservedEvidenceKeys?.length || operatorSelectedEvidence ? preservedEvidenceKeys : undefined;
   const draftBodyArtifacts = evidenceManifest.length
     ? evidenceManifest
     : mergeEvidenceManifestArtifactRefs(artifacts, runEvidenceManifest);
@@ -999,6 +1000,8 @@ async function prepareCompletionPackageWithStorageBudget(
         evidenceManifest,
         trustedEvidenceManifest: runEvidenceManifest,
       }),
+    // The package records whose selection it carries, so a later rebuild keeps the operator's.
+    ...(operatorSelectedEvidence ? { operatorSelectedEvidence: true as const } : {}),
     validationSummaryPath: validation.path,
     validationSummaryHash: validation.hash,
     ...(deterministicChecks.length ? { deterministicChecks } : {}),

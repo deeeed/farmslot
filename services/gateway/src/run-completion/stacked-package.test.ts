@@ -677,5 +677,10 @@ test('an inherited empty selection gives way to the proof captures; an operator 
   const curated = ['artifacts/after-proof.png'];
   assert.deepEqual((await inherit(curated)).prPackage.selectedEvidenceKeys, curated);
   assert.deepEqual((await inherit(curated, true)).prPackage.selectedEvidenceKeys, curated);
-  assert.deepEqual((await inherit([], true)).prPackage.selectedEvidenceKeys, []);
+  const operatorNone = (await inherit([], true)).prPackage;
+  assert.deepEqual(operatorNone.selectedEvidenceKeys, []);
+  // The package records that choice; a default selection carries no such mark.
+  assert.equal(operatorNone.operatorSelectedEvidence, true);
+  assert.equal(first.prPackage.operatorSelectedEvidence, undefined);
+  assert.equal((await inherit([])).prPackage.operatorSelectedEvidence, undefined);
 });

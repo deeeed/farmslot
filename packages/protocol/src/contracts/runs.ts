@@ -1178,6 +1178,8 @@ export interface ReadyGatePrPackage {
   draftBody: string;
   evidenceManifest?: EvidenceManifestEntry[];
   selectedEvidenceKeys?: string[];
+  /** `selectedEvidenceKeys` is the operator's own choice; rebuilds keep it even when it selects nothing. */
+  operatorSelectedEvidence?: true;
   validationSummaryPath?: string | null;
   validationSummaryHash?: string | null;
   /** Verified local command receipts for this package's source inputs, ADR-064. */
