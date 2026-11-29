@@ -635,3 +635,47 @@ test('package preparation stamps visual judgments on the selected proof, not on 
   assert.notEqual(stampedSources[0], selected);
   assert.deepEqual(scriptedEvidence.publicationKeys, [prPackage.selectedEvidenceKeys]);
 });
+
+test('an inherited empty selection gives way to the proof captures; an operator selection stays', async (t) => {
+  resetRun();
+  const artifacts = path.join(path.dirname(taskFile), 'artifacts');
+  const captures = ['after-detail.png', 'after-proof.png'];
+  for (const file of captures) await writeFile(path.join(artifacts, file), `${file} bytes`);
+  await writeFile(
+    path.join(artifacts, 'evidence-manifest.json'),
+    JSON.stringify({
+      version: 1,
+      preferred_mode: 'screenshots',
+      standalone: captures.map((file) => ({ label: file, file })),
+    }),
+  );
+  t.after(async () => {
+    for (const file of [...captures, 'evidence-manifest.json'])
+      await rm(path.join(artifacts, file), { force: true });
+  });
+  const reviewPolicy = { minimumReviews: 0, requestedBy: 'dispatch' as const };
+  const proof = captures.map((file) => `artifacts/${file}`);
+  const first = await prepareCompletionPackage(run.id, { diffStat: fullDiff, reviewPolicy });
+  assert.deepEqual(first.prPackage.selectedEvidenceKeys, proof);
+
+  // The gate's next package inherits a prior package that selected none of the same proof.
+  const inherit = (selectedEvidenceKeys: string[], operatorSelectedEvidence?: boolean) =>
+    prepareCompletionPackage(run.id, {
+      diffStat: fullDiff,
+      reviewPolicy,
+      selectedEvidenceKeys,
+      priorEvidenceManifest: first.prPackage.evidenceManifest,
+      ...(operatorSelectedEvidence ? { operatorSelectedEvidence } : {}),
+    });
+  assert.deepEqual((await inherit([])).prPackage.selectedEvidenceKeys, proof);
+  // An inherited selection that names only absent captures also falls back to the proof.
+  assert.deepEqual(
+    (await inherit(['artifacts/removed.png'])).prPackage.selectedEvidenceKeys,
+    proof,
+  );
+  // A curated selection is kept, inherited or sent by the operator, and so is the operator's none.
+  const curated = ['artifacts/after-proof.png'];
+  assert.deepEqual((await inherit(curated)).prPackage.selectedEvidenceKeys, curated);
+  assert.deepEqual((await inherit(curated, true)).prPackage.selectedEvidenceKeys, curated);
+  assert.deepEqual((await inherit([], true)).prPackage.selectedEvidenceKeys, []);
+});
