@@ -1,0 +1,1 @@
+- Document recipe run provenance (sourceCommit/sourceDirty), RECIPE_ARTIFACTS_DIR, and recipe lint in recipe guides and CLI reference.

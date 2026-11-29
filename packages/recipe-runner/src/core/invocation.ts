@@ -5,11 +5,13 @@ import {
   type RecipeComparisonDependency,
 } from '@farmslot/protocol';
 
+import type { RecipeRunSource } from './types.js';
+
 const SENSITIVE_KEY =
   /(?:api[-_]?key|auth|credential|mnemonic|pass(?:word)?|private[-_]?key|secret|seed|srp|token|vault)/iu;
 const PUBLIC_KEY_INDEX = /^(?:api_key_index|apiKeyIndex)$/u;
 
-export interface RecipeInvocationDocument {
+export interface RecipeInvocationDocument extends RecipeRunSource {
   version: 1;
   recipeDigest: string;
   startedAt: string;
@@ -76,6 +78,7 @@ export function createRecipeInvocation(
   startedAt: string,
   claims?: readonly RecipeClaimDeclaration[],
   recipeRunId?: string,
+  source: RecipeRunSource = {},
 ): RecipeInvocationDocument {
   return {
     version: 1,
@@ -84,6 +87,7 @@ export function createRecipeInvocation(
     startedAt,
     ...redactRecipeParams(params, isRecord(recipe) ? recipe.paramsSchema : undefined),
     ...(claims ? { claims } : {}),
+    ...source,
   };
 }
 

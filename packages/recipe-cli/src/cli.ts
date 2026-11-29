@@ -4,6 +4,7 @@ import { createStandardCoreAdapters } from '@farmslot/recipe-runner';
 import { createRecipeRunnerProgram } from '@farmslot/recipe-runner/cli';
 
 import { printFailure, registerDiscoveryCommands } from './commands.js';
+import { registerLintCommand } from './lint.js';
 import { RECIPE_CLI_PACKAGE_VERSIONS, RECIPE_CLI_VERSION } from './version.js';
 
 export interface RecipeCliOptions {
@@ -11,8 +12,8 @@ export interface RecipeCliOptions {
 }
 
 /**
- * The recipe program a host embeds (`farmslot-recipe` by default): the runner's run/validate plus
- * the discovery commands.
+ * The recipe program a host embeds (`farmslot-recipe` by default): the runner's run/validate, lint
+ * and the discovery commands.
  */
 export function createRecipeCliProgram(options: RecipeCliOptions = {}): Command {
   const commandName = options.commandName ?? 'farmslot-recipe';
@@ -22,6 +23,7 @@ export function createRecipeCliProgram(options: RecipeCliOptions = {}): Command 
     version: RECIPE_CLI_VERSION,
     packageVersions: RECIPE_CLI_PACKAGE_VERSIONS,
   });
+  registerLintCommand(program);
   registerDiscoveryCommands(program, {
     commandName,
     // `run` registers the standard core handlers, so discovery reports the same set.

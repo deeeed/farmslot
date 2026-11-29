@@ -508,11 +508,66 @@ const NO_RERUN_DECISION_PATHS = [
   'artifacts/recipe-no-rerun.json',
 ];
 
-function resolveCurrentGitHead() {
-  const result = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: taskDir, encoding: 'utf8' });
-  const sha = result.status === 0 ? result.stdout.trim().toLowerCase() : '';
-  return /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha) ? sha : null;
+function normalizeRemoteIdentity(raw, cwd) {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return null;
+  if (/^(?:https?|ssh|git):\/\//u.test(trimmed) || /^[^@\s]+@[^:\s]+:/u.test(trimmed)) {
+    return trimmed
+      .replace(/^git@([^:]+):/u, 'https://$1/')
+      .replace(/^ssh:\/\/git@/u, 'https://')
+      .replace(/\.git$/u, '')
+      .toLowerCase();
+  }
+  const resolved = path.resolve(cwd, trimmed);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
 }
+
+/**
+ * Bounded O(1) checkout metadata for `cwd`: common git dir, toplevel, optional origin URL, and HEAD.
+ * Works on shallow clones without walking commit history. Null outside Git.
+ */
+function gitCheckoutIdentity(cwd) {
+  const rev = spawnSync(
+    'git',
+    ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel', 'HEAD'],
+    { cwd, encoding: 'utf8' },
+  );
+  if (rev.status !== 0) return null;
+  const [rawCommon, rawTop, rawHead] = rev.stdout.trim().split('\n');
+  const sha = (rawHead || '').trim().toLowerCase();
+  if (!rawCommon || !rawTop || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha)) return null;
+  const toReal = (target) => {
+    try {
+      return realpathSync(target);
+    } catch {
+      return path.resolve(target);
+    }
+  };
+  const commonDir = toReal(rawCommon);
+  const toplevel = toReal(rawTop);
+  const remote = spawnSync('git', ['config', '--get', 'remote.origin.url'], {
+    cwd: toplevel,
+    encoding: 'utf8',
+  });
+  const origin = remote.status === 0 ? normalizeRemoteIdentity(remote.stdout, toplevel) : null;
+  return { commonDir, toplevel, origin, head: sha };
+}
+
+function sameRepository(left, right) {
+  if (left.commonDir === right.commonDir) return true;
+  if (left.origin && right.origin && left.origin === right.origin) return true;
+  if (left.origin && (left.origin === right.toplevel || left.origin === right.commonDir))
+    return true;
+  if (right.origin && (right.origin === left.toplevel || right.origin === left.commonDir))
+    return true;
+  return false;
+}
+
+const RUNNER_SOURCE_FIELDS = ['sourceCommit', 'sourceDirty', 'sourceRoot'];
 
 const AFFIRMATIVE_NO_RERUN_DECISIONS = new Set([
   'no-rerun',
@@ -644,35 +699,135 @@ function resolveSelectedRecipeRootFromPointer() {
   return null;
 }
 
-function validateEvidenceProvenanceFreshness(overrideHeadSha) {
-  const packageRoot = resolveSelectedRecipeRootFromPointer();
-  if (!packageRoot) return;
+/** SHA fields product-provenance.json records for the selected attempt. */
+function productProvenanceShas(packageRoot) {
   const provenanceRel = `${packageRoot}/product-provenance.json`;
-  if (!fileExists(provenanceRel)) return;
+  if (!fileExists(provenanceRel)) return [];
   const provenance = readJsonArtifact(provenanceRel, 'recipe-run/product-provenance.json');
-  if (!isRecord(provenance)) return;
-  const shaFields = ['git_ref', 'sourceSha']
+  if (!isRecord(provenance)) return [];
+  return ['git_ref', 'sourceSha']
     .map((field) => {
       const raw =
         typeof provenance[field] === 'string' ? provenance[field].trim().toLowerCase() : '';
-      return /^[a-f0-9]{7,64}$/u.test(raw) ? { field, recordedSha: raw } : null;
+      return /^[a-f0-9]{7,64}$/u.test(raw)
+        ? { file: provenanceRel, field, recordedSha: raw }
+        : null;
     })
     .filter(Boolean);
+}
+
+/** The checkout the recipe runner observed for the selected attempt; absent outside Git. */
+function runnerSourceSha(packageRoot) {
+  const summaryRel = `${packageRoot}/summary.json`;
+  if (!fileExists(summaryRel)) return [];
+  const summary = readJsonArtifact(summaryRel, 'recipe-run/summary.json');
+  if (!isRecord(summary)) return [];
+  // The runner writes one observation into both documents. Both omitting it is a legacy or
+  // non-Git attempt; any other difference means one of them was edited or lost.
+  const invocationRel = `${packageRoot}/recipe-invocation.json`;
+  const invocation = fileExists(invocationRel)
+    ? readJsonArtifact(invocationRel, 'recipe-run/recipe-invocation.json')
+    : undefined;
+  const invocationFields = isRecord(invocation) ? invocation : {};
+  const recorded = RUNNER_SOURCE_FIELDS.some(
+    (field) => field in summary || field in invocationFields,
+  );
+  if (!recorded) return [];
+  const differs = RUNNER_SOURCE_FIELDS.filter(
+    (field) => !isRecord(invocation) || invocation[field] !== summary[field],
+  );
+  if (differs.length > 0) {
+    issues.push(
+      `evidence provenance: ${summaryRel} ${differs.join(', ')} differ from ${invocationRel}; both come from one runner observation, so re-run the recipe.`,
+    );
+    return [];
+  }
+  const recordedSha =
+    typeof summary.sourceCommit === 'string' ? summary.sourceCommit.toLowerCase() : '';
+  if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(recordedSha)) {
+    issues.push(
+      `evidence provenance: ${summaryRel} records source fields without a valid sourceCommit; re-run the recipe.`,
+    );
+    return [];
+  }
+  // The checkout the runner observed, relative to the attempt.
+  const sourceRoot =
+    typeof summary.sourceRoot === 'string'
+      ? path.resolve(taskDir, packageRoot, summary.sourceRoot)
+      : undefined;
+  return [
+    {
+      file: summaryRel,
+      field: 'sourceCommit',
+      recordedSha,
+      dirty: summary.sourceDirty !== false,
+      sourceRoot,
+    },
+  ];
+}
+
+function validateEvidenceProvenanceFreshness(overrideHeadSha) {
+  const packageRoot = resolveSelectedRecipeRootFromPointer();
+  if (!packageRoot) return;
+  const runner = runnerSourceSha(packageRoot);
+  // The harness writes product-provenance.json from the same target checkout as the runner.
+  const sourceRoot = runner[0]?.sourceRoot;
+  const shaFields = [
+    ...productProvenanceShas(packageRoot).map((entry) => ({ ...entry, sourceRoot })),
+    ...runner,
+  ];
   if (shaFields.length === 0) return;
-  const headSha =
+  const override =
     typeof overrideHeadSha === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/iu.test(overrideHeadSha)
       ? overrideHeadSha.toLowerCase()
-      : resolveCurrentGitHead();
-  if (!headSha) return;
-  const mismatched = shaFields.filter(({ recordedSha }) =>
+      : undefined;
+  const task = gitCheckoutIdentity(taskDir);
+  const taskHead = override ?? task?.head ?? null;
+  // Any clone or worktree of the task's repository answers to the task's publication head. Only a
+  // checkout of another repository answers to its own HEAD: the task records no target binding to
+  // corroborate it further.
+  let resolvedSourceRoot = null;
+  if (sourceRoot) {
+    try {
+      resolvedSourceRoot = realpathSync(sourceRoot);
+    } catch {
+      resolvedSourceRoot = path.resolve(sourceRoot);
+    }
+  }
+  const observed =
+    sourceRoot && task && resolvedSourceRoot === task.toplevel
+      ? task
+      : sourceRoot
+        ? gitCheckoutIdentity(sourceRoot)
+        : null;
+  const sourceHead =
+    observed && task && sameRepository(observed, task) ? taskHead : (observed?.head ?? null);
+  for (const entry of shaFields) entry.headSha = entry.sourceRoot ? sourceHead : taskHead;
+  // A recorded checkout that no longer resolves cannot bind the attempt to any head.
+  const unreadable = shaFields.filter((entry) => entry.sourceRoot && !entry.headSha);
+  const checked = shaFields.filter((entry) => entry.headSha);
+  const mismatched = checked.filter(({ recordedSha, headSha }) =>
     recordedSha.length === headSha.length
       ? recordedSha !== headSha
       : !headSha.startsWith(recordedSha),
   );
-  if (mismatched.length > 0 && !hasExplicitNoRerunDecision()) {
-    for (const { field, recordedSha } of mismatched) {
+  // Runner provenance at HEAD binds the attempt only when its tracked tree was clean.
+  const dirtyAtHead = checked.filter((entry) => entry.dirty && !mismatched.includes(entry));
+  const stale = mismatched.length + dirtyAtHead.length + unreadable.length;
+  if (stale > 0 && !hasExplicitNoRerunDecision()) {
+    for (const { file, sourceRoot } of unreadable) {
       issues.push(
-        `stale evidence provenance: ${provenanceRel} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
+        `stale evidence provenance: ${file} records sourceRoot ${sourceRoot}, which is not a readable Git checkout; re-run the recipe or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
+      );
+    }
+    for (const { file, field, recordedSha, headSha } of mismatched) {
+      issues.push(
+        `stale evidence provenance: ${file} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
+      );
+    }
+    for (const { file, recordedSha } of dirtyAtHead) {
+      issues.push(
+        `stale evidence provenance: ${file} records sourceDirty=true at sourceCommit=${recordedSha}; the attempt ran with uncommitted tracked changes. Re-run the recipe on a clean HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
       );
     }
   }

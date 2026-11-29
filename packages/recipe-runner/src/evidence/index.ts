@@ -33,5 +33,5 @@ export {
   resolveRecipePackageRoots,
   type ResolveRecipePackageRootsOptions,
 } from './package-roots.js';
-export { planRecipeEvidence } from './plan.js';
+export { planRecipeEvidence, recipeClaimDeclarationsConflict } from './plan.js';
 export type { RecordedEvidencePackageInput } from '@farmslot/protocol';
