@@ -5,6 +5,7 @@ import test from 'node:test';
 import { emptyIncrementalSessionUsageState } from '@farmslot/slot-config';
 
 import { getRunnerSessionUsageProvider } from './registry.js';
+import { antigravitySessionUsageProvider } from './session-usage-provider.js';
 
 test('Claude provider accumulates assistant usage records', () => {
   const provider = getRunnerSessionUsageProvider('claude');
@@ -114,4 +115,33 @@ test('Claude provider ignores repeated blocks of a real message across samples',
   assert.equal(state.turns, 2);
   assert.equal(state.totalTokens, 112772);
   assert.equal(provider.applyRecord(state, JSON.parse(records[0])).turns, 2);
+});
+
+test('antigravitySessionUsageProvider.recoverSessions resolves native worker journal paths', async () => {
+  const run = {
+    flowType: 'dev',
+    metrics: {},
+    agentContexts: [
+      {
+        id: 'dev',
+        role: 'dev',
+        runner: 'antigravity',
+        runnerSessionId: 'conv-agy-worker-1',
+        nativeSession: {
+          sessionId: 'sess-agy-1',
+          stateDirectory: '/tmp/farmslot/native-sessions/nodes/macwork/workers/owner/sess-agy-1',
+        },
+      },
+    ],
+  } as unknown as Parameters<
+    NonNullable<typeof antigravitySessionUsageProvider.recoverSessions>
+  >[0];
+  const recovered = await antigravitySessionUsageProvider.recoverSessions(run);
+  assert.deepEqual(recovered, [
+    {
+      contextId: 'dev',
+      runnerSessionId: 'conv-agy-worker-1',
+      runnerSessionPath: '/tmp/farmslot/native-sessions/nodes/macwork/sessions/sess-agy-1.journal',
+    },
+  ]);
 });

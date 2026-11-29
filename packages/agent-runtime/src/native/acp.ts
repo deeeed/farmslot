@@ -100,8 +100,9 @@ function isAcpObject(value: unknown): value is AcpObject {
 
 /** ACP `Usage` from a `session/prompt` result, at `usage` or `_meta.usage`. */
 function acpTurnTokens(response: AcpObject): NativeTurnTokens | undefined {
-  return nativeTurnTokens(
-    response.usage ?? (isAcpObject(response._meta) ? response._meta.usage : undefined),
+  return (
+    nativeTurnTokens(response.usage) ??
+    (isAcpObject(response._meta) ? nativeTurnTokens(response._meta.usage) : undefined)
   );
 }
 

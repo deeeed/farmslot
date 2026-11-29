@@ -38,7 +38,7 @@ export async function readNativeJournal(file: string): Promise<NativeJournal> {
     const conversation = text(info?.nativeSessionId);
     if (conversation && !journal.conversations.includes(conversation))
       journal.conversations.push(conversation);
-    requestedModel ??= text(info?.model);
+    requestedModel = text(info?.model) ?? requestedModel;
     const event = record.event;
     if (!isRecord(event)) continue;
     if (typeof event.sequence === 'number') {
@@ -60,13 +60,17 @@ export async function readNativeJournal(file: string): Promise<NativeJournal> {
         ...(tokens ? { tokens } : {}),
       });
     } else if (event.type === 'tool.started') {
-      if (id && byId.has(id)) continue;
+      const toolKey = id
+        ? `${text(event.generation) ?? ''}:${text(event.turnId) ?? ''}:${id}`
+        : undefined;
+      if (toolKey && byId.has(toolKey)) continue;
       const tool = isRecord(event.tool) ? event.tool : {};
       const call: ToolCallEvent = { id, name: text(tool.name) ?? 'unknown', issuedAt: at };
       journal.tools.push(call);
-      if (id) byId.set(id, call);
+      if (toolKey) byId.set(toolKey, call);
     } else if (event.type === 'tool.completed' && id && at) {
-      const call = byId.get(id);
+      const toolKey = `${text(event.generation) ?? ''}:${text(event.turnId) ?? ''}:${id}`;
+      const call = byId.get(toolKey);
       if (call) call.completedAt ??= at;
     }
   }

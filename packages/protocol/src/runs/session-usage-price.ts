@@ -47,15 +47,22 @@ export const GEMINI_REFERENCE_PRICING: Readonly<Record<string, GeminiRateCard>> 
 };
 
 /** The family's rates in force at `at`; null for a model without a listed reference rate. */
+const UNLISTED_VARIANT_SUFFIX = /^-(?:lite|mini|pro)(?:-|$)/;
+
 export function geminiReferenceRates(model: string, at: string): GeminiReferenceRates | null {
   const family = Object.keys(GEMINI_REFERENCE_PRICING)
-    .filter((key) => model === key || model.startsWith(`${key}-`))
+    .filter((key) => {
+      if (model === key) return true;
+      if (!model.startsWith(`${key}-`)) return false;
+      return !UNLISTED_VARIANT_SUFFIX.test(model.slice(key.length));
+    })
     .sort((a, b) => b.length - a.length)[0];
   const time = Date.parse(at);
   if (!family || !Number.isFinite(time)) return null;
   let rates: GeminiReferenceRates | null = null;
   for (const card of GEMINI_REFERENCE_PRICING[family])
-    if (!card.from || Date.parse(`${card.from}T00:00:00Z`) <= time) rates = card;
+    if (!card.from || Date.parse(`${card.from}T00:00:00Z`) <= time)
+      rates = { input: card.input, output: card.output, cacheRead: card.cacheRead };
   return rates;
 }
 

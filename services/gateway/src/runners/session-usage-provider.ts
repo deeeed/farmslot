@@ -233,9 +233,52 @@ export const piSessionUsageProvider = {
  * native journal today (native transport skips budget sampling and warm pins); one that starts
  * to must carry the same dedup first.
  */
+function antigravityJournalPath(
+  explicitPath?: string | null,
+  nativeSession?: { sessionId?: string | null; stateDirectory?: string | null } | null,
+): string | null {
+  if (explicitPath) return explicitPath;
+  if (nativeSession?.stateDirectory && nativeSession?.sessionId) {
+    return path.resolve(
+      nativeSession.stateDirectory,
+      '../../..',
+      'sessions',
+      `${nativeSession.sessionId}.journal`,
+    );
+  }
+  return null;
+}
+
 export const antigravitySessionUsageProvider = {
   id: 'native-journal',
   restatesSessionTotals: false,
+  async recoverSessions(run: Run): Promise<RecoveredUsageSession[]> {
+    const sessions = new Map<string, RecoveredUsageSession>();
+    const primary = primaryRoleForFlow(run.flowType);
+    const add = (contextId: string, id?: string | null, file?: string | null) => {
+      if (id && file) sessions.set(id, { contextId, runnerSessionId: id, runnerSessionPath: file });
+    };
+    add(primary, run.metrics.runnerSessionId, run.metrics.runnerSessionPath);
+    for (const { context } of workerUsageScope(run, 'antigravity').contexts) {
+      add(
+        context.id,
+        context.runnerSessionId,
+        antigravityJournalPath(context.runnerSessionPath, context.nativeSession),
+      );
+    }
+    const roles = new Set([primary, 'primary', 'worker', 'review-fix', 'ci-fix']);
+    for (const row of run.sessionUsage ?? []) {
+      if (
+        row.runner !== 'antigravity' ||
+        row.kind === 'helper' ||
+        ![row.role, ...(row.roles ?? [])].some((role) => role && roles.has(role))
+      )
+        continue;
+      if (row.runnerSessionId && !sessions.has(row.runnerSessionId))
+        add(row.contextIds?.[0] ?? primary, row.runnerSessionId, row.runnerSessionPath);
+    }
+    return [...sessions.values()];
+  },
   applyRecord(state, record) {
     const event = record.event;
     if (
