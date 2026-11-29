@@ -1,0 +1,1 @@
+- Share the check for whether a persisted source lock is still the authority's current selection (`sourceLockSelectionChange`, `sourceLockEntryCurrent`; the gateway's admission check uses it), and add `SourceMaterializer.verifyEach`, which verifies several locks and checks each distinct protected tree once.

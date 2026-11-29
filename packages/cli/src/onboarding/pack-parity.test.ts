@@ -147,6 +147,7 @@ test('pack discovery stays advisory and a regular file as the projects root is r
 
 /** A read-only volume stand-in: the real one needs a mounted disk image. */
 class FixtureVolume implements SourceVolume {
+  verifications = 0;
   async publish(tree: string, image: string, mount: string): Promise<void> {
     await cp(tree, mount, { recursive: true });
     await mkdir(dirname(image), { recursive: true });
@@ -154,6 +155,7 @@ class FixtureVolume implements SourceVolume {
   }
   async restore(): Promise<void> {}
   async verify(mount: string): Promise<void> {
+    this.verifications++;
     if (!(await readdir(mount)).includes('tree')) throw new SourceVolumeMissing('volume missing');
   }
 }
@@ -174,8 +176,23 @@ class FixtureGit extends SourceGitStore {
   }
 }
 
-/** Materialize `tree` as the gateway would and return the materializer root and commit. */
-async function materializePack(root: string, project: string, tree: string) {
+const SOURCE_REPO = 'https://example.test/owner/packs';
+
+function sourcesJson(revision: number, packs: string[], ref = 'main'): string {
+  return JSON.stringify({
+    schemaVersion: 1,
+    revision,
+    pollIntervalMs: 60000,
+    sources: [{ id: 'packs', kind: 'pack', repo: SOURCE_REPO, ref }],
+    packs: Object.fromEntries(packs.map((pack) => [pack, { sourceId: 'packs', entry: pack }])),
+  });
+}
+
+/**
+ * Materialize one source tree as the gateway does and persist the authority's current
+ * `{project}` lock for each pack, all at declaration revision 1 and pin revision 0.
+ */
+async function materializePacks(root: string, packs: string[], tree: string) {
   const treeDigest = await sourceTreeIdentity(tree, 'sha1');
   const commit = 'a'.repeat(40);
   const fetched: FetchedSource = {
@@ -186,70 +203,84 @@ async function materializePack(root: string, project: string, tree: string) {
     files: [],
     treeDigest,
   };
-  const content: Omit<SourceLock, 'digest'> = {
-    schemaVersion: 1,
-    context: { project },
-    generation: 1,
-    declarationRevision: 1,
-    pinRevision: 0,
-    packBindings: { [project]: { sourceId: 'packs', entry: project } },
-    resolvedAt: '2026-11-29T00:00:00.000Z',
-    entries: [
-      {
-        sourceId: 'packs',
-        kind: 'pack',
-        repo: 'https://example.test/owner/packs',
-        declaredRef: 'main',
-        effectiveRef: 'main',
-        commit,
-        objectFormat: 'sha1',
-        treeDigest,
-        resolutionGeneration: 1,
-        scope: 'farm',
-        dependencies: [],
-      },
-    ],
-  };
-  const lock = { ...content, digest: sourceLockDigest(content) };
-  const materializationRoot = join(root, 'state/sources/gateway');
+  const stateRoot = join(root, 'state/sources');
+  const materializationRoot = join(stateRoot, 'gateway');
   const volume = new FixtureVolume();
-  await new SourceMaterializer(
+  const materializer = new SourceMaterializer(
     'gateway',
     materializationRoot,
     new FixtureGit(materializationRoot, tree, fetched),
     volume,
-  ).materialize(lock);
-  return { materializationRoot, volume, commit };
+  );
+  const locks: Record<string, SourceLock> = {};
+  for (const project of packs) {
+    const content: Omit<SourceLock, 'digest'> = {
+      schemaVersion: 1,
+      context: { project },
+      generation: 1,
+      declarationRevision: 1,
+      pinRevision: 0,
+      packBindings: Object.fromEntries(
+        packs.map((pack) => [pack, { sourceId: 'packs', entry: pack }]),
+      ),
+      resolvedAt: '2026-11-29T00:00:00.000Z',
+      entries: [
+        {
+          sourceId: 'packs',
+          kind: 'pack',
+          repo: SOURCE_REPO,
+          declaredRef: 'main',
+          effectiveRef: 'main',
+          commit,
+          objectFormat: 'sha1',
+          treeDigest,
+          resolutionGeneration: 1,
+          scope: 'farm',
+          dependencies: [],
+        },
+      ],
+    };
+    const lock = { ...content, digest: sourceLockDigest(content) };
+    await materializer.materialize(lock);
+    locks[JSON.stringify({ project })] = lock;
+  }
+  const writeAuthority = (pinRevision: number, pins: Record<string, unknown> = {}) =>
+    writeFileSync(
+      join(stateRoot, 'authority.json'),
+      JSON.stringify({ schemaVersion: 1, locks, pins, pinRevision }),
+    );
+  writeAuthority(0);
+  volume.verifications = 0;
+  return { stateRoot, materializationRoot, volume, commit, writeAuthority };
 }
 
-test('a source-bound pack is evaluated from the gateway verified materialization', async (t) => {
+test('a source-bound pack is evaluated from the authority current, verified materialization', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'pack-parity-sources-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  // The source tree holds the pack at entry `bound-farm`; it misses every baseline item but dev.md.
+  // One source tree holds two packs; bound-farm misses every baseline item but dev.md.
   const tree = join(root, 'source-tree');
   writePack(tree, 'bound-farm', {
     'project.json': JSON.stringify({ name: 'bound-farm' }),
     'templates/worker/dev.md': '# dev\n',
   });
-  const { materializationRoot, volume, commit } = await materializePack(root, 'bound-farm', tree);
-  const configFile = join(root, 'sources.json');
-  writeFileSync(
-    configFile,
-    JSON.stringify({
-      schemaVersion: 1,
-      revision: 1,
-      pollIntervalMs: 60000,
-      sources: [{ id: 'packs', kind: 'pack', repo: 'https://example.test/owner/packs' }],
-      packs: { 'bound-farm': { sourceId: 'packs', entry: 'bound-farm' } },
-    }),
+  writePack(tree, 'sibling-farm', { 'project.json': JSON.stringify({ name: 'sibling-farm' }) });
+  const packs = ['bound-farm', 'sibling-farm'];
+  const { stateRoot, materializationRoot, volume, commit, writeAuthority } = await materializePacks(
+    root,
+    packs,
+    tree,
   );
+  const configFile = join(root, 'sources.json');
+  writeFileSync(configFile, sourcesJson(1, packs));
+  const sources = { configFile, stateRoot, volume };
 
-  // No legacy projects directory at all: the bound pack is still evaluated.
-  const sources = { configFile, materializationRoot, volume };
+  // No legacy projects directory at all: both bound packs are still evaluated.
   const { section, reports } = await packParitySection(join(root, 'no-projects'), sources);
-  assert.equal(reports.length, 1);
+  assert.deepEqual(
+    reports.map((r) => r.project),
+    packs,
+  );
   const [report] = reports;
-  assert.equal(report.project, 'bound-farm');
   assert.equal(report.score, 8);
   assert.equal(report.findings.length, 11);
   assert.equal(report.findings[0].item, 'templates/worker/review.md');
@@ -261,12 +292,12 @@ test('a source-bound pack is evaluated from the gateway verified materialization
     },
     { sourceId: 'packs', entry: 'bound-farm', commit },
   );
-  assert.equal(section.checks.length, 1);
-  assert.equal(section.checks[0].warn, true);
   assert.match(
     section.checks[0].detail ?? '',
     /^8% parity; missing .* \(source packs@aaaaaaaaaaaa\)$/,
   );
+  // Two current locks share one protected tree: it is verified once for the whole report.
+  assert.equal(volume.verifications, 1);
 
   // A same-named local directory is not what the gateway runs, so it is not scanned.
   const projects = join(root, 'projects');
@@ -277,9 +308,44 @@ test('a source-bound pack is evaluated from the gateway verified materialization
     withLocal.reports.map((r) => [r.project, Boolean(r.source)]),
     [
       ['bound-farm', true],
+      ['sibling-farm', true],
       ['local-farm', false],
     ],
   );
+
+  const reasonFor = async (inputs: typeof sources, project = 'bound-farm') =>
+    (await packParitySection(projects, inputs)).section.checks.find((c) => c.name === project);
+
+  // A new declaration (here a changed ref) with only the old receipt present: not current.
+  writeFileSync(configFile, sourcesJson(2, packs, 'release'));
+  const declared = await reasonFor(sources);
+  assert.equal(declared?.warn, true);
+  assert.match(
+    declared?.detail ?? '',
+    /parity not evaluated: the gateway's lock is out of date \(declaration revision 2 replaced 1\)$/,
+  );
+  writeFileSync(configFile, sourcesJson(1, packs));
+
+  // A pin published after the lock: the old lock and receipt no longer reflect the selection.
+  writeAuthority(1, {
+    pin: {
+      sourceId: 'packs',
+      selection: 'branch',
+      ref: 'feature',
+      scope: 'farm',
+      targetId: 'farm',
+      actor: 'operator',
+      declarationRevision: 1,
+      revision: 1,
+      baseMainCommit: commit,
+      createdAt: '2026-11-29T00:00:00.000Z',
+    },
+  });
+  assert.match(
+    (await reasonFor(sources))?.detail ?? '',
+    /the gateway's lock is out of date \(pin revision 1 replaced 0\)$/,
+  );
+  writeAuthority(0);
 
   // Drift in the materialized tree fails verification: a structured advisory with the reason.
   writeFileSync(
@@ -292,10 +358,8 @@ test('a source-bound pack is evaluated from the gateway verified materialization
     '{"name":"tampered"}',
   );
   const drifted = await packParitySection(projects, sources);
-  const driftCheck = drifted.section.checks.find((c) => c.name === 'bound-farm');
-  assert.equal(driftCheck?.warn, true);
   assert.match(
-    driftCheck?.detail ?? '',
+    drifted.section.checks.find((c) => c.name === 'bound-farm')?.detail ?? '',
     /^source-bound to packs\/bound-farm; parity not evaluated: Source drift: packs$/,
   );
   assert.deepEqual(
@@ -303,22 +367,14 @@ test('a source-bound pack is evaluated from the gateway verified materialization
     ['local-farm'],
   );
 
-  // Unmaterialized binding, missing declaration and invalid declaration stay advisory.
-  const empty = await packParitySection(projects, {
-    configFile,
-    materializationRoot: join(root, 'no-state'),
-    volume,
-  });
+  // No authority state, a missing declaration and an invalid declaration stay advisory.
   assert.match(
-    empty.section.checks.find((c) => c.name === 'bound-farm')?.detail ?? '',
-    /parity not evaluated: the gateway has no source materializations in /,
+    (await reasonFor({ configFile, stateRoot: join(root, 'no-state'), volume }))?.detail ?? '',
+    /parity not evaluated: the gateway has not opened its source authority$/,
   );
   assert.deepEqual(
     (
-      await packParitySection(projects, {
-        configFile: join(root, 'absent.json'),
-        materializationRoot,
-      })
+      await packParitySection(projects, { configFile: join(root, 'absent.json'), stateRoot })
     ).reports.map((r) => r.project),
     ['bound-farm', 'local-farm'],
   );

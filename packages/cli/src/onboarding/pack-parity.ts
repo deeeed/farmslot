@@ -7,11 +7,17 @@ import { resolveProjectDebriefPromptOverride, resolveTaskDebriefPrompt } from '@
 import {
   assertSourceConfiguration,
   parseProjectDebriefConfig,
+  type SourceConfiguration,
   type SourceEntryRef,
-  type SourceMaterialization,
+  type SourceLock,
+  type SourcePin,
 } from '@farmslot/protocol';
 import { resolveSourceBinding } from '@farmslot/slot-config';
-import { SourceMaterializer, type SourceVolume } from '@farmslot/slot-config/sources';
+import {
+  sourceLockSelectionChange,
+  SourceMaterializer,
+  type SourceVolume,
+} from '@farmslot/slot-config/sources';
 
 import type { DoctorCheck, DoctorSection } from './doctor.js';
 
@@ -141,87 +147,85 @@ export function evaluatePackParity(projectDir: string, project: string): PackPar
   };
 }
 
-/** Packs `sources.json` binds to a source checkout; an absent file declares none. */
-function readSourceBoundPacks(sourcesConfigFile: string): Record<string, SourceEntryRef> {
+/** The declaration `sources.json` holds; an absent file is a legacy farm with no bound packs. */
+function readSourceConfiguration(sourcesConfigFile: string): SourceConfiguration | undefined {
   let raw: string;
   try {
     raw = readFileSync(sourcesConfigFile, 'utf8');
   } catch (error) {
     // No declaration file is the legacy farm: every pack is read from the projects directory.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
   const configuration: unknown = JSON.parse(raw);
   assertSourceConfiguration(configuration);
-  return configuration.packs;
+  return configuration;
 }
 
-/** Where the gateway keeps its verified source materializations, and how to check them. */
+/** Where the gateway's source authority keeps its state, and how to check its volumes. */
 export interface PackSourceInputs {
   /** `sources.json`: which packs are bound to a source checkout. */
   configFile: string;
-  /** The gateway materializer root (`<state.sources>/gateway`) holding its receipts. */
-  materializationRoot: string;
+  /** The gateway's source state root (`state.sources`): `authority.json` and `gateway/`. */
+  stateRoot: string;
   /** Read-only volume check; the gateway's own by default. */
   volume?: SourceVolume;
 }
 
-function isSourceMaterialization(value: unknown): value is SourceMaterialization {
-  if (!value || typeof value !== 'object') return false;
-  const record = value as Partial<SourceMaterialization>;
-  return Boolean(
-    record.lock && typeof record.lock === 'object' && record.lock.packBindings && record.roots,
-  );
+/** The authority's persisted selection: current locks keyed by context, and its pins. */
+interface AuthoritySelection {
+  locks: Record<string, SourceLock>;
+  pins: SourcePin[];
+  pinRevision: number;
+}
+
+function readAuthoritySelection(stateRoot: string): AuthoritySelection | undefined {
+  let raw: string;
+  try {
+    raw = readFileSync(join(stateRoot, 'authority.json'), 'utf8');
+  } catch (error) {
+    // The gateway has not opened its source authority yet: nothing is selected.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  const state = JSON.parse(raw) as Partial<{
+    schemaVersion: number;
+    locks: Record<string, SourceLock>;
+    pins: Record<string, SourcePin>;
+    pinRevision: number;
+  }>;
+  if (state.schemaVersion !== 1 || !state.locks || typeof state.locks !== 'object')
+    throw new Error(`Unsupported source authority state in ${stateRoot}`);
+  return {
+    locks: state.locks,
+    pins: Object.values(state.pins ?? {}),
+    pinRevision: state.pinRevision ?? 0,
+  };
 }
 
 /**
- * The gateway's effective materialization for a pack: the newest farm-level lock that binds
- * the pack as declared, re-verified (receipt, read-only volume, tree digest) before use.
+ * The authority's current lock for a pack: its persisted `{project}` lock, only while that
+ * lock still matches the declaration, pins and binding. Otherwise the reason it does not.
  */
-async function verifiedPackRoot(
+function currentPackLock(
   project: string,
   binding: SourceEntryRef,
-  inputs: PackSourceInputs,
-): Promise<{ root: string; commit: string; lockDigest: string }> {
-  const receipts = join(inputs.materializationRoot, 'receipts');
-  let names: string[];
-  try {
-    names = readdirSync(receipts).filter((name) => name.endsWith('.json'));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-      throw new Error(`the gateway has no source materializations in ${receipts}`);
-    throw error;
-  }
-  const candidates = names
-    .map((name) => JSON.parse(readFileSync(join(receipts, name), 'utf8')) as unknown)
-    .filter(isSourceMaterialization)
-    .map((stored) => stored.lock)
-    .filter(
-      (lock) =>
-        lock.context.project === project &&
-        !lock.context.runId &&
-        !lock.context.nodeId &&
-        lock.packBindings[project]?.sourceId === binding.sourceId &&
-        lock.packBindings[project]?.entry === binding.entry,
-    )
-    .sort(
-      (a, b) =>
-        b.declarationRevision - a.declarationRevision ||
-        b.pinRevision - a.pinRevision ||
-        b.generation - a.generation,
-    );
-  const [lock] = candidates;
-  if (!lock)
-    throw new Error(`the gateway has not materialized ${binding.sourceId}/${binding.entry}`);
-  const materializer = new SourceMaterializer(
-    'gateway',
-    inputs.materializationRoot,
-    undefined,
-    inputs.volume,
+  configuration: SourceConfiguration,
+  selection: AuthoritySelection | undefined,
+): SourceLock | string {
+  if (!selection) return 'the gateway has not opened its source authority';
+  const lock = selection.locks[JSON.stringify({ project })];
+  if (!lock) return `the gateway has not locked ${binding.sourceId}/${binding.entry}`;
+  const bound = lock.packBindings[project];
+  if (bound?.sourceId !== binding.sourceId || bound.entry !== binding.entry)
+    return 'its pack binding changed since the gateway last locked it';
+  const change = sourceLockSelectionChange(
+    lock,
+    configuration,
+    selection.pins,
+    selection.pinRevision,
   );
-  const verified = await materializer.verify(lock);
-  const bound = resolveSourceBinding(binding, verified);
-  return { root: bound.root, commit: bound.commit, lockDigest: bound.lockDigest };
+  return change ? `the gateway's lock is out of date (${change})` : lock;
 }
 
 function reportCheck(report: PackParityReport, where?: string): DoctorCheck {
@@ -241,55 +245,84 @@ function reportCheck(report: PackParityReport, where?: string): DoctorCheck {
 }
 
 /**
- * Evaluate each pack `sources.json` binds, from the gateway's verified copy. Returns the
- * bound packs so the local scan skips same-named directories the gateway does not run.
+ * Evaluate each pack `sources.json` binds from the gateway's current, verified copy. It
+ * reads one authority file and only the current locks' receipts, and checks each distinct
+ * protected tree once. Returns the bound packs so the local scan skips same-named directories.
  */
 async function sourceBoundParity(
   sources: PackSourceInputs,
   checks: DoctorCheck[],
   reports: PackParityReport[],
 ): Promise<Record<string, SourceEntryRef>> {
-  let sourceBoundPacks: Record<string, SourceEntryRef>;
+  let configuration: SourceConfiguration | undefined;
+  let selection: AuthoritySelection | undefined;
   try {
-    sourceBoundPacks = readSourceBoundPacks(sources.configFile);
+    configuration = readSourceConfiguration(sources.configFile);
+    selection = configuration ? readAuthoritySelection(sources.stateRoot) : undefined;
   } catch (error) {
-    // Advisory: an unreadable declaration is reported and the local packs are still scanned.
+    // Advisory: an unreadable declaration or authority state is reported, local packs still scan.
     const message = error instanceof Error ? error.message : String(error);
     checks.push({
       name: 'sources',
       ok: true,
       warn: true,
-      detail: `cannot read ${sources.configFile}: ${message}`,
+      detail: `cannot read sources: ${message}`,
     });
     return {};
   }
-  for (const [project, binding] of Object.entries(sourceBoundPacks).sort(([a], [b]) =>
-    a.localeCompare(b),
-  )) {
-    let source: Awaited<ReturnType<typeof verifiedPackRoot>>;
-    let report: PackParityReport;
-    try {
-      source = await verifiedPackRoot(project, binding, sources);
-      report = evaluatePackParity(source.root, project);
-    } catch (error) {
-      // Advisory: an unverifiable or unreadable source copy is reported with its reason.
-      const message = error instanceof Error ? error.message : String(error);
+  if (!configuration) return {};
+  const bound = Object.entries(configuration.packs).sort(([a], [b]) => a.localeCompare(b));
+  const locks = new Map(
+    bound.map(([project, binding]) => [
+      project,
+      currentPackLock(project, binding, configuration, selection),
+    ]),
+  );
+  const current = [...locks.values()].filter(
+    (lock): lock is SourceLock => typeof lock !== 'string',
+  );
+  const verified = await new SourceMaterializer(
+    'gateway',
+    join(sources.stateRoot, 'gateway'),
+    undefined,
+    sources.volume,
+  ).verifyEach(current);
+  for (const [project, binding] of bound) {
+    const notEvaluated = (reason: string) =>
       checks.push({
         name: project,
         ok: true,
         warn: true,
-        detail: `source-bound to ${binding.sourceId}/${binding.entry}; parity not evaluated: ${message}`,
+        detail: `source-bound to ${binding.sourceId}/${binding.entry}; parity not evaluated: ${reason}`,
       });
+    const lock = locks.get(project);
+    if (!lock || typeof lock === 'string') {
+      notEvaluated(lock ?? 'no lock');
+      continue;
+    }
+    const materialization = verified.get(lock.digest);
+    if (!materialization || materialization instanceof Error) {
+      notEvaluated(materialization?.message ?? 'not verified');
+      continue;
+    }
+    let report: PackParityReport;
+    let root: ReturnType<typeof resolveSourceBinding>;
+    try {
+      root = resolveSourceBinding(binding, materialization);
+      report = evaluatePackParity(root.root, project);
+    } catch (error) {
+      // Advisory: a verified copy whose pack cannot be read is reported with its reason.
+      notEvaluated(error instanceof Error ? error.message : String(error));
       continue;
     }
     report = {
       ...report,
-      source: { ...binding, commit: source.commit, lockDigest: source.lockDigest },
+      source: { ...binding, commit: root.commit, lockDigest: root.lockDigest },
     };
     reports.push(report);
-    checks.push(reportCheck(report, `source ${binding.sourceId}@${source.commit.slice(0, 12)}`));
+    checks.push(reportCheck(report, `source ${binding.sourceId}@${root.commit.slice(0, 12)}`));
   }
-  return sourceBoundPacks;
+  return configuration.packs;
 }
 
 /**
