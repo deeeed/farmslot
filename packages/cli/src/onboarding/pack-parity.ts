@@ -60,7 +60,7 @@ export interface PackParityReport {
    */
   templateAmbiguities: PackTemplateAmbiguity[];
   /** Configured template sources doctor could not read, so their templates were not evaluated. */
-  unavailableTemplateSources: UnavailableExecutionTemplateSource[];
+  unavailableTemplateSources: Array<UnavailableExecutionTemplateSource & { error?: string }>;
   /** Present for a source-bound pack: the verified source copy that was evaluated. */
   source?: SourceEntryRef & { commit: string; lockDigest: string };
   /** Number of baseline items checked. */
@@ -157,14 +157,26 @@ function templateAmbiguities(
 ): Pick<PackParityReport, 'templateAmbiguities' | 'unavailableTemplateSources'> {
   const config = projectJson.execution_templates as ProjectExecutionTemplatesConfig | undefined;
   if (config === undefined) return { templateAmbiguities: [], unavailableTemplateSources: [] };
-  const configured = resolveConfiguredExecutionTemplateSources(config, {
-    projectPackRoot: projectDir,
-    ...(resolveSourceBinding ? { resolveSourceBinding } : {}),
-  });
-  const sources = [
-    projectWorkerTemplateSource(project, join(projectDir, 'templates')),
-    ...configured.sources,
-  ];
+  // One source at a time: a binding that throws (say, a removed verified entry) costs only
+  // that source, which is reported, and the rest of the catalog is still evaluated.
+  const configured: PackParityReport['unavailableTemplateSources'] = [];
+  const sources = [projectWorkerTemplateSource(project, join(projectDir, 'templates'))];
+  for (const source of config.sources ?? []) {
+    try {
+      const resolved = resolveConfiguredExecutionTemplateSources(
+        { sources: [source] },
+        { projectPackRoot: projectDir, ...(resolveSourceBinding ? { resolveSourceBinding } : {}) },
+      );
+      sources.push(...resolved.sources);
+      configured.push(...resolved.unavailable);
+    } catch (error) {
+      configured.push({
+        id: source.id,
+        reason: 'invalid-root',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
   const entries = listExecutionTemplates({ sources, includeShadowed: false });
   const ambiguities: PackTemplateAmbiguity[] = [];
   for (const flow of [...new Set(entries.map((entry) => entry.flow))].sort()) {
@@ -199,7 +211,7 @@ function templateAmbiguities(
       }
     }
   }
-  return { templateAmbiguities: ambiguities, unavailableTemplateSources: configured.unavailable };
+  return { templateAmbiguities: ambiguities, unavailableTemplateSources: configured };
 }
 
 /** Baseline items checked per pack: templates, observability sections, debrief + learnings. */
@@ -388,7 +400,10 @@ function templateAmbiguityChecks(report: PackParityReport): DoctorCheck[] {
           ok: true,
           warn: true,
           detail: `not evaluated for ambiguity: ${report.unavailableTemplateSources
-            .map((source) => `${source.id} (${source.reason})`)
+            .map(
+              (source) =>
+                `${source.id} (${source.reason}${source.error ? `: ${source.error}` : ''})`,
+            )
             .join(', ')}`,
         },
       ]

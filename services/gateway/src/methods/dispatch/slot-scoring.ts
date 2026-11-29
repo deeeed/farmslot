@@ -474,30 +474,6 @@ export function compareDispatchPriority(
   return (a.machineDispatch?.dispatchPriority ?? 0) - (b.machineDispatch?.dispatchPriority ?? 0);
 }
 
-/** A machine's automatic-dispatch cap, enforced again when a claim commits. */
-export interface MachineRunCap {
-  machine: string;
-  maxConcurrentRuns: number;
-}
-
-/**
- * Why claiming `slotId` would exceed its machine's cap, counted over the status rows of the
- * same serialized claim write, so concurrent claims on different slots cannot both pass.
- */
-export function machineRunCapRefusal(
-  cap: MachineRunCap,
-  slotId: string,
-  rows: ReadonlyArray<Readonly<Record<string, unknown>>>,
-): string | null {
-  const busy = rows.filter(
-    (row) =>
-      row.slot !== slotId && row.machine === cap.machine && row.lifecycle === SLOT_LIFECYCLE.busy,
-  ).length;
-  return busy >= cap.maxConcurrentRuns
-    ? `Machine ${cap.machine} runs ${busy} of max_concurrent_runs ${cap.maxConcurrentRuns}`
-    : null;
-}
-
 /**
  * Add each machine whose busy slots reach its `maxConcurrentRuns` to the automatic
  * load exclusions, so a capped machine is skipped, waited for and exempted for pins

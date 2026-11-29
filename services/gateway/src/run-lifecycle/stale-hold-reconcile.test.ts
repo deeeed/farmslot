@@ -169,3 +169,39 @@ test('reconciliation releases done and gone holds and leaves replay, live, gated
     ],
   );
 });
+
+test('a checkout that cannot be inspected keeps its hold and does not end the pass', async () => {
+  // No pool configures this slot, so loading its checkout throws inside the census.
+  const row = {
+    slot: 'unmounted-1',
+    lifecycle: 'held',
+    phase: 'occupied',
+    slot_epoch: 2,
+    current_run_id: 'run-gone',
+    held_reason: 'Workspace cleanup deferred',
+  };
+  await writeFile(state.statusFile, JSON.stringify({ slots: [row] }));
+  const logged: string[] = [];
+  const log = console.log;
+  console.log = (...args: unknown[]) => logged.push(args.map(String).join(' '));
+  try {
+    assert.equal(await realTeardown.reclaimRunlessHold('unmounted-1', row, 'run-gone'), false);
+  } finally {
+    console.log = log;
+  }
+  assert.equal((await state.readSlotRow('unmounted-1'))?.lifecycle, 'held');
+  assert.match(
+    logged.join('\n'),
+    /unmounted-1: run run-gone is gone but its hold stays: Workspace inspection failed: /,
+  );
+});
+
+test('a quarantined record is not absence, and the quarantine index follows the directory', async () => {
+  const quarantine = path.join(root, 'runs/quarantine');
+  await mkdir(quarantine, { recursive: true });
+  assert.equal(await store.runRecordAbsent('run-quarantined'), true);
+  await writeFile(path.join(quarantine, 'run-quarantined-1764400000000.json'), '{}');
+  assert.equal(await store.runRecordAbsent('run-quarantined'), false);
+  assert.equal(await store.runRecordAbsent('run-quarantined-1764400000000'), true);
+  assert.equal(await store.runRecordAbsent('run-elsewhere'), true);
+});

@@ -547,6 +547,26 @@ export function mapLifecycleAndPhase(
 /** Health value for probes a row does not carry yet (claim-created or legacy rows). */
 const HEALTH_UNKNOWN = '-';
 
+/**
+ * A status row's lifecycle as every fleet reader sees it: new rows carry it directly, old
+ * rows (no `phase` key) map their legacy lifecycle. Claim writes use the same reading.
+ */
+export function statusRowLifecycle(raw: {
+  readonly lifecycle?: unknown;
+  readonly phase?: unknown;
+  readonly warm?: unknown;
+  readonly mode?: unknown;
+}): { lifecycle: SlotLifecycle; phase: SlotPhase; warm: boolean } {
+  const lifecycle = typeof raw.lifecycle === 'string' ? raw.lifecycle : undefined;
+  if (raw.phase !== undefined)
+    return {
+      lifecycle: (lifecycle ?? SLOT_LIFECYCLE.ready) as SlotLifecycle,
+      phase: (typeof raw.phase === 'string' ? raw.phase : null) as SlotPhase,
+      warm: raw.warm === true,
+    };
+  return mapLifecycleAndPhase(lifecycle, typeof raw.mode === 'string' ? raw.mode : undefined);
+}
+
 function transformSlot(raw: RawSlot): SlotStatus {
   // A claim-created row (claimSlotStatusIf on a slot with no status row yet)
   // carries only ownership fields until the next fleet refresh hydrates it —
@@ -560,22 +580,7 @@ function transformSlot(raw: RawSlot): SlotStatus {
     cdp: raw.cdp ?? HEALTH_UNKNOWN,
     fixtures: raw.fixtures ?? HEALTH_UNKNOWN,
   };
-  // Read new fields if present, otherwise map from old values
-  let lifecycle: SlotLifecycle;
-  let phase: SlotPhase;
-  let warm: boolean;
-  if (raw.phase !== undefined) {
-    // New format — read directly
-    lifecycle = (raw.lifecycle ?? SLOT_LIFECYCLE.ready) as SlotLifecycle;
-    phase = (raw.phase ?? null) as SlotPhase;
-    warm = raw.warm ?? false;
-  } else {
-    // Old format — map
-    const mapped = mapLifecycleAndPhase(raw.lifecycle, raw.mode);
-    lifecycle = mapped.lifecycle;
-    phase = mapped.phase;
-    warm = mapped.warm;
-  }
+  const { lifecycle, phase, warm } = statusRowLifecycle(raw);
   return {
     slot: raw.slot,
     ...(raw.workspace_error ? { workspaceError: raw.workspace_error } : {}),

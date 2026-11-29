@@ -522,3 +522,46 @@ test('a source-bound pack resolves its configured template sources through the v
   assert.equal(warned?.warn, true);
   assert.match(warned?.detail ?? '', /not evaluated for ambiguity: shared \(invalid-root\)/);
 });
+
+test('a broken bound template source is reported and the rest of the catalog is still evaluated', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-broken-source-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const tree = join(root, 'source-tree');
+  writePack(tree, 'bound-farm', {
+    'project.json': JSON.stringify({
+      name: 'bound-farm',
+      execution_templates: {
+        // The entry does not exist in the verified copy: binding it throws.
+        sources: [{ id: 'gone', kind: 'package', root: { sourceId: 'packs', entry: 'removed' } }],
+        defaults: [],
+      },
+    }),
+    'templates/worker/dev.md': '# dev\n',
+    'templates/worker/dev-interactive.md': '# dev interactive\n',
+  });
+  const { stateRoot, volume } = await materializePacks(root, ['bound-farm'], tree);
+  const configFile = join(root, 'sources.json');
+  writeFileSync(configFile, sourcesJson(1, ['bound-farm']));
+
+  const { section, reports } = await packParitySection(join(root, 'no-projects'), {
+    configFile,
+    stateRoot,
+    volume,
+  });
+  const [report] = reports;
+  assert.equal(report?.unavailableTemplateSources.length, 1);
+  assert.equal(report?.unavailableTemplateSources[0]?.id, 'gone');
+  assert.ok(report?.unavailableTemplateSources[0]?.error);
+  assert.deepEqual(
+    report?.templateAmbiguities.map((a) => [a.runMode, a.templateIds]),
+    [
+      ['autonomous', ['dev/default', 'dev/interactive']],
+      ['interactive', ['dev/default', 'dev/interactive']],
+    ],
+  );
+  assert.equal(section.checks.find((c) => c.name === 'bound-farm execution templates')?.ok, false);
+  assert.match(
+    section.checks.find((c) => c.name === 'bound-farm execution template sources')?.detail ?? '',
+    /not evaluated for ambiguity: gone \(invalid-root: /,
+  );
+});

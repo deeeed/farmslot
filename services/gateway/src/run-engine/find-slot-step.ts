@@ -10,11 +10,13 @@ import {
   type FleetStatus,
   isDispatchScoreStale,
   isTerminalRunStatus,
+  type PoolConfig,
   ReviewQaConfigurationError,
   type Run,
   type RunDecision,
   type RunDecisionPayload,
   SLOT_DESTRUCTIVE_OPS,
+  SLOT_LIFECYCLE,
   SLOT_STALE_BRANCH_SCORE_PENALTY,
   type SlotStatus,
 } from '@farmslot/protocol';
@@ -42,6 +44,7 @@ import {
   loadProjectConfig,
   loadProjectConfigs,
   mapLifecycleAndPhase,
+  statusRowLifecycle,
 } from '../fleet/state.js';
 import {
   assertSkillsOverrideDisjointFromSlotRepo,
@@ -86,8 +89,6 @@ import {
   isFreeSlot,
   isReplaceableWarmSlot,
   isSlotClaimRefusedError,
-  type MachineRunCap,
-  machineRunCapRefusal,
   parkPreservedSlotIds,
   pickedSlotIneligibility,
   prepareProfileNeedsCompanionResource,
@@ -491,14 +492,7 @@ async function claimSelectedSlot(
   if (runSupersededSince(getRun(runId), generation)) throw runChangedError(runId, slotId);
   const pools = await loadPoolConfigs();
   const pool = pools.find((pool) => pool.slots.some((slot) => slot.id === slotId));
-  // An operator pin bypasses the cap, as it does at selection.
-  const maxConcurrentRuns =
-    pool &&
-    !isPinnedSlotSelection({ slotId: requestedRunSlotId(run), allowedSlots: run.allowedSlots })
-      ? machineDispatchPolicies(pools).get(pool.machine)?.maxConcurrentRuns
-      : undefined;
-  const machineCap: MachineRunCap | undefined =
-    maxConcurrentRuns === undefined ? undefined : { machine: pool!.machine, maxConcurrentRuns };
+  const machineCap = machineRunCapForClaim(run, pools, slotId);
   if (run.sourcePlan && !pool)
     throw new SourceAdmissionRefusal('Selected slot has no configured source execution node');
   if (run.sourcePlan) {
@@ -666,6 +660,56 @@ function slotChangedUnderAttempt(
  * claim undone. Exported with its state writers injectable so the cancel
  * window can be driven with the write still pending.
  */
+/** A machine's automatic-dispatch cap, rechecked when a claim commits. */
+export interface MachineRunCap {
+  machine: string;
+  maxConcurrentRuns: number;
+  /** The machine's slots by pool membership: a claim-created row may carry no `machine`. */
+  slotIds: readonly string[];
+}
+
+/** The cap a claim of `slotId` must respect; an operator pin bypasses it, as at selection. */
+export function machineRunCapForClaim(
+  run: Pick<Run, 'requestedSlotId' | 'allowedSlots'>,
+  pools: readonly PoolConfig[],
+  slotId: string,
+): MachineRunCap | undefined {
+  const machine = pools.find((pool) => pool.slots.some((slot) => slot.id === slotId))?.machine;
+  if (!machine) return undefined;
+  if (
+    isPinnedSlotSelection({ slotId: run.requestedSlotId ?? null, allowedSlots: run.allowedSlots })
+  )
+    return undefined;
+  const maxConcurrentRuns = machineDispatchPolicies(pools).get(machine)?.maxConcurrentRuns;
+  if (maxConcurrentRuns === undefined) return undefined;
+  const slotIds = pools
+    .filter((pool) => pool.machine === machine)
+    .flatMap((pool) => pool.slots.map((slot) => slot.id));
+  return { machine, maxConcurrentRuns, slotIds };
+}
+
+/**
+ * Why claiming `slotId` would exceed its machine's cap, counted over the rows of the same
+ * serialized claim write with the fleet's own lifecycle reading (legacy rows included), so
+ * concurrent claims on different slots cannot both pass.
+ */
+export function machineRunCapRefusal(
+  cap: MachineRunCap,
+  slotId: string,
+  rows: ReadonlyArray<Readonly<Record<string, unknown>>>,
+): string | null {
+  const members = new Set(cap.slotIds);
+  const busy = rows.filter(
+    (row) =>
+      row.slot !== slotId &&
+      members.has(String(row.slot)) &&
+      statusRowLifecycle(row).lifecycle === SLOT_LIFECYCLE.busy,
+  ).length;
+  return busy >= cap.maxConcurrentRuns
+    ? `Machine ${cap.machine} runs ${busy} of max_concurrent_runs ${cap.maxConcurrentRuns}`
+    : null;
+}
+
 export interface SlotClaimOptions {
   takeoverLiveOwner?: boolean;
   reserveOnly?: boolean;

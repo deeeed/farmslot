@@ -2116,6 +2116,33 @@ export function getCachedRunWithArchived(id: string): Run | undefined {
   return getRun(id) ?? archivedRunsById.get(id);
 }
 
+/** Quarantined run ids (`<id>-<ms>.json`), rebuilt only when the directory changes. */
+let quarantinedIds: { mtimeMs: number; ids: Set<string> } | undefined;
+
+/** Undefined when the quarantine directory cannot be read: nothing can then be shown absent. */
+async function quarantinedRunIds(): Promise<ReadonlySet<string> | undefined> {
+  let mtimeMs: number;
+  try {
+    mtimeMs = (await stat(quarantineDirectory())).mtimeMs;
+  } catch (error) {
+    // No quarantine directory means nothing was ever quarantined.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Set();
+    return undefined;
+  }
+  if (quarantinedIds?.mtimeMs !== mtimeMs) {
+    let files: string[];
+    try {
+      files = await readdir(quarantineDirectory());
+    } catch {
+      // An unreadable listing proves nothing; the caller keeps the record possibly present.
+      return undefined;
+    }
+    const ids = new Set(files.flatMap((file) => /^(.+)-\d+\.json$/.exec(file)?.slice(1) ?? []));
+    quarantinedIds = { mtimeMs, ids };
+  }
+  return quarantinedIds.ids;
+}
+
 /**
  * Whether no record of `id` exists: not live, and no live, archived or quarantined file. A
  * lookup miss alone is not absence, since an archive scan skips records it cannot read.
@@ -2131,14 +2158,8 @@ export async function runRecordAbsent(id: string): Promise<boolean> {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
     }
   }
-  let quarantined: string[];
-  try {
-    quarantined = await readdir(quarantineDirectory());
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
-    quarantined = [];
-  }
-  return !quarantined.some((file) => file.startsWith(`${id}-`)) && !getRun(id);
+  const quarantined = await quarantinedRunIds();
+  return quarantined !== undefined && !quarantined.has(id) && !getRun(id);
 }
 
 /** Read historical authority without making archived runs eligible for execution. */
