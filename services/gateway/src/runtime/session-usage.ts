@@ -7,7 +7,13 @@ import {
   mergeToolUsage,
   type ToolUsage,
 } from '@farmslot/agent-runtime/tool-usage';
-import type { AgentContext, Run, RunnerSessionUsage } from '@farmslot/protocol';
+import {
+  type AgentContext,
+  pendingSessionUsageLeaseIds,
+  type Run,
+  type RunnerSessionUsage,
+  verifiedSessionUsageLeaseIds,
+} from '@farmslot/protocol';
 import { loadLiteLlmPrices, runSessionUsage, type SessionUsageWindow } from '@farmslot/slot-config';
 
 import { loadSlotVars, type SlotVars } from '../core/config.js';
@@ -355,6 +361,22 @@ function totalToolUsage(usages: RunnerSessionUsage[]): ToolUsage | null {
   return combined;
 }
 
+function finalNativeReceipt(
+  receipt: RunnerSessionUsage | undefined,
+  context: AgentContext | undefined,
+  window: SessionUsageWindow,
+): receipt is RunnerSessionUsage {
+  const ended = Date.parse(context?.completedAt ?? '');
+  if (!receipt || !Number.isFinite(ended) || !(Date.parse(receipt.measuredAt) >= ended))
+    return false;
+  const verified = new Set(verifiedSessionUsageLeaseIds(receipt));
+  return (
+    verified.size > 0 &&
+    !pendingSessionUsageLeaseIds(receipt).length &&
+    (window.nativeLeaseIds ?? []).every((lease) => verified.has(lease))
+  );
+}
+
 /** Completion and family reads share the same worker-only multi-session accounting. */
 export async function extractRunWorkerSessionUsage(
   run: Run,
@@ -404,6 +426,9 @@ export async function extractRunWorkerSessionUsage(
             error: error instanceof Error ? error.message : String(error),
           });
         }
+        // A receipt the node verified for every task lease, measured after its context ended,
+        // is final: completion and family reads reuse it instead of reading the journal again.
+        if (finalNativeReceipt(receipt, context, usageWindow)) return receipt;
       }
       const input = {
         slotId,

@@ -52,6 +52,10 @@ test('unknown, prompt-tiered or undated models stay unpriced', () => {
     'gemini-3.1-pro-preview',
     'gemini-4',
     'claude-opus-5-5-high',
+    // A listed family with a suffix `agy models` does not list is an unverified model.
+    'gemini-4-neon-preview-v2',
+    'gemini-4-neon-lite',
+    'gemini-3.8-flash-high-preview',
   ])
     assert.equal(geminiReferenceCostUsd(model, million, '2026-11-29T00:00:00Z'), null, model);
   assert.equal(geminiReferenceRates('gemini-4-neon-high', 'not a time'), null);

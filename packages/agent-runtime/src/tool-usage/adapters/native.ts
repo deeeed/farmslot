@@ -1,5 +1,7 @@
 // Native session journal: `tool.started` / `tool.completed` events are already the stream's
 // shape, paired by nativeId. Turn usage comes from `turn.completed` when the runner reported it.
+import { stat } from 'node:fs/promises';
+
 import {
   geminiReferenceCostUsd,
   type NativeTurnTokens,
@@ -18,6 +20,8 @@ export interface NativeJournalTurn {
 }
 
 export interface NativeJournal {
+  /** Structured records read. */
+  lines: number;
   /** Every runner conversation the journal bound, in order. */
   conversations: string[];
   /** The last model the runner confirmed, else the launch's requested model. */
@@ -26,14 +30,30 @@ export interface NativeJournal {
   tools: ToolCallEvent[];
 }
 
-/** Reads a native session journal once; an event restated under the same sequence counts once. */
+let lastRead: { file: string; size: number; mtimeMs: number; journal: NativeJournal } | undefined;
+
+/**
+ * Reads a native session journal; an event restated under the same sequence counts once. One
+ * receipt asks for totals, line count and tool split, so an unchanged journal is parsed once and
+ * each caller gets its own copy.
+ */
 export async function readNativeJournal(file: string): Promise<NativeJournal> {
-  const journal: NativeJournal = { conversations: [], turns: [], tools: [] };
+  const { size, mtimeMs } = await stat(file);
+  if (lastRead?.file === file && lastRead.size === size && lastRead.mtimeMs === mtimeMs)
+    return structuredClone(lastRead.journal);
+  const journal = await parseNativeJournal(file);
+  lastRead = { file, size, mtimeMs, journal };
+  return structuredClone(journal);
+}
+
+async function parseNativeJournal(file: string): Promise<NativeJournal> {
+  const records = await readJsonLines(file);
+  const journal: NativeJournal = { lines: records.length, conversations: [], turns: [], tools: [] };
   const byId = new Map<string, ToolCallEvent>();
   const seen = new Set<string>();
   let requestedModel: string | undefined;
   let confirmedModel: string | undefined;
-  for (const record of await readJsonLines(file)) {
+  for (const record of records) {
     const info = isRecord(record.info) ? record.info : undefined;
     const conversation = text(info?.nativeSessionId);
     if (conversation && !journal.conversations.includes(conversation))

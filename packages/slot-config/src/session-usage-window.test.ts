@@ -272,6 +272,18 @@ test('Antigravity session totals keep tokens of unpriced models and of unreporte
   assert.doesNotMatch(unpriced, /cost_usd=/);
   assert.match(unpriced, /cost_reason=No reference API price for model gemini-pro-orchestrator/);
 
+  await f.write([
+    { info: { nativeSessionId: 'conversation', model: 'gemini-4-neon-preview-v2' } },
+    antigravityTurn(1, '2026-01-02T00:30:00Z', 1_000),
+  ]);
+  const unknownSuffix = await total();
+  assert.match(unknownSuffix, /model=gemini-4-neon-preview-v2\ninput_tokens=1000\n/);
+  assert.doesNotMatch(unknownSuffix, /cost_usd=/);
+  assert.match(
+    unknownSuffix,
+    /cost_reason=No reference API price for model gemini-4-neon-preview-v2/,
+  );
+
   await f.write([antigravityJournal[0], antigravityTurn(1, '2026-01-02T00:30:00Z', 1_000, 10)]);
   const writes = await total();
   assert.match(writes, /cache_creation=10\n/);

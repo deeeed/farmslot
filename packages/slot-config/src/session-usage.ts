@@ -1927,7 +1927,11 @@ export async function runSessionUsage(params: {
       window,
       params.liteLlmRoute,
     );
-    const lines = await sessionLineCount(sessionFile);
+    // The native journal parse behind the totals above also supplies its line count.
+    const lines =
+      runner === 'antigravity'
+        ? (await readNativeJournal(sessionFile)).lines
+        : await sessionLineCount(sessionFile);
     const header = [`Session:  ${name}`, `Runner:   ${runner}`, `Lines:    ${lines}`, `---`];
     return (
       [

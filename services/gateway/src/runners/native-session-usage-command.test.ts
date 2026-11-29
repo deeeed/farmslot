@@ -850,6 +850,28 @@ test('native Antigravity accounting reads the bound host journal within its task
   assert.equal(usage.costUsd, 4.8);
   assert.equal(usage.toolUsage?.toolCalls, 1);
 
+  // Another host journal naming the same conversation cannot supply totals for the bound leases.
+  const other = path.join(f.root, 'native/sessions/other-session.journal');
+  await writeFile(
+    other,
+    [
+      { info: { ...binding, id: 'other-session', nativeSessionId: 'conversation-antigravity' } },
+      turn('2026-01-02T00:30:00Z', 7),
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const [explicit] = await f.run([{ ...request, sessionPath: other }]);
+  assert.ok('sessionPath' in explicit && explicit.sessionPath === (await realpath(journal)));
+  assert.ok('output' in explicit && typeof explicit.output === 'string');
+  assert.equal(
+    parseSessionUsageOutput(explicit.output, {
+      runner: 'antigravity',
+      runnerSessionId: 'conversation-antigravity',
+    }).totalTokens,
+    3_100_000,
+  );
+
   // A conversation the journal does not bind stays unavailable rather than borrowing its usage.
   const [foreign] = await f.run([{ ...request, runnerSessionId: 'another-conversation' }]);
   assert.ok('error' in foreign);

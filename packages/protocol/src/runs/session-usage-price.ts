@@ -46,17 +46,14 @@ export const GEMINI_REFERENCE_PRICING: Readonly<Record<string, GeminiRateCard>> 
   'gemini-2.5-flash-lite': [{ input: 0.1, output: 0.4, cacheRead: 0.01 }],
 };
 
-/** The family's rates in force at `at`; null for a model without a listed reference rate. */
-const UNLISTED_VARIANT_SUFFIX = /^-(?:lite|mini|pro)(?:-|$)/;
+/** Thinking levels `agy models` lists (1.5.19); any other suffix is an unverified model. */
+const GEMINI_THINKING_LEVELS = ['low', 'medium', 'high', 'xhigh'];
 
+/** The family's rates in force at `at`; null for a model without a listed reference rate. */
 export function geminiReferenceRates(model: string, at: string): GeminiReferenceRates | null {
-  const family = Object.keys(GEMINI_REFERENCE_PRICING)
-    .filter((key) => {
-      if (model === key) return true;
-      if (!model.startsWith(`${key}-`)) return false;
-      return !UNLISTED_VARIANT_SUFFIX.test(model.slice(key.length));
-    })
-    .sort((a, b) => b.length - a.length)[0];
+  const family = Object.keys(GEMINI_REFERENCE_PRICING).find(
+    (key) => model === key || GEMINI_THINKING_LEVELS.some((level) => model === `${key}-${level}`),
+  );
   const time = Date.parse(at);
   if (!family || !Number.isFinite(time)) return null;
   let rates: GeminiReferenceRates | null = null;

@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import type { AgentContext, NativeWorkerSessionBinding, Run } from '@farmslot/protocol';
 import { emptyIncrementalSessionUsageState } from '@farmslot/slot-config';
+
+import { makeRun } from '../methods/run/test-fixtures.js';
 
 import { getRunnerSessionUsageProvider } from './registry.js';
 import { antigravitySessionUsageProvider } from './session-usage-provider.js';
@@ -118,24 +121,40 @@ test('Claude provider ignores repeated blocks of a real message across samples',
 });
 
 test('antigravitySessionUsageProvider.recoverSessions resolves native worker journal paths', async () => {
-  const run = {
-    flowType: 'dev',
-    metrics: {},
-    agentContexts: [
-      {
-        id: 'dev',
-        role: 'dev',
+  const nativeSession: NativeWorkerSessionBinding = {
+    sessionId: 'sess-agy-1',
+    executionNodeId: 'macwork',
+    ownerPrincipalId: 'owner',
+    leaseId: 'lease-agy-1',
+    commandId: 'command-agy-1',
+    stateDirectory: '/tmp/farmslot/native-sessions/nodes/macwork/workers/owner/sess-agy-1',
+  };
+  const worker: AgentContext = {
+    id: 'dev',
+    role: 'dev',
+    label: 'Worker',
+    status: 'complete',
+    slotId: 'slot-1',
+    runId: 'run-1',
+    runner: 'antigravity',
+    runnerSessionId: 'conv-agy-worker-1',
+    nativeSession,
+  };
+  const run: Run = {
+    ...makeRun({
+      flowType: 'dev',
+      slotId: 'slot-1',
+      agentContexts: [worker],
+      metrics: {
+        nudgeCount: 0,
+        model: 'gemini-4-neon-high',
         runner: 'antigravity',
-        runnerSessionId: 'conv-agy-worker-1',
-        nativeSession: {
-          sessionId: 'sess-agy-1',
-          stateDirectory: '/tmp/farmslot/native-sessions/nodes/macwork/workers/owner/sess-agy-1',
-        },
+        runnerSessionId: null,
+        runnerSessionPath: null,
       },
-    ],
-  } as unknown as Parameters<
-    NonNullable<typeof antigravitySessionUsageProvider.recoverSessions>
-  >[0];
+    }),
+    transport: 'native',
+  };
   const recovered = await antigravitySessionUsageProvider.recoverSessions(run);
   assert.deepEqual(recovered, [
     {

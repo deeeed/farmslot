@@ -229,3 +229,104 @@ for (const journalRetained of [true, false]) {
     }
   });
 }
+
+test('native Antigravity worker usage is measured from the bound journal, then reused once final', async () => {
+  const directory = path.join(root, 'antigravity');
+  const stateDirectory = path.join(directory, 'workers/owner/agy-host');
+  await mkdir(stateDirectory, { recursive: true });
+  await mkdir(path.join(directory, 'sessions'));
+  const journal = path.join(directory, 'sessions/agy-host.journal');
+  const run = makeRun({
+    id: 'antigravity-worker',
+    flowType: 'dev',
+    slotId: vars.slotId,
+    createdAt: '2026-01-02T00:00:00Z',
+    completedAt: '2026-01-02T01:00:00Z',
+    metrics: { nudgeCount: 0, runner: 'antigravity', model: 'gemini-4-neon-high' },
+  });
+  run.agentContexts = [
+    {
+      id: 'dev',
+      role: 'dev',
+      label: 'Development',
+      runId: run.id,
+      slotId: vars.slotId,
+      runner: 'antigravity',
+      runnerSessionId: 'agy-conversation',
+      status: 'complete',
+      startedAt: run.createdAt,
+      completedAt: run.completedAt,
+      nativeSession: {
+        sessionId: 'agy-host',
+        ownerPrincipalId: 'owner',
+        executionNodeId: vars.machine,
+        stateDirectory,
+        leaseId: 'agy-lease',
+        commandId: 'agy-command',
+      },
+    },
+  ];
+  const tokens = {
+    inputTokens: 1_000_000,
+    outputTokens: 100_000,
+    cachedReadTokens: 2_000_000,
+    thoughtTokens: 50_000,
+    totalTokens: 3_100_000,
+  };
+  await writeFile(
+    journal,
+    [
+      {
+        context: { home: directory },
+        info: {
+          id: 'agy-host',
+          nativeSessionId: 'agy-conversation',
+          runner: 'antigravity',
+          ownerPrincipalId: 'owner',
+          executionNodeId: vars.machine,
+          cwd: directory,
+          model: 'gemini-4-neon-high',
+        },
+      },
+      {
+        commands: [{ commandId: 'agy-command', leaseId: 'agy-lease' }],
+        event: {
+          type: 'command.submitted',
+          generation: 'g1',
+          sequence: 1,
+          commandId: 'agy-command',
+          at: '2026-01-02T00:00:30Z',
+        },
+      },
+      {
+        event: {
+          type: 'turn.completed',
+          generation: 'g1',
+          sequence: 2,
+          at: '2026-01-02T00:05:00Z',
+          usage: { tokens },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const recorded: RunnerSessionUsage[] = [];
+  const usage = await extractRunWorkerSessionUsage(run, vars, (session, receipt) =>
+    recorded.push(recoveredWorkerSessionReceipt(run, session, receipt)),
+  );
+  assert.equal(usage?.error, undefined);
+  assert.equal(usage?.totalTokens, 3_100_000);
+  assert.equal(usage?.costUsd, 4.8);
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].scope, 'run-delta');
+  assert.deepEqual(recorded[0].usageLeaseIds, ['agy-lease']);
+  assert.equal(recorded[0].usageLeaseIdsVerified, true);
+
+  // The verified receipt is final, so a later family read does not need the journal again.
+  const retained = { ...run, sessionUsage: recorded };
+  await rm(journal);
+  const projected = await projectArchivedRunnerUsage(retained);
+  assert.equal(projected.metrics.sessionUsageError, undefined);
+  assert.equal(projected.metrics.sessionTotalTokens, 3_100_000);
+});

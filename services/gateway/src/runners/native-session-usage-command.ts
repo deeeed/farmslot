@@ -253,6 +253,14 @@ async function verifyConversation(file, request) {
   } finally { lines.close(); stream.destroy(); }
 }
 async function locate(request, context) {
+  if (request.provider === 'native-journal') {
+    // Turn usage lives in the owner-bound host journal whose leases contextFor verified; a recorded
+    // path cannot substitute another journal that names the same conversation.
+    if (!context.journal) throw Error('Native usage journal is unavailable');
+    const file = await realpath(context.journal);
+    await verifyConversation(file, request);
+    return file;
+  }
   if (request.sessionPath) {
     try {
       const file = await realpath(request.sessionPath);
@@ -283,10 +291,6 @@ async function locate(request, context) {
         if (row && typeof row.rollout_path === 'string') matches.add(await realpath(row.rollout_path));
       } finally { database.close(); }
     }
-  } else if (request.provider === 'native-journal') {
-    // The runner records its turn usage in the bound host journal itself.
-    if (!context.journal) throw Error('Native usage journal is unavailable');
-    matches.add(await realpath(context.journal));
   } else throw Error('Runner has no native transcript accounting provider');
   if (matches.size !== 1) throw Error(matches.size ? 'Recorded conversation has ambiguous transcript paths' : 'Recorded conversation transcript was not found');
   const file = [...matches][0];

@@ -44,9 +44,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   }
   if(text==='usage'){
    update({sessionUpdate:'usage_update',used:0,size:1048576});
-   update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'ok'}});
-   update({sessionUpdate:'usage_update',used:13730,size:1048576,cost:{amount:0.02,currency:'USD'}});
-   return result(prompt,{stopReason:'end_turn',usage:{inputTokens:13705,outputTokens:25,cachedReadTokens:0,cachedWriteTokens:0,thoughtTokens:23,totalTokens:13730}});
+   // The client's reply to this request proves it has handled the context reading above.
+   return send({id:73,method:'fixture/context-probe',params:{sessionId:session}});
   }
   if(text==='meta-usage')return result(prompt,{stopReason:'end_turn',_meta:{usage:{inputTokens:5,outputTokens:2,totalTokens:7}}});
   if(text==='partial-usage')return result(prompt,{stopReason:'end_turn',usage:{inputTokens:5}});
@@ -79,6 +78,17 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  if(m.method==='session/cancel')return result(prompt,{stopReason:'cancelled'});
  if(m.id===71&&!m.method){fs.writeFileSync('permission',JSON.stringify(m.result));return result(prompt,{stopReason:'end_turn'})}
  if(m.id===72&&!m.method){fs.writeFileSync('unsupported',JSON.stringify(m.error));return result(prompt,{stopReason:'end_turn'})}
+ if(m.id===73&&!m.method){
+  fs.writeFileSync('context-delivered','1');
+  const gate=setInterval(()=>{
+   if(!fs.existsSync('proceed'))return;
+   clearInterval(gate);
+   update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'ok'}});
+   update({sessionUpdate:'usage_update',used:13730,size:1048576,cost:{amount:0.02,currency:'USD'}});
+   result(prompt,{stopReason:'end_turn',usage:{inputTokens:13705,outputTokens:25,cachedReadTokens:0,cachedWriteTokens:0,thoughtTokens:23,totalTokens:13730}});
+  },10);
+  return;
+ }
 });`;
 
 async function until(predicate: () => boolean) {

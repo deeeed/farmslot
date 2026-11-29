@@ -1,7 +1,7 @@
 // Minimal guards: one record shape per adapter, and the counter's segmentation. Real-transcript
 // results are in the PR, not here.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -12,6 +12,7 @@ import {
   createLiveToolUsage,
   measureToolUsage,
   mergeToolUsage,
+  readNativeJournal,
 } from './index.js';
 import { OPENAI_PRICING } from './prices.js';
 
@@ -232,6 +233,37 @@ test('antigravity: journal turns split per step at the Gemini reference rate', a
   // $3 input + $15 output + $0.15 cache read per million tokens.
   assert.ok(Math.abs((first.costUsd ?? 0) - (3 + 1.5 + 0.3)) < 1e-9);
   assert.equal(second.costUsd, null);
+});
+
+test('antigravity: one receipt parses an unchanged journal once; each reader gets its own copy', async () => {
+  const file = await jsonl('antigravity-once.journal', [
+    { info: { nativeSessionId: 'conversation', model: 'gemini-4-neon-high' } },
+    { event: { type: 'tool.started', sequence: 1, at: t(1), nativeId: 'a', tool: { name: 'x' } } },
+  ]);
+  const pinned = new Date('2026-01-01T00:00:00Z');
+  await utimes(file, pinned, pinned);
+  const first = await readNativeJournal(file);
+  assert.equal(first.lines, 2);
+  first.tools.splice(0);
+  // Same bytes count and timestamp: the cached parse answers, untouched by the caller above.
+  const same = (await readFile(file, 'utf8')).replace('"name":"x"', '"name":"y"');
+  await writeFile(file, same);
+  await utimes(file, pinned, pinned);
+  assert.deepEqual(
+    (await readNativeJournal(file)).tools.map((tool) => tool.name),
+    ['x'],
+  );
+  // An appended record changes the journal, so it is parsed again.
+  await appendFile(
+    file,
+    JSON.stringify({ event: { type: 'turn.completed', sequence: 2, at: t(2) } }) + '\n',
+  );
+  const grown = await readNativeJournal(file);
+  assert.equal(grown.lines, 3);
+  assert.deepEqual(
+    grown.tools.map((tool) => tool.name),
+    ['y'],
+  );
 });
 
 const marks: ChecklistMark[] = [

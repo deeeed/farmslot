@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { acpAdapters, setup, until } from './acp.test-support.js';
@@ -19,7 +21,12 @@ for (const [runner, adapter] of [
     let session: Awaited<ReturnType<typeof adapter.start>> | undefined;
     try {
       session = await adapter.start({ ...f, env }, (event) => events.push(event));
+      const accepted = () => events.filter((event) => event.type === 'command.accepted').length;
       await session.send('usage', 'c1');
+      // The leading context reading has been handled, and no provider activity has arrived yet.
+      await until(() => existsSync(join(f.cwd, 'context-delivered')));
+      assert.equal(accepted(), 0);
+      writeFileSync(join(f.cwd, 'proceed'), '');
       await until(() => completed().length === 1);
       // The verified Antigravity wire: per-turn tokens on the prompt result, context on usage_update.
       assert.deepEqual(completed()[0].usage, {
@@ -35,7 +42,7 @@ for (const [runner, adapter] of [
         cost: { amount: 0.02, currency: 'USD' },
       });
       // A context reading alone is not acceptance; the agent's message is.
-      assert.equal(events.filter((event) => event.type === 'command.accepted').length, 1);
+      assert.equal(accepted(), 1);
 
       await session.send('meta-usage', 'c2');
       await until(() => completed().length === 2);
