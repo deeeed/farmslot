@@ -446,7 +446,13 @@ export interface TraceWriter {
 }
 
 /** Checkout the engine observed for a run; absent when the target is not a Git checkout. */
-export type RecipeRunSource = Pick<RecipeEvidenceCaptureBinding, 'sourceCommit' | 'sourceDirty'>;
+export interface RecipeRunSource extends Pick<
+  RecipeEvidenceCaptureBinding,
+  'sourceCommit' | 'sourceDirty'
+> {
+  /** The observed project root, relative to the attempt directory, so checks find its HEAD. */
+  sourceRoot?: string;
+}
 
 export interface SummaryDocument extends RecipeRunSource {
   flow?: RecipeFlowUpdate;

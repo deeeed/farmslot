@@ -33,11 +33,16 @@ export function validateRecipeDependencyParams(options: {
   params: Record<string, unknown>;
   recipes: ReadonlyMap<string, ResolvedLibraryRecipe>;
   actionManifest?: unknown;
+  /** Static lint: a parameter supplied only at run time stays as its template. */
+  lenient?: boolean;
 }): Set<string> {
   const runLogPaths = new Set<string>();
   const visit = (document: Record<string, unknown>, params: Record<string, unknown>): void => {
     for (const [nodeId, rawNode] of Object.entries(extractWorkflowGraph(document).nodes)) {
-      const node = resolveRecipeValue(rawNode, params, undefined, { nodeId });
+      const node = resolveRecipeValue(rawNode, params, undefined, {
+        nodeId,
+        lenient: options.lenient,
+      });
       if (!isRecord(node)) continue;
       const validation =
         node.action === 'ui.wait_for' && node.enabled !== undefined

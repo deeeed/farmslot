@@ -127,6 +127,14 @@ test('broken node -e payloads and unbalanced quotes fail per node', async (t) =>
     double: { action: 'command', cmd: 'echo "artifacts at $RECIPE_ARTIFACTS_DIR' },
     expanded: { action: 'command', cmd: 'node -e "$SCRIPT" && node -p "{{params.value}} + 1"' },
     scriptFlag: { action: 'command', cmd: "node --no-warnings tool.js -e 'not( javascript'" },
+    // --import consumes "tsx"; the payload after it is still node's.
+    importEval: {
+      action: 'command',
+      cmd: "node --import tsx --input-type=module -e 'const x = ;'",
+    },
+    // node is an argument here, not the program.
+    echoNode: { action: 'command', cmd: "echo node -e 'this is plain text'" },
+    nextLine: { action: 'command', cmd: "true\nNODE_OPTIONS=--no-warnings node -p 'x y'" },
   });
   const result = await lintRecipe({ recipePath: file });
   assert.deepEqual(
@@ -137,6 +145,8 @@ test('broken node -e payloads and unbalanced quotes fail per node', async (t) =>
       ['workflow.nodes.syntax.cmd', 'recipe.command_eval_payload'],
       ['workflow.nodes.single.cmd', 'recipe.command_unbalanced_quote'],
       ['workflow.nodes.double.cmd', 'recipe.command_unbalanced_quote'],
+      ['workflow.nodes.importEval.cmd', 'recipe.command_eval_payload'],
+      ['workflow.nodes.nextLine.cmd', 'recipe.command_eval_payload'],
     ],
   );
   const [reopened, split, , single] = errors(result, 'recipe.command_');
@@ -157,4 +167,66 @@ test('schema and action-manifest findings stay in the lint result', async (t) =>
         finding.path === 'workflow.nodes.teleport.action',
     ),
   );
+});
+
+test('a target reusing a registered id with another kind fails even with the exact text', async (t) => {
+  const root = await workspace(t);
+  const file = await recipe(root, 'kind', { run: { action: 'command', cmd: 'true' } }, [
+    { id: 'AC-1', kind: 'qa-check', claim: criteria[0]! },
+  ]);
+  const result = await lintRecipe({ recipePath: file, taskDir: path.join(root, 'task') });
+  const [conflict, ...rest] = errors(result, 'recipe.claim_');
+  assert.equal(conflict?.path, 'proofTargets[0].kind');
+  assert.match(conflict!.message, /registered acceptance criterion; a qa-check target/u);
+  assert.deepEqual(rest, []);
+});
+
+test('required runtime parameters are left to the run; the document is still checked', async (t) => {
+  const root = await workspace(t);
+  const file = path.join(root, 'params.json');
+  const document = {
+    $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+    description: 'Lint fixture with a required runtime parameter.',
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['notification_id'],
+      properties: { notification_id: { type: 'string' } },
+    },
+    workflow: {
+      entry: 'show',
+      nodes: {
+        show: {
+          action: 'command',
+          intent: 'Uses the runtime parameter',
+          cmd: 'echo {{params.notification_id}}',
+          next: 'done',
+        },
+        done: { action: 'end', status: 'pass' },
+      },
+    },
+  };
+  await writeFile(file, JSON.stringify(document));
+  assert.deepEqual(
+    errors(await lintRecipe({ recipePath: file, actionManifestPath: manifest })),
+    [],
+  );
+  document.workflow.nodes.show.next = 'missing';
+  await writeFile(file, JSON.stringify(document));
+  assert.notDeepEqual(
+    errors(await lintRecipe({ recipePath: file, actionManifestPath: manifest })),
+    [],
+    'graph errors are still reported',
+  );
+});
+
+test('a supplied manifest whose JSON value is null or false is invalid', async (t) => {
+  const root = await workspace(t);
+  const file = await recipe(root, 'falsy', { run: { action: 'command', cmd: 'true' } });
+  for (const value of ['null', 'false']) {
+    const manifestFile = path.join(root, `manifest-${value}.json`);
+    await writeFile(manifestFile, value);
+    const result = await lintRecipe({ recipePath: file, actionManifestPath: manifestFile });
+    assert.equal(result.status, 'invalid', `manifest ${value}`);
+  }
 });

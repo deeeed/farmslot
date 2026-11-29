@@ -893,6 +893,77 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       );
     }
 
+    // A task bound outside the checkout the runner observed: HEAD comes from the recorded root.
+    const targetRepo = path.join(outsideRepo, 'target-checkout');
+    mkdirSync(targetRepo);
+    const targetGit = (args) => {
+      const res = spawnSync('git', args, { cwd: targetRepo, encoding: 'utf8' });
+      assert.equal(res.status, 0, `git ${args.join(' ')} failed: ${res.stderr}`);
+      return res.stdout.trim();
+    };
+    targetGit(['init', '--quiet']);
+    writeFileSync(path.join(targetRepo, 'app.txt'), 'target\n');
+    targetGit(['add', 'app.txt']);
+    targetGit([
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--quiet',
+      '-m',
+      'chore: target',
+    ]);
+    const targetSha = targetGit(['rev-parse', 'HEAD']);
+    assert.notEqual(targetSha, headSha);
+    const boundCase = (name, summary) => {
+      const attemptDir = path.join(
+        guardRepo,
+        '.sandbox',
+        name,
+        'artifacts',
+        'recipe-runs',
+        'attempt-1',
+      );
+      return makeGuardCase(name, {
+        summary: { ...summary, sourceRoot: path.relative(attemptDir, summary.sourceRoot) },
+      });
+    };
+    assert.deepEqual(
+      evaluateArtifactContractGuards(
+        boundCase('bound-target-clean', {
+          sourceCommit: targetSha,
+          sourceDirty: false,
+          sourceRoot: targetRepo,
+        }),
+      ),
+      [],
+      'a clean run at the bound checkout HEAD passes although the task checkout has another HEAD',
+    );
+    const boundStale = evaluateArtifactContractGuards(
+      boundCase('bound-target-stale', {
+        sourceCommit: headSha,
+        sourceDirty: false,
+        sourceRoot: targetRepo,
+      }),
+    );
+    assert.equal(boundStale.length, 1, boundStale.join('\n'));
+    assert.match(boundStale[0], new RegExp(`does not match current HEAD ${targetSha}`));
+    const boundMissing = evaluateArtifactContractGuards(
+      boundCase('bound-target-missing', {
+        sourceCommit: targetSha,
+        sourceDirty: false,
+        sourceRoot: path.join(outsideRepo, 'removed-checkout'),
+      }),
+    );
+    assert.equal(boundMissing.length, 1, boundMissing.join('\n'));
+    assert.match(
+      boundMissing[0],
+      /records sourceRoot .*removed-checkout, which is not a readable Git checkout/,
+    );
+
     // End-to-end CLI verification through both delegated entrypoints in parallel.
     const outsideTaskDir = path.join(outsideRepo, 'task-outside');
     const outsideAttemptDir = path.join(outsideTaskDir, 'artifacts', 'recipe-runs', 'attempt-1');

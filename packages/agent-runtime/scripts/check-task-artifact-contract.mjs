@@ -508,8 +508,8 @@ const NO_RERUN_DECISION_PATHS = [
   'artifacts/recipe-no-rerun.json',
 ];
 
-function resolveCurrentGitHead() {
-  const result = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: taskDir, encoding: 'utf8' });
+function resolveCurrentGitHead(cwd = taskDir) {
+  const result = spawnSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' });
   const sha = result.status === 0 ? result.stdout.trim().toLowerCase() : '';
   return /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha) ? sha : null;
 }
@@ -669,12 +669,18 @@ function runnerSourceSha(packageRoot) {
   if (!isRecord(summary) || typeof summary.sourceCommit !== 'string') return [];
   const recordedSha = summary.sourceCommit.toLowerCase();
   if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(recordedSha)) return [];
+  // The runner records the checkout it observed; a task bound outside it keeps that checkout's HEAD.
+  const sourceRoot =
+    typeof summary.sourceRoot === 'string'
+      ? path.resolve(taskDir, packageRoot, summary.sourceRoot)
+      : undefined;
   return [
     {
       file: summaryRel,
       field: 'sourceCommit',
       recordedSha,
       dirty: summary.sourceDirty !== false,
+      sourceRoot,
     },
   ];
 }
@@ -684,20 +690,33 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
   if (!packageRoot) return;
   const shaFields = [...productProvenanceShas(packageRoot), ...runnerSourceSha(packageRoot)];
   if (shaFields.length === 0) return;
-  const headSha =
+  const override =
     typeof overrideHeadSha === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/iu.test(overrideHeadSha)
       ? overrideHeadSha.toLowerCase()
-      : resolveCurrentGitHead();
-  if (!headSha) return;
-  const mismatched = shaFields.filter(({ recordedSha }) =>
+      : undefined;
+  const taskHead = override ?? resolveCurrentGitHead();
+  for (const entry of shaFields)
+    entry.headSha = entry.sourceRoot
+      ? (override ?? resolveCurrentGitHead(entry.sourceRoot))
+      : taskHead;
+  // A recorded checkout that no longer resolves cannot bind the attempt to any head.
+  const unreadable = shaFields.filter((entry) => entry.sourceRoot && !entry.headSha);
+  const checked = shaFields.filter((entry) => entry.headSha);
+  const mismatched = checked.filter(({ recordedSha, headSha }) =>
     recordedSha.length === headSha.length
       ? recordedSha !== headSha
       : !headSha.startsWith(recordedSha),
   );
   // Runner provenance at HEAD binds the attempt only when its tracked tree was clean.
-  const dirtyAtHead = shaFields.filter((entry) => entry.dirty && !mismatched.includes(entry));
-  if ((mismatched.length > 0 || dirtyAtHead.length > 0) && !hasExplicitNoRerunDecision()) {
-    for (const { file, field, recordedSha } of mismatched) {
+  const dirtyAtHead = checked.filter((entry) => entry.dirty && !mismatched.includes(entry));
+  const stale = mismatched.length + dirtyAtHead.length + unreadable.length;
+  if (stale > 0 && !hasExplicitNoRerunDecision()) {
+    for (const { file, sourceRoot } of unreadable) {
+      issues.push(
+        `stale evidence provenance: ${file} records sourceRoot ${sourceRoot}, which is not a readable Git checkout; re-run the recipe or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
+      );
+    }
+    for (const { file, field, recordedSha, headSha } of mismatched) {
       issues.push(
         `stale evidence provenance: ${file} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
       );

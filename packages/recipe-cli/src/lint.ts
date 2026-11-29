@@ -5,6 +5,9 @@ import { type Command } from 'commander';
 import {
   isRecord,
   normalizeRecipeClaimId,
+  RECIPE_CLAIM_KINDS,
+  type RecipeClaimDeclaration,
+  type RecipeClaimKind,
   type RecipeValidationFinding,
   type RecipeValidationResult,
 } from '@farmslot/protocol';
@@ -14,6 +17,7 @@ import {
   resolveRecipeCliPath,
   validateRecipeCliInput,
 } from '@farmslot/recipe-runner/cli/support';
+import { recipeClaimDeclarationsConflict } from '@farmslot/recipe-runner/evidence';
 
 import { registeredTaskClaims } from './harness/acceptance-ledger.js';
 
@@ -33,6 +37,8 @@ export async function lintRecipe(options: RecipeLintOptions): Promise<RecipeVali
   const validation = await validateRecipeCliInput({
     recipePath: options.recipePath,
     actionManifestPath: options.actionManifestPath,
+    // Required parameters arrive with the run; lint checks the document and its graph.
+    deferRuntimeParams: true,
     ...(options.librarySources?.length ? { librarySources: options.librarySources } : {}),
   });
   const recipe = await readRecipeCliJsonFile(options.recipePath);
@@ -53,7 +59,7 @@ function claimFindings(recipe: unknown, taskDir: string): RecipeValidationFindin
   const registered = new Map(
     (registeredTaskClaims(taskDir) ?? []).map((claim) => [
       normalizeRecipeClaimId(claim.id),
-      claim.claim,
+      { ...claim, id: normalizeRecipeClaimId(claim.id) },
     ]),
   );
   const targets = isRecord(recipe) && Array.isArray(recipe.proofTargets) ? recipe.proofTargets : [];
@@ -64,24 +70,38 @@ function claimFindings(recipe: unknown, taskDir: string): RecipeValidationFindin
       continue;
     const id = normalizeRecipeClaimId(target.id);
     const expected = registered.get(id);
+    const declared: RecipeClaimDeclaration = {
+      id,
+      claim: target.claim,
+      ...(isClaimKind(target.kind) ? { kind: target.kind } : {}),
+    };
     const path = `proofTargets[${index}].claim`;
-    if (expected === undefined && (target.kind ?? 'acceptance') === 'acceptance') {
+    if (expected === undefined && (declared.kind ?? 'acceptance') === 'acceptance') {
       findings.push({
         severity: 'error',
         code: 'recipe.claim_unregistered',
         path: `proofTargets[${index}].id`,
         message: `Claim ${id} is not registered by the task. Registered: ${[...registered.keys()].join(', ') || 'none'}.`,
       });
-    } else if (expected !== undefined && expected !== target.claim) {
+    } else if (expected !== undefined && recipeClaimDeclarationsConflict(expected, declared)) {
       findings.push({
         severity: 'error',
         code: 'recipe.claim_mismatch',
-        path,
-        message: claimDiff(id, expected, target.claim),
+        path: expected.claim === declared.claim ? `proofTargets[${index}].kind` : path,
+        message:
+          expected.claim === declared.claim
+            ? `Claim ${id} is a registered acceptance criterion; a ${declared.kind} target cannot reuse its id.`
+            : claimDiff(id, expected.claim, declared.claim),
       });
     }
   }
   return findings;
+}
+
+const CLAIM_KINDS: ReadonlySet<string> = new Set(RECIPE_CLAIM_KINDS);
+
+function isClaimKind(value: unknown): value is RecipeClaimKind {
+  return typeof value === 'string' && CLAIM_KINDS.has(value);
 }
 
 function claimDiff(id: string, registered: string, supplied: string): string {
@@ -175,6 +195,7 @@ function scanShell(command: string): {
     const char = command[i]!;
     if (char === '\n') {
       finish();
+      words.push({ segments: [{ quote: 'none', raw: char, start: i }], operator: true });
       i++;
       // Heredoc bodies are data; their quotes are not shell syntax.
       for (const { delimiter, strip } of heredocs.splice(0)) {
@@ -210,6 +231,12 @@ function scanShell(command: string): {
       finish();
       words.push({ segments: [{ quote: 'none', raw: char, start: i }], operator: true });
       i++;
+      continue;
+    }
+    if (char === '\\' && command[i + 1] === '\n') {
+      // Line continuation joins the lines without ending the command.
+      finish();
+      i += 2;
       continue;
     }
     if (char === '\\') {
@@ -257,12 +284,20 @@ function shellProblems(command: string): ShellProblem[] {
     ];
   }
   const problems: ShellProblem[] = [];
-  for (const [index, word] of words.entries()) {
-    if (!isNodeExecutable(word)) continue;
+  for (const start of commandStarts(words)) {
+    let index = start;
+    // Leading assignments (`NAME=value node …`) precede the program.
+    while (index < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(plainText(words[index]!) ?? ''))
+      index++;
+    if (!isNodeExecutable(words[index])) continue;
     for (let next = index + 1; next < words.length && !words[next]!.operator; next++) {
       const flag = plainText(words[next]!);
       // Node's own options end at the script path; later flags belong to the script.
       if (flag === undefined || !flag.startsWith('-')) break;
+      if (NODE_VALUE_OPTIONS.has(flag)) {
+        next++;
+        continue;
+      }
       if (!/^(?:-e|--eval|-p|--print|-pe)$/u.test(flag)) continue;
       const payload = words[next + 1];
       const problem = payload && !payload.operator ? evalPayloadProblem(flag, payload) : undefined;
@@ -273,8 +308,38 @@ function shellProblems(command: string): ShellProblem[] {
   return problems;
 }
 
-function isNodeExecutable(word: ShellWord): boolean {
-  const text = plainText(word);
+/** Node options whose value is the next word when written without `=`. */
+const NODE_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+  '-r',
+  '--require',
+  '--import',
+  '--loader',
+  '--experimental-loader',
+  '-C',
+  '--conditions',
+  '--input-type',
+  '--env-file',
+  '--env-file-if-exists',
+  '--title',
+]);
+
+/** Word indexes where a simple command begins: the start, and after `;`, `&`, `|`, `(` or a newline. */
+function commandStarts(words: readonly ShellWord[]): number[] {
+  const starts: number[] = [];
+  let atStart = true;
+  for (const [index, word] of words.entries()) {
+    if (word.operator) {
+      atStart = [';', '&', '|', '(', '\n'].includes(word.segments[0]!.raw);
+      continue;
+    }
+    if (atStart) starts.push(index);
+    atStart = false;
+  }
+  return starts;
+}
+
+function isNodeExecutable(word: ShellWord | undefined): boolean {
+  const text = word && plainText(word);
   return text !== undefined && /(?:^|\/)node$/u.test(text);
 }
 

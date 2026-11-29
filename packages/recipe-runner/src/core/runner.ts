@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -227,9 +227,15 @@ function isNodeFileMissingError(error: unknown): boolean {
 }
 
 /** Spawning Git fails with ENOENT when it is not installed; the source stays unknown, as for non-Git targets. */
-async function observeRunSource(projectRoot: string): Promise<RecipeRunSource> {
+async function observeRunSource(
+  projectRoot: string,
+  artifactsDir: string,
+): Promise<RecipeRunSource> {
   try {
-    return await observeRecipeCaptureSource(projectRoot);
+    const source = await observeRecipeCaptureSource(projectRoot);
+    if (!source.sourceCommit) return source;
+    const sourceRoot = path.relative(await realpath(artifactsDir), await realpath(projectRoot));
+    return { ...source, sourceRoot: sourceRoot || '.' };
   } catch (error) {
     if (isRecord(error) && error.code === 'ENOENT' && error.path === 'git') return {};
     throw error;
@@ -473,7 +479,7 @@ class DefaultRecipeRunner implements RecipeRunner {
     const summaryWriter = new JsonSummaryWriter(artifactsDir);
     let outputs: ReadonlyMap<string, unknown> = new Map();
     const recipePath = await artifactWriter.copyRecipe(recipe);
-    const runSource = await observeRunSource(projectRoot);
+    const runSource = await observeRunSource(projectRoot, artifactsDir);
     const invocation = createRecipeInvocation(
       recipe,
       params,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -121,6 +121,12 @@ test('clean and dirty Git targets stamp sourceCommit and sourceDirty in invocati
   assert.equal(clean.status, 'pass');
   assert.deepEqual([clean.invocation.sourceCommit, clean.invocation.sourceDirty], [head, false]);
   assert.deepEqual([clean.summary.sourceCommit, clean.summary.sourceDirty], [head, false]);
+  // Checks resolve HEAD in the observed checkout, which may differ from the task's.
+  for (const document of [clean.invocation, clean.summary])
+    assert.equal(
+      path.resolve(await realpath(path.join(root, 'clean')), document.sourceRoot!),
+      await realpath(project),
+    );
 
   await writeFile(path.join(project, 'tracked.txt'), 'edited\n');
   const dirty = await run(project, path.join(root, 'dirty'), [noop]);
@@ -137,6 +143,7 @@ test('non-Git targets run as before and record no source fields', async (t) => {
   for (const document of [result.invocation, result.summary]) {
     assert.equal('sourceCommit' in document, false);
     assert.equal('sourceDirty' in document, false);
+    assert.equal('sourceRoot' in document, false);
   }
 });
 

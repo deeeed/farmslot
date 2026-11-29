@@ -36,6 +36,8 @@ interface RecipeValidationInputOptions {
   /** Library sources whose recipe refs count as resolvable, mirroring run resolution. */
   librarySources?: RecipeLibrarySource[];
   params?: Record<string, unknown>;
+  /** Static lint: required parameters without defaults are supplied at run time, not checked here. */
+  deferRuntimeParams?: boolean;
   /** Package versions the host provides for checking each library's `requires`. */
   packageVersions?: Readonly<Record<string, string>>;
 }
@@ -154,6 +156,20 @@ async function readOptionalRecipeCliJsonFileWithinRoot(
   }
 }
 
+/** The result without top-level required parameters that were simply not supplied. */
+function withoutAbsentRootParams(result: RecipeValidationResult): RecipeValidationResult {
+  const findings = result.findings.filter(
+    (finding) =>
+      !(finding.code === 'recipe.missing_param' && /^params\.[^.[]+$/u.test(finding.path)),
+  );
+  const errors = findings.filter((finding) => finding.severity === 'error').length;
+  return {
+    status: errors ? 'invalid' : 'valid',
+    findings,
+    summary: { errors, warnings: findings.length - errors },
+  };
+}
+
 function parseRecipeCliJsonText(filePath: string, text: string): unknown {
   try {
     return JSON.parse(text);
@@ -172,6 +188,7 @@ export async function validateRecipeCliInput({
   baseDir = recipeCliBaseDir(),
   librarySources,
   params = {},
+  deferRuntimeParams = false,
   packageVersions,
 }: RecipeValidationInputOptions): Promise<RecipeValidationResult> {
   const recipe = await readRecipeCliJsonFile(recipePath, baseDir);
@@ -218,7 +235,10 @@ export async function validateRecipeCliInput({
       });
     }
   }
-  if (isRecord(recipe)) results.push(validateRecipeParams(effectiveParams, recipe.paramsSchema));
+  if (isRecord(recipe)) {
+    const paramsResult = validateRecipeParams(effectiveParams, recipe.paramsSchema);
+    results.push(deferRuntimeParams ? withoutAbsentRootParams(paramsResult) : paramsResult);
+  }
   const resolvedRecipes: Record<string, unknown> = {};
   if (artifactRoot && isRecord(recipeResolution) && Array.isArray(recipeResolution.dependencies)) {
     for (const dependency of recipeResolution.dependencies) {
@@ -253,7 +273,8 @@ export async function validateRecipeCliInput({
   const actionManifest = actionManifestPath
     ? await readRecipeCliJsonFile(actionManifestPath, baseDir)
     : undefined;
-  if (actionManifest) {
+  // A supplied manifest is validated whatever its JSON value, including null or false.
+  if (actionManifestPath) {
     results.push(validateRecipeWithManifest(recipe, actionManifest, validationOptions));
   } else {
     results.push(validateRecipeDocument(recipe, validationOptions));
@@ -278,6 +299,7 @@ export async function validateRecipeCliInput({
         params: effectiveParams,
         recipes: libraryResolution?.recipes ?? new Map(),
         actionManifest,
+        lenient: deferRuntimeParams,
       });
     } catch (error) {
       results.push({

@@ -138,10 +138,11 @@ farmslot recipe run ./proof.recipe.json --adapter <adapter>
 
 `lint` runs nothing. It reports schema and manifest findings, `proofTargets`
 claims that differ from the task's registered criteria (with both texts), and
-command nodes with unterminated quotes or a `node -e` payload split by its own
-single quotes. Omit `--task-dir` outside a task. Every run records the checkout
-it ran against as `sourceCommit` and `sourceDirty` in `recipe-invocation.json`
-and `summary.json`.
+command nodes with unterminated quotes or a `node -e` payload that its own
+single quotes split or that does not compile. Required parameters are left to the
+run. Omit `--task-dir` outside a task. Every run records the checkout it ran
+against as `sourceCommit`, `sourceDirty` and `sourceRoot` in
+`recipe-invocation.json` and `summary.json`.
 
 Read the trace and actual evidence. A passing command is not sufficient when the claim is visual or runtime-specific.
 

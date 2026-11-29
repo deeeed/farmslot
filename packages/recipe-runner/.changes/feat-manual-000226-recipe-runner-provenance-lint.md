@@ -1,2 +1,3 @@
-- Record the target checkout at the start of each run as `sourceCommit` and `sourceDirty` (tracked changes) in `recipe-invocation.json` and `summary.json`, with one Git process per run. Non-Git targets keep the previous shape.
+- Record the target checkout at the start of each run as `sourceCommit`, `sourceDirty` (tracked changes) and `sourceRoot` (the project root, relative to the attempt) in `recipe-invocation.json` and `summary.json`, with at most one Git process per run. Non-Git targets keep the previous shape.
+- `recipe validate` and lint now reject a supplied action manifest whose JSON value is `null` or `false` instead of validating without a manifest.
 - Command nodes receive `RECIPE_ARTIFACTS_DIR`, the absolute attempt directory. `index_artifacts` indexes files written there in place, accepts absolute paths inside the project or the attempt, and still refuses paths that resolve outside both.

@@ -19,6 +19,18 @@ export interface RecipeEvidencePlan {
   nodes: Map<string, ProofNode>;
 }
 
+/** Two declarations of one claim agree on its text, kind and, when both state one, proof mode. */
+export function recipeClaimDeclarationsConflict(
+  previous: RecipeClaimDeclaration,
+  claim: RecipeClaimDeclaration,
+): boolean {
+  return (
+    previous.claim !== claim.claim ||
+    (previous.kind ?? 'acceptance') !== (claim.kind ?? 'acceptance') ||
+    Boolean(previous.proofMode && claim.proofMode && previous.proofMode !== claim.proofMode)
+  );
+}
+
 /** The resolved call path is the identity, even when the same library is called twice. */
 export function planRecipeEvidence(
   root: ProofDocument,
@@ -30,12 +42,7 @@ export function planRecipeEvidence(
   const register = (claim: RecipeClaimDeclaration, taskProjection = false) => {
     const previous = declarations.get(claim.id);
     if (previous && !taskProjection) throw new Error(`Duplicate qualified claim ${claim.id}.`);
-    if (
-      previous &&
-      (previous.claim !== claim.claim ||
-        (previous.kind ?? 'acceptance') !== (claim.kind ?? 'acceptance') ||
-        (previous.proofMode && claim.proofMode && previous.proofMode !== claim.proofMode))
-    )
+    if (previous && recipeClaimDeclarationsConflict(previous, claim))
       throw new Error(`Conflicting claim declaration ${claim.id}.`);
     declarations.set(claim.id, { ...previous, ...claim });
   };
