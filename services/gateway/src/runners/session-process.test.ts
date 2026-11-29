@@ -277,6 +277,7 @@ test('runner descendant scan ignores the diagnostic wrapper after child exit', a
 test('runner descendant scan returns the leaf runner instead of a matching shell wrapper', async () => {
   const wrapper = spawn('bash', ['-c', `bash -lc 'exec -a claude sleep 3' & wait`], {
     stdio: 'ignore',
+    detached: true,
   });
 
   try {
