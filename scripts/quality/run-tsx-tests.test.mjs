@@ -15,21 +15,32 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { buildDistAtomic, inputHash, workspacePackages } from '../build-dist-atomic.mjs';
+
+import { compileCacheEnv } from './lib/compile-cache.mjs';
+import { localPreflightSteps } from './ci-local.mjs';
 import {
   assignmentDiagnosticLines,
   assignments,
+  BATCH_SIZE_ENV,
+  batchCommand,
+  batchOutcomes,
   buildArtifact,
   classifyTest,
+  DEFAULT_BATCH_SIZE,
   DEFAULT_FILE_TIMEOUT_MS,
   discoverTests,
   FILE_TIMEOUT_ENV,
   finish,
+  GIT_LOCATION_ENV,
   INHERIT_FARM_ENV,
   knownLeakerNotice,
+  laneUnits,
   OPERATOR_FARM_ENV,
   parseArgs,
   parseShard,
   partitionTests,
+  resolveBatchSize,
   resolveFileTimeout,
   resolveWorkers,
   selectShard,
@@ -74,6 +85,8 @@ test('parseArgs separates flags from test roots', () => {
       nodeTest: false,
       workers: '4',
       shard: undefined,
+      batchSize: undefined,
+      noBatch: false,
     },
   );
   assert.deepEqual(parseArgs(['--node-test', 'src']), {
@@ -83,7 +96,11 @@ test('parseArgs separates flags from test roots', () => {
     nodeTest: true,
     workers: undefined,
     shard: undefined,
+    batchSize: undefined,
+    noBatch: false,
   });
+  assert.equal(parseArgs(['--batch-size', '4', 'src']).batchSize, '4');
+  assert.equal(parseArgs(['--no-batch', 'src']).noBatch, true);
 });
 
 test('every value-taking flag rejects a missing or flag-like value', () => {
@@ -108,6 +125,10 @@ test('every value-taking flag rejects a missing or flag-like value', () => {
     () => parseArgs(['src', '--tsconfig']),
     /--tsconfig requires a value but none was given/,
   );
+  assert.throws(
+    () => parseArgs(['src', '--batch-size']),
+    /--batch-size requires a value but none was given/,
+  );
 
   // The valid form is unaffected.
   assert.deepEqual(
@@ -119,6 +140,8 @@ test('every value-taking flag rejects a missing or flag-like value', () => {
       nodeTest: false,
       workers: '4',
       shard: undefined,
+      batchSize: undefined,
+      noBatch: false,
     },
   );
 });
@@ -374,6 +397,155 @@ export function reachesSharedState(source) {
   return SHARED_STATE_PATTERNS.some((pattern) => pattern.test(source));
 }
 
+/** A literal path segment that stays below its parent: relative, with no '..' part. */
+const staysInside = (segment) => !segment.startsWith('/') && !segment.split(/[\\/]/).includes('..');
+
+/**
+ * Whether `expression` is provably a path inside one of `directories`: one of the
+ * names, `join`/`resolve` of one with literal segments that stay inside, or a
+ * template `${name}/literal`. Anything else is unknown, so not contained.
+ */
+function containedIn(expression, directories) {
+  const value = expression.trim();
+  if (directories.has(value)) return true;
+  const call =
+    /^(?:path\.)?(?:join|resolve)\(\s*([\w$]+)\s*((?:,\s*(['"`])[^'"`$\\]*\3\s*)*),?\s*\)$/.exec(
+      value,
+    );
+  if (call)
+    return (
+      directories.has(call[1]) &&
+      [...call[2].matchAll(/(['"`])([^'"`$\\]*)\1/g)].every((segment) => staysInside(segment[2]))
+    );
+  const template = /^`\$\{([\w$]+)\}\/([^`$\\]*)`$/.exec(value);
+  return Boolean(template) && directories.has(template[1]) && staysInside(template[2]);
+}
+
+/**
+ * `const` names holding a private mkdtemp directory (optionally through
+ * realpath), or a path provably inside one.
+ */
+function privateDirectories(source) {
+  const declarations = [...source.matchAll(/\bconst\s+([\w$]+)\s*=\s*([^;]*);/g)];
+  // The whole initializer, nothing before or after: mkdtemp of a literal prefix in the OS temp
+  // directory, optionally awaited and passed through realpath.
+  const fsCall = (name) => `(?:(?:fs|fsp|fs\\.promises)\\.)?${name}`;
+  const make = `(?:await\\s+)?${fsCall('mkdtemp(?:Sync)?')}\\(\\s*(?:path\\.)?join\\(\\s*(?:os\\.)?tmpdir\\(\\)\\s*,\\s*(?:'[^'$\\\\/]*'|"[^"$\\\\/]*")\\s*\\)\\s*\\)`;
+  const mkdtemp = new RegExp(
+    `^(?:${make}|(?:await\\s+)?${fsCall('realpath(?:Sync)?')}\\(\\s*${make}\\s*\\))$`,
+  );
+  const names = new Set(
+    declarations.filter(([, , value]) => mkdtemp.test(value.trim())).map(([, name]) => name),
+  );
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [, name, value] of declarations) {
+      if (names.has(name) || !containedIn(value, names)) continue;
+      names.add(name);
+      grew = true;
+    }
+  }
+  return names;
+}
+
+/**
+ * Every value `key` is given in process.env (directly or by an Object.assign
+ * literal), with where. A literal that names the key in another form records an
+ * unknown value, so it fails containment.
+ */
+function envAssignments(source, key) {
+  const found = [];
+  const keyRef = `process\\s*\\.\\s*env(?:\\s*\\.\\s*${key}(?![\\w$])|\\s*\\[\\s*['"]${key}['"]\\s*\\])`;
+  for (const match of source.matchAll(new RegExp(`${keyRef}\\s*=(?!=)([^;]+);`, 'g')))
+    found.push({ index: match.index, value: match[1] });
+  // Reject compound/logical assignments (??=, ||=, &&=, +=, etc.) and delete on farm env keys:
+  // envAssignments cannot prove containment after a conditional write or an invalidating delete.
+  for (const match of source.matchAll(
+    new RegExp(`${keyRef}\\s*(?:\\?\\?=|\\|\\|=|&&=|[+\\-*/%&|^]=|<<=|>>=|>>>=|\\*\\*=)`, 'g'),
+  ))
+    found.push({ index: match.index, value: '<unsupported-write>' });
+  for (const match of source.matchAll(new RegExp(`\\bdelete(?:\\s+|\\s*\\(\\s*)${keyRef}`, 'g')))
+    found.push({ index: match.index, value: '<deleted>' });
+  for (const block of source.matchAll(
+    /Object\.assign\(\s*process\.env\s*,\s*\{([\s\S]*?)\}\s*\)/g,
+  )) {
+    if (!new RegExp(`(?<![\\w$])${key}(?![\\w$])`).test(block[1])) continue;
+    const entry = new RegExp(`^\\s*${key}\\s*:\\s*(.+?),?\\s*$`, 'm').exec(block[1]);
+    found.push({ index: block.index, value: entry ? entry[1] : '<unknown>' });
+  }
+  return found;
+}
+
+/** Variables that decide where the suite's farm state lives. */
+const FARM_ROOT_ENV = ['FARMSLOT_ROOT', TEST_STATUS_ENV];
+const FARM_OVERRIDE_ENV = ['FARMSLOT_POOL_DIR', 'FARMSLOT_PROJECTS_DIR'];
+
+/**
+ * Whether a gateway suite moves FARMSLOT_ROOT and the fleet status file
+ * (FARMSLOT_TEST_STATUS_FILE) into its own mkdtemp directory before it loads any
+ * gateway module. The farm root decides where pool/, projects/ and templates/
+ * resolve and the status file is the fleet's, so such a suite reaches only paths
+ * no other lane can name, and needs no SHARED_STATE_READ_ONLY entry.
+ *
+ * Fails closed: a static import of a relative module runs before any statement,
+ * so a suite with one does not qualify; an env write the check cannot read
+ * (`process.env = …`, a computed key, Object.assign of a non-literal) does not
+ * qualify; every value of the farm root, the status file and the pool/projects
+ * overrides must be provably inside a mkdtemp directory; and the root and the
+ * status file must be set before the first dynamic import of a relative module.
+ */
+/** `source` with comments removed and string contents emptied, for scanning code shapes. */
+const codeOnly = (source) =>
+  source
+    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+    .replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, "''");
+
+/**
+ * Whether the suite reaches process.env only in shapes envAssignments reads: `process.env.X`
+ * (read, write or delete), `process.env['X']`, a `...process.env` copy, or `Object.assign` of
+ * an object literal onto it. An alias (`const env = process.env`, `const { env } = process`,
+ * `process` passed along) or `node:process` import could write farm paths unseen.
+ */
+function envWritesVisible(source) {
+  const code = codeOnly(source);
+  if (/from\s+['"](?:node:)?process['"]|require\(\s*['"](?:node:)?process['"]/.test(source))
+    return false;
+  if (/\bprocess\b(?!\s*\.)|\bglobal(?:This)?\s*\[/.test(code)) return false;
+  for (const match of code.matchAll(/\bprocess\s*\.\s*env\b/g)) {
+    const before = code.slice(Math.max(0, match.index - 40), match.index);
+    const after = code.slice(match.index + match[0].length);
+    if (/^\s*(?:\.\s*[A-Za-z_$]|\[\s*'')/.test(after)) continue;
+    if (/\.\.\.\s*$/.test(before)) continue;
+    if (/Object\.assign\(\s*$/.test(before) && /^\s*,\s*\{/.test(after)) continue;
+    return false;
+  }
+  return true;
+}
+
+export function isolatesFarmRoot(source) {
+  if (/^import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?['"]\.\.?\//m.test(source)) return false;
+  if (!envWritesVisible(source)) return false;
+  if (
+    /process\s*\.\s*env\s*=(?!=)|process\s*\.\s*env\s*\[(?!\s*['"])|Object\.assign\(\s*process\.env\s*,(?!\s*\{)|Object\.assign\(\s*process\.env\s*,\s*\{[^}]*\.\.\./.test(
+      source,
+    )
+  )
+    return false;
+  const directories = privateDirectories(source);
+  if (directories.size === 0) return false;
+  const firstLoad = source.search(/\bimport\(\s*['"]\.\.?\//);
+  const assignments = (key) => envAssignments(source, key);
+  if (
+    ![...FARM_ROOT_ENV, ...FARM_OVERRIDE_ENV].every((key) =>
+      assignments(key).every(({ value }) => containedIn(value, directories)),
+    )
+  )
+    return false;
+  return FARM_ROOT_ENV.every((key) =>
+    assignments(key).some(({ index }) => firstLoad < 0 || index < firstLoad),
+  );
+}
+
 // Justified exceptions. A suite lands here only when it cannot collide with a
 // parallel lane; "it happens to pass today" is not a reason. Note the asymmetry
 // with the serial inventory: mkdtemp names are unique per call, so two lanes
@@ -386,15 +558,11 @@ const SHARED_STATE_READ_ONLY = {
   'src/methods/run/blocked-worker-resume.test.ts':
     'writes only the isolated per-file fleet status supplied by the test runner',
   'src/core/cleanup-scope.test.ts': 'sets a private mkdtemp status path before state imports',
-  'src/fleet/file-watcher.test.ts':
-    'redirects all farm paths and status to a private mkdtemp root before state imports',
   'src/fleet/stale-publication.test.ts':
     'writes only the private status path supplied per file by the runner',
   'src/fleet/status-bindings.test.ts': 'uses a private mkdtemp farm root and status path',
   'src/core/state-read-cache.test.ts': 'sets a private mkdtemp status path before state imports',
   'src/fleet/status-commit-race.test.ts': 'uses a private mkdtemp farm root and status path',
-  'src/live-recipe/pending-flow-slot.test.ts':
-    'writes only its private mkdtemp pool and fleet status selected before Gateway imports',
   'src/methods/native-catalog-targets.test.ts':
     'mocks core config and fleet state; poolDir is an inert fixture value',
   'src/methods/run/extend-review-budget.test.ts':
@@ -403,13 +571,8 @@ const SHARED_STATE_READ_ONLY = {
     'selects a private mkdtemp status path before imports',
   'src/methods/runner-models-pi-cli.test.ts':
     'redirects pool and projects to a private mkdtemp farm root',
-  'src/methods/slot/workspace-cache.test.ts': 'writes only its private mkdtemp farm status file',
   'src/methods/slot/check-active.test.ts':
     'sets a private mkdtemp status path before state imports',
-  'src/run-engine/find-slot-machine-cap.test.ts':
-    'redirects farm root, pool, runs, and status to a private mkdtemp root before gateway imports',
-  'src/run-lifecycle/stale-hold-reconcile.test.ts':
-    'redirects farm root, pool, runs, and status to a private mkdtemp root before gateway imports',
   'src/node-support/remote-command-bundle-cache.test.ts':
     'redirects pool and farm home to a private mkdtemp root',
   'src/run-lifecycle/idle-devserver-service.test.ts':
@@ -506,6 +669,190 @@ test('the shared-state matcher sees pool paths built from farmslotRoot', () => {
   assert.equal(reachesSharedState('const x = 1;'), false);
 });
 
+test('a suite that moves its farm root and status file into mkdtemp first needs no allowlist entry', () => {
+  const isolated = [
+    "import path from 'node:path';",
+    "import { mkdtemp } from 'node:fs/promises';",
+    "import type { Run } from '../runs/types.js';",
+    "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+    'const statusPath = path.join(root, "status.json");',
+    'Object.assign(process.env, {',
+    '  FARMSLOT_ROOT: root,',
+    '  FARMSLOT_TEST_STATUS_FILE: statusPath,',
+    '});',
+    "const state = await import('../core/state.js');",
+    'await writeFile(state.statusFile, "{}");',
+  ].join('\n');
+  assert.equal(reachesSharedState(isolated), true);
+  assert.equal(isolatesFarmRoot(isolated), true, 'Object.assign form');
+  const direct = [
+    "const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fixture-')));",
+    'process.env.FARMSLOT_ROOT = dir;',
+    "process.env.FARMSLOT_TEST_STATUS_FILE = join(dir, 'status.json');",
+    "const { statusFile } = await import('../core/state.js');",
+  ].join('\n');
+  assert.equal(isolatesFarmRoot(direct), true, 'process.env assignment form');
+  const overrides = [
+    "const root = realpathSync(mkdtempSync(join(tmpdir(), 'fixture-')));",
+    "const pool = join(root, 'pool');",
+    'Object.assign(process.env, {',
+    '  FARMSLOT_ROOT: root,',
+    "  FARMSLOT_TEST_STATUS_FILE: join(root, 'status.json'),",
+    '  FARMSLOT_POOL_DIR: pool,',
+    '  FARMSLOT_PROJECTS_DIR: `${root}/projects`,',
+    '});',
+    "const { statusFile } = await import('../core/state.js');",
+  ].join('\n');
+  assert.equal(isolatesFarmRoot(overrides), true, 'private pool and projects overrides');
+});
+
+test('the mkdtemp isolation check refuses every way a suite can still reach shared state', () => {
+  const setup = (root, status) => [
+    "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+    `process.env.FARMSLOT_ROOT = ${root};`,
+    `process.env.FARMSLOT_TEST_STATUS_FILE = ${status};`,
+  ];
+  const load = "const state = await import('../core/state.js');";
+  const cases = {
+    'a static gateway import runs before the redirect': [
+      "import { statusFile } from '../core/state.js';",
+      ...setup('root', "path.join(root, 'status.json')"),
+    ],
+    'a static side-effect import runs before the redirect': [
+      "import '../runtime/mock-pty.test-support.js';",
+      ...setup('root', "path.join(root, 'status.json')"),
+      load,
+    ],
+    'the redirect comes after the first gateway import': [
+      "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      load,
+      'process.env.FARMSLOT_ROOT = root;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
+    ],
+    'the status file stays shared': [
+      "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      'process.env.FARMSLOT_ROOT = root;',
+      load,
+    ],
+    'the farm root stays shared': [
+      "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
+      load,
+    ],
+    'the root is a fixed path, not a mkdtemp directory': [
+      "const root = path.join(os.tmpdir(), 'fixed-farm');",
+      'process.env.FARMSLOT_ROOT = root;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
+      load,
+    ],
+    'the status file climbs out of the mkdtemp directory in place': [
+      "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      'process.env.FARMSLOT_ROOT = root;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.resolve(root, '..', '.farm-status.json');",
+      load,
+    ],
+    'an absolute segment leaves the mkdtemp directory': [
+      ...setup('root', "path.resolve(root, '/repo/.farm-status.json')"),
+      load,
+    ],
+    'the status path is an expression the check cannot follow': [
+      ...setup('root', 'statusPathFor(root)'),
+      load,
+    ],
+    'the pool directory is overridden with a shared path': [
+      "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      'Object.assign(process.env, {',
+      '  FARMSLOT_ROOT: root,',
+      "  FARMSLOT_TEST_STATUS_FILE: path.join(root, 'status.json'),",
+      "  FARMSLOT_POOL_DIR: path.join(repoRoot, 'pool'),",
+      '});',
+      load,
+    ],
+    'the projects directory is overridden after the redirect': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      "process.env.FARMSLOT_PROJECTS_DIR = '/repo/projects';",
+      load,
+    ],
+    'farm paths come from an object the check cannot read': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'Object.assign(process.env, overrides);',
+      load,
+    ],
+    'the pool directory is written through an alias of process.env': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'const env = process.env;',
+      'env.FARMSLOT_POOL_DIR = sharedPool;',
+      load,
+    ],
+    'the pool directory is written through a destructured env': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'const { env } = process;',
+      'env.FARMSLOT_POOL_DIR = sharedPool;',
+      load,
+    ],
+    'env comes from node:process': [
+      "import { env } from 'node:process';",
+      ...setup('root', "path.join(root, 'status.json')"),
+      'env.FARMSLOT_POOL_DIR = sharedPool;',
+      load,
+    ],
+    'the mkdtemp initializer continues past the call': [
+      "const root = mkdtempSync(path.join(os.tmpdir(), 'fixture-')) + '/../shared';",
+      'process.env.FARMSLOT_ROOT = root;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
+      load,
+    ],
+    'the mkdtemp prefix is not in the OS temp directory': [
+      "const root = mkdtempSync(path.join(repoRoot, 'pool', 'fixture-'));",
+      'process.env.FARMSLOT_ROOT = root;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
+      load,
+    ],
+    'the root climbs out of the mkdtemp directory': [
+      "const tmp = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+      "const repo = path.resolve(tmp, '..', '..');",
+      'process.env.FARMSLOT_ROOT = repo;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(repo, '.farm-status.json');",
+      load,
+    ],
+    'the pool directory is conditionally assigned with ??=': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'process.env.FARMSLOT_POOL_DIR ??= sharedPool;',
+      load,
+    ],
+    'the pool directory is conditionally assigned with ||=': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      "process.env['FARMSLOT_POOL_DIR'] ||= sharedPool;",
+      load,
+    ],
+    'the farm root is deleted before the first gateway import': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'delete process.env.FARMSLOT_ROOT;',
+      load,
+    ],
+    'the status file env is deleted via bracket access': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      "delete process.env['FARMSLOT_TEST_STATUS_FILE'];",
+      load,
+    ],
+    'the farm root is deleted through parentheses': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'delete (process.env.FARMSLOT_ROOT);',
+      load,
+    ],
+    'the pool directory is written with whitespace before the dot': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'process.env\n  .FARMSLOT_POOL_DIR = sharedPool;',
+      load,
+    ],
+  };
+  for (const [reason, lines] of Object.entries(cases)) {
+    const source = [...lines, 'await writeFile(state.statusFile, "{}");'].join('\n');
+    assert.equal(reachesSharedState(source), true, reason);
+    assert.equal(isolatesFarmRoot(source), false, reason);
+  }
+});
+
 test('every gateway suite that can reach shared state is serial or justified', () => {
   const gatewaySrc = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -518,14 +865,16 @@ test('every gateway suite that can reach shared state is serial or justified', (
     const rel = `src/${path.relative(gatewaySrc, file).split(path.sep).join('/')}`;
     if (source.includes(SERIAL_PRAGMA)) continue;
     if (rel in SHARED_STATE_READ_ONLY) continue;
+    if (isolatesFarmRoot(source)) continue;
     unguarded.push(rel);
   }
   assert.deepEqual(
     unguarded,
     [],
     'these gateway suites touch the shared .farm-status.json or repo pool/ but run on parallel ' +
-      'lanes — add the @farmslot:serial pragma, or record why they are read-only in ' +
-      'SHARED_STATE_READ_ONLY',
+      'lanes — add the @farmslot:serial pragma, set FARMSLOT_ROOT and FARMSLOT_TEST_STATUS_FILE ' +
+      'to a private mkdtemp directory before any gateway import, or record why they are ' +
+      'read-only in SHARED_STATE_READ_ONLY',
   );
 });
 
@@ -539,6 +888,10 @@ test('the shared-state read-only allowlist stays honest', () => {
     assert.ok(
       reachesSharedState(source),
       `${rel} no longer touches shared state — drop it from the allowlist`,
+    );
+    assert.ok(
+      !isolatesFarmRoot(source),
+      `${rel} isolates its farm root and status file, which the guard sees — drop it from the allowlist`,
     );
     assert.ok(reason.length > 0, `${rel} needs a reason`);
   }
@@ -1572,4 +1925,423 @@ test('a run that leaves the shared pool alone passes the pool watch', () => {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+// Batching: parallel files share one `node --test` invocation per batch, while
+// every file keeps its own child process, sandbox and verdict.
+test('batch size defaults, honours the flag and env, and --no-batch means one file per process', () => {
+  assert.equal(resolveBatchSize(undefined, false, {}), DEFAULT_BATCH_SIZE);
+  assert.equal(resolveBatchSize('4', false, {}), 4);
+  assert.equal(resolveBatchSize(undefined, false, { [BATCH_SIZE_ENV]: '2' }), 2);
+  assert.equal(resolveBatchSize(undefined, true, { [BATCH_SIZE_ENV]: '8' }), 1);
+  assert.throws(() => resolveBatchSize('0', false, {}), /positive integer/);
+  assert.throws(() => resolveBatchSize('2', true, {}), /cannot be combined/);
+});
+
+test('only runs of parallel files are batched; module-mock files and lone files run alone', () => {
+  const lane = [
+    { file: 'm1', moduleMock: true },
+    ...['p1', 'p2', 'p3', 'p4', 'p5'].map((file) => ({ file, moduleMock: false })),
+  ];
+  assert.deepEqual(laneUnits(lane, 2), [
+    { file: 'm1', moduleMock: true },
+    { batch: ['p1', 'p2'] },
+    { batch: ['p3', 'p4'] },
+    { file: 'p5', moduleMock: false },
+  ]);
+  assert.deepEqual(laneUnits(lane, 1), lane, 'batch size 1 keeps the per-file processes');
+});
+
+test('a batch runs its files one at a time, each with the per-file preload, under one --test', () => {
+  const cmd = batchCommand(['/repo/src/a.test.ts', '/repo/src/b.test.ts'], {
+    cwd: '/repo',
+    events: '/run/events.jsonl',
+    fileTimeoutMs: 180_000,
+  });
+  assert.equal(cmd.filter((part) => part === '--test').length, 1);
+  assert.ok(cmd.includes('--test-concurrency=1'), 'files of a batch never overlap');
+  assert.ok(cmd.includes('--test-timeout=180000'), 'each file keeps the per-file deadline');
+  const preload = cmd.findIndex((part) => part.endsWith('/lib/tsx-batch-file.mjs'));
+  assert.ok(preload > 0 && preload < cmd.indexOf('tsx'), 'the preload sets TMPDIR before tsx');
+  assert.ok(cmd.includes('--test-reporter-destination=/run/events.jsonl'));
+  assert.deepEqual(cmd.slice(-2), ['src/a.test.ts', 'src/b.test.ts']);
+  assert.ok(!cmd.includes('--experimental-test-module-mocks'));
+});
+
+test('batch outcomes keep each file result and fail a file that never reported', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'batch-outcomes-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [a, b, c] = ['a', 'b', 'c'].map((name) => {
+    const file = path.join(dir, `${name}.test.ts`);
+    writeFileSync(file, '');
+    return file;
+  });
+  const line = (file, fields) =>
+    JSON.stringify({ name: path.relative(dir, file), file, ms: 5, ...fields });
+  const lines = [
+    // A nested test of a child that kept the --test context: not a file result.
+    JSON.stringify({ name: 'inner', file: a, ms: 1, passed: false, exitCode: null }),
+    line(a, { passed: true, exitCode: null }),
+    line(b, { passed: false, exitCode: 3 }),
+    JSON.stringify({ name: path.relative(dir, c), file: c, started: true }),
+  ];
+  assert.deepEqual(batchOutcomes(lines, [a, b, c], dir), [
+    { file: a, ms: 5, status: 0 },
+    { file: b, ms: 5, status: 3 },
+    { file: c, missing: true, started: true },
+  ]);
+  assert.deepEqual(batchOutcomes([], [a], dir), [{ file: a, missing: true, started: false }]);
+  assert.deepEqual(
+    batchOutcomes([line(a, { passed: false, exitCode: null, timedOut: true })], [a], dir),
+    [{ file: a, ms: 5, status: 1, timedOut: true }],
+  );
+});
+
+test('NODE_COMPILE_CACHE defaults to the checkout cache and keeps a caller choice', () => {
+  assert.deepEqual(compileCacheEnv({}, '/repo'), {
+    NODE_COMPILE_CACHE: '/repo/.cache/node-compile',
+  });
+  assert.deepEqual(compileCacheEnv({ NODE_COMPILE_CACHE: '/mine' }, '/repo'), {});
+});
+
+/** Run the runner over fixture files, counting every Node process the run starts. */
+function countedRun(t, files, args, extraEnv = {}) {
+  const fixtureDir = path.join(REPO_ROOT, 'temp', `tsx-runner-batch-${process.pid}-${Date.now()}`);
+  mkdirSync(fixtureDir, { recursive: true });
+  t.after(() => rmSync(fixtureDir, { recursive: true, force: true }));
+  for (const [name, body] of Object.entries(files))
+    writeFileSync(path.join(fixtureDir, name), body);
+  const counter = path.join(fixtureDir, 'count.cjs');
+  const log = path.join(fixtureDir, 'processes.log');
+  writeFileSync(
+    counter,
+    `require('node:fs').appendFileSync(${JSON.stringify(log)}, process.pid + '\\n');\n`,
+  );
+  const {
+    NODE_COMPILE_CACHE: _cache,
+    [BATCH_SIZE_ENV]: _size,
+    [WORKERS_ENV]: _workers,
+    ...env
+  } = process.env;
+  const result = spawnSync(
+    process.execPath,
+    [RUNNER_PATH, '--cwd', REPO_ROOT, ...args, path.relative(REPO_ROOT, fixtureDir)],
+    {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120_000,
+      env: { ...env, NODE_OPTIONS: `--require ${counter}`, ...extraEnv },
+    },
+  );
+  // Unique pids: tsx loads the counter again in its loader thread.
+  const processes = existsSync(log)
+    ? new Set(readFileSync(log, 'utf8').trim().split('\n')).size
+    : 0;
+  return { result, out: `${result.stdout ?? ''}${result.stderr ?? ''}`, processes, fixtureDir };
+}
+
+const recordEnv = (report, name) =>
+  [
+    "import { readFileSync, writeFileSync } from 'node:fs';",
+    "import { test } from 'node:test';",
+    `test('${name} records its environment', () => {`,
+    `  const status = process.env.FARMSLOT_TEST_STATUS_FILE;`,
+    `  const seen = { ppid: process.ppid, status, statusText: readFileSync(status, 'utf8'),`,
+    `    TMPDIR: process.env.TMPDIR, SANDBOX: process.env.FARMSLOT_TMUX_SANDBOX,`,
+    `    TMUX: process.env.TMUX ?? null, HOME: process.env.FARMSLOT_HOME ?? null,`,
+    `    CONTEXT: process.env.NODE_TEST_CONTEXT, CACHE: process.env.NODE_COMPILE_CACHE };`,
+    // Dirty the status file: the next file of the batch must still start from an empty one.
+    `  writeFileSync(status, '{"slots":[{"id":"dirty"}]}');`,
+    `  writeFileSync(${JSON.stringify(report)} + '.${name}.json', JSON.stringify(seen));`,
+    '});',
+  ].join('\n') + '\n';
+
+test('batching starts fewer processes than one process per file, for the same verdicts', (t) => {
+  const files = Object.fromEntries(
+    ['a', 'b', 'c'].map((name) => [
+      `${name}.test.ts`,
+      "import { test } from 'node:test';\ntest('passes', () => {});\n",
+    ]),
+  );
+  const unbatched = countedRun(t, files, ['--no-batch']);
+  const batched = countedRun(t, files, []);
+  assert.equal(unbatched.result.status, 0, unbatched.out);
+  assert.equal(batched.result.status, 0, batched.out);
+  assert.match(unbatched.out, /batch_size=1 invocations=3/);
+  assert.match(batched.out, /batch_size=16 invocations=1/);
+  for (const run of [unbatched, batched])
+    assert.match(run.out, /discovered=3 assigned=3 .*parallel=3 failed=0/);
+  // The runner, then per file yarn and Node unbatched; one yarn and `node --test` parent
+  // for the batch, which starts one child per file.
+  assert.equal(unbatched.processes, 1 + 2 * 3, `unbatched started ${unbatched.processes}`);
+  assert.equal(batched.processes, 1 + 2 + 3, `batched started ${batched.processes}`);
+  assert.ok(batched.processes < unbatched.processes);
+});
+
+test('a batched file keeps its own sandbox, status file and stripped farm env', (t) => {
+  const report = path.join(REPO_ROOT, 'temp', `tsx-runner-batch-env-${process.pid}`);
+  t.after(() => {
+    for (const name of ['a', 'b']) rmSync(`${report}.${name}.json`, { force: true });
+  });
+  const run = countedRun(
+    t,
+    { 'a.test.ts': recordEnv(report, 'a'), 'b.test.ts': recordEnv(report, 'b') },
+    [],
+    { TMUX: '/no/server,1,0', FARMSLOT_HOME: '/operator/home' },
+  );
+  assert.equal(run.result.status, 0, run.out);
+  const [a, b] = ['a', 'b'].map((name) =>
+    JSON.parse(readFileSync(`${report}.${name}.json`, 'utf8')),
+  );
+  assert.equal(a.ppid, b.ppid, 'both files ran under one batch process');
+  for (const key of ['status', 'TMPDIR', 'SANDBOX']) assert.notEqual(a[key], b[key], key);
+  for (const seen of [a, b]) {
+    assert.equal(seen.statusText, '{"slots":[]}\n', 'each file starts from an empty status file');
+    assert.equal(seen.TMUX, null);
+    assert.equal(seen.HOME, null);
+    assert.equal(seen.CONTEXT, '1');
+    assert.equal(seen.CACHE, path.join(REPO_ROOT, '.cache', 'node-compile'));
+    assert.equal(existsSync(seen.TMPDIR), false, 'the run removes each file TMPDIR');
+    assert.equal(existsSync(path.dirname(path.dirname(seen.SANDBOX))), false);
+  }
+  const chosen = countedRun(t, { 'a.test.ts': recordEnv(report, 'a') }, [], {
+    NODE_COMPILE_CACHE: path.join(REPO_ROOT, 'temp', 'own-cache'),
+  });
+  assert.equal(chosen.result.status, 0, chosen.out);
+  assert.equal(
+    JSON.parse(readFileSync(`${report}.a.json`, 'utf8')).CACHE,
+    path.join(REPO_ROOT, 'temp', 'own-cache'),
+  );
+});
+
+test('a failing or leaking file in a batch is reported by name with its own exit status', (t) => {
+  const pass = "import { test } from 'node:test';\ntest('passes', () => {});\n";
+  const run = countedRun(
+    t,
+    {
+      'a-passes.test.ts': pass,
+      'b-fails.test.ts':
+        "import { test } from 'node:test';\nconsole.log('B-DIAGNOSTIC');\ntest('fails', () => { process.exitCode = 3; });\n",
+      'c-leaks.test.ts': `import { mkdtempSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\nmkdtempSync(join(tmpdir(), 'batch-leak-'));\n${pass}`,
+      'd-passes.test.ts': pass,
+    },
+    [],
+  );
+  assert.notEqual(run.result.status, 0, run.out);
+  assert.match(run.out, /batch_size=16 invocations=1/);
+  assert.match(run.out, /discovered=4 assigned=4 .*failed=2/);
+  assert.ok(run.out.includes('B-DIAGNOSTIC'), `the failing file's own output is shown\n${run.out}`);
+  assert.match(run.out, /c-leaks\.test\.ts left 1 entry in its TMPDIR: batch-leak-/);
+  const failures = run.out.slice(run.out.indexOf('[tsx-tests] failures:')).split('\n');
+  assert.ok(
+    failures.some((line) => /b-fails\.test\.ts exit=3$/.test(line)),
+    run.out,
+  );
+  assert.ok(
+    failures.some((line) => /c-leaks\.test\.ts exit=1$/.test(line)),
+    run.out,
+  );
+  assert.ok(!failures.some((line) => /-passes\.test\.ts/.test(line)), run.out);
+});
+
+test('a stalled batched file hits its own deadline; the next file still runs and passes', (t) => {
+  const pass = "import { test } from 'node:test';\ntest('passes', () => {});\n";
+  const run = countedRun(
+    t,
+    {
+      // Never exits, and leaves a process holding its output.
+      'a-stalls.test.ts': `import { spawn } from 'node:child_process';\nspawn('sleep', ['60'], { stdio: 'inherit' });\nsetInterval(() => {}, 1000);\n${pass}`,
+      'b-healthy.test.ts': pass,
+    },
+    [],
+    { [FILE_TIMEOUT_ENV]: '2000' },
+  );
+  assert.notEqual(run.result.status, 0, run.out);
+  assert.match(run.out, /batch_size=16 invocations=1/);
+  assert.match(
+    run.out,
+    /a-stalls\.test\.ts did not finish within 2000 ms \(FARMSLOT_TSX_TEST_FILE_TIMEOUT_MS\); its batch stopped it and went on/,
+  );
+  assert.match(run.out, /discovered=2 assigned=2 .*failed=1/);
+  const failures = run.out
+    .split('\n')
+    .filter((line) => line.startsWith('[tsx-tests]   - ') && / exit=\d+$/.test(line));
+  assert.deepEqual(
+    failures.map((line) => line.replace(/^.*\//, '')),
+    ['a-stalls.test.ts exit=1'],
+    'only the stalled file fails; the healthy file after it passes',
+  );
+  assert.match(run.out, /a process started by one of these batched files outlived its batch/);
+  // One deadline, not one per file of the batch.
+  assert.ok(Number(/total_ms=(\d+)/.exec(run.out)[1]) < 2 * 2000 + 3000, run.out);
+});
+
+// ci:local's local preflight (scripts/quality/ci-local.mjs). These cases live in this file
+// because it is the one the root quality run and PR selection both run.
+const CHANGELOG_CHECK = path.join(QUALITY_DIR, 'check-workspace-changelogs.mjs');
+
+/** The caller's environment without Git's location variables: fixture Git stays in its cwd. */
+function fixtureGitEnv() {
+  const { GITHUB_EVENT_PATH: _event, FARMSLOT_CI_BASE_REF: _base, ...env } = process.env;
+  for (const key of GIT_LOCATION_ENV) delete env[key];
+  return { ...env, GIT_CONFIG_GLOBAL: '/dev/null' };
+}
+
+/** A checkout with one @farmslot/* workspace, committed and published as origin/main. */
+function notesRepo(t) {
+  const root = mkdtempSync(path.join(tmpdir(), 'ci-local-notes-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (file, content) => {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), content);
+  };
+  write('package.json', JSON.stringify({ private: true, workspaces: ['packages/*'] }));
+  write('packages/a/package.json', JSON.stringify({ name: '@farmslot/a', version: '1.0.0' }));
+  write('packages/a/CHANGELOG.md', '# Changelog\n\n## Unreleased\n');
+  write('packages/a/src/index.ts', 'export const a = 1;\n');
+  const env = fixtureGitEnv();
+  const git = (...args) => {
+    const result = spawnSync(
+      'git',
+      ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', ...args],
+      { cwd: root, encoding: 'utf8', env },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git('init', '-q', '-b', 'main');
+  git('add', '.');
+  git('commit', '-q', '--no-gpg-sign', '-m', 'chore: fixture');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const check = (...flags) =>
+    spawnSync(process.execPath, [CHANGELOG_CHECK, ...flags], { cwd: root, encoding: 'utf8', env });
+  return { root, write, git, check };
+}
+
+test('local CI checks the branch release notes, committed or not, before the parity guards', (t) => {
+  const repo = notesRepo(t);
+  const step = localPreflightSteps([], repo.root).find(([name]) => name === 'branch release notes');
+  assert.deepEqual(step[1].slice(1), [
+    'scripts/quality/check-workspace-changelogs.mjs',
+    '--pr-diff',
+    '--working-tree',
+  ]);
+  assert.ok(
+    !localPreflightSteps(null, repo.root).some(([name]) => name === 'branch release notes'),
+    'without a diff base there is no branch to check',
+  );
+
+  // An uncommitted source change: the committed diff is empty, so only the working tree shows it.
+  repo.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  assert.equal(repo.check('--pr-diff').status, 0);
+  const missing = repo.check('--pr-diff', '--working-tree');
+  assert.equal(missing.status, 1, missing.stdout);
+  assert.match(missing.stderr, /packages\/a code changed .* but it has no release note/);
+  // A new, untracked fragment is the note.
+  repo.write('packages/a/.changes/feat-local.md', '- Faster local checks.\n');
+  const noted = repo.check('--pr-diff', '--working-tree');
+  assert.equal(noted.status, 0, noted.stderr);
+});
+
+test('a release commit does not excuse uncommitted code without a note', (t) => {
+  const repo = notesRepo(t);
+  repo.write('packages/a/CHANGELOG.md', '# Changelog\n\n## Unreleased\n\n## 1.0.1\n\n- Cut.\n');
+  repo.git('commit', '-q', '--no-gpg-sign', '-am', 'chore(release): cut a@1.0.1');
+  assert.equal(repo.check('--pr-diff', '--working-tree').status, 0, 'a clean release passes');
+  repo.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  const dirty = repo.check('--pr-diff', '--working-tree');
+  assert.equal(dirty.status, 1, dirty.stdout);
+  assert.match(dirty.stderr, /packages\/a must add at least one new non-placeholder bullet/);
+});
+
+test('a version bump released on the branch does not cover uncommitted code', (t) => {
+  const repo = notesRepo(t);
+  // A real cut: the version moves and CHANGELOG.md gains that version's section.
+  repo.write('packages/a/package.json', JSON.stringify({ name: '@farmslot/a', version: '1.0.1' }));
+  repo.write('packages/a/CHANGELOG.md', '# Changelog\n\n## Unreleased\n\n## 1.0.1\n\n- Cut.\n');
+  repo.git('commit', '-q', '--no-gpg-sign', '-am', 'chore(release): cut a@1.0.1');
+  assert.equal(repo.check('--pr-diff', '--working-tree').status, 0, 'the clean cut passes');
+  repo.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  const dirty = repo.check('--pr-diff', '--working-tree');
+  assert.equal(dirty.status, 1, dirty.stdout);
+  assert.match(dirty.stderr, /packages\/a must add at least one new non-placeholder bullet/);
+  repo.write('packages/a/.changes/feat-after-cut.md', '- Work after the cut.\n');
+  const noted = repo.check('--pr-diff', '--working-tree');
+  assert.equal(noted.status, 0, noted.stderr);
+});
+
+test('an untracked file Git would quote still counts as a workspace change', (t) => {
+  const repo = notesRepo(t);
+  repo.write('packages/a/src/café.ts', 'export const café = 1;\n');
+  const missing = repo.check('--pr-diff', '--working-tree');
+  assert.equal(missing.status, 1, missing.stdout);
+  assert.match(missing.stderr, /packages\/a code changed \(packages\/a\/src\/café\.ts\)/);
+});
+
+test('local CI rebuilds only the workspace dist/ that is stale, before the parity guards', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ci-local-dist-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (file, content) => {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), content);
+  };
+  const build = 'rm -rf dist && tsc --project tsconfig.json';
+  for (const name of ['fresh', 'stale', 'unbuilt']) {
+    write(
+      `packages/${name}/package.json`,
+      JSON.stringify({ name: `@f/${name}`, scripts: { build } }),
+    );
+    write(`packages/${name}/src/index.ts`, `export const ${name} = 1;\n`);
+  }
+  // A stand-in compiler that writes an empty build, so the fixture needs no TypeScript.
+  write(
+    'node_modules/.bin/tsc',
+    '#!/bin/sh\nwhile [ "$1" != "--outDir" ]; do shift; done\nmkdir -p "$2"\n',
+  );
+  spawnSync('chmod', ['+x', path.join(root, 'node_modules/.bin/tsc')]);
+  await buildDistAtomic(root, ['@f/fresh', '@f/stale'], () => {});
+  const refresh = () =>
+    localPreflightSteps(null, root).find(([name]) => name === 'refresh stale workspace dist');
+  assert.equal(refresh(), undefined, 'every dist/ is current');
+
+  write('packages/stale/src/index.ts', 'export const stale = 2;\n');
+  assert.deepEqual(refresh()[1], ['node', 'scripts/build-dist-atomic.mjs', root, '@f/stale']);
+  // A legacy dist/ without a recorded hash is stale too; a package never built is left alone.
+  rmSync(path.join(root, 'packages/fresh/dist/.build-hash'));
+  assert.deepEqual(refresh()[1].slice(3), ['@f/fresh', '@f/stale']);
+
+  await buildDistAtomic(root, ['@f/fresh', '@f/stale'], () => {});
+  assert.equal(refresh(), undefined);
+  assert.equal(
+    readFileSync(path.join(root, 'packages/stale/dist/.build-hash'), 'utf8').trim(),
+    inputHash(root, '@f/stale', workspacePackages(root)),
+  );
+});
+
+test('a leftover process is a run failure in the summary and artifact, blaming no file', (t) => {
+  const pass = "import { test } from 'node:test';\ntest('passes', () => {});\n";
+  const timings = path.join(REPO_ROOT, 'temp', `tsx-runner-leftover-timings-${process.pid}`);
+  t.after(() => rmSync(timings, { recursive: true, force: true }));
+  const run = countedRun(
+    t,
+    {
+      // Passes, and leaves a process that closed its output running in the batch's group.
+      'a-leaves.test.ts': `import { spawn } from 'node:child_process';\nspawn('sleep', ['60'], { stdio: 'ignore' }).unref();\n${pass}`,
+      'b-passes.test.ts': pass,
+    },
+    [],
+    { FARMSLOT_QUALITY_TIMINGS_DIR: timings },
+  );
+  assert.notEqual(run.result.status, 0, run.out);
+  assert.match(run.out, /discovered=2 assigned=2 .*failed=0/);
+  assert.match(
+    run.out,
+    /\[tsx-tests\] run failures \(1\):\n\[tsx-tests\] {3}- a process started by one of these batched files outlived its batch/,
+  );
+  assert.ok(!run.out.includes('[tsx-tests] failures:'), 'no file is blamed');
+  const artifact = JSON.parse(readFileSync(path.join(timings, readdirSync(timings)[0]), 'utf8'));
+  assert.equal(artifact.status, 'fail');
+  assert.equal(artifact.runFailures.length, 1);
+  assert.deepEqual(artifact.failures, []);
+  assert.ok(artifact.files.every((file) => file.status === 'ok'));
 });

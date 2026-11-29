@@ -124,6 +124,8 @@ const args = process.argv.slice(2);
 const home = process.env.FAKE_TSC_HOME || process.env.HOME;
 fs.appendFileSync(path.join(home, 'tsc.log'), path.basename(process.cwd()) + '\\n');
 if (fs.existsSync(path.join(home, 'tsc-fails'))) process.exit(1);
+// An edit while the compiler runs.
+if (fs.existsSync(path.join(home, 'tsc-mutates'))) fs.appendFileSync('src/index.ts', '// edited\\n');
 const out = args[args.indexOf('--outDir') + 1];
 if (fs.existsSync('dist')) fs.cpSync('dist', out, { recursive: true, dereference: true });
 else fs.mkdirSync(out, { recursive: true });
@@ -2255,34 +2257,35 @@ const atomicFixture = (t) => {
   });
   const dir = path.join(root, 'packages/a');
   const build = (...names) => buildDistAtomic(root, names, () => {});
+  const rebuild = (...names) => buildDistAtomic(root, names, () => {}, { force: true });
   const builds = () => fs.readFileSync(path.join(root, 'tsc.log'), 'utf8').trim().split('\n');
   const built = () => fs.readFileSync(path.join(dir, 'dist/BUILT'), 'utf8');
   const leftovers = () => fs.readdirSync(dir).filter((entry) => entry.startsWith('.dist-'));
-  return { root, dir, build, builds, built, leftovers };
+  return { root, dir, write, build, rebuild, builds, built, leftovers };
 };
 const atomicModule = await import(path.join(repo, 'scripts/build-dist-atomic.mjs'));
 
-test('build-dist-atomic builds dependencies first and replaces dist/ in place', (t) => {
+test('build-dist-atomic builds dependencies first and replaces dist/ in place', async (t) => {
   const f = atomicFixture(t);
-  f.build('@fixture/b', '@fixture/a');
+  await f.build('@fixture/b', '@fixture/a');
   assert.deepEqual(f.builds(), ['a', 'b']);
   // Like `yarn workspace @fixture/b build`, building b alone also builds the a it chains.
-  f.build('@fixture/b');
+  await f.rebuild('@fixture/b');
   assert.deepEqual(f.builds(), ['a', 'b', 'a', 'b']);
   // dist/ stays a real directory (packing and the gateway refuse a linked one) with the new build.
   const before = f.built();
-  f.build('@fixture/a');
+  await f.rebuild('@fixture/a');
   assert.ok(fs.lstatSync(path.join(f.dir, 'dist')).isDirectory());
   assert.notEqual(f.built(), before);
   assert.deepEqual(f.leftovers(), []);
 });
 
-test('build-dist-atomic leaves dist/ as it was when a build fails', (t) => {
+test('build-dist-atomic leaves dist/ as it was when a build fails', async (t) => {
   const f = atomicFixture(t);
-  f.build('@fixture/a');
+  await f.build('@fixture/a');
   const before = f.built();
   fs.writeFileSync(path.join(f.root, 'tsc-fails'), '');
-  assert.throws(() => f.build('@fixture/a'), /build failed; its dist\/ is unchanged/);
+  await assert.rejects(f.rebuild('@fixture/a'), /build failed; its dist\/ is unchanged/);
   assert.equal(f.built(), before);
   // The failed build's partial output is gone.
   assert.deepEqual(f.leftovers(), []);
@@ -2309,15 +2312,248 @@ test('build-dist-atomic moves the build into place where dist/ cannot be exchang
   assert.deepEqual(f.leftovers(), []);
 });
 
-test('build-dist-atomic spares a build another run is still compiling', (t) => {
+test('build-dist-atomic spares a build another run is still compiling', async (t) => {
   const f = atomicFixture(t);
   // Another run's compile in progress, and one a crash left behind two hours ago.
   fs.mkdirSync(path.join(f.dir, '.dist-build-running'));
   fs.mkdirSync(path.join(f.dir, '.dist-build-crashed'));
   const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
   fs.utimesSync(path.join(f.dir, '.dist-build-crashed'), twoHoursAgo, twoHoursAgo);
-  f.build('@fixture/a');
+  await f.build('@fixture/a');
   assert.deepEqual(f.leftovers(), ['.dist-build-running']);
+});
+
+test('build-dist-atomic skips a package whose dist/ was built from its current inputs', async (t) => {
+  const f = atomicFixture(t);
+  f.write('packages/a/src/index.ts', 'export const a = 1;\n');
+  assert.deepEqual(await f.build('@fixture/b'), {
+    built: ['@fixture/a', '@fixture/b'],
+    skipped: [],
+  });
+  // The hash is in dist/ itself, put there with the build.
+  const { inputHash, workspacePackages } = atomicModule;
+  const hash = inputHash(f.root, '@fixture/a', workspacePackages(f.root));
+  assert.equal(fs.readFileSync(path.join(f.dir, 'dist/.build-hash'), 'utf8').trim(), hash);
+  const before = f.built();
+  assert.deepEqual(await f.build('@fixture/b'), {
+    built: [],
+    skipped: ['@fixture/a', '@fixture/b'],
+  });
+  assert.deepEqual(f.builds(), ['a', 'b'], 'a cache hit starts no compiler');
+  assert.equal(f.built(), before);
+  // The compiler is an input: another TypeScript version rebuilds both.
+  f.write('node_modules/typescript/package.json', JSON.stringify({ version: '0.0.0-next' }));
+  assert.deepEqual(await f.build('@fixture/b'), {
+    built: ['@fixture/a', '@fixture/b'],
+    skipped: [],
+  });
+});
+
+test('build-dist-atomic rebuilds and exchanges dist/ when a source or an upstream input changes', async (t) => {
+  const f = atomicFixture(t);
+  f.write('packages/a/src/index.ts', 'export const a = 1;\n');
+  f.write('packages/b/src/index.ts', 'export const b = 1;\n');
+  await f.build('@fixture/b');
+  const distB = path.join(f.root, 'packages/b/dist');
+  const before = { a: f.built(), b: fs.readFileSync(path.join(distB, 'BUILT'), 'utf8') };
+  // b's own inputs are unchanged, but it builds against a, whose source changed.
+  f.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  assert.deepEqual(await f.build('@fixture/b'), {
+    built: ['@fixture/a', '@fixture/b'],
+    skipped: [],
+  });
+  assert.notEqual(f.built(), before.a);
+  assert.notEqual(fs.readFileSync(path.join(distB, 'BUILT'), 'utf8'), before.b);
+  assert.deepEqual(f.leftovers(), [], 'the new build was exchanged into dist/');
+  // A change to b alone leaves a cached.
+  f.write('packages/b/src/index.ts', 'export const b = 2;\n');
+  assert.deepEqual(await f.build('@fixture/b'), { built: ['@fixture/b'], skipped: ['@fixture/a'] });
+  assert.deepEqual(atomicModule.staleDists(f.root, ['@fixture/a', '@fixture/b']), []);
+  f.write('packages/b/tsconfig.json', '{}');
+  assert.deepEqual(atomicModule.staleDists(f.root, ['@fixture/a', '@fixture/b']), ['@fixture/b']);
+});
+
+test('build-dist-atomic refuses a build whose inputs changed while it compiled', async (t) => {
+  const f = atomicFixture(t);
+  f.write('packages/a/src/index.ts', 'export const a = 1;\n');
+  fs.writeFileSync(path.join(f.root, 'tsc-mutates'), '');
+  await assert.rejects(
+    f.build('@fixture/a'),
+    /inputs changed while it built; its dist\/ is unchanged/,
+  );
+  assert.equal(f.built(), 'legacy', 'the build from the older inputs was not published');
+  assert.equal(fs.existsSync(path.join(f.dir, 'dist/.build-hash')), false);
+  assert.deepEqual(f.leftovers(), []);
+  fs.rmSync(path.join(f.root, 'tsc-mutates'));
+  assert.deepEqual(await f.build('@fixture/a'), { built: ['@fixture/a'], skipped: [] });
+});
+
+test('build-dist-atomic publishes one build at a time and refuses an older build resumed after a newer one', async (t) => {
+  const f = atomicFixture(t);
+  const { inputHash, publishBuild, workspacePackages, PUBLISH_LOCK } = atomicModule;
+  f.write('packages/a/src/index.ts', 'export const a = 1;\n');
+  await f.build('@fixture/a');
+  // Build A compiled the old inputs and is about to publish them…
+  const oldHash = inputHash(f.root, '@fixture/a', workspacePackages(f.root));
+  f.write('packages/a/.dist-build-older/BUILT', 'older');
+  // …when the source changes and build B publishes the new inputs first.
+  f.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  await f.build('@fixture/a');
+  const newer = f.built();
+  await assert.rejects(
+    publishBuild(f.root, '@fixture/a', f.dir, '.dist-build-older', oldHash, () => {}),
+    /inputs changed while it built; its dist\/ is unchanged/,
+  );
+  assert.equal(f.built(), newer, "B's dist/ stays");
+  assert.deepEqual(f.leftovers(), []);
+  // A builder holding the lock is waited for, not raced.
+  const newHash = inputHash(f.root, '@fixture/a', workspacePackages(f.root));
+  f.write('packages/a/.dist-build-next/BUILT', 'next');
+  fs.mkdirSync(path.join(f.dir, PUBLISH_LOCK));
+  let published = false;
+  const waiting = publishBuild(
+    f.root,
+    '@fixture/a',
+    f.dir,
+    '.dist-build-next',
+    newHash,
+    () => {},
+  ).then(() => (published = true));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(published, false, 'publication waits for the lock');
+  assert.equal(f.built(), newer);
+  fs.rmdirSync(path.join(f.dir, PUBLISH_LOCK));
+  await waiting;
+  assert.equal(f.built(), 'next');
+  assert.deepEqual(f.leftovers(), []);
+});
+
+test('build-dist-atomic immediately reclaims a dead-owner publish lock and never evicts a live paused owner', async (t) => {
+  const f = atomicFixture(t);
+  const { inputHash, publishBuild, workspacePackages, PUBLISH_LOCK, PUBLISH_LOCK_OWNER } =
+    atomicModule;
+  f.write('packages/a/src/index.ts', 'export const a = 1;\n');
+  await f.build('@fixture/a');
+  const hash = inputHash(f.root, '@fixture/a', workspacePackages(f.root));
+
+  // 1. Dead-PID lock (from a killed builder) is reclaimed immediately without waiting 120s.
+  const lockDir = path.join(f.dir, PUBLISH_LOCK);
+  fs.mkdirSync(lockDir);
+  fs.writeFileSync(
+    path.join(lockDir, PUBLISH_LOCK_OWNER),
+    JSON.stringify({ pid: 999_999_999, token: 'dead-owner' }) + '\n',
+  );
+  f.write('packages/a/.dist-build-recovered/BUILT', 'recovered');
+  await publishBuild(f.root, '@fixture/a', f.dir, '.dist-build-recovered', hash, () => {});
+  assert.equal(f.built(), 'recovered');
+  assert.deepEqual(f.leftovers(), []);
+
+  // 2. Live-PID lock older than 2 hours is NEVER pruned by buildOne/pruneStale or evicted;
+  // contenders compile (triggering pruneStale) and wait until the live holder releases.
+  fs.writeFileSync(
+    lockDir,
+    JSON.stringify({ pid: process.pid, token: 'live-paused-owner' }) + '\n',
+  );
+  const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  fs.utimesSync(lockDir, twoHoursAgo, twoHoursAgo);
+  f.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  let done = false;
+  const pending = f.build('@fixture/a').then((res) => {
+    done = true;
+    return res;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.equal(
+    done,
+    false,
+    'live paused owner lock must not be pruned or evicted regardless of age',
+  );
+  assert.equal(fs.existsSync(lockDir), true);
+  fs.rmSync(lockDir, { force: true });
+  const res = await pending;
+  assert.deepEqual(res, { built: ['@fixture/a'], skipped: [] });
+  assert.deepEqual(f.leftovers(), []);
+});
+
+test('build-dist-atomic builds the dependencies a package compiles against, chained or not', async (t) => {
+  const f = atomicFixture(t);
+  // d depends on a without chaining its build, as handoff does with protocol.
+  f.write(
+    'packages/d/package.json',
+    JSON.stringify({
+      name: '@fixture/d',
+      dependencies: { '@fixture/a': 'workspace:*' },
+      scripts: { build: 'rm -rf dist && tsc --project tsconfig.json' },
+    }),
+  );
+  fs.rmSync(path.join(f.dir, 'dist'), { recursive: true });
+  assert.deepEqual(await f.build('@fixture/d'), {
+    built: ['@fixture/a', '@fixture/d'],
+    skipped: [],
+  });
+  assert.deepEqual(f.builds(), ['a', 'd']);
+  // A current d is not trusted while the a it compiles against has no dist/.
+  fs.rmSync(path.join(f.dir, 'dist'), { recursive: true });
+  assert.deepEqual(atomicModule.staleDists(f.root, ['@fixture/d']), ['@fixture/d']);
+  assert.deepEqual(await f.build('@fixture/d'), { built: ['@fixture/a'], skipped: ['@fixture/d'] });
+  assert.deepEqual(atomicModule.staleDists(f.root, ['@fixture/d']), []);
+});
+
+test('build-dist-atomic --force rebuilds a current dist/', (t) => {
+  const f = atomicFixture(t);
+  const cli = (...args) =>
+    spawnSync(process.execPath, [path.join(repo, 'scripts/build-dist-atomic.mjs'), ...args], {
+      encoding: 'utf8',
+      env: process.env,
+    });
+  assert.equal(cli(f.root, '@fixture/a').status, 0);
+  const cached = cli(f.root, '@fixture/a');
+  assert.match(cached.stdout, /@fixture\/a: dist\/ is current, not rebuilt/);
+  assert.deepEqual(f.builds(), ['a']);
+  const forced = cli('--force', f.root, '@fixture/a');
+  assert.equal(forced.status, 0, forced.stderr);
+  assert.deepEqual(f.builds(), ['a', 'a']);
+});
+
+test('build-dist-atomic builds independent packages together, each after what it depends on', async (t) => {
+  const f = atomicFixture(t);
+  const plain = 'rm -rf dist && tsc --project tsconfig.json';
+  f.write(
+    'packages/c/package.json',
+    JSON.stringify({ name: '@fixture/c', main: 'dist/index.js', scripts: { build: plain } }),
+  );
+  // Each compile marks its start and waits up to 15 s for its sibling's: a and c both finish only
+  // when they run at the same time. b must start after a has finished.
+  f.write(
+    'bin/tsc-stub.cjs',
+    `const fs = require('node:fs');
+const path = require('node:path');
+const home = process.env.FAKE_TSC_HOME;
+const name = path.basename(process.cwd());
+const log = (line) => fs.appendFileSync(path.join(home, 'order.log'), line + '\\n');
+log('start ' + name);
+const sibling = { a: 'c', c: 'a' }[name];
+const until = Date.now() + 15_000;
+while (sibling && !fs.readFileSync(path.join(home, 'order.log'), 'utf8').includes('start ' + sibling)) {
+  if (Date.now() > until) process.exit(3);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+}
+const out = process.argv[process.argv.indexOf('--outDir') + 1];
+fs.mkdirSync(out, { recursive: true });
+fs.writeFileSync(path.join(out, 'BUILT'), name);
+log('end ' + name);
+`,
+  );
+  const { buildLevels, buildOrder, workspacePackages } = atomicModule;
+  const byName = workspacePackages(f.root);
+  assert.deepEqual(buildLevels(buildOrder(['@fixture/b', '@fixture/c'], byName), byName), [
+    ['@fixture/a', '@fixture/c'],
+    ['@fixture/b'],
+  ]);
+  await f.build('@fixture/b', '@fixture/c');
+  const order = fs.readFileSync(path.join(f.root, 'order.log'), 'utf8').trim().split('\n');
+  assert.ok(order.indexOf('start b') > order.indexOf('end a'), order.join(', '));
+  assert.ok(order.indexOf('start c') < order.indexOf('end a'), order.join(', '));
 });
 
 test('build-dist-atomic reads only plain tsc build scripts', () => {

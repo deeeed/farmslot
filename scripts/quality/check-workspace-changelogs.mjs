@@ -22,6 +22,9 @@ import {
 const repoRoot = process.cwd();
 const failures = [];
 const prDiff = process.argv.includes('--pr-diff');
+// With --pr-diff: the branch's changes as the working tree holds them, committed or not
+// (`yarn ci:local` checks the release notes before the work is committed).
+const workingTree = process.argv.includes('--working-tree');
 
 function fail(message) {
   failures.push(message);
@@ -223,18 +226,48 @@ function releasedVersionCoversPr(mergeBase, headSha, workspace) {
   return section ? meaningfulBullets(section.body).length > 0 : false;
 }
 
+/** NUL-separated path output (`-z`), so Git never quotes a name (non-ASCII, spaces, quotes). */
+function gitPaths(args) {
+  const result = spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
+  if (result.status !== 0) return [];
+  return result.stdout.split('\0').filter(Boolean);
+}
+
+/** Uncommitted and untracked files: what the working tree holds beyond `HEAD`. */
+const dirtyFiles = () => [
+  ...new Set([
+    ...gitPaths(['diff', '--name-only', '-z', 'HEAD']),
+    ...gitPaths(['ls-files', '-z', '--others', '--exclude-standard']),
+  ]),
+];
+
+/** Files changed since the merge base: committed, or (--working-tree) also uncommitted and new. */
+function changedSince(mergeBase, headSha, extra = []) {
+  if (!workingTree) return gitLines(['diff', '--name-only', ...extra, `${mergeBase}...${headSha}`]);
+  const untracked = gitPaths(['ls-files', '-z', '--others', '--exclude-standard']);
+  return [
+    ...new Set([...gitPaths(['diff', '--name-only', '-z', ...extra, mergeBase]), ...untracked]),
+  ];
+}
+
 function checkPrDiff() {
   const mergeBase = resolveMergeBase();
-  const headSha = resolveHeadSha();
-  const changedFiles = gitLines(['diff', '--name-only', `${mergeBase}...${headSha}`]);
+  // The working tree is what `HEAD` reads in notesAt and packageVersionAt.
+  const headSha = workingTree ? 'HEAD' : resolveHeadSha();
+  const changedFiles = changedSince(mergeBase, headSha);
   if (changedFiles.length === 0) return;
   const commitSubjects = gitLines(['log', '--pretty=%s', `${mergeBase}..${headSha}`]);
-  const releaseSubjects = commitSubjects.every((subject) => /^chore\(release\):/i.test(subject));
+  // Only committed work can be a release cut: uncommitted or new files on top of release commits,
+  // or on no commit at all, are ordinary changes that need their notes.
+  const releaseSubjects =
+    commitSubjects.length > 0 &&
+    !(workingTree && dirtyFiles().length > 0) &&
+    commitSubjects.every((subject) => /^chore\(release\):/i.test(subject));
   // Before the release exemption, so a cut that loses a note fails.
   checkFragmentsKept(
     mergeBase,
     headSha,
-    gitLines(['diff', '--name-only', '--no-renames', `${mergeBase}...${headSha}`]),
+    changedSince(mergeBase, headSha, ['--no-renames']),
     releaseSubjects,
   );
 
@@ -256,6 +289,18 @@ function checkPrDiff() {
     touchedWorkspaces.set(workspace, bucket);
   }
 
+  // Uncommitted code postdates any release commit on the branch, so a released version's notes
+  // cannot cover it: its workspace needs a note added since (an Unreleased bullet or a fragment).
+  const dirtyCode = new Set(
+    workingTree
+      ? dirtyFiles()
+          .filter((file) => !isTestOnlyChange(file))
+          .map((file) => [file, workspaceForFile(file, repoRoot)])
+          .filter(([file, workspace]) => workspace && !isNotes(file, workspace))
+          .map(([, workspace]) => workspace)
+      : [],
+  );
+
   // A PR's own `.changes/<name>.md` fragment is its entry; it never conflicts with another PR's.
   for (const file of changedFiles) {
     const workspace = workspaceForFile(file, repoRoot);
@@ -272,7 +317,9 @@ function checkPrDiff() {
       continue;
     }
     const bullets = newUnreleasedBullets(mergeBase, headSha, workspace);
-    if (bullets.length === 0 && !releasedVersionCoversPr(mergeBase, headSha, workspace)) {
+    const coveredByRelease =
+      !dirtyCode.has(workspace) && releasedVersionCoversPr(mergeBase, headSha, workspace);
+    if (bullets.length === 0 && !coveredByRelease) {
       fail(
         `${workspace} must add at least one new non-placeholder bullet, in ${workspace}/${FRAGMENT_DIR}/<branch-name>.md or under ${changelogPath} ## Unreleased, for this PR.`,
       );
