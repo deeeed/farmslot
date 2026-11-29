@@ -288,6 +288,58 @@ function run(command, args, options) {
 const inputsUnchanged = (repoRoot, name, hash) =>
   inputHash(repoRoot, name, workspacePackages(repoRoot)) === hash;
 
+export const PUBLISH_LOCK = '.dist-publish.lock';
+const LOCK_WAIT_MS = 120_000;
+
+/**
+ * Run `publish` holding the package's publication lock (an exclusive directory), so builders in
+ * other processes check and switch dist/ one at a time. A crashed holder's lock is pruned with
+ * other `.dist-*` leftovers after an hour.
+ */
+async function withPublishLock(dir, name, publish) {
+  const lock = path.join(dir, PUBLISH_LOCK);
+  const until = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      fs.mkdirSync(lock);
+      break;
+    } catch (error) {
+      // Held by another builder: wait for it to switch its own build in.
+      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+      if (Date.now() > until)
+        throw new Error(
+          `build-dist-atomic: ${name}: ${lock} is still held after ${LOCK_WAIT_MS} ms`,
+        );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  try {
+    return publish();
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Switch a finished build (`buildName`, compiled from inputs hashing to `hash`) in as dist/. Under
+ * the publication lock the inputs are hashed again: a build whose inputs changed since it started,
+ * or one older than a build another process published meanwhile, is removed instead.
+ */
+export function publishBuild(repoRoot, name, dir, buildName, hash, log = console.log) {
+  return withPublishLock(dir, name, () => {
+    if (!inputsUnchanged(repoRoot, name, hash)) {
+      fs.rmSync(path.join(dir, buildName), { recursive: true, force: true });
+      throw new Error(
+        `build-dist-atomic: ${name} inputs changed while it built; its dist/ is unchanged, build again`,
+      );
+    }
+    // Inside the new build, so dist/ and its hash change together in the exchange.
+    fs.mkdirSync(path.join(dir, buildName), { recursive: true });
+    fs.writeFileSync(path.join(dir, buildName, BUILD_HASH_FILE), `${hash}\n`);
+    log(`[build-dist-atomic] ${name}: dist/ ${switchDist(dir, buildName)}`);
+  });
+}
+
 async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
   const plan = parseBuild(pkg.scripts?.build);
   if (!plan) {
@@ -295,12 +347,14 @@ async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
     if ((await run('yarn', ['workspace', name, 'build'], { cwd: repoRoot })) !== 0)
       throw new Error(`build-dist-atomic: ${name} build failed`);
     // This build writes dist/ in place, so only its hash can be withheld.
-    if (!inputsUnchanged(repoRoot, name, hash))
-      throw new Error(
-        `build-dist-atomic: ${name} inputs changed while it built; its dist/ records no hash, build again`,
-      );
-    if (fs.existsSync(path.join(dir, 'dist')))
-      fs.writeFileSync(path.join(dir, 'dist', BUILD_HASH_FILE), `${hash}\n`);
+    await withPublishLock(dir, name, () => {
+      if (!inputsUnchanged(repoRoot, name, hash))
+        throw new Error(
+          `build-dist-atomic: ${name} inputs changed while it built; its dist/ records no hash, build again`,
+        );
+      if (fs.existsSync(path.join(dir, 'dist')))
+        fs.writeFileSync(path.join(dir, 'dist', BUILD_HASH_FILE), `${hash}\n`);
+    });
     return;
   }
   pruneStale(dir);
@@ -317,16 +371,7 @@ async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
     fs.rmSync(path.join(dir, buildName), { recursive: true, force: true });
     throw new Error(`build-dist-atomic: ${name} build failed; its dist/ is unchanged`);
   }
-  if (!inputsUnchanged(repoRoot, name, hash)) {
-    fs.rmSync(path.join(dir, buildName), { recursive: true, force: true });
-    throw new Error(
-      `build-dist-atomic: ${name} inputs changed while it built; its dist/ is unchanged, build again`,
-    );
-  }
-  // Inside the new build, so dist/ and its hash change together in the exchange.
-  fs.mkdirSync(path.join(dir, buildName), { recursive: true });
-  fs.writeFileSync(path.join(dir, buildName, BUILD_HASH_FILE), `${hash}\n`);
-  log(`[build-dist-atomic] ${name}: dist/ ${switchDist(dir, buildName)}`);
+  await publishBuild(repoRoot, name, dir, buildName, hash, log);
 }
 
 /**

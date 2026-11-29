@@ -1012,7 +1012,7 @@ async function runBatch(files, context) {
     if (groupAlive(result.pid)) {
       signalGroup({ pid: result.pid }, 'SIGKILL');
       context.runFailures.push(
-        `[tsx-tests] a process started by one of these batched files outlived its batch; killed its process group: ${files.map((file) => relative(context.cwd, file)).join(', ')}`,
+        `a process started by one of these batched files outlived its batch; killed its process group: ${files.map((file) => relative(context.cwd, file)).join(', ')}`,
       );
     }
     const lines = existsSync(events) ? readFileSync(events, 'utf8').split('\n') : [];
@@ -1095,6 +1095,7 @@ export function summaryLines({
   totalMs,
   batchSize,
   invocations,
+  runFailures = [],
 }) {
   const check = verifyAssignment(discovered, partition);
   const parallelCount = partition.parallel.reduce((sum, lane) => sum + lane.length, 0);
@@ -1121,6 +1122,11 @@ export function summaryLines({
       lines.push(`[tsx-tests]   - ${failure.label} exit=${failure.status}`);
     }
   }
+  // Failures of the run that no single file owns (a batch's leftover processes).
+  if (runFailures.length > 0) {
+    lines.push(`[tsx-tests] run failures (${runFailures.length}):`);
+    for (const failure of runFailures) lines.push(`[tsx-tests]   - ${failure}`);
+  }
   return lines;
 }
 
@@ -1137,6 +1143,7 @@ export function buildArtifact({
   shard,
   batchSize,
   invocations,
+  runFailures = [],
 }) {
   const byFile = new Map(records.filter((record) => record.file).map((r) => [r.file, r]));
   const check = verifyAssignment(discovered, partition);
@@ -1156,7 +1163,7 @@ export function buildArtifact({
       duplicate: check.duplicate.map(toLabel),
       unexpected: check.unexpected.map(toLabel),
     },
-    status: failures.length > 0 ? 'fail' : 'ok',
+    status: failures.length > 0 || runFailures.length > 0 ? 'fail' : 'ok',
     totalMs: Math.round(totalMs),
     // Every file runs in its own process, batched or not, so each file carries
     // its own duration and verdict. A file with no record is genuinely 'skipped'
@@ -1172,6 +1179,7 @@ export function buildArtifact({
       };
     }),
     failures: failures.map((failure) => ({ label: failure.label, status: failure.status })),
+    runFailures,
     slowest: rankSlowest(records).map((record) => ({
       label: record.label,
       ms: Math.round(record.ms),
@@ -1351,12 +1359,12 @@ async function main() {
     shard,
     batchSize,
     invocations: context.invocations.count,
+    runFailures: context.runFailures,
   };
 
   for (const line of summaryLines(report)) console.log(line);
   const poolFailure = sharedPoolFailure(sharedPool.stop());
   if (poolFailure) console.error(poolFailure);
-  for (const failure of context.runFailures) console.error(failure);
   const artifactPath = writeTimingArtifact(
     `tsx-tests-${report.workspace}${selectionFile ? `-${createHash('sha256').update(roots.join('\0')).digest('hex').slice(0, 12)}` : ''}.json`,
     buildArtifact(report),

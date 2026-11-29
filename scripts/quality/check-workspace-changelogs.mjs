@@ -289,6 +289,18 @@ function checkPrDiff() {
     touchedWorkspaces.set(workspace, bucket);
   }
 
+  // Uncommitted code postdates any release commit on the branch, so a released version's notes
+  // cannot cover it: its workspace needs a note added since (an Unreleased bullet or a fragment).
+  const dirtyCode = new Set(
+    workingTree
+      ? dirtyFiles()
+          .filter((file) => !isTestOnlyChange(file))
+          .map((file) => [file, workspaceForFile(file, repoRoot)])
+          .filter(([file, workspace]) => workspace && !isNotes(file, workspace))
+          .map(([, workspace]) => workspace)
+      : [],
+  );
+
   // A PR's own `.changes/<name>.md` fragment is its entry; it never conflicts with another PR's.
   for (const file of changedFiles) {
     const workspace = workspaceForFile(file, repoRoot);
@@ -305,7 +317,9 @@ function checkPrDiff() {
       continue;
     }
     const bullets = newUnreleasedBullets(mergeBase, headSha, workspace);
-    if (bullets.length === 0 && !releasedVersionCoversPr(mergeBase, headSha, workspace)) {
+    const coveredByRelease =
+      !dirtyCode.has(workspace) && releasedVersionCoversPr(mergeBase, headSha, workspace);
+    if (bullets.length === 0 && !coveredByRelease) {
       fail(
         `${workspace} must add at least one new non-placeholder bullet, in ${workspace}/${FRAGMENT_DIR}/<branch-name>.md or under ${changelogPath} ## Unreleased, for this PR.`,
       );

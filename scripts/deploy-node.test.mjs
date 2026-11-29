@@ -2388,6 +2388,46 @@ test('build-dist-atomic refuses a build whose inputs changed while it compiled',
   assert.deepEqual(await f.build('@fixture/a'), { built: ['@fixture/a'], skipped: [] });
 });
 
+test('build-dist-atomic publishes one build at a time and refuses an older build resumed after a newer one', async (t) => {
+  const f = atomicFixture(t);
+  const { inputHash, publishBuild, workspacePackages, PUBLISH_LOCK } = atomicModule;
+  f.write('packages/a/src/index.ts', 'export const a = 1;\n');
+  await f.build('@fixture/a');
+  // Build A compiled the old inputs and is about to publish them…
+  const oldHash = inputHash(f.root, '@fixture/a', workspacePackages(f.root));
+  f.write('packages/a/.dist-build-older/BUILT', 'older');
+  // …when the source changes and build B publishes the new inputs first.
+  f.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  await f.build('@fixture/a');
+  const newer = f.built();
+  await assert.rejects(
+    publishBuild(f.root, '@fixture/a', f.dir, '.dist-build-older', oldHash, () => {}),
+    /inputs changed while it built; its dist\/ is unchanged/,
+  );
+  assert.equal(f.built(), newer, "B's dist/ stays");
+  assert.deepEqual(f.leftovers(), []);
+  // A builder holding the lock is waited for, not raced.
+  const newHash = inputHash(f.root, '@fixture/a', workspacePackages(f.root));
+  f.write('packages/a/.dist-build-next/BUILT', 'next');
+  fs.mkdirSync(path.join(f.dir, PUBLISH_LOCK));
+  let published = false;
+  const waiting = publishBuild(
+    f.root,
+    '@fixture/a',
+    f.dir,
+    '.dist-build-next',
+    newHash,
+    () => {},
+  ).then(() => (published = true));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(published, false, 'publication waits for the lock');
+  assert.equal(f.built(), newer);
+  fs.rmdirSync(path.join(f.dir, PUBLISH_LOCK));
+  await waiting;
+  assert.equal(f.built(), 'next');
+  assert.deepEqual(f.leftovers(), []);
+});
+
 test('build-dist-atomic builds the dependencies a package compiles against, chained or not', async (t) => {
   const f = atomicFixture(t);
   // d depends on a without chaining its build, as handoff does with protocol.

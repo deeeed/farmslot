@@ -427,8 +427,13 @@ function containedIn(expression, directories) {
  */
 function privateDirectories(source) {
   const declarations = [...source.matchAll(/\bconst\s+([\w$]+)\s*=\s*([^;]*);/g)];
-  const mkdtemp =
-    /^(?:await\s+)?(?:(?:[\w$]+\.)*realpath(?:Sync)?\(\s*(?:await\s+)?)?(?:[\w$]+\.)*mkdtemp(?:Sync)?\(/;
+  // The whole initializer, nothing before or after: mkdtemp of a literal prefix in the OS temp
+  // directory, optionally awaited and passed through realpath.
+  const fsCall = (name) => `(?:(?:fs|fsp|fs\\.promises)\\.)?${name}`;
+  const make = `(?:await\\s+)?${fsCall('mkdtemp(?:Sync)?')}\\(\\s*(?:path\\.)?join\\(\\s*(?:os\\.)?tmpdir\\(\\)\\s*,\\s*(?:'[^'$\\\\/]*'|"[^"$\\\\/]*")\\s*\\)\\s*\\)`;
+  const mkdtemp = new RegExp(
+    `^(?:${make}|(?:await\\s+)?${fsCall('realpath(?:Sync)?')}\\(\\s*${make}\\s*\\))$`,
+  );
   const names = new Set(
     declarations.filter(([, , value]) => mkdtemp.test(value.trim())).map(([, name]) => name),
   );
@@ -482,8 +487,37 @@ const FARM_OVERRIDE_ENV = ['FARMSLOT_POOL_DIR', 'FARMSLOT_PROJECTS_DIR'];
  * overrides must be provably inside a mkdtemp directory; and the root and the
  * status file must be set before the first dynamic import of a relative module.
  */
+/** `source` with comments removed and string contents emptied, for scanning code shapes. */
+const codeOnly = (source) =>
+  source
+    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+    .replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, "''");
+
+/**
+ * Whether the suite reaches process.env only in shapes envAssignments reads: `process.env.X`
+ * (read, write or delete), `process.env['X']`, a `...process.env` copy, or `Object.assign` of
+ * an object literal onto it. An alias (`const env = process.env`, `const { env } = process`,
+ * `process` passed along) or `node:process` import could write farm paths unseen.
+ */
+function envWritesVisible(source) {
+  const code = codeOnly(source);
+  if (/from\s+['"](?:node:)?process['"]|require\(\s*['"](?:node:)?process['"]/.test(source))
+    return false;
+  if (/\bprocess\b(?!\s*\.)|\bglobal(?:This)?\s*\[/.test(code)) return false;
+  for (const match of code.matchAll(/\bprocess\s*\.\s*env\b/g)) {
+    const before = code.slice(Math.max(0, match.index - 40), match.index);
+    const after = code.slice(match.index + match[0].length);
+    if (/^\s*(?:\.\s*[A-Za-z_$]|\[\s*'')/.test(after)) continue;
+    if (/\.\.\.\s*$/.test(before)) continue;
+    if (/Object\.assign\(\s*$/.test(before) && /^\s*,\s*\{/.test(after)) continue;
+    return false;
+  }
+  return true;
+}
+
 export function isolatesFarmRoot(source) {
   if (/^import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?['"]\.\.?\//m.test(source)) return false;
+  if (!envWritesVisible(source)) return false;
   if (
     /process\.env\s*=(?!=)|process\.env\[(?!['"])|Object\.assign\(\s*process\.env\s*,(?!\s*\{)|Object\.assign\(\s*process\.env\s*,\s*\{[^}]*\.\.\./.test(
       source,
@@ -735,6 +769,36 @@ test('the mkdtemp isolation check refuses every way a suite can still reach shar
     'farm paths come from an object the check cannot read': [
       ...setup('root', "path.join(root, 'status.json')"),
       'Object.assign(process.env, overrides);',
+      load,
+    ],
+    'the pool directory is written through an alias of process.env': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'const env = process.env;',
+      'env.FARMSLOT_POOL_DIR = sharedPool;',
+      load,
+    ],
+    'the pool directory is written through a destructured env': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'const { env } = process;',
+      'env.FARMSLOT_POOL_DIR = sharedPool;',
+      load,
+    ],
+    'env comes from node:process': [
+      "import { env } from 'node:process';",
+      ...setup('root', "path.join(root, 'status.json')"),
+      'env.FARMSLOT_POOL_DIR = sharedPool;',
+      load,
+    ],
+    'the mkdtemp initializer continues past the call': [
+      "const root = mkdtempSync(path.join(os.tmpdir(), 'fixture-')) + '/../shared';",
+      'process.env.FARMSLOT_ROOT = root;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
+      load,
+    ],
+    'the mkdtemp prefix is not in the OS temp directory': [
+      "const root = mkdtempSync(path.join(repoRoot, 'pool', 'fixture-'));",
+      'process.env.FARMSLOT_ROOT = root;',
+      "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
       load,
     ],
     'the root climbs out of the mkdtemp directory': [
@@ -2058,7 +2122,9 @@ test('a stalled batched file hits its own deadline; the next file still runs and
     /a-stalls\.test\.ts did not finish within 2000 ms \(FARMSLOT_TSX_TEST_FILE_TIMEOUT_MS\); its batch stopped it and went on/,
   );
   assert.match(run.out, /discovered=2 assigned=2 .*failed=1/);
-  const failures = run.out.split('\n').filter((line) => line.startsWith('[tsx-tests]   - '));
+  const failures = run.out
+    .split('\n')
+    .filter((line) => line.startsWith('[tsx-tests]   - ') && / exit=\d+$/.test(line));
   assert.deepEqual(
     failures.map((line) => line.replace(/^.*\//, '')),
     ['a-stalls.test.ts exit=1'],
@@ -2146,6 +2212,22 @@ test('a release commit does not excuse uncommitted code without a note', (t) => 
   assert.match(dirty.stderr, /packages\/a must add at least one new non-placeholder bullet/);
 });
 
+test('a version bump released on the branch does not cover uncommitted code', (t) => {
+  const repo = notesRepo(t);
+  // A real cut: the version moves and CHANGELOG.md gains that version's section.
+  repo.write('packages/a/package.json', JSON.stringify({ name: '@farmslot/a', version: '1.0.1' }));
+  repo.write('packages/a/CHANGELOG.md', '# Changelog\n\n## Unreleased\n\n## 1.0.1\n\n- Cut.\n');
+  repo.git('commit', '-q', '--no-gpg-sign', '-am', 'chore(release): cut a@1.0.1');
+  assert.equal(repo.check('--pr-diff', '--working-tree').status, 0, 'the clean cut passes');
+  repo.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  const dirty = repo.check('--pr-diff', '--working-tree');
+  assert.equal(dirty.status, 1, dirty.stdout);
+  assert.match(dirty.stderr, /packages\/a must add at least one new non-placeholder bullet/);
+  repo.write('packages/a/.changes/feat-after-cut.md', '- Work after the cut.\n');
+  const noted = repo.check('--pr-diff', '--working-tree');
+  assert.equal(noted.status, 0, noted.stderr);
+});
+
 test('an untracked file Git would quote still counts as a workspace change', (t) => {
   const repo = notesRepo(t);
   repo.write('packages/a/src/café.ts', 'export const café = 1;\n');
@@ -2192,4 +2274,32 @@ test('local CI rebuilds only the workspace dist/ that is stale, before the parit
     readFileSync(path.join(root, 'packages/stale/dist/.build-hash'), 'utf8').trim(),
     inputHash(root, '@f/stale', workspacePackages(root)),
   );
+});
+
+test('a leftover process is a run failure in the summary and artifact, blaming no file', (t) => {
+  const pass = "import { test } from 'node:test';\ntest('passes', () => {});\n";
+  const timings = path.join(REPO_ROOT, 'temp', `tsx-runner-leftover-timings-${process.pid}`);
+  t.after(() => rmSync(timings, { recursive: true, force: true }));
+  const run = countedRun(
+    t,
+    {
+      // Passes, and leaves a process that closed its output running in the batch's group.
+      'a-leaves.test.ts': `import { spawn } from 'node:child_process';\nspawn('sleep', ['60'], { stdio: 'ignore' }).unref();\n${pass}`,
+      'b-passes.test.ts': pass,
+    },
+    [],
+    { FARMSLOT_QUALITY_TIMINGS_DIR: timings },
+  );
+  assert.notEqual(run.result.status, 0, run.out);
+  assert.match(run.out, /discovered=2 assigned=2 .*failed=0/);
+  assert.match(
+    run.out,
+    /\[tsx-tests\] run failures \(1\):\n\[tsx-tests\] {3}- a process started by one of these batched files outlived its batch/,
+  );
+  assert.ok(!run.out.includes('[tsx-tests] failures:'), 'no file is blamed');
+  const artifact = JSON.parse(readFileSync(path.join(timings, readdirSync(timings)[0]), 'utf8'));
+  assert.equal(artifact.status, 'fail');
+  assert.equal(artifact.runFailures.length, 1);
+  assert.deepEqual(artifact.failures, []);
+  assert.ok(artifact.files.every((file) => file.status === 'ok'));
 });
