@@ -562,7 +562,7 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
     const extraLogText = '\n[ci-extra] summary steps=4 ok=4 failed=0 total_ms=2000 total=2.0s\n';
 
     const makeGuardCase = (name, options) => {
-      const dir = path.join(guardRepo, '.sandbox', name);
+      const dir = path.join(options.repo ?? guardRepo, '.sandbox', name);
       const attemptRel = 'recipe-runs/attempt-1';
       const attemptDir = path.join(dir, 'artifacts', attemptRel);
       mkdirSync(attemptDir, { recursive: true });
@@ -604,6 +604,12 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
         writeFileSync(
           path.join(attemptDir, 'product-provenance.json'),
           `${JSON.stringify(options.provenance)}\n`,
+        );
+      }
+      if (options.invocation) {
+        writeFileSync(
+          path.join(attemptDir, 'recipe-invocation.json'),
+          `${JSON.stringify({ version: 1, ...options.invocation })}\n`,
         );
       }
       if (options.noRerunFile) {
@@ -918,26 +924,24 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
     ]);
     const targetSha = targetGit(['rev-parse', 'HEAD']);
     assert.notEqual(targetSha, headSha);
-    const boundCase = (name, summary) => {
-      const attemptDir = path.join(
-        guardRepo,
-        '.sandbox',
-        name,
-        'artifacts',
-        'recipe-runs',
-        'attempt-1',
-      );
+    // A harness package: the runner's summary and invocation plus product-provenance.json.
+    const boundCase = (name, summary, { repo = guardRepo, provenance, invocation } = {}) => {
+      const attemptDir = path.join(repo, '.sandbox', name, 'artifacts', 'recipe-runs', 'attempt-1');
+      const source = { ...summary, sourceRoot: path.relative(attemptDir, summary.sourceRoot) };
       return makeGuardCase(name, {
-        summary: { ...summary, sourceRoot: path.relative(attemptDir, summary.sourceRoot) },
+        repo,
+        summary: source,
+        invocation: { ...source, ...invocation },
+        ...(provenance ? { provenance } : {}),
       });
     };
     assert.deepEqual(
       evaluateArtifactContractGuards(
-        boundCase('bound-target-clean', {
-          sourceCommit: targetSha,
-          sourceDirty: false,
-          sourceRoot: targetRepo,
-        }),
+        boundCase(
+          'bound-target-clean',
+          { sourceCommit: targetSha, sourceDirty: false, sourceRoot: targetRepo },
+          { provenance: { schemaVersion: 1, git_ref: targetSha, dirty: false } },
+        ),
       ),
       [],
       'a clean run at the bound checkout HEAD passes although the task checkout has another HEAD',
@@ -963,6 +967,44 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       boundMissing[0],
       /records sourceRoot .*removed-checkout, which is not a readable Git checkout/,
     );
+
+    const edited = evaluateArtifactContractGuards(
+      boundCase(
+        'bound-target-edited',
+        { sourceCommit: targetSha, sourceDirty: false, sourceRoot: targetRepo },
+        { invocation: { sourceDirty: true } },
+      ),
+    );
+    assert.equal(edited.length, 1, edited.join('\n'));
+    assert.match(edited[0], /summary\.json sourceDirty differ from .*recipe-invocation\.json/);
+
+    // A worktree of the task's own repository answers to the task's publication head.
+    const staleWorktree = path.join(outsideRepo, 'stale-worktree');
+    targetGit(['worktree', 'add', '--quiet', '--detach', staleWorktree, 'HEAD']);
+    targetGit([
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--quiet',
+      '--allow-empty',
+      '-m',
+      'chore: advance task',
+    ]);
+    const advancedSha = targetGit(['rev-parse', 'HEAD']);
+    const worktreeStale = evaluateArtifactContractGuards(
+      boundCase(
+        'worktree-stale',
+        { sourceCommit: targetSha, sourceDirty: false, sourceRoot: staleWorktree },
+        { repo: targetRepo, provenance: { schemaVersion: 1, git_ref: targetSha, dirty: false } },
+      ),
+    );
+    assert.equal(worktreeStale.length, 2, worktreeStale.join('\n'));
+    for (const issue of worktreeStale)
+      assert.match(issue, new RegExp(`does not match current HEAD ${advancedSha}`));
 
     // End-to-end CLI verification through both delegated entrypoints in parallel.
     const outsideTaskDir = path.join(outsideRepo, 'task-outside');

@@ -508,10 +508,19 @@ const NO_RERUN_DECISION_PATHS = [
   'artifacts/recipe-no-rerun.json',
 ];
 
-function resolveCurrentGitHead(cwd = taskDir) {
-  const result = spawnSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' });
-  const sha = result.status === 0 ? result.stdout.trim().toLowerCase() : '';
-  return /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha) ? sha : null;
+/** The repository (common Git directory) and HEAD of the checkout at `cwd`; null outside Git. */
+function gitCheckoutIdentity(cwd) {
+  const result = spawnSync(
+    'git',
+    ['rev-parse', '--path-format=absolute', '--git-common-dir', 'HEAD'],
+    { cwd, encoding: 'utf8' },
+  );
+  if (result.status !== 0) return null;
+  const [commonDir, head] = result.stdout.trim().split('\n');
+  const sha = head?.trim().toLowerCase() ?? '';
+  return commonDir && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha)
+    ? { commonDir, head: sha }
+    : null;
 }
 
 const AFFIRMATIVE_NO_RERUN_DECISIONS = new Set([
@@ -669,7 +678,19 @@ function runnerSourceSha(packageRoot) {
   if (!isRecord(summary) || typeof summary.sourceCommit !== 'string') return [];
   const recordedSha = summary.sourceCommit.toLowerCase();
   if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(recordedSha)) return [];
-  // The runner records the checkout it observed; a task bound outside it keeps that checkout's HEAD.
+  // The runner writes one observation into both documents; a summary that differs was edited.
+  const invocationRel = `${packageRoot}/recipe-invocation.json`;
+  const invocation = fileExists(invocationRel)
+    ? readJsonArtifact(invocationRel, 'recipe-run/recipe-invocation.json')
+    : undefined;
+  const differs = ['sourceCommit', 'sourceDirty', 'sourceRoot'].filter(
+    (field) => isRecord(invocation) && invocation[field] !== summary[field],
+  );
+  if (differs.length > 0)
+    issues.push(
+      `evidence provenance: ${summaryRel} ${differs.join(', ')} differ from ${invocationRel}; both come from one runner observation, so re-run the recipe.`,
+    );
+  // The checkout the runner observed, relative to the attempt.
   const sourceRoot =
     typeof summary.sourceRoot === 'string'
       ? path.resolve(taskDir, packageRoot, summary.sourceRoot)
@@ -688,17 +709,26 @@ function runnerSourceSha(packageRoot) {
 function validateEvidenceProvenanceFreshness(overrideHeadSha) {
   const packageRoot = resolveSelectedRecipeRootFromPointer();
   if (!packageRoot) return;
-  const shaFields = [...productProvenanceShas(packageRoot), ...runnerSourceSha(packageRoot)];
+  const runner = runnerSourceSha(packageRoot);
+  // The harness writes product-provenance.json from the same target checkout as the runner.
+  const sourceRoot = runner[0]?.sourceRoot;
+  const shaFields = [
+    ...productProvenanceShas(packageRoot).map((entry) => ({ ...entry, sourceRoot })),
+    ...runner,
+  ];
   if (shaFields.length === 0) return;
   const override =
     typeof overrideHeadSha === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/iu.test(overrideHeadSha)
       ? overrideHeadSha.toLowerCase()
       : undefined;
-  const taskHead = override ?? resolveCurrentGitHead();
-  for (const entry of shaFields)
-    entry.headSha = entry.sourceRoot
-      ? (override ?? resolveCurrentGitHead(entry.sourceRoot))
-      : taskHead;
+  const task = gitCheckoutIdentity(taskDir);
+  const taskHead = override ?? task?.head ?? null;
+  // A checkout of the task's own repository (any worktree) answers to the task's publication head;
+  // only a separate repository, bound as the run's target, answers to its own HEAD.
+  const observed = sourceRoot ? gitCheckoutIdentity(sourceRoot) : null;
+  const sourceHead =
+    observed && task && observed.commonDir === task.commonDir ? taskHead : (observed?.head ?? null);
+  for (const entry of shaFields) entry.headSha = entry.sourceRoot ? sourceHead : taskHead;
   // A recorded checkout that no longer resolves cannot bind the attempt to any head.
   const unreadable = shaFields.filter((entry) => entry.sourceRoot && !entry.headSha);
   const checked = shaFields.filter((entry) => entry.headSha);

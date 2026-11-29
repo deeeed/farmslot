@@ -135,6 +135,12 @@ test('broken node -e payloads and unbalanced quotes fail per node', async (t) =>
     // node is an argument here, not the program.
     echoNode: { action: 'command', cmd: "echo node -e 'this is plain text'" },
     nextLine: { action: 'command', cmd: "true\nNODE_OPTIONS=--no-warnings node -p 'x y'" },
+    // The unquoted NAME= prefix makes these assignments, whatever their values.
+    quotedAssignment: { action: 'command', cmd: `NODE_OPTIONS="--no-warnings" node -e 'x y'` },
+    quotedAssignmentEcho: {
+      action: 'command',
+      cmd: `NODE_OPTIONS="--no-warnings" echo node -e 'plain text'`,
+    },
   });
   const result = await lintRecipe({ recipePath: file });
   assert.deepEqual(
@@ -147,6 +153,7 @@ test('broken node -e payloads and unbalanced quotes fail per node', async (t) =>
       ['workflow.nodes.double.cmd', 'recipe.command_unbalanced_quote'],
       ['workflow.nodes.importEval.cmd', 'recipe.command_eval_payload'],
       ['workflow.nodes.nextLine.cmd', 'recipe.command_eval_payload'],
+      ['workflow.nodes.quotedAssignment.cmd', 'recipe.command_eval_payload'],
     ],
   );
   const [reopened, split, , single] = errors(result, 'recipe.command_');
@@ -181,7 +188,7 @@ test('a target reusing a registered id with another kind fails even with the exa
   assert.deepEqual(rest, []);
 });
 
-test('required runtime parameters are left to the run; the document is still checked', async (t) => {
+test('required runtime parameters are left to the run; names and the document are still checked', async (t) => {
   const root = await workspace(t);
   const file = path.join(root, 'params.json');
   const document = {
@@ -211,6 +218,14 @@ test('required runtime parameters are left to the run; the document is still che
     errors(await lintRecipe({ recipePath: file, actionManifestPath: manifest })),
     [],
   );
+  document.workflow.nodes.show.cmd = 'echo {{params.notificaton_id}}';
+  await writeFile(file, JSON.stringify(document));
+  const [typo, ...others] = errors(
+    await lintRecipe({ recipePath: file, actionManifestPath: manifest }),
+  );
+  assert.match(typo!.message, /\{\{params\.notificaton_id\}\} names no parameter declared/u);
+  assert.deepEqual(others, []);
+  document.workflow.nodes.show.cmd = 'echo {{params.notification_id}}';
   document.workflow.nodes.show.next = 'missing';
   await writeFile(file, JSON.stringify(document));
   assert.notDeepEqual(

@@ -287,8 +287,7 @@ function shellProblems(command: string): ShellProblem[] {
   for (const start of commandStarts(words)) {
     let index = start;
     // Leading assignments (`NAME=value node …`) precede the program.
-    while (index < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(plainText(words[index]!) ?? ''))
-      index++;
+    while (index < words.length && isAssignment(words[index]!)) index++;
     if (!isNodeExecutable(words[index])) continue;
     for (let next = index + 1; next < words.length && !words[next]!.operator; next++) {
       const flag = plainText(words[next]!);
@@ -336,6 +335,12 @@ function commandStarts(words: readonly ShellWord[]): number[] {
     atStart = false;
   }
   return starts;
+}
+
+/** `NAME=value`: the unquoted `NAME=` prefix decides, whatever the value is quoted or expanded as. */
+function isAssignment(word: ShellWord): boolean {
+  const first = word.segments[0];
+  return !word.operator && first?.quote === 'none' && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(first.raw);
 }
 
 function isNodeExecutable(word: ShellWord | undefined): boolean {
