@@ -1,4 +1,4 @@
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
@@ -66,7 +66,7 @@ function usageRefusal(message) {
 const SUB_USAGE = [
   'usage: mark <task-dir> sub <command>',
   '',
-  '  sub start <id> --step N --from <path|template:<id>|inline:<text>> [--var K=V ...] [--checklist FILE.md]',
+  '  sub start <id> --step N --from <path|template:<id>|inline:<text>> [--var K=V ...] [--checklist FILE.md] [--sha256 HEX]',
   '      register one child unit on parent step N: writes subtasks/<id>.md,',
   '      subtasks/index.json and subtasks/<id>-SIGNAL.json.',
   '  sub <id> <rows>                   tick child boxes (child status running); rows is one',
@@ -114,6 +114,117 @@ function readSubtaskIndex(taskDir) {
 
 function writeSubtaskIndex(taskDir, index) {
   writeIndex(subtaskIndexPath(taskDir), index);
+}
+
+/** How long a registration waits for another `mark` to release the registry. */
+const INDEX_LOCK_WAIT_MS = 30_000;
+
+/**
+ * Registration reads the registry, checks ownership and replaces it, and parallel
+ * reviewer lanes register children in one task directory. Unserialized, two starts
+ * both succeed and the later write drops the other's unit, whose lane then cannot
+ * tick or finish it.
+ *
+ * The lock is the directory `.subtask-registry.lock` beside `subtasks/`, holding one
+ * empty file named by its owner's `<pid>-<nonce>` token, so a refused registration
+ * writes nothing in the task. Every step is one atomic filesystem operation:
+ * - acquire renames a prepared directory, token inside, onto the lock name. It fails
+ *   while the lock holds a token, and replaces it only when it is empty, so a lock
+ *   never has an owner other than the one who placed it;
+ * - release, or a waiter clearing an owner that has exited, unlinks that exact token
+ *   file, which succeeds for one caller only, then removes the directory, which fails
+ *   if a new owner has already renamed its own into place.
+ * A caller killed at any point leaves either a token naming an exited process, which
+ * the next waiter clears, or an empty lock, which the next acquire replaces.
+ */
+function withSubtaskIndexLock(taskDir, action) {
+  const lock = path.join(taskDir, '.subtask-registry.lock');
+  const token = `${process.pid}-${randomUUID()}`;
+  const deadline = Date.now() + INDEX_LOCK_WAIT_MS;
+  while (!tryLock(lock, token)) {
+    clearExitedOwner(lock);
+    if (Date.now() > deadline)
+      throw new SubtaskRefusal(
+        `${SUBTASK_INDEX_REL} is locked by ${lockDescription(lock)}; retry when it finishes`,
+      );
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+  try {
+    return action();
+  } finally {
+    removeToken(lock, token);
+  }
+}
+
+function tryLock(lock, token) {
+  const prepared = `${lock}.${token}`;
+  fs.mkdirSync(prepared);
+  fs.writeFileSync(path.join(prepared, token), '');
+  try {
+    fs.renameSync(prepared, lock);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOTEMPTY' || error.code === 'EEXIST') return false;
+    if (error.code === 'ENOTDIR')
+      throw new SubtaskRefusal(`${lock} is not a mark registry lock; remove it, then retry`);
+    throw error;
+  } finally {
+    fs.rmSync(prepared, { recursive: true, force: true });
+  }
+}
+
+/** The owner tokens in the lock: one while it is held, none while it is free or being cleared. */
+function lockTokens(lock) {
+  try {
+    return fs.readdirSync(lock);
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    if (error.code === 'ENOTDIR')
+      throw new SubtaskRefusal(`${lock} is not a mark registry lock; remove it, then retry`);
+    throw error;
+  }
+}
+
+/** Unlink one token, then the lock if that left it empty. */
+function removeToken(lock, token) {
+  try {
+    fs.unlinkSync(path.join(lock, token));
+  } catch (error) {
+    // Another caller removed this token first.
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  try {
+    fs.rmdirSync(lock);
+  } catch (error) {
+    // A new owner has already taken the emptied lock, or another caller removed it.
+    if (error.code === 'ENOTEMPTY' || error.code === 'EEXIST' || error.code === 'ENOENT') return;
+    throw error;
+  }
+}
+
+function lockDescription(lock) {
+  const [token] = lockTokens(lock);
+  return token ? `process ${token.split('-')[0]}` : 'another mark';
+}
+
+function ownerExited(token) {
+  const pid = Number(token.split('-')[0]);
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    if (error.code === 'ESRCH') return true;
+    // EPERM: the pid runs under another user.
+    if (error.code === 'EPERM') return false;
+    throw error;
+  }
+}
+
+/** A `mark` that exited while holding the lock left its token: clear it for the next acquire. */
+function clearExitedOwner(lock) {
+  for (const token of lockTokens(lock)) if (ownerExited(token)) removeToken(lock, token);
 }
 
 function unitById(index, id) {
@@ -477,12 +588,15 @@ function subStart(taskDir, rest) {
   }
   const flags = parseFlags(
     rest.slice(1),
-    ['--step', '--from', '--var', '--checklist', '--signal'],
+    ['--step', '--from', '--var', '--checklist', '--signal', '--sha256'],
     'sub start',
   );
   if (!flags.step) throw usageRefusal('sub start requires --step N');
   const stepNumber = parseStepNumber(flags.step, '--step');
+  return withSubtaskIndexLock(taskDir, () => registerSubtask(taskDir, id, stepNumber, flags));
+}
 
+function registerSubtask(taskDir, id, stepNumber, flags) {
   const target = resolveChecklistTargetWithOverrides(taskDir, {
     ...(flags.checklist ? { checklist: flags.checklist } : {}),
     ...(flags.signal ? { signal: flags.signal } : {}),
@@ -498,6 +612,16 @@ function subStart(taskDir, rest) {
     throw new SubtaskRefusal(`checklist step ${stepNumber} not found in ${target.checklist}`);
   }
   const index = readSubtaskIndex(taskDir) ?? { schemaVersion: 1, units: [] };
+  // A registration cut short after its registry write left this unit without its
+  // checklist (written last). The same start, from the same source, finishes it.
+  const unfinished = unitById(index, id);
+  if (
+    unfinished &&
+    unfinished.parent?.checklist === target.checklist &&
+    unfinished.parent?.stepNumber === stepNumber &&
+    !fs.existsSync(path.join(taskDir, unfinished.checklist))
+  )
+    return finishRegistration(taskDir, unfinished, target, flags);
   // One child per step for the LIFE of the task directory: a settled child has
   // already ticked the box, so a second registration would reopen finished work.
   const owner = index.units.find(
@@ -534,16 +658,7 @@ function subStart(taskDir, rest) {
     }
   }
 
-  const source = readSubtaskSource(flags.from, taskDir);
-  const body = stripMarkdownFrontmatter(source.text);
-  const label = `Subtask ${id} source ${source.ref ?? '(inline)'}`;
-  let rendered;
-  try {
-    rendered = renderPlaceholders(body, taskVars(taskDir, flags.vars), label);
-  } catch (err) {
-    throw new SubtaskRefusal(err instanceof Error ? err.message : String(err));
-  }
-  if (!rendered.endsWith('\n')) rendered += '\n';
+  const { source, label, rendered } = renderSubtaskSource(taskDir, id, flags);
 
   const childItems = enumerateChecklistCheckboxes(rendered);
   if (childItems.length === 0) {
@@ -576,8 +691,9 @@ function subStart(taskDir, rest) {
     registeredAt: now,
   };
 
-  atomicWrite(path.join(taskDir, paths.checklist), rendered);
-  writeSubtaskIndex(taskDir, { schemaVersion: 1, units: [...index.units, unit] });
+  // The child checklist is written last: a parent step that declares it as proof
+  // (`[PROOF: subtasks/<id>.md]`) then also has its registry entry and signal, so a
+  // registration cut short can only leave a step owned by an unfinished unit.
   const parentSignal = readJson(path.join(taskDir, target.signal));
   writeSignal(path.join(taskDir, paths.signal), {
     role: 'subtask',
@@ -590,9 +706,64 @@ function subStart(taskDir, rest) {
     checklistTiming: { schemaVersion: 1, source: paths.checklist, events: [] },
     timestamp: now,
   });
+  writeSubtaskIndex(taskDir, { schemaVersion: 1, units: [...index.units, unit] });
+  atomicWrite(path.join(taskDir, paths.checklist), rendered);
 
   console.log(
     `subtask ${id} registered on ${target.checklist} step ${stepNumber}: ${paths.checklist} (${childItems.length} step(s))`,
+  );
+  return 0;
+}
+
+/**
+ * Read the source once and render it. `--sha256` binds the registration to that one
+ * read: the digest compared is the one recorded, of the text that is rendered.
+ */
+function renderSubtaskSource(taskDir, id, flags) {
+  const source = readSubtaskSource(flags.from, taskDir);
+  const label = `Subtask ${id} source ${source.ref ?? '(inline)'}`;
+  const digest = sha256Text(source.text);
+  if (flags.sha256 !== undefined && digest !== String(flags.sha256).trim().toLowerCase())
+    throw new SubtaskRefusal(`${label} is sha256 ${digest}, not the expected ${flags.sha256}`);
+  let rendered;
+  try {
+    rendered = renderPlaceholders(
+      stripMarkdownFrontmatter(source.text),
+      taskVars(taskDir, flags.vars),
+      label,
+    );
+  } catch (err) {
+    throw new SubtaskRefusal(err instanceof Error ? err.message : String(err));
+  }
+  if (!rendered.endsWith('\n')) rendered += '\n';
+  return { source, label, rendered };
+}
+
+/** Write what an interrupted registration of `unit` did not, when its source still matches. */
+function finishRegistration(taskDir, unit, target, flags) {
+  const { source, rendered } = renderSubtaskSource(taskDir, unit.id, flags);
+  if (
+    sha256Text(source.text) !== unit.source?.sha256 ||
+    sha256Text(rendered) !== unit.source?.renderedSha256
+  )
+    throw new SubtaskRefusal(
+      `subtask ${unit.id} was registered from a different source; this one cannot finish it`,
+    );
+  if (!fs.existsSync(path.join(taskDir, unit.signal))) {
+    const parentSignal = readJson(path.join(taskDir, target.signal));
+    writeSignal(path.join(taskDir, unit.signal), {
+      role: 'subtask',
+      contextId: unit.id,
+      ...(parentSignal.attemptId !== undefined ? { attemptId: parentSignal.attemptId } : {}),
+      parent: unit.parent,
+      status: 'running',
+      checklistTiming: { schemaVersion: 1, source: unit.checklist, events: [] },
+      timestamp: new Date().toISOString(),
+    });
+  }
+  atomicWrite(path.join(taskDir, unit.checklist), rendered);
+  console.log(
+    `subtask ${unit.id} registration finished on ${target.checklist} step ${unit.parent.stepNumber}: ${unit.checklist}`,
   );
   return 0;
 }

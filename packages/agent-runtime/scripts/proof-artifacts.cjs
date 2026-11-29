@@ -189,7 +189,10 @@ function claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signal
   const evidence = proofEvidence(taskDir, step.path);
   const markedAt = stepMarkTimes(taskDir, checklist, signalFile).get(stepNumber);
   if (!evidence.present || evidence.mtimeMs == null || markedAt == null) return null;
-  return evidence.mtimeMs > markedAt ? { step, evidence, markedAt } : null;
+  // Mark times are whole milliseconds and mtimes are finer: evidence written within the
+  // millisecond of the mark (a child completion ticks its last row, then its parent) is
+  // not newer than the claim.
+  return Math.floor(evidence.mtimeMs) > markedAt ? { step, evidence, markedAt } : null;
 }
 
 /**

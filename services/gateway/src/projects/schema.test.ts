@@ -267,4 +267,13 @@ test('committed farmslot-farm pack validates with observability, recovery and Le
   for (const key of ['monitoring', 'auto_recovery', 'evidence_prefilter', 'worker_terminal'])
     assert.equal(typeof project[key], 'object', `farmslot-farm declares ${key}`);
   assert.deepEqual(project.debrief, { prompt_file: 'templates/debrief.md', ask_on_clean: true });
+  assert.deepEqual(project.review, {
+    enabled: true,
+    runner: 'codex',
+    model: 'gpt-6.2-sol',
+    effort: 'high',
+    mode: 'cold',
+    max_retries: 2,
+    review_timeout_min: 60,
+  });
 });

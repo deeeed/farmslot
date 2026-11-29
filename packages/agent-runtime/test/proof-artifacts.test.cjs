@@ -176,6 +176,13 @@ const DECLARED = `- [ ] 1. Retain the failing baseline run [PROOF: ${BASELINE}]`
   utimesSync(trace, before, before);
   utimesSync(path.join(dir, BASELINE), before, before);
   assert.deepEqual(proofArtifacts.issues(dir, 'CHECKLIST.md', contract), []);
+
+  // Mark times are whole milliseconds: evidence written later within the marked
+  // millisecond (a child completion ticks its last row, then its parent) is current.
+  const sameMillisecond = Date.parse('2026-11-13T19:23:23.060Z') / 1000 + 0.0006;
+  utimesSync(trace, sameMillisecond, sameMillisecond);
+  utimesSync(path.join(dir, BASELINE), sameMillisecond, sameMillisecond);
+  assert.deepEqual(proofArtifacts.issues(dir, 'CHECKLIST.md', contract), []);
 }
 
 // An unchecked declared step is unfinished work, not a completion issue.

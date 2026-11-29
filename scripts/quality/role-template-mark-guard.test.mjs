@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -59,7 +60,8 @@ const checklistOrder = createRequire(import.meta.url)(
   path.join(repoRoot, 'packages/agent-runtime/scripts/checklist-order.cjs'),
 );
 for (const [rel, steps] of [
-  ['projects/farmslot-farm/templates/worker/dev.md', [6, 7, 9, 11, 12, 13, 14, 15, 19]],
+  ['projects/farmslot-farm/templates/worker/dev.md', [6, 7, 9, 13, 14, 15, 16, 17, 18]],
+  ['projects/farmslot-farm/templates/worker/review-fix.md', [7]],
   ['projects/farmslot-farm/templates/worker/fix-bug.md', [9, 10, 18]],
   ['projects/farmslot-farm/templates/worker/review-pr.md', [10, 11, 12, 13, 14, 15, 16, 18, 19]],
   ['templates/worker/ci-fix.md', [8]],
@@ -72,3 +74,26 @@ for (const [rel, steps] of [
     );
   });
 }
+
+// The dev self-review reads the skill from its own checkout; reviewers read the copy the
+// installed pack syncs to the slot runtime, never the checkout under review. One rule set.
+test('the pack runtime copy of fs-review-pr matches the repository skill', () => {
+  assert.equal(
+    readFileSync(
+      path.join(repoRoot, 'projects/farmslot-farm/fixtures/runtime/fs-review-pr.md'),
+      'utf8',
+    ),
+    readFileSync(path.join(repoRoot, '.agents/skills/fs-review-pr/SKILL.md'), 'utf8'),
+  );
+});
+
+test('review.md pins the fs-review-pr digest it accepts from the runtime copy', () => {
+  const digest = createHash('sha256')
+    .update(readFileSync(path.join(repoRoot, '.agents/skills/fs-review-pr/SKILL.md')))
+    .digest('hex');
+  const review = readFileSync(
+    path.join(repoRoot, 'projects/farmslot-farm/templates/worker/review.md'),
+    'utf8',
+  );
+  assert.match(review, new RegExp(`--from "\\$skill" --sha256 ${digest}$`, 'm'));
+});

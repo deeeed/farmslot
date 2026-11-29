@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, beforeEach, mock, test } from 'node:test';
 
 import {
+  Events,
   type ManagedTaskDebrief,
   type Run,
   type RunArtifactBundleRef,
@@ -34,7 +35,7 @@ let storeRoot = path.join(tempRoot, 'bundles');
 let bundleStore: RunBundleStore;
 let llmCalls: Array<{ provider: string; model: string; userPrompt: string }> = [];
 let llmResponder: (prompt: string) => string = () => '{}';
-let broadcasts: string[] = [];
+let broadcasts: Array<{ event: string; runId: string | undefined }> = [];
 
 const realCore = await import('../core/index.js');
 mock.module('../core/index.js', {
@@ -149,8 +150,8 @@ const realServer = await import('../server.js');
 mock.module('../server.js', {
   namedExports: {
     ...realServer,
-    broadcastEvent: (event: string) => {
-      broadcasts.push(event);
+    broadcastEvent: (event: string, payload: { run?: Pick<Run, 'id'> }) => {
+      broadcasts.push({ event, runId: payload.run?.id });
     },
   },
 });
@@ -165,10 +166,15 @@ const {
 
 type SettledTaskDebrief = Exclude<ManagedTaskDebrief, { status: 'preparing' }>;
 
+// Settlement commits `settled` before it broadcasts the run (after an async import), so the
+// settled journal alone does not mean the background work has finished: wait for its broadcast.
 async function waitForSettled(timeoutMs = 2_000): Promise<SettledTaskDebrief> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (currentRun.taskDebrief?.status === 'settled') return currentRun.taskDebrief;
+    const announced = broadcasts.some(
+      (entry) => entry.event === Events.RUN_UPDATED && entry.runId === currentRun.id,
+    );
+    if (currentRun.taskDebrief?.status === 'settled' && announced) return currentRun.taskDebrief;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error(
