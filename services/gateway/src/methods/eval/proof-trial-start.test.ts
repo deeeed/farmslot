@@ -133,6 +133,17 @@ test('proof trial creation admits QA and retains the supplied implementation for
   const experimentManifestPath = path.join(artifacts, 'experiment-manifest.json');
   await writeEvalExperimentManifest(experimentManifestPath, manifest);
   process.env.FARMSLOT_DISABLE_RUN_ENGINE_START = '1';
+  // A proof trial observes the frozen QA admission, so it refuses a Skills override or ref.
+  for (const skills of [{ skillsSourceOverride: root }, { skillsRef: 'main' }]) {
+    await assert.rejects(
+      () =>
+        evalTrialStart(
+          { project, experimentManifestPath, axes: {}, runner: 'codex', ...skills },
+          () => {},
+        ),
+      /^Error: Proof trials cannot override the Skills source\.$/,
+    );
+  }
   const result = await evalTrialStart(
     { project, experimentManifestPath, axes: {}, runner: 'codex', model: 'gpt-6.1-sol' },
     () => {},

@@ -9,12 +9,14 @@ import {
   captureHelperPathInfo,
   type CaptureHelperSource,
 } from '@farmslot/protocol/node/capture-helper-path';
+import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
 import { probeGatewayAuth } from '../gateway-auth.js';
 import { probeLocalGatewayListen } from '../gateway-health.js';
 import { loadProfiles, profilesPath, storedProfileCredential } from '../gateway-profiles.js';
 
+import { type PackParityReport, packParitySection } from './pack-parity.js';
 import { readPool } from './pool-config.js';
 import { checkPrereqs, commandPath, detectRunners, runnerHint } from './prereqs.js';
 import { CLI_DEPENDENCY_BUILD_ARGS } from './update.js';
@@ -37,6 +39,8 @@ export interface DoctorSection {
 export interface DoctorReport {
   sections: DoctorSection[];
   ok: boolean;
+  /** Structured per-pack parity findings behind the advisory "Pack parity" section. */
+  packParity: PackParityReport[];
 }
 
 function prereqSection(): DoctorSection {
@@ -609,16 +613,34 @@ async function gatewaySection(): Promise<DoctorSection> {
 
 export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
   const { section: workspace, state } = workspaceSection(ws);
+  // Packs as the gateway resolves them: the active farm layout, with the workspace clone as
+  // the legacy checkout root, plus the source-bound packs its sources.json declares, read
+  // from the source authority's current locks and verified materializations (sources/runtime.ts).
+  const gatewayPaths = currentFarmPaths('gateway', process.env, ws?.farmslotDir);
+  const parity = await packParitySection(
+    gatewayPaths.projects,
+    gatewayPaths.configFiles.sources
+      ? {
+          configFile: gatewayPaths.configFiles.sources,
+          stateRoot: gatewayPaths.state.sources,
+        }
+      : undefined,
+  );
   const sections = [
     prereqSection(),
     runnerSection(),
     workspace,
     poolSection(ws, state),
     packSection(ws, state),
+    parity.section,
     cliSection(ws, state),
     captureHelperSection(),
     updatesSection(ws),
     await gatewaySection(),
   ];
-  return { sections, ok: sections.every((s) => s.checks.every((c) => c.ok)) };
+  return {
+    sections,
+    ok: sections.every((s) => s.checks.every((c) => c.ok)),
+    packParity: parity.reports,
+  };
 }

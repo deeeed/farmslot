@@ -31,14 +31,17 @@ import {
   isEvalPackageAxes,
   isNativeProfileReference,
   isValidDomainName,
+  normalizeSkillsSourceOverrideInput,
   type ResultPackageManifest,
   type Run,
   type RunStartRefSource,
+  type SkillsSourceOverride,
   type TemplateProvenance,
+  toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 
 import { getQueueSnapshot, tryDispatchNext } from '../backlog/dispatch-queue.js';
-import { EVAL_TASK_FLOW, loadProjectVars } from '../core/config.js';
+import { EVAL_TASK_FLOW, loadProjectVars, loadSlotVars } from '../core/config.js';
 import { getOrchestratorTaskRoot } from '../core/index.js';
 import {
   assertBlindProblem,
@@ -71,6 +74,7 @@ import {
 import { resolveProofInput } from '../evals/proof-profile.js';
 import { evalSuiteCapUsage, setEvalSuiteCap } from '../evals/suite-cap-store.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
+import { resolveSkillsSourceOverrideForPlacement } from '../host-services/skills-source-override.js';
 import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
 import { resolveReviewRunnerModel } from '../review/orchestrator.js';
 import { getReviewConfig } from '../review/templates.js';
@@ -506,6 +510,8 @@ const EVAL_TRIAL_START_PARAMS: Record<keyof EvalTrialStartParams, true> = {
   app: true,
   domain: true,
   prepareProfile: true,
+  skillsSourceOverride: true,
+  skillsRef: true,
   slotId: true,
   allowedSlots: true,
   safetyTier: true,
@@ -560,6 +566,22 @@ function assertEvalTrialStartParams(params: EvalTrialStartParams): void {
     throw new Error('Invalid native profile reference');
   trialPrepareProfile(params);
   trialDomain(params);
+  trialSkillsSource(params);
+}
+
+/** Same fail-closed normalization as `run.create`; the trial accepts only the path string form. */
+function trialSkillsSource(params: EvalTrialStartParams): SkillsSourceOverride | undefined {
+  if (params.skillsSourceOverride !== undefined && typeof params.skillsSourceOverride !== 'string')
+    throw new Error(
+      `${EVAL_TRIAL_START_VALIDATION_PREFIX} skillsSourceOverride must be an absolute local path string`,
+    );
+  try {
+    return normalizeSkillsSourceOverrideInput(params);
+  } catch (error) {
+    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} ${(error as Error).message}`, {
+      cause: error,
+    });
+  }
 }
 
 function trialDomain(params: EvalTrialStartParams): string | undefined {
@@ -745,6 +767,8 @@ export async function evalTrialStart(
       throw new Error('Frozen proof admission differs from its reference input.');
     if (params.source)
       throw new Error('Proof trials cannot override the supplied implementation source.');
+    if (params.skillsSourceOverride !== undefined || params.skillsRef !== undefined)
+      throw new Error('Proof trials cannot override the Skills source.');
     const expected = computeExperimentKey({
       project: experimentManifest.project,
       source: evalCase.source,
@@ -761,6 +785,15 @@ export async function evalTrialStart(
   const candidateStartRef = candidateStartRefForReferencePackage(params, referencePackage, proof);
   const axesDefaults = axesWithExecutionDefaults(params.axes, params);
   const domain = trialDomain(params);
+  const skillsSource = trialSkillsSource(params);
+  // Resolve once so the candidate template, package provenance and run share one snapshot.
+  const skillsSourceOverride = skillsSource
+    ? await resolveSkillsSourceOverrideForPlacement(skillsSource, {
+        project: params.project,
+        allowedSlots: params.allowedSlots,
+        slotVars: params.slotId ? await loadSlotVars(params.slotId) : undefined,
+      })
+    : undefined;
   const templateResolution = await resolveCandidateTemplateProvenance(
     params.project,
     evalCase.taskProfile,
@@ -770,6 +803,7 @@ export async function evalTrialStart(
       ? path.resolve(path.dirname(params.experimentManifestPath), params.candidateTemplatePath)
       : undefined,
     domain,
+    skillsSourceOverride,
   );
   const axes = axesForTrialTransport(templateResolution.axes, params.transport);
   if (!isEvalPackageAxes(axes)) throw new Error('Invalid candidate axes: expected EvalPackageAxes');
@@ -783,6 +817,9 @@ export async function evalTrialStart(
     taskProfile: evalCase.taskProfile,
     prepareProfile,
     domain,
+    ...(skillsSourceOverride
+      ? { skillsSource: toPortableSkillsSourceOverride(skillsSourceOverride) }
+      : {}),
   });
   const explicitTrialId = params.trialId?.trim() || undefined;
   const strategyId = strategyIdFor(candidateStrategyFingerprint);
@@ -989,6 +1026,7 @@ export async function evalTrialStart(
       ...(params.nativeProfile ? { nativeProfile: params.nativeProfile } : {}),
       ...(prepareProfile ? { prepareProfile } : {}),
       ...(domain ? { domain } : {}),
+      ...(skillsSource ? { skillsSourceOverride: skillsSource } : {}),
       app: params.app,
       safetyTier: params.safetyTier,
       // A blind trial has no operator to answer a gate, whatever its template's default mode.
@@ -1011,6 +1049,7 @@ export async function evalTrialStart(
           }
         : {}),
       expectedExecutionTemplate: params.slotId ? templateResolution.executionTemplate : undefined,
+      ...(skillsSourceOverride ? { expectedSkillsSourceOverride: skillsSourceOverride } : {}),
       beforeCreate: options.beforeCreate,
       afterCreateSync: (run) => {
         if (proof) run.qaSource = { baseSha: proof.source.baseSha, headSha: proof.source.headSha };

@@ -28,6 +28,7 @@ import {
   DEFAULT_BRANCH,
   enumerateChecklistCheckboxes,
   EXECUTION_CHECKLIST_DOCUMENT,
+  type ExecutionTemplateReference,
   type FlowType,
   humanGateEnabled,
   isArtifactOnlyScriptedCommandRun,
@@ -43,6 +44,7 @@ import {
   type TaskSchema,
   type TaskSchemaPhase,
   type TemplateProvenance,
+  toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 import {
   renderApprovalPolicy,
@@ -771,6 +773,19 @@ async function readGitDirty(cwd: string, hardened = false): Promise<boolean | un
   return result.stdout.trim().length > 0;
 }
 
+/**
+ * The Skills binding a task's template provenance records. An env-backed catalog template
+ * carries the stamp on its reference; a project-owned or uploaded template has none, so the
+ * run's own resolved binding is recorded instead and survives task sync and package capture.
+ */
+export function taskTemplateSkillsSource(
+  reference: ExecutionTemplateReference,
+  runSkillsSource: Run['skillsSourceOverride'],
+): TemplateProvenance['skillsSourceOverride'] {
+  if (reference.skillsSourceOverride) return reference.skillsSourceOverride;
+  return runSkillsSource ? toPortableSkillsSourceOverride(runSkillsSource) : undefined;
+}
+
 export async function buildTemplateProvenance(input: {
   flowType: FlowType;
   project: string;
@@ -923,9 +938,10 @@ export async function writeTaskFile(
     templateIsDefault: templateIdentity?.isDefault,
     templateSelectionSource: configuredTemplate.reason === 'explicit' ? 'explicit' : 'default',
     templateSelectionReason: configuredTemplate.reason,
-    ...(configuredTemplate.reference.skillsSourceOverride
-      ? { skillsSourceOverride: configuredTemplate.reference.skillsSourceOverride }
-      : {}),
+    skillsSourceOverride: taskTemplateSkillsSource(
+      configuredTemplate.reference,
+      run.skillsSourceOverride,
+    ),
     role: shouldApplyArtifactOnlyTaskPolicy(run) ? 'eval-candidate' : 'worker',
     source: configuredTemplate.entry.sourceKind === 'project' ? 'current-project' : 'external',
     projectRepoPath: path.dirname(configuredTemplate.entry.path),
