@@ -61,14 +61,27 @@ function setup(t: test.TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'native-host-start-'));
   const children: ChildProcess[] = [];
   t.after(() => {
-    for (const child of children) child.kill();
+    for (const spawned of children) {
+      if (spawned.pid) {
+        try {
+          process.kill(-spawned.pid, 'SIGKILL');
+          continue;
+        } catch {
+          // Process group already exited.
+        }
+      }
+      spawned.kill('SIGKILL');
+    }
     rmSync(root, { recursive: true, force: true });
   });
   /** A stand-in supervisor process: sleeps, or exits with `code` after `seconds`. */
   const child = (seconds = 20, code = 0) => {
-    const process = spawn('/bin/sh', ['-c', `sleep ${seconds}; exit ${code}`], { stdio: 'ignore' });
-    children.push(process);
-    return process;
+    const spawned = spawn('/bin/sh', ['-c', `sleep ${seconds}; exit ${code}`], {
+      stdio: 'ignore',
+      detached: true,
+    });
+    children.push(spawned);
+    return spawned;
   };
   /** A supervisor of ours that claims the host now and is ready after `readyAfterMs`. */
   const starting = (readyAfterMs: number) => {
