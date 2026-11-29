@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   type AgentContext,
   type AgentRole,
+  nativeTurnTokens,
   primaryRoleForFlow,
   type Run,
 } from '@farmslot/protocol';
@@ -223,6 +224,41 @@ export const piSessionUsageProvider = {
   },
 } satisfies RunnerSessionUsageProvider;
 
+/**
+ * Antigravity's transcript is its native session journal: each `turn.completed` carries the turn's
+ * own ACP usage. Thought tokens are inside output, so they are not added again.
+ */
+export const antigravitySessionUsageProvider = {
+  id: 'native-journal',
+  restatesSessionTotals: false,
+  applyRecord(state, record) {
+    const event = record.event;
+    if (
+      !event ||
+      typeof event !== 'object' ||
+      !('type' in event) ||
+      event.type !== 'turn.completed'
+    )
+      return state;
+    const usage =
+      'usage' in event && event.usage && typeof event.usage === 'object' ? event.usage : {};
+    const tokens = 'tokens' in usage ? nativeTurnTokens(usage.tokens) : undefined;
+    return {
+      ...state,
+      turns: state.turns + 1,
+      ...(tokens
+        ? {
+            inputTokens: state.inputTokens + tokens.inputTokens,
+            outputTokens: state.outputTokens + tokens.outputTokens,
+            cacheCreation: state.cacheCreation + (tokens.cachedWriteTokens ?? 0),
+            cacheRead: state.cacheRead + (tokens.cachedReadTokens ?? 0),
+            totalTokens: state.totalTokens + tokens.totalTokens,
+          }
+        : {}),
+    };
+  },
+} satisfies RunnerSessionUsageProvider;
+
 /** One pure accounting catalog for runner controls and offline maintenance. */
 export const runnerSessionUsageProviders: ReadonlyMap<string, RunnerSessionUsageProvider> = new Map<
   string,
@@ -231,4 +267,5 @@ export const runnerSessionUsageProviders: ReadonlyMap<string, RunnerSessionUsage
   ['claude', claudeSessionUsageProvider],
   ['codex', codexSessionUsageProvider],
   ['pi', piSessionUsageProvider],
+  ['antigravity', antigravitySessionUsageProvider],
 ]);

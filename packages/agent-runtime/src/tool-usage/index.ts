@@ -4,13 +4,14 @@ import { claudeToolUsage } from './adapters/claude.js';
 import { codexToolUsage } from './adapters/codex.js';
 import { cursorToolUsage } from './adapters/cursor.js';
 import { grokToolUsage } from './adapters/grok.js';
-import { nativeToolUsage } from './adapters/native.js';
+import { antigravityToolUsage, nativeToolUsage } from './adapters/native.js';
 import { piToolUsage } from './adapters/pi.js';
 import { countToolUsage, type ToolUsage, type ToolUsageWindow } from './count.js';
 import type { ChecklistMark } from './ledger.js';
 import { LiveToolUsage } from './live.js';
 import type { ToolUsageAdapter } from './stream.js';
 
+export { readNativeJournal } from './adapters/native.js';
 export type { ToolUsage, ToolUsageSegment, ToolUsageWindow } from './count.js';
 export { countToolUsage, mergeToolUsage } from './count.js';
 export type { ChecklistMark } from './ledger.js';
@@ -40,6 +41,7 @@ const ADAPTERS: readonly ToolUsageAdapter[] = [
   grokToolUsage,
   cursorToolUsage,
   nativeToolUsage,
+  antigravityToolUsage,
 ];
 
 export function toolUsageAdapter(runner: string): ToolUsageAdapter | undefined {

@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 
-import type {
-  NativeSessionCapabilities,
-  NativeSessionTool,
-  NativeToolDiff,
-  NativeToolKind,
+import {
+  type NativeSessionCapabilities,
+  type NativeSessionTool,
+  type NativeToolDiff,
+  type NativeToolKind,
+  type NativeTurnTokens,
+  nativeTurnTokens,
+  type NativeTurnUsage,
 } from '@farmslot/protocol';
 
 import { type AcpPendingRequest, acpPermission } from './acp-requests.js';
@@ -87,6 +90,34 @@ function acpToolDiffs(content: unknown): NativeToolDiff[] | undefined {
   return diffs.length ? diffs : undefined;
 }
 
+function acpCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function isAcpObject(value: unknown): value is AcpObject {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** ACP `Usage` from a `session/prompt` result, at `usage` or `_meta.usage`. */
+function acpTurnTokens(response: AcpObject): NativeTurnTokens | undefined {
+  return nativeTurnTokens(
+    response.usage ?? (isAcpObject(response._meta) ? response._meta.usage : undefined),
+  );
+}
+
+/** Folds one ACP `usage_update` (context window, optional cumulative cost) into the turn's usage. */
+function acpUsageUpdate(usage: NativeTurnUsage, update: AcpObject): NativeTurnUsage {
+  const used = acpCount(update.used);
+  const size = acpCount(update.size);
+  const amount = isAcpObject(update.cost) ? acpCount(update.cost.amount) : undefined;
+  const currency = isAcpObject(update.cost) ? update.cost.currency : undefined;
+  return {
+    ...usage,
+    ...(used !== undefined && size !== undefined ? { context: { used, size } } : {}),
+    ...(amount !== undefined && typeof currency === 'string' ? { cost: { amount, currency } } : {}),
+  };
+}
+
 export interface AcpAdapterConfig {
   args(options: NativeAdapterOptions): string[];
   /** Omit only for an agent that uses its existing provider login at session start. */
@@ -140,7 +171,14 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       let approvalMode = options.approvalMode ?? 'ask';
       let nativeSessionId = '';
       let command:
-        | { id: string; turnId: string; text: string; accepted: boolean; started: boolean }
+        | {
+            id: string;
+            turnId: string;
+            text: string;
+            accepted: boolean;
+            started: boolean;
+            usage: NativeTurnUsage;
+          }
         | undefined;
       let closed = false;
       let closing = false;
@@ -233,6 +271,11 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             return;
           const update = acpObject(params.update);
           const kind = update.sessionUpdate;
+          if (kind === 'usage_update') {
+            // A context reading is not native acceptance: Antigravity sends one on receipt.
+            command.usage = acpUsageUpdate(command.usage, update);
+            return;
+          }
           if (kind === 'user_message_chunk') {
             accept(false);
             return;
@@ -448,7 +491,14 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           if (closed || closing) throw new Error('ACP session is closed');
           if (command) throw new Error('ACP turn is still active');
           if (!text) throw new Error('ACP prompt must not be empty');
-          command = { id, turnId: randomUUID(), text, accepted: false, started: false };
+          command = {
+            id,
+            turnId: randomUUID(),
+            text,
+            accepted: false,
+            started: false,
+            usage: {},
+          };
           // ACP has no separate prompt acknowledgement. Only native activity or its final
           // response proves acceptance; writing stdin does not. Keep send non-blocking.
           void rpc
@@ -462,6 +512,8 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                 if (closed || closing) return;
                 const response = acpObject(result);
                 const stopReason = acpString(response.stopReason);
+                const tokens = acpTurnTokens(response);
+                const usage = { ...command?.usage, ...(tokens ? { tokens } : {}) };
                 accept();
                 publish({
                   type: 'turn.completed',
@@ -471,6 +523,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                       : stopReason === 'end_turn'
                         ? 'completed'
                         : 'failed',
+                  ...(Object.keys(usage).length ? { usage } : {}),
                   data: { stopReason },
                 });
                 command = undefined;

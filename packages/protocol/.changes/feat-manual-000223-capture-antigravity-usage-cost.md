@@ -1,0 +1,1 @@
+- Native turn events carry runner-reported usage (`NativeTurnUsage`), and Gemini model families have API reference prices (`geminiReferenceCostUsd`) so Antigravity runs show an API-equivalent cost; unlisted or prompt-tiered models stay unpriced.

@@ -758,3 +758,100 @@ test('the remote program prices a tmux Pi turn only through its endpoint-bound r
     assert.equal(unpriced.costUsd, null);
   }
 });
+
+test('native Antigravity accounting reads the bound host journal within its task lease window', async (t) => {
+  const f = await fixture(t);
+  const binding = {
+    id: 'host-session',
+    runner: 'antigravity',
+    ownerPrincipalId: 'owner',
+    executionNodeId: 'proof-node',
+    cwd: f.cwd,
+    model: 'gemini-4-neon-high',
+  };
+  let sequence = 0;
+  const event = (at: string, value: object) => ({
+    event: { sessionId: 'host-session', generation: 'g1', sequence: ++sequence, at, ...value },
+  });
+  const submitted = (commandId: string, leaseId: string, at: string) => ({
+    commands: [{ commandId, leaseId, generation: 'g1', submitted: true }],
+    ...event(at, { type: 'command.submitted', commandId }),
+  });
+  const turn = (at: string, inputTokens: number) =>
+    event(at, {
+      type: 'turn.completed',
+      status: 'completed',
+      usage: {
+        tokens: {
+          inputTokens,
+          outputTokens: inputTokens / 10,
+          cachedReadTokens: inputTokens * 2,
+          thoughtTokens: inputTokens / 20,
+          totalTokens: inputTokens + inputTokens / 10 + inputTokens * 2,
+        },
+      },
+    });
+  const journal = path.join(f.root, 'native/sessions/host-session.journal');
+  await writeFile(
+    journal,
+    [
+      { context: { home: f.root }, info: { ...binding, nativeSessionId: '' } },
+      {
+        info: { ...binding, nativeSessionId: 'conversation-antigravity' },
+        ...event('2026-01-01T00:00:00Z', {
+          type: 'session.started',
+          nativeId: 'conversation-antigravity',
+          data: { model: 'gemini-4-neon-high' },
+        }),
+      },
+      submitted('prior-command', 'prior-lease', '2026-01-01T00:01:00Z'),
+      turn('2026-01-01T00:05:00Z', 100_000),
+      submitted('run-command', 'run-lease', '2026-01-02T00:00:00Z'),
+      event('2026-01-02T00:10:00Z', {
+        type: 'tool.started',
+        nativeId: 'call-1',
+        tool: { name: 'read_file' },
+      }),
+      turn('2026-01-02T00:30:00Z', 1_000_000),
+      submitted('next-command', 'next-lease', '2026-01-03T00:00:00Z'),
+      turn('2026-01-03T00:05:00Z', 300_000),
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const request = {
+    ...f.request('antigravity'),
+    provider: 'native-journal',
+    usageWindow: { startedAt: '2026-01-01T00:00:00Z', nativeLeaseIds: ['run-lease'] },
+  };
+  const [row] = await f.run([request]);
+  assert.ok(!('error' in row), JSON.stringify(row));
+  assert.ok('sessionPath' in row && row.sessionPath === (await realpath(journal)));
+  assert.ok('capturedLeaseIds' in row);
+  assert.deepEqual(row.capturedLeaseIds, ['run-lease']);
+  assert.ok('usageWindow' in row);
+  assert.deepEqual(row.usageWindow, {
+    startedAt: '2026-01-02T00:00:00.000Z',
+    completedAt: '2026-01-02T23:59:59.999Z',
+  });
+  assert.ok('output' in row && typeof row.output === 'string');
+  const usage = parseSessionUsageOutput(row.output, {
+    runner: 'antigravity',
+    runnerSessionId: 'conversation-antigravity',
+  });
+  assert.equal(usage.actualModel, 'gemini-4-neon-high');
+  assert.equal(usage.turns, 1);
+  assert.equal(usage.inputTokens, 1_000_000);
+  assert.equal(usage.outputTokens, 100_000);
+  assert.equal(usage.cacheRead, 2_000_000);
+  assert.equal(usage.reasoningOutputTokens, 50_000);
+  assert.equal(usage.totalTokens, 3_100_000);
+  // $3 input + $15 output + $0.15 cache read per million: API-equivalent reference cost.
+  assert.equal(usage.costUsd, 4.8);
+  assert.equal(usage.toolUsage?.toolCalls, 1);
+
+  // A conversation the journal does not bind stays unavailable rather than borrowing its usage.
+  const [foreign] = await f.run([{ ...request, runnerSessionId: 'another-conversation' }]);
+  assert.ok('error' in foreign);
+  assert.match(String(foreign.error), /does not bind the recorded conversation/);
+});

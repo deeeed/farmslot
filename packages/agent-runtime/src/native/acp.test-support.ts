@@ -42,6 +42,14 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
    update({sessionUpdate:'plan',entries:[{content:'Inspect',priority:'high',status:'completed'},{content:'Report',priority:'low',status:'completed'}]});
    return result(prompt,{stopReason:'end_turn'});
   }
+  if(text==='usage'){
+   update({sessionUpdate:'usage_update',used:0,size:1048576});
+   update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'ok'}});
+   update({sessionUpdate:'usage_update',used:13730,size:1048576,cost:{amount:0.02,currency:'USD'}});
+   return result(prompt,{stopReason:'end_turn',usage:{inputTokens:13705,outputTokens:25,cachedReadTokens:0,cachedWriteTokens:0,thoughtTokens:23,totalTokens:13730}});
+  }
+  if(text==='meta-usage')return result(prompt,{stopReason:'end_turn',_meta:{usage:{inputTokens:5,outputTokens:2,totalTokens:7}}});
+  if(text==='partial-usage')return result(prompt,{stopReason:'end_turn',usage:{inputTokens:5}});
   if(text==='late-file-diff'){
    update({sessionUpdate:'tool_call',toolCallId:'late-edit',title:'Edit existing file',kind:'edit',status:'in_progress',content:[{type:'diff',path:'/work/existing.txt',oldText:'before\\n',newText:'optimistic\\n'}]});
    update({sessionUpdate:'tool_call_update',toolCallId:'late-edit',status:'completed'});

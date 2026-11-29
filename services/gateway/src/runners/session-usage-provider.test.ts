@@ -42,6 +42,37 @@ test('Codex provider uses cumulative token events and assistant turns', () => {
   assert.equal(state.totalTokens, 13);
 });
 
+test('Antigravity provider counts each journal turn once from its reported ACP usage', () => {
+  const provider = getRunnerSessionUsageProvider('antigravity');
+  assert.equal(provider?.id, 'native-journal');
+  assert.ok(provider);
+  const turn = (usage?: object) => ({
+    event: { type: 'turn.completed', status: 'completed', ...(usage ? { usage } : {}) },
+  });
+  let state = provider.applyRecord(emptyIncrementalSessionUsageState(), {
+    event: { type: 'tool.started', tool: { name: 'read_file' } },
+  });
+  state = provider.applyRecord(
+    state,
+    turn({
+      tokens: {
+        inputTokens: 16107,
+        outputTokens: 271,
+        cachedReadTokens: 11676,
+        cachedWriteTokens: 0,
+        thoughtTokens: 173,
+        totalTokens: 28054,
+      },
+    }),
+  );
+  state = provider.applyRecord(state, turn());
+  assert.equal(state.turns, 2);
+  assert.equal(state.inputTokens, 16107);
+  assert.equal(state.outputTokens, 271);
+  assert.equal(state.cacheRead, 11676);
+  assert.equal(state.totalTokens, 28054);
+});
+
 test('unsupported runners have no session-usage provider', () => {
   assert.equal(getRunnerSessionUsageProvider('grok'), null);
   assert.equal(getRunnerSessionUsageProvider('scripted'), null);

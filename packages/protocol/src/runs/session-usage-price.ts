@@ -1,4 +1,82 @@
 import type { RunnerSessionUsage } from '../contracts/runs.js';
+import type { NativeTurnTokens } from '../rpc/native-session.js';
+
+/**
+ * Gemini API reference rates, USD per million tokens: input, output (thinking included) and
+ * implicit-cache reads. Gemini charges no cache write; written tokens bill as input.
+ */
+export interface GeminiReferenceRates {
+  input: number;
+  output: number;
+  cacheRead: number;
+}
+
+/** Rates from `from` (a UTC date) until the next entry's; an entry without `from` has no start. */
+type GeminiRateCard = ReadonlyArray<GeminiReferenceRates & { from?: string }>;
+
+/**
+ * Standard paid-tier rates from https://aistudio.google.com/docs/pricing, checked 2026-11-29.
+ * Keys are model families: Antigravity model IDs add a thinking level (`gemini-4-neon-high`).
+ * Pro models whose rate depends on each request's prompt size (above 200K tokens) are left out:
+ * a turn's summed usage cannot place its requests in a tier, so those runs stay unpriced.
+ */
+export const GEMINI_REFERENCE_PRICING: Readonly<Record<string, GeminiRateCard>> = {
+  'gemini-4-neon': [{ input: 3, output: 15, cacheRead: 0.15 }],
+  'gemini-4-carbon': [
+    { input: 2, output: 10, cacheRead: 0.1 },
+    { from: '2026-12-01', input: 4, output: 20, cacheRead: 0.2 },
+  ],
+  'gemini-4-argon': [
+    { input: 2, output: 10, cacheRead: 0.1 },
+    { from: '2026-12-01', input: 4, output: 20, cacheRead: 0.2 },
+  ],
+  'gemini-4-hydrogen': [{ input: 1.5, output: 7.5, cacheRead: 0.075 }],
+  'gemini-3.8-flash': [
+    { input: 0.75, output: 3.75, cacheRead: 0.075 },
+    { from: '2027-01-01', input: 1.5, output: 7.5, cacheRead: 0.15 },
+  ],
+  'gemini-3.6-flash': [
+    { input: 0.75, output: 3.75, cacheRead: 0.075 },
+    { from: '2027-01-01', input: 1.5, output: 7.5, cacheRead: 0.15 },
+  ],
+  'gemini-3.5-flash-lite': [{ input: 0.3, output: 2.5, cacheRead: 0.03 }],
+  'gemini-3.1-flash-lite': [{ input: 0.25, output: 1.5, cacheRead: 0.025 }],
+  'gemini-3-flash': [{ input: 0.5, output: 3, cacheRead: 0.05 }],
+  'gemini-2.5-flash': [{ input: 0.3, output: 2.5, cacheRead: 0.03 }],
+  'gemini-2.5-flash-lite': [{ input: 0.1, output: 0.4, cacheRead: 0.01 }],
+};
+
+/** The family's rates in force at `at`; null for a model without a listed reference rate. */
+export function geminiReferenceRates(model: string, at: string): GeminiReferenceRates | null {
+  const family = Object.keys(GEMINI_REFERENCE_PRICING)
+    .filter((key) => model === key || model.startsWith(`${key}-`))
+    .sort((a, b) => b.length - a.length)[0];
+  const time = Date.parse(at);
+  if (!family || !Number.isFinite(time)) return null;
+  let rates: GeminiReferenceRates | null = null;
+  for (const card of GEMINI_REFERENCE_PRICING[family])
+    if (!card.from || Date.parse(`${card.from}T00:00:00Z`) <= time) rates = card;
+  return rates;
+}
+
+/**
+ * API-equivalent cost of one turn's tokens, counted as Antigravity reports them: cached reads
+ * outside input, thought tokens inside output. Null when the model has no reference rate.
+ */
+export function geminiReferenceCostUsd(
+  model: string,
+  tokens: NativeTurnTokens,
+  at: string,
+): number | null {
+  const rates = geminiReferenceRates(model, at);
+  if (!rates) return null;
+  return (
+    ((tokens.inputTokens + (tokens.cachedWriteTokens ?? 0)) * rates.input +
+      tokens.outputTokens * rates.output +
+      (tokens.cachedReadTokens ?? 0) * rates.cacheRead) /
+    1_000_000
+  );
+}
 
 export function recordedSessionCost(usage: RunnerSessionUsage | undefined): number | null {
   return usage &&

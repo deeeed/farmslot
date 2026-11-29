@@ -25,8 +25,10 @@ import {
   measureToolUsage,
   OPENAI_PRICING,
   openaiCostUsd,
+  readNativeJournal,
   toolUsageAdapter,
 } from '@farmslot/agent-runtime/tool-usage';
+import { geminiReferenceCostUsd } from '@farmslot/protocol';
 
 import {
   isLiteLlmPriceField,
@@ -1195,6 +1197,63 @@ async function summarizeCursor(filePath: string): Promise<SessionTotals> {
   return totals;
 }
 
+// ─── Antigravity summarizer ───────────────────────────────────────────────────
+
+/**
+ * Antigravity's native journal records each turn's ACP usage on `turn.completed`: uncached input,
+ * output with thought tokens inside it, cache reads and writes beside input, and their total.
+ * A run window counts the turns that completed inside it.
+ */
+async function summarizeAntigravity(
+  filePath: string,
+  window?: ParsedSessionUsageWindow,
+): Promise<SessionTotals> {
+  const journal = await readNativeJournal(filePath);
+  if (journal.conversations.length > 1)
+    throw new Error('Antigravity journal binds more than one conversation');
+  const totals = emptyTotals();
+  if (journal.model) totals.model = journal.model;
+  let cost: number | null = 0;
+  let unpriced: string | undefined;
+  let unreported = 0;
+  for (const turn of journal.turns) {
+    if (window) {
+      const at = turn.at ? Date.parse(turn.at) : NaN;
+      if (!Number.isFinite(at)) throw new Error('Run usage requires timestamped journal turns');
+      if (!inUsageWindow(at, window)) continue;
+    }
+    totals.turns += 1;
+    // The model in force for this run's turns, not one confirmed after the window.
+    if (turn.model) totals.model = turn.model;
+    const tokens = turn.tokens;
+    if (!tokens) {
+      unreported += 1;
+      continue;
+    }
+    totals.input_tokens += tokens.inputTokens;
+    totals.output_tokens += tokens.outputTokens;
+    totals.cache_read += tokens.cachedReadTokens ?? 0;
+    totals.cache_creation += tokens.cachedWriteTokens ?? 0;
+    totals.reasoning_output_tokens += tokens.thoughtTokens ?? 0;
+    totals.total_tokens += tokens.totalTokens;
+    const turnCost =
+      turn.model && turn.at ? geminiReferenceCostUsd(turn.model, tokens, turn.at) : null;
+    if (turnCost !== null) cost = cost === null ? null : cost + turnCost;
+    else if (tokens.totalTokens > 0) {
+      cost = null;
+      unpriced = `No reference API price for model ${turn.model ?? 'unknown'}`;
+    }
+  }
+  if (totals.turns > 0 && unreported === totals.turns)
+    throw new Error('ERROR: Antigravity journal records no turn usage');
+  totals.cost_usd = unreported ? null : cost;
+  if (totals.cost_usd === null)
+    totals.cost_reason = unreported
+      ? `${unreported} of ${totals.turns} turns reported no token usage`
+      : unpriced;
+  return totals;
+}
+
 // ─── Runner dispatch ──────────────────────────────────────────────────────────
 
 async function summarize(
@@ -1216,6 +1275,7 @@ async function summarize(
   if (runner === 'codex') return summarizeCodex(sessionPath, parsed);
   if (runner === 'pi')
     return summarizePi(sessionPath, environment, liteLlmPrices, parsed, liteLlmRoute);
+  if (runner === 'antigravity') return summarizeAntigravity(sessionPath, parsed);
   if (window) throw new Error('Runner has no run-window accounting provider');
   if (runner === 'grok') return summarizeGrok(sessionPath, home);
   if (runner === 'cursor') return summarizeCursor(sessionPath);

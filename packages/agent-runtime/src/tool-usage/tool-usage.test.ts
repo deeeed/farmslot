@@ -183,6 +183,57 @@ test('native: tool.started paired by nativeId', async () => {
   assert.deepEqual(usage.toolCallsByName, { Bash: 1 });
 });
 
+test('antigravity: journal turns split per step at the Gemini reference rate', async () => {
+  const tokens = {
+    inputTokens: 1_000_000,
+    outputTokens: 100_000,
+    cachedReadTokens: 2_000_000,
+    totalTokens: 3_100_000,
+  };
+  const file = await jsonl('antigravity.journal', [
+    { info: { nativeSessionId: '', model: 'gemini-4-neon-high' } },
+    {
+      info: { nativeSessionId: 'conversation' },
+      event: {
+        type: 'session.started',
+        sequence: 1,
+        at: t(0),
+        data: { model: 'gemini-4-neon-high' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 2,
+        at: t(1),
+        nativeId: 'n1',
+        tool: { name: 'read_file' },
+      },
+    },
+    { event: { type: 'turn.completed', sequence: 3, at: t(5), usage: { tokens } } },
+    // A restated event counts once.
+    { event: { type: 'turn.completed', sequence: 3, at: t(5), usage: { tokens } } },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 4,
+        at: t(12),
+        nativeId: 'n2',
+        tool: { name: 'run_command' },
+      },
+    },
+    // A turn that reported no usage leaves its step's cost unknown.
+    { event: { type: 'turn.completed', sequence: 5, at: t(15) } },
+  ]);
+  const usage = await measureToolUsage({ runner: 'antigravity', sessionPath: file, marks });
+  assert.deepEqual(usage.toolCallsByName, { read_file: 1, run_command: 1 });
+  const [first, second] = usage.steps;
+  assert.equal(first.totalTokens, 3_100_000);
+  // $3 input + $15 output + $0.15 cache read per million tokens.
+  assert.ok(Math.abs((first.costUsd ?? 0) - (3 + 1.5 + 0.3)) < 1e-9);
+  assert.equal(second.costUsd, null);
+});
+
 const marks: ChecklistMark[] = [
   { stepNumber: 1, label: '1. Read', checkedAt: t(10) },
   { stepNumber: 2, label: '2. Fix', checkedAt: t(20) },

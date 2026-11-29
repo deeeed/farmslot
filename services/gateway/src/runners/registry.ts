@@ -1010,6 +1010,8 @@ KNOWN_RUNNERS.antigravity = {
   // Terminal capabilities fail closed; the native ACP adapter owns launch, progress, cancellation, and resume.
   ...KNOWN_RUNNERS.none,
   id: 'antigravity',
+  // The native journal is the transcript: the ACP adapter records each turn's usage there.
+  sessionUsageProvider: runnerSessionUsageProviders.get('antigravity') ?? null,
   reviewResumeEnvironment: () => ['HOME', 'FARMSLOT_AGY_EXECUTABLE'],
   sessionContinuation: { native: true, terminal: null },
   nativeTransport: 'acp',
