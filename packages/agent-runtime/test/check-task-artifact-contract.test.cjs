@@ -562,7 +562,7 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
     const extraLogText = '\n[ci-extra] summary steps=4 ok=4 failed=0 total_ms=2000 total=2.0s\n';
 
     const makeGuardCase = (name, options) => {
-      const dir = path.join(guardRepo, '.sandbox', name);
+      const dir = path.join(options.repo ?? guardRepo, '.sandbox', name);
       const attemptRel = 'recipe-runs/attempt-1';
       const attemptDir = path.join(dir, 'artifacts', attemptRel);
       mkdirSync(attemptDir, { recursive: true });
@@ -589,6 +589,7 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
           passed: 1,
           failed: 0,
           cause_counts: { subject: 0, harness: 0, environment: 0, unknown: 0 },
+          ...options.summary,
         })}\n`,
       );
       writeFileSync(
@@ -603,6 +604,12 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
         writeFileSync(
           path.join(attemptDir, 'product-provenance.json'),
           `${JSON.stringify(options.provenance)}\n`,
+        );
+      }
+      if (options.invocation) {
+        writeFileSync(
+          path.join(attemptDir, 'recipe-invocation.json'),
+          `${JSON.stringify({ version: 1, ...options.invocation })}\n`,
         );
       }
       if (options.noRerunFile) {
@@ -780,6 +787,51 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
           '```',
         ].join('\n') + '\n',
     });
+    // Runner-recorded summary provenance binds attempts that carry no product-provenance.json.
+    const summaryProvenanceCases = {
+      'clean at HEAD': [{ sourceCommit: headSha, sourceDirty: false }, []],
+      'non-Git target': [{}, []],
+      'older commit': [
+        { sourceCommit: olderSha, sourceDirty: false },
+        [/summary\.json records sourceCommit=[0-9a-f]{40} which does not match current HEAD/],
+      ],
+      'dirty at HEAD': [
+        { sourceCommit: headSha, sourceDirty: true },
+        [/summary\.json records sourceDirty=true at sourceCommit=[0-9a-f]{40}/],
+      ],
+      // The runner writes the same observation into both documents.
+      'invocation records provenance the summary lost': [
+        {},
+        [/summary\.json sourceCommit, sourceDirty differ from .*recipe-invocation\.json/],
+        undefined,
+        { sourceCommit: headSha, sourceDirty: false },
+      ],
+      'summary provenance without an invocation': [
+        { sourceCommit: headSha, sourceDirty: false },
+        [/summary\.json sourceCommit, sourceDirty, sourceRoot differ from/],
+        undefined,
+        null,
+      ],
+      'dirty at HEAD with a no-rerun decision': [
+        { sourceCommit: headSha, sourceDirty: true },
+        [],
+        {
+          name: 'no-rerun.md',
+          content: 'decision: no-rerun\nreason: Docs-only edit after proof.\n',
+        },
+      ],
+    };
+    const summaryProvenanceDirs = Object.entries(summaryProvenanceCases).map(
+      ([name, [summary, expected, noRerunFile, invocation = summary]], index) => [
+        name,
+        makeGuardCase(`summary-provenance-${index}`, {
+          summary,
+          noRerunFile,
+          ...(invocation ? { invocation } : {}),
+        }),
+        expected,
+      ],
+    );
 
     // Fast in-process evaluation of all guard cases (avoids per-case Node startup overhead).
     const { evaluateArtifactContractGuards } = await import(pathToFileURL(checker).href);
@@ -852,6 +904,137 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       [],
       'clean mixed-count multi-receipt PR description must pass',
     );
+    for (const [name, dir, expected] of summaryProvenanceDirs) {
+      const issues = evaluateArtifactContractGuards(dir, { headSha });
+      assert.equal(
+        issues.length,
+        expected.length,
+        `summary provenance ${name}: ${issues.join('\n')}`,
+      );
+      expected.forEach((pattern, index) =>
+        assert.match(issues[index], pattern, `summary provenance ${name}`),
+      );
+    }
+
+    // A task bound outside the checkout the runner observed: HEAD comes from the recorded root.
+    const targetRepo = path.join(outsideRepo, 'target-checkout');
+    mkdirSync(targetRepo);
+    const targetGit = (args) => {
+      const res = spawnSync('git', args, { cwd: targetRepo, encoding: 'utf8' });
+      assert.equal(res.status, 0, `git ${args.join(' ')} failed: ${res.stderr}`);
+      return res.stdout.trim();
+    };
+    targetGit(['init', '--quiet']);
+    writeFileSync(path.join(targetRepo, 'app.txt'), 'target\n');
+    targetGit(['add', 'app.txt']);
+    targetGit([
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--quiet',
+      '-m',
+      'chore: target',
+    ]);
+    const targetSha = targetGit(['rev-parse', 'HEAD']);
+    assert.notEqual(targetSha, headSha);
+    // A harness package: the runner's summary and invocation plus product-provenance.json.
+    const boundCase = (name, summary, { repo = guardRepo, provenance, invocation } = {}) => {
+      const attemptDir = path.join(repo, '.sandbox', name, 'artifacts', 'recipe-runs', 'attempt-1');
+      const source = { ...summary, sourceRoot: path.relative(attemptDir, summary.sourceRoot) };
+      return makeGuardCase(name, {
+        repo,
+        summary: source,
+        invocation: { ...source, ...invocation },
+        ...(provenance ? { provenance } : {}),
+      });
+    };
+    assert.deepEqual(
+      evaluateArtifactContractGuards(
+        boundCase(
+          'bound-target-clean',
+          { sourceCommit: targetSha, sourceDirty: false, sourceRoot: targetRepo },
+          { provenance: { schemaVersion: 1, git_ref: targetSha, dirty: false } },
+        ),
+      ),
+      [],
+      'a clean run at the bound checkout HEAD passes although the task checkout has another HEAD',
+    );
+    const boundStale = evaluateArtifactContractGuards(
+      boundCase('bound-target-stale', {
+        sourceCommit: headSha,
+        sourceDirty: false,
+        sourceRoot: targetRepo,
+      }),
+    );
+    assert.equal(boundStale.length, 1, boundStale.join('\n'));
+    assert.match(boundStale[0], new RegExp(`does not match current HEAD ${targetSha}`));
+    const boundMissing = evaluateArtifactContractGuards(
+      boundCase('bound-target-missing', {
+        sourceCommit: targetSha,
+        sourceDirty: false,
+        sourceRoot: path.join(outsideRepo, 'removed-checkout'),
+      }),
+    );
+    assert.equal(boundMissing.length, 1, boundMissing.join('\n'));
+    assert.match(
+      boundMissing[0],
+      /records sourceRoot .*removed-checkout, which is not a readable Git checkout/,
+    );
+
+    const edited = evaluateArtifactContractGuards(
+      boundCase(
+        'bound-target-edited',
+        { sourceCommit: targetSha, sourceDirty: false, sourceRoot: targetRepo },
+        { invocation: { sourceDirty: true } },
+      ),
+    );
+    assert.equal(edited.length, 1, edited.join('\n'));
+    assert.match(edited[0], /summary\.json sourceDirty differ from .*recipe-invocation\.json/);
+
+    // A worktree of the task's own repository answers to the task's publication head.
+    const staleWorktree = path.join(outsideRepo, 'stale-worktree');
+    targetGit(['worktree', 'add', '--quiet', '--detach', staleWorktree, 'HEAD']);
+    // An independent clone has its own Git directory but the same repository lineage.
+    const staleClone = path.join(outsideRepo, 'stale-clone');
+    targetGit(['clone', '--quiet', targetRepo, staleClone]);
+    targetGit([
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--quiet',
+      '--allow-empty',
+      '-m',
+      'chore: advance task',
+    ]);
+    const advancedSha = targetGit(['rev-parse', 'HEAD']);
+    const worktreeStale = evaluateArtifactContractGuards(
+      boundCase(
+        'worktree-stale',
+        { sourceCommit: targetSha, sourceDirty: false, sourceRoot: staleWorktree },
+        { repo: targetRepo, provenance: { schemaVersion: 1, git_ref: targetSha, dirty: false } },
+      ),
+    );
+    assert.equal(worktreeStale.length, 2, worktreeStale.join('\n'));
+    for (const issue of worktreeStale)
+      assert.match(issue, new RegExp(`does not match current HEAD ${advancedSha}`));
+    const cloneStale = evaluateArtifactContractGuards(
+      boundCase(
+        'clone-stale',
+        { sourceCommit: targetSha, sourceDirty: false, sourceRoot: staleClone },
+        { repo: targetRepo, provenance: { schemaVersion: 1, git_ref: targetSha, dirty: false } },
+      ),
+    );
+    assert.equal(cloneStale.length, 2, cloneStale.join('\n'));
+    for (const issue of cloneStale)
+      assert.match(issue, new RegExp(`does not match current HEAD ${advancedSha}`));
 
     // End-to-end CLI verification through both delegated entrypoints in parallel.
     const outsideTaskDir = path.join(outsideRepo, 'task-outside');

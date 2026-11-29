@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -126,6 +126,7 @@ import type {
   RecipeRunner,
   RecipeRunRequest,
   RecipeRunResult,
+  RecipeRunSource,
   RecipeRunStatus,
   RecipeVideoRecordingOptions,
   RecordingAdmissionLease,
@@ -225,6 +226,22 @@ function isNodeFileMissingError(error: unknown): boolean {
   return isRecord(error) && error.code === 'ENOENT';
 }
 
+/** Spawning Git fails with ENOENT when it is not installed; the source stays unknown, as for non-Git targets. */
+async function observeRunSource(
+  projectRoot: string,
+  artifactsDir: string,
+): Promise<RecipeRunSource> {
+  try {
+    const source = await observeRecipeCaptureSource(projectRoot);
+    if (!source.sourceCommit) return source;
+    const sourceRoot = path.relative(await realpath(artifactsDir), await realpath(projectRoot));
+    return { ...source, sourceRoot: sourceRoot || '.' };
+  } catch (error) {
+    if (isRecord(error) && error.code === 'ENOENT' && error.path === 'git') return {};
+    throw error;
+  }
+}
+
 class DefaultRecipeRunner implements RecipeRunner {
   readonly #actionManifest: RecipeActionManifestDocument;
   readonly #adapters: ReadonlyMap<string, ActionHandler>;
@@ -278,6 +295,8 @@ class DefaultRecipeRunner implements RecipeRunner {
     for (const [key, value] of Object.entries(env)) {
       if (value === undefined || trustEnv.has(key)) delete env[key];
     }
+    // The engine owns the attempt directory; command nodes write proof files beside the package.
+    env.RECIPE_ARTIFACTS_DIR = artifactsDir;
     const sourceRecipePath = request.recipePath ? path.resolve(request.recipePath) : undefined;
     const recipe = request.recipeDocument ?? (await readJsonFile(sourceRecipePath!));
     if (!isRecord(recipe)) throw new Error('Recipe document must be an object.');
@@ -460,12 +479,14 @@ class DefaultRecipeRunner implements RecipeRunner {
     const summaryWriter = new JsonSummaryWriter(artifactsDir);
     let outputs: ReadonlyMap<string, unknown> = new Map();
     const recipePath = await artifactWriter.copyRecipe(recipe);
+    const runSource = await observeRunSource(projectRoot, artifactsDir);
     const invocation = createRecipeInvocation(
       recipe,
       params,
       startedAt.toISOString(),
       request.claims,
       recipeRunId,
+      runSource,
     );
     const totalByteBudget = videoOptions.maxBytes ?? DEFAULT_RECORDED_EVIDENCE_POLICY.maxBytes;
     const repairScope = request.repairScope?.scope;
@@ -998,6 +1019,8 @@ class DefaultRecipeRunner implements RecipeRunner {
       repair = { scope: repairScope, selection };
     }
     const summary: SummaryDocument = {
+      // One observation per run; harness callers refuse source drift at their end snapshot.
+      ...runSource,
       recipeRunId,
       flow: flow.finish(status, request.stopAfterNode !== undefined, true),
       invocationDigest: digestRecipeDocument(invocation),

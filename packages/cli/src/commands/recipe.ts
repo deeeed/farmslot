@@ -12,6 +12,7 @@ import {
   type RecipeValidationFinding,
   type RecipeValidationResult,
 } from '@farmslot/protocol';
+import { formatRecipeLintResult, lintRecipe } from '@farmslot/recipe-cli';
 import type {
   ArtifactValidationResult,
   RecipeArtifactsValidateOptions,
@@ -53,6 +54,12 @@ interface RecipeValidateOptions {
   artifactManifest?: string;
   artifactDir?: string;
   actionManifest?: string;
+  librarySource?: string[];
+}
+
+interface RecipeLintCommandOptions {
+  actionManifest?: string;
+  taskDir?: string;
   librarySource?: string[];
 }
 
@@ -196,6 +203,42 @@ export function registerRecipeCommand(program: Command): void {
           }
         }
         if (results.some(({ result }) => result.status === 'invalid')) process.exit(1);
+      } catch (error) {
+        output.error(error instanceof Error ? error.message : String(error));
+        process.exit(1);
+      }
+    });
+
+  recipe
+    .command('lint')
+    .description(
+      'Check a recipe without running it: schema, manifest actions, task claims and command quoting',
+    )
+    .argument('<recipe>', 'Path to recipe.json')
+    .option('--action-manifest <path>', 'Path to runner action manifest to validate recipe actions')
+    .option('--task-dir <path>', 'Task whose registered criteria proofTargets must match')
+    .option(
+      '--library-source <spec>',
+      'Recipe library source (name=path or path, colon-separated); repeatable',
+      collectRecipeOption,
+      [],
+    )
+    .action(async (recipePath: string, opts: RecipeLintCommandOptions, cmd: Command) => {
+      const output = new OutputContext(Boolean(cmd.optsWithGlobals().json));
+      try {
+        const librarySources = await resolveRecipeLibrarySources({
+          cliEntries: opts.librarySource,
+          recipePath: resolveRecipeCliPath(recipePath),
+        });
+        const result = await lintRecipe({
+          recipePath,
+          actionManifestPath: opts.actionManifest,
+          taskDir: opts.taskDir,
+          librarySources,
+        });
+        if (output.json) output.writeJson(result);
+        else output.write(`${formatRecipeLintResult(result)}\n`);
+        if (result.status === 'invalid') process.exit(1);
       } catch (error) {
         output.error(error instanceof Error ? error.message : String(error));
         process.exit(1);

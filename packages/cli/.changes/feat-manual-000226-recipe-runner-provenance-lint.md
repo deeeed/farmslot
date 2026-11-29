@@ -1,0 +1,1 @@
+- Add `farmslot recipe lint <recipe> [--task-dir <dir>] [--action-manifest <path>]` to check a recipe before running it.

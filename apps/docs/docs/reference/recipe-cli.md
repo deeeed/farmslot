@@ -34,6 +34,8 @@ Commands:
   validate [options] <recipes...>  Validate one or more recipe graphs (and an optional
                                    artifact package) against the Farmslot Recipe v1
                                    contract
+  lint [options] <recipe>          Check a recipe without running it: schema, manifest
+                                   actions, task claims and command quoting
   artifacts [options] [directory]  Inspect, validate or render retained recipe evidence
   view [options] <run-dir>         Serve a read-only local page of a recipe run's
                                    evidence, live while it runs
@@ -438,6 +440,25 @@ Options:
                               colon-separated); repeatable. call.refs resolvable here
                               are not reported as unresolved. (default: [])
   -h, --help                  display help for command
+```
+
+## farmslot recipe lint
+
+```text
+Usage: farmslot recipe lint [options] <recipe>
+
+Check a recipe without running it: schema, manifest actions, task claims and command
+quoting
+
+Arguments:
+  recipe                    Path to recipe.json
+
+Options:
+  --action-manifest <path>  Path to runner action manifest to validate recipe actions
+  --task-dir <path>         Task whose registered criteria proofTargets must match
+  --library-source <spec>   Recipe library source (name=path or path, colon-separated);
+                            repeatable (default: [])
+  -h, --help                display help for command
 ```
 
 ## farmslot recipe artifacts

@@ -5,6 +5,7 @@ import {
   type RecipeResolutionDocument,
   type RecipeResolutionEdge,
   type RecipeSourceProvenance,
+  replaceRecipeTemplates,
   resolvedRecipeArtifactPath,
   validateRecipeActionRelationships,
   validateResolvedRecipeActionNode,
@@ -33,11 +34,17 @@ export function validateRecipeDependencyParams(options: {
   params: Record<string, unknown>;
   recipes: ReadonlyMap<string, ResolvedLibraryRecipe>;
   actionManifest?: unknown;
+  /** Static lint: a declared parameter supplied only at run time stays as its template. */
+  lenient?: boolean;
 }): Set<string> {
   const runLogPaths = new Set<string>();
   const visit = (document: Record<string, unknown>, params: Record<string, unknown>): void => {
     for (const [nodeId, rawNode] of Object.entries(extractWorkflowGraph(document).nodes)) {
-      const node = resolveRecipeValue(rawNode, params, undefined, { nodeId });
+      if (options.lenient) assertDeclaredParams(rawNode, document, params, nodeId);
+      const node = resolveRecipeValue(rawNode, params, undefined, {
+        nodeId,
+        lenient: options.lenient,
+      });
       if (!isRecord(node)) continue;
       const validation =
         node.action === 'ui.wait_for' && node.enabled !== undefined
@@ -77,6 +84,41 @@ export function validateRecipeDependencyParams(options: {
   };
   visit(options.root, options.params);
   return runLogPaths;
+}
+
+/**
+ * Lint defers values, never names: a reference to a parameter the schema does not declare fails
+ * strict resolution for every invocation, so it is refused here too.
+ */
+function assertDeclaredParams(
+  value: unknown,
+  document: Record<string, unknown>,
+  params: Record<string, unknown>,
+  nodeId: string,
+): void {
+  // As in validateRecipeParams, a recipe without paramsSchema accepts no parameters, and only a
+  // schema that sets additionalProperties: false closes the set of names.
+  const schema = isRecord(document.paramsSchema) ? document.paramsSchema : undefined;
+  if (schema && schema.additionalProperties !== false) return;
+  const declared = new Set([
+    ...Object.keys(params),
+    ...(schema && isRecord(schema.properties) ? Object.keys(schema.properties) : []),
+  ]);
+  const check = (item: unknown): void => {
+    if (typeof item === 'string')
+      replaceRecipeTemplates(item, (reference, template) => {
+        if (reference.source === 'params' && !declared.has(reference.path.split('.')[0]!))
+          throw new RecipeResolutionError(
+            'RECIPE_PARAMS_INVALID',
+            `Recipe node ${nodeId}: ${template} names no parameter declared by paramsSchema.`,
+            'declare the parameter in paramsSchema.properties or correct the reference',
+          );
+        return template;
+      });
+    else if (Array.isArray(item)) item.forEach(check);
+    else if (isRecord(item)) Object.values(item).forEach(check);
+  };
+  check(value);
 }
 
 /** Resolve the exact static recipe call DAG before any side effect. */

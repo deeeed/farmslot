@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -17,7 +18,12 @@ import {
   isRecord,
   normalizeRelativePath,
 } from '../core/json.js';
-import { copyFileWithinRoots, readFileWithinRoot, statFileWithinRoot } from '../core/path.js';
+import {
+  copyFileWithinRoots,
+  isPathWithin,
+  readFileWithinRoot,
+  statFileWithinRoot,
+} from '../core/path.js';
 import type { ActionExecutionContext, ActionHandler } from '../core/types.js';
 
 export { recipeExecutionSignal, withRecipeExecutionSignal } from '../core/execution-signal.js';
@@ -305,20 +311,72 @@ function defineIndexArtifactsAdapter(): ActionHandler {
       }
       const entries: RecipeArtifactManifestEntry[] = [];
       for (const artifact of node.artifacts) {
-        const entry = parseArtifactEntry(artifact, context.nodeId);
-        assertNotPendingFlowArtifact(entry.path);
-        await copyFileWithinRoots(
-          context.projectRoot,
-          entry.path,
-          context.artifactsDir,
-          entry.path,
-        );
+        const entry = await resolveArtifactEntry(artifact, context);
         context.registerArtifact(entry);
         entries.push(entry);
       }
       return { artifacts: entries, output: { artifacts: entries.map((entry) => entry.path) } };
     },
   };
+}
+
+/**
+ * Project files are copied into the attempt. A file already in the attempt, such as one a command
+ * node wrote under RECIPE_ARTIFACTS_DIR, is indexed in place. Absolute paths must lie in either root.
+ */
+async function resolveArtifactEntry(
+  value: unknown,
+  context: ActionExecutionContext,
+): Promise<RecipeArtifactManifestEntry> {
+  const raw = isRecord(value) ? value.path : value;
+  const absolute = typeof raw === 'string' && path.isAbsolute(raw);
+  const located = absolute ? await locateAbsoluteArtifact(raw, context) : undefined;
+  const entry = parseArtifactEntry(
+    located ? (isRecord(value) ? { ...value, path: located.path } : located.path) : value,
+    context.nodeId,
+  );
+  assertNotPendingFlowArtifact(entry.path);
+  const inAttempt =
+    located?.root === 'artifacts' ||
+    (!located && !(await fileExistsWithinRoot(context.projectRoot, entry.path)));
+  if (!inAttempt) {
+    await copyFileWithinRoots(context.projectRoot, entry.path, context.artifactsDir, entry.path);
+  } else if (!(await fileExistsWithinRoot(context.artifactsDir, entry.path))) {
+    throw new Error(
+      `index_artifacts path ${entry.path} exists in neither the project root nor RECIPE_ARTIFACTS_DIR.`,
+    );
+  }
+  return entry;
+}
+
+async function locateAbsoluteArtifact(
+  candidate: string,
+  context: ActionExecutionContext,
+): Promise<{ root: 'artifacts' | 'project'; path: string }> {
+  const real = await realpath(candidate);
+  // The attempt directory may sit inside the project; the more specific root wins.
+  for (const [root, directory] of [
+    ['artifacts', context.artifactsDir],
+    ['project', context.projectRoot],
+  ] as const) {
+    const rootReal = await realpath(directory);
+    if (isPathWithin(rootReal, real) && real !== rootReal)
+      return { root, path: path.relative(rootReal, real) };
+  }
+  throw new Error(
+    `index_artifacts path ${candidate} is outside the project root and RECIPE_ARTIFACTS_DIR.`,
+  );
+}
+
+async function fileExistsWithinRoot(root: string, relativePath: string): Promise<boolean> {
+  try {
+    await statFileWithinRoot(root, relativePath);
+    return true;
+  } catch (error) {
+    // Only absence selects the other root; escapes and unreadable files still fail the node.
+    if (isRecord(error) && error.code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 function parseArtifactEntry(value: unknown, nodeId: string): RecipeArtifactManifestEntry {
