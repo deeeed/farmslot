@@ -6,6 +6,10 @@ All notable changes to `@farmslot/recipe-cli` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.35.36 - 2026-11-29
+
+- Add `lint <recipe>`: checks schema and action-manifest validity, `proofTargets` claims against the registered criteria of `--task-dir` (with the exact registered and supplied text), and command-node shell quoting, including `node -e`/`-p` payloads the shell splits or that do not compile, where `node` is the program of a simple command. Claim checks use the runner's text and kind rules. Required parameters supplied at run time are not reported, but references to parameters the schema does not declare are, and a recipe without `paramsSchema` accepts none. Nothing in the recipe runs.
+
 ## 0.35.35 - 2026-11-25
 
 - Uses recipe-runner 0.52.5: `ui.wait_for` on a busy page ends with its own timeout instead of a raw CDP timeout.

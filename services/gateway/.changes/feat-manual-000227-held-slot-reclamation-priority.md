@@ -1,2 +1,0 @@
-- Automatic slot selection and PR-affinity reuse fill machines by `dispatch_priority`, and a machine at its `max_concurrent_runs` cap is skipped and rechecked at the claim write; explicit pins bypass the cap.
-- Orphan reconciliation resets a held slot whose run has no record left once a fresh census finds its checkout quiet, and logs a `slot.stale-hold-reclaimed` record for each reclaimed hold. Cancelled replay holds stay on-demand only.
