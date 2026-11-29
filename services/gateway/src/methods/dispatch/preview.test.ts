@@ -865,3 +865,18 @@ test('queue load hold includes held PR affinity, including a spread subset', asy
     'a single-slot queue pin warns and proceeds even when the machine is busy',
   );
 });
+
+test('PR affinity ranks machine dispatch priority before load', () => {
+  const overflow = { dispatchPriority: 10 };
+  const held = (slotId: string, machine: string, machineDispatch?: typeof overflow) =>
+    slot({
+      slot: slotId,
+      machine,
+      lifecycle: 'held',
+      branch: 'fix/proj-7',
+      ...(machineDispatch ? { machineDispatch } : {}),
+    });
+  const slots = [held('macwork-1', 'macwork', overflow), held('mini-1', 'mini')];
+  assert.equal(findAffinitySlot(slots, 'demo-farm', 'PROJ-7')?.slot, 'mini-1');
+  assert.equal(findAffinitySlot([slots[0]!], 'demo-farm', 'PROJ-7')?.slot, 'macwork-1');
+});

@@ -86,12 +86,19 @@ export interface RunSlotCleanupFence {
 
 export class RunOwnedResourceCleanupError extends Error {}
 
-/** Recheck a durable hold through the same guarded cleanup that created it. */
-export async function retryOccupiedRunSlot(slotId: string): Promise<boolean> {
+/**
+ * Recheck a durable hold through the same guarded cleanup that created it. With
+ * `expectedRunId`, only that run's hold is retried.
+ */
+export async function retryOccupiedRunSlot(
+  slotId: string,
+  expectedRunId?: string,
+): Promise<boolean> {
   if (isTerminalTeardownInFlight(slotId)) return false;
   const before = await readSlotRow(slotId);
   const runId = before ? cleanupHoldRunId(before) : undefined;
   if (!before || runId === undefined) return false; // An unidentified foreign hold grants no cleanup authority.
+  if (expectedRunId !== undefined && runId !== expectedRunId) return false;
   const run = await getRunWithArchived(runId);
   if (!occupiedHoldRetryable(slotId, before, run)) return false;
   if (isTerminalTeardownInFlight(slotId)) return false;
@@ -510,6 +517,191 @@ export async function slotTeardownBlocker(
   }
   // Automatic run cleanup never destroys the configured session itself.
   return null;
+}
+
+/**
+ * What still occupies the checkout of a slot whose hold names a run no store keeps. With no
+ * run there is no recorded worker to exempt: a pane in the checkout must be an idle shell with
+ * no children, and every other process there must be tmux or one of the slot's declared
+ * resources. A process whose identity the census cannot read is an occupant too.
+ */
+function isIdleInteractiveShellArgs(command: string): boolean {
+  const [shell, ...flags] = command.trim().split(/\s+/);
+  return Boolean(
+    shell &&
+    isShellProcessCommand(shell) &&
+    !flags.some((flag) => !/^-[il]+$/.test(flag) && flag !== '--login' && flag !== '--interactive'),
+  );
+}
+
+/** Result of capturing host-wide cwd records from `lsof -a -d cwd -Fpn`. */
+export interface RunlessCwdCapture {
+  exitCode: number;
+  stdout: string;
+  stderr?: string;
+}
+
+/** Validate a runless `lsof` cwd capture before using it as quietness evidence. */
+export function parseUsableRunlessCwds(
+  capture: RunlessCwdCapture,
+): { ok: true; entries: Array<[string, string]> } | { ok: false; reason: string } {
+  const detail = capture.stderr?.trim();
+  const suffix = detail ? ` (${detail.split('\n', 1)[0]})` : '';
+  if (capture.exitCode !== 0 && capture.exitCode !== 1) {
+    return {
+      ok: false,
+      reason: `Workspace process census failed with exit ${capture.exitCode}${suffix}; slot teardown was skipped`,
+    };
+  }
+  const entries = parseLsofNames(capture.stdout).filter(([pid, cwd]) => pid && cwd);
+  if (entries.length === 0) {
+    return {
+      ok: false,
+      reason: `Workspace process census returned no usable cwd records (exit ${capture.exitCode})${suffix}; slot teardown was skipped`,
+    };
+  }
+  return { ok: true, entries };
+}
+
+async function runlessWorkspaceOccupant(slotId: string): Promise<string | null> {
+  const vars = await loadSlotVars(slotId);
+  const repo = (await slotRealpath(vars, vars.remoteRepo)).replace(/\/$/, '');
+  const listed = await execOnSlot(
+    vars,
+    tmuxShellSnippet(
+      `list-panes -a -F '${tmuxFieldFormat('#{pane_id}', '#{pane_pid}', '#{pane_current_path}', '#{pane_current_command}')}'`,
+    ),
+    { cwd: '/' },
+  );
+  if (listed.exitCode !== 0 && listed.exitCode !== 1)
+    return 'Tmux ownership inspection failed; slot teardown was skipped';
+  const panes = listed.stdout
+    .split('\n')
+    .map((line) => splitTmuxFields(line, 4))
+    .filter(([, , cwd]) => cwd && isWithinPath(repo, cwd));
+  const processes = await execOnSlot(vars, 'ps -axo pid=,ppid=,pgid=,lstart=,args=', {
+    cwd: '/',
+    timeout: 15000,
+  });
+  if (processes.exitCode !== 0)
+    return 'Workspace process identity census is unavailable; slot teardown was skipped';
+  const census = await execOnSlot(vars, 'lsof -a -d cwd -Fpn', {
+    cwd: '/',
+    timeout: 15000,
+  });
+  const { getActiveResources } = await import('../fleet/resource-manager.js');
+  return runlessCensusOccupant({
+    repo,
+    panes: panes.map(([paneId, panePid, , paneCurrentCommand]) => ({
+      paneId,
+      panePid,
+      paneCurrentCommand,
+    })),
+    processes: processes.stdout,
+    cwds: census.stdout,
+    cwdsExitCode: census.exitCode,
+    cwdsStderr: census.stderr,
+    residentPids: [...(getActiveResources(slotId)?.values() ?? [])].map((resource) => resource.pid),
+  });
+}
+
+/** What a runless census saw on the slot's node. */
+export interface RunlessCensus {
+  repo: string;
+  /** tmux panes whose current path is inside the checkout. */
+  panes: ReadonlyArray<{ paneId: string; panePid: string; paneCurrentCommand?: string }>;
+  /** `ps -axo pid=,ppid=,pgid=,lstart=,args=` output. */
+  processes: string;
+  /** `lsof -a -d cwd -Fpn` stdout. */
+  cwds: string;
+  /** `lsof -a -d cwd -Fpn` exit code (defaults to 0 in fixture inputs). */
+  cwdsExitCode?: number;
+  /** `lsof -a -d cwd -Fpn` stderr for diagnostics when unreadable. */
+  cwdsStderr?: string;
+  /** Declared slot resources: residents of the checkout across runs. */
+  residentPids: readonly number[];
+}
+
+/** The occupant a runless census found, or null when the checkout is quiet. */
+export function runlessCensusOccupant(census: RunlessCensus): string | null {
+  const rows = new Map(parseProcessCensus(census.processes).map((row) => [row.pid, row]));
+  if (rows.size === 0) return UNREADABLE_CENSUS_REASON;
+  const parsedCwds = parseUsableRunlessCwds({
+    exitCode: census.cwdsExitCode ?? 0,
+    stdout: census.cwds,
+    stderr: census.cwdsStderr,
+  });
+  if (!parsedCwds.ok) return parsedCwds.reason;
+  const idleShells = new Set<string>();
+  for (const { paneId, panePid, paneCurrentCommand } of census.panes) {
+    const root = rows.get(panePid);
+    if (
+      !root ||
+      !isIdleInteractiveShellArgs(root.command) ||
+      (paneCurrentCommand !== undefined && !isShellProcessCommand(paneCurrentCommand)) ||
+      [...rows.values()].some((row) => row.parent === panePid)
+    )
+      return `Pane ${paneId} in the checkout is not an idle shell; cleanup deferred`;
+    idleShells.add(panePid);
+  }
+  const residents = new Set(
+    [...rows.values()].filter((row) => isTmuxProcess(row.command)).map((row) => row.pid),
+  );
+  const residentGroups = new Set(census.residentPids);
+  for (const pid of census.residentPids) residents.add(String(pid));
+  for (const [pid, cwd] of parsedCwds.entries) {
+    if (!isWithinPath(census.repo, cwd) || idleShells.has(pid)) continue;
+    const row = rows.get(pid);
+    // Started after the process sample, or unparseable: unknown identity, never evidence of exit.
+    if (!row) return UNREADABLE_CENSUS_REASON;
+    if (residents.has(pid) || residentGroups.has(row.group)) continue;
+    return processInSlotRepoReason(pid);
+  }
+  return null;
+}
+
+/**
+ * Reset the occupied hold `observed` once its run is gone and its checkout is quiet. The
+ * census runs as a terminal teardown, and the write applies only to the row it inspected.
+ */
+export async function reclaimRunlessHold(
+  slotId: string,
+  observed: Readonly<Record<string, unknown>>,
+  runId: string,
+): Promise<boolean> {
+  if (isTerminalTeardownInFlight(slotId)) return false;
+  beginTerminalTeardown(slotId);
+  try {
+    let occupant: string | null;
+    try {
+      occupant = await runlessWorkspaceOccupant(slotId);
+    } catch (error) {
+      // A checkout or node that cannot be inspected (removed, unmounted, unreachable) keeps
+      // its hold. Reporting it here lets the pass go on to the other slots.
+      occupant = `Workspace inspection failed: ${(error as Error).message}`;
+    }
+    if (occupant) {
+      console.log(`[slot.reclaim] ${slotId}: run ${runId} is gone but its hold stays: ${occupant}`);
+      return false;
+    }
+    const same = (row: Readonly<Record<string, unknown>>, key: string) =>
+      (row[key] ?? null) === (observed[key] ?? null);
+    return await resetSlotIf(
+      slotId,
+      (row) =>
+        row.lifecycle === 'held' &&
+        row.phase === 'occupied' &&
+        (Number(row.slot_epoch) || 0) === (Number(observed.slot_epoch) || 0) &&
+        same(row, 'current_run_id') &&
+        same(row, 'cleanup_run_id') &&
+        same(row, 'held_reason') &&
+        !row.handoff_run_id &&
+        row[SLOT_CLEANUP_STOP_UNCONFIRMED] !== true &&
+        !getRun(runId),
+    );
+  } finally {
+    endTerminalTeardown(slotId);
+  }
 }
 
 export async function recordSlotTeardownBlocker(

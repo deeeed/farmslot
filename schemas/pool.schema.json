@@ -123,6 +123,18 @@
         "max_concurrent": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
       }
     },
+    "dispatch_priority": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991,
+      "description": "Automatic slot selection fills machines with a lower value first. Omit for 0."
+    },
+    "max_concurrent_runs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "Most busy slots automatic slot selection keeps on this machine. Omit for no cap; explicitly pinned slots ignore it."
+    },
     "tmux_workers": {
       "$ref": "#/$defs/tmuxWorkers",
       "description": "Optional inventory/control policy for general tmux worker panes on this machine. Omit to expose every tmux pane."

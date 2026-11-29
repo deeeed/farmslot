@@ -236,7 +236,11 @@ export function nextSlotEpoch(slot: Readonly<Record<string, unknown>>): number {
 
 export async function claimSlotStatusIf(
   slotId: string,
-  predicate: (slot: Readonly<Record<string, unknown>>) => boolean,
+  /** `slots` is every row in the same serialized write, for machine-wide admission. */
+  predicate: (
+    slot: Readonly<Record<string, unknown>>,
+    slots?: ReadonlyArray<Readonly<Record<string, unknown>>>,
+  ) => boolean,
   fields: Record<string, unknown>,
 ): Promise<{ claimed: boolean; epoch: number | null }> {
   let claimed = false;
@@ -257,7 +261,7 @@ export async function claimSlotStatusIf(
       slot = { slot: slotId, slot_epoch: 0 };
       slots.push(slot);
     }
-    if (slot.workspace_recovery || !predicate(slot)) return;
+    if (slot.workspace_recovery || !predicate(slot, slots)) return;
     // A predecessor loses cleanup authority when this claim adopts a successor.
     // Keep active/uncertain teardown fences, and respect explicit cleanup writes.
     const clearCleanup =

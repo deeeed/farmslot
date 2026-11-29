@@ -2116,11 +2116,60 @@ export function getCachedRunWithArchived(id: string): Run | undefined {
   return getRun(id) ?? archivedRunsById.get(id);
 }
 
+/** Quarantined run ids (`<id>-<ms>.json`), rebuilt only when the directory changes. */
+let quarantinedIds: { mtimeMs: number; ids: Set<string> } | undefined;
+
+/** Undefined when the quarantine directory cannot be read: nothing can then be shown absent. */
+async function quarantinedRunIds(): Promise<ReadonlySet<string> | undefined> {
+  let mtimeMs: number;
+  try {
+    mtimeMs = (await stat(quarantineDirectory())).mtimeMs;
+  } catch (error) {
+    // No quarantine directory means nothing was ever quarantined.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Set();
+    return undefined;
+  }
+  if (quarantinedIds?.mtimeMs !== mtimeMs) {
+    let files: string[];
+    try {
+      files = await readdir(quarantineDirectory());
+    } catch {
+      // An unreadable listing proves nothing; the caller keeps the record possibly present.
+      return undefined;
+    }
+    const ids = new Set(files.flatMap((file) => /^(.+)-\d+\.json$/.exec(file)?.slice(1) ?? []));
+    quarantinedIds = { mtimeMs, ids };
+  }
+  return quarantinedIds.ids;
+}
+
+/**
+ * Whether no record of `id` exists: not live, and no live, archived or quarantined file. A
+ * lookup miss alone is not absence, since an archive scan skips records it cannot read.
+ */
+export async function runRecordAbsent(id: string): Promise<boolean> {
+  if (getRun(id)) return false;
+  for (const file of [runRecordPath(id), path.join(archivedRunsDirectory(), `${id}.json`)]) {
+    try {
+      await stat(file);
+      return false;
+    } catch (error) {
+      // Only a missing file shows absence; any other failure leaves the record possibly present.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+    }
+  }
+  const quarantined = await quarantinedRunIds();
+  return quarantined !== undefined && !quarantined.has(id) && !getRun(id);
+}
+
 /** Read historical authority without making archived runs eligible for execution. */
 export async function getRunWithArchived(id: string): Promise<Run | undefined> {
   const live = getRun(id);
   if (live) return live;
-  const archived = (await getArchivedRuns()).find((run) => run.id === id);
+  const loaded = await getArchivedRuns();
+  // The cache is indexed by id; only a scan the store has since forgotten needs a search.
+  const archived =
+    loaded === archivedRunsCache ? archivedRunsById.get(id) : loaded.find((run) => run.id === id);
   return getRun(id) ?? archived;
 }
 

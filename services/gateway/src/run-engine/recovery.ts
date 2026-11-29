@@ -212,6 +212,11 @@ export interface RunRecoveryCollaborators {
   resetSlot: (slotId: string) => Promise<void>;
   retryOccupiedRunSlot: (slotId: string) => Promise<boolean>;
   /**
+   * The reconciler's pass over an occupied hold: reclaim it when its run is terminal or
+   * gone, else retry its cleanup. Absent, the pass only retries the cleanup.
+   */
+  reconcileOccupiedHold?: (slotId: string) => Promise<boolean>;
+  /**
    * Run a workspace recovery that a restart interrupted once more, from fresh workspace evidence.
    * Settles in the background: startup does not wait for the slot's git work.
    */
@@ -1575,6 +1580,7 @@ type OrphanRecoveryCollaborators = Pick<
   | 'updateSlotStatusIf'
   | 'broadcast'
   | 'retryOccupiedRunSlot'
+  | 'reconcileOccupiedHold'
   | 'resumeInterruptedRecovery'
   | 'absentExecutionNode'
   | 'releaseFenceBlocker'
@@ -1661,7 +1667,7 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
       continue;
     }
     if (slot.lifecycle === 'held' && slot.phase === 'occupied') {
-      await deps.retryOccupiedRunSlot(slot.slot);
+      await (deps.reconcileOccupiedHold ?? deps.retryOccupiedRunSlot)(slot.slot);
       continue;
     }
     // A terminal run's slot is NOT orphaned while its teardown is still

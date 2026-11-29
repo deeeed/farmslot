@@ -333,7 +333,12 @@ MUST NOT mark the slot reclaimed.
 - A deferred terminal workspace cleanup MUST keep a durable cleanup identity and
   slot epoch. Reconciliation MUST recheck it through the same cleanup owner and
   use a conditional release. A live owner, changed epoch, unknown identity or
-  in-flight teardown MUST prevent reclamation. Archive MUST NOT erase authority
+  in-flight teardown MUST prevent reclamation. An occupied hold whose run has no live,
+  archived or quarantined record MAY be reset to ready only after a fresh census finds no
+  live pane or process in the checkout beyond tmux and declared slot resources, by a
+  conditional write bound to the inspected epoch, owner and reason. Unreadable census
+  evidence keeps the hold. Every reclaimed stale hold MUST be logged as a
+  `slot.stale-hold-reclaimed` record. A hold that names no run MUST be left alone. Archive MUST NOT erase authority
   for terminal capability recovery. A hold whose runtime shutdown was not
   confirmed (`cleanup_stop_unconfirmed`) is recorded once and is not rechecked:
   an operator release clears it, and slot cleanup reruns the stop.

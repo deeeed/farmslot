@@ -592,3 +592,26 @@ A cancel keeps the slot for replay only once the run's worker was dispatched. A 
 - a worker context carries a start, a prompt delivery, a runner session or a native session.
 
 Replays reset the dispatch step, not these markers. 510ed181 kept macpro-mmt-6 held after a cancel during prepare on 2026-11-23. The engine's prepare now also refuses a slot its run no longer holds, so a cancel that frees the slot early can't be followed by the cancelled run resetting it.
+
+## Amendment: stale held slots and machine dispatch policy (2026-11-29)
+
+**Status:** Proposed, MANUAL-000227.
+
+Orphan reconciliation reclaims an occupied hold whose run is gone. Lookup misses do not
+count: the run must have no live, archived or quarantined record, and a fresh census, run as a
+terminal teardown, must find no live pane or process in the checkout beyond tmux and declared
+slot resources. The reset is a conditional write bound to the inspected epoch, owner and reason.
+A done or failed run's hold keeps its guarded cleanup retry, bound to the run the pass inspected.
+Cancelled replay holds are untouched: the 10-19 and 10-22 amendments stand, and they are released
+only when another run needs the slot or on release, delete or archive. Holds that name no run,
+non-terminal runs (including blocked and needs-decision), handoffs, workspace recoveries and
+unconfirmed stops are left alone. Each reclaim logs one `slot.stale-hold-reclaimed` JSON record.
+
+A machine's `pool/<machine>.json` may set `dispatch_priority` (integer, lower fills first,
+default 0) and `max_concurrent_runs` (positive integer). Automatic selection ranks by model
+availability, then priority, then load and score. A machine whose busy slots reach its cap is
+skipped like a node under the CPU-idle minimum: a dispatch waits for it, and an explicit pin
+bypasses it. The claim write rechecks the cap over every status row, so concurrent automatic
+claims on different slots cannot exceed it. PR-affinity reuse ranks priority the same way.
+
+**Public surface:** Two optional pool keys and `SlotStatus.machineDispatch`. No new RPC or CLI flag.

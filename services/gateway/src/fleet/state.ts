@@ -39,6 +39,7 @@ import {
   declaredProjectNames,
   invalidateProjectVarsCache,
   isIgnoredPoolFile,
+  normalizeRawMachineDispatch,
   normalizeRawProjectAutoRecovery,
   normalizeRawProjectBacklog,
   normalizeRawProjectDebrief,
@@ -80,7 +81,11 @@ import {
 } from '../resources/slot-run-bindings.js';
 import { publishWorkerResources } from '../resources/worker-changes.js';
 
-import { rememberPoolFile, resolveMachinePoolConfig } from './machine-pool.js';
+import {
+  machineDispatchPolicies,
+  rememberPoolFile,
+  resolveMachinePoolConfig,
+} from './machine-pool.js';
 import {
   invalidateMachinePoolSnapshot,
   observeMachinePoolSnapshot,
@@ -542,6 +547,26 @@ export function mapLifecycleAndPhase(
 /** Health value for probes a row does not carry yet (claim-created or legacy rows). */
 const HEALTH_UNKNOWN = '-';
 
+/**
+ * A status row's lifecycle as every fleet reader sees it: new rows carry it directly, old
+ * rows (no `phase` key) map their legacy lifecycle. Claim writes use the same reading.
+ */
+export function statusRowLifecycle(raw: {
+  readonly lifecycle?: unknown;
+  readonly phase?: unknown;
+  readonly warm?: unknown;
+  readonly mode?: unknown;
+}): { lifecycle: SlotLifecycle; phase: SlotPhase; warm: boolean } {
+  const lifecycle = typeof raw.lifecycle === 'string' ? raw.lifecycle : undefined;
+  if (raw.phase !== undefined)
+    return {
+      lifecycle: (lifecycle ?? SLOT_LIFECYCLE.ready) as SlotLifecycle,
+      phase: (typeof raw.phase === 'string' ? raw.phase : null) as SlotPhase,
+      warm: raw.warm === true,
+    };
+  return mapLifecycleAndPhase(lifecycle, typeof raw.mode === 'string' ? raw.mode : undefined);
+}
+
 function transformSlot(raw: RawSlot): SlotStatus {
   // A claim-created row (claimSlotStatusIf on a slot with no status row yet)
   // carries only ownership fields until the next fleet refresh hydrates it —
@@ -555,22 +580,7 @@ function transformSlot(raw: RawSlot): SlotStatus {
     cdp: raw.cdp ?? HEALTH_UNKNOWN,
     fixtures: raw.fixtures ?? HEALTH_UNKNOWN,
   };
-  // Read new fields if present, otherwise map from old values
-  let lifecycle: SlotLifecycle;
-  let phase: SlotPhase;
-  let warm: boolean;
-  if (raw.phase !== undefined) {
-    // New format — read directly
-    lifecycle = (raw.lifecycle ?? SLOT_LIFECYCLE.ready) as SlotLifecycle;
-    phase = (raw.phase ?? null) as SlotPhase;
-    warm = raw.warm ?? false;
-  } else {
-    // Old format — map
-    const mapped = mapLifecycleAndPhase(raw.lifecycle, raw.mode);
-    lifecycle = mapped.lifecycle;
-    phase = mapped.phase;
-    warm = mapped.warm;
-  }
+  const { lifecycle, phase, warm } = statusRowLifecycle(raw);
   return {
     slot: raw.slot,
     ...(raw.workspace_error ? { workspaceError: raw.workspace_error } : {}),
@@ -741,6 +751,19 @@ export function markGhostSlots(fleet: FleetStatus, liveIds: ReadonlySet<string>)
   };
 }
 
+/** Attach each slot's machine dispatch policy; machines without one keep the default. */
+export function withMachineDispatch(fleet: FleetStatus, pools: readonly PoolConfig[]): FleetStatus {
+  const policies = machineDispatchPolicies(pools);
+  if (policies.size === 0) return fleet;
+  return {
+    ...fleet,
+    slots: fleet.slots.map((slot) => {
+      const machineDispatch = policies.get(slot.machine);
+      return machineDispatch ? { ...slot, machineDispatch } : slot;
+    }),
+  };
+}
+
 // ─── Public API ───
 
 /**
@@ -792,7 +815,7 @@ export async function loadFleetStatus(
       )
         for (const handler of storageBindingHandlers) handler();
     }
-    next = markGhostSlots(transformFleet(raw), liveIds);
+    next = withMachineDispatch(markGhostSlots(transformFleet(raw), liveIds), pools);
     workspaceRecoveryIds.set(
       next,
       new Map(
@@ -1345,6 +1368,7 @@ export async function loadPoolConfigs(directory = poolDirectory()): Promise<Pool
           raw.review_workspaces,
           path.join(directory, file),
         );
+        const dispatch = normalizeRawMachineDispatch(raw, path.join(directory, file));
         const pool: PoolConfig = deepFreeze({
           machine: raw.machine,
           project: raw.project,
@@ -1354,6 +1378,7 @@ export async function loadPoolConfigs(directory = poolDirectory()): Promise<Pool
           sshUser: raw.ssh_user,
           ...(tmuxWorkers ? { tmuxWorkers } : {}),
           ...(reviewWorkspaces ? { reviewWorkspaces } : {}),
+          ...(dispatch ? { dispatch } : {}),
           slots: (raw.slots || []).map((s: any) => ({
             id: s.id,
             enabled: s.enabled,

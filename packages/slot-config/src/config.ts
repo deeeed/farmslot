@@ -15,6 +15,7 @@ import {
   isRuntimeCapabilityClaimScope,
   isScriptedCommandRuntime,
   isValidDomainName,
+  type MachineDispatchPolicy,
   normalizeProjectWorkflowDefaults,
   parseProjectDebriefConfig,
   parseRequiredSkillsConfig,
@@ -156,7 +157,30 @@ export interface RawPoolJson {
   env?: Record<string, string>;
   /** Opt in to static reviews on this machine without occupying slots. */
   review_workspaces?: { max_concurrent: number };
+  /** Automatic slot selection fills machines with a lower value first; omitted is 0. */
+  dispatch_priority?: number;
+  /** Most busy slots automatic slot selection keeps on this machine; omitted is no cap. */
+  max_concurrent_runs?: number;
   slots: RawPoolSlot[];
+}
+
+/** Reject a malformed dispatch policy instead of silently ranking or capping by it. */
+export function normalizeRawMachineDispatch(
+  raw: { readonly dispatch_priority?: unknown; readonly max_concurrent_runs?: unknown },
+  poolConfig: string,
+): MachineDispatchPolicy | undefined {
+  const { dispatch_priority: priority, max_concurrent_runs: cap } = raw;
+  if (priority !== undefined && (typeof priority !== 'number' || !Number.isSafeInteger(priority))) {
+    throw new Error(`${poolConfig}: dispatch_priority must be an integer`);
+  }
+  if (cap !== undefined && (typeof cap !== 'number' || !Number.isSafeInteger(cap) || cap <= 0)) {
+    throw new Error(`${poolConfig}: max_concurrent_runs must be a positive integer`);
+  }
+  if (priority === undefined && cap === undefined) return undefined;
+  return {
+    ...(priority !== undefined ? { dispatchPriority: priority } : {}),
+    ...(cap !== undefined ? { maxConcurrentRuns: cap } : {}),
+  };
 }
 
 /** Reject malformed opt-in capacity before exposing it to admission. */

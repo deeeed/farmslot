@@ -54,6 +54,8 @@ export interface PoolConfig {
   tmuxWorkers?: TmuxWorkerFilterConfig;
   /** Machine-owned opt-in capacity for static reviews without slots. */
   reviewWorkspaces?: { maxConcurrent: number };
+  /** Automatic slot selection policy; omitted keeps priority 0 and no run cap. */
+  dispatch?: MachineDispatchPolicy;
   slots: Array<{
     id: string;
     enabled: boolean;
@@ -65,6 +67,14 @@ export interface PoolConfig {
     app?: string;
     resources?: Record<string, Record<string, string | number | boolean>>;
   }>;
+}
+
+/** How automatic slot selection treats one machine (`pool/<machine>.json`). */
+export interface MachineDispatchPolicy {
+  /** Lower fills first; machines without one rank as 0. */
+  dispatchPriority?: number;
+  /** Most busy slots automatic selection keeps on this machine; omitted is unlimited. */
+  maxConcurrentRuns?: number;
 }
 
 export interface TmuxWorkerFilterRule {

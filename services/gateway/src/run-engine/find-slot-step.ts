@@ -10,11 +10,13 @@ import {
   type FleetStatus,
   isDispatchScoreStale,
   isTerminalRunStatus,
+  type PoolConfig,
   ReviewQaConfigurationError,
   type Run,
   type RunDecision,
   type RunDecisionPayload,
   SLOT_DESTRUCTIVE_OPS,
+  SLOT_LIFECYCLE,
   SLOT_STALE_BRANCH_SCORE_PENALTY,
   type SlotStatus,
 } from '@farmslot/protocol';
@@ -35,12 +37,14 @@ import {
   updateSlotStatus,
 } from '../core/index.js';
 import { activePrepareSlots } from '../core/native-worker-exclusion.js';
+import { machineDispatchPolicies } from '../fleet/machine-pool.js';
 import {
   loadFleetStatus,
   loadPoolConfigs,
   loadProjectConfig,
   loadProjectConfigs,
   mapLifecycleAndPhase,
+  statusRowLifecycle,
 } from '../fleet/state.js';
 import {
   assertSkillsOverrideDisjointFromSlotRepo,
@@ -77,6 +81,7 @@ import {
   automaticSlotLoadWait,
   AutomaticSlotLoadWaitError,
   companionResourceBlocker,
+  compareDispatchPriority,
   compareSlotLoads,
   compareSlotModelAvailability,
   findBestSlot,
@@ -99,6 +104,7 @@ import {
   type SlotSelectionOptions,
   slotSelectionOptionsFor,
   validateSlotForDispatch,
+  withMachineRunCaps,
 } from '../methods/dispatch/slot-scoring.js';
 import { resolveDispatchTargetBranch } from '../methods/dispatch/target-branch.js';
 import {
@@ -484,9 +490,9 @@ async function claimSelectedSlot(
   // and workspace review are first asked here.
   await confirmAppBinding(run, slotId, context.createEngineDecision);
   if (runSupersededSince(getRun(runId), generation)) throw runChangedError(runId, slotId);
-  const pool = (await loadPoolConfigs()).find((pool) =>
-    pool.slots.some((slot) => slot.id === slotId),
-  );
+  const pools = await loadPoolConfigs();
+  const pool = pools.find((pool) => pool.slots.some((slot) => slot.id === slotId));
+  const machineCap = machineRunCapForClaim(run, pools, slotId);
   if (run.sourcePlan && !pool)
     throw new SourceAdmissionRefusal('Selected slot has no configured source execution node');
   if (run.sourcePlan) {
@@ -519,7 +525,10 @@ async function claimSelectedSlot(
       // Record the binding only after source revalidation. Automatic replans keep their
       // original open request, while the claim and any teardown see this exact target.
       if (current?.slotId !== slotId) updateRun(runId, { slotId });
-      return claimAdmittedSlot(slotId, runId, generation, context.broadcastFn, phase, agent, opts);
+      return claimAdmittedSlot(slotId, runId, generation, context.broadcastFn, phase, agent, {
+        ...opts,
+        machineCap,
+      });
     },
     { nodeId: pool?.machine },
   );
@@ -532,7 +541,7 @@ async function claimAdmittedSlot(
   emit: BroadcastFn,
   phase: 'preparing' | 'working',
   agent?: 'working',
-  opts?: { takeoverLiveOwner?: boolean; reserveOnly?: boolean },
+  opts?: SlotClaimOptions,
 ): Promise<void> {
   const run = getRun(runId);
   if (!run) throw new Error(`Run not found while claiming slot: ${runId}`);
@@ -651,13 +660,70 @@ function slotChangedUnderAttempt(
  * claim undone. Exported with its state writers injectable so the cancel
  * window can be driven with the write still pending.
  */
+/** A machine's automatic-dispatch cap, rechecked when a claim commits. */
+export interface MachineRunCap {
+  machine: string;
+  maxConcurrentRuns: number;
+  /** The machine's slots by pool membership: a claim-created row may carry no `machine`. */
+  slotIds: readonly string[];
+}
+
+/** The cap a claim of `slotId` must respect; an operator pin bypasses it, as at selection. */
+export function machineRunCapForClaim(
+  run: Pick<Run, 'requestedSlotId' | 'allowedSlots'>,
+  pools: readonly PoolConfig[],
+  slotId: string,
+): MachineRunCap | undefined {
+  const machine = pools.find((pool) => pool.slots.some((slot) => slot.id === slotId))?.machine;
+  if (!machine) return undefined;
+  if (
+    isPinnedSlotSelection({ slotId: run.requestedSlotId ?? null, allowedSlots: run.allowedSlots })
+  )
+    return undefined;
+  const maxConcurrentRuns = machineDispatchPolicies(pools).get(machine)?.maxConcurrentRuns;
+  if (maxConcurrentRuns === undefined) return undefined;
+  const slotIds = pools
+    .filter((pool) => pool.machine === machine)
+    .flatMap((pool) => pool.slots.map((slot) => slot.id));
+  return { machine, maxConcurrentRuns, slotIds };
+}
+
+/**
+ * Why claiming `slotId` would exceed its machine's cap, counted over the rows of the same
+ * serialized claim write with the fleet's own lifecycle reading (legacy rows included), so
+ * concurrent claims on different slots cannot both pass.
+ */
+export function machineRunCapRefusal(
+  cap: MachineRunCap,
+  slotId: string,
+  rows: ReadonlyArray<Readonly<Record<string, unknown>>>,
+): string | null {
+  const members = new Set(cap.slotIds);
+  const busy = rows.filter(
+    (row) =>
+      row.slot !== slotId &&
+      members.has(String(row.slot)) &&
+      statusRowLifecycle(row).lifecycle === SLOT_LIFECYCLE.busy,
+  ).length;
+  return busy >= cap.maxConcurrentRuns
+    ? `Machine ${cap.machine} runs ${busy} of max_concurrent_runs ${cap.maxConcurrentRuns}`
+    : null;
+}
+
+export interface SlotClaimOptions {
+  takeoverLiveOwner?: boolean;
+  reserveOnly?: boolean;
+  /** Rechecked in the claim write; a reservation adds no busy slot and skips it. */
+  machineCap?: MachineRunCap;
+}
+
 export async function commitSlotClaim(
   slotId: string,
   runId: string,
   generation: number,
   phase: 'preparing' | 'working',
   agent: 'working' | undefined,
-  opts: { takeoverLiveOwner?: boolean; reserveOnly?: boolean } | undefined,
+  opts: SlotClaimOptions | undefined,
   deps: {
     claimSlotStatusIf?: typeof claimSlotStatusIf;
     resetSlotIf?: typeof resetSlotIf;
@@ -734,11 +800,17 @@ export async function commitSlotClaim(
   let overwritten: Record<string, unknown> = {};
   // The owner a reservation was taken beside; the undo only restores beside it.
   let ownerBefore: unknown = null;
+  let capRefusal: string | null = null;
   const claim = await claimIf(
     slotId,
-    (slot) => {
+    (slot, slots) => {
       if (!slotClaimAllowed(slot, runId, generation, runLookup, Boolean(opts?.takeoverLiveOwner)))
         return false;
+      capRefusal =
+        opts?.machineCap && !reservation
+          ? machineRunCapRefusal(opts.machineCap, slotId, slots ?? [slot])
+          : null;
+      if (capRefusal) return false;
       overwritten = Object.fromEntries(Object.keys(fields).map((key) => [key, slot[key] ?? null]));
       ownerBefore = slot.current_run_id ?? null;
       // A retained delivery keeps this checkout and its stopped-server obligation.
@@ -755,6 +827,8 @@ export async function commitSlotClaim(
     fields,
   );
   if (!claim.claimed) {
+    // Selection waits for a capped machine; send the run back to it.
+    if (capRefusal) throw slotClaimRefusedError(slotId, capRefusal, true);
     let row = await readRow(slotId);
     if (row?.workspace_recovery && row.current_run_id === runId) {
       const released = await releaseRecoveryClaim(row);
@@ -1588,7 +1662,11 @@ async function findSlotAttempt(
       branchFleet.slots.filter((slot) => slot.project === run.project).map((slot) => slot.machine),
     ),
   ]);
-  const automaticLoads = automaticSlotLoads(pressureDecisions, undefined, automaticLoadPinned);
+  const automaticLoads = withMachineRunCaps(
+    branchFleet.slots,
+    automaticSlotLoads(pressureDecisions, undefined, automaticLoadPinned),
+    automaticLoadPinned,
+  );
   if (automaticLoads?.size) {
     inputs.hostLoadSelection = Object.fromEntries(automaticLoads);
     // Persist exclusions before waiting when every allowed node is overloaded.
@@ -1933,6 +2011,7 @@ async function findSlotAttempt(
       !eligibleFreeSlots.some(
         (slot) =>
           (compareSlotModelAvailability(slot, affinitySlot, selectionOptions) ||
+            compareDispatchPriority(slot, affinitySlot) ||
             compareSlotLoads(slot, affinitySlot, selectionOptions)) < 0,
       ) &&
       !validateSlotForDispatch(affinitySlot, fleet.slots, optionsFor(affinitySlot))

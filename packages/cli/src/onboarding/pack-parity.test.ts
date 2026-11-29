@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { cp, mkdir, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -400,4 +408,160 @@ test('doctor section stays fail-open for an unreadable legacy pack', async (t) =
   assert.equal(section.checks[0].ok, true);
   assert.equal(section.checks[0].warn, true);
   assert.match(section.checks[0].detail ?? '', /^project\.json unreadable: /);
+});
+
+test('a flow with several templates and no matching default fails doctor until a default exists', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-templates-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = (defaults: unknown[]) =>
+    JSON.stringify({ name: 'audio-farm', execution_templates: { sources: [], defaults } });
+  writePack(root, 'audio-farm', {
+    'project.json': project([]),
+    'templates/worker/dev.md': '# dev\n',
+    'templates/worker/dev-interactive.md': '# dev interactive\n',
+    'templates/worker/review.md': '# review\n',
+  });
+  const ambiguous = await packParitySection(root);
+  assert.deepEqual(ambiguous.reports[0]!.templateAmbiguities, [
+    { flow: 'dev', runMode: 'autonomous', templateIds: ['dev/default', 'dev/interactive'] },
+    { flow: 'dev', runMode: 'interactive', templateIds: ['dev/default', 'dev/interactive'] },
+  ]);
+  const failing = ambiguous.section.checks.filter((check) => !check.ok);
+  assert.equal(failing.length, 1);
+  assert.equal(failing[0]!.name, 'audio-farm execution templates');
+  assert.match(
+    failing[0]!.detail ?? '',
+    /^flow dev \(autonomous\) is ambiguous between dev\/default, dev\/interactive; /,
+  );
+  assert.match(failing[0]!.hint ?? '', /"when":\{"flow":"dev","runMode":"autonomous"\}/);
+
+  // A default for one run mode leaves the other ambiguous.
+  writeFileSync(
+    join(root, 'audio-farm/project.json'),
+    project([{ when: { flow: 'dev', runMode: 'autonomous' }, templateId: 'dev/default' }]),
+  );
+  assert.deepEqual(
+    (await packParitySection(root)).reports[0]!.templateAmbiguities.map((a) => a.runMode),
+    ['interactive'],
+  );
+
+  writeFileSync(
+    join(root, 'audio-farm/project.json'),
+    project([{ when: { flow: 'dev' }, templateId: 'dev/default' }]),
+  );
+  const resolved = await packParitySection(root);
+  assert.deepEqual(resolved.reports[0]!.templateAmbiguities, []);
+  assert.equal(
+    resolved.section.checks.every((check) => check.ok),
+    true,
+  );
+});
+
+test('template-folder packs and the farmslot-farm catalog have no ambiguous flow', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-folder-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // Without execution_templates the gateway picks the flow's default file.
+  const folder = writePack(root, 'folder-farm', {
+    'project.json': JSON.stringify({ name: 'folder-farm' }),
+    'templates/worker/dev.md': '# dev\n',
+    'templates/worker/dev-interactive.md': '# dev interactive\n',
+  });
+  assert.deepEqual(evaluatePackParity(folder, 'folder-farm').templateAmbiguities, []);
+  assert.deepEqual(
+    evaluatePackParity(join(PROJECTS_DIR, 'farmslot-farm'), 'farmslot-farm').templateAmbiguities,
+    [],
+  );
+});
+
+test('a source-bound pack resolves its configured template sources through the verified copy', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-bound-templates-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const tree = join(root, 'source-tree');
+  // The competing template lives in another entry of the same source, as dispatch resolves it.
+  writePack(tree, 'bound-farm', {
+    'project.json': JSON.stringify({
+      name: 'bound-farm',
+      execution_templates: {
+        sources: [{ id: 'shared', kind: 'package', root: { sourceId: 'packs', entry: 'shared' } }],
+        defaults: [],
+      },
+    }),
+    'templates/worker/dev.md': '# dev\n',
+  });
+  writePack(tree, 'shared', { 'dev/shared.md': '# shared dev\n' });
+  const { stateRoot, volume } = await materializePacks(root, ['bound-farm'], tree);
+  const configFile = join(root, 'sources.json');
+  writeFileSync(configFile, sourcesJson(1, ['bound-farm']));
+
+  const { section, reports } = await packParitySection(join(root, 'no-projects'), {
+    configFile,
+    stateRoot,
+    volume,
+  });
+  assert.deepEqual(reports[0]!.unavailableTemplateSources, []);
+  assert.deepEqual(
+    reports[0]!.templateAmbiguities.map((a) => [a.flow, a.runMode, a.templateIds]),
+    [
+      ['dev', 'autonomous', ['dev/default', 'dev/shared']],
+      ['dev', 'interactive', ['dev/default', 'dev/shared']],
+    ],
+  );
+  assert.equal(section.checks.find((c) => c.name === 'bound-farm execution templates')?.ok, false);
+
+  // Read as a plain directory, the source-rooted entry has no verified binding and says so.
+  const local = evaluatePackParity(join(tree, 'bound-farm'), 'bound-farm');
+  assert.deepEqual(local.templateAmbiguities, []);
+  assert.deepEqual(local.unavailableTemplateSources, [{ id: 'shared', reason: 'invalid-root' }]);
+  const projects = join(root, 'projects');
+  writePack(projects, 'bound-farm', {
+    'project.json': readFileSync(join(tree, 'bound-farm/project.json'), 'utf8'),
+  });
+  const warned = (await packParitySection(projects)).section.checks.find(
+    (c) => c.name === 'bound-farm execution template sources',
+  );
+  assert.equal(warned?.warn, true);
+  assert.match(warned?.detail ?? '', /not evaluated for ambiguity: shared \(invalid-root\)/);
+});
+
+test('a broken bound template source is reported and the rest of the catalog is still evaluated', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pack-parity-broken-source-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const tree = join(root, 'source-tree');
+  writePack(tree, 'bound-farm', {
+    'project.json': JSON.stringify({
+      name: 'bound-farm',
+      execution_templates: {
+        // The entry does not exist in the verified copy: binding it throws.
+        sources: [{ id: 'gone', kind: 'package', root: { sourceId: 'packs', entry: 'removed' } }],
+        defaults: [],
+      },
+    }),
+    'templates/worker/dev.md': '# dev\n',
+    'templates/worker/dev-interactive.md': '# dev interactive\n',
+  });
+  const { stateRoot, volume } = await materializePacks(root, ['bound-farm'], tree);
+  const configFile = join(root, 'sources.json');
+  writeFileSync(configFile, sourcesJson(1, ['bound-farm']));
+
+  const { section, reports } = await packParitySection(join(root, 'no-projects'), {
+    configFile,
+    stateRoot,
+    volume,
+  });
+  const [report] = reports;
+  assert.equal(report?.unavailableTemplateSources.length, 1);
+  assert.equal(report?.unavailableTemplateSources[0]?.id, 'gone');
+  assert.ok(report?.unavailableTemplateSources[0]?.error);
+  assert.deepEqual(
+    report?.templateAmbiguities.map((a) => [a.runMode, a.templateIds]),
+    [
+      ['autonomous', ['dev/default', 'dev/interactive']],
+      ['interactive', ['dev/default', 'dev/interactive']],
+    ],
+  );
+  assert.equal(section.checks.find((c) => c.name === 'bound-farm execution templates')?.ok, false);
+  assert.match(
+    section.checks.find((c) => c.name === 'bound-farm execution template sources')?.detail ?? '',
+    /not evaluated for ambiguity: gone \(invalid-root: /,
+  );
 });

@@ -466,6 +466,54 @@ export function branchContainsJiraKey(branch: string, jiraKey: string): boolean 
   return new RegExp(`(^|[^a-z0-9])${escapeRegExp(ticketSlug)}($|[^a-z0-9])`, 'i').test(branch);
 }
 
+/** Lower machine dispatch priority fills first; a machine without one ranks as 0. */
+export function compareDispatchPriority(
+  a: Pick<SlotStatus, 'machineDispatch'>,
+  b: Pick<SlotStatus, 'machineDispatch'>,
+): number {
+  return (a.machineDispatch?.dispatchPriority ?? 0) - (b.machineDispatch?.dispatchPriority ?? 0);
+}
+
+/**
+ * Add each machine whose busy slots reach its `maxConcurrentRuns` to the automatic
+ * load exclusions, so a capped machine is skipped, waited for and exempted for pins
+ * exactly like a node under CPU load. `slots` must be the whole fleet: the cap counts
+ * busy slots of every project on the machine.
+ */
+export function withMachineRunCaps(
+  slots: readonly SlotStatus[],
+  loads: ReadonlyMap<string, AutomaticSlotLoad> | undefined,
+  pinned: boolean,
+): ReadonlyMap<string, AutomaticSlotLoad> | undefined {
+  const busy = new Map<string, number>();
+  const caps = new Map<string, number>();
+  for (const slot of slots) {
+    const cap = slot.machineDispatch?.maxConcurrentRuns;
+    if (cap === undefined) continue;
+    caps.set(slot.machine, cap);
+    if (slot.lifecycle === SLOT_LIFECYCLE.busy)
+      busy.set(slot.machine, (busy.get(slot.machine) ?? 0) + 1);
+  }
+  const capped = [...caps].filter(([machine, cap]) => (busy.get(machine) ?? 0) >= cap);
+  if (capped.length === 0) return loads;
+  const merged = new Map(loads);
+  for (const [machine, cap] of capped) {
+    const load = loads?.get(machine);
+    merged.set(machine, {
+      cpuIdlePercent: load?.cpuIdlePercent ?? null,
+      sampledAt: load?.sampledAt ?? null,
+      threshold: load?.threshold ?? 0,
+      skipped: !pinned,
+      reason: `Machine ${machine} runs ${busy.get(machine)} of max_concurrent_runs ${cap}${
+        pinned
+          ? '; explicitly pinned slot, dispatch continues'
+          : '; skipped for automatic selection'
+      }.`,
+    });
+  }
+  return merged;
+}
+
 /** Preserve red-headroom priority, then prefer higher fresh CPU idle; scores settle ties. */
 export function compareSlotLoads(
   a: Pick<SlotStatus, 'machine' | 'hostLoad'>,
@@ -564,16 +612,18 @@ export function findBestSlot(
       const after = slotSelectionOptionsFor(b, options)!;
       return (
         compareSlotModelAvailability(a, b, options) ||
+        compareDispatchPriority(a, b) ||
         compareSlotLoads(a, b, options) ||
         slotScore(a, before.targetBranch ?? undefined, before) -
           slotScore(b, after.targetBranch ?? undefined, after)
       );
     });
   if (candidates.length === 0) return null;
-  // Prefer live CDP only when model availability and node load match.
+  // Prefer live CDP only when model availability, machine priority and node load match.
   const cdpCandidates = candidates.filter(
     (s) =>
       compareSlotModelAvailability(s, candidates[0], options) === 0 &&
+      compareDispatchPriority(s, candidates[0]) === 0 &&
       compareSlotLoads(s, candidates[0], options) === 0 &&
       isCdpLive(s.health.cdp),
   );

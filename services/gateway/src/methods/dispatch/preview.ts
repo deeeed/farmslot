@@ -89,6 +89,7 @@ import {
   automaticSlotLoadWait,
   AutomaticSlotLoadWaitError,
   companionResourceBlocker,
+  compareDispatchPriority,
   compareSlotLoads,
   compareSlotModelAvailability,
   findBestSlot,
@@ -107,6 +108,7 @@ import {
   slotSelectionOptionsFor,
   type SlotSelectionPlans,
   validateSlotForDispatch,
+  withMachineRunCaps,
 } from './slot-scoring.js';
 import { resolveDispatchTargetBranch } from './target-branch.js';
 import { normalizeTicketRef, resolvePrBoundTicketRef } from './ticket-ref.js';
@@ -244,7 +246,10 @@ export function findAffinitySlot(
         );
       })
       .sort(
-        (a, b) => compareSlotModelAvailability(a, b, options) || compareSlotLoads(a, b, options),
+        (a, b) =>
+          compareSlotModelAvailability(a, b, options) ||
+          compareDispatchPriority(a, b) ||
+          compareSlotLoads(a, b, options),
       )[0] ?? null
   );
 }
@@ -1429,9 +1434,13 @@ export function resolveDispatchPreviewFromFleet(
     projectConfigs,
     pressureRejectedMachines,
     pinnedSlotSelection,
-    ...(pressureDecisions
-      ? { automaticLoads: automaticSlotLoads(pressureDecisions, undefined, pinnedSlotSelection) }
-      : {}),
+    automaticLoads: withMachineRunCaps(
+      slots,
+      pressureDecisions
+        ? automaticSlotLoads(pressureDecisions, undefined, pinnedSlotSelection)
+        : undefined,
+      pinnedSlotSelection,
+    ),
     parkPreservedSlotIds: options?.parkPreservedSlotIds,
     plans: options?.plans,
   };
@@ -1496,6 +1505,7 @@ export function resolveDispatchPreviewFromFleet(
         !pressureRejectedMachines.has(affinitySlot.machine) &&
         (!best ||
           (compareSlotModelAvailability(affinitySlot, best, selectionOptions) ||
+            compareDispatchPriority(affinitySlot, best) ||
             compareSlotLoads(affinitySlot, best, selectionOptions)) <= 0) &&
         !validateSlotForDispatch(
           affinitySlot,
