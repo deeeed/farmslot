@@ -59,7 +59,8 @@ const checklistOrder = createRequire(import.meta.url)(
   path.join(repoRoot, 'packages/agent-runtime/scripts/checklist-order.cjs'),
 );
 for (const [rel, steps] of [
-  ['projects/farmslot-farm/templates/worker/dev.md', [6, 7, 9, 11, 12, 13, 14, 15, 19]],
+  ['projects/farmslot-farm/templates/worker/dev.md', [6, 7, 9, 13, 14, 15, 16, 17, 18]],
+  ['projects/farmslot-farm/templates/worker/review-fix.md', [7]],
   ['projects/farmslot-farm/templates/worker/fix-bug.md', [9, 10, 18]],
   ['projects/farmslot-farm/templates/worker/review-pr.md', [10, 11, 12, 13, 14, 15, 16, 18, 19]],
   ['templates/worker/ci-fix.md', [8]],

@@ -57,7 +57,7 @@ fixture when the claim is that the gateway _derives_ the value; asserting a call
 claim is its side effect. Endpoint/assertion table: `{{recipe_quality_path}}`.
 
 Skip Phase 2 only when no manifest action reaches the change through **any** endpoint above; state
-the limitation and replacement validation here, then skip the recipe steps (6, 7, 11-15 and 19) with
+the limitation and replacement validation here, then skip the recipe steps (6, 7, 13-17 and 18) with
 `{{TASK_DIR}}/mark N --skip "<why>"`.
 
 - [ ] **6. Write `{{TASK_DIR}}/artifacts/recipe.json`** [OPTIONAL: no manifest action reaches the change] — cover all acceptance criteria using manifest actions from `{{recipe_manifest_path}}`. The document must include the required `$schema: "https://farmslot.io/schemas/recipe-v1.schema.json"`, `description`, and `workflow`. For modifications, the recipe should fail on current code before your fix.
@@ -77,12 +77,29 @@ the limitation and replacement validation here, then skip the recipe steps (6, 7
 ### Phase 3: Implement
 
 - [ ] **8. Implement** — types in `packages/protocol`, gateway logic in `services/gateway`, UI in `apps/command-center/ui`.
+      Run only the files you touched: `node scripts/quality/run-tsx-tests.mjs --cwd <package> --tsconfig tsconfig.json <file>...`; step 12 runs `ci:local`.
+      Never run the unsharded `yarn workspace @farmslot/gateway test` locally: it outlives the idle timeout on farm hosts, and PR CI runs it in 9 shards.
+      After editing `packages/protocol` or `packages/agent-runtime`, rebuild its `dist/` (`yarn workspace @farmslot/protocol build` or `yarn workspace @farmslot/agent-runtime build`) before testing a package that imports it.
 - [ ] **9. Unit tests** [OPTIONAL: the change adds no gateway logic] — add `node:test` coverage for new gateway logic.
 
-### Phase 4: Validate
+### Phase 4: Self-review (before validation)
 
-- [ ] **10. Changed-file CI** [DETERMINISTIC: ci.local_check] - call `{{TASK_DIR}}/mark 10`. The engine runs the frozen command and records its receipt. Read the retained failure log and fix failures, then repeat this mark. Do not select or launch tests, builds, lint or validation scripts yourself.
-- [ ] **11. Recipe regression (fast)** [OPTIONAL: no manifest action reaches the change] — must exit 0 after the fix (no video):
+Review here, while a finding is cheap to fix; steps 12-17 then validate and prove the reviewed code.
+
+- [ ] **10. Self-review** — read the diff against `{{review_quality_path}}` antipatterns (no inline protocol duplication or comment noise) and write `{{TASK_DIR}}/artifacts/review.md` with the `## Diff scope` table TASK.md describes. Fix each finding before step 11.
+- [ ] **11. Domain review** — register the Farmslot domain review skill as this step's child and work its rows into `artifacts/review.md`:
+  ```bash
+  cd {{REPO}}
+  {{TASK_DIR}}/mark sub start fs-review --step 11 --from .agents/skills/fs-review-pr/SKILL.md
+  {{TASK_DIR}}/mark sub fs-review 1-12   # rows as you finish them: n or 2,4-6
+  {{TASK_DIR}}/mark sub fs-review complete --mark-last --report artifacts/review.md
+  ```
+  `complete --mark-last` ticks the last row and this step. Fix every BLOCKER first.
+
+### Phase 5: Validate
+
+- [ ] **12. Changed-file CI** [DETERMINISTIC: ci.local_check] - call `{{TASK_DIR}}/mark 12`. The engine runs the frozen command and records its receipt. Read the retained failure log and fix failures, then repeat this mark. Do not select or launch tests, builds, lint or validation scripts yourself.
+- [ ] **13. Recipe regression (fast)** [OPTIONAL: no manifest action reaches the change] — must exit 0 after the fix (no video):
   ```bash
   cd {{REPO}}
   bash {{recipe_validate_wrapper}} \
@@ -95,11 +112,11 @@ the limitation and replacement validation here, then skip the recipe steps (6, 7
     --slot-id {{SLOT}}
   ```
 
-### Phase 5: PR-grade recipe evidence
+### Phase 6: PR-grade recipe evidence
 
-Steps 12 and 13 apply only when step 1 listed a UI/device surface (Command Center UI or Companion device ACs): for a `gateway-cli`-only run, skip each with `{{TASK_DIR}}/mark N --skip "<why>"`. Steps 14 and 15 apply to every run with a recipe, and step 16 to every run. For `command-center`, keep the CDP video path below. For `companion-device`, capture real device/sim screenshots (not catalog-only HTML) into `artifacts/` and list them in `evidence-manifest.json`.
+Steps 14 and 15 apply only when step 1 listed a UI/device surface (Command Center UI or Companion device ACs): for a `gateway-cli`-only run, skip each with `{{TASK_DIR}}/mark N --skip "<why>"`. Steps 16 and 17 apply to every run with a recipe. For `command-center`, keep the CDP video path below. For `companion-device`, capture real device/sim screenshots (not catalog-only HTML) into `artifacts/` and list them in `evidence-manifest.json`.
 
-- [ ] **12. Proof run with video** [OPTIONAL: step 1 listed no UI or device surface, or no manifest action reaches the change] — slow playback + full-run MP4 for publication:
+- [ ] **14. Proof run with video** [OPTIONAL: step 1 listed no UI or device surface, or no manifest action reaches the change] — slow playback + full-run MP4 for publication:
   ```bash
   cd {{REPO}}
   bash {{recipe_validate_wrapper}} \
@@ -115,26 +132,24 @@ Steps 12 and 13 apply only when step 1 listed a UI/device surface (Command Cente
     --task-dir {{TASK_DIR}}
   ```
   The engine writes the selected attempt's `evidence-manifest.json`; no evidence sync step is needed.
-- [ ] **13. Validate screenshots (HARD GATE)** [OPTIONAL: step 1 listed no UI or device surface, or no manifest action reaches the change] — Read each screenshot referenced by `evidence-manifest.json` via the Read tool. The claimed UI must be visible — not off-screen, wrong route, or generic shell. Re-run step 12 if not.
-- [ ] **14. Check the selected attempt’s `evidence-manifest.json`** (the attempt named in `artifacts/latest-valid-recipe-run.json`; completion refuses attempts nothing selects) [OPTIONAL: no manifest action reaches the change] — the engine generated the retained paths, including screenshots and video for a UI/device run. Keep those original paths. Use an optional task-root declaration only for external captures or comparison labels.
-- [ ] **15. Recipe coverage** [OPTIONAL: no manifest action reaches the change] — `recipe-coverage.md` (gateway computes recipe-quality). Visual ACs cannot be `pass` without screenshot/video proof.
-- [ ] **16. Artifact contract**:
-  ```bash
-  node {{farmslot_dir}}/scripts/quality/check-task-artifact-contract.mjs {{TASK_DIR}} --require-recipe-coverage-if-recipe
-  ```
+- [ ] **15. Validate screenshots (HARD GATE)** [OPTIONAL: step 1 listed no UI or device surface, or no manifest action reaches the change] — Read each screenshot referenced by `evidence-manifest.json` via the Read tool. The claimed UI must be visible — not off-screen, wrong route, or generic shell. Re-run step 14 if not.
+- [ ] **16. Check the selected attempt’s `evidence-manifest.json`** (the attempt named in `artifacts/latest-valid-recipe-run.json`; completion refuses attempts nothing selects) [OPTIONAL: no manifest action reaches the change] — the engine generated the retained paths, including screenshots and video for a UI/device run. Keep those original paths. Use an optional task-root declaration only for external captures or comparison labels.
+- [ ] **17. Recipe coverage** [OPTIONAL: no manifest action reaches the change] — `recipe-coverage.md` (gateway computes recipe-quality). Visual ACs cannot be `pass` without screenshot/video proof.
 
-### Phase 6: Report + package
+### Phase 7: Report + package
 
-- [ ] **17. Review** — read the diff against `{{review_quality_path}}` antipatterns; no inline protocol duplication or comment noise.
-- [ ] **18. Blast radius** — for each thing you changed, list every caller, other reader/writer of the
-      same state, schema/doc describing it, and its tests; verify each. If one site had the bug, fix its
-      siblings in the same pass rather than waiting for review to find them.
-- [ ] **19. Extend + re-run the recipe for anything you changed since Phase 2** [OPTIONAL: no manifest action reaches the change] — every review or review fix
+- [ ] **18. Extend + re-run the recipe for anything you changed since Phase 2** [OPTIONAL: no manifest action reaches the change] — every review or review fix
       needs a node proving its claim, then a full re-run. Act on the result: failing node means fix the code, or fix an
       assertion that over-claims. Prove each new node can fail before trusting it. Unit tests do not cover wiring.
-- [ ] **20. Commit** — atomic commit(s) following Conventional Commits.
-- [ ] **21. Write `{{TASK_DIR}}/artifacts/pr-description.md`** — include root cause, fix summary, test results, and retained evidence paths from `evidence-manifest.json`. Include `## **Screenshots/Recordings**` placeholder (`_Evidence will be added after upload._`); gateway replaces from `evidence-manifest.json`. Append `## **Validation Recipe**` with `recipe.json` in a `<details>` block when present.
-- [ ] **22. Write `{{TASK_DIR}}/artifacts/learnings.md`** — required packaged evidence for family retrospective and improvement. Write it in Learnings v1: first line `# Learnings v1`, then `- None` when there is none, or one entry per failure in this run that is likely to recur: `- <kind>: <one-line lesson>` with two-space-indented fields. Kinds: `add`, `edit` or `retire` for a review rule (`evidence: <repo> <path>:<line>`; `family: <file>.md#<section>`, or `examined: <file>.md#<section>, ...` for an add; `confirmation: run <other run id> <path>:<line>`, `fix <owner/repo#n>` or `none`, where this run's own report or review is `none`), `recipe-broken` or `recipe-missing` for a recipe, `workflow` for a template, tool or setup step. `./mark` prints the full format and warns on a malformed file.
+- [ ] **19. Commit** — atomic commit(s) following Conventional Commits.
+- [ ] **20. Write `{{TASK_DIR}}/artifacts/pr-description.md`** — include root cause, fix summary, test results, and retained evidence paths from `evidence-manifest.json`. Include `## **Screenshots/Recordings**` placeholder (`_Evidence will be added after upload._`); gateway replaces from `evidence-manifest.json`. Append `## **Validation Recipe**` with `recipe.json` in a `<details>` block when present.
+- [ ] **21. Write `{{TASK_DIR}}/artifacts/learnings.md`** — required packaged evidence for family retrospective and improvement. Write it in Learnings v1: first line `# Learnings v1`, then `- None` when there is none, or one entry per failure in this run that is likely to recur: `- <kind>: <one-line lesson>` with two-space-indented fields. Kinds: `add`, `edit` or `retire` for a review rule (`evidence: <repo> <path>:<line>`; `family: <file>.md#<section>`, or `examined: <file>.md#<section>, ...` for an add; `confirmation: run <other run id> <path>:<line>`, `fix <owner/repo#n>` or `none`, where this run's own report or review is `none`), `recipe-broken` or `recipe-missing` for a recipe, `workflow` for a template, tool or setup step. `./mark` prints the full format and warns on a malformed file.
+- [ ] **22. Artifact contract** — the pinned checker against the frozen contract, so the skips it declares pass:
+  ```bash
+  cd {{REPO}}
+  {{ARTIFACT_CHECK_CMD}} "{{TASK_DIR}}" --contract "{{TASK_DIR}}/inputs/worker-terminal-contract.json" --terminal complete --require-recipe-coverage-if-recipe --require-acceptance-status
+  ```
+  Fix every failure, then re-run it.
 - [ ] **23. Signal completion**:
   ```bash
   {{TASK_DIR}}/mark complete --mark-last

@@ -175,9 +175,13 @@
     "fixtures_dir": "test-data"
   },
   "review": {
-    "enabled": false,
-    "max_retries": 3,
-    "review_timeout_min": 75
+    "enabled": true,
+    "runner": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "high",
+    "mode": "cold",
+    "max_retries": 2,
+    "review_timeout_min": 60
   },
   "ci": {
     "enabled": true,
