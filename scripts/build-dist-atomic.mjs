@@ -353,7 +353,12 @@ function tryReclaimStaleLock(dir, lock) {
       })();
   if (!stillSameDeadLock) {
     try {
-      fs.renameSync(reclaimed, lock);
+      if (fs.lstatSync(reclaimed).isDirectory()) {
+        fs.renameSync(reclaimed, lock);
+      } else {
+        fs.linkSync(reclaimed, lock);
+        fs.rmSync(reclaimed, { force: true });
+      }
     } catch {
       // Lock path already re-acquired; leave reclaimed untouched.
     }
