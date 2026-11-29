@@ -6,6 +6,13 @@ All notable changes to `@farmslot/gateway` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.39.15 - 2026-11-29
+
+- Publication gate: a package that inherits an empty evidence selection, or enters the gate with no prior package, now selects its proof captures by default, so approval is no longer blocked with "visual evidence is required but none is selected". An evidence selection the operator sends is kept as sent. An operator's empty selection stays empty when the package is rebuilt (the gate's automatic refresh, a review rebuild including a restart replay of a pending review) and when new captures arrive; new captures still join a non-empty selection.
+- `eval.trial.start` accepts `skillsSourceOverride` and `skillsRef`. They are validated like `run.create` before the trial reads its experiment, then resolved once. The resolved snapshot selects the candidate template, goes into the trial's template provenance (including the task's provenance and the finalized package, for project-owned and uploaded templates too) and is passed to run creation. The snapshot's digest and ref are part of the strategy fingerprint, so changed Skills content gets its own trial and run. Proof trials refuse a Skills override.
+- Antigravity native worker and reviewer sessions now produce usage receipts from the bound host journal, scoped to the run's task leases, instead of reporting no accounting provider.
+- An unmounted run-bundle archive volume no longer blocks runs: captures, review, completion and `run.get` use the local hot spool, archived runs stay readable with an offline notice, settled bundles archive at run end, hourly and on remount, and `farmslot doctor` reports the spool.
+
 ## 0.39.14 - 2026-11-28
 
 - Register Antigravity as a native-only ACP runner with live `agy models` catalog discovery (display names and strict account model validation), structured account status probing, and automatic native transport selection on dispatch.

@@ -1,1 +1,0 @@
-- Resolve Recipe v1 artifact package roots deterministically from `latest-valid-recipe-run.json` or the shallowest complete triad (`summary.json`, `trace.json`, `artifact-manifest.json`), preventing nested `summary.json` files from breaking package validation.

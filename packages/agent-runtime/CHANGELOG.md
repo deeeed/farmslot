@@ -4,6 +4,20 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.51.4 - 2026-11-29
+
+- Add the Antigravity ACP native adapter, structured account probe (`session/list`), model confirmation, and workspace trust configuration for workers and Copilot sessions.
+- Accept Cursor account status responses that report authentication and email at the top level.
+- Fail fast in `check-task-artifact-contract.mjs` when selected recipe `product-provenance.json` records a `git_ref`/`sourceSha` that does not match `HEAD` without an explicit no-rerun decision, or when `pr-description.md` cites deterministic check counts that contradict the selected deterministic-check receipt log.
+- Classify unauthenticated native runner startup/exit errors as `NativeRunnerAuthError` (`RUNNER_AUTH_REQUIRED`) with runner-registry login commands and persist startup error messages on session snapshots.
+- Propagate portable `skillsSourceOverride` provenance from `templateProvenance` onto `executionTemplate` in `taskInit`.
+- Freeze optional `debriefPromptFile` (fail-closed relative `.md`) and `debriefAskOnClean` frontmatter fields on execution-template snapshots.
+- ACP sessions journal each turn's reported token usage and the latest context-window reading on `turn.completed`; the Antigravity tool-usage adapter splits those tokens and their Gemini reference cost per checklist step.
+- Keep native session reads bounded as the command journal grows.
+- Verifying a task's execution receipt refuses with `TASK_PIN_RELEASED` (exit 5) when run retention released its pin, naming the pin and the run when known, instead of a bare missing-file error; the task never falls back to other tooling (ADR-039 Amendment 12).
+- Task init passes its attempt id to the receipt re-verify, so a replayed task whose pin was released names its run.
+- Format check-task-artifact-contract script and tests with Prettier.
+
 ## 0.51.3 - 2026-11-27
 
 - `mark` and `check-task-artifact-contract.mjs` warn on a learnings v1 file's issues (`LEARNINGS_V1_WARN`, with the format to fix it against) at every step mark and at completion, and never fail on them. New `scripts/learnings-check.mjs`.

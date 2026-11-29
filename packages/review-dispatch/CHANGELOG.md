@@ -4,6 +4,10 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.26.3 - 2026-11-29
+
+- Add Antigravity to the shared runner dispatch catalog and preserve server-declared model display labels in native runner catalogs.
+
 ## 0.26.2 - 2026-11-25
 
 - `runChecklistProgressView` and `runChecklistProgressSummary` accept a task progress summary without steps, and label it with the gateway-named current step.

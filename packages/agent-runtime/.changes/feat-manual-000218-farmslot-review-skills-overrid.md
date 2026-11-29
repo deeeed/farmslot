@@ -1,1 +1,0 @@
-- Propagate portable `skillsSourceOverride` provenance from `templateProvenance` onto `executionTemplate` in `taskInit`.
