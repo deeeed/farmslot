@@ -431,6 +431,10 @@ interface CheckedFixture {
   override?: ResolvedFixtureOverride;
 }
 
+function isInvalidFixtureOverride(error: unknown): error is Error {
+  return error instanceof Error && 'code' in error && error.code === 'INVALID_FIXTURE_OVERRIDE';
+}
+
 export async function checkFixtureSteps(
   vars: SlotVars,
   projectVars: ProjectVars | undefined,
@@ -454,7 +458,17 @@ export async function checkFixtureSteps(
   const destinations = fixtureDestinations(templates, vars, projectVars, extraVars);
   const checked: CheckedFixture[] = [];
   for (const { entry: tpl, raw, expanded } of destinations) {
-    const override = await fixtureOverrideFor(vars, raw, expanded, projectVars.projectFixturesDir);
+    let override: ResolvedFixtureOverride | undefined;
+    try {
+      override = await fixtureOverrideFor(vars, raw, expanded, projectVars.projectFixturesDir);
+    } catch (error) {
+      // An override that resolves outside the pack is this slot's config error. It fails this
+      // fixture, as a missing override does, so it cannot abort the fleet check of every slot.
+      if (!isInvalidFixtureOverride(error)) throw error;
+      steps.push({ name: `fixture:${expanded}`, status: 'fail', detail: error.message });
+      mismatches++;
+      continue;
+    }
     if (tpl.src || override) checked.push({ tpl, dst: expanded, override });
   }
   const unmatched = unmatchedFixtureOverrides(vars, destinations);

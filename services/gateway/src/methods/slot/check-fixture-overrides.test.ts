@@ -2,7 +2,7 @@
 // slot-config lookup: a synced overridden slot hashes clean, a changed slot var or a missing
 // override file is reported, and the pack default never stands in for the override.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -201,4 +201,18 @@ test('an override on a pack without a fixtures block fails the check like sync',
       detail: 'Slot mme-2 fixture_overrides name no fixture destination: .agent/wallet.json',
     },
   ]);
+});
+
+test('an override that links out of the pack fails its fixture instead of the whole check', async () => {
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'check-fixture-outside-'));
+  after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(path.join(outside, 'secret.json'), '{}\n');
+  await symlink(path.join(outside, 'secret.json'), path.join(fixtures, 'runtime', 'escape.json'));
+  const vars = slotVars({
+    fixtureOverrides: { '.agent/wallet-fixture.json': 'runtime/escape.json' },
+  });
+  const [step] = await fixtureSteps(vars);
+  assert.equal(step.name, 'fixture:.agent/wallet-fixture.json');
+  assert.equal(step.status, 'fail');
+  assert.match(step.detail, /runtime\/escape\.json resolves outside /);
 });
