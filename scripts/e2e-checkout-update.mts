@@ -206,6 +206,7 @@ try {
     'settings ready',
   );
   cdp('fill', '-', '#gateway-url', gatewayUrl);
+  cdp('select', '-', '#auth-mode', 'token');
   cdp('fill', '-', '#secret', token);
   cdp('click', '-', '#connection-form button');
   await wait(

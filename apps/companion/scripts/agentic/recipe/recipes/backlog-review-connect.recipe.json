@@ -71,13 +71,7 @@
         "action": "ui.scroll",
         "direction": "down",
         "pixels": 300,
-        "intent": "Reveal the token authentication option above the keyboard.",
-        "next": "auth-token"
-      },
-      "auth-token": {
-        "action": "ui.press",
-        "test_id": "companion-native-auth-token",
-        "intent": "Use token authentication.",
+        "intent": "Reveal the sign-in field above the keyboard.",
         "next": "focus-secret"
       },
       "focus-secret": {

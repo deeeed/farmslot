@@ -59,6 +59,8 @@ import {
   profileIdForUrl,
   profileSecretStorageKey,
   readGatewayProfilePersonSession,
+  readGatewayProfileServiceSaveId,
+  restoreGatewayProfileLogin,
 } from '../lib/gateway-profiles';
 import { notifyRunCompleted, notifyViolation } from '../lib/notifications';
 import {
@@ -72,6 +74,181 @@ import { resetFarmState } from './reset-farm-state';
 const SIGNED_OUT_KEY = '@farmslot:signedOut';
 const GATEWAY_URL_KEY = '@farmslot:gatewayUrl';
 const GATEWAY_PROFILES_KEY = '@farmslot:gatewayProfiles';
+export const PENDING_PROFILE_SAVES_KEY = '@farmslot:pendingProfileSaves';
+let profileStorageMutationQueue: Promise<void> = Promise.resolve();
+
+interface PendingProfileSaveEntry {
+  profile: GatewayProfile;
+  loginKind: 'person' | 'token';
+  sessionId: string | null;
+  saveId: string | null;
+  previousSessionId: string | null;
+}
+
+function generateProfileSaveId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * Serializes profile-list reads, updates, AsyncStorage writes, and readbacks so overlapping
+ * pairing and manual profile saves never read the same stale list and overwrite each other.
+ */
+function serializeProfileStorageMutation<T>(work: () => Promise<T>): Promise<T> {
+  const next = profileStorageMutationQueue.then(work, work);
+  profileStorageMutationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+async function readPendingProfileSavesUnlocked(): Promise<Record<string, PendingProfileSaveEntry>> {
+  const raw = await AsyncStorage.getItem(PENDING_PROFILE_SAVES_KEY);
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, PendingProfileSaveEntry> = {};
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const entry = value as {
+        profile?: unknown;
+        loginKind?: unknown;
+        sessionId?: unknown;
+        saveId?: unknown;
+        previousSessionId?: unknown;
+      };
+      const sanitized = parseGatewayProfilesFromStorage(
+        JSON.stringify(entry.profile ? [entry.profile] : []),
+      )[0];
+      if (!sanitized || sanitized.id !== id) continue;
+      const sessionId =
+        typeof entry.sessionId === 'string' && entry.sessionId ? entry.sessionId : null;
+      const saveId = typeof entry.saveId === 'string' && entry.saveId ? entry.saveId : null;
+      const previousSessionId =
+        typeof entry.previousSessionId === 'string' && entry.previousSessionId
+          ? entry.previousSessionId
+          : null;
+      const loginKind =
+        entry.loginKind === 'token' || entry.loginKind === 'person'
+          ? entry.loginKind
+          : sessionId
+            ? 'person'
+            : 'token';
+      result[id] = { profile: sanitized, loginKind, sessionId, saveId, previousSessionId };
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+async function writePendingProfileSavesUnlocked(
+  entries: Record<string, PendingProfileSaveEntry>,
+): Promise<void> {
+  if (Object.keys(entries).length === 0) {
+    await AsyncStorage.removeItem(PENDING_PROFILE_SAVES_KEY);
+    return;
+  }
+  await AsyncStorage.setItem(PENDING_PROFILE_SAVES_KEY, JSON.stringify(entries));
+}
+
+async function recordPendingProfileSave(
+  profile: GatewayProfile,
+  loginKind: 'person' | 'token',
+  sessionId: string | null,
+  saveId: string,
+  previousSessionId: string | null,
+): Promise<void> {
+  const sanitized = sanitizeGatewayProfilesForStorage([profile])[0];
+  if (!sanitized) return;
+  await serializeProfileStorageMutation(async () => {
+    const entries = await readPendingProfileSavesUnlocked();
+    entries[sanitized.id] = {
+      profile: sanitized,
+      loginKind,
+      sessionId,
+      saveId,
+      previousSessionId,
+    };
+    await writePendingProfileSavesUnlocked(entries);
+  });
+}
+
+async function clearPendingProfileSaveUnlocked(profileId: string): Promise<void> {
+  const entries = await readPendingProfileSavesUnlocked();
+  if (!(profileId in entries)) return;
+  delete entries[profileId];
+  await writePendingProfileSavesUnlocked(entries);
+}
+
+async function clearPendingProfileSave(profileId: string): Promise<void> {
+  await serializeProfileStorageMutation(() => clearPendingProfileSaveUnlocked(profileId));
+}
+
+/**
+ * Reconciles any interrupted credential-backed profile save recorded before writing to SecureStore:
+ * - For person-session saves, verifies SecureStore holds the exact journaled `sessionId`.
+ * - For token saves, verifies SecureStore holds either the exact journaled `saveId` (service token)
+ *   or a newly minted person session distinct from `previousSessionId` (exchanged person token),
+ *   preventing a stale legacy or pre-existing SecureStore token from falsely replaying a crashed save.
+ * - Commits verified metadata updates (for both new and existing profiles) to AsyncStorage, then
+ *   clears the pending journal.
+ */
+export async function recoverPendingProfileSaves(): Promise<GatewayProfile[]> {
+  return serializeProfileStorageMutation(async () => {
+    const storedProfiles = await readSavedProfiles();
+    const pending = await readPendingProfileSavesUnlocked();
+    const pendingIds = Object.keys(pending);
+    if (pendingIds.length === 0) return storedProfiles;
+    const nextProfiles = [...storedProfiles];
+    let changed = false;
+    for (const profileId of pendingIds) {
+      const entry = pending[profileId];
+      const storedSession = await readGatewayProfilePersonSession(entry.profile);
+      let hasVerifiedCredential = false;
+      if (entry.loginKind === 'person') {
+        hasVerifiedCredential = Boolean(
+          storedSession &&
+          (entry.sessionId !== null
+            ? storedSession.session.id === entry.sessionId
+            : storedSession.session.id !== entry.previousSessionId),
+        );
+      } else {
+        const matchedNewPersonSession = Boolean(
+          storedSession && storedSession.session.id !== entry.previousSessionId,
+        );
+        const matchedServiceSaveId =
+          !matchedNewPersonSession &&
+          entry.saveId !== null &&
+          (await readGatewayProfileServiceSaveId(entry.profile)) === entry.saveId;
+        hasVerifiedCredential = matchedNewPersonSession || matchedServiceSaveId;
+      }
+      if (!hasVerifiedCredential) continue;
+      const existingIndex = nextProfiles.findIndex((candidate) => candidate.id === profileId);
+      if (existingIndex >= 0) {
+        const current = nextProfiles[existingIndex];
+        const merged = { ...current, ...entry.profile };
+        if (JSON.stringify(current) !== JSON.stringify(merged)) {
+          nextProfiles[existingIndex] = merged;
+          changed = true;
+        }
+      } else {
+        nextProfiles.push(entry.profile);
+        changed = true;
+      }
+    }
+    const finalProfiles = changed ? mergeGatewayProfiles(nextProfiles) : storedProfiles;
+    if (changed) {
+      await AsyncStorage.setItem(
+        GATEWAY_PROFILES_KEY,
+        JSON.stringify(sanitizeGatewayProfilesForStorage(finalProfiles)),
+      );
+    }
+    await AsyncStorage.removeItem(PENDING_PROFILE_SAVES_KEY);
+    return finalProfiles;
+  });
+}
 const ACTIVE_GATEWAY_PROFILE_KEY = '@farmslot:activeGatewayProfileId';
 const LIVENESS_PROBE_TIMEOUT_MS = 8_000;
 // Deleting a signed-in profile waits this long for its gateway before ending the login locally.
@@ -120,12 +297,15 @@ interface ConnectionStore {
     secret?: string,
     personSession?: PersonSessionAuth,
     verification?: GatewayAuthConnectResult,
-    options?: GatewayProfileLoginOptions,
+    options?: GatewayProfileLoginOptions & { onCommitted?: () => void },
   ) => Promise<void>;
   setProfileAuth: (
     profileId: string,
     authMode: GatewayProfileAuthMode,
     secret: string,
+    personSession?: PersonSessionAuth,
+    verification?: GatewayAuthConnectResult,
+    options?: GatewayProfileLoginOptions & { onCommitted?: () => void },
   ) => Promise<void>;
   /** A profile with a person login signs this device out of its gateway as part of the delete. */
   deleteProfile: (profileId: string) => Promise<ProfileDeleteResult>;
@@ -167,7 +347,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
     try {
       const signedOut = (await AsyncStorage.getItem(SIGNED_OUT_KEY)) === 'true';
       const saved = await AsyncStorage.getItem(GATEWAY_URL_KEY);
-      const savedProfiles = await readSavedProfiles();
+      const savedProfiles = await recoverPendingProfileSaves();
       const profiles = mergeGatewayProfiles(savedProfiles);
       const savedActiveProfileId = await AsyncStorage.getItem(ACTIVE_GATEWAY_PROFILE_KEY);
       const savedUrl = saved && !isLegacyPresetGatewayUrl(saved) ? saved : null;
@@ -354,7 +534,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
     secret?: string,
     personSession?: PersonSessionAuth,
     verification?: GatewayAuthConnectResult,
-    options: GatewayProfileLoginOptions = {},
+    options: GatewayProfileLoginOptions & { onCommitted?: () => void } = {},
   ) => {
     const normalizedProfile: GatewayProfile = {
       ...profile,
@@ -368,45 +548,149 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
           ? (profile.secretStorageKey ?? profileSecretStorageKey(profile.id))
           : undefined,
     };
-    const login = await prepareGatewayProfileLogin(
-      normalizedProfile,
-      secret,
-      personSession,
-      options,
+    const shouldJournalPendingSave = Boolean(
+      personSession || (secret?.trim() && normalizedProfile.authMode !== 'none'),
     );
-    if (personSession) {
-      const current = await readGatewayProfilePersonSession(normalizedProfile);
-      if (current && current.session.id !== personSession.session.id && !options.replacePersonLogin)
-        throw new Error('Sign out this device before replacing its person login.');
-      await login.credentials.sessionStorage.save(personSession);
-      const result =
-        verification ?? (await testGatewayConnection(normalizedProfile.url, login.credentials));
-      await login.commitVerifiedCredential(result);
-    } else if (secret?.trim() && normalizedProfile.authMode !== 'none') {
-      const result =
-        verification ?? (await testGatewayConnection(normalizedProfile.url, login.credentials));
-      await login.commitVerifiedCredential(result);
-    }
-    const profiles = mergeGatewayProfiles([
-      ...get().profiles.filter((candidate) => candidate.id !== normalizedProfile.id),
-      normalizedProfile,
-    ]);
-    await AsyncStorage.setItem(
-      GATEWAY_PROFILES_KEY,
-      JSON.stringify(sanitizeGatewayProfilesForStorage(profiles)),
-    );
-    const persistedProfiles = mergeGatewayProfiles(await readSavedProfiles());
-    if (!persistedProfiles.some((candidate) => candidate.id === normalizedProfile.id)) {
-      throw new Error(
-        `Gateway profile ${normalizedProfile.name} was not persisted. Check the profile URL and retry pairing.`,
+    const saveId = shouldJournalPendingSave ? generateProfileSaveId() : undefined;
+    let replaced: { value: string | null } | undefined;
+    const login = await prepareGatewayProfileLogin(normalizedProfile, secret, personSession, {
+      ...options,
+      ...(saveId ? { saveId } : {}),
+      onReplace: (previous) => {
+        if (!replaced) replaced = { value: previous };
+        options.onReplace?.(previous);
+      },
+    });
+    if (shouldJournalPendingSave && saveId) {
+      const previousSessionId =
+        (await readGatewayProfilePersonSession(normalizedProfile))?.session.id ?? null;
+      // Journal non-secret profile metadata + opaque saveId BEFORE writing any credential to
+      // SecureStore so startup recovery only replays a credential written by this exact save.
+      await recordPendingProfileSave(
+        normalizedProfile,
+        personSession ? 'person' : 'token',
+        personSession?.session.id ?? null,
+        saveId,
+        previousSessionId,
       );
     }
-    set({ profiles });
+    let committed = false;
+    let effectivePersonSession: PersonSessionAuth | undefined = personSession;
+    try {
+      if (personSession) {
+        const current = await readGatewayProfilePersonSession(normalizedProfile);
+        if (
+          current &&
+          current.session.id !== personSession.session.id &&
+          !options.replacePersonLogin
+        )
+          throw new Error('Sign out this device before replacing its person login.');
+        await login.credentials.sessionStorage.save(personSession);
+        const result =
+          verification ?? (await testGatewayConnection(normalizedProfile.url, login.credentials));
+        await login.commitVerifiedCredential(result);
+      } else if (secret?.trim() && normalizedProfile.authMode !== 'none') {
+        const result =
+          verification ?? (await testGatewayConnection(normalizedProfile.url, login.credentials));
+        await login.commitVerifiedCredential(result);
+      }
+      effectivePersonSession = personSession ?? login.committedPersonSession();
+      await serializeProfileStorageMutation(async () => {
+        const profiles = mergeGatewayProfiles([
+          ...get().profiles.filter((candidate) => candidate.id !== normalizedProfile.id),
+          normalizedProfile,
+        ]);
+        await AsyncStorage.setItem(
+          GATEWAY_PROFILES_KEY,
+          JSON.stringify(sanitizeGatewayProfilesForStorage(profiles)),
+        );
+        // Because all profile-list mutations are serialized through profileStorageMutationQueue,
+        // AsyncStorage.setItem is the durable commit point and no concurrent save can clobber it.
+        committed = true;
+        options.onCommitted?.();
+        set({ profiles });
+        const persistedProfiles = mergeGatewayProfiles(await readSavedProfiles());
+        if (!persistedProfiles.some((candidate) => candidate.id === normalizedProfile.id)) {
+          throw new Error(
+            `Gateway profile ${normalizedProfile.name} was not persisted. Check the profile URL and retry pairing.`,
+          );
+        }
+        if (shouldJournalPendingSave) {
+          try {
+            await clearPendingProfileSaveUnlocked(normalizedProfile.id);
+          } catch {
+            // The profile is already durably committed; init() will clear any stale journal entry.
+          }
+        }
+      });
+    } catch (error) {
+      if (!committed) {
+        const failures: unknown[] = [error];
+        if (replaced) {
+          try {
+            await restoreGatewayProfileLogin(normalizedProfile, replaced.value, {
+              personSessionId: effectivePersonSession?.session.id,
+              credential: secret,
+            });
+          } catch (restoreError) {
+            failures.push(restoreError);
+          }
+        }
+        // When saveProfile minted a person session from a raw person token during
+        // testGatewayConnection, the caller has no discard() handle for it, so revoke it here.
+        if (!personSession && effectivePersonSession) {
+          let held: PersonSessionAuth | null = effectivePersonSession;
+          try {
+            await signOutGatewayDevice(normalizedProfile.url, {
+              sessionStorage: {
+                load: async () => held,
+                save: async (value) => {
+                  held = value;
+                },
+              },
+              personSessionRequired: true,
+            });
+          } catch (revokeError) {
+            failures.push(revokeError);
+          }
+        }
+        if (shouldJournalPendingSave && failures.length === 1) {
+          try {
+            await clearPendingProfileSave(normalizedProfile.id);
+          } catch {
+            // Startup recovery ignores journal entries whose SecureStore session was rolled back.
+          }
+        }
+        if (failures.length > 1) {
+          const reason = error instanceof Error ? error.message : String(error);
+          const details = failures
+            .slice(1)
+            .map((cause) => (cause instanceof Error ? cause.message : String(cause)))
+            .join(' ');
+          throw new AggregateError(
+            failures,
+            `${reason} Failed sign-in cleanup could not complete: ${details}`,
+          );
+        }
+      }
+      throw error;
+    }
   },
 
-  setProfileAuth: async (profileId: string, authMode: GatewayProfileAuthMode, secret: string) => {
+  setProfileAuth: async (
+    profileId: string,
+    authMode: GatewayProfileAuthMode,
+    secret: string,
+    personSession?: PersonSessionAuth,
+    verification?: GatewayAuthConnectResult,
+    options?: GatewayProfileLoginOptions & { onCommitted?: () => void },
+  ) => {
     const profile = get().profiles.find((candidate) => candidate.id === profileId);
-    if (!profile) return;
+    if (!profile) {
+      throw new Error(
+        'The gateway profile was removed while signing in. Add the profile again before signing in.',
+      );
+    }
     const updated: GatewayProfile = {
       ...profile,
       authMode,
@@ -415,7 +699,8 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
           ? undefined
           : (profile.secretStorageKey ?? profileSecretStorageKey(profile.id)),
     };
-    await get().saveProfile(updated, secret);
+    await get().saveProfile(updated, secret, personSession, verification, options);
+    options?.onCommitted?.();
     await AsyncStorage.removeItem(SIGNED_OUT_KEY);
     set({ signedOut: false });
     if (profileId === get().activeProfileId) {
@@ -452,16 +737,19 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
       get().profiles,
       (credentials) => signOutGatewayDevice(profile.url, credentials, PROFILE_SIGN_OUT_TIMEOUTS),
     ));
-    const profiles = mergeGatewayProfiles(
-      get().profiles.filter((candidate) => candidate.id !== profileId),
-    );
-    await AsyncStorage.setItem(
-      GATEWAY_PROFILES_KEY,
-      JSON.stringify(sanitizeGatewayProfilesForStorage(profiles)),
-    );
+    const profiles = await serializeProfileStorageMutation(async () => {
+      const nextProfiles = mergeGatewayProfiles(
+        get().profiles.filter((candidate) => candidate.id !== profileId),
+      );
+      await AsyncStorage.setItem(
+        GATEWAY_PROFILES_KEY,
+        JSON.stringify(sanitizeGatewayProfilesForStorage(nextProfiles)),
+      );
+      set({ profiles: nextProfiles });
+      return nextProfiles;
+    });
     await forgetGatewayProfileSecret(profile);
     if (profileId !== get().activeProfileId) {
-      set({ profiles });
       return { deviceStillListed };
     }
     const state = get();
@@ -533,7 +821,10 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
         !preservedSecretKeys.has(profile.secretStorageKey ?? profileSecretStorageKey(profile.id)),
     );
     await Promise.all(removableProfiles.map((profile) => forgetGatewayProfileSecret(profile)));
-    await AsyncStorage.removeItem(GATEWAY_PROFILES_KEY);
+    await serializeProfileStorageMutation(async () => {
+      await AsyncStorage.removeItem(GATEWAY_PROFILES_KEY);
+      set({ profiles });
+    });
 
     const nextProfile = profiles[0] ?? null;
     const state = get();

@@ -93,14 +93,11 @@ export function profileSecretStorageKey(profileId: string): string {
 const PROFILE_LOGIN_FORMAT = 'farmslot.profile-login.v1';
 type StoredProfileLogin =
   | { kind: 'legacy'; raw: string | null }
-  | { kind: 'service'; gatewayUrl: string; credential: string }
+  | { kind: 'service'; gatewayUrl: string; credential: string; saveId?: string }
   | { kind: 'person'; gatewayUrl: string; auth: PersonSessionAuth | null };
 const profileWrites = new Map<string, Promise<void>>();
 
-async function storedLogin(profile: GatewayProfile): Promise<StoredProfileLogin> {
-  const raw = await SecureStore.getItemAsync(
-    profile.secretStorageKey ?? profileSecretStorageKey(profile.id),
-  );
+function parseStoredLogin(profile: GatewayProfile, raw: string | null): StoredProfileLogin {
   if (!raw) return { kind: 'legacy', raw: null };
   let value: unknown;
   try {
@@ -125,14 +122,31 @@ async function storedLogin(profile: GatewayProfile): Promise<StoredProfileLogin>
     value.kind === 'service' &&
     'credential' in value &&
     typeof value.credential === 'string'
-  )
-    return { kind: 'service', gatewayUrl: profile.url, credential: value.credential };
+  ) {
+    const saveId =
+      'saveId' in value && typeof value.saveId === 'string' && value.saveId
+        ? value.saveId
+        : undefined;
+    return {
+      kind: 'service',
+      gatewayUrl: profile.url,
+      credential: value.credential,
+      ...(saveId ? { saveId } : {}),
+    };
+  }
   if (!('kind' in value) || value.kind !== 'person' || !('auth' in value))
     throw new Error('Invalid saved login. Create a new profile to sign in.');
   const auth = value.auth === null ? null : parsePersonSessionAuth(value.auth);
   if (value.auth !== null && !auth)
     throw new Error('Invalid saved login. Create a new profile to sign in.');
   return { kind: 'person', gatewayUrl: profile.url, auth };
+}
+
+async function storedLogin(profile: GatewayProfile): Promise<StoredProfileLogin> {
+  const raw = await SecureStore.getItemAsync(
+    profile.secretStorageKey ?? profileSecretStorageKey(profile.id),
+  );
+  return parseStoredLogin(profile, raw);
 }
 
 function sameLogin(left: StoredProfileLogin, right: StoredProfileLogin): boolean {
@@ -173,13 +187,24 @@ export async function readGatewayProfileSecret(profile: GatewayProfile): Promise
   return profile.presetSecret && explicit !== 'true' ? profile.presetSecret : login.raw;
 }
 
+export async function readGatewayProfileServiceSaveId(
+  profile: GatewayProfile,
+): Promise<string | null> {
+  const login = await storedLogin(profile);
+  return login.kind === 'service' ? (login.saveId ?? null) : null;
+}
+
 export interface GatewayProfileLogin {
   credentials: InteractiveGatewayCredentials & { sessionStorage: PersonSessionStorage };
   commitVerifiedCredential(result: GatewayAuthConnectResult): Promise<void>;
+  /** Returns the person session persisted by commitVerifiedCredential (including token exchanges). */
+  committedPersonSession(): PersonSessionAuth | undefined;
 }
 
 export interface GatewayProfileLoginOptions {
   replacePersonLogin?: boolean;
+  /** Opaque non-secret save identifier stored atomically with service-token commits for crash recovery. */
+  saveId?: string;
   /** Receives the stored value each write replaces, read inside the profile's write queue. */
   onReplace?: (previous: string | null) => void;
 }
@@ -195,11 +220,20 @@ export async function restoreGatewayProfileLogin(
 ): Promise<void> {
   const key = profile.secretStorageKey ?? profileSecretStorageKey(profile.id);
   await serializeProfileWrite(key, async () => {
-    const current = await storedLogin(profile).catch(() => null);
+    // Let SecureStore read failures propagate so callers surface an incomplete rollback instead of
+    // silently revoking a session while leaving it stored in place of the previous login.
+    const raw = await SecureStore.getItemAsync(key);
+    let current: StoredProfileLogin;
+    try {
+      current = parseStoredLogin(profile, raw);
+    } catch {
+      // Another gateway URL or format already replaced this slot; leave it untouched.
+      return;
+    }
     const owned =
-      current?.kind === 'person'
+      current.kind === 'person'
         ? Boolean(owner.personSessionId) && current.auth?.session.id === owner.personSessionId
-        : current?.kind === 'service' && Boolean(owner.credential?.trim())
+        : current.kind === 'service' && Boolean(owner.credential?.trim())
           ? current.credential === owner.credential?.trim()
           : false;
     if (!owned) return;
@@ -232,6 +266,7 @@ export async function prepareGatewayProfileLogin(
         : await readGatewayProfileSecret(profile);
   let validating = explicit || Boolean(personSession);
   let pendingPerson: PersonSessionAuth | null | undefined;
+  let committedPerson: PersonSessionAuth | undefined;
   const persistPerson = async (value: PersonSessionAuth | null) =>
     serializeProfileWrite(key, async () => {
       const current = await storedLogin(profile);
@@ -279,6 +314,7 @@ export async function prepareGatewayProfileLogin(
         )
           throw new Error('The gateway did not verify this person sign-in.');
         await persistPerson(pendingPerson);
+        committedPerson = pendingPerson;
       } else if (explicit && result.authMode !== 'none') {
         if (result.principal?.subjectKind !== 'service' && result.principal?.subjectKind !== 'node')
           throw new Error(
@@ -287,7 +323,12 @@ export async function prepareGatewayProfileLogin(
         await serializeProfileWrite(key, async () => {
           if (!sameLogin(await storedLogin(profile), expected))
             throw new PersonSessionChangedError();
-          const next = { kind: 'service' as const, gatewayUrl: profile.url, credential: raw ?? '' };
+          const next = {
+            kind: 'service' as const,
+            gatewayUrl: profile.url,
+            credential: raw ?? '',
+            ...(options.saveId ? { saveId: options.saveId } : {}),
+          };
           options.onReplace?.(await SecureStore.getItemAsync(key));
           await SecureStore.setItemAsync(
             key,
@@ -299,6 +340,7 @@ export async function prepareGatewayProfileLogin(
       validating = false;
       pendingPerson = undefined;
     },
+    committedPersonSession: () => committedPerson,
   };
 }
 

@@ -1144,3 +1144,48 @@ test('profile setup finishes its previous credential write before retry or netwo
   await settle();
   assert.equal(client.connectionState, 'connected');
 });
+
+test('saved native sessions recover with backoff after a temporary AUTH_RATE_LIMITED', async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Socket });
+  const { GatewayClient } = await import('./gateway-client');
+  const grant = personGrant();
+  const client = new GatewayClient('ws://localhost:19777', {
+    sessionStorage: {
+      load: async () => ({ session: grant.session, refreshToken: grant.refreshToken }),
+      save: async () => {},
+    },
+    personSessionRequired: true,
+  });
+  t.after(() => {
+    client.disconnect();
+    if (original) Object.defineProperty(globalThis, 'WebSocket', original);
+    else Reflect.deleteProperty(globalThis, 'WebSocket');
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  client.connect();
+  const first = Socket.sockets.at(-1)!;
+  first.open();
+  await settle();
+  assert.equal(first.sent.at(-1)!.method, Methods.AUTH_SESSION_REFRESH);
+  first.failure(first.sent.at(-1)!.id, {
+    code: 'AUTH_RATE_LIMITED',
+    message: 'Too many sign-in attempts. Try again shortly.',
+  });
+  await settle();
+  assert.equal(client.connectionState, 'disconnected');
+  assert.equal(client.recoveryEnabled, true);
+  t.mock.timers.tick(1000);
+  await settle();
+  const retry = Socket.sockets.at(-1)!;
+  assert.notEqual(retry, first);
+  retry.open();
+  await settle();
+  assert.equal(retry.sent.at(-1)!.method, Methods.AUTH_SESSION_REFRESH);
+  retry.response(retry.sent.at(-1)!.id, personGrant());
+  await settle();
+  retry.response(retry.sent.at(-1)!.id, auth('person-owner', 'farm', 'person'));
+  await settle();
+  assert.equal(client.connectionState, 'connected');
+  assert.equal(client.authenticatedPrincipal?.id, 'person-owner');
+});

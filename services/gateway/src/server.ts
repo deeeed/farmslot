@@ -128,6 +128,7 @@ import {
   authenticateGatewayClient,
   GatewayAuthError,
   type GatewayAuthRuntime,
+  requestProtectsPassword,
   requireAuthenticatedSession,
   resolveRequestIp,
   sanitizeAuthFailureReason,
@@ -138,7 +139,7 @@ import {
   gatewayWorkspaceAccess,
   isNodeSubjectSession,
 } from './security/authorization.js';
-import type { CredentialStoreChange } from './security/credential-store.js';
+import { type CredentialStoreChange, gatewaySignInMethods } from './security/credential-store.js';
 import { nativeOwnerCanUseWorkers } from './security/native-owner.js';
 import { isGatewayOriginAllowed } from './security/origin.js';
 import { personSessionMethods, routePersonSessionMethod } from './security/person-sessions.js';
@@ -739,6 +740,7 @@ async function dispatchMessage(
         authRuntime,
         state,
         resolveRequestIp(req, authRuntime.store.env),
+        requestProtectsPassword(req, authRuntime.store.env),
       );
       sendResponse(state.ws, frame.id, true, result);
     } catch (error) {
@@ -814,6 +816,8 @@ async function dispatchMessage(
           result.reason === 'person_session_required'
             ? 'Sign in again using a current Farmslot client.'
             : `Gateway authentication failed: ${sanitizeAuthFailureReason(result.reason)}.${retry}`,
+        // Clients choose their sign-in field from this; it names no principal.
+        details: { signIn: gatewaySignInMethods(authRuntime.store.snapshot()) },
       });
       return;
     }

@@ -1,0 +1,1 @@
+- `auth.session.exchange` accepts `{ password, principalId? }` under the same rate limit, and `auth.connect` refusals carry a sign-in hint that names no principal.

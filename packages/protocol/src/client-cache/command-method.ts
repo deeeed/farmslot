@@ -14,6 +14,8 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.ASSESSMENT_FEEDBACK,
   Methods.ASSESSMENT_SUGGESTION_ANALYZE,
   Methods.ASSESSMENT_SUGGESTION_PREVIEW,
+  Methods.AUTH_SESSION_EXCHANGE,
+  Methods.AUTH_SESSION_REVOKE,
   Methods.BACKLOG_ARCHIVE,
   Methods.BACKLOG_AUTO_DISPATCH_TICK,
   Methods.BACKLOG_CREATE,
@@ -229,7 +231,7 @@ export const GATEWAY_READ_EXCEPTIONS = {
     Methods.SLOT_PREPARE_STATUS,
   ],
   /** These open the connection the cache reads through and read no farm state. */
-  connection: [Methods.GATEWAY_PING, Methods.AUTH_SESSION_REFRESH],
+  connection: [Methods.GATEWAY_PING, Methods.AUTH_CONNECT, Methods.AUTH_SESSION_REFRESH],
   /** The store holds no credentials, and stale authority data would mislead an administrator. */
   identityAdmin: [Methods.PRINCIPAL_LIST, Methods.CREDENTIAL_LIST, Methods.PAIRING_CANDIDATES],
 } as const satisfies Record<

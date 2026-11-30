@@ -26,18 +26,27 @@
         />
         <label for="auth-mode">Authentication</label>
         <select id="auth-mode" name="auth">
-          <option value="token">Token</option>
-          <option value="password">Password</option>
-          <option value="none">None</option>
+          <option value="none" selected>
+            Sign in in Command Center (password, pairing code, or none)
+          </option>
+          <option value="token">Service token</option>
         </select>
-        <label for="secret" id="secret-label">Token</label>
-        <input id="secret" name="secret" type="password" autocomplete="off" spellcheck="false" />
+        <label for="secret" id="secret-label" hidden>Service token</label>
+        <input
+          id="secret"
+          name="secret"
+          type="password"
+          autocomplete="off"
+          spellcheck="false"
+          hidden
+        />
         <label class="checkbox"
           ><input id="remember-me" type="checkbox" checked /> Remember me</label
         >
         <p class="hint">
-          Remembered credentials are encrypted using macOS Keychain. Uncheck to keep them only until
-          you quit. Use wss:// for remote gateways.
+          Passwords and pairing codes sign in through Command Center to create a remembered device
+          session encrypted with macOS Keychain; the password itself is never saved. Use wss:// for
+          remote gateways.
         </p>
         <p id="error" role="alert"></p>
         <button type="submit">Save and connect</button>

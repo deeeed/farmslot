@@ -665,7 +665,13 @@ step_pair() {
   fi
 
   if [ -n "$start_now" ]; then
-    FARMSLOT_WORKSPACE="$WORKSPACE" "$FARMSLOT_BIN" up
+    # When invoked via `curl ... | bash`, stdin is still the pipe; hand `farmslot up`
+    # the controlling terminal so first-run owner password setup can prompt interactively.
+    if [ ! -t 0 ] && tty_available; then
+      FARMSLOT_WORKSPACE="$WORKSPACE" "$FARMSLOT_BIN" up </dev/tty
+    else
+      FARMSLOT_WORKSPACE="$WORKSPACE" "$FARMSLOT_BIN" up
+    fi
   else
     echo "  Nothing started — run 'farmslot up' when ready (it opens the farmslot.io/cc dashboard connected to your gateway)."
     return

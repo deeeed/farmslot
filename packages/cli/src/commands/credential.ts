@@ -20,7 +20,7 @@ import type {
 
 import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
-import { exchangePerson, probeGatewayAuth } from '../gateway-auth.js';
+import { exchangePerson, probeGatewayAuth, verifyAndSavePersonExchange } from '../gateway-auth.js';
 import { loadProfiles, profileForUrl, saveProfiles } from '../gateway-profiles.js';
 
 export function registerCredentialCommands(program: Command): void {
@@ -367,23 +367,35 @@ export async function persistOwnerCredential(
   url: string,
   profileName: string | undefined,
   secret: string,
+  options: { save?: typeof saveProfiles } = {},
 ): Promise<string> {
+  const saveFn = options.save ?? saveProfiles;
   const profiles = loadProfiles();
   const matching = profileForUrl(url, profiles)?.name;
   const name = profileName ?? matching ?? uniqueProfileName(profiles.gateways, 'activated-gateway');
   const profile = { url, authMode: 'token' as const, secret };
   profiles.gateways[name] = profile;
-  const probe = await probeGatewayAuth(url, { token: secret });
-  if (probe.errorCode === 'AUTH_PERSON_SESSION_REQUIRED')
-    await exchangePerson(profile, profiles, { credential: secret });
-  else if (probe.state !== 'authenticated' || probe.principal?.subjectKind !== 'service')
-    throw new Error(
-      'The newly issued owner credential could not be verified. Sign in again before continuing.',
-    );
   if (!profiles.active || profiles.active === name || !profiles.gateways[profiles.active]) {
     profiles.active = name;
   }
-  saveProfiles(profiles);
+  const probe = await probeGatewayAuth(url, { token: secret });
+  if (probe.errorCode === 'AUTH_PERSON_SESSION_REQUIRED') {
+    const staged = await exchangePerson(profile, { credential: secret });
+    const verified = await verifyAndSavePersonExchange(profile, profiles, staged, {
+      save: saveFn,
+    });
+    if (verified.state !== 'authenticated') {
+      throw new Error(
+        'The newly issued owner credential could not be verified. Sign in again before continuing.',
+      );
+    }
+    return name;
+  }
+  if (probe.state !== 'authenticated' || probe.principal?.subjectKind !== 'service')
+    throw new Error(
+      'The newly issued owner credential could not be verified. Sign in again before continuing.',
+    );
+  saveFn(profiles);
   return name;
 }
 

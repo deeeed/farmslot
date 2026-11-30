@@ -5,5 +5,6 @@ export * from './credential-store.js';
 export * from './credential-store-lock.js';
 export * from './credential-store-writer.js';
 export * from './gateway-presence.js';
+export * from './person-passwords.js';
 export * from './person-sessions.js';
 export * from './secret-work.js';

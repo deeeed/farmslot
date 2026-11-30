@@ -35,7 +35,15 @@ const cdp = async (...args) =>
       await execute(
         process.execPath,
         [path.join(source, 'apps/command-center/scripts/cdp.mjs'), ...args],
-        { cwd: source, timeout: 65000, maxBuffer: 8 * 1024 * 1024 },
+        {
+          cwd: source,
+          timeout: 65000,
+          maxBuffer: 8 * 1024 * 1024,
+          env: {
+            ...process.env,
+            FARMSLOT_UI_URL: process.env.FARMSLOT_UI_URL ?? new URL(UI).origin,
+          },
+        },
       )
     ).stdout,
   );

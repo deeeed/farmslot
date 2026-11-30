@@ -55,16 +55,26 @@ const originalProfile = process.env.FARMSLOT_GATEWAY_PROFILE;
 const profileHash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const originalProfileHash = profileHash(profilesApi.loadProfiles().gateways[originalProfile]);
 const cdpFile = path.join(root, 'apps/command-center/scripts/cdp.mjs');
-const cdp = async (args, profile = originalProfile) =>
-  JSON.parse(
+const cdp = async (args, profile = originalProfile) => {
+  const effectiveArgs =
+    args[0] === 'login' && (heldReply || domainKind) && !args.includes('--gateway')
+      ? [
+          ...args,
+          '--gateway',
+          `ws://127.0.0.1:${lateProxy?.port ?? 7915}/ws`,
+          '--allow-proxy-gateway',
+        ]
+      : args;
+  return JSON.parse(
     (
-      await execute(process.execPath, [cdpFile, ...args], {
+      await execute(process.execPath, [cdpFile, ...effectiveArgs], {
         timeout: 65000,
         maxBuffer: 8 * 1024 * 1024,
         env: { ...process.env, FARMSLOT_GATEWAY_PROFILE: profile },
       })
     ).stdout,
   );
+};
 const rpc = (method, params = {}) => cdp(['gateway', method, JSON.stringify(params)]);
 const probe = path.join(root, 'apps/command-center/scripts/probes/offline-planning.js');
 const evidence = {};

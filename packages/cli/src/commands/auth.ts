@@ -2,7 +2,12 @@ import { createInterface } from 'node:readline/promises';
 
 import type { Command } from 'commander';
 
-import { hasAuthErrorCode, personSessionCaption } from '@farmslot/protocol';
+import {
+  hasAuthErrorCode,
+  passwordProtectedUrl,
+  passwordTransportMessage,
+  personSessionCaption,
+} from '@farmslot/protocol';
 
 import { dim, green, red, yellow } from '../colors.js';
 import { isMachineMode } from '../envelope.js';
@@ -10,19 +15,25 @@ import {
   describeProbe,
   exchangePairingCode,
   exchangePerson,
+  type GatewayAuthProbe,
   personSessionClient,
   probeGatewayAuth,
+  type StagedPersonExchange,
+  verifyAndSavePersonExchange,
 } from '../gateway-auth.js';
 import {
   type GatewayProfilesFile,
   loadProfiles,
   loadProfilesOrExit,
-  profileCredential,
+  profileForUrl,
   saveProfiles,
   storedProfileCredential,
 } from '../gateway-profiles.js';
 import { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
+
+import { registerAuthPasswordCommand } from './auth-password.js';
+import { readExistingPassword } from './password-prompt.js';
 
 function requireProfile(
   profiles: GatewayProfilesFile,
@@ -46,7 +57,46 @@ function requireProfile(
 interface LoginOptions {
   code?: string;
   token?: string;
-  password?: string;
+  password?: boolean;
+  passwordStdin?: boolean;
+  principal?: string;
+}
+
+/**
+ * Resolves the target profile for `farmslot login` from positional `[profile]`, global
+ * `--gateway` / `--url` flags, and `GW_URL` (ahead of the active profile, matching CLI routing
+ * precedence) BEFORE prompting for or reading any credential. Uses the exact same URL matcher
+ * as `resolveGatewayTarget` so login and subsequent requests always target the same profile.
+ */
+export function resolveLoginProfileName(
+  profileArg: string | undefined,
+  globals: { gateway?: string; url?: string },
+  profiles?: GatewayProfilesFile,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (globals.url) {
+    throw new Error(
+      '`farmslot login` saves credentials to a named profile and does not accept --url. Add a profile first with `farmslot gateway add <name> <ws-url>`, then run `farmslot login <name>`.',
+    );
+  }
+  if (globals.gateway && profileArg && globals.gateway !== profileArg) {
+    throw new Error(
+      `Conflicting profile targets: positional '${profileArg}' and --gateway '${globals.gateway}'. Pass only one.`,
+    );
+  }
+  const explicit = profileArg ?? globals.gateway;
+  if (explicit) return explicit;
+  const envGatewayUrl = env.GW_URL?.trim();
+  if (envGatewayUrl && profiles) {
+    const matched = profileForUrl(envGatewayUrl, profiles, { exactOnly: true });
+    if (!matched) {
+      throw new Error(
+        `No stored gateway profile matches GW_URL (${envGatewayUrl}). Add one with \`farmslot gateway add <name> <ws-url>\`, or pass a profile name explicitly.`,
+      );
+    }
+    return matched.name;
+  }
+  return undefined;
 }
 
 export function registerAuthCommands(program: Command): void {
@@ -56,20 +106,41 @@ export function registerAuthCommands(program: Command): void {
     .argument('[profile]', 'profile name; defaults to the active profile')
     .option('--code <pairing-code>', 'pairing code from Command Center / pairing.create')
     .option('--token <token>', 'gateway token credential')
-    .option('--password <password>', 'gateway password credential')
+    .option(
+      '--password',
+      'prompt interactively for a person password (exchanged for a device session)',
+    )
+    .option('--password-stdin', 'read the person password from stdin instead of a terminal prompt')
+    .option('--principal <principal-id>', 'username for password sign-in on multi-user gateways')
     .action(async (profileArg: string | undefined, opts: LoginOptions, cmd: Command) => {
-      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
+      const globals = cmd.optsWithGlobals() as {
+        json?: boolean;
+        gateway?: string;
+        url?: string;
+      };
+      const output = new OutputContext(globals.json ?? false);
       try {
-        const flagCount = [opts.code, opts.token, opts.password].filter(Boolean).length;
+        if (opts.password && opts.passwordStdin) {
+          output.error('use either --password or --password-stdin, not both');
+          process.exit(1);
+        }
+        const passwordRequested = Boolean(opts.password || opts.passwordStdin);
+        const flagCount = [opts.code, opts.token, passwordRequested].filter(Boolean).length;
         if (flagCount > 1) {
-          output.error('use exactly one of --code, --token, or --password');
+          output.error('use exactly one of --code, --token, or --password/--password-stdin');
+          process.exit(1);
+        }
+        if (opts.principal && !passwordRequested) {
+          output.error('--principal can only be used with --password or --password-stdin');
           process.exit(1);
         }
         const profiles = loadProfiles();
-        const { name } = requireProfile(profiles, profileArg, output);
+        const targetProfile = resolveLoginProfileName(profileArg, globals, profiles);
+        const { name } = requireProfile(profiles, targetProfile, output);
         const profile = profiles.gateways[name];
 
-        let personAccess: string | undefined;
+        let stagedPerson: StagedPersonExchange | undefined;
+        let stagedSecret: { authMode: 'token' | 'password'; secret: string } | undefined;
         if (opts.code) {
           try {
             const exchanged = await withProgress(
@@ -77,47 +148,70 @@ export function registerAuthCommands(program: Command): void {
               () => exchangePairingCode(profile.url, opts.code as string),
               !isMachineMode(output),
             );
-            profile.authMode = exchanged.authMode;
-            profile.secret = exchanged.secret;
-            delete profile.personSession;
+            stagedSecret = { authMode: exchanged.authMode, secret: exchanged.secret };
           } catch (error) {
             if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) throw error;
-            personAccess = await exchangePerson(profile, profiles, { code: opts.code });
+            stagedPerson = await exchangePerson(profile, { code: opts.code });
           }
         } else if (opts.token) {
-          profile.authMode = 'token';
-          profile.secret = opts.token;
-          delete profile.personSession;
-        } else if (opts.password) {
-          profile.authMode = 'password';
-          profile.secret = opts.password;
-          delete profile.personSession;
+          stagedSecret = { authMode: 'token', secret: opts.token };
+        } else if (passwordRequested) {
+          if (!passwordProtectedUrl(profile.url)) {
+            throw new Error(passwordTransportMessage());
+          }
+          const password = await readExistingPassword({
+            passwordStdin: opts.passwordStdin,
+            json: Boolean(globals.json),
+          });
+          const principalId = opts.principal?.trim();
+          stagedPerson = await withProgress(
+            `Signing in to ${name}`,
+            () =>
+              exchangePerson(profile, {
+                password,
+                ...(principalId ? { principalId } : {}),
+              }),
+            !isMachineMode(output),
+          );
         }
         // No credential flags: verify whatever is stored (or that none is needed).
 
-        let probe = await withProgress(
-          `Verifying ${name}`,
-          () =>
-            probeGatewayAuth(
-              profile.url,
-              personAccess
-                ? { token: personAccess }
-                : flagCount === 0
-                  ? storedProfileCredential(name, profile)
-                  : profileCredential(profile),
-            ),
-          !isMachineMode(output),
-        );
-        if (probe.errorCode === 'AUTH_PERSON_SESSION_REQUIRED') {
-          if (opts.token) {
-            personAccess = await exchangePerson(profile, profiles, { credential: opts.token });
-            probe = await probeGatewayAuth(profile.url, { token: personAccess });
+        let probe: GatewayAuthProbe;
+        let committedPerson = false;
+        if (stagedPerson) {
+          const pending = stagedPerson;
+          probe = await withProgress(
+            `Verifying ${name}`,
+            () => verifyAndSavePersonExchange(profile, profiles, pending),
+            !isMachineMode(output),
+          );
+          committedPerson = probe.state === 'authenticated';
+        } else {
+          probe = await withProgress(
+            `Verifying ${name}`,
+            () =>
+              probeGatewayAuth(
+                profile.url,
+                stagedSecret
+                  ? stagedSecret.authMode === 'password'
+                    ? { password: stagedSecret.secret }
+                    : { token: stagedSecret.secret }
+                  : storedProfileCredential(name, profile),
+              ),
+            !isMachineMode(output),
+          );
+          if (probe.errorCode === 'AUTH_PERSON_SESSION_REQUIRED' && opts.token) {
+            const pending = await exchangePerson(profile, { credential: opts.token });
+            stagedSecret = undefined;
+            probe = await verifyAndSavePersonExchange(profile, profiles, pending);
+            committedPerson = probe.state === 'authenticated';
           }
         }
         if (
           probe.state === 'authenticated' &&
           probe.principal?.subjectKind === 'person' &&
-          !profile.personSession
+          !committedPerson &&
+          (Boolean(stagedSecret) || !profile.personSession)
         ) {
           throw new Error(
             'Person access tokens are not saved. Sign in with a person credential or a pairing code.',
@@ -128,7 +222,12 @@ export function registerAuthCommands(program: Command): void {
           // cannot validate a supplied secret, so storing one would keep an
           // unverified (possibly wrong) credential around.
           const verifiedCredential = probe.state === 'authenticated' && flagCount === 1;
-          if (verifiedCredential) saveProfiles(profiles);
+          if (verifiedCredential && !committedPerson && stagedSecret) {
+            profile.authMode = stagedSecret.authMode;
+            profile.secret = stagedSecret.secret;
+            delete profile.personSession;
+            saveProfiles(profiles);
+          }
           if (output.json) {
             output.writeJson({
               profile: name,
@@ -152,11 +251,11 @@ export function registerAuthCommands(program: Command): void {
         }
         // Failed verification must not persist a bad credential.
         output.error(describeProbe(name, profile, probe));
-        if (probe.state === 'inactive' && !opts.code && !opts.token && !opts.password) {
+        if (probe.state === 'inactive' && flagCount === 0) {
           output.error(
             'provide a credential: farmslot login ' +
               name +
-              ' --code <pairing-code> | --token <t> | --password <p>',
+              ' --code <pairing-code> | --token <t> | --password | --password-stdin',
           );
         }
         process.exit(1);
@@ -211,6 +310,7 @@ export function registerAuthCommands(program: Command): void {
     });
 
   const auth = program.command('auth').description('Gateway authentication');
+  registerAuthPasswordCommand(auth);
   auth
     .command('status')
     .description('Show auth state for one or all gateway profiles')

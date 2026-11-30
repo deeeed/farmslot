@@ -16,16 +16,28 @@ import {
   generateCredentialSecret,
   hashSecret,
   parseCredentialWire,
+  verifySecretAsync,
 } from './credential-secret.js';
 import {
   activeAdminCredentialCount,
   type CredentialRecord,
   type CredentialStore,
   type CredentialStoreRuntime,
+  type PersonPasswordRecord,
   VIRTUAL_PRINCIPAL_IDS,
 } from './credential-store.js';
 import { CredentialStoreRefusalError, withCredentialStoreLock } from './credential-store-lock.js';
 import { assertNoLiveGatewaysUnlocked } from './gateway-presence.js';
+import {
+  assertPersonPassword,
+  clearPersonPassword,
+  commitVerifiedPersonPassword,
+  gatewaySignInMethods,
+  personPasswordCandidate,
+  type PersonPasswordExchange,
+  primeDecoyPasswordSecret,
+  setPersonPassword,
+} from './person-passwords.js';
 import {
   exchangePersonCredential,
   issuePersonSession,
@@ -34,7 +46,7 @@ import {
   refreshPersonSession,
   revokePersonSession,
 } from './person-sessions.js';
-import { prepareSecretWork } from './secret-work.js';
+import { prepareSecretWork, type SecretWork } from './secret-work.js';
 
 export { VIRTUAL_PRINCIPAL_IDS } from './credential-store.js';
 import { type PrincipalRetirement, retireSelectedPrincipals } from './credential-retirement.js';
@@ -182,6 +194,7 @@ export class CredentialStoreWriter {
     displayName: string,
     origin: CredentialRecord['origin'] = 'issued',
     expectedPrincipalGeneration?: number,
+    options: { credentialId?: string; requireGlobalAdmin?: boolean } = {},
   ): CredentialIssue {
     const rawSecret = generateCredentialSecret();
     return this.issueCredentialWithSecret(
@@ -190,7 +203,113 @@ export class CredentialStoreWriter {
       origin,
       rawSecret,
       expectedPrincipalGeneration,
+      options,
     );
+  }
+
+  /**
+   * Atomically revalidates the local machine's node principal under the store write lock and
+   * issues its sole active credential. Refuses when multiple node principals exist for the
+   * machine, when the selected node's generation or machine binding changed, or when another
+   * active credential already exists on that node principal.
+   */
+  issueExclusiveLocalNodeCredential(
+    machine: string,
+    options: {
+      credentialId?: string;
+      displayName?: string;
+      expectedPrincipal?: { id: string; generation: number };
+    } = {},
+  ): CredentialIssue {
+    const rawSecret = generateCredentialSecret();
+    return this.mutate((store) => {
+      const matchingNodes = store.principals.filter(
+        (entry) => entry.subject.type === 'node' && entry.subject.machine === machine,
+      );
+      if (matchingNodes.length > 1) {
+        throw new CredentialStoreRefusalError(
+          'Consolidate node principals for this machine before starting its local node',
+        );
+      }
+      let principal: Principal;
+      let nextPrincipals = store.principals;
+      if (options.expectedPrincipal) {
+        principal = requiredPrincipal(store, options.expectedPrincipal.id);
+        if (principal.subject.type !== 'node' || principal.subject.machine !== machine) {
+          throw new CredentialStoreRefusalError(
+            `Principal '${principal.id}' is not a node principal for machine '${machine}'`,
+          );
+        }
+        if ((principal.generation ?? 0) !== options.expectedPrincipal.generation) {
+          throw new CredentialStoreRefusalError('Credential grant belongs to a previous identity');
+        }
+        if (matchingNodes.length !== 1 || matchingNodes[0].id !== principal.id) {
+          throw new CredentialStoreRefusalError(
+            'Consolidate node principals for this machine before starting its local node',
+          );
+        }
+      } else if (matchingNodes.length === 1) {
+        principal = matchingNodes[0];
+      } else {
+        const displayName = `node-${machine}`;
+        principal = {
+          id: uniquePrincipalId(store, displayName),
+          subject: { type: 'node', displayName, machine },
+          roles: [],
+        };
+        nextPrincipals = [...store.principals, principal];
+      }
+      if (principal.roles.length > 0) {
+        throw new CredentialStoreRefusalError(
+          `Node principal '${principal.id}' cannot hold role bindings`,
+        );
+      }
+      const activeCredentials = store.credentials.filter(
+        (record) => record.principalId === principal.id && record.revokedAt === null,
+      );
+      if (activeCredentials.length > 0) {
+        throw new CredentialStoreRefusalError(
+          `Node '${principal.id}' already has an active credential`,
+        );
+      }
+      const now = new Date().toISOString();
+      const activationLatched = store.activatedAt === null;
+      const issued = buildCredential(
+        store,
+        principal.id,
+        options.displayName ?? machine,
+        'issued',
+        rawSecret,
+        now,
+        options.credentialId,
+      );
+      let next: CredentialStore = {
+        ...store,
+        activatedAt: store.activatedAt ?? now,
+        principals: nextPrincipals,
+        credentials: [...store.credentials, issued.record],
+      };
+      let adminGrant: IssuedCredential | undefined;
+      if (!this.offline && activationLatched && activeAdminCredentialCount(next) === 0) {
+        const owner = buildOwnerPrincipal(next);
+        const ownerSecret = generateCredentialSecret();
+        adminGrant = buildCredential(next, owner.id, 'owner', 'issued', ownerSecret, now);
+        next = {
+          ...next,
+          principals: [...next.principals, owner],
+          credentials: [...next.credentials, adminGrant.record],
+        };
+      }
+      return {
+        next,
+        result: {
+          record: issued.record,
+          secret: issued.secret,
+          ...(adminGrant ? { adminGrant } : {}),
+          activationLatched,
+        },
+      };
+    });
   }
 
   provisionPairedServicePrincipal(
@@ -239,6 +358,7 @@ export class CredentialStoreWriter {
     origin: CredentialRecord['origin'],
     rawSecret: string,
     expectedPrincipalGeneration?: number,
+    options: { credentialId?: string; requireGlobalAdmin?: boolean } = {},
   ): CredentialIssue {
     return this.mutate((store) => {
       const principal = requiredPrincipal(store, principalId);
@@ -250,9 +370,27 @@ export class CredentialStoreWriter {
       ) {
         throw new CredentialStoreRefusalError('Credential grant belongs to a previous identity');
       }
+      if (
+        options.requireGlobalAdmin &&
+        !principal.roles.some(
+          (binding) => binding.role === 'admin' && binding.scope.kind === 'global',
+        )
+      ) {
+        throw new CredentialStoreRefusalError(
+          `Principal '${principal.id}' must hold the global admin role`,
+        );
+      }
       const now = new Date().toISOString();
       const activationLatched = store.activatedAt === null;
-      const issued = buildCredential(store, principalId, displayName, origin, rawSecret, now);
+      const issued = buildCredential(
+        store,
+        principalId,
+        displayName,
+        origin,
+        rawSecret,
+        now,
+        options.credentialId,
+      );
       let next: CredentialStore = {
         ...store,
         activatedAt: store.activatedAt ?? now,
@@ -332,6 +470,61 @@ export class CredentialStoreWriter {
     return this.mutate((store) =>
       exchangePersonCredential(store, credential, device, this.now(), secrets),
     );
+  }
+
+  /** One-shot local command: hashes inline. */
+  setPersonPassword(
+    principalId: string,
+    password: string,
+    expectedPrincipalGeneration?: number,
+  ): PersonPasswordRecord {
+    assertPersonPassword(password);
+    // Hash before the lock: a running gateway's sign-ins wait on it.
+    const secret = hashSecret(password);
+    return this.mutate((store) =>
+      setPersonPassword(
+        store,
+        principalId,
+        password,
+        this.now(),
+        secret,
+        expectedPrincipalGeneration,
+      ),
+    );
+  }
+
+  clearPersonPassword(principalId: string, expectedPrincipalGeneration?: number): boolean {
+    return this.mutate((store) =>
+      clearPersonPassword(store, principalId, expectedPrincipalGeneration),
+    );
+  }
+
+  async exchangePersonPassword(request: PersonPasswordExchange): Promise<PersonSessionGrant> {
+    const initialSnapshot = this.runtime.snapshot();
+    // When no person on this gateway has a password configured, refuse immediately before
+    // queuing any scrypt work on the shared libuv threadpool (auth.connect already advertises
+    // passwordEnabled: false).
+    if (!gatewaySignInMethods(initialSnapshot).passwordEnabled) {
+      throw new CredentialStoreRefusalError('Person sign-in failed.', 'AUTH_FAILED');
+    }
+    // A sign-in that needs a username is refused before any derivation.
+    let candidate = personPasswordCandidate(initialSnapshot, request.principalId);
+    let secrets: SecretWork | undefined;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const stored = candidate?.secret ?? (await primeDecoyPasswordSecret());
+      const matched = await verifySecretAsync(request.password, stored);
+      // Reject failed password checks before acquiring the store write lock.
+      if (!candidate || !matched)
+        throw new CredentialStoreRefusalError('Person sign-in failed.', 'AUTH_FAILED');
+      const verified = candidate;
+      secrets ??= await prepareSecretWork([], 2);
+      const outcome = this.mutate((store) =>
+        commitVerifiedPersonPassword(store, verified, request.device, this.now(), secrets!),
+      );
+      if (outcome.status === 'issued') return outcome.grant;
+      candidate = outcome.candidate;
+    }
+    throw new CredentialStoreRefusalError('Person sign-in failed.', 'AUTH_FAILED');
   }
 
   async issuePersonSession(
@@ -443,13 +636,28 @@ function buildCredential(
   origin: CredentialRecord['origin'],
   rawSecret: string,
   now: string,
+  requestedId?: string,
 ): IssuedCredential {
-  let id = generateCredentialId();
-  while (
-    store.credentials.some((record) => record.id === id) ||
-    store.retiredCredentialIds?.includes(id)
-  ) {
+  let id: string;
+  if (requestedId !== undefined) {
+    if (!/^[a-f0-9]{32}$/u.test(requestedId)) {
+      throw new CredentialStoreRefusalError(`Invalid credential id '${requestedId}'`);
+    }
+    if (
+      store.credentials.some((record) => record.id === requestedId) ||
+      store.retiredCredentialIds?.includes(requestedId)
+    ) {
+      throw new CredentialStoreRefusalError(`Credential id '${requestedId}' is already reserved`);
+    }
+    id = requestedId;
+  } else {
     id = generateCredentialId();
+    while (
+      store.credentials.some((record) => record.id === id) ||
+      store.retiredCredentialIds?.includes(id)
+    ) {
+      id = generateCredentialId();
+    }
   }
   return {
     record: {

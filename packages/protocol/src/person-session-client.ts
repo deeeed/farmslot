@@ -68,6 +68,19 @@ export class PersonSessionChangedError extends Error {
   }
 }
 
+/**
+ * Thrown by `onAccess` when durable session storage already committed the new grant,
+ * but the socket that initiated sign-in was replaced before handshake completion.
+ * `PersonSessionClient` keeps the committed session in memory so the replacement socket
+ * can authenticate with it immediately without restarting.
+ */
+export class PersonSessionCommittedError extends Error {
+  constructor(message = 'Gateway connection changed after the device session was saved.') {
+    super(message);
+    this.name = 'PersonSessionCommittedError';
+  }
+}
+
 export function hasAuthErrorCode(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
 }
@@ -141,13 +154,33 @@ export class PersonSessionClient {
   }
 
   async accessToken(forceRefresh = false): Promise<string> {
-    if (this.exchangeTask) return this.exchangeTask;
+    if (this.exchangeTask) {
+      try {
+        return await this.exchangeTask;
+      } catch (error) {
+        if (!(error instanceof PersonSessionCommittedError)) throw error;
+        // The exchange already committed its session before its initiating socket was replaced;
+        // fall through to refresh on the replacement socket immediately.
+      }
+    }
     await this.restore();
-    if (this.exchangeTask) return this.exchangeTask;
+    if (this.exchangeTask) {
+      try {
+        return await this.exchangeTask;
+      } catch (error) {
+        if (!(error instanceof PersonSessionCommittedError)) throw error;
+      }
+    }
     this.assertCurrent(this.generation);
     if (!forceRefresh && this.grant && this.now() < this.accessDeadline - 30_000)
       return this.grant.accessToken;
-    if (this.refreshTask) return this.refreshTask;
+    if (this.refreshTask) {
+      try {
+        return await this.refreshTask;
+      } catch (error) {
+        if (!(error instanceof PersonSessionCommittedError)) throw error;
+      }
+    }
     if (!this.saved) throw new PersonSessionEndedError();
     const generation = this.generation;
     const expected = this.saved;
@@ -263,13 +296,37 @@ export class PersonSessionClient {
     if (expected && !samePersonSessionAuthority(grant, expected))
       throw new Error('The gateway refresh changed the selected device sign-in. Sign in again.');
     const saved = { session: grant.session, refreshToken: grant.refreshToken };
+    const previousSaved = this.saved;
+    const previousGrant = this.grant;
+    const previousDeadline = this.accessDeadline;
     await this.persist(saved, generation);
     this.assertCurrent(generation);
     this.saved = saved;
     this.grant = grant;
     // The gateway owns UTC expiry. Plan renewal from its issued lifetime, not a device's clock offset.
     this.accessDeadline = this.now() + lifetime;
-    await this.options.onAccess?.(grant);
+    try {
+      await this.options.onAccess?.(grant);
+    } catch (error) {
+      if (error instanceof PersonSessionCommittedError) {
+        if (!this.disposed && generation === this.generation) {
+          // Storage already committed `saved`; keep it adopted and mark restore synced,
+          // clearing only the old socket's cached access grant so the replacement socket refreshes cleanly.
+          this.grant = null;
+          this.accessDeadline = 0;
+          this.loadTask = Promise.resolve();
+        }
+        throw error;
+      }
+      // A fresh exchange whose follow-up verification or commit failed must not stay adopted in
+      // memory, or the caller cannot retry signing in without signing out an uncommitted session.
+      if (!expected && !this.disposed && generation === this.generation) {
+        this.saved = previousSaved;
+        this.grant = previousGrant;
+        this.accessDeadline = previousDeadline;
+      }
+      throw error;
+    }
     this.assertCurrent(generation);
     this.scheduleRefresh();
     return grant;

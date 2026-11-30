@@ -170,12 +170,14 @@ try {
   await startVite();
   await launch();
   cdp('fill', '-', '#gateway-url', gateway);
+  cdp('select', '-', '#auth-mode', 'token');
   cdp('fill', '-', '#secret', token);
   // Select the actual test frontend before the first connection.
   cdp('fill', '-', '#development-url', devUrl);
   cdp('click', '-', '#development-form button[type=submit]');
   await delay(400);
   cdp('fill', '-', '#gateway-url', gateway);
+  cdp('select', '-', '#auth-mode', 'token');
   cdp('fill', '-', '#secret', token);
   cdp('click', '-', '#connection-form button');
   await connected();
@@ -259,6 +261,7 @@ try {
   assert.equal(await native('return e.app.getPath("userData");'), productionProfile);
   assert.equal(value('document.querySelector("#secret").value.length'), 0);
   cdp('fill', '-', '#gateway-url', gateway);
+  cdp('select', '-', '#auth-mode', 'token');
   cdp('fill', '-', '#secret', token);
   cdp('click', '-', '#connection-form button');
   await connected();

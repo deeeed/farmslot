@@ -501,14 +501,14 @@ try {
 
   // Sign in to Command Center
   try {
-    await page.waitForSelector('.auth-input', { timeoutMs: 30_000 });
+    await page.waitForSelector('.auth-secret', { timeoutMs: 30_000 });
   } catch (err) {
     const pageDiag = await page.evaluate(
       `({ href: location.href, readyState: document.readyState, title: document.title, body: document.body?.innerHTML?.slice(0, 800), errors: ${JSON.stringify(browserErrors)} })`,
     );
     throw new Error(`Auth screen did not render: ${JSON.stringify(pageDiag)}`, { cause: err });
   }
-  await page.setInput('.auth-input', credential.secret);
+  await page.setInput('.auth-secret', credential.secret);
   await page.click('.auth-submit');
   await page.waitForSelector('[data-testid=copilot-target]', { timeoutMs: 30_000 });
   if (

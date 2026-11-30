@@ -1,0 +1,2 @@
+- Replace the token/password/none switch with one sign-in field; a password or pairing code is exchanged for a device session and never saved.
+- Add Android native WebSocket redirect protection (`withNoWebSocketRedirects`) and bump Android `runtimeVersion` for fresh native release builds (maintainer-approved scope).

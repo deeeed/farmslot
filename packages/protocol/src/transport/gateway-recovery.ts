@@ -16,7 +16,7 @@ export const GATEWAY_HEARTBEAT_MS = 30_000;
 export const GATEWAY_CONNECT_DEADLINE_MS = 20_000;
 export const GATEWAY_PING_DEADLINE_MS = 5_000;
 
-/** Network and RPC timeouts never revoke a saved login or its cached observations. */
+/** Network, timeout, and temporary rate-limit errors never revoke a saved login or stop recovery. */
 export function gatewayAuthenticationRefused(error: unknown): boolean {
   return [
     'AUTH_REQUIRED',
@@ -24,7 +24,23 @@ export function gatewayAuthenticationRefused(error: unknown): boolean {
     'AUTH_FORBIDDEN',
     'AUTH_PERSON_SESSION_REQUIRED',
     'AUTH_SESSION_ENDED',
+    // Sign-in field refusals: the person must change what they typed, so reconnecting cannot help.
+    'AUTH_TRANSPORT_INSECURE',
+    'PAIRING_FAILED',
+    'PRINCIPAL_REQUIRED',
   ].some((code) => hasAuthErrorCode(error, code));
+}
+
+/**
+ * Explicit one-shot sign-in submissions treat rate limits and parameter refusals as terminal so
+ * the form shows the real error instead of retrying or falling back to anonymous auth.
+ */
+export function gatewaySignInSubmissionRefused(error: unknown): boolean {
+  return (
+    gatewayAuthenticationRefused(error) ||
+    hasAuthErrorCode(error, 'AUTH_RATE_LIMITED') ||
+    hasAuthErrorCode(error, 'INVALID_PARAMS')
+  );
 }
 
 export const GATEWAY_OFFLINE_LABEL = 'Gateway offline · Reconnecting…';

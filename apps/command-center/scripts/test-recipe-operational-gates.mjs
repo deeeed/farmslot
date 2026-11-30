@@ -10,10 +10,11 @@ const GATEWAY_GATE_TESTS = [
 // Hook/template expansion moved to @farmslot/slot-config (Phase 2 extraction).
 const SLOT_CONFIG_GATE_TESTS = ['src/hooks.test.ts'];
 
-// Command Center's own recipe runner (the second adopter of @farmslot/adapter-web).
+// Command Center's own recipe runner and CDP harness scripts.
 const RECIPE_RUNNER_TESTS = [
   'scripts/agentic/run-recipe.test.mjs',
   'scripts/agentic/recording-target.test.mjs',
+  'scripts/cdp.test.mjs',
 ];
 
 function run(command) {

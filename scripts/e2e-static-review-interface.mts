@@ -648,9 +648,9 @@ process.stdout.write(JSON.stringify(body));
       timeout: 30000,
     });
     cdp('viewport', 'prs', '1440', '1100');
-    await waitUI(`return Boolean(document.querySelector('.auth-input'));`);
+    await waitUI(`return Boolean(document.querySelector('.auth-secret'));`);
     // Login also uses the same actual browser input helper; no storage or DOM value injection.
-    cdp('fill', 'prs', '.auth-input', token);
+    cdp('fill', 'prs', '.auth-secret', token);
     evaluate(`document.querySelector('.auth-card').requestSubmit();return true;`);
     await waitUI(`return Boolean(find(${JSON.stringify(selector('pr-automation-tab-reviews'))}));`);
     evaluate(

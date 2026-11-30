@@ -292,8 +292,8 @@ test(
       }
       assert.equal(result, 'true');
     };
-    await waitFor("document.querySelector('.auth-input')");
-    await cdp('fill', route, '.auth-input', f.credential.secret);
+    await waitFor("document.querySelector('.auth-secret')");
+    await cdp('fill', route, '.auth-secret', f.credential.secret);
     await cdp('click', route, '.auth-submit');
     await waitFor(
       "document.querySelector('[data-testid=account-menu]') && !document.querySelector('.auth-card')",

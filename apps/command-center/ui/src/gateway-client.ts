@@ -5,7 +5,10 @@ import type {
   EventFrame,
   Frame,
   GatewayAuthConnectResult,
+  GatewaySignInMethods,
   PersonDeviceSession,
+  PersonSessionGrant,
+  PersonSignInSecret,
   RequestFrame,
   ResourceObserversReplaceParams,
   ResourceObserversReplaceResult,
@@ -14,13 +17,20 @@ import type {
 } from '@farmslot/protocol';
 import {
   Events,
+  exchangeSignInSecret,
   gatewayAuthenticationRefused,
   GatewayRecovery,
+  gatewaySignInSubmissionRefused,
   hasAuthErrorCode,
   Methods,
+  parseGatewaySignInMethods,
   parsePersonSessionToken,
+  PASSWORD_TRANSPORT_INSECURE,
+  passwordProtectedHost,
   PersonSessionClient,
+  PersonSessionCommittedError,
   PersonSessionEndedError,
+  readSignInSecret,
   signOutAccount,
   workspaceAccessFromAuth,
 } from '@farmslot/protocol';
@@ -73,6 +83,7 @@ import {
 import {
   CommandCenterPersonSessionStorage,
   retainedImplicitPersonGatewayUrls,
+  retireLegacyMultiUrlPersonSession,
 } from './person-session-storage.js';
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'auth_required';
@@ -94,6 +105,8 @@ interface BrowserGatewayConnection {
   auth: GatewayAuthCredentials;
   source: 'configured' | 'hosted' | 'stored' | 'implicit';
   explicit?: boolean;
+  explicitPassword?: boolean;
+  stripConnectFragment?: boolean;
   code?: string;
 }
 
@@ -153,6 +166,27 @@ export function gatewayStatusMessage(client: {
     : gatewayWaitingMessage(client.gatewayUrl);
 }
 
+/**
+ * Whether the active Command Center page origin itself is protected against active/passive
+ * tampering before accepting a person password: Electron desktop, HTTPS, or loopback HTTP
+ * (and never when the browser marks `window.isSecureContext === false`).
+ */
+export function isPasswordProtectedBrowserOrigin(
+  loc: Pick<Location, 'protocol' | 'hostname'> | undefined = typeof location !== 'undefined'
+    ? location
+    : undefined,
+  secureContext: boolean | undefined = (globalThis as { isSecureContext?: boolean })
+    .isSecureContext,
+): boolean {
+  if (isDesktopClient()) return true;
+  if (secureContext === false) return false;
+  if (!loc) return false;
+  const protocol = loc.protocol.toLowerCase();
+  if (protocol === 'https:') return true;
+  if (protocol === 'http:') return passwordProtectedHost(loc.hostname);
+  return false;
+}
+
 const DEFAULT_TIMEOUT = 15_000;
 const HTTP_AUTH_COOKIE = 'farmslot_gateway_credential';
 const HTTP_PASSWORD_COOKIE = 'farmslot_gateway_password';
@@ -166,14 +200,23 @@ function resolveBrowserGatewayConnection(): BrowserGatewayConnection {
       auth: { token: connection.token, password: connection.password },
       source: 'configured',
       explicit: connection.pending === true,
+      explicitPassword: connection.pending === true && Boolean(connection.password),
     };
   }
   const env = (import.meta as ImportMetaWithEnv).env ?? {};
   const storedAuth = readStoredGatewayAuth();
   const hosted = parseHostedGatewayConnection(location.hash);
+  const rawHash = location.hash.slice(1);
+  const hashSplit = rawHash.indexOf('?');
+  const hasConnectFragment = new URLSearchParams(
+    hashSplit < 0 ? rawHash : rawHash.slice(hashSplit + 1),
+  ).has('connect');
   const signedOut = localStorage.getItem(GATEWAY_SIGNED_OUT_STORAGE_KEY) === 'true';
-  const token = signedOut ? undefined : (hosted.token ?? storedAuth.token);
-  const password = signedOut ? undefined : (hosted.password ?? storedAuth.password);
+  // Keep hosted-link credential provenance strictly separate from legacy browser storage,
+  // and never accept person passwords from hosted connect links (prompt on the selected gateway).
+  const hasHostedCredential = Boolean(hosted.code || hosted.token);
+  const token = signedOut ? undefined : hasHostedCredential ? hosted.token : storedAuth.token;
+  const password = signedOut || hasHostedCredential ? undefined : storedAuth.password;
   const storedCandidates = localStorage.getItem(GATEWAY_CANDIDATES_STORAGE_KEY);
   const storedGatewayUrl = localStorage.getItem(GATEWAY_URL_STORAGE_KEY);
   const storedSource = localStorage.getItem(GATEWAY_SOURCE_STORAGE_KEY);
@@ -193,13 +236,7 @@ function resolveBrowserGatewayConnection(): BrowserGatewayConnection {
     storedSource,
     devGatewayPort,
   );
-  if (
-    source === 'implicit' &&
-    devGatewayPort &&
-    !hosted.code &&
-    !hosted.token &&
-    !hosted.password
-  ) {
+  if (source === 'implicit' && devGatewayPort && !hosted.code && !hosted.token) {
     // The pre-LAN dev UI used its own /ws proxy. Keep that saved login at its
     // original endpoint rather than sending its refresh credential to a new URL.
     const previous = resolveGatewayWebSocketUrls(undefined, location);
@@ -212,7 +249,9 @@ function resolveBrowserGatewayConnection(): BrowserGatewayConnection {
   return {
     urls,
     source,
-    explicit: Boolean(hosted.code || hosted.token || hosted.password),
+    explicit: hasHostedCredential,
+    explicitPassword: false,
+    stripConnectFragment: hasConnectFragment,
     code: hosted.code,
     auth: {
       ...(token ? { token } : {}),
@@ -251,6 +290,80 @@ function syncBrowserHttpAuthCookie(auth: GatewayAuthCredentials, gatewayUrl: str
   document.cookie = `${name}=${encodeURIComponent(
     credential!,
   )}; Path=/; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}
+
+function revokeUncommittedBrowserGrant(url: string, grant: PersonSessionGrant): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    let settled = false;
+    let stage: 'connect' | 'revoke' = 'connect';
+    const settle = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        ws.close();
+      } catch {
+        /* already closed */
+      }
+      fn();
+    };
+    const timer = setTimeout(
+      () => settle(() => reject(new Error('Timed out revoking uncommitted browser session.'))),
+      5_000,
+    );
+    ws.addEventListener('open', () => {
+      ws.send(
+        JSON.stringify({
+          type: 'req',
+          id: 'revoke-connect',
+          method: Methods.AUTH_CONNECT,
+          params: { clientKind: 'ui', token: grant.accessToken },
+        }),
+      );
+    });
+    ws.addEventListener('message', (event) => {
+      let frame: Frame;
+      try {
+        frame = JSON.parse(String(event.data)) as Frame;
+      } catch {
+        return;
+      }
+      if (frame.type !== 'res') return;
+      const response = frame as ResponseFrame;
+      if (stage === 'connect' && response.id === 'revoke-connect') {
+        if (!response.ok) {
+          settle(() =>
+            reject(new Error(response.error?.message ?? 'Failed to authenticate revoke socket.')),
+          );
+          return;
+        }
+        stage = 'revoke';
+        ws.send(
+          JSON.stringify({
+            type: 'req',
+            id: 'revoke-session',
+            method: Methods.AUTH_SESSION_REVOKE,
+            params: { sessionId: grant.session.id },
+          }),
+        );
+      } else if (stage === 'revoke' && response.id === 'revoke-session') {
+        if (!response.ok) {
+          settle(() =>
+            reject(new Error(response.error?.message ?? 'Gateway refused session revocation.')),
+          );
+          return;
+        }
+        settle(resolve);
+      }
+    });
+    ws.addEventListener('close', () =>
+      settle(() => reject(new Error('Cleanup socket closed before revoking browser session.'))),
+    );
+    ws.addEventListener('error', () =>
+      settle(() => reject(new Error('Cleanup socket failed while revoking browser session.'))),
+    );
+  });
 }
 
 export class GatewayClient {
@@ -306,7 +419,13 @@ export class GatewayClient {
   });
   private stopRecoveryEvents?: () => void;
   get recoveryEnabled(): boolean {
-    return !this.disposed && !this.authBlocked && !this.insecureBlocked && Boolean(this.url);
+    return (
+      !this.disposed &&
+      !this.authBlocked &&
+      !this.insecureBlocked &&
+      this.activeExplicitSignInTargetUrl === null &&
+      Boolean(this.url)
+    );
   }
   wake(): void {
     this.recovery.wake();
@@ -317,42 +436,118 @@ export class GatewayClient {
   private auth: GatewayAuthCredentials;
   private source: BrowserGatewayConnection['source'];
   private disposed = false;
+  private personUrl: string;
   private personStorage: CommandCenterPersonSessionStorage;
   private person: PersonSessionClient;
   private explicitSignIn: boolean;
   private rememberMe?: boolean;
   private pairingCode?: string;
+  /** A typed password or code, bound to the URL it was submitted for, held in memory for one exchange and never stored. */
+  private pendingSignIn?: { reading: PersonSignInSecret; targetUrl: string };
+  /**
+   * Locks failover and automatic reconnect to the explicit sign-in target URL after the one-use
+   * secret is consumed, until verification commits or the attempt (including grant cleanup) settles.
+   */
+  private activeExplicitSignInTargetUrl: string | null = null;
+  private signInHint: GatewaySignInMethods | null = null;
   private authBlocked = false;
+  private lastAuthPresentedProof = false;
 
   get personSession(): PersonDeviceSession | null {
     return this.person.session;
   }
 
   private createPersonClient(): PersonSessionClient {
+    const boundUrl = this.url;
+    const storage = this.personStorage;
     return new PersonSessionClient({
-      storage: this.personStorage,
-      request: (method, params) => this.rawRequest(method, params),
+      storage,
+      request: (method, params) => {
+        if (this.url !== boundUrl || storage !== this.personStorage) {
+          return Promise.reject(
+            new GatewayRequestError(
+              'Gateway endpoint changed during device session request.',
+              'AUTH_REQUIRED',
+            ),
+          );
+        }
+        return this.rawRequest(method, params);
+      },
       onAccess: async (grant) => {
         const socket = this.ws;
-        const result = await this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
-          clientKind: 'ui',
-          token: grant.accessToken,
-        });
-        if (!socket || socket !== this.ws || this.disposed)
-          throw new Error('Gateway connection changed during sign-in.');
-        if (
-          result.principal?.subjectKind !== 'person' ||
-          result.principal.id !== grant.session.principalId
-        )
-          throw new Error('The gateway did not verify this person sign-in.');
-        await this.personStorage.commit();
-        if (socket !== this.ws || this.disposed)
-          throw new Error('Gateway connection changed during sign-in.');
-        replaceStoredGatewayAuthForHttp({});
-        this.auth = { token: grant.accessToken };
-        setGatewayMemoryAuth(this.auth, this.url, this.person);
-        syncBrowserHttpAuthCookie({}, this.url);
-        this.acceptAuthentication(result);
+        const targetUrl = this.url;
+        const uncommitted = storage.hasPending();
+        let verifiedOnSocket = false;
+        let committed = false;
+        try {
+          if (targetUrl !== boundUrl || storage !== this.personStorage) {
+            throw new Error('Gateway endpoint changed during sign-in.');
+          }
+          const result = await this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
+            clientKind: 'ui',
+            token: grant.accessToken,
+          });
+          if (!socket || socket !== this.ws || storage !== this.personStorage || this.disposed)
+            throw new Error('Gateway connection changed during sign-in.');
+          if (
+            result.principal?.subjectKind !== 'person' ||
+            result.principal.id !== grant.session.principalId
+          )
+            throw new GatewayRequestError(
+              'The gateway did not verify this person sign-in.',
+              'AUTH_FAILED',
+            );
+          verifiedOnSocket = true;
+          await storage.commit();
+          committed = true;
+          // Bind reconnects to the verified endpoint that issued this device session so
+          // candidate rotation can never send its refresh token to an unverified URL.
+          if (this.urls.length > 1 || this.urls[0] !== targetUrl) {
+            this.urls = [targetUrl];
+            this.urlIndex = 0;
+            this.url = targetUrl;
+            this.persistConnection();
+          }
+          if (
+            socket !== this.ws ||
+            socket.readyState !== WebSocket.OPEN ||
+            storage !== this.personStorage ||
+            this.disposed
+          )
+            throw new PersonSessionCommittedError('Gateway connection changed during sign-in.');
+          replaceStoredGatewayAuthForHttp({});
+          this.auth = { token: grant.accessToken };
+          setGatewayMemoryAuth(this.auth, this.url, this.person);
+          syncBrowserHttpAuthCookie({}, this.url);
+          this.acceptAuthentication(result);
+        } catch (error) {
+          storage.discardPending();
+          if (uncommitted && !committed && !this.disposed) {
+            try {
+              if (
+                verifiedOnSocket &&
+                socket &&
+                socket === this.ws &&
+                socket.readyState === WebSocket.OPEN
+              ) {
+                await this.rawRequest(Methods.AUTH_SESSION_REVOKE, {
+                  sessionId: grant.session.id,
+                });
+              } else {
+                await revokeUncommittedBrowserGrant(targetUrl, grant);
+              }
+            } catch (revokeError) {
+              const reason = error instanceof Error ? error.message : String(error);
+              throw new AggregateError(
+                [error, revokeError],
+                `${reason} The uncommitted device session could not be revoked: ${
+                  revokeError instanceof Error ? revokeError.message : String(revokeError)
+                }`,
+              );
+            }
+          }
+          throw error;
+        }
       },
     });
   }
@@ -375,20 +570,48 @@ export class GatewayClient {
     // Keep the original candidates for display (gatewayUrl) even when all are blocked.
     this.urls = connectable.length > 0 ? connectable : candidates;
     this.url = this.urls[0];
-    this.auth = auth ?? resolved.auth;
+    const initialAuth = auth ?? resolved.auth;
     this.source = url ? 'configured' : resolved.source;
     this.explicitSignIn = Boolean(auth) || resolved.explicit === true;
+    const explicitPassword = auth ? Boolean(auth.password) : resolved.explicitPassword === true;
+    const initialPassword =
+      explicitPassword && !initialAuth.token ? initialAuth.password : undefined;
+    this.auth = initialAuth.token ? { token: initialAuth.token } : {};
+    if (initialPassword) {
+      const reading = readSignInSecret(initialPassword);
+      if ('credential' in reading) {
+        this.auth = { token: reading.credential };
+      } else {
+        this.pendingSignIn = { reading, targetUrl: this.url };
+      }
+    }
     this.pairingCode = resolved.code;
     if (this.pairingCode) localStorage.removeItem(GATEWAY_SIGNED_OUT_STORAGE_KEY);
-    this.personStorage = new CommandCenterPersonSessionStorage(this.urls);
-    if (this.explicitSignIn) this.personStorage.beginValidation();
+    this.personUrl = this.url;
+    this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
+    const retiredLegacyMultiUrl = retireLegacyMultiUrlPersonSession(this.urls);
     this.person = this.createPersonClient();
     // Desktop settings return a newly saved credential after sign-out.
-    if (isDesktopClient() && (this.auth.token || this.auth.password)) {
+    if (isDesktopClient() && (this.auth.token || this.pendingSignIn)) {
       localStorage.removeItem(GATEWAY_SIGNED_OUT_STORAGE_KEY);
     }
     if (localStorage.getItem(GATEWAY_SIGNED_OUT_STORAGE_KEY) === 'true') {
       this.authBlocked = true;
+      this.state = 'auth_required';
+    } else if (
+      retiredLegacyMultiUrl === 'cleared-session' &&
+      !this.personStorage.required &&
+      !this.explicitSignIn &&
+      !this.pairingCode &&
+      !this.pendingSignIn &&
+      !this.auth.token
+    ) {
+      this.lastAuthError = new GatewayRequestError(
+        'Your previous multi-endpoint device sign-in could not be matched to a single gateway URL and was cleared. Sign in again.',
+        'AUTH_SESSION_ENDED',
+      );
+      this.authBlocked = true;
+      this.resourceReason = 'session-ended';
       this.state = 'auth_required';
     }
     this.persistConnection();
@@ -412,13 +635,15 @@ export class GatewayClient {
       visibilityTarget.removeEventListener('visibilitychange', visible);
       if (network instanceof EventTarget) network.removeEventListener('change', wake);
     };
-    if (resolved.explicit && typeof history !== 'undefined') {
+    if ((resolved.explicit || resolved.stripConnectFragment) && typeof history !== 'undefined') {
       const raw = location.hash.slice(1);
       const split = raw.indexOf('?');
       const route = split < 0 ? '' : raw.slice(0, split);
       const query = new URLSearchParams(split < 0 ? raw : raw.slice(split + 1));
-      query.delete('connect');
-      navigateHash(`#${route}${query.size ? `?${query}` : ''}`, 'replace');
+      if (query.has('connect')) {
+        query.delete('connect');
+        navigateHash(`#${route}${query.size ? `?${query}` : ''}`, 'replace');
+      }
     }
     setGatewayMemoryAuth({}, this.url);
     syncBrowserHttpAuthCookie({}, this.url);
@@ -469,19 +694,45 @@ export class GatewayClient {
     return this.insecureBlocked;
   }
 
+  /** What the gateway accepts, from its last unauthenticated refusal; null before one. */
+  get signInMethods(): GatewaySignInMethods | null {
+    return this.signInHint;
+  }
+
+  /**
+   * The one sign-in field. A token keeps the saved-credential path; a password or pairing code is
+   * exchanged once for a device session, and only that session is saved.
+   */
+  async signIn(secret: string, principalId?: string, rememberMe?: boolean): Promise<void> {
+    const reading = readSignInSecret(secret, principalId);
+    if ('credential' in reading) {
+      await this.setAuthCredentials({ token: reading.credential }, rememberMe);
+      return;
+    }
+    await this.setAuthCredentials({}, rememberMe);
+    this.pendingSignIn = { reading, targetUrl: this.url };
+  }
+
   get authCredentialKind(): 'token' | 'password' | 'none' {
     if (this.auth.token) return 'token';
     if (this.auth.password) return 'password';
     return 'none';
   }
 
+  /** True when the last auth attempt presented any credential, pairing code, password, or device session. */
+  get presentedSignInProof(): boolean {
+    return this.authCredentialKind !== 'none' || this.lastAuthPresentedProof;
+  }
+
   async setAuthCredentials(auth: GatewayAuthCredentials, rememberMe?: boolean): Promise<void> {
     await this.person.restore();
-    if (this.person.session) throw new Error('Sign out this device before switching accounts.');
+    if (this.person.session && (await this.personStorage.load()) !== null)
+      throw new Error('Sign out this device before switching accounts.');
     await saveDesktopCredentials(auth, rememberMe, true);
     await this.person.dispose();
-    this.personStorage = new CommandCenterPersonSessionStorage(this.urls);
-    this.personStorage.beginValidation();
+    retireLegacyMultiUrlPersonSession(this.urls);
+    this.personUrl = this.url;
+    this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
     this.person = this.createPersonClient();
     this.rememberMe = rememberMe;
     this.auth = auth;
@@ -490,6 +741,9 @@ export class GatewayClient {
     syncBrowserHttpAuthCookie({}, this.url);
     this.explicitSignIn = true;
     this.pairingCode = undefined;
+    this.pendingSignIn = undefined;
+    this.activeExplicitSignInTargetUrl = null;
+    this.lastAuthPresentedProof = false;
     localStorage.removeItem(GATEWAY_SIGNED_OUT_STORAGE_KEY);
     this.authBlocked = false;
     this.lastAuthError = null;
@@ -520,6 +774,10 @@ export class GatewayClient {
       closeSession: () => {
         this.person.stopRefresh();
         this.auth = {};
+        this.pendingSignIn = undefined;
+        this.activeExplicitSignInTargetUrl = null;
+        this.pairingCode = undefined;
+        this.lastAuthPresentedProof = false;
         this.credentialRevision += 1;
         clearGatewayMemoryAuth();
         syncBrowserHttpAuthCookie({}, this.url);
@@ -574,9 +832,26 @@ export class GatewayClient {
     ws.addEventListener(
       'open',
       () => {
+        const explicitSubmission = this.explicitSignIn;
+        const submittedPendingSignIn = Boolean(this.pendingSignIn);
         this.authenticate(ws).catch((err: Error) => {
           if (this.ws !== ws || this.disposed || this.authBlocked) return;
+          if (err instanceof PersonSessionCommittedError) {
+            // The device session already verified and committed; if the socket closed while
+            // commit waited (e.g. Desktop Keychain write), release the sign-in lock and
+            // reconnect with the saved session instead of leaving a closed socket connected
+            // or prompting for the password again.
+            this.activeExplicitSignInTargetUrl = null;
+            this.explicitSignIn = false;
+            this.pendingSignIn = undefined;
+            this.pairingCode = undefined;
+            this.teardownSocket();
+            this.setState('disconnected');
+            this.connect();
+            return;
+          }
           if (
+            !submittedPendingSignIn &&
             !(err instanceof GatewayRequestError) &&
             !(err instanceof PersonSessionEndedError) &&
             ws.readyState !== WebSocket.OPEN
@@ -588,19 +863,39 @@ export class GatewayClient {
           const authError =
             err instanceof GatewayRequestError
               ? err
-              : new GatewayRequestError(
-                  err.message,
-                  err instanceof PersonSessionEndedError ? err.code : 'AUTH_FAILED',
-                );
-          if (!gatewayAuthenticationRefused(err)) {
+              : submittedPendingSignIn && ws.readyState !== WebSocket.OPEN
+                ? new GatewayRequestError(
+                    'Sign-in did not complete before the connection closed. Submit your credentials again.',
+                    'AUTH_REQUIRED',
+                  )
+                : new GatewayRequestError(
+                    err.message,
+                    // A client-side refusal, such as an unprotected password transport, keeps its code.
+                    'code' in err && typeof err.code === 'string' ? err.code : 'AUTH_FAILED',
+                  );
+          const refused =
+            submittedPendingSignIn ||
+            gatewayAuthenticationRefused(err) ||
+            (explicitSubmission &&
+              (gatewaySignInSubmissionRefused(err) ||
+                (err instanceof GatewayRequestError &&
+                  err.code !== 'TIMEOUT' &&
+                  err.code !== 'INTERNAL_ERROR')));
+          if (!refused) {
+            this.activeExplicitSignInTargetUrl = null;
             this.rejectAllPending(`Gateway authentication did not complete: ${authError.message}`);
             this.teardownSocket();
             this.setState('disconnected');
             this.advanceGatewayCandidate();
             return;
           }
+          this.pendingSignIn = undefined;
+          this.activeExplicitSignInTargetUrl = null;
+          this.pairingCode = undefined;
           this.authBlocked = true;
+          this.recovery.reset();
           this.lastAuthError = authError;
+          this.signInHint = parseGatewaySignInMethods(authError.details) ?? this.signInHint;
           const reason: ResourceConnectionReason = hasAuthErrorCode(authError, 'AUTH_SESSION_ENDED')
             ? 'session-ended'
             : this.auth.token && hasAuthErrorCode(authError, 'AUTH_FAILED')
@@ -627,6 +922,12 @@ export class GatewayClient {
         this.rejectAllPending('Connection closed');
         if (this.authBlocked) {
           this.setState('auth_required', this.resourceReason);
+          return;
+        }
+        // Keep failover and automatic reconnect paused while an explicit sign-in exchange
+        // (including async grant cleanup) is still settling on the target gateway.
+        if (this.activeExplicitSignInTargetUrl !== null) {
+          this.setState('disconnected');
           return;
         }
         this.setState('disconnected');
@@ -684,31 +985,108 @@ export class GatewayClient {
     }
   }
 
+  private async runStagedExchange<T>(operation: () => Promise<T>): Promise<T> {
+    const storage = this.personStorage;
+    storage.beginValidation();
+    try {
+      return await operation();
+    } catch (error) {
+      storage.discardPending();
+      throw error;
+    }
+  }
+
   private async authenticate(socket: WebSocket): Promise<void> {
+    this.lastAuthPresentedProof = false;
+    if (this.personUrl !== this.url) {
+      await this.person.dispose();
+      if (this.ws !== socket || this.disposed) return;
+      if (this.auth.token && parsePersonSessionToken(this.auth.token, 'fsa')) {
+        this.auth = {};
+      }
+      clearGatewayMemoryAuth();
+      this.personUrl = this.url;
+      this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
+      this.person = this.createPersonClient();
+    }
+    // Check explicit pending submission target BEFORE restoring any saved session on this endpoint:
+    // if failover moved to a fallback candidate that happens to hold a saved session for another
+    // account/gateway, fail the explicit sign-in rather than silently connecting to that fallback.
+    const expectedSignInTargetUrl =
+      this.pendingSignIn?.targetUrl ?? this.activeExplicitSignInTargetUrl;
+    if (expectedSignInTargetUrl && this.url !== expectedSignInTargetUrl) {
+      this.lastAuthPresentedProof = true;
+      this.pendingSignIn = undefined;
+      this.activeExplicitSignInTargetUrl = null;
+      throw new GatewayRequestError(
+        'Gateway endpoint changed during sign-in. Submit your credentials again.',
+        'AUTH_REQUIRED',
+      );
+    }
     await this.person.restore();
     if (this.ws !== socket || this.disposed) return;
     if (this.person.session) {
+      this.lastAuthPresentedProof = true;
       await this.person.accessToken(true);
       this.person.startRefresh((error) => this.failPersonRefresh(error));
       return;
     }
     if (this.pairingCode) {
-      await this.person.exchange({
-        code: this.pairingCode,
-        deviceName: 'Command Center browser',
-        deviceKind: 'command-center',
-      });
+      this.lastAuthPresentedProof = true;
+      await this.runStagedExchange(() =>
+        this.person.exchange({
+          code: this.pairingCode!,
+          deviceName: 'Command Center browser',
+          deviceKind: 'command-center',
+        }),
+      );
       this.pairingCode = undefined;
       this.explicitSignIn = false;
       this.person.startRefresh((error) => this.failPersonRefresh(error));
       return;
     }
+    if (this.pendingSignIn) {
+      this.lastAuthPresentedProof = true;
+      // Consume immediately before sending so a mid-exchange disconnect or timeout never replays
+      // the typed password or one-time pairing code automatically on reconnect, while keeping
+      // failover locked to targetUrl until verification commits or cleanup settles.
+      const { reading, targetUrl } = this.pendingSignIn;
+      this.pendingSignIn = undefined;
+      this.activeExplicitSignInTargetUrl = targetUrl;
+      if (this.url !== targetUrl) {
+        throw new GatewayRequestError(
+          'Gateway endpoint changed during sign-in. Submit your credentials again.',
+          'AUTH_REQUIRED',
+        );
+      }
+      if ('password' in reading && !isPasswordProtectedBrowserOrigin()) {
+        throw new GatewayRequestError(
+          'Open Command Center over HTTPS or localhost before signing in with a password.',
+          PASSWORD_TRANSPORT_INSECURE,
+        );
+      }
+      const device = {
+        deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
+        deviceKind: 'command-center' as const,
+      };
+      await this.runStagedExchange(() =>
+        exchangeSignInSecret(
+          reading,
+          (secret) => this.person.exchange({ ...secret, ...device }),
+          this.url,
+        ),
+      );
+      this.explicitSignIn = false;
+      this.person.startRefresh((error) => this.failPersonRefresh(error));
+      return;
+    }
     if (this.personStorage.required && !this.explicitSignIn) throw new PersonSessionEndedError();
+    if (this.auth.token) this.lastAuthPresentedProof = true;
     let result: GatewayAuthConnectResult;
     try {
       result = await this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
         clientKind: 'ui',
-        ...this.auth,
+        ...(this.auth.token ? { token: this.auth.token } : {}),
       });
     } catch (error) {
       if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) throw error;
@@ -725,23 +1103,25 @@ export class GatewayClient {
           'Use a person credential or pairing code to sign in.',
           'AUTH_PERSON_SESSION_REQUIRED',
         );
-      await this.person.exchange({
-        credential: this.auth.token,
-        deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
-        deviceKind: 'command-center',
-      });
+      await this.runStagedExchange(() =>
+        this.person.exchange({
+          credential: this.auth.token!,
+          deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
+          deviceKind: 'command-center',
+        }),
+      );
       this.explicitSignIn = false;
       this.person.startRefresh((error) => this.failPersonRefresh(error));
       return;
     }
     if (!result.ok) throw new GatewayRequestError('Gateway authentication failed', 'AUTH_FAILED');
     if (this.ws !== socket || this.disposed) return;
-    if (result.principal?.subjectKind === 'person')
+    if (result.authMode !== 'none' && result.principal?.subjectKind === 'person')
       throw new GatewayRequestError(
         'Sign in with a person credential or pairing code, not an access token.',
         'AUTH_PERSON_SESSION_REQUIRED',
       );
-    if (this.auth.token || this.auth.password) {
+    if (this.auth.token) {
       if (result.principal?.subjectKind !== 'service' && result.principal?.subjectKind !== 'node')
         throw new GatewayRequestError(
           'Update the gateway to verify this credential before saving it.',
@@ -751,6 +1131,8 @@ export class GatewayClient {
       replaceStoredGatewayAuthForHttp(this.auth);
       setGatewayMemoryAuth(this.auth, this.url);
       syncBrowserHttpAuthCookie(this.auth, this.url);
+    } else if (isDesktopClient() && getDesktopConnection()?.pending && result.authMode === 'none') {
+      await saveDesktopCredentials({}, this.rememberMe);
     }
     if (this.ws !== socket || this.disposed) return;
     this.explicitSignIn = false;
@@ -788,6 +1170,8 @@ export class GatewayClient {
     this.access = workspaceAccessFromAuth(result);
     this.epoch += 1;
     this.lastAuthError = null;
+    this.lastAuthPresentedProof = false;
+    this.activeExplicitSignInTargetUrl = null;
     this.authBlocked = false;
     if (this.source === 'implicit' && (this.auth.token || this.auth.password)) {
       // A verified sign-in selects this endpoint even if discovery defaults change later.
@@ -808,6 +1192,9 @@ export class GatewayClient {
 
   disconnect(): void {
     this.disposed = true;
+    this.pendingSignIn = undefined;
+    this.activeExplicitSignInTargetUrl = null;
+    this.pairingCode = undefined;
     this.recovery.dispose();
     this.stopRecoveryEvents?.();
     this.performanceReporter.dispose();
@@ -1056,10 +1443,26 @@ export class GatewayClient {
     }
   }
 
+  private rebindPersonSessionForCurrentUrl(): void {
+    const previous = this.person;
+    void previous.dispose();
+    if (this.auth.token && parsePersonSessionToken(this.auth.token, 'fsa')) {
+      this.auth = {};
+    }
+    clearGatewayMemoryAuth();
+    this.personUrl = this.url;
+    this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
+    this.person = this.createPersonClient();
+  }
+
   private advanceGatewayCandidate(): void {
-    if (this.urls.length <= 1) return;
+    if (this.urls.length <= 1 || this.activeExplicitSignInTargetUrl !== null) return;
+    const previousUrl = this.url;
     this.urlIndex = (this.urlIndex + 1) % this.urls.length;
     this.url = this.urls[this.urlIndex];
+    if (this.url !== previousUrl) {
+      this.rebindPersonSessionForCurrentUrl();
+    }
     this.persistConnection();
   }
 

@@ -1,4 +1,9 @@
 import { isRecord } from '../recipe/common.js';
+import {
+  PASSWORD_TRANSPORT_INSECURE,
+  passwordProtectedUrl,
+  passwordTransportMessage,
+} from '../transport/password-transport.js';
 
 import type { RoleBinding, SelfPrincipalSummary } from './principal.js';
 import { Methods } from './registry.js';
@@ -225,7 +230,79 @@ export interface PersonSessionGrant extends PersonSessionAuth {
 }
 
 export type PersonSessionExchangeParams = PersonDeviceDescription &
-  ({ credential: string; code?: never } | { code: string; credential?: never });
+  (
+    | { credential: string; code?: never; password?: never; principalId?: never }
+    | { code: string; credential?: never; password?: never; principalId?: never }
+    | { password: string; principalId?: string; credential?: never; code?: never }
+  );
+
+/** The secret a person typed into the one sign-in field, before its kind is known. */
+export type PersonSignInSecret =
+  | { credential: string }
+  | { code: string }
+  | { password: string; principalId?: string };
+
+/**
+ * Unauthenticated sign-in hint, in `details.signIn` of an `auth.connect` refusal. It names no
+ * principal: `passwordRequiresUsername` is true only when more than one person has a password.
+ */
+export interface GatewaySignInMethods {
+  passwordEnabled: boolean;
+  passwordRequiresUsername: boolean;
+  pairingEnabled: boolean;
+}
+
+export function parseGatewaySignInMethods(details: unknown): GatewaySignInMethods | null {
+  const value = isRecord(details) ? details.signIn : undefined;
+  if (
+    !isRecord(value) ||
+    typeof value.passwordEnabled !== 'boolean' ||
+    typeof value.passwordRequiresUsername !== 'boolean' ||
+    typeof value.pairingEnabled !== 'boolean'
+  )
+    return null;
+  return {
+    passwordEnabled: value.passwordEnabled,
+    passwordRequiresUsername: value.passwordRequiresUsername,
+    pairingEnabled: value.pairingEnabled,
+  };
+}
+
+/** The one sign-in field's label in Command Center and Companion. */
+export const SIGN_IN_FIELD_PLACEHOLDER = 'Password, pairing code, or token';
+
+/** Pairing codes are 24 random bytes, base64url-encoded. Passwords may never take this shape. */
+const PAIRING_CODE_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
+
+export function isPairingCodeShape(value: string): boolean {
+  return PAIRING_CODE_PATTERN.test(value.trim());
+}
+
+/**
+ * Reads the one sign-in field as exactly one of: an `fs_` credential, a pairing code, or a
+ * password. The store refuses passwords that start with `fs_` or look like a pairing code, so no
+ * input has two readings and a typed username only names a password's owner.
+ */
+export function readSignInSecret(secret: string, principalId?: string): PersonSignInSecret {
+  const value = secret.trim();
+  const username = principalId?.trim();
+  if (value.startsWith('fs_')) return { credential: value };
+  if (isPairingCodeShape(value)) return { code: value };
+  return { password: secret, ...(username ? { principalId: username } : {}) };
+}
+
+/** A password is never sent to a gateway URL that does not protect it in transit. */
+export async function exchangeSignInSecret<T>(
+  reading: PersonSignInSecret,
+  exchange: (secret: PersonSignInSecret) => Promise<T>,
+  gatewayUrl: string,
+): Promise<T> {
+  if ('password' in reading && !passwordProtectedUrl(gatewayUrl))
+    throw Object.assign(new Error(passwordTransportMessage()), {
+      code: PASSWORD_TRANSPORT_INSECURE,
+    });
+  return exchange(reading);
+}
 export type PersonSessionExchangeResult = PersonSessionGrant;
 export interface PersonSessionRefreshParams {
   refreshToken: string;

@@ -101,7 +101,11 @@ try {
     (s) => s.auth || s.connected,
     'Real assessment sign-in',
   );
-  if (login.auth) assert((await cdp('login', tab)).authenticated);
+  if (login.auth)
+    assert(
+      (await cdp('login', tab, '--gateway', 'ws://127.0.0.1:7915/ws', '--allow-proxy-gateway'))
+        .authenticated,
+    );
   evidence.warm = await until(
     inspect,
     (v) =>

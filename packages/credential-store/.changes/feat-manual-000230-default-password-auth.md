@@ -1,0 +1,1 @@
+- Store an optional scrypt-v1 sign-in password per person beside its principal, with set, clear and password exchange for a device session.

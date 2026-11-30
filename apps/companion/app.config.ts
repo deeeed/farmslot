@@ -174,6 +174,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     android: {
       package: appIdentifier,
       googleServicesFile: env.GOOGLE_SERVICES_FILE || undefined,
+      // Native Android WebSocket redirect protection (withNoWebSocketRedirects) requires a fresh
+      // Android binary; keep top-level runtimeVersion at APP_VERSION so existing iOS binaries keep
+      // OTA. Maintainer-approved scope for PR #2612 (new native Android + iOS release builds).
+      runtimeVersion: `${APP_VERSION}-native.1`,
       permissions: ['android.permission.CAMERA'],
       adaptiveIcon: {
         foregroundImage: variantInfo.icon,
@@ -224,6 +228,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ],
       '@siteed/sherpa-onnx.rn',
       './plugins/withSherpaPrebuilts.cjs',
+      './plugins/withNoWebSocketRedirects.cjs',
       // Android writes this into generated native files at prebuild time; rerun prebuild if
       // changing METRO_PORT for Android. iOS gets the port dynamically via RCT_METRO_PORT.
       ['./plugins/withMetroPort.cjs', { port: metroPort, usesCleartextTraffic: true }],
@@ -235,9 +240,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       checkAutomatically: 'ON_LOAD',
       fallbackToCacheTimeout: 0,
     },
-    runtimeVersion: {
-      policy: 'appVersion',
-    },
+    runtimeVersion: APP_VERSION,
     extra: {
       eas: {
         projectId: env.EAS_PROJECT_ID,

@@ -3,11 +3,13 @@ import os from 'node:os';
 // gateway-auth.ts — auth probing + login flows against a gateway (ADR-036).
 // Uses the shared gateway authentication and person-device session contracts.
 import {
+  exchangeSignInSecret,
   type GatewayAuthConnectResult,
   type PairingExchangeResult,
+  type PersonSessionAuth,
   PersonSessionClient,
   PersonSessionEndedError,
-  type PersonSessionExchangeParams,
+  type PersonSignInSecret,
   type SelfPrincipalSummary,
 } from '@farmslot/protocol';
 
@@ -149,20 +151,147 @@ export function personSessionClient(
   });
 }
 
+export interface StagedPersonExchange {
+  accessToken: string;
+  personSession: PersonSessionAuth;
+  /** Revokes the newly issued device session on the gateway when verification fails. */
+  discard: () => Promise<void>;
+}
+
+/**
+ * Exchanges a person credential, pairing code, or password for a device session in memory without
+ * mutating or writing gateways.json. Call `verifyAndSavePersonExchange` to probe and commit it.
+ */
 export async function exchangePerson(
-  profile: GatewayProfile,
-  profiles: GatewayProfilesFile,
-  input: { credential: string } | { code: string },
-): Promise<string> {
-  const client = personSessionClient(profile, profiles);
-  const params: PersonSessionExchangeParams = {
-    ...input,
+  profile: Pick<GatewayProfile, 'url'>,
+  input: PersonSignInSecret,
+): Promise<StagedPersonExchange> {
+  let staged: PersonSessionAuth | null = null;
+  const client = new PersonSessionClient({
+    storage: {
+      load: async () => staged,
+      save: async (value) => {
+        staged = value;
+      },
+    },
+    request: (method, params, accessToken) =>
+      new GatewayClient({
+        url: profile.url,
+        timeout: AUTH_PROBE_TIMEOUT_MS,
+        credential: accessToken ? { token: accessToken } : null,
+      }).call(method, params),
+  });
+  const device = {
     deviceName: `CLI on ${os.hostname()}`.slice(0, 128),
-    deviceKind: 'cli',
+    deviceKind: 'cli' as const,
   };
   try {
-    return await client.exchange(params);
+    const accessToken = await exchangeSignInSecret(
+      input,
+      (secret) => client.exchange({ ...secret, ...device }),
+      profile.url,
+    );
+    if (!staged) throw new Error('Gateway returned an invalid person session.');
+    const session: PersonSessionAuth = staged;
+    const discard = async (): Promise<void> => {
+      await new GatewayClient({
+        url: profile.url,
+        timeout: AUTH_PROBE_TIMEOUT_MS,
+        credential: { token: accessToken },
+      }).call('auth.session.revoke', { sessionId: session.session.id });
+    };
+    return { accessToken, personSession: session, discard };
   } finally {
     await client.dispose();
   }
+}
+
+export interface VerifyPersonExchangeOptions {
+  probe?: typeof probeGatewayAuth;
+  save?: typeof saveProfiles;
+}
+
+/**
+ * Verifies a staged person device session before committing it to gateways.json. If verification
+ * fails or throws, the previous profile login is left untouched and the unverified session is
+ * revoked on the gateway.
+ */
+export async function verifyAndSavePersonExchange(
+  profile: GatewayProfile,
+  profiles: GatewayProfilesFile,
+  staged: StagedPersonExchange,
+  options: VerifyPersonExchangeOptions = {},
+): Promise<GatewayAuthProbe> {
+  const probeFn = options.probe ?? probeGatewayAuth;
+  const saveFn = options.save ?? saveProfiles;
+  let probe: GatewayAuthProbe;
+  try {
+    probe = await probeFn(profile.url, { token: staged.accessToken });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    try {
+      await staged.discard();
+    } catch (discardError) {
+      throw new AggregateError(
+        [error, discardError],
+        `${reason} The unverified device session could not be revoked: ${
+          discardError instanceof Error ? discardError.message : String(discardError)
+        }`,
+      );
+    }
+    throw error;
+  }
+  const verified =
+    probe.state === 'authenticated' &&
+    probe.principal?.subjectKind === 'person' &&
+    probe.principal.id === staged.personSession.session.principalId;
+  if (!verified) {
+    let revokeNote = '';
+    try {
+      await staged.discard();
+    } catch (discardError) {
+      revokeNote = ` (also failed to revoke the unverified device session: ${
+        discardError instanceof Error ? discardError.message : String(discardError)
+      })`;
+    }
+    if (probe.state === 'authenticated') {
+      return {
+        state: 'inactive',
+        detail: `The gateway did not verify this person sign-in.${revokeNote}`,
+        errorCode: 'AUTH_FAILED',
+      };
+    }
+    return revokeNote
+      ? { ...probe, detail: `${probe.detail ?? 'Verification failed.'}${revokeNote}` }
+      : probe;
+  }
+  const previousSession = profile.personSession;
+  const previousAuthMode = profile.authMode;
+  const previousSecret = profile.secret;
+  profile.personSession = staged.personSession;
+  profile.authMode = 'token';
+  delete profile.secret;
+  try {
+    saveFn(profiles);
+  } catch (error) {
+    if (previousSession !== undefined) profile.personSession = previousSession;
+    else delete profile.personSession;
+    if (previousAuthMode !== undefined) profile.authMode = previousAuthMode;
+    else delete profile.authMode;
+    if (previousSecret !== undefined) profile.secret = previousSecret;
+    else delete profile.secret;
+    const reason = error instanceof Error ? error.message : String(error);
+    try {
+      await staged.discard();
+    } catch (discardError) {
+      throw new AggregateError(
+        [error, discardError],
+        `${reason} The unsaved device session could not be revoked: ${
+          discardError instanceof Error ? discardError.message : String(discardError)
+        }`,
+      );
+    }
+    throw error;
+  }
+  return probe;
 }

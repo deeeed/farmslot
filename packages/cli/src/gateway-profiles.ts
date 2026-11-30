@@ -215,31 +215,50 @@ function matchingProfile(
   return selected;
 }
 
-/** Scheme, host, explicit-or-default port and path without a trailing slash. */
+/** Scheme, host, explicit-or-default port, exact path, and routing query. */
+function exactGatewayUrl(raw: string): string | undefined {
+  try {
+    const url = new URL(raw);
+    const port = url.port || (url.protocol === 'wss:' ? '443' : '80');
+    return `${url.protocol}//${url.hostname}:${port}${url.pathname}${url.search}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Scheme, host, explicit-or-default port, path without a trailing slash, and routing query. */
 
 function comparableGatewayUrl(raw: string): string | undefined {
   try {
     const url = new URL(raw);
     const port = url.port || (url.protocol === 'wss:' ? '443' : '80');
-    return `${url.protocol}//${url.hostname}:${port}${url.pathname.replace(/\/+$/u, '')}`;
+    return `${url.protocol}//${url.hostname}:${port}${url.pathname.replace(/\/+$/u, '')}${url.search}`;
   } catch {
     return undefined;
   }
 }
 
 /**
- * The stored profile for `url`, ignoring scheme/host case, a default port and a
- * trailing slash; the active profile wins a tie.
+ * The stored profile for `url`, ignoring scheme/host case and default port; the active profile
+ * wins a tie. Always prefers an exact path+query match first; when `options.exactOnly` is true
+ * (used by login and credential routing), non-root trailing-slash differences are refused instead
+ * of falling back to a trailing-slash-stripped match.
  */
 export function profileForUrl(
   url: string,
   profiles: GatewayProfilesFile,
+  options: { exactOnly?: boolean } = {},
 ): { name: string; profile: GatewayProfile } | undefined {
-  const target = comparableGatewayUrl(url);
-  if (!target) return undefined;
+  const exactTarget = exactGatewayUrl(url);
+  if (!exactTarget) return undefined;
   const names = Object.keys(profiles.gateways).sort(
     (a, b) => Number(b === profiles.active) - Number(a === profiles.active),
   );
+  const exactMatch = names.find((n) => exactGatewayUrl(profiles.gateways[n].url) === exactTarget);
+  if (exactMatch) return { name: exactMatch, profile: profiles.gateways[exactMatch] };
+  if (options.exactOnly) return undefined;
+  const target = comparableGatewayUrl(url);
+  if (!target) return undefined;
   const name = names.find((n) => comparableGatewayUrl(profiles.gateways[n].url) === target);
   return name ? { name, profile: profiles.gateways[name] } : undefined;
 }
@@ -250,7 +269,7 @@ function targetForMatchedUrl(
   profiles: GatewayProfilesFile,
   credentialFor: (name: string, profile: GatewayProfile) => GatewayCredential | undefined,
 ): GatewayTarget | undefined {
-  const match = profileForUrl(url, profiles);
+  const match = profileForUrl(url, profiles, { exactOnly: true });
   return match
     ? {
         url,

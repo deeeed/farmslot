@@ -13,6 +13,52 @@ Roles belong to the principal. Revoking one credential leaves its other devices 
 
 ## Log in
 
+### Sign in with a password
+
+The first interactive `farmslot up` on a fresh home asks for the owner's password.
+`farmslot auth password` does the same while every gateway is stopped: it creates the
+owner person (named after `$USER`, or `--principal`), stores a scrypt-v1 hash beside
+it, signs this CLI in and writes the local node credential to `<FARMSLOT_HOME>/node.secret`
+(0600). Local commands never ask for the password again.
+
+On a running gateway, `farmslot auth password --principal <person-id>` sets another
+person's password and `--clear` removes it; pairing and issued credentials keep
+working. Pipe a password with `--password-stdin`; the command never takes one in argv.
+
+Command Center and Companion have one field for a password, pairing code or `fs_`
+token. A password or code is exchanged once through `auth.session.exchange` for a
+device session, and only that session is saved. When more than one person has a
+password, the gateway answers `PRINCIPAL_REQUIRED` and the client asks for a username.
+A username only names the password's owner: an `fs_` token and a pairing code keep
+their own meaning. Passwords are 10 or more characters, not only spaces, never start
+with `fs_`, and never take a pairing code's shape (32 letters, digits, `-` or `_`), so
+every input has exactly one reading.
+
+A password travels only over a protected connection, checked by the client before it
+sends and by the gateway (`AUTH_TRANSPORT_INSECURE`). An address cannot prove a tunnel,
+so Tailscale counts only with `wss://`:
+
+| Connection                                                                                                                                 | Protection                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| `wss://` on a LAN or Tailscale address (`farmslot certs setup`, `tailscale serve`, or a TLS proxy with trusted `X-Forwarded-Proto: https`) | TLS                                           |
+| `ws://localhost` (when `FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS` is not `1`)                                                                  | Never leaves the machine                      |
+| `ws://` to any other address, Tailscale included                                                                                           | None: use `wss://`, a pairing code or a token |
+
+When `FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1` is enabled for a reverse proxy, the gateway requires a
+verified `X-Forwarded-Proto: https` (or `wss`) header on password sign-in and refuses direct
+`ws://localhost` password attempts fail-closed. Sign in through the configured `wss://`
+reverse-proxy URL, or use a pairing code or token.
+
+Unauthenticated loopback access remains only for a gateway started directly on
+loopback with an unactivated home (development stacks and tests). `farmslot up`
+always sets up sign-in first. Setup writes `<FARMSLOT_HOME>/auth-setup.json` before
+its first change and removes it after the node credential lands. While that record
+exists, rerunning `farmslot auth password` with every gateway stopped resumes setup and
+revokes only the credentials the record names. Without it, the command only changes a
+password.
+
+### Pair a device
+
 An admin pairs a device to an existing person principal:
 
 ```bash

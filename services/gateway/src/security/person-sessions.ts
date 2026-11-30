@@ -1,13 +1,44 @@
 import {
   CredentialStoreRefusalError,
+  gatewaySignInMethods,
   type PersonSessionAuthority,
 } from '@farmslot/credential-store';
-import { Methods, parsePersonDeviceDescription } from '@farmslot/protocol';
+import {
+  Methods,
+  parsePersonDeviceDescription,
+  PASSWORD_TRANSPORT_INSECURE,
+} from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import { pairingExchangePersonSession } from '../fleet/pairing.js';
 
-import { authRateLimitApplies, type GatewayAuthRuntime, type GatewayAuthSession } from './auth.js';
+import {
+  authRateLimitApplies,
+  type GatewayAuthRuntime,
+  type GatewayAuthSession,
+  passwordTransportRefusalMessage,
+} from './auth.js';
+
+const DEFAULT_MAX_CONCURRENT_PASSWORD_VERIFICATIONS = 2;
+const activePasswordVerifications = new WeakMap<GatewayAuthRuntime, number>();
+
+function tryAcquirePasswordVerificationSlot(runtime: GatewayAuthRuntime): (() => void) | null {
+  const limit = Math.max(
+    1,
+    runtime.maxConcurrentPasswordVerifications ?? DEFAULT_MAX_CONCURRENT_PASSWORD_VERIFICATIONS,
+  );
+  const current = activePasswordVerifications.get(runtime) ?? 0;
+  if (current >= limit) return null;
+  activePasswordVerifications.set(runtime, current + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const active = activePasswordVerifications.get(runtime) ?? 0;
+    if (active <= 1) activePasswordVerifications.delete(runtime);
+    else activePasswordVerifications.set(runtime, active - 1);
+  };
+}
 
 export const personSessionMethods = new Set<string>([
   Methods.AUTH_SESSION_EXCHANGE,
@@ -23,30 +54,74 @@ export async function routePersonSessionMethod(
   runtime: GatewayAuthRuntime,
   session: GatewayAuthSession,
   clientIp: string,
+  passwordTransportProtected: boolean,
 ): Promise<unknown> {
   if (!isRecord(value)) throw invalid();
   const unauthenticated =
     method === Methods.AUTH_SESSION_EXCHANGE || method === Methods.AUTH_SESSION_REFRESH;
-  const limited = unauthenticated && authRateLimitApplies(runtime, clientIp);
-  if (limited && runtime.limiter.check(clientIp))
+  const isPasswordAttempt =
+    method === Methods.AUTH_SESSION_EXCHANGE && ('password' in value || 'principalId' in value);
+  const ipRateLimited = unauthenticated && authRateLimitApplies(runtime, clientIp);
+  // Always rate-limit password attempts (including on loopback) to bound scrypt work and prevent
+  // local brute-force, while preserving the existing loopback exemption for token/refresh traffic.
+  const limited = isPasswordAttempt || ipRateLimited;
+  const bucketKey = isPasswordAttempt ? `password:${clientIp}` : clientIp;
+  if (
+    limited &&
+    (runtime.limiter.check(bucketKey) ||
+      (isPasswordAttempt && ipRateLimited && runtime.limiter.check(clientIp)))
+  )
     throw new GatewayMethodError(
       'AUTH_RATE_LIMITED',
       'Too many sign-in attempts. Try again shortly.',
     );
-  // Count the attempt as failed in the turn that admitted it, so attempts still verifying count
-  // against the limit; a success clears the bucket.
-  if (limited) runtime.limiter.recordFailure(clientIp);
+  // Count the attempt as failed in the turn that admitted it, so concurrent attempts count
+  // against the limit. Password attempts keep a separate failure budget that successful
+  // token/refresh traffic or another account's valid password login cannot reset.
+  const reservation = limited ? runtime.limiter.recordFailure(bucketKey) : undefined;
   try {
     let result: unknown;
     switch (method) {
       case Methods.AUTH_SESSION_EXCHANGE: {
-        keys(value, ['credential', 'code', 'deviceName', 'deviceKind']);
+        keys(value, ['credential', 'code', 'password', 'principalId', 'deviceName', 'deviceKind']);
         const device = parsePersonDeviceDescription(value);
-        if (!device || 'credential' in value === 'code' in value) throw invalid();
-        result =
-          'credential' in value
-            ? await runtime.writer.exchangePersonCredential(text(value.credential), device)
-            : await pairingExchangePersonSession(text(value.code), device, runtime);
+        const proofs = ['credential', 'code', 'password'].filter((key) => key in value);
+        if (!device || proofs.length !== 1 || ('principalId' in value && !('password' in value)))
+          throw invalid();
+        if ('password' in value && !passwordTransportProtected)
+          throw new GatewayMethodError(
+            PASSWORD_TRANSPORT_INSECURE,
+            passwordTransportRefusalMessage(runtime.store.env),
+          );
+        if ('password' in value) {
+          // Reject before taking a global scrypt slot when no password is configured on this gateway.
+          if (!gatewaySignInMethods(runtime.store.snapshot()).passwordEnabled) {
+            throw new GatewayMethodError('AUTH_FAILED', 'Person sign-in failed.');
+          }
+          const releaseSlot = tryAcquirePasswordVerificationSlot(runtime);
+          if (!releaseSlot) {
+            // Refund this IP's admission when shedding global concurrency load so legitimate clients
+            // are not locked out by distributed password traffic.
+            if (reservation) runtime.limiter.release(reservation);
+            throw new GatewayMethodError(
+              'AUTH_RATE_LIMITED',
+              'Too many sign-in attempts. Try again shortly.',
+            );
+          }
+          try {
+            result = await runtime.writer.exchangePersonPassword({
+              password: password(value.password),
+              ...('principalId' in value ? { principalId: text(value.principalId) } : {}),
+              device,
+            });
+          } finally {
+            releaseSlot();
+          }
+        } else
+          result =
+            'credential' in value
+              ? await runtime.writer.exchangePersonCredential(text(value.credential), device)
+              : await pairingExchangePersonSession(text(value.code), device, runtime);
         break;
       }
       case Methods.AUTH_SESSION_REFRESH:
@@ -69,11 +144,23 @@ export async function routePersonSessionMethod(
       default:
         throw new GatewayMethodError('METHOD_NOT_FOUND', 'Unknown person-session method.');
     }
-    if (limited) runtime.limiter.reset(clientIp);
+    if (limited) {
+      if (isPasswordAttempt && reservation) runtime.limiter.release(reservation);
+      else runtime.limiter.reset(bucketKey);
+    }
     return result;
   } catch (error) {
-    if (error instanceof CredentialStoreRefusalError)
+    if (error instanceof CredentialStoreRefusalError) {
+      if (
+        limited &&
+        isPasswordAttempt &&
+        reservation &&
+        error.diagnostic === 'PRINCIPAL_REQUIRED'
+      ) {
+        runtime.limiter.release(reservation);
+      }
       throw new GatewayMethodError(error.diagnostic ?? 'AUTH_FAILED', error.message);
+    }
     throw error;
   }
 }
@@ -109,6 +196,12 @@ function keys(value: Record<string, unknown>, allowed: string[]): void {
 function text(value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 4096) throw invalid();
   return value.trim();
+}
+
+/** A password is compared exactly as typed: never trimmed. */
+function password(value: unknown): string {
+  if (typeof value !== 'string' || !value || value.length > 4096) throw invalid();
+  return value;
 }
 
 function invalid(): GatewayMethodError {

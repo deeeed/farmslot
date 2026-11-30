@@ -112,7 +112,7 @@ export function parseHostedGatewayConnection(hash: string): HostedGatewayConnect
         ? { code: payload.code.trim() }
         : {}),
       ...(payload.token?.trim() ? { token: payload.token.trim() } : {}),
-      ...(payload.password?.trim() ? { password: payload.password.trim() } : {}),
+      // Never accept person passwords from URL connect links; prompt on the selected gateway instead.
     };
   } catch {
     // The hosted URL fragment is user-pasteable and may be stale/corrupt; fall back to normal discovery.

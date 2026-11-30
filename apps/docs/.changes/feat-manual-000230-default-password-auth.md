@@ -1,0 +1,1 @@
+- Update the generated getting-started guide to document interactive `farmslot login --password` instead of passing a password argument on the command line.

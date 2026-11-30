@@ -1,15 +1,18 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isIP } from 'node:net';
 import os from 'node:os';
 
-import type {
-  AuthenticationRef,
-  GatewayAuthClientKind,
-  GatewayAuthConnectParams,
-  Principal,
+import {
+  type AuthenticationRef,
+  type GatewayAuthClientKind,
+  type GatewayAuthConnectParams,
+  passwordProtectedHost,
+  passwordTransportMessage,
+  type Principal,
 } from '@farmslot/protocol';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
-import { shouldTrustProxyHeaders } from '../core/listen-address.js';
+import { isConfiguredTrustedProxyPeer, shouldTrustProxyHeaders } from '../core/listen-address.js';
 import { GatewayMethodError } from '../core/method-error.js';
 
 export { shouldTrustProxyHeaders };
@@ -41,6 +44,8 @@ export interface GatewayAuthRuntime {
   writer: CredentialStoreWriter;
   resolver: PrincipalResolver;
   onAuthenticationPoll?: () => void;
+  /** Maximum concurrent password scrypt verifications admitted gateway-wide across all clients. */
+  maxConcurrentPasswordVerifications?: number;
 }
 
 export interface GatewayAuthResult {
@@ -73,6 +78,11 @@ interface RateLimitBucket {
   resetAt: number;
 }
 
+export interface RateLimitReservation {
+  readonly key: string;
+  readonly bucket: RateLimitBucket;
+}
+
 export class GatewayAuthRateLimiter {
   private readonly buckets = new Map<string, RateLimitBucket>();
 
@@ -98,18 +108,34 @@ export class GatewayAuthRateLimiter {
     };
   }
 
-  recordFailure(key: string): void {
+  recordFailure(key: string): RateLimitReservation {
     const now = Date.now();
     const existing = this.buckets.get(key);
     if (!existing || existing.resetAt <= now) {
-      this.buckets.set(key, { count: 1, resetAt: now + this.windowMs });
-      return;
+      const bucket: RateLimitBucket = { count: 1, resetAt: now + this.windowMs };
+      this.buckets.set(key, bucket);
+      return { key, bucket };
     }
     existing.count += 1;
+    return { key, bucket: existing };
   }
 
   reset(key: string): void {
     this.buckets.delete(key);
+  }
+
+  /**
+   * Undo one in-flight admission after success without clearing prior failures or subtracting
+   * from a newer rate-limit window created after the original bucket expired.
+   */
+  release(reservation: RateLimitReservation): void {
+    const existing = this.buckets.get(reservation.key);
+    if (!existing || existing !== reservation.bucket) return;
+    if (existing.count <= 1 || existing.resetAt <= Date.now()) {
+      this.buckets.delete(reservation.key);
+      return;
+    }
+    existing.count -= 1;
   }
 }
 
@@ -343,16 +369,137 @@ export async function authorizeHttpRequest(params: {
   }
 }
 
+function isDirectTlsRequest(req: IncomingMessage): boolean {
+  return 'encrypted' in req.socket && req.socket.encrypted === true;
+}
+
+/**
+ * Only a plaintext connection from a loopback peer (e.g. tailscale serve or a local TLS proxy) is
+ * trusted for password transport header verification when proxy-header trust is enabled. Direct
+ * TLS connections and non-loopback peers must never have their X-Forwarded-Proto trusted for
+ * password transport.
+ */
+function isTrustedPasswordProxyPeer(
+  req: IncomingMessage,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return (
+    shouldTrustProxyHeaders(env) &&
+    !isDirectTlsRequest(req) &&
+    isLoopbackClientIp(req.socket.remoteAddress ?? '')
+  );
+}
+
+/**
+ * For per-client IP resolution (rate limiting), trust X-Forwarded-For from plaintext loopback
+ * reverse proxies and from explicitly allowlisted proxy peers configured via
+ * `FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS` (including allowlisted TLS/HTTPS ingress proxies).
+ */
+function isTrustedClientIpProxyPeer(
+  req: IncomingMessage,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (!shouldTrustProxyHeaders(env)) return false;
+  const remoteAddress = req.socket.remoteAddress ?? '';
+  if (isConfiguredTrustedProxyPeer(remoteAddress, env)) return true;
+  return !isDirectTlsRequest(req) && isLoopbackClientIp(remoteAddress);
+}
+
+const PROXY_FORWARDING_HEADERS = [
+  'forwarded',
+  'x-forwarded-for',
+  'x-forwarded-proto',
+  'x-forwarded-host',
+  'x-forwarded-port',
+  'x-real-ip',
+  'via',
+] as const;
+
+function hasProxyForwardingHeaders(req: IncomingMessage): boolean {
+  return PROXY_FORWARDING_HEADERS.some((name) => {
+    const value = req.headers[name];
+    if (Array.isArray(value)) return value.some((entry) => entry.trim().length > 0);
+    return typeof value === 'string' && value.trim().length > 0;
+  });
+}
+
+function hasProtectedForwardedProto(req: IncomingMessage): boolean {
+  const xfp = req.headers['x-forwarded-proto'];
+  const xfpParts = (Array.isArray(xfp) ? xfp.join(',') : (xfp ?? ''))
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+  if (xfpParts.length > 0) {
+    return xfpParts.every((proto) => proto === 'https' || proto === 'wss');
+  }
+  const forwarded = req.headers.forwarded;
+  const forwardedEntries = (Array.isArray(forwarded) ? forwarded.join(',') : (forwarded ?? ''))
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (forwardedEntries.length === 0) return false;
+  return forwardedEntries.every((entry) => {
+    const match = /(?:^|;)\s*proto\s*=\s*"?([a-z0-9+.-]+)"?(?:\s*;|$)/iu.exec(entry);
+    const proto = match?.[1]?.toLowerCase();
+    return proto === 'https' || proto === 'wss';
+  });
+}
+
+/**
+ * Whether a password presented on this request was protected in transit: direct TLS from a client
+ * (not an allowlisted proxy), a trusted proxy (plaintext loopback or allowlisted TLS ingress)
+ * reporting an https/wss client-facing hop, or a direct loopback peer without forwarding metadata.
+ * A peer address cannot prove a tunnel, TLS on a known proxy-to-gateway hop does not prove the
+ * client-to-proxy hop used TLS, and a loopback request carrying proxy forwarding headers without
+ * trusted-proxy verification may have crossed an unencrypted client-to-proxy hop.
+ */
+export function requestProtectsPassword(
+  req: IncomingMessage,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const remoteAddress = req.socket.remoteAddress ?? '';
+  const isTls = isDirectTlsRequest(req);
+  const isKnownTlsProxy =
+    isTls && shouldTrustProxyHeaders(env) && isConfiguredTrustedProxyPeer(remoteAddress, env);
+  if (isTls && !isKnownTlsProxy) return true;
+  if (shouldTrustProxyHeaders(env)) {
+    if (!isKnownTlsProxy && !isTrustedPasswordProxyPeer(req, env)) return false;
+    return hasProtectedForwardedProto(req);
+  }
+  if (hasProxyForwardingHeaders(req)) return false;
+  return passwordProtectedHost(remoteAddress);
+}
+
+/**
+ * Actionable password-transport refusal copy. When reverse-proxy header trust is enabled, direct
+ * `ws://localhost` requests fail closed without `X-Forwarded-Proto: https`, so tell the operator
+ * to connect through their configured `wss://` proxy URL (or use a pairing code / token).
+ */
+export function passwordTransportRefusalMessage(env: NodeJS.ProcessEnv = process.env): string {
+  if (shouldTrustProxyHeaders(env)) {
+    return 'Password sign-in through a trusted reverse proxy requires the HTTPS/wss:// proxy URL (with X-Forwarded-Proto: https); direct ws://localhost is refused while FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1. Connect via your wss:// URL, or use a pairing code or token.';
+  }
+  return passwordTransportMessage();
+}
+
 export function resolveRequestIp(
   req: IncomingMessage,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const socketAddress = req.socket.remoteAddress || 'unknown';
-  if (!shouldTrustProxyHeaders(env)) return socketAddress;
+  if (!isTrustedClientIpProxyPeer(req, env)) return socketAddress;
 
+  // Behind a trusted loopback reverse proxy, the proxy appends the verified remote peer to the
+  // right of X-Forwarded-For; leftmost entries can be spoofed by the caller.
   const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0]?.trim() || socketAddress;
+  const raw = Array.isArray(forwarded) ? forwarded.join(',') : (forwarded ?? '');
+  const parts = raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const candidate = parts.at(-1)?.replace(/^\[|\]$/gu, '');
+  if (candidate && isIP(candidate) !== 0) {
+    return candidate;
   }
   return socketAddress;
 }

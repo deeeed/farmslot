@@ -239,7 +239,11 @@ function runGatewayConnection(
           );
           return;
         }
-        if (response.payload.principal?.subjectKind === 'person' && !person?.session) {
+        if (
+          response.payload.authMode !== 'none' &&
+          response.payload.principal?.subjectKind === 'person' &&
+          !person?.session
+        ) {
           const error = new PersonSessionEndedError();
           if (!auth.explicitPersonSignIn && auth.sessionStorage)
             auth.sessionStorage.save(null).then(() => finishWithError(error), finishWithError);

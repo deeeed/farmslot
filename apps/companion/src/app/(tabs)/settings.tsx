@@ -15,7 +15,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ACCOUNT_SESSION_CONTROL, personSessionCaption } from '@farmslot/protocol';
+import {
+  ACCOUNT_SESSION_CONTROL,
+  personSessionCaption,
+  SIGN_IN_FIELD_PLACEHOLDER,
+} from '@farmslot/protocol';
 
 import voiceAsrTestClipAssetModule from '../../../assets/asr/voice-command-status.wav';
 import { AppEnvironmentCard } from '../../components/AppEnvironmentCard';
@@ -31,6 +35,7 @@ import {
   mergeVisibleProfiles,
   useGatewayProfileController,
 } from '../../features/settings/use-gateway-profile-controller';
+import { useGatewaySignInController } from '../../features/settings/use-gateway-sign-in-controller';
 import { SourceStatusSection } from '../../features/sources/SourceStatusSection';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import {
@@ -46,11 +51,8 @@ import { connectionHealthLabel, formatLastGatewayResponse } from '../../lib/conn
 import {
   type GatewayProfile,
   type GatewayProfileAuthMode,
-  gatewayProfileKindUrlError,
-  mobileGatewayProfileUrlError,
   profilesSharingPersonLogin,
   readGatewayProfilePersonSession,
-  readGatewayProfileSecret,
 } from '../../lib/gateway-profiles';
 import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
@@ -87,10 +89,6 @@ function microphonePermissionColor(
   return colors.statusFail;
 }
 
-function makeCustomProfileId(): string {
-  return `custom-${Date.now()}`;
-}
-
 async function smokeTestVoiceModel(modelId: string): Promise<string> {
   const [asset] = await Asset.loadAsync(voiceAsrTestClipAssetModule);
   const fileUri = asset.localUri ?? asset.uri;
@@ -106,9 +104,7 @@ function SettingsScreen() {
     gatewayUrl,
     profiles,
     activeProfileId,
-    saveProfile,
     deleteProfile,
-    setProfileAuth,
     healthStatus,
     lastSuccessfulProbeAt,
     lastProbeLatencyMs,
@@ -139,7 +135,31 @@ function SettingsScreen() {
   const [authMode, setAuthMode] = useState<GatewayProfileAuthMode>(
     activeProfile?.authMode ?? 'none',
   );
-  const [authSecret, setAuthSecret] = useState('');
+  const {
+    authSecret,
+    setAuthSecret,
+    authUsername,
+    setAuthUsername,
+    authUsernameShown,
+    setAuthUsernameShown,
+    addProfileAuthSecret,
+    setAddProfileAuthSecret,
+    addProfileAuthUsername,
+    setAddProfileAuthUsername,
+    addProfileAuthUsernameShown,
+    setAddProfileAuthUsernameShown,
+    clearAddProfileDraft,
+    signingIn,
+    handleAddProfile,
+    handleSaveAuth,
+  } = useGatewaySignInController({
+    activeProfile,
+    profileName,
+    urlInput,
+    profileKind,
+    authMode,
+    setAuthMode,
+  });
   const [pairingImportMessage, setPairingImportMessage] = useState<string | null>(null);
   const [advancedGatewaySetupOpen, setAdvancedGatewaySetupOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
@@ -181,6 +201,7 @@ function SettingsScreen() {
     setRecentImportedProfiles,
     setUrlInput,
     setAdvancedGatewaySetupOpen,
+    onPaired: clearAddProfileDraft,
   });
   const configuredVoiceModelId = getConfiguredSherpaAsrModelId();
   const voiceModelSelectionLocked = Boolean(configuredVoiceModelId);
@@ -401,68 +422,6 @@ function SettingsScreen() {
   useEffect(() => {
     void refreshVoiceModelState(selectedVoiceModelId);
   }, [refreshVoiceModelState, selectedVoiceModelId]);
-
-  useEffect(() => {
-    let disposed = false;
-    setAuthMode(activeProfile?.authMode ?? 'none');
-    setAuthSecret('');
-    if (!activeProfile) return;
-    readGatewayProfileSecret(activeProfile)
-      .then((secret) => {
-        if (!disposed) setAuthSecret(secret ?? '');
-      })
-      .catch((error: Error) => {
-        if (!disposed) Alert.alert('Credential load failed', error.message);
-      });
-    return () => {
-      disposed = true;
-    };
-  }, [activeProfile]);
-
-  const handleAddProfile = async () => {
-    const name = profileName.trim();
-    const url = urlInput.trim();
-    if (!name) {
-      Alert.alert('Missing name', 'Enter a profile name.');
-      return;
-    }
-    const urlError = mobileGatewayProfileUrlError(url);
-    if (urlError) {
-      Alert.alert('Invalid URL', urlError);
-      return;
-    }
-    const profile: GatewayProfile = {
-      id: makeCustomProfileId(),
-      name,
-      url,
-      kind: profileKind,
-      authMode,
-    };
-    const kindUrlError = gatewayProfileKindUrlError(profile);
-    if (kindUrlError) {
-      Alert.alert('Invalid profile kind', kindUrlError);
-      return;
-    }
-    if (authMode !== 'none' && !authSecret.trim()) {
-      Alert.alert('Missing credential', `Enter a ${authMode} for this profile.`);
-      return;
-    }
-    await saveProfile(profile, authSecret);
-    Alert.alert(
-      'Profile saved',
-      `${profile.name} was saved. Use “Switch to this” to switch to it.`,
-    );
-  };
-
-  const handleSaveAuth = async () => {
-    if (!activeProfile) return;
-    if (authMode !== 'none' && !authSecret.trim()) {
-      Alert.alert('Missing credential', `Enter a ${authMode} for ${activeProfile.name}.`);
-      return;
-    }
-    await setProfileAuth(activeProfile.id, authMode, authSecret);
-    connect();
-  };
 
   const handleDeleteProfile = async (profile: GatewayProfile) => {
     if (profile.readonly) return;
@@ -1140,39 +1099,54 @@ function SettingsScreen() {
           <View style={styles.infoSection}>
             <Text style={styles.sectionTitle}>Profile Auth</Text>
             <Text style={styles.helperText}>
-              Credentials are stored in SecureStore. Use token/password auth when the gateway is
-              exposed through WSS or a port forward.
+              A password or pairing code starts a device session; only that session is kept in
+              SecureStore. Leave it empty for a local gateway that needs no sign-in.
             </Text>
-            <View style={styles.modeRow}>
-              {(['none', 'token', 'password'] as const).map((mode) => (
-                <Pressable
-                  key={mode}
-                  style={[styles.modeChip, authMode === mode && styles.modeChipActive]}
-                  onPress={() => setAuthMode(mode)}
-                >
-                  <Text style={[styles.modeText, authMode === mode && styles.modeTextActive]}>
-                    {mode}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            {authMode !== 'none' ? (
+            {authUsernameShown ? (
               <View style={styles.field}>
-                <Text style={styles.label}>{authMode === 'token' ? 'Token' : 'Password'}</Text>
+                <Text style={styles.label}>Username</Text>
                 <TextInput
                   style={styles.input}
-                  value={authSecret}
-                  onChangeText={setAuthSecret}
-                  placeholder={`Gateway ${authMode}`}
+                  value={authUsername}
+                  onChangeText={setAuthUsername}
+                  placeholder="Username"
                   placeholderTextColor={colors.textMuted}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  secureTextEntry
-                  testID="gateway-auth-secret"
+                  textContentType="username"
+                  testID="gateway-auth-username"
                 />
               </View>
             ) : null}
-            <Pressable testID="gateway-auth-save" style={styles.button} onPress={handleSaveAuth}>
+            <View style={styles.field}>
+              <Text style={styles.label}>Sign in</Text>
+              <TextInput
+                style={styles.input}
+                value={authSecret}
+                onChangeText={setAuthSecret}
+                placeholder={SIGN_IN_FIELD_PLACEHOLDER}
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                textContentType="password"
+                testID="gateway-auth-secret"
+              />
+            </View>
+            {authUsernameShown ? null : (
+              <Pressable
+                testID="gateway-auth-switch-user"
+                onPress={() => setAuthUsernameShown(true)}
+              >
+                <Text style={styles.helperText}>Sign in as another user</Text>
+              </Pressable>
+            )}
+            <Pressable
+              testID="gateway-auth-save"
+              style={styles.button}
+              disabled={signingIn}
+              onPress={() => void handleSaveAuth()}
+            >
               <Text style={styles.buttonText}>Save Auth for Active Profile</Text>
             </Pressable>
           </View>
@@ -1203,7 +1177,50 @@ function SettingsScreen() {
                 </Pressable>
               ))}
             </View>
-            <Pressable style={styles.button} onPress={handleAddProfile}>
+            {addProfileAuthUsernameShown ? (
+              <View style={styles.field}>
+                <Text style={styles.label}>Username (new profile)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={addProfileAuthUsername}
+                  onChangeText={setAddProfileAuthUsername}
+                  placeholder="Username"
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  textContentType="username"
+                  testID="add-profile-auth-username"
+                />
+              </View>
+            ) : null}
+            <View style={styles.field}>
+              <Text style={styles.label}>Sign in (optional)</Text>
+              <TextInput
+                style={styles.input}
+                value={addProfileAuthSecret}
+                onChangeText={setAddProfileAuthSecret}
+                placeholder={SIGN_IN_FIELD_PLACEHOLDER}
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                textContentType="password"
+                testID="add-profile-auth-secret"
+              />
+            </View>
+            {addProfileAuthUsernameShown ? null : (
+              <Pressable
+                testID="add-profile-auth-switch-user"
+                onPress={() => setAddProfileAuthUsernameShown(true)}
+              >
+                <Text style={styles.helperText}>Sign in as another user</Text>
+              </Pressable>
+            )}
+            <Pressable
+              style={styles.button}
+              disabled={signingIn}
+              onPress={() => void handleAddProfile()}
+            >
               <Text style={styles.buttonText}>Add Profile from URL</Text>
             </Pressable>
             <Text style={styles.helperText}>

@@ -118,7 +118,7 @@ let source =
 await writeFile(sourcePath, source);
 await writeFile(path.join(out, 'mode'), 'valid');
 await writeFile(path.join(out, 'requests.jsonl'), '');
-const gatewayToken = testGatewayIdentity(home, `ws://127.0.0.1:${port}`);
+const gatewayToken = testGatewayIdentity(home, `ws://127.0.0.1:${port}/ws`);
 const env = {
   ...process.env,
   FARMSLOT_ROOT: root,
@@ -131,7 +131,7 @@ const env = {
   FARMSLOT_GATEWAY_PROFILE: 'proof',
   GATEWAY_HOST: '127.0.0.1',
   GATEWAY_PORT: String(port),
-  FARMSLOT_GATEWAY: `ws://127.0.0.1:${port}`,
+  FARMSLOT_GATEWAY: `ws://127.0.0.1:${port}/ws`,
   FARMSLOT_RPC_TIMEOUT_MS: '20000',
   FARMSLOT_ASSESSMENT_ENABLED: 'true',
   FARMSLOT_ASSESSMENT_PROVIDER: 'typesafe',

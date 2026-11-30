@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import createExpoConfig from '../../app.config';
+
+const require = createRequire(import.meta.url);
+const noWebSocketRedirects = require('../../plugins/withNoWebSocketRedirects.cjs') as {
+  applyNoWebSocketRedirects: (contents: string, language?: string) => string;
+};
 
 test('Expo config enables the Sherpa ONNX native plugin for on-device ASR builds', () => {
   const config = createExpoConfig({
@@ -249,6 +255,49 @@ test('Expo config accepts port 65535 and rejects values above the TCP range', ()
   } finally {
     restoreEnv('METRO_PORT', previousMetroPort);
   }
+});
+
+test('Expo config disables Android OkHttp WebSocket redirects so wss:// cannot downgrade to ws://', () => {
+  const config = createExpoConfig({
+    config: { name: 'FarmDev', slug: 'farmslot' },
+  } as ConfigContext);
+  const pluginNames = (config.plugins ?? []).map(getPluginName).filter(Boolean);
+  assert.ok(
+    pluginNames.includes('./plugins/withNoWebSocketRedirects.cjs'),
+    'withNoWebSocketRedirects plugin must be registered in app.config.ts',
+  );
+  // iOS keeps APP_VERSION runtimeVersion for OTA compatibility with existing iOS binaries,
+  // while Android bumps its platform runtimeVersion so pre-fix 0.12.0 Android binaries do not receive OTA.
+  assert.equal(config.runtimeVersion, config.version);
+  assert.equal(typeof config.android?.runtimeVersion, 'string');
+  assert.notEqual(config.android?.runtimeVersion, config.version);
+  assert.match(String(config.android?.runtimeVersion), /^\d+\.\d+\.\d+-native\.\d+$/);
+
+  const sampleKotlin = [
+    'package net.siteed.farmslot',
+    '',
+    'import android.app.Application',
+    'import com.facebook.react.PackageList',
+    '',
+    'class MainApplication : Application() {',
+    '  val packages = PackageList(this).packages.apply {',
+    '  }',
+    '  override fun onCreate() {',
+    '    super.onCreate()',
+    '  }',
+    '}',
+  ].join('\n');
+
+  const patched = noWebSocketRedirects.applyNoWebSocketRedirects(sampleKotlin, 'kt');
+  assert.match(patched, /import com\.facebook\.react\.modules\.websocket\.WebSocketModule/);
+  assert.match(patched, /WebSocketModule\.setCustomClientBuilder/);
+  assert.match(patched, /builder\.followRedirects\(false\)/);
+  assert.match(patched, /builder\.followSslRedirects\(false\)/);
+  assert.match(patched, /FarmslotWebSocketSecurity\.redirectsDisabled = true/);
+  assert.match(patched, /add\(FarmslotWebSocketSecurityPackage\(\)\)/);
+  assert.match(patched, /class FarmslotWebSocketSecurityModule/);
+  // Applying twice must be idempotent.
+  assert.equal(noWebSocketRedirects.applyNoWebSocketRedirects(patched, 'kt'), patched);
 });
 
 function restoreEnv(name: string, value: string | undefined): void {

@@ -13,6 +13,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -24,10 +25,17 @@ import { pathToFileURL } from 'node:url';
 import type { Command } from 'commander';
 
 import {
+  activePersonSession,
+  assertPersonPassword,
+  type CredentialStore,
   CredentialStoreRuntime,
   CredentialStoreWriter,
+  generateCredentialId,
+  isGlobalAdminBinding,
   parseCredentialWire,
+  readCredentialStoreOffline,
   verifySecret,
+  VIRTUAL_PRINCIPAL_IDS,
 } from '@farmslot/credential-store';
 import {
   type CredentialIssueResult,
@@ -58,11 +66,19 @@ import {
   saveProfiles,
   storedProfileCredential,
 } from '../gateway-profiles.js';
+import {
+  acquireInstallClaim,
+  GatewayServiceError,
+  type InstallClaimOwner,
+  releaseInstallClaim,
+} from '../gateway-service.js';
 import { resolveGatewayTls } from '../gateway-tls.js';
 import { UI_BUILD_ARGS } from '../onboarding/update.js';
 import { repoRoot } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 import { compiledEntryPath, serviceEntry, sourceEntryPath } from '../prod-runtime.js';
+
+import { promptNewPassword, selectPromptOutputStream } from './password-prompt.js';
 
 const LOCAL_PROFILE = 'local';
 const UI_DIST_INDEX = join(repoRoot(), 'apps', 'command-center', 'ui', 'dist', 'index.html');
@@ -240,8 +256,18 @@ function readPid(): number | null {
   return Number.isInteger(pid) && pid > 0 ? pid : null;
 }
 
-/** First interactive startup issues a person credential; subsequent starts reuse its profile. */
-export async function ensureLocalCredential(port: number): Promise<GatewayCredential> {
+/** First interactive startup sets the owner's password; subsequent starts reuse its profile. */
+export async function ensureLocalCredential(
+  port: number,
+  readOwnerPassword: () => Promise<string> = promptNewPassword,
+  options: { skipLocalNode?: boolean; json?: boolean } = {},
+): Promise<GatewayCredential> {
+  const pendingSetup = readSetupMarker();
+  if (pendingSetup) {
+    throw new Error(
+      `An interrupted sign-in setup for '${pendingSetup.principalId}' is still pending. Stop every gateway and run \`farmslot auth password --principal ${pendingSetup.principalId}\` to finish setup.`,
+    );
+  }
   const profile = loadProfiles().gateways[LOCAL_PROFILE];
   const url = port === DEFAULT_GATEWAY_PORT ? DEFAULT_GATEWAY_URL : `ws://localhost:${port}`;
   const runtime = new CredentialStoreRuntime();
@@ -277,28 +303,529 @@ export async function ensureLocalCredential(port: number): Promise<GatewayCreden
     throw new Error(
       'The local profile has an unverified credential. Verify or replace it explicitly before starting a new gateway.',
     );
-  if (runtime.isActivated() || !process.stdin.isTTY || !process.stdout.isTTY) {
+  if (runtime.isActivated()) {
     throw new Error(
-      'A verified local profile is required. Add the local gateway profile and log in with a person pairing code; for recovery, stop every gateway and use credential issue --offline.',
+      'A verified local profile is required. Add the local gateway profile and log in with a person pairing code or `farmslot login --password`; for offline recovery, stop every gateway and use `farmslot credential issue --offline`.',
     );
   }
-  const writer = new CredentialStoreWriter(runtime, true);
-  const principal = writer.createPrincipal({ type: 'person', displayName: 'owner' }, [
-    { role: 'admin', scope: { kind: 'global' } },
-  ]);
-  const issued = writer.issueCredential(principal.id, 'local-cli');
-  // The existing offline first-owner bootstrap uses the same locked issuer as the gateway.
+  let promptOut: Pick<NodeJS.WritableStream, 'write'>;
+  try {
+    promptOut = selectPromptOutputStream({ json: options.json });
+  } catch {
+    const portFlag = port !== DEFAULT_GATEWAY_PORT ? ` --port ${port}` : '';
+    const nodeFlag = options.skipLocalNode ? ' --no-node' : '';
+    const fallbackCmd = `farmslot auth password${portFlag}${nodeFlag} --password-stdin`;
+    throw new Error(
+      options.json
+        ? `Sign-in setup with --json requires a TTY on stderr, or stop every gateway and run \`${fallbackCmd}\`.`
+        : `Sign-in setup requires a terminal, or stop every gateway and run \`${fallbackCmd}\`.`,
+    );
+  }
+  promptOut.write('Set the password you will use to sign in to Command Center and Companion.\n');
+  const password = await readOwnerPassword();
+  return (await bootstrapLocalOwner(port, defaultOwnerPrincipalId(), password, options)).credential;
+}
+
+/** The first owner is named after the account that runs the gateway. */
+export function defaultOwnerPrincipalId(env: NodeJS.ProcessEnv = process.env): string {
+  const name = (env.USER ?? env.LOGNAME ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, '-')
+    .replace(/^-|-$/gu, '');
+  return !name || name === 'local-admin' || name === 'local-node' || name === 'system'
+    ? 'owner'
+    : name;
+}
+
+export interface LocalOwnerBootstrap {
+  credential: GatewayCredential;
+  profile: string;
+  nodeSecretPath?: string;
+}
+
+/**
+ * Setup in progress, kept beside credentials.json until the node file is published. It is the
+ * only authority to resume setup on an activated home, and it names every credential setup
+ * issued, so a resume revokes those and nothing else.
+ */
+export interface LocalSetupMarker {
+  version: 1;
+  principalId: string;
+  ownerGeneration?: number;
+  port: number;
+  issued: Array<{ id: string; kind: 'cli' | 'node' }>;
+  skipLocalNode?: boolean;
+}
+
+function setupMarkerPath(): string {
+  return join(currentFarmPaths('gateway').config, 'auth-setup.json');
+}
+
+function setupLockPath(): string {
+  return join(currentFarmPaths('gateway').config, 'auth-setup.lock');
+}
+
+/**
+ * Serializes offline owner bootstrap across concurrent CLI invocations in the same FARMSLOT_HOME
+ * using the kernel-flocked claim helper (`auth-setup.lock` + `auth-setup.lock.lock`). Because the
+ * OS kernel releases `flock` automatically on process death, a crash during acquire or reclaim can
+ * never leave an unrecoverable claim file behind, and live locks are never moved or unlinked.
+ */
+export async function withLocalSetupLock<T>(fn: () => Promise<T>): Promise<T> {
+  const lockPath = setupLockPath();
+  mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 });
+  let owner: InstallClaimOwner | null = null;
+  let lastBusyError: Error | null = null;
+  for (let attempt = 0; attempt <= 5; attempt += 1) {
+    try {
+      owner = acquireInstallClaim(lockPath, 'sign-in setup');
+      break;
+    } catch (error) {
+      if (
+        error instanceof GatewayServiceError &&
+        /is in progress|is starting/i.test(error.message)
+      ) {
+        lastBusyError = error;
+        if (attempt < 5) await delay(20);
+        continue;
+      }
+      throw error;
+    }
+  }
+  if (!owner) {
+    throw new Error(
+      `Another sign-in setup is already running for this gateway home (${lastBusyError?.message ?? 'lock busy'}). Wait for it to finish and retry.`,
+    );
+  }
+  try {
+    return await fn();
+  } finally {
+    releaseInstallClaim(lockPath, owner);
+  }
+}
+
+export function readSetupMarker(): LocalSetupMarker | undefined {
+  const path = setupMarkerPath();
+  if (!existsSync(path)) return undefined;
+  const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('version' in value) ||
+    value.version !== 1 ||
+    !('principalId' in value) ||
+    typeof value.principalId !== 'string' ||
+    !('port' in value) ||
+    typeof value.port !== 'number' ||
+    !('issued' in value) ||
+    !Array.isArray(value.issued) ||
+    ('skipLocalNode' in value &&
+      value.skipLocalNode !== undefined &&
+      typeof value.skipLocalNode !== 'boolean') ||
+    ('ownerGeneration' in value &&
+      value.ownerGeneration !== undefined &&
+      (typeof value.ownerGeneration !== 'number' ||
+        !Number.isInteger(value.ownerGeneration) ||
+        value.ownerGeneration < 0))
+  )
+    throw new Error(`Unreadable setup record ${path}. Remove it only after checking credentials.`);
+  const issued = value.issued.filter(
+    (entry): entry is LocalSetupMarker['issued'][number] =>
+      typeof entry === 'object' &&
+      entry !== null &&
+      typeof entry.id === 'string' &&
+      (entry.kind === 'cli' || entry.kind === 'node'),
+  );
+  const skipLocalNode = 'skipLocalNode' in value && value.skipLocalNode === true;
+  const ownerGeneration =
+    'ownerGeneration' in value && typeof value.ownerGeneration === 'number'
+      ? value.ownerGeneration
+      : undefined;
+  return {
+    version: 1,
+    principalId: value.principalId,
+    ...(ownerGeneration !== undefined ? { ownerGeneration } : {}),
+    port: value.port,
+    issued,
+    ...(skipLocalNode ? { skipLocalNode: true } : {}),
+  };
+}
+
+function writeSetupMarker(marker: LocalSetupMarker): void {
+  const path = setupMarkerPath();
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const staging = `${path}.${process.pid}.tmp`;
+  writeFileSync(staging, `${JSON.stringify(marker, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(staging, 0o600);
+  renameSync(staging, path);
+}
+
+/**
+ * Sets up sign-in on this home while every gateway is stopped: the owner gets a password, this CLI
+ * a device session, and the local node its own machine-bound credential, so nothing local asks for
+ * the password again. A setup record written first and removed last lets a rerun resume after any
+ * interruption; each step keeps what verifies and revokes only what setup itself issued.
+ */
+export async function bootstrapLocalOwner(
+  port: number,
+  principalId: string,
+  password: string,
+  options: { skipLocalNode?: boolean } = {},
+): Promise<LocalOwnerBootstrap> {
+  assertPersonPassword(password);
+  if (!principalId || !principalId.trim() || principalId !== principalId.trim()) {
+    throw new Error(
+      'Owner principal id cannot be empty or have leading/trailing whitespace. Choose a valid id with --principal.',
+    );
+  }
+  return withLocalSetupLock(async () => {
+    const runtime = new CredentialStoreRuntime();
+    const writer = new CredentialStoreWriter(runtime, true);
+    const pending = readSetupMarker();
+    if (pending && pending.principalId !== principalId)
+      throw new Error(
+        `An interrupted setup for '${pending.principalId}' is pending. Rerun with --principal ${pending.principalId}.`,
+      );
+    // Preserve gateway-only opt-out recorded by an interrupted `up --no-node` unless explicitly overridden.
+    const skipLocalNode =
+      options.skipLocalNode !== undefined
+        ? options.skipLocalNode
+        : process.env.FARMSLOT_SKIP_LOCAL_NODE === '1' || pending?.skipLocalNode === true;
+    // Validate offline preconditions (no live gateway) and owner eligibility under the store lock
+    // BEFORE publishing a new setup marker, so a rejected owner never pins auth-setup.json.
+    const store = readCredentialStoreOffline(process.env);
+    if (!pending && store.activatedAt !== null)
+      throw new Error('Sign-in is already set up on this gateway home.');
+    if ((VIRTUAL_PRINCIPAL_IDS as readonly string[]).includes(principalId))
+      throw new Error(
+        `Principal id '${principalId}' is reserved for a virtual principal. Choose another with --principal.`,
+      );
+    if (store.retiredPrincipalIds?.includes(principalId))
+      throw new Error(
+        `Principal '${principalId}' has been retired. Choose another with --principal.`,
+      );
+    const existing = store.principals.find((principal) => principal.id === principalId);
+    if (existing) {
+      if (existing.subject.type !== 'person' || !existing.roles.some(isGlobalAdminBinding))
+        throw new Error(
+          `Principal '${principalId}' exists and is not an admin person. Choose another with --principal.`,
+        );
+    }
+    if (pending && pending.ownerGeneration !== undefined) {
+      if (!existing) {
+        // A fresh setup records ownerGeneration: 0 BEFORE createPrincipal so a crash after
+        // createPrincipal still rejects retirement/reuse; crashing before createPrincipal leaves
+        // no principal and no retirement history, so generation 0 may proceed to create it.
+        const wasReused = (store.principalIdReuses ?? []).some(
+          (entry) => entry.principalId === principalId,
+        );
+        if (pending.ownerGeneration !== 0 || wasReused) {
+          throw new Error(
+            `Pending setup owner '${principalId}' (generation ${pending.ownerGeneration}) no longer exists. Inspect credentials and remove auth-setup.json before retrying.`,
+          );
+        }
+      } else {
+        const currentGeneration = existing.generation ?? 0;
+        if (currentGeneration !== pending.ownerGeneration) {
+          throw new Error(
+            `Pending setup owner '${principalId}' changed generation (${pending.ownerGeneration} -> ${currentGeneration}). Refusing to update a replacement principal.`,
+          );
+        }
+      }
+    }
+    // Bind ownerGeneration BEFORE createPrincipal: a pre-existing owner keeps its generation,
+    // and a brand-new never-retired principal is always created at generation 0.
+    const ownerGeneration = pending?.ownerGeneration ?? (existing ? (existing.generation ?? 0) : 0);
+    const marker: LocalSetupMarker = pending
+      ? {
+          version: 1,
+          principalId: pending.principalId,
+          ownerGeneration,
+          port: pending.port,
+          issued: pending.issued,
+          ...(skipLocalNode ? { skipLocalNode: true } : {}),
+        }
+      : {
+          version: 1,
+          principalId,
+          ownerGeneration,
+          port,
+          issued: [],
+          ...(skipLocalNode ? { skipLocalNode: true } : {}),
+        };
+    writeSetupMarker(marker);
+    if (!existing) {
+      writer.createPrincipal(
+        { type: 'person', displayName: principalId },
+        [{ role: 'admin', scope: { kind: 'global' } }],
+        principalId,
+      );
+    }
+    const passwordRecord = writer.setPersonPassword(principalId, password, ownerGeneration);
+    const credential =
+      verifiedLocalProfile(runtime, marker.port, {
+        principalId: marker.principalId,
+        principalGeneration: passwordRecord.principalGeneration,
+      }) ?? (await signInLocalCli(writer, marker));
+    const nodeSecretPath = skipLocalNode
+      ? (await cleanupUnpublishedStagedNodeCredentials(writer, runtime, marker), undefined)
+      : await ensureLocalNodeSecret(writer, runtime, marker);
+    rmSync(setupMarkerPath(), { force: true });
+    return { credential, profile: LOCAL_PROFILE, nodeSecretPath };
+  });
+}
+
+/**
+ * The saved local login for this port, when its saved proof still verifies: a person refresh
+ * token against its live device session, or a service credential against its stored hash.
+ * When `expectedOwner` is given (e.g. during setup resume), the verified login must also belong
+ * to that exact principal ID and generation.
+ */
+export function verifiedLocalProfile(
+  runtime: CredentialStoreRuntime,
+  port: number,
+  expectedOwner?: { principalId: string; principalGeneration: number },
+): GatewayCredential | undefined {
+  const profile = loadProfiles().gateways[LOCAL_PROFILE];
+  if (profile?.url !== localGatewayUrl(port)) return undefined;
+  const snapshot = runtime.snapshot();
+  if (profile.personSession) {
+    const parsed = parsePersonSessionToken(profile.personSession.refreshToken, 'fsr');
+    const session =
+      parsed && parsed.id === profile.personSession.session.id
+        ? activePersonSession(snapshot, parsed.id, Date.now())
+        : undefined;
+    if (!parsed || !session || !verifySecret(parsed.secret, session.refreshSecret))
+      return undefined;
+    if (
+      expectedOwner &&
+      (session.principalId !== expectedOwner.principalId ||
+        session.principalGeneration !== expectedOwner.principalGeneration)
+    )
+      return undefined;
+  } else {
+    const parsed = profile.secret ? parseCredentialWire(profile.secret) : null;
+    const record = parsed && runtime.findCredential(parsed.credentialId);
+    if (
+      !parsed ||
+      !record ||
+      record.revokedAt !== null ||
+      !verifySecret(parsed.secret, record.secret)
+    )
+      return undefined;
+    if (expectedOwner) {
+      const principal = snapshot.principals.find((entry) => entry.id === record.principalId);
+      if (
+        !principal ||
+        principal.id !== expectedOwner.principalId ||
+        (principal.generation ?? 0) !== expectedOwner.principalGeneration
+      )
+        return undefined;
+    }
+  }
+  return storedProfileCredential(LOCAL_PROFILE, profile);
+}
+
+/** Revokes credentials an earlier attempt issued, then records each new one before it is used. */
+function revokeIssued(
+  writer: CredentialStoreWriter,
+  marker: LocalSetupMarker,
+  kind: 'cli' | 'node',
+  preserveCredentialId?: string,
+): void {
+  const active = new Set(
+    readCredentialStoreOffline(process.env)
+      .credentials.filter((record) => record.revokedAt === null)
+      .map((record) => record.id),
+  );
+  for (const entry of marker.issued)
+    if (entry.kind === kind && entry.id !== preserveCredentialId && active.has(entry.id))
+      writer.revokeCredential(entry.id);
+  marker.issued = marker.issued.filter((entry) => entry.kind !== kind);
+  writeSetupMarker(marker);
+}
+
+/**
+ * Revoke any unpublished staged node credentials recorded in `auth-setup.json` while preserving
+ * any node credential already published and verified for this machine (either passed directly or
+ * discovered from `installedNodeCredential()` / `node.secret`).
+ */
+async function cleanupUnpublishedStagedNodeCredentials(
+  writer: CredentialStoreWriter,
+  runtime: CredentialStoreRuntime,
+  marker: LocalSetupMarker,
+  verifiedSecret?: string,
+): Promise<void> {
+  if (!marker.issued.some((entry) => entry.kind === 'node')) return;
+  let publishedCredentialId: string | undefined;
+  if (verifiedSecret !== undefined) {
+    publishedCredentialId = parseCredentialWire(verifiedSecret.trim())?.credentialId;
+  } else {
+    const machine = hostname().replace(/\.local$/, '');
+    const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
+    const installed = await installedNodeCredential();
+    if (installed && localNodeSecretValid(installed, runtime, machine)) {
+      publishedCredentialId = parseCredentialWire(installed.trim())?.credentialId;
+    } else if (existsSync(secretPath)) {
+      const fileSecret = readFileSync(secretPath, 'utf8');
+      if (localNodeSecretValid(fileSecret, runtime, machine)) {
+        publishedCredentialId = parseCredentialWire(fileSecret.trim())?.credentialId;
+      }
+    }
+  }
+  revokeIssued(writer, marker, 'node', publishedCredentialId);
+}
+
+function reserveCredentialId(store: CredentialStore): string {
+  let id = generateCredentialId();
+  while (
+    store.credentials.some((record) => record.id === id) ||
+    store.retiredCredentialIds?.includes(id)
+  ) {
+    id = generateCredentialId();
+  }
+  return id;
+}
+
+/** A new CLI device session for the setup owner. */
+async function signInLocalCli(
+  writer: CredentialStoreWriter,
+  marker: LocalSetupMarker,
+): Promise<GatewayCredential> {
+  revokeIssued(writer, marker, 'cli');
+  // Journal the planned credential ID in auth-setup.json BEFORE committing issuance so a crash
+  // immediately after issueCredential still recognizes and revokes this credential on resume.
+  const credentialId = reserveCredentialId(readCredentialStoreOffline(process.env));
+  marker.issued.push({ id: credentialId, kind: 'cli' });
+  writeSetupMarker(marker);
+  const issued = writer.issueCredential(
+    marker.principalId,
+    'local-cli',
+    'issued',
+    marker.ownerGeneration,
+    { credentialId, requireGlobalAdmin: true },
+  );
+  // The offline first-owner bootstrap uses the same locked issuer as the gateway.
   // Persist its device authority before boot so a failed daemon start cannot lose the only login.
   const grant = await writer.exchangePersonCredential(issued.secret, {
     deviceName: `CLI on ${hostname()}`.slice(0, 128),
     deviceKind: 'cli',
   });
-  registerLocalProfile(port, {
+  const profiles = loadProfiles();
+  profiles.gateways[LOCAL_PROFILE] = {
+    url: localGatewayUrl(marker.port),
+    authMode: 'token',
     personSession: { session: grant.session, refreshToken: grant.refreshToken },
-  });
+  };
+  if (!profiles.active) profiles.active = LOCAL_PROFILE;
+  saveProfiles(profiles);
   const credential = storedProfileCredential(LOCAL_PROFILE, loadProfiles().gateways[LOCAL_PROFILE]);
   if (!credential) throw new Error('The local device sign-in could not be saved.');
   return credential;
+}
+
+/**
+ * Kept where `farmslot up` and farmdev look for the local node credential. A file that verifies
+ * stays. Otherwise setup revokes only node credentials it issued itself, refuses when the machine
+ * holds others (they may be installed elsewhere or mid-rotation), issues one, and publishes it by
+ * rename so no reader sees a partial file, revoking it again if the file cannot be written.
+ */
+async function ensureLocalNodeSecret(
+  writer: CredentialStoreWriter,
+  runtime: CredentialStoreRuntime,
+  marker: LocalSetupMarker,
+): Promise<string | undefined> {
+  const machine = hostname().replace(/\.local$/, '');
+  const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
+  // An installed node credential outranks the startup file; verify it before skipping provisioning
+  // or removing auth-setup.json so an invalid FARMSLOT_NODE_TOKEN never completes broken setup.
+  const installed = await installedNodeCredential();
+  if (installed) {
+    if (!localNodeSecretValid(installed, runtime, machine)) {
+      throw new Error(
+        `The installed node credential (from FARMSLOT_NODE_TOKEN or the configured node secret file) is invalid for machine '${machine}'. Clear or update FARMSLOT_NODE_TOKEN and rerun setup.`,
+      );
+    }
+    await cleanupUnpublishedStagedNodeCredentials(writer, runtime, marker, installed);
+    return undefined;
+  }
+  if (existsSync(secretPath)) {
+    const fileSecret = readFileSync(secretPath, 'utf8');
+    if (localNodeSecretValid(fileSecret, runtime, machine)) {
+      await cleanupUnpublishedStagedNodeCredentials(writer, runtime, marker, fileSecret);
+      return undefined;
+    }
+  }
+  revokeIssued(writer, marker, 'node');
+  const store = readCredentialStoreOffline(process.env);
+  const nodes = store.principals.filter(
+    (principal) => principal.subject.type === 'node' && principal.subject.machine === machine,
+  );
+  if (nodes.length > 1)
+    throw new Error('Consolidate node principals for this machine before starting its local node');
+  const existingNode = nodes[0];
+  if (existingNode) {
+    const others = store.credentials.filter(
+      (record) => record.principalId === existingNode.id && record.revokedAt === null,
+    );
+    if (others.length > 0)
+      throw new Error(
+        `Node '${existingNode.id}' already has an active credential that this setup did not issue. Install it as ${secretPath}, or revoke it with \`farmslot credential revoke <id> --offline\`, then rerun.`,
+      );
+  }
+  // Journal the planned node credential ID BEFORE committing issuance so a crash between
+  // issuance and writing node.secret never treats setup's own credential as foreign.
+  const credentialId = reserveCredentialId(store);
+  marker.issued.push({ id: credentialId, kind: 'node' });
+  writeSetupMarker(marker);
+  const issued = writer.issueExclusiveLocalNodeCredential(machine, {
+    credentialId,
+    displayName: machine,
+    ...(existingNode
+      ? { expectedPrincipal: { id: existingNode.id, generation: existingNode.generation ?? 0 } }
+      : {}),
+  });
+  const staging = `${secretPath}.${process.pid}.tmp`;
+  try {
+    writeFileSync(staging, `${issued.secret}\n`, { flag: 'wx', mode: 0o600 });
+    chmodSync(staging, 0o600);
+    renameSync(staging, secretPath);
+  } catch (error) {
+    rmSync(staging, { force: true });
+    writer.revokeCredential(issued.record.id);
+    throw error;
+  }
+  return secretPath;
+}
+
+function localNodeSecretValid(
+  value: string,
+  runtime: CredentialStoreRuntime,
+  machine: string,
+): boolean {
+  const parsed = parseCredentialWire(value.trim());
+  const credential = parsed ? runtime.findCredential(parsed.credentialId) : undefined;
+  const principal = credential ? runtime.findPrincipal(credential.principalId) : undefined;
+  return Boolean(
+    parsed &&
+    credential?.revokedAt === null &&
+    verifySecret(parsed.secret, credential.secret) &&
+    principal?.subject.type === 'node' &&
+    principal.subject.machine === machine,
+  );
+}
+
+/** The node's own install/reconnect resolution, read before the startup cache. */
+async function installedNodeCredential(): Promise<string | undefined> {
+  const { resolveGatewayCredential } = await import(
+    pathToFileURL(join(repoRoot(), 'services/node/src/gateway-credential.ts')).href
+  );
+  return resolveGatewayCredential(process.env, repoRoot())?.token;
+}
+
+function localGatewayUrl(port: number): string {
+  return port === DEFAULT_GATEWAY_PORT ? DEFAULT_GATEWAY_URL : `ws://localhost:${port}`;
 }
 
 /** The local node has its own machine-bound credential, never the CLI's identity. */
@@ -307,23 +834,10 @@ async function localNodeCredential(port: number, credential: GatewayCredential):
   const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
   // Use the node's own install/reconnect resolution before the startup cache.
   // A verified rotation must also survive a later up without the inherited env.
-  const { resolveGatewayCredential } = await import(
-    pathToFileURL(join(repoRoot(), 'services/node/src/gateway-credential.ts')).href
-  );
-  const installed: string | undefined = resolveGatewayCredential(process.env, repoRoot())?.token;
+  const installed = await installedNodeCredential();
   if (installed || existsSync(secretPath)) {
     const secret = installed ?? readFileSync(secretPath, 'utf8').trim();
-    const runtime = new CredentialStoreRuntime();
-    const parsed = parseCredentialWire(secret);
-    const credential = parsed ? runtime.findCredential(parsed.credentialId) : undefined;
-    const principal = credential ? runtime.findPrincipal(credential.principalId) : undefined;
-    if (
-      !parsed ||
-      credential?.revokedAt !== null ||
-      !verifySecret(parsed.secret, credential.secret) ||
-      principal?.subject.type !== 'node' ||
-      principal.subject.machine !== machine
-    ) {
+    if (!localNodeSecretValid(secret, new CredentialStoreRuntime(), machine)) {
       throw new Error(
         'The local node credential is invalid. Rotate it with credential issue --principal <node-id>, verify the replacement, and revoke the old credential.',
       );
@@ -651,7 +1165,14 @@ async function up(
   const existingPid = readPid();
   if (existingPid && isAlive(existingPid)) {
     if (await waitForHealth(port, 2000)) {
-      const credential = await ensureLocalCredential(port);
+      const credential = await ensureLocalCredential(
+        port,
+        () => promptNewPassword({ json: output.json }),
+        {
+          skipLocalNode: !startNode,
+          json: output.json,
+        },
+      );
       await verifyTokenAuth(port, credential, output);
       const localActive = registerLocalProfile(port, credential);
       if (startNode)
@@ -703,7 +1224,14 @@ async function up(
     process.exit(1);
   }
 
-  const credential = await ensureLocalCredential(port);
+  const credential = await ensureLocalCredential(
+    port,
+    () => promptNewPassword({ json: output.json }),
+    {
+      skipLocalNode: !startNode,
+      json: output.json,
+    },
+  );
   mkdirSync(farmslotHome(), { recursive: true, mode: 0o700 });
   mkdirSync(dirname(logFilePath()), { recursive: true, mode: 0o700 });
   mkdirSync(dirname(pidFilePath()), { recursive: true, mode: 0o700 });

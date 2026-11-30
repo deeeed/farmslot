@@ -270,10 +270,31 @@ for (const platform of ['ios', 'android']) {
   test(`local ${platform} build fetches prebuilts even with an existing native project`, (t) => {
     const f = nativeFixture(t);
     if (platform === 'android') {
-      fs.mkdirSync(path.join(f.root, 'android/app'), { recursive: true });
+      fs.mkdirSync(path.join(f.root, 'android/app/src/main/java/net/siteed/fixture/development'), {
+        recursive: true,
+      });
       fs.writeFileSync(
         path.join(f.root, 'android/app/build.gradle'),
         `applicationId 'net.siteed.fixture.development'\n`,
+      );
+      fs.writeFileSync(
+        path.join(
+          f.root,
+          'android/app/src/main/java/net/siteed/fixture/development/MainApplication.kt',
+        ),
+        [
+          'package net.siteed.fixture.development',
+          'class MainApplication {',
+          '  fun onCreate() {',
+          '    WebSocketModule.setCustomClientBuilder { builder ->',
+          '      builder.followRedirects(false)',
+          '      builder.followSslRedirects(false)',
+          '    }',
+          '    FarmslotWebSocketSecurity.redirectsDisabled = true',
+          '  }',
+          '}',
+          '',
+        ].join('\n'),
       );
     }
     const script = path.join(f.root, 'scripts/agentic', `run-${platform}.sh`);

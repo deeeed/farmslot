@@ -37,17 +37,22 @@ async function waitFor(check: () => Promise<boolean>, description: string): Prom
   }
 }
 
-function cli(...args: string[]) {
+function cliWith(options: { input?: string; env?: NodeJS.ProcessEnv }, ...args: string[]) {
   return spawnSync(
     process.execPath,
     [join(source, 'packages/cli/bin/farmslot.mjs'), '--json', ...args],
     {
       cwd: source,
-      env,
+      env: options.env ?? env,
+      input: options.input,
       encoding: 'utf8',
       timeout: 45_000,
     },
   );
+}
+
+function cli(...args: string[]) {
+  return cliWith({}, ...args);
 }
 
 function cdp(...args: string[]): unknown {
@@ -160,9 +165,109 @@ try {
   claims.push('typed identity helper preserves subsequent TSX dynamic gateway imports');
   const fresh = cli('up', '--port', String(port), '--no-open', '--no-node');
   assert.notEqual(fresh.status, 0);
-  assert.match(fresh.stdout + fresh.stderr, /verified local profile/);
+  assert.match(fresh.stdout + fresh.stderr, /Sign-in setup with --json requires a TTY on stderr/);
   assert.equal(existsSync(join(home, 'credentials.json')), false);
   claims.push('fresh noninteractive startup refuses without creating a person credential');
+
+  // Exercise the recommended noninteractive password bootstrap (`auth password --password-stdin`),
+  // then start that home and verify both the saved CLI person session and local node live.
+  const passwordPort = await freePort();
+  const passwordHome = join(scratch, 'password-bootstrap-home');
+  const passwordUrl = `ws://localhost:${passwordPort}`;
+  const passwordSecret = 'startup proof owner password';
+  const passwordEnv: NodeJS.ProcessEnv = {
+    ...env,
+    FARMSLOT_HOME: passwordHome,
+    FARMSLOT_GATEWAY: passwordUrl,
+    FARMSLOT_GATEWAY_PROFILE: 'local',
+  };
+  try {
+    const bootstrapped = cliWith(
+      { env: passwordEnv, input: `${passwordSecret}\n` },
+      'auth',
+      'password',
+      '--password-stdin',
+      '--port',
+      String(passwordPort),
+    );
+    assert.equal(bootstrapped.status, 0, bootstrapped.stderr + bootstrapped.stdout);
+    const bootstrapReport = JSON.parse(bootstrapped.stdout) as {
+      principalId: string;
+      password: string;
+      activated: boolean;
+      profile: string;
+      nodeCredential: string | null;
+    };
+    assert.equal(bootstrapReport.activated, true);
+    assert.equal(bootstrapReport.password, 'set');
+    assert.equal(bootstrapReport.profile, 'local');
+    assert.equal(bootstrapReport.nodeCredential, join(passwordHome, 'node.secret'));
+    assert.equal(existsSync(join(passwordHome, 'auth-setup.json')), false);
+    const savedGateways = await readFile(join(passwordHome, 'gateways.json'), 'utf8');
+    assert.ok(
+      !savedGateways.includes(passwordSecret),
+      'password must never be stored in gateways.json',
+    );
+    assert.ok(
+      savedGateways.includes('"personSession"'),
+      'bootstrap must persist a CLI personSession',
+    );
+
+    const passwordUp = cliWith(
+      { env: passwordEnv },
+      'up',
+      '--port',
+      String(passwordPort),
+      '--no-open',
+    );
+    if (passwordUp.status !== 0) {
+      const log = existsSync(join(passwordHome, 'gateway.log'))
+        ? await readFile(join(passwordHome, 'gateway.log'), 'utf8')
+        : '';
+      throw new Error(
+        (passwordUp.stderr + passwordUp.stdout + log).replaceAll(passwordSecret, '[redacted]'),
+      );
+    }
+
+    const authStatus = cliWith({ env: passwordEnv }, 'auth', 'status', 'local');
+    assert.equal(authStatus.status, 0, authStatus.stderr + authStatus.stdout);
+    const parsedStatus = JSON.parse(authStatus.stdout) as {
+      ok?: boolean;
+      profiles?: Array<{
+        state?: string;
+        principal?: { subjectKind?: string } | null;
+        session?: { id?: string } | null;
+      }>;
+    };
+    assert.equal(parsedStatus.ok, true);
+    const statusRow = parsedStatus.profiles?.[0];
+    assert.equal(statusRow?.state, 'authenticated');
+    assert.equal(statusRow?.principal?.subjectKind, 'person');
+    assert.ok(statusRow?.session?.id);
+
+    const localMachine = hostname().replace(/\.local$/, '');
+    await waitFor(async () => {
+      const nodeStatus = cliWith({ env: passwordEnv }, 'node', 'status');
+      if (nodeStatus.status !== 0) return false;
+      const parsed = JSON.parse(nodeStatus.stdout) as {
+        nodes?: Array<{ machine: string }>;
+      };
+      return Boolean(parsed.nodes?.some((node) => node.machine === localMachine));
+    }, 'password-bootstrapped local node did not register');
+
+    const passwordLogs = await readFile(join(passwordHome, 'gateway.log'), 'utf8');
+    assert.ok(!passwordLogs.includes(passwordSecret));
+    const passwordNodeSecret = (await readFile(join(passwordHome, 'node.secret'), 'utf8')).trim();
+    assert.ok(!passwordLogs.includes(passwordNodeSecret));
+    claims.push(
+      'auth password --password-stdin bootstraps a fresh home and authenticates its CLI person session and local node live',
+    );
+  } finally {
+    if (existsSync(join(passwordHome, 'gateway.pid'))) {
+      const down = cliWith({ env: passwordEnv }, 'down');
+      assert.equal(down.status, 0, down.stderr + down.stdout);
+    }
+  }
 
   const token = testGatewayIdentity(home);
   testGatewayProfile(home, url, token, 'local');
@@ -286,7 +391,11 @@ try {
 
   if (process.env.IDENTITY_UI_PROOF === '1') {
     const uiPort = await freePort();
+    const uiGatewayUrl = `${url}/ws`;
+    testGatewayProfile(home, uiGatewayUrl, token, 'ui-proof');
     env.FARMSLOT_UI_URL = `http://127.0.0.1:${uiPort}`;
+    env.FARMSLOT_GATEWAY = uiGatewayUrl;
+    env.FARMSLOT_GATEWAY_PROFILE = 'ui-proof';
     vite = spawn(
       process.execPath,
       [
@@ -301,7 +410,7 @@ try {
         cwd: join(source, 'apps/command-center/ui'),
         env: {
           ...env,
-          VITE_FARMSLOT_GATEWAY_URL: url,
+          VITE_FARMSLOT_GATEWAY_URL: uiGatewayUrl,
           VITE_FARMSLOT_GATEWAY_TOKEN: token,
           VITE_FARMSLOT_GATEWAY_PASSWORD: 'obsolete-build-proof',
         },
