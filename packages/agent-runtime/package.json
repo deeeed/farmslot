@@ -51,6 +51,10 @@
       "types": "./dist/tool-usage/index.d.ts",
       "import": "./dist/tool-usage/index.js"
     },
+    "./task-init": {
+      "types": "./dist/task-init/index.d.ts",
+      "import": "./dist/task-init/index.js"
+    },
     "./scripts/branch-update.mjs": "./scripts/branch-update.mjs",
     "./scripts/git-diff.cjs": {
       "types": "./scripts/git-diff.d.cts",

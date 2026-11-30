@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,6 +16,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
+
+import { GatewayService } from '../gateway-service.js';
+import { fakeLaunchd } from '../gateway-service.test-support.js';
+import { fixtureCheckout } from '../prod-runtime.test-support.js';
 
 import {
   buildUninstallPlan,
@@ -275,6 +280,164 @@ test('executeUninstallPlan removes install artifacts and skips stop when no pidf
     rmSync(root, { recursive: true, force: true });
     rmSync(homeDir, { recursive: true, force: true });
   }
+});
+
+test('uninstall unloads the gateway LaunchAgent of its own clone before removing it, and no other', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-uninstall-svc-'));
+  const homeDir = join(tmpdir(), `fs-home-svc-${root.slice(-8)}`);
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(homeDir, { recursive: true, force: true });
+  });
+  mkdirSync(join(root, 'farmslot'), { recursive: true });
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(root, 'state.json'), '{}');
+  const launchd = fakeLaunchd(t);
+  // A built gateway inside the workspace clone (prod), and one from another checkout (dev).
+  const other = fixtureCheckout(t);
+  other.build('gateway');
+  const own = join(root, 'farmslot');
+  for (const relative of ['services/gateway/package.json', 'services/gateway/src/index.ts'])
+    mkdirSync(join(own, relative, '..'), { recursive: true });
+  writeFileSync(
+    join(own, 'services/gateway/package.json'),
+    readFileSync(join(other.root, 'services/gateway/package.json')),
+  );
+  writeFileSync(join(own, 'services/gateway/src/index.ts'), "export const service = 'gateway';\n");
+  mkdirSync(join(own, 'services/gateway/dist'), { recursive: true });
+  for (const file of ['index.js', '.build-hash'])
+    writeFileSync(
+      join(own, 'services/gateway/dist', file),
+      readFileSync(join(other.root, 'services/gateway/dist', file)),
+    );
+  const otherHome = join(other.root, 'other-home');
+  mkdirSync(otherHome, { recursive: true });
+  const install = (instance: 'prod' | 'dev', checkout: string, home: string, port: number) =>
+    new GatewayService(launchd.host, instance, home).install({
+      instance,
+      root: checkout,
+      home,
+      port,
+      host: '0.0.0.0',
+      nodeBinary: process.execPath,
+    });
+  await install('prod', own, homeDir, 7777);
+  await install('dev', other.root, otherHome, 7801);
+  const steps: string[] = [];
+  const plan = buildUninstallPlan(workspaceAt(root), baseState({ home_dir: homeDir }), {
+    history: 'keep',
+    home: 'delete',
+    dryRun: false,
+  });
+  await executeUninstallPlan(plan, { step: (label) => steps.push(label) }, launchd.host);
+  assert.ok(steps.includes('unloaded com.farmslot.gateway'));
+  assert.equal(launchd.jobs.get('com.farmslot.gateway')?.loaded, false);
+  assert.ok(!existsSync(join(launchd.host.launchAgentsDir, 'com.farmslot.gateway.plist')));
+  // The other checkout's service keeps running.
+  assert.equal(launchd.jobs.get('com.farmslot.gateway.dev')?.loaded, true);
+  assert.ok(existsSync(join(launchd.host.launchAgentsDir, 'com.farmslot.gateway.dev.plist')));
+  assert.ok(!existsSync(own), 'clone removed');
+});
+
+test('uninstall removes nothing while its own gateway service cannot be unloaded', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-uninstall-held-'));
+  const homeDir = join(tmpdir(), `fs-home-held-${root.slice(-8)}`);
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(homeDir, { recursive: true, force: true });
+  });
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(root, 'state.json'), '{}');
+  const built = fixtureCheckout(t);
+  built.build('gateway');
+  const own = join(root, 'farmslot');
+  cpSync(built.root, own, { recursive: true });
+  const launchd = fakeLaunchd(t);
+  const service = new GatewayService(launchd.host, 'prod', homeDir);
+  await service.install({
+    instance: 'prod',
+    root: own,
+    home: homeDir,
+    port: 7777,
+    host: '0.0.0.0',
+    nodeBinary: process.execPath,
+  });
+  launchd.bootoutRefusals = 1;
+  const steps: string[] = [];
+  const plan = buildUninstallPlan(workspaceAt(root), baseState({ home_dir: homeDir }), {
+    history: 'keep',
+    home: 'delete',
+    dryRun: false,
+  });
+  const result = await executeUninstallPlan(plan, { step: (s) => steps.push(s) }, launchd.host);
+  assert.ok(
+    steps.some((s) => /could not be unloaded: launchctl bootout .*nothing was removed/.test(s)),
+  );
+  assert.deepEqual(
+    result.leftovers.map((left) => left.path),
+    [plan.workspaceRoot, plan.homeDir],
+  );
+  assert.ok(existsSync(own) && existsSync(homeDir) && existsSync(join(root, 'state.json')));
+  assert.equal(launchd.jobs.get('com.farmslot.gateway')?.loaded, true);
+});
+
+test('uninstall refuses to delete or back up a home still used by a gateway in another checkout', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-uninstall-ext-gw-'));
+  const other = mkdtempSync(join(tmpdir(), 'fs-uninstall-other-checkout-'));
+  const homeDir = mkdtempSync(join(tmpdir(), 'fs-uninstall-ext-home-'));
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+    rmSync(homeDir, { recursive: true, force: true });
+  });
+  mkdirSync(join(root, 'farmslot'), { recursive: true });
+  writeFileSync(join(root, 'state.json'), '{}');
+  const built = fixtureCheckout(t);
+  built.build('gateway');
+  cpSync(built.root, other, { recursive: true });
+  const launchd = fakeLaunchd(t);
+  const service = new GatewayService(launchd.host, 'prod', homeDir);
+  await service.install({
+    instance: 'prod',
+    root: other,
+    home: homeDir,
+    port: 7777,
+    host: '127.0.0.1',
+    nodeBinary: process.execPath,
+  });
+  const steps: string[] = [];
+  const plan = buildUninstallPlan(workspaceAt(root), baseState({ home_dir: homeDir }), {
+    history: 'keep',
+    home: 'delete',
+    dryRun: false,
+  });
+  const result = await executeUninstallPlan(plan, { step: (s) => steps.push(s) }, launchd.host);
+  assert.ok(steps.some((s) => /refusing to delete .* still uses /.test(s)));
+  assert.equal(existsSync(homeDir), true);
+  assert.equal(existsSync(join(root, 'farmslot')), true);
+  assert.equal(result.leftovers.length > 0, true);
+
+  // Also refuse when the external gateway's home is nested beneath the home being deleted.
+  await service.uninstall();
+  const nestedHome = join(homeDir, 'nested-profile');
+  mkdirSync(nestedHome, { recursive: true });
+  await new GatewayService(launchd.host, 'dev', nestedHome).install({
+    instance: 'dev',
+    root: other,
+    home: nestedHome,
+    port: 7778,
+    host: '127.0.0.1',
+    nodeBinary: process.execPath,
+  });
+  const nestedSteps: string[] = [];
+  const nestedResult = await executeUninstallPlan(
+    plan,
+    { step: (s) => nestedSteps.push(s) },
+    launchd.host,
+  );
+  assert.ok(nestedSteps.some((s) => /refusing to delete .* still uses /.test(s)));
+  assert.equal(existsSync(homeDir), true);
+  assert.equal(nestedResult.leftovers.length > 0, true);
 });
 
 /** A workspace whose gateway kept one run record and one task folder inside the clone. */

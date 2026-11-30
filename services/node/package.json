@@ -3,10 +3,20 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "src/index.ts",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "build": "rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs",
     "start": "tsx src/index.ts",
+    "start:dist": "node dist/index.js",
     "typecheck": "tsc --noEmit --project tsconfig.json",
     "test": "node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig tsconfig.json src && node --test ../../scripts/deploy-node.test.mjs",
     "test:host-refresh-live": "TSX_TSCONFIG_PATH=tsconfig.json node --import tsx --test src/commands/native-session-refresh.live.ts",

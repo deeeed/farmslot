@@ -167,6 +167,7 @@ packages/*/dist/
 # a build in progress, or one a crash left behind (scripts/build-dist-atomic.mjs)
 packages/*/.dist-*
 services/*/dist/
+services/*/.dist-*
 pool/*.bak.*
 
 # Installed-workspace artifacts (only appear if FARMSLOT_WORKSPACE points at a checkout)

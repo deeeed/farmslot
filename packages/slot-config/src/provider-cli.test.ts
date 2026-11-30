@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
+
+import ts from 'typescript';
 
 import {
   inspectProviderCli,
@@ -160,15 +162,17 @@ test('standalone node imports provider health without a Farmslot checkout', asyn
   const directory = await mkdtemp(path.join(os.tmpdir(), 'provider-standalone-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const installed = path.join(directory, 'node_modules/@farmslot/slot-config');
-  await mkdir(path.join(installed, 'src'), { recursive: true });
+  await mkdir(path.join(installed, 'dist'), { recursive: true });
   await writeFile(
     path.join(installed, 'package.json'),
     await readFile(new URL('../package.json', import.meta.url)),
   );
-  await copyFile(
-    new URL('./provider-cli.ts', import.meta.url),
-    path.join(installed, 'src/provider-cli.ts'),
-  );
+  // The package ships dist/ (deploy-node rsyncs it): install the module as its build emits it.
+  const source = await readFile(new URL('./provider-cli.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  });
+  await writeFile(path.join(installed, 'dist/provider-cli.js'), outputText);
   const resolve = createRequire(path.join(directory, 'consumer.cjs')).resolve;
   const entry = resolve('@farmslot/slot-config/provider-cli');
   const provider = await import(pathToFileURL(entry).href);

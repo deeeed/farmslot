@@ -31,3 +31,41 @@ test('prebuilt ownership requires matching source/config/lock and existing outpu
   rmSync(path.join(root, 'packages/a/dist'), { recursive: true });
   assert.throws(() => verifyBuildReceipt(root));
 });
+
+test('buildProjects accepts finish-dist-build step and orders workspace dependencies first', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ci-build-state-order-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, 'packages/a-consumer/src'), { recursive: true });
+  mkdirSync(path.join(root, 'packages/z-base/src'), { recursive: true });
+  writeFileSync(path.join(root, 'package.json'), JSON.stringify({ workspaces: ['packages/*'] }));
+  writeFileSync(
+    path.join(root, 'packages/a-consumer/package.json'),
+    JSON.stringify({
+      name: '@farmslot/a-consumer',
+      dependencies: { '@farmslot/z-base': 'workspace:*' },
+      scripts: {
+        build:
+          'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets',
+      },
+    }),
+  );
+  writeFileSync(
+    path.join(root, 'packages/z-base/package.json'),
+    JSON.stringify({
+      name: '@farmslot/z-base',
+      scripts: {
+        build:
+          'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs',
+      },
+    }),
+  );
+  const projects = buildProjects(root);
+  assert.deepEqual(
+    projects.map((p) => p.name),
+    ['@farmslot/z-base', '@farmslot/a-consumer'],
+  );
+  assert.equal(projects[0].finish, true);
+  assert.equal(projects[0].assets, false);
+  assert.equal(projects[1].finish, true);
+  assert.equal(projects[1].assets, true);
+});

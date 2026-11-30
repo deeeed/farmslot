@@ -275,6 +275,15 @@ async function main(): Promise<void> {
   assertHostPressureAdmissionEnvValid();
   assertDispatchPressureAdmissionEnvValid();
   assertPressureAdmissionConfigValid();
+  // Preserve explicit FARMSLOT_HOME from the process launcher so checkout .env cannot redirect
+  // credential/run state away from the locked home. Also preserve GATEWAY_HOST when explicitly
+  // pinned by the launchd service plist (FARMSLOT_PIN_GATEWAY_HOST=1) so .env cannot silently
+  // widen a loopback-only service install to LAN, while keeping .env precedence for farmslot up.
+  const pinnedFarmslotHome = process.env.FARMSLOT_HOME?.trim() || undefined;
+  const pinnedGatewayHost =
+    process.env.FARMSLOT_PIN_GATEWAY_HOST === '1'
+      ? process.env.GATEWAY_HOST?.trim() || undefined
+      : undefined;
   const releaseGatewaySingletonLock = acquireGatewaySingletonLock();
   let releaseGatewayPresence = (): void => {};
   let stopCredentialFreshnessPolling = (): void => {};
@@ -340,7 +349,25 @@ async function main(): Promise<void> {
         if (!trimmed || trimmed.startsWith('#')) continue;
         const eqIdx = trimmed.indexOf('=');
         if (eqIdx < 0) continue;
-        process.env[trimmed.slice(0, eqIdx).trim()] = trimmed.slice(eqIdx + 1).trim();
+        const key = trimmed.slice(0, eqIdx).trim();
+        const value = trimmed.slice(eqIdx + 1).trim();
+        if (key === 'FARMSLOT_HOME' && pinnedFarmslotHome) {
+          if (value && value !== pinnedFarmslotHome) {
+            console.warn(
+              `[env] ignoring FARMSLOT_HOME=${value} from ${envPath}; keeping pinned FARMSLOT_HOME=${pinnedFarmslotHome}`,
+            );
+          }
+          continue;
+        }
+        if (key === 'GATEWAY_HOST' && pinnedGatewayHost) {
+          if (value && value !== pinnedGatewayHost) {
+            console.warn(
+              `[env] ignoring GATEWAY_HOST=${value} from ${envPath}; keeping pinned GATEWAY_HOST=${pinnedGatewayHost}`,
+            );
+          }
+          continue;
+        }
+        process.env[key] = value;
       }
       console.log(`[env] loaded ${envPath}`);
     } catch (err) {

@@ -3,10 +3,20 @@
   "version": "0.39.16",
   "private": true,
   "type": "module",
-  "main": "src/index.ts",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
   "scripts": {
     "dev": "tsx watch --exclude .runs --exclude .backlog --exclude projects --exclude repos --exclude pool --exclude temp src/index.ts",
+    "build": "rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets",
     "start": "tsx src/index.ts",
+    "start:dist": "node dist/index.js",
     "typecheck": "tsc --noEmit --project tsconfig.json",
     "test": "yarn workspace @farmslot/protocol build && node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig tsconfig.json --workers 4 src",
     "quality": "yarn typecheck && yarn test",

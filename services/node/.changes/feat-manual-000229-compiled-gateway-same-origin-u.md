@@ -1,0 +1,1 @@
+- Build to `dist/` (`build`, `start:dist`; `main`/`exports` point at `dist/`): `node services/node/dist/index.js` runs the node with no TSX.

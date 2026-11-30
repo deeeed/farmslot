@@ -61,6 +61,7 @@ const deployFixture = (t, prefix) => {
   for (const relative of [
     'scripts/deploy-node.sh',
     'scripts/build-dist-atomic.mjs',
+    'scripts/finish-dist-build.mjs',
     'scripts/lib/worker-env-prefix.sh',
     'scripts/lib/tmux-bin.sh',
     'scripts/lib/node-cli-refresh.sh',
@@ -2561,14 +2562,151 @@ test('build-dist-atomic reads only plain tsc build scripts', () => {
   assert.deepEqual(parseBuild('rm -rf dist && tsc --project tsconfig.build.json'), {
     chain: [],
     tsconfig: 'tsconfig.build.json',
+    finish: false,
+    assets: false,
   });
   assert.deepEqual(
     parseBuild('yarn workspace x build && yarn workspace y build && tsc --project tsconfig.json'),
-    { chain: ['x', 'y'], tsconfig: 'tsconfig.json' },
+    { chain: ['x', 'y'], tsconfig: 'tsconfig.json', finish: false, assets: false },
+  );
+  assert.deepEqual(
+    parseBuild(
+      'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs',
+    ),
+    { chain: [], tsconfig: 'tsconfig.build.json', finish: true, assets: false },
+  );
+  assert.deepEqual(
+    parseBuild(
+      'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets',
+    ),
+    { chain: [], tsconfig: 'tsconfig.build.json', finish: true, assets: true },
   );
   assert.equal(parseBuild('tsc --project tsconfig.json && node copy-assets.mjs'), null);
   assert.equal(parseBuild('node codegen.mjs && tsc --project tsconfig.json'), null);
   assert.equal(parseBuild(undefined), null);
+});
+
+// Gateway and node live under services/ and read non-TypeScript files beside their modules
+// (task-pins.cjs, the eval .py scripts), which tsc does not emit.
+test('build-dist-atomic builds services/ packages and copies their runtime assets', async (t) => {
+  const f = atomicFixture(t);
+  f.write(
+    'services/svc/package.json',
+    JSON.stringify({
+      name: '@fixture/svc',
+      main: 'dist/index.js',
+      dependencies: { '@fixture/a': 'workspace:*' },
+      scripts: {
+        build:
+          'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets',
+      },
+    }),
+  );
+  f.write('services/svc/src/index.ts', 'export {};\n');
+  f.write('services/svc/src/runs/pins.cjs', 'module.exports = 1;\n');
+  f.write('services/svc/src/runs/pins.d.cts', 'export {};\n');
+  f.write('services/svc/src/evals/audit.py', 'print(1)\n');
+  f.write('services/svc/src/evals/audit.test.ts', 'export {};\n');
+  f.write('services/svc/src/tasks/__fixtures__/golden.txt', 'fixture\n');
+  assert.deepEqual((await f.build('@fixture/svc')).built, ['@fixture/a', '@fixture/svc']);
+  const dist = path.join(f.root, 'services/svc/dist');
+  for (const asset of ['runs/pins.cjs', 'runs/pins.d.cts', 'evals/audit.py'])
+    assert.ok(fs.existsSync(path.join(dist, asset)), asset);
+  assert.ok(!fs.existsSync(path.join(dist, 'evals/audit.test.ts')));
+  assert.ok(!fs.existsSync(path.join(dist, 'tasks/__fixtures__')));
+  assert.ok(!fs.existsSync(path.join(dist, 'index.ts')));
+});
+
+// A package's own build script (tsc, then the finish step) records the receipt the atomic
+// builder writes, so its readers (staleDists, the CLI's compiled-runtime checks) see it current.
+// The finish step and the copier are build inputs: changing them invalidates the receipt.
+test('a direct build records the receipt staleDists reads, and the finish tools are inputs', async (t) => {
+  const f = atomicFixture(t);
+  for (const tool of ['build-dist-atomic.mjs', 'finish-dist-build.mjs'])
+    f.write(`scripts/${tool}`, fs.readFileSync(path.join(repo, 'scripts', tool)));
+  f.write(
+    'services/svc/package.json',
+    JSON.stringify({
+      name: '@fixture/svc',
+      main: 'dist/index.js',
+      scripts: {
+        build:
+          'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets',
+      },
+    }),
+  );
+  f.write('services/svc/src/index.ts', 'export {};\n');
+  f.write('services/svc/src/runs/pins.cjs', 'module.exports = 1;\n');
+  // What `rm -rf dist && tsc` leaves before the finish step runs.
+  f.write('services/svc/dist/index.js', 'export {};\n');
+  const svc = path.join(f.root, 'services/svc');
+  // The fixture's own copy, so its finish tools are the ones hashed.
+  const fixtureAtomic = await import(
+    `${pathToFileURL(path.join(f.root, 'scripts/build-dist-atomic.mjs')).href}?receipt`
+  );
+  const stale = () => fixtureAtomic.staleDists(f.root, ['@fixture/svc']);
+  assert.deepEqual(stale(), ['@fixture/svc']);
+  execFileSync(process.execPath, [path.join(f.root, 'scripts/finish-dist-build.mjs'), '--assets'], {
+    cwd: svc,
+  });
+  assert.ok(fs.existsSync(path.join(svc, 'dist/runs/pins.cjs')));
+  assert.deepEqual(stale(), []);
+  fs.appendFileSync(path.join(f.root, 'scripts/finish-dist-build.mjs'), '// copier changed\n');
+  assert.deepEqual(stale(), ['@fixture/svc']);
+});
+
+// A direct build compiles against whatever its workspace dependencies' dist/ holds. One that
+// records no receipt (or an old one) cannot vouch for that, so the service stays stale.
+test('a direct build is current only while the packages it builds against are', async (t) => {
+  const f = atomicFixture(t);
+  for (const tool of ['build-dist-atomic.mjs', 'finish-dist-build.mjs'])
+    f.write(`scripts/${tool}`, fs.readFileSync(path.join(repo, 'scripts', tool)));
+  f.write(
+    'services/svc/package.json',
+    JSON.stringify({
+      name: '@fixture/svc',
+      main: 'dist/index.js',
+      dependencies: { '@fixture/a': 'workspace:*' },
+      scripts: {
+        build:
+          'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs',
+      },
+    }),
+  );
+  f.write('services/svc/src/index.ts', 'export {};\n');
+  f.write('services/svc/dist/index.js', 'export {};\n');
+  f.write('packages/a/src/index.ts', 'export const a = 1;\n');
+  const fixtureAtomic = await import(
+    `${pathToFileURL(path.join(f.root, 'scripts/build-dist-atomic.mjs')).href}?deps`
+  );
+  const finish = () =>
+    spawnSync(process.execPath, [path.join(f.root, 'scripts/finish-dist-build.mjs')], {
+      cwd: path.join(f.root, 'services/svc'),
+      encoding: 'utf8',
+    });
+  const svcReceipt = path.join(f.root, 'services/svc/dist/.build-hash');
+  // @fixture/a's dist/ was built directly by a script that records nothing: no receipt.
+  let finished = finish();
+  assert.equal(finished.status, 0);
+  assert.match(
+    finished.stderr,
+    /@fixture\/svc was compiled against @fixture\/a, whose dist\/ is not built from current sources; no build receipt recorded/,
+  );
+  assert.equal(fs.existsSync(svcReceipt), false);
+  assert.deepEqual(fixtureAtomic.staleDists(f.root, ['@fixture/svc']), ['@fixture/svc']);
+  // A current dependency: the direct build is recorded, and the finish is quiet.
+  await fixtureAtomic.buildDistAtomic(f.root, ['@fixture/a'], () => {});
+  finished = finish();
+  assert.equal(finished.stderr, '');
+  assert.deepEqual(fixtureAtomic.staleDists(f.root, ['@fixture/svc']), []);
+  // The dependency's source moves on; a direct rebuild of svc compiles against a's old dist/.
+  f.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  finish();
+  assert.equal(fs.existsSync(svcReceipt), false, 'an old receipt is withdrawn');
+  // The recommended recovery, with that stale svc output in place, recompiles both.
+  const recovered = await fixtureAtomic.buildDistAtomic(f.root, ['@fixture/svc'], () => {});
+  assert.deepEqual(recovered.built, ['@fixture/a', '@fixture/svc']);
+  assert.deepEqual(fixtureAtomic.staleDists(f.root, ['@fixture/svc']), []);
 });
 
 const READER = `const fs = require('node:fs');

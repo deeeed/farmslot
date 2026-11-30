@@ -3,14 +3,32 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "src/index.ts",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./sources": "./src/sources/index.ts",
-    "./provider-cli": "./src/provider-cli.ts",
-    "./task-runtime": "./src/task-runtime.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./sources": {
+      "types": "./dist/sources/index.d.ts",
+      "import": "./dist/sources/index.js",
+      "default": "./dist/sources/index.js"
+    },
+    "./provider-cli": {
+      "types": "./dist/provider-cli.d.ts",
+      "import": "./dist/provider-cli.js",
+      "default": "./dist/provider-cli.js"
+    },
+    "./task-runtime": {
+      "types": "./dist/task-runtime.d.ts",
+      "import": "./dist/task-runtime.js",
+      "default": "./dist/task-runtime.js"
+    }
   },
   "scripts": {
+    "build": "rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
