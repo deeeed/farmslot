@@ -31,6 +31,7 @@ import {
   FILE_TRANSFER_SMALL_FILE_THRESHOLD_BYTES,
   type FileTransferPhase,
   NODE_FS_READ_FILES_MAX_FILES,
+  NODE_LINK_LIMITS,
   type NodeFsReadChunkParams,
   type NodeFsReadChunkResult,
   type NodeFsReadFilesResult,
@@ -400,6 +401,15 @@ export async function slotListFiles(
 
 // ─── slotWriteFile ───
 
+/**
+ * Maximum serialized JSON bytes for `fs.write` / `fs.writeFiles` params.
+ * Nodes running persistent `node-link` cap their shared WebSocket at
+ * `NODE_LINK_LIMITS.frameBytes` (1 MiB); reserving 32 KiB for the outer
+ * JSON-RPC envelope ensures no gateway→node write triggers a socket-killing
+ * `WS_ERR_UNSUPPORTED_MESSAGE_LENGTH` disconnect.
+ */
+const NODE_WRITE_FRAME_BUDGET_BYTES = NODE_LINK_LIMITS.frameBytes - 32 * 1024;
+
 export async function slotWriteFile(
   ctx: SlotLocality,
   filePath: string,
@@ -409,10 +419,15 @@ export async function slotWriteFile(
     await fsWriteFile(filePath, data, 'utf-8');
     return;
   }
-  await requestFor(ctx)('fs.write', {
+  const params = {
     ...nodePathParams(filePath),
     content: data,
-  });
+  };
+  if (Buffer.byteLength(JSON.stringify(params)) > NODE_WRITE_FRAME_BUDGET_BYTES) {
+    await slotWriteFileBuffer(ctx, filePath, Buffer.from(data, 'utf-8'));
+    return;
+  }
+  await requestFor(ctx)('fs.write', params);
 }
 
 /** Replace a staged file through the same local/node rename operation. */
@@ -461,8 +476,11 @@ export interface SlotWriteFileEntry {
 }
 
 // Batch base64 write: materializes a whole file set under baseDir (creating
-// parent dirs and applying modes) in a single node RPC, instead of a mkdir +
-// write + chmod round-trip per file.
+// parent dirs and applying modes) in bounded node RPCs, instead of a mkdir +
+// write + chmod round-trip per file. Batches are split to stay within
+// `NODE_WRITE_FRAME_BUDGET_BYTES` so node-link's 1 MiB WS frame limit is never
+// exceeded; any individual file larger than a single frame falls back to
+// chunked `fs.writeChunk`.
 export async function slotWriteFiles(
   ctx: SlotLocality,
   baseDir: string,
@@ -477,11 +495,51 @@ export async function slotWriteFiles(
     }
     return;
   }
-  await requestFor(ctx)('fs.writeFiles', {
-    root: baseDir,
-    relPath: '.',
-    files,
-  });
+  const request = requestFor(ctx);
+  if (files.length === 0) {
+    await request('fs.writeFiles', { root: baseDir, relPath: '.', files });
+    return;
+  }
+  const envelopeBytes = Buffer.byteLength(
+    JSON.stringify({ root: baseDir, relPath: '.', files: [] }),
+  );
+  let batch: SlotWriteFileEntry[] = [];
+  let batchBytes = envelopeBytes;
+  const flush = async () => {
+    if (batch.length === 0) return;
+    await request('fs.writeFiles', { root: baseDir, relPath: '.', files: batch });
+    batch = [];
+    batchBytes = envelopeBytes;
+  };
+  for (const file of files) {
+    const entryBytes = Buffer.byteLength(JSON.stringify(file)) + 1;
+    if (envelopeBytes + entryBytes > NODE_WRITE_FRAME_BUDGET_BYTES) {
+      await flush();
+      if (path.posix.isAbsolute(file.path)) {
+        throw new Error(`slotWriteFiles entry path must be relative: ${file.path}`);
+      }
+      const normalizedRel = path.posix.normalize(file.path);
+      if (normalizedRel === '..' || normalizedRel.startsWith('../')) {
+        throw new Error(`slotWriteFiles entry path escapes baseDir: ${file.path}`);
+      }
+      const fullPath = path.posix.join(baseDir, normalizedRel);
+      const parentDir = path.posix.dirname(fullPath);
+      await slotMkdir(ctx, parentDir);
+      await slotWriteFileBuffer(
+        ctx,
+        fullPath,
+        Buffer.from(file.content, 'base64'),
+        typeof file.mode === 'number' ? { mode: file.mode } : undefined,
+      );
+      continue;
+    }
+    if (batch.length > 0 && batchBytes + entryBytes > NODE_WRITE_FRAME_BUDGET_BYTES) {
+      await flush();
+    }
+    batch.push(file);
+    batchBytes += entryBytes;
+  }
+  await flush();
 }
 
 // ─── slotMkdir / slotDeletePath / slotStat ───
