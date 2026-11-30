@@ -4,24 +4,45 @@
   "description": "Machine-local capability primitives (fs-watch, screen capture) shared by the node (primary owner) and the gateway (local fallback when no node) — ADR-046.",
   "license": "MIT",
   "type": "module",
-  "main": "src/index.ts",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./fs-watch": "./src/fs-watch.ts",
-    "./workspace-watch": "./src/workspace-watch.ts",
-    "./screen-frame": "./src/screen-frame.ts",
-    "./screen-h264": "./src/screen-h264.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./fs-watch": {
+      "types": "./dist/fs-watch.d.ts",
+      "import": "./dist/fs-watch.js",
+      "default": "./dist/fs-watch.js"
+    },
+    "./workspace-watch": {
+      "types": "./dist/workspace-watch.d.ts",
+      "import": "./dist/workspace-watch.js",
+      "default": "./dist/workspace-watch.js"
+    },
+    "./screen-frame": {
+      "types": "./dist/screen-frame.d.ts",
+      "import": "./dist/screen-frame.js",
+      "default": "./dist/screen-frame.js"
+    },
+    "./screen-h264": {
+      "types": "./dist/screen-h264.d.ts",
+      "import": "./dist/screen-h264.js",
+      "default": "./dist/screen-h264.js"
+    }
   },
   "files": [
     "README.md",
     "LICENSE",
-    "src/**/*.ts",
-    "!src/**/*.test.ts"
+    "dist"
   ],
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
+    "build": "rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs",
     "test": "node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig tsconfig.json src",
     "typecheck": "tsc --noEmit --project tsconfig.json",
     "quality": "yarn test && yarn typecheck"

@@ -1,0 +1,1 @@
+- Ship compiled `dist/` output (`build` script, `main`/`exports` point at `dist/`), so the compiled gateway and node load it with plain `node`.

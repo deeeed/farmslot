@@ -15,5 +15,17 @@ for (const project of projects) {
   });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
+  if (project.finish) {
+    const finishArgs = [
+      '../../scripts/finish-dist-build.mjs',
+      ...(project.assets ? ['--assets'] : []),
+    ];
+    const finished = spawnSync(process.execPath, finishArgs, {
+      cwd: path.join(root, project.dir),
+      stdio: 'inherit',
+    });
+    if (finished.error) throw finished.error;
+    if (finished.status !== 0) process.exit(finished.status ?? 1);
+  }
 }
 writeBuildReceipt(root, projects);

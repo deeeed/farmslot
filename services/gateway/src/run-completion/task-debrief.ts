@@ -3,6 +3,22 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import {
+  collectTaskDebrief,
+  completeTaskDebrief,
+  debriefPath,
+  resolveDebriefScrubOptions,
+  resolveProjectDebriefPromptOverride,
+  scrubDebriefText,
+  settleTaskDebrief,
+  TASK_DEBRIEF_PROMPT,
+  type TaskDebriefOptions,
+  type TaskDebriefPromptInput,
+  type TaskDebriefPromptOverride,
+  type TaskDebriefRequest,
+  toFrozenTaskDebriefPrompt,
+  validateTaskDebrief,
+} from '@farmslot/handoff';
+import {
   type AgentContext,
   type ArtifactRef,
   Events,
@@ -20,22 +36,6 @@ import {
   retainRunBundleDebrief,
 } from '@farmslot/run-bundle';
 
-import {
-  collectTaskDebrief,
-  completeTaskDebrief,
-  debriefPath,
-  resolveDebriefScrubOptions,
-  resolveProjectDebriefPromptOverride,
-  scrubDebriefText,
-  settleTaskDebrief,
-  TASK_DEBRIEF_PROMPT,
-  type TaskDebriefOptions,
-  type TaskDebriefPromptInput,
-  type TaskDebriefPromptOverride,
-  type TaskDebriefRequest,
-  toFrozenTaskDebriefPrompt,
-  validateTaskDebrief,
-} from '../../../../packages/handoff/src/debrief/index.js';
 import { selectAgentContext } from '../agents/contexts.js';
 import { isMissingProjectConfigError, loadProjectVars, type ProjectVars } from '../core/config.js';
 import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';

@@ -249,7 +249,6 @@ const packages = [
     name: '@farmslot/capabilities',
     dir: 'packages/capabilities',
     publicDoc: 'https://farmslot.io/docs/reference/capabilities',
-    // Ships TypeScript source (no build, no dist): consumers run it through tsx.
     requiredFiles: [
       'README.md',
       'LICENSE',
@@ -261,11 +260,14 @@ const packages = [
     packRequiredFiles: [
       'README.md',
       'LICENSE',
-      'src/index.ts',
-      'src/fs-watch.ts',
-      'src/screen-frame.ts',
-      'src/screen-h264.ts',
+      'dist/index.js',
+      'dist/index.d.ts',
+      'dist/fs-watch.js',
+      'dist/screen-frame.js',
+      'dist/screen-h264.js',
     ],
+    importCheck:
+      "const m = await import('./packages/capabilities/dist/fs-watch.js'); if (typeof m.expandTilde !== 'function') throw new Error('missing expandTilde export');",
   },
   {
     name: '@farmslot/handoff',
@@ -483,8 +485,7 @@ function checkNpmScopeConfig() {
 }
 
 function buildPackage(pkgSpec) {
-  // A package that ships source (capabilities: main and exports point at src/)
-  // has nothing to build. A package whose entry points live in dist/ must build,
+  // A package that ships source (main and exports point at src/) has nothing to build. A package whose entry points live in dist/ must build,
   // so a dropped build script on such a package fails here instead of shipping
   // a stale or missing dist.
   const manifest = readJson(path.join(pkgSpec.dir, 'package.json'));
