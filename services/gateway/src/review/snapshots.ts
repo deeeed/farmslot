@@ -23,7 +23,7 @@ import {
   tmuxFieldFormat,
   tmuxShellSnippet,
 } from '../core/tmux.js';
-import { NodeExecUnconfirmedError } from '../fleet/node-rpc.js';
+import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import {
   writeLargeTextFileOnSlot,
   writeTextFileOnSlot,
@@ -475,12 +475,14 @@ export async function captureReviewSnapshot(
       ...(captured.errorCause !== undefined ? { errorCause: captured.errorCause } : {}),
     };
   } catch (err) {
-    // Only a refusal explicitly confirmed not admitted leaves the artifact paths
-    // untouched and safe for replay. Any other write failure (including unconfirmed
-    // closeout) may still land on the same path, so do not write statRel again and
-    // do not expose a replayable errorCause.
+    // Only a refusal explicitly confirmed not admitted or a pre-dispatch
+    // not-connected transport failure leaves the artifact paths untouched and
+    // safe for replay. Any other write failure (including unconfirmed closeout)
+    // may still land on the same path, so do not write statRel again and do not
+    // expose a replayable errorCause.
     const confirmedUnadmittedWrite =
-      err instanceof NodeLinkFailure && err.details?.admitted === false;
+      (err instanceof NodeLinkFailure && err.details?.admitted === false) ||
+      (err instanceof NodeTransportUnavailableError && err.reason === 'not-connected');
     if (confirmedUnadmittedWrite) {
       return {
         snapshot: unavailableReviewSnapshot('slot-exec-error', err.message),

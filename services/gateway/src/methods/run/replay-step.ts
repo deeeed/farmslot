@@ -2145,6 +2145,8 @@ async function replayRunStep(
         existing.steps[reviewStepIdx]?.outputs?.nativeWorkerOperationUncertain === 'stop'
       ) {
         const { cancelNativeWorkerContext } = await import('../../runners/native/worker.js');
+        const { reviewContextRoundId, settleReviewRoundNoVerdict } =
+          await import('../../review/review-round-budget.js');
         const unconfirmedReviewers = (getRun(params.runId)?.agentContexts ?? []).filter(
           (ctx) =>
             ctx.role === 'review' &&
@@ -2157,6 +2159,14 @@ async function replayRunStep(
         for (const reviewCtx of unconfirmedReviewers) {
           await cancelNativeWorkerContext(params.runId, reviewCtx, { machineTransitionHeld });
           assertNativeReplayCurrent();
+          const roundId = reviewContextRoundId(reviewCtx);
+          if (roundId) {
+            await settleReviewRoundNoVerdict(
+              params.runId,
+              roundId,
+              'reviewer process stop confirmed on replay',
+            );
+          }
         }
       }
     }

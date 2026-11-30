@@ -169,17 +169,36 @@ mock.module('./post-dispatch-steps.js', {
   },
 });
 
-const nativeWorker = await import('../runners/native/worker.js');
-mock.module('../runners/native/worker.js', {
+const nativeNode = await import('../runners/native/node.js');
+mock.module('../runners/native/node.js', {
   namedExports: {
-    ...nativeWorker,
-    cancelNativeWorkerContext: async (_runId: string, context: { id: string }) => {
-      cancelReviewerCalls.push(context.id);
+    ...nativeNode,
+    routeNativeExecution: async (
+      _ownerPrincipalId: string,
+      method: string,
+      params: Record<string, unknown>,
+    ) => {
+      cancelReviewerCalls.push(`${method}:${String(params.leaseId ?? '')}`);
       if (cancelReviewerError) throw cancelReviewerError;
+      return {
+        cancelled: true,
+        sessionId: params.sessionId,
+        leaseId: params.leaseId,
+        session: {
+          id: params.sessionId,
+          generation: params.generation,
+          workerLeaseId: params.leaseId,
+          executionNodeId: 'mini',
+          ownerPrincipalId: 'owner-1',
+          state: 'closed',
+          processStopped: true,
+        },
+      };
     },
   },
 });
 
+const { admitReviewRound, reviewContextRoundId } = await import('../review/review-round-budget.js');
 const { isPublicationReviewRecoveryHeld } = await import('./recovery.js');
 const { startRun } = await import('./orchestrator.js');
 const { runReplayStep } = await import('../methods/run/replay-step.js');
@@ -356,6 +375,53 @@ test('unconfirmed snapshot stat write does not overwrite statRel again and does 
     'unconfirmed snapshot write must not hold for replay against the same artifact path',
   );
   assert.equal(failed.engineState?.publishGate?.reviewRecovery, undefined);
+
+  // By contrast, if the stat write never reached the node (pre-dispatch not-connected),
+  // no remote writer can still land, so the run holds cleanly in review-failed.
+  const notConnectedRun = store.createRun(
+    {
+      project: 'snapshot-proj',
+      flowType: 'dev',
+      mode: 'autonomous',
+      ticketOrPr: 'SNAP-3B',
+    },
+    { deferBackgroundPersist: true },
+  );
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'reviewing',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: notConnectedRun.id,
+  });
+  store.updateRun(notConnectedRun.id, {
+    status: 'reviewing',
+    slotId,
+    taskFile,
+    engineState: { generation: 1 },
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status: index < reviewIndex ? 'done' : 'pending',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+    })),
+  });
+  statWriteCalls = 0;
+  injectedStatWriteError = new NodeTransportUnavailableError(
+    'mini',
+    'not-connected',
+    'Configured node link is offline.',
+  );
+  try {
+    await startRun(notConnectedRun.id);
+  } finally {
+    injectedStatWriteError = null;
+  }
+  const heldPreDispatch = store.getRun(notConnectedRun.id)!;
+  assert.equal(statWriteCalls, 1);
+  assert.equal(heldPreDispatch.status, 'review-failed');
+  assert.equal(
+    heldPreDispatch.engineState?.publishGate?.reviewRecovery?.status,
+    'operator-required',
+  );
 });
 
 test('resolveReviewContext retries a transient base-ref probe once without repeating git fetch', async () => {
@@ -458,30 +524,36 @@ test('replaying review after an unconfirmed reviewer stop requires stop confirma
     branch: 'feat/snapshot-recovery',
     current_run_id: run.id,
   });
+  const startedAt = '2026-11-30T10:00:00.000Z';
+  const unconfirmedReviewer = {
+    id: 'review-unconfirmed-stop',
+    role: 'review' as const,
+    label: 'Review',
+    status: 'failed' as const,
+    runId: run.id,
+    slotId,
+    runner: 'codex',
+    startedAt,
+    reviewLoopNumber: 3,
+    reviewId: 'rev-stop-1',
+    nativeSession: {
+      sessionId: 'rev-session-1',
+      leaseId: 'rev-lease-1',
+      commandId: 'rev-cmd-1',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      generation: 'rev-gen-1',
+      launchRequestedAt: startedAt,
+    },
+  };
+  const roundId = reviewContextRoundId(unconfirmedReviewer);
+  assert(roundId, 'reviewer context must derive a deterministic round receipt id');
   store.updateRun(run.id, {
     status: 'reconciling',
     slotId,
     taskFile,
     engineState: { generation: 1 },
-    agentContexts: [
-      {
-        id: 'review-unconfirmed-stop',
-        role: 'review',
-        label: 'Review',
-        status: 'failed',
-        runId: run.id,
-        slotId,
-        runner: 'codex',
-        nativeSession: {
-          sessionId: 'rev-session-1',
-          leaseId: 'rev-lease-1',
-          commandId: 'rev-cmd-1',
-          executionNodeId: 'mini',
-          ownerPrincipalId: 'owner-1',
-          generation: 'rev-gen-1',
-        },
-      },
-    ],
+    agentContexts: [unconfirmedReviewer],
     steps: FLOW_STEPS.dev.map((name, index) => ({
       name,
       status: index < reviewIndex ? 'done' : index === reviewIndex ? 'failed' : 'skipped',
@@ -489,8 +561,10 @@ test('replaying review after an unconfirmed reviewer stop requires stop confirma
       ...(name === S.REVIEW ? { outputs: { nativeWorkerOperationUncertain: 'stop' } } : {}),
     })),
   });
+  await admitReviewRound(run.id, roundId);
 
-  // While cancelNativeWorkerContext still fails, replay must refuse and keep the stop marker.
+  // While native cancellation still fails at the transport boundary, real cancelNativeWorkerContext
+  // throws, keeping the binding open, the slot owned, the round unsettled, and the stop marker set.
   cancelReviewerCalls = [];
   cancelReviewerError = new NodeTransportUnavailableError('mini', 'timeout', 'stop timed out');
   try {
@@ -504,25 +578,41 @@ test('replaying review after an unconfirmed reviewer stop requires stop confirma
   } finally {
     cancelReviewerError = null;
   }
-  assert.deepEqual(cancelReviewerCalls, ['review-unconfirmed-stop']);
+  const stillUnconfirmed = store.getRun(run.id)!;
+  assert.equal(cancelReviewerCalls.length, 1);
+  assert.equal(stillUnconfirmed.agentContexts?.[0]?.nativeSession?.closedAt, undefined);
+  assert.equal(stillUnconfirmed.reviewRoundSettlements?.[roundId]?.kind, 'pending');
+  assert.equal(await readSlotField(slotId, 'current_run_id'), run.id);
   assert.equal(
-    store.getRun(run.id)?.steps.find((step) => step.name === S.REVIEW)?.outputs
+    stillUnconfirmed.steps.find((step) => step.name === S.REVIEW)?.outputs
       ?.nativeWorkerOperationUncertain,
     'stop',
   );
 
-  // Once cancelNativeWorkerContext confirms the old reviewer stopped, replay proceeds cleanly.
+  // Once the node confirms stop, real cancelNativeWorkerContext closes the binding and replay
+  // settles the no-verdict round receipt before launching the replacement reviewer.
   cancelReviewerCalls = [];
   let replayEngineDone: Promise<void> | undefined;
   capturedSnapshots = 0;
   await runReplayStep({ runId: run.id, stepName: S.REVIEW }, () => {}, {
     startEngine: async (id) => {
+      const beforeLaunch = store.getRun(id)!;
+      assert.ok(
+        beforeLaunch.agentContexts?.[0]?.nativeSession?.closedAt,
+        'old reviewer binding must be closed before replacement launches',
+      );
+      assert.equal(
+        beforeLaunch.reviewRoundSettlements?.[roundId]?.reason,
+        'reviewer process stop confirmed on replay',
+        'confirmed stopped reviewer round must be settled before replacement launches',
+      );
+      assert.notEqual(beforeLaunch.reviewRoundSettlements?.[roundId]?.kind, 'pending');
       replayEngineDone = startRun(id);
       await replayEngineDone;
     },
   });
   await replayEngineDone;
-  assert.deepEqual(cancelReviewerCalls, ['review-unconfirmed-stop']);
+  assert.equal(cancelReviewerCalls.length, 1);
   assert.equal(capturedSnapshots, 1);
   assert.equal(store.getRun(run.id)?.steps.find((step) => step.name === S.REVIEW)?.status, 'done');
 });

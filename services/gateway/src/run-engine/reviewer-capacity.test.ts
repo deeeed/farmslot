@@ -273,6 +273,14 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
     true,
     'pre-admission node queue backpressure must be recoverable for replay',
   );
+  const { NodeExecUnconfirmedError } = await import('../fleet/node-rpc.js');
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new NodeExecUnconfirmedError('mini', 'cmd-mutation-1', 'timeout'),
+    ),
+    false,
+    'bare NodeExecUnconfirmedError (possible in-flight review mutation) must not hold for replay',
+  );
 
   // Structured reviewer launch/delivery/stop uncertainty (direct or wrapped in AggregateError
   // alongside cleanup transport failures) must keep routing to the reconciling handler

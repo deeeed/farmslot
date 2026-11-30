@@ -165,14 +165,20 @@ function matchesRecoverableReviewInfrastructureError(error: unknown, seen: Set<u
     if (!error.missingReason || !RECOVERABLE_SNAPSHOT_MISSING_REASONS.has(error.missingReason)) {
       return false;
     }
+    // Read-only snapshot capture has no side effects, so an unconfirmed read
+    // closeout during snapshot capture is safe to hold for replay.
+    if (error.cause instanceof NodeExecUnconfirmedError) return true;
     return error.cause !== undefined
       ? matchesRecoverableReviewInfrastructureError(error.cause, seen)
       : false;
   }
   if (error instanceof NodeLinkFailure && RECOVERABLE_REVIEW_NODE_LINK_CODES.has(error.code))
     return true;
-  if (error instanceof NodeTransportUnavailableError || error instanceof NodeExecUnconfirmedError)
-    return true;
+  // NodeExecUnconfirmedError subclasses NodeTransportUnavailableError; outside an
+  // explicit read-only ReviewSnapshotUnavailableError it may represent an in-flight
+  // review mutation that must be reconciled before replay.
+  if (error instanceof NodeExecUnconfirmedError) return false;
+  if (error instanceof NodeTransportUnavailableError) return true;
   if (error instanceof AggregateError) {
     // finishReviewCleanup and native-review-agent attach the authoritative primary
     // review failure as `cause` and add secondary cleanup/restore errors as sibling
