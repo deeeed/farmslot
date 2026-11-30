@@ -35,7 +35,12 @@ export interface CompanionDeviceSignIn {
 }
 
 const SIGN_IN_TIMEOUT_MS = 20_000;
-type SignInRequest = (method: string, params: unknown) => Promise<unknown>;
+/** The only methods a sign-in socket sends: commands, never cached resource reads. */
+type SignInMethod =
+  | typeof Methods.AUTH_SESSION_EXCHANGE
+  | typeof Methods.AUTH_CONNECT
+  | typeof Methods.AUTH_SESSION_REVOKE;
+type SignInRequest = (method: SignInMethod, params: unknown) => Promise<unknown>;
 
 /** Runs requests on one short-lived socket and closes it when `run` settles. */
 function withSignInSocket<T>(url: string, run: (request: SignInRequest) => Promise<T>): Promise<T> {
