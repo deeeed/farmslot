@@ -56,13 +56,14 @@ test('sign-in field: one input reads tokens, pairing codes and passwords', () =>
 
 test('cdp login helper targets the unified .auth-secret input without clicking removed .auth-mode tabs', () => {
   const cdpSource = readFileSync(new URL('../../../scripts/cdp.mjs', import.meta.url), 'utf8');
-  const loginFnStart = cdpSource.indexOf('async function loginInTab(');
+  const loginFnStart = cdpSource.indexOf('async function submitUnifiedSignInForm(');
   assert.ok(loginFnStart >= 0);
   const loginFnEnd = cdpSource.indexOf('async function gatewayRpc(', loginFnStart);
   assert.ok(loginFnEnd > loginFnStart);
   const loginFn = cdpSource.slice(loginFnStart, loginFnEnd);
   assert.doesNotMatch(loginFn, /\.auth-mode/);
   assert.doesNotMatch(loginFn, /'\.auth-input'/);
+  assert.doesNotMatch(loginFn, /#connect=/);
   assert.match(loginFn, /\.auth-secret/);
   assert.match(loginFn, /\.auth-username/);
 

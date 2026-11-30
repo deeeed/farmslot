@@ -309,7 +309,7 @@ The app is linked to the configured EAS project ID
 
 - `updates.url` is `https://u.expo.dev/${EAS_PROJECT_ID}`
 - `extra.eas.projectId` is set for EAS services
-- `runtimeVersion` uses Expo's `appVersion` policy, so OTA updates target binaries with the same app `version`
+- `runtimeVersion` targets binaries matching `${appVersion}-native.1` (bumping off plain `appVersion` whenever native plugin changes such as `withNoWebSocketRedirects` require a new binary so OTA updates never reach older builds lacking that native protection)
 - `expo-updates` is enabled with embedded-update fallback; publish UI-only fixes with `yarn update:development`, `yarn update:preview`, or `yarn update:production` after validating the matching dev-client/TestFlight/internal build
 - the app checks for OTA updates on launch and auto-reloads after downloading a compatible update; Settings includes an OTA status card for manual checks and diagnostics
 

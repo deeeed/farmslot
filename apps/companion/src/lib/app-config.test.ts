@@ -266,6 +266,10 @@ test('Expo config disables Android OkHttp WebSocket redirects so wss:// cannot d
     pluginNames.includes('./plugins/withNoWebSocketRedirects.cjs'),
     'withNoWebSocketRedirects plugin must be registered in app.config.ts',
   );
+  // OTA updates must not target pre-fix 0.12.0 Android binaries that still follow redirects.
+  assert.equal(typeof config.runtimeVersion, 'string');
+  assert.notEqual(config.runtimeVersion, config.version);
+  assert.match(String(config.runtimeVersion), /^\d+\.\d+\.\d+-native\.\d+$/);
 
   const sampleKotlin = [
     'package net.siteed.farmslot',

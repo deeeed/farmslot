@@ -739,4 +739,49 @@ test('withLocalSetupLock creates populated locks atomically and serializes concu
   assert.deepEqual(outcomes, ['first-entered']);
   assert.equal(existsSync(lockPath), false);
   assert.equal(existsSync(`${lockPath}.reclaim`), false);
+
+  // An existing per-inode reclaim claim held by another process is never deleted by mtime.
+  writeFileSync(lockPath, '99999999:stale-token-2\n', { mode: 0o600 });
+  const staleIno = statSync(lockPath).ino;
+  const claimPath = `${lockPath}.reclaim.${staleIno}`;
+  writeFileSync(claimPath, `${process.pid}:active-reclaimer\n`, { mode: 0o600 });
+  await assert.rejects(
+    withLocalSetupLock(async () => 'should-not-enter'),
+    /already running/i,
+  );
+  assert.equal(existsSync(claimPath), true);
+  assert.equal(statSync(lockPath).ino, staleIno);
+  rmSync(claimPath, { force: true });
+  rmSync(lockPath, { force: true });
+});
+
+test('bootstrapLocalOwner validates FARMSLOT_NODE_TOKEN before skipping node provisioning or clearing auth-setup.json', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const previousNodeToken = process.env.FARMSLOT_NODE_TOKEN;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-invalid-node-token-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    if (previousNodeToken === undefined) delete process.env.FARMSLOT_NODE_TOKEN;
+    else process.env.FARMSLOT_NODE_TOKEN = previousNodeToken;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  process.env.FARMSLOT_NODE_TOKEN = 'fs_invalid_stale_node_token';
+
+  await assert.rejects(
+    bootstrapLocalOwner(8801, 'node-token-owner', 'valid owner password'),
+    /FARMSLOT_NODE_TOKEN/i,
+  );
+  assert.ok(
+    readSetupMarker(),
+    'auth-setup.json must remain pending when FARMSLOT_NODE_TOKEN fails validation',
+  );
+  assert.equal(existsSync(join(home, 'node.secret')), false);
+
+  // Clearing the invalid env var lets setup resume and provision a valid local node credential.
+  delete process.env.FARMSLOT_NODE_TOKEN;
+  const completed = await bootstrapLocalOwner(8801, 'node-token-owner', 'valid owner password');
+  assert.ok(completed.nodeSecretPath && existsSync(completed.nodeSecretPath));
+  assert.equal(readSetupMarker(), undefined);
 });

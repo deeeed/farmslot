@@ -236,9 +236,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       checkAutomatically: 'ON_LOAD',
       fallbackToCacheTimeout: 0,
     },
-    runtimeVersion: {
-      policy: 'appVersion',
-    },
+    // Native Android WebSocket redirect protection (withNoWebSocketRedirects) requires a fresh
+    // native binary; suffixing runtimeVersion keeps EAS OTA updates off older 0.12.0 binaries.
+    runtimeVersion: `${APP_VERSION}-native.1`,
     extra: {
       eas: {
         projectId: env.EAS_PROJECT_ID,

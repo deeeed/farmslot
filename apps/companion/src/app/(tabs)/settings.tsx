@@ -142,6 +142,12 @@ function SettingsScreen() {
     setAuthUsername,
     authUsernameShown,
     setAuthUsernameShown,
+    addProfileAuthSecret,
+    setAddProfileAuthSecret,
+    addProfileAuthUsername,
+    setAddProfileAuthUsername,
+    addProfileAuthUsernameShown,
+    setAddProfileAuthUsernameShown,
     signingIn,
     handleAddProfile,
     handleSaveAuth,
@@ -1169,6 +1175,45 @@ function SettingsScreen() {
                 </Pressable>
               ))}
             </View>
+            {addProfileAuthUsernameShown ? (
+              <View style={styles.field}>
+                <Text style={styles.label}>Username (new profile)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={addProfileAuthUsername}
+                  onChangeText={setAddProfileAuthUsername}
+                  placeholder="Username"
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  textContentType="username"
+                  testID="add-profile-auth-username"
+                />
+              </View>
+            ) : null}
+            <View style={styles.field}>
+              <Text style={styles.label}>Sign in (optional)</Text>
+              <TextInput
+                style={styles.input}
+                value={addProfileAuthSecret}
+                onChangeText={setAddProfileAuthSecret}
+                placeholder={SIGN_IN_FIELD_PLACEHOLDER}
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                textContentType="password"
+                testID="add-profile-auth-secret"
+              />
+            </View>
+            {addProfileAuthUsernameShown ? null : (
+              <Pressable
+                testID="add-profile-auth-switch-user"
+                onPress={() => setAddProfileAuthUsernameShown(true)}
+              >
+                <Text style={styles.helperText}>Sign in as another user</Text>
+              </Pressable>
+            )}
             <Pressable
               style={styles.button}
               disabled={signingIn}

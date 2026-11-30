@@ -32,13 +32,39 @@ function makeCustomProfileId(): string {
   return `custom-${Date.now()}`;
 }
 
+export interface ScopedSignInInput {
+  secret: string;
+  username: string;
+}
+
+export interface ScopedProfileSignInState {
+  activeProfile: ScopedSignInInput;
+  addProfile: ScopedSignInInput;
+}
+
+/**
+ * Keeps credential inputs strictly isolated between editing the active profile and adding a new
+ * profile URL, so a password or token entered for the active profile is never sent to another URL.
+ */
+export function scopedSignInInputFor(
+  scope: 'active-profile' | 'add-profile',
+  state: ScopedProfileSignInState,
+): ScopedSignInInput {
+  return scope === 'active-profile' ? state.activeProfile : state.addProfile;
+}
+
 /** Owns Settings profile sign-in serialization, gateway exchange, and save/rollback orchestration. */
 export function useGatewaySignInController(options: GatewaySignInControllerOptions) {
-  const { activeProfile, profileName, urlInput, profileKind, authMode, setAuthMode } = options;
+  const { activeProfile, profileName, urlInput, profileKind, setAuthMode } = options;
   const { connect, saveProfile, setProfileAuth } = useConnectionStore();
+  // Active-profile credential state (never shared with "Add Profile from URL").
   const [authSecret, setAuthSecret] = useState('');
   const [authUsername, setAuthUsername] = useState('');
   const [authUsernameShown, setAuthUsernameShown] = useState(false);
+  // Dedicated credential state for "Add Profile from URL" so active-profile secrets never leak.
+  const [addProfileAuthSecret, setAddProfileAuthSecret] = useState('');
+  const [addProfileAuthUsername, setAddProfileAuthUsername] = useState('');
+  const [addProfileAuthUsernameShown, setAddProfileAuthUsernameShown] = useState(false);
   // One profile sign-in at a time: a second submit could mint a session the first save refuses.
   const signInBusy = useRef(false);
   const [signingIn, setSigningIn] = useState(false);
@@ -74,18 +100,35 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
 
   /** The one sign-in field: a password or code becomes a device session; only that is saved. */
   const signInForProfile = async (
+    scope: 'active-profile' | 'add-profile',
     url: string,
     profile?: GatewayProfile,
   ): Promise<CompanionProfileAuth | null> => {
+    const input = scopedSignInInputFor(scope, {
+      activeProfile: { secret: authSecret, username: authUsername },
+      addProfile: { secret: addProfileAuthSecret, username: addProfileAuthUsername },
+    });
+    const clearSecret =
+      scope === 'active-profile'
+        ? () => setAuthSecret('')
+        : () => {
+            setAddProfileAuthSecret('');
+            setAddProfileAuthUsername('');
+            setAddProfileAuthUsernameShown(false);
+          };
+    const showUsername =
+      scope === 'active-profile'
+        ? () => setAuthUsernameShown(true)
+        : () => setAddProfileAuthUsernameShown(true);
     try {
-      const auth = await resolveCompanionSignIn(url, authSecret, {
-        username: authUsername,
+      const auth = await resolveCompanionSignIn(url, input.secret, {
+        username: input.username,
         heldSession: profile ? await readGatewayProfilePersonSession(profile) : null,
       });
-      setAuthSecret('');
+      clearSecret();
       return auth;
     } catch (error) {
-      if (hasAuthErrorCode(error, 'PRINCIPAL_REQUIRED')) setAuthUsernameShown(true);
+      if (hasAuthErrorCode(error, 'PRINCIPAL_REQUIRED')) showUsername();
       Alert.alert('Sign-in failed', error instanceof Error ? error.message : String(error));
       return null;
     }
@@ -108,14 +151,14 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
       name,
       url,
       kind: profileKind,
-      authMode,
+      authMode: 'none',
     };
     const kindUrlError = gatewayProfileKindUrlError(profile);
     if (kindUrlError) {
       Alert.alert('Invalid profile kind', kindUrlError);
       return;
     }
-    const auth = await signInForProfile(url);
+    const auth = await signInForProfile('add-profile', url);
     if (!auth) return;
     const savedProfile: GatewayProfile = { ...profile, authMode: auth.authMode };
     try {
@@ -146,7 +189,7 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
       );
       return;
     }
-    const auth = await signInForProfile(activeProfile.url, activeProfile);
+    const auth = await signInForProfile('active-profile', activeProfile.url, activeProfile);
     if (!auth) return;
     const targetProfile: GatewayProfile = { ...activeProfile, authMode: auth.authMode };
     try {
@@ -177,6 +220,12 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
     setAuthUsername,
     authUsernameShown,
     setAuthUsernameShown,
+    addProfileAuthSecret,
+    setAddProfileAuthSecret,
+    addProfileAuthUsername,
+    setAddProfileAuthUsername,
+    addProfileAuthUsernameShown,
+    setAddProfileAuthUsernameShown,
     signingIn,
     handleAddProfile: () => serializeSignIn(addProfile),
     handleSaveAuth: () => serializeSignIn(saveAuth),

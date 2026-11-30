@@ -88,6 +88,7 @@ export function installFakeGateway(t: TestContext, principalId = 'operator'): Fa
       super();
       sockets.push(this);
       queueMicrotask(() => {
+        if (this.readyState !== 0) return;
         this.readyState = 1;
         this.dispatchEvent(new Event('open'));
       });

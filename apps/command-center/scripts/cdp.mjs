@@ -637,6 +637,25 @@ async function inputInTab(hash, selector, value, select) {
   }
 }
 
+async function submitUnifiedSignInForm(hash, secret, username) {
+  if (username) {
+    const hasUsernameField = await evalInTab(
+      hash,
+      `return Boolean(document.querySelector('.auth-username'));`,
+    );
+    if (!hasUsernameField) {
+      const hasSwitchUser = await evalInTab(
+        hash,
+        `return Boolean(document.querySelector('.auth-switch-user'));`,
+      );
+      if (hasSwitchUser) await clickInTab(hash, '.auth-switch-user');
+    }
+    await inputInTab(hash, '.auth-username', username);
+  }
+  await inputInTab(hash, '.auth-secret', secret);
+  await clickInTab(hash, '.auth-card button[type=submit]');
+}
+
 async function loginInTab(hash, username) {
   const secret = GATEWAY_CREDENTIAL?.token ?? GATEWAY_CREDENTIAL?.password;
   const mode = GATEWAY_CREDENTIAL?.token ? 'token' : 'password';
@@ -650,17 +669,19 @@ async function loginInTab(hash, username) {
      return document.querySelector('#connection-form') ? 'desktop' : 'browser';`,
   );
   if (form === 'onboarding') {
-    // Reuse the selected test profile through the same connect-link form as a person.
-    const payload = Buffer.from(
-      JSON.stringify({
-        v: 1,
-        url: GATEWAY_URL,
-        ...(mode === 'token' ? { token: secret } : { password: secret }),
-      }),
-    ).toString('base64url');
-    await inputInTab(hash, '.onboarding-connect input', `https://farmslot.io/#connect=${payload}`);
+    // Enter only the gateway URL during onboarding so no credential ever appears in a URL
+    // fragment; then sign in through the unified credential form once the page reloads.
+    await inputInTab(hash, '.onboarding-connect input', GATEWAY_URL);
     await clickInTab(hash, '.onboarding-connect button[type=submit]');
     hash = 'doctor';
+    const needsAuth = await evalInTab(
+      hash,
+      `const deadline=Date.now()+5000;
+       while(!document.querySelector('.auth-secret') && document.querySelector('farm-app')?.connection!=='connected' && Date.now()<deadline)
+         await new Promise(resolve=>setTimeout(resolve,50));
+       return Boolean(document.querySelector('.auth-secret'));`,
+    );
+    if (needsAuth) await submitUnifiedSignInForm(hash, secret, username);
   } else if (form === 'desktop') {
     if (mode === 'password') {
       await inputInTab(hash, '#auth-mode', 'none', true);
@@ -672,44 +693,14 @@ async function loginInTab(hash, username) {
            await new Promise(resolve=>setTimeout(resolve,50));
          return Boolean(document.querySelector('.auth-secret'));`,
       );
-      if (username) {
-        const hasUsernameField = await evalInTab(
-          hash,
-          `return Boolean(document.querySelector('.auth-username'));`,
-        );
-        if (!hasUsernameField) {
-          const hasSwitchUser = await evalInTab(
-            hash,
-            `return Boolean(document.querySelector('.auth-switch-user'));`,
-          );
-          if (hasSwitchUser) await clickInTab(hash, '.auth-switch-user');
-        }
-        await inputInTab(hash, '.auth-username', username);
-      }
-      await inputInTab(hash, '.auth-secret', secret);
-      await clickInTab(hash, '.auth-card button[type=submit]');
+      await submitUnifiedSignInForm(hash, secret, username);
     } else {
       await inputInTab(hash, '#auth-mode', 'token', true);
       await inputInTab(hash, '#secret', secret);
       await clickInTab(hash, '#connection-form button[type=submit]');
     }
   } else {
-    if (username) {
-      const hasUsernameField = await evalInTab(
-        hash,
-        `return Boolean(document.querySelector('.auth-username'));`,
-      );
-      if (!hasUsernameField) {
-        const hasSwitchUser = await evalInTab(
-          hash,
-          `return Boolean(document.querySelector('.auth-switch-user'));`,
-        );
-        if (hasSwitchUser) await clickInTab(hash, '.auth-switch-user');
-      }
-      await inputInTab(hash, '.auth-username', username);
-    }
-    await inputInTab(hash, '.auth-secret', secret);
-    await clickInTab(hash, '.auth-card button[type=submit]');
+    await submitUnifiedSignInForm(hash, secret, username);
   }
   return evalInTab(
     hash,

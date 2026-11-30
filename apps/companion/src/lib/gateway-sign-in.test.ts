@@ -379,6 +379,80 @@ test('sign-in field: Companion refuses to send a password if a socket opens on a
   assert.deepEqual(opened[0]!.sent, []);
 });
 
+test('sign-in field: Companion rejects parser-disagreement URLs and opens the exact canonicalized loopback IPv6 URL', async (t) => {
+  const sockets = installSocket(t);
+  FakeSocket.reply = (socket, frame) => {
+    if (frame.method === 'auth.session.exchange') socket.respond(frame.id, true, grant);
+    else if (frame.method === 'auth.connect') socket.respond(frame.id, true, verified);
+    else socket.respond(frame.id, true, {});
+  };
+  for (const ambiguous of [
+    'ws://localhost@evil.com/',
+    'ws://localhost\\evil.com',
+    'ws://localhost#@evil.com',
+    'ws://127.0.0.1.evil.com:7777/ws',
+  ]) {
+    await assert.rejects(
+      signIn.exchangeCompanionSignIn(ambiguous, { password: 'my long password' }),
+      (error: unknown) => (error as { code?: string }).code === 'AUTH_TRANSPORT_INSECURE',
+      ambiguous,
+    );
+  }
+  assert.equal(sockets.length, 0);
+
+  // Valid bracketed IPv6 loopback URLs pass strict validation and connect to the canonical URL.
+  await signIn.exchangeCompanionSignIn('WS://[::1]:7800/ws', { password: 'my long password' });
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0]!.url, 'ws://[::1]:7800/ws');
+
+  await signIn.exchangeCompanionSignIn('ws://[::ffff:127.0.0.1]:7800/ws', {
+    password: 'my long password',
+  });
+  assert.equal(sockets.length, 2);
+  assert.equal(sockets[1]!.url, 'ws://[::ffff:127.0.0.1]:7800/ws');
+});
+
+test('sign-in field: Android password sign-in requires a native binary with redirect protection', async (t) => {
+  const sockets = installSocket(t);
+  FakeSocket.reply = (socket, frame) => {
+    if (frame.method === 'auth.session.exchange') socket.respond(frame.id, true, grant);
+    else if (frame.method === 'auth.connect') socket.respond(frame.id, true, verified);
+    else socket.respond(frame.id, true, {});
+  };
+
+  // Pre-fix Android 0.12.0 binary or missing runtimeVersion fails closed before opening a socket.
+  for (const legacyRuntime of ['0.12.0', '0.11.9', null, undefined]) {
+    await assert.rejects(
+      signIn.exchangeCompanionSignIn(
+        'wss://gateway.example/ws',
+        { password: 'my long password' },
+        { platformOs: 'android', nativeRuntimeVersion: legacyRuntime },
+      ),
+      (error: unknown) => (error as { code?: string }).code === 'AUTH_TRANSPORT_INSECURE',
+    );
+  }
+  assert.equal(sockets.length, 0);
+
+  // Pairing codes remain usable on older Android builds; passwords succeed once rebuilt with 0.12.0-native.1 or newer.
+  await signIn.exchangeCompanionSignIn(
+    'wss://gateway.example/ws',
+    { code: 'C'.repeat(32) },
+    { platformOs: 'android', nativeRuntimeVersion: '0.12.0' },
+  );
+  assert.equal(sockets.length, 1);
+
+  await signIn.exchangeCompanionSignIn(
+    'wss://gateway.example/ws',
+    { password: 'my long password' },
+    { platformOs: 'android', nativeRuntimeVersion: '0.12.0-native.1' },
+  );
+  assert.equal(sockets.length, 2);
+
+  assert.equal(signIn.hasAndroidNoWebSocketRedirectsRuntime('0.13.0'), true);
+  assert.equal(signIn.hasAndroidNoWebSocketRedirectsRuntime('0.12.1'), true);
+  assert.equal(signIn.hasAndroidNoWebSocketRedirectsRuntime('0.12.0'), false);
+});
+
 test('sign-in field: Companion revokes a just-minted grant when follow-up auth.connect verification fails', async (t) => {
   const sockets = installSocket(t);
   let connectAttempts = 0;

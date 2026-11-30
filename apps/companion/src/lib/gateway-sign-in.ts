@@ -3,9 +3,9 @@ import {
   type GatewayAuthConnectResult,
   hasAuthErrorCode,
   Methods,
+  parsePasswordTransportUrl,
   parsePersonSessionGrant,
   PASSWORD_TRANSPORT_INSECURE,
-  passwordProtectedUrl,
   passwordTransportMessage,
   type PersonSessionAuth,
   type PersonSessionGrant,
@@ -113,25 +113,91 @@ function withSignInSocket<T>(
   });
 }
 
+export interface CompanionNativeRuntime {
+  platformOs?: string;
+  nativeRuntimeVersion?: string | null;
+}
+
+/**
+ * Returns whether an Android binary's native runtimeVersion includes the withNoWebSocketRedirects
+ * OkHttp protection (introduced in 0.12.0-native.1 and carried forward by every version > 0.12.0).
+ */
+export function hasAndroidNoWebSocketRedirectsRuntime(
+  runtimeVersion: string | null | undefined,
+): boolean {
+  if (!runtimeVersion) return false;
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-native\.(\d+))?$/u.exec(runtimeVersion.trim());
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  const nativeRev = match[4] ? Number(match[4]) : 0;
+  if (major > 0) return true;
+  if (minor > 12) return true;
+  if (minor < 12) return false;
+  if (patch > 0) return true;
+  return nativeRev >= 1;
+}
+
+/** Fails closed on Android binaries built before native WebSocket redirect protection existed. */
+export function assertAndroidPasswordSignInSupported(runtime: CompanionNativeRuntime): void {
+  if (runtime.platformOs !== 'android') return;
+  if (!hasAndroidNoWebSocketRedirectsRuntime(runtime.nativeRuntimeVersion)) {
+    throw Object.assign(
+      new Error(
+        'Update the Farmslot Android app before signing in with a password. Use a pairing code or token on this build.',
+      ),
+      { code: PASSWORD_TRANSPORT_INSECURE },
+    );
+  }
+}
+
+async function readCompanionNativeRuntime(): Promise<CompanionNativeRuntime> {
+  let platformOs: string | undefined;
+  try {
+    const rn = (await import('react-native')) as { Platform?: { OS?: string } };
+    platformOs = rn.Platform?.OS;
+  } catch {
+    // Pure Node unit tests without react-native do not run on Android.
+    return {};
+  }
+  if (platformOs !== 'android') return { platformOs };
+  try {
+    const updates = (await import('expo-updates')) as { runtimeVersion?: string | null };
+    return { platformOs, nativeRuntimeVersion: updates.runtimeVersion ?? null };
+  } catch {
+    // Fail closed on Android if native runtime metadata cannot be verified.
+    return { platformOs, nativeRuntimeVersion: null };
+  }
+}
+
 /**
  * Exchanges a typed password or pairing code for a device session over one unauthenticated
  * socket, then verifies the access token. The typed secret is sent once and never stored; a
- * password is refused before opening a socket (and re-checked against the connected socket URL)
- * unless the URL protects it in transit.
+ * password is refused before opening a socket unless the URL is strictly valid and protects it in
+ * transit (and on Android, the native binary includes OkHttp redirect protection).
  */
 export async function exchangeCompanionSignIn(
   url: string,
   reading: PersonSignInSecret,
+  runtime?: CompanionNativeRuntime,
 ): Promise<CompanionDeviceSignIn> {
-  if ('password' in reading && !passwordProtectedUrl(url)) {
-    throw Object.assign(new Error(passwordTransportMessage()), {
-      code: PASSWORD_TRANSPORT_INSECURE,
-    });
+  let targetUrl = url;
+  if ('password' in reading) {
+    assertAndroidPasswordSignInSupported(runtime ?? (await readCompanionNativeRuntime()));
+    const parsed = parsePasswordTransportUrl(url);
+    if (!parsed || !parsed.protected) {
+      throw Object.assign(new Error(passwordTransportMessage()), {
+        code: PASSWORD_TRANSPORT_INSECURE,
+      });
+    }
+    // Open the exact canonicalized URL that passed strict host/scheme validation.
+    targetUrl = parsed.canonicalUrl;
   }
   let discard: (() => Promise<void>) | undefined;
   let result: { grant: PersonSessionGrant; verification: GatewayAuthConnectResult };
   try {
-    result = await withSignInSocket(url, async (request, connectedUrl) => {
+    result = await withSignInSocket(targetUrl, async (request, connectedUrl) => {
       const grant = parsePersonSessionGrant(
         await exchangeSignInSecret(
           reading,
@@ -146,7 +212,7 @@ export async function exchangeCompanionSignIn(
       );
       if (!grant) throw new Error('Gateway returned an invalid person session.');
       discard = () =>
-        withSignInSocket(url, async (revokeRequest) => {
+        withSignInSocket(targetUrl, async (revokeRequest) => {
           await revokeRequest(Methods.AUTH_CONNECT, {
             clientKind: 'companion',
             token: grant.accessToken,

@@ -60,8 +60,9 @@ test('activation saves only a verified person device and preserves an unrelated 
   server.on('connection', (socket) =>
     socket.on('message', (data) => {
       const request = JSON.parse(String(data));
-      const person =
-        request.params?.token === 'owner-secret' || request.params?.token === 'rotated';
+      const token = request.params?.token;
+      const person = token === 'owner-secret' || token === 'rotated';
+      const personAccess = typeof token === 'string' && token.startsWith('fsa_');
       if (request.method === 'auth.connect')
         socket.send(
           JSON.stringify({
@@ -83,12 +84,19 @@ test('activation saves only a verified person device and preserves an unrelated 
                     clientKind: 'ui',
                     authenticatedAt: Date.now(),
                     capabilities: { httpBearerAuth: true, voiceInstructionFormatting: false },
-                    principal: {
-                      id: 'automation',
-                      subjectKind: 'service',
-                      displayName: 'Automation',
-                      roles: [],
-                    },
+                    principal: personAccess
+                      ? {
+                          id: 'owner',
+                          subjectKind: 'person',
+                          displayName: 'Owner',
+                          roles: [{ role: 'admin', scope: { kind: 'global' } }],
+                        }
+                      : {
+                          id: 'automation',
+                          subjectKind: 'service',
+                          displayName: 'Automation',
+                          roles: [],
+                        },
                   },
                 }),
           }),
@@ -97,6 +105,8 @@ test('activation saves only a verified person device and preserves an unrelated 
         socket.send(
           JSON.stringify({ type: 'res', id: request.id, ok: true, payload: activationGrant() }),
         );
+      else if (request.method === 'auth.session.revoke')
+        socket.send(JSON.stringify({ type: 'res', id: request.id, ok: true, payload: {} }));
     }),
   );
   await new Promise<void>((resolve, reject) => {

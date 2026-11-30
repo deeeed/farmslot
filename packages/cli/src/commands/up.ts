@@ -356,8 +356,6 @@ interface SetupLockSnapshot {
   pid: number;
 }
 
-const STALE_RECLAIM_DIR_MS = 10_000;
-
 function readSetupLockSnapshot(lockPath: string): SetupLockSnapshot | null {
   try {
     const stats = statSync(lockPath);
@@ -389,44 +387,11 @@ function removePathQuietly(path: string, recursive = false): void {
   }
 }
 
-function tryReclaimStaleSetupLock(
-  lockPath: string,
-  tmpPath: string,
-  stale: SetupLockSnapshot,
-): boolean {
-  const reclaimDir = `${lockPath}.reclaim`;
+function releaseLockFileIfOwned(path: string, token: string, expectedIno: number): void {
   try {
-    mkdirSync(reclaimDir, { mode: 0o700 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    try {
-      if (Date.now() - statSync(reclaimDir).mtimeMs > STALE_RECLAIM_DIR_MS) {
-        removePathQuietly(reclaimDir, true);
-      }
-    } catch (statError) {
-      if ((statError as NodeJS.ErrnoException).code !== 'ENOENT') throw statError;
-    }
-    return false;
-  }
-  try {
-    const current = readSetupLockSnapshot(lockPath);
-    if (!current) return tryLinkSetupLock(tmpPath, lockPath);
-    if (current.ino !== stale.ino || current.content !== stale.content) {
-      // Another process already replaced the stale lock with a fresh one; never delete it.
-      return false;
-    }
-    rmSync(lockPath, { force: true });
-    return tryLinkSetupLock(tmpPath, lockPath);
-  } finally {
-    removePathQuietly(reclaimDir, true);
-  }
-}
-
-function releaseLocalSetupLock(lockPath: string, token: string, acquiredIno: number): void {
-  try {
-    const current = readSetupLockSnapshot(lockPath);
-    if (current && current.ino === acquiredIno && current.content === token) {
-      rmSync(lockPath, { force: true });
+    const current = readSetupLockSnapshot(path);
+    if (current && current.ino === expectedIno && current.content === token) {
+      rmSync(path, { force: true });
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -434,11 +399,52 @@ function releaseLocalSetupLock(lockPath: string, token: string, acquiredIno: num
 }
 
 /**
+ * Atomically reclaims one specific stale setup lock inode using a per-inode claim link
+ * (`auth-setup.lock.reclaim.<staleIno>`). Neither `auth-setup.lock` nor any claim file is ever
+ * deleted based on mtime or by a non-owner, so racing reclaimers can never delete a live lock or
+ * a successor's replacement.
+ */
+function tryReclaimStaleSetupLock(
+  lockPath: string,
+  tmpPath: string,
+  stale: SetupLockSnapshot,
+): boolean {
+  const claimPath = `${lockPath}.reclaim.${stale.ino}`;
+  const claimToken = `${process.pid}:${Date.now()}:${randomUUID()}\n`;
+  const claimTmp = `${claimPath}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(claimTmp, claimToken, { mode: 0o600 });
+  chmodSync(claimTmp, 0o600);
+  const claimIno = statSync(claimTmp).ino;
+  let claimed = false;
+  try {
+    claimed = tryLinkSetupLock(claimTmp, claimPath);
+  } finally {
+    removePathQuietly(claimTmp);
+  }
+  if (!claimed) {
+    // Another process already claimed reclamation of this exact stale inode.
+    return false;
+  }
+  try {
+    const current = readSetupLockSnapshot(lockPath);
+    if (!current) return tryLinkSetupLock(tmpPath, lockPath);
+    if (current.ino !== stale.ino || current.content !== stale.content) {
+      // Another process already replaced the stale lock with a fresh one; never touch it.
+      return false;
+    }
+    rmSync(lockPath, { force: true });
+    return tryLinkSetupLock(tmpPath, lockPath);
+  } finally {
+    releaseLockFileIfOwned(claimPath, claimToken, claimIno);
+  }
+}
+
+/**
  * Serializes offline owner bootstrap across concurrent CLI invocations in the same FARMSLOT_HOME
  * so a second process never mistakes a live setup's auth-setup.json for an interrupted attempt.
  * Uses a fully populated temp file + atomic link(2) so the lock file is never observable empty,
- * and serializes stale-lock reclamation via an atomic reclaim directory + inode verification so
- * racing reclaimers can never delete a successor's newly acquired lock.
+ * and serializes stale-lock reclamation per stale inode with no mtime-based deletion so racing
+ * processes can never delete a live lock.
  */
 export async function withLocalSetupLock<T>(fn: () => Promise<T>): Promise<T> {
   const lockPath = setupLockPath();
@@ -480,7 +486,7 @@ export async function withLocalSetupLock<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } finally {
-    releaseLocalSetupLock(lockPath, token, acquiredIno);
+    releaseLockFileIfOwned(lockPath, token, acquiredIno);
   }
 }
 
@@ -693,8 +699,17 @@ async function ensureLocalNodeSecret(
 ): Promise<string | undefined> {
   const machine = hostname().replace(/\.local$/, '');
   const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
-  // An installed node credential outranks the startup file; `up` caches it there.
-  if (await installedNodeCredential()) return undefined;
+  // An installed node credential outranks the startup file; verify it before skipping provisioning
+  // or removing auth-setup.json so an invalid FARMSLOT_NODE_TOKEN never completes broken setup.
+  const installed = await installedNodeCredential();
+  if (installed) {
+    if (!localNodeSecretValid(installed, runtime, machine)) {
+      throw new Error(
+        `The installed node credential (from FARMSLOT_NODE_TOKEN or the configured node secret file) is invalid for machine '${machine}'. Clear or update FARMSLOT_NODE_TOKEN and rerun setup.`,
+      );
+    }
+    return undefined;
+  }
   if (
     existsSync(secretPath) &&
     localNodeSecretValid(readFileSync(secretPath, 'utf8'), runtime, machine)

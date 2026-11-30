@@ -616,9 +616,11 @@ export class GatewayClient {
       'open',
       () => {
         const explicitSubmission = this.explicitSignIn;
+        const submittedPendingSignIn = Boolean(this.pendingSignIn);
         this.authenticate(ws).catch((err: Error) => {
           if (this.ws !== ws || this.disposed || this.authBlocked) return;
           if (
+            !submittedPendingSignIn &&
             !(err instanceof GatewayRequestError) &&
             !(err instanceof PersonSessionEndedError) &&
             ws.readyState !== WebSocket.OPEN
@@ -630,12 +632,18 @@ export class GatewayClient {
           const authError =
             err instanceof GatewayRequestError
               ? err
-              : new GatewayRequestError(
-                  err.message,
-                  // A client-side refusal, such as an unprotected password transport, keeps its code.
-                  'code' in err && typeof err.code === 'string' ? err.code : 'AUTH_FAILED',
-                );
+              : submittedPendingSignIn && ws.readyState !== WebSocket.OPEN
+                ? new GatewayRequestError(
+                    'Sign-in did not complete before the connection closed. Submit your credentials again.',
+                    'AUTH_REQUIRED',
+                  )
+                : new GatewayRequestError(
+                    err.message,
+                    // A client-side refusal, such as an unprotected password transport, keeps its code.
+                    'code' in err && typeof err.code === 'string' ? err.code : 'AUTH_FAILED',
+                  );
           const refused =
+            submittedPendingSignIn ||
             gatewayAuthenticationRefused(err) ||
             (explicitSubmission &&
               (gatewaySignInSubmissionRefused(err) ||
@@ -652,6 +660,7 @@ export class GatewayClient {
           this.pendingSignIn = undefined;
           this.pairingCode = undefined;
           this.authBlocked = true;
+          this.recovery.reset();
           this.lastAuthError = authError;
           this.signInHint = parseGatewaySignInMethods(authError.details) ?? this.signInHint;
           const reason: ResourceConnectionReason = hasAuthErrorCode(authError, 'AUTH_SESSION_ENDED')
@@ -757,9 +766,11 @@ export class GatewayClient {
       return;
     }
     if (this.pendingSignIn) {
+      // Consume immediately before sending so a mid-exchange disconnect or timeout never replays
+      // the typed password or one-time pairing code automatically on reconnect.
       const { reading, targetUrl } = this.pendingSignIn;
+      this.pendingSignIn = undefined;
       if (this.url !== targetUrl) {
-        this.pendingSignIn = undefined;
         throw new GatewayRequestError(
           'Gateway endpoint changed during sign-in. Submit your credentials again.',
           'AUTH_REQUIRED',
@@ -774,7 +785,6 @@ export class GatewayClient {
         (secret) => this.person.exchange({ ...secret, ...device }),
         this.url,
       );
-      this.pendingSignIn = undefined;
       this.explicitSignIn = false;
       this.person.startRefresh((error) => this.failPersonRefresh(error));
       return;

@@ -1283,3 +1283,69 @@ test('password rate limiting behind a trusted loopback proxy keys by the rightmo
     (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_RATE_LIMITED',
   );
 });
+
+test('password attempts are rate-limited on loopback while token traffic keeps the loopback exemption', async (t) => {
+  const { GatewayAuthRateLimiter } = await import('./auth.js');
+  const { GatewayMethodError } = await import('../core/method-error.js');
+  const { routePersonSessionMethod } = await import('./person-sessions.js');
+
+  const home = mkdtempSync(join(tmpdir(), 'person-password-loopback-limit-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const runtime = {
+    ...createGatewayAuthRuntime({ FARMSLOT_HOME: home }),
+    limiter: new GatewayAuthRateLimiter(2, 60_000),
+  };
+  const owner = runtime.writer.createPrincipal({ type: 'person', displayName: 'Owner' }, []);
+  runtime.writer.setPersonPassword(owner.id, 'owner valid password');
+  const device = { deviceName: 'Local CLI', deviceKind: 'cli' };
+
+  // Wrong passwords on default 127.0.0.1 loopback (no proxy headers) consume the password budget.
+  await assert.rejects(
+    () =>
+      routePersonSessionMethod(
+        Methods.AUTH_SESSION_EXCHANGE,
+        { ...device, password: 'wrong password 1' },
+        runtime,
+        { authenticated: false },
+        '127.0.0.1',
+        true,
+      ),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_FAILED',
+  );
+  await assert.rejects(
+    () =>
+      routePersonSessionMethod(
+        Methods.AUTH_SESSION_EXCHANGE,
+        { ...device, password: 'wrong password 2' },
+        runtime,
+        { authenticated: false },
+        '127.0.0.1',
+        true,
+      ),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_FAILED',
+  );
+  await assert.rejects(
+    () =>
+      routePersonSessionMethod(
+        Methods.AUTH_SESSION_EXCHANGE,
+        { ...device, password: 'owner valid password' },
+        runtime,
+        { authenticated: false },
+        '127.0.0.1',
+        true,
+      ),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_RATE_LIMITED',
+  );
+
+  // Non-password credential exchange on loopback still preserves the loopback exemption.
+  const issued = runtime.writer.issueCredential(owner.id, 'loopback-cred');
+  const grant = await routePersonSessionMethod(
+    Methods.AUTH_SESSION_EXCHANGE,
+    { ...device, credential: issued.secret },
+    runtime,
+    { authenticated: false },
+    '127.0.0.1',
+    true,
+  );
+  assert.ok(grant && typeof grant === 'object' && 'accessToken' in grant);
+});

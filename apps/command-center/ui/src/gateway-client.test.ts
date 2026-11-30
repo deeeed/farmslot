@@ -1047,7 +1047,8 @@ test('explicit typed sign-in surfaces INVALID_PARAMS instead of falling back to 
     'definitive INVALID_PARAMS must not reconnect and overwrite the refusal with token_missing',
   );
 
-  // Transport errors (TIMEOUT) during explicit sign-in remain eligible for recovery.
+  // A submitted sign-in that times out or loses its socket mid-exchange is consumed once and
+  // never replayed automatically on reconnect; the user must explicitly retry.
   const retryClient = new GatewayClient('ws://localhost:1234/ws');
   t.after(() => retryClient.disconnect());
   await retryClient.signIn('typed password value');
@@ -1061,13 +1062,38 @@ test('explicit typed sign-in surfaces INVALID_PARAMS instead of falling back to 
     message: 'Gateway timed out',
   });
   await flush();
-  assert.equal(retryClient.connectionState, 'disconnected');
-  assert.equal(retryClient.recoveryEnabled, true);
-  t.mock.timers.tick(2000);
+  assert.equal(retryClient.connectionState, 'auth_required');
+  assert.equal(retryClient.recoveryEnabled, false);
+  const socketsAfterTimeout = fake.sockets.length;
+  t.mock.timers.tick(5_000);
   await flush();
-  const recoveredSocket = fake.sockets.at(-1)!;
-  assert.notEqual(recoveredSocket, timeoutSocket);
-  assert.equal(recoveredSocket.sent.at(-1)!.method, 'auth.session.exchange');
+  assert.equal(
+    fake.sockets.length,
+    socketsAfterTimeout,
+    'timed-out password submission must not automatically reconnect and replay auth.session.exchange',
+  );
+
+  // Mid-exchange socket disconnect must likewise never replay a submitted password or pairing code.
+  const droppedClient = new GatewayClient('ws://localhost:1234/ws');
+  t.after(() => droppedClient.disconnect());
+  await droppedClient.signIn('mid-exchange password');
+  droppedClient.connect();
+  await flush();
+  const droppedSocket = fake.sockets.at(-1)!;
+  assert.equal(droppedSocket.sent.at(-1)!.method, 'auth.session.exchange');
+  fake.restart();
+  await flush();
+  assert.equal(droppedClient.connectionState, 'auth_required');
+  assert.equal(droppedClient.authError?.code, 'AUTH_REQUIRED');
+  assert.equal(droppedClient.recoveryEnabled, false);
+  const socketsAfterDrop = fake.sockets.length;
+  t.mock.timers.tick(5_000);
+  await flush();
+  assert.equal(
+    fake.sockets.length,
+    socketsAfterDrop,
+    'disconnect mid-exchange must never replay the submitted sign-in on reconnect',
+  );
 });
 
 test('a pending password submission is bound to its target gateway URL and never sent after candidate failover', async (t) => {
@@ -1090,13 +1116,10 @@ test('a pending password submission is bound to its target gateway URL and never
   assert.equal(client.gatewayUrl, 'ws://localhost:1234/ws');
   await client.signIn('target-bound password');
   client.connect();
-  await flush();
   const primarySocket = fake.sockets.at(-1)!;
-  const firstExchange = primarySocket.sent.at(-1)!;
-  assert.equal(firstExchange.method, 'auth.session.exchange');
-
-  // Primary times out; recovery advances to the secondary candidate URL.
-  primarySocket.failure(firstExchange.id, { code: 'TIMEOUT', message: 'Gateway timed out' });
+  // Primary closes before opening (before authenticate() consumes pendingSignIn), triggering
+  // candidate failover to the secondary URL.
+  fake.restart();
   await flush();
   assert.equal(client.gatewayUrl, 'ws://127.0.0.1:5678/ws');
 

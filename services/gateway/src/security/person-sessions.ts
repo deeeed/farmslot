@@ -33,13 +33,17 @@ export async function routePersonSessionMethod(
   if (!isRecord(value)) throw invalid();
   const unauthenticated =
     method === Methods.AUTH_SESSION_EXCHANGE || method === Methods.AUTH_SESSION_REFRESH;
-  const limited = unauthenticated && authRateLimitApplies(runtime, clientIp);
   const isPasswordAttempt =
     method === Methods.AUTH_SESSION_EXCHANGE && ('password' in value || 'principalId' in value);
+  const ipRateLimited = unauthenticated && authRateLimitApplies(runtime, clientIp);
+  // Always rate-limit password attempts (including on loopback) to bound scrypt work and prevent
+  // local brute-force, while preserving the existing loopback exemption for token/refresh traffic.
+  const limited = isPasswordAttempt || ipRateLimited;
   const bucketKey = isPasswordAttempt ? `password:${clientIp}` : clientIp;
   if (
     limited &&
-    (runtime.limiter.check(bucketKey) || (isPasswordAttempt && runtime.limiter.check(clientIp)))
+    (runtime.limiter.check(bucketKey) ||
+      (isPasswordAttempt && ipRateLimited && runtime.limiter.check(clientIp)))
   )
     throw new GatewayMethodError(
       'AUTH_RATE_LIMITED',
