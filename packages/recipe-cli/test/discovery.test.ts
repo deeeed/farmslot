@@ -675,7 +675,7 @@ test('every failure prints the JSON envelope with the documented exit code', asy
 test('explain validates parameters the way run does', async () => {
   const env = { RECIPE_LIBRARY_PATH: `hello=${HELLO}` };
   const { json } = await cli<ExplainEnvelope>(
-    ['explain', 'greet-twice', '--param', 'guest=42', '--param', 'extra=1'],
+    ['explain', 'greet-twice', '--param', 'guest=[42]', '--param', 'extra=1'],
     env,
   );
   assert.deepEqual(
@@ -688,6 +688,12 @@ test('explain validates parameters the way run does', async () => {
   );
   const clean = await cli<ExplainEnvelope>(['explain', 'greet-twice', '--param', 'guest=Ada'], env);
   assert.deepEqual(clean.json.missing.problems, []);
+  // A number for a string parameter means its text: guest=42 is "42".
+  const numeric = await cli<ExplainEnvelope>(
+    ['explain', 'greet-twice', '--param', 'guest=42'],
+    env,
+  );
+  assert.deepEqual(numeric.json.missing.problems, []);
 });
 
 test('RECIPE_PLATFORM_REQUIRED suggests the command that was run', async (t) => {
