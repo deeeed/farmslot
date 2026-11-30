@@ -418,11 +418,11 @@ function coerceScalar(value: unknown, schema: Record<string, unknown>): unknown 
     const text = value.trim();
     if (takesNumber && /^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu.test(text)) {
       const parsed = Number(text);
-      if (
-        Number.isFinite(parsed) &&
-        (schemaIncludesType(type, 'number') || Number.isInteger(parsed))
-      )
-        return parsed;
+      // An integer must be written as one and survive exactly; "3.0000000000000001" stays a string.
+      const exact = schemaIncludesType(type, 'number')
+        ? Number.isFinite(parsed)
+        : /^-?\d+$/u.test(text) && Number.isSafeInteger(parsed);
+      if (exact) return parsed;
     }
     if (schemaIncludesType(type, 'boolean') && (text === 'true' || text === 'false'))
       return text === 'true';

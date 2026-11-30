@@ -249,12 +249,6 @@ export function walletAccounts(fixture, projectRoot, env = process.env) {
     for (let index = 0; index < count; index += 1) {
       const account = viemAccountFromEntry(entry, projectRoot, index);
       const name = derivedName(entry, index, count);
-      // An address-shaped label would be read as an address by every selector.
-      if (/^0x[0-9a-fA-F]{40}$/u.test(name)) {
-        throw new Error(
-          `wallet fixture account name ${name} looks like an address; give it a label.`,
-        );
-      }
       accounts.push({
         name,
         address: account.address,
@@ -330,15 +324,17 @@ export async function resolveAccountAddress(input, env = process.env) {
     return { name: null, address: raw.trim() };
   }
   const projectRoot = input.context?.projectRoot;
-  const recorded = projectRoot ? await readBrowserState(projectRoot) : null;
-  // Only a running browser's record names the current account (lazy import: processes.mjs imports this module).
-  const { ownsProcess } = await import('./processes.mjs');
-  const browserState =
-    recorded && ownsProcess('browser', recorded.browserPid, webDappRuntimeDir(projectRoot))
-      ? recorded
-      : null;
   const explicit = String(input.node?.account_name ?? input.node?.account ?? '').trim();
-  if (!explicit && browserState?.account?.address) {
+  let browserState = null;
+  if (!explicit && projectRoot) {
+    const recorded = await readBrowserState(projectRoot);
+    // Only a running browser's record names the current account (lazy import: processes.mjs imports this module).
+    const { ownsProcess } = await import('./processes.mjs');
+    if (recorded && ownsProcess('browser', recorded.browserPid, webDappRuntimeDir(projectRoot))) {
+      browserState = recorded;
+    }
+  }
+  if (browserState?.account?.address) {
     return { name: browserState.account.name ?? null, address: browserState.account.address };
   }
   const { fixture } = await loadWalletFixture(projectRoot, env);

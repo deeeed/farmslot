@@ -75,6 +75,7 @@ import {
   loadWalletFixture,
   resolveSigner,
   walletAccount,
+  walletAccounts,
   webDappPolicy,
   webDappRuntimeDir,
 } from './lib/runtime.mjs';
@@ -540,12 +541,16 @@ export async function launchWebDappBrowser(
   // --account is an account name or address; the browser runs under its name.
   // Without one, keep the browser's current account (else the fixture's first).
   // Only a live browser's record names the current account; a stale record does not.
-  const recorded = args['fresh-profile'] ? null : readStateFile(stateFile);
+  const recorded = args.account ? null : readStateFile(stateFile);
   const current =
-    recorded && ownsProcess('browser', recorded.browserPid, runtime)
-      ? recorded.account?.address
-      : undefined;
-  const selected = walletAccount(fixture, args.account || current, target, env);
+    recorded && ownsProcess('browser', recorded.browserPid, runtime) ? recorded.account : undefined;
+  // The current account by its recorded name when that name still holds its address (aliases share one).
+  const sameAccount = (candidate) =>
+    candidate.name === current?.name &&
+    candidate.address.toLowerCase() === String(current?.address ?? '').toLowerCase();
+  const selected =
+    (current && walletAccounts(fixture, target, env).find(sameAccount)) ??
+    walletAccount(fixture, args.account || current?.address, target, env);
   const account = {
     name: selected.name,
     address: selected.address,
@@ -751,7 +756,7 @@ export async function launchWebDappBrowser(
       '--target',
       target,
       '--account',
-      account.name,
+      account.address,
       '--start-chain',
       String(args['start-chain'] ?? policy.startChain),
       '--network',

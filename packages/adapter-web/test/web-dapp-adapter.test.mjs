@@ -225,14 +225,13 @@ describe('wallet fixture accounts', () => {
       {},
     );
     assert.equal(named[named.indexOf('--account') + 1], 'alice2');
-    // A fixture label shaped like an address is refused, so selectors never confuse the two.
+    // A label shaped like another address never selects it: an address selects by address only,
+    // and the wallet host is handed the address, so a label cannot redirect signing.
     const { dir: odd, env: oddEnv } = await fixtureEnv([
       { name: ADDRESSES[1], type: 'mnemonic', value: MNEMONIC },
     ]);
-    await assert.rejects(
-      resolveAccountAddress({ node: {}, context: { projectRoot: odd } }, oddEnv),
-      /looks like an address/u,
-    );
+    assert.equal((await fixtureAccount(odd, ADDRESSES[0], oddEnv)).address, ADDRESSES[0]);
+    await assert.rejects(fixtureAccount(odd, ADDRESSES[1], oddEnv), /no account named/u);
     assert.equal(webDappLaunchAccount({}, { TERMINAL_ACCOUNT: 'alice2' }), 'alice2');
     assert.equal(webDappLaunchAccount({ account: 'bob' }, { TERMINAL_ACCOUNT: 'alice2' }), 'bob');
   });

@@ -1449,6 +1449,10 @@ test('accepts "3" or 3 for numeric, string and boolean parameters alike', () => 
   const wrong = applyRecipeParamDefaults({ leverage: '3.5', notional_usd: 'ten' }, schema);
   assert.deepEqual(wrong, { leverage: '3.5', notional_usd: 'ten' });
   assert.equal(validateRecipeParams(wrong, schema).status, 'invalid');
+  // An integer must be written as one and stay exact; rounding never turns text into an integer.
+  for (const leverage of ['3.0000000000000001', '9007199254740993', '3e0']) {
+    assert.deepEqual(applyRecipeParamDefaults({ leverage }, schema), { leverage });
+  }
 });
 
 test('validates artifact manifests and complete packages', () => {
