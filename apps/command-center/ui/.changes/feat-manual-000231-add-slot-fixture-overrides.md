@@ -1,0 +1,1 @@
+- The pool config page shows each slot's fixture overrides with an Override badge and edits `fixture_overrides` and `vars` in place.

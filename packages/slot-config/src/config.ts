@@ -11,6 +11,7 @@ import {
   type FlowType,
   HOST_PRESSURE_ADMISSION_MODES,
   type HostPressureAdmissionMode,
+  isReservedSlotVarName,
   isReviewMode,
   isRuntimeCapabilityClaimScope,
   isScriptedCommandRuntime,
@@ -42,6 +43,10 @@ import {
   type RuntimeCapabilityAffectedOwnership,
   type RuntimeCapabilityAffectedReleaseEffect,
   type SlotActionDefinition,
+  type SlotFixtureOverrides,
+  slotFixtureOverridesProblems,
+  type SlotTemplateVars,
+  slotTemplateVarsProblems,
   validateQaConfig,
 } from '@farmslot/protocol';
 import {
@@ -222,6 +227,10 @@ export interface RawPoolSlot {
   agent?: string;
   task?: string | null;
   resources?: Record<string, Record<string, string | number | boolean>>;
+  /** Fixture destination to this slot's source file, replacing the pack's default. */
+  fixture_overrides?: SlotFixtureOverrides;
+  /** Slot-level template vars; they win over project vars. */
+  vars?: SlotTemplateVars;
 }
 
 /** A slot's effective mode: `enabled: false` disables it whatever `mode` says, then mode, then dispatch. */
@@ -271,6 +280,10 @@ export interface SlotVars {
   machineEnv?: Record<string, string>;
   // Resource-derived (flattened from slot.resources)
   resourceVars: Record<string, string>;
+  /** Validated slot `fixture_overrides`: fixture destination to override source path. */
+  fixtureOverrides?: SlotFixtureOverrides;
+  /** Validated slot `vars`, rendered as `{{name}}` after the reserved values and before project vars. */
+  templateVars?: SlotTemplateVars;
 }
 
 // ─── Raw project.json shape ───
@@ -915,6 +928,7 @@ export async function loadSlotVars(slotId: string, pools?: SlotPools): Promise<S
   if (slot.app && !resourceVars.app) {
     resourceVars.app = slot.app;
   }
+  const { fixtureOverrides, templateVars } = validateSlotOverrides(slot, machine);
 
   return {
     slotId,
@@ -942,7 +956,48 @@ export async function loadSlotVars(slotId: string, pools?: SlotPools): Promise<S
     domain: slot.domain ?? pool.domain ?? (await packDefaultDomain(projectName)),
     machineEnv,
     resourceVars,
+    ...(fixtureOverrides ? { fixtureOverrides } : {}),
+    ...(templateVars ? { templateVars } : {}),
   };
+}
+
+/** Every problem with a pool slot's `fixture_overrides` and `vars`; shared by the loader and pool writers. */
+export function slotOverridesProblems(
+  slot: Pick<RawPoolSlot, 'fixture_overrides' | 'vars' | 'resources'>,
+): string[] {
+  const problems = [
+    ...slotFixtureOverridesProblems(slot.fixture_overrides),
+    ...slotTemplateVarsProblems(slot.vars),
+  ];
+  // A resource field already renders as {{field}}; a slot var with its name would be dead config.
+  const resourceNames = new Set(
+    Object.values(slot.resources ?? {}).flatMap((instance) =>
+      Object.keys(instance).map((name) => name.toLowerCase()),
+    ),
+  );
+  for (const name of Object.keys(slot.vars ?? {})) {
+    if (!isReservedSlotVarName(name) && resourceNames.has(name.toLowerCase()))
+      problems.push(`vars.${name} collides with the slot resource field '${name.toLowerCase()}'`);
+  }
+  return problems;
+}
+
+/** Refuse an invalid slot override up front: a fixture sync must never fall back to the shared default. */
+function validateSlotOverrides(
+  slot: RawPoolSlot,
+  machine: string,
+): { fixtureOverrides?: SlotFixtureOverrides; templateVars?: SlotTemplateVars } {
+  const problems = slotOverridesProblems(slot);
+  if (problems.length > 0) {
+    throw new SlotConfigError(
+      'INVALID_SLOT_OVERRIDES',
+      `pool ${machine}: slot ${slot.id} has invalid overrides: ${problems.join('; ')}`,
+      { userAction: `Fix fixture_overrides / vars for slot ${slot.id} in pool/${machine}.json.` },
+    );
+  }
+  const present = (map: Record<string, string> | undefined) =>
+    map && Object.keys(map).length > 0 ? { ...map } : undefined;
+  return { fixtureOverrides: present(slot.fixture_overrides), templateVars: present(slot.vars) };
 }
 
 // Values ship verbatim into shell exports on the machine, so reject anything

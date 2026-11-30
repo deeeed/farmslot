@@ -42,6 +42,13 @@ export function resolveEffectiveDomain(
   return configured || undefined;
 }
 
+/** Error code of a template that names a binding this slot does not have (a metro_port). */
+export const TEMPLATE_BINDING_MISSING = 'TEMPLATE_BINDING_MISSING';
+
+export function isMissingTemplateBinding(error: unknown): error is Error {
+  return error instanceof Error && 'code' in error && error.code === TEMPLATE_BINDING_MISSING;
+}
+
 export function expandTemplate(
   template: string,
   slotVars: SlotVars,
@@ -80,7 +87,9 @@ function expandTemplateInternal(
     /\{\{(?:metro_port|METRO_PORT)\}\}/u.test(template) &&
     !slotVars.resourceVars.metro_port?.trim()
   ) {
-    throw new Error(missingMetroPortMessage(slotVars));
+    throw Object.assign(new Error(missingMetroPortMessage(slotVars)), {
+      code: TEMPLATE_BINDING_MISSING,
+    });
   }
   let result = expandSourceBindings(
     template,
@@ -172,6 +181,13 @@ function expandTemplateInternal(
       result = result.replaceAll(placeholder, literalReplacement(refPath));
       result = result.replaceAll(placeholder.toUpperCase(), literalReplacement(refPath));
     }
+  }
+  // Slot vars: after every reserved value above (so a pool edit cannot retarget them) and
+  // before project vars (so the slot wins). Also in the nested pass, so a project var can
+  // reference a slot var. Values are validated placeholder-free and land verbatim.
+  for (const [key, value] of Object.entries(slotVars.templateVars ?? {})) {
+    result = result.replaceAll(`{{${key}}}`, literalReplacement(value));
+    result = result.replaceAll(`{{${key.toUpperCase()}}}`, literalReplacement(value));
   }
   if (includeProjectTemplateVars && projectVars?.projectJson.vars) {
     for (const [key, rawValue] of Object.entries(projectVars.projectJson.vars)) {
@@ -305,6 +321,7 @@ export function knownTemplatePlaceholders(
     addTo(nested, key);
   for (const key of Object.keys(projectVars?.projectJson.reference_repos ?? {}))
     addTo(nested, referenceRepoName(key));
+  for (const key of Object.keys(slotVars.templateVars ?? {})) addTo(nested, key);
 
   const known = new Set(nested);
   // Extras are substituted verbatim — same smuggling rule as resources.

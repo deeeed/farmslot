@@ -1,5 +1,6 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { keyed } from 'lit/directives/keyed.js';
 
 import type {
   ConfigPoolRawResult,
@@ -20,6 +21,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 import './llm-config.js';
 import './template-viewer.js';
 import './slot-toggle.js';
+import './slot-overrides-editor.js';
 import '../flow-graph/flow-graph.js';
 import '../shared/source-status-panel.js';
 
@@ -583,6 +585,7 @@ export class ConfigPanel extends LitElement {
             <th>Mode</th>
             <th>Enabled</th>
             <th>Resources</th>
+            <th>Overrides</th>
           </tr>
         </thead>
         <tbody>
@@ -612,6 +615,22 @@ export class ConfigPanel extends LitElement {
                 </td>
                 <td class="cp-resources-cell">
                   ${slot.resources ? Object.keys(slot.resources).join(', ') : '-'}
+                </td>
+                <td>
+                  ${
+                    // One editor per workspace, pool and slot: a positional row reused for another
+                    // slot would carry an open draft over and save it to the wrong slot.
+                    keyed(
+                      `${getResourceWorkspaceKey()}\u0000${pool.machine}\u0000${slot.id}`,
+                      html`<slot-overrides-editor
+                        data-slot-id=${slot.id}
+                        slotId=${slot.id}
+                        .fixtureOverrides=${slot.fixtureOverrides}
+                        .vars=${slot.vars}
+                        .configurationReady=${this.configurationCurrent}
+                      ></slot-overrides-editor>`,
+                    )
+                  }
                 </td>
               </tr>
             `,
