@@ -2,7 +2,9 @@
 // slot registration for onboarding. Full JSON-schema validation stays in
 // scripts/validate-config.sh (dev tooling, needs python3-jsonschema); doctor and
 // project add use this dependency-free structural check instead.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 export const POOL_SCHEMA_VERSION = 2;
 
@@ -264,7 +266,21 @@ export function readPool(path: string): PoolConfig {
 }
 
 export function writePool(path: string, pool: PoolConfig): void {
-  writeFileSync(path, JSON.stringify(pool, null, 2) + '\n');
+  writeJsonAtomic(path, pool);
+}
+
+/**
+ * Write a complete JSON document beside `file`, then rename it over: a gateway hot-reloading the
+ * file, or a crash mid-write, sees the old document or the new one, never a partial one.
+ */
+export function writeJsonAtomic(file: string, value: unknown): void {
+  const temporary = join(dirname(file), `.${basename(file)}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
+    renameSync(temporary, file);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 /**

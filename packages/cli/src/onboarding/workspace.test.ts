@@ -8,7 +8,9 @@ import {
   initWorkspaceState,
   onboardingWorkspace,
   resolveWorkspace,
+  withWorkspaceLock,
   workspaceAt,
+  WorkspaceLockedError,
   workspacePoolDir,
   workspacePoolFile,
   type WorkspaceState,
@@ -90,4 +92,28 @@ test('a FARMSLOT_HOME workspace keeps the host pool file its gateway already rea
   assert.equal(state.pool_file, join(root, 'pool', `${host}.json`));
   assert.equal(state.machine, host);
   assert.equal(readFileSync(state.pool_file, 'utf-8'), live);
+});
+
+test('the onboarding lock refuses a live holder, reclaims a dead one and is released', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-ws-lock-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const lockWs = workspaceAt(root);
+  const lock = join(root, '.onboarding.lock');
+  writeFileSync(lock, `${process.pid}\n`);
+  assert.throws(() => withWorkspaceLock(lockWs, () => 'ran'), WorkspaceLockedError);
+  assert.equal(readFileSync(lock, 'utf-8'), `${process.pid}\n`);
+
+  // A pid far above any live process: the holder is gone.
+  writeFileSync(lock, '99999999\n');
+  assert.equal(
+    withWorkspaceLock(lockWs, () => readFileSync(lock, 'utf-8')),
+    `${process.pid}\n`,
+  );
+  assert.throws(() => readFileSync(lock), /ENOENT/);
+  assert.throws(() =>
+    withWorkspaceLock(lockWs, () => {
+      throw new Error('boom');
+    }),
+  );
+  assert.throws(() => readFileSync(lock), /ENOENT/);
 });

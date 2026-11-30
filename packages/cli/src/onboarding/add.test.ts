@@ -22,6 +22,7 @@ import test from 'node:test';
 
 import {
   assertProjectOwnership,
+  assertTakeoverSafe,
   findMissingState,
   operatorAddedFiles,
   PACK_SYNC_BACKUPS,
@@ -726,6 +727,8 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
   mkdirSync(join(projectDir, 'fixtures'));
   writeFileSync(join(projectDir, 'setup', 'cli.sh'), '#!/usr/bin/env bash\n');
   writeFileSync(join(projectDir, 'fixtures', '.env.sample'), 'TOKEN=changeme\n');
+  // The pack ships this required file itself (a default the operator then edits).
+  writeFileSync(join(projectDir, 'fixtures', 'settings.json'), '{"pack":true}\n');
   writeFileSync(
     join(projectDir, 'project.json'),
     JSON.stringify({
@@ -737,7 +740,10 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
         profiles: [{ id: 'smoke', title: 'Smoke', template_id: 'qa/default' }],
       },
       requires: {
-        files: [{ path: 'fixtures/.env', sample: 'fixtures/.env.sample', secret: true }],
+        files: [
+          { path: 'fixtures/.env', sample: 'fixtures/.env.sample', secret: true },
+          { path: 'fixtures/settings.json' },
+        ],
       },
     }),
   );
@@ -754,6 +760,28 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
       projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true, adopt: [root] }),
     /--adopt .*: not a git checkout/,
   );
+  const add = () =>
+    projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true, adopt: [teammate] });
+  // Takeover refuses anything the slot lifecycle could discard, before any mutation.
+  writeFileSync(join(teammate, 'notes.txt'), 'wip\n');
+  assert.throws(add, /1 uncommitted or untracked path\(s\), e\.g\. notes\.txt/);
+  rmSync(join(teammate, 'notes.txt'));
+  git('-C', teammate, 'commit', '-q', '--allow-empty', '-m', 'local only');
+  assert.throws(add, /local commits on main are on no remote/);
+  git('-C', teammate, 'reset', '-q', '--hard', 'origin/main');
+  git('-C', teammate, 'worktree', 'add', '-q', join(root, 'teammate-wt'), '-b', 'wt');
+  assert.throws(add, /1 linked worktree\(s\) use this repository/);
+  git('-C', teammate, 'worktree', 'remove', join(root, 'teammate-wt'));
+  git('-C', teammate, 'branch', '-q', '-D', 'wt');
+  assert.throws(
+    () =>
+      assertTakeoverSafe(realpathSync(teammate), 'm-app-1', {
+        slots: [{ id: 'm-other-1', repo: teammate }],
+      }),
+    /slot m-other-1 already uses it/,
+  );
+  // Refusals happen before the pack claims anything.
+  assert.deepEqual((JSON.parse(readFileSync(ws.statePath, 'utf-8')) as WorkspaceState).packs, {});
   const result = projectAdd(
     pack,
     ws,
@@ -768,7 +796,7 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
   const repos = Object.fromEntries(
     pool.slots.map((slot) => [slot.id.split('-').slice(-2).join('-'), slot.repo]),
   );
-  assert.equal(repos['app-1'], teammate);
+  assert.equal(repos['app-1'], realpathSync(teammate));
   assert.equal(repos['app-2'], join(ws.reposDir, 'app-2'));
   assert.equal(
     existsSync(join(ws.reposDir, 'app-2', '.git', 'objects', 'info', 'alternates')),
@@ -778,8 +806,13 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
   assert.equal(readFileSync(env, 'utf-8'), 'TOKEN=changeme\n');
   assert.equal(statSync(env).mode & 0o777, 0o600);
 
-  // The pack does not gitignore the filled file; requires.files still keeps it on a re-add.
+  // The pack does not gitignore the filled file; requires.files still keeps it on a re-add,
+  // and an edited required file the pack also ships keeps the operator's copy.
+  const settings = join(ws.projectsDir, 'app-farm', 'fixtures', 'settings.json');
+  assert.equal(readFileSync(settings, 'utf-8'), '{"pack":true}\n');
   writeFileSync(env, 'TOKEN=real\n');
+  writeFileSync(settings, '{"operator":true}\n');
   projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true, adopt: [teammate] });
   assert.equal(readFileSync(env, 'utf-8'), 'TOKEN=real\n');
+  assert.equal(readFileSync(settings, 'utf-8'), '{"operator":true}\n');
 });

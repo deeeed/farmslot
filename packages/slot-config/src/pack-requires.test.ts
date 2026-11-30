@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,16 +21,29 @@ import {
   scaffoldRequiredFiles,
 } from './pack-requires.js';
 
-function probe(
-  overrides: Partial<RequiresProbe> & { tools?: Record<string, string> },
-): RequiresProbe {
+interface ProbeOverrides extends Partial<Omit<RequiresProbe, 'env'>> {
+  tools?: Record<string, string>;
+  failing?: Record<string, string>;
+  /** One environment for both runtimes, like the CLI's shell. */
+  shell?: Record<string, string>;
+  env?: RequiresProbe['env'];
+}
+
+function probe(overrides: ProbeOverrides): RequiresProbe {
   const tools = overrides.tools ?? {};
+  const failing = overrides.failing ?? {};
+  const shell = overrides.shell ?? {};
   return {
-    env: overrides.env ?? {},
+    env: overrides.env ?? { gateway: shell, node: shell },
+    envSource: 'test shell',
     homeDir: overrides.homeDir ?? '/home/me',
     exists: overrides.exists ?? (() => false),
     toolVersion: async (command) =>
-      command in tools ? { found: true, output: tools[command] } : { found: false, output: '' },
+      command in tools
+        ? { status: 'ok', output: tools[command] }
+        : command in failing
+          ? { status: 'failed', output: failing[command], failure: 'exit 1' }
+          : { status: 'missing', output: '' },
   };
 }
 
@@ -94,7 +115,7 @@ test('evaluateProjectRequires grades tools, env and files with exact fixes', asy
     },
     probe({
       tools: { git: 'git version 2.44.0', old: 'old 2.1.0', odd: 'odd (dev build)' },
-      env: { SET_VAR: 'yes' },
+      shell: { SET_VAR: 'yes' },
       exists: (file) =>
         [
           '/home/me/dev/skills',
@@ -131,9 +152,58 @@ test('a set path variable that points nowhere is red', async () => {
     'p',
     '/p',
     { env: [{ name: 'SKILLS', detect: ['~/skills'] }] },
-    probe({ env: { SKILLS: '/gone' } }),
+    probe({ shell: { SKILLS: '/gone' } }),
   );
   assert.equal(readiness.checks[0].status, 'red');
+});
+
+test('a failed version command never grades a version from its error text', async () => {
+  const readiness = await evaluateProjectRequires(
+    'p',
+    '/p',
+    { tools: [{ command: 'broken', minVersion: '1.0.0', install: 'brew reinstall broken' }] },
+    probe({ failing: { broken: 'error: config 9.9.9 is invalid' } }),
+  );
+  assert.equal(readiness.checks[0].status, 'yellow');
+  assert.match(
+    readiness.checks[0].detail,
+    /broken --version failed \(exit 1\); version not checked/,
+  );
+  assert.equal(readiness.checks[0].fix, 'brew reinstall broken');
+});
+
+test('env requirements are graded per runtime and an unreadable runtime is unknown', async () => {
+  const requires = {
+    env: [
+      { name: 'NODE_ONLY', scope: 'node' as const },
+      { name: 'GATEWAY_ONLY', scope: 'gateway' as const },
+      { name: 'BOTH' },
+    ],
+  };
+  // The gateway sees only its own environment.
+  const gateway = await evaluateProjectRequires(
+    'p',
+    '/p',
+    requires,
+    probe({ env: { gateway: { NODE_ONLY: 'x', GATEWAY_ONLY: 'x', BOTH: 'x' } } }),
+  );
+  const byName = Object.fromEntries(gateway.checks.map((check) => [check.name, check]));
+  assert.equal(byName.NODE_ONLY.status, 'yellow');
+  assert.match(byName.NODE_ONLY.detail, /^unknown: the node environment is not readable here/);
+  assert.equal(byName.GATEWAY_ONLY.status, 'green');
+  assert.equal(byName.BOTH.status, 'yellow');
+  assert.match(
+    byName.BOTH.detail,
+    /unknown: the node environment is not readable here; set for gateway/,
+  );
+
+  const missingOnGateway = await evaluateProjectRequires(
+    'p',
+    '/p',
+    { env: [{ name: 'BOTH' }] },
+    probe({ env: { gateway: {}, node: { BOTH: 'x' } } }),
+  );
+  assert.equal(missingOnGateway.checks[0].status, 'red');
 });
 
 test('scaffoldRequiredFiles copies missing samples and never overwrites', (t) => {
@@ -156,6 +226,10 @@ test('scaffoldRequiredFiles copies missing samples and never overwrites', (t) =>
   assert.deepEqual(first.existing, [path.join(dir, 'fixtures', 'config.json')]);
   assert.equal(readFileSync(path.join(dir, 'fixtures', '.env'), 'utf8'), 'TOKEN=changeme\n');
   assert.equal(statSync(path.join(dir, 'fixtures', '.env')).mode & 0o777, 0o600);
+  assert.deepEqual(
+    readdirSync(path.join(dir, 'fixtures')).filter((name) => name.endsWith('.tmp')),
+    [],
+  );
   assert.equal(
     readFileSync(path.join(dir, 'fixtures', 'config.json'), 'utf8'),
     '{"operator":true}\n',

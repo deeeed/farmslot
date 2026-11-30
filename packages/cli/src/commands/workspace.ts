@@ -2,7 +2,11 @@ import type { Command } from 'commander';
 
 import { dim, green } from '../colors.js';
 import { detectRunners } from '../onboarding/prereqs.js';
-import { initWorkspaceState, resolveWorkspace } from '../onboarding/workspace.js';
+import {
+  initWorkspaceState,
+  resolveWorkspace,
+  withWorkspaceLock,
+} from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 
 interface WorkspaceInitOptions {
@@ -44,14 +48,16 @@ export function registerWorkspaceCommand(program: Command): void {
 
       let init;
       try {
-        init = initWorkspaceState(ws, {
-          source:
-            opts.sourceMode === 'local'
-              ? { mode: 'local', path: opts.source }
-              : { mode: 'git', url: opts.source },
-          binDir: opts.binDir,
-          homeDir: opts.homeDir,
-        });
+        init = withWorkspaceLock(ws, () =>
+          initWorkspaceState(ws, {
+            source:
+              opts.sourceMode === 'local'
+                ? { mode: 'local', path: opts.source }
+                : { mode: 'git', url: opts.source },
+            binDir: opts.binDir,
+            homeDir: opts.homeDir,
+          }),
+        );
       } catch (err) {
         output.error(
           `workspace init failed: ${err instanceof Error ? err.message : String(err)} — fix the named file (state: ${ws.statePath}) and re-run install.sh`,

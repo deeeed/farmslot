@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import type { GatewayDoctorParams } from '@farmslot/protocol';
@@ -129,4 +132,43 @@ test('the readiness section maps shared requires checks to doctor checks with fi
     empty.checks.map((check) => [check.id, check.ok]),
     [['readiness:none', true]],
   );
+});
+
+test('the default readiness section reads the gateway project selection and its own env only', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'fs-gw-readiness-'));
+  const previous = process.env.FARMSLOT_PROJECTS_DIR;
+  process.env.FARMSLOT_PROJECTS_DIR = root;
+  process.env.FS_GW_READINESS_GATEWAY = 'set';
+  t.after(() => {
+    if (previous === undefined) delete process.env.FARMSLOT_PROJECTS_DIR;
+    else process.env.FARMSLOT_PROJECTS_DIR = previous;
+    delete process.env.FS_GW_READINESS_GATEWAY;
+    rmSync(root, { recursive: true, force: true });
+  });
+  mkdirSync(path.join(root, 'app-farm'));
+  writeFileSync(
+    path.join(root, 'app-farm', 'project.json'),
+    JSON.stringify({
+      name: 'app-farm',
+      requires: {
+        tools: [{ command: 'git' }, { command: 'fs-no-such-tool-xyz' }],
+        env: [
+          { name: 'FS_GW_READINESS_GATEWAY', scope: 'gateway' },
+          { name: 'FS_GW_READINESS_NODE', scope: 'node' },
+        ],
+      },
+    }),
+  );
+  mkdirSync(path.join(root, 'no-config'));
+  const section = await readinessSection();
+  assert.deepEqual(
+    section.checks.map((check) => [check.label, check.ok, check.warn ?? false]),
+    [
+      ['app-farm: tool git', true, false],
+      ['app-farm: tool fs-no-such-tool-xyz', false, false],
+      ['app-farm: env FS_GW_READINESS_GATEWAY', true, false],
+      ['app-farm: env FS_GW_READINESS_NODE', true, true],
+    ],
+  );
+  assert.match(section.checks[3].detail, /unknown: the node environment is not readable here/);
 });

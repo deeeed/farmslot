@@ -63,6 +63,7 @@ import {
 import {
   initWorkspaceState,
   readState,
+  withWorkspaceLock,
   type Workspace,
   workspacePoolDir,
   workspacePoolFile,
@@ -302,7 +303,8 @@ function packIgnoredFiles(src: string, paths: string[]): Set<string> {
  * (matches the prior full-replace; real packs are git clones/submodules).
  * A real project dir keeps its farm-owned dirs in place, so they are not scanned.
  * Files the pack's project.json declares in `requires.files` are operator-owned
- * by definition (scaffolded from a sample, then filled in) and survive too.
+ * by definition (scaffolded from a sample, then filled in) and survive too, including
+ * when the pack ships the same path.
  */
 export function operatorAddedFiles(dest: string, src: string): string[] {
   if (!existsSync(dest)) return [];
@@ -325,7 +327,14 @@ export function operatorAddedFiles(dest: string, src: string): string[] {
   walk('');
   const ignored = packIgnoredFiles(src, candidates);
   const required = requiredProjectFiles(src);
-  return candidates.filter((rel) => ignored.has(rel) || required.has(rel));
+  // A declared required file belongs to the operator even when the pack also ships that path:
+  // the installed copy (filled in after scaffolding) wins over the pack's.
+  const shipped = [...required].filter(
+    (rel) =>
+      !candidates.includes(rel) &&
+      lstatSync(join(dest, rel), { throwIfNoEntry: false })?.isFile() === true,
+  );
+  return [...candidates.filter((rel) => ignored.has(rel) || required.has(rel)), ...shipped];
 }
 
 /** Project-relative paths a pack project's `requires.files` declares. */
@@ -663,13 +672,15 @@ export function matchAdoptedCheckouts(
   pack: PackJson,
   packDir: string,
   ws: Workspace,
+  pool: { machine: string; slots: Array<{ id: string; repo?: string }> },
 ): Map<string, string> {
   const adopted = new Map<string, string>();
   for (const raw of dirs) {
-    const dir = resolve(raw);
-    if (!existsSync(join(dir, '.git'))) {
-      throw new AddError(`--adopt ${dir}: not a git checkout`);
+    if (!existsSync(join(resolve(raw), '.git'))) {
+      throw new AddError(`--adopt ${resolve(raw)}: not a git checkout`);
     }
+    // Canonical, so the same checkout reached through a symlink is one checkout.
+    const dir = realpathSync(resolve(raw));
     const origin = gitOriginUrl(dir);
     const matches = pack.projects.filter((proj) => {
       const repoUrl = declaredRepoUrl(proj, packDir, ws);
@@ -684,9 +695,74 @@ export function matchAdoptedCheckouts(
     if (adopted.has(name)) {
       throw new AddError(`--adopt: both ${adopted.get(name)} and ${dir} track project ${name}`);
     }
+    const slotId = `${pool.machine}-${projectShortName(matches[0])}-1`;
+    const current = pool.slots.find((slot) => slot.id === slotId)?.repo;
+    // A re-add of an already adopted checkout keeps the takeover made the first time.
+    const alreadyAdopted =
+      current !== undefined && existsSync(current) && realpathSync(current) === dir;
+    if (!alreadyAdopted) assertTakeoverSafe(dir, slotId, pool);
     adopted.set(name, dir);
   }
   return adopted;
+}
+
+function gitLines(dir: string, args: string[]): string[] {
+  const result = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf-8' });
+  if (result.error) throw new AddError(`git ${args[0]} failed to start: ${result.error.message}`);
+  if (result.status !== 0) {
+    throw new AddError(
+      `git -C ${dir} ${args.join(' ')} exited ${result.status}: ${result.stderr.trim()}`,
+    );
+  }
+  return result.stdout.split('\n').filter(Boolean);
+}
+
+/**
+ * An adopted checkout becomes a slot repo: prepare and recycle check out, reset and clean it.
+ * Take it over only when nothing in it can be lost and nothing else uses it: a primary worktree
+ * with no linked worktrees, no uncommitted or untracked files, no stashes, no local commits
+ * missing from every remote, and no other slot pointing at it.
+ */
+export function assertTakeoverSafe(
+  dir: string,
+  slotId: string,
+  pool: { slots: Array<{ id: string; repo?: string }> },
+): void {
+  const refuse = (reason: string): never => {
+    throw new AddError(
+      `--adopt ${dir}: ${reason}. Adoption hands the checkout to the slot lifecycle, which resets it; resolve this or use --reference ${dir} to clone from it instead`,
+    );
+  };
+  if (!lstatSync(join(dir, '.git')).isDirectory()) {
+    refuse('it is a linked worktree or submodule, not a primary checkout');
+  }
+  const worktrees = gitLines(dir, ['worktree', 'list', '--porcelain']).filter((line) =>
+    line.startsWith('worktree '),
+  );
+  if (worktrees.length > 1)
+    refuse(`${worktrees.length - 1} linked worktree(s) use this repository`);
+  const changes = gitLines(dir, ['status', '--porcelain=v1', '--untracked-files=all']);
+  if (changes.length > 0) {
+    refuse(`${changes.length} uncommitted or untracked path(s), e.g. ${changes[0].slice(3)}`);
+  }
+  if (gitLines(dir, ['stash', 'list']).length > 0) refuse('it has stashed changes');
+  const unpushed = gitLines(dir, [
+    'for-each-ref',
+    '--format=%(refname:short)',
+    'refs/heads',
+  ]).filter(
+    (branch) =>
+      gitLines(dir, ['rev-list', '--max-count=1', branch, '--not', '--remotes']).length > 0,
+  );
+  if (unpushed.length > 0) refuse(`local commits on ${unpushed.join(', ')} are on no remote`);
+  const other = pool.slots.find(
+    (slot) =>
+      slot.id !== slotId &&
+      slot.repo !== undefined &&
+      existsSync(slot.repo) &&
+      realpathSync(slot.repo) === dir,
+  );
+  if (other) refuse(`slot ${other.id} already uses it`);
 }
 
 /** Copy missing required files from their samples; existing files are never touched. */
@@ -885,11 +961,21 @@ function lifecycleEnvironment(ws: Workspace, state: WorkspaceState): Record<stri
   };
 }
 
+/** One add at a time per workspace: state.json and the pool are read, changed and rewritten. */
 export function projectAdd(
   source: string,
   ws: Workspace,
   progress: AddProgress,
   options: ProjectAddOptions = {},
+): AddResult {
+  return withWorkspaceLock(ws, () => projectAddLocked(source, ws, progress, options));
+}
+
+function projectAddLocked(
+  source: string,
+  ws: Workspace,
+  progress: AddProgress,
+  options: ProjectAddOptions,
 ): AddResult {
   let state = readState(ws);
   if (!state) {
@@ -904,7 +990,6 @@ export function projectAdd(
     throw new AddError(`invalid pack at ${packDir}:\n  - ${errors.join('\n  - ')}`);
   }
   const selectedPack = filterPackProjects(pack, options.projects);
-  const adopted = matchAdoptedCheckouts(options.adopt ?? [], selectedPack, packDir, ws);
   const reference = options.reference ? resolve(options.reference) : undefined;
   if (reference && !existsSync(join(reference, '.git'))) {
     throw new AddError(`--reference ${reference}: not a git checkout`);
@@ -914,6 +999,7 @@ export function projectAdd(
 
   const poolPath = workspacePoolFile(ws, state);
   const pool = readPool(poolPath);
+  const adopted = matchAdoptedCheckouts(options.adopt ?? [], selectedPack, packDir, ws, pool);
 
   // An unchanged pack is verify-only — one-time setup must not rerun. Anything
   // missing (deleted repo, edited pool, lost project dir) escalates to repair.
@@ -1040,7 +1126,10 @@ export function projectAdd(
               );
             }
             assertDefaultBranchCheckable(adopting, registered.defaultBranch);
-            progress.step({ label: `repo adopted`, detail: adopting });
+            progress.step({
+              label: `repo adopted (now owned by slot ${slotId}; keep personal work in another clone)`,
+              detail: adopting,
+            });
           } else {
             cloneSlotRepo(
               registered.repoUrl,

@@ -351,6 +351,19 @@ export function resolveInstallHost(
   return host;
 }
 
+/**
+ * Pool and projects overrides of the installing shell. Onboarding registers packs and slots
+ * where these point, so the service must read the same dirs; launchd starts with no shell env.
+ */
+export function farmPathOverrides(env: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(
+    (['FARMSLOT_POOL_DIR', 'FARMSLOT_PROJECTS_DIR'] as const).flatMap((name) => {
+      const value = env[name]?.trim();
+      return value ? [[name, resolve(value)]] : [];
+    }),
+  );
+}
+
 function writeServiceStatus(output: OutputContext, verb: string, status: GatewayServiceStatus) {
   if (output.json) {
     output.writeJson({ action: verb, ...status });
@@ -412,13 +425,16 @@ export function registerServiceSubcommands(
         port: installPort(service, opts),
         host: bindHost,
         nodeBinary: process.execPath,
-        env: tls
-          ? {
-              FARMSLOT_GATEWAY_TLS_CERT: resolve(tls.certPath),
-              FARMSLOT_GATEWAY_TLS_KEY: resolve(tls.keyPath),
-              FARMSLOT_GATEWAY_TLS_PORT: String(tls.port),
-            }
-          : {},
+        env: {
+          ...farmPathOverrides(process.env),
+          ...(tls
+            ? {
+                FARMSLOT_GATEWAY_TLS_CERT: resolve(tls.certPath),
+                FARMSLOT_GATEWAY_TLS_KEY: resolve(tls.keyPath),
+                FARMSLOT_GATEWAY_TLS_PORT: String(tls.port),
+              }
+            : {}),
+        },
       });
     }),
   );

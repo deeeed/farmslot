@@ -5,7 +5,7 @@
 //   <workspace>/repos/      — product repo clones (one per slot)
 //   <workspace>/runs/       — run archives
 //   <workspace>/state.json  — onboarding state (source, packs, migrations)
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -17,7 +17,7 @@ import {
   WORKSPACE_STATE_FILE,
 } from '@farmslot/slot-config';
 
-import { generatePool, poolFileName, writePool } from './pool-config.js';
+import { generatePool, poolFileName, writeJsonAtomic, writePool } from './pool-config.js';
 import { commandPath } from './prereqs.js';
 import { repoRoot } from './repo-root.js';
 
@@ -186,7 +186,57 @@ export function readState(ws: Workspace): WorkspaceState | null {
 }
 
 export function writeState(ws: Workspace, state: WorkspaceState): void {
-  writeFileSync(ws.statePath, JSON.stringify(state, null, 2) + '\n');
+  writeJsonAtomic(ws.statePath, state);
+}
+
+export class WorkspaceLockedError extends Error {}
+
+/**
+ * Run `operation` holding the workspace's onboarding lock, so concurrent `project add` / `init`
+ * runs cannot interleave their state.json and pool read-modify-write cycles. A lock held by a
+ * live process refuses; one left by a dead process is reclaimed.
+ */
+export function withWorkspaceLock<T>(ws: Workspace, operation: () => T): T {
+  mkdirSync(ws.root, { recursive: true });
+  const lock = join(ws.root, '.onboarding.lock');
+  for (let attempt = 0; ; attempt++) {
+    try {
+      writeFileSync(lock, `${process.pid}\n`, { flag: 'wx' });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt > 1) throw error;
+      let holder: number;
+      try {
+        holder = Number(readFileSync(lock, 'utf-8').trim());
+      } catch (readError) {
+        // Released between our create and our read: try to take it again.
+        if ((readError as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw readError;
+      }
+      if (Number.isInteger(holder) && holder > 0 && processAlive(holder)) {
+        throw new WorkspaceLockedError(
+          `another onboarding command (pid ${holder}) is changing ${ws.root}; retry when it finishes`,
+        );
+      }
+      // The holder exited without releasing: the lock protects nothing any more.
+      rmSync(lock, { force: true });
+    }
+  }
+  try {
+    return operation();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: the pid exists but belongs to another user, so it is alive.
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 /**

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -16,6 +16,7 @@ import {
   PORT_BLOCK_START,
   registerSlot,
   validatePoolConfig,
+  writeJsonAtomic,
 } from './pool-config.js';
 
 function pool(slots: PoolConfig['slots'] = []): PoolConfig {
@@ -180,4 +181,14 @@ test('poolFileName avoids colliding with an existing host pool file', () => {
   writeFileSync(join(dir, 'myhost.json'), '{}');
   assert.equal(poolFileName('myhost', dir), 'myhost-onboard.json');
   assert.equal(poolFileName('myhost', null), 'myhost.json');
+});
+
+test('writeJsonAtomic replaces the document whole and leaves no temporary file', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fs-atomic-json-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'state.json');
+  writeFileSync(file, '{"old":true}\n');
+  writeJsonAtomic(file, { new: true });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf-8')), { new: true });
+  assert.deepEqual(readdirSync(dir), ['state.json']);
 });

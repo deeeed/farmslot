@@ -350,21 +350,29 @@ A project's `project.json` may declare `requires` (see `schemas/project.schema.j
 ```
 
 One evaluator in `@farmslot/slot-config` grades each entry green, yellow or red with the
-exact fix command. `farmslot init`, `farmslot doctor --json` (`readiness`) and the
+exact fix command. A version is graded only from a version command that exited 0. Env entries
+are graded per runtime: the CLI reads its shell for both; `gateway.doctor` reads only its own
+process, so node-scoped variables show as unknown there. `farmslot init`, `farmslot doctor --json` (`readiness`) and the
 `gateway.doctor` `readiness` section shown in Command Center all use it. `project add`
 and `init` copy a missing `files` entry from its `sample` and never overwrite an existing
 file; a filled-in `requires.files` entry also survives later pack syncs.
 
 ## Adopting checkouts and guided setup
 
-`farmslot project add <pack> --adopt <dir>` registers an existing checkout as slot 1 of the
-project whose `repo_url` its origin tracks. Other slots clone with
+`farmslot project add <pack> --adopt <dir>` hands an existing checkout to slot 1 of the
+project whose `repo_url` its origin tracks. The slot lifecycle resets that checkout, so adoption
+refuses a linked worktree, a repository with linked worktrees, uncommitted or untracked files,
+stashes, local commits on no remote, or a checkout another slot uses. Other slots clone with
 `git clone --reference-if-able <dir> --dissociate`; `--reference <dir>` does that without
-adopting. Without an install.sh workspace, onboarding keeps `state.json` in the selected
+adopting, and is the choice for a checkout you keep working in. Without an install.sh workspace, onboarding keeps `state.json` in the selected
 `FARMSLOT_HOME` and writes projects and pool where a gateway on that home reads them.
 
-`farmslot init` (alias `setup`) checks Node, git and agent CLIs, installs the gateway service
-on macOS, adds packs, prints the readiness summary and the Command Center URL. It prompts
+`farmslot init` (alias `setup`) checks Node, git and agent CLIs (presence only; sign-in is not
+checked), installs the gateway service on macOS and deploys the local node next to it
+(`scripts/deploy-node.sh`, verified in `node status`; an activated home first needs a node
+credential), adds packs, prints the readiness summary and the Command Center URL. `gateway
+install` keeps the installing shell's `FARMSLOT_POOL_DIR` / `FARMSLOT_PROJECTS_DIR` in the
+service, so it reads the pool and projects onboarding wrote. It prompts
 when run in a terminal; `--non-interactive --pack <src> [--adopt <dir>] --port <n>
 --no-services --no-setup` scripts it.
 

@@ -7,6 +7,8 @@ import { DEFAULT_GATEWAY_PORT } from '../gateway-profiles.js';
 import { type InitOptions, type InitPrompts, InitUsageError, runInit } from '../onboarding/init.js';
 import { OutputContext } from '../output.js';
 
+import { isGatewayHomeActivated } from './gateway.js';
+
 interface InitCliOptions {
   nonInteractive?: boolean;
   yes?: boolean;
@@ -41,6 +43,16 @@ function runSelf(args: string[]): { status: number; output: string } {
     encoding: 'utf-8',
     env: process.env,
   });
+  if (result.error) return { status: 1, output: result.error.message };
+  return { status: result.status ?? 1, output: `${result.stdout}${result.stderr}` };
+}
+
+function runProgram(
+  command: string,
+  args: string[],
+  env: Record<string, string>,
+): { status: number; output: string } {
+  const result = spawnSync(command, args, { encoding: 'utf-8', env: { ...process.env, ...env } });
   if (result.error) return { status: 1, output: result.error.message };
   return { status: result.status ?? 1, output: `${result.stdout}${result.stderr}` };
 }
@@ -100,6 +112,9 @@ export function registerInitCommand(program: Command): void {
           },
           prompts: interactive ? await clackPrompts() : undefined,
           runCli: runSelf,
+          run: runProgram,
+          sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+          homeActivated: isGatewayHomeActivated,
           platform: process.platform,
           openUrl,
         });

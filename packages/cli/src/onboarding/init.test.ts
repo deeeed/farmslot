@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { hostname, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
+
+import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
 import { type InitCheck, type InitIO, type InitOptions, InitUsageError, runInit } from './init.js';
 
@@ -26,6 +28,7 @@ function workspaceEnv(t: test.TestContext): string {
 
 function harness(overrides: Partial<InitIO> = {}) {
   const calls: string[][] = [];
+  const runs: string[][] = [];
   const opened: string[] = [];
   const lines: string[] = [];
   const io: InitIO = {
@@ -34,21 +37,33 @@ function harness(overrides: Partial<InitIO> = {}) {
     progress: { step: () => {}, info: () => {} },
     runCli: (args) => {
       calls.push(args);
+      return args.includes('node')
+        ? { status: 0, output: JSON.stringify({ nodes: [{ machine: nodeMachine.value }] }) }
+        : { status: 0, output: '' };
+    },
+    run: (command, args, env) => {
+      runs.push([command, ...args, `GATEWAY_PORT=${env.GATEWAY_PORT}`]);
       return { status: 0, output: '' };
     },
+    sleep: async () => {},
+    homeActivated: () => false,
     platform: 'darwin',
     openUrl: (url) => opened.push(url),
     prerequisites: () => GREEN,
     probe: {
-      env: {},
+      env: { gateway: {}, node: {} },
+      envSource: 'test shell',
       homeDir: '/home/me',
       exists: () => false,
-      toolVersion: async () => ({ found: false, output: '' }),
+      toolVersion: async () => ({ status: 'missing', output: '' }),
     },
     ...overrides,
   };
-  return { io, calls, opened, lines };
+  return { io, calls, runs, opened, lines };
 }
+
+/** The machine the fake `node status` reports; tests set it to the workspace's machine. */
+const nodeMachine = { value: '' };
 
 const options = (overrides: Partial<InitOptions> = {}): InitOptions => ({
   interactive: false,
@@ -65,7 +80,7 @@ test('interactive init prompts for the service and packs and reports each pack r
   const root = workspaceEnv(t);
   const answers = [join(root, 'no-such-pack'), ''];
   const asked: string[] = [];
-  const { io, calls, opened } = harness({
+  const { io, calls, runs, opened } = harness({
     prompts: {
       confirm: async (message) => {
         asked.push(message);
@@ -77,11 +92,26 @@ test('interactive init prompts for the service and packs and reports each pack r
       },
     },
   });
+  nodeMachine.value = hostname().split('.')[0].toLowerCase();
   const result = await runInit(options({ interactive: true }), io);
-  assert.deepEqual(calls, [['gateway', 'install', '--port', '7999']]);
+  assert.deepEqual(calls, [
+    ['gateway', 'install', '--port', '7999'],
+    ['--url', 'ws://localhost:7999', '--json', 'node', 'status'],
+  ]);
   assert.equal(result.services.status, 'green');
-  assert.equal(result.localNode?.status, 'yellow');
-  assert.match(result.localNode?.fix ?? '', /scripts\/deploy-node\.sh \S+ --home /);
+  assert.deepEqual(runs, [
+    [
+      'bash',
+      join(root, 'farmslot', 'scripts', 'deploy-node.sh'),
+      nodeMachine.value,
+      '127.0.0.1',
+      '--home',
+      resolve(farmslotHome()),
+      '--no-node-token',
+      'GATEWAY_PORT=7999',
+    ],
+  ]);
+  assert.equal(result.localNode?.status, 'green');
   assert.deepEqual(opened, ['http://localhost:7999']);
   assert.equal(asked.filter((message) => message.startsWith('Project pack')).length, 2);
   assert.equal(result.packs.length, 1);
@@ -118,4 +148,24 @@ test('init stops before services when node or git is missing, and scopes --adopt
     runInit(options({ packs: ['a', 'b'], adopt: ['/x'] }), harness().io),
     (error) => error instanceof InitUsageError && /exactly one --pack/.test(error.message),
   );
+});
+
+test('init reports the node credential step on an activated home and a node that never connects', async (t) => {
+  workspaceEnv(t);
+  nodeMachine.value = 'someone-else';
+  const activated = harness({ homeActivated: () => true });
+  const first = await runInit(options(), activated.io);
+  assert.equal(first.localNode?.status, 'yellow');
+  assert.match(
+    first.localNode?.fix ?? '',
+    /farmslot credential issue .*--subject node .*--node-token-file/,
+  );
+  assert.deepEqual(activated.runs, []);
+
+  const silent = harness();
+  const second = await runInit(options(), silent.io);
+  assert.equal(second.localNode?.status, 'red');
+  assert.match(second.localNode?.detail ?? '', /deployed but not connected after 30 s/);
+  assert.equal(silent.calls.filter((call) => call.includes('node')).length, 15);
+  assert.equal(second.ok, false);
 });

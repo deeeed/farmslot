@@ -1,5 +1,8 @@
 import { execFile as execFileCb } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 
 import {
@@ -12,9 +15,12 @@ import {
 } from '@farmslot/protocol';
 import { captureHelperPath } from '@farmslot/protocol/node/capture-helper-path';
 import {
-  evaluateProjectsReadiness,
+  declaredProjectNames,
+  evaluateProjectDirsReadiness,
   nodeRequiresProbe,
+  projectPackRoot,
   projectsDirectory,
+  type ReadinessProject,
   type ReadinessReport,
   type RequiresProbe,
 } from '@farmslot/slot-config';
@@ -231,24 +237,73 @@ async function gatewaySection(): Promise<GatewayDoctorSection> {
 }
 
 /** Whether background probes (local fleet checks, the decision walk) can run, and why not. */
-/** Tool version probes run on the background host, like the gateway's other local reads. */
+const TOOL_MISSING = '__farmslot_requires_tool_missing__';
+
+/**
+ * Tool version probes go through the read-command host service (the background host when it
+ * is active, else a local exec). Only the gateway's own environment is readable here, so
+ * node-scoped variables report unknown.
+ */
 function gatewayRequiresProbe(): RequiresProbe {
   return {
-    ...nodeRequiresProbe(),
+    ...nodeRequiresProbe(process.env, { gateway: process.env }, 'gateway process'),
     toolVersion: async (command, args) => {
       const result = await readLocalCommand(
-        `command -v ${shellQuote(command)} >/dev/null 2>&1 || exit 127; ${[command, ...args].map(shellQuote).join(' ')}`,
+        `command -v ${shellQuote(command)} >/dev/null 2>&1 || { echo ${TOOL_MISSING}; exit 0; }; ${[command, ...args].map(shellQuote).join(' ')}`,
         { cwd: os.homedir(), timeout: CHECK_TIMEOUT_MS },
       );
-      return { found: result.exitCode !== 127, output: `${result.stdout}\n${result.stderr}` };
+      const output = `${result.stdout}\n${result.stderr}`;
+      if (result.exitCode === 0 && result.stdout.trim() === TOOL_MISSING) {
+        return { status: 'missing', output: '' };
+      }
+      return result.exitCode === 0
+        ? { status: 'ok', output }
+        : {
+            status: 'failed',
+            output,
+            failure: result.spawnErrorCode ?? `exit ${result.exitCode}`,
+          };
     },
   };
 }
 
+/** The projects the gateway loads: declared source names or the projects dir, at their pack roots. */
+async function gatewayReadinessProjects(projectsDir: string): Promise<ReadinessProject[]> {
+  const names = declaredProjectNames() ?? (await readdir(projectsDir).catch(missingDirAsEmpty));
+  const selection: ReadinessProject[] = [];
+  for (const name of [...names].sort()) {
+    try {
+      const dir = await projectPackRoot(name, path.join(projectsDir, name));
+      if (existsSync(path.join(dir, 'project.json'))) selection.push({ name, dir });
+    } catch (error) {
+      // An unresolvable source binding is reported red for that project, as the evaluator does
+      // for an unreadable project.json.
+      selection.push({
+        name,
+        dir: path.join(projectsDir, name),
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return selection;
+}
+
+/** No projects dir yet means no projects; any other read failure propagates. */
+function missingDirAsEmpty(error: NodeJS.ErrnoException): string[] {
+  if (error.code === 'ENOENT') return [];
+  throw error;
+}
+
 /** Same evaluator as `farmslot doctor --json` and `farmslot init`. */
 export async function readinessSection(
-  evaluate: () => Promise<ReadinessReport> = () =>
-    evaluateProjectsReadiness(projectsDirectory(), gatewayRequiresProbe()),
+  evaluate: () => Promise<ReadinessReport> = async () => {
+    const projectsDir = projectsDirectory();
+    return evaluateProjectDirsReadiness(
+      projectsDir,
+      await gatewayReadinessProjects(projectsDir),
+      gatewayRequiresProbe(),
+    );
+  },
 ): Promise<GatewayDoctorSection> {
   const report = await evaluate();
   const checks: GatewayDoctorCheck[] =

@@ -1,1 +1,1 @@
-- `gateway.doctor` serves a Pack readiness section from the shared pack `requires` evaluator, so Command Center shows the same checks as `farmslot doctor --json`.
+- `gateway.doctor` serves a Pack readiness section from the shared pack `requires` evaluator over the projects the gateway loads (source-bound packs included), so Command Center shows the same checks as `farmslot doctor --json`; node-scoped variables report unknown there.

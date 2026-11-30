@@ -74,9 +74,15 @@ test('gateway install resolves relative FARMSLOT_HOME and binds 0.0.0.0 when act
 
   const prevHome = process.env.HOME;
   const prevFarmslotHome = process.env.FARMSLOT_HOME;
+  const prevPoolDir = process.env.FARMSLOT_POOL_DIR;
+  const prevProjectsDir = process.env.FARMSLOT_PROJECTS_DIR;
   const prevCwd = process.cwd();
   t.after(() => {
     process.chdir(prevCwd);
+    if (prevPoolDir === undefined) delete process.env.FARMSLOT_POOL_DIR;
+    else process.env.FARMSLOT_POOL_DIR = prevPoolDir;
+    if (prevProjectsDir === undefined) delete process.env.FARMSLOT_PROJECTS_DIR;
+    else process.env.FARMSLOT_PROJECTS_DIR = prevProjectsDir;
     if (prevHome === undefined) delete process.env.HOME;
     else process.env.HOME = prevHome;
     if (prevFarmslotHome === undefined) delete process.env.FARMSLOT_HOME;
@@ -108,13 +114,23 @@ test('gateway install resolves relative FARMSLOT_HOME and binds 0.0.0.0 when act
   mkdirSync(certsDir, { recursive: true });
   writeFileSync(path.join(certsDir, 'farmslot-local.pem'), 'cert');
   writeFileSync(path.join(certsDir, 'farmslot-local-key.pem'), 'key');
+  // The shell's pool/projects overrides are where onboarding registered packs and slots.
+  process.env.FARMSLOT_POOL_DIR = './pool-override';
+  process.env.FARMSLOT_PROJECTS_DIR = path.join(sandbox, 'projects-override');
   await runInstall(['--instance', 'dev', '--port', '7801']);
+  delete process.env.FARMSLOT_POOL_DIR;
+  delete process.env.FARMSLOT_PROJECTS_DIR;
   const devPlistRaw = readFileSync(gatewayPlistPath(launchd.host, 'dev'), 'utf8');
   const devPlist = parseGatewayPlist(devPlistRaw);
   assert.ok(devPlist);
   assert.equal(devPlist.home, path.resolve(activatedHome));
   assert.equal(devPlist.host, '0.0.0.0');
   assert.equal(devPlist.port, 7801);
+  assert.equal(plistString(devPlistRaw, 'FARMSLOT_POOL_DIR'), path.join(sandbox, 'pool-override'));
+  assert.equal(
+    plistString(devPlistRaw, 'FARMSLOT_PROJECTS_DIR'),
+    path.join(sandbox, 'projects-override'),
+  );
   assert.equal(
     plistString(devPlistRaw, 'FARMSLOT_GATEWAY_TLS_CERT'),
     path.resolve(certsDir, 'farmslot-local.pem'),
@@ -149,9 +165,9 @@ test('gateway install resolves relative FARMSLOT_HOME and binds 0.0.0.0 when act
   } finally {
     process.stdout.write = stdoutWrite;
   }
-  const prodPlist = parseGatewayPlist(
-    readFileSync(gatewayPlistPath(prodLaunchd.host, 'prod'), 'utf8'),
-  );
+  const prodPlistRaw = readFileSync(gatewayPlistPath(prodLaunchd.host, 'prod'), 'utf8');
+  assert.equal(plistString(prodPlistRaw, 'FARMSLOT_POOL_DIR'), undefined);
+  const prodPlist = parseGatewayPlist(prodPlistRaw);
   assert.ok(prodPlist);
   assert.equal(prodPlist.home, path.resolve(unactivatedHome));
   assert.equal(prodPlist.host, '127.0.0.1');

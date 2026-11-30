@@ -4,7 +4,17 @@
 // `gateway.doctor` readiness section, so every surface reports the same checks.
 // Evaluation reads the machine only through the injected probe.
 import { execFile } from 'node:child_process';
-import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -68,14 +78,22 @@ export interface ReadinessReport {
 }
 
 export interface ToolProbeResult {
-  found: boolean;
+  /** ok: the version command exited 0; missing: not on PATH; failed: it ran and failed. */
+  status: 'ok' | 'missing' | 'failed';
   /** Combined stdout/stderr of the version command. */
   output: string;
+  /** Exit code (or signal) when status is failed. */
+  failure?: string;
 }
+
+export type ProbeEnv = Readonly<Record<string, string | undefined>>;
 
 export interface RequiresProbe {
   toolVersion(command: string, args: string[]): Promise<ToolProbeResult>;
-  env: Readonly<Record<string, string | undefined>>;
+  /** The environment each runtime actually has. A scope the probe cannot read is absent. */
+  env: Partial<Record<'gateway' | 'node', ProbeEnv>>;
+  /** Shown with env findings, e.g. "this shell" or "gateway process". */
+  envSource: string;
   exists(file: string): boolean;
   homeDir: string;
 }
@@ -221,9 +239,20 @@ async function toolCheck(
   const base = { id: `${project}:tool:${tool.command}`, kind: 'tool' as const, name: tool.command };
   const fix = tool.install;
   const hint = tool.hint;
-  const result = await probe.toolVersion(tool.command, tool.versionArgs ?? ['--version']);
-  if (!result.found) {
+  const args = tool.versionArgs ?? ['--version'];
+  const result = await probe.toolVersion(tool.command, args);
+  if (result.status === 'missing') {
     return { ...base, status: 'red', detail: `${tool.command} not found on PATH`, fix, hint };
+  }
+  // A failed version command proves the binary exists, never which version it is.
+  if (result.status === 'failed') {
+    return {
+      ...base,
+      status: 'yellow',
+      detail: `${[tool.command, ...args].join(' ')} failed (${result.failure ?? 'unknown failure'}); version not checked`,
+      fix,
+      hint,
+    };
   }
   if (!tool.minVersion) return { ...base, status: 'green', detail: `${tool.command} found` };
   const version = extractVersion(result.output);
@@ -256,41 +285,70 @@ function envCheck(
 ): ReadinessCheck {
   const scope = entry.scope ?? 'both';
   const base = { id: `${project}:env:${entry.name}`, kind: 'env' as const, name: entry.name };
-  const value = probe.env[entry.name]?.trim();
   const candidates = (entry.detect ?? []).map((candidate) =>
     expandRequiresPath(candidate, probe.homeDir, projectDir),
   );
+  const runtimes = scope === 'both' ? (['gateway', 'node'] as const) : ([scope] as const);
+  const graded = runtimes.map((runtime) => {
+    const env = probe.env[runtime];
+    return env
+      ? envValueCheck(entry, env[entry.name]?.trim(), candidates, probe, projectDir)
+      : null;
+  });
+  const known = graded.filter((check): check is EnvGrade => check !== null);
+  const unknown = runtimes.filter((_, index) => graded[index] === null);
+  const where = `${probe.envSource}, scope ${scope}`;
+  // The worst readable runtime decides; an unreadable runtime can only add uncertainty.
+  const worst =
+    known.find((check) => check.status === 'red') ??
+    known.find((check) => check.status === 'yellow');
+  if (worst) return { ...base, ...worst, detail: `${worst.detail} (${where})`, hint: entry.hint };
+  if (unknown.length > 0) {
+    return {
+      ...base,
+      status: 'yellow',
+      detail: `unknown: the ${unknown.join(' and ')} environment is not readable here${known.length > 0 ? `; set for ${runtimes.filter((r) => !unknown.includes(r)).join(', ')}` : ''} (${where})`,
+      hint: entry.hint,
+    };
+  }
+  return { ...base, status: 'green', detail: `${entry.name} set (${where})` };
+}
+
+interface EnvGrade {
+  status: ReadinessStatus;
+  detail: string;
+  fix?: string;
+}
+
+function envValueCheck(
+  entry: RequiredEnv,
+  value: string | undefined,
+  candidates: string[],
+  probe: RequiresProbe,
+  projectDir: string,
+): EnvGrade {
   if (value) {
     // Path-valued variables (those with detect candidates) must point at something.
     if (
       candidates.length > 0 &&
       !probe.exists(expandRequiresPath(value, probe.homeDir, projectDir))
     ) {
-      return {
-        ...base,
-        status: 'red',
-        detail: `${entry.name}=${value} does not exist (scope ${scope})`,
-        hint: entry.hint,
-      };
+      return { status: 'red', detail: `${entry.name}=${value} does not exist` };
     }
-    return { ...base, status: 'green', detail: `${entry.name} set (scope ${scope})` };
+    return { status: 'green', detail: `${entry.name} set` };
   }
   const detected = candidates.find((candidate) => probe.exists(candidate));
   if (detected) {
     return {
-      ...base,
       status: 'yellow',
-      detail: `${entry.name} unset; detected ${detected} (scope ${scope})`,
+      detail: `${entry.name} unset; detected ${detected}`,
       fix: `export ${entry.name}=${shellQuote(detected)}`,
-      hint: entry.hint,
     };
   }
   const required = entry.required !== false;
   return {
-    ...base,
     status: required ? 'red' : 'yellow',
-    detail: `${entry.name} unset${candidates.length > 0 ? `; none of ${candidates.join(', ')} exist` : ''} (scope ${scope}${required ? '' : ', optional'})`,
-    hint: entry.hint,
+    detail: `${entry.name} unset${candidates.length > 0 ? `; none of ${candidates.join(', ')} exist` : ''}${required ? '' : ' (optional)'}`,
   };
 }
 
@@ -364,13 +422,36 @@ export async function evaluateProjectsReadiness(
         .filter((name) => !only || only.includes(name))
         .sort()
     : [];
+  return evaluateProjectDirsReadiness(
+    projectsDir,
+    names.map((name) => ({ name, dir: path.join(projectsDir, name) })),
+    probe,
+  );
+}
+
+export interface ReadinessProject {
+  name: string;
+  /** Directory holding the project's effective project.json (a pack root for source-bound packs). */
+  dir: string;
+  /** Why the project's effective directory could not be resolved; reported red. */
+  error?: string;
+}
+
+/** Readiness of an explicit project selection, e.g. the gateway's source-aware project list. */
+export async function evaluateProjectDirsReadiness(
+  projectsDir: string,
+  selection: readonly ReadinessProject[],
+  probe: RequiresProbe,
+): Promise<ReadinessReport> {
   const projects: ProjectReadiness[] = [];
-  for (const name of names) {
-    const projectDir = path.join(projectsDir, name);
+  for (const { name, dir: projectDir, error: selectionError } of selection) {
     let parsed: { requires: ProjectRequires | null; errors: string[] };
     try {
-      parsed = await readProjectRequires(projectDir);
+      parsed = selectionError
+        ? { requires: null, errors: [selectionError] }
+        : await readProjectRequires(projectDir);
     } catch (error) {
+      // An unreadable project.json is a readiness finding for that project, not a failed report.
       parsed = { requires: null, errors: [error instanceof Error ? error.message : String(error)] };
     }
     if (parsed.errors.length > 0) {
@@ -411,6 +492,30 @@ export interface ScaffoldResult {
   existing: string[];
 }
 
+/**
+ * Publish `content` at `target` only if nothing is there. The complete file is written with its
+ * final mode under a private temporary name in the same directory, then hard-linked into place:
+ * link fails with EEXIST instead of replacing, so an interruption leaves either nothing or the
+ * finished file. Returns false when `target` already existed.
+ */
+function publishExclusive(target: string, content: Buffer, mode: number): boolean {
+  const temporary = path.join(
+    path.dirname(target),
+    `.${path.basename(target)}.${randomUUID()}.tmp`,
+  );
+  writeFileSync(temporary, content, { flag: 'wx', mode });
+  try {
+    linkSync(temporary, target);
+    return true;
+  } catch (error) {
+    // Another writer published first; its file wins and ours is discarded below.
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
+  } finally {
+    unlinkSync(temporary);
+  }
+}
+
 /** Copy each missing required file from its sample. Existing files are never overwritten. */
 export function scaffoldRequiredFiles(
   projectDir: string,
@@ -428,22 +533,28 @@ export function scaffoldRequiredFiles(
     }
     if (!existsSync(sample)) continue;
     mkdirSync(path.dirname(target), { recursive: true });
-    // COPYFILE_EXCL makes the no-clobber guarantee atomic, not just the existsSync check above.
-    copyFileSync(sample, target, constants.COPYFILE_EXCL);
-    if (entry.secret) chmodSync(target, 0o600);
-    result.created.push(target);
+    const mode = entry.secret ? 0o600 : statSync(sample).mode & 0o777;
+    if (publishExclusive(target, readFileSync(sample), mode)) result.created.push(target);
+    else result.existing.push(target);
   }
   return result;
 }
 
-/** Probe backed by this machine: PATH lookups, process env and the filesystem. */
+/**
+ * Probe backed by this machine: PATH lookups, the filesystem and the given environments.
+ * The CLI passes its shell for both runtimes it launches (`farmslot up`); the gateway passes
+ * only its own process environment, leaving node-scoped variables unknown.
+ */
 export function nodeRequiresProbe(
   env: NodeJS.ProcessEnv = process.env,
+  scopes: RequiresProbe['env'] = { gateway: env, node: env },
+  envSource = 'this shell',
   homeDir = homedir(),
   timeoutMs = 5_000,
 ): RequiresProbe {
   return {
-    env,
+    env: scopes,
+    envSource,
     homeDir,
     exists: existsSync,
     toolVersion: (command, args) =>
@@ -453,9 +564,20 @@ export function nodeRequiresProbe(
           args,
           { env, timeout: timeoutMs, encoding: 'utf8' },
           (error, stdout, stderr) => {
-            // ENOENT is the "not installed" answer; any other failure still proves the binary ran.
-            const missing = (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
-            resolve({ found: !missing, output: `${stdout ?? ''}\n${stderr ?? ''}` });
+            const output = `${stdout ?? ''}\n${stderr ?? ''}`;
+            if (!error) return resolve({ status: 'ok', output });
+            // ENOENT is the "not installed" answer; any other failure proves only that it ran.
+            const failure = error as NodeJS.ErrnoException & { signal?: string | null };
+            if (failure.code === 'ENOENT') return resolve({ status: 'missing', output });
+            resolve({
+              status: 'failed',
+              output,
+              failure: failure.signal
+                ? `signal ${failure.signal}`
+                : typeof failure.code === 'number'
+                  ? `exit ${failure.code}`
+                  : String(failure.code ?? failure.message),
+            });
           },
         );
       }),
