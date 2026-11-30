@@ -264,7 +264,7 @@ export function assertWrongUrlRefusalSnapshot(screen, { expectedWrongUrl, token 
 
 export function isRecoverableConnectionProofRpcError(message) {
   if (typeof message !== 'string' || !message.trim()) return false;
-  return /\b(?:not connected|disconnected|unreachable|socket closed|connection closed|timed out|timeout|reconnecting|connecting|ECONNRESET|ECONNREFUSED|ETIMEDOUT|aborted)\b/iu.test(
+  return /\b(?:not connected|disconnected|unreachable|socket closed|connection closed|timed out|timeout|reconnecting|connecting|ECONNRESET|ECONNREFUSED|ETIMEDOUT|aborted)\b|Gateway identity changed/iu.test(
     message,
   );
 }
@@ -693,6 +693,7 @@ async function runPhase(phase) {
       expectedDeviceName,
       explicitTargetId,
       explicitAndroidDevice,
+      matchAllBundleTargetsForUdid: Boolean(!explicitTargetId && expectedSimulatorUdid),
     };
     const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
     const baselineExpr = [

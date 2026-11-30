@@ -467,12 +467,23 @@ test('assertNoFatalConnectionProbeError fails fast on storage parse errors and p
   );
   assert.equal(isRecoverableConnectionProofRpcError('Gateway client not connected'), true);
   assert.equal(isRecoverableConnectionProofRpcError('Gateway is unreachable'), true);
+  assert.equal(
+    isRecoverableConnectionProofRpcError('Gateway identity changed before request'),
+    true,
+  );
+  assert.equal(
+    isRecoverableConnectionProofRpcError('Gateway identity changed during request'),
+    true,
+  );
   assert.equal(isRecoverableConnectionProofRpcError('Request timed out after 5000ms'), true);
   assert.doesNotThrow(() =>
     assertNoFatalConnectionProbeError({ rpcError: 'Gateway client not connected' }),
   );
   assert.doesNotThrow(() =>
     assertNoFatalConnectionProbeError({ rpcError: 'Gateway is unreachable' }),
+  );
+  assert.doesNotThrow(() =>
+    assertNoFatalConnectionProbeError({ rpcError: 'Gateway identity changed during request' }),
   );
   assert.throws(
     () =>

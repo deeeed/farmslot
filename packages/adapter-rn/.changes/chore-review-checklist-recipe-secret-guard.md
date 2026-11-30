@@ -1,0 +1,1 @@
+- Export `FARMSLOT_AGENT_DEVICE_SESSION` and `FARMSLOT_AGENT_DEVICE_STATE_DIR` to recipe command nodes when running through the agent-device UI transport and restore them on close.

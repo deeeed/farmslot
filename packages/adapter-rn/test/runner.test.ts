@@ -84,3 +84,69 @@ test('native host transports only successful selected task claims', async () => 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('runExpoRecipeDocument exports FARMSLOT_AGENT_DEVICE_SESSION to command nodes and restores env on close', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'farmslot-rn-session-env-'));
+  const appRoot = path.join(root, 'app');
+  const recipePath = path.join(root, 'recipe.json');
+  const manifestPath = fileURLToPath(
+    new URL('../templates/scripts/agentic/recipe/action-manifest.json', import.meta.url),
+  );
+  const savedEnv = {
+    PLATFORM: process.env.PLATFORM,
+    IOS_SIMULATOR: process.env.IOS_SIMULATOR,
+    FARMSLOT_RECIPE_APP_ID: process.env.FARMSLOT_RECIPE_APP_ID,
+    FARMSLOT_SLOT_ID: process.env.FARMSLOT_SLOT_ID,
+    FARMSLOT_AGENT_DEVICE_SESSION: process.env.FARMSLOT_AGENT_DEVICE_SESSION,
+    FARMSLOT_AGENT_DEVICE_STATE_DIR: process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR,
+  };
+  process.env.PLATFORM = 'ios';
+  process.env.IOS_SIMULATOR = '11111111-2222-3333-4444-555555555555';
+  process.env.FARMSLOT_RECIPE_APP_ID = 'net.siteed.farmslot.development';
+  process.env.FARMSLOT_SLOT_ID = 'slot-test';
+  delete process.env.FARMSLOT_AGENT_DEVICE_SESSION;
+  delete process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
+  try {
+    await mkdir(appRoot);
+    await writeFile(
+      recipePath,
+      JSON.stringify({
+        $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+        description: 'Verify runner exports exact agent-device session identity to command nodes.',
+        workflow: {
+          entry: 'print-session',
+          nodes: {
+            'print-session': {
+              action: 'command',
+              intent: 'Read exported session identity',
+              cmd: 'printf "%s" "$FARMSLOT_AGENT_DEVICE_SESSION"',
+              next: 'check',
+            },
+            check: {
+              action: 'assert_output',
+              intent: 'Verify session includes slot and runner pid',
+              source: 'print-session',
+              contains: `farmslot-slot-test-${process.pid}`,
+              next: 'done',
+            },
+            done: { action: 'end', status: 'pass' },
+          },
+        },
+      }),
+    );
+    const result = await runExpoRecipeDocument(recipePath, {
+      projectRoot: appRoot,
+      manifestPath,
+      artifactsDir: path.join(root, 'artifacts'),
+    });
+    assert.equal(result.status, 'pass');
+    assert.equal(process.env.FARMSLOT_AGENT_DEVICE_SESSION, undefined);
+    assert.equal(process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR, undefined);
+  } finally {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  }
+});

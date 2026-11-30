@@ -406,15 +406,36 @@ function resolveAgentDeviceTransport(): AgentDeviceUiTransport | undefined {
   if (!platform || !device || !app) return undefined;
   const slot = process.env.FARMSLOT_SLOT_ID ?? path.basename(process.env.RUNTIME_DIR ?? 'local');
   const deviceKey = device.replace(/[^a-zA-Z0-9._-]/gu, '-');
-  return createAgentDeviceUiTransport({
+  const session =
+    process.env.FARMSLOT_AGENT_DEVICE_SESSION?.trim() ||
+    `farmslot-${slot}-${process.pid}`.replace(/[^a-zA-Z0-9._-]/gu, '-');
+  const stateDir =
+    process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
+    path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey);
+  const previousSession = process.env.FARMSLOT_AGENT_DEVICE_SESSION;
+  const previousStateDir = process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
+  process.env.FARMSLOT_AGENT_DEVICE_SESSION = session;
+  process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR = stateDir;
+  const transport = createAgentDeviceUiTransport({
     platform,
     device,
     app,
-    session: `farmslot-${slot}-${process.pid}`.replace(/[^a-zA-Z0-9._-]/gu, '-'),
-    stateDir:
-      process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
-      path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey),
+    session,
+    stateDir,
   });
+  return {
+    ...transport,
+    async close() {
+      try {
+        await transport.close();
+      } finally {
+        if (previousSession === undefined) delete process.env.FARMSLOT_AGENT_DEVICE_SESSION;
+        else process.env.FARMSLOT_AGENT_DEVICE_SESSION = previousSession;
+        if (previousStateDir === undefined) delete process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
+        else process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR = previousStateDir;
+      }
+    },
+  };
 }
 
 function normalizeNativePlatform(value: string | undefined): 'ios' | 'android' | undefined {

@@ -17,6 +17,11 @@
       "id": "fixture-param-accepted",
       "claim": "`farmslot recipe lint` exits 0 with status valid for a recipe declaring fixture_path.",
       "proofMode": "state"
+    },
+    {
+      "id": "preflight-redacted-value-rejected",
+      "claim": "`farmslot recipe run --plan --proof` exits non-zero with recipe.redacted_param_value when supplied a redacted parameter value.",
+      "proofMode": "state"
     }
   ],
   "workflow": {
@@ -62,6 +67,20 @@
         "contains": "\"exitCode\":0,\"status\":\"valid\"",
         "proves": ["fixture-param-accepted"],
         "intent": "The public lint CLI exits 0 with valid status for fixture_path.",
+        "next": "preflight-redacted-value"
+      },
+      "preflight-redacted-value": {
+        "action": "command",
+        "cmd": "node -e 'const fs=require(\"node:fs\"),os=require(\"node:os\"),path=require(\"node:path\"),cp=require(\"node:child_process\");const dir=fs.mkdtempSync(path.join(os.tmpdir(),\"recipe-preflight-proof-\"));try{const rec=path.join(dir,\"supplied.recipe.json\");fs.writeFileSync(rec,JSON.stringify({$schema:\"https://farmslot.io/schemas/recipe-v1.schema.json\",paramsSchema:{type:\"object\",additionalProperties:false,properties:{fixture_path:{type:\"string\"}}},workflow:{entry:\"done\",nodes:{done:{action:\"end\",status:\"pass\"}}}}));const r=cp.spawnSync(process.execPath,[\"packages/cli/bin/farmslot.mjs\",\"recipe\",\"run\",\"--plan\",\"--proof\",\"--json\",rec,\"fixture_path=ws://user:pass@127.0.0.1:7801/ws\"],{encoding:\"utf8\"});if(r.error)throw r.error;const raw=(r.stdout||r.stderr||\"\").trim();if(!raw)throw new Error(\"CLI produced no output (status=\"+String(r.status)+\")\");const hasCode=raw.includes(\"recipe.redacted_param_value\");console.log(JSON.stringify({exitCode:r.status,hasRedactedValueCode:hasCode}));}finally{fs.rmSync(dir,{recursive:true,force:true});}'",
+        "intent": "Run recipe preflight with a supplied redacted parameter value.",
+        "next": "assert-preflight-redacted-value"
+      },
+      "assert-preflight-redacted-value": {
+        "action": "assert_output",
+        "source": "preflight-redacted-value",
+        "contains": "\"exitCode\":1,\"hasRedactedValueCode\":true",
+        "proves": ["preflight-redacted-value-rejected"],
+        "intent": "Proof preflight exits non-zero and reports recipe.redacted_param_value.",
         "next": "done"
       },
       "done": {
