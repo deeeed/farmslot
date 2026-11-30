@@ -18,6 +18,7 @@ process.env.FARMSLOT_RUNS_DIR = path.join(root, 'runs');
 process.env.FARMSLOT_POOL_DIR = path.join(root, 'pool');
 process.env.FARMSLOT_PROJECTS_DIR = path.join(root, 'projects');
 process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');
+process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'owner-1';
 after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 await import('../runtime/mock-pty.test-support.js');
 
@@ -65,7 +66,8 @@ await writeFile(
 const coreExec = await import('../core/exec.js');
 const gitMethods = await import('../methods/git.js');
 const slotWrites = await import('../methods/dispatch/slot-file-write.js');
-const { NodeExecUnconfirmedError } = await import('../fleet/node-rpc.js');
+const { NodeExecUnconfirmedError, NodeTransportUnavailableError } =
+  await import('../fleet/node-rpc.js');
 
 let injectedDiffError: Error | null = null;
 let failFirstBaseVerify = false;
@@ -74,6 +76,8 @@ let refreshCalls = 0;
 let diffExecCalls = 0;
 let injectedStatWriteError: Error | null = null;
 let statWriteCalls = 0;
+let cancelReviewerError: Error | null = null;
+let cancelReviewerCalls: string[] = [];
 
 mock.module('../core/exec.js', {
   namedExports: {
@@ -162,6 +166,17 @@ mock.module('./post-dispatch-steps.js', {
     baseReviewPolicy: () => 'static-code',
     holdSlotForPublicationGate: () => assert.fail('unexpected publication gate'),
     rerunReviewIfReviewedInputsChanged: () => false,
+  },
+});
+
+const nativeWorker = await import('../runners/native/worker.js');
+mock.module('../runners/native/worker.js', {
+  namedExports: {
+    ...nativeWorker,
+    cancelNativeWorkerContext: async (_runId: string, context: { id: string }) => {
+      cancelReviewerCalls.push(context.id);
+      if (cancelReviewerError) throw cancelReviewerError;
+    },
   },
 });
 
@@ -361,4 +376,153 @@ test('resolveReviewContext retries a transient base-ref probe once without repea
   } finally {
     failFirstBaseVerify = false;
   }
+});
+
+test('offline snapshot read skips stat write and still holds in review-failed, and BACKPRESSURE retries once then holds', async () => {
+  for (const [ticket, injected, expectedDiffCalls] of [
+    ['SNAP-4', new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'), 1],
+    [
+      'SNAP-5',
+      new NodeLinkFailure('BACKPRESSURE', 'Link queue byte limit reached.', { admitted: false }),
+      2,
+    ],
+  ] as const) {
+    const run = store.createRun(
+      {
+        project: 'snapshot-proj',
+        flowType: 'dev',
+        mode: 'autonomous',
+        ticketOrPr: ticket,
+      },
+      { deferBackgroundPersist: true },
+    );
+    const reviewIndex = FLOW_STEPS.dev.indexOf(S.REVIEW);
+    const taskFile = path.join(root, 'task/TASK.md');
+    await updateSlotStatus(slotId, {
+      status: 'busy',
+      phase: 'reviewing',
+      branch: 'feat/snapshot-recovery',
+      current_run_id: run.id,
+    });
+    store.updateRun(run.id, {
+      status: 'reviewing',
+      slotId,
+      taskFile,
+      engineState: { generation: 1 },
+      steps: FLOW_STEPS.dev.map((name, index) => ({
+        name,
+        status: index < reviewIndex ? 'done' : 'pending',
+        ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+      })),
+    });
+
+    diffExecCalls = 0;
+    statWriteCalls = 0;
+    injectedDiffError = injected;
+    injectedStatWriteError = new NodeTransportUnavailableError('mini', 'disconnected', 'offline');
+    try {
+      await startRun(run.id);
+    } finally {
+      injectedDiffError = null;
+      injectedStatWriteError = null;
+    }
+
+    const held = store.getRun(run.id)!;
+    assert.equal(diffExecCalls, expectedDiffCalls);
+    assert.equal(
+      statWriteCalls,
+      0,
+      'recoverable read failure must not attempt a remote stat write that could mask the cause',
+    );
+    assert.equal(held.status, 'review-failed');
+    assert.equal(held.engineState?.publishGate?.reviewRecovery?.status, 'operator-required');
+  }
+});
+
+test('replaying review after an unconfirmed reviewer stop requires stop confirmation before clearing the marker', async () => {
+  const run = store.createRun(
+    {
+      project: 'snapshot-proj',
+      flowType: 'dev',
+      mode: 'autonomous',
+      ticketOrPr: 'SNAP-6',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const reviewIndex = FLOW_STEPS.dev.indexOf(S.REVIEW);
+  const taskFile = path.join(root, 'task/TASK.md');
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'reviewing',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: run.id,
+  });
+  store.updateRun(run.id, {
+    status: 'reconciling',
+    slotId,
+    taskFile,
+    engineState: { generation: 1 },
+    agentContexts: [
+      {
+        id: 'review-unconfirmed-stop',
+        role: 'review',
+        label: 'Review',
+        status: 'failed',
+        runId: run.id,
+        slotId,
+        runner: 'codex',
+        nativeSession: {
+          sessionId: 'rev-session-1',
+          leaseId: 'rev-lease-1',
+          commandId: 'rev-cmd-1',
+          executionNodeId: 'mini',
+          ownerPrincipalId: 'owner-1',
+          generation: 'rev-gen-1',
+        },
+      },
+    ],
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status: index < reviewIndex ? 'done' : index === reviewIndex ? 'failed' : 'skipped',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+      ...(name === S.REVIEW ? { outputs: { nativeWorkerOperationUncertain: 'stop' } } : {}),
+    })),
+  });
+
+  // While cancelNativeWorkerContext still fails, replay must refuse and keep the stop marker.
+  cancelReviewerCalls = [];
+  cancelReviewerError = new NodeTransportUnavailableError('mini', 'timeout', 'stop timed out');
+  try {
+    await assert.rejects(
+      runReplayStep({ runId: run.id, stepName: S.REVIEW }, () => {}, {
+        startEngine: async () =>
+          assert.fail('must not launch replacement while stop is unconfirmed'),
+      }),
+      /stop timed out/,
+    );
+  } finally {
+    cancelReviewerError = null;
+  }
+  assert.deepEqual(cancelReviewerCalls, ['review-unconfirmed-stop']);
+  assert.equal(
+    store.getRun(run.id)?.steps.find((step) => step.name === S.REVIEW)?.outputs
+      ?.nativeWorkerOperationUncertain,
+    'stop',
+  );
+
+  // Once cancelNativeWorkerContext confirms the old reviewer stopped, replay proceeds cleanly.
+  cancelReviewerCalls = [];
+  let replayEngineDone: Promise<void> | undefined;
+  capturedSnapshots = 0;
+  await runReplayStep({ runId: run.id, stepName: S.REVIEW }, () => {}, {
+    startEngine: async (id) => {
+      replayEngineDone = startRun(id);
+      await replayEngineDone;
+    },
+  });
+  await replayEngineDone;
+  assert.deepEqual(cancelReviewerCalls, ['review-unconfirmed-stop']);
+  assert.equal(capturedSnapshots, 1);
+  assert.equal(store.getRun(run.id)?.steps.find((step) => step.name === S.REVIEW)?.status, 'done');
 });

@@ -126,6 +126,7 @@ const RECOVERABLE_REVIEW_NODE_LINK_CODES = new Set([
   'RESULT_EXPIRED',
   'NODE_LINK_NOT_READY',
   'CAPACITY',
+  'BACKPRESSURE',
   'STREAM_BACKPRESSURE',
   'STREAM_GAP',
   'SOURCE_REPLACED',
@@ -173,6 +174,13 @@ function matchesRecoverableReviewInfrastructureError(error: unknown, seen: Set<u
   if (error instanceof NodeTransportUnavailableError || error instanceof NodeExecUnconfirmedError)
     return true;
   if (error instanceof AggregateError) {
+    // finishReviewCleanup and native-review-agent attach the authoritative primary
+    // review failure as `cause` and add secondary cleanup/restore errors as sibling
+    // entries. Classify only the primary cause when present so a secondary cleanup
+    // transport error cannot reclassify a definitive reviewer exit as retryable.
+    if ('cause' in error && error.cause !== undefined) {
+      return matchesRecoverableReviewInfrastructureError(error.cause, seen);
+    }
     return error.errors.some((entry) => matchesRecoverableReviewInfrastructureError(entry, seen));
   }
   if ('cause' in error && error.cause !== undefined) {

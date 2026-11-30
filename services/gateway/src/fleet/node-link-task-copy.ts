@@ -22,6 +22,7 @@ import { isWorkerMirrorEntry, TASK_ROOT_SIDECARS } from '../tasks/sidecars.js';
 import { getNode } from './machine-registry.js';
 import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
 import { invokeNodeLinkAttempt } from './node-link-attempt.js';
+import { NodeTransportUnavailableError } from './node-rpc.js';
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const rowFence = (row: Readonly<Record<string, unknown>>) =>
@@ -74,7 +75,13 @@ export async function createNodeLinkTaskStager(
         ? row.handoff_run_id
         : undefined;
   const node = getNode(vars.machine);
-  if (!node?.nodePrincipal)
+  if (!node || !node.observationAuthority?.())
+    throw new NodeTransportUnavailableError(
+      vars.machine,
+      !node ? 'not-connected' : 'disconnected',
+      'Configured node link is offline.',
+    );
+  if (!node.nodePrincipal)
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node identity is unavailable.');
   const originator = currentSessionOriginator();
   const authority: NodeLinkAuthority = {

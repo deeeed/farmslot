@@ -43,6 +43,7 @@ import {
 
 import { interdiffCommand, type InterdiffInput, parseInterdiffReceipt } from './interdiff.js';
 import type { ReviewAgentResult } from './review-agent.js';
+import { isRecoverableReviewInfrastructureError } from './terminal-result.js';
 
 const REVIEW_WINDOW = agentRoleWindow('review') ?? 'review';
 const REVIEW_DIFF_MAX_BUFFER = 5 * 1024 * 1024;
@@ -229,6 +230,7 @@ const RETRYABLE_SNAPSHOT_NODE_LINK_CODES = new Set([
   'SOURCE_REPLACED',
   'STALE_SOCKET',
   'CAPACITY',
+  'BACKPRESSURE',
   'NODE_LINK_NOT_READY',
 ]);
 
@@ -437,6 +439,21 @@ export async function captureReviewSnapshot(
     ...captured.snapshot,
     ...(captured.diffText !== undefined ? { diffPath: diffRel } : {}),
   };
+  // If captureCurrentReviewSnapshot already failed with a recoverable read-side
+  // infrastructure error (for example the node disconnected), return that error
+  // directly instead of writing review-diff-stat.json back to the failing node
+  // and masking the read error as slot-write-unconfirmed.
+  if (
+    captured.snapshot.source === 'unavailable' &&
+    captured.errorCause !== undefined &&
+    isRecoverableReviewInfrastructureError(captured.errorCause)
+  ) {
+    return {
+      snapshot,
+      artifactPaths: [],
+      errorCause: captured.errorCause,
+    };
+  }
   try {
     if (captured.diffText !== undefined) {
       await writeLargeTextFileOnSlot(vars, `${taskDir}/${diffRel}`, captured.diffText);

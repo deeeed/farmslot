@@ -12,6 +12,7 @@ import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { getNode } from './machine-registry.js';
 import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
+import { NodeTransportUnavailableError } from './node-rpc.js';
 
 const fence = (row: Readonly<Record<string, unknown>> | null) =>
   JSON.stringify([
@@ -60,7 +61,13 @@ async function executeThroughNodeLink(
 ): Promise<ExecResult> {
   assertCleanupCurrent();
   const node = getNode(vars.machine);
-  if (!node?.nodePrincipal)
+  if (!node || !node.observationAuthority?.())
+    throw new NodeTransportUnavailableError(
+      vars.machine,
+      !node ? 'not-connected' : 'disconnected',
+      'Configured node link is offline.',
+    );
+  if (!node.nodePrincipal)
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node has no issued execution identity.');
   const row = await readSlotRow(vars.slotId);
   const expected = fence(row);

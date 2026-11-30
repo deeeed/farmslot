@@ -2215,4 +2215,23 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
     },
   );
   assert.equal(isRecoverableReviewInfrastructureError(offlineError), true);
+
+  // 3. execThroughNodeLink (used by execOnSlot) also reports an offline node as
+  // NodeTransportUnavailableError before checking execution identity.
+  const { execThroughNodeLink } = await import('./node-link-process.js');
+  const { makeVars } = await import('../runners/test-fixtures.js');
+  let processOfflineError: unknown;
+  await assert.rejects(
+    execThroughNodeLink(
+      makeVars({ slotId: 'offline-slot', machine: offlineMachine, host: 'offline.invalid' }),
+      ['git', 'rev-parse', 'HEAD'],
+      { timeout: 5000 },
+      'service',
+    ),
+    (err: unknown) => {
+      processOfflineError = err;
+      return err instanceof NodeTransportUnavailableError && err.reason === 'not-connected';
+    },
+  );
+  assert.equal(isRecoverableReviewInfrastructureError(processOfflineError), true);
 });

@@ -242,6 +242,8 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
 
   // A confirmed ReviewerExitedError wrapping an uncertainty + transport diagnostic cause
   // must NOT be treated as uncertain OR as a recoverable infrastructure error.
+  // Likewise, a finishReviewCleanup AggregateError whose authoritative `cause` is a
+  // confirmed ReviewerExitedError must NOT be reclassified by a secondary cleanup transport error.
   const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
   const confirmedExit = new ReviewerExitedError('runner initialization failed', {
     cause: new NativeWorkerOperationUncertainError(
@@ -251,6 +253,26 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
     ),
   });
   assert.equal(isRecoverableReviewInfrastructureError(confirmedExit), false);
+  const cleanupAggregate = new AggregateError(
+    [
+      confirmedExit,
+      new NodeTransportUnavailableError('mini', 'disconnected', 'checklist restore failed'),
+    ],
+    'runner initialization failed; cleanup also failed',
+    { cause: confirmedExit },
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(cleanupAggregate),
+    false,
+    'secondary cleanup transport error must not override authoritative primary exit',
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new NodeLinkFailure('BACKPRESSURE', 'Link queue byte limit reached.', { admitted: false }),
+    ),
+    true,
+    'pre-admission node queue backpressure must be recoverable for replay',
+  );
 
   // Structured reviewer launch/delivery/stop uncertainty (direct or wrapped in AggregateError
   // alongside cleanup transport failures) must keep routing to the reconciling handler

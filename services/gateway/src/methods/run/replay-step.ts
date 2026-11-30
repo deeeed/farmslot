@@ -2136,6 +2136,29 @@ async function replayRunStep(
         machineTransitionHeld,
       });
       assertNativeReplayCurrent();
+    } else {
+      const reviewStepIdx = existing.steps.findIndex((candidate) => candidate.name === PS.REVIEW);
+      if (
+        reviewStepIdx >= 0 &&
+        targetIdx >= 0 &&
+        targetIdx <= reviewStepIdx &&
+        existing.steps[reviewStepIdx]?.outputs?.nativeWorkerOperationUncertain === 'stop'
+      ) {
+        const { cancelNativeWorkerContext } = await import('../../runners/native/worker.js');
+        const unconfirmedReviewers = (getRun(params.runId)?.agentContexts ?? []).filter(
+          (ctx) =>
+            ctx.role === 'review' &&
+            Boolean(
+              ctx.nativeSession &&
+              !ctx.nativeSession.releasedAt &&
+              (!ctx.nativeSession.closedAt || ctx.nativeSession.recovery),
+            ),
+        );
+        for (const reviewCtx of unconfirmedReviewers) {
+          await cancelNativeWorkerContext(params.runId, reviewCtx, { machineTransitionHeld });
+          assertNativeReplayCurrent();
+        }
+      }
     }
     let replayTaskFile = existing.taskFile ?? null;
     // Captured before the replay resets the review step's outputs below.
