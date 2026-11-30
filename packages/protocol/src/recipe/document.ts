@@ -334,7 +334,11 @@ export function validateRecipeDocument(
   validateOptionalStringField(ctx, recipe, 'description', 'description');
   validateOptionalStringField(ctx, recipe, 'title', 'title');
   if (hasOwn(recipe, 'paramsSchema')) {
-    ctx.findings.push(...validateRecipeParamsSchema(recipe.paramsSchema).findings);
+    ctx.findings.push(
+      ...validateRecipeParamsSchema(recipe.paramsSchema, {
+        rejectRedactedParamKeys: options?.lintIntent === true,
+      }).findings,
+    );
   }
 
   const proofTargetIds = hasOwn(recipe, 'proofTargets')

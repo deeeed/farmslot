@@ -1,15 +1,16 @@
 import {
   digestRecipeDocument,
   isRecord,
+  RECIPE_PUBLIC_PARAM_KEY_PATTERN,
+  RECIPE_REDACTED_PARAM_KEY_PATTERN,
   type RecipeClaimDeclaration,
   type RecipeComparisonDependency,
 } from '@farmslot/protocol';
 
 import type { RecipeRunSource } from './types.js';
 
-const SENSITIVE_KEY =
-  /(?:api[-_]?key|auth|credential|mnemonic|pass(?:word)?|private[-_]?key|secret|seed|srp|token|vault)/iu;
-const PUBLIC_KEY_INDEX = /^(?:api_key_index|apiKeyIndex)$/u;
+const SENSITIVE_KEY = RECIPE_REDACTED_PARAM_KEY_PATTERN;
+const PUBLIC_KEY_INDEX = RECIPE_PUBLIC_PARAM_KEY_PATTERN;
 
 export interface RecipeInvocationDocument extends RecipeRunSource {
   version: 1;

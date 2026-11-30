@@ -40,6 +40,15 @@ skill is the domain layer on top of it.
       disk, another farm's store) is refused, never initialized; the lock covers check and act, so
       there is no TOCTOU window between an `existsSync` and the write; a concurrent reader never
       sees a partial file or a marker without its payload.
+- [ ] **3b. Error classification & recovery boundaries** — when the diff classifies, wraps, retries
+      or recovers from errors, write `| Error / wrapper | Confirmed non-admission vs uncertain | Subclass / .cause trap | Cleanup runs before fallback? | Untouched state preserved? |`.
+      Check subclass ordering (for example, `NodeExecUnconfirmedError` subclasses
+      `NodeTransportUnavailableError` so unconfirmed mutations must be excluded before catching the
+      base class), authoritative wrappers (`ReviewerExitedError`, `NativeReviewResumeFailure`) so
+      `.cause` traversal never overrides a confirmed stop or skips `cancelNativeWorkerContext`
+      before a cold fallback, explicit pre-admission provenance (`admitted: false`) instead of
+      inferring non-write from `not-connected`, and preserving untouched retained sessions
+      (`warmSessions`) on pre-claim recoverable errors so normal replay still works.
 
 ## Identity & trust boundaries
 
@@ -47,6 +56,15 @@ skill is the domain layer on top of it.
       journal, pricing, run, slot or session identity the diff reads. It comes from the
       authoritative store or journal, not a cache, filename, env var, pane text or caller-supplied
       field.
+- [ ] **4b. Auth exchange & rollback symmetry** — when the diff mints, verifies, refreshes or
+      persists credentials or device sessions, write
+      `| Caller | Endpoint binding | Commit callback | Write-failure revoke / rollback | Rate-limit scope |`
+      covering every client surface (CLI, Command Center UI, Companion Settings, Companion Manual
+      Setup). A stored session or refresh token must be bound to its verified issuing endpoint
+      (never sent to an unverified fallback URL), every caller must forward its commit/save hook so
+      post-write readback failures do not revoke committed sessions while write failures do revoke
+      uncommitted ones, and non-credential discovery prompts (such as `PRINCIPAL_REQUIRED`) must
+      not burn shared IP failure budgets.
 - [ ] **5. No shortcuts added under review pressure** — no speculative caching, memoized finality
       (`settled`, `complete`, `owned`) or early return added to answer a finding. A cache names its
       invalidation owner, and a stale or missing read fails closed.
@@ -58,9 +76,11 @@ skill is the domain layer on top of it.
 
 - [ ] **7. Every reader and writer** — `| Changed key/file/cache/field/event/RPC | Readers | Writers | Schema/docs | Tests | Verified |`
       from `git grep`, not memory. A counter, cache or schema field with a second consumer the
-      diff did not update is a BLOCKER.
+      diff did not update is a BLOCKER. Include `scripts/validation/` proofs whenever CLI/auth
+      error messages or startup contracts change.
 - [ ] **8. Sibling sites** — if one site had the bug, list every site with the same pattern and fix
-      or justify each one.
+      or justify each one in the same pass before pushing for re-review (do not fix one caller or
+      RPC method per review round).
 - [ ] **9. Filesystem and host edges** — symlinks: `lstatSync` where a link must not be followed,
       `existsSync`/`statSync` follow it; paths outside `/Volumes` (home directory, `/tmp`, network
       mounts, Linux nodes); remote node paths versus gateway-local paths (code that runs on the
@@ -70,7 +90,10 @@ skill is the domain layer on top of it.
 
 - [ ] **10. Default-suite coverage** — the changed package's default suite has `.test.ts` (or
       `.test.mjs`) unit or integration coverage for the change. An opt-in `.rpc.live.ts` or
-      `.live.mts` script alone is not coverage.
+      `.live.mts` script alone is not coverage. Recipes must pass `recipe validate` without
+      redacted parameter names (pass non-secret fixture references and read secrets at execution
+      time), prove a new session or state on reruns rather than passing on a stale prior login, and
+      wait with a bounded deadline for post-relaunch bridge/auth readiness before probing.
 - [ ] **11. Fails with the fix reverted** — for each fix, its test fails when the production hunk is
       reverted. Self-review: revert the hunk, run only that file
       (`node scripts/quality/run-tsx-tests.mjs --cwd <package> --tsconfig tsconfig.json <file>`),

@@ -239,3 +239,53 @@ test('authoring counts Unicode code points after trimming; old graph/evidence va
   assert.equal(validateRecipeDocument(document, { lintIntent: true }).summary.warnings, 1);
   assert.equal(validateRecipeDocument(recipe('x'.repeat(121))).summary.errors, 0);
 });
+
+test('authoring lint rejects redacted parameter names while allowing fixture refs and integer key indexes', () => {
+  const withSecrets = {
+    ...recipe('Verify sign in'),
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        password: { type: 'string' },
+        fixture_path: { type: 'string' },
+        api_key_index: { type: 'integer' },
+        apiKeyIndex: { type: 'string' },
+        nested: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            token: { type: 'string' },
+          },
+        },
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              secret: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+  };
+  assert.equal(
+    validateRecipeDocument(withSecrets).summary.errors,
+    0,
+    'runtime/artifact validation without lintIntent stays backwards compatible',
+  );
+  const linted = validateRecipeDocument(withSecrets, { lintIntent: true });
+  const redactedPaths = linted.findings
+    .filter((finding) => finding.code === 'recipe.redacted_param_name')
+    .map((finding) => finding.path)
+    .sort();
+  assert.deepEqual(redactedPaths, [
+    'paramsSchema.properties.apiKeyIndex',
+    'paramsSchema.properties.items.items.properties.secret',
+    'paramsSchema.properties.nested.properties.token',
+    'paramsSchema.properties.password',
+  ]);
+  assert.equal(linted.status, 'invalid');
+});

@@ -51,3 +51,68 @@ test('automatic HUD payload preserves long intent for the renderer instead of cu
   assert.equal(hud.intent, intent);
   assert.equal(hud.text, intent);
 });
+
+test('recipe CLI validate rejects redacted parameter names before execution and accepts fixture references', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'recipe-redacted-param-lint-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const badFile = path.join(root, 'bad.recipe.json');
+  await writeFile(
+    badFile,
+    JSON.stringify({
+      $schema: RECIPE_PROTOCOL_SCHEMA_URL,
+      paramsSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['password'],
+        properties: {
+          password: { type: 'string' },
+        },
+      },
+      workflow: {
+        entry: 'read',
+        nodes: {
+          read: { action: 'demo.read', intent: 'Check sign in', next: 'done' },
+          done: { action: 'end', status: 'pass' },
+        },
+      },
+    }),
+  );
+  const badResult = await validateRecipeCliInput({ recipePath: badFile, deferRuntimeParams: true });
+  assert.equal(badResult.status, 'invalid');
+  assert.ok(
+    badResult.findings.some(
+      (finding) =>
+        finding.code === 'recipe.redacted_param_name' &&
+        finding.path === 'paramsSchema.properties.password',
+    ),
+  );
+
+  const goodFile = path.join(root, 'good.recipe.json');
+  await writeFile(
+    goodFile,
+    JSON.stringify({
+      $schema: RECIPE_PROTOCOL_SCHEMA_URL,
+      paramsSchema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['fixture_path'],
+        properties: {
+          fixture_path: { type: 'string' },
+          api_key_index: { type: 'integer' },
+        },
+      },
+      workflow: {
+        entry: 'read',
+        nodes: {
+          read: { action: 'demo.read', intent: 'Check sign in', next: 'done' },
+          done: { action: 'end', status: 'pass' },
+        },
+      },
+    }),
+  );
+  const goodResult = await validateRecipeCliInput({
+    recipePath: goodFile,
+    deferRuntimeParams: true,
+  });
+  assert.equal(goodResult.status, 'valid');
+});
