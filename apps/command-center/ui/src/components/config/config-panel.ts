@@ -1,5 +1,6 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { keyed } from 'lit/directives/keyed.js';
 
 import type {
   ConfigPoolRawResult,
@@ -616,13 +617,20 @@ export class ConfigPanel extends LitElement {
                   ${slot.resources ? Object.keys(slot.resources).join(', ') : '-'}
                 </td>
                 <td>
-                  <slot-overrides-editor
-                    data-slot-id=${slot.id}
-                    slotId=${slot.id}
-                    .fixtureOverrides=${slot.fixtureOverrides}
-                    .vars=${slot.vars}
-                    .configurationReady=${this.configurationCurrent}
-                  ></slot-overrides-editor>
+                  ${
+                    // One editor per workspace, pool and slot: a positional row reused for another
+                    // slot would carry an open draft over and save it to the wrong slot.
+                    keyed(
+                      `${getResourceWorkspaceKey()}\u0000${pool.machine}\u0000${slot.id}`,
+                      html`<slot-overrides-editor
+                        data-slot-id=${slot.id}
+                        slotId=${slot.id}
+                        .fixtureOverrides=${slot.fixtureOverrides}
+                        .vars=${slot.vars}
+                        .configurationReady=${this.configurationCurrent}
+                      ></slot-overrides-editor>`,
+                    )
+                  }
                 </td>
               </tr>
             `,

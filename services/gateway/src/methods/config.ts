@@ -398,37 +398,49 @@ export async function configSlotUpdate(
   // Find slot in pool JSON
   const resolved = await resolveSlot(slotId);
   const poolFilePath = resolved.poolFile;
-  const raw = JSON.parse(await readFile(poolFilePath, 'utf-8'));
-  const slotIdx = raw.slots.findIndex((s: { id: string }) => s.id === slotId);
-  if (slotIdx === -1) throw new Error(`Slot ${slotId} not found in pool file`);
-
-  // Apply updates
-  if (update.enabled !== undefined) {
-    raw.slots[slotIdx].enabled = update.enabled;
-  }
-  if (update.mode !== undefined) {
-    raw.slots[slotIdx].mode = update.mode;
-  }
-  // Whole-map replacement keeps every other slot field as the pool file has it.
-  for (const [field, value] of [
-    ['fixture_overrides', update.fixtureOverrides],
-    ['vars', update.vars],
-  ] as const) {
-    if (value === undefined) continue;
-    if (Object.keys(value).length === 0) delete raw.slots[slotIdx][field];
-    else raw.slots[slotIdx][field] = value;
-  }
-  // The slot as it will be written, so a var that collides with its resources is refused too.
-  if (update.fixtureOverrides !== undefined || update.vars !== undefined)
-    assertSlotOverridesValid(raw.slots[slotIdx]);
+  // The supplied maps are checked as maps before an empty one can mean "remove the field".
+  assertSlotOverridesValid({
+    id: slotId,
+    fixture_overrides: update.fixtureOverrides,
+    vars: update.vars,
+  });
+  /** The pool as this update leaves it, read from the file at the time of the call. */
+  const patchedPool = async () => {
+    const raw = JSON.parse(await readFile(poolFilePath, 'utf-8'));
+    const slotIdx = raw.slots.findIndex((s: { id: string }) => s.id === slotId);
+    if (slotIdx === -1) throw new Error(`Slot ${slotId} not found in pool file`);
+    const slot = raw.slots[slotIdx];
+    if (update.enabled !== undefined) slot.enabled = update.enabled;
+    if (update.mode !== undefined) slot.mode = update.mode;
+    // Whole-map replacement keeps every other slot field as the pool file has it.
+    for (const [field, value] of [
+      ['fixture_overrides', update.fixtureOverrides],
+      ['vars', update.vars],
+    ] as const) {
+      if (value === undefined) continue;
+      if (Object.keys(value).length === 0) delete slot[field];
+      else slot[field] = value;
+    }
+    // The slot as it will be written, so a var that collides with its resources is refused too.
+    if (update.fixtureOverrides !== undefined || update.vars !== undefined)
+      assertSlotOverridesValid(slot);
+    return { raw, slot };
+  };
+  // Refuse a bad edit before the save queue takes a backup for it.
+  let written = await patchedPool();
 
   // Backup + write
+  // Re-read and merged inside the per-file save queue: a concurrent edit to another slot of
+  // this pool is kept instead of being overwritten by a snapshot read before it landed.
   // A temp file renamed over the pool: a refresh never reads it half-written (F306).
   const backupPath = await saveWithConfigBackup(
     'pool',
     path.basename(poolFilePath),
     poolFilePath,
-    () => atomicWriteTextFile(poolFilePath, JSON.stringify(raw, null, 2) + '\n'),
+    async () => {
+      written = await patchedPool();
+      await atomicWriteTextFile(poolFilePath, JSON.stringify(written.raw, null, 2) + '\n');
+    },
   );
 
   invalidateMachinePoolSnapshot(path.dirname(poolFilePath));
@@ -441,7 +453,7 @@ export async function configSlotUpdate(
   // volume, which would turn a held or busy row ready on an enabled-only update.
   // An overrides-only edit leaves the slot's status row alone.
   if (update.enabled !== undefined || update.mode !== undefined) {
-    const mode = effectiveSlotMode(raw.slots[slotIdx]);
+    const mode = effectiveSlotMode(written.slot);
     const rawRow = await readSlotRow(slotId);
     const prevLifecycle =
       typeof rawRow?.lifecycle === 'string' ? rawRow.lifecycle : slotStatus?.lifecycle;

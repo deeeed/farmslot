@@ -17,7 +17,7 @@ const PLACEHOLDER_RE = /\{\{[^{}]*\}\}/u;
  * these names (in any case) is refused, so a pool edit can never retarget a slot's repo,
  * session, ports or run identity.
  */
-const RESERVED_SLOT_VAR_NAMES = new Set([
+export const RESERVED_SLOT_VAR_NAMES: ReadonlySet<string> = new Set([
   'acceptance_criteria',
   'adb_serial',
   'affected_area',

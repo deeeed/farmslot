@@ -325,12 +325,12 @@
           "description": "Per-slot fixture sources. Keys are fixtures.templates[].dst values (raw like '{{runtime_dir}}/wallet-fixture.json' or expanded like '.agent/wallet-fixture.json'); values are a path under the pack's fixtures/ or an absolute or ~/ path on the gateway host. A missing file fails fixture sync; the pack default is never used in its place.",
           "propertyNames": {
             "minLength": 1,
-            "pattern": "^(?![/~])(?!(.*/)?\\.\\.(/|$))[^\\u0000-\\u001f\\u007f]+$"
+            "pattern": "^(?![/~])(?!(.*/)?\\.\\.(/|$))(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$"
           },
           "additionalProperties": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^(?!~[^/])(?!(.*/)?\\.\\.(/|$))[^\\u0000-\\u001f\\u007f]+$"
+            "pattern": "^(?!~(?!/))(?!(.*/)?\\.\\.(/|$))(?=.*\\S)[^\\u0000-\\u001f\\u007f]+$"
           },
           "examples": [
             {
@@ -340,13 +340,13 @@
         },
         "vars": {
           "type": "object",
-          "description": "Per-slot template vars rendered as {{name}} in fixtures, hooks and task templates. They win over project vars; Farmslot-owned names (slot_id, repo, run_id, ports...) are refused.",
+          "description": "Per-slot template vars rendered as {{name}} in fixtures, hooks and task templates. They win over project vars; Farmslot-owned names (slot_id, repo, run_id, ports...) are refused in any case, and values must not contain a {{name}} placeholder.",
           "propertyNames": {
-            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            "pattern": "^(?!(?:[aA][cC][cC][eE][pP][tT][aA][nN][cC][eE]_[cC][rR][iI][tT][eE][rR][iI][aA]|[aA][dD][bB]_[sS][eE][rR][iI][aA][lL]|[aA][fF][fF][eE][cC][tT][eE][dD]_[aA][rR][eE][aA]|[aA][pP][pP]|[aA][rR][tT][iI][fF][aA][cC][tT]_[dD][iI][rR]|[aA][vV][dD]|[bB][rR][aA][nN][cC][hH]|[cC][dD][pP]_[pP][oO][rR][tT]|[cC][oO][mM][mM][eE][nN][tT][sS]|[dD][eE][fF][aA][uU][lL][tT]_[bB][rR][aA][nN][cC][hH]|[dD][eE][sS][cC][rR][iI][pP][tT][iI][oO][nN]|[dD][oO][mM][aA][iI][nN]|[fF][aA][mM][iI][lL][yY]_[iI][dD]|[fF][aA][rR][mM][sS][lL][oO][tT]_[dD][iI][rR]|[hH][eE][aA][dD][lL][eE][sS][sS]|[iI][oO][sS]_[sS][iI][mM][uU][lL][aA][tT][oO][rR]|[mM][eE][tT][rR][oO]_[pP][oO][rR][tT]|[mM][oO][dD][eE]|[nN][oO][dD][eE]_[sS][uU][pP][pP][oO][rR][tT]_[dD][iI][rR]|[pP][lL][aA][tT][fF][oO][rR][mM]|[pP][oO][rR][tT]|[pP][rR]_[nN][uU][mM][bB][eE][rR]|[pP][rR][iI][mM][aA][rR][yY]_[rR][eE][pP][oO]|[pP][uU][bB][lL][iI][cC][aA][tT][iI][oO][nN]_[bB][aA][sS][eE]|[rR][eE][cC][iI][pP][eE]_[dD][iI][rR]|[rR][eE][pP][oO]|[rR][uU][nN]_[iI][dD]|[rR][uU][nN][tT][iI][mM][eE]_[dD][iI][rR]|[sS][eE][sS][sS][iI][oO][nN]|[sS][iI][mM][uU][lL][aA][tT][oO][rR]|[sS][lL][oO][tT]|[sS][lL][oO][tT]_[iI][dD]|[sS][nN][aA][pP][sS][hH][oO][tT]|[tT][aA][sS][kK]_[dD][iI][rR]|[tT][iI][cC][kK][eE][tT]|[tT][iI][tT][lL][eE]|[vV][iI][tT][eE]_[pP][oO][rR][tT]|[wW][aA][tT][cC][hH][eE][rR]_[pP][oO][rR][tT])$)[A-Za-z_][A-Za-z0-9_]*$"
           },
           "additionalProperties": {
             "type": "string",
-            "pattern": "^(?!.*\\{\\{)[^\\u0000-\\u001f\\u007f]*$"
+            "pattern": "^(?!.*\\{\\{[^{}]*\\}\\})[^\\u0000-\\u001f\\u007f]*$"
           },
           "examples": [{ "wallet_label": "hl-trader-2" }]
         }

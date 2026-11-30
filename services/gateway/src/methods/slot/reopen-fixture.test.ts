@@ -155,3 +155,35 @@ test('a disabled reopen skips source admission and execution even when its node 
   assert.deepEqual(sourceSelections, []);
   assert.deepEqual(executedCommands, []);
 });
+
+test('a slot override of a compose launcher is what reopen runs, and a missing one fails', async (t) => {
+  const packJson = project.projectJson;
+  project.projectJson = {
+    fixtures: {
+      templates: [
+        {
+          dst: '{{runtime_dir}}/reopen-browser.sh',
+          compose: { var: 'FLOW_TYPE', variants: { dev: { file: 'reopen.sh' } } },
+        },
+      ],
+    },
+  };
+  vars.fixtureOverrides = { 'runtime/reopen-browser.sh': 'slot-reopen.sh' };
+  t.after(() => {
+    project.projectJson = packJson;
+    delete vars.fixtureOverrides;
+  });
+  await writeFile(path.join(fixtures, 'slot-reopen.sh'), 'echo "slot launcher for {{slot_id}}"\n');
+  const result = await slotReopen({ slotId: vars.slotId }, () => {});
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout.trim(), `slot launcher for ${vars.slotId}`);
+
+  await rm(path.join(fixtures, 'slot-reopen.sh'));
+  await assert.rejects(
+    slotReopen({ slotId: vars.slotId }, () => {}),
+    {
+      code: 'SLOT_FIXTURES_MISSING',
+    },
+  );
+  assert.equal(executedCommands.length, 1, 'the retained launcher never ran');
+});

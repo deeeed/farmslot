@@ -156,3 +156,49 @@ test('an override naming no fixture destination fails the check', async () => {
     detail: 'Slot mme-2 fixture_overrides name no fixture destination: .agent/typo.json',
   });
 });
+
+test('check hashes the destination sync installs when fixture-path expansion differs', async () => {
+  // Fixture paths keep an unresolved {{domain}} literal; plain expansion would collapse it to
+  // `.agent/-notes.md` and hash a file sync never wrote.
+  const overlayJson: RawProjectJson = {
+    name: 'pack',
+    vars: { wallet_label: 'shared' },
+    fixtures: { templates: [{ dst: '{{runtime_dir}}/{{domain}}-notes.md' }] },
+  };
+  const overlayProject: ProjectVars = { ...projectVars, projectJson: overlayJson };
+  const vars = slotVars({
+    fixtureOverrides: { '.agent/{{domain}}-notes.md': 'runtime/notes.md' },
+  });
+  const plan = await computeFixturePlan({ slotVars: vars, projectVars: overlayProject });
+  assert.deepEqual(
+    plan.files.map((file) => file.dst),
+    ['.agent/{{domain}}-notes.md'],
+  );
+  for (const file of plan.files) await writeFile(path.join(repo, file.dst), file.content);
+  const steps = (await checkFixtureSteps(vars, overlayProject, overlayJson)).filter((step) =>
+    step.name.startsWith('fixture'),
+  );
+  assert.deepEqual(
+    steps.map(({ name, status }) => ({ name, status })),
+    [{ name: 'fixture:.agent/{{domain}}-notes.md', status: 'pass' }],
+  );
+});
+
+test('an override on a pack without a fixtures block fails the check like sync', async () => {
+  const bare: RawProjectJson = { name: 'pack' };
+  const bareProject: ProjectVars = { ...projectVars, projectJson: bare };
+  const vars = slotVars({ fixtureOverrides: { '.agent/wallet.json': 'runtime/notes.md' } });
+  await assert.rejects(computeFixturePlan({ slotVars: vars, projectVars: bareProject }), {
+    code: 'FIXTURE_OVERRIDE_UNMATCHED',
+  });
+  const steps = (await checkFixtureSteps(vars, bareProject, bare)).filter(
+    (step) => step.name === 'fixture:overrides',
+  );
+  assert.deepEqual(steps, [
+    {
+      name: 'fixture:overrides',
+      status: 'fail',
+      detail: 'Slot mme-2 fixture_overrides name no fixture destination: .agent/wallet.json',
+    },
+  ]);
+});

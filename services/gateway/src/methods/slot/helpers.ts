@@ -26,6 +26,7 @@ import type {
   SlotSoftRefreshParams,
 } from '@farmslot/protocol';
 import {
+  fixtureDestinations,
   fixtureOverrideFor,
   fixtureOverrideMissingMessage,
   runSessionUsage,
@@ -418,21 +419,22 @@ async function slotReopenWithSources(
     );
   }
   // Explicit overrides and undeclared launchers keep their retained-script contract.
-  const fixture =
+  const launcherDst = `${runtimeDir}/reopen-browser.sh`;
+  const declared =
     params.repo === undefined && params.runtimeDir === undefined
-      ? projectVars.projectJson.fixtures?.templates?.find(
-          (entry) =>
-            entry.src &&
-            !entry.compose &&
-            expandTemplate(entry.dst, vars, projectVars) === `${runtimeDir}/reopen-browser.sh`,
-        )
+      ? fixtureDestinations(
+          projectVars.projectJson.fixtures?.templates ?? [],
+          vars,
+          projectVars,
+        ).find(({ expanded }) => expanded === launcherDst)
       : undefined;
-  // A slot override of the launcher is what fixture sync installed, so reopen renders it too.
-  const override = fixture
+  // A slot override of the launcher, src or compose, is what fixture sync installed, so
+  // reopen renders it too instead of the retained checkout copy.
+  const override = declared
     ? await fixtureOverrideFor(
         vars,
-        fixture.dst,
-        `${runtimeDir}/reopen-browser.sh`,
+        declared.raw,
+        declared.expanded,
         projectVars.projectFixturesDir,
       )
     : undefined;
@@ -443,16 +445,16 @@ async function slotReopenWithSources(
       { userAction: `Fix fixture_overrides for ${params.slotId} in its pool JSON` },
     );
   }
-  const fixtureContent = fixture?.src
-    ? await renderFixtureTemplate(
-        override?.path ??
-          path.resolve(
-            projectVars.projectFixturesDir,
-            expandTemplate(fixture.src, vars, projectVars),
-          ),
-        vars,
-        projectVars,
-      )
+  const packSource =
+    declared?.entry.src && !declared.entry.compose
+      ? path.resolve(
+          projectVars.projectFixturesDir,
+          expandTemplate(declared.entry.src, vars, projectVars),
+        )
+      : undefined;
+  const launcherSource = override?.path ?? packSource;
+  const fixtureContent = launcherSource
+    ? await renderFixtureTemplate(launcherSource, vars, projectVars)
     : undefined;
   const requestId = params.requestId ?? `reopen-${randomUUID()}`;
   const startTime = Date.now();

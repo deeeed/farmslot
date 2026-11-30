@@ -136,3 +136,39 @@ test('config.pool.update refuses a slot with control characters in vars', async 
   });
   assert.equal('vars' in (await rawSlot()), false);
 });
+
+test('config.slot.update refuses non-map values instead of reading them as an empty map', async () => {
+  await configSlotUpdate({ slotId: 'mme-2', update: { fixtureOverrides: overrides } });
+  const before = await readFile(poolFile, 'utf8');
+  // JSON from the wire: the RPC types promise a map, the gateway must not trust that.
+  const malformed: unknown[] = [[], 0, null, 'x'];
+  for (const value of malformed) {
+    for (const field of ['fixtureOverrides', 'vars'] as const) {
+      const update: Record<string, unknown> = { [field]: value };
+      await assert.rejects(
+        configSlotUpdate(JSON.parse(JSON.stringify({ slotId: 'mme-2', update }))),
+        { code: 'INVALID_SLOT_OVERRIDES' },
+        `${field}=${JSON.stringify(value)}`,
+      );
+    }
+  }
+  assert.equal(await readFile(poolFile, 'utf8'), before);
+});
+
+test('concurrent edits to two slots of one pool both land', async () => {
+  const pool = JSON.parse(await readFile(poolFile, 'utf8'));
+  pool.slots.push({ ...slot, id: 'mme-3', session: 'mme-3', repo: '/repos/mme-3' });
+  await writeFile(poolFile, JSON.stringify(pool, null, 2));
+  await Promise.all([
+    configSlotUpdate({ slotId: 'mme-2', update: { vars: { wallet_label: 'hl-trader-2' } } }),
+    configSlotUpdate({ slotId: 'mme-3', update: { vars: { wallet_label: 'hl-trader-3' } } }),
+  ]);
+  const slots = JSON.parse(await readFile(poolFile, 'utf8')).slots;
+  assert.deepEqual(
+    slots.map((candidate: { id: string; vars?: unknown }) => [candidate.id, candidate.vars]),
+    [
+      ['mme-2', { wallet_label: 'hl-trader-2' }],
+      ['mme-3', { wallet_label: 'hl-trader-3' }],
+    ],
+  );
+});

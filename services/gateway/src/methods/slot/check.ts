@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { DEFAULT_BRANCH, type SlotCheckParams, type SlotCheckResult } from '@farmslot/protocol';
 import {
+  fixtureDestinations,
   fixtureOverrideFor,
   fixtureOverrideMissingMessage,
   isMissingProjectConfigError,
@@ -437,24 +438,22 @@ export async function checkFixtureSteps(
   timeoutMs?: number,
 ): Promise<CheckStep[]> {
   const steps: CheckStep[] = [];
-  if (!projectVars || !projectJson.fixtures) {
+  // A slot override on a pack without fixtures still has to fail as unmatched, as sync does.
+  const hasOverrides = Object.keys(vars.fixtureOverrides ?? {}).length > 0;
+  if (!projectVars || (!projectJson.fixtures && !hasOverrides)) {
     steps.push({ name: 'fixtures', status: 'skip', detail: 'No fixtures configured' });
     return steps;
   }
 
-  const templates = projectJson.fixtures.templates ?? [];
-  const directories = projectJson.fixtures.directories ?? [];
+  const templates = projectJson.fixtures?.templates ?? [];
+  const directories = projectJson.fixtures?.directories ?? [];
   let mismatches = 0;
   const extraVars = await fixtureCheckVars(vars, projectVars, timeoutMs);
-  // Resolved with the same lookup fixture sync uses, so an overridden slot hashes against
-  // its own file and never reads as drifted from the pack default.
-  const destinations = templates.map((tpl) => ({
-    tpl,
-    raw: tpl.dst,
-    expanded: expandTemplate(tpl.dst, vars, projectVars),
-  }));
+  // Resolved with the destinations and lookup fixture sync uses, so an overridden slot hashes
+  // against its own file at the installed path and never reads as drifted from the pack default.
+  const destinations = fixtureDestinations(templates, vars, projectVars, extraVars);
   const checked: CheckedFixture[] = [];
-  for (const { tpl, raw, expanded } of destinations) {
+  for (const { entry: tpl, raw, expanded } of destinations) {
     const override = await fixtureOverrideFor(vars, raw, expanded, projectVars.projectFixturesDir);
     if (tpl.src || override) checked.push({ tpl, dst: expanded, override });
   }

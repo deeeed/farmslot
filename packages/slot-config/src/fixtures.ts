@@ -10,7 +10,7 @@
 // rsync stay in sync-fixtures.sh: those are side-effect edges, not decision
 // logic.
 
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -96,7 +96,47 @@ export async function fixtureOverrideFor(
   const source = slotVars.fixtureOverrides?.[expandedDst] ?? slotVars.fixtureOverrides?.[rawDst];
   if (source === undefined) return undefined;
   const resolved = resolveFixtureOverridePath(source, fixturesDir);
-  return { source, path: resolved, exists: await fixtureExists(resolved) };
+  const exists = await fixtureExists(resolved);
+  // The lexical check above cannot see links: a pack-relative file, or one of its parent
+  // directories, may be a symlink out of the pack. Absolute and ~/ sources are the operator's.
+  if (exists && fixtureOverrideSourceKind(source) === 'pack') {
+    const [real, root] = await Promise.all([realpath(resolved), realpath(fixturesDir)]);
+    if (!real.startsWith(`${root}${path.sep}`)) {
+      throw Object.assign(
+        new Error(`Fixture override ${source} resolves outside ${root}: ${real}`),
+        {
+          code: 'INVALID_FIXTURE_OVERRIDE',
+          userAction: 'Name a file under the pack fixtures/ directory, or an absolute or ~/ path.',
+        },
+      );
+    }
+  }
+  return { source, path: resolved, exists };
+}
+
+/** A fixture template with its destination as the pack writes it and as sync installs it. */
+export interface FixtureDestination<T extends { dst: string }> {
+  entry: T;
+  raw: string;
+  expanded: string;
+}
+
+/**
+ * Destinations expanded with fixture-path rules and the fixture bindings (node_support_dir,
+ * caller extras), so the plan, the drift check and reopen look overrides up under one key.
+ */
+export function fixtureDestinations<T extends { dst: string }>(
+  templates: readonly T[],
+  slotVars: SlotVars,
+  projectVars: ProjectVars,
+  extraVars?: Record<string, string>,
+): FixtureDestination<T>[] {
+  const bindings = fixtureTemplateVars(slotVars, projectVars, extraVars);
+  return templates.map((entry) => ({
+    entry,
+    raw: entry.dst,
+    expanded: expandFixturePath(entry.dst, slotVars, projectVars, bindings),
+  }));
 }
 
 /** Override keys that match no `fixtures.templates[].dst` in raw or expanded form. */
@@ -167,10 +207,8 @@ export async function computeFixturePlan(opts: FixturePlanOptions): Promise<Fixt
   const render = (content: string): string =>
     expandTemplate(content, slotVars, projectVars, extraVars);
 
-  const unmatched = unmatchedFixtureOverrides(
-    slotVars,
-    templates.map((entry) => ({ raw: entry.dst, expanded: expandPath(entry.dst) })),
-  );
+  const destinations = fixtureDestinations(templates, slotVars, projectVars, opts.extraVars);
+  const unmatched = unmatchedFixtureOverrides(slotVars, destinations);
   if (unmatched.length > 0) {
     throw fixtureOverrideError(
       'FIXTURE_OVERRIDE_UNMATCHED',
@@ -179,8 +217,7 @@ export async function computeFixturePlan(opts: FixturePlanOptions): Promise<Fixt
     );
   }
 
-  for (const entry of templates) {
-    const dst = expandPath(entry.dst);
+  for (const { entry, expanded: dst } of destinations) {
     // The dst→staged-file manifest sync-fixtures.sh reads is tab/newline
     // delimited (unvalidated project.json input). A tab or newline in a
     // destination would split one record into two and copy from the wrong

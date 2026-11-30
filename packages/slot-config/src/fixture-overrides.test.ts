@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   isReservedSlotVarName,
+  RESERVED_SLOT_VAR_NAMES,
   slotFixtureOverridesProblems,
   slotTemplateVarsProblems,
 } from '@farmslot/protocol';
@@ -297,4 +307,117 @@ test('loadSlotVars refuses traversal, reserved vars and resource collisions', as
     assert.doesNotMatch(error.message, /cdp_port_label/);
     return true;
   });
+});
+
+test('a pack-relative override that links out of the pack is refused, an in-pack link is not', async (t) => {
+  const fixtures = seedPack(t);
+  const outside = tempDir(t, 'fixture-outside-');
+  writeFileSync(path.join(outside, 'secret.json'), '{"secret":true}\n');
+  symlinkSync(
+    path.join(outside, 'secret.json'),
+    path.join(fixtures, 'runtime', 'wallets', 'link.json'),
+  );
+  symlinkSync(outside, path.join(fixtures, 'runtime', 'outside-dir'));
+  symlinkSync(
+    path.join(fixtures, 'runtime', 'wallets', 'slot-2.json'),
+    path.join(fixtures, 'runtime', 'wallets', 'inside.json'),
+  );
+  const plan = (source: string) =>
+    computeFixturePlan({
+      slotVars: slotVars({ fixtureOverrides: { '.agent/wallet-fixture.json': source } }),
+      projectVars: projectVars(fixtures, walletPack),
+    });
+  for (const source of ['runtime/wallets/link.json', 'runtime/outside-dir/secret.json']) {
+    await assert.rejects(plan(source), { code: 'INVALID_FIXTURE_OVERRIDE' }, source);
+  }
+  assert.match((await plan('runtime/wallets/inside.json')).files[0].content, /"account":"slot-2"/);
+  // An absolute path is the operator's own choice of file, links included.
+  const absolute = await plan(path.join(fixtures, 'runtime', 'wallets', 'link.json'));
+  assert.equal(absolute.files[0].content, '{"secret":true}\n');
+});
+
+test('pool.schema.json accepts exactly the slot override maps the shared validators accept', () => {
+  const schema = JSON.parse(
+    readFileSync(
+      fileURLToPath(new URL('../../../schemas/pool.schema.json', import.meta.url)),
+      'utf8',
+    ),
+  );
+  const { fixture_overrides: overrides, vars } = schema.$defs.slot.properties;
+  // JSON Schema 2020 patterns are ECMA-262 regexes in unicode mode, as Ajv compiles them.
+  const matches = (rule: { pattern: string; minLength?: number }, value: string) =>
+    value.length >= (rule.minLength ?? 0) && new RegExp(rule.pattern, 'u').test(value);
+  const sources = [
+    'runtime/w.json',
+    '~/w.json',
+    '/abs/w.json',
+    '~',
+    '~bob/w.json',
+    '   ',
+    ' w',
+    '../w.json',
+    'a/../w.json',
+    'a/..',
+    'a..b/w.json',
+    'w\n.json',
+    '',
+    '\u007f',
+  ];
+  for (const source of sources) {
+    assert.equal(
+      matches(overrides.additionalProperties, source),
+      slotFixtureOverridesProblems({ '.agent/w.json': source }).length === 0,
+      `source ${JSON.stringify(source)}`,
+    );
+  }
+  const keys = [
+    '.agent/w.json',
+    '{{runtime_dir}}/w.json',
+    '/abs',
+    '~/x',
+    '~',
+    '../x',
+    'a/../x',
+    'a..b',
+    '  ',
+    '',
+    '\tx',
+  ];
+  for (const key of keys) {
+    assert.equal(
+      matches(overrides.propertyNames, key),
+      slotFixtureOverridesProblems({ [key]: 'w.json' }).length === 0,
+      `key ${JSON.stringify(key)}`,
+    );
+  }
+  const title = (name: string) =>
+    name.replace(/(^|_)([a-z])/g, (_, sep, c) => sep + c.toUpperCase());
+  const names = [...RESERVED_SLOT_VAR_NAMES].flatMap((name) => [
+    name,
+    name.toUpperCase(),
+    title(name),
+  ]);
+  for (const name of [
+    ...names,
+    'wallet_label',
+    'WALLET_LABEL',
+    'slot_ids',
+    '_x',
+    '9a',
+    'a-b',
+    '',
+  ]) {
+    assert.equal(
+      matches(vars.propertyNames, name),
+      slotTemplateVarsProblems({ [name]: 'x' }).length === 0,
+      `var name ${JSON.stringify(name)}`,
+    );
+  }
+  for (const value of ['plain', '', '{{slot_id}}', '{{}}', 'a{{b', '{{ open', 'x}}', 'a\nb']) {
+    assert.equal(
+      matches(vars.additionalProperties, value),
+      slotTemplateVarsProblems({ wallet_label: value }).length === 0,
+      `var value ${JSON.stringify(value)}`,
+    );
+  }
 });
