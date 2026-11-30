@@ -186,10 +186,42 @@ async function finishNativeHandoffSource(
   }
 }
 
+export async function clearNativeWorkerStopUnconfirmed(
+  runId: string,
+  context: AgentContext,
+): Promise<void> {
+  const run = ownedRun(runId);
+  const selected = run.agentContexts?.find((item) => item.id === context.id);
+  const resolved = resolveNativeContext(run, selected);
+  const current = resolved?.owner ?? selected;
+  const targetBinding = current?.nativeSession;
+  if (!current || !targetBinding?.stopUnconfirmedAt) return;
+  await upsertAgentContext(
+    runId,
+    current.role,
+    { id: current.id },
+    {
+      mirrorIf: (slot) => slot.current_run_id === runId,
+      resolvePatch: (latest) =>
+        latest?.nativeSession?.sessionId === targetBinding.sessionId &&
+        latest.nativeSession.leaseId === targetBinding.leaseId &&
+        latest.nativeSession.stopUnconfirmedAt
+          ? {
+              nativeSession: {
+                ...latest.nativeSession,
+                stopUnconfirmedAt: undefined,
+              },
+            }
+          : null,
+    },
+  );
+  await persistRunNow(ownedRun(runId), 'native worker stop confirmed');
+}
+
 export async function cancelNativeWorkerContext(
   runId: string,
   context: AgentContext,
-  options: { machineTransitionHeld?: boolean } = {},
+  options: { machineTransitionHeld?: boolean; keepStopUnconfirmedMarker?: boolean } = {},
 ): Promise<void> {
   const run = ownedRun(runId);
   const selected = run.agentContexts?.find((item) => item.id === context.id);
@@ -236,34 +268,9 @@ export async function cancelNativeWorkerContext(
     );
     await persistRunNow(ownedRun(runId), 'native worker stop handoff acknowledged');
   };
-  const clearStopUnconfirmed = async (targetBinding: NativeWorkerSessionBinding) => {
-    const latestRun = getRun(runId);
-    const latestCtx = latestRun?.agentContexts?.find((item) => item.id === context.id);
-    if (!latestCtx?.nativeSession?.stopUnconfirmedAt) return;
-    await upsertAgentContext(
-      runId,
-      context.role,
-      { id: context.id },
-      {
-        mirrorIf: (slot) => slot.current_run_id === runId,
-        resolvePatch: (latest) =>
-          latest?.nativeSession?.sessionId === targetBinding.sessionId &&
-          latest.nativeSession.leaseId === targetBinding.leaseId &&
-          latest.nativeSession.stopUnconfirmedAt
-            ? {
-                nativeSession: {
-                  ...latest.nativeSession,
-                  stopUnconfirmedAt: undefined,
-                },
-              }
-            : null,
-      },
-    );
-    await persistRunNow(ownedRun(runId), 'native worker stop confirmed');
-  };
   if (initialBinding.closedAt && !initialBinding.recovery) {
     await finishAndAcknowledgeSourceHandoff(initialBinding);
-    await clearStopUnconfirmed(initialBinding);
+    if (!options.keepStopUnconfirmedMarker) await clearNativeWorkerStopUnconfirmed(runId, context);
     return;
   }
   let binding: NativeWorkerSessionBinding = initialBinding;
@@ -380,7 +387,7 @@ export async function cancelNativeWorkerContext(
   );
   await persistRunNow(ownedRun(runId), 'native worker stop');
   await finishAndAcknowledgeSourceHandoff(binding);
-  await clearStopUnconfirmed(binding);
+  if (!options.keepStopUnconfirmedMarker) await clearNativeWorkerStopUnconfirmed(runId, context);
 }
 
 export async function cancelNativeRunWorkers(

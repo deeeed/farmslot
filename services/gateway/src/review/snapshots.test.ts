@@ -687,4 +687,27 @@ test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error 
     true,
     'readPersistedReviewSnapshot NodeRpcTimeoutError must classify as recoverable read-only error',
   );
+
+  // NodeLinkFailure OUTCOME_UNKNOWN on read-only persisted snapshot read also wraps into
+  // ReviewSnapshotUnavailableError so read-only snapshot recovery holds instead of failing.
+  let persistedOutcomeUnknownError: unknown;
+  await assert.rejects(
+    readPersistedReviewSnapshot(makeVars(), 'tasks/review', 1, null, async () => {
+      throw new NodeLinkFailure('OUTCOME_UNKNOWN', 'Outcome unknown during cat');
+    }),
+    (error: unknown) => {
+      persistedOutcomeUnknownError = error;
+      return (
+        error instanceof ReviewSnapshotUnavailableError &&
+        error.missingReason === 'slot-exec-error' &&
+        error.cause instanceof NodeLinkFailure &&
+        error.cause.code === 'OUTCOME_UNKNOWN'
+      );
+    },
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(persistedOutcomeUnknownError),
+    true,
+    'readPersistedReviewSnapshot OUTCOME_UNKNOWN must classify as recoverable read-only error',
+  );
 });

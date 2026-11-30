@@ -1077,6 +1077,94 @@ test('replaying review after an unconfirmed reviewer stop requires stop confirma
       ?.nativeSession?.stopUnconfirmedAt,
     undefined,
   );
+
+  // 9. Crash-convergence + last-round budget: if the prior reviewer holds the last available
+  // review round (`pending`) and has `stopUnconfirmedAt` (including after a crash where
+  // `closedAt` was persisted before round settlement), `run.resolveDecision` reconciles the
+  // stop and settles the round BEFORE checking `assertReviewRoundAvailable`.
+  const { runResolveDecision } = await import('../methods/run.js');
+  const lastRoundRun = store.createRun(
+    {
+      project: 'farmslot-farm',
+      ticketOrPr: 'PROJ-903',
+      flowType: 'dev',
+      transport: 'native',
+    },
+    { nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const lastRoundCtx = {
+    ...gateUnconfirmedCtx,
+    id: 'review-last-round-stop-unconfirmed',
+    runId: lastRoundRun.id,
+    reviewId: 'rev-last-round',
+    reviewLoopNumber: 5,
+    nativeSession: {
+      ...gateUnconfirmedCtx.nativeSession,
+      sessionId: 'rev-session-last-round',
+      leaseId: 'rev-lease-last-round',
+      closedAt: new Date().toISOString(),
+      stopUnconfirmedAt: new Date().toISOString(),
+    },
+  };
+  const lastRoundId = reviewContextRoundId(lastRoundCtx)!;
+  const { settleReviewRoundNoVerdict } = await import('../review/review-round-budget.js');
+  store.updateRun(lastRoundRun.id, {
+    status: 'human-gating',
+    slotId,
+    taskFile,
+    engineState: {
+      generation: 1,
+      publishGate: { reviews: [] },
+    },
+    decisions: [
+      {
+        id: 'dec-last-round-gate',
+        type: 'engine_human_gate',
+        title: 'Ready gate',
+        description: 'Review or approve',
+        createdAt: new Date().toISOString(),
+        actions: [{ id: 'request-review', label: 'Request review', style: 'primary' }],
+      },
+    ],
+    agentContexts: [lastRoundCtx],
+  });
+  await updateSlotStatus(slotId, { current_run_id: lastRoundRun.id });
+  for (let i = 1; i <= 4; i += 1) {
+    await admitReviewRound(lastRoundRun.id, `prior-round-${i}`);
+    await settleReviewRoundNoVerdict(lastRoundRun.id, `prior-round-${i}`, 'prior settled round');
+  }
+  await admitReviewRound(lastRoundRun.id, lastRoundId);
+  const resolved = await runResolveDecision(
+    {
+      runId: lastRoundRun.id,
+      decisionId: 'dec-last-round-gate',
+      actionId: 'request-review',
+      selectionData: {
+        reviewRequest: { runner: 'codex', model: 'gpt-6.2-sol', effort: 'high', mode: 'cold' },
+      },
+    },
+    () => {},
+    { resumeRun: async () => undefined },
+  );
+  assert.ok(
+    resolved.run.decisions.find((d) => d.id === 'dec-last-round-gate')?.resolvedAt,
+    'runResolveDecision must resolve the request-review decision after reconciling the stop',
+  );
+  assert.equal(
+    store.getRun(lastRoundRun.id)?.reviewRoundSettlements?.[lastRoundId]?.reason,
+    'unconfirmed reviewer stop reconciled before publication review launch',
+    'resolveDecision must settle the pending round before checking budget',
+  );
+  assert.notEqual(
+    store.getRun(lastRoundRun.id)?.reviewRoundSettlements?.[lastRoundId]?.kind,
+    'pending',
+  );
+  assert.equal(
+    store.getRun(lastRoundRun.id)?.agentContexts?.find((c) => c.id === lastRoundCtx.id)
+      ?.nativeSession?.stopUnconfirmedAt,
+    undefined,
+    'stopUnconfirmedAt must clear only after round settlement succeeds',
+  );
 });
 
 test('slotWriteFiles preserves admitted: false on pre-send offline waitForNode refusal and strips it after partial batch dispatch', async () => {

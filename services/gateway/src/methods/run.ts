@@ -2438,6 +2438,8 @@ export async function resolveRunDecision(
   if (decision.type === 'engine_human_gate' && isHumanGateReviewRequestAction(params.actionId)) {
     const reviewRequest = params.selectionData?.reviewRequest;
     assertReviewRequestPayload(reviewRequest, { maxRows: 5 });
+    const { reconcileUnconfirmedReviewStops } = await import('../run-engine/ready-gate.js');
+    await reconcileUnconfirmedReviewStops(params.runId);
     await assertReviewRoundAvailable(getRun(params.runId)!);
     const history = reviewSequenceFromRequest(reviewRequest).some((row) => row.mode === 'warm')
       ? await getAllRunsWithArchived()

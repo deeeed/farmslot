@@ -2104,6 +2104,76 @@ async function replayRunStep(
     assertReplayOwnsRun(params.runId, ownedGeneration, startedFromDone);
     assertNativeReplayCurrent();
 
+    // Reconcile any unconfirmed reviewer stop BEFORE slot release or fresh-dispatch worker
+    // restart so a warm handoff destination lease is cancelled before stored-order cleanup
+    // can touch an older source lease.
+    const reviewStepIdx = existing.steps.findIndex((candidate) => candidate.name === PS.REVIEW);
+    if (
+      reviewStepIdx >= 0 &&
+      targetIdx >= 0 &&
+      targetIdx <= reviewStepIdx &&
+      existing.steps[reviewStepIdx]?.outputs?.nativeWorkerOperationUncertain === 'stop'
+    ) {
+      const { cancelNativeWorkerContext, clearNativeWorkerStopUnconfirmed } =
+        await import('../../runners/native/worker.js');
+      const { reviewContextRoundId, settleReviewRoundNoVerdict } =
+        await import('../../review/review-round-budget.js');
+      const reviewStepOutputs = existing.steps[reviewStepIdx]?.outputs;
+      const targetContextId =
+        typeof reviewStepOutputs?.nativeWorkerOperationUncertainContextId === 'string'
+          ? reviewStepOutputs.nativeWorkerOperationUncertainContextId
+          : undefined;
+      const targetLeaseId =
+        typeof reviewStepOutputs?.nativeWorkerOperationUncertainLeaseId === 'string'
+          ? reviewStepOutputs.nativeWorkerOperationUncertainLeaseId
+          : undefined;
+      const allReviewContexts = (getRun(params.runId)?.agentContexts ?? []).filter(
+        (ctx) => ctx.role === 'review',
+      );
+      const reviewContexts = targetContextId
+        ? allReviewContexts.filter(
+            (ctx) =>
+              ctx.id === targetContextId &&
+              (!targetLeaseId || ctx.nativeSession?.leaseId === targetLeaseId),
+          )
+        : // Pre-upgrade holds without a persisted target context: reconcile newest binding first
+          // so a warm handoff destination is cancelled before any older source lease.
+          [...allReviewContexts].reverse();
+      for (const reviewCtx of reviewContexts) {
+        if (
+          reviewCtx.nativeSession &&
+          !reviewCtx.nativeSession.releasedAt &&
+          (!reviewCtx.nativeSession.closedAt ||
+            reviewCtx.nativeSession.recovery ||
+            (reviewCtx.nativeSession.handoffFrom &&
+              !reviewCtx.nativeSession.handoffCompletedAt &&
+              !reviewCtx.nativeSession.handoffSourceReleasedAt))
+        ) {
+          await cancelNativeWorkerContext(params.runId, reviewCtx, {
+            machineTransitionHeld,
+            keepStopUnconfirmedMarker: true,
+          });
+          assertNativeReplayCurrent();
+        }
+        // Settle any still-pending round receipt even if closedAt was already persisted
+        // before a crash between cancelNativeWorkerContext and settleReviewRoundNoVerdict.
+        const roundId = reviewContextRoundId(reviewCtx);
+        if (
+          roundId &&
+          getRun(params.runId)?.reviewRoundSettlements?.[roundId]?.kind === 'pending'
+        ) {
+          await settleReviewRoundNoVerdict(
+            params.runId,
+            roundId,
+            'reviewer process stop confirmed on replay',
+          );
+        }
+        if (reviewCtx.nativeSession?.stopUnconfirmedAt) {
+          await clearNativeWorkerStopUnconfirmed(params.runId, reviewCtx);
+        }
+      }
+    }
+
     // Release the claim whatever the run's status: once the run stops naming
     // this slot, nothing else frees it.
     if (reselectsSlot && existing.slotId) {
@@ -2138,65 +2208,6 @@ async function replayRunStep(
       }
     }
 
-    const reviewStepIdx = existing.steps.findIndex((candidate) => candidate.name === PS.REVIEW);
-    if (
-      reviewStepIdx >= 0 &&
-      targetIdx >= 0 &&
-      targetIdx <= reviewStepIdx &&
-      existing.steps[reviewStepIdx]?.outputs?.nativeWorkerOperationUncertain === 'stop'
-    ) {
-      const { cancelNativeWorkerContext } = await import('../../runners/native/worker.js');
-      const { reviewContextRoundId, settleReviewRoundNoVerdict } =
-        await import('../../review/review-round-budget.js');
-      const reviewStepOutputs = existing.steps[reviewStepIdx]?.outputs;
-      const targetContextId =
-        typeof reviewStepOutputs?.nativeWorkerOperationUncertainContextId === 'string'
-          ? reviewStepOutputs.nativeWorkerOperationUncertainContextId
-          : undefined;
-      const targetLeaseId =
-        typeof reviewStepOutputs?.nativeWorkerOperationUncertainLeaseId === 'string'
-          ? reviewStepOutputs.nativeWorkerOperationUncertainLeaseId
-          : undefined;
-      const allReviewContexts = (getRun(params.runId)?.agentContexts ?? []).filter(
-        (ctx) => ctx.role === 'review',
-      );
-      const reviewContexts = targetContextId
-        ? allReviewContexts.filter(
-            (ctx) =>
-              ctx.id === targetContextId &&
-              (!targetLeaseId || ctx.nativeSession?.leaseId === targetLeaseId),
-          )
-        : // Pre-upgrade holds without a persisted target context: reconcile newest binding first
-          // so a warm handoff destination is cancelled before any older source lease.
-          [...allReviewContexts].reverse();
-      for (const reviewCtx of reviewContexts) {
-        if (
-          reviewCtx.nativeSession &&
-          !reviewCtx.nativeSession.releasedAt &&
-          (!reviewCtx.nativeSession.closedAt ||
-            reviewCtx.nativeSession.recovery ||
-            (reviewCtx.nativeSession.handoffFrom &&
-              !reviewCtx.nativeSession.handoffCompletedAt &&
-              !reviewCtx.nativeSession.handoffSourceReleasedAt))
-        ) {
-          await cancelNativeWorkerContext(params.runId, reviewCtx, { machineTransitionHeld });
-          assertNativeReplayCurrent();
-        }
-        // Settle any still-pending round receipt even if closedAt was already persisted
-        // before a crash between cancelNativeWorkerContext and settleReviewRoundNoVerdict.
-        const roundId = reviewContextRoundId(reviewCtx);
-        if (
-          roundId &&
-          getRun(params.runId)?.reviewRoundSettlements?.[roundId]?.kind === 'pending'
-        ) {
-          await settleReviewRoundNoVerdict(
-            params.runId,
-            roundId,
-            'reviewer process stop confirmed on replay',
-          );
-        }
-      }
-    }
     if (nativeFreshRestart) {
       const { restartNativeWorkerContexts } =
         await import('../../runners/native/worker-restart.js');
