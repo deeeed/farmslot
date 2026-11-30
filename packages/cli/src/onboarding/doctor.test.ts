@@ -190,7 +190,7 @@ test('doctor reports the gateway service health', async (t) => {
   assert.equal((await serviceCheck()).hint, 'run: farmslot gateway logs');
   launchd.host.healthy = healthy;
   await service.stop();
-  launchd.foreign.set(7796, 999);
+  launchd.foreign.set(7796, { pid: 999, address: '*' });
   assert.equal((await serviceCheck()).detail, 'installed but not running');
   assert.equal((await serviceCheck()).hint, 'run: farmslot gateway start');
 });

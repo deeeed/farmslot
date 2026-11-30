@@ -1,6 +1,6 @@
 import type { Command } from 'commander';
 
-import type { RunListResult } from '@farmslot/protocol';
+import type { FleetStatusResult } from '@farmslot/protocol';
 
 import { bold, dim, green, red } from '../colors.js';
 import { GatewayClient, GatewayConnectionError, GatewayRpcError } from '../gateway-client.js';
@@ -14,10 +14,12 @@ import { OutputContext } from '../output.js';
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
- * Active runs on the local gateway serving `port`, read with a stored profile for it, or null
- * when no profile reaches it or the gateway does not answer (the node redeploy then waits).
+ * Slots of `machine` holding a run on the local gateway serving `port`, from its fleet snapshot
+ * (bounded by the fleet's slots), read with a stored profile for that gateway. Null when no
+ * profile reaches it, the gateway does not answer, or its snapshot is stale: the node redeploy
+ * then waits.
  */
-async function localActiveRuns(port: number): Promise<number | null> {
+async function localBusySlots(port: number, machine: string): Promise<number | null> {
   const profiles = loadProfiles();
   for (const [name, profile] of Object.entries(profiles.gateways)) {
     if (!URL.canParse(profile.url)) continue;
@@ -27,10 +29,11 @@ async function localActiveRuns(port: number): Promise<number | null> {
     if (!credential) continue;
     const client = new GatewayClient({ url: profile.url, timeout: 10_000, credential });
     try {
-      const listed = await client.call<RunListResult>('run.list', { active: true, limit: 1 });
-      return listed.totalCount;
+      const { fleet } = await client.call<FleetStatusResult>('fleet.status', {});
+      if (fleet.stale) return null;
+      return fleet.slots.filter((slot) => slot.machine === machine && slot.currentRunId).length;
     } catch (error) {
-      // Unreachable or refused: the count is unknown, which defers the redeploy.
+      // Unreachable or refused: the slots are unknown, which defers the redeploy.
       if (error instanceof GatewayConnectionError || error instanceof GatewayRpcError) return null;
       throw error;
     }
@@ -66,7 +69,7 @@ export function registerUpdateCommand(program: Command): void {
             childOutputToStderr: output.json,
           },
           systemServiceHost(),
-          localActiveRuns,
+          localBusySlots,
         );
 
         // Every onboarding command ends with doctor.

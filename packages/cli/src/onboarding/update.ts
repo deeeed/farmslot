@@ -6,7 +6,7 @@
 // the Command Center UI and restarts a running gateway service so the prod
 // runtime never serves stale code. Ends with doctor (command side).
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -60,7 +60,9 @@ export const CLI_DEPENDENCY_BUILD_ARGS = [
 export const PROD_RUNTIME_PACKAGES = ['@farmslot/gateway', '@farmslot/node'] as const;
 // The Command Center the gateway serves on its own port (apps/command-center/ui/dist).
 export const UI_BUILD_ARGS = ['workspace', '@farmslot/command-center-ui', 'build'] as const;
-const NODE_SERVICE_LABELS = ['com.farmslot.node', 'com.farmslot.node.dev'] as const;
+/** A node LaunchAgent deploy-node.sh installs: the legacy labels and Layout 2's com.farmslot.node.<identity>. */
+const NODE_SERVICE_PLIST = /^com\.farmslot\.node(\.[A-Za-z0-9_-]+)?\.plist$/;
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const GATEWAY_INSTANCES: GatewayInstance[] = ['prod', 'dev'];
 
 export interface UpdateProgress {
@@ -108,6 +110,16 @@ export interface ProdRuntimeResult {
   pending: string[];
 }
 
+function capture(cmd: string, args: string[], cwd: string, env: Record<string, string>): string {
+  const result = spawnSync(cmd, args, { cwd, env: { ...process.env, ...env }, encoding: 'utf8' });
+  if (result.error) throw new AddError(`${cmd} failed to start: ${result.error.message}`);
+  if (result.status !== 0)
+    throw new AddError(
+      `${cmd} ${args.join(' ')} exited ${result.status} (cwd ${cwd}): ${result.stderr.trim()}`,
+    );
+  return result.stdout;
+}
+
 export interface UpdateResult extends ProdRuntimeResult {
   branch: string;
   commit: string;
@@ -117,12 +129,17 @@ export interface UpdateResult extends ProdRuntimeResult {
 
 export interface ProdRuntimeDeps {
   run: (cmd: string, args: string[], cwd: string, env?: Record<string, string>) => void;
+  /** Run a command and return its stdout (deploy-node.sh --dry-run). */
+  capture: (cmd: string, args: string[], cwd: string, env?: Record<string, string>) => string;
   host: ServiceHost;
   home: string;
   /** This machine's name, as deploy-node.sh takes it for a local deploy (`hostname -s`). */
   machine: string;
-  /** Active runs on the gateway serving `port`, or null when that cannot be read. */
-  activeRuns: (port: number) => Promise<number | null>;
+  /**
+   * Slots of `machine` holding a run on the gateway serving `port`, or null when that cannot be
+   * read. Bounded by the machine's slots, not by run history.
+   */
+  busySlots: (port: number, machine: string) => Promise<number | null>;
 }
 
 const samePath = (a: string, b: string): boolean => {
@@ -134,9 +151,10 @@ const samePath = (a: string, b: string): boolean => {
  * Rebuild the compiled gateway/node and the Command Center UI from the updated clone, then put
  * this checkout's running services onto them. A gateway service is restarted (it recovers active
  * runs on boot) only when its installed definition runs this clone with this Farmslot home. A
- * node service runs a deployed copy: when it serves one of those gateways it is redeployed by
- * deploy-node.sh, keeping its gateway URL, unless runs are active (or their count is unknown),
- * which defers it.
+ * node service runs a deployed copy; it is redeployed by deploy-node.sh only when its installed
+ * gateway URL is a loopback ws:// endpoint of one of those gateways, deploy-node's own dry run
+ * would write back exactly its label and URL, and no slot of its machine holds a run. Anything
+ * else is reported (unsupported, or deferred while runs hold slots) and left untouched.
  */
 export async function refreshProdRuntime(
   clone: string,
@@ -169,35 +187,61 @@ export async function refreshProdRuntime(
     result.restarted.push(service.label);
     progress.step(`${service.label} restarted`, `:${installed.port}`);
   }
-  for (const label of NODE_SERVICE_LABELS) {
+  const agents = existsSync(deps.host.launchAgentsDir)
+    ? readdirSync(deps.host.launchAgentsDir)
+    : [];
+  for (const file of agents.filter((name) => NODE_SERVICE_PLIST.test(name)).sort()) {
+    const label = file.slice(0, -'.plist'.length);
     if (deps.host.launchctl(['print', `gui/${deps.host.uid}/${label}`]).status !== 0) continue;
-    const plist = join(deps.host.launchAgentsDir, `${label}.plist`);
-    const url = existsSync(plist)
-      ? plistString(readFileSync(plist, 'utf8'), 'GATEWAY_URL')
-      : undefined;
-    const gateway = url ? new URL(url) : null;
-    const port = gateway ? Number(gateway.port) : NaN;
-    if (!gateway || !servedPorts.includes(port)) {
-      progress.info(
-        `${label} serves ${url ?? 'an unknown gateway'}, not one this update restarted`,
+    const note = (line: string) => {
+      result.pending.push(`${label} ${line}`);
+      progress.info(`${label} ${line}`);
+    };
+    const definition = readFileSync(join(deps.host.launchAgentsDir, file), 'utf8');
+    const url = plistString(definition, 'GATEWAY_URL');
+    const nodeHome = plistString(definition, 'FARMSLOT_HOME');
+    const machine = plistString(definition, 'MACHINE_NAME');
+    if (!url || !URL.canParse(url) || !nodeHome || !machine) {
+      note('not redeployed: its definition has no GATEWAY_URL, FARMSLOT_HOME or MACHINE_NAME');
+      continue;
+    }
+    const endpoint = new URL(url);
+    const port = Number(endpoint.port);
+    // Only an endpoint that is unambiguously this machine's gateway is ours to touch.
+    if (!LOOPBACK_HOSTS.has(endpoint.hostname) || !servedPorts.includes(port)) {
+      progress.info(`${label} dials ${url}, not a gateway this update restarted`);
+      continue;
+    }
+    if (machine !== deps.machine) {
+      note(`not redeployed: it runs as ${machine}, not this machine (${deps.machine})`);
+      continue;
+    }
+    const args = [
+      join(clone, 'scripts', 'deploy-node.sh'),
+      machine,
+      endpoint.hostname,
+      '--home',
+      nodeHome,
+    ];
+    const env = { GATEWAY_PORT: String(port) };
+    const dry = deps.capture('bash', [...args, '--dry-run'], clone, env);
+    const wouldDial = /\sgateway=(\S+)/.exec(dry)?.[1];
+    const wouldLabel = /^PLIST_NAME='([^']*)'$/m.exec(dry)?.[1];
+    if (wouldDial !== url || wouldLabel !== label) {
+      note(
+        `not redeployed: deploy-node.sh would write ${wouldLabel ?? 'an unknown label'} dialing ${wouldDial ?? 'an unknown URL'}, not its installed ${label} dialing ${url}`,
       );
       continue;
     }
-    const instanceArgs = label.endsWith('.dev') ? ['--instance', 'dev'] : [];
-    const deploy = `GATEWAY_PORT=${port} bash scripts/deploy-node.sh ${deps.machine} ${gateway.hostname}${instanceArgs.length ? ' --instance dev' : ''}`;
-    const active = await deps.activeRuns(port);
-    if (active !== 0) {
-      const note = `${label} redeploy deferred: ${active === null ? 'active runs on :' + port + ' could not be read' : `${active} active run(s) on :${port}`}; apply it when they settle with: ${deploy}`;
-      result.pending.push(note);
-      progress.info(note);
+    const command = `GATEWAY_PORT=${port} bash scripts/deploy-node.sh ${machine} ${endpoint.hostname} --home ${nodeHome}`;
+    const busy = await deps.busySlots(port, machine);
+    if (busy !== 0) {
+      note(
+        `redeploy deferred: ${busy === null ? `the slots of ${machine} on :${port} could not be read` : `${busy} slot(s) of ${machine} hold a run`}; apply it when they settle with: ${command}`,
+      );
       continue;
     }
-    deps.run(
-      'bash',
-      [join(clone, 'scripts', 'deploy-node.sh'), deps.machine, gateway.hostname, ...instanceArgs],
-      clone,
-      { GATEWAY_PORT: String(port) },
-    );
+    deps.run('bash', args, clone, env);
     result.restarted.push(label);
     progress.step(`${label} redeployed`, url);
   }
@@ -208,7 +252,7 @@ export async function farmslotUpdate(
   ws: Workspace,
   progress: UpdateProgress,
   host: ServiceHost = systemServiceHost(),
-  activeRuns: ProdRuntimeDeps['activeRuns'] = async () => null,
+  busySlots: ProdRuntimeDeps['busySlots'] = async () => null,
 ): Promise<UpdateResult> {
   const state = readState(ws);
   if (!state) {
@@ -375,10 +419,11 @@ export async function farmslotUpdate(
     clone,
     {
       run: (cmd, args, cwd, env = {}) => sh(cmd, args, cwd, env, stdio),
+      capture: (cmd, args, cwd, env = {}) => capture(cmd, args, cwd, env),
       host,
       home: farmslotHome(),
       machine: hostname().split('.')[0],
-      activeRuns,
+      busySlots,
     },
     progress,
   );

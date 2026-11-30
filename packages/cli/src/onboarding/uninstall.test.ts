@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -334,6 +335,48 @@ test('uninstall unloads the gateway LaunchAgent of its own clone before removing
   assert.equal(launchd.jobs.get('com.farmslot.gateway.dev')?.loaded, true);
   assert.ok(existsSync(join(launchd.host.launchAgentsDir, 'com.farmslot.gateway.dev.plist')));
   assert.ok(!existsSync(own), 'clone removed');
+});
+
+test('uninstall removes nothing while its own gateway service cannot be unloaded', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-uninstall-held-'));
+  const homeDir = join(tmpdir(), `fs-home-held-${root.slice(-8)}`);
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(homeDir, { recursive: true, force: true });
+  });
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(root, 'state.json'), '{}');
+  const built = fixtureCheckout(t);
+  built.build('gateway');
+  const own = join(root, 'farmslot');
+  cpSync(built.root, own, { recursive: true });
+  const launchd = fakeLaunchd(t);
+  const service = new GatewayService(launchd.host, 'prod', homeDir);
+  await service.install({
+    instance: 'prod',
+    root: own,
+    home: homeDir,
+    port: 7777,
+    host: '0.0.0.0',
+    nodeBinary: process.execPath,
+  });
+  launchd.bootoutRefusals = 1;
+  const steps: string[] = [];
+  const plan = buildUninstallPlan(workspaceAt(root), baseState({ home_dir: homeDir }), {
+    history: 'keep',
+    home: 'delete',
+    dryRun: false,
+  });
+  const result = await executeUninstallPlan(plan, { step: (s) => steps.push(s) }, launchd.host);
+  assert.ok(
+    steps.some((s) => /could not be unloaded: launchctl bootout .*nothing was removed/.test(s)),
+  );
+  assert.deepEqual(
+    result.leftovers.map((left) => left.path),
+    [plan.workspaceRoot, plan.homeDir],
+  );
+  assert.ok(existsSync(own) && existsSync(homeDir) && existsSync(join(root, 'state.json')));
+  assert.equal(launchd.jobs.get('com.farmslot.gateway')?.loaded, true);
 });
 
 /** A workspace whose gateway kept one run record and one task folder inside the clone. */

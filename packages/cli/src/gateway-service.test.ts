@@ -8,6 +8,7 @@ import {
   type GatewayServiceConfig,
   GatewayServiceError,
   parseGatewayPlist,
+  parseLsofListeners,
   renderGatewayPlist,
 } from './gateway-service.js';
 import { type FakeLaunchd, fakeLaunchd } from './gateway-service.test-support.js';
@@ -75,7 +76,7 @@ test('install refuses a missing or stale compiled gateway and a port another pro
   checkout.write('services/gateway/src/index.ts', 'export const edited = true;\n');
   await assert.rejects(service.install(config(checkout.root, home)), /stale/);
   checkout.build('gateway');
-  launchd.foreign.set(7777, 999);
+  launchd.foreign.set(7777, { pid: 999, address: '*' });
   await assert.rejects(
     service.install(config(checkout.root, home)),
     /port :7777 is held by pid 999, which com\.farmslot\.gateway does not run; nothing was installed/,
@@ -88,7 +89,7 @@ test('reinstall onto a port another process holds keeps the running installation
   const { checkout, launchd, home, service } = setup(t);
   await service.install(config(checkout.root, home, 7777));
   const before = readFileSync(service.plist, 'utf8');
-  launchd.foreign.set(7800, 999);
+  launchd.foreign.set(7800, { pid: 999, address: '*' });
   launchd.calls.length = 0;
   await assert.rejects(
     service.install(config(checkout.root, home, 7800)),
@@ -120,12 +121,81 @@ test('a gateway bound to a LAN address is probed on that address', async (t) => 
   assert.equal(await service.notServing(service.definition()!), null);
 });
 
+test('a bind the checkout .env overrides is probed where the job really listens', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
+  // The plist says wildcard; the gateway's .env binds it to a LAN address.
+  launchd.effectiveBind.set('com.farmslot.gateway', '192.168.1.5');
+  const status = await service.install(config(checkout.root, home, 7777, '0.0.0.0'));
+  assert.equal(status.pid, 4242);
+  assert.equal(await service.notServing(service.definition()!), null);
+});
+
+test('another process answering on a different address of the port is not the service', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
+  launchd.effectiveBind.set('com.farmslot.gateway', '192.168.1.5');
+  await service.install(config(checkout.root, home, 7777, '0.0.0.0'));
+  // The job's own socket stops answering while a foreign one on 127.0.0.1:7777 still does.
+  launchd.foreign.set(7777, { pid: 999, address: '127.0.0.1' });
+  launchd.silent.add(4242);
+  assert.equal(
+    await service.notServing(service.definition()!),
+    'pid 4242 does not answer /health on 192.168.1.5:7777',
+  );
+});
+
+test('a failed replacement leaves a stopped installation stopped', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
+  await service.install(config(checkout.root, home, 7777));
+  await service.stop();
+  const before = readFileSync(service.plist, 'utf8');
+  launchd.crashing.add('com.farmslot.gateway');
+  await assert.rejects(
+    service.install(config(checkout.root, home, 7778)),
+    /did not start: launchd has no running com\.farmslot\.gateway process.*the previous definition is restored, stopped as it was/,
+  );
+  assert.equal(readFileSync(service.plist, 'utf8'), before);
+  assert.equal(service.status().loaded, false);
+  assert.equal(existsSync(`${service.plist}.previous`), false);
+});
+
+test('a replacement that cannot be stopped keeps the previous definition and the first error', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
+  await service.install(config(checkout.root, home, 7777));
+  const before = readFileSync(service.plist, 'utf8');
+  // The replacement never serves, and its cleanup bootout is refused.
+  launchd.silent.add(4243);
+  const healthy = launchd.host.healthy;
+  launchd.host.healthy = async (address, port) => {
+    launchd.bootoutRefusals = 1;
+    return healthy(address, port);
+  };
+  await assert.rejects(
+    service.install(config(checkout.root, home, 7777, '127.0.0.1')),
+    new RegExp(
+      `did not start: pid 4243 does not answer /health on 127\\.0\\.0\\.1:7777.*stopping the failed replacement also failed: launchctl bootout .* failed \\(exit 5\\).*the previous definition is kept at ${service.plist.replace(/[.]/g, '\\.')}\\.previous`,
+    ),
+  );
+  assert.equal(readFileSync(`${service.plist}.previous`, 'utf8'), before);
+});
+
+test('lsof listener output is read per process and address', () => {
+  assert.deepEqual(
+    parseLsofListeners('p4242\nf12\nn*:7777\nf13\nn[::1]:7777\np999\nf4\nn192.168.1.5:7777\n'),
+    [
+      { pid: 4242, address: '*' },
+      { pid: 4242, address: '::1' },
+      { pid: 999, address: '192.168.1.5' },
+    ],
+  );
+  assert.deepEqual(parseLsofListeners(''), []);
+});
+
 test('start does not accept a /health answer from a process launchd does not run', async (t) => {
   const { checkout, launchd, home, service } = setup(t);
   await service.install(config(checkout.root, home));
   await service.stop();
   launchd.crashing.add('com.farmslot.gateway');
-  launchd.foreign.set(7777, 999);
+  launchd.foreign.set(7777, { pid: 999, address: '*' });
   await assert.rejects(
     service.start(0),
     /did not start: launchd has no running com\.farmslot\.gateway process/,

@@ -4,13 +4,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import {
-  BUILD_HASH_FILE,
-  buildOrder,
-  distMatches,
-  inputHash,
-  workspacePackages,
-} from '../../../scripts/build-dist-atomic.mjs';
+import { staleDists, workspacePackages } from '../../../scripts/build-dist-atomic.mjs';
 
 export type ProdService = 'gateway' | 'node';
 export type BuildState = 'current' | 'stale' | 'missing';
@@ -36,28 +30,14 @@ export const sourceEntryPath = (root: string, service: ProdService): string =>
   join(root, 'services', service, 'src', 'index.ts');
 
 /**
- * Whether a service's dist/ is present and built from the checkout's current sources: its build
- * receipt (dist/.build-hash, written by build-dist-atomic and by the package's own build script)
- * matches its inputs, which include every workspace package it builds against. Each of those
- * packages has a dist/; one that records a receipt must match it too (packages whose own build
- * script records none are judged by presence).
+ * Whether a service's dist/ is present and built from the checkout's current sources: its own
+ * build receipt (dist/.build-hash, written by build-dist-atomic and by the package's own build
+ * script) and that of every workspace package it builds against match their current inputs. A
+ * dependency dist/ without a receipt cannot show which sources it came from, so it is stale.
  */
 export function serviceBuildState(root: string, service: ProdService): BuildState {
   if (!existsSync(compiledEntryPath(root, service))) return 'missing';
-  const byName = workspacePackages(root);
-  const memo = new Map<string, string>();
-  for (const name of buildOrder([SERVICE_PACKAGES[service]], byName)) {
-    const dir = byName.get(name)?.dir;
-    if (!dir) return 'stale';
-    const receipt = existsSync(join(dir, 'dist', BUILD_HASH_FILE));
-    const own = name === SERVICE_PACKAGES[service];
-    if (
-      !existsSync(join(dir, 'dist')) ||
-      ((own || receipt) && !distMatches(dir, inputHash(root, name, byName, memo)))
-    )
-      return 'stale';
-  }
-  return 'current';
+  return staleDists(root, [SERVICE_PACKAGES[service]]).length > 0 ? 'stale' : 'current';
 }
 
 /**

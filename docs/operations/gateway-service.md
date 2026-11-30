@@ -38,8 +38,10 @@ matches their sources, and swaps each new `dist/` into place in one rename, so a
 never sees it missing. `dist/` mirrors `src/` path for path. A package's own build
 (`yarn workspace @farmslot/gateway build`) writes `dist/` in place and ends with
 `scripts/finish-dist-build.mjs`, which records the same `dist/.build-hash` receipt. `farmslot up`,
-`doctor` and `gateway install` treat a build as current only when its receipt matches its sources
-and those of the packages it builds against. `farmslot update` runs both builds.
+`doctor` and `gateway install` treat a build as current only when its receipt, and the receipt of
+every workspace package it builds against, matches the current sources. A dependency built
+without a receipt keeps the service stale (the finish step warns); `build-dist-atomic` records
+receipts for the whole chain. `farmslot update` runs both builds.
 
 ## Service commands (macOS)
 
@@ -55,17 +57,24 @@ and those of the packages it builds against. `farmslot update` runs both builds.
 `--instance dev` selects `com.farmslot.gateway.dev`, beside the node's `com.farmslot.node.dev`.
 The installed plist records what runs: the checkout, Farmslot home, port, bind address and log.
 `start`, `stop`, `restart`, `logs` and `doctor` read them from it. The service counts as up only
-when launchd's process for the label holds that port and answers `/health` on that bind.
+when launchd's process for the label listens on that port and answers `/health` on an address that
+process itself is bound to (the checkout `.env` can change the bind the plist names).
 
 `install` refuses a stale or missing compiled gateway, and a port another process holds; a
-running installation is then left unchanged. A replacement that does not start is rolled back to
-the previous definition.
+running installation is then left unchanged. The previous definition is kept at
+`<plist>.previous` until the replacement serves. A replacement that does not serve is stopped and
+the previous definition put back, started again only if it was running. If the failed replacement
+cannot be stopped, the error says so and the previous definition stays at `<plist>.previous`.
 
 `farmslot update` restarts a gateway service only when its plist runs the updated checkout with
-the same Farmslot home. A node service runs a deployed copy: when it dials one of those gateways,
-`update` redeploys it with `scripts/deploy-node.sh`, keeping its gateway URL. While that gateway
-has active runs, or their count cannot be read, the redeploy is deferred and `update` prints the
-command to run later. Uninstalling a workspace unloads the gateway services installed from it.
+the same Farmslot home. A node service runs a deployed copy. `update` redeploys it with
+`scripts/deploy-node.sh --home <its home>` only when its installed `GATEWAY_URL` is a loopback
+`ws://` endpoint of a gateway it restarted and deploy-node's own `--dry-run` would write back
+exactly its label and URL. While a slot of its machine holds a run, or the slots cannot be read,
+the redeploy is deferred and `update` prints the command to run later; a definition deploy-node
+would rewrite (a `wss://` URL, another label) is reported and left alone. Uninstalling a
+workspace unloads the gateway services installed from it, and removes nothing when one cannot be
+unloaded.
 
 ## Without the service
 

@@ -39,8 +39,8 @@ export interface ServiceHost {
   launchctl(args: string[]): LaunchctlResult;
   /** Whether GET /health on address:port answers 200. */
   healthy(address: string, port: number): Promise<boolean>;
-  /** The pids listening on the TCP port, on any local address. */
-  listenerPids(port: number): number[];
+  /** Every listening socket on the TCP port, on any local address, with its owner. */
+  listeners(port: number): Listener[];
   /** Whether a process with this pid exists. */
   alive(pid: number): boolean;
   /** Milliseconds, for lifecycle deadlines. */
@@ -58,6 +58,13 @@ export interface GatewayServiceConfig {
   nodeBinary: string;
   /** Extra environment for the job (TLS paths), beside port, host, home and PATH. */
   env?: Record<string, string>;
+}
+
+/** A listening TCP socket: its owning process and the local address it is bound to. */
+export interface Listener {
+  pid: number;
+  /** `*` for a wildcard bind, otherwise the IPv4 or IPv6 address. */
+  address: string;
 }
 
 /** What an installed job definition runs, read back from its plist. */
@@ -88,9 +95,13 @@ export const gatewayLogPath = (home: string): string => join(home, 'logs', 'gate
 export const gatewayPlistPath = (host: ServiceHost, instance: GatewayInstance): string =>
   join(host.launchAgentsDir, `${gatewayServiceLabel(instance)}.plist`);
 
-/** The address that reaches a listener bound to `bind`: loopback for a wildcard bind. */
-export const probeAddress = (bind: string): string =>
-  bind === '' || bind === '0.0.0.0' || bind === '::' ? '127.0.0.1' : bind;
+/** The address that reaches a socket bound to `address`: loopback for a wildcard bind. */
+export const probeAddress = (address: string): string =>
+  address === '*' || address === '' || address === '0.0.0.0'
+    ? '127.0.0.1'
+    : address === '::'
+      ? '::1'
+      : address;
 
 const xml = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -248,23 +259,27 @@ export class GatewayService {
 
   /**
    * Why the installed job is not serving, or null when it is: launchd's process for the label
-   * holds the installed port and answers /health on the installed bind.
+   * listens on the installed port and answers /health on an address it is itself bound to. The
+   * bind is read from the job's own sockets, not from the plist: the gateway's checkout .env can
+   * override GATEWAY_HOST, and another process may hold a different address on the same port.
    */
   async notServing(installed: InstalledGateway): Promise<string | null> {
     const pid = this.pid();
     if (pid === null) return `launchd has no running ${this.label} process`;
-    if (!this.host.listenerPids(installed.port).includes(pid))
-      return `pid ${pid} does not listen on :${installed.port}`;
-    const address = probeAddress(installed.host);
-    if (!(await this.host.healthy(address, installed.port)))
-      return `pid ${pid} does not answer /health on ${address}:${installed.port}`;
-    return null;
+    const own = this.host.listeners(installed.port).filter((socket) => socket.pid === pid);
+    if (own.length === 0) return `pid ${pid} does not listen on :${installed.port}`;
+    const addresses = [...new Set(own.map((socket) => probeAddress(socket.address)))];
+    for (const address of addresses)
+      if (await this.host.healthy(address, installed.port)) return null;
+    return `pid ${pid} does not answer /health on ${addresses.map((a) => `${a}:${installed.port}`).join(', ')}`;
   }
 
   /**
    * Write the job definition for the compiled gateway and (re)start it. A replacement port held
-   * by another process is refused before anything changes; a replacement that cannot start is
-   * rolled back to the previous definition.
+   * by another process is refused before anything changes. The previous definition is kept at
+   * `<plist>.previous` until the replacement serves; a replacement that does not is stopped and
+   * the previous definition is put back, started again only if it was running before. When the
+   * failed replacement cannot be stopped, the previous definition stays at `<plist>.previous`.
    */
   async install(config: GatewayServiceConfig): Promise<GatewayServiceStatus> {
     this.assertLaunchd();
@@ -275,7 +290,15 @@ export class GatewayService {
       );
     const previous = existsSync(this.plist) ? readFileSync(this.plist, 'utf8') : null;
     const own = this.pid();
-    const foreign = this.host.listenerPids(config.port).filter((pid) => pid !== own);
+    const wasRunning = own !== null;
+    const foreign = [
+      ...new Set(
+        this.host
+          .listeners(config.port)
+          .filter((socket) => socket.pid !== own)
+          .map((socket) => socket.pid),
+      ),
+    ];
     if (foreign.length > 0)
       throw new GatewayServiceError(
         `port :${config.port} is held by pid ${foreign.join(', ')}, which ${this.label} does not run; ${previous ? 'the installed service is unchanged' : 'nothing was installed'}. Stop that process (farmslot down) or pick another --port`,
@@ -283,24 +306,45 @@ export class GatewayService {
     mkdirSync(dirname(gatewayLogPath(config.home)), { recursive: true, mode: 0o700 });
     mkdirSync(dirname(this.plist), { recursive: true });
     const staged = `${this.plist}.tmp-${process.pid}`;
+    const kept = `${this.plist}.previous`;
     writeFileSync(staged, renderGatewayPlist(config), { mode: 0o600 });
     chmodSync(staged, 0o600);
-    await this.stop();
+    if (previous !== null) writeFileSync(kept, previous, { mode: 0o600 });
+    try {
+      await this.stop();
+    } catch (error) {
+      // Nothing was replaced: the previous definition is still the installed one.
+      rmSync(staged, { force: true });
+      rmSync(kept, { force: true });
+      throw error;
+    }
     renameSync(staged, this.plist);
     try {
-      return await this.start();
+      const status = await this.start();
+      rmSync(kept, { force: true });
+      return status;
     } catch (error) {
-      await this.stop();
+      try {
+        await this.stop();
+      } catch (cleanupError) {
+        throw new GatewayServiceError(
+          `${message(error)}; stopping the failed replacement also failed: ${message(cleanupError)}${previous === null ? '' : `; the previous definition is kept at ${kept}`}`,
+        );
+      }
       if (previous === null) {
         rmSync(this.plist, { force: true });
         throw error;
       }
-      writeFileSync(this.plist, previous, { mode: 0o600 });
+      renameSync(kept, this.plist);
+      if (!wasRunning)
+        throw new GatewayServiceError(
+          `${message(error)}; the previous definition is restored, stopped as it was`,
+        );
       try {
         await this.start();
       } catch (restoreError) {
         throw new GatewayServiceError(
-          `${message(error)}; restoring the previous definition also failed: ${message(restoreError)}`,
+          `${message(error)}; the previous definition is restored but did not start: ${message(restoreError)}`,
         );
       }
       throw new GatewayServiceError(
@@ -409,18 +453,36 @@ function healthOnce(address: string, port: number): Promise<boolean> {
   });
 }
 
-function listenerPids(port: number): number[] {
-  const result = spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], {
+/**
+ * The listening sockets on a TCP port from `lsof -F pn`: a `p<pid>` line per process, then an
+ * `n<address>:<port>` line per socket. Only lsof's documented no-match (exit 1, no output)
+ * means nothing listens; any other failure leaves ownership unknown and throws.
+ */
+export function parseLsofListeners(output: string): Listener[] {
+  const listeners: Listener[] = [];
+  let pid = 0;
+  for (const line of output.split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1));
+    else if (line.startsWith('n') && pid > 0) {
+      const name = line.slice(1);
+      const host = name.slice(0, name.lastIndexOf(':'));
+      listeners.push({ pid, address: host.replace(/^\[(.*)\]$/, '$1') });
+    }
+  }
+  return listeners;
+}
+
+function listeners(port: number): Listener[] {
+  const result = spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-F', 'pn'], {
     encoding: 'utf8',
   });
   if (result.error) throw new GatewayServiceError(`lsof failed to start: ${result.error.message}`);
-  // lsof exits 1 with no output when nothing listens.
-  if (result.status !== 0 && result.stdout.trim() !== '')
-    throw new GatewayServiceError(`lsof failed (exit ${result.status}): ${result.stderr.trim()}`);
-  return result.stdout
-    .split('\n')
-    .map((line) => Number(line.trim()))
-    .filter((pid) => Number.isInteger(pid) && pid > 0);
+  if (result.status === 1 && result.stdout === '' && result.stderr.trim() === '') return [];
+  if (result.status !== 0)
+    throw new GatewayServiceError(
+      `cannot tell what listens on :${port}: lsof ${result.signal ? `was killed by ${result.signal}` : `exited ${result.status}`}${result.stderr.trim() ? `: ${result.stderr.trim()}` : ''}`,
+    );
+  return parseLsofListeners(result.stdout);
 }
 
 function alive(pid: number): boolean {
@@ -445,7 +507,7 @@ export function systemServiceHost(): ServiceHost {
       return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
     },
     healthy: healthOnce,
-    listenerPids,
+    listeners,
     alive,
     now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

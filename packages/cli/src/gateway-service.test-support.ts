@@ -3,14 +3,14 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { TestContext } from 'node:test';
 
-import { parseGatewayPlist, type ServiceHost } from './gateway-service.js';
+import { type Listener, parseGatewayPlist, type ServiceHost } from './gateway-service.js';
 
 /** One launchd job as the fake sees it: what bootstrap read from its plist, and its process. */
 export interface FakeJob {
   loaded: boolean;
   pid: number | null;
   port: number;
-  /** The bind its process listens on (GATEWAY_HOST). */
+  /** The address its process listens on: the plist's GATEWAY_HOST unless `effectiveBind` says otherwise. */
   bind: string;
 }
 
@@ -22,8 +22,12 @@ export interface FakeLaunchd {
   host: ServiceHost;
   calls: string[][];
   jobs: Map<string, FakeJob>;
-  /** Listeners launchd does not run: pid by port. They answer /health on any address. */
-  foreign: Map<number, number>;
+  /** Sockets of processes launchd does not run, by port. They answer /health on their address. */
+  foreign: Map<number, Listener>;
+  /** Pids whose sockets accept connections but do not answer /health. */
+  silent: Set<number>;
+  /** What a label's process really binds (its checkout .env overriding GATEWAY_HOST). */
+  effectiveBind: Map<string, string>;
   /** Pids that outlived their job's bootout. */
   lingering: Set<number>;
   /** The next bootout leaves the job's process running. */
@@ -48,6 +52,8 @@ export function fakeLaunchd(t: TestContext, platform: NodeJS.Platform = 'darwin'
     calls: [],
     jobs: new Map(),
     foreign: new Map(),
+    effectiveBind: new Map(),
+    silent: new Set(),
     lingering: new Set(),
     lingerOnBootout: false,
     bootstrapFailures: 0,
@@ -85,7 +91,7 @@ export function fakeLaunchd(t: TestContext, platform: NodeJS.Platform = 'darwin'
             loaded: true,
             pid: spawnFor(label),
             port: installed.port,
-            bind: installed.host,
+            bind: state.effectiveBind.get(label) ?? installed.host,
           });
           return ok();
         }
@@ -108,18 +114,22 @@ export function fakeLaunchd(t: TestContext, platform: NodeJS.Platform = 'darwin'
       }
     },
     healthy: async (address, port) =>
-      state.foreign.has(port) ||
-      running().some((job) => job.port === port && (wildcard(job.bind) || job.bind === address)),
-    listenerPids: (port) => [
+      host
+        .listeners(port)
+        .some(
+          (socket) =>
+            !state.silent.has(socket.pid) && (socket.address === '*' || socket.address === address),
+        ),
+    listeners: (port) => [
       ...running()
         .filter((job) => job.port === port)
-        .map((job) => job.pid ?? 0),
-      ...(state.foreign.has(port) ? [state.foreign.get(port) ?? 0] : []),
+        .map((job) => ({ pid: job.pid ?? 0, address: wildcard(job.bind) ? '*' : job.bind })),
+      ...[state.foreign.get(port)].filter((socket): socket is Listener => socket !== undefined),
     ],
     alive: (pid) =>
       state.lingering.has(pid) ||
       running().some((job) => job.pid === pid) ||
-      [...state.foreign.values()].includes(pid),
+      [...state.foreign.values()].some((socket) => socket.pid === pid),
     now: () => clock,
     sleep: async (ms) => {
       clock += ms;

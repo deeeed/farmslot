@@ -561,9 +561,15 @@ export async function executeUninstallPlan(
   // 0. A gateway LaunchAgent (`farmslot gateway install`) is KeepAlive: launchd would respawn it
   //    while its files are removed and keep it registered against deleted paths. Unload each
   //    one whose installed checkout is in this workspace, before the pidfile stops and sweep.
-  await safeStop('gateway service', () =>
-    unloadWorkspaceGatewayServices(plan.workspaceRoot, plan.homeDir, serviceHost, hooks),
-  );
+  //    One that cannot be unloaded holds the whole workspace: nothing is moved or removed.
+  try {
+    await unloadWorkspaceGatewayServices(plan.workspaceRoot, plan.homeDir, serviceHost, hooks);
+  } catch (err) {
+    const error = `its gateway service could not be unloaded: ${errMessage(err)}`;
+    hooks.step(`${error}; nothing was removed`);
+    for (const path of [plan.workspaceRoot, plan.homeDir]) leftovers.push({ path, error });
+    return { leftovers, stranded, historyHeldAt: null };
+  }
 
   // 0. Stop running services first. Their pidfiles live in homeDir (removed in step 2), and a
   //    live gateway/node keeps writing into the workspace being deleted → ENOTEMPTY. Must run

@@ -2655,6 +2655,53 @@ test('a direct build records the receipt staleDists reads, and the finish tools 
   assert.deepEqual(stale(), ['@fixture/svc']);
 });
 
+// A direct build compiles against whatever its workspace dependencies' dist/ holds. One that
+// records no receipt (or an old one) cannot vouch for that, so the service stays stale.
+test('a direct build is current only while the packages it builds against are', async (t) => {
+  const f = atomicFixture(t);
+  for (const tool of ['build-dist-atomic.mjs', 'finish-dist-build.mjs'])
+    f.write(`scripts/${tool}`, fs.readFileSync(path.join(repo, 'scripts', tool)));
+  f.write(
+    'services/svc/package.json',
+    JSON.stringify({
+      name: '@fixture/svc',
+      main: 'dist/index.js',
+      dependencies: { '@fixture/a': 'workspace:*' },
+      scripts: {
+        build:
+          'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs',
+      },
+    }),
+  );
+  f.write('services/svc/src/index.ts', 'export {};\n');
+  f.write('services/svc/dist/index.js', 'export {};\n');
+  f.write('packages/a/src/index.ts', 'export const a = 1;\n');
+  const fixtureAtomic = await import(
+    `${pathToFileURL(path.join(f.root, 'scripts/build-dist-atomic.mjs')).href}?deps`
+  );
+  const finish = () =>
+    spawnSync(process.execPath, [path.join(f.root, 'scripts/finish-dist-build.mjs')], {
+      cwd: path.join(f.root, 'services/svc'),
+      encoding: 'utf8',
+    });
+  // @fixture/a's dist/ was built directly by a script that records nothing.
+  let finished = finish();
+  assert.equal(finished.status, 0);
+  assert.match(
+    finished.stderr,
+    /@fixture\/svc was compiled against workspace packages whose dist\/ is not recorded as current/,
+  );
+  assert.deepEqual(fixtureAtomic.staleDists(f.root, ['@fixture/svc']), ['@fixture/svc']);
+  // Built with a receipt, then edited: still stale. Rebuilt: current, and the finish is quiet.
+  await fixtureAtomic.buildDistAtomic(f.root, ['@fixture/a'], () => {});
+  finished = finish();
+  assert.equal(finished.stderr, '');
+  assert.deepEqual(fixtureAtomic.staleDists(f.root, ['@fixture/svc']), []);
+  f.write('packages/a/src/index.ts', 'export const a = 2;\n');
+  finish();
+  assert.deepEqual(fixtureAtomic.staleDists(f.root, ['@fixture/svc']), ['@fixture/svc']);
+});
+
 const READER = `const fs = require('node:fs');
 const [file, stop, ready] = process.argv.slice(2);
 let reads = 0;
