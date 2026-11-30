@@ -1412,6 +1412,49 @@ test('applies parameter defaults and validates structured values', () => {
   assert.equal(validateRecipeParams({ market: 'DOGE' }, schema).status, 'invalid');
 });
 
+test('accepts "3" or 3 for numeric, string and boolean parameters alike', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      notional_usd: { type: 'number' },
+      leverage: { type: 'integer' },
+      label: { type: 'string' },
+      either: { type: ['string', 'number'] },
+      consent: { type: 'boolean', enum: [true] },
+      template: { type: 'number' },
+    },
+    additionalProperties: false,
+  };
+  const params = applyRecipeParamDefaults(
+    {
+      notional_usd: '11.5',
+      leverage: '3',
+      label: 7,
+      either: '4',
+      consent: 'true',
+      template: '{{params.size}}',
+    },
+    schema,
+  );
+  assert.deepEqual(params, {
+    notional_usd: 11.5,
+    leverage: 3,
+    label: '7',
+    either: '4',
+    consent: true,
+    template: '{{params.size}}',
+  });
+  assert.equal(validateRecipeParams({ ...params, template: 2 }, schema).status, 'valid');
+  // Not every string is a number: a non-integer leverage or free text stays and fails validation.
+  const wrong = applyRecipeParamDefaults({ leverage: '3.5', notional_usd: 'ten' }, schema);
+  assert.deepEqual(wrong, { leverage: '3.5', notional_usd: 'ten' });
+  assert.equal(validateRecipeParams(wrong, schema).status, 'invalid');
+  // An integer must be written as one and stay exact; rounding never turns text into an integer.
+  for (const leverage of ['3.0000000000000001', '9007199254740993', '3e0']) {
+    assert.deepEqual(applyRecipeParamDefaults({ leverage }, schema), { leverage });
+  }
+});
+
 test('validates artifact manifests and complete packages', () => {
   const document = recipe({ done: { action: 'end', status: 'pass' } });
   const artifactManifest = {

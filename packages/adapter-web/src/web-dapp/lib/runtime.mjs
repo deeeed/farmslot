@@ -14,7 +14,9 @@ import { loadViemAccounts } from './viem.mjs';
 export { POLICY_ENV, webDappAdapterId, webDappPolicy };
 
 export const SIGNER_MODES = Object.freeze(['extension', 'injected']);
-export const DEFAULT_ACCOUNT = 'dev1';
+// No account named: the browser's current account, else the fixture's first one.
+// Fixture account names differ between people, so none is assumed.
+export const DEFAULT_ACCOUNT = '';
 
 // The checkout's canonical path: a symlinked or /tmp-vs-/private/tmp spelling
 // of the same slot must name the same runtime dir, profile and pid owners.
@@ -246,8 +248,9 @@ export function walletAccounts(fixture, projectRoot, env = process.env) {
     const count = entry.type === 'mnemonic' ? mnemonicCount(entry) : 1;
     for (let index = 0; index < count; index += 1) {
       const account = viemAccountFromEntry(entry, projectRoot, index);
+      const name = derivedName(entry, index, count);
       accounts.push({
-        name: derivedName(entry, index, count),
+        name,
         address: account.address,
         secret: entry.name,
         index,
@@ -296,11 +299,11 @@ export function walletAccounts(fixture, projectRoot, env = process.env) {
 export function walletAccount(fixture, selector, projectRoot, env = process.env) {
   const accounts = walletAccounts(fixture, projectRoot, env);
   const wanted = String(selector ?? '').trim();
-  const found =
-    accounts.find((account) => account.name === wanted) ??
-    (/^0x[0-9a-fA-F]{40}$/u.test(wanted)
-      ? accounts.find((account) => account.address.toLowerCase() === wanted.toLowerCase())
-      : undefined);
+  if (!wanted && accounts.length > 0) return accounts[0];
+  // An address selects by address, never by an entry that happens to be named like it.
+  const found = /^0x[0-9a-fA-F]{40}$/u.test(wanted)
+    ? accounts.find((account) => account.address.toLowerCase() === wanted.toLowerCase())
+    : accounts.find((account) => account.name === wanted);
   if (!found) {
     const names = accounts.map((account) => account.name).join(', ');
     throw new Error(`wallet fixture has no account named "${wanted}". Available: ${names}.`);
@@ -321,8 +324,20 @@ export async function resolveAccountAddress(input, env = process.env) {
     return { name: null, address: raw.trim() };
   }
   const projectRoot = input.context?.projectRoot;
-  const browserState = projectRoot ? await readBrowserState(projectRoot) : null;
-  const name = accountName(input, browserState);
-  const account = await fixtureAccount(projectRoot, name, env);
-  return { name, address: account.address };
+  const explicit = String(input.node?.account_name ?? input.node?.account ?? '').trim();
+  let browserState = null;
+  if (!explicit && projectRoot) {
+    const recorded = await readBrowserState(projectRoot);
+    // Only a running browser's record names the current account (lazy import: processes.mjs imports this module).
+    const { ownsProcess } = await import('./processes.mjs');
+    if (recorded && ownsProcess('browser', recorded.browserPid, webDappRuntimeDir(projectRoot))) {
+      browserState = recorded;
+    }
+  }
+  if (browserState?.account?.address) {
+    return { name: browserState.account.name ?? null, address: browserState.account.address };
+  }
+  const { fixture } = await loadWalletFixture(projectRoot, env);
+  const selected = walletAccount(fixture, accountName(input, browserState), projectRoot, env);
+  return { name: selected.name, address: selected.address };
 }

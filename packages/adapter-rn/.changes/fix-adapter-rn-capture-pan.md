@@ -1,0 +1,1 @@
+- Scroll `ui.capture_surface` with a timed pan instead of a timed swipe. agent-device 0.21.39 rejects a swipe duration, so every scrolling Mobile capture failed with `swipe does not accept durationMs`.

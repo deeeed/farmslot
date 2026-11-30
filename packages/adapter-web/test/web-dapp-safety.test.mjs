@@ -1504,8 +1504,10 @@ describe('launch rollback', () => {
       ),
       /could not start browser: EACCES/,
     );
-    assert.equal(existsSync(path.join(s.runtime, 'wallet-fixture.dev1.json')), false);
-    assert.equal(existsSync(path.join(s.runtime, 'fixture-state.dev1.json')), false);
+    assert.deepEqual(
+      readdirSync(s.runtime).filter((f) => /^(wallet-fixture|fixture-state)\./u.test(f)),
+      [],
+    );
     assert.equal(existsSync(path.join(s.runtime, 'browser.pid')), false);
   });
 
@@ -1520,8 +1522,10 @@ describe('launch rollback', () => {
       ),
       /afterBrowserStart failed/,
     );
-    assert.equal(existsSync(path.join(s.runtime, 'wallet-fixture.dev1.json')), false);
-    assert.equal(existsSync(path.join(s.runtime, 'fixture-state.dev1.json')), false);
+    assert.deepEqual(
+      readdirSync(s.runtime).filter((f) => /^(wallet-fixture|fixture-state)\./u.test(f)),
+      [],
+    );
     assert.equal(existsSync(path.join(s.runtime, 'browser.pid')), false);
     assert.equal(processesMatching(`--user-data-dir=${s.runtime}/profile-`), '');
   });
@@ -1537,8 +1541,10 @@ describe('launch rollback', () => {
       ),
       /prepareProfile failed/,
     );
-    assert.equal(existsSync(path.join(s.runtime, 'wallet-fixture.dev1.json')), false);
-    assert.equal(existsSync(path.join(s.runtime, 'fixture-state.dev1.json')), false);
+    assert.deepEqual(
+      readdirSync(s.runtime).filter((f) => /^(wallet-fixture|fixture-state)\./u.test(f)),
+      [],
+    );
   });
 
   it('refuses signer=extension when no extension signer is configured', async () => {

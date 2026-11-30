@@ -408,8 +408,38 @@ function applyObjectDefaults(
   return resolved;
 }
 
+// A scalar given as "3" or 3 means the same to the caller: convert it to the type the schema
+// declares when only that reading is valid, so CLI text and typed templates both work.
+function coerceScalar(value: unknown, schema: Record<string, unknown>): unknown {
+  const type = schema.type;
+  const takesString = schemaIncludesType(type, 'string');
+  const takesNumber = schemaIncludesType(type, 'number') || schemaIncludesType(type, 'integer');
+  if (typeof value === 'string' && !takesString) {
+    const text = value.trim();
+    if (takesNumber && /^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu.test(text)) {
+      const parsed = Number(text);
+      // An integer must be written as one and survive exactly; "3.0000000000000001" stays a string.
+      const exact = schemaIncludesType(type, 'number')
+        ? Number.isFinite(parsed)
+        : /^-?\d+$/u.test(text) && Number.isSafeInteger(parsed);
+      if (exact) return parsed;
+    }
+    if (schemaIncludesType(type, 'boolean') && (text === 'true' || text === 'false'))
+      return text === 'true';
+  }
+  if (
+    (typeof value === 'number' || typeof value === 'boolean') &&
+    takesString &&
+    !valueMatchesType(value, type)
+  ) {
+    return String(value);
+  }
+  return value;
+}
+
 function applyNestedDefaults(value: unknown, schema: unknown): unknown {
   if (!isRecord(schema)) return value;
+  value = coerceScalar(value, schema);
   if (schemaIncludesType(schema.type, 'object') && isRecord(value))
     return applyObjectDefaults(value, schema);
   if (schemaIncludesType(schema.type, 'array') && Array.isArray(value)) {

@@ -247,7 +247,7 @@ export async function webDappReadiness({
   cdpPort,
   // As defaultSigner: extension only when the host gave an extension signer.
   signer = signers?.extension ? 'extension' : 'injected',
-  account = 'dev1',
+  account = '',
   env = process.env,
   probeBrowser = undefined,
 }) {
@@ -304,7 +304,11 @@ export async function webDappReadiness({
     const { file, fixture } = await loadWalletFixture(target, env);
     const { address } = walletAccount(fixture, account, target, env);
     checks.push(
-      check('wallet-fixture', true, `${path.basename(file)}: account ${account} -> ${address}`),
+      check(
+        'wallet-fixture',
+        true,
+        `${path.basename(file)}: account ${account || '(first)'} -> ${address}`,
+      ),
     );
   } catch (error) {
     checks.push(check('wallet-fixture', false, error.message.split('\n')[0]));

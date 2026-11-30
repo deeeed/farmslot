@@ -1,0 +1,1 @@
+- Recipe parameters accept "3" or 3 interchangeably: a value is converted to the number, integer, boolean or string type its schema declares when only that reading is valid, for CLI input, call parameters and typed templates alike.
