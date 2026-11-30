@@ -9,7 +9,10 @@ import React, {
 import { StyleSheet, View } from 'react-native';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
-import { SILENCE_TERMINAL_QUERIES_JS } from '../lib/terminal-queries';
+import {
+  SILENCE_TERMINAL_QUERIES_JS,
+  STRIP_CLIENT_TERMINAL_REPORTS_JS,
+} from '../lib/terminal-queries';
 import { colors, fonts } from '../lib/theme';
 
 export type TerminalSize = { cols: number; rows: number };
@@ -299,6 +302,7 @@ function terminalHtml(): string {
   <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/lib/addon-fit.min.js"></script>
   <script>
     ${SILENCE_TERMINAL_QUERIES_JS}
+    ${STRIP_CLIENT_TERMINAL_REPORTS_JS}
     (function () {
       var term = null;
       var fitAddon = null;
@@ -390,23 +394,6 @@ function terminalHtml(): string {
         return 14;
       }
 
-      function terminalCellFromPoint(clientX, clientY) {
-        var screen = terminalElement.querySelector('.xterm-screen') || terminalElement;
-        var rect = screen.getBoundingClientRect();
-        var lineHeight = terminalLineHeight();
-        var cellWidth = term && term.cols > 0 ? Math.max(1, rect.width / term.cols) : 8;
-        return {
-          col: Math.max(
-            1,
-            Math.min(term ? term.cols : 80, Math.floor((clientX - rect.left) / cellWidth) + 1)
-          ),
-          row: Math.max(
-            1,
-            Math.min(term ? term.rows : 24, Math.floor((clientY - rect.top) / lineHeight) + 1)
-          )
-        };
-      }
-
       function activeBufferMetric(name, fallbackName) {
         var buffer = term && term.buffer && term.buffer.active;
         if (!buffer) return 0;
@@ -438,28 +425,13 @@ function terminalHtml(): string {
         return true;
       }
 
-      function wheelInputForRows(rows, clientX, clientY) {
-        // Wheel input scrolls tmux into copy-mode, where typed keys stop reaching the shell, so only
-        // direct input mode sends it; otherwise scrolling stays in the terminal's own buffer.
-        if (!term || rows === 0 || stdinDisabled()) return '';
-        var pos = terminalCellFromPoint(clientX, clientY);
-        var button = rows < 0 ? 64 : 65;
-        var count = Math.max(1, Math.min(8, Math.abs(rows)));
-        var sequence = '';
-        for (var i = 0; i < count; i++) {
-          sequence += '\\x1b[<' + button + ';' + pos.col + ';' + pos.row + 'M';
-        }
-        return sequence;
-      }
-
-      function scrollTerminalByPixels(pixelDelta, clientX, clientY) {
+      function scrollTerminalByPixels(pixelDelta) {
         var rows = rowsFromPixelDelta(pixelDelta);
         if (rows === 0) return false;
         if (canScrollXtermRows(rows)) return scrollTerminalByRows(rows);
-        var wheelInput = wheelInputForRows(rows, clientX, clientY);
-        if (!wheelInput) return false;
-        post({ type: 'input', data: wheelInput });
-        return true;
+        // Never inject raw SGR wheel sequences into pane-directed input: runners without SGR
+        // mouse parsing (such as Antigravity agy) print SGR wheel codes verbatim into the prompt.
+        return false;
       }
 
       function suppressTouchDefault(event) {
@@ -484,7 +456,7 @@ function terminalHtml(): string {
         if (Math.abs(deltaY) < 1) return;
         touchScrollDistance += Math.abs(deltaY);
         if (touchScrollDistance < TOUCH_SCROLL_MOVE_THRESHOLD) return;
-        if (scrollTerminalByPixels(deltaY, event.touches[0].clientX, event.touches[0].clientY)) return;
+        if (scrollTerminalByPixels(deltaY)) return;
         term.scrollLines(deltaY > 0 ? 1 : -1);
       }
 
@@ -518,7 +490,7 @@ function terminalHtml(): string {
       function handleTerminalWheel(event) {
         if (!term) return;
         if (Math.abs(event.deltaY) < 1) return;
-        if (scrollTerminalByPixels(event.deltaY, event.clientX, event.clientY)) {
+        if (scrollTerminalByPixels(event.deltaY)) {
           event.stopPropagation();
           event.preventDefault();
         }
@@ -637,7 +609,9 @@ function terminalHtml(): string {
         term.open(terminalElement);
         silenceTerminalQueries(term);
         term.onData(function (data) {
-          if (!stdinDisabled()) post({ type: 'input', data: data });
+          if (stdinDisabled()) return;
+          var cleaned = stripClientTerminalReports(data);
+          if (cleaned) post({ type: 'input', data: cleaned });
         });
         terminalElement.addEventListener('touchstart', handleTerminalTouchStart, { passive: false, capture: true });
         terminalElement.addEventListener('touchmove', handleTerminalTouchMove, { passive: false, capture: true });
