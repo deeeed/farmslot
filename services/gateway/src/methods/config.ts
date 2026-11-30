@@ -36,6 +36,7 @@ import {
   projectPackRoot,
   projectsDirectory,
   readSourceRuntimeSettings,
+  slotOverridesProblems,
   usesRuntimeSettings,
   writeSourceRuntimeSettings,
 } from '@farmslot/slot-config';
@@ -365,6 +366,27 @@ function statusFieldsForModeChange(
   return fields;
 }
 
+/** Refuse a pool write the slot loader would reject, before it reaches the file. */
+function assertSlotOverridesValid(
+  slot: Pick<RawPoolSlot, 'id' | 'fixture_overrides' | 'vars' | 'resources'>,
+) {
+  const problems = slotOverridesProblems(slot);
+  if (problems.length > 0) {
+    throw new GatewayMethodError(
+      'INVALID_SLOT_OVERRIDES',
+      `Slot ${slot.id} has invalid overrides: ${problems.join('; ')}`,
+    );
+  }
+}
+
+function canonicalStringMap(map: unknown): string {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return '{}';
+  const entries = Object.entries(map as Record<string, unknown>).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  return JSON.stringify(Object.fromEntries(entries));
+}
+
 // ─── Slot enable/disable (Phase 3) ───
 
 export async function configSlotUpdate(
@@ -384,25 +406,72 @@ export async function configSlotUpdate(
   // Find slot in pool JSON
   const resolved = await resolveSlot(slotId);
   const poolFilePath = resolved.poolFile;
-  const raw = JSON.parse(await readFile(poolFilePath, 'utf-8'));
-  const slotIdx = raw.slots.findIndex((s: { id: string }) => s.id === slotId);
-  if (slotIdx === -1) throw new Error(`Slot ${slotId} not found in pool file`);
-
-  // Apply updates
-  if (update.enabled !== undefined) {
-    raw.slots[slotIdx].enabled = update.enabled;
-  }
-  if (update.mode !== undefined) {
-    raw.slots[slotIdx].mode = update.mode;
-  }
+  // The supplied maps are checked as maps before an empty one can mean "remove the field".
+  assertSlotOverridesValid({
+    id: slotId,
+    fixture_overrides: update.fixtureOverrides,
+    vars: update.vars,
+  });
+  /** The pool as this update leaves it, read from the file at the time of the call. */
+  const patchedPool = async () => {
+    const raw = JSON.parse(await readFile(poolFilePath, 'utf-8'));
+    const slotIdx = raw.slots.findIndex((s: { id: string }) => s.id === slotId);
+    if (slotIdx === -1) throw new Error(`Slot ${slotId} not found in pool file`);
+    const slot = raw.slots[slotIdx];
+    if (update.enabled !== undefined) slot.enabled = update.enabled;
+    if (update.mode !== undefined) slot.mode = update.mode;
+    // Optimistic concurrency guard inside the serialized save queue so two tabs editing the
+    // same override map cannot silently overwrite each other.
+    if (
+      update.fixtureOverrides !== undefined &&
+      update.expectedFixtureOverrides !== undefined &&
+      canonicalStringMap(slot.fixture_overrides) !==
+        canonicalStringMap(update.expectedFixtureOverrides)
+    ) {
+      throw new GatewayMethodError(
+        'SLOT_CONFIG_CONFLICT',
+        `Slot ${slotId} fixture_overrides changed in another session; reload and retry.`,
+      );
+    }
+    if (
+      update.vars !== undefined &&
+      update.expectedVars !== undefined &&
+      canonicalStringMap(slot.vars) !== canonicalStringMap(update.expectedVars)
+    ) {
+      throw new GatewayMethodError(
+        'SLOT_CONFIG_CONFLICT',
+        `Slot ${slotId} vars changed in another session; reload and retry.`,
+      );
+    }
+    // Whole-map replacement keeps every other slot field as the pool file has it.
+    for (const [field, value] of [
+      ['fixture_overrides', update.fixtureOverrides],
+      ['vars', update.vars],
+    ] as const) {
+      if (value === undefined) continue;
+      if (Object.keys(value).length === 0) delete slot[field];
+      else slot[field] = value;
+    }
+    // The slot as it will be written, so a var that collides with its resources is refused too.
+    if (update.fixtureOverrides !== undefined || update.vars !== undefined)
+      assertSlotOverridesValid(slot);
+    return { raw, slot };
+  };
+  // Refuse a bad edit before the save queue takes a backup for it.
+  let written = await patchedPool();
 
   // Backup + write
+  // Re-read and merged inside the per-file save queue: a concurrent edit to another slot of
+  // this pool is kept instead of being overwritten by a snapshot read before it landed.
   // A temp file renamed over the pool: a refresh never reads it half-written (F306).
   const backupPath = await saveWithConfigBackup(
     'pool',
     path.basename(poolFilePath),
     poolFilePath,
-    () => atomicWriteTextFile(poolFilePath, JSON.stringify(raw, null, 2) + '\n'),
+    async () => {
+      written = await patchedPool();
+      await atomicWriteTextFile(poolFilePath, JSON.stringify(written.raw, null, 2) + '\n');
+    },
   );
 
   invalidateMachinePoolSnapshot(path.dirname(poolFilePath));
@@ -413,14 +482,17 @@ export async function configSlotUpdate(
   // From the slot as written, not the patch: `enabled: false` disables it whatever its mode says.
   // The previous lifecycle is the raw row's: the storage overlay reports `disabled` for a missing
   // volume, which would turn a held or busy row ready on an enabled-only update.
-  const mode = effectiveSlotMode(raw.slots[slotIdx]);
-  const rawRow = await readSlotRow(slotId);
-  const prevLifecycle =
-    typeof rawRow?.lifecycle === 'string' ? rawRow.lifecycle : slotStatus?.lifecycle;
-  await updateSlotStatus(
-    slotId,
-    statusFieldsForModeChange(mode, mode !== 'disabled', prevLifecycle),
-  );
+  // An overrides-only edit leaves the slot's status row alone.
+  if (update.enabled !== undefined || update.mode !== undefined) {
+    const mode = effectiveSlotMode(written.slot);
+    const rawRow = await readSlotRow(slotId);
+    const prevLifecycle =
+      typeof rawRow?.lifecycle === 'string' ? rawRow.lifecycle : slotStatus?.lifecycle;
+    await updateSlotStatus(
+      slotId,
+      statusFieldsForModeChange(mode, mode !== 'disabled', prevLifecycle),
+    );
+  }
   await loadFleetStatus(true);
 
   publishConfigurationResources();
@@ -454,6 +526,7 @@ export async function configPoolUpdate(
     if (!slot.id || !slot.repo || !slot.session) {
       throw new Error(`Slot missing required fields (id, repo, session): ${JSON.stringify(slot)}`);
     }
+    assertSlotOverridesValid(slot);
   }
 
   const poolFilePath = await loadMachinePoolFile(machine);

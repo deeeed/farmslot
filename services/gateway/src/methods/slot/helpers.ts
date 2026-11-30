@@ -25,12 +25,19 @@ import type {
   SlotShowParams,
   SlotSoftRefreshParams,
 } from '@farmslot/protocol';
-import { runSessionUsage } from '@farmslot/slot-config';
+import {
+  expandFixturePath,
+  fixtureDestinations,
+  fixtureOverrideFor,
+  fixtureOverrideMissingMessage,
+  isMissingTemplateBinding,
+  readFixtureSyncRecordFile,
+  runSessionUsage,
+} from '@farmslot/slot-config';
 
 import {
   execLocal,
   execOnSlot,
-  expandTemplate,
   farmslotRoot,
   GatewayMethodError,
   loadProjectVars,
@@ -42,6 +49,7 @@ import {
   withProjectMachineEnv,
 } from '../../core/index.js';
 import { shellQuote } from '../../core/tmux.js';
+import { fixtureCheckVars } from '../../node-support/ensure.js';
 import { runnerProcessPatternSource } from '../../runners/registry.js';
 import { buildFindRunnerDescendantPidFromVariableCommand } from '../../runners/session-process.js';
 import { withSlotSources } from '../../sources/runtime.js';
@@ -391,6 +399,16 @@ export async function slotReopen(
   return withSlotSources(params.slotId, () => slotReopenWithSources(params, emit));
 }
 
+/** Whether some expansion of a raw fixture destination can equal `target`: placeholders match anything. */
+function mayExpandTo(rawDst: string, target: string): boolean {
+  const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const pattern = rawDst
+    .split(/\{\{[^{}]*\}\}/u)
+    .map(literal)
+    .join('[\\s\\S]*');
+  return new RegExp(`^${pattern}$`, 'u').test(target);
+}
+
 async function slotReopenWithSources(
   params: SlotReopenParams,
   emit: EventEmitter,
@@ -414,24 +432,83 @@ async function slotReopenWithSources(
     );
   }
   // Explicit overrides and undeclared launchers keep their retained-script contract.
-  const fixture =
+  const launcherDst = `${runtimeDir}/reopen-browser.sh`;
+  // Only templates that could expand to the launcher are candidates, so a variable name such
+  // as {{runtime_dir}}/{{launcher_name}} is found.
+  const launchers =
     params.repo === undefined && params.runtimeDir === undefined
-      ? projectVars.projectJson.fixtures?.templates?.find(
-          (entry) =>
-            entry.src &&
-            !entry.compose &&
-            expandTemplate(entry.dst, vars, projectVars) === `${runtimeDir}/reopen-browser.sh`,
+      ? (projectVars.projectJson.fixtures?.templates ?? []).filter((entry) =>
+          mayExpandTo(entry.dst, launcherDst),
+        )
+      : [];
+  // The node-support bundle and last-applied --domain fixture sync rendered with; one node read,
+  // only for a declared launcher.
+  let appliedDomain: string | undefined;
+  let appliedNodeSupportDir: string | undefined;
+  if (launchers.length) {
+    const syncRecord = await readFixtureSyncRecordFile(vars.slotId);
+    if (syncRecord.kind === 'applying' || syncRecord.kind === 'corrupt') {
+      throw new GatewayMethodError(
+        'SLOT_FIXTURES_MISSING',
+        syncRecord.kind === 'applying'
+          ? `The last fixture sync of ${vars.slotId} did not finish; fixtures may be partial.`
+          : `Unreadable fixture sync record ${syncRecord.file} for ${vars.slotId}.`,
+        { userAction: `farmslot slot fixtures ${vars.slotId}` },
+      );
+    }
+    if (syncRecord.kind === 'applied') {
+      if (syncRecord.record.domain) appliedDomain = syncRecord.record.domain;
+      if (syncRecord.record.nodeSupportDir) {
+        appliedNodeSupportDir = syncRecord.record.nodeSupportDir;
+      }
+    }
+  }
+  const bindings = launchers.length
+    ? {
+        ...(await fixtureCheckVars(vars, projectVars)),
+        ...(appliedDomain ? { domain: appliedDomain } : {}),
+        ...(appliedNodeSupportDir ? { node_support_dir: appliedNodeSupportDir } : {}),
+      }
+    : undefined;
+  // Each candidate expands on its own: one needing a binding this slot lacks ({{metro_port}})
+  // cannot be the launcher sync installed here, so it is passed over instead of failing reopen.
+  const declared = launchers
+    .flatMap((entry) => {
+      try {
+        return fixtureDestinations([entry], vars, projectVars, bindings);
+      } catch (error) {
+        if (isMissingTemplateBinding(error)) return [];
+        throw error;
+      }
+    })
+    .find(({ expanded }) => expanded === launcherDst);
+  // A slot override of the launcher, src or compose, is what fixture sync installed, so
+  // reopen renders it too instead of the retained checkout copy.
+  const override = declared
+    ? await fixtureOverrideFor(
+        vars,
+        declared.raw,
+        declared.expanded,
+        projectVars.projectFixturesDir,
+      )
+    : undefined;
+  if (override && !override.exists) {
+    throw new GatewayMethodError(
+      'SLOT_FIXTURES_MISSING',
+      fixtureOverrideMissingMessage(vars.slotId, override.path),
+      { userAction: `Fix fixture_overrides for ${params.slotId} in its pool JSON` },
+    );
+  }
+  const packSource =
+    declared?.entry.src && !declared.entry.compose
+      ? path.resolve(
+          projectVars.projectFixturesDir,
+          expandFixturePath(declared.entry.src, vars, projectVars, bindings),
         )
       : undefined;
-  const fixtureContent = fixture?.src
-    ? await renderFixtureTemplate(
-        path.resolve(
-          projectVars.projectFixturesDir,
-          expandTemplate(fixture.src, vars, projectVars),
-        ),
-        vars,
-        projectVars,
-      )
+  const launcherSource = override?.path ?? packSource;
+  const fixtureContent = launcherSource
+    ? await renderFixtureTemplate(launcherSource, vars, projectVars, bindings)
     : undefined;
   const requestId = params.requestId ?? `reopen-${randomUUID()}`;
   const startTime = Date.now();

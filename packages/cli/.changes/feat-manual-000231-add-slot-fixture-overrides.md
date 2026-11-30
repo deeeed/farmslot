@@ -1,0 +1,1 @@
+- Add `internal fixture-sync-paths`, `internal render-fixture-dir`, and `fixture-plan --use-recorded-domain` for instance-scoped fixture sync state and per-slot vars rendering.

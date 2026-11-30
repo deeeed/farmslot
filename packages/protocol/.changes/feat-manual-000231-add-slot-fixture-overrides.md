@@ -1,0 +1,1 @@
+- Add `SlotFixtureOverrides` / `SlotTemplateVars` with shared validators for per-slot `fixture_overrides` and `vars`; `PoolConfig` slots and `SlotConfigUpdate` carry them.

@@ -4,7 +4,19 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { DEFAULT_BRANCH, type SlotCheckParams, type SlotCheckResult } from '@farmslot/protocol';
-import { isMissingProjectConfigError } from '@farmslot/slot-config';
+import {
+  fixtureDestinations,
+  fixtureOverrideFor,
+  fixtureOverrideMissingMessage,
+  fixtureSyncPaths,
+  type FixtureSyncRecord,
+  isFixtureSyncHolderAlive,
+  isMissingProjectConfigError,
+  readFixtureSyncRecordFile,
+  RENDERED_FIXTURE_DIR_EXTENSIONS,
+  type ResolvedFixtureOverride,
+  unmatchedFixtureOverrides,
+} from '@farmslot/slot-config';
 
 import { assertCleanupCurrent } from '../../core/cleanup-scope.js';
 import {
@@ -415,49 +427,160 @@ async function probeBinary(
   };
 }
 
+type FixtureTemplate = NonNullable<NonNullable<RawProjectJson['fixtures']>['templates']>[number];
+
+/** A template the fixture check hashes: one with a pack source or a slot override. */
+interface CheckedFixture {
+  tpl: FixtureTemplate;
+  dst: string;
+  override?: ResolvedFixtureOverride;
+}
+
+export { fixtureSyncPaths };
+
+/** The record, or the step that reports why it can't be trusted. No record: never synced here. */
+async function readFixtureSyncRecord(
+  slotId: string,
+): Promise<{ record?: FixtureSyncRecord; step?: CheckStep; snapshot: string | null }> {
+  const result = await readFixtureSyncRecordFile(slotId);
+  if (result.kind === 'missing') return { snapshot: null };
+  if (result.kind === 'corrupt') {
+    return {
+      snapshot: result.snapshot,
+      step: {
+        name: 'fixture:sync-record',
+        status: 'fail',
+        detail: `Unreadable fixture sync record ${result.file}; checked for the slot's default domain. Next: farmslot slot fixtures ${slotId}`,
+      },
+    };
+  }
+  if (result.kind === 'applied') return { record: result.record, snapshot: result.snapshot };
+  const running = await isFixtureSyncHolderAlive(result.lock);
+  return {
+    record: result.record,
+    snapshot: result.snapshot,
+    step: {
+      name: 'fixture:sync-record',
+      status: 'warn',
+      detail: running
+        ? `A fixture sync of ${slotId} is running now; installed fixtures are changing.`
+        : `The last fixture sync of ${slotId} stopped before every fixture was installed; they may be partial. Next: farmslot slot fixtures ${slotId}`,
+    },
+  };
+}
+
 export async function checkFixtureSteps(
   vars: SlotVars,
   projectVars: ProjectVars | undefined,
   projectJson: RawProjectJson,
   timeoutMs?: number,
+  options?: { beforeRemoteHash?: () => Promise<void> | void },
 ): Promise<CheckStep[]> {
   const steps: CheckStep[] = [];
-  if (!projectVars || !projectJson.fixtures) {
+  // A slot override on a pack without fixtures still has to fail as unmatched, as sync does.
+  const hasOverrides = Object.keys(vars.fixtureOverrides ?? {}).length > 0;
+  if (!projectVars || (!projectJson.fixtures && !hasOverrides)) {
     steps.push({ name: 'fixtures', status: 'skip', detail: 'No fixtures configured' });
     return steps;
   }
 
-  const templates = projectJson.fixtures.templates ?? [];
-  const directories = projectJson.fixtures.directories ?? [];
+  const templates = projectJson.fixtures?.templates ?? [];
+  const directories = projectJson.fixtures?.directories ?? [];
   let mismatches = 0;
-  const extraVars = await fixtureCheckVars(vars, projectVars, timeoutMs);
+  // Judge the fixtures in the context sync installed them in. Its --domain reaches the plan as
+  // an extra binding, which wins over project vars and resources, so check passes it the same way.
+  const sync = await readFixtureSyncRecord(vars.slotId);
+  if (sync.step) {
+    steps.push(sync.step);
+    mismatches++;
+  }
+  const syncedDomain = sync.record?.domain ?? undefined;
+  const syncedNodeSupportDir = sync.record?.nodeSupportDir ?? undefined;
+  const syncBindings: Record<string, string> = {
+    ...(syncedDomain ? { domain: syncedDomain } : {}),
+    ...(syncedNodeSupportDir ? { node_support_dir: syncedNodeSupportDir } : {}),
+  };
+  const extraVars = { ...(await fixtureCheckVars(vars, projectVars, timeoutMs)), ...syncBindings };
+  // Resolved with the destinations and lookup fixture sync uses, so an overridden slot hashes
+  // against its own file at the installed path and never reads as drifted from the pack default.
+  const destinations = fixtureDestinations(templates, vars, projectVars, extraVars);
+  const checked: CheckedFixture[] = [];
+  for (const { entry: tpl, raw, expanded } of destinations) {
+    let override: ResolvedFixtureOverride | undefined;
+    try {
+      override = await fixtureOverrideFor(vars, raw, expanded, projectVars.projectFixturesDir);
+    } catch (error) {
+      // Containment violations or local I/O errors (EACCES, ELOOP, EISDIR) are this slot's
+      // fixture error: report the failure without falling back to the default or aborting
+      // the fleet check of sibling slots.
+      steps.push({
+        name: `fixture:${expanded}`,
+        status: 'fail',
+        detail: error instanceof Error ? error.message : String(error),
+      });
+      mismatches++;
+      continue;
+    }
+    if (tpl.src || override) checked.push({ tpl, dst: expanded, override });
+  }
+  const unmatched = unmatchedFixtureOverrides(vars, destinations);
+  // Drift and unmatched keys on a domain-dependent path say which domain judged them.
+  const domainContext = (paths: string) =>
+    /\{\{domain\}\}/iu.test(paths)
+      ? syncedDomain
+        ? ` (checked for domain ${syncedDomain}, the domain of the last fixture sync)`
+        : ` (checked for ${vars.domain ? `domain ${vars.domain}` : 'no domain'}, the slot's default; no other sync domain is recorded)`
+      : '';
+  if (unmatched.length > 0) {
+    steps.push({
+      name: 'fixture:overrides',
+      status: 'fail',
+      detail: `Slot ${vars.slotId} fixture_overrides name no fixture destination: ${unmatched.join(', ')}${domainContext(templates.map((tpl) => tpl.dst).join('\n'))}`,
+    });
+    mismatches++;
+  }
   // One remote command for every hash and directory test this check needs: per-item calls cost a
   // process (an ssh for remote slots) each, and macOS pays two per file (md5sum, then md5).
+  await options?.beforeRemoteHash?.();
   const facts = await remoteFixtureFacts(
     vars,
     [
-      ...templates.flatMap((tpl) =>
-        tpl.src ? [`${vars.remoteRepo}/${expandTemplate(tpl.dst, vars, projectVars)}`] : [],
-      ),
+      ...checked.map(({ dst }) => `${vars.remoteRepo}/${dst}`),
       ...directories.flatMap((dir) =>
         dir.sentinel
-          ? [`${vars.remoteRepo}/${expandTemplate(dir.dst, vars, projectVars)}/${dir.sentinel}`]
+          ? [
+              `${vars.remoteRepo}/${expandTemplate(dir.dst, vars, projectVars, extraVars)}/${dir.sentinel}`,
+            ]
           : [],
       ),
     ],
-    directories.map((dir) => `${vars.remoteRepo}/${expandTemplate(dir.dst, vars, projectVars)}`),
+    directories.map(
+      (dir) => `${vars.remoteRepo}/${expandTemplate(dir.dst, vars, projectVars, extraVars)}`,
+    ),
     timeoutMs,
   );
   const remoteMd5 = (remotePath: string) =>
     facts ? (facts.md5.get(remotePath) ?? null) : getRemoteMd5(vars, remotePath, timeoutMs);
 
-  // Check templates (skip compose entries without src)
-  for (const tpl of templates) {
-    const dst = expandTemplate(tpl.dst, vars, projectVars);
-    if (!tpl.src) continue;
-    const src = expandTemplate(tpl.src, vars, projectVars);
-    const localPath = path.join(projectVars.projectFixturesDir, src);
-    if (!existsSync(localPath)) {
+  // Track rendered template/override hashes by destination so a directory sentinel
+  // replaced by a template override is hashed against the winning installed copy.
+  const renderedTemplateMd5 = new Map<string, string>();
+  // Check templates (compose entries without src are checked only when overridden)
+  for (const { tpl, dst, override } of checked) {
+    if (override && !override.exists) {
+      steps.push({
+        name: `fixture:${dst}`,
+        status: 'fail',
+        detail: fixtureOverrideMissingMessage(vars.slotId, override.path),
+      });
+      mismatches++;
+      continue;
+    }
+    const src = override
+      ? override.source
+      : expandTemplate(tpl.src ?? '', vars, projectVars, extraVars);
+    const localPath = override ? override.path : path.join(projectVars.projectFixturesDir, src);
+    if (!override && !existsSync(localPath)) {
       if (isOptionalFixtureAbsence(tpl, src)) {
         steps.push({
           name: `fixture:${dst}`,
@@ -474,8 +597,23 @@ export async function checkFixtureSteps(
       mismatches++;
       continue;
     }
-    const rendered = await renderFixtureTemplate(localPath, vars, projectVars, extraVars);
+    let rendered: string;
+    try {
+      rendered = await renderFixtureTemplate(localPath, vars, projectVars, extraVars);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      steps.push({
+        name: `fixture:${dst}`,
+        status: 'fail',
+        detail: override
+          ? `Slot ${vars.slotId} fixture override unreadable (${localPath}): ${reason}`
+          : `Fixture template unreadable (${localPath}): ${reason}`,
+      });
+      mismatches++;
+      continue;
+    }
     const localMd5 = md5(rendered);
+    renderedTemplateMd5.set(dst, localMd5);
     const remoteHash = await remoteMd5(`${vars.remoteRepo}/${dst}`);
     let matches = localMd5 === remoteHash;
     if (!matches && remoteHash && (dst === '.skills.local' || dst === '.git/info/exclude')) {
@@ -505,11 +643,12 @@ export async function checkFixtureSteps(
               getProjectField(projectJson, 'repo_url'),
             ));
     }
+    const context = domainContext(`${tpl.dst}\n${override ? '' : (tpl.src ?? '')}`);
     if (!remoteHash) {
       steps.push({
         name: `fixture:${dst}`,
         status: 'warn',
-        detail: `${dst} missing on worker`,
+        detail: `${dst} missing on worker${context}`,
       });
       mismatches++;
     } else if (matches) {
@@ -518,14 +657,14 @@ export async function checkFixtureSteps(
         status: 'pass',
         detail:
           localMd5 === remoteHash
-            ? `${dst} — ${localMd5.slice(0, 8)}`
+            ? `${dst} — ${localMd5.slice(0, 8)}${override ? ` (override ${path.basename(override.source)})` : ''}`
             : `${dst} preserves required seed settings and installer additions`,
       });
     } else {
       steps.push({
         name: `fixture:${dst}`,
         status: 'warn',
-        detail: `${dst} mismatch (expected ${localMd5.slice(0, 8)}, got ${remoteHash.slice(0, 8)})`,
+        detail: `${dst} mismatch (expected ${localMd5.slice(0, 8)}, got ${remoteHash.slice(0, 8)})${context}`,
       });
       mismatches++;
     }
@@ -533,7 +672,7 @@ export async function checkFixtureSteps(
 
   // Check directories (sentinel-based)
   for (const dir of directories) {
-    const dst = expandTemplate(dir.dst, vars, projectVars);
+    const dst = expandTemplate(dir.dst, vars, projectVars, extraVars);
     const remoteDirPath = `${vars.remoteRepo}/${dst}`;
     try {
       const dirExists = facts
@@ -550,10 +689,17 @@ export async function checkFixtureSteps(
         continue;
       }
       if (dir.sentinel) {
+        const sentinelRelDst = `${dst}/${dir.sentinel}`;
         const localSentinel = path.join(projectVars.projectFixturesDir, dir.src, dir.sentinel);
-        if (existsSync(localSentinel)) {
-          const localContent = await readFile(localSentinel, 'utf-8');
-          const localMd5 = md5(localContent);
+        const overrideMd5 = renderedTemplateMd5.get(sentinelRelDst);
+        if (overrideMd5 || existsSync(localSentinel)) {
+          const localMd5 =
+            overrideMd5 ??
+            md5(
+              RENDERED_FIXTURE_DIR_EXTENSIONS.has(path.extname(dir.sentinel))
+                ? await renderFixtureTemplate(localSentinel, vars, projectVars, extraVars)
+                : await readFile(localSentinel, 'utf-8'),
+            );
           const sentinelMd5 = await remoteMd5(`${remoteDirPath}/${dir.sentinel}`);
           if (!sentinelMd5) {
             steps.push({
@@ -594,6 +740,20 @@ export async function checkFixtureSteps(
       });
       mismatches++;
     }
+  }
+
+  // Confirm the sync generation did not change while hashing remote fixtures: if a sync
+  // overlapped (before, during, or after hashing), discard stale drift comparisons and
+  // report an explicit inconclusive result.
+  const syncAfter = await readFixtureSyncRecord(vars.slotId);
+  if (syncAfter.snapshot !== sync.snapshot) {
+    return [
+      {
+        name: 'fixture:sync-record',
+        status: 'warn',
+        detail: `A fixture sync of ${vars.slotId} overlapped this check; fixture comparison is inconclusive. Next: rerun slot check after sync finishes.`,
+      },
+    ];
   }
 
   if (mismatches > 0) {

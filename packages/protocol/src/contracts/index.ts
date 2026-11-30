@@ -46,6 +46,7 @@ export * from './runner-ids.js';
 export * from './runner-mobile-keys.js';
 export * from './runs.js';
 export * from './runtime-capabilities.js';
+export * from './slot-overrides.js';
 export * from './slot-recovery.js';
 export * from './slot-selection.js';
 export * from './slots.js';

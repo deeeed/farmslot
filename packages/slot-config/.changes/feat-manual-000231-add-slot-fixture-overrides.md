@@ -1,0 +1,1 @@
+- Per-slot `fixture_overrides` replace a pack fixture with a pack-relative, absolute or `~/` file; a missing or unmatched override fails the fixture plan instead of syncing the shared default. Slot `vars` render after reserved values and before project vars.
