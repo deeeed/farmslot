@@ -6,6 +6,12 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.92.6 - 2026-11-30
+
+- Add `SlotFixtureOverrides` / `SlotTemplateVars` with shared validators for per-slot `fixture_overrides` and `vars`; `PoolConfig` slots and `SlotConfigUpdate` carry them.
+- Recipe parameters accept "3" or 3 interchangeably: a value is converted to the number, integer, boolean or string type its schema declares when only that reading is valid, for CLI input, call parameters and typed templates alike.
+- Add `NodeLinkPriority` and `NodeLinkCapabilities.priority` so cleanup and control commands carry transport-level priority across node admission without altering durable command envelopes.
+
 ## 0.92.5 - 2026-11-29
 
 - Add `MachineDispatchPolicy` (`PoolConfig.dispatch`, `SlotStatus.machineDispatch`) for per-machine dispatch priority and run caps.
