@@ -954,3 +954,11 @@ test('removePath retries on ENOTEMPTY/EBUSY instead of failing on the first stra
   assert.ok(REMOVE_PATH_RETRY_OPTIONS.maxRetries > 0);
   assert.ok(REMOVE_PATH_RETRY_OPTIONS.retryDelay > 0);
 });
+
+test('buildUninstallPlan refuses a FARMSLOT_HOME workspace so the operator checkout survives', () => {
+  const ws = { ...workspaceAt('/tmp/fs-home-uninstall', '/tmp/fs-checkout'), homeBacked: true };
+  assert.throws(
+    () => buildUninstallPlan(ws, null, { history: 'keep', home: 'keep', dryRun: true }),
+    /FARMSLOT_HOME workspace using the checkout \/tmp\/fs-checkout/,
+  );
+});

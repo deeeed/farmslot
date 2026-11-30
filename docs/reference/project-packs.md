@@ -334,6 +334,39 @@ Ownership rules:
 `pre_add` hook seeds a tiny local fixture repo, with a fast smoke check. The
 onboarding E2E (`scripts/quality/test-onboarding.sh`) runs it end to end in a
 scratch workspace.
+`scripts/quality/test-onboarding-init.sh` covers `farmslot init` (non-interactive and
+interactive) and `project add --adopt` in throwaway `FARMSLOT_HOME` dirs.
+
+## Declared requirements
+
+A project's `project.json` may declare `requires` (see `schemas/project.schema.json`):
+
+```json
+"requires": {
+  "tools": [{ "command": "mm-harness", "minVersion": "1.4.0", "install": "npm i -g mm-harness" }],
+  "env": [{ "name": "MM_SKILLS_DIR", "scope": "node", "detect": ["~/dev/metamask/metamask-skills"] }],
+  "files": [{ "path": "fixtures/.env", "sample": "fixtures/.env.sample", "secret": true }]
+}
+```
+
+One evaluator in `@farmslot/slot-config` grades each entry green, yellow or red with the
+exact fix command. `farmslot init`, `farmslot doctor --json` (`readiness`) and the
+`gateway.doctor` `readiness` section shown in Command Center all use it. `project add`
+and `init` copy a missing `files` entry from its `sample` and never overwrite an existing
+file; a filled-in `requires.files` entry also survives later pack syncs.
+
+## Adopting checkouts and guided setup
+
+`farmslot project add <pack> --adopt <dir>` registers an existing checkout as slot 1 of the
+project whose `repo_url` its origin tracks. Other slots clone with
+`git clone --reference-if-able <dir> --dissociate`; `--reference <dir>` does that without
+adopting. Without an install.sh workspace, onboarding keeps `state.json` in the selected
+`FARMSLOT_HOME` and writes projects and pool where a gateway on that home reads them.
+
+`farmslot init` (alias `setup`) checks Node, git and agent CLIs, installs the gateway service
+on macOS, adds packs, prints the readiness summary and the Command Center URL. It prompts
+when run in a terminal; `--non-interactive --pack <src> [--adopt <dir>] --port <n>
+--no-services --no-setup` scripts it.
 
 ## Deferred setup and per-project adds
 

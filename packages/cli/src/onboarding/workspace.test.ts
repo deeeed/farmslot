@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 
 import {
+  initWorkspaceState,
+  onboardingWorkspace,
+  resolveWorkspace,
   workspaceAt,
   workspacePoolDir,
   workspacePoolFile,
@@ -32,4 +37,57 @@ test('configured pool validation and registration share a directory and file', (
     if (original === undefined) delete process.env.FARMSLOT_POOL_DIR;
     else process.env.FARMSLOT_POOL_DIR = original;
   }
+});
+
+test('an initialized FARMSLOT_HOME is a workspace without install.sh', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-home-ws-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = {
+    FARMSLOT_HOME: join(root, 'home'),
+    FARMSLOT_POOL_DIR: join(root, 'pool'),
+    FARMSLOT_PROJECTS_DIR: join(root, 'projects'),
+  } as NodeJS.ProcessEnv;
+  assert.equal(onboardingWorkspace(env), null);
+  mkdirSync(join(root, 'home'));
+  const home = onboardingWorkspace(env);
+  assert.ok(home?.homeBacked);
+  assert.equal(home.projectsDir, join(root, 'projects'));
+  assert.equal(resolveWorkspace(env), null);
+
+  const { state, poolCreated } = initWorkspaceState(
+    home,
+    { source: { mode: 'local', path: '.' } },
+    env,
+  );
+  assert.equal(poolCreated, true);
+  assert.equal(dirname(state.pool_file), join(root, 'pool'));
+  assert.equal(JSON.parse(readFileSync(state.pool_file, 'utf-8')).machine, state.machine);
+  assert.equal(workspacePoolFile(home, state), state.pool_file);
+  assert.equal(resolveWorkspace(env)?.statePath, join(root, 'home', 'state.json'));
+});
+
+test('a FARMSLOT_HOME workspace keeps the host pool file its gateway already reads', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-home-pool-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = {
+    FARMSLOT_HOME: join(root, 'home'),
+    FARMSLOT_POOL_DIR: join(root, 'pool'),
+    FARMSLOT_PROJECTS_DIR: join(root, 'projects'),
+  } as NodeJS.ProcessEnv;
+  mkdirSync(join(root, 'home'));
+  mkdirSync(join(root, 'pool'));
+  const host = hostname().split('.')[0].toLowerCase();
+  const live = JSON.stringify({ machine: host, host: 'localhost', ssh_user: 'me', slots: [] });
+  writeFileSync(join(root, 'pool', `${host}.json`), live);
+  const home = onboardingWorkspace(env);
+  assert.ok(home);
+  const { state, poolCreated } = initWorkspaceState(
+    home,
+    { source: { mode: 'local', path: '.' } },
+    env,
+  );
+  assert.equal(poolCreated, false);
+  assert.equal(state.pool_file, join(root, 'pool', `${host}.json`));
+  assert.equal(state.machine, host);
+  assert.equal(readFileSync(state.pool_file, 'utf-8'), live);
 });

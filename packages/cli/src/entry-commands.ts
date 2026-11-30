@@ -17,6 +17,7 @@ import { registerExecutionTemplateCommand } from './commands/execution-template.
 import { registerFleetCommand } from './commands/fleet.js';
 import { registerGatewayCommand } from './commands/gateway.js';
 import { registerGraphCommand } from './commands/graph.js';
+import { registerInitCommand } from './commands/init.js';
 import { registerInternalCommand } from './commands/internal.js';
 import { registerMachineCommand } from './commands/machine.js';
 import { registerNodeCommand } from './commands/node.js';
@@ -75,6 +76,7 @@ export function registerCommands(program: Command): void {
   registerDoctorCommand(program);
   registerWorkspaceCommand(program);
   registerProjectCommand(program);
+  registerInitCommand(program);
   registerUpdateCommand(program);
   registerUninstallCommand(program);
   registerAuthCommands(program);

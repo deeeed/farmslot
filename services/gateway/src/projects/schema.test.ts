@@ -66,10 +66,7 @@ test('project schema restricts monitoring.flows keys to the known flow types', a
   // A typo'd flow name would otherwise validate and then silently never match
   // at runtime — the enum makes it a schema error instead. The runtime reads
   // every flow type, so the enum must name each one (qa included).
-  assert.deepEqual(
-    [...(flows.propertyNames?.enum ?? [])].sort(),
-    Object.keys(FLOW_STEPS).sort(),
-  );
+  assert.deepEqual([...(flows.propertyNames?.enum ?? [])].sort(), Object.keys(FLOW_STEPS).sort());
   const validate = new Ajv2020({ allErrors: true, strict: false }).compile(schema);
   const project = (flowsConfig: Record<string, unknown>) => ({
     name: 'schema-test',
@@ -276,4 +273,54 @@ test('committed farmslot-farm pack validates with observability, recovery and Le
     max_retries: 2,
     review_timeout_min: 60,
   });
+});
+
+test('project schema validates optional requires and rejects malformed entries', async () => {
+  const schema = await readProjectSchema();
+  const validate = new Ajv2020({ allErrors: true, strict: false }).compile(schema);
+  const project = (requires: unknown) => ({ name: 'schema-test', requires });
+  assert.equal(
+    validate(
+      project({
+        tools: [{ command: 'mm-harness', minVersion: '1.4.0', install: 'npm i -g mm-harness' }],
+        env: [{ name: 'MM_SKILLS_DIR', scope: 'node', detect: ['~/dev/metamask/metamask-skills'] }],
+        files: [{ path: 'fixtures/.env', sample: 'fixtures/.env.sample', secret: true }],
+      }),
+    ),
+    true,
+    JSON.stringify(validate.errors),
+  );
+  for (const malformed of [
+    { tools: [{ minVersion: '1.0.0' }] },
+    { tools: [{ command: 'x', minVersion: 'latest' }] },
+    { env: [{ name: 'BAD-NAME' }] },
+    { env: [{ name: 'OK', scope: 'everywhere' }] },
+    { files: [{ sample: 'a.sample' }] },
+    { files: [{ path: 'a', secret: 'yes' }] },
+    { tools: 'git' },
+    { extra: [] },
+  ]) {
+    assert.equal(validate(project(malformed)), false, JSON.stringify(malformed));
+  }
+});
+
+test('adding requires leaves every checked-in project.json validity unchanged', async () => {
+  const schema = await readProjectSchema();
+  const { requires: _requires, ...withoutRequires } = schema.properties ?? {};
+  const current = new Ajv2020({ allErrors: true, strict: false }).compile(schema);
+  const previous = new Ajv2020({ allErrors: true, strict: false }).compile({
+    ...schema,
+    properties: withoutRequires,
+  });
+  const root = farmslotRoot();
+  for (const file of [
+    'packs/example-app/projects/example-app-farm/project.json',
+    'packs/metamask-tooling/projects/metamask-harness-farm/project.json',
+    'packs/metamask-tooling/projects/metamask-recipe-perps-farm/project.json',
+    'packs/siteed-web-farm/projects/siteed-web-farm/project.json',
+    'docs/examples/projects/browser-example/project.json',
+  ]) {
+    const config = JSON.parse(await readFile(path.join(root, file), 'utf-8')) as unknown;
+    assert.equal(current(config), previous(config), file);
+  }
 });

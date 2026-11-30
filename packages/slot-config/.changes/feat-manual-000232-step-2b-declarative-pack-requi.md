@@ -1,0 +1,1 @@
+- Add the shared pack `requires` module: parse `tools`/`env`/`files`, grade them green/yellow/red with exact fix commands, scaffold missing files from samples without overwriting, and report readiness for every project dir.

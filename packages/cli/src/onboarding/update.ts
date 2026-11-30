@@ -403,12 +403,7 @@ export async function farmslotUpdate(
     // a pre-existing unowned one.
     for (const proj of pack.projects) {
       const projName = projectName(proj);
-      assertProjectOwnership(
-        projName,
-        name,
-        { ...state, packs },
-        join(ws.farmslotDir, 'projects', projName),
-      );
+      assertProjectOwnership(projName, name, { ...state, packs }, join(ws.projectsDir, projName));
     }
     // Claim ownership of any newly added project dirs BEFORE copying them, and
     // keep the old hash until the sync succeeds — a failed sync retries on the

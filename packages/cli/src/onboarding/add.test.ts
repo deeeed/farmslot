@@ -92,7 +92,11 @@ test('assertProjectOwnership guards cross-pack and unowned project dirs (pre-cla
 test('findMissingState: complete state is a true no-op, missing pieces escalate', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fs-noop-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ws = { farmslotDir: join(root, 'farmslot'), reposDir: join(root, 'repos') };
+  const ws = {
+    farmslotDir: join(root, 'farmslot'),
+    projectsDir: join(root, 'farmslot', 'projects'),
+    reposDir: join(root, 'repos'),
+  };
   const pack: PackJson = {
     name: 'p',
     projects: [{ dir: 'projects/app-farm', platform: 'cli', slots: 1 }],
@@ -117,7 +121,11 @@ test('findMissingState: complete state is a true no-op, missing pieces escalate'
 test('findMissingState escalates platform slots missing their device/browser resource', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fs-res-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ws = { farmslotDir: join(root, 'farmslot'), reposDir: join(root, 'repos') };
+  const ws = {
+    farmslotDir: join(root, 'farmslot'),
+    projectsDir: join(root, 'farmslot', 'projects'),
+    reposDir: join(root, 'repos'),
+  };
   const pack: PackJson = {
     name: 'p',
     projects: [{ dir: 'projects/app-farm', platform: 'ios', slots: 1 }],
@@ -688,4 +696,90 @@ test('registration preserves relative tool pins and repairs only previously conv
   symlinkSync(join(root, 'operator-pin'), pin);
   assert.equal(repairRegisteredProjectLinks(proj, packDir, ws, state, 'p'), 0);
   assert.equal(readlinkSync(pin), join(root, 'operator-pin'));
+});
+
+test('projectAdd bootstraps state, adopts a checkout, clones the rest by reference and scaffolds samples', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-add-adopt-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws: Workspace = workspaceAt(join(root, 'ws'));
+  const scriptsDir = join(ws.farmslotDir, 'scripts');
+  mkdirSync(scriptsDir, { recursive: true });
+  for (const script of ['sync-fixtures.sh', 'setup-slot.sh', 'preflight-slot.sh']) {
+    writeFileSync(join(scriptsDir, script), '#!/usr/bin/env bash\n');
+    chmodSync(join(scriptsDir, script), 0o755);
+  }
+  const git = (...args: string[]) =>
+    assert.equal(
+      spawnSync('git', ['-c', 'user.email=a@example.com', '-c', 'user.name=A', ...args]).status,
+      0,
+    );
+  const repo = join(root, 'repo.git');
+  git('init', '-q', '-b', 'main', join(root, 'src'));
+  git('-C', join(root, 'src'), 'commit', '-q', '--allow-empty', '-m', 'init');
+  git('clone', '-q', '--bare', join(root, 'src'), repo);
+  const teammate = join(root, 'teammate');
+  git('clone', '-q', repo, teammate);
+
+  const pack = join(root, 'pack');
+  const projectDir = join(pack, 'projects', 'app-farm');
+  mkdirSync(join(projectDir, 'setup'), { recursive: true });
+  mkdirSync(join(projectDir, 'fixtures'));
+  writeFileSync(join(projectDir, 'setup', 'cli.sh'), '#!/usr/bin/env bash\n');
+  writeFileSync(join(projectDir, 'fixtures', '.env.sample'), 'TOKEN=changeme\n');
+  writeFileSync(
+    join(projectDir, 'project.json'),
+    JSON.stringify({
+      name: 'app-farm',
+      repo_url: repo,
+      default_branch: 'main',
+      qa: {
+        default_profile: 'smoke',
+        profiles: [{ id: 'smoke', title: 'Smoke', template_id: 'qa/default' }],
+      },
+      requires: {
+        files: [{ path: 'fixtures/.env', sample: 'fixtures/.env.sample', secret: true }],
+      },
+    }),
+  );
+  writeFileSync(
+    join(pack, 'pack.json'),
+    JSON.stringify({
+      name: 'team',
+      projects: [{ dir: 'projects/app-farm', platform: 'cli', slots: 2, short: 'app' }],
+    }),
+  );
+
+  assert.throws(
+    () =>
+      projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true, adopt: [root] }),
+    /--adopt .*: not a git checkout/,
+  );
+  const result = projectAdd(
+    pack,
+    ws,
+    { step: () => {}, info: () => {} },
+    { noSetup: true, adopt: [teammate] },
+  );
+  assert.deepEqual(result.failures, []);
+  const state = JSON.parse(readFileSync(ws.statePath, 'utf-8')) as WorkspaceState;
+  const pool = JSON.parse(
+    readFileSync(join(ws.farmslotDir, state.pool_file), 'utf-8'),
+  ) as PoolConfig;
+  const repos = Object.fromEntries(
+    pool.slots.map((slot) => [slot.id.split('-').slice(-2).join('-'), slot.repo]),
+  );
+  assert.equal(repos['app-1'], teammate);
+  assert.equal(repos['app-2'], join(ws.reposDir, 'app-2'));
+  assert.equal(
+    existsSync(join(ws.reposDir, 'app-2', '.git', 'objects', 'info', 'alternates')),
+    false,
+  );
+  const env = join(ws.projectsDir, 'app-farm', 'fixtures', '.env');
+  assert.equal(readFileSync(env, 'utf-8'), 'TOKEN=changeme\n');
+  assert.equal(statSync(env).mode & 0o777, 0o600);
+
+  // The pack does not gitignore the filled file; requires.files still keeps it on a re-add.
+  writeFileSync(env, 'TOKEN=real\n');
+  projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true, adopt: [teammate] });
+  assert.equal(readFileSync(env, 'utf-8'), 'TOKEN=real\n');
 });

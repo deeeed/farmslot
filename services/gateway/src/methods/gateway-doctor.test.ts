@@ -3,18 +3,19 @@ import test from 'node:test';
 
 import type { GatewayDoctorParams } from '@farmslot/protocol';
 
-import { gatewayDoctor, runBundleSpoolCheck } from './gateway-doctor.js';
+import { gatewayDoctor, readinessSection, runBundleSpoolCheck } from './gateway-doctor.js';
 
 test('gatewayDoctor returns a gateway-owned catalog without running checks', async () => {
   const result = await gatewayDoctor({ run: false });
 
   assert.deepEqual(
     result.availableSections.map((section) => section.id),
-    ['gateway', 'workspace', 'capture', 'browser', 'simulator', 'android'],
+    ['gateway', 'workspace', 'readiness', 'capture', 'browser', 'simulator', 'android'],
   );
   assert.deepEqual(result.requestedSectionIds, [
     'gateway',
     'workspace',
+    'readiness',
     'capture',
     'browser',
     'simulator',
@@ -69,4 +70,63 @@ test('the run-bundle spool check warns while bundles wait or the cold store is o
   });
   assert.equal(corrupt.ok, false);
   assert.match(corrupt.detail ?? '', /Spool unreadable: .*different Run store/);
+});
+
+test('the readiness section maps shared requires checks to doctor checks with fixes', async () => {
+  const section = await readinessSection(async () => ({
+    status: 'red',
+    projectsDir: '/farm/projects',
+    summary: { green: 1, yellow: 1, red: 1 },
+    projects: [
+      {
+        project: 'app-farm',
+        status: 'red',
+        checks: [
+          {
+            id: 'app-farm:tool:git',
+            kind: 'tool',
+            name: 'git',
+            status: 'green',
+            detail: 'git 2.44.0',
+          },
+          {
+            id: 'app-farm:env:SKILLS',
+            kind: 'env',
+            name: 'SKILLS',
+            status: 'yellow',
+            detail: 'SKILLS unset; detected /home/me/skills',
+            fix: 'export SKILLS=/home/me/skills',
+          },
+          {
+            id: 'app-farm:tool:mm-harness',
+            kind: 'tool',
+            name: 'mm-harness',
+            status: 'red',
+            detail: 'mm-harness not found on PATH',
+            fix: 'npm i -g mm-harness',
+            hint: 'needed for perps recipes',
+          },
+        ],
+      },
+    ],
+  }));
+  assert.equal(section.id, 'readiness');
+  assert.deepEqual(
+    section.checks.map((check) => [check.label, check.ok, check.warn ?? false, check.hint]),
+    [
+      ['app-farm: tool git', true, false, undefined],
+      ['app-farm: env SKILLS', true, true, 'export SKILLS=/home/me/skills'],
+      ['app-farm: tool mm-harness', false, false, 'npm i -g mm-harness  needed for perps recipes'],
+    ],
+  );
+  const empty = await readinessSection(async () => ({
+    status: 'green',
+    projectsDir: '/farm/projects',
+    summary: { green: 0, yellow: 0, red: 0 },
+    projects: [],
+  }));
+  assert.deepEqual(
+    empty.checks.map((check) => [check.id, check.ok]),
+    [['readiness:none', true]],
+  );
 });

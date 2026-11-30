@@ -27,7 +27,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 
 import { defaultBranchProbeCommand, readDefaultBranchProbe } from '@farmslot/protocol';
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
@@ -35,7 +35,11 @@ import {
   listPackOwnedEntries,
   packEntryLinkTarget,
 } from '@farmslot/protocol/node/pack-portability';
-import { ORCHESTRATOR_TASK_DIR } from '@farmslot/slot-config';
+import {
+  ORCHESTRATOR_TASK_DIR,
+  parseProjectRequires,
+  scaffoldRequiredFiles,
+} from '@farmslot/slot-config';
 
 import {
   decideAddAction,
@@ -57,6 +61,7 @@ import {
   writePool,
 } from './pool-config.js';
 import {
+  initWorkspaceState,
   readState,
   type Workspace,
   workspacePoolDir,
@@ -82,6 +87,10 @@ export interface ProjectAddOptions {
   noSetup?: boolean;
   /** Limit the add/repair to these project names or pack short names. */
   projects?: string[];
+  /** Existing checkouts registered as slot 1 of the project whose repo_url their origin tracks. */
+  adopt?: string[];
+  /** Local checkout new slot clones borrow objects from (`--reference-if-able --dissociate`). */
+  reference?: string;
 }
 
 /** spawnSync stdio config honoring the JSON-mode stdout contract. */
@@ -292,6 +301,8 @@ function packIgnoredFiles(src: string, paths: string[]): Set<string> {
  * preserved. A non-git pack source yields no signal → nothing preserved
  * (matches the prior full-replace; real packs are git clones/submodules).
  * A real project dir keeps its farm-owned dirs in place, so they are not scanned.
+ * Files the pack's project.json declares in `requires.files` are operator-owned
+ * by definition (scaffolded from a sample, then filled in) and survive too.
  */
 export function operatorAddedFiles(dest: string, src: string): string[] {
   if (!existsSync(dest)) return [];
@@ -313,7 +324,21 @@ export function operatorAddedFiles(dest: string, src: string): string[] {
   };
   walk('');
   const ignored = packIgnoredFiles(src, candidates);
-  return candidates.filter((rel) => ignored.has(rel));
+  const required = requiredProjectFiles(src);
+  return candidates.filter((rel) => ignored.has(rel) || required.has(rel));
+}
+
+/** Project-relative paths a pack project's `requires.files` declares. */
+function requiredProjectFiles(src: string): Set<string> {
+  const projectJson = join(src, 'project.json');
+  if (!existsSync(projectJson)) return new Set();
+  const config = JSON.parse(readFileSync(projectJson, 'utf-8')) as { requires?: unknown };
+  const { requires } = parseProjectRequires(config.requires);
+  return new Set(
+    (requires?.files ?? [])
+      .map((file) => normalize(file.path))
+      .filter((rel) => !isAbsolute(rel) && !rel.startsWith('~') && !rel.startsWith('..')),
+  );
 }
 
 /** Where a pack sync copies the files it replaced or removed, under the farmslot clone. */
@@ -390,7 +415,7 @@ function filesPackReplaces(
 
 function projectPaths(proj: PackProject, packDir: string, ws: Workspace) {
   const name = projectName(proj);
-  return { name, src: join(packDir, proj.dir), dest: join(ws.farmslotDir, 'projects', name) };
+  return { name, src: join(packDir, proj.dir), dest: join(ws.projectsDir, name) };
 }
 
 /** Restore only links that match Node's old conversion of this pack's relative links. */
@@ -573,6 +598,7 @@ function cloneSlotRepo(
   repoPath: string,
   defaultBranch: string,
   progress: AddProgress,
+  reference?: string,
 ): void {
   const stdio = childStdio(progress);
   if (!isAbsolute(repoUrl) && !isGitUrl(repoUrl) && !repoUrl.startsWith('file://')) {
@@ -595,9 +621,88 @@ function cloneSlotRepo(
     progress.info(`repo exists: ${repoPath}`);
     return;
   }
+  if (reference) {
+    // Borrow objects from the local checkout, then copy them in: a full, independent clone
+    // without network cost and without sharing that checkout's worktree branch locks.
+    run(
+      'git',
+      ['clone', '--quiet', '--reference-if-able', reference, '--dissociate', url, repoPath],
+      { cwd: '/', stdio },
+    );
+    assertDefaultBranchCheckable(repoPath, defaultBranch);
+    progress.step({ label: `repo cloned (reference ${reference})`, detail: repoPath });
+    return;
+  }
   run('git', ['clone', '--quiet', '--filter=blob:none', url, repoPath], { cwd: '/', stdio });
   assertDefaultBranchCheckable(repoPath, defaultBranch);
   progress.step({ label: `repo cloned (blobless)`, detail: repoPath });
+}
+
+/** Repo URL a pack project declares: pack.json's override, else the pack's project.json. */
+function declaredRepoUrl(proj: PackProject, packDir: string, ws: Workspace): string | undefined {
+  if (proj.repo_url) return expandPackVars(proj.repo_url, { workspace: ws.root });
+  const projectJson = JSON.parse(
+    readFileSync(join(packDir, proj.dir, 'project.json'), 'utf-8'),
+  ) as {
+    repo_url?: string;
+  };
+  return projectJson.repo_url;
+}
+
+function sameRepo(origin: string, repoUrl: string): boolean {
+  const url = isAbsolute(repoUrl) ? `file://${repoUrl}` : repoUrl;
+  return sameRepoUrl(origin, repoUrl) || sameRepoUrl(origin, url);
+}
+
+/**
+ * Map each `--adopt` checkout to the pack project whose repo_url its origin tracks.
+ * Runs before any mutation so a wrong directory never half-registers a pack.
+ */
+export function matchAdoptedCheckouts(
+  dirs: string[],
+  pack: PackJson,
+  packDir: string,
+  ws: Workspace,
+): Map<string, string> {
+  const adopted = new Map<string, string>();
+  for (const raw of dirs) {
+    const dir = resolve(raw);
+    if (!existsSync(join(dir, '.git'))) {
+      throw new AddError(`--adopt ${dir}: not a git checkout`);
+    }
+    const origin = gitOriginUrl(dir);
+    const matches = pack.projects.filter((proj) => {
+      const repoUrl = declaredRepoUrl(proj, packDir, ws);
+      return repoUrl !== undefined && origin !== '' && sameRepo(origin, repoUrl);
+    });
+    if (matches.length !== 1) {
+      throw new AddError(
+        `--adopt ${dir}: origin ${origin || '(none)'} matches ${matches.length === 0 ? 'no project' : 'several projects'} in pack ${pack.name} (${pack.projects.map((proj) => `${projectName(proj)}: ${declaredRepoUrl(proj, packDir, ws) ?? 'no repo_url'}`).join(', ')})`,
+      );
+    }
+    const name = projectName(matches[0]);
+    if (adopted.has(name)) {
+      throw new AddError(`--adopt: both ${adopted.get(name)} and ${dir} track project ${name}`);
+    }
+    adopted.set(name, dir);
+  }
+  return adopted;
+}
+
+/** Copy missing required files from their samples; existing files are never touched. */
+function scaffoldProjectFiles(name: string, ws: Workspace, progress: AddProgress): void {
+  const projectDir = join(ws.projectsDir, name);
+  const config = JSON.parse(readFileSync(join(projectDir, 'project.json'), 'utf-8')) as {
+    requires?: unknown;
+  };
+  const { requires } = parseProjectRequires(config.requires);
+  if (!requires) return;
+  const { created, existing } = scaffoldRequiredFiles(projectDir, requires);
+  for (const file of created)
+    progress.step({ label: `scaffolded ${name} file from sample`, detail: file });
+  if (existing.length > 0) {
+    progress.info(`kept ${existing.length} existing required file(s) in projects/${name}`);
+  }
 }
 
 function numericResourcePort(
@@ -687,7 +792,7 @@ export function syncPackProjects(
 /** Read an already-registered project's metadata without re-copying the pack dir. */
 function readRegisteredProject(proj: PackProject, ws: Workspace): RegisteredProject {
   const name = projectName(proj);
-  const projectJsonPath = join(ws.farmslotDir, 'projects', name, 'project.json');
+  const projectJsonPath = join(ws.projectsDir, name, 'project.json');
   const projectJson = JSON.parse(readFileSync(projectJsonPath, 'utf-8')) as {
     repo_url?: string;
     default_branch?: string;
@@ -717,14 +822,14 @@ export function findMissingState(
     machine: string;
     slots: Array<{ id: string; repo?: string; resources?: Record<string, unknown> }>;
   },
-  ws: { farmslotDir: string; reposDir: string },
+  ws: { projectsDir: string; reposDir: string },
 ): string[] {
   const missing: string[] = [];
   const slots = new Map(pool.slots.map((s) => [s.id, s]));
   for (const proj of pack.projects) {
     const name = projectName(proj);
     const short = projectShortName(proj);
-    if (!existsSync(join(ws.farmslotDir, 'projects', name, 'project.json'))) {
+    if (!existsSync(join(ws.projectsDir, name, 'project.json'))) {
       missing.push(`project ${name} not registered`);
     }
     for (let n = 1; n <= proj.slots; n++) {
@@ -786,9 +891,11 @@ export function projectAdd(
   progress: AddProgress,
   options: ProjectAddOptions = {},
 ): AddResult {
-  const state = readState(ws);
+  let state = readState(ws);
   if (!state) {
-    throw new AddError(`workspace state not found at ${ws.statePath} — run install.sh first`);
+    // Any initialized FARMSLOT_HOME or workspace can take packs; install.sh is not required.
+    state = initWorkspaceState(ws, { source: { mode: 'local', path: ws.farmslotDir } }).state;
+    progress.step({ label: 'workspace state initialized', detail: ws.statePath });
   }
 
   const packDir = resolvePackSource(source, ws, childStdio(progress));
@@ -797,6 +904,11 @@ export function projectAdd(
     throw new AddError(`invalid pack at ${packDir}:\n  - ${errors.join('\n  - ')}`);
   }
   const selectedPack = filterPackProjects(pack, options.projects);
+  const adopted = matchAdoptedCheckouts(options.adopt ?? [], selectedPack, packDir, ws);
+  const reference = options.reference ? resolve(options.reference) : undefined;
+  if (reference && !existsSync(join(reference, '.git'))) {
+    throw new AddError(`--reference ${reference}: not a git checkout`);
+  }
   const hash = hashPackDir(packDir);
   let action = decideAddAction(state.packs[pack.name]?.hash, hash);
 
@@ -807,6 +919,11 @@ export function projectAdd(
   // missing (deleted repo, edited pool, lost project dir) escalates to repair.
   if (action === 'noop') {
     const missing = findMissingState(selectedPack, pool, ws);
+    for (const proj of selectedPack.projects) {
+      const dir = adopted.get(projectName(proj));
+      const slot = pool.slots.find((s) => s.id === `${pool.machine}-${projectShortName(proj)}-1`);
+      if (dir && slot?.repo !== dir) missing.push(`slot ${projectShortName(proj)}-1 not adopted`);
+    }
     if (missing.length > 0) {
       progress.info(`pack unchanged but state incomplete — repairing: ${missing.join('; ')}`);
       action = 'repair';
@@ -823,7 +940,7 @@ export function projectAdd(
   if (mutate) {
     for (const proj of selectedPack.projects) {
       const name = projectName(proj);
-      assertProjectOwnership(name, pack.name, state, join(ws.farmslotDir, 'projects', name));
+      assertProjectOwnership(name, pack.name, state, join(ws.projectsDir, name));
     }
   }
 
@@ -890,6 +1007,9 @@ export function projectAdd(
       const registered = mutate
         ? registerProject(proj, packDir, ws, claimedState, pack.name, progress)
         : readRegisteredProject(proj, ws);
+      // Before fixture sync, so slots receive the scaffolded files.
+      scaffoldProjectFiles(registered.name, ws, progress);
+      const adoptedRepo = adopted.get(registered.name);
 
       for (let n = 1; n <= registered.slots; n++) {
         const slotId = `${pool.machine}-${registered.short}-${n}`;
@@ -899,13 +1019,37 @@ export function projectAdd(
         // is this project's own slot (re-add/repair) or absent.
         const existing = pool.slots.find((s) => s.id === slotId);
         // Honor an operator-repointed slot repo; default for new slots.
-        const repoPath = existing?.repo ?? join(ws.reposDir, `${registered.short}-${n}`);
+        const adopting = n === 1 ? adoptedRepo : undefined;
+        if (adopting && existing && existing.repo !== adopting) {
+          throw new AddError(
+            `slot ${slotId} already uses ${existing.repo} — remove that slot from the pool before adopting ${adopting}`,
+          );
+        }
+        const repoPath =
+          adopting ?? existing?.repo ?? join(ws.reposDir, `${registered.short}-${n}`);
 
         // An unchanged pack is verified too: a slot repo narrowed after it was added
         // still cannot prepare.
         if (!mutate) assertDefaultBranchCheckable(repoPath, registered.defaultBranch);
         if (mutate) {
-          cloneSlotRepo(registered.repoUrl, repoPath, registered.defaultBranch, progress);
+          if (adopting) {
+            const origin = gitOriginUrl(adopting);
+            if (!sameRepo(origin, registered.repoUrl)) {
+              throw new AddError(
+                `--adopt ${adopting} tracks ${origin || '(no origin remote)'}, but ${registered.name} declares ${registered.repoUrl}`,
+              );
+            }
+            assertDefaultBranchCheckable(adopting, registered.defaultBranch);
+            progress.step({ label: `repo adopted`, detail: adopting });
+          } else {
+            cloneSlotRepo(
+              registered.repoUrl,
+              repoPath,
+              registered.defaultBranch,
+              progress,
+              reference ?? adoptedRepo,
+            );
+          }
 
           const added = registerSlot(pool, {
             id: slotId,

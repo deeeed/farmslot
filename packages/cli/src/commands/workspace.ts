@@ -1,27 +1,9 @@
-import { existsSync, mkdirSync } from 'node:fs';
-import { hostname } from 'node:os';
-import { join } from 'node:path';
-
 import type { Command } from 'commander';
 
 import { dim, green } from '../colors.js';
-import { generatePool, poolFileName, writePool } from '../onboarding/pool-config.js';
-import { commandPath, detectRunners } from '../onboarding/prereqs.js';
-import {
-  readState,
-  resolveWorkspace,
-  type WorkspaceState,
-  writeState,
-} from '../onboarding/workspace.js';
+import { detectRunners } from '../onboarding/prereqs.js';
+import { initWorkspaceState, resolveWorkspace } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
-
-function shortHostname(): string {
-  return hostname().split('.')[0].toLowerCase();
-}
-
-function runnerPath(name: string): string | undefined {
-  return commandPath(name) ?? undefined;
-}
 
 interface WorkspaceInitOptions {
   sourceMode: 'local' | 'git';
@@ -60,44 +42,25 @@ export function registerWorkspaceCommand(program: Command): void {
         process.exit(1);
       }
 
-      for (const dir of [ws.root, ws.reposDir, ws.runsDir]) mkdirSync(dir, { recursive: true });
-
-      let existing;
+      let init;
       try {
-        existing = readState(ws);
+        init = initWorkspaceState(ws, {
+          source:
+            opts.sourceMode === 'local'
+              ? { mode: 'local', path: opts.source }
+              : { mode: 'git', url: opts.source },
+          binDir: opts.binDir,
+          homeDir: opts.homeDir,
+        });
       } catch (err) {
         output.error(
-          `${err instanceof Error ? err.message : String(err)} — fix or remove ${ws.statePath} and re-run install.sh`,
+          `workspace init failed: ${err instanceof Error ? err.message : String(err)} — fix the named file (state: ${ws.statePath}) and re-run install.sh`,
         );
         process.exit(1);
       }
-      const host = shortHostname();
-      // In dev/test mode the source checkout may already own pool/<host>.json —
-      // never collide with a live machine config.
-      const sourcePoolDir = opts.sourceMode === 'local' ? join(opts.source, 'pool') : null;
-      const fileName = existing?.pool_file.split('/').pop() ?? poolFileName(host, sourcePoolDir);
-      const machine = fileName.replace(/\.json$/, '');
-      const poolRelPath = `pool/${fileName}`;
-      const poolAbsPath = join(ws.farmslotDir, poolRelPath);
-
-      let poolCreated = false;
-      if (!existsSync(poolAbsPath)) {
-        mkdirSync(join(ws.farmslotDir, 'pool'), { recursive: true });
-        const pool = generatePool({
-          machine,
-          os: process.platform === 'darwin' ? 'darwin' : 'linux',
-          sshUser: process.env.USER ?? 'farmslot',
-          runnerPaths: {
-            claude: runnerPath('claude'),
-            codex: runnerPath('codex'),
-            cursor: runnerPath('cursor-agent'),
-            grok: runnerPath('grok'),
-            pi: runnerPath('pi'),
-          },
-        });
-        writePool(poolAbsPath, pool);
-        poolCreated = true;
-      }
+      const { state, poolCreated } = init;
+      const machine = state.machine;
+      const poolRelPath = state.pool_file;
       if (!output.json) {
         output.write(
           poolCreated
@@ -105,21 +68,6 @@ export function registerWorkspaceCommand(program: Command): void {
             : `${dim('exists')} ${poolRelPath} — left untouched\n`,
         );
       }
-
-      const state: WorkspaceState = {
-        schema_version: existing?.schema_version ?? 1,
-        source:
-          opts.sourceMode === 'local'
-            ? { mode: 'local', path: opts.source }
-            : { mode: 'git', url: opts.source },
-        machine,
-        pool_file: poolRelPath,
-        bin_dir: opts.binDir ?? existing?.bin_dir,
-        home_dir: opts.homeDir ?? existing?.home_dir,
-        packs: existing?.packs ?? {},
-        pool_migrations: existing?.pool_migrations ?? { applied: [] },
-      };
-      writeState(ws, state);
 
       const runners = detectRunners().filter((r) => r.status === 'authenticated');
       if (output.json) {

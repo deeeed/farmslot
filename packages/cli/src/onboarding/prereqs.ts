@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { accessSync, constants, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { repoRoot } from './workspace.js';
+import { repoRoot } from './repo-root.js';
 
 export interface PrereqResult {
   name: string;

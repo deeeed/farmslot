@@ -1,0 +1,1 @@
+- `gateway.doctor` serves a Pack readiness section from the shared pack `requires` evaluator, so Command Center shows the same checks as `farmslot doctor --json`.

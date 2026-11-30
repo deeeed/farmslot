@@ -108,6 +108,7 @@ export interface GatewayStatusResult {
 export type GatewayDoctorSectionId =
   | 'gateway'
   | 'workspace'
+  | 'readiness'
   | 'capture'
   | 'browser'
   | 'simulator'

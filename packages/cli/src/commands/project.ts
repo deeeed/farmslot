@@ -3,7 +3,7 @@ import type { Command } from 'commander';
 import { bold, dim, green, red } from '../colors.js';
 import { projectAdd } from '../onboarding/add.js';
 import { runDoctor } from '../onboarding/doctor.js';
-import { resolveWorkspace } from '../onboarding/workspace.js';
+import { onboardingWorkspace } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 
 interface ProjectAddCliOptions {
@@ -11,7 +11,11 @@ interface ProjectAddCliOptions {
   // defaulting to `true`. There is no `noSetup` property — read `setup` instead.
   setup?: boolean;
   project?: string[];
+  adopt?: string[];
+  reference?: string;
 }
+
+const collect = (value: string, previous: string[] = []) => [...previous, value];
 
 export function registerProjectCommand(program: Command): void {
   const project = program.command('project').description('Project pack management (onboarding)');
@@ -21,16 +25,21 @@ export function registerProjectCommand(program: Command): void {
     .description('Register a project pack: projects, repos, slots, validation')
     .argument('<source>', 'pack directory or git URL containing pack.json')
     .option('--no-setup', 'Register/clone/sync fixtures only; defer setup/build/preflight')
+    .option('--project <name>', 'Only add/repair one project from the pack (repeatable)', collect)
     .option(
-      '--project <name>',
-      'Only add/repair one project from the pack (repeatable)',
-      (value, previous: string[] = []) => [...previous, value],
+      '--adopt <dir>',
+      'Register an existing checkout as slot 1 of the project whose repo_url its origin tracks (repeatable)',
+      collect,
+    )
+    .option(
+      '--reference <dir>',
+      'Clone new slot checkouts with git clone --reference-if-able <dir> --dissociate',
     )
     .action(async (source: string, opts: ProjectAddCliOptions, cmd: Command) => {
       const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
-      const ws = resolveWorkspace();
+      const ws = onboardingWorkspace();
       if (!ws) {
-        output.error('no workspace found — set FARMSLOT_WORKSPACE or run install.sh');
+        output.error('FARMSLOT_HOME is not initialized — run farmslot init (or install.sh)');
         process.exit(1);
       }
 
@@ -58,6 +67,8 @@ export function registerProjectCommand(program: Command): void {
             // undefined, so --no-setup was silently ignored and setup always ran.)
             noSetup: opts.setup === false,
             projects: opts.project,
+            adopt: opts.adopt,
+            reference: opts.reference,
           },
         );
 

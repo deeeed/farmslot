@@ -5,15 +5,20 @@
 //   <workspace>/repos/      — product repo clones (one per slot)
 //   <workspace>/runs/       — run archives
 //   <workspace>/state.json  — onboarding state (source, packs, migrations)
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
+import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import {
   readWorkspaceState,
   resolveWorkspaceRoot,
   WORKSPACE_STATE_FILE,
 } from '@farmslot/slot-config';
 
+import { generatePool, poolFileName, writePool } from './pool-config.js';
+import { commandPath } from './prereqs.js';
 import { repoRoot } from './repo-root.js';
 
 export { repoRoot };
@@ -31,7 +36,8 @@ export interface WorkspaceState {
   schema_version: number;
   source: { mode: 'local'; path: string } | { mode: 'git'; url: string };
   machine: string;
-  pool_file: string; // relative to the farmslot clone, e.g. pool/myhost.json
+  /** Relative to the farmslot clone (pool/myhost.json), or absolute for a home workspace. */
+  pool_file: string;
   /** Where install.sh put the farmslot PATH symlink. */
   bin_dir?: string;
   /** Machine-level home (gateway profiles, auth, logs) chosen at install — the
@@ -47,16 +53,41 @@ export interface Workspace {
   reposDir: string;
   runsDir: string;
   statePath: string;
+  /** Where registered project dirs live. */
+  projectsDir: string;
+  /** Kept in FARMSLOT_HOME by `farmslot init` / `project add`, not laid out by install.sh. */
+  homeBacked: boolean;
 }
 
-export function workspaceAt(root: string): Workspace {
+export function workspaceAt(root: string, farmslotDir = join(root, 'farmslot')): Workspace {
   return {
     root,
-    farmslotDir: join(root, 'farmslot'),
+    farmslotDir,
     reposDir: join(root, 'repos'),
     runsDir: join(root, 'runs'),
     statePath: join(root, WORKSPACE_STATE_FILE),
+    projectsDir: join(farmslotDir, 'projects'),
+    homeBacked: false,
   };
+}
+
+/**
+ * A workspace kept in FARMSLOT_HOME for checkouts installed without install.sh. This CLI's
+ * checkout supplies the lifecycle scripts; projects and pool are the dirs a gateway started
+ * with the same FARMSLOT_HOME reads.
+ */
+export function homeWorkspace(env: NodeJS.ProcessEnv = process.env): Workspace {
+  const root = resolve(farmslotHome(env));
+  const checkout = repoRoot();
+  return {
+    ...workspaceAt(root, checkout),
+    projectsDir: resolveFarmPaths({ role: 'gateway', env, checkoutRoot: checkout }).projects,
+    homeBacked: true,
+  };
+}
+
+function homePoolDir(env: NodeJS.ProcessEnv = process.env): string {
+  return resolveFarmPaths({ role: 'gateway', env, checkoutRoot: repoRoot() }).pool;
 }
 
 /**
@@ -66,7 +97,88 @@ export function workspaceAt(root: string): Workspace {
  */
 export function resolveWorkspace(env: NodeJS.ProcessEnv = process.env): Workspace | null {
   const root = resolveWorkspaceRoot(env, repoRoot());
-  return root ? workspaceAt(root) : null;
+  if (root) return workspaceAt(root);
+  const home = homeWorkspace(env);
+  return existsSync(home.statePath) ? home : null;
+}
+
+/**
+ * Workspace onboarding commands write to: the install.sh workspace when there is one, else the
+ * selected FARMSLOT_HOME once it exists. Null when neither is initialized.
+ */
+export function onboardingWorkspace(env: NodeJS.ProcessEnv = process.env): Workspace | null {
+  const ws = resolveWorkspace(env) ?? homeWorkspace(env);
+  return existsSync(ws.root) ? ws : null;
+}
+
+export interface InitWorkspaceOptions {
+  source: WorkspaceState['source'];
+  binDir?: string;
+  homeDir?: string;
+}
+
+export interface InitWorkspaceResult {
+  state: WorkspaceState;
+  poolCreated: boolean;
+}
+
+/**
+ * Create the workspace dirs, the machine pool file and state.json, keeping what exists.
+ * install.sh (`workspace init`), `farmslot init` and `farmslot project add` share it.
+ */
+export function initWorkspaceState(
+  ws: Workspace,
+  opts: InitWorkspaceOptions,
+  env: NodeJS.ProcessEnv = process.env,
+): InitWorkspaceResult {
+  for (const dir of [ws.root, ws.reposDir, ws.runsDir]) mkdirSync(dir, { recursive: true });
+  const existing = readState(ws);
+  const homeBacked = ws.homeBacked;
+  const poolDir = homeBacked ? homePoolDir(env) : join(ws.farmslotDir, 'pool');
+  const host = hostname().split('.')[0].toLowerCase();
+  // An install.sh dev/test workspace gets its own clone, so a pool/<host>.json in the source
+  // checkout is a live machine config it must not collide with. A FARMSLOT_HOME workspace
+  // registers into the pool its gateway reads, so it keeps this host's existing file.
+  const sourcePoolDir =
+    !homeBacked && opts.source.mode === 'local' ? join(opts.source.path, 'pool') : null;
+  const fileName = existing?.pool_file.split('/').pop() ?? poolFileName(host, sourcePoolDir);
+  const poolFile =
+    existing?.pool_file ?? (homeBacked ? join(poolDir, fileName) : `pool/${fileName}`);
+  const poolAbsPath = resolve(ws.farmslotDir, poolFile);
+  const machine = fileName.replace(/\.json$/, '');
+  let poolCreated = false;
+  if (!existsSync(poolAbsPath)) {
+    mkdirSync(dirname(poolAbsPath), { recursive: true });
+    const runner = (name: string) => commandPath(name) ?? undefined;
+    writePool(
+      poolAbsPath,
+      generatePool({
+        machine,
+        os: process.platform === 'darwin' ? 'darwin' : 'linux',
+        sshUser: env.USER ?? 'farmslot',
+        runnerPaths: {
+          claude: runner('claude'),
+          codex: runner('codex'),
+          cursor: runner('cursor-agent'),
+          grok: runner('grok'),
+          pi: runner('pi'),
+        },
+      }),
+    );
+    poolCreated = true;
+  }
+  const state: WorkspaceState = {
+    schema_version: existing?.schema_version ?? STATE_SCHEMA_VERSION,
+    source: opts.source,
+    machine,
+    pool_file: poolFile,
+    bin_dir: opts.binDir ?? existing?.bin_dir,
+    home_dir: opts.homeDir ?? existing?.home_dir,
+    packs: existing?.packs ?? {},
+    pool_migrations: existing?.pool_migrations ?? { applied: [] },
+  };
+  writeState(ws, state);
+  return { state, poolCreated };
 }
 
 export function readState(ws: Workspace): WorkspaceState | null {
@@ -101,7 +213,7 @@ export function bootstrapFarmslotHome(env: NodeJS.ProcessEnv = process.env): voi
 /** Pool ownership follows the selected workspace's installation record. */
 export function workspacePoolDir(ws: Workspace, state: WorkspaceState): string {
   const configured = process.env.FARMSLOT_POOL_DIR?.trim();
-  return configured ? resolve(configured) : dirname(join(ws.farmslotDir, state.pool_file));
+  return configured ? resolve(configured) : dirname(resolve(ws.farmslotDir, state.pool_file));
 }
 
 /** Validation and registration must read and write the same configured pool. */

@@ -1,0 +1,3 @@
+- Add `farmslot init` (alias `setup`): checks Node, git and agent CLIs, installs the gateway service on macOS, adds packs, scaffolds missing `.sample` files and prints one green/yellow/red readiness summary. Non-interactive flags (`--non-interactive`, `--yes`, `--pack`, `--adopt`, `--reference`, `--port`, `--no-services`, `--no-setup`) script it.
+- `farmslot project add` works in any initialized `FARMSLOT_HOME` without install.sh, registers an existing checkout with `--adopt <dir>`, clones other slots with `git clone --reference-if-able --dissociate` (`--reference <dir>`) and keeps operator-filled `requires.files` on re-add.
+- `farmslot doctor` adds a Readiness section and `--json` a `readiness` report from the shared pack `requires` evaluator.

@@ -11,14 +11,23 @@ import {
   type GatewayDoctorSectionId,
 } from '@farmslot/protocol';
 import { captureHelperPath } from '@farmslot/protocol/node/capture-helper-path';
+import {
+  evaluateProjectsReadiness,
+  nodeRequiresProbe,
+  projectsDirectory,
+  type ReadinessReport,
+  type RequiresProbe,
+} from '@farmslot/slot-config';
 
 import { listOrphanedBacklogQueueItems } from '../backlog/store.js';
 import { isLocal } from '../core/exec.js';
 import { getGatewayListenSnapshot, remotePairingBlockedHint } from '../core/listen-address.js';
 import { gatewayStorageVolumeErrors, storageVolumeError } from '../core/storage-volume.js';
+import { shellQuote } from '../core/tmux.js';
 import { getAllNodes } from '../fleet/machine-registry.js';
 import { loadPoolConfigs, loadProjectConfigs } from '../fleet/state.js';
 import { backgroundHost, type BackgroundHostStatus } from '../host-services/background/client.js';
+import { readLocalCommand } from '../host-services/read-command.js';
 import type { RunBundleSpoolStatus } from '../run-completion/retained-artifacts.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
 import { activeAdminCredentialCount } from '../security/credential-store.js';
@@ -39,6 +48,11 @@ const DOCTOR_SECTION_DEFINITIONS: GatewayDoctorSectionDefinition[] = [
     id: 'workspace',
     label: 'Workspace',
     description: 'Imported projects and configured farm slots.',
+  },
+  {
+    id: 'readiness',
+    label: 'Pack readiness',
+    description: 'Declared project requires (tools, env, files) with exact fix commands.',
   },
   {
     id: 'capture',
@@ -73,6 +87,7 @@ type GatewayDoctorRunner = () => Promise<GatewayDoctorSection>;
 const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
   gateway: gatewaySection,
   workspace: workspaceSection,
+  readiness: () => readinessSection(),
   capture: captureHelperSection,
   browser: browserSection,
   simulator: simulatorSection,
@@ -216,6 +231,51 @@ async function gatewaySection(): Promise<GatewayDoctorSection> {
 }
 
 /** Whether background probes (local fleet checks, the decision walk) can run, and why not. */
+/** Tool version probes run on the background host, like the gateway's other local reads. */
+function gatewayRequiresProbe(): RequiresProbe {
+  return {
+    ...nodeRequiresProbe(),
+    toolVersion: async (command, args) => {
+      const result = await readLocalCommand(
+        `command -v ${shellQuote(command)} >/dev/null 2>&1 || exit 127; ${[command, ...args].map(shellQuote).join(' ')}`,
+        { cwd: os.homedir(), timeout: CHECK_TIMEOUT_MS },
+      );
+      return { found: result.exitCode !== 127, output: `${result.stdout}\n${result.stderr}` };
+    },
+  };
+}
+
+/** Same evaluator as `farmslot doctor --json` and `farmslot init`. */
+export async function readinessSection(
+  evaluate: () => Promise<ReadinessReport> = () =>
+    evaluateProjectsReadiness(projectsDirectory(), gatewayRequiresProbe()),
+): Promise<GatewayDoctorSection> {
+  const report = await evaluate();
+  const checks: GatewayDoctorCheck[] =
+    report.projects.length === 0
+      ? [
+          {
+            id: 'readiness:none',
+            label: 'Pack requires',
+            ok: true,
+            detail: `No project in ${report.projectsDir} declares requires.`,
+          },
+        ]
+      : report.projects.flatMap((project) =>
+          project.checks.map((check) => ({
+            id: `readiness:${check.id}`,
+            label: `${project.project}: ${check.kind} ${check.name}`,
+            ok: check.status !== 'red',
+            ...(check.status === 'yellow' ? { warn: true } : {}),
+            detail: `[${check.status}] ${check.detail}`,
+            ...(check.status !== 'green' && (check.fix || check.hint)
+              ? { hint: [check.fix, check.hint].filter(Boolean).join('  ') }
+              : {}),
+          })),
+        );
+  return { id: 'readiness', label: 'Pack readiness', checks };
+}
+
 export function backgroundHostCheck(status: BackgroundHostStatus): GatewayDoctorCheck {
   const base = { id: 'background-host', label: 'Background process' };
   const failures = Object.entries(status.failures)
