@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "noEmitOnError": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    "paths": {}
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/**/*.live.ts",
+    "src/**/*.test-support.ts",
+    "src/**/*.live-support.ts",
+    "src/**/*test-fixtures.ts",
+    "src/**/*-fixture.ts",
+    "src/**/*.fixture.ts",
+    "src/**/test-helpers.ts",
+    "src/**/__fixtures__/**"
+  ]
+}

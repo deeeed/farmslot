@@ -1,6 +1,7 @@
 import type { Command } from 'commander';
 
 import { bold, dim, green, red } from '../colors.js';
+import { systemServiceHost } from '../gateway-service.js';
 import { runDoctor } from '../onboarding/doctor.js';
 import { farmslotUpdate } from '../onboarding/update.js';
 import { resolveWorkspace } from '../onboarding/workspace.js';
@@ -19,18 +20,22 @@ export function registerUpdateCommand(program: Command): void {
       }
       const infos: string[] = [];
       try {
-        const result = await farmslotUpdate(ws, {
-          step: (label, detail) => {
-            if (!output.json) {
-              output.write(`${green('[OK]')} ${label}${detail ? dim(`  ${detail}`) : ''}\n`);
-            }
+        const result = await farmslotUpdate(
+          ws,
+          {
+            step: (label, detail) => {
+              if (!output.json) {
+                output.write(`${green('[OK]')} ${label}${detail ? dim(`  ${detail}`) : ''}\n`);
+              }
+            },
+            info: (msg) => {
+              infos.push(msg);
+              if (!output.json) output.write(`${dim(msg)}\n`);
+            },
+            childOutputToStderr: output.json,
           },
-          info: (msg) => {
-            infos.push(msg);
-            if (!output.json) output.write(`${dim(msg)}\n`);
-          },
-          childOutputToStderr: output.json,
-        });
+          systemServiceHost(),
+        );
 
         // Every onboarding command ends with doctor.
         const report = await runDoctor(ws);
@@ -40,7 +45,9 @@ export function registerUpdateCommand(program: Command): void {
           output.write(
             `\n${bold('update complete')} ${dim(`${result.branch} @ ${result.commit}`)}\n` +
               `  migrations: ${result.migrationsApplied.length ? result.migrationsApplied.join(', ') : 'none'}\n` +
-              `  packs re-synced: ${result.packsSynced.length ? result.packsSynced.join(', ') : 'none'}\n`,
+              `  packs re-synced: ${result.packsSynced.length ? result.packsSynced.join(', ') : 'none'}\n` +
+              `  services restarted: ${result.restarted.length ? result.restarted.join(', ') : 'none'}\n` +
+              result.pending.map((note) => `  ${dim(`pending: ${note}`)}\n`).join(''),
           );
           output.write(`\n${bold('doctor')}\n`);
           for (const section of report.sections) {
