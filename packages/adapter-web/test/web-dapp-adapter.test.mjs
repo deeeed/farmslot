@@ -163,6 +163,14 @@ describe('wallet fixture accounts', () => {
     return { dir, env: { RECIPE_WALLET_FIXTURE: file } };
   }
 
+  it("uses the fixture's first account when no account is named, whatever its name", async () => {
+    const { dir, env } = await fixtureEnv([
+      { name: 'alice', type: 'mnemonic', value: MNEMONIC, count: 2 },
+    ]);
+    assert.equal((await fixtureAccount(dir, '', env)).address, ADDRESSES[0]);
+    assert.equal((await fixtureAccount(dir, undefined, env)).address, ADDRESSES[0]);
+  });
+
   it('derives every account a mnemonic entry counts, selectable by name or address', async () => {
     const { dir, env } = await fixtureEnv([
       { name: 'dev1', type: 'mnemonic', value: MNEMONIC, count: 3 },

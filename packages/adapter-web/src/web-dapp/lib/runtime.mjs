@@ -14,7 +14,9 @@ import { loadViemAccounts } from './viem.mjs';
 export { POLICY_ENV, webDappAdapterId, webDappPolicy };
 
 export const SIGNER_MODES = Object.freeze(['extension', 'injected']);
-export const DEFAULT_ACCOUNT = 'dev1';
+// No account named: the browser's current account, else the fixture's first one.
+// Fixture account names differ between people, so none is assumed.
+export const DEFAULT_ACCOUNT = '';
 
 // The checkout's canonical path: a symlinked or /tmp-vs-/private/tmp spelling
 // of the same slot must name the same runtime dir, profile and pid owners.
@@ -296,6 +298,7 @@ export function walletAccounts(fixture, projectRoot, env = process.env) {
 export function walletAccount(fixture, selector, projectRoot, env = process.env) {
   const accounts = walletAccounts(fixture, projectRoot, env);
   const wanted = String(selector ?? '').trim();
+  if (!wanted && accounts.length > 0) return accounts[0];
   const found =
     accounts.find((account) => account.name === wanted) ??
     (/^0x[0-9a-fA-F]{40}$/u.test(wanted)

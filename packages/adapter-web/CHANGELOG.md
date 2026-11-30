@@ -4,6 +4,8 @@ All notable changes to `@farmslot/adapter-web` are tracked here.
 
 ## Unreleased
 
+- Without a named account, the web-dapp launch keeps the browser's current account, else the fixture's first one, instead of assuming `dev1`.
+
 - Active-development baseline; add user-facing changes here before release or package publication.
 
 ## 0.19.36 - 2026-11-26

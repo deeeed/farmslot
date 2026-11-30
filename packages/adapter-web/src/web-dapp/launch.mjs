@@ -94,7 +94,7 @@ function usage() {
 
 export function parseLaunchArgs(argv, env = process.env) {
   const args = {
-    account: 'dev1',
+    account: '',
     'fresh-profile': false,
     headless: false,
     headful: false,
@@ -538,7 +538,9 @@ export async function launchWebDappBrowser(
 
   const { fixture } = await loadWalletFixture(target, env);
   // --account is an account name or address; the browser runs under its name.
-  const selected = walletAccount(fixture, args.account, target, env);
+  // Without one, keep the browser's current account (else the fixture's first).
+  const current = args['fresh-profile'] ? undefined : readStateFile(stateFile)?.account?.name;
+  const selected = walletAccount(fixture, args.account || current, target, env);
   const account = {
     name: selected.name,
     address: selected.address,
