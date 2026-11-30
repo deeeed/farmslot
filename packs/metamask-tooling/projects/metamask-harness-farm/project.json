@@ -54,7 +54,7 @@
     ],
     "checks": [
       {
-        "recipe": "perps.smoke"
+        "recipe": "perps.open-home"
       }
     ]
   },
