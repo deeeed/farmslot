@@ -38,11 +38,16 @@ test('captures a full native surface without stopping at a premature virtualized
         return { scrolled: true };
       },
       async swipe(options: Record<string, unknown>) {
+        // agent-device 0.21.39 rejects a swipe duration; captures must use a timed pan.
+        if (options.durationMs !== undefined)
+          throw new Error('swipe does not accept durationMs; use gesture pan for timed movement');
+        throw new Error('capture surface scrolls with pan');
+      },
+      async pan(options: Record<string, unknown>) {
         if (failTopSwipe) throw new Error('reset to top failed');
-        const from = options.from as { y: number };
-        const to = options.to as { y: number };
-        if (from.y < to.y) position = Math.max(0, position - 10);
-        if (from.y > to.y) {
+        const dy = options.dy as number;
+        if (dy > 0) position = Math.max(0, position - 10);
+        if (dy < 0) {
           bottomSwipeAttempts += 1;
           if (dropNextBottomSwipe) {
             dropNextBottomSwipe = false;
