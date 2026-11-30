@@ -295,5 +295,43 @@ test('authoring lint rejects redacted parameter names while allowing fixture ref
     'paramsSchema.properties.nested.properties.token',
     'paramsSchema.properties.password',
   ]);
-  assert.equal(linted.status, 'invalid');
+  const negativeIndexEnum = {
+    ...recipe('Verify key index enum'),
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['api_key_index'],
+      properties: {
+        api_key_index: { type: 'integer', enum: [-1] },
+      },
+    },
+  };
+  const negativeLinted = validateRecipeDocument(negativeIndexEnum, {
+    lintIntent: true,
+    lintRedactedParams: true,
+  });
+  assert.equal(negativeLinted.status, 'invalid');
+  assert.ok(
+    negativeLinted.findings.some(
+      (finding) =>
+        finding.code === 'recipe.redacted_param_name' &&
+        finding.path === 'paramsSchema.properties.api_key_index',
+    ),
+  );
+
+  const validIndexEnum = {
+    ...recipe('Verify valid key index enum'),
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['api_key_index'],
+      properties: {
+        api_key_index: { type: 'integer', enum: [0, 1] },
+      },
+    },
+  };
+  assert.equal(
+    validateRecipeDocument(validIndexEnum, { lintIntent: true, lintRedactedParams: true }).status,
+    'valid',
+  );
 });

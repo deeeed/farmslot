@@ -67,8 +67,8 @@ export function extractSimulatorUdidFromUri(uri) {
 export function sanitizeDiagnosticText(text) {
   if (typeof text !== 'string') return '';
   return text
-    .replace(/\b(?:wss?|https?):\/\/[^\s"'`<>]+/giu, (raw) => {
-      const origin = normalizeGatewayOriginCompat(raw.replace(/[.,;:!?)]+$/u, ''));
+    .replace(/\b(?:wss?|https?):\/\/[^\s"`<>]+/giu, (raw) => {
+      const origin = normalizeGatewayOriginCompat(raw.replace(/['"`.,;:!?)]+$/u, ''));
       return origin && origin !== '<invalid-url>' ? origin : '<redacted-url>';
     })
     .replace(/\s+/gu, ' ')
@@ -141,7 +141,13 @@ export function selectLeasedCdpCandidates(
   );
   if (explicitTargetId) {
     const found = usable.find((entry) => entry.id === explicitTargetId);
-    return found ? [found] : [];
+    if (!found) return [];
+    if (bundleId && found.appId !== bundleId) {
+      throw new Error(
+        `Explicit FARMSLOT_CDP_TARGET_ID ${explicitTargetId} belongs to app ${String(found.appId ?? '<unknown>')}, expected ${bundleId}.`,
+      );
+    }
+    return [found];
   }
   const candidates = usable.filter((entry) => {
     if (bundleId && entry.appId !== bundleId) return false;
@@ -448,6 +454,95 @@ async function runPhase(phase) {
     });
   } else if (phase === 'open-connection') {
     openUrl('/connection');
+  } else if (phase === 'verify-refuses-wrong-url') {
+    const state = readState();
+    const portFlagIdx = process.argv.indexOf('--port');
+    const requestedPort = portFlagIdx >= 0 ? Number(process.argv[portFlagIdx + 1]) : NaN;
+    assert.equal(
+      requestedPort,
+      state.port,
+      `verify-refuses-wrong-url port ${String(requestedPort)} does not match fixture port ${state.port}.`,
+    );
+    const tokenPath = path.join(proofDir, 'token');
+    assert(fs.existsSync(tokenPath), `Missing ${tokenPath}; run setup first`);
+    const token = fs.readFileSync(tokenPath, 'utf8').trim();
+    assert(token.length > 0, `Empty token in ${tokenPath}`);
+    let refused = false;
+    try {
+      execFileSync(
+        process.execPath,
+        [fileURLToPath(import.meta.url), 'fill-token', '--port', String(requestedPort)],
+        {
+          cwd: path.join(root, 'apps/companion'),
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 20_000,
+        },
+      );
+    } catch (error) {
+      refused = true;
+      const errOut = sanitizeDiagnosticText(`${error?.stderr ?? ''}\n${error?.message ?? ''}`);
+      assert.match(
+        errOut,
+        /Refusing to fill fixture token: gateway URL field did not match/u,
+        `Expected fill-token URL mismatch refusal, got: ${errOut}`,
+      );
+    }
+    assert.equal(refused, true, 'fill-token must refuse when gateway URL does not match fixture');
+    const deviceId =
+      process.env.IOS_SIMULATOR || process.env.ADB_SERIAL || process.env.ANDROID_SERIAL;
+    const platform = process.env.PLATFORM || (process.env.IOS_SIMULATOR ? 'ios' : 'android');
+    assert(
+      deviceId,
+      'verify-refuses-wrong-url requires IOS_SIMULATOR (or ADB_SERIAL/ANDROID_SERIAL).',
+    );
+    const deviceKey = deviceId.replace(/[^a-zA-Z0-9._-]/gu, '-');
+    const stateDir =
+      process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
+      path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey);
+    const slot = process.env.FARMSLOT_SLOT_ID ?? path.basename(process.env.RUNTIME_DIR ?? 'local');
+    const expectedPrefix = `farmslot-${slot}-`.replace(/[^a-zA-Z0-9._-]/gu, '-');
+    const explicitSession = process.env.FARMSLOT_AGENT_DEVICE_SESSION?.trim();
+    const { createAgentDeviceClient } = await import('agent-device');
+    const device = createAgentDeviceClient({ stateDir });
+    const allSessions = await device.sessions.list();
+    const matching = allSessions.filter((session) => {
+      const deviceMatches =
+        session.device?.id === deviceId ||
+        session.device?.ios?.udid === deviceId ||
+        session.device?.name === deviceId;
+      if (!deviceMatches) return false;
+      if (explicitSession) return session.name === explicitSession;
+      return session.name.startsWith(expectedPrefix);
+    });
+    assert.equal(matching.length, 1);
+    const resolvedUdid =
+      matching[0].device?.ios?.udid ??
+      (/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/iu.test(deviceId)
+        ? deviceId
+        : undefined);
+    const selection = {
+      session: matching[0].name,
+      platform,
+      target: 'mobile',
+      ...(platform === 'ios' && resolvedUdid ? { udid: resolvedUdid } : {}),
+    };
+    const screen = await device.capture.snapshot({ ...selection, raw: true, depth: 40 });
+    const secretNode = screen.nodes?.find(
+      (node) => node.identifier === 'companion-native-profile-secret',
+    );
+    const secretValue = String(secretNode?.value ?? '').trim();
+    assert.equal(
+      secretValue.includes(token),
+      false,
+      'Credential field must not receive the fixture token on a URL mismatch.',
+    );
+    assert.ok(
+      secretValue === '' || secretValue === String(secretNode?.placeholder ?? '').trim(),
+      'Credential field must remain empty after a URL mismatch refusal.',
+    );
+    evidence('backlog-wrong-url-refused', { refused: true, secretFieldEmpty: true });
+    console.log(JSON.stringify({ refused: true, secretFieldEmpty: true }));
   } else if (phase === 'fill-token') {
     const state = readState();
     const portFlagIdx = process.argv.indexOf('--port');

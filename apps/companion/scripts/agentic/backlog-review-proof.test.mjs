@@ -174,9 +174,10 @@ test('sanitizeDiagnosticText redacts credentialed URLs including IPv6 and parent
   assert.match(sanitized, /wss:\/\/gateway\.example\.com:7801/);
 
   const ipv6AndParens = sanitizeDiagnosticText(
-    'Handshake failed (ws://alice:p(a)ss@[::1]:18791/ws?token=fs_secret_999&mode=test).',
+    "Handshake failed ('ws://o'reilly:p'ass(1)@[::1]:18791/ws?token=fs_secret_999&mode=test').",
   );
-  assert(!ipv6AndParens.includes('p(a)ss'));
+  assert(!ipv6AndParens.includes("o'reilly"));
+  assert(!ipv6AndParens.includes("p'ass(1)"));
   assert(!ipv6AndParens.includes('fs_secret_999'));
   assert(!ipv6AndParens.includes('mode=test'));
   assert.match(ipv6AndParens, /ws:\/\/\[::1\]:18791/);
@@ -248,6 +249,30 @@ test('selectLeasedCdpTarget binds to leased simulator and rejects ambiguous devi
     explicitTargetId: 'dev-duplicate-2',
   });
   assert.equal(explicit?.id, 'dev-duplicate-2');
+
+  assert.throws(
+    () =>
+      selectLeasedCdpTarget(
+        [
+          ...duplicateDeviceTargets,
+          {
+            id: 'dev-preview-2',
+            appId: 'net.siteed.farmslot.preview',
+            deviceName: 'iPhone 16 Pro',
+            description: 'Hermes React Native Bridgeless',
+            webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?device=dev-preview&page=2',
+            reactNative: { logicalDeviceId: 'dev-preview' },
+          },
+        ],
+        {
+          bundleId: 'net.siteed.farmslot.development',
+          platform: 'ios',
+          expectedDeviceName: 'iPhone 16 Pro',
+          explicitTargetId: 'dev-preview-2',
+        },
+      ),
+    /belongs to app net\.siteed\.farmslot\.preview, expected net\.siteed\.farmslot\.development/,
+  );
 
   const missing = selectLeasedCdpTarget(targets, {
     bundleId: 'net.siteed.farmslot.development',

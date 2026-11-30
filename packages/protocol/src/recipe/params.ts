@@ -18,11 +18,17 @@ export const RECIPE_PUBLIC_PARAM_KEY_PATTERN = /^(?:api_key_index|apiKeyIndex)$/
 
 export function isRedactedRecipeParamKey(key: string, propertySchema?: unknown): boolean {
   if (!RECIPE_REDACTED_PARAM_KEY_PATTERN.test(key)) return false;
-  const publicIndex =
-    RECIPE_PUBLIC_PARAM_KEY_PATTERN.test(key) &&
-    isRecord(propertySchema) &&
-    propertySchema.type === 'integer';
-  return !publicIndex;
+  if (!RECIPE_PUBLIC_PARAM_KEY_PATTERN.test(key)) return true;
+  if (!isRecord(propertySchema) || propertySchema.type !== 'integer') return true;
+  if (
+    Array.isArray(propertySchema.enum) &&
+    !propertySchema.enum.some(
+      (entry) => typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0,
+    )
+  ) {
+    return true;
+  }
+  return false;
 }
 
 const OBJECT_SCHEMA_FIELDS = new Set(['type', 'additionalProperties', 'required', 'properties']);

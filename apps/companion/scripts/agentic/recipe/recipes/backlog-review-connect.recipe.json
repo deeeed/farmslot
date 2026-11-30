@@ -91,6 +91,26 @@
         "direction": "down",
         "pixels": 300,
         "intent": "Bring the focused credential field above the keyboard.",
+        "next": "wrong-url"
+      },
+      "wrong-url": {
+        "action": "ui.set_input",
+        "test_id": "companion-native-profile-url",
+        "value": "ws://127.0.0.1:1",
+        "intent": "Point the gateway form at a non-fixture address.",
+        "next": "refuse-wrong-url"
+      },
+      "refuse-wrong-url": {
+        "action": "command",
+        "cmd": "node scripts/agentic/backlog-review-proof.mjs verify-refuses-wrong-url --port {{params.gateway_port}}",
+        "intent": "Prove fill-token refuses a mismatched URL and leaves the field empty.",
+        "next": "restore-profile-url"
+      },
+      "restore-profile-url": {
+        "action": "ui.set_input",
+        "test_id": "companion-native-profile-url",
+        "value": "ws://127.0.0.1:{{params.gateway_port}}",
+        "intent": "Restore the private fixture gateway URL.",
         "next": "profile-secret"
       },
       "profile-secret": {
