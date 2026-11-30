@@ -99,6 +99,18 @@ export function assertExpectedGatewayUrlField(actualUrl, expectedUrl) {
   }
 }
 
+export async function assertObservedGatewayUrlMatches(device, selection, expectedUrl) {
+  const screen = await device.capture.snapshot({ ...selection, raw: true, depth: 40 });
+  const urlNode = screen.nodes?.find((node) => node.identifier === 'companion-native-profile-url');
+  assert(
+    urlNode,
+    'Expected companion-native-profile-url to be observable in UI snapshot before filling token.',
+  );
+  const actualUrl = String(urlNode.value ?? urlNode.label ?? '').trim();
+  assertExpectedGatewayUrlField(actualUrl, expectedUrl);
+  return screen;
+}
+
 export function assertWrongUrlRefusalError(error) {
   const raw = `${error?.stderr ?? ''}\n${error?.message ?? ''}`;
   const hasRefusalCode =
@@ -515,6 +527,98 @@ export function assertMetroIsolatedWhileTerminated(targets, { bundleId, metroOri
   }
 }
 
+export function isBundleRunningInLaunchctlList(output, bundleId) {
+  if (typeof output !== 'string' || !bundleId) return false;
+  const prefix = `UIKitApplication:${bundleId}`;
+  for (const rawLine of output.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(/\s+/u);
+    if (parts.length < 3) continue;
+    const [pidText, , label] = parts;
+    if (!/^[1-9]\d*$/u.test(pidText)) continue;
+    if (label === prefix || label.startsWith(`${prefix}[`) || label === bundleId) return true;
+  }
+  return false;
+}
+
+export function assertOnlyLeasedSimulatorRunningApp({
+  expectedSimulatorUdid,
+  bundleId,
+  simctlBootedDevices = null,
+  listLaunchctl = null,
+}) {
+  if (!expectedSimulatorUdid) return;
+  const normalizedExpected = expectedSimulatorUdid.toUpperCase();
+  const parsed =
+    simctlBootedDevices ??
+    JSON.parse(
+      execFileSync('xcrun', ['simctl', 'list', 'devices', 'booted', '-j'], {
+        encoding: 'utf8',
+        timeout: 5_000,
+      }),
+    );
+  const booted = [];
+  for (const list of Object.values(parsed?.devices ?? {})) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (item?.state === 'Booted' && typeof item?.udid === 'string') {
+        booted.push({ ...item, udid: item.udid.toUpperCase() });
+      }
+    }
+  }
+  const readLaunchctl =
+    listLaunchctl ??
+    ((udid) =>
+      execFileSync('xcrun', ['simctl', 'spawn', udid, 'launchctl', 'list'], {
+        encoding: 'utf8',
+        timeout: 5_000,
+      }));
+
+  // First check every OTHER booted simulator so a foreign simulator running the same bundle
+  // refuses immediately before any CDP WebSocket connection is opened.
+  for (const other of booted) {
+    if (other.udid === normalizedExpected) continue;
+    let output;
+    try {
+      output = readLaunchctl(other.udid);
+    } catch (error) {
+      throw new Error(
+        `Refusing to attach to Metro CDP: could not verify whether foreign booted simulator ${other.udid} is running ${bundleId} (${sanitizeDiagnosticText(error?.message ?? String(error))}). Terminate foreign simulators or set FARMSLOT_CDP_TARGET_ID.`,
+      );
+    }
+    if (isBundleRunningInLaunchctlList(output, bundleId)) {
+      throw new Error(
+        `Refusing to attach to Metro CDP: foreign booted simulator ${other.udid} is also running ${bundleId}. Terminate the foreign simulator app or set FARMSLOT_CDP_TARGET_ID.`,
+      );
+    }
+  }
+
+  const leased = booted.find((item) => item.udid === normalizedExpected);
+  if (!leased) {
+    throw new Error(
+      `Refusing to attach to Metro CDP: leased simulator ${normalizedExpected} is not booted.`,
+    );
+  }
+  let leasedOutput;
+  try {
+    leasedOutput = readLaunchctl(normalizedExpected);
+  } catch (error) {
+    const err = new Error(
+      `Could not inspect leased simulator ${normalizedExpected} launchctl state: ${sanitizeDiagnosticText(error?.message ?? String(error))}`,
+    );
+    err.cdpTransient = true;
+    throw err;
+  }
+  if (!isBundleRunningInLaunchctlList(leasedOutput, bundleId)) {
+    const err = new Error(
+      `Leased simulator ${normalizedExpected} is not running ${bundleId} yet; refusing to attach to Metro CDP.`,
+    );
+    err.cdpTransient = true;
+    throw err;
+  }
+}
+
 export function selectVerifiedCdpAttachCandidate({
   targets,
   candidates,
@@ -611,6 +715,7 @@ export async function evalCdpWebSocket(
   const pending = new Map();
   let nextId = 0;
   let evaluationStarted = false;
+  let fatalProtocolError = null;
   const failPending = (error) => {
     for (const entry of pending.values()) {
       clearTimeout(entry.timer);
@@ -618,12 +723,34 @@ export async function evalCdpWebSocket(
     }
     pending.clear();
   };
-  ws.on('error', failPending);
+  ws.on('error', (error) => failPending(fatalProtocolError ?? error));
   ws.on('close', (code, reason) =>
-    failPending(new Error(`Metro CDP closed (${code}): ${String(reason)}`)),
+    failPending(fatalProtocolError ?? new Error(`Metro CDP closed (${code}): ${String(reason)}`)),
   );
   ws.on('message', (buf) => {
-    const msg = JSON.parse(String(buf));
+    let msg;
+    try {
+      msg = JSON.parse(String(buf));
+    } catch {
+      fatalProtocolError ??= new Error('Metro CDP sent a malformed protocol frame');
+      failPending(fatalProtocolError);
+      try {
+        ws.terminate();
+      } catch {
+        // Ignore termination failures on malformed frames.
+      }
+      return;
+    }
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+      fatalProtocolError ??= new Error('Metro CDP sent a malformed protocol frame');
+      failPending(fatalProtocolError);
+      try {
+        ws.terminate();
+      } catch {
+        // Ignore termination failures on malformed frames.
+      }
+      return;
+    }
     const entry = pending.get(msg.id);
     if (!entry) return;
     clearTimeout(entry.timer);
@@ -633,6 +760,10 @@ export async function evalCdpWebSocket(
   });
   const call = (method, params = {}) =>
     new Promise((resolve, reject) => {
+      if (fatalProtocolError) {
+        reject(fatalProtocolError);
+        return;
+      }
       const id = ++nextId;
       const timer = setTimeout(
         () => {
@@ -708,7 +839,7 @@ export async function evalCdpWebSocket(
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   } catch (error) {
-    const transient = !evaluationStarted || isRecoverableCdpError(error);
+    const transient = !fatalProtocolError && (!evaluationStarted || isRecoverableCdpError(error));
     const sanitizedMessage = sanitizeDiagnosticText(String(error?.message ?? error));
     const sanitizedError = new Error(`CDP probe failed: ${sanitizedMessage}`);
     if (transient) sanitizedError.cdpTransient = true;
@@ -1059,6 +1190,16 @@ async function runPhase(phase) {
       (/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/iu.test(deviceId)
         ? deviceId
         : undefined);
+    const selection = {
+      session: matching[0].name,
+      platform,
+      target: 'mobile',
+      ...(platform === 'ios' && resolvedUdid ? { udid: resolvedUdid } : {}),
+    };
+    const expectedUrl = `ws://127.0.0.1:${state.port}`;
+    // Fail fast on a wrong gateway URL before waiting on Metro CDP so wrong-URL refusal
+    // never depends on Metro availability or spends 15s polling.
+    await assertObservedGatewayUrlMatches(device, selection, expectedUrl);
     const bundleId = process.env.BUNDLE_ID ?? 'net.siteed.farmslot.development';
     const explicitTargetId = process.env.FARMSLOT_CDP_TARGET_ID?.trim() || undefined;
     const explicitAndroidDevice = process.env.ANDROID_DEVICE?.trim() || undefined;
@@ -1146,6 +1287,9 @@ async function runPhase(phase) {
         if (evalRemainingMs <= 0) break;
         let rawBaseline = null;
         try {
+          if (!explicitTargetId && expectedSimulatorUdid) {
+            assertOnlyLeasedSimulatorRunningApp({ expectedSimulatorUdid, bundleId });
+          }
           rawBaseline = await evalCdpWebSocket(
             candidate.webSocketDebuggerUrl,
             listOrigin,
@@ -1197,23 +1341,8 @@ async function runPhase(phase) {
       expectedPort: state.port,
       capturedAt: new Date().toISOString(),
     });
-    const selection = {
-      session: matching[0].name,
-      platform,
-      target: 'mobile',
-      ...(platform === 'ios' && resolvedUdid ? { udid: resolvedUdid } : {}),
-    };
-    const expectedUrl = `ws://127.0.0.1:${state.port}`;
-    const screen = await device.capture.snapshot({ ...selection, raw: true, depth: 40 });
-    const urlNode = screen.nodes?.find(
-      (node) => node.identifier === 'companion-native-profile-url',
-    );
-    assert(
-      urlNode,
-      'Expected companion-native-profile-url to be observable in UI snapshot before filling token.',
-    );
-    const actualUrl = String(urlNode.value ?? urlNode.label ?? '').trim();
-    assertExpectedGatewayUrlField(actualUrl, expectedUrl);
+    // Re-check the observed gateway URL field immediately before filling the fixture token.
+    await assertObservedGatewayUrlMatches(device, selection, expectedUrl);
     await device.interactions.fill({
       ...selection,
       selector: 'id="companion-native-profile-secret"',

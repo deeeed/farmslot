@@ -1,17 +1,25 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { WebSocketServer } from 'ws';
 
 import {
   assertExpectedGatewayUrlField,
   assertMetroIsolatedWhileTerminated,
   assertNoFatalConnectionProbeError,
+  assertObservedGatewayUrlMatches,
+  assertOnlyLeasedSimulatorRunningApp,
   assertValidatedCdpWebSocketUrl,
   assertWrongUrlRefusalError,
   assertWrongUrlRefusalSnapshot,
   capCdpAttemptTimeoutMs,
+  evalCdpWebSocket,
   evaluateBaselineProbe,
   extractSimulatorUdidFromUri,
   GATEWAY_URL_MISMATCH_REFUSAL_CODE,
+  isBundleRunningInLaunchctlList,
   isFreshConnectedSnapshot,
   isLoopbackMetroOrigin,
   isRecoverableCdpError,
@@ -811,4 +819,155 @@ test('resolveSimulatorUdid resolves simulator names to UDIDs and readMetroJsonLi
     }),
     (err) => err instanceof SyntaxError && err.cdpTransient !== true,
   );
+});
+
+test('evalCdpWebSocket rejects malformed and non-object CDP frames cleanly through cleanup without leaking frame text', async () => {
+  for (const rawFrame of ['not-json-fs_live_secret_frame', 'null', '[1,2,3]', '"raw-string"']) {
+    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise((resolve) => wss.once('listening', resolve));
+    const { port } = wss.address();
+    wss.on('connection', (socket) => {
+      socket.once('message', () => {
+        socket.send(rawFrame);
+      });
+    });
+    try {
+      const origin = `http://127.0.0.1:${port}`;
+      await assert.rejects(
+        evalCdpWebSocket(
+          `ws://127.0.0.1:${port}/inspector/debug?page=1`,
+          origin,
+          'return 1;',
+          2000,
+        ),
+        (err) =>
+          err instanceof Error &&
+          /malformed protocol frame/u.test(err.message) &&
+          !err.message.includes('fs_live_secret_frame') &&
+          !isRecoverableCdpError(err),
+      );
+    } finally {
+      await new Promise((resolve) => wss.close(resolve));
+    }
+  }
+});
+
+test('assertOnlyLeasedSimulatorRunningApp blocks attaching when a foreign booted simulator runs the app or cannot be inspected', () => {
+  const leased = '11111111-2222-3333-4444-555555555555';
+  const foreign = 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
+  const bundleId = 'net.siteed.farmslot.development';
+  const bootedDevices = {
+    devices: {
+      'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+        { udid: leased, name: 'slot-1', state: 'Booted', isAvailable: true },
+        { udid: foreign, name: 'slot-2', state: 'Booted', isAvailable: true },
+      ],
+    },
+  };
+
+  assert.equal(
+    isBundleRunningInLaunchctlList(
+      `1234\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]\n-\t0\tUIKitApplication:other.app[1234]`,
+      bundleId,
+    ),
+    true,
+  );
+  assert.equal(
+    isBundleRunningInLaunchctlList(
+      `-\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]\n256\t0\tUIKitApplication:io.metamask.MetaMask[dee4]`,
+      bundleId,
+    ),
+    false,
+  );
+
+  // Passes when only the leased simulator has a running PID for bundleId.
+  assertOnlyLeasedSimulatorRunningApp({
+    expectedSimulatorUdid: leased,
+    bundleId,
+    simctlBootedDevices: bootedDevices,
+    listLaunchctl: (udid) =>
+      udid === leased
+        ? `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`
+        : `256\t0\tUIKitApplication:io.metamask.MetaMask[dee4]`,
+  });
+
+  // Refuses fatally BEFORE CDP attach if a foreign booted simulator is also running bundleId.
+  assert.throws(
+    () =>
+      assertOnlyLeasedSimulatorRunningApp({
+        expectedSimulatorUdid: leased,
+        bundleId,
+        simctlBootedDevices: bootedDevices,
+        listLaunchctl: () => `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`,
+      }),
+    (err) =>
+      err instanceof Error &&
+      /foreign booted simulator .* is also running/u.test(err.message) &&
+      !isRecoverableCdpError(err),
+  );
+
+  // Fails closed if the foreign booted simulator's launchctl state cannot be inspected.
+  assert.throws(
+    () =>
+      assertOnlyLeasedSimulatorRunningApp({
+        expectedSimulatorUdid: leased,
+        bundleId,
+        simctlBootedDevices: bootedDevices,
+        listLaunchctl: (udid) => {
+          if (udid === foreign) throw new Error('simctl spawn timed out');
+          return `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`;
+        },
+      }),
+    (err) =>
+      err instanceof Error &&
+      /could not verify whether foreign booted simulator/u.test(err.message) &&
+      !isRecoverableCdpError(err),
+  );
+
+  // Throws transient if the leased simulator has not started the app yet (allows polling).
+  assert.throws(
+    () =>
+      assertOnlyLeasedSimulatorRunningApp({
+        expectedSimulatorUdid: leased,
+        bundleId,
+        simctlBootedDevices: bootedDevices,
+        listLaunchctl: () => `256\t0\tUIKitApplication:io.metamask.MetaMask[dee4]`,
+      }),
+    (err) =>
+      err instanceof Error &&
+      /is not running .* yet/u.test(err.message) &&
+      isRecoverableCdpError(err),
+  );
+});
+
+test('fill-token validates observed gateway URL before probing Metro CDP and refuses wrong URL fast', async () => {
+  await assert.rejects(
+    assertObservedGatewayUrlMatches(
+      {
+        capture: {
+          snapshot: async () => ({
+            nodes: [{ identifier: 'companion-native-profile-url', value: 'ws://127.0.0.1:1' }],
+          }),
+        },
+      },
+      { session: 'farmslot-test-1', platform: 'ios', target: 'mobile' },
+      'ws://127.0.0.1:18791',
+    ),
+    (err) => err?.code === GATEWAY_URL_MISMATCH_REFUSAL_CODE,
+  );
+
+  const proofSource = fs.readFileSync(
+    fileURLToPath(new URL('./backlog-review-proof.mjs', import.meta.url)),
+    'utf8',
+  );
+  const fillTokenStart = proofSource.indexOf("} else if (phase === 'fill-token') {");
+  const verifyConnectedStart = proofSource.indexOf("} else if (phase === 'verify-connected') {");
+  assert.ok(fillTokenStart >= 0 && verifyConnectedStart > fillTokenStart);
+  const fillTokenBody = proofSource.slice(fillTokenStart, verifyConnectedStart);
+  const firstUrlCheckIdx = fillTokenBody.indexOf('await assertObservedGatewayUrlMatches(');
+  const cdpBaselineLoopIdx = fillTokenBody.indexOf('const baselineDeadline = Date.now() + 15_000;');
+  const secondUrlCheckIdx = fillTokenBody.lastIndexOf('await assertObservedGatewayUrlMatches(');
+  const fillInteractionIdx = fillTokenBody.indexOf('await device.interactions.fill(');
+  assert.ok(firstUrlCheckIdx > 0 && cdpBaselineLoopIdx > firstUrlCheckIdx);
+  assert.ok(secondUrlCheckIdx > cdpBaselineLoopIdx && fillInteractionIdx > secondUrlCheckIdx);
 });
