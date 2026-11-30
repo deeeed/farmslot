@@ -51,7 +51,7 @@ test('editing a map that changed concurrently reports a conflict once and allows
   });
   assert.deepEqual(second, {
     kind: 'update',
-    update: { vars: { wallet_label: 'trader-mine' } },
+    update: { vars: { wallet_label: 'trader-mine' }, expectedVars: liveVars },
   });
 });
 

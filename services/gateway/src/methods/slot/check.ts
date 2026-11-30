@@ -495,7 +495,11 @@ export async function checkFixtureSteps(
     mismatches++;
   }
   const syncedDomain = sync.record?.domain ?? undefined;
-  const syncBindings: Record<string, string> = syncedDomain ? { domain: syncedDomain } : {};
+  const syncedNodeSupportDir = sync.record?.nodeSupportDir ?? undefined;
+  const syncBindings: Record<string, string> = {
+    ...(syncedDomain ? { domain: syncedDomain } : {}),
+    ...(syncedNodeSupportDir ? { node_support_dir: syncedNodeSupportDir } : {}),
+  };
   const extraVars = { ...(await fixtureCheckVars(vars, projectVars, timeoutMs)), ...syncBindings };
   // Resolved with the destinations and lookup fixture sync uses, so an overridden slot hashes
   // against its own file at the installed path and never reads as drifted from the pack default.

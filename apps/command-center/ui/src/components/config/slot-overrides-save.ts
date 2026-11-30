@@ -71,23 +71,26 @@ export function planSlotOverridesSave(input: {
     }
     forceOverwrite = true;
   }
-  const initialOverrides =
-    input.initialOverrides ?? (JSON.parse(input.initialOverridesCanonical) as SlotFixtureOverrides);
-  const initialVars =
-    input.initialVars ?? (JSON.parse(input.initialVarsCanonical) as SlotTemplateVars);
+  const expectedOverridesBase = forceOverwrite
+    ? (input.liveOverrides ?? {})
+    : (input.initialOverrides ??
+      (JSON.parse(input.initialOverridesCanonical) as SlotFixtureOverrides));
+  const expectedVarsBase = forceOverwrite
+    ? (input.liveVars ?? {})
+    : (input.initialVars ?? (JSON.parse(input.initialVarsCanonical) as SlotTemplateVars));
   return {
     kind: 'update',
     update: {
       ...(overridesEdited
         ? {
             fixtureOverrides: parsedOverrides,
-            ...(forceOverwrite ? {} : { expectedFixtureOverrides: initialOverrides }),
+            expectedFixtureOverrides: expectedOverridesBase,
           }
         : {}),
       ...(varsEdited
         ? {
             vars: parsedVars,
-            ...(forceOverwrite ? {} : { expectedVars: initialVars }),
+            expectedVars: expectedVarsBase,
           }
         : {}),
     },

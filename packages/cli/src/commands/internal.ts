@@ -4,7 +4,7 @@
 // implementation (@farmslot/slot-config, shared with the gateway) and works
 // even when the gateway is down (teardown-slot.sh contract).
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { chmod, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Command } from 'commander';
@@ -495,7 +495,13 @@ export function registerInternalCommand(program: Command): void {
           const manifestLines: string[] = [];
           for (let i = 0; i < plan.files.length; i++) {
             const staged = path.join(opts.stage, `fixture-${i}`);
-            await writeFile(staged, plan.files[i].content);
+            const mode = plan.files[i].mode;
+            await writeFile(
+              staged,
+              plan.files[i].content,
+              mode !== undefined ? { mode } : undefined,
+            );
+            if (mode !== undefined) await chmod(staged, mode);
             manifestLines.push(`${plan.files[i].dst}\t${staged}`);
           }
           await writeFile(

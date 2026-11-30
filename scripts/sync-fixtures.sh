@@ -99,22 +99,72 @@ if [ -n "${SLOT_ID}" ]; then
     SSH_MUX_E="${RSYNC_SSH} -o ControlMaster=auto -o ControlPath=${SSH_CTL_PATH} -o ControlPersist=60"
   fi
 
-  # Helper: copy file to slot (preserves exec bit on *.sh so repo-local
-  # wrappers like reopen-browser.sh stay runnable without `bash` prefix).
+  sh_quote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+  }
+
+  # Helper: copy file to slot (preserves exec bit on *.sh, preserves restrictive 0600
+  # permissions on private overrides, and refuses symlinks escaping REMOTE_REPO).
   copy_to_slot() {
     local src="$1" dst="$2"
+    local is_private=0
+    if python3 -I -c 'import os,sys; sys.exit(0 if (os.stat(sys.argv[1]).st_mode & 0o077) == 0 else 1)' "$src"; then
+      is_private=1
+    fi
     if [ "$is_local_slot" = true ]; then
+      python3 -I -c '
+import os, sys
+repo = os.path.realpath(sys.argv[1])
+dst = sys.argv[2]
+parent = os.path.dirname(dst)
+cur = parent
+while cur and not os.path.exists(cur):
+    nxt = os.path.dirname(cur)
+    if nxt == cur:
+        break
+    cur = nxt
+real_cur = os.path.realpath(cur)
+if real_cur != repo and not real_cur.startswith(repo + os.sep):
+    print(f"[FAIL] Fixture destination parent escapes checkout {repo}: {dst}", file=sys.stderr)
+    sys.exit(1)
+if os.path.islink(dst):
+    real_dst = os.path.realpath(dst)
+    if real_dst != repo and not real_dst.startswith(repo + os.sep):
+        print(f"[FAIL] Fixture destination symlink escapes checkout {repo}: {dst}", file=sys.stderr)
+        sys.exit(1)
+' "$REMOTE_REPO" "$dst"
       mkdir -p "$(dirname "$dst")"
-      cp "$src" "$dst"
-      if [[ "$dst" == *.sh ]]; then chmod +x "$dst"; fi
+      if [ "$is_private" -eq 1 ]; then
+        rm -f "$dst"
+        if [[ "$dst" == *.sh ]]; then
+          install -m 700 "$src" "$dst"
+        else
+          install -m 600 "$src" "$dst"
+        fi
+      else
+        cp "$src" "$dst"
+        if [[ "$dst" == *.sh ]]; then chmod +x "$dst"; fi
+      fi
     else
+      local q_dir q_dst
+      q_dir="$(sh_quote "$(dirname "$dst")")"
+      q_dst="$(sh_quote "$dst")"
       # Don't redirect ssh stderr — swallowing it has hidden 255-class failures
       # (e.g. ControlPath > 104 bytes) for hours of debugging. Let real errors
       # land in the prepare log.
-      ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "mkdir -p '$(dirname "$dst")'"
+      ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "mkdir -p ${q_dir}"
+      if [ "$is_private" -eq 1 ]; then
+        ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "rm -f ${q_dst} && umask 077 && : > ${q_dst}"
+      fi
       scp -q "${SSH_MUX_OPTS[@]}" "$src" "${SSH_TARGET}:${dst}"
-      if [[ "$dst" == *.sh ]]; then
-        ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "chmod +x '$dst'"
+      if [ "$is_private" -eq 1 ]; then
+        if [[ "$dst" == *.sh ]]; then
+          ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "chmod 700 ${q_dst}"
+        else
+          ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "chmod 600 ${q_dst}"
+        fi
+      elif [[ "$dst" == *.sh ]]; then
+        ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "chmod +x ${q_dst}"
       fi
     fi
   }
@@ -143,8 +193,10 @@ if [ -n "${SLOT_ID}" ]; then
         echo "  [WARN] forced fixture patch onto tracked upstream file '${dst}' — visible to worker, reset by next prepare." >&2
       fi
     else
-      local result
-      if ! result=$(ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "cd '${REMOTE_REPO}' && (git ls-files --error-unmatch '${dst}' >/dev/null 2>&1 && echo TRACKED || echo UNTRACKED)" 2>&1); then
+      local result q_repo q_dst
+      q_repo="$(sh_quote "$REMOTE_REPO")"
+      q_dst="$(sh_quote "$dst")"
+      if ! result=$(ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "cd ${q_repo} && (git ls-files --error-unmatch -- ${q_dst} >/dev/null 2>&1 && echo TRACKED || echo UNTRACKED)" 2>&1); then
         echo "[FAIL] SSH check for fixture dst '${dst}' failed on ${SSH_TARGET}: ${result}" >&2
         exit 1
       fi
@@ -155,7 +207,7 @@ if [ -n "${SLOT_ID}" ]; then
         *UNTRACKED*) ;;
         *TRACKED*)
           local mark
-          if ! mark=$(ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "cd '${REMOTE_REPO}' && git update-index --skip-worktree '${dst}'" 2>&1); then
+          if ! mark=$(ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "cd ${q_repo} && git update-index --skip-worktree -- ${q_dst}" 2>&1); then
             echo "[FAIL] Could not set skip-worktree on '${dst}' in ${REMOTE_REPO} on ${SSH_TARGET}: ${mark}" >&2
             exit 1
           fi
@@ -255,9 +307,9 @@ finally:
 ' "$1" "$FIXTURE_SYNC_LOCK" "$$"
   }
   # Validate the effective DOMAIN (whether passed via --domain or inherited from slot env)
-  # before writing any fixtures or recording it in the sync state file.
-  if [ -n "${DOMAIN:-}" ] && [[ ! "$DOMAIN" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-    echo "[FAIL] Invalid domain '${DOMAIN}' (expected lowercase slug ^[a-z0-9][a-z0-9-]*$)" >&2
+  # using the same published DOMAIN_NAME_RE grammar before writing any fixtures or record.
+  if [ -n "${DOMAIN:-}" ] && ! [[ "$DOMAIN" =~ $DOMAIN_NAME_RE ]]; then
+    echo "[FAIL] Invalid domain '${DOMAIN}' — must be a lowercase slug (a-z, 0-9, '._-', no leading/trailing punctuation)" >&2
     exit 1
   fi
   STAGED_SYNC_DIRS=()
@@ -265,9 +317,11 @@ finally:
   STAGED_SYNC_LABELS=()
   release_fixture_sync_lock() {
     local d
-    for d in "${STAGED_SYNC_DIRS[@]}"; do
-      [ -n "$d" ] && rm -rf "$d"
-    done
+    if [ "${#STAGED_SYNC_DIRS[@]}" -gt 0 ]; then
+      for d in "${STAGED_SYNC_DIRS[@]}"; do
+        [ -n "$d" ] && rm -rf "$d"
+      done
+    fi
     if [ -n "${FIXTURE_STAGE:-}" ]; then rm -rf "$FIXTURE_STAGE"; fi
     if [ -n "${FIXTURE_MANIFEST:-}" ]; then rm -f "$FIXTURE_MANIFEST"; fi
     fixture_sync_lock_op release 2>/dev/null || true

@@ -45,6 +45,7 @@ export const RESERVED_SLOT_VAR_NAMES: ReadonlySet<string> = new Set([
   'platform',
   'port',
   'pr_number',
+  'pr_url',
   'primary_repo',
   'publication_base',
   'recipe_dir',

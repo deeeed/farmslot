@@ -444,6 +444,7 @@ async function slotReopenWithSources(
   // The node-support bundle and last-applied --domain fixture sync rendered with; one node read,
   // only for a declared launcher.
   let appliedDomain: string | undefined;
+  let appliedNodeSupportDir: string | undefined;
   if (launchers.length) {
     const syncRecord = await readFixtureSyncRecordFile(vars.slotId);
     if (syncRecord.kind === 'applying' || syncRecord.kind === 'corrupt') {
@@ -455,14 +456,18 @@ async function slotReopenWithSources(
         { userAction: `farmslot slot fixtures ${vars.slotId}` },
       );
     }
-    if (syncRecord.kind === 'applied' && syncRecord.record.domain) {
-      appliedDomain = syncRecord.record.domain;
+    if (syncRecord.kind === 'applied') {
+      if (syncRecord.record.domain) appliedDomain = syncRecord.record.domain;
+      if (syncRecord.record.nodeSupportDir) {
+        appliedNodeSupportDir = syncRecord.record.nodeSupportDir;
+      }
     }
   }
   const bindings = launchers.length
     ? {
         ...(await fixtureCheckVars(vars, projectVars)),
         ...(appliedDomain ? { domain: appliedDomain } : {}),
+        ...(appliedNodeSupportDir ? { node_support_dir: appliedNodeSupportDir } : {}),
       }
     : undefined;
   // Each candidate expands on its own: one needing a binding this slot lacks ({{metro_port}})

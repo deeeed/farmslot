@@ -90,11 +90,25 @@ printf '{"wallet":"{{wallet_label}}"}\n' > "$TMP/projects/support-test-farm/fixt
 printf '{"from":"directory"}\n' > "$TMP/projects/support-test-farm/fixtures/tree/override-me.json"
 printf '{"from":"default"}\n' > "$TMP/projects/support-test-farm/fixtures/default-override.json"
 printf '{"from":"override","wallet":"{{wallet_label}}"}\n' > "$TMP/projects/support-test-farm/fixtures/override-winner.json"
+chmod 600 "$TMP/projects/support-test-farm/fixtures/override-winner.json"
 sync >/dev/null
 [ "$(cat "$TMP/repo/temp/tree/wallet.json")" = '{"wallet":"hl-dir-slot"}' ] \
   || fail "directory slot var not rendered: $(cat "$TMP/repo/temp/tree/wallet.json")"
 [ "$(cat "$TMP/repo/temp/tree/override-me.json")" = '{"from":"override","wallet":"hl-dir-slot"}' ] \
   || fail "directory copy overwrote slot override: $(cat "$TMP/repo/temp/tree/override-me.json")"
+python3 -I -c 'import os,sys; m=os.stat(sys.argv[1]).st_mode & 0o777; assert m == 0o600, f"expected 0600 got {oct(m)}"' "$TMP/repo/temp/tree/override-me.json" \
+  || fail "private 0600 override permissions were not preserved"
+
+# 6. Template-only packs (zero directories) must succeed cleanly on macOS Bash 3.2 under set -u.
+python3 - "$TMP/projects/support-test-farm/project.json" <<'PYTPLONLY'
+import json, sys
+p = sys.argv[1]
+j = json.load(open(p))
+j['fixtures'].pop('directories', None)
+with open(p, 'w') as f: json.dump(j, f)
+PYTPLONLY
+/bin/bash "$TMP/scripts/sync-fixtures.sh" --slot ns-1 >/dev/null \
+  || fail "template-only sync failed on /bin/bash"
 
 # Remote directory roots use the same real pool-aware expansion as hook/template fixtures.
 python3 - "$TMP/pool/local.json" <<'PYREMOTE'

@@ -37,6 +37,8 @@ export interface FixturePlanFile {
   dst: string;
   /** Fully rendered file content ready to copy to the slot. */
   content: string;
+  /** Restrictive source file mode (e.g. 0o600) to preserve through staging and installation. */
+  mode?: number;
 }
 
 export interface FixturePlan {
@@ -273,7 +275,13 @@ export async function computeFixturePlan(opts: FixturePlanOptions): Promise<Fixt
           slotVars.slotId,
         );
       }
-      files.push({ dst, content: render(await readFile(override.path, 'utf-8')) });
+      const sourceStat = await stat(override.path);
+      const restrictiveMode = (sourceStat.mode & 0o077) === 0 ? sourceStat.mode & 0o777 : undefined;
+      files.push({
+        dst,
+        content: render(await readFile(override.path, 'utf-8')),
+        ...(restrictiveMode !== undefined ? { mode: restrictiveMode } : {}),
+      });
       logs.push({ level: 'OVERRIDE', message: `${dst} <- ${path.basename(override.source)}` });
       continue;
     }
@@ -357,6 +365,9 @@ export async function computeFixturePlan(opts: FixturePlanOptions): Promise<Fixt
   for (const entry of projectVars.projectJson.fixtures?.directories ?? []) {
     const dirDst = expandPath(entry.dst);
     assertSafeFixtureDestination(dirDst);
+    // Also validate the fully-expanded destination (what shell sync writes to when
+    // an optional placeholder like {{domain}} collapses to empty).
+    assertSafeFixtureDestination(expandTemplate(entry.dst, slotVars, projectVars, extraVars));
     if (!(await fixtureExists(path.join(fixturesDir, entry.src), true))) {
       throw missingRequiredFixture(entry.src, dirDst, projectVars);
     }
@@ -447,7 +458,8 @@ function isFixtureSyncRecord(value: unknown): value is FixtureSyncRecord {
     (generation === undefined || (typeof generation === 'string' && generation.length > 0)) &&
     (nodeSupportDir === undefined ||
       nodeSupportDir === null ||
-      (typeof nodeSupportDir === 'string' && nodeSupportDir.startsWith('/')))
+      (typeof nodeSupportDir === 'string' &&
+        (nodeSupportDir.startsWith('/') || nodeSupportDir.startsWith('~/'))))
   );
 }
 
