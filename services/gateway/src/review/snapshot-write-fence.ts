@@ -120,13 +120,31 @@ async function tryConfirmLegacyFenceCloseout(parsed: SnapshotWriteFenceRecord): 
   const liveNode = getNode(parsed.machine);
   if (!liveNode || liveNode.ws.readyState !== WebSocket.OPEN) return false;
   // In-process fs.writeFiles / fs.writeChunk handlers are pinned to a single daemon connection
-  // (requireSameConnection: true) and cannot outlive that daemon process.
+  // (requireSameConnection: true). Require BOTH a replacement daemon PID AND ps proof that
+  // the original daemon PID actually exited (a silent daemon whose socket was closed may still
+  // be executing an in-flight handler).
   if (
     parsed.writeKind === 'fs' &&
     parsed.nodePid !== undefined &&
     liveNode.pid !== parsed.nodePid
   ) {
-    return true;
+    try {
+      const result = await nodeExecArgv(
+        parsed.machine,
+        ['ps', '-eo', 'pid='],
+        parsed.remoteRepo ?? '.',
+        { timeout: 5_000, noRetry: true },
+      );
+      if (
+        result.exitCode === 0 &&
+        !result.stdout.split(/\s+/u).some((token) => token.trim() === String(parsed.nodePid))
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
   }
   if (parsed.writeKind === 'exec' && parsed.writeId) {
     try {
@@ -158,10 +176,43 @@ async function syncDirectory(dirPath: string): Promise<void> {
   }
 }
 
+async function ensureDurableDirectory(dirPath: string): Promise<void> {
+  const created: string[] = [];
+  let cursor = path.resolve(dirPath);
+  const missing: string[] = [];
+  for (;;) {
+    try {
+      const dir = await open(cursor, 'r');
+      await dir.close();
+      break;
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+        throw error;
+      }
+      missing.push(cursor);
+      const parent = path.dirname(cursor);
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+  }
+  for (let i = missing.length - 1; i >= 0; i -= 1) {
+    const target = missing[i]!;
+    await mkdir(target, { recursive: true, mode: 0o700 });
+    created.push(target);
+  }
+  for (const dir of created) {
+    await syncDirectory(dir);
+    const parent = path.dirname(dir);
+    if (parent !== dir) {
+      await syncDirectory(parent);
+    }
+  }
+}
+
 export async function recordSnapshotWriteFence(record: SnapshotWriteFenceRecord): Promise<void> {
   const file = fenceFilePath(record.slotId, record.key);
   const dir = path.dirname(file);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await ensureDurableDirectory(dir);
   const temp = `${file}.${randomUUID()}.tmp`;
   const handle = await open(temp, 'wx', 0o600);
   try {

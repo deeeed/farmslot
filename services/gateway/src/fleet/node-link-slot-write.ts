@@ -44,6 +44,7 @@ export async function writeSnapshotFileThroughNodeLink(
   content: string,
   fenceContext: Pick<SnapshotWriteFenceRecord, 'slotId' | 'artifactDir' | 'key'> & {
     onCommandId?: (commandId: string) => void;
+    expectedSlotRow?: Readonly<Record<string, unknown>> | null;
   },
 ): Promise<{ lastCommandId?: string; mutatedAny: boolean }> {
   assertCleanupCurrent();
@@ -83,12 +84,18 @@ export async function writeSnapshotFileThroughNodeLink(
     );
   }
   const row = await readSlotRow(vars.slotId);
-  if (slotIsReleasing(row)) {
-    throw new NodeLinkFailure('STALE_AUTHORITY', 'Slot is releasing; refusing snapshot write.', {
-      admitted: false,
-    });
+  if (
+    slotIsReleasing(row) ||
+    (fenceContext.expectedSlotRow !== undefined &&
+      slotFence(row) !== slotFence(fenceContext.expectedSlotRow))
+  ) {
+    throw new NodeLinkFailure(
+      'STALE_AUTHORITY',
+      'Slot ownership changed or slot is releasing; refusing snapshot write.',
+      { admitted: false },
+    );
   }
-  const expected = slotFence(row);
+  const expected = slotFence(fenceContext.expectedSlotRow ?? row);
   const epoch = row?.slot_epoch;
   const runId =
     typeof row?.current_run_id === 'string'

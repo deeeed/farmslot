@@ -305,7 +305,8 @@ export async function sendNativeWorkerInstruction(input: {
     (input.slotId === null && (!run.reviewWorkspace || run.reviewWorkspace.cleanedAt)) ||
     isTerminalRunStatus(run.status) ||
     (!allowOperatorWait && ['paused', 'blocked'].includes(run.status)) ||
-    binding.closedAt
+    binding.closedAt ||
+    binding.stopUnconfirmedAt
   )
     return 'not-attempted';
   // Derivation from the persisted task lease survives gateway restart without another
@@ -332,6 +333,7 @@ export async function sendNativeWorkerInstruction(input: {
   assertNativeWorkerSnapshot(latest.binding, snapshot);
   if (
     latest.binding.closedAt ||
+    latest.binding.stopUnconfirmedAt ||
     isTerminalRunStatus(latest.run.status) ||
     (!allowOperatorWait && ['paused', 'blocked'].includes(latest.run.status))
   )

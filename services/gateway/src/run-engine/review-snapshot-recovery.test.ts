@@ -2432,7 +2432,9 @@ test('overlapping stop reconciliation, partial handoff source cleanup, and marke
   await new Promise((resolve) => setTimeout(resolve, 25));
   await reconcileSlotSnapshotWriteFences(slotId);
 
-  // Connected legacy node with a new PID clears an in-process fs fence, and real exec RPC ps check gates exec fences.
+  // Connected legacy node requires BOTH a new daemon PID AND ps proof that the old daemon
+  // exited before clearing an in-process fs fence, and real exec RPC ps check gates exec fences.
+  let oldDaemonRunning = true;
   let psRunning = true;
   const fakeWs = {
     readyState: WebSocket.OPEN,
@@ -2443,7 +2445,23 @@ test('overlapping stop reconciliation, partial handoff source cleanup, and marke
         params?: { argv?: string[]; cmd?: string };
       };
       if (frame.method === 'exec') {
-        assert.deepEqual(frame.params?.argv, ['ps', '-eo', 'args=']);
+        const argv = frame.params?.argv;
+        if (Array.isArray(argv) && argv[2] === 'pid=') {
+          assert.deepEqual(argv, ['ps', '-eo', 'pid=']);
+          const stdout = oldDaemonRunning ? '  9001\n  9002\n' : '  9002\n';
+          queueMicrotask(() =>
+            handleNodeResponse(
+              frame.id,
+              true,
+              { exitCode: 0, stdout, stderr: '' },
+              undefined,
+              undefined,
+              fakeWs as unknown as InstanceType<typeof WebSocket>,
+            ),
+          );
+          return;
+        }
+        assert.deepEqual(argv, ['ps', '-eo', 'args=']);
         const stdout = psRunning
           ? 'python3 - farmslot-snap-write=write-tag-88\n'
           : 'node services/node/dist/index.js\n';
@@ -2472,8 +2490,15 @@ test('overlapping stop reconciliation, partial handoff source cleanup, and marke
       error: 'lost fs reply before node restart',
       nodePid: 9001,
       writeKind: 'fs',
+      remoteRepo: root,
     });
-    // Node PID changed from 9001 -> 9002, so in-process fs writer exited and fence clears.
+    // Even with a replacement PID 9002 registered, fence stays active while old PID 9001 is alive.
+    await assert.rejects(
+      reconcileSlotSnapshotWriteFences(slotId),
+      (err: unknown) => err instanceof NodeExecUnconfirmedError,
+    );
+    // Once ps confirms old daemon PID 9001 exited, the in-process fs fence clears cleanly.
+    oldDaemonRunning = false;
     await reconcileSlotSnapshotWriteFences(slotId);
 
     await recordSnapshotWriteFence({
@@ -2500,4 +2525,72 @@ test('overlapping stop reconciliation, partial handoff source cleanup, and marke
     unregisterByWs(fakeWs);
     await clearSnapshotWriteFence(slotId, legacyFenceKey);
   }
+
+  // 10. Pre-admission RESOURCE_BUSY is recoverable for replay holds, and sendNativeWorkerInstruction
+  //     refuses to send new work while stopUnconfirmedAt is set.
+  const { isRecoverableReviewInfrastructureError } = await import('../review/terminal-result.js');
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new NodeLinkFailure('RESOURCE_BUSY', 'Previous closeout pending', { admitted: false }),
+    ),
+    true,
+    'pre-admission RESOURCE_BUSY must keep review-failed hold recoverable',
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new NodeLinkFailure('RESOURCE_BUSY', 'Unqualified busy'),
+    ),
+    false,
+  );
+  const { sendNativeWorkerInstruction } = await import('../runners/native/worker-control.js');
+  const blockedInputRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-919',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  store.updateRun(blockedInputRun.id, {
+    status: 'reviewing',
+    slotId,
+    taskFile,
+    agentContexts: [
+      {
+        id: 'review:stop-blocks-input',
+        role: 'review',
+        label: 'Review',
+        status: 'working',
+        runId: blockedInputRun.id,
+        slotId,
+        runner: 'codex',
+        startedAt: handoffAt,
+        nativeSession: {
+          sessionId: 'sess-stop-input',
+          leaseId: 'lease-stop-input',
+          commandId: 'cmd-stop-input',
+          executionNodeId: 'mini',
+          ownerPrincipalId: 'owner-1',
+          generation: 'gen-stop-input',
+          launchRequestedAt: handoffAt,
+          stopUnconfirmedAt: handoffAt,
+        },
+      },
+    ],
+  });
+  const sendOutcome = await sendNativeWorkerInstruction({
+    runId: blockedInputRun.id,
+    slotId,
+    role: 'review',
+    contextId: 'review:stop-blocks-input',
+    key: 'nudge-1',
+    text: 'continue',
+  });
+  assert.equal(
+    sendOutcome,
+    'not-attempted',
+    'sendNativeWorkerInstruction must refuse new instructions while stopUnconfirmedAt is set',
+  );
 });

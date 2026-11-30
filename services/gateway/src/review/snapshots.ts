@@ -502,6 +502,19 @@ function isUnconfirmedSnapshotWriteError(err: unknown): boolean {
   );
 }
 
+function slotOwnerKey(row: Readonly<Record<string, unknown>> | null): string {
+  return JSON.stringify([
+    row?.slot_epoch ?? null,
+    row?.current_run_id ?? null,
+    row?.handoff_run_id ?? null,
+    row?.cleanup_run_id ?? null,
+  ]);
+}
+
+function isSlotReleasing(row: Readonly<Record<string, unknown>> | null): boolean {
+  return row?.phase === SLOT_PHASE_RELEASING || Boolean(row?.[SLOT_RELEASING_SINCE]);
+}
+
 export async function captureReviewSnapshot(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   taskDir: string,
@@ -513,6 +526,22 @@ export async function captureReviewSnapshot(
   const diffRel = `${artifactDir}/review.diff`;
   const statRel = `${artifactDir}/review-diff-stat.json`;
   const fenceKey = snapshotWriteFenceKey(vars.remoteRepo, taskDir, artifactDir);
+  // Capture the slot owner/epoch BEFORE reading so a release + reassignment during the
+  // read can never write stale artifacts under a successor's lease.
+  const initialSlotRow = await readSlotRow(vars.slotId);
+  if (isSlotReleasing(initialSlotRow)) {
+    const releaseErr = new NodeLinkFailure(
+      'STALE_AUTHORITY',
+      'Slot is releasing; refusing snapshot capture.',
+      { admitted: false },
+    );
+    return {
+      snapshot: unavailableReviewSnapshot('slot-exec-error', releaseErr.message),
+      artifactPaths: [],
+      errorCause: releaseErr,
+    };
+  }
+  const initialOwnerKey = slotOwnerKey(initialSlotRow);
   // Require any prior ambiguous write into this artifact directory to settle before
   // probing or overwriting review artifacts on replay.
   await withSlotSnapshotWriteFenceLock(vars.slotId, () =>
@@ -549,10 +578,10 @@ export async function captureReviewSnapshot(
   return withSlotSnapshotWriteFenceLock(vars.slotId, async () => {
     await reconcileSnapshotWriteFenceUnlocked(vars.slotId, fenceKey);
     const slotRow = await readSlotRow(vars.slotId);
-    if (slotRow?.phase === SLOT_PHASE_RELEASING || Boolean(slotRow?.[SLOT_RELEASING_SINCE])) {
+    if (isSlotReleasing(slotRow) || slotOwnerKey(slotRow) !== initialOwnerKey) {
       const releaseErr = new NodeLinkFailure(
         'STALE_AUTHORITY',
-        'Slot is releasing; refusing snapshot write.',
+        'Slot ownership changed or slot is releasing; refusing snapshot write.',
         { admitted: false },
       );
       return {
@@ -574,6 +603,7 @@ export async function captureReviewSnapshot(
       slotId: vars.slotId,
       artifactDir,
       key: fenceKey,
+      expectedSlotRow: initialSlotRow,
       onCommandId: (commandId: string) => {
         activeNodeLinkCommandId = commandId;
         fenceActive = true;
@@ -592,21 +622,21 @@ export async function captureReviewSnapshot(
       if (large) {
         if (remoteWrite) {
           const boundNode = getNode(vars.machine);
-          if (boundNode && boundNode.ws.readyState !== WebSocket.OPEN) {
+          if (!boundNode || boundNode.ws.readyState !== WebSocket.OPEN) {
             throw new NodeTransportUnavailableError(
               vars.machine,
-              'disconnected',
+              !boundNode ? 'not-connected' : 'disconnected',
               'Configured node link is offline.',
               { admitted: false },
             );
           }
-          const boundPid = boundNode?.pid;
+          const boundPid = boundNode.pid;
           activeLegacyWrite = {
-            ...(boundPid !== undefined ? { nodePid: boundPid } : {}),
+            nodePid: boundPid,
             writeKind: 'fs',
           };
-          // Persist the legacy write intent BEFORE dispatching so a gateway crash mid-transfer
-          // still fences the slot until the pinned daemon's exit is confirmed.
+          // Persist the pinned legacy daemon write intent BEFORE dispatching so a gateway
+          // crash mid-transfer still fences the slot until that exact daemon exits.
           await recordSnapshotWriteFence({
             slotId: vars.slotId,
             machine: vars.machine,
@@ -615,20 +645,18 @@ export async function captureReviewSnapshot(
             transport: 'legacy-unconfirmed',
             createdAt: new Date().toISOString(),
             error: `${relativePath} write in flight`,
-            ...(boundPid !== undefined ? { nodePid: boundPid } : {}),
+            nodePid: boundPid,
             writeKind: 'fs',
             remoteRepo: vars.remoteRepo,
           });
           fenceActive = true;
-          await (boundNode
-            ? writeLargeTextFileOnSlot(vars, relativePath, content, {
-                nodeRequest: (method, params, opts) =>
-                  sendNodeRequest(boundNode, method, params, {
-                    ...opts,
-                    requireSameConnection: true,
-                  }),
-              })
-            : writeLargeTextFileOnSlot(vars, relativePath, content));
+          await writeLargeTextFileOnSlot(vars, relativePath, content, {
+            nodeRequest: (method, params, opts) =>
+              sendNodeRequest(boundNode, method, params, {
+                ...opts,
+                requireSameConnection: true,
+              }),
+          });
           activeLegacyWrite = undefined;
           return;
         }
