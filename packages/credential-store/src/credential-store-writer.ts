@@ -194,7 +194,7 @@ export class CredentialStoreWriter {
     displayName: string,
     origin: CredentialRecord['origin'] = 'issued',
     expectedPrincipalGeneration?: number,
-    options: { credentialId?: string } = {},
+    options: { credentialId?: string; requireGlobalAdmin?: boolean } = {},
   ): CredentialIssue {
     const rawSecret = generateCredentialSecret();
     return this.issueCredentialWithSecret(
@@ -358,7 +358,7 @@ export class CredentialStoreWriter {
     origin: CredentialRecord['origin'],
     rawSecret: string,
     expectedPrincipalGeneration?: number,
-    options: { credentialId?: string } = {},
+    options: { credentialId?: string; requireGlobalAdmin?: boolean } = {},
   ): CredentialIssue {
     return this.mutate((store) => {
       const principal = requiredPrincipal(store, principalId);
@@ -369,6 +369,16 @@ export class CredentialStoreWriter {
         (principal.generation ?? 0) !== expectedPrincipalGeneration
       ) {
         throw new CredentialStoreRefusalError('Credential grant belongs to a previous identity');
+      }
+      if (
+        options.requireGlobalAdmin &&
+        !principal.roles.some(
+          (binding) => binding.role === 'admin' && binding.scope.kind === 'global',
+        )
+      ) {
+        throw new CredentialStoreRefusalError(
+          `Principal '${principal.id}' must hold the global admin role`,
+        );
       }
       const now = new Date().toISOString();
       const activationLatched = store.activatedAt === null;

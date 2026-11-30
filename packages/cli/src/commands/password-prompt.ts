@@ -87,6 +87,7 @@ export function promptHidden(
     // astral character (e.g. emoji) instead of leaving behind an unpaired surrogate.
     const chars: string[] = [];
     const decoder = new StringDecoder('utf8');
+    let escapeState: 'normal' | 'esc' | 'csi' | 'ss3' = 'normal';
     const finish = (settle: () => void) => {
       input.off('data', onData);
       input.setRawMode?.(false);
@@ -94,17 +95,65 @@ export function promptHidden(
       output.write('\n');
       settle();
     };
+    const appendPrintable = (text: string) => {
+      for (const character of text) {
+        const code = character.codePointAt(0) ?? 0;
+        if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) continue;
+        chars.push(character);
+      }
+    };
     const onData = (chunk: string | Buffer) => {
       const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
       for (const character of text) {
         if (character === '\r' || character === '\n') {
-          const tail = decoder.end();
-          for (const extra of tail) chars.push(extra);
+          escapeState = 'normal';
+          appendPrintable(decoder.end());
           return finish(() => resolve(chars.join('')));
         }
-        if (character === '\u0003') return finish(() => reject(new Error('Cancelled.')));
-        if (character === '\u007f' || character === '\b') chars.pop();
-        else chars.push(character);
+        if (character === '\u0003') {
+          escapeState = 'normal';
+          return finish(() => reject(new Error('Cancelled.')));
+        }
+        const code = character.codePointAt(0) ?? 0;
+        if (escapeState === 'esc') {
+          if (character === '[') {
+            escapeState = 'csi';
+          } else if (character === 'O') {
+            escapeState = 'ss3';
+          } else {
+            // Discard Alt+key or standalone escape follower without mutating the buffer.
+            escapeState = 'normal';
+          }
+          continue;
+        }
+        if (escapeState === 'csi') {
+          // CSI sequences (\x1b[...) continue through parameter/intermediate bytes (0x20-0x3f)
+          // and terminate on the final byte (0x40-0x7e), e.g. arrow keys or bracketed paste tags.
+          if (code >= 0x20 && code <= 0x3f) continue;
+          escapeState = 'normal';
+          continue;
+        }
+        if (escapeState === 'ss3') {
+          // SS3 sequences (\x1bO<char>) consume one trailing byte (e.g. Home/End/F1-F4).
+          escapeState = 'normal';
+          continue;
+        }
+        if (character === '\u001b') {
+          escapeState = 'esc';
+          continue;
+        }
+        if (character === '\u007f' || character === '\b') {
+          chars.pop();
+        } else if (character === '\u0015') {
+          // Ctrl-U clears the current line buffer.
+          chars.length = 0;
+        } else if (character === '\u0017') {
+          // Ctrl-W deletes trailing spaces followed by the previous word.
+          while (chars.length > 0 && /\s/u.test(chars[chars.length - 1])) chars.pop();
+          while (chars.length > 0 && !/\s/u.test(chars[chars.length - 1])) chars.pop();
+        } else if (code >= 0x20 && !(code >= 0x7f && code <= 0x9f)) {
+          chars.push(character);
+        }
       }
     };
     output.write(question);

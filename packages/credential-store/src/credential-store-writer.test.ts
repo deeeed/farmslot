@@ -138,3 +138,35 @@ test('issueExclusiveLocalNodeCredential refuses when multiple node principals ex
     /Consolidate node principals/,
   );
 });
+
+test('issueCredential with requireGlobalAdmin refuses non-admin principals without activating the store', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'credential-writer-unactivated-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const runtime = new CredentialStoreRuntime({ FARMSLOT_HOME: home });
+  const writer = new CredentialStoreWriter(runtime, true);
+  const member = writer.createPrincipal(
+    { type: 'person', displayName: 'member' },
+    [{ role: 'operator', scope: { kind: 'global' } }],
+    'member',
+  );
+  assert.throws(
+    () =>
+      writer.issueCredential(member.id, 'cli', 'issued', member.generation ?? 0, {
+        requireGlobalAdmin: true,
+      }),
+    /must hold the global admin role/i,
+  );
+  assert.equal(runtime.snapshot().activatedAt, null);
+  assert.equal(runtime.snapshot().credentials.length, 0);
+
+  const admin = writer.createPrincipal(
+    { type: 'person', displayName: 'owner' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'owner',
+  );
+  const issued = writer.issueCredential(admin.id, 'cli', 'issued', admin.generation ?? 0, {
+    requireGlobalAdmin: true,
+  });
+  assert.equal(issued.record.principalId, admin.id);
+  assert.ok(runtime.snapshot().activatedAt);
+});

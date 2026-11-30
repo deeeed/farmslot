@@ -110,3 +110,41 @@ test('promptHidden writes prompts to stderr by default and handles split UTF-8 b
   assert.equal(await promise, 'päss🔐🔑');
   assert.equal(promptOutput, 'Enter: \n');
 });
+
+test('promptHidden handles terminal escape sequences, Ctrl-U/Ctrl-W editing keys, and control bytes without corrupting passwords', async () => {
+  const runHidden = async (chunks: Array<string | Buffer>): Promise<string> => {
+    const input = new PassThrough();
+    const promise = promptHidden('Password: ', {
+      input,
+      output: { write: () => true },
+    });
+    for (const chunk of chunks) input.write(chunk);
+    return await promise;
+  };
+
+  // Arrow keys (CSI), Home/End (SS3), Delete (CSI ~), and stray C0 controls across chunk boundaries
+  // must be discarded rather than appended as literal bytes.
+  assert.equal(
+    await runHidden([
+      Buffer.from('ab\x1b', 'utf8'),
+      Buffer.from('[A\x1b[D\x1b[3', 'utf8'),
+      Buffer.from('~\x1bOH\x01\x05cd\r', 'utf8'),
+    ]),
+    'abcd',
+  );
+
+  // Bracketed paste escape wrappers are stripped while preserving the pasted UTF-8 secret.
+  assert.equal(
+    await runHidden([Buffer.from('\x1b[200~päss🔑word\x1b[201~\n', 'utf8')]),
+    'päss🔑word',
+  );
+
+  // Ctrl-U clears the entire buffer; Ctrl-W deletes the previous word.
+  assert.equal(
+    await runHidden([Buffer.from('wrong\u0015correct horse typo\u0017battery\r', 'utf8')]),
+    'correct horse battery',
+  );
+
+  // Standalone Esc followed immediately by Enter still submits cleanly.
+  assert.equal(await runHidden([Buffer.from('ok\x1b\r', 'utf8')]), 'ok');
+});

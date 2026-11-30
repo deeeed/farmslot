@@ -391,20 +391,18 @@ function isTrustedPasswordProxyPeer(
 }
 
 /**
- * For per-client IP resolution (rate limiting), trust X-Forwarded-For from loopback reverse proxies
- * and non-loopback proxy peers explicitly configured via `FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS`
- * (such as a container bridge or ingress proxy).
+ * For per-client IP resolution (rate limiting), trust X-Forwarded-For from plaintext loopback
+ * reverse proxies and from explicitly allowlisted proxy peers configured via
+ * `FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS` (including allowlisted TLS/HTTPS ingress proxies).
  */
 function isTrustedClientIpProxyPeer(
   req: IncomingMessage,
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
+  if (!shouldTrustProxyHeaders(env)) return false;
   const remoteAddress = req.socket.remoteAddress ?? '';
-  return (
-    shouldTrustProxyHeaders(env) &&
-    !isDirectTlsRequest(req) &&
-    (isLoopbackClientIp(remoteAddress) || isConfiguredTrustedProxyPeer(remoteAddress, env))
-  );
+  if (isConfiguredTrustedProxyPeer(remoteAddress, env)) return true;
+  return !isDirectTlsRequest(req) && isLoopbackClientIp(remoteAddress);
 }
 
 const PROXY_FORWARDING_HEADERS = [

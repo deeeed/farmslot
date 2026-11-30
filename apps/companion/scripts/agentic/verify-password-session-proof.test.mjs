@@ -12,6 +12,7 @@ import {
   buildPasswordCheckProbeSource,
   containsDecodedSecret,
   createPasswordFingerprint,
+  fillCredentialsFromFixture,
   inspectCompanionStorageForPassword,
   readPasswordFixture,
   readRequiredBaselineState,
@@ -653,4 +654,104 @@ test('inspector probe source never embeds raw fixture password and detects leaks
   });
   assert.equal(leakedSecretResult.passwordPersisted, true);
   assert.equal(leakedSecretResult.storageRedactionVerified, false);
+});
+
+test('fillCredentialsFromFixture fills password only for single-owner fixtures and reveals/fills username for multi-user fixtures', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'companion-fill-creds-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const selection = { session: 'sim-1', platform: 'ios', target: 'mobile', udid: 'UDID-1' };
+
+  // 1. Password-only fixture fills only the unified secret field.
+  const singleFixture = join(dir, 'single.txt');
+  writeFileSync(singleFixture, 'sole owner password\n', 'utf8');
+  const singleEvents = [];
+  const singleResult = await fillCredentialsFromFixture({
+    fixturePath: singleFixture,
+    selection,
+    interactions: {
+      press: async (args) => singleEvents.push(['press', args]),
+      fill: async (args) => singleEvents.push(['fill', args]),
+    },
+  });
+  assert.deepEqual(singleResult, {
+    filled: true,
+    testId: 'companion-native-profile-secret',
+    usernameFilled: false,
+  });
+  assert.deepEqual(singleEvents, [
+    [
+      'fill',
+      {
+        ...selection,
+        selector: 'id="companion-native-profile-secret"',
+        text: 'sole owner password',
+        verify: false,
+      },
+    ],
+  ]);
+
+  // 2. Fixture with principalId reveals the username field via switch-user and fills username + password.
+  const multiFixture = join(dir, 'multi.json');
+  writeFileSync(
+    multiFixture,
+    JSON.stringify({ password: 'alice secret password', principalId: 'alice' }),
+    'utf8',
+  );
+  const multiEvents = [];
+  const multiResult = await fillCredentialsFromFixture({
+    fixturePath: multiFixture,
+    selection,
+    interactions: {
+      press: async (args) => multiEvents.push(['press', args]),
+      fill: async (args) => multiEvents.push(['fill', args]),
+    },
+  });
+  assert.deepEqual(multiResult, {
+    filled: true,
+    testId: 'companion-native-profile-secret',
+    usernameFilled: true,
+  });
+  assert.deepEqual(multiEvents, [
+    ['press', { ...selection, selector: 'id="companion-native-profile-switch-user"' }],
+    [
+      'fill',
+      {
+        ...selection,
+        selector: 'id="companion-native-profile-username"',
+        text: 'alice',
+        verify: false,
+      },
+    ],
+    [
+      'fill',
+      {
+        ...selection,
+        selector: 'id="companion-native-profile-secret"',
+        text: 'alice secret password',
+        verify: false,
+      },
+    ],
+  ]);
+
+  // 3. On a PRINCIPAL_REQUIRED retry where switch-user is already hidden and username is visible,
+  // fillCredentialsFromFixture still fills username and password cleanly.
+  const retryEvents = [];
+  const retryResult = await fillCredentialsFromFixture({
+    fixturePath: multiFixture,
+    selection,
+    interactions: {
+      press: async () => {
+        throw new Error('Element not found: companion-native-profile-switch-user');
+      },
+      fill: async (args) => retryEvents.push(['fill', args]),
+    },
+  });
+  assert.equal(retryResult.usernameFilled, true);
+  assert.deepEqual(
+    retryEvents.map(([, args]) => [args.selector, args.text]),
+    [
+      ['id="companion-native-profile-username"', 'alice'],
+      ['id="companion-native-profile-secret"', 'alice secret password'],
+    ],
+  );
 });

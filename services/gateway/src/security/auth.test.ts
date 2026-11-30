@@ -409,6 +409,90 @@ try {
         true,
       );
 
+      // Allowlisted TLS/HTTPS proxies preserve per-client IP resolution and rate limits even over
+      // direct backend TLS, while non-allowlisted direct TLS peers still ignore X-Forwarded-For.
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            encrypted: true,
+            remoteAddress: '172.17.0.1',
+            forwardedFor: '198.51.100.7, 203.0.113.30',
+          }),
+        ),
+        '203.0.113.30',
+      );
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            encrypted: true,
+            remoteAddress: '127.0.0.1',
+            forwardedFor: '203.0.113.30',
+          }),
+        ),
+        '127.0.0.1',
+      );
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            encrypted: true,
+            remoteAddress: '10.0.0.10',
+            forwardedFor: '203.0.113.30',
+          }),
+        ),
+        '10.0.0.10',
+      );
+      const tlsProxiedLimited = {
+        ...proxiedHttpRuntime,
+        limiter: new GatewayAuthRateLimiter(1, 60_000),
+      };
+      const tlsResA1 = createFakeResponse();
+      assert.equal(
+        await authorizeHttpRequest({
+          runtime: tlsProxiedLimited,
+          req: createFakeRequest({
+            encrypted: true,
+            remoteAddress: '172.17.0.1',
+            forwardedFor: '203.0.113.30',
+            cookie: 'farmslot_gateway_credential=wrong',
+          }),
+          res: tlsResA1,
+          resource: 'run-artifact',
+        }),
+        false,
+      );
+      assert.equal(tlsResA1.statusCode, 401);
+      const tlsResA2 = createFakeResponse();
+      assert.equal(
+        await authorizeHttpRequest({
+          runtime: tlsProxiedLimited,
+          req: createFakeRequest({
+            encrypted: true,
+            remoteAddress: '172.17.0.1',
+            forwardedFor: '203.0.113.30',
+            cookie: `farmslot_gateway_credential=${proxiedHttpSecret}`,
+          }),
+          res: tlsResA2,
+          resource: 'run-artifact',
+        }),
+        false,
+      );
+      assert.equal(tlsResA2.statusCode, 429);
+      const tlsResB = createFakeResponse();
+      assert.equal(
+        await authorizeHttpRequest({
+          runtime: tlsProxiedLimited,
+          req: createFakeRequest({
+            encrypted: true,
+            remoteAddress: '172.17.0.1',
+            forwardedFor: '203.0.113.31',
+            cookie: `farmslot_gateway_credential=${proxiedHttpSecret}`,
+          }),
+          res: tlsResB,
+          resource: 'run-artifact',
+        }),
+        true,
+      );
+
       // Without FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1, FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS alone
       // must NOT trust X-Forwarded-For.
       delete process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;
@@ -493,6 +577,7 @@ function createInitializedRuntime(env: NodeJS.ProcessEnv) {
 
 function createFakeRequest(params: {
   cookie?: string;
+  encrypted?: boolean;
   forwardedFor?: string;
   forwardedProto?: string;
   remoteAddress?: string;
@@ -505,7 +590,10 @@ function createFakeRequest(params: {
       ...(params.forwardedFor ? { 'x-forwarded-for': params.forwardedFor } : {}),
       ...(params.forwardedProto ? { 'x-forwarded-proto': params.forwardedProto } : {}),
     },
-    socket: { remoteAddress: params.remoteAddress ?? '127.0.0.1' },
+    socket: {
+      remoteAddress: params.remoteAddress ?? '127.0.0.1',
+      ...(params.encrypted ? { encrypted: true } : {}),
+    },
   } as IncomingMessage;
 }
 

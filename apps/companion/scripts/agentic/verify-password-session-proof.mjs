@@ -422,8 +422,43 @@ function readProbeSnapshot(probeFile, expectedPassword) {
   return JSON.parse(stdout);
 }
 
+export async function fillCredentialsFromFixture({
+  fixturePath,
+  secretTestId = 'companion-native-profile-secret',
+  usernameTestId = 'companion-native-profile-username',
+  switchUserTestId = 'companion-native-profile-switch-user',
+  selection,
+  interactions,
+}) {
+  const { password, principalId } = readPasswordFixture(fixturePath);
+  if (principalId) {
+    // Reveal the optional username input via "Sign in as another user" when it is not yet shown
+    // (on a PRINCIPAL_REQUIRED retry the toggle is already hidden and the username input is visible).
+    try {
+      await interactions.press({
+        ...selection,
+        selector: `id="${switchUserTestId}"`,
+      });
+    } catch {
+      // Proceed to fill the username field directly; if neither exists, fill() surfaces the error.
+    }
+    await interactions.fill({
+      ...selection,
+      selector: `id="${usernameTestId}"`,
+      text: principalId,
+      verify: false,
+    });
+  }
+  await interactions.fill({
+    ...selection,
+    selector: `id="${secretTestId}"`,
+    text: password,
+    verify: false,
+  });
+  return { filled: true, testId: secretTestId, usernameFilled: Boolean(principalId) };
+}
+
 async function fillSecretFromFixture(fixturePath, testId = 'companion-native-profile-secret') {
-  const { password } = readPasswordFixture(fixturePath);
   const { createAgentDeviceClient } = await import('agent-device');
   const stateDir = process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
   const platform = process.env.PLATFORM || 'ios';
@@ -445,16 +480,18 @@ async function fillSecretFromFixture(fixturePath, testId = 'companion-native-pro
       `Expected one active agent-device session for ${deviceId}, found ${sessions.length}.`,
     );
   }
-  await device.interactions.fill({
+  const selection = {
     session: sessions[0].name,
     platform,
     target: 'mobile',
     ...(platform === 'ios' ? { udid: deviceId } : {}),
-    selector: `id="${testId}"`,
-    text: password,
-    verify: false,
+  };
+  return await fillCredentialsFromFixture({
+    fixturePath,
+    secretTestId: testId,
+    selection,
+    interactions: device.interactions,
   });
-  return { filled: true, testId };
 }
 
 function parseCliArgs(argv) {

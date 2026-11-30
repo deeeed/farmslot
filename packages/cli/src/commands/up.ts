@@ -647,26 +647,31 @@ function revokeIssued(
 }
 
 /**
- * When resuming an interrupted setup with `--no-node`, revoke any unpublished staged node
- * credentials recorded in `auth-setup.json` before deleting the marker, while preserving any
- * node credential already published and verified for this machine.
+ * Revoke any unpublished staged node credentials recorded in `auth-setup.json` while preserving
+ * any node credential already published and verified for this machine (either passed directly or
+ * discovered from `installedNodeCredential()` / `node.secret`).
  */
 async function cleanupUnpublishedStagedNodeCredentials(
   writer: CredentialStoreWriter,
   runtime: CredentialStoreRuntime,
   marker: LocalSetupMarker,
+  verifiedSecret?: string,
 ): Promise<void> {
   if (!marker.issued.some((entry) => entry.kind === 'node')) return;
-  const machine = hostname().replace(/\.local$/, '');
-  const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
   let publishedCredentialId: string | undefined;
-  const installed = await installedNodeCredential();
-  if (installed && localNodeSecretValid(installed, runtime, machine)) {
-    publishedCredentialId = parseCredentialWire(installed.trim())?.credentialId;
-  } else if (existsSync(secretPath)) {
-    const fileSecret = readFileSync(secretPath, 'utf8');
-    if (localNodeSecretValid(fileSecret, runtime, machine)) {
-      publishedCredentialId = parseCredentialWire(fileSecret.trim())?.credentialId;
+  if (verifiedSecret !== undefined) {
+    publishedCredentialId = parseCredentialWire(verifiedSecret.trim())?.credentialId;
+  } else {
+    const machine = hostname().replace(/\.local$/, '');
+    const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
+    const installed = await installedNodeCredential();
+    if (installed && localNodeSecretValid(installed, runtime, machine)) {
+      publishedCredentialId = parseCredentialWire(installed.trim())?.credentialId;
+    } else if (existsSync(secretPath)) {
+      const fileSecret = readFileSync(secretPath, 'utf8');
+      if (localNodeSecretValid(fileSecret, runtime, machine)) {
+        publishedCredentialId = parseCredentialWire(fileSecret.trim())?.credentialId;
+      }
     }
   }
   revokeIssued(writer, marker, 'node', publishedCredentialId);
@@ -699,7 +704,7 @@ async function signInLocalCli(
     'local-cli',
     'issued',
     marker.ownerGeneration,
-    { credentialId },
+    { credentialId, requireGlobalAdmin: true },
   );
   // The offline first-owner bootstrap uses the same locked issuer as the gateway.
   // Persist its device authority before boot so a failed daemon start cannot lose the only login.
@@ -742,13 +747,16 @@ async function ensureLocalNodeSecret(
         `The installed node credential (from FARMSLOT_NODE_TOKEN or the configured node secret file) is invalid for machine '${machine}'. Clear or update FARMSLOT_NODE_TOKEN and rerun setup.`,
       );
     }
+    await cleanupUnpublishedStagedNodeCredentials(writer, runtime, marker, installed);
     return undefined;
   }
-  if (
-    existsSync(secretPath) &&
-    localNodeSecretValid(readFileSync(secretPath, 'utf8'), runtime, machine)
-  )
-    return undefined;
+  if (existsSync(secretPath)) {
+    const fileSecret = readFileSync(secretPath, 'utf8');
+    if (localNodeSecretValid(fileSecret, runtime, machine)) {
+      await cleanupUnpublishedStagedNodeCredentials(writer, runtime, marker, fileSecret);
+      return undefined;
+    }
+  }
   revokeIssued(writer, marker, 'node');
   const store = readCredentialStoreOffline(process.env);
   const nodes = store.principals.filter(

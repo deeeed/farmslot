@@ -974,3 +974,51 @@ test('cdp login resolves password from stdin or fixture file without requiring a
     /--password-stdin, or --password-file/,
   );
 });
+
+test('automationGatewayUrl and automationGatewayTarget bind credentials to the full gateway URL including routing queries', async (t) => {
+  const { automationGatewayTarget, automationGatewayUrl } =
+    await import('../../../scripts/lib/gateway-profile.mjs');
+  const home = mkdtempSync(join(tmpdir(), 'cdp-profile-query-test-'));
+  const previousHome = process.env.FARMSLOT_HOME;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  writeFileSync(
+    join(home, 'gateways.json'),
+    JSON.stringify({
+      gateways: {
+        alpha: {
+          url: 'wss://proxy.example/ws?route=alpha',
+          authMode: 'token',
+          secret: 'fs_alpha_token',
+        },
+      },
+    }),
+    'utf8',
+  );
+
+  // Exact routing query matches in both password URL resolution and token target resolution.
+  assert.equal(
+    await automationGatewayUrl('wss://proxy.example/ws?route=alpha', 'alpha'),
+    'wss://proxy.example/ws?route=alpha',
+  );
+  assert.deepEqual(await automationGatewayTarget('wss://proxy.example/ws?route=alpha', 'alpha'), {
+    url: 'wss://proxy.example/ws?route=alpha',
+    credential: { token: 'fs_alpha_token' },
+  });
+
+  // Mismatched or stripped routing queries must be rejected by both paths.
+  for (const mismatch of ['wss://proxy.example/ws?route=beta', 'wss://proxy.example/ws']) {
+    await assert.rejects(
+      () => automationGatewayUrl(mismatch, 'alpha'),
+      /Selected profile does not match the requested gateway URL/,
+    );
+    await assert.rejects(
+      () => automationGatewayTarget(mismatch, 'alpha'),
+      /Selected profile does not match the requested gateway URL/,
+    );
+  }
+});

@@ -1194,3 +1194,139 @@ test('resuming gateway-only setup revokes unpublished staged node credentials an
     'already-published valid node.secret credential must be preserved',
   );
 });
+
+test('bootstrapLocalOwner rechecks global admin eligibility under lock before activating the store', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-admin-recheck-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+
+  const runtime = new CredentialStoreRuntime();
+  const writer = new CredentialStoreWriter(runtime, true);
+  writer.createPrincipal(
+    { type: 'person', displayName: 'owner' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'owner',
+  );
+
+  // Simulate `principal revokeRole --offline` stripping global admin right after setPersonPassword
+  // succeeds and right before signInLocalCli calls issueCredential to activate the store.
+  const origSetPassword = CredentialStoreWriter.prototype.setPersonPassword;
+  CredentialStoreWriter.prototype.setPersonPassword = function (...args) {
+    const result = origSetPassword.apply(this, args);
+    this.revokeRole('owner', 'admin', { kind: 'global' });
+    return result;
+  };
+  t.after(() => {
+    CredentialStoreWriter.prototype.setPersonPassword = origSetPassword;
+  });
+
+  await assert.rejects(
+    bootstrapLocalOwner(8801, 'owner', 'valid owner password', { skipLocalNode: true }),
+    /must hold the global admin role/i,
+  );
+  const storeAfter = loadCredentialStore(join(home, 'credentials.json'));
+  assert.equal(storeAfter.activatedAt, null, 'store must remain unactivated on non-admin refusal');
+  assert.equal(storeAfter.credentials.length, 0);
+  assert.equal(loadProfiles().gateways.local, undefined);
+});
+
+test('resuming interrupted setup with a replacement node credential revokes the unpublished staged credential', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const previousNodeToken = process.env.FARMSLOT_NODE_TOKEN;
+  const machine = hostname().replace(/\.local$/, '');
+
+  // Case 1: Operator installs a replacement credential via FARMSLOT_NODE_TOKEN before retrying.
+  const envHome = mkdtempSync(join(tmpdir(), 'local-owner-replacement-env-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    if (previousNodeToken === undefined) delete process.env.FARMSLOT_NODE_TOKEN;
+    else process.env.FARMSLOT_NODE_TOKEN = previousNodeToken;
+    rmSync(envHome, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = envHome;
+  delete process.env.FARMSLOT_NODE_TOKEN;
+
+  const runtime1 = new CredentialStoreRuntime();
+  const writer1 = new CredentialStoreWriter(runtime1, true);
+  const owner1 = writer1.createPrincipal(
+    { type: 'person', displayName: 'owner' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'owner',
+  );
+  const staged1 = writer1.issueExclusiveLocalNodeCredential(machine, { displayName: machine });
+  const replacement1 = writer1.issueCredential(staged1.record.principalId, 'replacement-env');
+  writeFileSync(
+    join(envHome, 'auth-setup.json'),
+    JSON.stringify({
+      version: 1,
+      principalId: owner1.id,
+      ownerGeneration: owner1.generation ?? 0,
+      port: 8801,
+      issued: [{ id: staged1.record.id, kind: 'node' }],
+      skipLocalNode: false,
+    }),
+    { mode: 0o600 },
+  );
+  process.env.FARMSLOT_NODE_TOKEN = replacement1.secret;
+
+  await bootstrapLocalOwner(8801, 'owner', 'replacement env password');
+  assert.equal(existsSync(join(envHome, 'auth-setup.json')), false);
+  const afterEnv = loadCredentialStore(join(envHome, 'credentials.json'));
+  assert.ok(
+    afterEnv.credentials.find((c) => c.id === staged1.record.id)?.revokedAt,
+    'unpublished staged node credential must be revoked when resuming with FARMSLOT_NODE_TOKEN',
+  );
+  assert.equal(
+    afterEnv.credentials.find((c) => c.id === replacement1.record.id)?.revokedAt,
+    null,
+    'verified FARMSLOT_NODE_TOKEN replacement credential must be preserved',
+  );
+
+  // Case 2: Operator installs a replacement credential in node.secret before retrying.
+  delete process.env.FARMSLOT_NODE_TOKEN;
+  const fileHome = mkdtempSync(join(tmpdir(), 'local-owner-replacement-file-'));
+  t.after(() => rmSync(fileHome, { recursive: true, force: true }));
+  process.env.FARMSLOT_HOME = fileHome;
+
+  const runtime2 = new CredentialStoreRuntime();
+  const writer2 = new CredentialStoreWriter(runtime2, true);
+  const owner2 = writer2.createPrincipal(
+    { type: 'person', displayName: 'owner' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'owner',
+  );
+  const staged2 = writer2.issueExclusiveLocalNodeCredential(machine, { displayName: machine });
+  const replacement2 = writer2.issueCredential(staged2.record.principalId, 'replacement-file');
+  writeFileSync(join(fileHome, 'node.secret'), `${replacement2.secret}\n`, { mode: 0o600 });
+  writeFileSync(
+    join(fileHome, 'auth-setup.json'),
+    JSON.stringify({
+      version: 1,
+      principalId: owner2.id,
+      ownerGeneration: owner2.generation ?? 0,
+      port: 8801,
+      issued: [{ id: staged2.record.id, kind: 'node' }],
+      skipLocalNode: false,
+    }),
+    { mode: 0o600 },
+  );
+
+  await bootstrapLocalOwner(8801, 'owner', 'replacement file password');
+  assert.equal(existsSync(join(fileHome, 'auth-setup.json')), false);
+  const afterFile = loadCredentialStore(join(fileHome, 'credentials.json'));
+  assert.ok(
+    afterFile.credentials.find((c) => c.id === staged2.record.id)?.revokedAt,
+    'unpublished staged node credential must be revoked when resuming with replacement node.secret',
+  );
+  assert.equal(
+    afterFile.credentials.find((c) => c.id === replacement2.record.id)?.revokedAt,
+    null,
+    'verified replacement node.secret credential must be preserved',
+  );
+});
