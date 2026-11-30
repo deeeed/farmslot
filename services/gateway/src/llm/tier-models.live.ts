@@ -281,8 +281,7 @@ test('Settings tier models route through the real codex LB', { timeout: 300_000 
      return document.querySelector('.auth-card') ? 'browser' : 'connected';`,
   ]);
   if (loginForm === 'browser') {
-    await cdp(['click', page, '.auth-mode:nth-child(1)']);
-    await cdp(['fill', page, '.auth-input', '--stdin'], uiCredential.secret);
+    await cdp(['fill', page, '.auth-secret', '--stdin'], uiCredential.secret);
     await cdp(['click', page, '.auth-card button[type=submit]']);
   }
   step(`login ${loginForm}`);

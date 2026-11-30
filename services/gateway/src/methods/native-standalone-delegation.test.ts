@@ -950,8 +950,8 @@ test(
             deviceScaleFactor: 1,
             mobile: false,
           });
-          await page.waitForSelector('.auth-input', { timeoutMs: 30_000 });
-          await page.click('.auth-input');
+          await page.waitForSelector('.auth-secret', { timeoutMs: 30_000 });
+          await page.click('.auth-secret');
           // The disposable fixture secret stays in memory and is typed through the actual form.
           // Never read browser storage or print credential-bearing DOM values.
           await page.session.call('Input.insertText', { text: credential.secret });

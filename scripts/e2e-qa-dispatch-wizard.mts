@@ -472,8 +472,8 @@ process.stdout.write(JSON.stringify(body));
     timeout: 30000,
   });
   cdp('viewport', activeRoute, '1440', '1200');
-  await waitUI(`return Boolean(document.querySelector('.auth-input'));`);
-  cdp('fill', activeRoute, '.auth-input', token);
+  await waitUI(`return Boolean(document.querySelector('.auth-secret'));`);
+  cdp('fill', activeRoute, '.auth-secret', token);
   evaluate(`document.querySelector('.auth-card').requestSubmit();return true;`);
   await waitUI(
     `return Boolean(find('[data-testid="dispatch-flow-qa"]')?.element.getClientRects().length);`,

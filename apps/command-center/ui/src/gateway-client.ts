@@ -384,16 +384,26 @@ export class GatewayClient {
     // Keep the original candidates for display (gatewayUrl) even when all are blocked.
     this.urls = connectable.length > 0 ? connectable : candidates;
     this.url = this.urls[0];
-    this.auth = auth ?? resolved.auth;
+    const initialAuth = auth ?? resolved.auth;
     this.source = url ? 'configured' : resolved.source;
     this.explicitSignIn = Boolean(auth) || resolved.explicit === true;
+    const initialPassword = this.explicitSignIn ? initialAuth.password : undefined;
+    this.auth = initialAuth.token ? { token: initialAuth.token } : {};
+    if (initialPassword) {
+      const reading = readSignInSecret(initialPassword);
+      if ('credential' in reading) {
+        this.auth = { token: reading.credential };
+      } else {
+        this.pendingSignIn = { reading, targetUrl: this.url };
+      }
+    }
     this.pairingCode = resolved.code;
     if (this.pairingCode) localStorage.removeItem(GATEWAY_SIGNED_OUT_STORAGE_KEY);
     this.personStorage = new CommandCenterPersonSessionStorage(this.urls);
     if (this.explicitSignIn) this.personStorage.beginValidation();
     this.person = this.createPersonClient();
     // Desktop settings return a newly saved credential after sign-out.
-    if (isDesktopClient() && (this.auth.token || this.auth.password)) {
+    if (isDesktopClient() && (this.auth.token || this.pendingSignIn)) {
       localStorage.removeItem(GATEWAY_SIGNED_OUT_STORAGE_KEY);
     }
     if (localStorage.getItem(GATEWAY_SIGNED_OUT_STORAGE_KEY) === 'true') {
@@ -774,7 +784,7 @@ export class GatewayClient {
     try {
       result = await this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
         clientKind: 'ui',
-        ...this.auth,
+        ...(this.auth.token ? { token: this.auth.token } : {}),
       });
     } catch (error) {
       if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) throw error;
@@ -807,7 +817,7 @@ export class GatewayClient {
         'Sign in with a person credential or pairing code, not an access token.',
         'AUTH_PERSON_SESSION_REQUIRED',
       );
-    if (this.auth.token || this.auth.password) {
+    if (this.auth.token) {
       if (result.principal?.subjectKind !== 'service' && result.principal?.subjectKind !== 'node')
         throw new GatewayRequestError(
           'Update the gateway to verify this credential before saving it.',
@@ -817,6 +827,8 @@ export class GatewayClient {
       replaceStoredGatewayAuthForHttp(this.auth);
       setGatewayMemoryAuth(this.auth, this.url);
       syncBrowserHttpAuthCookie(this.auth, this.url);
+    } else if (isDesktopClient() && getDesktopConnection()?.pending && result.authMode === 'none') {
+      await saveDesktopCredentials({}, this.rememberMe);
     }
     if (this.ws !== socket || this.disposed) return;
     this.explicitSignIn = false;

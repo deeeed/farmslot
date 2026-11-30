@@ -75,6 +75,10 @@ export function createConnectionStore(directory, encryption) {
     async save(value) {
       const connection = validateConnection(value);
       if (connection.pending) throw new Error('Verify the pending sign-in before saving it.');
+      if (connection.password)
+        throw new Error(
+          'Passwords cannot be saved. Sign in through Command Center to create a device session.',
+        );
       if (connection.token && parsePersonSessionToken(connection.token, 'fsa'))
         throw new Error('Access tokens must stay in memory.');
       if (!connection.rememberMe) {

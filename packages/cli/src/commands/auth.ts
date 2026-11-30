@@ -15,14 +15,16 @@ import {
   describeProbe,
   exchangePairingCode,
   exchangePerson,
+  type GatewayAuthProbe,
   personSessionClient,
   probeGatewayAuth,
+  type StagedPersonExchange,
+  verifyAndSavePersonExchange,
 } from '../gateway-auth.js';
 import {
   type GatewayProfilesFile,
   loadProfiles,
   loadProfilesOrExit,
-  profileCredential,
   saveProfiles,
   storedProfileCredential,
 } from '../gateway-profiles.js';
@@ -93,7 +95,8 @@ export function registerAuthCommands(program: Command): void {
         const { name } = requireProfile(profiles, profileArg, output);
         const profile = profiles.gateways[name];
 
-        let personAccess: string | undefined;
+        let stagedPerson: StagedPersonExchange | undefined;
+        let stagedSecret: { authMode: 'token' | 'password'; secret: string } | undefined;
         if (opts.code) {
           try {
             const exchanged = await withProgress(
@@ -101,27 +104,23 @@ export function registerAuthCommands(program: Command): void {
               () => exchangePairingCode(profile.url, opts.code as string),
               !isMachineMode(output),
             );
-            profile.authMode = exchanged.authMode;
-            profile.secret = exchanged.secret;
-            delete profile.personSession;
+            stagedSecret = { authMode: exchanged.authMode, secret: exchanged.secret };
           } catch (error) {
             if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) throw error;
-            personAccess = await exchangePerson(profile, profiles, { code: opts.code });
+            stagedPerson = await exchangePerson(profile, { code: opts.code });
           }
         } else if (opts.token) {
-          profile.authMode = 'token';
-          profile.secret = opts.token;
-          delete profile.personSession;
+          stagedSecret = { authMode: 'token', secret: opts.token };
         } else if (passwordRequested) {
           if (!passwordProtectedUrl(profile.url)) {
             throw new Error(passwordTransportMessage());
           }
           const password = await readExistingPassword({ passwordStdin: opts.passwordStdin });
           const principalId = opts.principal?.trim();
-          personAccess = await withProgress(
+          stagedPerson = await withProgress(
             `Signing in to ${name}`,
             () =>
-              exchangePerson(profile, profiles, {
+              exchangePerson(profile, {
                 password,
                 ...(principalId ? { principalId } : {}),
               }),
@@ -130,28 +129,41 @@ export function registerAuthCommands(program: Command): void {
         }
         // No credential flags: verify whatever is stored (or that none is needed).
 
-        let probe = await withProgress(
-          `Verifying ${name}`,
-          () =>
-            probeGatewayAuth(
-              profile.url,
-              personAccess
-                ? { token: personAccess }
-                : flagCount === 0
-                  ? storedProfileCredential(name, profile)
-                  : profileCredential(profile),
-            ),
-          !isMachineMode(output),
-        );
-        if (probe.errorCode === 'AUTH_PERSON_SESSION_REQUIRED') {
-          if (opts.token) {
-            personAccess = await exchangePerson(profile, profiles, { credential: opts.token });
-            probe = await probeGatewayAuth(profile.url, { token: personAccess });
+        let probe: GatewayAuthProbe;
+        let committedPerson = false;
+        if (stagedPerson) {
+          const pending = stagedPerson;
+          probe = await withProgress(
+            `Verifying ${name}`,
+            () => verifyAndSavePersonExchange(profile, profiles, pending),
+            !isMachineMode(output),
+          );
+          committedPerson = probe.state === 'authenticated';
+        } else {
+          probe = await withProgress(
+            `Verifying ${name}`,
+            () =>
+              probeGatewayAuth(
+                profile.url,
+                stagedSecret
+                  ? stagedSecret.authMode === 'password'
+                    ? { password: stagedSecret.secret }
+                    : { token: stagedSecret.secret }
+                  : storedProfileCredential(name, profile),
+              ),
+            !isMachineMode(output),
+          );
+          if (probe.errorCode === 'AUTH_PERSON_SESSION_REQUIRED' && opts.token) {
+            const pending = await exchangePerson(profile, { credential: opts.token });
+            stagedSecret = undefined;
+            probe = await verifyAndSavePersonExchange(profile, profiles, pending);
+            committedPerson = probe.state === 'authenticated';
           }
         }
         if (
           probe.state === 'authenticated' &&
           probe.principal?.subjectKind === 'person' &&
+          !committedPerson &&
           !profile.personSession
         ) {
           throw new Error(
@@ -163,7 +175,12 @@ export function registerAuthCommands(program: Command): void {
           // cannot validate a supplied secret, so storing one would keep an
           // unverified (possibly wrong) credential around.
           const verifiedCredential = probe.state === 'authenticated' && flagCount === 1;
-          if (verifiedCredential) saveProfiles(profiles);
+          if (verifiedCredential && !committedPerson && stagedSecret) {
+            profile.authMode = stagedSecret.authMode;
+            profile.secret = stagedSecret.secret;
+            delete profile.personSession;
+            saveProfiles(profiles);
+          }
           if (output.json) {
             output.writeJson({
               profile: name,

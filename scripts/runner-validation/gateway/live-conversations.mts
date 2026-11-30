@@ -294,8 +294,8 @@ try {
   const browserErrors: unknown[] = [];
   results.browserErrors = browserErrors;
   page.session.on('Runtime.exceptionThrown', (event) => browserErrors.push(event.exceptionDetails));
-  await page.waitForSelector('.auth-input', { timeoutMs: 60_000 });
-  await page.setInput('.auth-input', credential.secret);
+  await page.waitForSelector('.auth-secret', { timeoutMs: 60_000 });
+  await page.setInput('.auth-secret', credential.secret);
   await page.click('.auth-submit');
   await page.waitForSelector('[data-testid=copilot-target]', { timeoutMs: 60_000 });
   assert.equal(await page.evaluate('location.hash.split("?")[0]'), '#copilot');

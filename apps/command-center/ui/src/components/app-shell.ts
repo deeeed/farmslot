@@ -2028,7 +2028,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
         ${authError ? html`<div class="auth-error">${authError}</div>` : nothing}
         ${showUsername
           ? html`<input
-              class="auth-input auth-username"
+              class="auth-username"
               type="text"
               autocomplete="username"
               autocapitalize="none"

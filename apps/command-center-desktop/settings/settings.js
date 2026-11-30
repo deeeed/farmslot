@@ -7,11 +7,10 @@ const rememberMe = document.querySelector('#remember-me');
 const button = form.querySelector('button');
 
 function updateAuth() {
-  secret.hidden = auth.value === 'none';
-  secret.required = auth.value !== 'none';
+  secret.hidden = auth.value !== 'token';
+  secret.required = auth.value === 'token';
   document.querySelector('#secret-label').hidden = secret.hidden;
-  document.querySelector('#secret-label').textContent =
-    auth.value === 'password' ? 'Password' : 'Token';
+  document.querySelector('#secret-label').textContent = 'Service token';
 }
 auth.addEventListener('change', () => {
   secret.value = '';
@@ -24,8 +23,8 @@ try {
   if (connection) {
     gatewayUrl.value = connection.url;
     rememberMe.checked = connection.rememberMe !== false;
-    auth.value = connection.token ? 'token' : connection.password ? 'password' : 'none';
-    secret.value = connection.token ?? connection.password ?? '';
+    auth.value = connection.token ? 'token' : 'none';
+    secret.value = connection.token ?? '';
     document.querySelector('#cancel').hidden = false;
     updateAuth();
   }
@@ -44,7 +43,7 @@ form.addEventListener('submit', async (event) => {
       rememberMe: rememberMe.checked,
       pending: true,
     };
-    if (auth.value !== 'none') connection[auth.value] = secret.value;
+    if (auth.value === 'token') connection.token = secret.value;
     await window.farmslotDesktop.saveConnection(connection);
     await window.farmslotDesktop.openUi();
   } catch (cause) {

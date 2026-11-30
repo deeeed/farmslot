@@ -20,7 +20,7 @@ import type {
 
 import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
-import { exchangePerson, probeGatewayAuth } from '../gateway-auth.js';
+import { exchangePerson, probeGatewayAuth, verifyAndSavePersonExchange } from '../gateway-auth.js';
 import { loadProfiles, profileForUrl, saveProfiles } from '../gateway-profiles.js';
 
 export function registerCredentialCommands(program: Command): void {
@@ -374,9 +374,17 @@ export async function persistOwnerCredential(
   const profile = { url, authMode: 'token' as const, secret };
   profiles.gateways[name] = profile;
   const probe = await probeGatewayAuth(url, { token: secret });
-  if (probe.errorCode === 'AUTH_PERSON_SESSION_REQUIRED')
-    await exchangePerson(profile, profiles, { credential: secret });
-  else if (probe.state !== 'authenticated' || probe.principal?.subjectKind !== 'service')
+  if (probe.errorCode === 'AUTH_PERSON_SESSION_REQUIRED') {
+    const staged = await exchangePerson(profile, { credential: secret });
+    const verified = await verifyAndSavePersonExchange(profile, profiles, staged, {
+      save: () => undefined,
+    });
+    if (verified.state !== 'authenticated') {
+      throw new Error(
+        'The newly issued owner credential could not be verified. Sign in again before continuing.',
+      );
+    }
+  } else if (probe.state !== 'authenticated' || probe.principal?.subjectKind !== 'service')
     throw new Error(
       'The newly issued owner credential could not be verified. Sign in again before continuing.',
     );

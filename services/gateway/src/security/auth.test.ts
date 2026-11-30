@@ -255,15 +255,25 @@ try {
     );
 
     process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS = '1';
-    // Only a loopback reverse proxy peer may supply X-Forwarded-For; direct remote peers fail closed.
+    // Only a loopback reverse proxy peer may supply X-Forwarded-For, and only the rightmost
+    // entry appended by that trusted hop is accepted; spoofed leftmost or non-IP values are ignored.
     assert.equal(
       resolveRequestIp(
         createFakeRequest({
           remoteAddress: '127.0.0.1',
-          forwardedFor: '203.0.113.99, 10.0.0.1',
+          forwardedFor: '198.51.100.7, 203.0.113.99',
         }),
       ),
       '203.0.113.99',
+    );
+    assert.equal(
+      resolveRequestIp(
+        createFakeRequest({
+          remoteAddress: '127.0.0.1',
+          forwardedFor: '198.51.100.7, not-an-ip',
+        }),
+      ),
+      '127.0.0.1',
     );
     assert.equal(
       resolveRequestIp(

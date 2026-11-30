@@ -24,16 +24,25 @@ export function passwordProtectedHost(host: string): boolean {
 
 /** The client check before a password leaves the device. The gateway checks again. */
 export function passwordProtectedUrl(url: string): boolean {
+  const trimmed = url.trim();
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):\/\//iu.exec(trimmed);
+  if (!schemeMatch) return false;
+  const scheme = schemeMatch[1].toLowerCase();
+  if (scheme !== 'wss' && scheme !== 'https' && scheme !== 'ws' && scheme !== 'http') {
+    return false;
+  }
+  // React Native's bundled URL polyfill only extracts `hostname` for http(s): schemes.
+  // Validate the original scheme first, then map ws(s):// to http(s):// before parsing.
+  const httpScheme = scheme === 'wss' || scheme === 'https' ? 'https' : 'http';
+  const normalized = `${httpScheme}://${trimmed.slice(schemeMatch[0].length)}`;
   let parsed: URL;
   try {
-    parsed = new URL(url);
+    parsed = new URL(normalized);
   } catch (error) {
     if (error instanceof TypeError) return false;
     throw error;
   }
-  if (parsed.protocol === 'wss:' || parsed.protocol === 'https:') return true;
-  return (
-    (parsed.protocol === 'ws:' || parsed.protocol === 'http:') &&
-    passwordProtectedHost(parsed.hostname)
-  );
+  if (!parsed.hostname) return false;
+  if (scheme === 'wss' || scheme === 'https') return true;
+  return passwordProtectedHost(parsed.hostname);
 }

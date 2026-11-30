@@ -353,7 +353,30 @@ test('sign-in field: Companion never sends a password over plain ws:// to a LAN 
     signIn.exchangeCompanionSignIn('ws://192.168.128.61:7777', { password: 'my long password' }),
     (error: unknown) => (error as { code?: string }).code === 'AUTH_TRANSPORT_INSECURE',
   );
-  assert.deepEqual(sockets[0]?.sent ?? [], []);
+  assert.equal(sockets.length, 0);
+});
+
+test('sign-in field: Companion refuses to send a password if a socket opens on a downgraded ws:// URL', async (t) => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+  const opened: FakeSocket[] = [];
+  class RedirectedSocket extends FakeSocket {
+    constructor(_url: string) {
+      // Simulate a transport that redirected wss:// to cleartext ws:// before onopen.
+      super('ws://192.168.128.61:7777/ws');
+      opened.push(this);
+    }
+  }
+  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: RedirectedSocket });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'WebSocket', descriptor);
+    else Reflect.deleteProperty(globalThis, 'WebSocket');
+  });
+  await assert.rejects(
+    signIn.exchangeCompanionSignIn('wss://gateway.example/ws', { password: 'my long password' }),
+    (error: unknown) => (error as { code?: string }).code === 'AUTH_TRANSPORT_INSECURE',
+  );
+  assert.equal(opened.length, 1);
+  assert.deepEqual(opened[0]!.sent, []);
 });
 
 test('sign-in field: Companion revokes a just-minted grant when follow-up auth.connect verification fails', async (t) => {

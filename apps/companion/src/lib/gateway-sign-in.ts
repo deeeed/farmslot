@@ -4,6 +4,9 @@ import {
   hasAuthErrorCode,
   Methods,
   parsePersonSessionGrant,
+  PASSWORD_TRANSPORT_INSECURE,
+  passwordProtectedUrl,
+  passwordTransportMessage,
   type PersonSessionAuth,
   type PersonSessionGrant,
   type PersonSignInSecret,
@@ -49,7 +52,10 @@ type SignInMethod =
 type SignInRequest = (method: SignInMethod, params: unknown) => Promise<unknown>;
 
 /** Runs requests on one short-lived socket and closes it when `run` settles. */
-function withSignInSocket<T>(url: string, run: (request: SignInRequest) => Promise<T>): Promise<T> {
+function withSignInSocket<T>(
+  url: string,
+  run: (request: SignInRequest, connectedUrl: string) => Promise<T>,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
     const pending = new Map<string, (frame: ResponseFrame) => void>();
@@ -98,7 +104,8 @@ function withSignInSocket<T>(url: string, run: (request: SignInRequest) => Promi
     ws.onclose = () =>
       settle(() => reject(new Error('The gateway closed the connection during sign-in.')));
     ws.onopen = () => {
-      run(request).then(
+      const connectedUrl = typeof ws.url === 'string' && ws.url ? ws.url : url;
+      run(request, connectedUrl).then(
         (result) => settle(() => resolve(result)),
         (error: unknown) => settle(() => reject(error)),
       );
@@ -109,16 +116,22 @@ function withSignInSocket<T>(url: string, run: (request: SignInRequest) => Promi
 /**
  * Exchanges a typed password or pairing code for a device session over one unauthenticated
  * socket, then verifies the access token. The typed secret is sent once and never stored; a
- * password is refused before sending unless the URL protects it in transit.
+ * password is refused before opening a socket (and re-checked against the connected socket URL)
+ * unless the URL protects it in transit.
  */
 export async function exchangeCompanionSignIn(
   url: string,
   reading: PersonSignInSecret,
 ): Promise<CompanionDeviceSignIn> {
+  if ('password' in reading && !passwordProtectedUrl(url)) {
+    throw Object.assign(new Error(passwordTransportMessage()), {
+      code: PASSWORD_TRANSPORT_INSECURE,
+    });
+  }
   let discard: (() => Promise<void>) | undefined;
   let result: { grant: PersonSessionGrant; verification: GatewayAuthConnectResult };
   try {
-    result = await withSignInSocket(url, async (request) => {
+    result = await withSignInSocket(url, async (request, connectedUrl) => {
       const grant = parsePersonSessionGrant(
         await exchangeSignInSecret(
           reading,
@@ -128,7 +141,7 @@ export async function exchangeCompanionSignIn(
               deviceName: 'Mobile Companion',
               deviceKind: 'companion',
             }),
-          url,
+          connectedUrl,
         ),
       );
       if (!grant) throw new Error('Gateway returned an invalid person session.');

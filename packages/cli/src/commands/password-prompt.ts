@@ -34,27 +34,38 @@ export async function promptNewPassword(): Promise<string> {
   return password;
 }
 
-function promptHidden(question: string): Promise<string> {
-  const input = process.stdin;
+export interface HiddenPromptStreams {
+  input: NodeJS.ReadableStream & { setRawMode?: (mode: boolean) => void };
+  output: Pick<NodeJS.WritableStream, 'write'>;
+}
+
+export function promptHidden(
+  question: string,
+  streams: HiddenPromptStreams = { input: process.stdin, output: process.stdout },
+): Promise<string> {
+  const { input, output } = streams;
   return new Promise((resolve, reject) => {
-    let value = '';
+    // Store Unicode code points rather than UTF-16 code units so Backspace deletes an entire
+    // astral character (e.g. emoji) instead of leaving behind an unpaired surrogate.
+    const chars: string[] = [];
     const finish = (settle: () => void) => {
       input.off('data', onData);
-      input.setRawMode(false);
+      input.setRawMode?.(false);
       input.pause();
-      process.stdout.write('\n');
+      output.write('\n');
       settle();
     };
-    const onData = (chunk: string) => {
-      for (const character of chunk) {
-        if (character === '\r' || character === '\n') return finish(() => resolve(value));
+    const onData = (chunk: string | Buffer) => {
+      const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      for (const character of text) {
+        if (character === '\r' || character === '\n') return finish(() => resolve(chars.join('')));
         if (character === '\u0003') return finish(() => reject(new Error('Cancelled.')));
-        if (character === '\u007f' || character === '\b') value = value.slice(0, -1);
-        else value += character;
+        if (character === '\u007f' || character === '\b') chars.pop();
+        else chars.push(character);
       }
     };
-    process.stdout.write(question);
-    input.setRawMode(true);
+    output.write(question);
+    input.setRawMode?.(true);
     input.setEncoding('utf8');
     input.on('data', onData);
     input.resume();

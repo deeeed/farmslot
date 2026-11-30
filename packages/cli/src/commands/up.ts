@@ -6,15 +6,18 @@
 // authed profile for subsequent commands (pair, fleet, …). `farmslot down`
 // stops it. pid + log live under <FARMSLOT_HOME> (default ~/.farmslot).
 import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
   existsSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
@@ -256,6 +259,12 @@ export async function ensureLocalCredential(
   readOwnerPassword: () => Promise<string> = promptNewPassword,
   options: { skipLocalNode?: boolean } = {},
 ): Promise<GatewayCredential> {
+  const pendingSetup = readSetupMarker();
+  if (pendingSetup) {
+    throw new Error(
+      `An interrupted sign-in setup for '${pendingSetup.principalId}' is still pending. Stop every gateway and run \`farmslot auth password --principal ${pendingSetup.principalId}\` to finish setup.`,
+    );
+  }
   const profile = loadProfiles().gateways[LOCAL_PROFILE];
   const url = port === DEFAULT_GATEWAY_PORT ? DEFAULT_GATEWAY_URL : `ws://localhost:${port}`;
   const runtime = new CredentialStoreRuntime();
@@ -341,19 +350,82 @@ function setupLockPath(): string {
   return join(currentFarmPaths('gateway').config, 'auth-setup.lock');
 }
 
-function readSetupLockPid(lockPath: string): number {
+interface SetupLockSnapshot {
+  ino: number;
+  content: string;
+  pid: number;
+}
+
+const STALE_RECLAIM_DIR_MS = 10_000;
+
+function readSetupLockSnapshot(lockPath: string): SetupLockSnapshot | null {
   try {
-    const firstLine = readFileSync(lockPath, 'utf8').split('\n')[0]?.trim() ?? '';
-    return Number(firstLine.split(':')[0]);
+    const stats = statSync(lockPath);
+    const content = readFileSync(lockPath, 'utf8');
+    const firstLine = content.split('\n')[0]?.trim() ?? '';
+    const pid = Number(firstLine.split(':')[0]);
+    return { ino: stats.ino, content, pid };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return NaN;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
 }
 
-function releaseLocalSetupLock(lockPath: string, token: string): void {
+function tryLinkSetupLock(tmpPath: string, lockPath: string): boolean {
   try {
-    if (existsSync(lockPath) && readFileSync(lockPath, 'utf8') === token) {
+    linkSync(tmpPath, lockPath);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
+  }
+}
+
+function removePathQuietly(path: string, recursive = false): void {
+  try {
+    rmSync(path, { force: true, recursive });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
+function tryReclaimStaleSetupLock(
+  lockPath: string,
+  tmpPath: string,
+  stale: SetupLockSnapshot,
+): boolean {
+  const reclaimDir = `${lockPath}.reclaim`;
+  try {
+    mkdirSync(reclaimDir, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    try {
+      if (Date.now() - statSync(reclaimDir).mtimeMs > STALE_RECLAIM_DIR_MS) {
+        removePathQuietly(reclaimDir, true);
+      }
+    } catch (statError) {
+      if ((statError as NodeJS.ErrnoException).code !== 'ENOENT') throw statError;
+    }
+    return false;
+  }
+  try {
+    const current = readSetupLockSnapshot(lockPath);
+    if (!current) return tryLinkSetupLock(tmpPath, lockPath);
+    if (current.ino !== stale.ino || current.content !== stale.content) {
+      // Another process already replaced the stale lock with a fresh one; never delete it.
+      return false;
+    }
+    rmSync(lockPath, { force: true });
+    return tryLinkSetupLock(tmpPath, lockPath);
+  } finally {
+    removePathQuietly(reclaimDir, true);
+  }
+}
+
+function releaseLocalSetupLock(lockPath: string, token: string, acquiredIno: number): void {
+  try {
+    const current = readSetupLockSnapshot(lockPath);
+    if (current && current.ino === acquiredIno && current.content === token) {
       rmSync(lockPath, { force: true });
     }
   } catch (error) {
@@ -364,31 +436,41 @@ function releaseLocalSetupLock(lockPath: string, token: string): void {
 /**
  * Serializes offline owner bootstrap across concurrent CLI invocations in the same FARMSLOT_HOME
  * so a second process never mistakes a live setup's auth-setup.json for an interrupted attempt.
+ * Uses a fully populated temp file + atomic link(2) so the lock file is never observable empty,
+ * and serializes stale-lock reclamation via an atomic reclaim directory + inode verification so
+ * racing reclaimers can never delete a successor's newly acquired lock.
  */
-async function withLocalSetupLock<T>(fn: () => Promise<T>): Promise<T> {
+export async function withLocalSetupLock<T>(fn: () => Promise<T>): Promise<T> {
   const lockPath = setupLockPath();
-  const token = `${process.pid}:${Date.now()}:${Math.random().toString(16).slice(2)}\n`;
+  mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 });
+  const token = `${process.pid}:${Date.now()}:${randomUUID()}\n`;
+  const tmpPath = `${lockPath}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(tmpPath, token, { mode: 0o600 });
+  chmodSync(tmpPath, 0o600);
+  const acquiredIno = statSync(tmpPath).ino;
   let holder = NaN;
   let acquired = false;
-  for (let attempt = 0; attempt <= 5; attempt += 1) {
-    let fd: number | null = null;
-    try {
-      mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 });
-      fd = openSync(lockPath, 'wx', 0o600);
-      writeFileSync(fd, token, 'utf8');
-      acquired = true;
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      holder = readSetupLockPid(lockPath);
+  try {
+    for (let attempt = 0; attempt <= 5; attempt += 1) {
+      if (tryLinkSetupLock(tmpPath, lockPath)) {
+        acquired = true;
+        break;
+      }
+      const snapshot = readSetupLockSnapshot(lockPath);
+      if (!snapshot) continue;
+      holder = snapshot.pid;
       if (!Number.isInteger(holder) || holder <= 0 || !isAlive(holder)) {
-        rmSync(lockPath, { force: true });
+        if (tryReclaimStaleSetupLock(lockPath, tmpPath, snapshot)) {
+          acquired = true;
+          break;
+        }
+        if (attempt < 5) await delay(20);
         continue;
       }
       if (attempt < 5) await delay(20);
-    } finally {
-      if (fd !== null) closeSync(fd);
     }
+  } finally {
+    removePathQuietly(tmpPath);
   }
   if (!acquired) {
     throw new Error(
@@ -398,7 +480,7 @@ async function withLocalSetupLock<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } finally {
-    releaseLocalSetupLock(lockPath, token);
+    releaseLocalSetupLock(lockPath, token, acquiredIno);
   }
 }
 

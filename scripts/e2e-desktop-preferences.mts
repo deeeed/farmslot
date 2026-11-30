@@ -217,7 +217,7 @@ cdp('click', '-', '#connection-form button');
 await waitFor(() => value('Boolean(document.querySelector(".auth-remember input"))'));
 assert.equal(value('document.querySelector(".auth-remember input").checked'), false);
 cdp('screenshot', '-', path.join(evidence, 'desktop-login.png'));
-cdp('fill', '-', '.auth-input', token);
+cdp('fill', '-', '.auth-secret', token);
 cdp('click', '-', '.auth-remember input');
 cdp('click', '-', '.auth-submit');
 await connected();

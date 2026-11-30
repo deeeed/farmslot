@@ -357,8 +357,8 @@ try {
   page.session.on('Runtime.exceptionThrown', (event) =>
     result.runtimeErrors.push(event.exceptionDetails),
   );
-  await page.waitForSelector('.auth-input', { timeoutMs: 60000 });
-  await page.setInput('.auth-input', secret);
+  await page.waitForSelector('.auth-secret', { timeoutMs: 60000 });
+  await page.setInput('.auth-secret', secret);
   await page.click('.auth-submit');
   await until(
     () => page.evaluate("!!document.querySelector('.fa-main')"),

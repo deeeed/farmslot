@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
 import { Command } from 'commander';
 
 import { registerAuthCommands } from './commands/auth.js';
-import { describeProbe, exchangePerson, probeGatewayAuth } from './gateway-auth.js';
+import { promptHidden } from './commands/password-prompt.js';
+import {
+  describeProbe,
+  exchangePerson,
+  probeGatewayAuth,
+  type StagedPersonExchange,
+  verifyAndSavePersonExchange,
+} from './gateway-auth.js';
 import { effectiveCredential } from './gateway-client.js';
 import type { GatewayProfile, GatewayProfilesFile } from './gateway-profiles.js';
 
@@ -88,9 +96,8 @@ test('login never accepts a password in argv and refuses password exchange over 
   assert.ok(login.options.some((opt) => opt.long === '--principal'));
 
   const profile: GatewayProfile = { url: 'ws://192.168.128.61:7777' };
-  const profiles: GatewayProfilesFile = { gateways: { remote: profile } };
   await assert.rejects(
-    exchangePerson(profile, profiles, { password: 'correct horse battery' }),
+    exchangePerson(profile, { password: 'correct horse battery' }),
     (error: unknown) =>
       typeof error === 'object' &&
       error !== null &&
@@ -99,4 +106,107 @@ test('login never accepts a password in argv and refuses password exchange over 
   );
   assert.equal(profile.secret, undefined);
   assert.equal(profile.personSession, undefined);
+});
+
+test('verifyAndSavePersonExchange preserves the previous login and revokes the new session when verification fails', async () => {
+  const existingSecret = 'fs_existing_service_secret';
+  const profile: GatewayProfile = {
+    url: 'ws://127.0.0.1:7777',
+    authMode: 'token',
+    secret: existingSecret,
+  };
+  const profiles: GatewayProfilesFile = { gateways: { local: profile } };
+  let discarded = 0;
+  let saved = 0;
+  const staged: StagedPersonExchange = {
+    accessToken: `fsa_${'a'.repeat(32)}_${'b'.repeat(43)}`,
+    personSession: {
+      refreshToken: `fsr_${'a'.repeat(32)}_${'c'.repeat(43)}`,
+      session: {
+        id: 'a'.repeat(32),
+        principalId: 'owner',
+        principalGeneration: 0,
+        deviceName: 'CLI on host',
+        deviceKind: 'cli',
+        createdAt: '2026-10-16T00:00:00.000Z',
+        lastRefreshedAt: '2026-10-16T00:00:00.000Z',
+        refreshExpiresAt: '2099-01-01T00:00:00.000Z',
+        revokedAt: null,
+      },
+    },
+    discard: async () => {
+      discarded += 1;
+    },
+  };
+
+  // Failed probe: old profile secret stays intact, saveProfiles is never called, session is revoked.
+  const failed = await verifyAndSavePersonExchange(profile, profiles, staged, {
+    probe: async () => ({ state: 'unreachable', detail: 'connection reset' }),
+    save: () => {
+      saved += 1;
+    },
+  });
+  assert.equal(failed.state, 'unreachable');
+  assert.equal(profile.secret, existingSecret);
+  assert.equal(profile.personSession, undefined);
+  assert.equal(saved, 0);
+  assert.equal(discarded, 1);
+
+  // Thrown probe: old profile secret stays intact and unverified session is revoked.
+  await assert.rejects(
+    verifyAndSavePersonExchange(profile, profiles, staged, {
+      probe: async () => {
+        throw new Error('probe timed out');
+      },
+      save: () => {
+        saved += 1;
+      },
+    }),
+    /probe timed out/,
+  );
+  assert.equal(profile.secret, existingSecret);
+  assert.equal(profile.personSession, undefined);
+  assert.equal(saved, 0);
+  assert.equal(discarded, 2);
+
+  // Successful verification commits personSession, removes the old secret, and saves profiles.
+  const ok = await verifyAndSavePersonExchange(profile, profiles, staged, {
+    probe: async () => ({
+      state: 'authenticated',
+      authMode: 'token',
+      principal: { id: 'owner', displayName: 'owner', subjectKind: 'person', roles: [] },
+    }),
+    save: () => {
+      saved += 1;
+    },
+  });
+  assert.equal(ok.state, 'authenticated');
+  assert.equal(profile.secret, undefined);
+  assert.deepEqual(profile.personSession, staged.personSession);
+  assert.equal(saved, 1);
+  assert.equal(discarded, 2);
+});
+
+test('promptHidden deletes a whole Unicode code point on Backspace without leaving lone surrogates', async () => {
+  const input = new PassThrough() as PassThrough & { setRawMode?: (mode: boolean) => void };
+  const rawModes: boolean[] = [];
+  input.setRawMode = (mode: boolean) => {
+    rawModes.push(mode);
+  };
+  let written = '';
+  const output = {
+    write(chunk: string | Uint8Array): boolean {
+      written += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+      return true;
+    },
+  };
+
+  const pending = promptHidden('Password: ', { input, output });
+  input.write('pass🔑\u007f😀\bword\r');
+  const result = await pending;
+
+  assert.equal(result, 'password');
+  assert.equal(/[\uD800-\uDFFF]/.test(result), false);
+  assert.deepEqual(rawModes, [true, false]);
+  assert.equal(written, 'Password: \n');
 });

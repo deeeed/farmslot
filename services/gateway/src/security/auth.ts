@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isIP } from 'node:net';
 import os from 'node:os';
 
 import {
@@ -400,9 +401,17 @@ export function resolveRequestIp(
   const socketAddress = req.socket.remoteAddress || 'unknown';
   if (!isTrustedProxyPeer(req, env)) return socketAddress;
 
+  // Behind a trusted loopback reverse proxy, the proxy appends the verified remote peer to the
+  // right of X-Forwarded-For; leftmost entries can be spoofed by the caller.
   const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0]?.trim() || socketAddress;
+  const raw = Array.isArray(forwarded) ? forwarded.join(',') : (forwarded ?? '');
+  const parts = raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const candidate = parts.at(-1)?.replace(/^\[|\]$/gu, '');
+  if (candidate && isIP(candidate) !== 0) {
+    return candidate;
   }
   return socketAddress;
 }

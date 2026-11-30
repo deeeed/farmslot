@@ -20,6 +20,7 @@ import {
   ensureLocalCredential,
   readSetupMarker,
   verifiedLocalProfile,
+  withLocalSetupLock,
   writeUpResult,
 } from './up.js';
 
@@ -655,4 +656,87 @@ test('offline setup refuses ambiguous node principals for the current machine', 
     false,
   );
   assert.equal(existsSync(join(home, 'node.secret')), false);
+});
+
+test('ensureLocalCredential refuses to reuse the local profile while auth-setup.json is still pending', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-unfinished-setup-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  const port = 8801;
+  // Run full setup once so a valid local profile personSession exists, then simulate an
+  // interrupted setup that saved the CLI profile before publishing node.secret.
+  await bootstrapLocalOwner(port, 'interrupted-owner', 'interrupted owner password');
+  rmSync(join(home, 'node.secret'), { force: true });
+  writeFileSync(
+    join(home, 'auth-setup.json'),
+    JSON.stringify({
+      version: 1,
+      principalId: 'interrupted-owner',
+      port,
+      issued: [{ id: 'staged-node-cred', kind: 'node' }],
+    }),
+    { mode: 0o600 },
+  );
+
+  await assert.rejects(
+    ensureLocalCredential(port),
+    /interrupted sign-in setup for 'interrupted-owner' is still pending/i,
+  );
+});
+
+test('withLocalSetupLock creates populated locks atomically and serializes concurrent stale-lock reclamation', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-setup-lock-race-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  const lockPath = join(home, 'auth-setup.lock');
+
+  // Seed a stale lock from a dead PID and launch two concurrent callers racing to reclaim it.
+  writeFileSync(lockPath, '99999999:stale-token\n', { mode: 0o600 });
+  let releaseWinner!: () => void;
+  const winnerEntered = new Promise<void>((resolve) => {
+    releaseWinner = resolve;
+  });
+  let finishWinner!: () => void;
+  const holdWinner = new Promise<void>((resolve) => {
+    finishWinner = resolve;
+  });
+
+  const outcomes: string[] = [];
+  const first = withLocalSetupLock(async () => {
+    // Lock file must already contain the live PID & token on entry (never empty).
+    const content = readFileSync(lockPath, 'utf8');
+    assert.match(content, new RegExp(`^${process.pid}:`));
+    const winnerIno = statSync(lockPath).ino;
+    outcomes.push('first-entered');
+    releaseWinner();
+    await holdWinner;
+    // Even after a second caller contended while first held the lock, winner's inode is intact.
+    assert.equal(statSync(lockPath).ino, winnerIno);
+    return 'winner';
+  });
+
+  await winnerEntered;
+  // A concurrent invocation sees the winner's live lock and must reject rather than unlink it.
+  await assert.rejects(
+    withLocalSetupLock(async () => {
+      outcomes.push('second-entered');
+      return 'loser';
+    }),
+    /already running/i,
+  );
+  finishWinner();
+  assert.equal(await first, 'winner');
+  assert.deepEqual(outcomes, ['first-entered']);
+  assert.equal(existsSync(lockPath), false);
+  assert.equal(existsSync(`${lockPath}.reclaim`), false);
 });

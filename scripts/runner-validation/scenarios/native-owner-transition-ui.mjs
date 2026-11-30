@@ -67,7 +67,7 @@ export async function runScenario({ explicit, outDir }) {
   };
   const login = async (token) => {
     await evalPage(
-      `document.querySelector('.native-connection summary')?.click();const input=document.querySelector('.auth-input');if(!input)throw Error('Missing auth control');input.focus();input.select();return true;`,
+      `document.querySelector('.native-connection summary')?.click();const input=document.querySelector('.auth-secret');if(!input)throw Error('Missing auth control');input.focus();input.select();return true;`,
     );
     await observer.send('Input.insertText', { text: token });
     await evalPage(

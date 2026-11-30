@@ -1,0 +1,1 @@
+- Remove the legacy password option from desktop Connection Settings and prevent saving raw passwords so desktop password sign-in routes through Command Center's protected device-session exchange.

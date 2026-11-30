@@ -1112,3 +1112,79 @@ test('a pending password submission is bound to its target gateway URL and never
   assert.equal(client.connectionState, 'auth_required');
   assert.equal(client.authError?.code, 'AUTH_REQUIRED');
 });
+
+test('desktop setup passwords always route through the protected exchange and never cross remote ws:// or auth.connect', async (t) => {
+  const fake = installFakeGateway(t);
+  const { initializeDesktopConnection } = await import('./desktop-connection.js');
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const savedConnections: unknown[] = [];
+
+  // 1) A pending desktop password over plain remote ws:// is refused before any frame is sent.
+  const remoteBridge = {
+    loadConnection: async () => ({
+      url: 'ws://192.168.128.61:7777/ws',
+      password: 'owner setup password',
+      pending: true,
+      rememberMe: true,
+    }),
+    saveConnection: async (value: unknown) => {
+      savedConnections.push(value);
+    },
+    onResume: () => () => undefined,
+  };
+  Object.defineProperty(globalThis.window, 'farmslotDesktop', {
+    configurable: true,
+    value: remoteBridge,
+  });
+  t.after(() => {
+    if (globalThis.window) Reflect.deleteProperty(globalThis.window, 'farmslotDesktop');
+    gateway.disconnect();
+  });
+
+  await initializeDesktopConnection();
+  const remoteClient = new GatewayClient();
+  t.after(() => remoteClient.disconnect());
+  remoteClient.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const remoteSocket = fake.sockets.at(-1)!;
+  assert.deepEqual(
+    remoteSocket.sent,
+    [],
+    'desktop password must never be sent over plain remote ws://',
+  );
+  assert.equal(remoteClient.connectionState, 'auth_required');
+  assert.equal(remoteClient.authError?.code, 'AUTH_TRANSPORT_INSECURE');
+
+  // 2) A pending desktop password over wss:// uses auth.session.exchange (never auth.connect with password).
+  const secureBridge = {
+    loadConnection: async () => ({
+      url: 'wss://farm.example:7778/ws',
+      password: 'owner setup password',
+      pending: true,
+      rememberMe: true,
+    }),
+    saveConnection: async (value: unknown) => {
+      savedConnections.push(value);
+    },
+    onResume: () => () => undefined,
+  };
+  Object.defineProperty(globalThis.window, 'farmslotDesktop', {
+    configurable: true,
+    value: secureBridge,
+  });
+  await initializeDesktopConnection();
+  const secureClient = new GatewayClient();
+  t.after(() => secureClient.disconnect());
+  secureClient.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const secureSocket = fake.sockets.at(-1)!;
+  assert.equal(secureSocket.sent.length, 1);
+  assert.equal(secureSocket.sent[0]!.method, 'auth.session.exchange');
+  const exchange = fake.requests.at(-1);
+  assert.equal(exchange?.method, 'auth.session.exchange');
+  assert.deepEqual(exchange?.params, {
+    password: 'owner setup password',
+    deviceName: 'Command Center desktop',
+    deviceKind: 'command-center',
+  });
+});

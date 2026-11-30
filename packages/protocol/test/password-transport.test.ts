@@ -29,6 +29,37 @@ test('a password may travel only over TLS or to this machine', () => {
   assert.equal(passwordProtectedHost('::ffff:127.0.0.1'), true);
 });
 
+test('passwordProtectedUrl parses loopback ws:// hosts even when URL only parses http(s) schemes (React Native)', (t) => {
+  const RealURL = globalThis.URL;
+  class ReactNativeLikeURL extends RealURL {
+    override get hostname(): string {
+      // Mirrors react-native's URL polyfill, which only populates hostname for http(s):.
+      if (this.protocol !== 'http:' && this.protocol !== 'https:') return '';
+      return super.hostname;
+    }
+  }
+  Object.defineProperty(globalThis, 'URL', {
+    configurable: true,
+    writable: true,
+    value: ReactNativeLikeURL,
+  });
+  t.after(() => {
+    Object.defineProperty(globalThis, 'URL', {
+      configurable: true,
+      writable: true,
+      value: RealURL,
+    });
+  });
+
+  assert.equal(passwordProtectedUrl('ws://localhost:7777/ws'), true);
+  assert.equal(passwordProtectedUrl('ws://127.0.0.1:7777/ws'), true);
+  assert.equal(passwordProtectedUrl('ws://[::1]:7777/ws'), true);
+  assert.equal(passwordProtectedUrl('wss://farm.example:7778/ws'), true);
+  assert.equal(passwordProtectedUrl('ws://192.168.128.61:7777/ws'), false);
+  assert.equal(passwordProtectedUrl('wss://'), false);
+  assert.equal(passwordProtectedUrl('ftp://localhost:7777'), false);
+});
+
 test('a code-shaped secret is a pairing code only, so nothing ambiguous crosses a plain connection', async () => {
   const code = 'A'.repeat(32);
   assert.deepEqual(readSignInSecret(code, 'someone'), { code });

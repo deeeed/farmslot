@@ -62,7 +62,8 @@ export function renderAppShellAuthStyles(embedded = false) {
         text-decoration: underline;
         cursor: pointer;
       }
-      farm-app .auth-input {
+      farm-app .auth-input,
+      farm-app .auth-username {
         width: 100%;
         box-sizing: border-box;
         background: ${colors.bgInput};

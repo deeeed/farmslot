@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { createConnectionStore, validateConnection } from '../src/connection.mjs';
 
@@ -31,7 +32,7 @@ test('connection validation rejects credential URLs and ambiguous authentication
 test('storage requires encryption, round trips credentials, and restricts the saved file', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'farmslot-connection-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const connection = { url: 'ws://127.0.0.1:7777/ws', password: 'sample-secret', rememberMe: true };
+  const connection = { url: 'ws://127.0.0.1:7777/ws', token: 'sample-secret', rememberMe: true };
   // This unit test checks the storage boundary. Live Electron validation covers safeStorage itself.
   const encoded = Buffer.from('encrypted-test-value');
   const store = createConnectionStore(directory, {
@@ -88,5 +89,17 @@ test('pending credentials and access tokens cannot overwrite a saved login', asy
     store.save({ ...retained, token: `fsa_${'a'.repeat(32)}_${'b'.repeat(43)}` }),
     /stay in memory/,
   );
+  await assert.rejects(
+    store.save({ url: 'wss://farm.example/ws', password: 'owner password', rememberMe: true }),
+    /Passwords cannot be saved/,
+  );
   assert.deepEqual(await store.load(), retained);
+});
+
+test('desktop connection settings route password sign-in through Command Center instead of legacy password mode', async () => {
+  const settingsDir = join(dirname(fileURLToPath(import.meta.url)), '../settings');
+  const html = await readFile(join(settingsDir, 'index.html'), 'utf8');
+  const script = await readFile(join(settingsDir, 'settings.js'), 'utf8');
+  assert.doesNotMatch(html, /value="password"/);
+  assert.doesNotMatch(script, /connection\.password/);
 });

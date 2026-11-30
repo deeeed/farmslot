@@ -192,8 +192,8 @@ try {
   const browserErrors: unknown[] = [];
   results.browserErrors = browserErrors;
   page.session.on('Runtime.exceptionThrown', (event) => browserErrors.push(event.exceptionDetails));
-  await page.waitForSelector('.auth-input', { timeoutMs: 60_000 });
-  await page.setInput('.auth-input', credential.secret);
+  await page.waitForSelector('.auth-secret', { timeoutMs: 60_000 });
+  await page.setInput('.auth-secret', credential.secret);
   await page.click('.auth-submit');
   let id: string;
   let snapshot: NativeSessionReadResult;

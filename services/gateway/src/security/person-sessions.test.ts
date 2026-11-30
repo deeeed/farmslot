@@ -1219,3 +1219,67 @@ test('direct TLS and non-loopback password attempts ignore X-Forwarded-For and k
     (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_RATE_LIMITED',
   );
 });
+
+test('password rate limiting behind a trusted loopback proxy keys by the rightmost proxy-appended IP', async (t) => {
+  const { IncomingMessage } = await import('node:http');
+  const { Socket } = await import('node:net');
+  const { GatewayAuthRateLimiter, requestProtectsPassword, resolveRequestIp } =
+    await import('./auth.js');
+  const { GatewayMethodError } = await import('../core/method-error.js');
+  const { routePersonSessionMethod } = await import('./person-sessions.js');
+  const trust = { FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS: '1' };
+
+  const proxiedRequest = (forwardedFor: string | string[]) => {
+    const socket = new Socket();
+    Object.defineProperty(socket, 'remoteAddress', { value: '127.0.0.1' });
+    const req = new IncomingMessage(socket);
+    req.headers['x-forwarded-for'] = forwardedFor;
+    req.headers['x-forwarded-proto'] = 'https';
+    return req;
+  };
+
+  assert.equal(
+    resolveRequestIp(proxiedRequest('198.51.100.1, 203.0.113.55'), trust),
+    '203.0.113.55',
+  );
+  assert.equal(
+    resolveRequestIp(proxiedRequest(['198.51.100.1', '203.0.113.55']), trust),
+    '203.0.113.55',
+  );
+  assert.equal(resolveRequestIp(proxiedRequest('198.51.100.1, bogus-hop'), trust), '127.0.0.1');
+
+  const home = mkdtempSync(join(tmpdir(), 'person-password-proxy-xff-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const runtime = {
+    ...createGatewayAuthRuntime({ FARMSLOT_HOME: home, ...trust }),
+    limiter: new GatewayAuthRateLimiter(2, 60_000),
+  };
+  const owner = runtime.writer.createPrincipal({ type: 'person', displayName: 'Owner' }, []);
+  runtime.writer.setPersonPassword(owner.id, 'owner valid password');
+  const device = { deviceName: 'Proxied CLI', deviceKind: 'cli' };
+  const attempt = (spoofedPrefix: string, password: string) => {
+    const req = proxiedRequest(`${spoofedPrefix}, 203.0.113.55`);
+    return routePersonSessionMethod(
+      Methods.AUTH_SESSION_EXCHANGE,
+      { ...device, password },
+      runtime,
+      { authenticated: false },
+      resolveRequestIp(req, runtime.store.env),
+      requestProtectsPassword(req, runtime.store.env),
+    );
+  };
+
+  await assert.rejects(
+    () => attempt('198.51.100.1', 'wrong password 1'),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_FAILED',
+  );
+  await assert.rejects(
+    () => attempt('198.51.100.2', 'wrong password 2'),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_FAILED',
+  );
+  // Spoofing a fresh leftmost X-Forwarded-For entry cannot bypass the proxy-verified client bucket.
+  await assert.rejects(
+    () => attempt('198.51.100.3', 'owner valid password'),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_RATE_LIMITED',
+  );
+});
