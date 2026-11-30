@@ -1,0 +1,1 @@
+- Add `NodeLinkPriority` and `NodeLinkCapabilities.priority` so cleanup and control commands carry transport-level priority across node admission without altering durable command envelopes.
