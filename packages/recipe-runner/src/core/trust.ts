@@ -400,12 +400,13 @@ const VOLATILE_PACKAGE_MANAGER_ENV = new Set([
   'COREPACK_ROOT',
   'COREPACK_ENABLE_DOWNLOAD_PROMPT',
 ]);
-const RUN_OWNER_ENV = 'RECIPE_RUN_OWNER_PID';
+const VOLATILE_RUNTIME_ENV = new Set(['RECIPE_RUN_OWNER_PID', 'FARMSLOT_AGENT_DEVICE_SESSION']);
 const PACKAGE_METADATA_ENV = /^npm_package_/u;
 
 /**
  * Approval binds substantive environment inputs, excluding package-manager invocation metadata
- * and the lifecycle owner PID. The provider validates ownership separately from plan approval.
+ * and per-process runtime identifiers (owner PID and PID-scoped native agent-device session).
+ * The provider and runner validate ownership and device binding separately from plan approval.
  */
 export function planEnvironment(
   env: Readonly<Record<string, string | undefined>>,
@@ -415,7 +416,7 @@ export function planEnvironment(
     Object.entries(env)
       .filter(
         ([key]) =>
-          key !== RUN_OWNER_ENV &&
+          !VOLATILE_RUNTIME_ENV.has(key) &&
           !VOLATILE_PACKAGE_MANAGER_ENV.has(key) &&
           !PACKAGE_METADATA_ENV.test(key),
       )

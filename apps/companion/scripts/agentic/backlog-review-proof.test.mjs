@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   assertExpectedGatewayUrlField,
+  assertMetroIsolatedWhileTerminated,
   assertNoFatalConnectionProbeError,
   assertWrongUrlRefusalError,
   assertWrongUrlRefusalSnapshot,
@@ -20,6 +21,7 @@ import {
   sanitizeGatewayOrigin,
   selectLeasedCdpCandidates,
   selectLeasedCdpTarget,
+  selectVerifiedCdpAttachCandidate,
 } from './backlog-review-proof.mjs';
 
 test('sanitizeGatewayOrigin and normalizeGatewayOriginCompat agree on default ports and credentials', () => {
@@ -590,10 +592,10 @@ test('resolveSlotMetroOrigin rejects path/query/credential overrides and runCdpE
   assert.equal(observedEnv.FARMSLOT_CDP_TARGET_ID, 'target-1');
 });
 
-test('evaluateBaselineProbe retries when simulatorUdid is not ready yet and fails fast on mismatch', () => {
+test('evaluateBaselineProbe retries when simulatorUdid is not ready yet (including matched: false) and fails fast on foreign UDID', () => {
   const expected = '11111111-2222-3333-4444-555555555555';
   const missingUdid = evaluateBaselineProbe(
-    { initialized: true, simulatorUdid: null, matched: true },
+    { matched: false, simulatorUdid: null },
     expected,
     'target-1',
   );
@@ -604,26 +606,106 @@ test('evaluateBaselineProbe retries when simulatorUdid is not ready yet and fail
     () =>
       evaluateBaselineProbe(
         {
-          initialized: true,
+          matched: false,
           simulatorUdid: 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE',
-          matched: true,
         },
         expected,
         'target-1',
       ),
     /belongs to simulator AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/,
   );
-  assert.throws(
-    () =>
-      evaluateBaselineProbe(
-        { initialized: true, simulatorUdid: null, matched: false },
-        expected,
-        'target-1',
-      ),
-    /belongs to simulator <none>/,
-  );
   assert.deepEqual(
     evaluateBaselineProbe({ initialized: true, simulatorUdid: expected, matched: true }, expected),
     { ready: true, reason: null },
+  );
+});
+
+test('assertMetroIsolatedWhileTerminated and selectVerifiedCdpAttachCandidate block shared Metro before attach', () => {
+  const bundleId = 'net.siteed.farmslot.development';
+  const expected = '11111111-2222-3333-4444-555555555555';
+  const foreignTarget = {
+    id: 'foreign-page',
+    appId: bundleId,
+    deviceName: 'iPhone 16 Pro',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?page=1',
+  };
+  assert.throws(
+    () =>
+      assertMetroIsolatedWhileTerminated([foreignTarget], {
+        bundleId,
+        metroOrigin: 'http://127.0.0.1:8081',
+      }),
+    /still has 1 active net\.siteed\.farmslot\.development client/,
+  );
+  assert.doesNotThrow(() =>
+    assertMetroIsolatedWhileTerminated([], {
+      bundleId,
+      metroOrigin: 'http://127.0.0.1:8081',
+    }),
+  );
+
+  // Without a verified isolation lease from relaunch-connect (or explicit FARMSLOT_CDP_TARGET_ID),
+  // a single target on loopback Metro must NOT be attached.
+  assert.throws(
+    () =>
+      selectVerifiedCdpAttachCandidate({
+        targets: [foreignTarget],
+        candidates: [foreignTarget],
+        listOrigin: 'http://127.0.0.1:8081',
+        bundleId,
+        explicitTargetId: undefined,
+        expectedSimulatorUdid: expected,
+        expectedDeviceName: 'iPhone 16 Pro',
+        relaunchLease: null,
+      }),
+    /without a verified per-device isolation lease/,
+  );
+  assert.throws(
+    () =>
+      selectVerifiedCdpAttachCandidate({
+        targets: [foreignTarget],
+        candidates: [foreignTarget],
+        listOrigin: 'http://127.0.0.1:8081',
+        bundleId,
+        explicitTargetId: undefined,
+        expectedSimulatorUdid: expected,
+        expectedDeviceName: 'iPhone 16 Pro',
+        relaunchLease: {
+          verifiedIsolated: true,
+          simulatorUdid: expected,
+          metroOrigin: 'http://127.0.0.1:9999',
+        },
+      }),
+    /without a verified per-device isolation lease/,
+  );
+  assert.equal(
+    selectVerifiedCdpAttachCandidate({
+      targets: [foreignTarget],
+      candidates: [foreignTarget],
+      listOrigin: 'http://127.0.0.1:8081',
+      bundleId,
+      explicitTargetId: undefined,
+      expectedSimulatorUdid: expected,
+      expectedDeviceName: 'iPhone 16 Pro',
+      relaunchLease: {
+        verifiedIsolated: true,
+        simulatorUdid: expected,
+        metroOrigin: 'http://127.0.0.1:8081',
+      },
+    }),
+    foreignTarget,
+  );
+  assert.equal(
+    selectVerifiedCdpAttachCandidate({
+      targets: [foreignTarget],
+      candidates: [foreignTarget],
+      listOrigin: 'http://10.0.0.5:8081',
+      bundleId,
+      explicitTargetId: 'foreign-page',
+      expectedSimulatorUdid: expected,
+      expectedDeviceName: 'iPhone 16 Pro',
+      relaunchLease: null,
+    }),
+    foreignTarget,
   );
 });

@@ -429,25 +429,81 @@ export function evaluateBaselineProbe(
       typeof parsedBaseline?.simulatorUdid === 'string'
         ? parsedBaseline.simulatorUdid.toUpperCase()
         : null;
-    if (
-      parsedBaseline?.matched === false ||
-      (observedUdid !== null && observedUdid !== expectedSimulatorUdid)
-    ) {
-      throw new Error(
-        `Metro CDP target ${candidateId} belongs to simulator ${observedUdid ?? '<none>'}, expected leased simulator ${expectedSimulatorUdid}. Use a slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
-      );
-    }
     if (observedUdid === null) {
       return {
         ready: false,
         reason: 'Companion simulator container URI is not ready yet (simulatorUdid: null)',
       };
     }
+    if (parsedBaseline?.matched === false || observedUdid !== expectedSimulatorUdid) {
+      throw new Error(
+        `Metro CDP target ${candidateId} belongs to simulator ${observedUdid}, expected leased simulator ${expectedSimulatorUdid}. Use a slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
+      );
+    }
   }
   if (parsedBaseline?.initialized === true) {
     return { ready: true, reason: null };
   }
   return { ready: false, reason: 'Companion connection store is not initialized yet' };
+}
+
+export function assertMetroIsolatedWhileTerminated(targets, { bundleId, metroOrigin }) {
+  const activeBundleTargets = (Array.isArray(targets) ? targets : []).filter(
+    (entry) => entry?.appId === bundleId && entry?.webSocketDebuggerUrl,
+  );
+  if (activeBundleTargets.length > 0) {
+    const devices = Array.from(new Set(activeBundleTargets.map(cdpLogicalDeviceKey)));
+    throw new Error(
+      `Metro origin ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'} still has ${devices.length} active ${bundleId} client(s) while the leased simulator is terminated (${devices.join(', ')}). Use a per-device isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
+    );
+  }
+}
+
+export function selectVerifiedCdpAttachCandidate({
+  targets,
+  candidates,
+  listOrigin,
+  bundleId,
+  explicitTargetId,
+  expectedSimulatorUdid,
+  expectedDeviceName,
+  relaunchLease,
+}) {
+  if (!explicitTargetId) {
+    if (!isLoopbackMetroOrigin(listOrigin)) {
+      throw new Error(
+        `Refusing to attach to CDP on non-isolated Metro origin ${sanitizeGatewayOrigin(listOrigin) ?? '<invalid-url>'}; use a slot-isolated loopback Metro or set FARMSLOT_CDP_TARGET_ID.`,
+      );
+    }
+    if (expectedSimulatorUdid) {
+      const leaseUdid =
+        typeof relaunchLease?.simulatorUdid === 'string'
+          ? relaunchLease.simulatorUdid.toUpperCase()
+          : null;
+      const leaseOrigin =
+        typeof relaunchLease?.metroOrigin === 'string' ? relaunchLease.metroOrigin : null;
+      if (
+        relaunchLease?.verifiedIsolated !== true ||
+        leaseUdid !== expectedSimulatorUdid ||
+        leaseOrigin !== listOrigin
+      ) {
+        throw new Error(
+          `Refusing to attach to Metro CDP on ${sanitizeGatewayOrigin(listOrigin) ?? '<invalid-url>'} without a verified per-device isolation lease for ${expectedSimulatorUdid}; run relaunch-connect on a slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
+        );
+      }
+    }
+    const allBundleDevices = new Set(
+      (Array.isArray(targets) ? targets : [])
+        .filter((entry) => entry?.appId === bundleId && entry?.webSocketDebuggerUrl)
+        .map(cdpLogicalDeviceKey),
+    );
+    if (allBundleDevices.size > 1 || candidates.length > 1) {
+      throw new Error(
+        `Ambiguous Metro CDP targets for ${expectedDeviceName ?? expectedSimulatorUdid} (${bundleId}): found ${Math.max(allBundleDevices.size, candidates.length)} devices on Metro. Use a slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
+      );
+    }
+  }
+  return candidates[0];
 }
 
 export function runCdpEval(
@@ -620,10 +676,48 @@ async function runPhase(phase) {
       const attemptDir =
         process.env.RECIPE_ARTIFACTS_DIR ?? process.env.FARMSLOT_RECIPE_ARTIFACTS_DIR ?? proofDir;
       fs.rmSync(path.join(attemptDir, 'connect-baseline.json'), { force: true });
+      fs.rmSync(path.join(attemptDir, 'relaunch-lease.json'), { force: true });
     }
     assert(process.env.IOS_SIMULATOR, 'Set IOS_SIMULATOR to the leased simulator');
     const bundleId = process.env.BUNDLE_ID ?? 'net.siteed.farmslot.development';
     execFileSync('xcrun', ['simctl', 'terminate', process.env.IOS_SIMULATOR, bundleId]);
+    if (phase === 'relaunch-connect' && !process.env.FARMSLOT_CDP_TARGET_ID?.trim()) {
+      const attemptDir =
+        process.env.RECIPE_ARTIFACTS_DIR ?? process.env.FARMSLOT_RECIPE_ARTIFACTS_DIR ?? proofDir;
+      const metroOrigin = resolveSlotMetroOrigin(process.env);
+      const drainDeadline = Date.now() + 3_000;
+      let lastTargets = null;
+      while (Date.now() < drainDeadline) {
+        const remainingMs = drainDeadline - Date.now();
+        if (remainingMs <= 0) break;
+        try {
+          const listed = await listLeasedCdpCandidates(
+            { bundleId, platform: 'ios', matchAllBundleTargetsForUdid: true },
+            remainingMs,
+          );
+          lastTargets = listed.targets;
+          const activeBundleTargets = listed.targets.filter(
+            (entry) => entry?.appId === bundleId && entry?.webSocketDebuggerUrl,
+          );
+          if (activeBundleTargets.length === 0) break;
+        } catch (error) {
+          if (!isRecoverableCdpError(error)) throw error;
+        }
+        const sleepMs = Math.min(250, Math.max(0, drainDeadline - Date.now()));
+        if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
+      }
+      assert(
+        Array.isArray(lastTargets),
+        `Could not verify Metro isolation on ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'} while leased simulator ${process.env.IOS_SIMULATOR} was terminated; start the slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
+      );
+      assertMetroIsolatedWhileTerminated(lastTargets, { bundleId, metroOrigin });
+      writeJson(path.join(attemptDir, 'relaunch-lease.json'), {
+        verifiedIsolated: true,
+        simulatorUdid: process.env.IOS_SIMULATOR.toUpperCase(),
+        metroOrigin,
+        verifiedAt: new Date().toISOString(),
+      });
+    }
     await openSimulatorDevClient(process.env.IOS_SIMULATOR, {
       waitForBridge: phase !== 'relaunch-connect',
     });
@@ -813,27 +907,24 @@ async function runPhase(phase) {
           lastBaselineError = `No Metro CDP target matched ${expectedDeviceName ?? explicitTargetId} (${bundleId})`;
         }
       } else {
-        // Require a slot-isolated loopback Metro with a single bundle target (or an explicit
-        // FARMSLOT_CDP_TARGET_ID) BEFORE attaching, so we never attach to or inspect an unleased
-        // simulator on a shared Metro instance.
-        if (!explicitTargetId) {
-          if (!isLoopbackMetroOrigin(listOrigin)) {
-            throw new Error(
-              `Refusing to attach to CDP on non-isolated Metro origin ${sanitizeGatewayOrigin(listOrigin) ?? '<invalid-url>'}; use a slot-isolated loopback Metro or set FARMSLOT_CDP_TARGET_ID.`,
-            );
-          }
-          const allBundleDevices = new Set(
-            allTargets
-              .filter((entry) => entry?.appId === bundleId && entry?.webSocketDebuggerUrl)
-              .map(cdpLogicalDeviceKey),
-          );
-          if (allBundleDevices.size > 1 || candidates.length > 1) {
-            throw new Error(
-              `Ambiguous Metro CDP targets for ${expectedDeviceName ?? expectedSimulatorUdid} (${bundleId}): found ${Math.max(allBundleDevices.size, candidates.length)} devices on Metro. Use a slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
-            );
-          }
-        }
-        const candidate = candidates[0];
+        const leaseAttemptDir =
+          process.env.RECIPE_ARTIFACTS_DIR ?? process.env.FARMSLOT_RECIPE_ARTIFACTS_DIR ?? proofDir;
+        const relaunchLeasePath = path.join(leaseAttemptDir, 'relaunch-lease.json');
+        const relaunchLease = fs.existsSync(relaunchLeasePath)
+          ? JSON.parse(fs.readFileSync(relaunchLeasePath, 'utf8'))
+          : null;
+        // Require either an explicit FARMSLOT_CDP_TARGET_ID or a verified per-device isolation
+        // lease from relaunch-connect on a single-client loopback Metro BEFORE attaching.
+        const candidate = selectVerifiedCdpAttachCandidate({
+          targets: allTargets,
+          candidates,
+          listOrigin,
+          bundleId,
+          explicitTargetId,
+          expectedSimulatorUdid,
+          expectedDeviceName,
+          relaunchLease,
+        });
         const evalRemainingMs = baselineDeadline - Date.now();
         if (evalRemainingMs <= 0) break;
         let rawBaseline = null;
