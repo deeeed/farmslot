@@ -274,5 +274,23 @@
     "literal": ".farmslot-automation",
     "reason": "Read-only scrub input: the farmdev credential wrapper's secrets are redacted from trace exports; nothing is written there.",
     "count": 1
+  },
+  {
+    "file": "packages/cli/src/commands/gateway.ts",
+    "literal": "service instance: prod (com.farmslot.gateway) or dev",
+    "reason": "CLI option help text naming the macOS launchd job label, not a filesystem path.",
+    "count": 1
+  },
+  {
+    "file": "packages/cli/src/gateway-service.ts",
+    "literal": "com.farmslot.gateway.dev",
+    "reason": "macOS launchd reverse-DNS service label for the dev gateway instance, not a filesystem path.",
+    "count": 1
+  },
+  {
+    "file": "packages/cli/src/gateway-service.ts",
+    "literal": "com.farmslot.gateway",
+    "reason": "macOS launchd reverse-DNS service label for the prod gateway instance, not a filesystem path.",
+    "count": 1
   }
 ]
