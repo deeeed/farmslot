@@ -95,18 +95,56 @@ test('settled process streams with lost release cannot permanently exhaust conne
 
 test('authorize reclaims settled streams when mixed grants reach inFlight capacity', async (t) => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-mixed-grants-')));
-  const agent = new NodeLinkAgent(
-    path.join(root, 'receipts'),
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+  // Populate 20 settled process streams (below streams.size === 32) without releasing them,
+  // capturing emitted stream frame cursors so we can verify an unacknowledged stream
+  // stays valid for final ACK even after mixed grants reclaim its execution grant.
+  const sentFrames: Array<{
+    command: NodeLinkCommand;
+    cursor: { streamId: string; incarnation: string; offset: number };
+  }> = [];
+  const commands = new Map<string, NodeLinkCommand>();
+  const trackingAgent = new NodeLinkAgent(
+    path.join(root, 'receipts-ack'),
     'fixture',
     principal,
     () => true,
-    () => true,
+    (event) => {
+      const payload =
+        event && typeof event === 'object' && 'payload' in event
+          ? (event as { payload?: unknown }).payload
+          : undefined;
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        'kind' in payload &&
+        payload.kind === 'frame' &&
+        'frame' in payload
+      ) {
+        const inner = payload.frame as {
+          streamId: string;
+          incarnation: string;
+          offset: number;
+          payload: { commandId: string };
+        };
+        const match = commands.get(inner.payload.commandId);
+        if (match) {
+          sentFrames.push({
+            command: match,
+            cursor: {
+              streamId: inner.streamId,
+              incarnation: inner.incarnation,
+              offset: inner.offset,
+            },
+          });
+        }
+      }
+      return true;
+    },
   );
-  t.after(async () => {
-    await agent.retire();
-    await rm(root, { recursive: true, force: true });
-  });
-  // Populate 20 settled process streams (below streams.size === 32) without releasing them.
+  t.after(() => trackingAgent.retire());
   for (let n = 0; n < 20; n++) {
     const process = {
       argv: [globalThis.process.execPath, '-e', 'process.stdout.write("ok")'],
@@ -119,15 +157,17 @@ test('authorize reclaims settled streams when mixed grants reach inFlight capaci
       operations: ['process.run'],
       process,
     };
-    await agent.handle('node.link.authorize', policy);
-    const result = await agent.handle('node.link.command', {
+    const cmd: NodeLinkCommand = {
       commandId: `stream-cmd-${n}`,
       operation: 'process.run',
       target: policy.target,
       authority: policy.authority,
       expiresAt: policy.expiresAt,
       input: process,
-    });
+    };
+    commands.set(cmd.commandId, cmd);
+    await trackingAgent.handle('node.link.authorize', policy);
+    const result = await trackingAgent.handle('node.link.command', cmd);
     assert(
       result && typeof result === 'object' && 'state' in result && result.state === 'completed',
     );
@@ -135,6 +175,14 @@ test('authorize reclaims settled streams when mixed grants reach inFlight capaci
   // Bind 20 additional non-stream grants; total grants would exceed 32 unless settled streams are reclaimed.
   for (let n = 0; n < 20; n++) {
     const policy = grant(root, `file-grant-${n}`);
-    await agent.handle('node.link.authorize', policy);
+    await trackingAgent.handle('node.link.authorize', policy);
   }
+  // Final ACK for an earlier settled stream must still match its original incarnation (no INVALID_CURSOR).
+  assert.ok(sentFrames.length > 0, 'at least one stream frame was emitted');
+  const firstFrame = sentFrames[0]!;
+  const ack = await trackingAgent.handle('node.link.ack', {
+    command: firstFrame.command,
+    cursor: firstFrame.cursor,
+  });
+  assert.deepEqual(ack, { acknowledged: firstFrame.cursor.offset });
 });

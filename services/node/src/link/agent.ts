@@ -263,16 +263,17 @@ export class NodeLinkAgent {
 
   private pruneStreams(): void {
     for (const [id, stream] of this.streams) {
-      if (
-        !stream.settledAt ||
-        (this.streams.size < NODE_LINK_LIMITS.inFlight &&
-          this.executor.grantCount() < NODE_LINK_LIMITS.inFlight &&
-          Date.now() - stream.settledAt < 60_000) ||
-        stream.waiters.length
-      )
-        continue;
-      this.streams.delete(id);
+      if (!stream.settledAt || stream.waiters.length) continue;
+      const expired = Date.now() - stream.settledAt >= 60_000;
+      const streamsFull = this.streams.size >= NODE_LINK_LIMITS.inFlight;
+      const grantsFull = this.executor.grantCount() >= NODE_LINK_LIMITS.inFlight;
+      if (!expired && !streamsFull && !grantsFull) continue;
+      // Always free the execution grant once settled under pressure; keep the stream
+      // record intact until its final ACK arrives unless stream table capacity/TTL forces eviction.
       this.executor.release(stream.command);
+      if (expired || streamsFull || stream.acknowledged >= stream.sent.offset) {
+        this.streams.delete(id);
+      }
     }
   }
 

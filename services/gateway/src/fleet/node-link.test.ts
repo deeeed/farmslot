@@ -1313,3 +1313,120 @@ test('burst of 40 concurrent invokeNodeLink calls queues cleanly below node gran
   );
   assert.equal(await readFile(path.join(root, 'burst-39.txt'), 'utf8'), 'v-39');
 });
+
+test('cleanup control lane bypasses saturated normal permits and expired waiters reject cleanly', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-control-lane-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-control-lane';
+  const { principal, agent } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createNodeLinkCommandId, NODE_LINK_GATEWAY_CONCURRENCY } = await import('./node-link.js');
+  const { withCleanupSignal } = await import('../core/cleanup-scope.js');
+  let releaseHolders!: () => void;
+  const holdPromise = new Promise<void>((resolve) => {
+    releaseHolders = resolve;
+  });
+  let heldCount = 0;
+  let allHeld!: () => void;
+  const allHeldPromise = new Promise<void>((resolve) => {
+    allHeld = resolve;
+  });
+  const origHandle = agent.handle.bind(agent);
+  t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (
+      method === 'node.link.command' &&
+      value &&
+      typeof value === 'object' &&
+      'input' in value &&
+      typeof (value.input as { relPath?: unknown })?.relPath === 'string' &&
+      (value.input as { relPath: string }).relPath.startsWith('hold-')
+    ) {
+      heldCount += 1;
+      if (heldCount === NODE_LINK_GATEWAY_CONCURRENCY) allHeld();
+      await holdPromise;
+    }
+    return origHandle(method, value);
+  });
+
+  // Saturate all 24 normal permits.
+  const holders = Array.from({ length: NODE_LINK_GATEWAY_CONCURRENCY }, (_, i) =>
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: `hold-${i}.txt`, content: 'h', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(10_000),
+        target: { nodeId: machine, resourceId: `slot-${i}` },
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: `hold-grant-${i}`,
+          approvalId: `hold-approval-${i}`,
+          approval: 'framework',
+        },
+        root,
+        assertCurrent: () => undefined,
+      },
+    ),
+  );
+  await allHeldPromise;
+
+  // 1. Cleanup control command must succeed immediately using reservedControl headroom.
+  const cleanupController = new AbortController();
+  const cleanupReceipt = await withCleanupSignal(cleanupController.signal, () =>
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'cleanup.txt', content: 'cleaned', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(5_000),
+        target: { nodeId: machine, resourceId: 'cleanup-slot' },
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'cleanup-grant',
+          approvalId: 'cleanup-approval',
+          approval: 'framework',
+        },
+        root,
+        assertCurrent: () => undefined,
+      },
+    ),
+  );
+  assert.equal(cleanupReceipt.state, 'completed');
+  assert.equal(await readFile(path.join(root, 'cleanup.txt'), 'utf8'), 'cleaned');
+
+  // 2. A fresh normal invocation whose deadline expires while queued rejects with COMMAND_EXPIRED.
+  await assert.rejects(
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'expired-waiter.txt', content: 'never', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(40),
+        target: { nodeId: machine, resourceId: 'late-slot' },
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'late-grant',
+          approvalId: 'late-approval',
+          approval: 'framework',
+        },
+        root,
+        assertCurrent: () => undefined,
+      },
+    ),
+    { code: 'COMMAND_EXPIRED' },
+  );
+
+  releaseHolders();
+  await Promise.all(holders);
+});
