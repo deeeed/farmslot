@@ -88,7 +88,7 @@ When the operator says the interactive session is complete:
 1. Write `{{TASK_DIR}}/artifacts/pr-description.md` with files changed, summary, validation run (include recipe exit code + artifact paths), and any remaining risks — or update the draft from mid-run if already started.
 2. Recipe evidence is engine-derived. Only external captures or comparison labels need a task-root declaration using the existing evidence manifest format. Never copy recipe media into it.
 3. Write `{{TASK_DIR}}/artifacts/learnings.md` — required packaged evidence. Write it in Learnings v1: first line `# Learnings v1`, then `- None` when there is none, or one entry per failure in this run that is likely to recur: `- <kind>: <one-line lesson>` with two-space-indented fields. Kinds: `add`, `edit` or `retire` for a review rule (`evidence: <repo> <path>:<line>`; `family: <file>.md#<section>`, or `examined: <file>.md#<section>, ...` for an add; `confirmation: run <other run id> <path>:<line>`, `fix <owner/repo#n>` or `none`, where this run's own report or review is `none`), `recipe-broken` or `recipe-missing` for a recipe, `workflow` for a template, tool or setup step. `./mark` prints the full format and warns on a malformed file.
-4. When `artifacts/recipe.json` exists, validate the recipe artifacts (applies to both PR and Done Without PR completions):
+4. If the operator chose Done Without PR and `artifacts/recipe.json` exists, validate the recipe artifacts (skip when publishing in step 5, which runs the full contract check):
    ```bash
    (cd "{{REPO}}" && {{ARTIFACT_CHECK_CMD}} "{{TASK_DIR}}" --require-recipe-coverage-if-recipe --require-learnings)
    ```
