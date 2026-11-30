@@ -26,7 +26,7 @@ import {
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import { TASK_RUNTIME_CLOSEOUT_MS } from '@farmslot/slot-config/task-runtime';
 
-import { assertCleanupCurrent } from '../core/cleanup-scope.js';
+import { assertCleanupCurrent, cleanupSignal, isInCleanupScope } from '../core/cleanup-scope.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { type ConnectedNode, getNode } from './machine-registry.js';
@@ -98,6 +98,8 @@ async function writeIntent(file: string, value: NodeLinkIntent): Promise<void> {
 async function invokeUnqueued(
   request: NodeLinkOperationRequest,
   invocation: NodeLinkInvocation,
+  lane: NodeLinkLane,
+  preloadedIntent?: NodeLinkIntent,
 ): Promise<NodeLinkReceipt> {
   const { operation, input } = request;
   if (Buffer.byteLength(JSON.stringify(request)) > NODE_LINK_LIMITS.frameBytes - 16 * 1024)
@@ -155,11 +157,8 @@ async function invokeUnqueued(
     `${sha256(invocation.commandId)}.json`,
   );
   let intent: NodeLinkIntent;
-  try {
-    const value: unknown = JSON.parse(await readFile(file, 'utf8'));
-    if (!isIntent(value))
-      throw new NodeLinkFailure('INTENT_CORRUPT', 'Stored node command requires reconciliation.');
-    intent = value;
+  if (preloadedIntent) {
+    intent = preloadedIntent;
     if (
       intent.command.operation !== operation ||
       !isDeepStrictEqual(intent.command.input, input) ||
@@ -170,8 +169,7 @@ async function invokeUnqueued(
         'IDEMPOTENCY_CONFLICT',
         'Stored invocation key has different input or authority.',
       );
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+  } else {
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     const retained = (await readdir(path.dirname(file))).filter((name) =>
       /^[a-f0-9]{64}\.json$/.test(name),
@@ -216,14 +214,23 @@ async function invokeUnqueued(
     };
     await writeIntent(file, intent);
   }
-  // The invocation's admission deadline is fixed. Renewing query authority cannot extend it.
-  const grant = {
-    ...intent.grant,
-    expiresAt: Math.max(intent.grant.expiresAt, Date.now() + 60_000),
-  };
-  await call('node.link.authorize', grant);
+  // Only fresh execution needs an execution grant; already-sent or settled intents
+  // query receipts and closeout authority without consuming a node grant slot.
+  if (!intent.sent && (!isNodeLinkReceipt(intent.receipt) || !intent.receipt.closeoutConfirmed)) {
+    // The invocation's admission deadline is fixed. Renewing query authority cannot extend it.
+    const grant = {
+      ...intent.grant,
+      expiresAt: Math.max(intent.grant.expiresAt, Date.now() + 60_000),
+    };
+    await call('node.link.authorize', grant);
+  }
   const heldInvocation = pendingInvocations.get(invocationKey(invocation));
-  if (heldInvocation) heldInvocation.command = intent.command;
+  if (heldInvocation) {
+    heldInvocation.command = intent.command;
+    if (operation === 'process.run' || operation === 'task.runtime') {
+      registerActiveStream(node.ws, invocation.commandId, heldInvocation);
+    }
+  }
   let receipt: unknown = intent.receipt;
   if (!isNodeLinkReceipt(receipt) || !receipt.closeoutConfirmed) {
     if (intent.sent) receipt = await call('node.link.receipt', intent.command);
@@ -285,7 +292,11 @@ async function invokeUnqueued(
       try {
         await assertCurrent();
         invocation.signal?.throwIfAborted();
-        response = sendNodeRequest(node, 'node.link.command', intent.command, {
+        const commandPayload =
+          lane === 'control' && node.nodeLink.priority === 1
+            ? { command: intent.command, priority: 'control' as const }
+            : intent.command;
+        response = sendNodeRequest(node, 'node.link.command', commandPayload, {
           timeout: (invocation.timeoutMs ?? 60_000) + operationCloseoutMs(request) + 5000,
           requireSameConnection: true,
           onRequestId: (id) => {
@@ -492,8 +503,33 @@ export async function reconcileNodeLinkIntent(nodeId: string, commandId: string)
     throw error;
   }
   if (!intent.sent || intent.receipt?.closeoutConfirmed) return;
-  if (intent.receipt?.state === 'failed' && intent.receipt.error?.code === 'OUTCOME_UNKNOWN')
+  if (intent.receipt?.state === 'failed' && intent.receipt.error?.code === 'OUTCOME_UNKNOWN') {
+    if (intent.observationReleasePending) {
+      const node = getNode(nodeId);
+      if (
+        node &&
+        node.observationAuthority?.() &&
+        node.nodePrincipal &&
+        isDeepStrictEqual(node.nodePrincipal, intent.command.authority.executor)
+      ) {
+        try {
+          await sendNodeRequest(node, 'node.link.release', intent.command, {
+            timeout: 5000,
+            requireSameConnection: true,
+          });
+          intent.observationReleasePending = false;
+          await writeIntent(file, intent);
+        } catch (error) {
+          if (
+            !(error instanceof NodeTransportUnavailableError) &&
+            !(error instanceof Error && 'code' in error && error.code === 'STALE_AUTHORITY')
+          )
+            throw error;
+        }
+      }
+    }
     throw new NodeLinkFailure('OUTCOME_UNKNOWN', intent.receipt.error.message);
+  }
   const node = getNode(nodeId);
   if (
     !node ||
@@ -502,12 +538,8 @@ export async function reconcileNodeLinkIntent(nodeId: string, commandId: string)
     !isDeepStrictEqual(node.nodePrincipal, intent.command.authority.executor)
   )
     throw new NodeExecUnconfirmedError(nodeId, commandId, 'not-connected', node?.ws);
-  await sendNodeRequest(
-    node,
-    'node.link.authorize',
-    { ...intent.grant, expiresAt: Date.now() + 60_000 },
-    { timeout: 5000, requireSameConnection: true },
-  );
+  // Receipt lookup validates the enrolled executor and command digest without an
+  // execution grant; avoid renewing an execution grant while polling an unsettled command.
   const receipt = await sendNodeRequest(node, 'node.link.receipt', intent.command, {
     timeout: 5000,
     requireSameConnection: true,
@@ -519,7 +551,22 @@ export async function reconcileNodeLinkIntent(nodeId: string, commandId: string)
     receipt.error?.code === 'OUTCOME_UNKNOWN'
   ) {
     intent.receipt = receipt;
+    intent.observationReleasePending = true;
     await writeIntent(file, intent);
+    try {
+      await sendNodeRequest(node, 'node.link.release', intent.command, {
+        timeout: 5000,
+        requireSameConnection: true,
+      });
+      intent.observationReleasePending = false;
+      await writeIntent(file, intent);
+    } catch (error) {
+      if (
+        !(error instanceof NodeTransportUnavailableError) &&
+        !(error instanceof Error && 'code' in error && error.code === 'STALE_AUTHORITY')
+      )
+        throw error;
+    }
     throw new NodeLinkFailure('OUTCOME_UNKNOWN', receipt.error.message);
   }
   if (!isNodeLinkReceipt(receipt) || receipt.commandId !== commandId || !receipt.closeoutConfirmed)
@@ -554,6 +601,7 @@ interface PendingInvocation {
   cursor?: NodeLinkCursor;
   acknowledgments: Promise<{ ok: true } | { ok: false; error: unknown }>;
   command?: NodeLinkCommand;
+  streamSocket?: WebSocket;
   deliveryError?: unknown;
   controller: AbortController;
   assertCurrent: NodeLinkInvocation['assertCurrent'];
@@ -565,8 +613,225 @@ interface PendingInvocation {
   onReset?: NodeLinkInvocation['onReset'];
 }
 const pendingInvocations = new Map<string, PendingInvocation>();
+const activeStreamsBySocket = new WeakMap<WebSocket, Map<string, PendingInvocation>>();
 const invocationKey = (invocation: Pick<NodeLinkInvocation, 'target' | 'commandId'>) =>
   JSON.stringify([farmslotHome(), invocation.target.nodeId, invocation.commandId]);
+
+function registerActiveStream(socket: WebSocket, commandId: string, held: PendingInvocation): void {
+  let byCommand = activeStreamsBySocket.get(socket);
+  if (!byCommand) {
+    byCommand = new Map();
+    activeStreamsBySocket.set(socket, byCommand);
+  }
+  byCommand.set(commandId, held);
+  held.streamSocket = socket;
+}
+
+function unregisterActiveStream(held: PendingInvocation, commandId: string): void {
+  if (!held.streamSocket) return;
+  const byCommand = activeStreamsBySocket.get(held.streamSocket);
+  if (byCommand?.get(commandId) === held) {
+    byCommand.delete(commandId);
+    if (byCommand.size === 0) activeStreamsBySocket.delete(held.streamSocket);
+  }
+  held.streamSocket = undefined;
+}
+
+/**
+ * Per-node gateway concurrency cap for normal `invokeNodeLink` operations.
+ * Staying below `NODE_LINK_LIMITS.inFlight - NODE_LINK_LIMITS.reservedControl`
+ * queues bursts cleanly in FIFO order on machines with >32 slots while keeping
+ * `reservedControl` permits available for cleanup and control operations.
+ */
+export const NODE_LINK_GATEWAY_CONCURRENCY = Math.max(
+  1,
+  NODE_LINK_LIMITS.inFlight - NODE_LINK_LIMITS.reservedControl,
+);
+
+/**
+ * Normal-lane queued byte cap; keeps the remaining fraction of
+ * `NODE_LINK_LIMITS.queuedBytes` reserved for control, cleanup, and interactive
+ * terminal attachments so bulk bursts cannot starve them out of the queue.
+ */
+export const NODE_LINK_NORMAL_QUEUED_BYTES = Math.floor(
+  (NODE_LINK_LIMITS.queuedBytes * NODE_LINK_GATEWAY_CONCURRENCY) / NODE_LINK_LIMITS.inFlight,
+);
+
+type NodeLinkLane = 'normal' | 'control';
+
+interface NodeLinkWaiter {
+  lane: NodeLinkLane;
+  bytes: number;
+  wake: () => void;
+}
+
+interface NodeLinkConcurrencyState {
+  activeNormal: number;
+  activeControl: number;
+  queuedBytes: number;
+  controlWaiters: NodeLinkWaiter[];
+  normalWaiters: NodeLinkWaiter[];
+}
+const nodeConcurrency = new Map<string, NodeLinkConcurrencyState>();
+
+function laneQueuedBytesLimit(lane: NodeLinkLane): number {
+  return lane === 'control' ? NODE_LINK_LIMITS.queuedBytes : NODE_LINK_NORMAL_QUEUED_BYTES;
+}
+
+function cleanupConcurrencyState(nodeId: string, state: NodeLinkConcurrencyState): void {
+  if (
+    state.activeNormal === 0 &&
+    state.activeControl === 0 &&
+    state.controlWaiters.length === 0 &&
+    state.normalWaiters.length === 0 &&
+    nodeConcurrency.get(nodeId) === state
+  ) {
+    nodeConcurrency.delete(nodeId);
+  }
+}
+
+async function acquireNodeLinkSlot(
+  nodeId: string,
+  lane: NodeLinkLane,
+  bytes: number,
+  deadlineMs: number | undefined,
+  signal?: AbortSignal,
+): Promise<() => void> {
+  signal?.throwIfAborted();
+  let state = nodeConcurrency.get(nodeId);
+  if (!state) {
+    state = {
+      activeNormal: 0,
+      activeControl: 0,
+      queuedBytes: 0,
+      controlWaiters: [],
+      normalWaiters: [],
+    };
+    nodeConcurrency.set(nodeId, state);
+  }
+  const totalActive = state.activeNormal + state.activeControl;
+  const canAcquireNow =
+    lane === 'control'
+      ? totalActive < NODE_LINK_LIMITS.inFlight
+      : state.activeNormal < NODE_LINK_GATEWAY_CONCURRENCY &&
+        totalActive < NODE_LINK_LIMITS.inFlight &&
+        state.controlWaiters.length === 0;
+  if (canAcquireNow) {
+    if (lane === 'control') state.activeControl += 1;
+    else state.activeNormal += 1;
+  } else {
+    if (deadlineMs !== undefined && deadlineMs <= Date.now()) {
+      cleanupConcurrencyState(nodeId, state);
+      throw new NodeLinkFailure(
+        'COMMAND_EXPIRED',
+        'Command expired while waiting for node-link admission.',
+      );
+    }
+    if (state.queuedBytes + bytes > laneQueuedBytesLimit(lane)) {
+      cleanupConcurrencyState(nodeId, state);
+      throw new NodeLinkFailure('CAPACITY', 'Gateway node-link queue byte limit reached.');
+    }
+    state.queuedBytes += bytes;
+    const queue = lane === 'control' ? state.controlWaiters : state.normalWaiters;
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const remove = () => {
+        if (timer) clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        const idx = queue.indexOf(waiter);
+        if (idx >= 0) {
+          queue.splice(idx, 1);
+          state!.queuedBytes -= bytes;
+        }
+        cleanupConcurrencyState(nodeId, state!);
+      };
+      const waiter: NodeLinkWaiter = {
+        lane,
+        bytes,
+        // Permit is transferred directly by the releaser (active lane count already incremented).
+        wake: () => {
+          if (settled) return;
+          settled = true;
+          if (timer) clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+          state!.queuedBytes -= bytes;
+          resolve();
+        },
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        remove();
+        reject(signal?.reason ?? new Error('Aborted while waiting for node-link capacity.'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (deadlineMs !== undefined) {
+        timer = setTimeout(
+          () => {
+            if (settled) return;
+            settled = true;
+            remove();
+            reject(
+              new NodeLinkFailure(
+                'COMMAND_EXPIRED',
+                'Command expired while waiting for node-link admission.',
+              ),
+            );
+          },
+          Math.max(0, deadlineMs - Date.now()),
+        );
+      }
+      queue.push(waiter);
+    });
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (lane === 'control') state!.activeControl -= 1;
+    else state!.activeNormal -= 1;
+    // Transfer capacity synchronously before waking the next eligible waiter so no
+    // concurrent caller can slip in and exceed either lane's concurrency ceiling.
+    if (
+      state!.controlWaiters.length > 0 &&
+      state!.activeNormal + state!.activeControl < NODE_LINK_LIMITS.inFlight
+    ) {
+      state!.activeControl += 1;
+      state!.controlWaiters.shift()!.wake();
+      return;
+    }
+    if (
+      state!.normalWaiters.length > 0 &&
+      state!.activeNormal < NODE_LINK_GATEWAY_CONCURRENCY &&
+      state!.activeNormal + state!.activeControl < NODE_LINK_LIMITS.inFlight
+    ) {
+      state!.activeNormal += 1;
+      state!.normalWaiters.shift()!.wake();
+      return;
+    }
+    cleanupConcurrencyState(nodeId, state!);
+  };
+}
+
+async function loadRetainedIntent(intentFile: string): Promise<NodeLinkIntent | undefined> {
+  let raw: string;
+  try {
+    raw = await readFile(intentFile, 'utf8');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new NodeLinkFailure('INTENT_CORRUPT', 'Stored node command requires reconciliation.');
+  }
+  if (!isIntent(value))
+    throw new NodeLinkFailure('INTENT_CORRUPT', 'Stored node command requires reconciliation.');
+  return value;
+}
 
 export async function invokeNodeLink(
   request: NodeLinkOperationRequest,
@@ -587,6 +852,26 @@ export async function invokeNodeLink(
     await invocation.assertCurrent();
     return structuredClone(await prior.result);
   }
+  const requestBytes = Buffer.byteLength(JSON.stringify(request));
+  if (requestBytes > NODE_LINK_LIMITS.frameBytes - 16 * 1024)
+    throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Operation requires bounded chunks.');
+  const lane: NodeLinkLane =
+    isInCleanupScope() ||
+    request.operation === 'system.which' ||
+    (request.operation === 'process.run' && request.input.terminal !== undefined)
+      ? 'control'
+      : 'normal';
+  const intentFile = path.join(
+    farmslotHome(),
+    'node-link-intents',
+    encodeURIComponent(invocation.target.nodeId),
+    `${sha256(invocation.commandId)}.json`,
+  );
+  const controller = new AbortController();
+  const callerSignal = cleanupSignal(invocation.signal);
+  const signal = callerSignal
+    ? AbortSignal.any([callerSignal, controller.signal])
+    : controller.signal;
   const held: PendingInvocation = {
     output: { stdout: [], stderr: [], bytes: 0 },
     acknowledgments: Promise.resolve({ ok: true }),
@@ -596,25 +881,52 @@ export async function invokeNodeLink(
     request: structuredClone(request),
     target: structuredClone(invocation.target),
     authority: structuredClone(invocation.authority),
-    controller: new AbortController(),
+    controller,
     assertCurrent: AsyncLocalStorage.bind(invocation.assertCurrent),
     delivery: Promise.resolve(),
     queuedDeliveryBytes: 0,
-    result: Promise.resolve().then(() =>
-      invokeUnqueued(held.request, {
-        ...invocation,
-        target: held.target,
-        authority: held.authority,
-        signal: invocation.signal
-          ? AbortSignal.any([invocation.signal, held.controller.signal])
-          : held.controller.signal,
-      }),
-    ),
+    result: Promise.resolve().then(async () => {
+      const retainedIntent = await loadRetainedIntent(intentFile);
+      const receiptOnlyRetry = Boolean(
+        retainedIntent && (retainedIntent.sent || retainedIntent.receipt?.closeoutConfirmed),
+      );
+      const admissionDeadline = receiptOnlyRetry
+        ? undefined
+        : retainedIntent
+          ? retainedIntent.command.expiresAt
+          : (nodeLinkCommandDeadline(invocation.commandId) ??
+            (invocation.timeoutMs ? Date.now() + invocation.timeoutMs : undefined));
+      const releaseSlot = receiptOnlyRetry
+        ? undefined
+        : await acquireNodeLinkSlot(
+            held.target.nodeId,
+            lane,
+            requestBytes,
+            admissionDeadline,
+            signal,
+          );
+      try {
+        return await invokeUnqueued(
+          held.request,
+          {
+            ...invocation,
+            target: held.target,
+            authority: held.authority,
+            signal,
+          },
+          lane,
+          retainedIntent,
+        );
+      } finally {
+        releaseSlot?.();
+      }
+    }),
   };
   pendingInvocations.set(key, held);
   try {
     return structuredClone(await held.result);
   } finally {
+    unregisterActiveStream(held, invocation.commandId);
     if (pendingInvocations.get(key) === held) pendingInvocations.delete(key);
   }
 }
@@ -677,15 +989,10 @@ function streamCandidate(socket: WebSocket, value: unknown): PendingInvocation |
   const commandId =
     data && typeof data === 'object' && 'commandId' in data ? data.commandId : payload.commandId;
   if (typeof commandId !== 'string') return undefined;
-  return [...pendingInvocations.values()].find((held) => {
-    const node = getNode(held.target.nodeId);
-    return (
-      node?.ws === socket &&
-      node.observationAuthority?.() &&
-      (held.request.operation === 'process.run' || held.request.operation === 'task.runtime') &&
-      pendingInvocations.get(invocationKey({ commandId, target: held.target })) === held
-    );
-  });
+  const held = activeStreamsBySocket.get(socket)?.get(commandId);
+  if (!held) return undefined;
+  const node = getNode(held.target.nodeId);
+  return node?.ws === socket && node.observationAuthority?.() ? held : undefined;
 }
 
 /** Only the currently enrolled socket can publish into its pending authorized operation. */

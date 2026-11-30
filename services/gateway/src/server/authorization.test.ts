@@ -48,9 +48,11 @@ test('only an authenticated node can advertise exec cancellation', { timeout: 40
       machine,
       pid: 1,
       execCancellation: true,
+      nodeLink: { commands: 1, streams: 1, priority: 1, operations: ['file.write'] },
     });
     assert.equal(registered.ok, true);
     assert.equal(getNode(machine)?.execCancellation, true);
+    assert.equal(getNode(machine)?.nodeLink?.priority, 1);
     node.close();
     await onceClose(node);
   } finally {
