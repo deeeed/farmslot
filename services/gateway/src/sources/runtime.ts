@@ -150,7 +150,11 @@ export async function initializeSources(): Promise<void> {
   gateway = new ObservedSourceMaterializer('gateway', path.join(paths.state.sources, 'gateway'));
   // Configure fail-closed reads immediately; each closure becomes available as
   // its own sources finish, without waiting for an unrelated repository.
-  configureProjectSources(projectContext, () => Object.keys(configuration.packs));
+  configureProjectSources(
+    projectContext,
+    () => Object.keys(configuration.packs),
+    (project) => authority?.projectSelectionKey(project),
+  );
   stopReconciliation = authority.startReconciliation((id, error) => {
     console.error(`[sources] ${id} persistence failed; admission must reconcile:`, error);
   });

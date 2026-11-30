@@ -271,6 +271,171 @@ test('registerProject re-add preserves operator secrets, refreshes pack files', 
   );
 });
 
+test('incomplete or pre-replacement stage never overwrites an intact operator file', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-reg-stage-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws: Workspace = workspaceAt(join(root, 'ws'));
+  const packDir = join(root, 'pack');
+  const proj: PackProject = { dir: 'projects/app-farm', platform: 'cli', slots: 1 };
+  const noop = { step: () => {}, info: () => {} };
+  const projSrc = join(packDir, 'projects', 'app-farm');
+  gitPack(packDir, 'projects/app-farm/fixtures/.js.env\n');
+  mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
+  writeFileSync(
+    join(projSrc, 'project.json'),
+    JSON.stringify({ name: 'app-farm', repo_url: 'https://example.invalid/app.git' }),
+  );
+  writeFileSync(join(projSrc, 'fixtures', '.js.env.sample'), 'KEY=\n');
+  const state: WorkspaceState = {
+    ...stateWith({ p: { source: packDir, hash: '', projects: ['app-farm'], slots: [] } }),
+    source: { mode: 'local', path: packDir },
+  };
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  const dest = join(ws.projectsDir, 'app-farm');
+  const secret = join(dest, 'fixtures', '.js.env');
+  writeFileSync(secret, 'KEY=intact-original\n', { mode: 0o600 });
+
+  // A failure during pre-replace backup (before dest is deleted) must NOT publish a `*-preserved`
+  // stage: the installed original is still intact and must never be overwritten by an older stage.
+  const unreadableLocal = join(dest, 'local-unreadable.txt');
+  writeFileSync(unreadableLocal, 'local\n', { mode: 0o000 });
+  const backups = join(ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm');
+  assert.throws(() => registerProject(proj, packDir, ws, state, 'p', noop), /EACCES/);
+  assert.deepEqual(
+    existsSync(backups) ? readdirSync(backups).filter((entry) => entry.endsWith('-preserved')) : [],
+    [],
+  );
+  // Operator updates the intact secret before fixing the unreadable file and retrying:
+  // without atomic post-backup publication, a published stage would overwrite the newer secret.
+  writeFileSync(secret, 'KEY=updated-intact-secret\n', { mode: 0o600 });
+  rmSync(unreadableLocal);
+
+  // Also simulate a crash mid-staging leaving an unpublished `.staging` dir with truncated bytes.
+  const incompleteTmp = join(backups, '.2026-01-01T00-00-00-000Z-deadbeef-staging', 'fixtures');
+  mkdirSync(incompleteTmp, { recursive: true });
+  writeFileSync(join(incompleteTmp, '.js.env'), 'KEY=TRUNC', { mode: 0o600 });
+
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  assert.equal(readFileSync(secret, 'utf-8'), 'KEY=updated-intact-secret\n');
+  assert.equal(statSync(secret).mode & 0o777, 0o600);
+});
+
+test('interrupted-stage replay refuses a symlinked project root and preserves the stage', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-reg-replay-root-link-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws: Workspace = workspaceAt(join(root, 'ws'));
+  const packDir = join(root, 'pack');
+  const proj: PackProject = { dir: 'projects/app-farm', platform: 'cli', slots: 1 };
+  const noop = { step: () => {}, info: () => {} };
+  const projSrc = join(packDir, 'projects', 'app-farm');
+  gitPack(packDir, 'projects/app-farm/fixtures/.js.env\n');
+  mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
+  writeFileSync(
+    join(projSrc, 'project.json'),
+    JSON.stringify({ name: 'app-farm', repo_url: 'https://example.invalid/app.git' }),
+  );
+  const state: WorkspaceState = {
+    ...stateWith({ p: { source: packDir, hash: '', projects: ['app-farm'], slots: [] } }),
+    source: { mode: 'local', path: packDir },
+  };
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  const dest = join(ws.projectsDir, 'app-farm');
+  const secret = join(dest, 'fixtures', '.js.env');
+  writeFileSync(secret, 'KEY=secret-from-stage\n', { mode: 0o600 });
+
+  // Interrupt sync after replacement starts so a published `*-preserved` stage exists.
+  const unreadable = join(projSrc, 'fixtures', 'unreadable.sh');
+  writeFileSync(unreadable, 'echo\n', { mode: 0o000 });
+  assert.throws(() => registerProject(proj, packDir, ws, state, 'p', noop), /EACCES/);
+  rmSync(unreadable);
+
+  const backups = join(ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm');
+  const stagesBefore = readdirSync(backups).filter((entry) => entry.endsWith('-preserved'));
+  assert.equal(stagesBefore.length, 1);
+
+  // Replace the project root itself with a symlink to an outside directory.
+  const outside = join(root, 'outside');
+  mkdirSync(join(outside, 'fixtures'), { recursive: true });
+  const outsideSecret = join(outside, 'fixtures', '.js.env');
+  writeFileSync(outsideSecret, 'OUTSIDE=untouched\n', { mode: 0o644 });
+  rmSync(dest, { recursive: true, force: true });
+  symlinkSync(outside, dest);
+
+  assert.throws(
+    () => registerProject(proj, packDir, ws, state, 'p', noop),
+    /projects\/app-farm is now a symlink/,
+  );
+  // Nothing written through the symlink; outside bytes, mode, and the stage all remain intact.
+  assert.equal(readFileSync(outsideSecret, 'utf-8'), 'OUTSIDE=untouched\n');
+  assert.equal(statSync(outsideSecret).mode & 0o777, 0o644);
+  assert.deepEqual(
+    readdirSync(backups).filter((entry) => entry.endsWith('-preserved')),
+    stagesBefore,
+  );
+});
+
+test('replay and normal restore publish preserved secrets atomically with their mode', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-reg-atomic-restore-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws: Workspace = workspaceAt(join(root, 'ws'));
+  const packDir = join(root, 'pack');
+  const proj: PackProject = { dir: 'projects/app-farm', platform: 'cli', slots: 1 };
+  const noop = { step: () => {}, info: () => {} };
+  const projSrc = join(packDir, 'projects', 'app-farm');
+  gitPack(packDir, '');
+  mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
+  writeFileSync(
+    join(projSrc, 'project.json'),
+    JSON.stringify({
+      name: 'app-farm',
+      repo_url: 'https://example.invalid/app.git',
+      requires: { files: [{ path: 'fixtures/secret.env' }] },
+    }),
+  );
+  // Pack ships a read-only (0400) placeholder at the required file path: an in-place
+  // writeFileSync would fail with EACCES instead of atomically renaming a staged sibling.
+  writeFileSync(join(projSrc, 'fixtures', 'secret.env'), 'TOKEN=placeholder\n', { mode: 0o400 });
+  const state: WorkspaceState = {
+    ...stateWith({ p: { source: packDir, hash: '', projects: ['app-farm'], slots: [] } }),
+    source: { mode: 'local', path: packDir },
+  };
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  const dest = join(ws.projectsDir, 'app-farm');
+  const secret = join(dest, 'fixtures', 'secret.env');
+  rmSync(secret);
+  writeFileSync(secret, 'TOKEN=operator-secret\n', { mode: 0o400 });
+
+  // Normal restore replaces the pack's 0400 copy atomically and retains 0400 mode.
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  assert.equal(readFileSync(secret, 'utf-8'), 'TOKEN=operator-secret\n');
+  assert.equal(statSync(secret).mode & 0o777, 0o400);
+  assert.deepEqual(
+    readdirSync(join(dest, 'fixtures')).filter((entry) => entry.endsWith('.tmp')),
+    [],
+  );
+
+  // Interrupt sync to leave a stage, then place a 0400 file at target and verify replay replaces
+  // its inode atomically with the staged bytes and 0400 mode.
+  const unreadable = join(projSrc, 'fixtures', 'unreadable.sh');
+  writeFileSync(unreadable, 'echo\n', { mode: 0o000 });
+  assert.throws(() => registerProject(proj, packDir, ws, state, 'p', noop), /EACCES/);
+  rmSync(unreadable);
+
+  mkdirSync(join(dest, 'fixtures'), { recursive: true });
+  rmSync(secret, { force: true });
+  writeFileSync(secret, 'TOKEN=default-ro\n', { mode: 0o400 });
+  const beforeReplayIno = statSync(secret).ino;
+
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  assert.equal(readFileSync(secret, 'utf-8'), 'TOKEN=operator-secret\n');
+  assert.equal(statSync(secret).mode & 0o777, 0o400);
+  assert.notEqual(statSync(secret).ino, beforeReplayIno);
+  assert.deepEqual(
+    readdirSync(join(dest, 'fixtures')).filter((entry) => entry.endsWith('.tmp')),
+    [],
+  );
+});
+
 test('a pack that now ships a link over a preserved file is refused before any change', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fs-reg-link-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

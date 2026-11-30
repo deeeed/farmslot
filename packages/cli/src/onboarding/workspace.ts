@@ -5,7 +5,7 @@
 //   <workspace>/repos/      — product repo clones (one per slot)
 //   <workspace>/runs/       — run archives
 //   <workspace>/state.json  — onboarding state (source, packs, migrations)
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
   linkSync,
@@ -13,6 +13,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { hostname } from 'node:os';
@@ -131,6 +132,23 @@ export interface InitWorkspaceResult {
   poolCreated: boolean;
 }
 
+function bootstrapPoolSelection(
+  ws: Workspace,
+  source?: WorkspaceState['source'],
+  env: NodeJS.ProcessEnv = process.env,
+): { poolDir: string; fileName: string; poolFile: string } {
+  const homeBacked = ws.homeBacked;
+  const poolDir = homeBacked ? homePoolDir(env) : join(ws.farmslotDir, 'pool');
+  const host = hostname().split('.')[0].toLowerCase();
+  // An install.sh dev/test workspace gets its own clone, so a pool/<host>.json in the source
+  // checkout is a live machine config it must not collide with. A FARMSLOT_HOME workspace
+  // registers into the pool its gateway reads, so it keeps this host's existing file.
+  const sourcePoolDir = !homeBacked && source?.mode === 'local' ? join(source.path, 'pool') : null;
+  const fileName = poolFileName(host, sourcePoolDir);
+  const poolFile = homeBacked ? join(poolDir, fileName) : `pool/${fileName}`;
+  return { poolDir, fileName, poolFile };
+}
+
 /**
  * Create the workspace dirs, the machine pool file and state.json, keeping what exists.
  * install.sh (`workspace init`), `farmslot init` and `farmslot project add` share it.
@@ -142,17 +160,9 @@ export function initWorkspaceState(
 ): InitWorkspaceResult {
   for (const dir of [ws.root, ws.reposDir, ws.runsDir]) mkdirSync(dir, { recursive: true });
   const existing = readState(ws);
-  const homeBacked = ws.homeBacked;
-  const poolDir = homeBacked ? homePoolDir(env) : join(ws.farmslotDir, 'pool');
-  const host = hostname().split('.')[0].toLowerCase();
-  // An install.sh dev/test workspace gets its own clone, so a pool/<host>.json in the source
-  // checkout is a live machine config it must not collide with. A FARMSLOT_HOME workspace
-  // registers into the pool its gateway reads, so it keeps this host's existing file.
-  const sourcePoolDir =
-    !homeBacked && opts.source.mode === 'local' ? join(opts.source.path, 'pool') : null;
-  const fileName = existing?.pool_file.split('/').pop() ?? poolFileName(host, sourcePoolDir);
-  const poolFile =
-    existing?.pool_file ?? (homeBacked ? join(poolDir, fileName) : `pool/${fileName}`);
+  const bootstrap = bootstrapPoolSelection(ws, opts.source, env);
+  const fileName = existing?.pool_file.split('/').pop() ?? bootstrap.fileName;
+  const poolFile = existing?.pool_file ?? bootstrap.poolFile;
   const poolAbsPath = resolve(ws.farmslotDir, poolFile);
   const machine = fileName.replace(/\.json$/, '');
   let poolCreated = false;
@@ -202,14 +212,25 @@ export class WorkspaceLockedError extends Error {}
 
 const LOCK_FILE = '.onboarding.lock';
 
+export interface WorkspaceLockOptions {
+  source?: WorkspaceState['source'];
+  env?: NodeJS.ProcessEnv;
+  /** Override how long to wait for an active reap guard (default 1000ms). */
+  guardWaitMs?: number;
+}
+
 /**
  * Run `operation` holding the onboarding locks of the workspace and of the pool dir it writes,
  * so concurrent `project add` / `init` / `update` runs cannot interleave their state.json and
  * pool read-modify-write cycles, including runs from separate homes that share one pool. A lock
  * held by a live process refuses; one left by a dead process is reclaimed.
  */
-export function withWorkspaceLock<T>(ws: Workspace, operation: () => T): T {
-  const release = acquireWorkspaceLocks(ws);
+export function withWorkspaceLock<T>(
+  ws: Workspace,
+  operation: () => T,
+  opts: WorkspaceLockOptions = {},
+): T {
+  const release = acquireWorkspaceLocks(ws, opts);
   try {
     return operation();
   } finally {
@@ -221,8 +242,9 @@ export function withWorkspaceLock<T>(ws: Workspace, operation: () => T): T {
 export async function withWorkspaceLockAsync<T>(
   ws: Workspace,
   operation: () => Promise<T>,
+  opts: WorkspaceLockOptions = {},
 ): Promise<T> {
-  const release = acquireWorkspaceLocks(ws);
+  const release = acquireWorkspaceLocks(ws, opts);
   try {
     return await operation();
   } finally {
@@ -230,27 +252,40 @@ export async function withWorkspaceLockAsync<T>(
   }
 }
 
-function acquireWorkspaceLocks(ws: Workspace): () => void {
+function acquireWorkspaceLocks(ws: Workspace, opts: WorkspaceLockOptions = {}): () => void {
+  const env = opts.env ?? process.env;
+  const guardWaitMs = opts.guardWaitMs ?? GUARD_WAIT_MS;
   mkdirSync(ws.root, { recursive: true });
-  const releaseRoot = acquireLock(join(ws.root, LOCK_FILE), ws.root);
+  const releaseRoot = acquireLock(join(ws.root, LOCK_FILE), ws.root, guardWaitMs);
   try {
     const state = readState(ws);
-    const poolDir = state
-      ? workspacePoolDir(ws, state)
-      : ws.homeBacked
-        ? homePoolDir()
-        : join(ws.farmslotDir, 'pool');
+    let poolDir: string;
+    let poolFile: string;
+    if (state) {
+      poolDir = workspacePoolDir(ws, state, env);
+      poolFile = join(poolDir, basename(state.pool_file));
+    } else {
+      const bootstrap = bootstrapPoolSelection(
+        ws,
+        opts.source ?? { mode: 'local', path: ws.farmslotDir },
+        env,
+      );
+      const configured = env.FARMSLOT_POOL_DIR?.trim();
+      poolDir = !ws.homeBacked && configured ? resolve(configured) : bootstrap.poolDir;
+      poolFile = join(poolDir, bootstrap.fileName);
+    }
     mkdirSync(poolDir, { recursive: true });
     // Lock where writeJsonAtomic actually writes: a linked pool file is replaced at its target,
     // so a home naming that target directly must meet the same lock.
-    const poolFile = state ? join(poolDir, basename(state.pool_file)) : undefined;
-    const lockDir =
-      poolFile && existsSync(poolFile) ? dirname(realpathSync(poolFile)) : realpathSync(poolDir);
+    const lockDir = existsSync(poolFile) ? dirname(realpathSync(poolFile)) : realpathSync(poolDir);
     if (lockDir === realpathSync(ws.root)) return releaseRoot;
-    const releasePool = acquireLock(join(lockDir, LOCK_FILE), lockDir);
+    const releasePool = acquireLock(join(lockDir, LOCK_FILE), lockDir, guardWaitMs);
     return () => {
-      releasePool();
-      releaseRoot();
+      try {
+        releasePool();
+      } finally {
+        releaseRoot();
+      }
     };
   } catch (error) {
     releaseRoot();
@@ -263,7 +298,7 @@ function acquireWorkspaceLocks(ws: Workspace): () => void {
  * a complete staged file), so a reader never sees an empty lock. Release removes only the file
  * this call created.
  */
-function acquireLock(lock: string, guarded: string): () => void {
+function acquireLock(lock: string, guarded: string, guardWaitMs: number): () => void {
   const token = `${process.pid} ${randomUUID()}\n`;
   const staged = `${lock}.${randomUUID()}`;
   writeFileSync(staged, token, { flag: 'wx', mode: 0o600 });
@@ -274,7 +309,7 @@ function acquireLock(lock: string, guarded: string): () => void {
         break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt > 1) throw error;
-        reapDeadLock(lock, guarded);
+        reapDeadLock(lock, guarded, guardWaitMs);
       }
     }
   } finally {
@@ -283,7 +318,7 @@ function acquireLock(lock: string, guarded: string): () => void {
   return () => {
     // Under the reap guard, so a reaper never sees this owner's file vanish and a successor's
     // appear between its read and its unlink. A different file here was replaced by hand: leave it.
-    withReapGuard(lock, guarded, GUARD_WAIT_MS, () => {
+    withReapGuard(lock, guarded, guardWaitMs, () => {
       if (readIfPresent(lock) === token) rmSync(lock, { force: true });
     });
   };
@@ -294,29 +329,89 @@ const GUARD_WAIT_MS = 1_000;
 
 /**
  * Run `operation` holding `<lock>.reap`, the guard both reapers and releasing owners take, so the
- * lock file can change under it only by a new acquisition, which its presence prevents.
+ * lock file can change under it only by a new acquisition, which its presence prevents. The guard
+ * carries its holder's PID and token (linked atomically like the main lock), so if a holder dies
+ * mid-release or mid-reap the next caller safely reclaims it instead of timing out forever.
  */
 function withReapGuard<T>(lock: string, guarded: string, waitMs: number, operation: () => T): T {
   const guard = `${lock}.reap`;
+  const token = `${process.pid} ${randomUUID()}\n`;
+  const staged = `${guard}.${randomUUID()}`;
+  writeFileSync(staged, token, { flag: 'wx', mode: 0o600 });
   const deadline = Date.now() + waitMs;
-  for (;;) {
-    try {
-      mkdirSync(guard);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (Date.now() >= deadline) {
-        throw new WorkspaceLockedError(
-          `another onboarding command is reclaiming the lock on ${guarded}; retry, or remove ${guard} if no farmslot command is running`,
-        );
+  try {
+    for (;;) {
+      try {
+        linkSync(staged, guard);
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        const current = readGuard(guard);
+        if (current === undefined) continue;
+        if (current !== 'dir') {
+          const holder = parseLockPid(current);
+          if (holder !== undefined && !processAlive(holder)) {
+            if (reclaimDeadGuard(guard, current, waitMs)) continue;
+          }
+        }
+        if (Date.now() >= deadline) {
+          throw new WorkspaceLockedError(
+            `another onboarding command is reclaiming the lock on ${guarded}; retry, or remove ${guard} if no farmslot command is running`,
+          );
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
       }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
+  } finally {
+    rmSync(staged, { force: true });
   }
   try {
     return operation();
   } finally {
-    rmSync(guard, { recursive: true, force: true });
+    if (readGuard(guard) === token) rmSync(guard, { force: true });
+  }
+}
+
+/**
+ * Serialize reclamation of one specific dead `.reap` file so concurrent reapers cannot unlink a
+ * live successor's `.reap` after the first reaper removes the dead one.
+ */
+function reclaimDeadGuard(guard: string, expected: string, waitMs: number): boolean {
+  const key = createHash('sha256').update(expected).digest('hex').slice(0, 16);
+  const claim = `${guard}.reclaim.${key}`;
+  const token = `${process.pid} ${randomUUID()}\n`;
+  const staged = `${claim}.${randomUUID()}`;
+  writeFileSync(staged, token, { flag: 'wx', mode: 0o600 });
+  let claimed = false;
+  try {
+    linkSync(staged, claim);
+    claimed = true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    const existing = readGuard(claim);
+    if (existing && existing !== 'dir') {
+      const claimer = parseLockPid(existing);
+      const stat = statSync(claim, { throwIfNoEntry: false });
+      if (
+        claimer !== undefined &&
+        !processAlive(claimer) &&
+        stat &&
+        Date.now() - stat.mtimeMs >= waitMs &&
+        readGuard(guard) === expected &&
+        readGuard(claim) === existing
+      ) {
+        rmSync(claim, { force: true });
+      }
+    }
+    return false;
+  } finally {
+    rmSync(staged, { force: true });
+  }
+  try {
+    if (readGuard(guard) === expected) rmSync(guard, { force: true });
+    return true;
+  } finally {
+    if (claimed && readGuard(claim) === token) rmSync(claim, { force: true });
   }
 }
 
@@ -325,19 +420,35 @@ function withReapGuard<T>(lock: string, guarded: string, waitMs: number, operati
  * owner releases and no other reaper runs, and a new owner cannot link while the file exists, so
  * the file read here is the one removed.
  */
-function reapDeadLock(lock: string, guarded: string): void {
-  withReapGuard(lock, guarded, GUARD_WAIT_MS, () => {
+function reapDeadLock(lock: string, guarded: string, guardWaitMs: number): void {
+  withReapGuard(lock, guarded, guardWaitMs, () => {
     const content = readIfPresent(lock);
     // Released since our attempt: the caller takes it again.
     if (content === undefined) return;
-    const holder = Number(content.split(/\s/)[0]);
-    if (Number.isInteger(holder) && holder > 0 && processAlive(holder)) {
+    const holder = parseLockPid(content);
+    if (holder !== undefined && processAlive(holder)) {
       throw new WorkspaceLockedError(
         `another onboarding command (pid ${holder}) is changing ${guarded}; retry when it finishes`,
       );
     }
     rmSync(lock, { force: true });
   });
+}
+
+function parseLockPid(content: string): number | undefined {
+  const holder = Number(content.split(/\s/)[0]);
+  return Number.isInteger(holder) && holder > 0 ? holder : undefined;
+}
+
+function readGuard(file: string): string | 'dir' | undefined {
+  try {
+    return readFileSync(file, 'utf-8');
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return undefined;
+    if (code === 'EISDIR') return 'dir';
+    throw error;
+  }
 }
 
 function readIfPresent(file: string): string | undefined {
@@ -381,12 +492,20 @@ export function bootstrapFarmslotHome(env: NodeJS.ProcessEnv = process.env): voi
 }
 
 /** Pool ownership follows the selected workspace's installation record. */
-export function workspacePoolDir(ws: Workspace, state: WorkspaceState): string {
-  const configured = process.env.FARMSLOT_POOL_DIR?.trim();
+export function workspacePoolDir(
+  ws: Workspace,
+  state: WorkspaceState,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const configured = env.FARMSLOT_POOL_DIR?.trim();
   return configured ? resolve(configured) : dirname(resolve(ws.farmslotDir, state.pool_file));
 }
 
 /** Validation and registration must read and write the same configured pool. */
-export function workspacePoolFile(ws: Workspace, state: WorkspaceState): string {
-  return join(workspacePoolDir(ws, state), basename(state.pool_file));
+export function workspacePoolFile(
+  ws: Workspace,
+  state: WorkspaceState,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return join(workspacePoolDir(ws, state, env), basename(state.pool_file));
 }

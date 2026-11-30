@@ -477,6 +477,38 @@ export function repairRegisteredProjectLinks(
 const PRESERVED_STAGE = '-preserved';
 
 /**
+ * Write `content` to a private sibling temp file, apply `mode`, then atomically rename over
+ * `target` so restored files never appear with umask-default permissions or truncated bytes.
+ */
+function writeFileAtomic(target: string, content: Buffer, mode: number): void {
+  const perms = mode & 0o7777;
+  const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporary, content, { flag: 'wx', mode: 0o600 });
+    chmodSync(temporary, perms);
+    renameSync(temporary, target);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+/**
+ * Retire a published stage atomically out of the `*-preserved` namespace before removing its
+ * files, so a crash mid-delete cannot leave a partially deleted stage eligible for replay.
+ */
+function retirePreservedStage(stage: string): void {
+  if (!existsSync(stage)) return;
+  const retiring = join(dirname(stage), `.${basename(stage)}.${randomUUID()}.deleting`);
+  try {
+    renameSync(stage, retiring);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  rmSync(retiring, { recursive: true, force: true });
+}
+
+/**
  * Why writing `rel` under `root` would leave `root`: a component that is a link, or a parent that
  * is not a directory. Undefined when the write stays inside.
  */
@@ -506,6 +538,18 @@ function replayInterruptedStages(
         .sort()
         .map((entry) => join(backups, entry))
     : [];
+  if (stages.length === 0) return [];
+  const destStat = lstatIfPresent(dest);
+  if (destStat?.isSymbolicLink()) {
+    throw new AddError(
+      `an interrupted sync left operator files of projects/${name} in ${stages[0]}, but projects/${name} is now a symlink; copy them back by hand, remove ${stages[0]}, then re-add`,
+    );
+  }
+  if (destStat && !destStat.isDirectory()) {
+    throw new AddError(
+      `an interrupted sync left operator files of projects/${name} in ${stages[0]}, but projects/${name} is not a directory; copy them back by hand, remove ${stages[0]}, then re-add`,
+    );
+  }
   for (const stage of stages) {
     const files: string[] = [];
     const walk = (rel: string): void => {
@@ -523,10 +567,12 @@ function replayInterruptedStages(
           `an interrupted sync left operator files of projects/${name} in ${stage}, but projects/${name} now has ${collision}; copy them back by hand, remove ${stage}, then re-add`,
         );
       }
+    }
+    for (const rel of files) {
+      const stagedFile = join(stage, rel);
       const target = join(dest, rel);
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, readFileSync(join(stage, rel)));
-      chmodSync(target, statSync(join(stage, rel)).mode & 0o7777);
+      writeFileAtomic(target, readFileSync(stagedFile), statSync(stagedFile).mode);
     }
     progress.info(
       `restored ${files.length} operator file(s) in projects/${name} from an interrupted sync (${stage})`,
@@ -576,38 +622,58 @@ export function registerProject(
   const keptLearnings =
     keepFarmDirs && lstatSync(join(dest, LEARNINGS_DIR), { throwIfNoEntry: false }) !== undefined;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  // The preserved files are deleted with the rest of the tree below. Keep a copy on disk until
-  // they are restored, so an interrupted sync leaves the operator's bytes in the backups.
-  const staging = join(backups, `${stamp}${PRESERVED_STAGE}`);
+  // The preserved files are deleted with the rest of the tree below. Build a complete copy in a
+  // private temp dir first, and publish it into `*-preserved` atomically only right before the
+  // destructive delete begins so an incomplete stage can never overwrite an intact original.
+  let staging: string | undefined;
   if (keepFarmDirs) {
-    for (const file of preserved) {
-      const to = join(staging, file.rel);
-      mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
-      writeFileSync(to, file.content, { mode: 0o600 });
-      chmodSync(to, file.mode & 0o7777);
+    let stagingTmp: string | undefined;
+    if (preserved.length > 0) {
+      mkdirSync(backups, { recursive: true, mode: 0o700 });
+      stagingTmp = join(backups, `.${stamp}-${randomUUID()}-staging`);
+      mkdirSync(stagingTmp, { mode: 0o700 });
     }
-    // Anything else the replace would overwrite or delete (a local edit, or a file the pack does
-    // not ship) is copied aside first, so a pack sync never loses it outright.
-    const lost = filesPackReplaces(
-      dest,
-      src,
-      (rel) =>
-        rel === 'project.json' ? installedProjectJson(proj, src, ws) : readFileSync(join(src, rel)),
-      new Set(preserved.map((file) => file.rel)),
-    );
-    if (lost.length > 0) {
-      const backup = join(ws.farmslotDir, PACK_SYNC_BACKUPS, name, stamp);
-      for (const rel of lost) {
-        const from = join(dest, rel);
-        const to = join(backup, rel);
-        mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
-        // A link is kept as a link: copying would follow it (a dir, or nothing when it dangles).
-        if (lstatSync(from).isSymbolicLink()) symlinkSync(readlinkSync(from), to);
-        else cpSync(from, to);
+    try {
+      if (stagingTmp) {
+        for (const file of preserved) {
+          const to = join(stagingTmp, file.rel);
+          mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+          writeFileAtomic(to, file.content, file.mode);
+        }
       }
-      progress.info(
-        `backed up ${lost.length} file(s) the pack sync replaced or removed in projects/${name} to ${PACK_SYNC_BACKUPS}/${name}/${stamp}`,
+      // Anything else the replace would overwrite or delete (a local edit, or a file the pack does
+      // not ship) is copied aside first, so a pack sync never loses it outright.
+      const lost = filesPackReplaces(
+        dest,
+        src,
+        (rel) =>
+          rel === 'project.json'
+            ? installedProjectJson(proj, src, ws)
+            : readFileSync(join(src, rel)),
+        new Set(preserved.map((file) => file.rel)),
       );
+      if (lost.length > 0) {
+        const backup = join(ws.farmslotDir, PACK_SYNC_BACKUPS, name, stamp);
+        for (const rel of lost) {
+          const from = join(dest, rel);
+          const to = join(backup, rel);
+          mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+          // A link is kept as a link: copying would follow it (a dir, or nothing when it dangles).
+          if (lstatSync(from).isSymbolicLink()) symlinkSync(readlinkSync(from), to);
+          else cpSync(from, to);
+        }
+        progress.info(
+          `backed up ${lost.length} file(s) the pack sync replaced or removed in projects/${name} to ${PACK_SYNC_BACKUPS}/${name}/${stamp}`,
+        );
+      }
+      if (stagingTmp) {
+        const published = join(backups, `${stamp}-${randomUUID().slice(0, 8)}${PRESERVED_STAGE}`);
+        renameSync(stagingTmp, published);
+        stagingTmp = undefined;
+        staging = published;
+      }
+    } finally {
+      if (stagingTmp) rmSync(stagingTmp, { recursive: true, force: true });
     }
     for (const entry of readdirSync(dest)) {
       if (!FARM_DIRS.includes(entry)) rmSync(join(dest, entry), { recursive: true, force: true });
@@ -638,10 +704,11 @@ export function registerProject(
   for (const file of preserved) {
     const target = join(dest, file.rel);
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, file.content);
-    chmodSync(target, file.mode);
+    writeFileAtomic(target, file.content, file.mode);
   }
-  for (const stage of [staging, ...interrupted]) rmSync(stage, { recursive: true, force: true });
+  for (const stage of [...(staging ? [staging] : []), ...interrupted]) {
+    retirePreservedStage(stage);
+  }
   if (preserved.length > 0) {
     progress.info(`preserved ${preserved.length} operator file(s) in projects/${name}`);
   }

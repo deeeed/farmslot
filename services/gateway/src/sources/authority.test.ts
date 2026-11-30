@@ -928,3 +928,43 @@ test('published writes and reconciliation polls notify source observers', async 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('projectSelectionKey stays stable across lock() and changes immediately on pin or staleness', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'source-selection-key-'));
+  let now = Date.parse('2026-12-01T00:00:00.000Z');
+  const authority = await SourceAuthority.open(config, root, new FixtureSources(root), () => now);
+  try {
+    const beforeReconcile = authority.projectSelectionKey('demo');
+    await authority.reconcile();
+    const resolved = authority.projectSelectionKey('demo');
+    assert.notEqual(resolved, beforeReconcile);
+
+    // Persisting a lock for the already-resolved selection does not churn its selection key.
+    await authority.lock({ project: 'demo' });
+    assert.equal(authority.projectSelectionKey('demo'), resolved);
+
+    // A pin transition changes the selection key immediately.
+    await authority.mutatePin(
+      {
+        sourceId: 'demo',
+        ref: 'main',
+        scope: 'farm',
+        targetId: 'farm',
+        operationId: 'selection-key-pin',
+        expectedDeclarationRevision: 1,
+        expectedPinRevision: 0,
+      },
+      'owner',
+      'branch',
+      () => undefined,
+    );
+    const pinned = authority.projectSelectionKey('demo');
+    assert.notEqual(pinned, resolved);
+
+    // Staleness also changes the selection key immediately without running a poll.
+    now += config.pollIntervalMs * 2 + 1;
+    assert.notEqual(authority.projectSelectionKey('demo'), pinned);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -269,3 +269,102 @@ test('source-bound readiness grades the observed current source and starts no so
   await loadProjectConfigs();
   assert.match(String((await rows())[0][2]), /no loaded config for bound's current source/);
 });
+
+test('source transition invalidates prior readiness immediately and ignores stale overlapping loads', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'fs-gw-transition-'));
+  const previous = process.env.FARMSLOT_PROJECTS_DIR;
+  process.env.FARMSLOT_PROJECTS_DIR = path.join(root, 'projects');
+  t.after(() => {
+    if (previous === undefined) delete process.env.FARMSLOT_PROJECTS_DIR;
+    else process.env.FARMSLOT_PROJECTS_DIR = previous;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const v1Root = path.join(root, 'v1');
+  const v2Root = path.join(root, 'v2');
+  mkdirSync(path.join(v1Root, 'bound'), { recursive: true });
+  mkdirSync(path.join(v2Root, 'bound'), { recursive: true });
+  writeFileSync(
+    path.join(v1Root, 'bound', 'project.json'),
+    JSON.stringify({ name: 'bound', requires: { tools: [{ command: 'git' }] } }),
+  );
+  writeFileSync(
+    path.join(v2Root, 'bound', 'project.json'),
+    JSON.stringify({
+      name: 'bound',
+      requires: { tools: [{ command: 'definitely-missing-tool-manual-000232' }] },
+    }),
+  );
+
+  let currentSelection = 'sel-v1';
+  let currentRoot = v1Root;
+  let nextResolver: ((value: ProjectSourceContext) => void) | undefined;
+  let nextRejecter: ((reason?: unknown) => void) | undefined;
+  let holdNext = false;
+  let failNow = false;
+
+  configureProjectSources(
+    async () => {
+      if (holdNext) {
+        holdNext = false;
+        return new Promise<ProjectSourceContext>((resolve, reject) => {
+          nextResolver = resolve;
+          nextRejecter = reject;
+        });
+      }
+      if (failNow) throw new Error('transition load failed');
+      return boundSources(realpathSync(currentRoot));
+    },
+    () => ['bound'],
+    () => currentSelection,
+  );
+  const rows = async () =>
+    (await readinessSection()).checks.map((check) => [check.label, check.ok, check.detail]);
+
+  // Load v1 (green).
+  await loadProjectConfigs();
+  assert.deepEqual(
+    (await rows()).map((row) => row.slice(0, 2)),
+    [['bound: tool git', true]],
+  );
+
+  // Transition selection to v2 BEFORE v2 has loaded: readiness must immediately stop grading v1.
+  currentSelection = 'sel-v2';
+  currentRoot = v2Root;
+  assert.match(String((await rows())[0][2]), /no loaded config for bound's current source/);
+
+  // Start an overlapping load for v2 while it is still pending, then start and finish a newer
+  // failing load, then resolve the older slow load with v1: the stale completion must NOT publish.
+  holdNext = true;
+  const slowV1 = loadProjectConfigs();
+  const resolveSlowV1 = nextResolver!;
+  assert.ok(resolveSlowV1);
+
+  failNow = true;
+  await loadProjectConfigs();
+  assert.match(String((await rows())[0][2]), /no loaded config for bound's current source/);
+
+  resolveSlowV1(boundSources(realpathSync(v1Root)));
+  await slowV1;
+  assert.match(String((await rows())[0][2]), /no loaded config for bound's current source/);
+
+  // Start a slow load that will later fail, complete a newer v2 load, then reject the older load:
+  // the stale failure must NOT evict v2's observation.
+  holdNext = true;
+  const slowFail = loadProjectConfigs();
+  const rejectSlowFail = nextRejecter!;
+  assert.ok(rejectSlowFail);
+
+  failNow = false;
+  await loadProjectConfigs();
+  assert.deepEqual(
+    (await rows()).map((row) => row.slice(0, 2)),
+    [['bound: tool definitely-missing-tool-manual-000232', false]],
+  );
+
+  rejectSlowFail(new Error('stale failure'));
+  await slowFail;
+  assert.deepEqual(
+    (await rows()).map((row) => row.slice(0, 2)),
+    [['bound: tool definitely-missing-tool-manual-000232', false]],
+  );
+});

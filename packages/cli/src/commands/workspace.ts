@@ -6,6 +6,7 @@ import {
   initWorkspaceState,
   resolveWorkspace,
   withWorkspaceLock,
+  type WorkspaceState,
 } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 
@@ -46,17 +47,21 @@ export function registerWorkspaceCommand(program: Command): void {
         process.exit(1);
       }
 
+      const source: WorkspaceState['source'] =
+        opts.sourceMode === 'local'
+          ? { mode: 'local', path: opts.source }
+          : { mode: 'git', url: opts.source };
       let init;
       try {
-        init = withWorkspaceLock(ws, () =>
-          initWorkspaceState(ws, {
-            source:
-              opts.sourceMode === 'local'
-                ? { mode: 'local', path: opts.source }
-                : { mode: 'git', url: opts.source },
-            binDir: opts.binDir,
-            homeDir: opts.homeDir,
-          }),
+        init = withWorkspaceLock(
+          ws,
+          () =>
+            initWorkspaceState(ws, {
+              source,
+              binDir: opts.binDir,
+              homeDir: opts.homeDir,
+            }),
+          { source },
         );
       } catch (err) {
         output.error(

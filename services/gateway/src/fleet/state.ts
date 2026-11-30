@@ -50,6 +50,7 @@ import {
   normalizeRawSlotSelection,
   normalizeRawStaticReview,
   projectPackRoot,
+  projectSourceSelectionKey,
   type RawPoolJson,
   readJsonFile,
   readSourceRuntimeSettings,
@@ -1436,6 +1437,8 @@ export async function loadPoolConfig(machine: string): Promise<PoolConfig | null
 
 /** The config normalized from one version of a project's project.json and runtime settings. */
 interface CachedProjectConfig {
+  selectionKey: string;
+  generation: number;
   configPath: string;
   document: unknown;
   settings: SourceRuntimeSettings | undefined;
@@ -1443,15 +1446,22 @@ interface CachedProjectConfig {
 }
 /** By project directory. Timers and watchers load every project's config many times a minute. */
 const projectConfigCache = new Map<string, CachedProjectConfig>();
+/** Monotonic per-project load generation so overlapping loads cannot publish or clear out of order. */
+let nextProjectLoadGeneration = 0;
+const latestProjectLoadGeneration = new Map<string, number>();
 
 /**
- * The pack root the last config load resolved for `project`, without source work: readers that
- * only need its files reuse what timers already materialized. Undefined until it loaded, and
- * again once a load of its current source fails.
+ * The pack root the last config load resolved for `project`'s current source selection, without
+ * source work: readers that only need its files reuse what timers already materialized. Undefined
+ * until the current source selection has loaded, whenever the selection transitions, or once a
+ * load of it fails.
  */
 export function observedProjectPackRoot(project: string): string | undefined {
   const cached = projectConfigCache.get(project);
-  return cached && path.dirname(cached.configPath);
+  if (!cached) return undefined;
+  const legacyRoot = path.join(projectsDirectory(), project);
+  if (cached.selectionKey !== projectSourceSelectionKey(project, legacyRoot)) return undefined;
+  return path.dirname(cached.configPath);
 }
 
 /**
@@ -1466,11 +1476,15 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
     const projectsDir = projectsDirectory();
     const dirs = declaredProjectNames() ?? (await readdir(projectsDir));
     for (const dir of dirs) {
+      const legacyRoot = path.join(projectsDir, dir);
+      const selectionKey = projectSourceSelectionKey(dir, legacyRoot);
+      const generation = ++nextProjectLoadGeneration;
+      latestProjectLoadGeneration.set(dir, generation);
+      const isCurrentLoad = (): boolean =>
+        latestProjectLoadGeneration.get(dir) === generation &&
+        projectSourceSelectionKey(dir, legacyRoot) === selectionKey;
       try {
-        const configPath = path.join(
-          await projectPackRoot(dir, path.join(projectsDir, dir)),
-          'project.json',
-        );
+        const configPath = path.join(await projectPackRoot(dir, legacyRoot), 'project.json');
         const document = await readJsonFile(configPath);
         const settings = (await usesRuntimeSettings(dir))
           ? await readSourceRuntimeSettings(dir)
@@ -1482,6 +1496,9 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
           cached.document === document &&
           cached.settings === settings
         ) {
+          if (cached.selectionKey !== selectionKey && isCurrentLoad()) {
+            projectConfigCache.set(dir, { ...cached, selectionKey, generation });
+          }
           projects.push(cached.config);
           continue;
         }
@@ -1660,12 +1677,24 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
             ? { executionTemplates: raw.execution_templates }
             : {}),
         });
-        projectConfigCache.set(dir, { configPath, document, settings, config });
+        if (isCurrentLoad()) {
+          projectConfigCache.set(dir, {
+            selectionKey,
+            generation,
+            configPath,
+            document,
+            settings,
+            config,
+          });
+        }
         projects.push(config);
       } catch (error) {
         // Its last successful load no longer describes the current source: readers of the
-        // observation (observedProjectPackRoot) must not grade an older pack.
-        projectConfigCache.delete(dir);
+        // observation (observedProjectPackRoot) must not grade an older pack. Only the latest
+        // load may clear the cache so a stale failure cannot evict a newer successful load.
+        if (latestProjectLoadGeneration.get(dir) === generation) {
+          projectConfigCache.delete(dir);
+        }
         // Still skipped — one bad project must not take the fleet down — but no
         // longer silently: a project.json that fails to parse would otherwise
         // drop its entire config, including its host_pressure_admission block,

@@ -34,13 +34,45 @@ const context = new AsyncLocalStorage<ProjectSourceContext>();
 const legacy = new AsyncLocalStorage<string | undefined>();
 let projectProvider: ((project: string) => Promise<ProjectSourceContext>) | undefined;
 let projectNames: (() => string[]) | undefined;
+let projectSelection: ((project: string) => string | undefined) | undefined;
+let projectSourceEpoch = 0;
 
 export function configureProjectSources(
   provider: (project: string) => Promise<ProjectSourceContext>,
   names: () => string[],
+  selectionKey?: (project: string) => string | undefined,
 ): void {
+  projectSourceEpoch++;
   projectProvider = provider;
   projectNames = names;
+  projectSelection = selectionKey;
+}
+
+/**
+ * Synchronous identity of the source selection `projectPackRoot(project, legacyRoot)` currently
+ * addresses, without starting any lock, materialization or tree verification. Changes immediately
+ * when source configuration, pins, resolutions or async source context transition.
+ */
+export function projectSourceSelectionKey(project: string, legacyRoot: string): string {
+  if (legacy.getStore()) return `legacy:${legacyRoot}`;
+  const current = context.getStore();
+  if (current) {
+    const pack =
+      current.project === project
+        ? current.pack
+        : current.materialization.lock.packBindings[project];
+    return `context:${current.materialization.lock.digest}:${pack ? `${pack.sourceId}:${pack.entry}` : 'missing'}`;
+  }
+  if (projectProvider) {
+    const key = projectSelection?.(project);
+    return key === undefined
+      ? `provider:${projectSourceEpoch}`
+      : `provider:${projectSourceEpoch}:${key}`;
+  }
+  if (process.env.FARMSLOT_SOURCE_RECEIPT || process.env.FARMSLOT_SOURCE_LOCK_DIGEST) {
+    return `env:${process.env.FARMSLOT_SOURCE_RECEIPT ?? ''}:${process.env.FARMSLOT_SOURCE_LOCK_DIGEST ?? ''}`;
+  }
+  return `legacy:${legacyRoot}`;
 }
 
 export function declaredProjectNames(): string[] | undefined {
