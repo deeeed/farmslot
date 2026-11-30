@@ -165,6 +165,15 @@ def _list_cli_profiles(cli_cmd: list[str]) -> tuple[dict | None, str | None]:
     return parsed, None
 
 
+def _redact_url(raw: str) -> str:
+    """Strip userinfo, query, and fragment before interpolating a URL into diagnostics."""
+    text = raw.strip()
+    if not text:
+        return ""
+    ws_url, _ = _normalize_gateway_url(text)
+    return ws_url
+
+
 def _resolve_transport_target(*, pin: bool) -> tuple[dict | None, str | None]:
     """Resolve and optionally pin the gateway transport target for a batch."""
     cli_cmd = _resolve_cli_cmd()
@@ -190,24 +199,29 @@ def _resolve_transport_target(*, pin: bool) -> tuple[dict | None, str | None]:
             if entry is None:
                 return None, f"Unknown gateway profile '{profile}'"
             profile_url = str(entry.get("url") or "")
+            safe_profile_url = _redact_url(profile_url)
             if explicit_url:
                 ws_url, _ = _gateway_endpoints()
                 if _comparable_gateway_url(profile_url) != _comparable_gateway_url(ws_url):
                     return (
                         None,
-                        f"Selected profile '{profile}' ({profile_url}) does not match FARMSLOT_GATEWAY ({ws_url})",
+                        f"Selected profile '{profile}' ({safe_profile_url}) does not match FARMSLOT_GATEWAY ({ws_url})",
                     )
             return {
                 "transport": "cli",
                 "cli_cmd": cli_cmd,
                 "args": ["--gateway", profile],
-                "url": profile_url or None,
-                "label": f"profile '{profile}' ({profile_url})",
+                "profile": profile,
+                "pinned_url": _comparable_gateway_url(profile_url) if profile_url else None,
+                "url": safe_profile_url or None,
+                "label": f"profile '{profile}' ({safe_profile_url})" if safe_profile_url else f"profile '{profile}'",
             }, None
         return {
             "transport": "cli",
             "cli_cmd": cli_cmd,
             "args": ["--gateway", profile],
+            "profile": profile,
+            "pinned_url": None,
             "url": None,
             "label": f"profile '{profile}'",
         }, None
@@ -218,11 +232,35 @@ def _resolve_transport_target(*, pin: bool) -> tuple[dict | None, str | None]:
             "transport": "cli",
             "cli_cmd": cli_cmd,
             "args": ["--url", ws_url],
+            "profile": None,
+            "pinned_url": _comparable_gateway_url(ws_url),
+            "url": ws_url,
+            "label": ws_url,
+        }, None
+
+    # Honor worker/sandbox GW_URL routing (matching packages/cli/src/gateway-profiles.ts)
+    # before falling back to the active profile.
+    gw_url = os.environ.get("GW_URL", "").strip()
+    if gw_url:
+        ws_url, _ = _normalize_gateway_url(gw_url)
+        return {
+            "transport": "cli",
+            "cli_cmd": cli_cmd,
+            "args": ["--url", ws_url],
+            "profile": None,
+            "pinned_url": _comparable_gateway_url(ws_url),
             "url": ws_url,
             "label": ws_url,
         }, None
 
     if pin:
+        # Let the CLI itself resolve its target (honoring .env.ports / active profile / default),
+        # then pin that exact target (profile + URL, or URL) for the entire batch.
+        ok_status, status_detail, status_data = _probe_cli_status(cli_cmd, [], "default CLI target")
+        if not ok_status:
+            return None, status_detail
+        resolved_raw = str((status_data or {}).get("url") or "")
+        safe_resolved = _redact_url(resolved_raw)
         data, err = _list_cli_profiles(cli_cmd)
         if err:
             return None, err
@@ -231,26 +269,36 @@ def _resolve_transport_target(*, pin: bool) -> tuple[dict | None, str | None]:
             active_name = active.strip()
             entry = next((g for g in data["gateways"] if isinstance(g, dict) and g.get("name") == active_name), None)
             active_url = str(entry.get("url") or "") if entry else ""
-            return {
-                "transport": "cli",
-                "cli_cmd": cli_cmd,
-                "args": ["--gateway", active_name],
-                "url": active_url or None,
-                "label": f"profile '{active_name}' ({active_url})" if active_url else f"profile '{active_name}'",
-            }, None
-        default_ws = "ws://localhost:7777"
+            if active_url and (not resolved_raw or _comparable_gateway_url(active_url) == _comparable_gateway_url(resolved_raw)):
+                safe_active = _redact_url(active_url)
+                return {
+                    "transport": "cli",
+                    "cli_cmd": cli_cmd,
+                    "args": ["--gateway", active_name],
+                    "profile": active_name,
+                    "pinned_url": _comparable_gateway_url(active_url),
+                    "url": safe_active,
+                    "label": f"profile '{active_name}' ({safe_active})",
+                    "preflight_verified": True,
+                }, None
+        pinned_ws = safe_resolved or "ws://localhost:7777"
         return {
             "transport": "cli",
             "cli_cmd": cli_cmd,
-            "args": ["--url", default_ws],
-            "url": default_ws,
-            "label": default_ws,
+            "args": ["--url", pinned_ws],
+            "profile": None,
+            "pinned_url": _comparable_gateway_url(pinned_ws),
+            "url": pinned_ws,
+            "label": pinned_ws,
+            "preflight_verified": True,
         }, None
 
     return {
         "transport": "cli",
         "cli_cmd": cli_cmd,
         "args": [],
+        "profile": None,
+        "pinned_url": None,
         "url": None,
         "label": "active profile",
     }, None
@@ -263,26 +311,54 @@ def _is_local_url(url: str | None) -> bool:
     return host in ("localhost", "127.0.0.1", "::1")
 
 
+def _probe_cli_status(cli_cmd: list[str], target_args: list[str], label: str) -> tuple[bool, str, dict | None]:
+    cmd = [*cli_cmd, "--json", *target_args, "gateway", "status"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=CLI_TIMEOUT_SECONDS, env=os.environ.copy())
+    except OSError as exc:
+        return False, f"gateway preflight failed for {label}: {exc}", None
+    except subprocess.TimeoutExpired:
+        return False, f"gateway preflight timed out for {label}", None
+    if r.returncode != 0:
+        return False, f"gateway preflight failed for {label}: {_cli_error_detail(r)}", None
+    try:
+        parsed = json.loads(r.stdout)
+    except Exception as exc:
+        return False, f"gateway preflight failed for {label}: invalid JSON status output ({exc})", None
+    if isinstance(parsed, dict) and isinstance(parsed.get("data"), dict):
+        parsed = parsed["data"]
+    if not isinstance(parsed, dict) or parsed.get("reachable") is not True or parsed.get("error"):
+        detail = parsed.get("error") if isinstance(parsed, dict) and parsed.get("error") else "gateway status did not confirm reachable=true"
+        return False, f"gateway preflight failed for {label}: {detail}", None
+    return True, label, parsed
+
+
+def _verify_pinned_profile_url(target: dict) -> tuple[bool, str]:
+    profile = target.get("profile")
+    pinned_url = target.get("pinned_url")
+    if not profile or not pinned_url:
+        return True, ""
+    data, err = _list_cli_profiles(target["cli_cmd"])
+    if err:
+        return False, err
+    entry = next((g for g in data["gateways"] if isinstance(g, dict) and g.get("name") == profile), None)
+    if entry is None:
+        return False, f"Pinned gateway profile '{profile}' no longer exists"
+    current_url = str(entry.get("url") or "")
+    if _comparable_gateway_url(current_url) != pinned_url:
+        return (
+            False,
+            f"Pinned gateway profile '{profile}' changed URL from {target.get('url')} to {_redact_url(current_url)}",
+        )
+    return True, ""
+
+
 def preflight_gateway(target: dict) -> tuple[bool, str]:
     if target["transport"] == "cli":
-        cmd = [*target["cli_cmd"], "--json", *target["args"], "gateway", "status"]
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=CLI_TIMEOUT_SECONDS, env=os.environ.copy())
-        except OSError as exc:
-            return False, f"gateway preflight failed for {target['label']}: {exc}"
-        except subprocess.TimeoutExpired:
-            return False, f"gateway preflight timed out for {target['label']}"
-        if r.returncode != 0:
-            return False, f"gateway preflight failed for {target['label']}: {_cli_error_detail(r)}"
-        try:
-            parsed = json.loads(r.stdout)
-            if isinstance(parsed, dict) and isinstance(parsed.get("data"), dict):
-                parsed = parsed["data"]
-            if isinstance(parsed, dict) and (parsed.get("reachable") is False or parsed.get("error")):
-                return False, f"gateway preflight failed for {target['label']}: {parsed.get('error') or 'unreachable'}"
-        except Exception:
-            pass
-        return True, target["label"]
+        if target.get("preflight_verified"):
+            return True, target["label"]
+        ok, detail, _ = _probe_cli_status(target["cli_cmd"], target["args"], target["label"])
+        return ok, detail
 
     health_url = target["health_url"]
     try:
@@ -390,6 +466,10 @@ def resolve_one(
         if err or effective_target is None:
             return False, err or "failed to resolve gateway target"
     if effective_target["transport"] == "cli":
+        if not dry_run:
+            ok_pin, pin_err = _verify_pinned_profile_url(effective_target)
+            if not ok_pin:
+                return False, pin_err
         cmd = [*effective_target["cli_cmd"], "--json", *effective_target["args"], "rpc", "run.resolveDecision", payload]
         env = os.environ.copy()
     else:

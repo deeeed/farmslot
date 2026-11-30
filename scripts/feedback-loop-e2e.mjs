@@ -690,12 +690,17 @@ async function main() {
         FARMSLOT_RETRO_DIGEST_DIR: digestDir,
         FARMSLOT_GATEWAY: gatewayUrl,
         FARMSLOT_GATEWAY_PROFILE: '',
+        FARMSLOT_BULK_RESOLVE_TRANSPORT: '',
+        FARMSLOT_CLI: '',
       },
       { allowFailure: true },
     );
     check(
-      unauth.code !== 0 && !/localhost:7777/.test(unauth.stderr),
-      'unauthenticated closeout fails with real preflight error against authenticated gateway',
+      unauth.code === 2 &&
+        /gateway preflight failed/i.test(unauth.stderr) &&
+        /auth|token|unauthorized|credential|nodes\.list failed/i.test(unauth.stderr) &&
+        !/localhost:7777/.test(unauth.stderr),
+      'unauthenticated closeout fails preflight with exit 2 and auth error against authenticated gateway',
       { code: unauth.code, stderr: unauth.stderr },
     );
     check(
@@ -709,6 +714,8 @@ async function main() {
       FARMSLOT_RETRO_DIGEST_DIR: digestDir,
       FARMSLOT_GATEWAY: gatewayUrl,
       FARMSLOT_GATEWAY_PROFILE: 'proof',
+      FARMSLOT_BULK_RESOLVE_TRANSPORT: '',
+      FARMSLOT_CLI: '',
     };
     const dry = await exec(
       'python3',
