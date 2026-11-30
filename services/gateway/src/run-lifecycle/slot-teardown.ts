@@ -125,17 +125,21 @@ export async function fenceRunSlotCleanup(
   intent?: RunCleanupIntent,
 ): Promise<RunSlotCleanupFence> {
   if (!run.slotId) return { before: null };
-  const before = await readSlotRow(run.slotId);
+  const slotId = run.slotId;
+  const before = await readSlotRow(slotId);
   if (blocker) return { before };
   const token = runCleanupToken(intent, randomUUID());
-  const marked = await markSlotStatusIf(
-    run.slotId,
-    (slot) =>
-      ownsRunSlotCleanup(slot, run.id) &&
-      slot.slot_epoch === before?.slot_epoch &&
-      slot.phase !== SLOT_PHASE_RELEASING &&
-      !slot.handoff_run_id,
-    { ...slotReleasingFenceFields(), cleanup_release_token: token },
+  const { withSlotSnapshotWriteFenceLock } = await import('../review/snapshot-write-fence.js');
+  const marked = await withSlotSnapshotWriteFenceLock(slotId, () =>
+    markSlotStatusIf(
+      slotId,
+      (slot) =>
+        ownsRunSlotCleanup(slot, run.id) &&
+        slot.slot_epoch === before?.slot_epoch &&
+        slot.phase !== SLOT_PHASE_RELEASING &&
+        !slot.handoff_run_id,
+      { ...slotReleasingFenceFields(), cleanup_release_token: token },
+    ),
   );
   if (!marked.applied) throw new Error('Slot ownership changed before cleanup could be fenced');
   return { before, token };

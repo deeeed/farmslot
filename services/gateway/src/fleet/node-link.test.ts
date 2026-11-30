@@ -2770,13 +2770,14 @@ test('writeSnapshotFileThroughNodeLink persists durable node-link fences for sma
     await import('../review/snapshot-write-fence.js');
   const { NODE_LINK_LIMITS } = await import('@farmslot/protocol');
   const { NodeTransportUnavailableError } = await import('./node-rpc.js');
+  const { makeVars } = await import('../runners/test-fixtures.js');
 
-  const vars = {
+  const vars = makeVars({
     slotId: 'slot-nl-snap',
-    host: 'remote-host',
+    host: '127.0.0.1',
     machine,
     remoteRepo: root,
-  } as unknown as Parameters<typeof writeSnapshotFileThroughNodeLink>[0];
+  });
   const fenceKey = snapshotWriteFenceKey(root, 'task', 'artifacts/pipeline-review-loop-1');
   const seenCommandIds: string[] = [];
 
@@ -2829,7 +2830,64 @@ test('writeSnapshotFileThroughNodeLink persists durable node-link fences for sma
   );
   await clearSnapshotWriteFence('slot-nl-snap', fenceKey);
 
-  // 3. If a second chunk fails pre-admission after an earlier chunk mutated, writerStopped is set
+  // 3. Crash after persisting intent.sent = true and before transmitting node.link.command
+  //    (node returns RECEIPT_UNKNOWN): reconcileSlotSnapshotWriteFences confirms absence
+  //    via node.link.release (revoking any grant) and clears the fence cleanly.
+  const { createNodeLinkCommandId } = await import('./node-link.js');
+  const { recordSnapshotWriteFence } = await import('../review/snapshot-write-fence.js');
+  const { createHash } = await import('node:crypto');
+  const unsentCmdId = createNodeLinkCommandId(60_000);
+  const unsentExpiresAt = Date.now() + 60_000;
+  const unsentTarget = { nodeId: machine, resourceId: 'slot-nl-snap' };
+  const unsentAuthority = {
+    requester: { principalId: 'operator', generation: 1 } as const,
+    executor: writerNode.principal,
+    grantId: `snapshot-write:${unsentCmdId}`,
+    approvalId: `framework:${unsentCmdId}`,
+    approval: 'framework' as const,
+  };
+  const unsentIntentDir = path.join(root, 'node-link-intents', encodeURIComponent(machine));
+  await mkdir(unsentIntentDir, { recursive: true });
+  await writeFile(
+    path.join(unsentIntentDir, `${createHash('sha256').update(unsentCmdId).digest('hex')}.json`),
+    JSON.stringify({
+      command: {
+        commandId: unsentCmdId,
+        operation: 'file.write-files',
+        input: {
+          root,
+          relPath: '.',
+          files: [{ path: 'never-sent.txt', content: Buffer.from('x').toString('base64') }],
+        },
+        target: unsentTarget,
+        authority: unsentAuthority,
+        expiresAt: unsentExpiresAt,
+      },
+      grant: {
+        target: unsentTarget,
+        authority: unsentAuthority,
+        expiresAt: unsentExpiresAt,
+        operations: ['file.write-files'],
+        root,
+      },
+      sent: true,
+    }),
+  );
+  await recordSnapshotWriteFence({
+    slotId: 'slot-nl-snap',
+    machine,
+    artifactDir: 'artifacts/pipeline-review-loop-1',
+    key: fenceKey,
+    commandId: unsentCmdId,
+    transport: 'node-link',
+    createdAt: new Date().toISOString(),
+    error: 'crashed after intent.sent = true before transmit',
+  });
+  await reconcileSlotSnapshotWriteFences('slot-nl-snap');
+  // Second call passes cleanly with fence already cleared.
+  await reconcileSlotSnapshotWriteFences('slot-nl-snap');
+
+  // 4. If a second chunk fails pre-admission after an earlier chunk mutated, writerStopped is set
   //    and admitted:false is stripped.
   const writerOrigin = writerNode.agent.handle.bind(writerNode.agent);
   let rangeAuthorizeCalls = 0;

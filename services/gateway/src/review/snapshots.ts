@@ -1,3 +1,5 @@
+import { createHash, randomUUID } from 'node:crypto';
+
 import { GIT_DIFF_COMMAND } from '@farmslot/agent-runtime/scripts/git-diff.cjs';
 import {
   agentRoleWindow,
@@ -17,12 +19,14 @@ import { resolveReviewMode, reviewArtifactDir } from '@farmslot/review-dispatch'
 
 import { getProjectField, loadProjectVars, loadSlotVars } from '../core/config.js';
 import { execOnSlot, type ExecResult, isLocal } from '../core/exec.js';
+import { readSlotRow, SLOT_PHASE_RELEASING, SLOT_RELEASING_SINCE } from '../core/state.js';
 import {
   shellQuote,
   TMUX_FIELD_SEPARATOR,
   tmuxFieldFormat,
   tmuxShellSnippet,
 } from '../core/tmux.js';
+import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { writeSnapshotFileThroughNodeLink } from '../fleet/node-link-slot-write.js';
 import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from '../fleet/node-rpc.js';
@@ -50,6 +54,7 @@ import {
   reconcileSnapshotWriteFenceUnlocked,
   recordSnapshotWriteFence,
   snapshotWriteFenceKey,
+  trackLegacySnapshotCloseout,
   withSlotSnapshotWriteFenceLock,
 } from './snapshot-write-fence.js';
 import {
@@ -533,12 +538,34 @@ export async function captureReviewSnapshot(
       errorCause: captured.errorCause,
     };
   }
-  const remoteWrite = !isLocal(vars.host, vars.machine);
-  const usesDurableNodeLink = remoteWrite && usesNodeLink(vars.machine);
+  const usesDurableNodeLink = usesNodeLink(vars.machine);
+  const remoteWrite = usesDurableNodeLink || !isLocal(vars.host, vars.machine);
   return withSlotSnapshotWriteFenceLock(vars.slotId, async () => {
     await reconcileSnapshotWriteFenceUnlocked(vars.slotId, fenceKey);
+    const slotRow = await readSlotRow(vars.slotId);
+    if (slotRow?.phase === SLOT_PHASE_RELEASING || Boolean(slotRow?.[SLOT_RELEASING_SINCE])) {
+      const releaseErr = new NodeLinkFailure(
+        'STALE_AUTHORITY',
+        'Slot is releasing; refusing snapshot write.',
+        { admitted: false },
+      );
+      return {
+        snapshot: unavailableReviewSnapshot('slot-exec-error', releaseErr.message),
+        artifactPaths: [],
+        errorCause: releaseErr,
+      };
+    }
     let activeNodeLinkCommandId: string | undefined;
     let fenceActive = false;
+    let activeLegacyWrite:
+      | {
+          nodePid?: number;
+          writeKind: 'fs' | 'exec';
+          writeId?: string;
+          expectedRelPath: string;
+          expectedSha256: string;
+        }
+      | undefined;
     const nodeLinkFenceContext = {
       slotId: vars.slotId,
       artifactDir,
@@ -558,12 +585,37 @@ export async function captureReviewSnapshot(
         activeNodeLinkCommandId = undefined;
         return;
       }
+      const legacyNodePid = remoteWrite ? getNode(vars.machine)?.pid : undefined;
+      const expectedSha256 = createHash('sha256').update(content).digest('hex');
       if (large) {
+        activeLegacyWrite = remoteWrite
+          ? {
+              ...(legacyNodePid !== undefined ? { nodePid: legacyNodePid } : {}),
+              writeKind: 'fs',
+              expectedRelPath: relativePath,
+              expectedSha256,
+            }
+          : undefined;
         await writeLargeTextFileOnSlot(vars, relativePath, content);
+        activeLegacyWrite = undefined;
       } else {
+        const writeId = remoteWrite ? randomUUID() : undefined;
+        activeLegacyWrite = remoteWrite
+          ? {
+              ...(legacyNodePid !== undefined ? { nodePid: legacyNodePid } : {}),
+              writeKind: 'exec',
+              ...(writeId ? { writeId } : {}),
+              expectedRelPath: relativePath,
+              expectedSha256,
+            }
+          : undefined;
         await (remoteWrite
-          ? writeTextFileOnSlot(vars, relativePath, content, { noRetry: true })
+          ? writeTextFileOnSlot(vars, relativePath, content, {
+              noRetry: true,
+              ...(writeId ? { writeId } : {}),
+            })
           : writeTextFileOnSlot(vars, relativePath, content));
+        activeLegacyWrite = undefined;
       }
     };
     try {
@@ -639,6 +691,7 @@ export async function captureReviewSnapshot(
           error: errMessage,
         });
       } else {
+        const createdAt = new Date().toISOString();
         await recordSnapshotWriteFence({
           slotId: vars.slotId,
           machine:
@@ -649,9 +702,24 @@ export async function captureReviewSnapshot(
           key: fenceKey,
           ...(err instanceof NodeExecUnconfirmedError ? { commandId: err.requestId } : {}),
           transport: 'legacy-unconfirmed',
-          createdAt: new Date().toISOString(),
+          createdAt,
           error: errMessage,
+          ...(activeLegacyWrite
+            ? {
+                ...(activeLegacyWrite.nodePid !== undefined
+                  ? { nodePid: activeLegacyWrite.nodePid }
+                  : {}),
+                writeKind: activeLegacyWrite.writeKind,
+                ...(activeLegacyWrite.writeId ? { writeId: activeLegacyWrite.writeId } : {}),
+                remoteRepo: vars.remoteRepo,
+                expectedRelPath: activeLegacyWrite.expectedRelPath,
+                expectedSha256: activeLegacyWrite.expectedSha256,
+              }
+            : {}),
         });
+        if (err instanceof NodeExecUnconfirmedError && err.closeout) {
+          trackLegacySnapshotCloseout(vars.slotId, fenceKey, createdAt, err.closeout);
+        }
       }
       return {
         snapshot: unavailableReviewSnapshot('slot-write-unconfirmed', errMessage),

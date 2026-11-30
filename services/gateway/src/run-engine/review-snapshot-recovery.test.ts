@@ -2373,4 +2373,126 @@ test('overlapping stop reconciliation, partial handoff source cleanup, and marke
       err.writerStopped === true,
     'second-batch pre-dispatch refusal must strip admitted:false and mark writerStopped:true',
   );
+
+  // 8. captureReviewSnapshot refuses new writes while slot phase is releasing.
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'releasing',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: null,
+  });
+  try {
+    const releasingVars = await loadSlotVars(slotId);
+    const blocked = await captureReviewSnapshot(releasingVars, path.join(root, 'task'), 1, null, {
+      mode: 'cold',
+    });
+    assert.equal(blocked.snapshot.source, 'unavailable');
+    assert.equal(blocked.snapshot.missingReason, 'slot-exec-error');
+    assert.ok(
+      blocked.errorCause instanceof NodeLinkFailure &&
+        blocked.errorCause.code === 'STALE_AUTHORITY' &&
+        blocked.errorCause.details?.admitted === false,
+      'releasing slot must refuse snapshot writes with pre-admission STALE_AUTHORITY',
+    );
+  } finally {
+    await updateSlotStatus(slotId, {
+      status: 'ready',
+      phase: 'ready',
+      branch: 'feat/snapshot-recovery',
+      current_run_id: null,
+    });
+  }
+
+  // 9. Legacy snapshot-write fences clear via owed closeout promise or verified node-side closeout.
+  const { trackLegacySnapshotCloseout } = await import('../review/snapshot-write-fence.js');
+  const { registerNode, unregisterByWs } = await import('../fleet/machine-registry.js');
+  const { handleNodeResponse } = await import('../fleet/node-rpc.js');
+  const { WebSocket } = await import('ws');
+  const legacyFenceKey = snapshotWriteFenceKey(root, 'task', 'artifacts/pipeline-review-loop-88');
+  let resolveCloseout!: () => void;
+  const closeoutPromise = new Promise<void>((resolve) => {
+    resolveCloseout = resolve;
+  });
+  const legacyCreatedAt = new Date().toISOString();
+  await recordSnapshotWriteFence({
+    slotId,
+    machine: 'legacy-closeout-machine',
+    artifactDir: 'artifacts/pipeline-review-loop-88',
+    key: legacyFenceKey,
+    transport: 'legacy-unconfirmed',
+    createdAt: legacyCreatedAt,
+    error: 'owed closeout pending',
+  });
+  trackLegacySnapshotCloseout(slotId, legacyFenceKey, legacyCreatedAt, closeoutPromise);
+  await assert.rejects(
+    reconcileSlotSnapshotWriteFences(slotId),
+    (err: unknown) => err instanceof NodeExecUnconfirmedError,
+  );
+  resolveCloseout();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  await reconcileSlotSnapshotWriteFences(slotId);
+
+  // Connected legacy node with a new PID clears an in-process fs fence, and ps check gates exec fences.
+  let psRunning = true;
+  const fakeWs = {
+    readyState: WebSocket.OPEN,
+    send: (raw: string) => {
+      const frame = JSON.parse(raw) as { id: string; method: string };
+      if (frame.method === 'node.exec') {
+        const stdout = psRunning
+          ? 'python3 - farmslot-snap-write=write-tag-88\n'
+          : 'node services/node/dist/index.js\n';
+        queueMicrotask(() =>
+          handleNodeResponse(
+            frame.id,
+            true,
+            { exitCode: 0, stdout, stderr: '' },
+            undefined,
+            undefined,
+            fakeWs as unknown as InstanceType<typeof WebSocket>,
+          ),
+        );
+      }
+    },
+  } as unknown as InstanceType<typeof WebSocket>;
+  registerNode('legacy-closeout-machine', 9002, fakeWs);
+  try {
+    await recordSnapshotWriteFence({
+      slotId,
+      machine: 'legacy-closeout-machine',
+      artifactDir: 'artifacts/pipeline-review-loop-88',
+      key: legacyFenceKey,
+      transport: 'legacy-unconfirmed',
+      createdAt: new Date().toISOString(),
+      error: 'lost fs reply before node restart',
+      nodePid: 9001,
+      writeKind: 'fs',
+    });
+    // Node PID changed from 9001 -> 9002, so in-process fs writer exited and fence clears.
+    await reconcileSlotSnapshotWriteFences(slotId);
+
+    await recordSnapshotWriteFence({
+      slotId,
+      machine: 'legacy-closeout-machine',
+      artifactDir: 'artifacts/pipeline-review-loop-88',
+      key: legacyFenceKey,
+      transport: 'legacy-unconfirmed',
+      createdAt: new Date().toISOString(),
+      error: 'lost python3 exec reply',
+      writeKind: 'exec',
+      writeId: 'write-tag-88',
+      remoteRepo: root,
+    });
+    // While ps still sees farmslot-snap-write=write-tag-88, fence remains enforced.
+    await assert.rejects(
+      reconcileSlotSnapshotWriteFences(slotId),
+      (err: unknown) => err instanceof NodeExecUnconfirmedError,
+    );
+    // Once ps confirms the writer exited, reconciliation clears the fence.
+    psRunning = false;
+    await reconcileSlotSnapshotWriteFences(slotId);
+  } finally {
+    unregisterByWs(fakeWs);
+    await clearSnapshotWriteFence(slotId, legacyFenceKey);
+  }
 });

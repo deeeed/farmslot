@@ -572,7 +572,11 @@ async function pruneSettledIntents(
 }
 
 /** A deliberate new domain attempt must settle its predecessor before choosing another key. */
-export async function reconcileNodeLinkIntent(nodeId: string, commandId: string): Promise<void> {
+export async function reconcileNodeLinkIntent(
+  nodeId: string,
+  commandId: string,
+  options?: { confirmAbsentViaRelease?: boolean },
+): Promise<void> {
   const file = path.join(
     farmslotHome(),
     'node-link-intents',
@@ -648,6 +652,23 @@ export async function reconcileNodeLinkIntent(nodeId: string, commandId: string)
       );
     }
     const normalized = normalizeNodeLinkRpcError(error);
+    if (
+      options?.confirmAbsentViaRelease === true &&
+      normalized instanceof NodeLinkFailure &&
+      normalized.code === 'RECEIPT_UNKNOWN'
+    ) {
+      // The enrolled node retains all active/unsettled receipts on disk and never evicts them.
+      // Calling `node.link.release` atomically checks that no unsettled receipt exists and
+      // revokes the execution grant so this command can never execute later (for example after
+      // a gateway crash between persisting `intent.sent = true` and transmitting the command).
+      await sendNodeRequest(node, 'node.link.release', intent.command, {
+        timeout: 5000,
+        requireSameConnection: true,
+      });
+      intent.sent = false;
+      await writeIntent(file, intent);
+      return;
+    }
     if (
       normalized instanceof NodeLinkFailure &&
       (normalized.details?.admitted === false ||

@@ -8,7 +8,7 @@ import {
 
 import { assertCleanupCurrent, trackCleanupCommand } from '../core/cleanup-scope.js';
 import type { SlotVars } from '../core/config.js';
-import { readSlotRow } from '../core/state.js';
+import { readSlotRow, SLOT_PHASE_RELEASING, SLOT_RELEASING_SINCE } from '../core/state.js';
 import {
   recordSnapshotWriteFence,
   type SnapshotWriteFenceRecord,
@@ -25,7 +25,13 @@ const slotFence = (row: Readonly<Record<string, unknown>> | null) =>
     row?.current_run_id ?? null,
     row?.handoff_run_id ?? null,
     row?.cleanup_run_id ?? null,
+    row?.phase ?? null,
+    row?.[SLOT_RELEASING_SINCE] ?? null,
+    row?.cleanup_release_token ?? null,
   ]);
+
+const slotIsReleasing = (row: Readonly<Record<string, unknown>> | null): boolean =>
+  row?.phase === SLOT_PHASE_RELEASING || Boolean(row?.[SLOT_RELEASING_SINCE]);
 
 /**
  * Write a review snapshot artifact on a node-link machine with a durable per-command fence
@@ -77,6 +83,11 @@ export async function writeSnapshotFileThroughNodeLink(
     );
   }
   const row = await readSlotRow(vars.slotId);
+  if (slotIsReleasing(row)) {
+    throw new NodeLinkFailure('STALE_AUTHORITY', 'Slot is releasing; refusing snapshot write.', {
+      admitted: false,
+    });
+  }
   const expected = slotFence(row);
   const epoch = row?.slot_epoch;
   const runId =
@@ -136,9 +147,11 @@ export async function writeSnapshotFileThroughNodeLink(
           },
           assertCurrent: async () => {
             assertCleanupCurrent();
+            const latestRow = await readSlotRow(vars.slotId);
             if (
               getNode(vars.machine) !== node ||
-              slotFence(await readSlotRow(vars.slotId)) !== expected
+              slotIsReleasing(latestRow) ||
+              slotFence(latestRow) !== expected
             ) {
               throw new NodeLinkFailure(
                 'STALE_AUTHORITY',

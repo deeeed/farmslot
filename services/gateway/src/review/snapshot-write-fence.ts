@@ -2,11 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
+import { WebSocket } from 'ws';
+
 import { NodeLinkFailure } from '@farmslot/protocol';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
+import { getNode } from '../fleet/machine-registry.js';
 import { reconcileNodeLinkIntent } from '../fleet/node-link.js';
-import { NodeExecUnconfirmedError } from '../fleet/node-rpc.js';
+import { NodeExecUnconfirmedError, sendNodeRequest } from '../fleet/node-rpc.js';
 
 export interface SnapshotWriteFenceRecord {
   slotId: string;
@@ -17,6 +20,12 @@ export interface SnapshotWriteFenceRecord {
   transport: 'node-link' | 'legacy-unconfirmed';
   createdAt: string;
   error: string;
+  nodePid?: number;
+  writeKind?: 'fs' | 'exec';
+  writeId?: string;
+  remoteRepo?: string;
+  expectedRelPath?: string;
+  expectedSha256?: string;
 }
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -73,8 +82,98 @@ function isSnapshotWriteFenceRecord(value: unknown): value is SnapshotWriteFence
     (record.commandId === undefined || typeof record.commandId === 'string') &&
     (record.transport === 'node-link' || record.transport === 'legacy-unconfirmed') &&
     typeof record.createdAt === 'string' &&
-    typeof record.error === 'string'
+    typeof record.error === 'string' &&
+    (record.nodePid === undefined || typeof record.nodePid === 'number') &&
+    (record.writeKind === undefined || record.writeKind === 'fs' || record.writeKind === 'exec') &&
+    (record.writeId === undefined || typeof record.writeId === 'string') &&
+    (record.remoteRepo === undefined || typeof record.remoteRepo === 'string') &&
+    (record.expectedRelPath === undefined || typeof record.expectedRelPath === 'string') &&
+    (record.expectedSha256 === undefined || typeof record.expectedSha256 === 'string')
   );
+}
+
+/**
+ * When a legacy remote snapshot write failed with an in-process owed closeout promise on
+ * the original socket, clear the persisted fence automatically once that late reply lands.
+ */
+export function trackLegacySnapshotCloseout(
+  slotId: string,
+  key: string,
+  expectedCreatedAt: string,
+  closeout: Promise<void>,
+): void {
+  void closeout.then(
+    () =>
+      withSlotSnapshotWriteFenceLock(slotId, async () => {
+        const file = fenceFilePath(slotId, key);
+        try {
+          const parsed: unknown = JSON.parse(await readFile(file, 'utf8'));
+          if (isSnapshotWriteFenceRecord(parsed) && parsed.createdAt === expectedCreatedAt) {
+            await unlink(file);
+            await syncDirectory(path.dirname(file));
+          }
+        } catch {
+          // Fence already cleared or replaced; ignore.
+        }
+      }).catch(() => undefined),
+    () => undefined,
+  );
+}
+
+async function tryConfirmLegacyFenceCloseout(parsed: SnapshotWriteFenceRecord): Promise<boolean> {
+  const liveNode = getNode(parsed.machine);
+  if (!liveNode || liveNode.ws.readyState !== WebSocket.OPEN) return false;
+  // In-process fs.writeFiles / fs.writeChunk handlers cannot outlive their node process.
+  if (
+    parsed.writeKind === 'fs' &&
+    parsed.nodePid !== undefined &&
+    liveNode.pid !== parsed.nodePid
+  ) {
+    return true;
+  }
+  if (
+    parsed.writeKind === 'fs' &&
+    parsed.remoteRepo &&
+    parsed.expectedRelPath &&
+    parsed.expectedSha256
+  ) {
+    try {
+      const response = (await sendNodeRequest(
+        liveNode,
+        'fs.read',
+        { root: parsed.remoteRepo, relPath: parsed.expectedRelPath },
+        { timeout: 5_000, requireSameConnection: true },
+      )) as { content?: unknown } | null;
+      if (
+        typeof response?.content === 'string' &&
+        sha256(response.content) === parsed.expectedSha256
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  if (parsed.writeKind === 'exec' && parsed.writeId) {
+    try {
+      const result = (await sendNodeRequest(
+        liveNode,
+        'node.exec',
+        { command: 'ps -eo args=', cwd: parsed.remoteRepo ?? '.', timeout: 5_000 },
+        { timeout: 7_000, requireSameConnection: true },
+      )) as { exitCode?: number; stdout?: unknown } | null;
+      if (
+        result?.exitCode === 0 &&
+        typeof result.stdout === 'string' &&
+        !result.stdout.includes(`farmslot-snap-write=${parsed.writeId}`)
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 async function syncDirectory(dirPath: string): Promise<void> {
@@ -132,7 +231,20 @@ async function reconcileFenceFileUnlocked(file: string): Promise<void> {
     );
   }
   if (parsed.transport === 'node-link' && parsed.commandId) {
-    await reconcileNodeLinkIntent(parsed.machine, parsed.commandId);
+    await reconcileNodeLinkIntent(parsed.machine, parsed.commandId, {
+      confirmAbsentViaRelease: true,
+    });
+    try {
+      await unlink(file);
+      await syncDirectory(path.dirname(file));
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+        throw error;
+      }
+    }
+    return;
+  }
+  if (await tryConfirmLegacyFenceCloseout(parsed)) {
     try {
       await unlink(file);
       await syncDirectory(path.dirname(file));
@@ -163,6 +275,22 @@ export async function reconcileSnapshotWriteFenceUnlocked(
   await reconcileFenceFileUnlocked(fenceFilePath(slotId, key));
 }
 
+/** Caller already holds `withSlotSnapshotWriteFenceLock(slotId, ...)`. */
+export async function reconcileSlotSnapshotWriteFencesUnlocked(slotId: string): Promise<void> {
+  const dir = slotFenceDir(slotId);
+  let entries: string[];
+  try {
+    entries = await readdir(dir);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
+    throw error;
+  }
+  for (const entry of entries) {
+    if (!/^[a-f0-9]{64}\.json$/.test(entry)) continue;
+    await reconcileFenceFileUnlocked(path.join(dir, entry));
+  }
+}
+
 /** Require any ambiguous snapshot write to this artifact path to settle before reusing it. */
 export async function reconcileSnapshotWriteFence(slotId: string, key: string): Promise<void> {
   await withSlotSnapshotWriteFenceLock(slotId, () =>
@@ -172,18 +300,7 @@ export async function reconcileSnapshotWriteFence(slotId: string, key: string): 
 
 /** Require every ambiguous snapshot write on this slot to settle before replay or slot release. */
 export async function reconcileSlotSnapshotWriteFences(slotId: string): Promise<void> {
-  await withSlotSnapshotWriteFenceLock(slotId, async () => {
-    const dir = slotFenceDir(slotId);
-    let entries: string[];
-    try {
-      entries = await readdir(dir);
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
-      throw error;
-    }
-    for (const entry of entries) {
-      if (!/^[a-f0-9]{64}\.json$/.test(entry)) continue;
-      await reconcileFenceFileUnlocked(path.join(dir, entry));
-    }
-  });
+  await withSlotSnapshotWriteFenceLock(slotId, () =>
+    reconcileSlotSnapshotWriteFencesUnlocked(slotId),
+  );
 }
