@@ -1,4 +1,6 @@
-// backlog/standing-rerun.ts — a multi-PR item's next enqueue archives the item's own failed runs first.
+// backlog/standing-rerun.ts — archive a backlog item's own failed runs before re-enqueue or after close-shipped.
+
+import type { BacklogItem } from '@farmslot/protocol';
 
 import { runArchive } from '../methods/run/admin.js';
 import { listRuns } from '../runs/store.js';
@@ -33,4 +35,42 @@ export async function archiveFailedRunsBeforeEnqueue(
       `[backlog] ${item.sourceRef}: archived failed run(s) ${onTicket.map((run) => run.id.slice(0, 8)).join(', ')} before its next run`,
     );
   return onTicket.map((run) => run.id);
+}
+
+/**
+ * When an operator closes a backlog item as shipped (typically after landing its PR out of band),
+ * any failed, unarchived runs belonging to that item would otherwise stay pinned in the active
+ * runs list and keep their slots held. Archive those failed runs through the standard archive path
+ * (preserving history and slot-release guards) without failing the close if a guard refuses one.
+ */
+export async function archiveFailedRunsAfterCloseShipped(
+  item: Pick<BacklogItem, 'id' | 'sourceRef' | 'project'>,
+  emit: Emit,
+): Promise<string[]> {
+  const candidates = listRuns({ active: true }).runs.filter(
+    (run) =>
+      run.status === 'failed' &&
+      (run.backlogItemId === item.id ||
+        (Boolean(item.sourceRef) &&
+          run.ticketOrPr === item.sourceRef &&
+          run.project === item.project &&
+          !run.backlogItemId)),
+  );
+  const archived: string[] = [];
+  for (const run of candidates) {
+    try {
+      const result = await runArchive({ runId: run.id }, emit);
+      if (result.ok) archived.push(run.id);
+    } catch (err) {
+      console.warn(
+        `[backlog] ${item.sourceRef ?? item.id}: could not archive superseded failed run ${run.id.slice(0, 8)} after close-shipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  if (archived.length > 0) {
+    console.log(
+      `[backlog] ${item.sourceRef ?? item.id}: archived failed run(s) ${archived.map((id) => id.slice(0, 8)).join(', ')} after close-shipped`,
+    );
+  }
+  return archived;
 }

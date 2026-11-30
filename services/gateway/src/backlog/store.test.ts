@@ -1305,6 +1305,23 @@ test('only a multi-PR item archives its failed runs on enqueue', async (t) => {
   assert.equal(archived(failed), false);
 });
 
+test('backlog.closeShipped archives superseded failed runs of the closed item and leaves done or other items intact', async (t) => {
+  const { backlog, item, earlierNight, ready, archived } = await standingNightFixture(t);
+  const { backlogCloseShipped } = await import('../methods/backlog.js');
+  backlog.mutateBacklogItemForTests(item.id, (current) => {
+    delete current.multiPr;
+  });
+  const failedOurs = earlierNight('failed');
+  const doneOurs = earlierNight('done');
+  const failedOther = earlierNight('failed', 'another-item');
+  ready();
+  const closed = await backlogCloseShipped({ itemId: item.id, prRef: 'deeeed/farmslot#2612' });
+  assert.equal(closed.item.status, 'done');
+  assert.equal(archived(failedOurs), true, 'superseded failed run of the closed item is archived');
+  assert.equal(archived(doneOurs), false, 'done runs stay unarchived');
+  assert.equal(archived(failedOther), false, 'failed runs belonging to another item stay intact');
+});
+
 test('an earlier night of a standing item cannot be replayed into a second live run', async (t) => {
   const { backlog, item, earlierNight } = await standingNightFixture(t);
   const { runReplayStep } = await import('../methods/run/replay-step.js');

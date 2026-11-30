@@ -1119,7 +1119,9 @@ async function routeAuthorizedMethod(
         broadcast({ type: 'event', event, payload, seq: nextEventSeq() });
       });
     case Methods.BACKLOG_CLOSE_SHIPPED:
-      return backlogCloseShipped(p as BacklogCloseShippedParams);
+      return backlogCloseShipped(p as BacklogCloseShippedParams, (event, payload) => {
+        broadcast({ type: 'event', event, payload, seq: nextEventSeq() });
+      });
     case Methods.BACKLOG_REFINE:
       return backlogRefine(p as BacklogRefineParams);
     case Methods.BACKLOG_REFINEMENT_SESSION_GET:
