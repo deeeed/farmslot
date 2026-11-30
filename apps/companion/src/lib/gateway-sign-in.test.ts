@@ -449,6 +449,43 @@ test('sign-in field: Android password sign-in requires the compiled native redir
     { platformOs: 'android', nativeWebSocketRedirectsDisabled: true },
   );
   assert.equal(sockets.length, 2);
+
+  // If Android is identified and NativeModules or getConstants() throws, retain platformOs: 'android'
+  // with nativeWebSocketRedirectsDisabled: false so password sign-in fails closed.
+  const thrownConstantsRuntime = await signIn.resolveCompanionNativeRuntime(async () => ({
+    Platform: { OS: 'android' },
+    NativeModules: {
+      FarmslotWebSocketSecurity: {
+        getConstants: () => {
+          throw new Error('bridge unavailable');
+        },
+      },
+    },
+  }));
+  assert.deepEqual(thrownConstantsRuntime, {
+    platformOs: 'android',
+    nativeWebSocketRedirectsDisabled: false,
+  });
+  await assert.rejects(
+    signIn.exchangeCompanionSignIn(
+      'wss://gateway.example/ws',
+      { password: 'my long password' },
+      thrownConstantsRuntime,
+    ),
+    (error: unknown) => (error as { code?: string }).code === 'AUTH_TRANSPORT_INSECURE',
+  );
+  assert.equal(sockets.length, 2);
+
+  const thrownGetterRuntime = await signIn.resolveCompanionNativeRuntime(async () => ({
+    Platform: { OS: 'android' },
+    get NativeModules(): never {
+      throw new Error('NativeModules access failed');
+    },
+  }));
+  assert.deepEqual(thrownGetterRuntime, {
+    platformOs: 'android',
+    nativeWebSocketRedirectsDisabled: false,
+  });
 });
 
 test('sign-in field: Companion revokes a just-minted grant when follow-up auth.connect verification fails', async (t) => {

@@ -12,6 +12,7 @@ import {
 import { installFakeGateway } from './testing/fake-gateway.js';
 import { initializeDesktopConnection } from './desktop-connection.js';
 import {
+  GATEWAY_PASSWORD_STORAGE_KEY,
   GATEWAY_SESSION_EXPIRY_STORAGE_KEY,
   GATEWAY_SIGNED_OUT_STORAGE_KEY,
   GATEWAY_TOKEN_STORAGE_KEY,
@@ -1968,4 +1969,46 @@ test('delayed cleanup of a failed exchange never discards a newer sign-in attemp
   const storedRaw = fake.store.get(`farmslot.gateway.person-session:${JSON.stringify([url])}`);
   assert.ok(storedRaw, 'sign-in #2 committed session must be persisted in localStorage');
   assert.equal(JSON.parse(storedRaw).session.id, session2Id);
+});
+
+test('hosted connect link with an explicit token never activates a legacy stored password', async (t) => {
+  const fake = installFakeGateway(t);
+  const targetUrl = 'wss://hosted.example/ws';
+  const hostedToken = `fs_${'b'.repeat(32)}_hostedtoken`;
+  // Seed legacy browser storage with a stored password from an earlier session.
+  fake.store.set(GATEWAY_PASSWORD_STORAGE_KEY, 'legacy stored password');
+  const payload = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      token: hostedToken,
+      gateways: [{ url: targetUrl, label: 'Hosted' }],
+    }),
+    'utf8',
+  ).toString('base64url');
+  globalThis.location.hash = `#doctor?connect=${payload}`;
+
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient();
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+
+  const connected = new Promise<void>((resolve) =>
+    client.onConnectionChange((state) => {
+      if (state === 'connected') resolve();
+    }),
+  );
+  client.connect();
+  await connected;
+
+  assert.equal(
+    fake.requests.some((frame) => frame.method === 'auth.session.exchange'),
+    false,
+    'hosted token link must never exchange a legacy stored password',
+  );
+  const authConnect = fake.requests.find((frame) => frame.method === 'auth.connect');
+  assert.ok(authConnect);
+  assert.equal((authConnect.params as { token?: string }).token, hostedToken);
+  assert.equal((authConnect.params as { password?: string }).password, undefined);
 });

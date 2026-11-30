@@ -349,6 +349,7 @@ export interface LocalOwnerBootstrap {
 export interface LocalSetupMarker {
   version: 1;
   principalId: string;
+  ownerGeneration?: number;
   port: number;
   issued: Array<{ id: string; kind: 'cli' | 'node' }>;
   skipLocalNode?: boolean;
@@ -418,7 +419,12 @@ export function readSetupMarker(): LocalSetupMarker | undefined {
     !Array.isArray(value.issued) ||
     ('skipLocalNode' in value &&
       value.skipLocalNode !== undefined &&
-      typeof value.skipLocalNode !== 'boolean')
+      typeof value.skipLocalNode !== 'boolean') ||
+    ('ownerGeneration' in value &&
+      value.ownerGeneration !== undefined &&
+      (typeof value.ownerGeneration !== 'number' ||
+        !Number.isInteger(value.ownerGeneration) ||
+        value.ownerGeneration < 0))
   )
     throw new Error(`Unreadable setup record ${path}. Remove it only after checking credentials.`);
   const issued = value.issued.filter(
@@ -429,9 +435,14 @@ export function readSetupMarker(): LocalSetupMarker | undefined {
       (entry.kind === 'cli' || entry.kind === 'node'),
   );
   const skipLocalNode = 'skipLocalNode' in value && value.skipLocalNode === true;
+  const ownerGeneration =
+    'ownerGeneration' in value && typeof value.ownerGeneration === 'number'
+      ? value.ownerGeneration
+      : undefined;
   return {
     version: 1,
     principalId: value.principalId,
+    ...(ownerGeneration !== undefined ? { ownerGeneration } : {}),
     port: value.port,
     issued,
     ...(skipLocalNode ? { skipLocalNode: true } : {}),
@@ -498,10 +509,29 @@ export async function bootstrapLocalOwner(
           `Principal '${principalId}' exists and is not an admin person. Choose another with --principal.`,
         );
     }
+    if (pending && pending.ownerGeneration !== undefined) {
+      if (!existing) {
+        throw new Error(
+          `Pending setup owner '${principalId}' (generation ${pending.ownerGeneration}) no longer exists. Inspect credentials and remove auth-setup.json before retrying.`,
+        );
+      }
+      const currentGeneration = existing.generation ?? 0;
+      if (currentGeneration !== pending.ownerGeneration) {
+        throw new Error(
+          `Pending setup owner '${principalId}' changed generation (${pending.ownerGeneration} -> ${currentGeneration}). Refusing to update a replacement principal.`,
+        );
+      }
+    }
+    const existingGeneration = existing ? (existing.generation ?? 0) : undefined;
     const marker: LocalSetupMarker = pending
       ? {
           version: 1,
           principalId: pending.principalId,
+          ...(pending.ownerGeneration !== undefined
+            ? { ownerGeneration: pending.ownerGeneration }
+            : existingGeneration !== undefined
+              ? { ownerGeneration: existingGeneration }
+              : {}),
           port: pending.port,
           issued: pending.issued,
           ...(skipLocalNode ? { skipLocalNode: true } : {}),
@@ -509,19 +539,24 @@ export async function bootstrapLocalOwner(
       : {
           version: 1,
           principalId,
+          ...(existingGeneration !== undefined ? { ownerGeneration: existingGeneration } : {}),
           port,
           issued: [],
           ...(skipLocalNode ? { skipLocalNode: true } : {}),
         };
     writeSetupMarker(marker);
+    let ownerGeneration = marker.ownerGeneration;
     if (!existing) {
-      writer.createPrincipal(
+      const created = writer.createPrincipal(
         { type: 'person', displayName: principalId },
         [{ role: 'admin', scope: { kind: 'global' } }],
         principalId,
       );
+      ownerGeneration = created.generation ?? 0;
+      marker.ownerGeneration = ownerGeneration;
+      writeSetupMarker(marker);
     }
-    const passwordRecord = writer.setPersonPassword(principalId, password);
+    const passwordRecord = writer.setPersonPassword(principalId, password, ownerGeneration);
     const credential =
       verifiedLocalProfile(runtime, marker.port, {
         principalId: marker.principalId,

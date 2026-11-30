@@ -132,30 +132,48 @@ export function assertAndroidPasswordSignInSupported(runtime: CompanionNativeRun
   }
 }
 
-async function readCompanionNativeRuntime(): Promise<CompanionNativeRuntime> {
-  let platformOs: string | undefined;
-  let nativeWebSocketRedirectsDisabled = false;
-  try {
-    const rn = (await import('react-native')) as {
-      Platform?: { OS?: string };
-      NativeModules?: {
-        FarmslotWebSocketSecurity?: {
-          redirectsDisabled?: boolean;
-          getConstants?: () => { redirectsDisabled?: boolean };
-        };
-      };
+export interface CompanionReactNativeRuntimeModule {
+  Platform?: { OS?: string };
+  NativeModules?: {
+    FarmslotWebSocketSecurity?: {
+      redirectsDisabled?: boolean;
+      getConstants?: () => { redirectsDisabled?: boolean };
     };
-    platformOs = rn.Platform?.OS;
-    if (platformOs !== 'android') return { platformOs };
-    const securityModule = rn.NativeModules?.FarmslotWebSocketSecurity;
-    nativeWebSocketRedirectsDisabled =
-      securityModule?.redirectsDisabled === true ||
-      securityModule?.getConstants?.()?.redirectsDisabled === true;
-    return { platformOs, nativeWebSocketRedirectsDisabled };
+  };
+}
+
+/**
+ * Resolves the native runtime capability for Android OkHttp redirect protection.
+ * Once Android is identified, any failure reading `NativeModules.FarmslotWebSocketSecurity` or
+ * calling `getConstants()` fails closed by retaining `platformOs: 'android'` with
+ * `nativeWebSocketRedirectsDisabled: false`.
+ */
+export async function resolveCompanionNativeRuntime(
+  loadReactNative: () => Promise<CompanionReactNativeRuntimeModule> = () =>
+    import('react-native') as unknown as Promise<CompanionReactNativeRuntimeModule>,
+): Promise<CompanionNativeRuntime> {
+  let rn: CompanionReactNativeRuntimeModule;
+  try {
+    rn = await loadReactNative();
   } catch {
     // Pure Node unit tests without react-native do not run on Android.
     return {};
   }
+  const platformOs = rn.Platform?.OS;
+  if (platformOs !== 'android') return { platformOs };
+  try {
+    const securityModule = rn.NativeModules?.FarmslotWebSocketSecurity;
+    const nativeWebSocketRedirectsDisabled =
+      securityModule?.redirectsDisabled === true ||
+      securityModule?.getConstants?.()?.redirectsDisabled === true;
+    return { platformOs: 'android', nativeWebSocketRedirectsDisabled };
+  } catch {
+    return { platformOs: 'android', nativeWebSocketRedirectsDisabled: false };
+  }
+}
+
+async function readCompanionNativeRuntime(): Promise<CompanionNativeRuntime> {
+  return resolveCompanionNativeRuntime();
 }
 
 /**

@@ -160,7 +160,7 @@ try {
   claims.push('typed identity helper preserves subsequent TSX dynamic gateway imports');
   const fresh = cli('up', '--port', String(port), '--no-open', '--no-node');
   assert.notEqual(fresh.status, 0);
-  assert.match(fresh.stdout + fresh.stderr, /Sign-in setup requires a terminal/);
+  assert.match(fresh.stdout + fresh.stderr, /Sign-in setup with --json requires a TTY on stderr/);
   assert.equal(existsSync(join(home, 'credentials.json')), false);
   claims.push('fresh noninteractive startup refuses without creating a person credential');
 

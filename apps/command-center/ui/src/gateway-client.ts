@@ -103,6 +103,7 @@ interface BrowserGatewayConnection {
   auth: GatewayAuthCredentials;
   source: 'configured' | 'hosted' | 'stored' | 'implicit';
   explicit?: boolean;
+  explicitPassword?: boolean;
   code?: string;
 }
 
@@ -175,14 +176,22 @@ function resolveBrowserGatewayConnection(): BrowserGatewayConnection {
       auth: { token: connection.token, password: connection.password },
       source: 'configured',
       explicit: connection.pending === true,
+      explicitPassword: connection.pending === true && Boolean(connection.password),
     };
   }
   const env = (import.meta as ImportMetaWithEnv).env ?? {};
   const storedAuth = readStoredGatewayAuth();
   const hosted = parseHostedGatewayConnection(location.hash);
   const signedOut = localStorage.getItem(GATEWAY_SIGNED_OUT_STORAGE_KEY) === 'true';
-  const token = signedOut ? undefined : (hosted.token ?? storedAuth.token);
-  const password = signedOut ? undefined : (hosted.password ?? storedAuth.password);
+  // Keep hosted-link credential provenance strictly separate from legacy browser storage:
+  // an explicit hosted token or pairing code must never activate a stored legacy password.
+  const hasHostedCredential = Boolean(hosted.code || hosted.token || hosted.password);
+  const token = signedOut ? undefined : hasHostedCredential ? hosted.token : storedAuth.token;
+  const password = signedOut
+    ? undefined
+    : hasHostedCredential
+      ? hosted.password
+      : storedAuth.password;
   const storedCandidates = localStorage.getItem(GATEWAY_CANDIDATES_STORAGE_KEY);
   const storedGatewayUrl = localStorage.getItem(GATEWAY_URL_STORAGE_KEY);
   const storedSource = localStorage.getItem(GATEWAY_SOURCE_STORAGE_KEY);
@@ -221,7 +230,8 @@ function resolveBrowserGatewayConnection(): BrowserGatewayConnection {
   return {
     urls,
     source,
-    explicit: Boolean(hosted.code || hosted.token || hosted.password),
+    explicit: hasHostedCredential,
+    explicitPassword: Boolean(hosted.password),
     code: hosted.code,
     auth: {
       ...(token ? { token } : {}),
@@ -527,7 +537,9 @@ export class GatewayClient {
     const initialAuth = auth ?? resolved.auth;
     this.source = url ? 'configured' : resolved.source;
     this.explicitSignIn = Boolean(auth) || resolved.explicit === true;
-    const initialPassword = this.explicitSignIn ? initialAuth.password : undefined;
+    const explicitPassword = auth ? Boolean(auth.password) : resolved.explicitPassword === true;
+    const initialPassword =
+      explicitPassword && !initialAuth.token ? initialAuth.password : undefined;
     this.auth = initialAuth.token ? { token: initialAuth.token } : {};
     if (initialPassword) {
       const reading = readSignInSecret(initialPassword);

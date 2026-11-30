@@ -956,3 +956,89 @@ test('first local setup writes prompt intro to stderr so piped --json stdout sta
   assert.equal(stdoutText, '');
   assert.match(stderrText, /Set the password you will use to sign in/);
 });
+
+test('interrupted setup stays bound to the original owner generation and refuses replacement principals', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-generation-bind-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+
+  const runtime = new CredentialStoreRuntime();
+  const writer = new CredentialStoreWriter(runtime, true);
+  // Seed a surviving admin so 'alice' can be retired and legitimately reused at generation 1.
+  writer.createPrincipal(
+    { type: 'person', displayName: 'backup-admin' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'backup-admin',
+  );
+  writer.issueCredential('backup-admin', 'backup-admin-key');
+  const original = writer.createPrincipal(
+    { type: 'person', displayName: 'alice' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'alice',
+  );
+  assert.equal(original.generation ?? 0, 0);
+  writer.retirePrincipals(['alice']);
+  const replacement = writer.createPrincipal(
+    { type: 'person', displayName: 'alice-replacement' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'alice',
+    { reuseRetiredId: true },
+  );
+  assert.equal(replacement.generation, 1);
+
+  // Pending setup marker bound to original ownerGeneration 0 must refuse generation 1 replacement.
+  writeFileSync(
+    join(home, 'auth-setup.json'),
+    JSON.stringify({
+      version: 1,
+      principalId: 'alice',
+      ownerGeneration: 0,
+      port: 8801,
+      issued: [],
+      skipLocalNode: true,
+    }),
+    { mode: 0o600 },
+  );
+  assert.equal(readSetupMarker()?.ownerGeneration, 0);
+
+  await assert.rejects(
+    bootstrapLocalOwner(8801, 'alice', 'new owner password'),
+    /changed generation \(0 -> 1\)/i,
+  );
+  const after = loadCredentialStore(join(home, 'credentials.json'));
+  assert.equal(after.personPasswords?.length ?? 0, 0);
+  assert.equal(loadProfiles().gateways.local, undefined);
+});
+
+test('ensureLocalCredential in --json mode refuses with stderr-TTY message when stderr is non-TTY', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const stdinTty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+  const stdoutTty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+  const stderrTty = Object.getOwnPropertyDescriptor(process.stderr, 'isTTY');
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-json-refusal-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    if (stdinTty) Object.defineProperty(process.stdin, 'isTTY', stdinTty);
+    else Reflect.deleteProperty(process.stdin, 'isTTY');
+    if (stdoutTty) Object.defineProperty(process.stdout, 'isTTY', stdoutTty);
+    else Reflect.deleteProperty(process.stdout, 'isTTY');
+    if (stderrTty) Object.defineProperty(process.stderr, 'isTTY', stderrTty);
+    else Reflect.deleteProperty(process.stderr, 'isTTY');
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: false });
+  Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: false });
+  Object.defineProperty(process.stderr, 'isTTY', { configurable: true, value: false });
+
+  await assert.rejects(
+    ensureLocalCredential(8801, async () => 'should not be called', { json: true }),
+    /Sign-in setup with --json requires a TTY on stderr/,
+  );
+});

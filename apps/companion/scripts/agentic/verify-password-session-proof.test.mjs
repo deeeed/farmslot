@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -12,6 +12,7 @@ import {
   containsDecodedSecret,
   inspectCompanionStorageForPassword,
   readPasswordFixture,
+  resolveFixturePathFromInvocation,
   waitForPasswordSessionSnapshot,
 } from './verify-password-session-proof.mjs';
 
@@ -176,6 +177,22 @@ test('password fixture reader supports plain text and JSON fixtures while reject
   const emptyFixture = join(dir, 'empty.txt');
   writeFileSync(emptyFixture, '\n', 'utf8');
   assert.throws(() => readPasswordFixture(emptyFixture), /empty password/);
+
+  // Fixture paths with spaces and quotes are read verbatim from recipe-invocation.json without shell splitting.
+  const spacedDir = join(dir, "dir with spaces and 'quotes'");
+  mkdirSync(spacedDir, { recursive: true });
+  const spacedFixture = join(spacedDir, 'owner fixture.json');
+  writeFileSync(spacedFixture, JSON.stringify({ password: 'space path password' }), 'utf8');
+  const artifactsDir = join(dir, 'artifacts');
+  mkdirSync(artifactsDir, { recursive: true });
+  writeFileSync(
+    join(artifactsDir, 'recipe-invocation.json'),
+    JSON.stringify({ version: 1, params: { gateway_port: 7890, fixture_path: spacedFixture } }),
+    'utf8',
+  );
+  const resolvedPath = resolveFixturePathFromInvocation(artifactsDir);
+  assert.equal(resolvedPath, spacedFixture);
+  assert.deepEqual(readPasswordFixture(resolvedPath), { password: 'space path password' });
 });
 
 test('relaunch verification polls until the app reconnects and fails cleanly on timeout', async () => {
@@ -248,6 +265,22 @@ test('password-sign-in recipe uses only non-secret fixture reference params and 
   assert.equal(recipe.workflow.nodes['profile-password'].action, 'command');
   assert.ok(recipe.workflow.nodes['record-prior-session']);
   assert.ok(recipe.workflow.nodes['relaunch-app-ready']);
+  // Never interpolate fixture_path into shell commands (paths with spaces/quotes must stay literal JSON data).
+  for (const [nodeId, node] of Object.entries(recipe.workflow.nodes)) {
+    if (node.action === 'command') {
+      assert.equal(
+        String(node.cmd).includes('{{params.fixture_path}}'),
+        false,
+        `Node '${nodeId}' must not shell-interpolate fixture_path`,
+      );
+    }
+  }
+  assert.match(recipe.workflow.nodes['profile-password'].cmd, /--fixture-from-invocation/);
+  assert.match(recipe.workflow.nodes['capture-session-identity'].cmd, /--fixture-from-invocation/);
+  assert.match(
+    recipe.workflow.nodes['reconnected-after-relaunch'].cmd,
+    /--fixture-from-invocation/,
+  );
 
   const probeSource = readFileSync(
     new URL('./probes/password-session-identity.js', import.meta.url),

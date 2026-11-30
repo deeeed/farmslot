@@ -90,6 +90,23 @@ export function inspectCompanionStorageForPassword(
   return { passwordPersisted, storageRedactionVerified };
 }
 
+export function resolveFixturePathFromInvocation(
+  artifactsDir = process.env.RECIPE_ARTIFACTS_DIR ?? process.env.FARMSLOT_RECIPE_ARTIFACTS_DIR,
+) {
+  if (!artifactsDir) {
+    throw new Error(
+      'Cannot resolve fixture_path from recipe invocation: RECIPE_ARTIFACTS_DIR is not set.',
+    );
+  }
+  const invocationPath = resolve(artifactsDir, 'recipe-invocation.json');
+  const invocation = JSON.parse(readFileSync(invocationPath, 'utf8'));
+  const fixturePath = invocation?.params?.fixture_path;
+  if (typeof fixturePath !== 'string' || !fixturePath.trim()) {
+    throw new Error(`Recipe invocation ${invocationPath} does not contain a valid fixture_path.`);
+  }
+  return fixturePath;
+}
+
 export function readPasswordFixture(fixturePath) {
   const raw = readFileSync(resolve(fixturePath), 'utf8');
   const trimmed = raw.trim();
@@ -321,6 +338,7 @@ function parseCliArgs(argv) {
   let statePath;
   let principal;
   let fixturePath;
+  let fixtureFromInvocation = false;
   let testId;
   let timeoutMs;
   for (let i = 1; i < argv.length; i += 1) {
@@ -328,8 +346,12 @@ function parseCliArgs(argv) {
     else if (argv[i] === '--state') statePath = argv[++i];
     else if (argv[i] === '--principal') principal = argv[++i];
     else if (argv[i] === '--fixture') fixturePath = argv[++i];
+    else if (argv[i] === '--fixture-from-invocation') fixtureFromInvocation = true;
     else if (argv[i] === '--test-id') testId = argv[++i];
     else if (argv[i] === '--timeout-ms') timeoutMs = Number(argv[++i]);
+  }
+  if (fixtureFromInvocation && !fixturePath) {
+    fixturePath = resolveFixturePathFromInvocation();
   }
   if (mode === 'baseline' && statePath) {
     return { mode, statePath, timeoutMs };
@@ -341,7 +363,7 @@ function parseCliArgs(argv) {
     return { mode, port, statePath, principal, fixturePath, timeoutMs };
   }
   throw new Error(
-    'Usage: node scripts/agentic/verify-password-session-proof.mjs <baseline|fill-secret|capture|verify> [--port <port>] [--fixture <file>] [--state <file>] [--principal <id>] [--timeout-ms <ms>]',
+    'Usage: node scripts/agentic/verify-password-session-proof.mjs <baseline|fill-secret|capture|verify> [--port <port>] [--fixture <file> | --fixture-from-invocation] [--state <file>] [--principal <id>] [--timeout-ms <ms>]',
   );
 }
 
