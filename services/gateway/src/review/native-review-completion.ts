@@ -80,6 +80,7 @@ export async function continueNativeReviewCompletion(
       context.runId !== runId ||
       context.slotId !== run.slotId ||
       context.nativeSession.releasedAt ||
+      context.nativeSession.stopUnconfirmedAt ||
       context.taskFile !== input.context.taskFile ||
       context.nativeSession.sessionId !== input.context.nativeSession?.sessionId ||
       context.nativeSession.leaseId !== input.context.nativeSession?.leaseId ||

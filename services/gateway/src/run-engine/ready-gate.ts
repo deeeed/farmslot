@@ -67,7 +67,10 @@ import {
   reReviewMode,
   type ReviewResult,
 } from '../review/orchestrator.js';
-import { reconcileUnconfirmedReviewStops } from '../review/reconcile-unconfirmed-stops.js';
+import {
+  reconcileUnconfirmedReviewStops,
+  reconcileUnconfirmedReviewStopsForPublicationGate,
+} from '../review/reconcile-unconfirmed-stops.js';
 import {
   assertReviewRoundAvailable,
   reviewNoVerdictCapReason,
@@ -547,7 +550,7 @@ export function reconcileReviewLaunchRejectionForCurrentHead(
   return undefined;
 }
 
-export { reconcileUnconfirmedReviewStops };
+export { reconcileUnconfirmedReviewStops, reconcileUnconfirmedReviewStopsForPublicationGate };
 
 export async function executePublishGateReviewPlan(
   runId: string,
@@ -571,7 +574,7 @@ export async function executePublishGateReviewPlan(
   const automaticLaunch = dependencies.automaticLaunch ?? source !== 'human-gate';
   for (const planStep of boundedPlan) {
     try {
-      await reconcileUnconfirmedReviewStops(runId);
+      await reconcileUnconfirmedReviewStopsForPublicationGate(runId);
       const reconciledSnapshot = getRun(runId)!;
       await assertReviewRoundAvailable(reconciledSnapshot);
       // Only an operator request launches past the no-verdict cap.

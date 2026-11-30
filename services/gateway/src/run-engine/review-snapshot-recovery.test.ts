@@ -1507,4 +1507,143 @@ test('persisted stopUnconfirmedAt blocks later-step replay, enforces stop confir
     true,
     'classifier must recognize pre-dispatch offline refusal through copyTaskFilesToSlot cause',
   );
+
+  // 4. reconcileUnconfirmedReviewStops propagates typed stop uncertainty for run-engine holds,
+  //    while reconcileUnconfirmedReviewStopsForPublicationGate translates it for the gate UI,
+  //    continueNativeReviewCompletion refuses contexts with stopUnconfirmedAt, and
+  //    execReadOnlyReviewProbe retries and classifies transient RESULT_EXPIRED.
+  const { reconcileUnconfirmedReviewStops, reconcileUnconfirmedReviewStopsForPublicationGate } =
+    await import('../review/reconcile-unconfirmed-stops.js');
+  const { continueNativeReviewCompletion } = await import('../review/native-review-completion.js');
+  const { findUncertainReviewerOperation } = await import('../review/terminal-result.js');
+  const { execReadOnlyReviewProbe } = await import('../review/snapshots.js');
+  const { GatewayMethodError } = await import('../core/method-error.js');
+  const { PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES } = await import('@farmslot/protocol');
+
+  const stopRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-905',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const stopCtx = {
+    id: 'review:stop-typed',
+    role: 'review' as const,
+    label: 'Review',
+    status: 'working' as const,
+    runId: stopRun.id,
+    slotId: 'snapshot-slot',
+    taskFile,
+    runner: 'codex',
+    runnerSessionId: 'sess-stop-typed',
+    reviewResultFile: path.join(root, 'review-result.json'),
+    startedAt: new Date().toISOString(),
+    nativeSession: {
+      sessionId: 'sess-stop-typed',
+      leaseId: 'lease-stop-typed',
+      commandId: 'cmd-stop-typed',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      generation: 'gen-stop-typed',
+      launchRequestedAt: new Date().toISOString(),
+      stopUnconfirmedAt: new Date().toISOString(),
+    },
+  };
+  store.updateRun(stopRun.id, {
+    status: 'reviewing',
+    slotId: 'snapshot-slot',
+    taskFile,
+    agentContexts: [stopCtx],
+  });
+
+  const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
+  cancelReviewerCalls = [];
+  cancelReviewerError = new Error('host unreachable during startup reconciliation');
+  await assert.rejects(
+    reconcileUnconfirmedReviewStops(stopRun.id),
+    (err: unknown) => {
+      const uncertain = findUncertainReviewerOperation(err);
+      return (
+        uncertain instanceof NativeWorkerOperationUncertainError &&
+        uncertain.operation === 'stop' &&
+        uncertain.contextId === stopCtx.id &&
+        uncertain.leaseId === stopCtx.nativeSession.leaseId
+      );
+    },
+    'reconcileUnconfirmedReviewStops must propagate typed stop uncertainty with context and lease',
+  );
+  await assert.rejects(
+    reconcileUnconfirmedReviewStopsForPublicationGate(stopRun.id),
+    (err: unknown) =>
+      err instanceof GatewayMethodError &&
+      err.code === PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.launchRejected,
+    'publication-gate wrapper must translate stop uncertainty into launch rejection',
+  );
+  const probeVars = await loadSlotVars('snapshot-slot');
+  await assert.rejects(
+    continueNativeReviewCompletion({
+      runId: stopRun.id,
+      vars: probeVars,
+      context: stopCtx,
+      snapshot: {
+        session: {
+          id: stopCtx.nativeSession.sessionId,
+          generation: stopCtx.nativeSession.generation,
+          hostPid: 12345,
+          workerLeaseId: stopCtx.nativeSession.leaseId,
+          executionNodeId: stopCtx.nativeSession.executionNodeId,
+          ownerPrincipalId: stopCtx.nativeSession.ownerPrincipalId,
+          accountContextId: 'acct-1',
+          nativeSessionId: 'native-sess-1',
+          executable: 'codex',
+          version: '1.0.0',
+          mode: 'default',
+          accountMode: 'native',
+          capabilities: {
+            modes: ['default'],
+            streaming: true,
+            tools: true,
+            approvals: true,
+            questions: false,
+            interrupt: true,
+            resume: true,
+          },
+          state: 'idle',
+          runner: 'codex',
+          model: 'gpt-6.1-sol',
+          cwd: root,
+        },
+        commands: [],
+        events: [],
+        pendingRequests: [],
+        cursor: 0,
+        hasMore: false,
+      },
+      probe: { ok: false, code: 'missing', message: 'missing' },
+      assertCurrent: () => undefined,
+    }),
+    /ownership changed/,
+    'continueNativeReviewCompletion must refuse any reviewer context carrying stopUnconfirmedAt',
+  );
+  cancelReviewerError = null;
+
+  let probeCalls = 0;
+  await assert.rejects(
+    execReadOnlyReviewProbe(
+      probeVars,
+      'git rev-parse HEAD && git status --porcelain=v1 -z --untracked-files=all',
+      { timeout: 10_000 },
+      async () => {
+        probeCalls += 1;
+        throw new NodeLinkFailure('RESULT_EXPIRED', 'Output window expired');
+      },
+    ),
+    (err: unknown) => isRecoverableReviewInfrastructureError(err),
+    'execReadOnlyReviewProbe must wrap unrecovered RESULT_EXPIRED as recoverable infrastructure error',
+  );
+  assert.equal(probeCalls, 2, 'execReadOnlyReviewProbe must retry transient RESULT_EXPIRED once');
 });

@@ -142,6 +142,7 @@ import {
   captureReviewDeltaSnapshot,
   captureReviewSnapshot,
   durationBetween,
+  execReadOnlyReviewProbe,
   preferredRemoteReviewBaseRef,
   readPersistedReviewSnapshot,
   removeSlotFiles,
@@ -248,12 +249,17 @@ async function runOwnedNativeReviewAgent(input: NativeReviewInput): Promise<Revi
       throw error;
     // The farm failed before this retained reviewer accepted its initial command.
     // Its replacement keeps this failed launch's receipt and bounded failure count.
+    // Keep stopUnconfirmedAt persisted until this fallback settlement is durable.
     await settleReviewRoundNoVerdict(
       input.runId,
       error.roundId,
       error.refusal.message,
       'infrastructure-fallback',
     );
+    const fallbackCtx = getRun(input.runId)?.agentContexts?.find((c) => c.id === error.contextId);
+    if (fallbackCtx?.nativeSession?.stopUnconfirmedAt) {
+      await clearNativeWorkerStopUnconfirmed(input.runId, fallbackCtx);
+    }
     return runNativeReviewAttempt(input, error);
   }
 }
@@ -404,10 +410,11 @@ async function runNativeReviewAttempt(
   // artifact-only runs commit their work locally and keep this gate.
   const uncommittedWork = shouldApplyArtifactOnlyTaskPolicy(original);
   if (!recovering && lastReviewedHeadSha && !uncommittedWork) {
-    const tree = await execOnSlot(
+    const tree = await execReadOnlyReviewProbe(
       vars,
       'git rev-parse HEAD && git status --porcelain=v1 -z --untracked-files=all',
       { timeout: 10_000 },
+      execOnSlot,
     );
     if (tree.exitCode !== 0)
       throw new Error('Re-review preflight failed: could not read HEAD and worktree status.');
@@ -1333,15 +1340,6 @@ async function runNativeReviewAttempt(
           await cancelNativeWorkerContext(runId, context!, { keepStopUnconfirmedMarker: true });
         });
         stopConfirmed = true;
-        if (failure instanceof NativeReviewResumeFailure) {
-          // Resume fallback continues under the same round receipt (no round settlement here),
-          // so clear the stop intent as soon as host cancellation is confirmed.
-          await withNativeReviewMutation(async () => {
-            admit();
-            await clearNativeWorkerStopUnconfirmed(runId, context!);
-          });
-          stopIntentPersisted = false;
-        }
       } catch (stopError) {
         stopped = false;
         primaryFailure = new AggregateError(

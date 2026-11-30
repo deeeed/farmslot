@@ -123,6 +123,31 @@ export function parseReviewSnapshotArtifact(raw: string): ReviewDiffSnapshot | n
   }
 }
 
+/**
+ * Run a read-only git/worktree probe with the same single transient retry and structured
+ * `ReviewSnapshotUnavailableError('slot-exec-error')` classification used by diff snapshot
+ * reads, without broadening retry eligibility for mutating slot commands.
+ */
+export async function execReadOnlyReviewProbe(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  command: string,
+  options?: Parameters<typeof execOnSlot>[2],
+  exec: typeof execOnSlot = execOnSlot,
+): Promise<ExecResult> {
+  try {
+    return await withRetryableSnapshotExec(exec)(vars, command, options);
+  } catch (error) {
+    if (error instanceof NodeTransportUnavailableError || error instanceof NodeLinkFailure) {
+      throw new ReviewSnapshotUnavailableError(
+        'slot-exec-error',
+        error.message || 'Read-only review preflight probe failed due to slot transport error',
+        error,
+      );
+    }
+    throw error;
+  }
+}
+
 export async function readPersistedReviewSnapshot(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   taskDir: string,

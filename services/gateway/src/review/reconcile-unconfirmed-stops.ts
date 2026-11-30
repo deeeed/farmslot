@@ -3,6 +3,7 @@ import { PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES } from '@farmslot/protocol';
 import { markAgentContextStatus } from '../agents/contexts.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { clearNativeWorkerStopUnconfirmed } from '../runners/native/stop-unconfirmed.js';
+import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 import { getRun } from '../runs/store.js';
 
 import { reviewContextRoundId, settleReviewRoundNoVerdict } from './review-round-budget.js';
@@ -12,6 +13,11 @@ import { reviewContextRoundId, settleReviewRoundNoVerdict } from './review-round
  * gate continuations, or launching a new review. Keeps `stopUnconfirmedAt` durably persisted
  * until BOTH host cancellation and review-round settlement are recorded so a crash between
  * them converges on the next attempt.
+ *
+ * Propagates a typed `NativeWorkerOperationUncertainError('stop', ...)` with the exact
+ * context and lease so run-engine recovery holds the run in `review-failed` instead of
+ * running generic step failure cleanup. Publication-gate entry points translate this via
+ * `reconcileUnconfirmedReviewStopsForPublicationGate`.
  */
 export async function reconcileUnconfirmedReviewStops(
   runId: string,
@@ -37,13 +43,11 @@ export async function reconcileUnconfirmedReviewStops(
       });
     } catch (stopError) {
       const detail = stopError instanceof Error ? stopError.message : String(stopError);
-      throw new GatewayMethodError(
-        PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.launchRejected,
+      throw new NativeWorkerOperationUncertainError(
+        'stop',
         `Cannot start another review while prior reviewer ${ctx.id} stop is unconfirmed: ${detail}`,
-        {
-          userAction:
-            'Restore the node connection and retry once the prior reviewer stop is confirmed.',
-        },
+        stopError,
+        { contextId: ctx.id, leaseId: ctx.nativeSession?.leaseId },
       );
     }
     const roundId = reviewContextRoundId(ctx);
@@ -58,5 +62,30 @@ export async function reconcileUnconfirmedReviewStops(
       await markAgentContextStatus(runId, 'review', 'failed', { id: ctx.id });
     }
     await clearNativeWorkerStopUnconfirmed(runId, ctx);
+  }
+}
+
+/**
+ * Publication-gate boundary wrapper: translates unconfirmed reviewer stop failures into a
+ * structured publication review launch rejection so gate UI shows an actionable retry banner.
+ */
+export async function reconcileUnconfirmedReviewStopsForPublicationGate(
+  runId: string,
+  options: { machineTransitionHeld?: boolean } = {},
+): Promise<void> {
+  try {
+    await reconcileUnconfirmedReviewStops(runId, options);
+  } catch (error) {
+    if (error instanceof NativeWorkerOperationUncertainError && error.operation === 'stop') {
+      throw new GatewayMethodError(
+        PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.launchRejected,
+        error.message,
+        {
+          userAction:
+            'Restore the node connection and retry once the prior reviewer stop is confirmed.',
+        },
+      );
+    }
+    throw error;
   }
 }

@@ -661,8 +661,32 @@ export async function recoverInflightPublicationReviews(
     if (!run) return { recoveredIds: [], terminalErrors: [] };
     reviews = run.engineState?.publishGate?.reviews ?? [];
   }
-  const candidates = (run.agentContexts ?? []).filter((ctx) =>
-    reviewerContextNeedsRecovery(ctx, reviews, { includeFailed: true, includeBlocked: true }),
+  // Reconcile any review contexts with persisted stop intent BEFORE ingesting or resuming them
+  // so startup recovery never sends more input to a reviewer that was being stopped.
+  const hasStopUnconfirmed = (run.agentContexts ?? []).some(
+    (ctx) =>
+      ctx.role === 'review' &&
+      Boolean(ctx.nativeSession?.stopUnconfirmedAt) &&
+      !ctx.nativeSession?.releasedAt,
+  );
+  if (hasStopUnconfirmed) {
+    try {
+      const { reconcileUnconfirmedReviewStops } =
+        await import('../review/reconcile-unconfirmed-stops.js');
+      await reconcileUnconfirmedReviewStops(runId);
+    } catch (stopErr) {
+      console.warn(
+        `[run-engine] run ${runId.slice(0, 8)} — skipping recovery of reviewer with unconfirmed stop: ${(stopErr as Error).message}`,
+      );
+    }
+    run = getRun(runId);
+    if (!run) return { recoveredIds: [], terminalErrors: [] };
+    reviews = run.engineState?.publishGate?.reviews ?? [];
+  }
+  const candidates = (run.agentContexts ?? []).filter(
+    (ctx) =>
+      !ctx.nativeSession?.stopUnconfirmedAt &&
+      reviewerContextNeedsRecovery(ctx, reviews, { includeFailed: true, includeBlocked: true }),
   );
   if (candidates.length === 0) return { recoveredIds: [], terminalErrors: [] };
   const vars = await (options.readers?.slot ?? loadSlotVars)(slotId);
