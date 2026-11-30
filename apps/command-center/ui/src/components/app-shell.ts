@@ -254,6 +254,9 @@ export class FarmApp extends LitElement {
   @state() private summary: FleetSummary | null = null;
   @state() private fleetSlots: SlotStatus[] = [];
   @state() private connection: ConnectionState = 'disconnected';
+  get gatewayUrl(): string {
+    return gateway.gatewayUrl;
+  }
   @state() private hydrated = false;
   @state() private githubQuota: GitHubRateLimitPayload | null = null;
   @state() private updateStatus: GatewayUpdateStatus | null = null;
@@ -1999,7 +2002,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
     const gatewayError = gateway.authError;
     const authError = visibleSignInError({
       attempted: this.authAttempted,
-      presentedCredential: gateway.authCredentialKind !== 'none',
+      presentedCredential: gateway.presentedSignInProof,
       localError: this.authSaveError,
       gatewayError,
     });

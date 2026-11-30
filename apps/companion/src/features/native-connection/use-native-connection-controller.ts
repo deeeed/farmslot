@@ -152,6 +152,10 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
               }),
             { profile },
           );
+          if (alive.current) {
+            setUsername('');
+            setUsernameShown(false);
+          }
           await connection.setActiveProfile(profile.id);
         }),
     },

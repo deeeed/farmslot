@@ -4,7 +4,32 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { parseLoginArgs, resolveLoginCredential } from './cdp.mjs';
+import { assertTabGatewayUrlMatches, parseLoginArgs, resolveLoginCredential } from './cdp.mjs';
+
+test('cdp login verifies the pinned tab gateway URL before entering any credential', () => {
+  assert.doesNotThrow(() =>
+    assertTabGatewayUrlMatches('ws://127.0.0.1:7777/ws', 'ws://127.0.0.1:7777'),
+  );
+  assert.doesNotThrow(() =>
+    assertTabGatewayUrlMatches('wss://gw.example/ws/', 'wss://gw.example/ws'),
+  );
+  assert.throws(
+    () => assertTabGatewayUrlMatches('ws://127.0.0.1:8888/ws', 'ws://127.0.0.1:7777/ws'),
+    /pinned tab gateway URL .* does not match/,
+  );
+  assert.throws(
+    () => assertTabGatewayUrlMatches('ws://192.168.1.50:7777/ws', 'wss://gw.example/ws'),
+    /pinned tab gateway URL .* does not match/,
+  );
+  assert.throws(
+    () => assertTabGatewayUrlMatches('', 'ws://127.0.0.1:7777/ws'),
+    /pinned tab gateway URL \(unset\) does not match/,
+  );
+  assert.throws(
+    () => assertTabGatewayUrlMatches('not-a-url', 'ws://127.0.0.1:7777/ws'),
+    /pinned tab gateway URL \(not-a-url\) does not match/,
+  );
+});
 
 test('cdp login parses --username with --password-stdin and --password-file while refusing raw argv passwords', () => {
   assert.deepEqual(parseLoginArgs(['doctor']), {

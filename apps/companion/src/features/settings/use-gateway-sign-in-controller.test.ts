@@ -2,6 +2,36 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test, { mock } from 'node:test';
 
+const effects: Array<{ fn: () => void | (() => void); deps: unknown[] | undefined }> = [];
+const prevDeps: Array<unknown[] | undefined> = [];
+const cleanups: Array<(() => void) | undefined> = [];
+const stateValues: unknown[] = [];
+const refs: Array<{ current: unknown }> = [];
+let stateIndex = 0;
+let refIndex = 0;
+let effectIndex = 0;
+
+mock.module('react', {
+  namedExports: {
+    useEffect: (fn: () => void | (() => void), deps?: unknown[]) => {
+      effects[effectIndex++] = { fn, deps };
+    },
+    useRef: (current: unknown) => (refs[refIndex++] ??= { current }),
+    useState: (initial: unknown) => {
+      const idx = stateIndex++;
+      if (!(idx in stateValues)) stateValues[idx] = initial;
+      return [
+        stateValues[idx],
+        (next: unknown) => {
+          stateValues[idx] =
+            typeof next === 'function'
+              ? (next as (prev: unknown) => unknown)(stateValues[idx])
+              : next;
+        },
+      ];
+    },
+  },
+});
 mock.module('react-native', {
   namedExports: {
     Alert: { alert: () => undefined },
@@ -36,11 +66,45 @@ mock.module('../../lib/notifications', {
     notifyViolation: () => undefined,
   },
 });
+mock.module('../../store/connection', {
+  namedExports: {
+    useConnectionStore: () => ({
+      connect: () => undefined,
+      saveProfile: async () => undefined,
+      setProfileAuth: async () => undefined,
+    }),
+  },
+});
 
 let controllerModule: typeof import('./use-gateway-sign-in-controller');
 test.before(async () => {
   controllerModule = await import('./use-gateway-sign-in-controller');
 });
+
+function renderController(
+  options: Parameters<typeof controllerModule.useGatewaySignInController>[0],
+) {
+  stateIndex = 0;
+  refIndex = 0;
+  effectIndex = 0;
+  const result = controllerModule.useGatewaySignInController(options);
+  for (let i = 0; i < effectIndex; i += 1) {
+    const entry = effects[i]!;
+    const prev = prevDeps[i];
+    const changed =
+      !prev ||
+      !entry.deps ||
+      prev.length !== entry.deps.length ||
+      entry.deps.some((dep, idx) => !Object.is(dep, prev[idx]));
+    if (changed) {
+      cleanups[i]?.();
+      const cleanup = entry.fn();
+      cleanups[i] = typeof cleanup === 'function' ? cleanup : undefined;
+      prevDeps[i] = entry.deps;
+    }
+  }
+  return result;
+}
 
 test('active-profile sign-in credentials are never read when adding a new profile URL', () => {
   const state = {
@@ -67,4 +131,92 @@ test('active-profile sign-in credentials are never read when adding a new profil
     /signInForProfile\('active-profile',\s*activeProfile\.url,\s*activeProfile\)/,
   );
   assert.doesNotMatch(source, /signInForProfile\(url\)/);
+});
+
+test('switching active profiles resets the username input and its visibility flag', () => {
+  stateValues.length = 0;
+  refs.length = 0;
+  effects.length = 0;
+  prevDeps.length = 0;
+  cleanups.length = 0;
+
+  const setAuthMode = () => undefined;
+  const profileA = {
+    id: 'gateway-a',
+    name: 'Gateway A',
+    url: 'wss://a.example/ws',
+    kind: 'tailnet' as const,
+    authMode: 'token' as const,
+  };
+  const profileB = {
+    id: 'gateway-b',
+    name: 'Gateway B',
+    url: 'wss://b.example/ws',
+    kind: 'tailnet' as const,
+    authMode: 'token' as const,
+  };
+
+  let controller = renderController({
+    activeProfile: profileA,
+    profileName: profileA.name,
+    urlInput: profileA.url,
+    profileKind: profileA.kind,
+    authMode: 'token',
+    setAuthMode,
+  });
+  controller.setAuthUsername('alice');
+  controller.setAuthUsernameShown(true);
+  controller = renderController({
+    activeProfile: profileA,
+    profileName: profileA.name,
+    urlInput: profileA.url,
+    profileKind: profileA.kind,
+    authMode: 'token',
+    setAuthMode,
+  });
+  assert.equal(controller.authUsername, 'alice');
+  assert.equal(controller.authUsernameShown, true);
+
+  // Switch active profile to Gateway B: username and visibility must reset.
+  renderController({
+    activeProfile: profileB,
+    profileName: profileB.name,
+    urlInput: profileB.url,
+    profileKind: profileB.kind,
+    authMode: 'token',
+    setAuthMode,
+  });
+  controller = renderController({
+    activeProfile: profileB,
+    profileName: profileB.name,
+    urlInput: profileB.url,
+    profileKind: profileB.kind,
+    authMode: 'token',
+    setAuthMode,
+  });
+  assert.equal(controller.authUsername, '');
+  assert.equal(controller.authUsernameShown, false);
+
+  // Editing the same profile to point at a different URL also resets username and visibility.
+  controller.setAuthUsername('bob');
+  controller.setAuthUsernameShown(true);
+  const profileBUpdatedUrl = { ...profileB, url: 'wss://b2.example/ws' };
+  renderController({
+    activeProfile: profileBUpdatedUrl,
+    profileName: profileBUpdatedUrl.name,
+    urlInput: profileBUpdatedUrl.url,
+    profileKind: profileBUpdatedUrl.kind,
+    authMode: 'token',
+    setAuthMode,
+  });
+  controller = renderController({
+    activeProfile: profileBUpdatedUrl,
+    profileName: profileBUpdatedUrl.name,
+    urlInput: profileBUpdatedUrl.url,
+    profileKind: profileBUpdatedUrl.kind,
+    authMode: 'token',
+    setAuthMode,
+  });
+  assert.equal(controller.authUsername, '');
+  assert.equal(controller.authUsernameShown, false);
 });

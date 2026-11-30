@@ -1462,3 +1462,299 @@ test('password-issued device sessions stay bound to their issuing URL and never 
     );
   }
 });
+
+test('legacy multi-URL browser device sessions are retired cleanly with a sign-in-again prompt instead of orphaned tokens', async (t) => {
+  const fake = installFakeGateway(t);
+  const urlA = 'wss://gw.example/ws';
+  const urlB = 'ws://192.168.1.50:7777/ws';
+  const legacyKey = `farmslot.gateway.person-session:${JSON.stringify([urlA, urlB].sort())}`;
+  fake.store.set('farmslot.gateway.url', urlA);
+  fake.store.set('farmslot.gateway.candidates', JSON.stringify([urlA, urlB]));
+  fake.store.set('farmslot.gateway.source', 'stored');
+  fake.store.set(
+    legacyKey,
+    JSON.stringify({
+      refreshToken: `fsr_${'7'.repeat(32)}_${'r'.repeat(43)}`,
+      session: {
+        id: '7'.repeat(32),
+        principalId: 'owner',
+        principalGeneration: 0,
+        deviceName: 'Command Center browser',
+        deviceKind: 'command-center',
+        createdAt: '2026-11-16T00:00:00.000Z',
+        lastRefreshedAt: '2026-11-16T00:00:00.000Z',
+        refreshExpiresAt: '2027-11-16T00:00:00.000Z',
+        revokedAt: null,
+      },
+    }),
+  );
+
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient();
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+
+  assert.equal(
+    fake.store.get(legacyKey),
+    undefined,
+    'legacy multi-URL refresh token must be removed',
+  );
+  assert.equal(client.connectionState, 'auth_required');
+  assert.equal(client.authError?.code, 'AUTH_SESSION_ENDED');
+  assert.match(client.authError?.message ?? '', /Sign in again/i);
+});
+
+test('desktop socket replacement after commit() succeeds preserves the committed device session without revoking it', async (t) => {
+  const fake = installFakeGateway(t);
+  const { initializeDesktopConnection } = await import('./desktop-connection.js');
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+
+  const sessionId = '9'.repeat(32);
+  const accessToken = `fsa_${sessionId}_${'a'.repeat(43)}`;
+  const refreshToken = `fsr_${sessionId}_${'r'.repeat(43)}`;
+  const now = Date.now();
+  const grantPayload = {
+    accessToken,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+    refreshToken,
+    session: {
+      id: sessionId,
+      principalId: 'owner',
+      principalGeneration: 0,
+      deviceName: 'Command Center desktop',
+      deviceKind: 'command-center',
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+    },
+  };
+
+  let clientRef: InstanceType<typeof GatewayClient> | undefined;
+  let savedPersonSessionId: string | undefined;
+  let storedConnection: Record<string, unknown> = {
+    url: 'ws://127.0.0.1:7777/ws',
+    pending: false,
+  };
+  const desktopBridge = {
+    loadConnection: async () => storedConnection,
+    saveConnection: async (next: Record<string, unknown>) => {
+      storedConnection = { ...storedConnection, ...next };
+      const ps = next.personSession as { session?: { id?: string } } | null | undefined;
+      if (ps?.session?.id) {
+        savedPersonSessionId = ps.session.id;
+        // Simulate Desktop replacing the active socket right as Keychain save completes.
+        clientRef?.reconnect();
+      }
+      return storedConnection;
+    },
+    openSettings: async () => {},
+  };
+  Object.defineProperty(globalThis.window, 'farmslotDesktop', {
+    configurable: true,
+    value: desktopBridge,
+  });
+  await initializeDesktopConnection();
+
+  const revoked: string[] = [];
+  fake.authPayload = {
+    ok: true,
+    authMode: 'token',
+    capabilities: {},
+    principal: { id: 'owner', subjectKind: 'person', displayName: 'Owner', roles: [] },
+  };
+  fake.responseForRequest = (request) => {
+    if (request.method === 'auth.session.exchange') return { payload: grantPayload };
+    if (request.method === 'auth.session.revoke') {
+      const sid = (request.params as { sessionId?: string } | undefined)?.sessionId;
+      if (sid) revoked.push(sid);
+      return {
+        payload: { session: { ...grantPayload.session, revokedAt: new Date().toISOString() } },
+      };
+    }
+    return undefined;
+  };
+
+  const client = new GatewayClient();
+  clientRef = client;
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+
+  await client.signIn('desktop committed password');
+  client.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.equal(
+    savedPersonSessionId,
+    sessionId,
+    'device session must be committed to desktop storage',
+  );
+  assert.deepEqual(
+    revoked,
+    [],
+    'a device session that already committed to Keychain must NOT be revoked on post-commit socket replacement',
+  );
+});
+
+test('hosted pairing link failover stages the fallback exchange so failed verification saves nothing and revokes the grant', async (t) => {
+  const fake = installFakeGateway(t);
+  const firstUrl = 'ws://localhost:1234/ws';
+  const fallbackUrl = 'ws://127.0.0.1:5678/ws';
+  const payload = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      code: 'Ab-_'.repeat(8),
+      gateways: [
+        { url: firstUrl, label: 'Primary' },
+        { url: fallbackUrl, label: 'Fallback' },
+      ],
+    }),
+    'utf8',
+  ).toString('base64url');
+  globalThis.location.hash = `#doctor?connect=${payload}`;
+
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const sessionId = '8'.repeat(32);
+  const accessToken = `fsa_${sessionId}_${'a'.repeat(43)}`;
+  const now = Date.now();
+  const grantPayload = {
+    accessToken,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+    refreshToken: `fsr_${sessionId}_${'r'.repeat(43)}`,
+    session: {
+      id: sessionId,
+      principalId: 'owner',
+      principalGeneration: 0,
+      deviceName: 'Command Center browser',
+      deviceKind: 'command-center',
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+    },
+  };
+  const revoked: string[] = [];
+  fake.authPayload = {
+    ok: true,
+    authMode: 'token',
+    capabilities: {},
+    principal: { id: 'wrong-person', subjectKind: 'person', displayName: 'Wrong', roles: [] },
+  };
+  fake.responseForRequest = (request) => {
+    if (request.method === 'auth.session.exchange') return { payload: grantPayload };
+    if (request.method === 'auth.session.revoke') {
+      const sid = (request.params as { sessionId?: string } | undefined)?.sessionId;
+      if (sid) revoked.push(sid);
+      return {
+        payload: { session: { ...grantPayload.session, revokedAt: new Date().toISOString() } },
+      };
+    }
+    return undefined;
+  };
+
+  const client = new GatewayClient();
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.equal(client.gatewayUrl, firstUrl);
+  client.connect();
+  // Drop primary before open so candidate failover rotates to fallbackUrl before the pairing exchange.
+  fake.restart();
+  await flush();
+  assert.equal(client.gatewayUrl, fallbackUrl);
+
+  t.mock.timers.tick(2000);
+  await flush();
+  await flush();
+  await flush();
+
+  assert.equal(
+    fake.store.get(`farmslot.gateway.person-session:${JSON.stringify([fallbackUrl])}`),
+    undefined,
+    'failed post-exchange verification after failover must not leave a saved session on disk',
+  );
+  assert.deepEqual(revoked, [sessionId]);
+  assert.equal(client.connectionState, 'auth_required');
+});
+
+test('failed connect-link pairing sets presentedSignInProof while a fresh credential-free visit stays quiet', async (t) => {
+  const fake = installFakeGateway(t);
+  const { visibleSignInError } = await import('./components/app-shell-sign-in.js');
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+
+  // 1) Genuine first visit with no credentials: AUTH_FAILED stays hidden.
+  fake.responseForRequest = (request) => {
+    if (request.method === 'auth.connect') {
+      fake.sockets.at(-1)!.failure(request.id, {
+        code: 'AUTH_FAILED',
+        message: 'Gateway authentication failed: token_missing.',
+      });
+      return undefined;
+    }
+    return undefined;
+  };
+  const freshClient = new GatewayClient('ws://localhost:1234/ws');
+  t.after(() => {
+    freshClient.disconnect();
+    gateway.disconnect();
+  });
+  freshClient.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(freshClient.presentedSignInProof, false);
+  assert.equal(
+    visibleSignInError({
+      attempted: false,
+      presentedCredential: freshClient.presentedSignInProof,
+      localError: '',
+      gatewayError: freshClient.authError,
+    }),
+    '',
+  );
+
+  // 2) Connect link carrying an expired pairing code: gateway refusal IS shown even without form submit.
+  const payload = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      code: 'Xy-_'.repeat(8),
+      gateways: [{ url: 'ws://localhost:1234/ws', label: 'Local' }],
+    }),
+    'utf8',
+  ).toString('base64url');
+  globalThis.location.hash = `#doctor?connect=${payload}`;
+  fake.responseForRequest = (request) => {
+    if (request.method === 'auth.session.exchange') {
+      fake.sockets.at(-1)!.failure(request.id, {
+        code: 'AUTH_FAILED',
+        message: 'Pairing code expired.',
+      });
+      return undefined;
+    }
+    return undefined;
+  };
+  const linkClient = new GatewayClient();
+  t.after(() => linkClient.disconnect());
+  linkClient.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(linkClient.presentedSignInProof, true);
+  assert.equal(
+    visibleSignInError({
+      attempted: false,
+      presentedCredential: linkClient.presentedSignInProof,
+      localError: '',
+      gatewayError: linkClient.authError,
+    }),
+    'Pairing code expired.',
+  );
+});

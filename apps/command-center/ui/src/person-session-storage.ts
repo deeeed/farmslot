@@ -12,6 +12,28 @@ import {
   saveDesktopCredentials,
 } from './desktop-connection.js';
 
+function personSessionStorageKey(urls: string[]): string {
+  return `farmslot.gateway.person-session:${JSON.stringify([...new Set(urls)].sort())}`;
+}
+
+/**
+ * Older Command Center builds stored one device session under the full candidate-URL list without
+ * recording which endpoint issued it. Retire that legacy multi-URL entry so no orphaned refresh
+ * token remains in browser storage, and tell the caller whether an active session was cleared.
+ */
+export function retireLegacyMultiUrlPersonSession(
+  urls: string[],
+): 'cleared-session' | 'cleared-marker' | 'none' {
+  if (isDesktopClient()) return 'none';
+  const unique = [...new Set(urls)].sort();
+  if (unique.length <= 1) return 'none';
+  const legacyKey = personSessionStorageKey(unique);
+  const raw = localStorage.getItem(legacyKey);
+  if (raw === null) return 'none';
+  localStorage.removeItem(legacyKey);
+  return raw === 'null' ? 'cleared-marker' : 'cleared-session';
+}
+
 /** One record per explicitly selected gateway set, including an ended-login marker. */
 export class CommandCenterPersonSessionStorage implements PersonSessionStorage {
   private readonly key: string;
@@ -22,7 +44,7 @@ export class CommandCenterPersonSessionStorage implements PersonSessionStorage {
   private pending: PersonSessionAuth | null | undefined;
 
   constructor(urls: string[]) {
-    this.key = `farmslot.gateway.person-session:${JSON.stringify([...new Set(urls)].sort())}`;
+    this.key = personSessionStorageKey(urls);
     this.expected = this.read();
   }
 

@@ -80,6 +80,7 @@ import {
 import {
   CommandCenterPersonSessionStorage,
   retainedImplicitPersonGatewayUrls,
+  retireLegacyMultiUrlPersonSession,
 } from './person-session-storage.js';
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'auth_required';
@@ -408,6 +409,7 @@ export class GatewayClient {
   private pendingSignIn?: { reading: PersonSignInSecret; targetUrl: string };
   private signInHint: GatewaySignInMethods | null = null;
   private authBlocked = false;
+  private lastAuthPresentedProof = false;
 
   get personSession(): PersonDeviceSession | null {
     return this.person.session;
@@ -433,6 +435,7 @@ export class GatewayClient {
         const targetUrl = this.url;
         const uncommitted = this.personStorage.hasPending();
         let verifiedOnSocket = false;
+        let committed = false;
         try {
           if (targetUrl !== boundUrl) {
             throw new Error('Gateway endpoint changed during sign-in.');
@@ -447,9 +450,13 @@ export class GatewayClient {
             result.principal?.subjectKind !== 'person' ||
             result.principal.id !== grant.session.principalId
           )
-            throw new Error('The gateway did not verify this person sign-in.');
+            throw new GatewayRequestError(
+              'The gateway did not verify this person sign-in.',
+              'AUTH_FAILED',
+            );
           verifiedOnSocket = true;
           await this.personStorage.commit();
+          committed = true;
           if (socket !== this.ws || this.disposed)
             throw new Error('Gateway connection changed during sign-in.');
           // Bind reconnects to the verified endpoint that issued this device session so
@@ -467,7 +474,7 @@ export class GatewayClient {
           this.acceptAuthentication(result);
         } catch (error) {
           this.personStorage.discardPending();
-          if (uncommitted && !this.disposed) {
+          if (uncommitted && !committed && !this.disposed) {
             try {
               if (
                 verifiedOnSocket &&
@@ -532,7 +539,10 @@ export class GatewayClient {
     if (this.pairingCode) localStorage.removeItem(GATEWAY_SIGNED_OUT_STORAGE_KEY);
     this.personUrl = this.url;
     this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
-    if (this.explicitSignIn) this.personStorage.beginValidation();
+    if (this.explicitSignIn || this.pairingCode || this.pendingSignIn) {
+      this.personStorage.beginValidation();
+    }
+    const retiredLegacyMultiUrl = retireLegacyMultiUrlPersonSession(this.urls);
     this.person = this.createPersonClient();
     // Desktop settings return a newly saved credential after sign-out.
     if (isDesktopClient() && (this.auth.token || this.pendingSignIn)) {
@@ -540,6 +550,21 @@ export class GatewayClient {
     }
     if (localStorage.getItem(GATEWAY_SIGNED_OUT_STORAGE_KEY) === 'true') {
       this.authBlocked = true;
+      this.state = 'auth_required';
+    } else if (
+      retiredLegacyMultiUrl === 'cleared-session' &&
+      !this.personStorage.required &&
+      !this.explicitSignIn &&
+      !this.pairingCode &&
+      !this.pendingSignIn &&
+      !this.auth.token
+    ) {
+      this.lastAuthError = new GatewayRequestError(
+        'Your previous multi-endpoint device sign-in could not be matched to a single gateway URL and was cleared. Sign in again.',
+        'AUTH_SESSION_ENDED',
+      );
+      this.authBlocked = true;
+      this.resourceReason = 'session-ended';
       this.state = 'auth_required';
     }
     this.persistConnection();
@@ -645,11 +670,17 @@ export class GatewayClient {
     return 'none';
   }
 
+  /** True when the last auth attempt presented any credential, pairing code, password, or device session. */
+  get presentedSignInProof(): boolean {
+    return this.authCredentialKind !== 'none' || this.lastAuthPresentedProof;
+  }
+
   async setAuthCredentials(auth: GatewayAuthCredentials, rememberMe?: boolean): Promise<void> {
     await this.person.restore();
     if (this.person.session) throw new Error('Sign out this device before switching accounts.');
     await saveDesktopCredentials(auth, rememberMe, true);
     await this.person.dispose();
+    retireLegacyMultiUrlPersonSession(this.urls);
     this.personUrl = this.url;
     this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
     this.personStorage.beginValidation();
@@ -662,6 +693,7 @@ export class GatewayClient {
     this.explicitSignIn = true;
     this.pairingCode = undefined;
     this.pendingSignIn = undefined;
+    this.lastAuthPresentedProof = false;
     localStorage.removeItem(GATEWAY_SIGNED_OUT_STORAGE_KEY);
     this.authBlocked = false;
     this.lastAuthError = null;
@@ -694,6 +726,7 @@ export class GatewayClient {
         this.auth = {};
         this.pendingSignIn = undefined;
         this.pairingCode = undefined;
+        this.lastAuthPresentedProof = false;
         this.credentialRevision += 1;
         clearGatewayMemoryAuth();
         syncBrowserHttpAuthCookie({}, this.url);
@@ -880,6 +913,7 @@ export class GatewayClient {
   }
 
   private async authenticate(socket: WebSocket): Promise<void> {
+    this.lastAuthPresentedProof = false;
     if (this.personUrl !== this.url) {
       await this.person.dispose();
       if (this.ws !== socket || this.disposed) return;
@@ -889,16 +923,22 @@ export class GatewayClient {
       clearGatewayMemoryAuth();
       this.personUrl = this.url;
       this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
+      if (this.explicitSignIn || this.pairingCode || this.pendingSignIn) {
+        this.personStorage.beginValidation();
+      }
       this.person = this.createPersonClient();
     }
     await this.person.restore();
     if (this.ws !== socket || this.disposed) return;
     if (this.person.session) {
+      this.lastAuthPresentedProof = true;
       await this.person.accessToken(true);
       this.person.startRefresh((error) => this.failPersonRefresh(error));
       return;
     }
     if (this.pairingCode) {
+      this.lastAuthPresentedProof = true;
+      this.personStorage.beginValidation();
       await this.person.exchange({
         code: this.pairingCode,
         deviceName: 'Command Center browser',
@@ -910,6 +950,7 @@ export class GatewayClient {
       return;
     }
     if (this.pendingSignIn) {
+      this.lastAuthPresentedProof = true;
       // Consume immediately before sending so a mid-exchange disconnect or timeout never replays
       // the typed password or one-time pairing code automatically on reconnect.
       const { reading, targetUrl } = this.pendingSignIn;
@@ -924,6 +965,7 @@ export class GatewayClient {
         deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
         deviceKind: 'command-center' as const,
       };
+      this.personStorage.beginValidation();
       await exchangeSignInSecret(
         reading,
         (secret) => this.person.exchange({ ...secret, ...device }),
@@ -934,6 +976,7 @@ export class GatewayClient {
       return;
     }
     if (this.personStorage.required && !this.explicitSignIn) throw new PersonSessionEndedError();
+    if (this.auth.token) this.lastAuthPresentedProof = true;
     let result: GatewayAuthConnectResult;
     try {
       result = await this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
@@ -955,6 +998,7 @@ export class GatewayClient {
           'Use a person credential or pairing code to sign in.',
           'AUTH_PERSON_SESSION_REQUIRED',
         );
+      this.personStorage.beginValidation();
       await this.person.exchange({
         credential: this.auth.token,
         deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
@@ -1020,6 +1064,7 @@ export class GatewayClient {
     this.access = workspaceAccessFromAuth(result);
     this.epoch += 1;
     this.lastAuthError = null;
+    this.lastAuthPresentedProof = false;
     this.authBlocked = false;
     if (this.source === 'implicit' && (this.auth.token || this.auth.password)) {
       // A verified sign-in selects this endpoint even if discovery defaults change later.
@@ -1299,6 +1344,9 @@ export class GatewayClient {
     clearGatewayMemoryAuth();
     this.personUrl = this.url;
     this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
+    if (this.explicitSignIn || this.pairingCode || this.pendingSignIn) {
+      this.personStorage.beginValidation();
+    }
     this.person = this.createPersonClient();
   }
 

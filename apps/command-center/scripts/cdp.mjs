@@ -689,6 +689,43 @@ function normalizeWsUrlForComparison(value) {
   return `${parsed.protocol}//${parsed.host}${path}`;
 }
 
+export function assertTabGatewayUrlMatches(actualGatewayUrl, expectedGatewayUrl) {
+  if (!actualGatewayUrl) {
+    throw new Error(`pinned tab gateway URL (unset) does not match ${expectedGatewayUrl}`);
+  }
+  let normalizedActual;
+  let normalizedExpected;
+  try {
+    normalizedActual = normalizeWsUrlForComparison(actualGatewayUrl);
+    normalizedExpected = normalizeWsUrlForComparison(expectedGatewayUrl);
+  } catch {
+    throw new Error(
+      `pinned tab gateway URL (${actualGatewayUrl}) does not match ${expectedGatewayUrl}`,
+    );
+  }
+  if (normalizedActual !== normalizedExpected) {
+    throw new Error(
+      `pinned tab gateway URL (${actualGatewayUrl}) does not match ${expectedGatewayUrl}`,
+    );
+  }
+}
+
+async function verifyPinnedTabGatewayUrl(tabTarget, expectedGatewayUrl) {
+  const targetGatewayUrl = await evalInTab(
+    tabTarget,
+    `const inputUrl = document.querySelector('#gateway-url')?.value?.trim();
+     if (inputUrl) return inputUrl;
+     if (window.farmslotDesktop?.loadConnection) {
+       const connection = await window.farmslotDesktop.loadConnection();
+       if (connection?.url) return connection.url;
+     }
+     const appUrl = document.querySelector('farm-app')?.gatewayUrl;
+     if (typeof appUrl === 'string' && appUrl.trim()) return appUrl.trim();
+     return localStorage.getItem('farmslot.gateway.url') ?? '';`,
+  );
+  assertTabGatewayUrlMatches(targetGatewayUrl, expectedGatewayUrl);
+}
+
 async function submitUnifiedSignInForm(tabTarget, secret, username) {
   if (username) {
     const hasUsernameField = await evalInTab(
@@ -742,22 +779,11 @@ async function loginInTab(hash, username, credential) {
        return Boolean(document.querySelector('.auth-secret'));`,
     );
     if (needsAuth) {
-      const targetGatewayUrl = await evalInTab(
-        tabTarget,
-        `return localStorage.getItem('farmslot.gateway.url') ?? '';`,
-      );
-      if (
-        !targetGatewayUrl ||
-        normalizeWsUrlForComparison(targetGatewayUrl) !== normalizeWsUrlForComparison(GATEWAY_URL)
-      ) {
-        die(
-          `pinned tab gateway URL (${targetGatewayUrl || 'unset'}) does not match ${GATEWAY_URL}`,
-          1,
-        );
-      }
+      await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL);
       await submitUnifiedSignInForm(tabTarget, secret, username);
     }
   } else if (form === 'desktop') {
+    await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL);
     if (mode === 'password') {
       await inputInTab(tabTarget, '#auth-mode', 'none', true);
       await clickInTab(tabTarget, '#connection-form button[type=submit]');
@@ -768,6 +794,7 @@ async function loginInTab(hash, username, credential) {
            await new Promise(resolve=>setTimeout(resolve,50));
          return Boolean(document.querySelector('.auth-secret'));`,
       );
+      await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL);
       await submitUnifiedSignInForm(tabTarget, secret, username);
     } else {
       await inputInTab(tabTarget, '#auth-mode', 'token', true);
@@ -775,6 +802,7 @@ async function loginInTab(hash, username, credential) {
       await clickInTab(tabTarget, '#connection-form button[type=submit]');
     }
   } else {
+    await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL);
     await submitUnifiedSignInForm(tabTarget, secret, username);
   }
   return evalInTab(

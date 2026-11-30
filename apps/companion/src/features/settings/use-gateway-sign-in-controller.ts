@@ -73,6 +73,8 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
     let disposed = false;
     setAuthMode(activeProfile?.authMode ?? 'none');
     setAuthSecret('');
+    setAuthUsername('');
+    setAuthUsernameShown(false);
     if (!activeProfile) return;
     readGatewayProfileSecret(activeProfile)
       .then((secret) => {
