@@ -2127,3 +2127,92 @@ test('receipt lookup for an already-sent normal command bypasses a saturated adm
   releaseHolders();
   await Promise.all(holders);
 });
+
+test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguishes offline nodes from unsupported operations', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-wire-refusal-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-wire-refusal';
+  const { principal, agent } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { NodeTransportUnavailableError } = await import('./node-rpc.js');
+  const { isRecoverableReviewInfrastructureError } = await import('../review/terminal-result.js');
+  const { isRetryableSnapshotExecError } = await import('../review/snapshots.js');
+  const { createNodeLinkCommandId } = await import('./node-link.js');
+
+  // 1. Remote node.link.authorize refusal with CAPACITY over the real RPC boundary
+  // must arrive as NodeLinkFailure('CAPACITY') so retry/hold classifiers recognize it.
+  const originalHandle = agent.handle.bind(agent);
+  t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (method === 'node.link.authorize') {
+      throw new NodeLinkFailure('CAPACITY', 'Node grant table is full.');
+    }
+    return originalHandle(method, value);
+  });
+  let wireCapacityError: unknown;
+  await assert.rejects(
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'wire-capacity.txt', content: 'no', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(),
+        target: { nodeId: machine, resourceId: 'workspace' },
+        root,
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'wire-capacity',
+          approvalId: 'wire-capacity',
+          approval: 'framework',
+        },
+        assertCurrent: () => undefined,
+      },
+    ),
+    (err: unknown) => {
+      wireCapacityError = err;
+      return err instanceof NodeLinkFailure && err.code === 'CAPACITY';
+    },
+  );
+  assert.equal(isRetryableSnapshotExecError(wireCapacityError), true);
+  assert.equal(isRecoverableReviewInfrastructureError(wireCapacityError), true);
+
+  // 2. Offline pilot node throws NodeTransportUnavailableError (not UNSUPPORTED_OPERATION).
+  const offlineMachine = 'node-link-offline-machine';
+  await writeFile(
+    path.join(suiteRoot, 'pool', `${offlineMachine}.json`),
+    JSON.stringify({ machine: offlineMachine, env: { FARMSLOT_NODE_LINK_ENABLED: '1' } }),
+  );
+  let offlineError: unknown;
+  await assert.rejects(
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'offline.txt', content: 'no', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(),
+        target: { nodeId: offlineMachine, resourceId: 'workspace' },
+        root,
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'offline-grant',
+          approvalId: 'offline-approval',
+          approval: 'framework',
+        },
+        assertCurrent: () => undefined,
+      },
+    ),
+    (err: unknown) => {
+      offlineError = err;
+      return err instanceof NodeTransportUnavailableError && err.reason === 'not-connected';
+    },
+  );
+  assert.equal(isRecoverableReviewInfrastructureError(offlineError), true);
+});

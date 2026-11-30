@@ -1330,7 +1330,14 @@ async function runNativeReviewAttempt(
       } catch (stopError) {
         stopped = false;
         primaryFailure = new AggregateError(
-          [primaryFailure, stopError],
+          [
+            primaryFailure,
+            new NativeWorkerOperationUncertainError(
+              'stop',
+              'reviewer process cleanup is unconfirmed',
+              stopError,
+            ),
+          ],
           `${failure instanceof Error ? failure.message : String(failure)}; reviewer process cleanup is unconfirmed`,
           { cause: primaryFailure },
         );

@@ -94,6 +94,28 @@ async function writeIntent(file: string, value: NodeLinkIntent): Promise<void> {
   }
 }
 
+function normalizeNodeLinkRpcError(error: unknown): unknown {
+  if (
+    error instanceof NodeLinkFailure ||
+    error instanceof NodeTransportUnavailableError ||
+    error instanceof NodeExecUnconfirmedError ||
+    !(error instanceof Error)
+  ) {
+    return error;
+  }
+  const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+  if (!code) return error;
+  const rawDetails = 'details' in error ? error.details : undefined;
+  const details =
+    rawDetails &&
+    typeof rawDetails === 'object' &&
+    'admitted' in rawDetails &&
+    rawDetails.admitted === false
+      ? ({ admitted: false } as const)
+      : undefined;
+  return new NodeLinkFailure(code, error.message, details);
+}
+
 /** New mutation callers supply the key and domain fence; transport never invents a replay key. */
 async function invokeUnqueued(
   request: NodeLinkOperationRequest,
@@ -112,16 +134,20 @@ async function invokeUnqueued(
     );
   await invocation.assertCurrent();
   const node = getNode(invocation.target.nodeId);
+  if (!node || !node.observationAuthority?.())
+    throw new NodeTransportUnavailableError(
+      invocation.target.nodeId,
+      !node ? 'not-connected' : 'disconnected',
+      'Configured node link is offline.',
+    );
   if (
-    !node ||
     node.nodeLink?.commands !== 1 ||
     !node.nodeLink.operations?.includes(operation) ||
-    !node.nodePrincipal ||
-    !node.observationAuthority?.()
+    !node.nodePrincipal
   )
     throw new NodeLinkFailure(
       'UNSUPPORTED_OPERATION',
-      'Configured node link is offline or lacks this operation.',
+      'Configured node link lacks this operation.',
     );
   if (
     node.nodePrincipal.principalId !== invocation.authority.executor.principalId ||
@@ -144,10 +170,14 @@ async function invokeUnqueued(
   };
   const call = async (method: string, params: unknown): Promise<unknown> => {
     await assertCurrent();
-    return await sendNodeRequest(node, method, params, {
-      timeout: invocation.timeoutMs ?? 60_000,
-      requireSameConnection: true,
-    });
+    try {
+      return await sendNodeRequest(node, method, params, {
+        timeout: invocation.timeoutMs ?? 60_000,
+        requireSameConnection: true,
+      });
+    } catch (error) {
+      throw normalizeNodeLinkRpcError(error);
+    }
   };
   await ready(node, call, assertCurrent);
   const file = path.join(
@@ -328,7 +358,7 @@ async function invokeUnqueued(
             intent.observationReleasePending = true;
           }
           await writeIntent(file, intent);
-          throw error;
+          throw normalizeNodeLinkRpcError(error);
         }
         throw unconfirmed(error);
       } finally {

@@ -183,13 +183,14 @@ async function resolveReviewContext(
       `[review] base refresh failed for ${vars.slotId}/${remoteBaseRef}: ${(err as Error).message}`,
     );
   }
-  const remoteAvailable = await execOnSlot(
+  const execReadOnce = withRetryableSnapshotExec(execOnSlot);
+  const remoteAvailable = await execReadOnce(
     vars,
     `git rev-parse --verify ${shellQuote(remoteBaseRef)} 2>/dev/null`,
     { timeout: 10_000 },
   );
   if (remoteAvailable.exitCode === 0) return { baseRef: remoteBaseRef, pathspecs };
-  const localAvailable = await execOnSlot(
+  const localAvailable = await execReadOnce(
     vars,
     `git rev-parse --verify ${shellQuote(branch)} 2>/dev/null`,
     { timeout: 10_000 },
@@ -431,12 +432,12 @@ export async function captureReviewSnapshot(
   const artifactDir = reviewArtifactDir(loopNumber, artifactScope);
   const diffRel = `${artifactDir}/review.diff`;
   const statRel = `${artifactDir}/review-diff-stat.json`;
+  const captured = await captureCurrentReviewSnapshot(vars, range);
+  const snapshot: ReviewDiffSnapshot = {
+    ...captured.snapshot,
+    ...(captured.diffText !== undefined ? { diffPath: diffRel } : {}),
+  };
   try {
-    const captured = await captureCurrentReviewSnapshot(vars, range);
-    const snapshot: ReviewDiffSnapshot = {
-      ...captured.snapshot,
-      ...(captured.diffText !== undefined ? { diffPath: diffRel } : {}),
-    };
     if (captured.diffText !== undefined) {
       await writeLargeTextFileOnSlot(vars, `${taskDir}/${diffRel}`, captured.diffText);
     }
@@ -457,16 +458,23 @@ export async function captureReviewSnapshot(
       ...(captured.errorCause !== undefined ? { errorCause: captured.errorCause } : {}),
     };
   } catch (err) {
-    const snapshot = unavailableReviewSnapshot('slot-exec-error', (err as Error).message);
-    try {
-      await writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2));
-      return { snapshot, artifactPaths: [statRel], errorCause: err };
-    } catch (writeErr) {
-      debugReviewLog(
-        `[review] failed to persist unavailable review snapshot: ${(writeErr as Error).message}`,
-      );
-      return { snapshot, artifactPaths: [], errorCause: err };
+    // Only a refusal explicitly confirmed not admitted leaves the artifact paths
+    // untouched and safe for replay. Any other write failure (including unconfirmed
+    // closeout) may still land on the same path, so do not write statRel again and
+    // do not expose a replayable errorCause.
+    const confirmedUnadmittedWrite =
+      err instanceof NodeLinkFailure && err.details?.admitted === false;
+    if (confirmedUnadmittedWrite) {
+      return {
+        snapshot: unavailableReviewSnapshot('slot-exec-error', err.message),
+        artifactPaths: [],
+        errorCause: err,
+      };
     }
+    return {
+      snapshot: unavailableReviewSnapshot('slot-write-unconfirmed', (err as Error).message),
+      artifactPaths: [],
+    };
   }
 }
 

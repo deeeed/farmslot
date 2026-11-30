@@ -175,7 +175,7 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
   for (const recoverable of [
     new ReviewSnapshotUnavailableError('slot-exec-error', resultExpired.message, resultExpired),
     resultExpired,
-    new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node has no issued execution identity.'),
+    new NodeLinkFailure('CAPACITY', 'Node grant capacity exhausted.'),
     new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'),
   ]) {
     setup();
@@ -191,6 +191,13 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
   }
   const policyRefused = new NodeLinkFailure('POLICY_REFUSED', 'Denied by policy');
   assert.equal(isRecoverableReviewInfrastructureError(policyRefused), false);
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Configured node link lacks this operation.'),
+    ),
+    false,
+    'a connected node lacking an operation is permanent and must not hold the slot',
+  );
   assert.equal(
     isRecoverableReviewInfrastructureError(
       new ReviewSnapshotUnavailableError('slot-exec-error', policyRefused.message, policyRefused),
@@ -245,23 +252,43 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
   });
   assert.equal(isRecoverableReviewInfrastructureError(confirmedExit), false);
 
-  // Structured reviewer launch/delivery uncertainty (direct or wrapped in AggregateError
+  // Structured reviewer launch/delivery/stop uncertainty (direct or wrapped in AggregateError
   // alongside cleanup transport failures) must keep routing to the reconciling handler
   // (preserving nativeWorkerOperationUncertain), not review-failed.
-  for (const uncertain of [
-    new NativeWorkerOperationUncertainError(
+  for (const [uncertain, expectedOp] of [
+    [
+      new NativeWorkerOperationUncertainError(
+        'launch',
+        'lost reply',
+        new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'),
+      ),
       'launch',
-      'lost reply',
-      new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'),
-    ),
-    new AggregateError(
-      [
-        new NativeWorkerOperationUncertainError('launch', 'lost reply', new Error('timed out')),
-        new NodeTransportUnavailableError('mini', 'disconnected', 'cleanup failed'),
-      ],
-      'launch uncertain + cleanup transport failure',
-    ),
-  ]) {
+    ],
+    [
+      new AggregateError(
+        [
+          new NativeWorkerOperationUncertainError('launch', 'lost reply', new Error('timed out')),
+          new NodeTransportUnavailableError('mini', 'disconnected', 'cleanup failed'),
+        ],
+        'launch uncertain + cleanup transport failure',
+      ),
+      'launch',
+    ],
+    [
+      new AggregateError(
+        [
+          new Error('Invalid reviewer artifact'),
+          new NativeWorkerOperationUncertainError(
+            'stop',
+            'reviewer process cleanup is unconfirmed',
+            new NodeTransportUnavailableError('mini', 'timeout', 'cancel timed out'),
+          ),
+        ],
+        'Invalid reviewer artifact; reviewer process cleanup is unconfirmed',
+      ),
+      'stop',
+    ],
+  ] as const) {
     assert.equal(isRecoverableReviewInfrastructureError(uncertain), false);
     setup();
     failure = uncertain;
@@ -269,7 +296,7 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
     assert.equal(run.status, 'reconciling');
     assert.equal(
       run.steps.find((step) => step.name === S.REVIEW)?.outputs?.nativeWorkerOperationUncertain,
-      'launch',
+      expectedOp,
     );
   }
 });

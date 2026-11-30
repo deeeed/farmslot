@@ -124,7 +124,6 @@ export function isReviewerCapacityError(error: unknown): boolean {
 
 const RECOVERABLE_REVIEW_NODE_LINK_CODES = new Set([
   'RESULT_EXPIRED',
-  'UNSUPPORTED_OPERATION',
   'NODE_LINK_NOT_READY',
   'CAPACITY',
   'STREAM_BACKPRESSURE',

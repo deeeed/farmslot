@@ -65,14 +65,29 @@ await writeFile(
 const coreExec = await import('../core/exec.js');
 const gitMethods = await import('../methods/git.js');
 const slotWrites = await import('../methods/dispatch/slot-file-write.js');
+const { NodeExecUnconfirmedError } = await import('../fleet/node-rpc.js');
 
 let injectedDiffError: Error | null = null;
+let failFirstBaseVerify = false;
+let baseVerifyCalls = 0;
+let refreshCalls = 0;
 let diffExecCalls = 0;
+let injectedStatWriteError: Error | null = null;
+let statWriteCalls = 0;
 
 mock.module('../core/exec.js', {
   namedExports: {
     ...coreExec,
     execOnSlot: async (_vars: unknown, command: string): Promise<ExecResult> => {
+      if (command.startsWith('git rev-parse --verify')) {
+        baseVerifyCalls++;
+        if (failFirstBaseVerify && baseVerifyCalls === 1) {
+          throw new NodeLinkFailure(
+            'RESULT_EXPIRED',
+            'Output window is incomplete; reconcile the known outcome without replay.',
+          );
+        }
+      }
       if (command.includes(' diff ') && !command.includes('--numstat')) {
         diffExecCalls++;
         if (injectedDiffError) throw injectedDiffError;
@@ -87,12 +102,20 @@ mock.module('../core/exec.js', {
   },
 });
 mock.module('../methods/git.js', {
-  namedExports: { ...gitMethods, refreshRemoteBaseRef: async () => undefined },
+  namedExports: {
+    ...gitMethods,
+    refreshRemoteBaseRef: async () => {
+      refreshCalls++;
+    },
+  },
 });
 mock.module('../methods/dispatch/slot-file-write.js', {
   namedExports: {
     ...slotWrites,
-    writeTextFileOnSlot: async () => undefined,
+    writeTextFileOnSlot: async () => {
+      statWriteCalls++;
+      if (injectedStatWriteError) throw injectedStatWriteError;
+    },
     writeLargeTextFileOnSlot: async () => undefined,
   },
 });
@@ -264,4 +287,78 @@ test('permanent snapshot POLICY_REFUSED fails fast instead of holding the slot',
     'permanent snapshot failure must not hold in review-failed',
   );
   assert.equal(failed.engineState?.publishGate?.reviewRecovery, undefined);
+});
+
+test('unconfirmed snapshot stat write does not overwrite statRel again and does not hold for unsafe replay', async () => {
+  const run = store.createRun(
+    {
+      project: 'snapshot-proj',
+      flowType: 'dev',
+      mode: 'autonomous',
+      ticketOrPr: 'SNAP-3',
+    },
+    { deferBackgroundPersist: true },
+  );
+  const reviewIndex = FLOW_STEPS.dev.indexOf(S.REVIEW);
+  const taskFile = path.join(root, 'task/TASK.md');
+
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'reviewing',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: run.id,
+  });
+  store.updateRun(run.id, {
+    status: 'reviewing',
+    slotId,
+    taskFile,
+    engineState: { generation: 1 },
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status: index < reviewIndex ? 'done' : 'pending',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+    })),
+  });
+
+  injectedDiffError = null;
+  statWriteCalls = 0;
+  injectedStatWriteError = new NodeExecUnconfirmedError('mini', 'cmd-write-1', 'timeout');
+  try {
+    await startRun(run.id);
+  } finally {
+    injectedStatWriteError = null;
+  }
+
+  const failed = store.getRun(run.id)!;
+  assert.equal(
+    statWriteCalls,
+    1,
+    'catch block must not issue a second racing write to review-diff-stat.json',
+  );
+  assert.equal(
+    failed.status,
+    'failed',
+    'unconfirmed snapshot write must not hold for replay against the same artifact path',
+  );
+  assert.equal(failed.engineState?.publishGate?.reviewRecovery, undefined);
+});
+
+test('resolveReviewContext retries a transient base-ref probe once without repeating git fetch', async () => {
+  const vars = await loadSlotVars(slotId);
+  injectedDiffError = null;
+  injectedStatWriteError = null;
+  refreshCalls = 0;
+  baseVerifyCalls = 0;
+  failFirstBaseVerify = true;
+  try {
+    const captured = await captureReviewSnapshot(vars, path.join(root, 'task'), 2, null, {
+      mode: 'cold',
+    });
+    assert.equal(refreshCalls, 1, 'remote base refresh must stay single-shot');
+    assert.equal(baseVerifyCalls, 2, 'failed rev-parse --verify probe retries once');
+    assert.equal(captured.snapshot.source, 'local-git');
+    assert.equal(captured.snapshot.headSha, headSha);
+  } finally {
+    failFirstBaseVerify = false;
+  }
 });
