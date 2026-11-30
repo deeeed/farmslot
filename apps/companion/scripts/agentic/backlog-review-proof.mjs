@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -153,34 +154,92 @@ if (phase === 'setup') {
   assert(fs.existsSync(tokenPath), `Missing ${tokenPath}; run setup first`);
   const token = fs.readFileSync(tokenPath, 'utf8').trim();
   assert(token.length > 0, `Empty token in ${tokenPath}`);
-  const stateDir = process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
   const deviceId =
     process.env.IOS_SIMULATOR || process.env.ADB_SERIAL || process.env.ANDROID_SERIAL;
   const platform = process.env.PLATFORM || (process.env.IOS_SIMULATOR ? 'ios' : 'android');
-  assert(
-    stateDir && deviceId,
-    'fill-token requires FARMSLOT_AGENT_DEVICE_STATE_DIR and IOS_SIMULATOR (or ADB_SERIAL/ANDROID_SERIAL).',
-  );
+  assert(deviceId, 'fill-token requires IOS_SIMULATOR (or ADB_SERIAL/ANDROID_SERIAL).');
+  const deviceKey = deviceId.replace(/[^a-zA-Z0-9._-]/gu, '-');
+  const stateDir =
+    process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
+    path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey);
   const { createAgentDeviceClient } = await import('agent-device');
   const device = createAgentDeviceClient({ stateDir });
-  const sessions = (await device.sessions.list()).filter(
-    (session) => session.device?.id === deviceId || session.device?.ios?.udid === deviceId,
+  const allSessions = await device.sessions.list();
+  const matching = allSessions.filter(
+    (session) =>
+      session.device?.id === deviceId ||
+      session.device?.ios?.udid === deviceId ||
+      session.device?.name === deviceId,
   );
+  const selected = matching.length > 0 ? matching : allSessions.length === 1 ? allSessions : [];
   assert.equal(
-    sessions.length,
+    selected.length,
     1,
-    `Expected one active agent-device session for ${deviceId}, found ${sessions.length}.`,
+    `Expected one active agent-device session for ${deviceId} in ${stateDir}, found ${selected.length}.`,
   );
+  const resolvedUdid =
+    selected[0].device?.ios?.udid ??
+    (/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/iu.test(deviceId)
+      ? deviceId
+      : undefined);
   await device.interactions.fill({
-    session: sessions[0].name,
+    session: selected[0].name,
     platform,
     target: 'mobile',
-    ...(platform === 'ios' ? { udid: deviceId } : {}),
+    ...(platform === 'ios' && resolvedUdid ? { udid: resolvedUdid } : {}),
     selector: 'id="companion-native-profile-secret"',
     text: token,
     verify: false,
   });
-  console.log(JSON.stringify({ filled: true, testId: 'companion-native-profile-secret' }));
+  console.log(
+    JSON.stringify({
+      filled: true,
+      session: selected[0].name,
+      testId: 'companion-native-profile-secret',
+    }),
+  );
+} else if (phase === 'verify-connected') {
+  const state = readState();
+  const expectedOrigin = new URL(`ws://127.0.0.1:${state.port}`).origin;
+  const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
+  const expr = [
+    '(() => {',
+    '  const modules = Array.from(__r.getModules().values());',
+    "  const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
+    '  const s = store?.getState();',
+    '  return { status: s?.status ?? null, connectionState: s?.client?.connectionState ?? null, gatewayUrl: s?.gatewayUrl ?? null };',
+    '})()',
+  ].join(' ');
+  const deadline = Date.now() + 30_000;
+  let lastSnapshot = null;
+  while (Date.now() < deadline) {
+    try {
+      const raw = execFileSync(process.execPath, [cdpEval, expr], {
+        cwd: path.join(root, 'apps/companion'),
+        encoding: 'utf8',
+      }).trim();
+      lastSnapshot = JSON.parse(raw);
+      const liveOrigin =
+        typeof lastSnapshot?.gatewayUrl === 'string'
+          ? new URL(lastSnapshot.gatewayUrl).origin
+          : null;
+      if (
+        lastSnapshot?.status === 'connected' &&
+        lastSnapshot?.connectionState === 'connected' &&
+        liveOrigin === expectedOrigin
+      ) {
+        evidence('backlog-connected', lastSnapshot);
+        console.log(JSON.stringify({ connected: true, gatewayUrl: lastSnapshot.gatewayUrl }));
+        process.exit(0);
+      }
+    } catch {
+      // Wait for Metro/app reconnection to settle.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  assert.fail(
+    `Companion did not connect to fixture gateway ${expectedOrigin} within 30s (last=${JSON.stringify(lastSnapshot)})`,
+  );
 } else if (phase === 'open-create') {
   openUrl('/backlog/create');
 } else if (phase === 'verify-refusal') {

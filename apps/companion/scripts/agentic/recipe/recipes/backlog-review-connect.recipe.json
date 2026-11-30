@@ -113,10 +113,9 @@
         "next": "connected"
       },
       "connected": {
-        "action": "ui.wait_for",
-        "text_contains": ["connected"],
-        "timeout_ms": 30000,
-        "intent": "The Companion reports it is connected to the fixture gateway.",
+        "action": "command",
+        "cmd": "node scripts/agentic/backlog-review-proof.mjs verify-connected",
+        "intent": "Verify the Companion is authenticated and connected to the fixture gateway.",
         "next": "done"
       },
       "done": {

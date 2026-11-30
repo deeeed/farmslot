@@ -1,0 +1,54 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Recipe redacted-parameter authoring lint",
+  "description": "Verify the public `farmslot recipe lint` CLI rejects recipes that declare redacted credential parameter names (recipe.redacted_param_name) and accepts recipes that use a non-secret fixture_path reference.",
+  "proofTargets": [
+    {
+      "id": "redacted-param-rejected",
+      "claim": "`farmslot recipe lint` exits non-zero with recipe.redacted_param_name for a recipe declaring a password parameter.",
+      "proofMode": "state"
+    },
+    {
+      "id": "fixture-param-accepted",
+      "claim": "`farmslot recipe lint` exits 0 with status valid for a recipe declaring fixture_path.",
+      "proofMode": "state"
+    }
+  ],
+  "workflow": {
+    "entry": "lint-redacted",
+    "nodes": {
+      "lint-redacted": {
+        "action": "command",
+        "cmd": "node -e 'const fs=require(\"node:fs\"),os=require(\"node:os\"),path=require(\"node:path\"),cp=require(\"node:child_process\");const dir=fs.mkdtempSync(path.join(os.tmpdir(),\"recipe-lint-proof-\"));try{const bad=path.join(dir,\"bad.recipe.json\");fs.writeFileSync(bad,JSON.stringify({$schema:\"https://farmslot.io/schemas/recipe-v1.schema.json\",paramsSchema:{type:\"object\",additionalProperties:false,required:[\"password\"],properties:{password:{type:\"string\"}}},workflow:{entry:\"done\",nodes:{done:{action:\"end\",status:\"pass\"}}}}));const r=cp.spawnSync(\"yarn\",[\"workspace\",\"@farmslot/cli\",\"farmslot\",\"recipe\",\"lint\",bad,\"--json\"],{encoding:\"utf8\"});const out=JSON.parse(r.stdout.trim());console.log(JSON.stringify({exitCode:r.status,status:out.status,hasRedactedCode:Array.isArray(out.findings)&&out.findings.some((f)=>f.code===\"recipe.redacted_param_name\")}));}finally{fs.rmSync(dir,{recursive:true,force:true});}'",
+        "intent": "Run public farmslot recipe lint on a recipe declaring a password parameter.",
+        "next": "assert-redacted"
+      },
+      "assert-redacted": {
+        "action": "assert_output",
+        "source": "lint-redacted",
+        "contains": "\"exitCode\":1,\"status\":\"invalid\",\"hasRedactedCode\":true",
+        "proves": ["redacted-param-rejected"],
+        "intent": "The public lint CLI exits non-zero and reports recipe.redacted_param_name.",
+        "next": "lint-fixture"
+      },
+      "lint-fixture": {
+        "action": "command",
+        "cmd": "node -e 'const fs=require(\"node:fs\"),os=require(\"node:os\"),path=require(\"node:path\"),cp=require(\"node:child_process\");const dir=fs.mkdtempSync(path.join(os.tmpdir(),\"recipe-lint-proof-\"));try{const good=path.join(dir,\"good.recipe.json\");fs.writeFileSync(good,JSON.stringify({$schema:\"https://farmslot.io/schemas/recipe-v1.schema.json\",paramsSchema:{type:\"object\",additionalProperties:false,required:[\"fixture_path\"],properties:{fixture_path:{type:\"string\"}}},workflow:{entry:\"done\",nodes:{done:{action:\"end\",status:\"pass\"}}}}));const r=cp.spawnSync(\"yarn\",[\"workspace\",\"@farmslot/cli\",\"farmslot\",\"recipe\",\"lint\",good,\"--json\"],{encoding:\"utf8\"});const out=JSON.parse(r.stdout.trim());console.log(JSON.stringify({exitCode:r.status,status:out.status}));}finally{fs.rmSync(dir,{recursive:true,force:true});}'",
+        "intent": "Run public farmslot recipe lint on a recipe using fixture_path.",
+        "next": "assert-fixture"
+      },
+      "assert-fixture": {
+        "action": "assert_output",
+        "source": "lint-fixture",
+        "contains": "\"exitCode\":0,\"status\":\"valid\"",
+        "proves": ["fixture-param-accepted"],
+        "intent": "The public lint CLI exits 0 with valid status for fixture_path.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}
