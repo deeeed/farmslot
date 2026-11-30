@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-sdk` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.31.5 - 2026-11-30
+
+- Depend on `@farmslot/protocol` 0.92.6 and `@farmslot/recipe-runner` 0.52.8, so consumers resolve one copy of each.
+
 ## 0.31.4 - 2026-11-25
 
 - Uses recipe-runner 0.52.5: `ui.wait_for` on a busy page ends with its own timeout instead of a raw CDP timeout.
