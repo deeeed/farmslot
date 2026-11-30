@@ -616,3 +616,54 @@ test('sign-in rollback propagates SecureStore read failures instead of silently 
     'test confirms SecureStore still held the new session when read failed, so surfacing the error is critical',
   );
 });
+
+test('late Android WebSocket onopen after sign-in timeout closes immediately without sending credentials', async (t) => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+  const created: LateSocket[] = [];
+  class LateSocket {
+    onopen?: () => void;
+    onerror?: () => void;
+    onclose?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    readonly sent: string[] = [];
+    closeCalls = 0;
+    constructor(readonly url: string) {
+      created.push(this);
+    }
+    send(data: string) {
+      this.sent.push(data);
+    }
+    close() {
+      this.closeCalls += 1;
+    }
+  }
+  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: LateSocket });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => {
+    t.mock.timers.reset();
+    if (descriptor) Object.defineProperty(globalThis, 'WebSocket', descriptor);
+    else Reflect.deleteProperty(globalThis, 'WebSocket');
+  });
+
+  const signInPromise = signIn.exchangeCompanionSignIn(
+    'wss://gateway.example/ws',
+    { password: 'do not send after timeout' },
+    { platformOs: 'android', nativeWebSocketRedirectsDisabled: true },
+  );
+  // Advance past SIGN_IN_TIMEOUT_MS (20s) before the socket ever opens.
+  t.mock.timers.tick(20_000);
+  await assert.rejects(signInPromise, /could not connect|timed out|reachable|gateway/i);
+  assert.equal(created.length, 1);
+  const socket = created[0]!;
+  assert.equal(socket.closeCalls, 1);
+
+  // Android React Native can still deliver onopen after timeout once the TCP/TLS handshake finishes.
+  socket.onopen?.();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(
+    socket.sent,
+    [],
+    'expired sign-in socket must never send password or pairing code on late onopen',
+  );
+  assert.equal(socket.closeCalls, 2, 'late onopen must immediately close the expired socket');
+});

@@ -15,8 +15,17 @@ function normalizePeerIp(value: string): string | null {
     .replace(/^\[|\]$/gu, '')
     .toLowerCase();
   if (!trimmed) return null;
-  const unmapped = trimmed.startsWith('::ffff:') ? trimmed.slice('::ffff:'.length) : trimmed;
-  return net.isIP(unmapped) !== 0 ? unmapped : null;
+  const version = net.isIP(trimmed);
+  if (version === 4) return trimmed;
+  if (version !== 6) return null;
+  const canonical = new URL(`http://[${trimmed}]`).hostname.slice(1, -1);
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(canonical);
+  if (mappedHex) {
+    const hi = Number.parseInt(mappedHex[1], 16);
+    const lo = Number.parseInt(mappedHex[2], 16);
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+  return canonical;
 }
 
 /**

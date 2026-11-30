@@ -493,6 +493,57 @@ try {
         true,
       );
 
+      // Expanded / uppercase IPv6 and expanded IPv4-mapped IPv6 entries in
+      // FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS canonicalize to match Node's socket remoteAddress.
+      process.env.FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS =
+        '2001:0db8:0000:0000:0000:0000:0000:0001, [2001:DB8::2], 0:0:0:0:0:ffff:172.17.0.5';
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: '2001:db8::1',
+            forwardedFor: '198.51.100.7, 203.0.113.40',
+          }),
+        ),
+        '203.0.113.40',
+      );
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: '2001:0db8:0:0:0:0:0:2',
+            forwardedFor: '203.0.113.41',
+          }),
+        ),
+        '203.0.113.41',
+      );
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: '172.17.0.5',
+            forwardedFor: '203.0.113.42',
+          }),
+        ),
+        '203.0.113.42',
+      );
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: '::ffff:ac11:0005',
+            forwardedFor: '203.0.113.43',
+          }),
+        ),
+        '203.0.113.43',
+      );
+      // Unlisted IPv6 peer remains ignored.
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: '2001:db8::99',
+            forwardedFor: '203.0.113.44',
+          }),
+        ),
+        '2001:db8::99',
+      );
+
       // Without FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1, FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS alone
       // must NOT trust X-Forwarded-For.
       delete process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;

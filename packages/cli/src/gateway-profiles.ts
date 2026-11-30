@@ -215,13 +215,14 @@ function matchingProfile(
   return selected;
 }
 
-/** Scheme, host, explicit-or-default port, path without a trailing slash, and routing query. */
+/** Scheme, host, explicit-or-default port, exact non-root path, and routing query. */
 
 function comparableGatewayUrl(raw: string): string | undefined {
   try {
     const url = new URL(raw);
     const port = url.port || (url.protocol === 'wss:' ? '443' : '80');
-    return `${url.protocol}//${url.hostname}:${port}${url.pathname.replace(/\/+$/u, '')}${url.search}`;
+    const path = url.pathname === '/' ? '' : url.pathname;
+    return `${url.protocol}//${url.hostname}:${port}${path}${url.search}`;
   } catch {
     return undefined;
   }

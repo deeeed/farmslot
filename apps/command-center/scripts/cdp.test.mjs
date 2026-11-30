@@ -196,18 +196,27 @@ test('cdp password login refuses onboarding auto-connect without submission and 
   );
 });
 
-test('cdp login verifies the pinned tab gateway URL including routing queries before entering any credential', () => {
+test('cdp login verifies the pinned tab gateway URL including exact paths and routing queries before entering any credential', () => {
   assert.doesNotThrow(() =>
     assertTabGatewayUrlMatches('ws://127.0.0.1:7777/ws', 'ws://127.0.0.1:7777'),
   );
   assert.doesNotThrow(() =>
-    assertTabGatewayUrlMatches('wss://gw.example/ws/', 'wss://gw.example/ws'),
+    assertTabGatewayUrlMatches('ws://127.0.0.1:7777/', 'ws://127.0.0.1:7777'),
   );
   assert.doesNotThrow(() =>
     assertTabGatewayUrlMatches(
       'ws://127.0.0.1:7777/?route=alpha',
       'ws://127.0.0.1:7777/ws?route=alpha',
     ),
+  );
+  // Non-root trailing slashes can route to distinct gateways behind a reverse proxy and must not match.
+  assert.throws(
+    () => assertTabGatewayUrlMatches('wss://gw.example/ws/', 'wss://gw.example/ws'),
+    /pinned tab gateway URL .* does not match/,
+  );
+  assert.throws(
+    () => assertTabGatewayUrlMatches('wss://proxy.example/farm/ws/', 'wss://proxy.example/farm/ws'),
+    /pinned tab gateway URL .* does not match/,
   );
   assert.throws(
     () =>

@@ -11,6 +11,7 @@ let failAsyncSetKey: string | null = null;
 let failAsyncGetKey: string | null = null;
 let failAsyncRemoveKey: string | null = null;
 let asyncSetDelayMs = 0;
+let onSecureSet: ((key: string) => void) | null = null;
 
 mock.module('@react-native-async-storage/async-storage', {
   defaultExport: {
@@ -51,6 +52,7 @@ mock.module('expo-secure-store', {
   namedExports: {
     getItemAsync: async (key: string) => secureStore.get(key) ?? null,
     setItemAsync: async (key: string, value: string) => {
+      onSecureSet?.(key);
       secureStore.set(key, value);
     },
     deleteItemAsync: async (key: string) => {
@@ -66,11 +68,14 @@ mock.module('../lib/notifications', {
 });
 
 let useConnectionStore: typeof import('./connection').useConnectionStore;
+let recoverPendingProfileSaves: typeof import('./connection').recoverPendingProfileSaves;
+let PENDING_PROFILE_SAVES_KEY: typeof import('./connection').PENDING_PROFILE_SAVES_KEY;
 let profilesLib: typeof import('../lib/gateway-profiles');
 let signInLib: typeof import('../lib/gateway-sign-in');
 
 test.before(async () => {
-  ({ useConnectionStore } = await import('./connection'));
+  ({ useConnectionStore, recoverPendingProfileSaves, PENDING_PROFILE_SAVES_KEY } =
+    await import('./connection'));
   profilesLib = await import('../lib/gateway-profiles');
   signInLib = await import('../lib/gateway-sign-in');
 });
@@ -494,4 +499,106 @@ test('concurrent saveProfile calls serialize profile-list persistence so neither
     .sort();
   assert.ok(stateIds.includes('concurrent-a'));
   assert.ok(stateIds.includes('concurrent-b'));
+  assert.equal(
+    asyncStore.has(PENDING_PROFILE_SAVES_KEY),
+    false,
+    'completed concurrent saves must clear the pending profile save journal',
+  );
+});
+
+test('recoverPendingProfileSaves recovers interrupted password profile saves across all crash points without storing secrets in AsyncStorage', async () => {
+  const newProfile: GatewayProfile = {
+    id: 'crash-recovery-gw',
+    name: 'Crash Recovery Gateway',
+    url: 'wss://recover.example/ws',
+    kind: 'remote',
+    authMode: 'token',
+    secretStorageKey: profilesLib.profileSecretStorageKey('crash-recovery-gw'),
+  };
+
+  // (a) Crash after writing the pending journal and BEFORE writing the refresh token to SecureStore:
+  // recovery must clear the empty journal without creating an unbacked profile.
+  asyncStore.clear();
+  secureStore.clear();
+  asyncStore.set(
+    PENDING_PROFILE_SAVES_KEY,
+    JSON.stringify({
+      [newProfile.id]: { profile: newProfile, sessionId: personSession.session.id },
+    }),
+  );
+  const afterPreSecureCrash = await recoverPendingProfileSaves();
+  assert.equal(
+    afterPreSecureCrash.some((p) => p.id === newProfile.id),
+    false,
+    'crash before SecureStore write must not publish an unbacked profile',
+  );
+  assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
+
+  // (b) Crash AFTER writing the refresh token to SecureStore and BEFORE saving @farmslot:gatewayProfiles:
+  // recovery must commit the profile into AsyncStorage, preserve the SecureStore session, and clear the journal.
+  asyncStore.clear();
+  secureStore.clear();
+  const login = await profilesLib.prepareGatewayProfileLogin(newProfile, undefined, personSession);
+  await login.credentials.sessionStorage.save(personSession);
+  await login.commitVerifiedCredential(verifiedPerson);
+  const pendingPayload = JSON.stringify({
+    [newProfile.id]: { profile: newProfile, sessionId: personSession.session.id },
+  });
+  assert.equal(
+    pendingPayload.includes(personSession.refreshToken),
+    false,
+    'pending profile journal in AsyncStorage must never hold secrets or refresh tokens',
+  );
+  asyncStore.set(PENDING_PROFILE_SAVES_KEY, pendingPayload);
+
+  const afterBetweenWritesCrash = await recoverPendingProfileSaves();
+  assert.equal(
+    afterBetweenWritesCrash.some((p) => p.id === newProfile.id),
+    true,
+    'crash between SecureStore write and AsyncStorage commit must recover the profile',
+  );
+  assert.ok(asyncStore.get('@farmslot:gatewayProfiles')?.includes(newProfile.id));
+  assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
+  assert.equal(
+    (await profilesLib.readGatewayProfilePersonSession(newProfile))?.session.id,
+    personSession.session.id,
+  );
+
+  // (c) Crash AFTER saving @farmslot:gatewayProfiles and BEFORE clearing the pending journal:
+  // recovery must clear the stale journal without duplicating the already-committed profile.
+  asyncStore.set(PENDING_PROFILE_SAVES_KEY, pendingPayload);
+  const afterCommitCrash = await recoverPendingProfileSaves();
+  assert.equal(
+    afterCommitCrash.filter((p) => p.id === newProfile.id).length,
+    1,
+    'stale journal after AsyncStorage commit must not duplicate the profile',
+  );
+  assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
+
+  // (d) Live saveProfile writes the non-secret pending journal BEFORE SecureStore.setItemAsync
+  // and clears it once @farmslot:gatewayProfiles commits.
+  asyncStore.clear();
+  secureStore.clear();
+  useConnectionStore.setState({ profiles: [], activeProfileId: '' });
+  let sawJournalBeforeSecureStoreWrite = false;
+  let journalContainedRefreshToken = false;
+  onSecureSet = () => {
+    const rawJournal = asyncStore.get(PENDING_PROFILE_SAVES_KEY);
+    if (rawJournal?.includes(newProfile.id)) sawJournalBeforeSecureStoreWrite = true;
+    if (rawJournal?.includes(personSession.refreshToken)) journalContainedRefreshToken = true;
+  };
+  try {
+    await useConnectionStore
+      .getState()
+      .saveProfile(newProfile, undefined, personSession, verifiedPerson);
+  } finally {
+    onSecureSet = null;
+  }
+  assert.equal(
+    sawJournalBeforeSecureStoreWrite,
+    true,
+    'saveProfile must journal non-secret profile metadata before writing to SecureStore',
+  );
+  assert.equal(journalContainedRefreshToken, false);
+  assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
 });

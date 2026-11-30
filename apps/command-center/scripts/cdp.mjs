@@ -836,7 +836,9 @@ async function inputInTab(hash, selector, value, select) {
 
 function normalizeWsUrlForComparison(value) {
   const parsed = new URL(value);
-  const path = parsed.pathname.replace(/\/+$/, '') || '/ws';
+  // Treat bare root (`""` / `"/"`) as equivalent to default `/ws`, while preserving exact
+  // non-root paths (including trailing slashes such as `/farm/ws` vs `/farm/ws/`) and queries.
+  const path = parsed.pathname === '/' || parsed.pathname === '' ? '/ws' : parsed.pathname;
   return `${parsed.protocol}//${parsed.host}${path}${parsed.search}`;
 }
 

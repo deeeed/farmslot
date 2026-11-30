@@ -181,21 +181,46 @@ test('profileForUrl is the one URL lookup: normalized, active profile first', ()
   assert.equal(profileForUrl('ws://gw:7802', profiles), undefined);
   assert.equal(profileForUrl('not a url', profiles), undefined);
 
-  // Query-routed gateway profiles must keep their full routing query bound to the profile.
+  // Query-routed and path-routed gateway profiles must keep their exact non-root path and query.
   const routedProfiles: GatewayProfilesFile = {
     gateways: {
-      alpha: { url: 'wss://proxy.example/ws?route=alpha', authMode: 'token', secret: 'tok-alpha' },
+      alpha: {
+        url: 'wss://proxy.example/farm/ws?route=alpha',
+        authMode: 'token',
+        secret: 'tok-alpha',
+      },
     },
   };
-  assert.equal(profileForUrl('wss://proxy.example/ws?route=alpha', routedProfiles)?.name, 'alpha');
   assert.equal(
-    profileForUrl('WSS://PROXY.EXAMPLE:443/ws/?route=alpha', routedProfiles)?.name,
+    profileForUrl('wss://proxy.example/farm/ws?route=alpha', routedProfiles)?.name,
     'alpha',
   );
-  assert.equal(profileForUrl('wss://proxy.example/ws?route=beta', routedProfiles), undefined);
-  assert.equal(profileForUrl('wss://proxy.example/ws', routedProfiles), undefined);
+  assert.equal(
+    profileForUrl('WSS://PROXY.EXAMPLE:443/farm/ws?route=alpha', routedProfiles)?.name,
+    'alpha',
+  );
+  assert.equal(
+    profileForUrl('wss://proxy.example/farm/ws/?route=alpha', routedProfiles),
+    undefined,
+  );
+  assert.equal(profileForUrl('wss://proxy.example/farm/ws?route=beta', routedProfiles), undefined);
+  assert.equal(profileForUrl('wss://proxy.example/farm/ws', routedProfiles), undefined);
   assert.throws(
-    () => resolveGatewayTarget({}, { GW_URL: 'wss://proxy.example/ws?route=beta' }, routedProfiles),
+    () =>
+      resolveGatewayTarget(
+        {},
+        { GW_URL: 'wss://proxy.example/farm/ws?route=beta' },
+        routedProfiles,
+      ),
+    /No stored gateway profile/,
+  );
+  assert.throws(
+    () =>
+      resolveGatewayTarget(
+        {},
+        { GW_URL: 'wss://proxy.example/farm/ws/?route=alpha' },
+        routedProfiles,
+      ),
     /No stored gateway profile/,
   );
 });

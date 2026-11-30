@@ -67,7 +67,11 @@ function withSignInSocket<T>(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      ws.close();
+      try {
+        ws.close();
+      } catch {
+        // Native sockets can throw if closed before completing the handshake.
+      }
       finish();
     };
     const timer = setTimeout(
@@ -76,6 +80,10 @@ function withSignInSocket<T>(
     );
     const request: SignInRequest = (method, params) =>
       new Promise((done, fail) => {
+        if (settled) {
+          fail(new Error('Sign-in connection already closed.'));
+          return;
+        }
         const id = `sign-in-${++sequence}`;
         pending.set(id, (frame) =>
           frame.ok
@@ -89,6 +97,7 @@ function withSignInSocket<T>(
         ws.send(JSON.stringify({ type: 'req', id, method, params }));
       });
     ws.onmessage = (event: MessageEvent) => {
+      if (settled) return;
       let frame: unknown;
       try {
         frame = JSON.parse(String(event.data));
@@ -106,6 +115,14 @@ function withSignInSocket<T>(
     ws.onclose = () =>
       settle(() => reject(new Error('The gateway closed the connection during sign-in.')));
     ws.onopen = () => {
+      if (settled) {
+        try {
+          ws.close();
+        } catch {
+          // Ignore close errors on a late socket that opened after timeout or settlement.
+        }
+        return;
+      }
       const connectedUrl = typeof ws.url === 'string' && ws.url ? ws.url : url;
       run(request, connectedUrl).then(
         (result) => settle(() => resolve(result)),
