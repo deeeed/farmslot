@@ -1306,7 +1306,7 @@ test('only a multi-PR item archives its failed runs on enqueue', async (t) => {
 });
 
 test('backlog.closeShipped archives superseded failed runs of the closed item and leaves done or other items intact', async (t) => {
-  const { backlog, item, earlierNight, ready, archived } = await standingNightFixture(t);
+  const { backlog, runStore, item, earlierNight, ready, archived } = await standingNightFixture(t);
   const { backlogCloseShipped } = await import('../methods/backlog.js');
   backlog.mutateBacklogItemForTests(item.id, (current) => {
     delete current.multiPr;
@@ -1314,12 +1314,69 @@ test('backlog.closeShipped archives superseded failed runs of the closed item an
   const failedOurs = earlierNight('failed');
   const doneOurs = earlierNight('done');
   const failedOther = earlierNight('failed', 'another-item');
+  const failedUnlinked = runStore.createRun({
+    flowType: 'dev',
+    project: 'farmslot-farm',
+    ticketOrPr: item.sourceRef,
+  });
+  runStore.updateRun(failedUnlinked.id, { status: 'failed' });
+  t.after(async () => {
+    if (!runStore.getRun(failedUnlinked.id)) return;
+    runStore.updateRun(failedUnlinked.id, {
+      status: 'done',
+      completedAt: new Date().toISOString(),
+    });
+    await runStore.deleteRun(failedUnlinked.id);
+  });
   ready();
   const closed = await backlogCloseShipped({ itemId: item.id, prRef: 'deeeed/farmslot#2612' });
   assert.equal(closed.item.status, 'done');
   assert.equal(archived(failedOurs), true, 'superseded failed run of the closed item is archived');
   assert.equal(archived(doneOurs), false, 'done runs stay unarchived');
   assert.equal(archived(failedOther), false, 'failed runs belonging to another item stay intact');
+  assert.equal(
+    archived(failedUnlinked.id),
+    false,
+    'unlinked runs sharing only a ticket are never archived',
+  );
+});
+
+test('backlog.closeShipped preserves done status when archiving multiple failed launch-plan candidate runs', async (t) => {
+  const { backlog, item, earlierNight, archived } = await standingNightFixture(t);
+  const { backlogCloseShipped } = await import('../methods/backlog.js');
+  const firstFailed = earlierNight('failed');
+  const secondFailed = earlierNight('failed');
+  backlog.mutateBacklogItemForTests(item.id, (current) => {
+    delete current.multiPr;
+    current.status = 'failed';
+    delete current.runId;
+    current.launchPlan = {
+      id: 'plan-1',
+      version: 1,
+      candidates: [
+        { id: 'c1', role: 'baseline', label: 'A', slotPolicy: { kind: 'spread' } },
+        { id: 'c2', role: 'comparison', variant: 'b', label: 'B', slotPolicy: { kind: 'spread' } },
+      ],
+    };
+    current.launchPlanState = {
+      launchGroupId: 'group-1',
+      baselineRunId: firstFailed,
+      candidates: [
+        { candidateId: 'c1', status: 'failed', runId: firstFailed, attempt: 1 },
+        { candidateId: 'c2', status: 'failed', runId: secondFailed, attempt: 1 },
+      ],
+    };
+  });
+  const closed = await backlogCloseShipped({ itemId: item.id, prRef: 'deeeed/farmslot#2612' });
+  assert.equal(closed.item.status, 'done');
+  assert.equal(archived(firstFailed), true);
+  assert.equal(archived(secondFailed), true);
+  const stored = backlog.getBacklogItemSnapshot(item.id);
+  assert.equal(
+    stored?.status,
+    'done',
+    'archiving candidate runs must not roll done back to failed',
+  );
 });
 
 test('an earlier night of a standing item cannot be replayed into a second live run', async (t) => {

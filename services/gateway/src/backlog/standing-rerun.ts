@@ -48,13 +48,7 @@ export async function archiveFailedRunsAfterCloseShipped(
   emit: Emit,
 ): Promise<string[]> {
   const candidates = listRuns({ active: true }).runs.filter(
-    (run) =>
-      run.status === 'failed' &&
-      (run.backlogItemId === item.id ||
-        (Boolean(item.sourceRef) &&
-          run.ticketOrPr === item.sourceRef &&
-          run.project === item.project &&
-          !run.backlogItemId)),
+    (run) => run.status === 'failed' && run.backlogItemId === item.id,
   );
   const archived: string[] = [];
   for (const run of candidates) {
