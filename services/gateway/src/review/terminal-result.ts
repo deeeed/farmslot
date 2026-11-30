@@ -120,6 +120,10 @@ export function isRecoverableReviewInfrastructureError(
   seen: Set<unknown> = new Set(),
 ): boolean {
   if (!error || typeof error !== 'object' || seen.has(error)) return false;
+  // Structured delivery/launch uncertainty must route through the reconciling handler
+  // (preserving nativeWorkerOperationUncertain / promptDeliveryUncertain) rather than
+  // this generic review-failed hold, even when its cause is a transport error.
+  if (isUncertainReviewerOperation(error)) return false;
   seen.add(error);
   if (error instanceof ReviewSnapshotUnavailableError) return true;
   if (error instanceof NodeLinkFailure && RECOVERABLE_REVIEW_NODE_LINK_CODES.has(error.code))

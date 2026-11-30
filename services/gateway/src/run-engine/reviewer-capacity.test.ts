@@ -188,4 +188,22 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
     isRecoverableReviewInfrastructureError(new Error('Invalid reviewer artifact')),
     false,
   );
+
+  // Structured reviewer launch/delivery uncertainty wrapping a transport error must keep
+  // routing to the reconciling handler (preserving nativeWorkerOperationUncertain), not review-failed.
+  const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
+  const uncertain = new NativeWorkerOperationUncertainError(
+    'launch',
+    'lost reply',
+    new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'),
+  );
+  assert.equal(isRecoverableReviewInfrastructureError(uncertain), false);
+  setup();
+  failure = uncertain;
+  await startRun(run.id);
+  assert.equal(run.status, 'reconciling');
+  assert.equal(
+    run.steps.find((step) => step.name === S.REVIEW)?.outputs?.nativeWorkerOperationUncertain,
+    'launch',
+  );
 });

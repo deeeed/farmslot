@@ -4,6 +4,7 @@ import {
   DEFAULT_BRANCH,
   isRecord,
   isReviewerWindowName,
+  NodeLinkFailure,
   type ReviewAttempt,
   reviewDiffHash,
   type ReviewDiffSnapshot,
@@ -22,6 +23,7 @@ import {
   tmuxFieldFormat,
   tmuxShellSnippet,
 } from '../core/tmux.js';
+import { NodeExecUnconfirmedError } from '../fleet/node-rpc.js';
 import {
   writeLargeTextFileOnSlot,
   writeTextFileOnSlot,
@@ -217,6 +219,30 @@ interface ReviewSnapshotDependencies {
   exec: typeof execOnSlot;
 }
 
+const RETRYABLE_SNAPSHOT_NODE_LINK_CODES = new Set([
+  'RESULT_EXPIRED',
+  'STREAM_BACKPRESSURE',
+  'STREAM_GAP',
+  'SOURCE_REPLACED',
+  'STALE_SOCKET',
+  'CAPACITY',
+  'NODE_LINK_NOT_READY',
+]);
+
+/**
+ * Only retry read-only snapshot commands whose node-link outcome is already known
+ * settled or refused before admission — never replay an unconfirmed execution
+ * (`NodeExecUnconfirmedError`) with a fresh command ID.
+ */
+export function isRetryableSnapshotExecError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  if (error instanceof NodeExecUnconfirmedError) return false;
+  if (error instanceof NodeLinkFailure) {
+    return RETRYABLE_SNAPSHOT_NODE_LINK_CODES.has(error.code);
+  }
+  return false;
+}
+
 export async function captureCurrentReviewSnapshot(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   range?: ReviewSnapshotRange,
@@ -225,18 +251,33 @@ export async function captureCurrentReviewSnapshot(
   const first = await captureCurrentReviewSnapshotOnce(vars, range, deps);
   if (
     first.snapshot.source === 'unavailable' &&
-    first.snapshot.missingReason === 'slot-exec-error'
+    first.snapshot.missingReason === 'slot-exec-error' &&
+    isRetryableSnapshotExecError(first.caughtError)
   ) {
-    return captureCurrentReviewSnapshotOnce(vars, range, deps);
+    const second = await captureCurrentReviewSnapshotOnce(vars, range, deps);
+    return {
+      snapshot: second.snapshot,
+      ...(second.diffText !== undefined ? { diffText: second.diffText } : {}),
+      ...(second.interdiffText !== undefined ? { interdiffText: second.interdiffText } : {}),
+    };
   }
-  return first;
+  return {
+    snapshot: first.snapshot,
+    ...(first.diffText !== undefined ? { diffText: first.diffText } : {}),
+    ...(first.interdiffText !== undefined ? { interdiffText: first.interdiffText } : {}),
+  };
 }
 
 async function captureCurrentReviewSnapshotOnce(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   range?: ReviewSnapshotRange,
   deps: ReviewSnapshotDependencies = { resolveContext: resolveReviewContext, exec: execOnSlot },
-): Promise<{ snapshot: ReviewDiffSnapshot; diffText?: string; interdiffText?: string }> {
+): Promise<{
+  snapshot: ReviewDiffSnapshot;
+  diffText?: string;
+  interdiffText?: string;
+  caughtError?: unknown;
+}> {
   if (range?.frozenContribution) return range.frozenContribution;
   try {
     const pinned = range?.committedBaseSha && range?.committedHeadSha;
@@ -380,6 +421,7 @@ async function captureCurrentReviewSnapshotOnce(
   } catch (err) {
     return {
       snapshot: unavailableReviewSnapshot('slot-exec-error', (err as Error).message),
+      caughtError: err,
     };
   }
 }

@@ -50,7 +50,6 @@ interface ProcessStream {
   settledAt?: number;
   grantRevision?: number;
   grantReleased?: boolean;
-  appendQueue: Promise<void>;
   waiters: Array<{ offset: number; resolve(): void; reject(error: unknown): void }>;
 }
 
@@ -348,65 +347,58 @@ export class NodeLinkAgent {
       credit: new Map(),
       tail: '',
       omitted: 0,
-      appendQueue: Promise.resolve(),
       waiters: [],
     };
     this.streams.set(command.commandId, source);
     return source;
   }
 
-  private output(
+  private async output(
     command: NodeLinkCommand,
     update: NodeLinkProcessUpdate,
     signal: AbortSignal,
   ): Promise<void> {
     const source = this.source(command);
-    const run = async () => {
+    if (update.kind === 'started') {
+      source.journal.append({ ...update, commandId: command.commandId });
+      this.drain(source);
+      return;
+    }
+    const { stream, text: data } = update;
+    for (let offset = 0; offset < data.length; ) {
+      let end = Math.min(data.length, offset + 8000);
+      if (end < data.length && /[\uD800-\uDBFF]/.test(data[end - 1])) end--;
+      const text = data.slice(offset, end);
+      const combined = source.tail + text;
+      source.omitted += Math.max(0, combined.length - 8000);
+      source.tail = combined.slice(-8000);
+      source.journal.append({ kind: 'output', stream, text, commandId: command.commandId });
+      const through = source.journal.cursor.offset;
+      this.drain(source);
       signal.throwIfAborted();
-      if (update.kind === 'started') {
-        source.journal.append({ ...update, commandId: command.commandId });
-        this.drain(source);
-        return;
-      }
-      const { stream, text: data } = update;
-      for (let offset = 0; offset < data.length; ) {
-        let end = Math.min(data.length, offset + 8000);
-        if (end < data.length && /[\uD800-\uDBFF]/.test(data[end - 1])) end--;
-        const text = data.slice(offset, end);
-        const combined = source.tail + text;
-        source.omitted += Math.max(0, combined.length - 8000);
-        source.tail = combined.slice(-8000);
-        source.journal.append({ kind: 'output', stream, text, commandId: command.commandId });
-        const through = source.journal.cursor.offset;
-        this.drain(source);
-        signal.throwIfAborted();
-        if (source.sent.offset < through)
-          await new Promise<void>((resolve, reject) => {
-            const waiter = {
-              offset: through,
-              resolve: () => {
-                signal.removeEventListener('abort', abort);
-                resolve();
-              },
-              reject: (error: unknown) => {
-                signal.removeEventListener('abort', abort);
-                reject(error);
-              },
-            };
-            const abort = () => {
-              source.waiters = source.waiters.filter((pending) => pending !== waiter);
-              waiter.reject(signal.reason);
-            };
-            source.waiters.push(waiter);
-            signal.addEventListener('abort', abort, { once: true });
-            if (signal.aborted) abort();
-          });
-        offset = end;
-      }
-    };
-    const next = source.appendQueue.then(run, run);
-    source.appendQueue = next.catch(() => {});
-    return next;
+      if (source.sent.offset < through)
+        await new Promise<void>((resolve, reject) => {
+          const waiter = {
+            offset: through,
+            resolve: () => {
+              signal.removeEventListener('abort', abort);
+              resolve();
+            },
+            reject: (error: unknown) => {
+              signal.removeEventListener('abort', abort);
+              reject(error);
+            },
+          };
+          const abort = () => {
+            source.waiters = source.waiters.filter((pending) => pending !== waiter);
+            waiter.reject(signal.reason);
+          };
+          source.waiters.push(waiter);
+          signal.addEventListener('abort', abort, { once: true });
+          if (signal.aborted) abort();
+        });
+      offset = end;
+    }
   }
 
   private delivered(source: ProcessStream): void {

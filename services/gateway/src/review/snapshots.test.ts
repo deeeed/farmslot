@@ -475,7 +475,9 @@ test('a committed maintenance range never resolves or reads mutable endpoints', 
   assert.ok(commands.every((command) => !/merge-base|rev-parse HEAD|ls-files/.test(command)));
 });
 
-test('captureCurrentReviewSnapshot retries a transient slot-exec-error once and succeeds', async () => {
+test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error once and never retries unconfirmed execution', async () => {
+  const { NodeLinkFailure } = await import('@farmslot/protocol');
+  const { NodeExecUnconfirmedError } = await import('../fleet/node-rpc.js');
   const base = 'a'.repeat(40);
   const head = 'b'.repeat(40);
   let diffAttempts = 0;
@@ -494,7 +496,8 @@ test('captureCurrentReviewSnapshot retries a transient slot-exec-error once and 
         if (command.includes('--numstat')) return { exitCode: 0, stdout: '1\t0\tx\n', stderr: '' };
         diffAttempts++;
         if (diffAttempts === 1) {
-          throw new Error(
+          throw new NodeLinkFailure(
+            'RESULT_EXPIRED',
             'Output window is incomplete; reconcile the known outcome without replay.',
           );
         }
@@ -506,4 +509,27 @@ test('captureCurrentReviewSnapshot retries a transient slot-exec-error once and 
   assert.equal(result.snapshot.source, 'local-git');
   assert.equal(result.snapshot.baseSha, base);
   assert.equal(result.snapshot.headSha, head);
+
+  let unconfirmedAttempts = 0;
+  const unconfirmed = await captureCurrentReviewSnapshot(
+    makeVars(),
+    {
+      baseRef: 'origin/main',
+      committedBaseSha: base,
+      committedHeadSha: head,
+    },
+    {
+      resolveContext: async () => ({ baseRef: 'origin/main', pathspecs: ['.'] }),
+      exec: async (_vars, command) => {
+        if (command.includes('--abbrev-ref'))
+          return { exitCode: 0, stdout: 'feat/test', stderr: '' };
+        if (command.includes('--numstat')) return { exitCode: 0, stdout: '1\t0\tx\n', stderr: '' };
+        unconfirmedAttempts++;
+        throw new NodeExecUnconfirmedError('mini', 'cmd-1', 'timeout');
+      },
+    },
+  );
+  assert.equal(unconfirmedAttempts, 1, 'unconfirmed node-link execution must never be replayed');
+  assert.equal(unconfirmed.snapshot.source, 'unavailable');
+  assert.equal(unconfirmed.snapshot.missingReason, 'slot-exec-error');
 });

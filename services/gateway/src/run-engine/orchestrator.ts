@@ -1070,6 +1070,8 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
 
       const reviewRecoveryHold =
         stepName === S.REVIEW &&
+        !(err instanceof PromptDeliveryUncertainError) &&
+        !(err instanceof NativeWorkerOperationUncertainError) &&
         (isReviewerCapacityError(err) || isRecoverableReviewInfrastructureError(err));
       if (isTerminalReviewArtifactError(err) || reviewRecoveryHold) {
         console.warn(
