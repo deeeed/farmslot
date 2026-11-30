@@ -87,18 +87,15 @@ When the operator says the interactive session is complete:
 
 1. Write `{{TASK_DIR}}/artifacts/pr-description.md` with files changed, summary, validation run (include recipe exit code + artifact paths), and any remaining risks — or update the draft from mid-run if already started.
 2. Recipe evidence is engine-derived. Only external captures or comparison labels need a task-root declaration using the existing evidence manifest format. Never copy recipe media into it.
-3. When `artifacts/recipe.json` exists, run:
+3. Write `{{TASK_DIR}}/artifacts/learnings.md` — required packaged evidence. Write it in Learnings v1: first line `# Learnings v1`, then `- None` when there is none, or one entry per failure in this run that is likely to recur: `- <kind>: <one-line lesson>` with two-space-indented fields. Kinds: `add`, `edit` or `retire` for a review rule (`evidence: <repo> <path>:<line>`; `family: <file>.md#<section>`, or `examined: <file>.md#<section>, ...` for an add; `confirmation: run <other run id> <path>:<line>`, `fix <owner/repo#n>` or `none`, where this run's own report or review is `none`), `recipe-broken` or `recipe-missing` for a recipe, `workflow` for a template, tool or setup step. `./mark` prints the full format and warns on a malformed file.
+4. If the operator explicitly approved publication, run the artifact contract check (when `artifacts/recipe.json` exists) and repo hygiene before creating the PR:
    ```bash
    node {{farmslot_dir}}/scripts/quality/check-task-artifact-contract.mjs "{{TASK_DIR}}" --contract "{{TASK_DIR}}/inputs/worker-terminal-contract.json" --terminal complete --require-recipe-coverage-if-recipe --require-learnings
-   ```
-4. Write `{{TASK_DIR}}/artifacts/learnings.md` — required packaged evidence. Write it in Learnings v1: first line `# Learnings v1`, then `- None` when there is none, or one entry per failure in this run that is likely to recur: `- <kind>: <one-line lesson>` with two-space-indented fields. Kinds: `add`, `edit` or `retire` for a review rule (`evidence: <repo> <path>:<line>`; `family: <file>.md#<section>`, or `examined: <file>.md#<section>, ...` for an add; `confirmation: run <other run id> <path>:<line>`, `fix <owner/repo#n>` or `none`, where this run's own report or review is `none`), `recipe-broken` or `recipe-missing` for a recipe, `workflow` for a template, tool or setup step. `./mark` prints the full format and warns on a malformed file.
-5. If the operator explicitly approved publication, run repo hygiene before creating the PR:
-   ```bash
    cd {{REPO}}
    node scripts/quality/check-conventional-commits.mjs --subject "$(git log --format=%s -1)"
    ```
    Fix any failures before pushing. Then create/push the PR and run `{{TASK_DIR}}/mark complete --mark-last`. Farmslot holds that signal and presents the operator-owned completion actions.
-6. If the operator chose a no-PR, blocked, failed, or abort outcome in Farmslot, do not manufacture a worker terminal signal; report what you did and **stop**.
+5. If the operator chose a no-PR, blocked, failed, or abort outcome in Farmslot, do not run `--terminal complete` or manufacture a worker terminal signal; report what you did and **stop**.
 
 **Publication may be worker-owned; final disposition remains operator-owned.** In an interactive session the worker may commit, push, and create the PR only after explicit operator approval. Once that PR exists, `mark complete --mark-last` is a handoff signal, not permission to publish: the monitor pauses the run and Farmslot presents actions such as "PR Complete" or "Detect PR + CI". Never use it with uncommitted or unpublished approved work—the unsafe failure mode from run `32909fa2`.
 

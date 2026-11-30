@@ -2603,7 +2603,8 @@ async function readWhile(t, root, file, rebuild) {
   t.after(() => reader.kill());
   let out = '';
   reader.stdout.on('data', (chunk) => (out += chunk));
-  const exited = new Promise((resolve) => reader.on('exit', resolve));
+  // Wait for 'close' (not 'exit') so stdout finishes flushing before JSON.parse.
+  const closed = new Promise((resolve) => reader.on('close', resolve));
   const deadline = Date.now() + 5000;
   while (!fs.existsSync(ready)) {
     if (Date.now() > deadline) throw new Error('the reader did not start within 5 s');
@@ -2614,7 +2615,7 @@ async function readWhile(t, root, file, rebuild) {
   } finally {
     fs.writeFileSync(stop, '');
   }
-  await exited;
+  await closed;
   return JSON.parse(out);
 }
 
