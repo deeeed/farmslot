@@ -26,18 +26,18 @@ import type {
   SlotSoftRefreshParams,
 } from '@farmslot/protocol';
 import {
+  expandFixturePath,
   fixtureDestinations,
   fixtureOverrideFor,
   fixtureOverrideMissingMessage,
   isMissingTemplateBinding,
-  readAppliedFixtureDomain,
+  readFixtureSyncRecordFile,
   runSessionUsage,
 } from '@farmslot/slot-config';
 
 import {
   execLocal,
   execOnSlot,
-  expandTemplate,
   farmslotRoot,
   GatewayMethodError,
   loadProjectVars,
@@ -443,7 +443,22 @@ async function slotReopenWithSources(
       : [];
   // The node-support bundle and last-applied --domain fixture sync rendered with; one node read,
   // only for a declared launcher.
-  const appliedDomain = launchers.length ? await readAppliedFixtureDomain(vars.slotId) : undefined;
+  let appliedDomain: string | undefined;
+  if (launchers.length) {
+    const syncRecord = await readFixtureSyncRecordFile(vars.slotId);
+    if (syncRecord.kind === 'applying' || syncRecord.kind === 'corrupt') {
+      throw new GatewayMethodError(
+        'SLOT_FIXTURES_MISSING',
+        syncRecord.kind === 'applying'
+          ? `The last fixture sync of ${vars.slotId} did not finish; fixtures may be partial.`
+          : `Unreadable fixture sync record ${syncRecord.file} for ${vars.slotId}.`,
+        { userAction: `farmslot slot fixtures ${vars.slotId}` },
+      );
+    }
+    if (syncRecord.kind === 'applied' && syncRecord.record.domain) {
+      appliedDomain = syncRecord.record.domain;
+    }
+  }
   const bindings = launchers.length
     ? {
         ...(await fixtureCheckVars(vars, projectVars)),
@@ -483,7 +498,7 @@ async function slotReopenWithSources(
     declared?.entry.src && !declared.entry.compose
       ? path.resolve(
           projectVars.projectFixturesDir,
-          expandTemplate(declared.entry.src, vars, projectVars),
+          expandFixturePath(declared.entry.src, vars, projectVars, bindings),
         )
       : undefined;
   const launcherSource = override?.path ?? packSource;

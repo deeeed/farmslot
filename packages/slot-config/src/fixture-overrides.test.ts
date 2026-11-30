@@ -472,8 +472,10 @@ test('slotTemplateVarsProblems rejects case-equivalent keys and node-owned task 
     'ac_cmd',
     'ARTIFACT_CHECK_CMD',
     'branch_update_script',
+    'flow',
     'mark_cmd',
     'recipe_quality_feedback_cmd',
+    'TEMPLATE',
   ]) {
     const problems = slotTemplateVarsProblems({ [reserved]: 'echo spoof' });
     assert.ok(
@@ -513,6 +515,31 @@ test('fixtureSyncPaths isolates by FARMSLOT_HOME and encodes slashes and dots wi
   assert.notEqual(
     encodeFixtureSyncSlotKey('team/slot-1'),
     encodeFixtureSyncSlotKey('team%2Fslot-1'),
+  );
+  // Case-insensitive filesystem safety: keys differing only by letter case stay distinct after folding.
+  assert.notEqual(
+    encodeFixtureSyncSlotKey('Slot-1').toLowerCase(),
+    encodeFixtureSyncSlotKey('slot-1').toLowerCase(),
+  );
+});
+
+test('computeFixturePlan rejects an expanded destination that escapes the checkout via a slot var', async (t) => {
+  const fixtures = seedPack(t);
+  const escapePack: RawProjectJson = {
+    name: 'pack',
+    fixtures: {
+      templates: [
+        { src: 'runtime/wallet-fixture.json', dst: '{{runtime_dir}}/{{subdir}}/out.json' },
+      ],
+    },
+  };
+  await assert.rejects(
+    () =>
+      computeFixturePlan({
+        slotVars: slotVars({ templateVars: { subdir: '../../escape' } }),
+        projectVars: projectVars(fixtures, escapePack),
+      }),
+    /escapes the slot checkout/,
   );
 });
 

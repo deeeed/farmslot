@@ -199,12 +199,13 @@ must not share one account, such as trading wallets, each name their own file in
 - `farmslot slot check <id>` hashes the installed file against the resolved
   override and slot vars, so a synced overridden slot reports no drift.
   `sync-fixtures.sh` records what it installed in
-  `.farm-cache/fixture-sync/<slot>.json` on the gateway host: `applying` once
-  copies start, `applied` with its `--domain` when they all land. A plan that
-  fails before copying keeps the previous record. Check renders under the
-  recorded domain, with the same precedence as sync, and warns on an
-  `applying` record. One sync per slot runs at a time; a second is refused
-  while the first lives.
+  `$FARMSLOT_HOME/state/fixture-sync/<encoded-slot>.json` on the gateway host:
+  `applying` once copies start, `applied` with its `--domain` (and optional
+  `nodeSupportDir`) when they all land. A plan or local staging step that fails
+  before copying keeps the previous record. Check renders under the recorded
+  domain, with the same precedence as sync, and warns on an `applying` record.
+  One sync per slot runs at a time per farm instance; a second is refused while
+  the first lives.
 - Command Center's pool page lists each slot's overrides with an **Override**
   badge and edits `fixture_overrides` and `vars` through `config.slot.update`,
   which replaces only those two fields.

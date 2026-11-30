@@ -201,6 +201,38 @@ function missingRequiredFixture(src: string, dst: string, project: ProjectVars):
   );
 }
 
+/** Verify an expanded fixture destination stays strictly inside the slot checkout. */
+export function assertSafeFixtureDestination(dst: string): void {
+  if (!dst || /[\x00-\x1f\x7f]/.test(dst)) {
+    throw Object.assign(
+      new Error(
+        `Fixture destination must not be empty or contain control characters: ${JSON.stringify(dst)}`,
+      ),
+      {
+        code: 'INVALID_FIXTURE_DST',
+        userAction:
+          'Fix the fixture dst value (or slot vars expanding into it) — destinations must be relative paths inside the checkout.',
+      },
+    );
+  }
+  const normalized = dst.replace(/\\/g, '/');
+  if (
+    normalized.startsWith('/') ||
+    normalized.startsWith('~') ||
+    normalized === '.' ||
+    normalized.split('/').includes('..')
+  ) {
+    throw Object.assign(
+      new Error(`Fixture destination escapes the slot checkout: ${JSON.stringify(dst)}`),
+      {
+        code: 'INVALID_FIXTURE_DST',
+        userAction:
+          'Keep fixture destinations relative to the slot checkout without leading /, ~, or .. segments.',
+      },
+    );
+  }
+}
+
 /**
  * Compute the fixture plan for a slot: which template/compose destinations to
  * write (with rendered content) and the operator log lines, in the same order
@@ -230,20 +262,7 @@ export async function computeFixturePlan(opts: FixturePlanOptions): Promise<Fixt
   }
 
   for (const { entry, expanded: dst } of destinations) {
-    // The dst→staged-file manifest sync-fixtures.sh reads is tab/newline
-    // delimited (unvalidated project.json input). A tab or newline in a
-    // destination would split one record into two and copy from the wrong
-    // staged path, so reject it at plan time with a clear error.
-    if (/[\t\n]/.test(dst)) {
-      throw Object.assign(
-        new Error(`Fixture destination must not contain a tab or newline: ${JSON.stringify(dst)}`),
-        {
-          code: 'INVALID_FIXTURE_DST',
-          userAction:
-            'Fix the fixtures.templates[].dst value in project.json — destinations are file paths without tabs or newlines.',
-        },
-      );
-    }
+    assertSafeFixtureDestination(dst);
     const override = await fixtureOverrideFor(slotVars, entry.dst, dst, fixturesDir);
     if (override) {
       // The slot's own file replaces the pack default (src or compose) whole.
@@ -332,11 +351,14 @@ export async function computeFixturePlan(opts: FixturePlanOptions): Promise<Fixt
     }
   }
 
-  // Directory copies remain shell edges, but source admission belongs to this
-  // same planner so prepare cannot accept a missing declared directory either.
+  // Directory copies remain shell edges, but source admission and destination
+  // containment belong to this same planner so prepare cannot escape the checkout
+  // or accept a missing declared directory either.
   for (const entry of projectVars.projectJson.fixtures?.directories ?? []) {
+    const dirDst = expandPath(entry.dst);
+    assertSafeFixtureDestination(dirDst);
     if (!(await fixtureExists(path.join(fixturesDir, entry.src), true))) {
-      throw missingRequiredFixture(entry.src, expandPath(entry.dst), projectVars);
+      throw missingRequiredFixture(entry.src, dirDst, projectVars);
     }
   }
 
@@ -344,14 +366,15 @@ export async function computeFixturePlan(opts: FixturePlanOptions): Promise<Fixt
 }
 
 /**
- * Collision-free filename encoding for slot IDs: preserves `[A-Za-z0-9_-]` and
- * percent-encodes every other UTF-8 byte (including `/`, `.`, and `%`) so slots with
- * slashes or dot segments never escape or collide inside the fixture-sync state dir.
+ * Collision-free, case-insensitive-safe filename encoding for slot IDs: preserves only
+ * lowercase `[a-z0-9_-]` and percent-encodes uppercase letters and every other UTF-8 byte
+ * (including `/`, `.`, and `%`) so slots that differ only by case or contain slashes/dots
+ * never collide or escape inside the fixture-sync state dir on macOS APFS/HFS+ or Linux.
  */
 export function encodeFixtureSyncSlotKey(slotId: string): string {
   return Array.from(Buffer.from(slotId, 'utf8'), (byte) => {
     const ch = String.fromCharCode(byte);
-    return /[A-Za-z0-9_-]/.test(ch) ? ch : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+    return /[a-z0-9_-]/.test(ch) ? ch : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
   }).join('');
 }
 
@@ -398,39 +421,87 @@ export async function isFixtureSyncHolderAlive(lock: string): Promise<boolean> {
   return probe.stdout.trim() === recordedStart;
 }
 
+/** What sync-fixtures.sh last did to a slot's fixtures: `applied` once every copy landed. */
+export interface FixtureSyncRecord {
+  state: 'applying' | 'applied';
+  /** The sync's `--domain`; null when it ran without one (the slot default). */
+  domain: string | null;
+  /** Unique token written per sync invocation so overlapping same-domain syncs are detected. */
+  generation?: string;
+  /** The `--node-support-dir` used during the sync, if any. */
+  nodeSupportDir?: string | null;
+}
+
+export type ReadFixtureSyncRecordResult =
+  | { kind: 'missing'; snapshot: null; file: string; lock: string }
+  | { kind: 'corrupt'; snapshot: string; file: string; lock: string }
+  | { kind: 'applying'; record: FixtureSyncRecord; snapshot: string; file: string; lock: string }
+  | { kind: 'applied'; record: FixtureSyncRecord; snapshot: string; file: string; lock: string };
+
+function isFixtureSyncRecord(value: unknown): value is FixtureSyncRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const { state, domain, generation, nodeSupportDir } = value as Record<string, unknown>;
+  return (
+    (state === 'applying' || state === 'applied') &&
+    (domain === null || (typeof domain === 'string' && isValidDomainName(domain))) &&
+    (generation === undefined || (typeof generation === 'string' && generation.length > 0)) &&
+    (nodeSupportDir === undefined ||
+      nodeSupportDir === null ||
+      (typeof nodeSupportDir === 'string' && nodeSupportDir.startsWith('/')))
+  );
+}
+
+/** Shared sync-record reader for slot check, reopen, and preflight. */
+export async function readFixtureSyncRecordFile(
+  slotId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<ReadFixtureSyncRecordResult> {
+  const { record: file, lock } = fixtureSyncPaths(slotId, env);
+  let text: string;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { kind: 'missing', snapshot: null, file, lock };
+    }
+    throw error;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    parsed = undefined;
+  }
+  if (!isFixtureSyncRecord(parsed)) {
+    return { kind: 'corrupt', snapshot: text, file, lock };
+  }
+  return parsed.state === 'applied'
+    ? { kind: 'applied', record: parsed, snapshot: text, file, lock }
+    : { kind: 'applying', record: parsed, snapshot: text, file, lock };
+}
+
 /**
- * Read the `--domain` last applied to a slot by sync-fixtures.sh, or undefined when
- * no valid non-null domain is recorded. Used by reopen and preflight so `{{domain}}`
- * stays consistent with `slot check`.
+ * Read the `--domain` from a completed (`applied`) fixture sync record, or undefined when
+ * no completed sync recorded a domain. Never treats an in-progress/interrupted (`applying`)
+ * or corrupt record as an applied domain.
  */
 export async function readAppliedFixtureDomain(
   slotId: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string | undefined> {
-  const { record } = fixtureSyncPaths(slotId, env);
-  let text: string;
-  try {
-    text = await readFile(record, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    return undefined;
-  }
-  try {
-    const parsed = JSON.parse(text) as Record<string, unknown>;
-    if (
-      (parsed.state === 'applied' || parsed.state === 'applying') &&
-      typeof parsed.domain === 'string' &&
-      isValidDomainName(parsed.domain)
-    ) {
-      return parsed.domain;
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
+  const result = await readFixtureSyncRecordFile(slotId, env);
+  if (result.kind !== 'applied') return undefined;
+  return result.record.domain ?? undefined;
 }
 
-const RENDERED_FIXTURE_DIR_EXTENSIONS = new Set(['.md', '.js', '.json', '.ts', '.sh']);
+export const RENDERED_FIXTURE_DIR_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.md',
+  '.js',
+  '.json',
+  '.ts',
+  '.sh',
+]);
 
 /**
  * Render placeholders (including per-slot `vars`, `domain`, and `node_support_dir`) in-place

@@ -107,7 +107,7 @@ check_fixture() {
 if [ -n "$PROJECT_JSON" ]; then
   FIXTURE_STAGE=$(mktemp -d)
   FIXTURE_MANIFEST=$(mktemp)
-  if "$FARMSLOT_CLI" internal fixture-plan "$SLOT_ID" ${DOMAIN:+--domain "$DOMAIN"} --use-recorded-domain \
+  if "$FARMSLOT_CLI" internal fixture-plan "$SLOT_ID" ${DOMAIN:+--domain "$DOMAIN"} ${NODE_SUPPORT_DIR:+--node-support-dir "$NODE_SUPPORT_DIR"} --use-recorded-domain \
     --stage "$FIXTURE_STAGE" --manifest "$FIXTURE_MANIFEST" >/dev/null; then
     while IFS=$'\t' read -r TPL_DST STAGED_FILE; do
       [ -z "$TPL_DST" ] && continue

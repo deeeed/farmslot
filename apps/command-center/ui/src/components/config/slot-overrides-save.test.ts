@@ -18,7 +18,10 @@ test('editing only fixture_overrides omits vars so a concurrent vars edit in ano
   });
   assert.deepEqual(plan, {
     kind: 'update',
-    update: { fixtureOverrides: { '.agent/wallet.json': 'w2.json' } },
+    update: {
+      fixtureOverrides: { '.agent/wallet.json': 'w2.json' },
+      expectedFixtureOverrides: initialOverrides,
+    },
   });
 });
 

@@ -379,6 +379,14 @@ function assertSlotOverridesValid(
   }
 }
 
+function canonicalStringMap(map: unknown): string {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return '{}';
+  const entries = Object.entries(map as Record<string, unknown>).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  return JSON.stringify(Object.fromEntries(entries));
+}
+
 // ─── Slot enable/disable (Phase 3) ───
 
 export async function configSlotUpdate(
@@ -412,6 +420,29 @@ export async function configSlotUpdate(
     const slot = raw.slots[slotIdx];
     if (update.enabled !== undefined) slot.enabled = update.enabled;
     if (update.mode !== undefined) slot.mode = update.mode;
+    // Optimistic concurrency guard inside the serialized save queue so two tabs editing the
+    // same override map cannot silently overwrite each other.
+    if (
+      update.fixtureOverrides !== undefined &&
+      update.expectedFixtureOverrides !== undefined &&
+      canonicalStringMap(slot.fixture_overrides) !==
+        canonicalStringMap(update.expectedFixtureOverrides)
+    ) {
+      throw new GatewayMethodError(
+        'SLOT_CONFIG_CONFLICT',
+        `Slot ${slotId} fixture_overrides changed in another session; reload and retry.`,
+      );
+    }
+    if (
+      update.vars !== undefined &&
+      update.expectedVars !== undefined &&
+      canonicalStringMap(slot.vars) !== canonicalStringMap(update.expectedVars)
+    ) {
+      throw new GatewayMethodError(
+        'SLOT_CONFIG_CONFLICT',
+        `Slot ${slotId} vars changed in another session; reload and retry.`,
+      );
+    }
     // Whole-map replacement keeps every other slot field as the pool file has it.
     for (const [field, value] of [
       ['fixture_overrides', update.fixtureOverrides],

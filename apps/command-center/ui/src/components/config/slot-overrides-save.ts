@@ -34,6 +34,8 @@ export type PlanSlotOverridesSaveResult =
 export function planSlotOverridesSave(input: {
   overridesText: string;
   varsText: string;
+  initialOverrides?: SlotFixtureOverrides;
+  initialVars?: SlotTemplateVars;
   initialOverridesCanonical: string;
   initialVarsCanonical: string;
   liveOverrides?: SlotFixtureOverrides;
@@ -57,6 +59,7 @@ export function planSlotOverridesSave(input: {
   if (varsEdited && liveVarsCanonical !== input.initialVarsCanonical) {
     conflicts.push('vars');
   }
+  let forceOverwrite = false;
   if (conflicts.length > 0) {
     const conflictKey = `${conflicts.join(',')}|${liveOverridesCanonical}|${liveVarsCanonical}`;
     if (input.acknowledgedConflictKey !== conflictKey) {
@@ -66,12 +69,27 @@ export function planSlotOverridesSave(input: {
         message: `${conflicts.join(' and ')} changed in another session while you were editing. Cancel to reload, or click Save again to overwrite.`,
       };
     }
+    forceOverwrite = true;
   }
+  const initialOverrides =
+    input.initialOverrides ?? (JSON.parse(input.initialOverridesCanonical) as SlotFixtureOverrides);
+  const initialVars =
+    input.initialVars ?? (JSON.parse(input.initialVarsCanonical) as SlotTemplateVars);
   return {
     kind: 'update',
     update: {
-      ...(overridesEdited ? { fixtureOverrides: parsedOverrides } : {}),
-      ...(varsEdited ? { vars: parsedVars } : {}),
+      ...(overridesEdited
+        ? {
+            fixtureOverrides: parsedOverrides,
+            ...(forceOverwrite ? {} : { expectedFixtureOverrides: initialOverrides }),
+          }
+        : {}),
+      ...(varsEdited
+        ? {
+            vars: parsedVars,
+            ...(forceOverwrite ? {} : { expectedVars: initialVars }),
+          }
+        : {}),
     },
   };
 }

@@ -3,19 +3,17 @@ import { type BigIntStats, existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-import {
-  DEFAULT_BRANCH,
-  isValidDomainName,
-  type SlotCheckParams,
-  type SlotCheckResult,
-} from '@farmslot/protocol';
+import { DEFAULT_BRANCH, type SlotCheckParams, type SlotCheckResult } from '@farmslot/protocol';
 import {
   fixtureDestinations,
   fixtureOverrideFor,
   fixtureOverrideMissingMessage,
   fixtureSyncPaths,
+  type FixtureSyncRecord,
   isFixtureSyncHolderAlive,
   isMissingProjectConfigError,
+  readFixtureSyncRecordFile,
+  RENDERED_FIXTURE_DIR_EXTENSIONS,
   type ResolvedFixtureOverride,
   unmatchedFixtureOverrides,
 } from '@farmslot/slot-config';
@@ -440,61 +438,27 @@ interface CheckedFixture {
 
 export { fixtureSyncPaths };
 
-/** What sync-fixtures.sh last did to a slot's fixtures: `applied` once every copy landed. */
-interface FixtureSyncRecord {
-  state: 'applying' | 'applied';
-  /** The sync's `--domain`; null when it ran without one (the slot default). */
-  domain: string | null;
-  /** Unique token written per sync invocation so overlapping same-domain syncs are detected. */
-  generation?: string;
-}
-
-function isFixtureSyncRecord(value: unknown): value is FixtureSyncRecord {
-  if (typeof value !== 'object' || value === null) return false;
-  const { state, domain, generation } = value as Record<string, unknown>;
-  return (
-    (state === 'applying' || state === 'applied') &&
-    (domain === null || (typeof domain === 'string' && isValidDomainName(domain))) &&
-    (generation === undefined || (typeof generation === 'string' && generation.length > 0))
-  );
-}
-
 /** The record, or the step that reports why it can't be trusted. No record: never synced here. */
 async function readFixtureSyncRecord(
   slotId: string,
 ): Promise<{ record?: FixtureSyncRecord; step?: CheckStep; snapshot: string | null }> {
-  const { record: file, lock } = fixtureSyncPaths(slotId);
-  let text: string;
-  try {
-    text = await readFile(file, 'utf8');
-  } catch (error) {
-    // A slot not synced on this gateway host since the record existed has none.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { snapshot: null };
-    throw error;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    // A corrupt record is this slot's problem: report it and judge the slot default.
-    if (!(error instanceof SyntaxError)) throw error;
-    parsed = undefined;
-  }
-  if (!isFixtureSyncRecord(parsed)) {
+  const result = await readFixtureSyncRecordFile(slotId);
+  if (result.kind === 'missing') return { snapshot: null };
+  if (result.kind === 'corrupt') {
     return {
-      snapshot: text,
+      snapshot: result.snapshot,
       step: {
         name: 'fixture:sync-record',
         status: 'fail',
-        detail: `Unreadable fixture sync record ${file}; checked for the slot's default domain. Next: farmslot slot fixtures ${slotId}`,
+        detail: `Unreadable fixture sync record ${result.file}; checked for the slot's default domain. Next: farmslot slot fixtures ${slotId}`,
       },
     };
   }
-  if (parsed.state === 'applied') return { record: parsed, snapshot: text };
-  const running = await isFixtureSyncHolderAlive(lock);
+  if (result.kind === 'applied') return { record: result.record, snapshot: result.snapshot };
+  const running = await isFixtureSyncHolderAlive(result.lock);
   return {
-    record: parsed,
-    snapshot: text,
+    record: result.record,
+    snapshot: result.snapshot,
     step: {
       name: 'fixture:sync-record',
       status: 'warn',
@@ -594,6 +558,9 @@ export async function checkFixtureSteps(
   const remoteMd5 = (remotePath: string) =>
     facts ? (facts.md5.get(remotePath) ?? null) : getRemoteMd5(vars, remotePath, timeoutMs);
 
+  // Track rendered template/override hashes by destination so a directory sentinel
+  // replaced by a template override is hashed against the winning installed copy.
+  const renderedTemplateMd5 = new Map<string, string>();
   // Check templates (compose entries without src are checked only when overridden)
   for (const { tpl, dst, override } of checked) {
     if (override && !override.exists) {
@@ -642,6 +609,7 @@ export async function checkFixtureSteps(
       continue;
     }
     const localMd5 = md5(rendered);
+    renderedTemplateMd5.set(dst, localMd5);
     const remoteHash = await remoteMd5(`${vars.remoteRepo}/${dst}`);
     let matches = localMd5 === remoteHash;
     if (!matches && remoteHash && (dst === '.skills.local' || dst === '.git/info/exclude')) {
@@ -717,10 +685,17 @@ export async function checkFixtureSteps(
         continue;
       }
       if (dir.sentinel) {
+        const sentinelRelDst = `${dst}/${dir.sentinel}`;
         const localSentinel = path.join(projectVars.projectFixturesDir, dir.src, dir.sentinel);
-        if (existsSync(localSentinel)) {
-          const localContent = await readFile(localSentinel, 'utf-8');
-          const localMd5 = md5(localContent);
+        const overrideMd5 = renderedTemplateMd5.get(sentinelRelDst);
+        if (overrideMd5 || existsSync(localSentinel)) {
+          const localMd5 =
+            overrideMd5 ??
+            md5(
+              RENDERED_FIXTURE_DIR_EXTENSIONS.has(path.extname(dir.sentinel))
+                ? await renderFixtureTemplate(localSentinel, vars, projectVars, extraVars)
+                : await readFile(localSentinel, 'utf-8'),
+            );
           const sentinelMd5 = await remoteMd5(`${remoteDirPath}/${dir.sentinel}`);
           if (!sentinelMd5) {
             steps.push({

@@ -172,3 +172,25 @@ test('concurrent edits to two slots of one pool both land', async () => {
     ],
   );
 });
+
+test('config.slot.update rejects a stale expectedVars guard inside the save queue', async () => {
+  await configSlotUpdate({
+    slotId: 'mme-2',
+    update: { vars: { wallet_label: 'hl-trader-a' } },
+  });
+  await assert.rejects(
+    configSlotUpdate({
+      slotId: 'mme-2',
+      update: {
+        vars: { wallet_label: 'hl-trader-b' },
+        expectedVars: { wallet_label: 'stale-value' },
+      },
+    }),
+    { code: 'SLOT_CONFIG_CONFLICT' },
+  );
+  // First write stays intact on disk.
+  const current = JSON.parse(await readFile(poolFile, 'utf8')).slots.find(
+    (s: { id: string }) => s.id === 'mme-2',
+  );
+  assert.deepEqual(current.vars, { wallet_label: 'hl-trader-a' });
+});

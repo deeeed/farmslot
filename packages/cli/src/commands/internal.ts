@@ -27,7 +27,7 @@ import {
   getProjectField,
   loadProjectVars,
   loadSlotVars,
-  readAppliedFixtureDomain,
+  readFixtureSyncRecordFile,
   renderFixtureDirectory,
   renderFixtureTemplate,
   resolveProjectTaskDirName,
@@ -446,9 +446,29 @@ export function registerInternalCommand(program: Command): void {
         try {
           const vars = await loadSlotVars(slotId);
           const projectVars = await loadProjectVars(vars.projectName);
-          const effectiveDomain =
-            opts.domain ??
-            (opts.useRecordedDomain ? await readAppliedFixtureDomain(slotId) : undefined);
+          let effectiveDomain = opts.domain;
+          let effectiveNodeSupportDir = opts.nodeSupportDir;
+          if (opts.useRecordedDomain) {
+            const syncRecord = await readFixtureSyncRecordFile(slotId);
+            if (syncRecord.kind === 'applying') {
+              throw new Error(
+                `Fixture sync for ${slotId} is incomplete (state=applying). Next: farmslot slot fixtures ${slotId}`,
+              );
+            }
+            if (syncRecord.kind === 'corrupt') {
+              throw new Error(
+                `Fixture sync record for ${slotId} is unreadable (${syncRecord.file}). Next: farmslot slot fixtures ${slotId}`,
+              );
+            }
+            if (syncRecord.kind === 'applied') {
+              if (!effectiveDomain && syncRecord.record.domain) {
+                effectiveDomain = syncRecord.record.domain;
+              }
+              if (!effectiveNodeSupportDir && syncRecord.record.nodeSupportDir) {
+                effectiveNodeSupportDir = syncRecord.record.nodeSupportDir;
+              }
+            }
+          }
           // Compose selection vars — env-seeded with flag overlay, so a project's
           // `compose.var` may name any exported variable (bash `${!COMPOSE_VAR}`
           // parity). See buildFixtureSelectionVars.
@@ -464,7 +484,7 @@ export function registerInternalCommand(program: Command): void {
           // not {{placeholders}}.
           const extraVars = {
             ...(effectiveDomain ? { domain: effectiveDomain } : {}),
-            ...(opts.nodeSupportDir ? { node_support_dir: opts.nodeSupportDir } : {}),
+            ...(effectiveNodeSupportDir ? { node_support_dir: effectiveNodeSupportDir } : {}),
           };
           const plan = await computeFixturePlan({
             slotVars: vars,

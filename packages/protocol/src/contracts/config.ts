@@ -559,4 +559,8 @@ export interface SlotConfigUpdate {
   fixtureOverrides?: SlotFixtureOverrides;
   /** Replaces the slot's `vars`; an empty map removes the field. */
   vars?: SlotTemplateVars;
+  /** Optional optimistic concurrency guard checked inside the pool save queue before replacing `fixture_overrides`. */
+  expectedFixtureOverrides?: SlotFixtureOverrides;
+  /** Optional optimistic concurrency guard checked inside the pool save queue before replacing `vars`. */
+  expectedVars?: SlotTemplateVars;
 }

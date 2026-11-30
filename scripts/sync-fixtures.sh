@@ -254,7 +254,22 @@ finally:
     os.close(fd)
 ' "$1" "$FIXTURE_SYNC_LOCK" "$$"
   }
+  # Validate the effective DOMAIN (whether passed via --domain or inherited from slot env)
+  # before writing any fixtures or recording it in the sync state file.
+  if [ -n "${DOMAIN:-}" ] && [[ ! "$DOMAIN" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+    echo "[FAIL] Invalid domain '${DOMAIN}' (expected lowercase slug ^[a-z0-9][a-z0-9-]*$)" >&2
+    exit 1
+  fi
+  STAGED_SYNC_DIRS=()
+  STAGED_SYNC_DSTS=()
+  STAGED_SYNC_LABELS=()
   release_fixture_sync_lock() {
+    local d
+    for d in "${STAGED_SYNC_DIRS[@]}"; do
+      [ -n "$d" ] && rm -rf "$d"
+    done
+    if [ -n "${FIXTURE_STAGE:-}" ]; then rm -rf "$FIXTURE_STAGE"; fi
+    if [ -n "${FIXTURE_MANIFEST:-}" ]; then rm -f "$FIXTURE_MANIFEST"; fi
     fixture_sync_lock_op release 2>/dev/null || true
     if [ -n "${SSH_CTL_DIR:-}" ]; then rm -rf "$SSH_CTL_DIR"; fi
   }
@@ -265,11 +280,17 @@ finally:
   trap release_fixture_sync_lock EXIT
   # Atomic replace, so a reader never sees a half-written record.
   write_fixture_sync_record() {
-    local domain_json=null
-    # --domain is a validated lowercase slug, safe to embed without escaping.
-    if [ -n "${DOMAIN:-}" ]; then domain_json="\"${DOMAIN}\""; fi
-    printf '{"state":"%s","domain":%s,"generation":"%s"}\n' "$1" "$domain_json" "$FIXTURE_SYNC_GEN" > "${FIXTURE_SYNC_RECORD}.$$"
-    mv -f "${FIXTURE_SYNC_RECORD}.$$" "$FIXTURE_SYNC_RECORD"
+    python3 -I -c '
+import json, os, sys
+state, domain, gen, node_support, target = sys.argv[1:6]
+payload = {"state": state, "domain": domain or None, "generation": gen}
+if node_support:
+    payload["nodeSupportDir"] = node_support
+tmp = f"{target}.{os.getpid()}"
+with open(tmp, "w", encoding="utf-8") as fh:
+    fh.write(json.dumps(payload, separators=(",", ":")) + "\n")
+os.replace(tmp, target)
+' "$1" "${DOMAIN:-}" "$FIXTURE_SYNC_GEN" "${NODE_SUPPORT_DIR:-}" "$FIXTURE_SYNC_RECORD"
   }
   FIXTURE_STAGE=$(mktemp -d)
   FIXTURE_MANIFEST=$(mktemp)
@@ -280,16 +301,12 @@ finally:
     ${NODE_SUPPORT_DIR:+--node-support-dir "$NODE_SUPPORT_DIR"} \
     --stage "$FIXTURE_STAGE" --manifest "$FIXTURE_MANIFEST" || {
       fixture_status=$?
-      rm -rf "$FIXTURE_STAGE" "$FIXTURE_MANIFEST"
       exit "$fixture_status"
     }
-  # A failed plan stops above and leaves the previous record, which still describes the
-  # installed bytes. From here copies change them: "applying" until every one has landed.
-  write_fixture_sync_record applying
 
-  # Apply directories BEFORE template/override files so an explicit template fixture or
-  # slot fixture_override always takes final precedence and can never be clobbered by a
-  # later directory rsync.
+  # Stage and render every directory fixture locally BEFORE publishing "applying" or
+  # mutating any file in the slot checkout, so a staging/render error preserves the
+  # previous applied record intact.
   DIR_COUNT=$(echo "$PROJECT_JSON" | python3 -c "import json,sys; print(len(json.load(sys.stdin).get('fixtures',{}).get('directories',[])))")
   if [ "$DIR_COUNT" -gt 0 ]; then
   for i in $(seq 0 $((DIR_COUNT - 1))); do
@@ -302,7 +319,6 @@ finally:
       # The shared fixture planner admitted this required source before copies
       # began. If it disappeared meanwhile, refuse instead of claiming success.
       echo "  [FAIL] Required fixture directory ${DIR_SRC} disappeared after planning" >&2
-      rm -rf "$FIXTURE_STAGE" "$FIXTURE_MANIFEST"
       exit 1
     fi
 
@@ -316,17 +332,32 @@ finally:
     done
     fi
 
-    REMOTE_DST="${REMOTE_REPO}/${DIR_DST}"
-
     # Stage locally first, then render via the shared slot-config renderer so directory
     # fixtures expand per-slot vars, domain, and node_support_dir identically to templates.
     STAGED_DIR=$(mktemp -d)
+    STAGED_SYNC_DIRS+=("$STAGED_DIR")
+    STAGED_SYNC_DSTS+=("${REMOTE_REPO}/${DIR_DST}")
+    STAGED_SYNC_LABELS+=("${DIR_DST}")
     eval rsync -a ${EXCLUDE_ARGS} "'${LOCAL_DIR}/'" "'${STAGED_DIR}/'"
     "$FARMSLOT_CLI" internal render-fixture-dir "$SLOT_ID" "$STAGED_DIR" \
       ${DOMAIN:+--domain "$DOMAIN"} \
       --farmslot-dir "$FARMSLOT_DIR" \
       --node-support-dir "${NODE_SUPPORT_DIR:-$FARMSLOT_DIR}"
+  done
+  fi
 
+  # Local planning and staging all succeeded. From here copies mutate the slot checkout:
+  # mark "applying" immediately before the first write until every copy lands.
+  write_fixture_sync_record applying
+
+  # Install directories BEFORE template/override files so an explicit template fixture or
+  # slot fixture_override always takes final precedence and can never be clobbered by a
+  # later directory rsync.
+  if [ "${#STAGED_SYNC_DIRS[@]}" -gt 0 ]; then
+  for i in $(seq 0 $((${#STAGED_SYNC_DIRS[@]} - 1))); do
+    STAGED_DIR="${STAGED_SYNC_DIRS[$i]}"
+    REMOTE_DST="${STAGED_SYNC_DSTS[$i]}"
+    DIR_DST="${STAGED_SYNC_LABELS[$i]}"
     if [ "$is_local_slot" = true ]; then
       mkdir -p "$REMOTE_DST"
       rsync -a "$STAGED_DIR/" "$REMOTE_DST/"
@@ -334,7 +365,6 @@ finally:
       ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "mkdir -p '${REMOTE_DST}'" 2>/dev/null
       rsync -az -e "${SSH_MUX_E:-ssh}" "$STAGED_DIR/" "${SSH_TARGET}:${REMOTE_DST}/"
     fi
-    rm -rf "$STAGED_DIR"
     echo "  [OK] ${DIR_DST}/ (directory)"
   done
   fi
@@ -348,7 +378,6 @@ finally:
     # once the file is actually installed.
     echo "  [OK] ${TPL_DST}"
   done < "$FIXTURE_MANIFEST"
-  rm -rf "$FIXTURE_STAGE" "$FIXTURE_MANIFEST"
 
   write_fixture_sync_record applied
 
