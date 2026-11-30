@@ -217,10 +217,15 @@ export async function refreshProdRuntime(
       );
       continue;
     }
-    await service.restart();
-    servedPorts.push(installed.port);
+    const restarted = await service.restartIf(
+      (current) => samePath(current.root, clone) && samePath(current.home, deps.home),
+    );
+    if (!restarted) continue;
+    const current = service.definition();
+    const activePort = current?.port ?? installed.port;
+    servedPorts.push(activePort);
     result.restarted.push(service.label);
-    progress.step(`${service.label} restarted`, `:${installed.port}`);
+    progress.step(`${service.label} restarted`, `:${activePort}`);
   }
   const agents = existsSync(deps.host.launchAgentsDir)
     ? readdirSync(deps.host.launchAgentsDir)

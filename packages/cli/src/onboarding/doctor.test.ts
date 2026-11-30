@@ -193,4 +193,15 @@ test('doctor reports the gateway service health', async (t) => {
   launchd.foreign.set(7796, { pid: 999, address: '*' });
   assert.equal((await serviceCheck()).detail, 'installed but not running');
   assert.equal((await serviceCheck()).hint, 'run: farmslot gateway start');
+
+  // Headless macOS without a GUI launchd domain degrades to a warning instead of throwing.
+  const realLaunchctl = launchd.host.launchctl;
+  launchd.host.launchctl = (args) =>
+    args[0] === 'print'
+      ? { status: 1, stdout: '', stderr: 'Domain does not support specified action' }
+      : realLaunchctl(args);
+  const degraded = await serviceCheck();
+  assert.equal(degraded.ok, true);
+  assert.equal(degraded.warn, true);
+  assert.match(String(degraded.detail), /launchd probe unavailable/);
 });

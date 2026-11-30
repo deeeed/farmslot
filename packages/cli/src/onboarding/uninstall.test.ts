@@ -418,6 +418,7 @@ test('uninstall refuses to delete or back up a home still used by a gateway in a
   assert.equal(result.leftovers.length > 0, true);
 
   // Also refuse when the external gateway's home is nested beneath the home being deleted.
+  await service.uninstall();
   const nestedHome = join(homeDir, 'nested-profile');
   mkdirSync(nestedHome, { recursive: true });
   await new GatewayService(launchd.host, 'dev', nestedHome).install({
@@ -428,7 +429,6 @@ test('uninstall refuses to delete or back up a home still used by a gateway in a
     host: '127.0.0.1',
     nodeBinary: process.execPath,
   });
-  await service.uninstall();
   const nestedSteps: string[] = [];
   const nestedResult = await executeUninstallPlan(
     plan,

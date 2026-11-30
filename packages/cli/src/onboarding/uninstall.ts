@@ -343,8 +343,9 @@ async function unloadWorkspaceGatewayServices(
     }
   }
   for (const service of owned) {
-    await service.uninstall();
-    hooks.step(`unloaded ${service.label}`);
+    if (await service.uninstallIf((current) => isInsideDir(current.root, workspaceRoot))) {
+      hooks.step(`unloaded ${service.label}`);
+    }
   }
 }
 

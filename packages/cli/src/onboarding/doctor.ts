@@ -442,12 +442,24 @@ export async function prodRuntimeSection(
   let installed = 0;
   for (const instance of ['prod', 'dev'] as const) {
     const service = new GatewayService(host, instance, home);
-    const status = service.status();
-    if (!status.installed) continue;
+    if (!existsSync(service.plist)) continue;
     installed += 1;
+    const flag = instance === 'dev' ? ' --instance dev' : '';
+    let status: ReturnType<GatewayService['status']>;
+    try {
+      status = service.status();
+    } catch (error) {
+      checks.push({
+        name: `gateway service ${service.label}`,
+        ok: true,
+        warn: true,
+        detail: `launchd probe unavailable: ${error instanceof Error ? error.message : String(error)}`,
+        hint: `run from a macOS GUI session or check launchctl print gui/${host.uid}/${service.label}`,
+      });
+      continue;
+    }
     const definition = service.definition();
     const why = definition ? await service.notServing(definition) : 'no readable definition';
-    const flag = instance === 'dev' ? ' --instance dev' : '';
     checks.push(
       why === null && definition
         ? {

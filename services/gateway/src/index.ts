@@ -275,11 +275,15 @@ async function main(): Promise<void> {
   assertHostPressureAdmissionEnvValid();
   assertDispatchPressureAdmissionEnvValid();
   assertPressureAdmissionConfigValid();
-  // Preserve explicit FARMSLOT_HOME and GATEWAY_HOST from the process launcher (e.g. launchd
-  // plist or sandbox env) so the checkout's .env cannot redirect credential/run state away from
-  // the locked home or silently widen a loopback-only bind to LAN.
+  // Preserve explicit FARMSLOT_HOME from the process launcher so checkout .env cannot redirect
+  // credential/run state away from the locked home. Also preserve GATEWAY_HOST when explicitly
+  // pinned by the launchd service plist (FARMSLOT_PIN_GATEWAY_HOST=1) so .env cannot silently
+  // widen a loopback-only service install to LAN, while keeping .env precedence for farmslot up.
   const pinnedFarmslotHome = process.env.FARMSLOT_HOME?.trim() || undefined;
-  const pinnedGatewayHost = process.env.GATEWAY_HOST?.trim() || undefined;
+  const pinnedGatewayHost =
+    process.env.FARMSLOT_PIN_GATEWAY_HOST === '1'
+      ? process.env.GATEWAY_HOST?.trim() || undefined
+      : undefined;
   const releaseGatewaySingletonLock = acquireGatewaySingletonLock();
   let releaseGatewayPresence = (): void => {};
   let stopCredentialFreshnessPolling = (): void => {};

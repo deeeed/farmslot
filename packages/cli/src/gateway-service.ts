@@ -14,13 +14,14 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { compiledEntryPath, serviceBuildState } from './prod-runtime.js';
 
@@ -111,10 +112,18 @@ const xml = (value: string): string =>
 
 const unxml = (value: string): string =>
   value
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(Number(dec)))
+    .replace(/&apos;/g, "'")
     .replace(/&quot;/g, '"')
     .replace(/&gt;/g, '>')
     .replace(/&lt;/g, '<')
     .replace(/&amp;/g, '&');
+
+const sameRealPath = (a: string, b: string): boolean => {
+  const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
+  return real(a) === real(b);
+};
 
 /** A `<key>key</key><string>…</string>` value of a launchd plist (this module's or deploy-node's). */
 export function plistString(text: string, key: string): string | undefined {
@@ -144,6 +153,7 @@ export function renderGatewayPlist(config: GatewayServiceConfig): string {
   const env: Record<string, string> = {
     GATEWAY_PORT: String(config.port),
     GATEWAY_HOST: config.host,
+    FARMSLOT_PIN_GATEWAY_HOST: '1',
     FARMSLOT_HOME: config.home,
     PATH: [
       dirname(config.nodeBinary),
@@ -330,6 +340,19 @@ export class GatewayService {
       throw new GatewayServiceError(
         `an earlier replacement of ${this.label} did not finish; its previous definition is kept at ${kept}. Restore it (mv ${kept} ${this.plist}) or remove it, then install again`,
       );
+    const siblingInstance: GatewayInstance = this.instance === 'prod' ? 'dev' : 'prod';
+    const sibling = new GatewayService(this.host, siblingInstance, this.home);
+    const siblingDef = sibling.definition();
+    if (siblingDef && sameRealPath(siblingDef.root, config.root)) {
+      const siblingRunsDir = plistString(readFileSync(sibling.plist, 'utf8'), 'FARMSLOT_RUNS_DIR');
+      const nextRunsDir = config.env?.FARMSLOT_RUNS_DIR?.trim() || undefined;
+      const isolatedRunsDirs =
+        siblingRunsDir && nextRunsDir && !sameRealPath(siblingRunsDir, nextRunsDir);
+      if (!isolatedRunsDirs)
+        throw new GatewayServiceError(
+          `${sibling.label} is already installed for ${siblingDef.root}; refusing to run two gateways against the same checkout run store. Uninstall ${sibling.label} or use a separate checkout`,
+        );
+    }
     const previous = existsSync(this.plist) ? readFileSync(this.plist, 'utf8') : null;
     const own = this.pid();
     const wasRunning = own !== null;
@@ -524,12 +547,41 @@ export class GatewayService {
     });
   }
 
+  /**
+   * Restart the job only if its definition still satisfies `predicate` (and is loaded) once the
+   * per-label claim is held; returns null when skipped.
+   */
+  async restartIf(
+    predicate: (installed: InstalledGateway) => boolean,
+  ): Promise<GatewayServiceStatus | null> {
+    return this.withLabelClaim(async () => {
+      const installed = this.definition();
+      if (!installed || !this.loaded() || !predicate(installed)) return null;
+      await this.stopUnlocked();
+      return this.startUnlocked();
+    });
+  }
+
   /** Stop the job and remove its definition; the log stays. */
   async uninstall(): Promise<GatewayServiceStatus> {
     return this.withLabelClaim(async () => {
       await this.stopUnlocked();
       rmSync(this.plist, { force: true });
       return this.status();
+    });
+  }
+
+  /**
+   * Uninstall the job only if its definition still satisfies `predicate` once the per-label claim
+   * is held; returns whether it was uninstalled.
+   */
+  async uninstallIf(predicate: (installed: InstalledGateway) => boolean): Promise<boolean> {
+    return this.withLabelClaim(async () => {
+      const installed = this.definition();
+      if (!installed || !predicate(installed)) return false;
+      await this.stopUnlocked();
+      rmSync(this.plist, { force: true });
+      return true;
     });
   }
 

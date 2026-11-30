@@ -318,8 +318,9 @@ export function resolveInstallHost(
   opts: ServiceOptions,
   activated: boolean,
 ): string {
-  const host =
+  const raw =
     opts.host?.trim() || service.definition()?.host || (activated ? '0.0.0.0' : '127.0.0.1');
+  const host = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
   if (!activated && !LOOPBACK_HOSTS.has(host)) {
     throw new GatewayServiceError(
       `refusing to bind ${service.label} to ${host} before the credential store at ${service.home} is activated; use --host 127.0.0.1 or issue an admin credential first (farmslot credential bootstrap)`,

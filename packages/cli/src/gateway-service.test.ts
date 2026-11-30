@@ -11,6 +11,7 @@ import {
   GatewayServiceError,
   parseGatewayPlist,
   parseLsofListeners,
+  plistString,
   releaseInstallClaim,
   renderGatewayPlist,
 } from './gateway-service.js';
@@ -305,6 +306,38 @@ test('gateway install defaults to loopback when unactivated and rejects non-loop
     /refusing to bind com\.farmslot\.gateway to 0\.0\.0\.0 before the credential store/,
   );
   assert.equal(resolveInstallHost(service, { host: '127.0.0.1' }, false), '127.0.0.1');
+  assert.equal(resolveInstallHost(service, { host: '[::1]' }, false), '::1');
+});
+
+test('install refuses a second gateway instance sharing the same checkout run store', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
+  await service.install(config(checkout.root, home, 7777));
+  const devService = new GatewayService(launchd.host, 'dev', join(checkout.root, 'dev-home'));
+  await assert.rejects(
+    devService.install({
+      ...config(checkout.root, join(checkout.root, 'dev-home'), 7801),
+      instance: 'dev',
+    }),
+    /com\.farmslot\.gateway is already installed for .* refusing to run two gateways against the same checkout run store/,
+  );
+  // Explicit isolated FARMSLOT_RUNS_DIR on both instances allows co-existence.
+  await service.install({
+    ...config(checkout.root, home, 7777),
+    env: { FARMSLOT_RUNS_DIR: join(checkout.root, 'prod-runs') },
+  });
+  const devIsolated = await devService.install({
+    ...config(checkout.root, join(checkout.root, 'dev-home'), 7801),
+    instance: 'dev',
+    env: { FARMSLOT_RUNS_DIR: join(checkout.root, 'dev-runs') },
+  });
+  assert.equal(devIsolated.loaded, true);
+  assert.equal(
+    plistString(
+      '<key>FARMSLOT_HOME</key><string>/Volumes/My Farm/it&#x27;s home</string>',
+      'FARMSLOT_HOME',
+    ),
+    "/Volumes/My Farm/it's home",
+  );
 });
 
 test('lsof listener output is read per process and address', () => {
