@@ -1014,8 +1014,7 @@ test('assertOnlyLeasedSimulatorRunningApp binds TCP clients to this slot Metro l
       !isRecoverableCdpError(err),
   );
 
-  // Refuses fatally BEFORE CDP attach if an adb-forwarded Android emulator or foreign simulator
-  // (unexpected local PID 8888) is connected to this slot's Metro listener.
+  // Refuses fatally BEFORE CDP attach if a foreign booted simulator is connected to this Metro listener.
   assert.throws(
     () =>
       assertOnlyLeasedSimulatorRunningApp({
@@ -1024,7 +1023,10 @@ test('assertOnlyLeasedSimulatorRunningApp binds TCP clients to this slot Metro l
         metroOrigin,
         selfPid: 777,
         simctlBootedDevices: bootedDevices,
-        listLaunchctl: () => `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`,
+        listLaunchctl: (udid) =>
+          udid === leased
+            ? `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`
+            : `8888\t0\tUIKitApplication:${bundleId}[ef01][rb-legacy]`,
         inspectMetroTcp: () => ({
           listenerPids: new Set([999]),
           clientPids: new Set([4242, 8888]),
@@ -1033,8 +1035,61 @@ test('assertOnlyLeasedSimulatorRunningApp binds TCP clients to this slot Metro l
       }),
     (err) =>
       err instanceof Error &&
-      /unexpected local client PID.*8888/u.test(err.message) &&
+      /foreign booted simulator .* is connected to this slot Metro/u.test(err.message) &&
       !isRecoverableCdpError(err),
+  );
+
+  // Refuses fatally BEFORE CDP attach if an adb client PID is connected to this slot Metro listener.
+  assert.throws(
+    () =>
+      assertOnlyLeasedSimulatorRunningApp({
+        expectedSimulatorUdid: leased,
+        bundleId,
+        metroOrigin,
+        selfPid: 777,
+        simctlBootedDevices: bootedDevices,
+        listLaunchctl: (udid) =>
+          udid === leased
+            ? `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`
+            : `256\t0\tUIKitApplication:io.metamask.MetaMask[dee4]`,
+        inspectMetroTcp: () => ({
+          listenerPids: new Set([999]),
+          clientPids: new Set([4242, 5150]),
+          unknownPeers: [],
+        }),
+        inspectPidCommand: (pid) => (pid === 5150 ? '/opt/homebrew/bin/adb' : ''),
+      }),
+    (err) =>
+      err instanceof Error &&
+      /unexpected adb client PID \(5150\)/u.test(err.message) &&
+      !isRecoverableCdpError(err),
+  );
+
+  // Retries (transient, without attaching) if a short-lived local HTTP health check (e.g. curl /status)
+  // is caught during the lsof snapshot rather than permanently failing a healthy isolated Metro.
+  assert.throws(
+    () =>
+      assertOnlyLeasedSimulatorRunningApp({
+        expectedSimulatorUdid: leased,
+        bundleId,
+        metroOrigin,
+        selfPid: 777,
+        simctlBootedDevices: bootedDevices,
+        listLaunchctl: (udid) =>
+          udid === leased
+            ? `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`
+            : `256\t0\tUIKitApplication:io.metamask.MetaMask[dee4]`,
+        inspectMetroTcp: () => ({
+          listenerPids: new Set([999]),
+          clientPids: new Set([4242, 6161]),
+          unknownPeers: [],
+        }),
+        inspectPidCommand: (pid) => (pid === 6161 ? '/usr/bin/curl' : ''),
+      }),
+    (err) =>
+      err instanceof Error &&
+      /temporarily connected/u.test(err.message) &&
+      isRecoverableCdpError(err),
   );
 
   // Throws transient if the leased simulator is running bundleId but has not connected to this Metro port yet.
@@ -1119,4 +1174,13 @@ test('fill-token validates observed gateway URL before probing Metro CDP and ref
   const fillInteractionIdx = fillTokenBody.indexOf('await device.interactions.fill(');
   assert.ok(firstUrlCheckIdx > 0 && cdpBaselineLoopIdx > firstUrlCheckIdx);
   assert.ok(secondUrlCheckIdx > cdpBaselineLoopIdx && fillInteractionIdx > secondUrlCheckIdx);
+
+  // verify-connected must also recheck simulator ownership before attaching to CDP.
+  const verifyBody = proofSource.slice(verifyConnectedStart);
+  const verifyOwnershipIdx = verifyBody.indexOf('assertOnlyLeasedSimulatorRunningApp(');
+  const verifyEvalIdx = verifyBody.indexOf('await evalCdpWebSocket(');
+  assert.ok(
+    verifyOwnershipIdx > 0 && verifyEvalIdx > verifyOwnershipIdx,
+    'verify-connected must verify simulator ownership before calling evalCdpWebSocket',
+  );
 });

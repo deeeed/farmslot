@@ -650,6 +650,7 @@ export function assertOnlyLeasedSimulatorRunningApp({
   simctlBootedDevices = null,
   listLaunchctl = null,
   inspectMetroTcp = null,
+  inspectPidCommand = null,
 }) {
   if (!expectedSimulatorUdid) return;
   const normalizedExpected = expectedSimulatorUdid.toUpperCase();
@@ -749,16 +750,60 @@ export function assertOnlyLeasedSimulatorRunningApp({
 
   if (tcpSnapshot !== null) {
     // Every established TCP client connected to THIS slot's Metro listener must be either
-    // our leased simulator's bundle process or this proof process itself. This rejects
-    // foreign simulators, adb-forwarded Android emulators, and physical devices BEFORE attach,
-    // without blocking parallel slots connected to other Metro listeners or remote hosts.
+    // our leased simulator's bundle process or this proof process itself before attaching.
+    // Classify unexpected local PIDs so a foreign simulator running bundleId or adb
+    // fails fatally immediately, while a transient local HTTP request (such as a /status
+    // health check caught mid-snapshot) retries instead of aborting a healthy isolated Metro.
     const unexpectedLocalPids = Array.from(tcpSnapshot.clientPids).filter(
       (pid) => pid !== selfPid && !leasedPids.has(pid),
     );
     if (unexpectedLocalPids.length > 0) {
-      throw new Error(
-        `Refusing to attach to Metro CDP on ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'}: unexpected local client PID(s) (${unexpectedLocalPids.join(', ')}) connected to this slot Metro. Disconnect foreign clients or set FARMSLOT_CDP_TARGET_ID.`,
+      const unexpectedSet = new Set(unexpectedLocalPids);
+      for (const other of booted) {
+        if (other.udid === normalizedExpected) continue;
+        const timeoutMs = nextTimeoutMs();
+        let output;
+        try {
+          output = readLaunchctl(other.udid, timeoutMs);
+        } catch (error) {
+          throw new Error(
+            `Refusing to attach to Metro CDP on ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'}: could not verify whether foreign booted simulator ${other.udid} owns connected PID(s) (${sanitizeDiagnosticText(error?.message ?? String(error))}).`,
+          );
+        }
+        const otherPids = parseBundlePidsFromLaunchctlList(output, bundleId);
+        if (Array.from(otherPids).some((pid) => unexpectedSet.has(pid))) {
+          throw new Error(
+            `Refusing to attach to Metro CDP on ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'}: foreign booted simulator ${other.udid} is connected to this slot Metro for ${bundleId}. Disconnect the foreign simulator or set FARMSLOT_CDP_TARGET_ID.`,
+          );
+        }
+      }
+      const readPidCommand =
+        inspectPidCommand ??
+        ((pid, timeoutMs) =>
+          execFileSync('ps', ['-o', 'comm=', '-p', String(pid)], {
+            encoding: 'utf8',
+            timeout: timeoutMs,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          }).trim());
+      for (const pid of unexpectedLocalPids) {
+        let comm = '';
+        try {
+          comm = String(readPidCommand(pid, nextTimeoutMs()) ?? '').trim();
+        } catch {
+          // Process may have already exited (transient HTTP request finished).
+          continue;
+        }
+        if (/(?:^|\/)adb$/iu.test(comm)) {
+          throw new Error(
+            `Refusing to attach to Metro CDP on ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'}: unexpected adb client PID (${pid}) connected to this slot Metro. Disconnect the Android bridge or set FARMSLOT_CDP_TARGET_ID.`,
+          );
+        }
+      }
+      const transientErr = new Error(
+        `Unexpected local client PID(s) (${unexpectedLocalPids.join(', ')}) temporarily connected to ${sanitizeGatewayOrigin(metroOrigin) ?? 'slot Metro'}; retrying before attaching to CDP.`,
       );
+      transientErr.cdpTransient = true;
+      throw transientErr;
     }
     if (!Array.from(leasedPids).some((pid) => tcpSnapshot.clientPids.has(pid))) {
       const err = new Error(
@@ -1723,11 +1768,21 @@ async function runPhase(phase) {
             baseline.cdpTargetId,
             `Verified Metro CDP target ${verifiedCandidate.id} changed from baseline target ${baseline.cdpTargetId}.`,
           );
+          if (!explicitTargetId && expectedSimulatorUdid) {
+            assertOnlyLeasedSimulatorRunningApp({
+              expectedSimulatorUdid,
+              bundleId,
+              metroOrigin: listed.origin,
+              deadlineMs: deadline,
+            });
+          }
+          const attachRemainingMs = deadline - Date.now();
+          if (attachRemainingMs <= 0) break;
           raw = await evalCdpWebSocket(
             verifiedCandidate.webSocketDebuggerUrl,
             verifyMetroOrigin,
             expr,
-            deadline - Date.now(),
+            attachRemainingMs,
             { maxAttemptMs: 6_000 },
           );
         }
@@ -1735,7 +1790,7 @@ async function runPhase(phase) {
         if (!isRecoverableCdpError(error)) throw error;
         lastVerifyError = sanitizeDiagnosticText(error.stderr || error.message || String(error));
       }
-      if (raw !== null) {
+      if (raw !== null && Date.now() <= deadline) {
         const parsed = JSON.parse(raw);
         assertNoFatalConnectionProbeError(parsed);
         lastSnapshot = {
