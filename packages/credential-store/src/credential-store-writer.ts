@@ -22,10 +22,20 @@ import {
   type CredentialRecord,
   type CredentialStore,
   type CredentialStoreRuntime,
+  type PersonPasswordRecord,
   VIRTUAL_PRINCIPAL_IDS,
 } from './credential-store.js';
 import { CredentialStoreRefusalError, withCredentialStoreLock } from './credential-store-lock.js';
 import { assertNoLiveGatewaysUnlocked } from './gateway-presence.js';
+import {
+  assertPersonPassword,
+  clearPersonPassword,
+  exchangePersonPassword,
+  personPasswordCandidate,
+  type PersonPasswordExchange,
+  primeDecoyPasswordSecret,
+  setPersonPassword,
+} from './person-passwords.js';
 import {
   exchangePersonCredential,
   issuePersonSession,
@@ -332,6 +342,28 @@ export class CredentialStoreWriter {
     return this.mutate((store) =>
       exchangePersonCredential(store, credential, device, this.now(), secrets),
     );
+  }
+
+  /** One-shot local command: hashes inline. */
+  setPersonPassword(principalId: string, password: string): PersonPasswordRecord {
+    assertPersonPassword(password);
+    // Hash before the lock: a running gateway's sign-ins wait on it.
+    const secret = hashSecret(password);
+    return this.mutate((store) =>
+      setPersonPassword(store, principalId, password, this.now(), secret),
+    );
+  }
+
+  clearPersonPassword(principalId: string): boolean {
+    return this.mutate((store) => clearPersonPassword(store, principalId));
+  }
+
+  async exchangePersonPassword(request: PersonPasswordExchange): Promise<PersonSessionGrant> {
+    // A sign-in that needs a username is refused before any derivation.
+    const candidate = personPasswordCandidate(this.runtime.snapshot(), request.principalId);
+    const stored = candidate?.secret ?? (await primeDecoyPasswordSecret());
+    const secrets = await prepareSecretWork([[request.password, stored]], 2);
+    return this.mutate((store) => exchangePersonPassword(store, request, this.now(), secrets));
   }
 
   async issuePersonSession(

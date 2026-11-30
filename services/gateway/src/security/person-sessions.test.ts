@@ -658,7 +658,7 @@ test('first local startup persists one device and renews it through the producti
   process.env.FARMSLOT_HOME = home;
   Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true });
   Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true });
-  const initial = await ensureLocalCredential(8801);
+  const initial = await ensureLocalCredential(8801, async () => 'local owner password');
   assert.ok(initial.personSession);
   const runtime = createGatewayAuthRuntime({ FARMSLOT_HOME: home });
   initializeGatewayIdentity(runtime, { host: '127.0.0.1' });
@@ -669,7 +669,9 @@ test('first local startup persists one device and renews it through the producti
   const port = Number(new URL(server.url).port);
   profile.gateways.local.url = 'ws://localhost:' + port;
   saveProfiles(profile);
-  const restored = await ensureLocalCredential(port);
+  const restored = await ensureLocalCredential(port, async () => {
+    throw new Error('a configured home must not ask for the password again');
+  });
   assert.equal(restored.personSession?.session.id, initial.personSession.session.id);
   assert.equal(
     (await probeGatewayAuth(profile.gateways.local.url, restored)).state,
@@ -843,4 +845,162 @@ test('concurrent sign-ins and refreshes count against the limit while they verif
     ),
     ['AUTH_FAILED', 'AUTH_RATE_LIMITED', 'AUTH_RATE_LIMITED'],
   );
+});
+
+test('password sign-in issues the sole owner a device session, refuses a wrong password and hints without names', async (t) => {
+  const f = await rpcFixture(t);
+  f.writer.setPersonPassword(f.person.id, 'correct horse battery');
+  await assert.rejects(
+    () => f.client().call(Methods.AUTH_CONNECT, { clientKind: 'ui' }),
+    (error: unknown) =>
+      error instanceof GatewayRpcError &&
+      JSON.stringify(error.details) ===
+        JSON.stringify({
+          signIn: { passwordEnabled: true, passwordRequiresUsername: false, pairingEnabled: true },
+        }),
+  );
+  await assert.rejects(
+    () =>
+      f.client().call(Methods.AUTH_SESSION_EXCHANGE, { password: 'wrong password!', ...f.device }),
+    rpcCode('AUTH_FAILED'),
+  );
+  await assert.rejects(
+    () =>
+      f.client().call(Methods.AUTH_SESSION_EXCHANGE, {
+        password: ' correct horse battery',
+        ...f.device,
+      }),
+    rpcCode('AUTH_FAILED'),
+  );
+  const grant = await f.client().call<PersonSessionGrant>(Methods.AUTH_SESSION_EXCHANGE, {
+    password: 'correct horse battery',
+    ...f.device,
+  });
+  assert.equal(grant.session.principalId, f.person.id);
+  const connection = await f.client(grant.accessToken).connect();
+  t.after(() => connection.close());
+  const devices = await connection.call<PersonSessionListResult>(Methods.AUTH_SESSION_LIST);
+  assert.deepEqual(
+    devices.sessions.map((session) => session.id),
+    [grant.session.id],
+  );
+  const refreshed = await f
+    .client()
+    .call<PersonSessionGrant>(Methods.AUTH_SESSION_REFRESH, { refreshToken: grant.refreshToken });
+  assert.notEqual(refreshed.accessToken, grant.accessToken);
+  assert.ok(!readFileSync(f.runtime.path, 'utf8').includes('correct horse battery'));
+});
+
+test('password sign-in needs a username when several people have one and keeps each identity', async (t) => {
+  const f = await rpcFixture(t);
+  const second = f.writer.createPrincipal({ type: 'person', displayName: 'Second' }, [
+    { role: 'operator', scope: { kind: 'global' } },
+  ]);
+  f.writer.setPersonPassword(f.person.id, 'first person password');
+  f.writer.setPersonPassword(second.id, 'second person password');
+  await assert.rejects(
+    () => f.client().call(Methods.AUTH_CONNECT, { clientKind: 'ui' }),
+    (error: unknown) =>
+      error instanceof GatewayRpcError &&
+      (error.details as { signIn?: { passwordRequiresUsername?: boolean } }).signIn
+        ?.passwordRequiresUsername === true,
+  );
+  await assert.rejects(
+    () =>
+      f
+        .client()
+        .call(Methods.AUTH_SESSION_EXCHANGE, { password: 'second person password', ...f.device }),
+    rpcCode('PRINCIPAL_REQUIRED'),
+  );
+  await assert.rejects(
+    () =>
+      f.client().call(Methods.AUTH_SESSION_EXCHANGE, {
+        principalId: f.person.id,
+        password: 'second person password',
+        ...f.device,
+      }),
+    rpcCode('AUTH_FAILED'),
+  );
+  await assert.rejects(
+    () =>
+      f.client().call(Methods.AUTH_SESSION_EXCHANGE, {
+        principalId: 'nobody',
+        password: 'second person password',
+        ...f.device,
+      }),
+    rpcCode('AUTH_FAILED'),
+  );
+  const grant = await f.client().call<PersonSessionGrant>(Methods.AUTH_SESSION_EXCHANGE, {
+    principalId: second.id,
+    password: 'second person password',
+    ...f.device,
+  });
+  const verified = await f.client().call<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
+    clientKind: 'ui',
+    token: grant.accessToken,
+  });
+  assert.equal(verified.principal?.id, second.id);
+  assert.deepEqual(verified.principal?.roles, second.roles);
+});
+
+test('clearing a password stops password sign-in and leaves credential and pairing sign-in', async (t) => {
+  const f = await rpcFixture(t);
+  f.writer.setPersonPassword(f.person.id, 'soon cleared password');
+  assert.equal(f.writer.clearPersonPassword(f.person.id), true);
+  assert.equal(f.writer.clearPersonPassword(f.person.id), false);
+  await assert.rejects(
+    () =>
+      f
+        .client()
+        .call(Methods.AUTH_SESSION_EXCHANGE, { password: 'soon cleared password', ...f.device }),
+    rpcCode('AUTH_FAILED'),
+  );
+  const viaCredential = await f.client().call<PersonSessionGrant>(Methods.AUTH_SESSION_EXCHANGE, {
+    credential: f.credential.secret,
+    ...f.device,
+  });
+  assert.equal(viaCredential.session.principalId, f.person.id);
+  const admin = await f.client(f.adminCredential.secret).connect();
+  t.after(() => admin.close());
+  const pairing = await admin.call<PairingCreateResult>(Methods.PAIRING_CREATE, {
+    gatewayUrl: f.url,
+    authority: { kind: 'existing-principal', principalId: f.person.id },
+  });
+  const viaPairing = await f
+    .client()
+    .call<PersonSessionGrant>(Methods.AUTH_SESSION_EXCHANGE, { code: pairing.code, ...f.device });
+  assert.equal(viaPairing.session.principalId, f.person.id);
+});
+
+test('password sign-in shares the sign-in limit and rejects mixed or malformed proofs', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'person-password-limit-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const { GatewayAuthRateLimiter } = await import('./auth.js');
+  const { GatewayMethodError } = await import('../core/method-error.js');
+  const { routePersonSessionMethod } = await import('./person-sessions.js');
+  const runtime = {
+    ...createGatewayAuthRuntime({ FARMSLOT_HOME: home }),
+    limiter: new GatewayAuthRateLimiter(3, 60_000),
+  };
+  const owner = runtime.writer.createPrincipal({ type: 'person', displayName: 'Owner' }, []);
+  runtime.writer.setPersonPassword(owner.id, 'owner password here');
+  const device = { deviceName: 'Test device', deviceKind: 'cli' };
+  const attempt = (params: Record<string, string>) =>
+    routePersonSessionMethod(
+      Methods.AUTH_SESSION_EXCHANGE,
+      { ...device, ...params },
+      runtime,
+      { authenticated: false },
+      '9.9.9.9',
+    ).then(
+      () => 'ok',
+      (error: unknown) => (error instanceof GatewayMethodError ? error.code : String(error)),
+    );
+  assert.equal(
+    await attempt({ password: 'owner password here', credential: 'fs_x' }),
+    'INVALID_PARAMS',
+  );
+  assert.equal(await attempt({ code: 'x', principalId: owner.id }), 'INVALID_PARAMS');
+  assert.equal(await attempt({ password: 'wrong password' }), 'AUTH_FAILED');
+  assert.equal(await attempt({ password: 'owner password here' }), 'AUTH_RATE_LIMITED');
 });

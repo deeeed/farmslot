@@ -1,0 +1,1 @@
+- Replace the token/password/none switch with one sign-in field; a password or pairing code is exchanged for a device session and never saved.

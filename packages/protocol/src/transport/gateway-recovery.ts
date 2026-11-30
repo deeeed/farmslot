@@ -24,6 +24,10 @@ export function gatewayAuthenticationRefused(error: unknown): boolean {
     'AUTH_FORBIDDEN',
     'AUTH_PERSON_SESSION_REQUIRED',
     'AUTH_SESSION_ENDED',
+    // Sign-in field refusals: the person must change what they typed, so reconnecting cannot help.
+    'AUTH_RATE_LIMITED',
+    'PAIRING_FAILED',
+    'PRINCIPAL_REQUIRED',
   ].some((code) => hasAuthErrorCode(error, code));
 }
 

@@ -8,6 +8,8 @@ import {
   View,
 } from 'react-native';
 
+import { SIGN_IN_FIELD_PLACEHOLDER } from '@farmslot/protocol';
+
 import { nativeStyles as styles } from '../native-conversation/styles/native-conversation.styles';
 import { GatewayPairingScanner } from '../settings/components/GatewayPairingScanner';
 
@@ -137,37 +139,43 @@ export function NativeConnectionScreen({
               autoCorrect={false}
               editable={!vm.busy}
             />
-            <View style={styles.row}>
-              {(['token', 'password', 'none'] as const).map((mode) => (
-                <Pressable
-                  key={mode}
-                  testID={`companion-native-auth-${mode}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: mode === vm.authMode }}
-                  style={styles.button}
-                  disabled={vm.busy}
-                  onPress={() => actions.setAuthMode(mode)}
-                >
-                  <Text style={styles.buttonText}>
-                    {mode === vm.authMode ? '✓ ' : ''}
-                    {mode}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            {vm.authMode !== 'none' ? (
+            {vm.usernameShown ? (
               <TextInput
-                testID="companion-native-profile-secret"
-                accessibilityLabel="Gateway credential"
-                value={vm.secret}
-                onChangeText={actions.setSecret}
+                testID="companion-native-profile-username"
+                accessibilityLabel="Username"
+                placeholder="Username"
+                value={vm.username}
+                onChangeText={actions.setUsername}
                 style={styles.input}
-                secureTextEntry
                 autoCapitalize="none"
                 autoCorrect={false}
+                textContentType="username"
                 editable={!vm.busy}
               />
             ) : null}
+            <TextInput
+              testID="companion-native-profile-secret"
+              accessibilityLabel={SIGN_IN_FIELD_PLACEHOLDER}
+              placeholder={SIGN_IN_FIELD_PLACEHOLDER}
+              value={vm.secret}
+              onChangeText={actions.setSecret}
+              style={styles.input}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="password"
+              editable={!vm.busy}
+            />
+            {vm.usernameShown ? null : (
+              <Pressable
+                testID="companion-native-profile-switch-user"
+                accessibilityRole="button"
+                onPress={actions.showUsername}
+                disabled={vm.busy}
+              >
+                <Text style={styles.muted}>Sign in as another user</Text>
+              </Pressable>
+            )}
             <Pressable
               testID="companion-native-profile-save"
               accessibilityRole="button"

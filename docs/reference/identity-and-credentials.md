@@ -13,6 +13,25 @@ Roles belong to the principal. Revoking one credential leaves its other devices 
 
 ## Log in
 
+### Sign in with a password
+
+The first interactive `farmslot up` on a fresh home asks for the owner's password.
+`farmslot auth password` does the same while every gateway is stopped: it creates the
+owner person (named after `$USER`, or `--principal`), stores a scrypt-v1 hash beside
+it, signs this CLI in and writes the local node credential to `<FARMSLOT_HOME>/node.secret`
+(0600). Local commands never ask for the password again.
+
+On a running gateway, `farmslot auth password --principal <person-id>` sets another
+person's password and `--clear` removes it; pairing and issued credentials keep
+working. Pipe a password with `--password-stdin`; the command never takes one in argv.
+
+Command Center and Companion have one field for a password, pairing code or `fs_`
+token. A password or code is exchanged once through `auth.session.exchange` for a
+device session, and only that session is saved. When more than one person has a
+password, the gateway answers `PRINCIPAL_REQUIRED` and the client asks for a username.
+
+### Pair a device
+
 An admin pairs a device to an existing person principal:
 
 ```bash

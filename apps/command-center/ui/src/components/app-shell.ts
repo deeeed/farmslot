@@ -32,6 +32,7 @@ import {
   personSessionCaption,
   type PrincipalListResult,
   type RunListRow,
+  SIGN_IN_FIELD_PLACEHOLDER,
   type SlotStatus,
   sourceObservationAge,
   type TmuxWorkerListResult,
@@ -150,6 +151,7 @@ import {
   type PairingAuthorityKind,
   type PairingAuthorityRole,
 } from './app-shell-pairing-model.js';
+import { showSignInUsername, visibleSignInError } from './app-shell-sign-in.js';
 import { renderAppShellAuthStyles, renderAppShellStyles } from './app-shell-styles.js';
 
 type Route =
@@ -325,8 +327,11 @@ export class FarmApp extends LitElement {
   @state() private _sidebarResizing = false;
   @state() private devHarnessLoaded = false;
   @state() private devCaptureMode = false;
-  @state() private authMode: 'token' | 'password' = 'token';
   @state() private authSecret = '';
+  @state() private authUsername = '';
+  @state() private authUsernameRequested = false;
+  /** Errors show only after the person submits; a first visit has presented nothing. */
+  @state() private authAttempted = false;
   @state() private authSaving = false;
   @state() private personDevices: PersonDeviceSession[] | null = null;
   @state() private devicesLoading = false;
@@ -376,7 +381,6 @@ export class FarmApp extends LitElement {
   constructor() {
     super();
     const auth = readGatewayAuth();
-    this.authMode = auth.password ? 'password' : 'token';
     this.authSecret = auth.token ?? auth.password ?? '';
   }
 
@@ -1053,13 +1057,15 @@ export class FarmApp extends LitElement {
 
   private async submitGatewayAuth(event: Event): Promise<void> {
     event.preventDefault();
-    const secret = this.authSecret.trim();
-    if (!secret || this.authSaving) return;
+    if (!this.authSecret.trim() || this.authSaving) return;
     this.authSaving = true;
     this.authSaveError = '';
+    this.authAttempted = true;
     try {
-      await gateway.setAuthCredentials(
-        this.authMode === 'token' ? { token: secret } : { password: secret },
+      // A password is sent as typed: never trimmed, and never saved by this form.
+      await gateway.signIn(
+        this.authSecret,
+        this.authUsername.trim() || undefined,
         isDesktopClient() ? this.authRememberMe : undefined,
       );
       gateway.connect();
@@ -1990,7 +1996,18 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
   }
 
   private renderAuthScreen() {
-    const authError = this.authSaveError || gateway.authError?.message;
+    const gatewayError = gateway.authError;
+    const authError = visibleSignInError({
+      attempted: this.authAttempted,
+      presentedCredential: gateway.authCredentialKind !== 'none',
+      localError: this.authSaveError,
+      gatewayError,
+    });
+    const showUsername = showSignInUsername(
+      gateway.signInMethods,
+      this.authUsernameRequested,
+      gatewayError?.code,
+    );
     return html`
       ${renderAppShellAuthStyles(this.connection === 'connected')}
       <form
@@ -2003,41 +2020,49 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
             : 'Gateway authentication required'}
         </div>
         <div class="auth-copy">
-          Enter your gateway token or password to open your Farmslot workspace.
+          Sign in with your password, a pairing code, or a gateway token.
           ${isDesktopClient()
             ? 'Remembered credentials are encrypted using macOS Keychain.'
-            : 'Person sign-ins use an expiring device session. Service logins are saved in this browser profile.'}
+            : 'Passwords and pairing codes start an expiring device session; the password itself is never saved.'}
         </div>
-        ${authError
-          ? html`<div class="auth-error">${authError}</div>`
-          : this.connection === 'auth_required'
-            ? html`<div class="auth-error">Gateway rejected unauthenticated access.</div>`
-            : nothing}
-        <div class="auth-modes">
-          ${(['token', 'password'] as const).map(
-            (mode) => html`
-              <button
-                class="auth-mode ${this.authMode === mode ? 'active' : ''}"
-                type="button"
-                @click=${() => {
-                  this.authMode = mode;
-                }}
-              >
-                ${mode}
-              </button>
-            `,
-          )}
-        </div>
+        ${authError ? html`<div class="auth-error">${authError}</div>` : nothing}
+        ${showUsername
+          ? html`<input
+              class="auth-input auth-username"
+              type="text"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              .value=${this.authUsername}
+              placeholder="Username"
+              aria-label="Username"
+              @input=${(event: InputEvent) => {
+                this.authUsername = (event.target as HTMLInputElement).value;
+              }}
+            />`
+          : nothing}
         <input
-          class="auth-input"
+          class="auth-input auth-secret"
           type="password"
           autocomplete="current-password"
           .value=${this.authSecret}
-          placeholder="Gateway ${this.authMode}"
+          placeholder=${SIGN_IN_FIELD_PLACEHOLDER}
+          aria-label=${SIGN_IN_FIELD_PLACEHOLDER}
           @input=${(event: InputEvent) => {
             this.authSecret = (event.target as HTMLInputElement).value;
           }}
         />
+        ${showUsername
+          ? nothing
+          : html`<button
+              class="auth-switch-user"
+              type="button"
+              @click=${() => {
+                this.authUsernameRequested = true;
+              }}
+            >
+              Sign in as another user
+            </button>`}
         ${isDesktopClient()
           ? html`<label class="auth-remember">
                 <input

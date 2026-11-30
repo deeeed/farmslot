@@ -47,27 +47,20 @@ export function renderAppShellAuthStyles(embedded = false) {
         font-size: ${fonts.sizeSm};
         margin-bottom: 16px;
       }
-      farm-app .auth-modes {
-        display: flex;
-        gap: 8px;
-        margin-bottom: 14px;
+      farm-app .auth-username {
+        margin-bottom: 10px;
       }
-      farm-app .auth-mode {
-        flex: 1;
-        border: 1px solid ${colors.bgCardHover};
-        background: ${colors.bgCard};
+      farm-app .auth-switch-user {
+        display: block;
+        margin: -4px 0 12px;
+        padding: 0;
+        border: none;
+        background: none;
         color: ${colors.textSecondary};
-        border-radius: 8px;
-        padding: 9px 12px;
         font-family: ${fonts.mono};
-        font-weight: 700;
+        font-size: ${fonts.sizeSm};
+        text-decoration: underline;
         cursor: pointer;
-        text-transform: uppercase;
-      }
-      farm-app .auth-mode.active {
-        background: ${colors.accent};
-        border-color: ${colors.accent};
-        color: white;
       }
       farm-app .auth-input {
         width: 100%;

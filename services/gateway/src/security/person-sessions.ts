@@ -40,13 +40,22 @@ export async function routePersonSessionMethod(
     let result: unknown;
     switch (method) {
       case Methods.AUTH_SESSION_EXCHANGE: {
-        keys(value, ['credential', 'code', 'deviceName', 'deviceKind']);
+        keys(value, ['credential', 'code', 'password', 'principalId', 'deviceName', 'deviceKind']);
         const device = parsePersonDeviceDescription(value);
-        if (!device || 'credential' in value === 'code' in value) throw invalid();
-        result =
-          'credential' in value
-            ? await runtime.writer.exchangePersonCredential(text(value.credential), device)
-            : await pairingExchangePersonSession(text(value.code), device, runtime);
+        const proofs = ['credential', 'code', 'password'].filter((key) => key in value);
+        if (!device || proofs.length !== 1 || ('principalId' in value && !('password' in value)))
+          throw invalid();
+        if ('password' in value)
+          result = await runtime.writer.exchangePersonPassword({
+            password: password(value.password),
+            ...('principalId' in value ? { principalId: text(value.principalId) } : {}),
+            device,
+          });
+        else
+          result =
+            'credential' in value
+              ? await runtime.writer.exchangePersonCredential(text(value.credential), device)
+              : await pairingExchangePersonSession(text(value.code), device, runtime);
         break;
       }
       case Methods.AUTH_SESSION_REFRESH:
@@ -109,6 +118,12 @@ function keys(value: Record<string, unknown>, allowed: string[]): void {
 function text(value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 4096) throw invalid();
   return value.trim();
+}
+
+/** A password is compared exactly as typed: never trimmed. */
+function password(value: unknown): string {
+  if (typeof value !== 'string' || !value || value.length > 4096) throw invalid();
+  return value;
 }
 
 function invalid(): GatewayMethodError {

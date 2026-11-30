@@ -112,6 +112,13 @@ export function retireSelectedPrincipals(
     ...migrateCredentialStoreVersion(input),
     principals,
     credentials: input.credentials.filter((record) => !credentials.includes(record)),
+    ...(Array.isArray(input.personPasswords)
+      ? {
+          personPasswords: input.personPasswords.filter(
+            (record) => !isRecord(record) || !selected.has(String(record.principalId)),
+          ),
+        }
+      : {}),
     retiredPrincipalIds: [...retiredIds(input.retiredPrincipalIds), ...principalIds],
     retiredCredentialIds: [...retiredIds(input.retiredCredentialIds), ...credentialIds],
   };

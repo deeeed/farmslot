@@ -24,6 +24,8 @@ import {
 import { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
+import { registerAuthPasswordCommand } from './auth-password.js';
+
 function requireProfile(
   profiles: GatewayProfilesFile,
   name: string | undefined,
@@ -211,6 +213,7 @@ export function registerAuthCommands(program: Command): void {
     });
 
   const auth = program.command('auth').description('Gateway authentication');
+  registerAuthPasswordCommand(auth);
   auth
     .command('status')
     .description('Show auth state for one or all gateway profiles')

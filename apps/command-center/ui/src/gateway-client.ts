@@ -5,7 +5,9 @@ import type {
   EventFrame,
   Frame,
   GatewayAuthConnectResult,
+  GatewaySignInMethods,
   PersonDeviceSession,
+  PersonSignInSecret,
   RequestFrame,
   ResourceObserversReplaceParams,
   ResourceObserversReplaceResult,
@@ -14,13 +16,16 @@ import type {
 } from '@farmslot/protocol';
 import {
   Events,
+  exchangeSignInAttempts,
   gatewayAuthenticationRefused,
   GatewayRecovery,
   hasAuthErrorCode,
   Methods,
+  parseGatewaySignInMethods,
   parsePersonSessionToken,
   PersonSessionClient,
   PersonSessionEndedError,
+  signInAttempts,
   signOutAccount,
   workspaceAccessFromAuth,
 } from '@farmslot/protocol';
@@ -322,6 +327,9 @@ export class GatewayClient {
   private explicitSignIn: boolean;
   private rememberMe?: boolean;
   private pairingCode?: string;
+  /** A typed password or code, held in memory for one exchange and never stored. */
+  private pendingSignIn?: PersonSignInSecret[];
+  private signInHint: GatewaySignInMethods | null = null;
   private authBlocked = false;
 
   get personSession(): PersonDeviceSession | null {
@@ -469,6 +477,26 @@ export class GatewayClient {
     return this.insecureBlocked;
   }
 
+  /** What the gateway accepts, from its last unauthenticated refusal; null before one. */
+  get signInMethods(): GatewaySignInMethods | null {
+    return this.signInHint;
+  }
+
+  /**
+   * The one sign-in field. A token keeps the saved-credential path; a password or pairing code is
+   * exchanged once for a device session, and only that session is saved.
+   */
+  async signIn(secret: string, principalId?: string, rememberMe?: boolean): Promise<void> {
+    const attempts = signInAttempts(secret, principalId);
+    const [first] = attempts;
+    if (first && 'credential' in first) {
+      await this.setAuthCredentials({ token: first.credential }, rememberMe);
+      return;
+    }
+    await this.setAuthCredentials({}, rememberMe);
+    this.pendingSignIn = attempts;
+  }
+
   get authCredentialKind(): 'token' | 'password' | 'none' {
     if (this.auth.token) return 'token';
     if (this.auth.password) return 'password';
@@ -490,6 +518,7 @@ export class GatewayClient {
     syncBrowserHttpAuthCookie({}, this.url);
     this.explicitSignIn = true;
     this.pairingCode = undefined;
+    this.pendingSignIn = undefined;
     localStorage.removeItem(GATEWAY_SIGNED_OUT_STORAGE_KEY);
     this.authBlocked = false;
     this.lastAuthError = null;
@@ -601,6 +630,7 @@ export class GatewayClient {
           }
           this.authBlocked = true;
           this.lastAuthError = authError;
+          this.signInHint = parseGatewaySignInMethods(authError.details) ?? this.signInHint;
           const reason: ResourceConnectionReason = hasAuthErrorCode(authError, 'AUTH_SESSION_ENDED')
             ? 'session-ended'
             : this.auth.token && hasAuthErrorCode(authError, 'AUTH_FAILED')
@@ -699,6 +729,20 @@ export class GatewayClient {
         deviceKind: 'command-center',
       });
       this.pairingCode = undefined;
+      this.explicitSignIn = false;
+      this.person.startRefresh((error) => this.failPersonRefresh(error));
+      return;
+    }
+    if (this.pendingSignIn) {
+      const attempts = this.pendingSignIn;
+      this.pendingSignIn = undefined;
+      const device = {
+        deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
+        deviceKind: 'command-center' as const,
+      };
+      await exchangeSignInAttempts(attempts, (secret) =>
+        this.person.exchange({ ...secret, ...device }),
+      );
       this.explicitSignIn = false;
       this.person.startRefresh((error) => this.failPersonRefresh(error));
       return;

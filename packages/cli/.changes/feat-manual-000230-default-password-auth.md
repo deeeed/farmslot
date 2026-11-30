@@ -1,0 +1,1 @@
+- Add `farmslot auth password [--principal] [--clear] [--password-stdin]`; on a fresh home it activates sign-in, and first `farmslot up` now asks for the owner password.

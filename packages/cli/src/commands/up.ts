@@ -24,6 +24,7 @@ import { pathToFileURL } from 'node:url';
 import type { Command } from 'commander';
 
 import {
+  assertPersonPassword,
   CredentialStoreRuntime,
   CredentialStoreWriter,
   parseCredentialWire,
@@ -61,6 +62,8 @@ import {
 import { resolveGatewayTls } from '../gateway-tls.js';
 import { repoRoot } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
+
+import { promptNewPassword } from './password-prompt.js';
 
 const LOCAL_PROFILE = 'local';
 const UI_DIST_INDEX = join(repoRoot(), 'apps', 'command-center', 'ui', 'dist', 'index.html');
@@ -220,8 +223,11 @@ function readPid(): number | null {
   return Number.isInteger(pid) && pid > 0 ? pid : null;
 }
 
-/** First interactive startup issues a person credential; subsequent starts reuse its profile. */
-export async function ensureLocalCredential(port: number): Promise<GatewayCredential> {
+/** First interactive startup sets the owner's password; subsequent starts reuse its profile. */
+export async function ensureLocalCredential(
+  port: number,
+  readOwnerPassword: () => Promise<string> = promptNewPassword,
+): Promise<GatewayCredential> {
   const profile = loadProfiles().gateways[LOCAL_PROFILE];
   const url = port === DEFAULT_GATEWAY_PORT ? DEFAULT_GATEWAY_URL : `ws://localhost:${port}`;
   const runtime = new CredentialStoreRuntime();
@@ -262,12 +268,53 @@ export async function ensureLocalCredential(port: number): Promise<GatewayCreden
       'A verified local profile is required. Add the local gateway profile and log in with a person pairing code; for recovery, stop every gateway and use credential issue --offline.',
     );
   }
+  process.stdout.write(
+    'Set the password you will use to sign in to Command Center and Companion.\n',
+  );
+  const password = await readOwnerPassword();
+  return (await bootstrapLocalOwner(port, defaultOwnerPrincipalId(), password)).credential;
+}
+
+/** The first owner is named after the account that runs the gateway. */
+export function defaultOwnerPrincipalId(env: NodeJS.ProcessEnv = process.env): string {
+  const name = (env.USER ?? env.LOGNAME ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, '-')
+    .replace(/^-|-$/gu, '');
+  return !name || name === 'local-admin' || name === 'local-node' || name === 'system'
+    ? 'owner'
+    : name;
+}
+
+export interface LocalOwnerBootstrap {
+  credential: GatewayCredential;
+  profile: string;
+  nodeSecretPath?: string;
+}
+
+/**
+ * Activates a fresh home while every gateway is stopped: the owner gets a password, this CLI a
+ * device session, and the local node its own machine-bound credential, so nothing local asks for
+ * the password again.
+ */
+export async function bootstrapLocalOwner(
+  port: number,
+  principalId: string,
+  password: string,
+): Promise<LocalOwnerBootstrap> {
+  assertPersonPassword(password);
+  const runtime = new CredentialStoreRuntime();
+  if (runtime.isActivated()) throw new Error('Sign-in is already set up on this gateway home.');
   const writer = new CredentialStoreWriter(runtime, true);
-  const principal = writer.createPrincipal({ type: 'person', displayName: 'owner' }, [
-    { role: 'admin', scope: { kind: 'global' } },
-  ]);
+  const principal = writer.createPrincipal(
+    { type: 'person', displayName: principalId },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    principalId,
+  );
+  writer.setPersonPassword(principal.id, password);
   const issued = writer.issueCredential(principal.id, 'local-cli');
-  // The existing offline first-owner bootstrap uses the same locked issuer as the gateway.
+  // The offline first-owner bootstrap uses the same locked issuer as the gateway.
   // Persist its device authority before boot so a failed daemon start cannot lose the only login.
   const grant = await writer.exchangePersonCredential(issued.secret, {
     deviceName: `CLI on ${hostname()}`.slice(0, 128),
@@ -278,7 +325,22 @@ export async function ensureLocalCredential(port: number): Promise<GatewayCreden
   });
   const credential = storedProfileCredential(LOCAL_PROFILE, loadProfiles().gateways[LOCAL_PROFILE]);
   if (!credential) throw new Error('The local device sign-in could not be saved.');
-  return credential;
+  return { credential, profile: LOCAL_PROFILE, nodeSecretPath: issueLocalNodeSecret(writer) };
+}
+
+/** Kept where `farmslot up` and farmdev look for the local node credential. */
+function issueLocalNodeSecret(writer: CredentialStoreWriter): string | undefined {
+  const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
+  if (existsSync(secretPath)) return undefined;
+  const machine = hostname().replace(/\.local$/, '');
+  const node = writer.createPrincipal(
+    { type: 'node', displayName: `node-${machine}`, machine },
+    [],
+  );
+  const issued = writer.issueCredential(node.id, machine);
+  writeFileSync(secretPath, `${issued.secret}\n`, { flag: 'wx', mode: 0o600 });
+  chmodSync(secretPath, 0o600);
+  return secretPath;
 }
 
 /** The local node has its own machine-bound credential, never the CLI's identity. */

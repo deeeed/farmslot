@@ -43,10 +43,19 @@ export interface StoredSecret {
   hash: string;
 }
 
+/** A person's sign-in password. Kept beside, never inside, the principal: principal.list is public to admins. */
+export interface PersonPasswordRecord {
+  principalId: string;
+  principalGeneration: number;
+  secret: StoredSecret;
+  setAt: string;
+}
+
 export interface CredentialStore {
   schemaVersion: 2;
   personSessions: PersonSessionRecord[];
   personAccessTokens: PersonAccessRecord[];
+  personPasswords?: PersonPasswordRecord[];
   activatedAt: string | null;
   principals: Principal[];
   credentials: CredentialRecord[];
@@ -379,6 +388,13 @@ export function validateCredentialStore(
   value.personAccessTokens.forEach((record, index) => validatePersonAccess(record, path, index));
   assertUniqueIds(value.personSessions, path, 'person session');
   assertUniqueIds(value.personAccessTokens, path, 'person access');
+  if (value.personPasswords !== undefined) {
+    if (!Array.isArray(value.personPasswords)) fail(path, 'personPasswords must be an array');
+    value.personPasswords.forEach((record, index) => validatePersonPassword(record, path, index));
+    const owners = value.personPasswords.map((record: PersonPasswordRecord) => record.principalId);
+    if (new Set(owners).size !== owners.length)
+      fail(path, 'personPasswords has more than one password for a principal');
+  }
   const sessionIds = new Set(value.personSessions.map((record) => record.id));
   if (value.personAccessTokens.some((record) => !sessionIds.has(record.sessionId)))
     fail(path, 'person access record has no device session');
@@ -535,6 +551,25 @@ function validatePersonAccess(
     !isIsoUtc(value.expiresAt)
   )
     fail(path, 'personAccessTokens[' + index + '] is invalid');
+}
+
+function validatePersonPassword(
+  value: unknown,
+  path: string,
+  index: number,
+): asserts value is PersonPasswordRecord {
+  if (
+    !isRecord(value) ||
+    typeof value.principalId !== 'string' ||
+    !value.principalId ||
+    typeof value.principalGeneration !== 'number' ||
+    !Number.isSafeInteger(value.principalGeneration) ||
+    value.principalGeneration < 0 ||
+    !isStoredSecret(value.secret) ||
+    typeof value.setAt !== 'string' ||
+    !isIsoUtc(value.setAt)
+  )
+    fail(path, 'personPasswords[' + index + '] is invalid');
 }
 
 function readStamp(path: string): FreshnessStamp | null {

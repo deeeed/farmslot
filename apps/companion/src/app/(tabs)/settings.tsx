@@ -15,7 +15,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ACCOUNT_SESSION_CONTROL, personSessionCaption } from '@farmslot/protocol';
+import {
+  ACCOUNT_SESSION_CONTROL,
+  hasAuthErrorCode,
+  personSessionCaption,
+  SIGN_IN_FIELD_PLACEHOLDER,
+} from '@farmslot/protocol';
 
 import voiceAsrTestClipAssetModule from '../../../assets/asr/voice-command-status.wav';
 import { AppEnvironmentCard } from '../../components/AppEnvironmentCard';
@@ -52,6 +57,11 @@ import {
   readGatewayProfilePersonSession,
   readGatewayProfileSecret,
 } from '../../lib/gateway-profiles';
+import {
+  type CompanionProfileAuth,
+  resolveCompanionSignIn,
+  signInFieldMissing,
+} from '../../lib/gateway-sign-in';
 import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
 import {
@@ -140,6 +150,8 @@ function SettingsScreen() {
     activeProfile?.authMode ?? 'none',
   );
   const [authSecret, setAuthSecret] = useState('');
+  const [authUsername, setAuthUsername] = useState('');
+  const [authUsernameShown, setAuthUsernameShown] = useState(false);
   const [pairingImportMessage, setPairingImportMessage] = useState<string | null>(null);
   const [advancedGatewaySetupOpen, setAdvancedGatewaySetupOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
@@ -443,24 +455,51 @@ function SettingsScreen() {
       Alert.alert('Invalid profile kind', kindUrlError);
       return;
     }
-    if (authMode !== 'none' && !authSecret.trim()) {
-      Alert.alert('Missing credential', `Enter a ${authMode} for this profile.`);
-      return;
-    }
-    await saveProfile(profile, authSecret);
+    const auth = await signInForProfile(url);
+    if (!auth) return;
+    await saveProfile(
+      { ...profile, authMode: auth.authMode },
+      auth.secret,
+      auth.personSession,
+      auth.verification,
+    );
     Alert.alert(
       'Profile saved',
       `${profile.name} was saved. Use “Switch to this” to switch to it.`,
     );
   };
 
+  /** The one sign-in field: a password or code becomes a device session; only that is saved. */
+  const signInForProfile = async (url: string): Promise<CompanionProfileAuth | null> => {
+    try {
+      const auth = await resolveCompanionSignIn(url, authSecret, authUsername);
+      setAuthSecret('');
+      return auth;
+    } catch (error) {
+      if (hasAuthErrorCode(error, 'PRINCIPAL_REQUIRED')) setAuthUsernameShown(true);
+      Alert.alert('Sign-in failed', error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  };
+
   const handleSaveAuth = async () => {
     if (!activeProfile) return;
-    if (authMode !== 'none' && !authSecret.trim()) {
-      Alert.alert('Missing credential', `Enter a ${authMode} for ${activeProfile.name}.`);
+    if (signInFieldMissing(activeProfile.authMode, authSecret)) {
+      Alert.alert(
+        'Missing credential',
+        `Enter a password, pairing code, or token for ${activeProfile.name}.`,
+      );
       return;
     }
-    await setProfileAuth(activeProfile.id, authMode, authSecret);
+    const auth = await signInForProfile(activeProfile.url);
+    if (!auth) return;
+    await setProfileAuth(
+      activeProfile.id,
+      auth.authMode,
+      auth.secret ?? '',
+      auth.personSession,
+      auth.verification,
+    );
     connect();
   };
 
@@ -1140,38 +1179,48 @@ function SettingsScreen() {
           <View style={styles.infoSection}>
             <Text style={styles.sectionTitle}>Profile Auth</Text>
             <Text style={styles.helperText}>
-              Credentials are stored in SecureStore. Use token/password auth when the gateway is
-              exposed through WSS or a port forward.
+              A password or pairing code starts a device session; only that session is kept in
+              SecureStore. Leave it empty for a local gateway that needs no sign-in.
             </Text>
-            <View style={styles.modeRow}>
-              {(['none', 'token', 'password'] as const).map((mode) => (
-                <Pressable
-                  key={mode}
-                  style={[styles.modeChip, authMode === mode && styles.modeChipActive]}
-                  onPress={() => setAuthMode(mode)}
-                >
-                  <Text style={[styles.modeText, authMode === mode && styles.modeTextActive]}>
-                    {mode}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            {authMode !== 'none' ? (
+            {authUsernameShown ? (
               <View style={styles.field}>
-                <Text style={styles.label}>{authMode === 'token' ? 'Token' : 'Password'}</Text>
+                <Text style={styles.label}>Username</Text>
                 <TextInput
                   style={styles.input}
-                  value={authSecret}
-                  onChangeText={setAuthSecret}
-                  placeholder={`Gateway ${authMode}`}
+                  value={authUsername}
+                  onChangeText={setAuthUsername}
+                  placeholder="Username"
                   placeholderTextColor={colors.textMuted}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  secureTextEntry
-                  testID="gateway-auth-secret"
+                  textContentType="username"
+                  testID="gateway-auth-username"
                 />
               </View>
             ) : null}
+            <View style={styles.field}>
+              <Text style={styles.label}>Sign in</Text>
+              <TextInput
+                style={styles.input}
+                value={authSecret}
+                onChangeText={setAuthSecret}
+                placeholder={SIGN_IN_FIELD_PLACEHOLDER}
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                textContentType="password"
+                testID="gateway-auth-secret"
+              />
+            </View>
+            {authUsernameShown ? null : (
+              <Pressable
+                testID="gateway-auth-switch-user"
+                onPress={() => setAuthUsernameShown(true)}
+              >
+                <Text style={styles.helperText}>Sign in as another user</Text>
+              </Pressable>
+            )}
             <Pressable testID="gateway-auth-save" style={styles.button} onPress={handleSaveAuth}>
               <Text style={styles.buttonText}>Save Auth for Active Profile</Text>
             </Pressable>

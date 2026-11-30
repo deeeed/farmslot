@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { signInAttempts } from '@farmslot/protocol';
+
+import { showSignInUsername, visibleSignInError } from './app-shell-sign-in.js';
+
+const missing = { code: 'AUTH_FAILED', message: 'Gateway authentication failed: token_missing.' };
+
+test('sign-in field: a first visit shows no gateway refusal until the person submits', () => {
+  const base = { attempted: false, presentedCredential: false, localError: '' };
+  assert.equal(visibleSignInError({ ...base, gatewayError: missing }), '');
+  assert.equal(
+    visibleSignInError({ ...base, attempted: true, gatewayError: missing }),
+    missing.message,
+  );
+  assert.equal(
+    visibleSignInError({ ...base, presentedCredential: true, gatewayError: missing }),
+    missing.message,
+  );
+  const ended = { code: 'AUTH_SESSION_ENDED', message: 'Your device sign-in has ended.' };
+  assert.equal(visibleSignInError({ ...base, gatewayError: ended }), ended.message);
+  assert.equal(
+    visibleSignInError({ ...base, localError: 'Sign out first.', gatewayError: null }),
+    'Sign out first.',
+  );
+});
+
+test('sign-in field: the username appears only when the gateway or the person asks', () => {
+  const one = { passwordEnabled: true, passwordRequiresUsername: false, pairingEnabled: true };
+  assert.equal(showSignInUsername(null, false, undefined), false);
+  assert.equal(showSignInUsername(one, false, 'AUTH_FAILED'), false);
+  assert.equal(
+    showSignInUsername({ ...one, passwordRequiresUsername: true }, false, undefined),
+    true,
+  );
+  assert.equal(showSignInUsername(one, true, undefined), true);
+  assert.equal(showSignInUsername(one, false, 'PRINCIPAL_REQUIRED'), true);
+});
+
+test('sign-in field: one input reads tokens, pairing codes and passwords', () => {
+  const token = `fs_${'a'.repeat(32)}_secret`;
+  assert.deepEqual(signInAttempts(` ${token} `), [{ credential: token }]);
+  const code = 'Ab-_'.repeat(8);
+  assert.deepEqual(signInAttempts(code), [{ code }, { password: code }]);
+  assert.deepEqual(signInAttempts('my long password '), [{ password: 'my long password ' }]);
+  assert.deepEqual(signInAttempts(code, ' second '), [{ password: code, principalId: 'second' }]);
+});

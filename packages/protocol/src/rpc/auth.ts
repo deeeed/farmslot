@@ -225,7 +225,83 @@ export interface PersonSessionGrant extends PersonSessionAuth {
 }
 
 export type PersonSessionExchangeParams = PersonDeviceDescription &
-  ({ credential: string; code?: never } | { code: string; credential?: never });
+  (
+    | { credential: string; code?: never; password?: never; principalId?: never }
+    | { code: string; credential?: never; password?: never; principalId?: never }
+    | { password: string; principalId?: string; credential?: never; code?: never }
+  );
+
+/** The secret a person typed into the one sign-in field, before its kind is known. */
+export type PersonSignInSecret =
+  | { credential: string }
+  | { code: string }
+  | { password: string; principalId?: string };
+
+/**
+ * Unauthenticated sign-in hint, in `details.signIn` of an `auth.connect` refusal. It names no
+ * principal: `passwordRequiresUsername` is true only when more than one person has a password.
+ */
+export interface GatewaySignInMethods {
+  passwordEnabled: boolean;
+  passwordRequiresUsername: boolean;
+  pairingEnabled: boolean;
+}
+
+export function parseGatewaySignInMethods(details: unknown): GatewaySignInMethods | null {
+  const value = isRecord(details) ? details.signIn : undefined;
+  if (
+    !isRecord(value) ||
+    typeof value.passwordEnabled !== 'boolean' ||
+    typeof value.passwordRequiresUsername !== 'boolean' ||
+    typeof value.pairingEnabled !== 'boolean'
+  )
+    return null;
+  return {
+    passwordEnabled: value.passwordEnabled,
+    passwordRequiresUsername: value.passwordRequiresUsername,
+    pairingEnabled: value.pairingEnabled,
+  };
+}
+
+/** The one sign-in field's label in Command Center and Companion. */
+export const SIGN_IN_FIELD_PLACEHOLDER = 'Password, pairing code, or token';
+
+/** Pairing codes are 24 random bytes, base64url-encoded. */
+const PAIRING_CODE_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
+
+/**
+ * Reads the one sign-in field: an `fs_` credential, a pairing code, or a password. A password can
+ * look like a pairing code, so callers retry a refused code as a password (see `signInAttempts`).
+ */
+export function signInAttempts(secret: string, principalId?: string): PersonSignInSecret[] {
+  const value = secret.trim();
+  const username = principalId?.trim();
+  const password = { password: secret, ...(username ? { principalId: username } : {}) };
+  if (value.startsWith('fs_') && !username) return [{ credential: value }];
+  if (PAIRING_CODE_PATTERN.test(value) && !username) return [{ code: value }, password];
+  return [password];
+}
+
+/** Tries each reading in turn; only a refused pairing code falls through to the password. */
+export async function exchangeSignInAttempts<T>(
+  attempts: readonly PersonSignInSecret[],
+  exchange: (secret: PersonSignInSecret) => Promise<T>,
+): Promise<T> {
+  for (const [index, attempt] of attempts.entries()) {
+    try {
+      return await exchange(attempt);
+    } catch (error) {
+      const refusedCode =
+        'code' in attempt &&
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'PAIRING_FAILED';
+      if (!refusedCode || index === attempts.length - 1) throw error;
+    }
+  }
+  throw new Error('Enter a password, pairing code or token.');
+}
 export type PersonSessionExchangeResult = PersonSessionGrant;
 export interface PersonSessionRefreshParams {
   refreshToken: string;

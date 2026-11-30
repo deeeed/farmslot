@@ -1,0 +1,1 @@
+- Replace the token/password switch with one sign-in field that detects passwords, pairing codes and tokens, shows a username only when needed, and hides errors until a sign-in attempt.

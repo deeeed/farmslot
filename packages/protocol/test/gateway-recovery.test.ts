@@ -175,6 +175,9 @@ test('only an explicit authentication refusal blocks automatic recovery and offl
     'AUTH_FORBIDDEN',
     'AUTH_PERSON_SESSION_REQUIRED',
     'AUTH_SESSION_ENDED',
+    'AUTH_RATE_LIMITED',
+    'PAIRING_FAILED',
+    'PRINCIPAL_REQUIRED',
   ])
     assert.equal(gatewayAuthenticationRefused(Object.assign(new Error(code), { code })), true);
   assert.equal(gatewayOfflineLabel('disconnected', true), 'Gateway offline · Reconnecting…');

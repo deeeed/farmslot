@@ -213,7 +213,6 @@ try {
     await press('companion-connection-manual-toggle');
   await fill('companion-native-profile-name', `Offline native ${randomUUID().slice(0, 8)}`);
   await fill('companion-native-profile-url', `ws://127.0.0.1:${proxy.port}`);
-  await press('companion-native-auth-token');
   // Secure input is masked by accessibility; the subsequent authenticated native read verifies it.
   await fill('companion-native-profile-secret', credential, false);
   profileChanged = true;

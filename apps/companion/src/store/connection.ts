@@ -126,6 +126,8 @@ interface ConnectionStore {
     profileId: string,
     authMode: GatewayProfileAuthMode,
     secret: string,
+    personSession?: PersonSessionAuth,
+    verification?: GatewayAuthConnectResult,
   ) => Promise<void>;
   /** A profile with a person login signs this device out of its gateway as part of the delete. */
   deleteProfile: (profileId: string) => Promise<ProfileDeleteResult>;
@@ -404,7 +406,13 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
     set({ profiles });
   },
 
-  setProfileAuth: async (profileId: string, authMode: GatewayProfileAuthMode, secret: string) => {
+  setProfileAuth: async (
+    profileId: string,
+    authMode: GatewayProfileAuthMode,
+    secret: string,
+    personSession?: PersonSessionAuth,
+    verification?: GatewayAuthConnectResult,
+  ) => {
     const profile = get().profiles.find((candidate) => candidate.id === profileId);
     if (!profile) return;
     const updated: GatewayProfile = {
@@ -415,7 +423,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
           ? undefined
           : (profile.secretStorageKey ?? profileSecretStorageKey(profile.id)),
     };
-    await get().saveProfile(updated, secret);
+    await get().saveProfile(updated, secret, personSession, verification);
     await AsyncStorage.removeItem(SIGNED_OUT_KEY);
     set({ signedOut: false });
     if (profileId === get().activeProfileId) {

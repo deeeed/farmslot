@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+
+import { loadCredentialStore } from '@farmslot/credential-store';
 
 import { loadProfiles, profilesPath, saveProfiles } from '../gateway-profiles.js';
 import { OutputContext } from '../output.js';
@@ -177,10 +179,23 @@ test('first local bootstrap and restart preserve one refresh-only person device'
   await assert.rejects(ensureLocalCredential(8801), /unverified credential/);
   assert.equal(readFileSync(profilesPath(), 'utf8'), before);
   saveProfiles({ gateways: {} });
-  const first = await ensureLocalCredential(8801);
+  await assert.rejects(
+    ensureLocalCredential(8801, async () => 'too short'),
+    /at least 10/,
+  );
+  assert.equal(existsSync(join(home, 'credentials.json')), false);
+  const first = await ensureLocalCredential(8801, async () => 'first owner password');
   assert.ok(first.personSession);
   assert.equal(first.token, undefined);
-  const again = await ensureLocalCredential(8801);
+  const store = loadCredentialStore(join(home, 'credentials.json'));
+  assert.deepEqual(
+    store.personPasswords?.map((record) => [record.principalId, record.secret.scheme]),
+    [[first.personSession.session.principalId, 'scrypt-v1']],
+  );
+  assert.equal((statSync(join(home, 'node.secret')).mode & 0o777).toString(8), '600');
+  const again = await ensureLocalCredential(8801, async () => {
+    throw new Error('a configured home must not ask again');
+  });
   assert.equal(again.personSession?.session.id, first.personSession.session.id);
   assert.equal(again.personSession?.refreshToken, first.personSession.refreshToken);
   assert.equal(loadProfiles().gateways.local.secret, undefined);
