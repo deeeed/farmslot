@@ -1,11 +1,16 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "Recipe redacted-parameter authoring lint",
-  "description": "Verify the public `farmslot recipe lint` CLI rejects recipes that declare redacted credential parameter names (recipe.redacted_param_name) and accepts recipes that use a non-secret fixture_path reference.",
+  "description": "Verify the public `farmslot recipe lint` CLI rejects recipes that declare redacted credential parameter names (recipe.redacted_param_name) or effective redacted values (recipe.redacted_param_value), and accepts recipes that use a non-secret fixture_path reference.",
   "proofTargets": [
     {
       "id": "redacted-param-rejected",
       "claim": "`farmslot recipe lint` exits non-zero with recipe.redacted_param_name for a recipe declaring a password parameter.",
+      "proofMode": "state"
+    },
+    {
+      "id": "redacted-value-rejected",
+      "claim": "`farmslot recipe lint` exits non-zero with recipe.redacted_param_value for an allowed parameter name whose effective default would be redacted.",
       "proofMode": "state"
     },
     {
@@ -29,6 +34,20 @@
         "contains": "\"exitCode\":1,\"status\":\"invalid\",\"hasRedactedCode\":true",
         "proves": ["redacted-param-rejected"],
         "intent": "The public lint CLI exits non-zero and reports recipe.redacted_param_name.",
+        "next": "lint-redacted-value"
+      },
+      "lint-redacted-value": {
+        "action": "command",
+        "cmd": "node -e 'const fs=require(\"node:fs\"),os=require(\"node:os\"),path=require(\"node:path\"),cp=require(\"node:child_process\");const dir=fs.mkdtempSync(path.join(os.tmpdir(),\"recipe-lint-proof-\"));try{const badVal=path.join(dir,\"bad-value.recipe.json\");fs.writeFileSync(badVal,JSON.stringify({$schema:\"https://farmslot.io/schemas/recipe-v1.schema.json\",paramsSchema:{type:\"object\",additionalProperties:false,properties:{api_key_index:{type:\"integer\",default:-1}}},workflow:{entry:\"done\",nodes:{done:{action:\"end\",status:\"pass\"}}}}));const r=cp.spawnSync(\"yarn\",[\"workspace\",\"@farmslot/cli\",\"farmslot\",\"recipe\",\"lint\",badVal,\"--json\"],{encoding:\"utf8\"});const out=JSON.parse(r.stdout.trim());console.log(JSON.stringify({exitCode:r.status,status:out.status,hasRedactedValueCode:Array.isArray(out.findings)&&out.findings.some((f)=>f.code===\"recipe.redacted_param_value\")}));}finally{fs.rmSync(dir,{recursive:true,force:true});}'",
+        "intent": "Run public farmslot recipe lint on an allowed name with a redacted default.",
+        "next": "assert-redacted-value"
+      },
+      "assert-redacted-value": {
+        "action": "assert_output",
+        "source": "lint-redacted-value",
+        "contains": "\"exitCode\":1,\"status\":\"invalid\",\"hasRedactedValueCode\":true",
+        "proves": ["redacted-value-rejected"],
+        "intent": "The public lint CLI exits non-zero and reports recipe.redacted_param_value.",
         "next": "lint-fixture"
       },
       "lint-fixture": {

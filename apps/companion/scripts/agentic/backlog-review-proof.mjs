@@ -150,6 +150,14 @@ if (phase === 'setup') {
 } else if (phase === 'open-connection') {
   openUrl('/connection');
 } else if (phase === 'fill-token') {
+  const state = readState();
+  const portFlagIdx = process.argv.indexOf('--port');
+  const requestedPort = portFlagIdx >= 0 ? Number(process.argv[portFlagIdx + 1]) : NaN;
+  assert.equal(
+    requestedPort,
+    state.port,
+    `Refusing to submit fixture token to port ${String(requestedPort)}; fixture gateway is bound to port ${state.port}.`,
+  );
   const tokenPath = path.join(proofDir, 'token');
   assert(fs.existsSync(tokenPath), `Missing ${tokenPath}; run setup first`);
   const token = fs.readFileSync(tokenPath, 'utf8').trim();
@@ -162,28 +170,57 @@ if (phase === 'setup') {
   const stateDir =
     process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
     path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey);
+  const slot = process.env.FARMSLOT_SLOT_ID ?? path.basename(process.env.RUNTIME_DIR ?? 'local');
+  const expectedPrefix = `farmslot-${slot}-`.replace(/[^a-zA-Z0-9._-]/gu, '-');
+  const explicitSession = process.env.FARMSLOT_AGENT_DEVICE_SESSION?.trim();
   const { createAgentDeviceClient } = await import('agent-device');
   const device = createAgentDeviceClient({ stateDir });
   const allSessions = await device.sessions.list();
-  const matching = allSessions.filter(
-    (session) =>
+  const matching = allSessions.filter((session) => {
+    const deviceMatches =
       session.device?.id === deviceId ||
       session.device?.ios?.udid === deviceId ||
-      session.device?.name === deviceId,
-  );
-  const selected = matching.length > 0 ? matching : allSessions.length === 1 ? allSessions : [];
+      session.device?.name === deviceId;
+    if (!deviceMatches) return false;
+    if (explicitSession) return session.name === explicitSession;
+    return session.name.startsWith(expectedPrefix);
+  });
   assert.equal(
-    selected.length,
+    matching.length,
     1,
-    `Expected one active agent-device session for ${deviceId} in ${stateDir}, found ${selected.length}.`,
+    `Expected one runner-owned agent-device session matching ${deviceId} (${explicitSession ?? `${expectedPrefix}*`}) in ${stateDir}, found ${matching.length}.`,
   );
+  const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
+  const baselineExpr = [
+    'const modules = Array.from(__r.getModules().values());',
+    "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
+    'const s = store?.getState();',
+    'return { activeProfileId: s?.activeProfileId ?? null, gatewayUrl: s?.gatewayUrl ?? null };',
+  ].join('\n');
+  let priorProfileId = null;
+  try {
+    const rawBaseline = execFileSync(process.execPath, [cdpEval, baselineExpr], {
+      cwd: path.join(root, 'apps/companion'),
+      encoding: 'utf8',
+      timeout: 10_000,
+    }).trim();
+    const parsedBaseline = JSON.parse(rawBaseline);
+    priorProfileId =
+      typeof parsedBaseline?.activeProfileId === 'string' ? parsedBaseline.activeProfileId : null;
+  } catch {
+    priorProfileId = null;
+  }
+  writeJson(path.join(proofDir, 'connect-baseline.json'), {
+    priorProfileId,
+    expectedPort: state.port,
+  });
   const resolvedUdid =
-    selected[0].device?.ios?.udid ??
+    matching[0].device?.ios?.udid ??
     (/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/iu.test(deviceId)
       ? deviceId
       : undefined);
   await device.interactions.fill({
-    session: selected[0].name,
+    session: matching[0].name,
     platform,
     target: 'mobile',
     ...(platform === 'ios' && resolvedUdid ? { udid: resolvedUdid } : {}),
@@ -194,51 +231,68 @@ if (phase === 'setup') {
   console.log(
     JSON.stringify({
       filled: true,
-      session: selected[0].name,
+      session: matching[0].name,
       testId: 'companion-native-profile-secret',
     }),
   );
 } else if (phase === 'verify-connected') {
   const state = readState();
+  const baselinePath = path.join(proofDir, 'connect-baseline.json');
+  const baseline = fs.existsSync(baselinePath)
+    ? JSON.parse(fs.readFileSync(baselinePath, 'utf8'))
+    : { priorProfileId: null };
   const expectedOrigin = new URL(`ws://127.0.0.1:${state.port}`).origin;
   const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
   const expr = [
-    '(() => {',
-    '  const modules = Array.from(__r.getModules().values());',
-    "  const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
-    '  const s = store?.getState();',
-    '  return { status: s?.status ?? null, connectionState: s?.client?.connectionState ?? null, gatewayUrl: s?.gatewayUrl ?? null };',
-    '})()',
-  ].join(' ');
+    'const modules = Array.from(__r.getModules().values());',
+    "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
+    'const s = store?.getState();',
+    'return { status: s?.status ?? null, connectionState: s?.client?.connectionState ?? null, gatewayUrl: s?.gatewayUrl ?? null, activeProfileId: s?.activeProfileId ?? null };',
+  ].join('\n');
   const deadline = Date.now() + 30_000;
   let lastSnapshot = null;
   while (Date.now() < deadline) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
     try {
       const raw = execFileSync(process.execPath, [cdpEval, expr], {
         cwd: path.join(root, 'apps/companion'),
         encoding: 'utf8',
+        timeout: Math.max(1000, remainingMs),
       }).trim();
       lastSnapshot = JSON.parse(raw);
       const liveOrigin =
         typeof lastSnapshot?.gatewayUrl === 'string'
           ? new URL(lastSnapshot.gatewayUrl).origin
           : null;
+      const profileChanged =
+        typeof lastSnapshot?.activeProfileId === 'string' &&
+        lastSnapshot.activeProfileId.length > 0 &&
+        lastSnapshot.activeProfileId !== baseline.priorProfileId;
       if (
         lastSnapshot?.status === 'connected' &&
         lastSnapshot?.connectionState === 'connected' &&
-        liveOrigin === expectedOrigin
+        liveOrigin === expectedOrigin &&
+        profileChanged
       ) {
-        evidence('backlog-connected', lastSnapshot);
-        console.log(JSON.stringify({ connected: true, gatewayUrl: lastSnapshot.gatewayUrl }));
+        evidence('backlog-connected', { ...lastSnapshot, priorProfileId: baseline.priorProfileId });
+        console.log(
+          JSON.stringify({
+            connected: true,
+            gatewayUrl: lastSnapshot.gatewayUrl,
+            activeProfileId: lastSnapshot.activeProfileId,
+          }),
+        );
         process.exit(0);
       }
     } catch {
       // Wait for Metro/app reconnection to settle.
     }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const sleepMs = Math.min(1000, Math.max(0, deadline - Date.now()));
+    if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
   }
   assert.fail(
-    `Companion did not connect to fixture gateway ${expectedOrigin} within 30s (last=${JSON.stringify(lastSnapshot)})`,
+    `Companion did not connect a newly saved profile to fixture gateway ${expectedOrigin} within 30s (priorProfileId=${String(baseline.priorProfileId)}, last=${JSON.stringify(lastSnapshot)})`,
   );
 } else if (phase === 'open-create') {
   openUrl('/backlog/create');

@@ -95,8 +95,8 @@
       },
       "profile-secret": {
         "action": "command",
-        "cmd": "node scripts/agentic/backlog-review-proof.mjs fill-token",
-        "intent": "Read the fixture token from disk and fill the gateway credential field.",
+        "cmd": "node scripts/agentic/backlog-review-proof.mjs fill-token --port {{params.gateway_port}}",
+        "intent": "Verify the fixture port and fill the gateway credential field from disk.",
         "next": "reveal-save"
       },
       "reveal-save": {
