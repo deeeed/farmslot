@@ -172,9 +172,13 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
     'RESULT_EXPIRED',
     'Output window is incomplete; reconcile the known outcome without replay.',
   );
+  const outcomeUnknown = new NodeLinkFailure(
+    'OUTCOME_UNKNOWN',
+    'Execution outcome is unknown; reconcile before retrying.',
+  );
   for (const recoverable of [
     new ReviewSnapshotUnavailableError('slot-exec-error', resultExpired.message, resultExpired),
-    resultExpired,
+    new ReviewSnapshotUnavailableError('slot-exec-error', outcomeUnknown.message, outcomeUnknown),
     new NodeLinkFailure('CAPACITY', 'Node grant capacity exhausted.'),
     new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected', {
       admitted: false,
@@ -191,6 +195,16 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
     assert.equal(run.completedAt, undefined);
     assert.notEqual(run.metrics.outcome, 'failure');
   }
+  assert.equal(
+    isRecoverableReviewInfrastructureError(outcomeUnknown),
+    false,
+    'bare OUTCOME_UNKNOWN outside read-only snapshot capture can reflect an unconfirmed staging write',
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(resultExpired),
+    false,
+    'bare RESULT_EXPIRED outside read-only snapshot capture must not skip command fence reconciliation',
+  );
   const policyRefused = new NodeLinkFailure('POLICY_REFUSED', 'Denied by policy');
   assert.equal(isRecoverableReviewInfrastructureError(policyRefused), false);
   assert.equal(

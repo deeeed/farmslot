@@ -2417,4 +2417,81 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
     ),
   ) as { sent?: boolean };
   assert.equal(savedShutdownIntent.sent, false, 'NODE_SHUTTING_DOWN must reset intent.sent');
+
+  // 7. NODE_SHUTTING_DOWN on status/receipt observation for an ALREADY-SENT intent must NOT
+  // expose admitted: false; it must throw NodeExecUnconfirmedError preserving the commandId.
+  const sentShutdownMachine = 'node-link-sent-shutdown';
+  const sentShutdownNode = await linkedNode(t, root, sentShutdownMachine);
+  const sentShutdownOrigin = sentShutdownNode.agent.handle.bind(sentShutdownNode.agent);
+  const sentShutdownExpiresAt = Date.now() + 60_000;
+  const sentShutdownId = `nl1:${sentShutdownExpiresAt}:already-sent-shutdown`;
+  const sentShutdownDir = path.join(root, 'node-link-intents', sentShutdownMachine);
+  await mkdir(sentShutdownDir, { recursive: true });
+  const sentShutdownInput = {
+    root,
+    relPath: 'already-sent-shutdown.txt',
+    content: 'yes',
+    expectedHash: null,
+  };
+  const sentShutdownTarget = { nodeId: sentShutdownMachine, resourceId: 'workspace' };
+  const sentShutdownAuthority = {
+    requester: { principalId: 'operator', generation: 1 },
+    executor: sentShutdownNode.principal,
+    grantId: 'already-sent-shutdown',
+    approvalId: 'already-sent-shutdown',
+    approval: 'framework' as const,
+  };
+  await writeFile(
+    path.join(sentShutdownDir, `${createHash('sha256').update(sentShutdownId).digest('hex')}.json`),
+    JSON.stringify({
+      command: {
+        commandId: sentShutdownId,
+        operation: 'file.write',
+        input: sentShutdownInput,
+        target: sentShutdownTarget,
+        authority: sentShutdownAuthority,
+        expiresAt: sentShutdownExpiresAt,
+      },
+      grant: {
+        target: sentShutdownTarget,
+        authority: sentShutdownAuthority,
+        expiresAt: sentShutdownExpiresAt,
+        operations: ['file.write'],
+        root,
+      },
+      sent: true,
+    }),
+  );
+  const sentShutdownMock = t.mock.method(
+    sentShutdownNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      if (method === 'node.link.status' || method === 'node.link.receipt') {
+        const err = new Error('Node is shutting down') as NodeJS.ErrnoException;
+        err.code = 'NODE_SHUTTING_DOWN';
+        throw err;
+      }
+      return sentShutdownOrigin(method, value);
+    },
+  );
+  try {
+    await assert.rejects(
+      invokeNodeLink(
+        { operation: 'file.write', input: sentShutdownInput },
+        {
+          commandId: sentShutdownId,
+          target: sentShutdownTarget,
+          root,
+          authority: sentShutdownAuthority,
+          assertCurrent: () => undefined,
+        },
+      ),
+      (err: unknown) =>
+        err instanceof NodeExecUnconfirmedError &&
+        err.requestId === sentShutdownId &&
+        err.admitted !== false,
+    );
+  } finally {
+    sentShutdownMock.mock.restore();
+  }
 });

@@ -907,14 +907,176 @@ test('replaying review after an unconfirmed reviewer stop requires stop confirma
     startEngine: async (id) => {
       assert.equal(cancelReviewerCalls.length, 1, 'only the named failing stop lease is cancelled');
       assert.equal(
-        (cancelReviewerCalls[0] as { leaseId?: string })?.leaseId,
-        namedFailedStop.nativeSession.leaseId,
+        cancelReviewerCalls[0],
+        `native.worker.cancel:${namedFailedStop.nativeSession.leaseId}`,
       );
       targetedReplayDone = startRun(id);
       await targetedReplayDone;
     },
   });
   await targetedReplayDone;
+
+  // 7. freshDispatch replay also reconciles the named unconfirmed stop destination BEFORE
+  // restartNativeWorkerContexts cancels contexts in stored order.
+  const freshRun = store.createRun(
+    {
+      project: 'farmslot-farm',
+      ticketOrPr: 'PROJ-901',
+      flowType: 'dev',
+      transport: 'native',
+    },
+    { nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const olderSourceCtx = {
+    ...staleOlderLease,
+    id: 'review-fresh-older-source',
+    runId: freshRun.id,
+    nativeSession: {
+      ...staleOlderLease.nativeSession,
+      sessionId: 'rev-session-fresh-order',
+      leaseId: 'rev-lease-fresh-source',
+      closedAt: undefined,
+    },
+  };
+  const destStopCtx = {
+    ...namedFailedStop,
+    id: 'review-fresh-dest-stop',
+    runId: freshRun.id,
+    nativeSession: {
+      ...namedFailedStop.nativeSession,
+      sessionId: 'rev-session-fresh-order',
+      leaseId: 'rev-lease-fresh-dest',
+      closedAt: undefined,
+      stopUnconfirmedAt: new Date().toISOString(),
+    },
+  };
+  const freshRoundId = reviewContextRoundId(destStopCtx)!;
+  store.updateRun(freshRun.id, {
+    status: 'reconciling',
+    slotId,
+    taskFile,
+    engineState: { generation: 1 },
+    agentContexts: [olderSourceCtx, destStopCtx],
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status: index < reviewIndex ? 'done' : index === reviewIndex ? 'failed' : 'skipped',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+      ...(name === S.REVIEW
+        ? {
+            outputs: {
+              nativeWorkerOperationUncertain: 'stop',
+              nativeWorkerOperationUncertainContextId: destStopCtx.id,
+              nativeWorkerOperationUncertainLeaseId: destStopCtx.nativeSession.leaseId,
+            },
+          }
+        : {}),
+    })),
+  });
+  await updateSlotStatus(slotId, { current_run_id: freshRun.id });
+  await admitReviewRound(freshRun.id, freshRoundId);
+  cancelReviewerCalls = [];
+  let freshReplayStarted = false;
+  await runReplayStep({ runId: freshRun.id, stepName: S.DISPATCH, freshDispatch: true }, () => {}, {
+    startEngine: async () => {
+      assert.ok(cancelReviewerCalls.length >= 1, 'freshDispatch must cancel the named stop target');
+      assert.equal(
+        cancelReviewerCalls[0],
+        `native.worker.cancel:${destStopCtx.nativeSession.leaseId}`,
+        'freshDispatch must reconcile the recorded destination stop before stored-order worker restart',
+      );
+      assert.notEqual(
+        store.getRun(freshRun.id)?.reviewRoundSettlements?.[freshRoundId]?.kind,
+        'pending',
+      );
+      freshReplayStarted = true;
+    },
+  });
+  assert.equal(freshReplayStarted, true);
+
+  // 8. Publication gate refuses another review launch while a prior reviewer stop is unconfirmed
+  // (stopUnconfirmedAt persisted on nativeSession), and allows launch once cancellation confirms.
+  const { executePublishGateReviewPlan } = await import('./ready-gate.js');
+  const gateRun = store.createRun(
+    {
+      project: 'farmslot-farm',
+      ticketOrPr: 'PROJ-902',
+      flowType: 'dev',
+      transport: 'native',
+    },
+    { nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const gateUnconfirmedCtx = {
+    ...destStopCtx,
+    id: 'review-gate-stop-unconfirmed',
+    runId: gateRun.id,
+    nativeSession: {
+      ...destStopCtx.nativeSession,
+      sessionId: 'rev-session-gate-stop',
+      leaseId: 'rev-lease-gate-stop',
+      closedAt: undefined,
+      stopUnconfirmedAt: new Date().toISOString(),
+    },
+  };
+  store.updateRun(gateRun.id, {
+    status: 'human-gating',
+    slotId,
+    taskFile,
+    engineState: { generation: 1, publishGate: { reviews: [] } },
+    agentContexts: [gateUnconfirmedCtx],
+  });
+  await updateSlotStatus(slotId, { current_run_id: gateRun.id });
+  cancelReviewerError = new Error('Node still offline for publication stop check');
+  let gateLaunched = 0;
+  try {
+    const blockedPlan = await executePublishGateReviewPlan(
+      gateRun.id,
+      slotId,
+      [{ runner: 'codex', model: 'gpt-6.2-sol', effort: 'high', mode: 'cold' }],
+      'human-gate',
+      {
+        assertLaunchAllowed: async () => undefined,
+        executeReview: async () => {
+          gateLaunched += 1;
+          throw new Error('must not launch while prior stop is unconfirmed');
+        },
+      },
+    );
+    assert.equal(gateLaunched, 0);
+    assert.equal(blockedPlan.rejection?.code, 'PUBLICATION_REVIEW_LAUNCH_REJECTED');
+    assert.match(blockedPlan.rejection?.message ?? '', /stop is unconfirmed/i);
+  } finally {
+    cancelReviewerError = null;
+  }
+
+  // Once the node recovers and confirms the stop, stopUnconfirmedAt clears and launch proceeds.
+  await executePublishGateReviewPlan(
+    gateRun.id,
+    slotId,
+    [{ runner: 'codex', model: 'gpt-6.2-sol', effort: 'high', mode: 'cold' }],
+    'human-gate',
+    {
+      assertLaunchAllowed: async () => undefined,
+      executeReview: async () => {
+        gateLaunched += 1;
+        return {
+          mode: 'cold',
+          reviewId: 'rev-gate-after-reconcile',
+          runner: 'codex',
+          model: 'gpt-6.2-sol',
+          verdict: 'pass',
+          retryCount: 0,
+          validationDepth: 'static-code',
+          attempts: [],
+        };
+      },
+    },
+  );
+  assert.equal(gateLaunched, 1);
+  assert.equal(
+    store.getRun(gateRun.id)?.agentContexts?.find((c) => c.id === gateUnconfirmedCtx.id)
+      ?.nativeSession?.stopUnconfirmedAt,
+    undefined,
+  );
 });
 
 test('slotWriteFiles preserves admitted: false on pre-send offline waitForNode refusal and strips it after partial batch dispatch', async () => {

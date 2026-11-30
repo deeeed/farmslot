@@ -236,8 +236,34 @@ export async function cancelNativeWorkerContext(
     );
     await persistRunNow(ownedRun(runId), 'native worker stop handoff acknowledged');
   };
+  const clearStopUnconfirmed = async (targetBinding: NativeWorkerSessionBinding) => {
+    const latestRun = getRun(runId);
+    const latestCtx = latestRun?.agentContexts?.find((item) => item.id === context.id);
+    if (!latestCtx?.nativeSession?.stopUnconfirmedAt) return;
+    await upsertAgentContext(
+      runId,
+      context.role,
+      { id: context.id },
+      {
+        mirrorIf: (slot) => slot.current_run_id === runId,
+        resolvePatch: (latest) =>
+          latest?.nativeSession?.sessionId === targetBinding.sessionId &&
+          latest.nativeSession.leaseId === targetBinding.leaseId &&
+          latest.nativeSession.stopUnconfirmedAt
+            ? {
+                nativeSession: {
+                  ...latest.nativeSession,
+                  stopUnconfirmedAt: undefined,
+                },
+              }
+            : null,
+      },
+    );
+    await persistRunNow(ownedRun(runId), 'native worker stop confirmed');
+  };
   if (initialBinding.closedAt && !initialBinding.recovery) {
     await finishAndAcknowledgeSourceHandoff(initialBinding);
+    await clearStopUnconfirmed(initialBinding);
     return;
   }
   let binding: NativeWorkerSessionBinding = initialBinding;
@@ -354,6 +380,7 @@ export async function cancelNativeWorkerContext(
   );
   await persistRunNow(ownedRun(runId), 'native worker stop');
   await finishAndAcknowledgeSourceHandoff(binding);
+  await clearStopUnconfirmed(binding);
 }
 
 export async function cancelNativeRunWorkers(

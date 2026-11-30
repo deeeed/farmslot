@@ -69,7 +69,9 @@ import {
 } from '../review/orchestrator.js';
 import {
   assertReviewRoundAvailable,
+  reviewContextRoundId,
   reviewNoVerdictCapReason,
+  settleReviewRoundNoVerdict,
 } from '../review/review-round-budget.js';
 import { recordReviewedInputs, reviewedInputsChanged } from '../review/reviewed-inputs.js';
 import {
@@ -81,7 +83,10 @@ import {
 } from '../review/session-mode.js';
 import { removeSlotFiles } from '../review/snapshots.js';
 import { resolveWorkerTaskDir } from '../review/templates.js';
-import { isTerminalReviewArtifactError } from '../review/terminal-result.js';
+import {
+  findUncertainReviewerOperation,
+  isTerminalReviewArtifactError,
+} from '../review/terminal-result.js';
 import { assertEvidenceAttestationReceipt } from '../run-completion/evidence-attestation.js';
 import {
   isArtifactOnlyRun,
@@ -95,6 +100,7 @@ import {
   readReadyGatePreparedPackage,
   readyGateCurrentDescription,
 } from '../run-completion/ready-gate-package.js';
+import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 import { runnerDefaultModel } from '../runners/registry.js';
 import { readRunProgress } from '../runners/run-progress.js';
 import {
@@ -555,10 +561,45 @@ export async function executePublishGateReviewPlan(
   for (const planStep of boundedPlan) {
     const launchSnapshot = getRun(runId)!;
     try {
-      await assertReviewRoundAvailable(launchSnapshot);
+      const unconfirmedStops = (launchSnapshot.agentContexts ?? []).filter(
+        (ctx) =>
+          ctx.role === 'review' &&
+          Boolean(ctx.nativeSession?.stopUnconfirmedAt) &&
+          !ctx.nativeSession?.releasedAt,
+      );
+      if (unconfirmedStops.length > 0) {
+        const { cancelNativeWorkerContext } = await import('../runners/native/worker.js');
+        const { markAgentContextStatus } = await import('../agents/contexts.js');
+        for (const ctx of unconfirmedStops) {
+          try {
+            await cancelNativeWorkerContext(runId, ctx);
+          } catch (stopError) {
+            const detail = stopError instanceof Error ? stopError.message : String(stopError);
+            throw new GatewayMethodError(
+              PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.launchRejected,
+              `Cannot start another review while prior reviewer ${ctx.id} stop is unconfirmed: ${detail}`,
+              {
+                userAction:
+                  'Restore the node connection and retry once the prior reviewer stop is confirmed.',
+              },
+            );
+          }
+          const roundId = reviewContextRoundId(ctx);
+          if (roundId) {
+            await settleReviewRoundNoVerdict(
+              runId,
+              roundId,
+              'unconfirmed reviewer stop reconciled before publication review launch',
+            );
+          }
+          await markAgentContextStatus(runId, 'review', 'failed', { id: ctx.id });
+        }
+      }
+      const reconciledSnapshot = getRun(runId)!;
+      await assertReviewRoundAvailable(reconciledSnapshot);
       // Only an operator request launches past the no-verdict cap.
       const capReason = automaticLaunch
-        ? await reviewNoVerdictCapReason(launchSnapshot)
+        ? await reviewNoVerdictCapReason(reconciledSnapshot)
         : undefined;
       if (capReason)
         throw new GatewayMethodError(
@@ -567,10 +608,10 @@ export async function executePublishGateReviewPlan(
           { userAction: 'Request a review to retry.' },
         );
       await assertLaunchAllowed(
-        launchSnapshot.engineState?.publishGate?.reviews ?? [],
+        reconciledSnapshot.engineState?.publishGate?.reviews ?? [],
         slotId,
-        source === 'human-gate' ? await readPreparedPackage(launchSnapshot) : undefined,
-        launchSnapshot,
+        source === 'human-gate' ? await readPreparedPackage(reconciledSnapshot) : undefined,
+        reconciledSnapshot,
       );
     } catch (error) {
       const rejection = publicationReviewLaunchRejectionFromError(error);
@@ -637,6 +678,24 @@ export async function executePublishGateReviewPlan(
       if (rejection) {
         recordPublicationReviewLaunchRejection(runId, rejection);
         return { reviewIds, rejection };
+      }
+      const uncertainOp = findUncertainReviewerOperation(err);
+      if (
+        uncertainOp instanceof NativeWorkerOperationUncertainError &&
+        uncertainOp.operation === 'stop'
+      ) {
+        const stopRejection = publicationReviewLaunchRejectionFromError(
+          new GatewayMethodError(
+            PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.launchRejected,
+            `Reviewer ${uncertainOp.contextId ?? reviewId} stop could not be confirmed: ${uncertainOp.message}`,
+            {
+              userAction:
+                'Restore the node connection and retry once the prior reviewer stop is confirmed.',
+            },
+          ),
+        )!;
+        recordPublicationReviewLaunchRejection(runId, stopRejection);
+        return { reviewIds, rejection: stopRejection };
       }
       reviewRecoveryPending = true;
       const message = err instanceof Error ? err.message : String(err);

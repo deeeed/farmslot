@@ -2138,6 +2138,65 @@ async function replayRunStep(
       }
     }
 
+    const reviewStepIdx = existing.steps.findIndex((candidate) => candidate.name === PS.REVIEW);
+    if (
+      reviewStepIdx >= 0 &&
+      targetIdx >= 0 &&
+      targetIdx <= reviewStepIdx &&
+      existing.steps[reviewStepIdx]?.outputs?.nativeWorkerOperationUncertain === 'stop'
+    ) {
+      const { cancelNativeWorkerContext } = await import('../../runners/native/worker.js');
+      const { reviewContextRoundId, settleReviewRoundNoVerdict } =
+        await import('../../review/review-round-budget.js');
+      const reviewStepOutputs = existing.steps[reviewStepIdx]?.outputs;
+      const targetContextId =
+        typeof reviewStepOutputs?.nativeWorkerOperationUncertainContextId === 'string'
+          ? reviewStepOutputs.nativeWorkerOperationUncertainContextId
+          : undefined;
+      const targetLeaseId =
+        typeof reviewStepOutputs?.nativeWorkerOperationUncertainLeaseId === 'string'
+          ? reviewStepOutputs.nativeWorkerOperationUncertainLeaseId
+          : undefined;
+      const allReviewContexts = (getRun(params.runId)?.agentContexts ?? []).filter(
+        (ctx) => ctx.role === 'review',
+      );
+      const reviewContexts = targetContextId
+        ? allReviewContexts.filter(
+            (ctx) =>
+              ctx.id === targetContextId &&
+              (!targetLeaseId || ctx.nativeSession?.leaseId === targetLeaseId),
+          )
+        : // Pre-upgrade holds without a persisted target context: reconcile newest binding first
+          // so a warm handoff destination is cancelled before any older source lease.
+          [...allReviewContexts].reverse();
+      for (const reviewCtx of reviewContexts) {
+        if (
+          reviewCtx.nativeSession &&
+          !reviewCtx.nativeSession.releasedAt &&
+          (!reviewCtx.nativeSession.closedAt ||
+            reviewCtx.nativeSession.recovery ||
+            (reviewCtx.nativeSession.handoffFrom &&
+              !reviewCtx.nativeSession.handoffCompletedAt &&
+              !reviewCtx.nativeSession.handoffSourceReleasedAt))
+        ) {
+          await cancelNativeWorkerContext(params.runId, reviewCtx, { machineTransitionHeld });
+          assertNativeReplayCurrent();
+        }
+        // Settle any still-pending round receipt even if closedAt was already persisted
+        // before a crash between cancelNativeWorkerContext and settleReviewRoundNoVerdict.
+        const roundId = reviewContextRoundId(reviewCtx);
+        if (
+          roundId &&
+          getRun(params.runId)?.reviewRoundSettlements?.[roundId]?.kind === 'pending'
+        ) {
+          await settleReviewRoundNoVerdict(
+            params.runId,
+            roundId,
+            'reviewer process stop confirmed on replay',
+          );
+        }
+      }
+    }
     if (nativeFreshRestart) {
       const { restartNativeWorkerContexts } =
         await import('../../runners/native/worker-restart.js');
@@ -2145,66 +2204,6 @@ async function replayRunStep(
         machineTransitionHeld,
       });
       assertNativeReplayCurrent();
-    } else {
-      const reviewStepIdx = existing.steps.findIndex((candidate) => candidate.name === PS.REVIEW);
-      if (
-        reviewStepIdx >= 0 &&
-        targetIdx >= 0 &&
-        targetIdx <= reviewStepIdx &&
-        existing.steps[reviewStepIdx]?.outputs?.nativeWorkerOperationUncertain === 'stop'
-      ) {
-        const { cancelNativeWorkerContext } = await import('../../runners/native/worker.js');
-        const { reviewContextRoundId, settleReviewRoundNoVerdict } =
-          await import('../../review/review-round-budget.js');
-        const reviewStepOutputs = existing.steps[reviewStepIdx]?.outputs;
-        const targetContextId =
-          typeof reviewStepOutputs?.nativeWorkerOperationUncertainContextId === 'string'
-            ? reviewStepOutputs.nativeWorkerOperationUncertainContextId
-            : undefined;
-        const targetLeaseId =
-          typeof reviewStepOutputs?.nativeWorkerOperationUncertainLeaseId === 'string'
-            ? reviewStepOutputs.nativeWorkerOperationUncertainLeaseId
-            : undefined;
-        const allReviewContexts = (getRun(params.runId)?.agentContexts ?? []).filter(
-          (ctx) => ctx.role === 'review',
-        );
-        const reviewContexts = targetContextId
-          ? allReviewContexts.filter(
-              (ctx) =>
-                ctx.id === targetContextId &&
-                (!targetLeaseId || ctx.nativeSession?.leaseId === targetLeaseId),
-            )
-          : // Pre-upgrade holds without a persisted target context: reconcile newest binding first
-            // so a warm handoff destination is cancelled before any older source lease.
-            [...allReviewContexts].reverse();
-        for (const reviewCtx of reviewContexts) {
-          if (
-            reviewCtx.nativeSession &&
-            !reviewCtx.nativeSession.releasedAt &&
-            (!reviewCtx.nativeSession.closedAt ||
-              reviewCtx.nativeSession.recovery ||
-              (reviewCtx.nativeSession.handoffFrom &&
-                !reviewCtx.nativeSession.handoffCompletedAt &&
-                !reviewCtx.nativeSession.handoffSourceReleasedAt))
-          ) {
-            await cancelNativeWorkerContext(params.runId, reviewCtx, { machineTransitionHeld });
-            assertNativeReplayCurrent();
-          }
-          // Settle any still-pending round receipt even if closedAt was already persisted
-          // before a crash between cancelNativeWorkerContext and settleReviewRoundNoVerdict.
-          const roundId = reviewContextRoundId(reviewCtx);
-          if (
-            roundId &&
-            getRun(params.runId)?.reviewRoundSettlements?.[roundId]?.kind === 'pending'
-          ) {
-            await settleReviewRoundNoVerdict(
-              params.runId,
-              roundId,
-              'reviewer process stop confirmed on replay',
-            );
-          }
-        }
-      }
     }
     let replayTaskFile = existing.taskFile ?? null;
     // Captured before the replay resets the review step's outputs below.

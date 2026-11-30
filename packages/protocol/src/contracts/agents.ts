@@ -42,6 +42,8 @@ export interface NativeWorkerSessionBinding {
   handoffCompletedAt?: string;
   /** Recorded after cancellation finishes releasing the source handoff lease so retries converge. */
   handoffSourceReleasedAt?: string;
+  /** Recorded when a reviewer stop could not be confirmed; cleared only once cancellation settles. */
+  stopUnconfirmedAt?: string;
   /** Correlates an explicit stopped-worker resume across a lost host reply. */
   recovery?: {
     fromGeneration: string;

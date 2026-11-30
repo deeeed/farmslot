@@ -190,6 +190,25 @@ async function invokeUnqueued(
         requireSameConnection: true,
       });
     } catch (error) {
+      if (intentSent && error instanceof NodeTransportUnavailableError) {
+        throw new NodeExecUnconfirmedError(
+          node.machine,
+          invocation.commandId,
+          error.reason,
+          node.ws,
+          undefined,
+          error,
+        );
+      }
+      if (
+        !preAdmission &&
+        error instanceof NodeTransportUnavailableError &&
+        error.admitted === false
+      ) {
+        throw new NodeTransportUnavailableError(error.machine, error.reason, error.message, {
+          cause: error,
+        });
+      }
       throw normalizeNodeLinkRpcError(error, preAdmission ? { admitted: false } : undefined);
     }
   };

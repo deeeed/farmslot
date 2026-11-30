@@ -1353,9 +1353,32 @@ async function runNativeReviewAttempt(
             : isTerminalReviewArtifactError(failure)
               ? 'blocked'
               : 'failed';
-        await withNativeReviewMutation(() =>
-          markAgentContextStatus(runId, 'review', latestStatus, { id: contextId }),
-        );
+        const failedBinding = !stopped ? context.nativeSession : undefined;
+        await withNativeReviewMutation(async () => {
+          if (failedBinding) {
+            const stopUnconfirmedAt = new Date().toISOString();
+            await upsertAgentContext(
+              runId,
+              'review',
+              { id: contextId },
+              {
+                mirrorIf: (slot) => slot.current_run_id === runId,
+                resolvePatch: (latest) =>
+                  latest?.nativeSession?.sessionId === failedBinding.sessionId &&
+                  latest.nativeSession.leaseId === failedBinding.leaseId
+                    ? {
+                        nativeSession: {
+                          ...latest.nativeSession,
+                          stopUnconfirmedAt:
+                            latest.nativeSession.stopUnconfirmedAt ?? stopUnconfirmedAt,
+                        },
+                      }
+                    : null,
+              },
+            );
+          }
+          await markAgentContextStatus(runId, 'review', latestStatus, { id: contextId });
+        });
       } catch (recordError) {
         primaryFailure = new AggregateError(
           [primaryFailure, recordError],

@@ -127,7 +127,7 @@ export function isReviewerCapacityError(error: unknown): boolean {
   return error instanceof Error && /\bselected model is at capacity\b/iu.test(error.message);
 }
 
-const RECOVERABLE_REVIEW_NODE_LINK_CODES = new Set([
+const RECOVERABLE_SNAPSHOT_NODE_LINK_CODES = new Set([
   'RESULT_EXPIRED',
   'NODE_LINK_NOT_READY',
   'CAPACITY',
@@ -139,6 +139,15 @@ const RECOVERABLE_REVIEW_NODE_LINK_CODES = new Set([
   'STALE_SOCKET',
   'OUTCOME_UNKNOWN',
   'COMMAND_EXPIRED',
+]);
+
+// Outside explicitly read-only snapshot capture, only strictly pre-admission refusals
+// are safe to hold for replay with a new run generation. Codes like OUTCOME_UNKNOWN
+// can reflect an in-flight or executed staging write whose command fence must be reconciled.
+const RECOVERABLE_PRE_ADMISSION_NODE_LINK_CODES = new Set([
+  'NODE_LINK_NOT_READY',
+  'CAPACITY',
+  'BACKPRESSURE',
 ]);
 
 const RECOVERABLE_SNAPSHOT_MISSING_REASONS = new Set(['slot-exec-error']);
@@ -170,16 +179,26 @@ function matchesRecoverableReviewInfrastructureError(error: unknown, seen: Set<u
     if (!error.missingReason || !RECOVERABLE_SNAPSHOT_MISSING_REASONS.has(error.missingReason)) {
       return false;
     }
-    // Read-only snapshot capture has no side effects, so any transport failure
-    // (including timeout or unconfirmed read closeout) during snapshot capture is safe
-    // to hold for replay.
+    // Read-only snapshot capture has no side effects, so any transport failure or
+    // transient/unknown node-link outcome during snapshot capture is safe to hold for replay.
     if (error.cause instanceof NodeTransportUnavailableError) return true;
+    if (
+      error.cause instanceof NodeLinkFailure &&
+      RECOVERABLE_SNAPSHOT_NODE_LINK_CODES.has(error.cause.code)
+    ) {
+      return true;
+    }
     return error.cause !== undefined
       ? matchesRecoverableReviewInfrastructureError(error.cause, seen)
       : false;
   }
-  if (error instanceof NodeLinkFailure && RECOVERABLE_REVIEW_NODE_LINK_CODES.has(error.code))
-    return true;
+  if (error instanceof NodeLinkFailure) {
+    if (RECOVERABLE_PRE_ADMISSION_NODE_LINK_CODES.has(error.code)) return true;
+    if (error.details?.admitted === false && RECOVERABLE_SNAPSHOT_NODE_LINK_CODES.has(error.code)) {
+      return true;
+    }
+    return false;
+  }
   // Outside an explicit read-only ReviewSnapshotUnavailableError, only a transport
   // refusal that proves zero command dispatch (admitted === false) is safe to hold
   // for replay. Post-dispatch timeouts (NodeRpcTimeoutError), disconnects, and
