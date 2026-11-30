@@ -34,14 +34,21 @@ export async function routePersonSessionMethod(
   const unauthenticated =
     method === Methods.AUTH_SESSION_EXCHANGE || method === Methods.AUTH_SESSION_REFRESH;
   const limited = unauthenticated && authRateLimitApplies(runtime, clientIp);
-  if (limited && runtime.limiter.check(clientIp))
+  const isPasswordAttempt =
+    method === Methods.AUTH_SESSION_EXCHANGE && ('password' in value || 'principalId' in value);
+  const bucketKey = isPasswordAttempt ? `password:${clientIp}` : clientIp;
+  if (
+    limited &&
+    (runtime.limiter.check(bucketKey) || (isPasswordAttempt && runtime.limiter.check(clientIp)))
+  )
     throw new GatewayMethodError(
       'AUTH_RATE_LIMITED',
       'Too many sign-in attempts. Try again shortly.',
     );
-  // Count the attempt as failed in the turn that admitted it, so attempts still verifying count
-  // against the limit; a success clears the bucket.
-  if (limited) runtime.limiter.recordFailure(clientIp);
+  // Count the attempt as failed in the turn that admitted it, so concurrent attempts count
+  // against the limit. Password attempts keep a separate failure budget that successful
+  // token/refresh traffic or another account's valid password login cannot reset.
+  if (limited) runtime.limiter.recordFailure(bucketKey);
   try {
     let result: unknown;
     switch (method) {
@@ -86,7 +93,10 @@ export async function routePersonSessionMethod(
       default:
         throw new GatewayMethodError('METHOD_NOT_FOUND', 'Unknown person-session method.');
     }
-    if (limited) runtime.limiter.reset(clientIp);
+    if (limited) {
+      if (isPasswordAttempt) runtime.limiter.release(bucketKey);
+      else runtime.limiter.reset(bucketKey);
+    }
     return result;
   } catch (error) {
     if (error instanceof CredentialStoreRefusalError)

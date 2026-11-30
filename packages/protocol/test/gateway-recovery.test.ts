@@ -8,6 +8,7 @@ import {
   gatewayAuthenticationRefused,
   gatewayOfflineLabel,
   GatewayRecovery,
+  gatewaySignInSubmissionRefused,
 } from '../src/transport/gateway-recovery.js';
 
 function fixture(t: TestContext) {
@@ -168,6 +169,13 @@ test('only an explicit authentication refusal blocks automatic recovery and offl
     gatewayAuthenticationRefused(Object.assign(new Error('late'), { code: 'TIMEOUT' })),
     false,
   );
+  assert.equal(
+    gatewayAuthenticationRefused(
+      Object.assign(new Error('slow down'), { code: 'AUTH_RATE_LIMITED' }),
+    ),
+    false,
+    'temporary rate limits must allow saved-session recovery to retry with backoff',
+  );
   assert.equal(gatewayAuthenticationRefused(new Error('Connection closed')), false);
   for (const code of [
     'AUTH_REQUIRED',
@@ -175,12 +183,21 @@ test('only an explicit authentication refusal blocks automatic recovery and offl
     'AUTH_FORBIDDEN',
     'AUTH_PERSON_SESSION_REQUIRED',
     'AUTH_SESSION_ENDED',
-    'AUTH_RATE_LIMITED',
     'AUTH_TRANSPORT_INSECURE',
     'PAIRING_FAILED',
     'PRINCIPAL_REQUIRED',
-  ])
+  ]) {
     assert.equal(gatewayAuthenticationRefused(Object.assign(new Error(code), { code })), true);
+    assert.equal(gatewaySignInSubmissionRefused(Object.assign(new Error(code), { code })), true);
+  }
+  for (const code of ['AUTH_RATE_LIMITED', 'INVALID_PARAMS']) {
+    assert.equal(gatewaySignInSubmissionRefused(Object.assign(new Error(code), { code })), true);
+  }
+  assert.equal(
+    gatewaySignInSubmissionRefused(Object.assign(new Error('late'), { code: 'TIMEOUT' })),
+    false,
+  );
+  assert.equal(gatewaySignInSubmissionRefused(new Error('Connection closed')), false);
   assert.equal(gatewayOfflineLabel('disconnected', true), 'Gateway offline · Reconnecting…');
   assert.equal(gatewayOfflineLabel('connecting', true), 'Gateway offline · Reconnecting…');
   assert.equal(gatewayOfflineLabel('connected', true), undefined);

@@ -1032,4 +1032,115 @@ test('a password counts as protected only over TLS, loopback or a trusted https 
   assert.equal(requestProtectsPassword(proxied, trust), false);
   proxied.headers['x-forwarded-proto'] = 'https';
   assert.equal(requestProtectsPassword(proxied, trust), true);
+  proxied.headers['x-forwarded-proto'] = 'https, http';
+  assert.equal(requestProtectsPassword(proxied, trust), false);
+  const ipv6LoopbackProxied = peer('::ffff:127.0.0.1');
+  ipv6LoopbackProxied.headers['x-forwarded-proto'] = 'wss';
+  assert.equal(requestProtectsPassword(ipv6LoopbackProxied, trust), true);
+  // Direct non-loopback connections must fail closed even when spoofing X-Forwarded-Proto: https.
+  for (const remote of ['192.168.128.61', '10.0.0.5', '100.113.11.11', '203.0.113.9']) {
+    const spoofed = peer(remote);
+    spoofed.headers['x-forwarded-proto'] = 'https';
+    assert.equal(
+      requestProtectsPassword(spoofed, trust),
+      false,
+      `direct remote peer ${remote} must not bypass password TLS check via X-Forwarded-Proto`,
+    );
+  }
+});
+
+test('successful token or refresh auth never resets the password failure budget', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'person-password-budget-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const { authenticateGatewayClient, GatewayAuthRateLimiter } = await import('./auth.js');
+  const { GatewayMethodError } = await import('../core/method-error.js');
+  const { routePersonSessionMethod } = await import('./person-sessions.js');
+  const runtime = {
+    ...createGatewayAuthRuntime({ FARMSLOT_HOME: home }),
+    limiter: new GatewayAuthRateLimiter(2, 60_000),
+  };
+  const target = runtime.writer.createPrincipal({ type: 'person', displayName: 'Admin' }, [
+    { role: 'admin', scope: { kind: 'global' } },
+  ]);
+  const lowPriv = runtime.writer.createPrincipal({ type: 'person', displayName: 'Viewer' }, [
+    { role: 'operator', scope: { kind: 'global' } },
+  ]);
+  const lowPrivCred = runtime.writer.issueCredential(lowPriv.id, 'viewer-cred');
+  const service = runtime.writer.createPrincipal({ type: 'service', displayName: 'Svc' }, [
+    { role: 'operator', scope: { kind: 'global' } },
+  ]);
+  const serviceCred = runtime.writer.issueCredential(service.id, 'svc-cred');
+  runtime.writer.setPersonPassword(target.id, 'target admin password');
+  runtime.writer.setPersonPassword(lowPriv.id, 'viewer valid password');
+  const device = { deviceName: 'Team host', deviceKind: 'cli' };
+  const clientIp = '198.51.100.7';
+  const exchange = (params: Record<string, string>) =>
+    routePersonSessionMethod(
+      Methods.AUTH_SESSION_EXCHANGE,
+      { ...device, ...params },
+      runtime,
+      { authenticated: false },
+      clientIp,
+      true,
+    );
+  // Seed a valid low-privilege person session for refresh traffic.
+  const lowPrivGrant = (await exchange({ credential: lowPrivCred.secret })) as PersonSessionGrant;
+
+  // Fail one password attempt against Admin (1 of 2 budget used).
+  await assert.rejects(
+    () => exchange({ principalId: target.id, password: 'wrong guess one!!' }),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_FAILED',
+  );
+
+  // Successful auth.connect (service token), auth.session.refresh, and even a valid password login
+  // for the low-privilege account must NOT clear the password failure budget.
+  const connectResult = await authenticateGatewayClient({
+    runtime,
+    connectParams: { clientKind: 'ui', token: serviceCred.secret },
+    clientIp,
+  });
+  assert.equal(connectResult.ok, true);
+  const refreshed = (await routePersonSessionMethod(
+    Methods.AUTH_SESSION_REFRESH,
+    { refreshToken: lowPrivGrant.refreshToken },
+    runtime,
+    { authenticated: false },
+    clientIp,
+    true,
+  )) as PersonSessionGrant;
+  assert.ok(refreshed.accessToken);
+  const lowPrivPasswordGrant = (await exchange({
+    principalId: lowPriv.id,
+    password: 'viewer valid password',
+  })) as PersonSessionGrant;
+  assert.equal(lowPrivPasswordGrant.session.principalId, lowPriv.id);
+
+  // Second wrong password attempt fills the remaining budget (2 of 2).
+  await assert.rejects(
+    () => exchange({ principalId: target.id, password: 'wrong guess two!!' }),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_FAILED',
+  );
+  // Third attempt is rate-limited even after another valid auth.connect and refresh.
+  assert.equal(
+    (
+      await authenticateGatewayClient({
+        runtime,
+        connectParams: { clientKind: 'ui', token: serviceCred.secret },
+        clientIp,
+      })
+    ).ok,
+    true,
+  );
+  await routePersonSessionMethod(
+    Methods.AUTH_SESSION_REFRESH,
+    { refreshToken: refreshed.refreshToken },
+    runtime,
+    { authenticated: false },
+    clientIp,
+    true,
+  );
+  await assert.rejects(
+    () => exchange({ principalId: target.id, password: 'target admin password' }),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_RATE_LIMITED',
+  );
 });

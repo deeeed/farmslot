@@ -112,6 +112,17 @@ export class GatewayAuthRateLimiter {
   reset(key: string): void {
     this.buckets.delete(key);
   }
+
+  /** Undo one in-flight admission after success without clearing prior failures in the bucket. */
+  release(key: string): void {
+    const existing = this.buckets.get(key);
+    if (!existing) return;
+    if (existing.count <= 1 || existing.resetAt <= Date.now()) {
+      this.buckets.delete(key);
+      return;
+    }
+    existing.count -= 1;
+  }
 }
 
 export function resolveGatewayAuth(env: NodeJS.ProcessEnv = process.env): ResolvedGatewayAuth {
@@ -353,12 +364,20 @@ export function requestProtectsPassword(
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
   if ('encrypted' in req.socket && req.socket.encrypted === true) return true;
+  const peer = req.socket.remoteAddress ?? '';
   if (shouldTrustProxyHeaders(env)) {
+    // Only accept forwarded TLS claims from a loopback reverse proxy (e.g. tailscale serve or a
+    // local TLS proxy). Direct remote peers on the plaintext listener must fail closed even when
+    // they spoof X-Forwarded-Proto: https.
+    if (!isLoopbackClientIp(peer)) return false;
     const header = req.headers['x-forwarded-proto'];
-    const proto = (Array.isArray(header) ? header[0] : header)?.split(',')[0]?.trim().toLowerCase();
-    return proto === 'https' || proto === 'wss';
+    const parts = (Array.isArray(header) ? header.join(',') : (header ?? ''))
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean);
+    return parts.length > 0 && parts.every((proto) => proto === 'https' || proto === 'wss');
   }
-  return passwordProtectedHost(req.socket.remoteAddress ?? '');
+  return passwordProtectedHost(peer);
 }
 
 export function resolveRequestIp(

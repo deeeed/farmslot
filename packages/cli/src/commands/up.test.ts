@@ -18,6 +18,7 @@ import {
   bootstrapLocalOwner,
   buildHostedGatewayCandidates,
   ensureLocalCredential,
+  readSetupMarker,
   verifiedLocalProfile,
   writeUpResult,
 } from './up.js';
@@ -413,4 +414,115 @@ test('a saved local login counts only when its refresh token verifies', async (t
   saveProfiles(profiles);
   assert.equal(verifiedLocalProfile(runtime, 8801), undefined);
   assert.ok(credential.personSession);
+});
+
+test('first setup validates owner and offline preconditions before publishing auth-setup.json', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-precheck-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  const markerPath = join(home, 'auth-setup.json');
+
+  // Reserved virtual principal IDs must be rejected before writing auth-setup.json.
+  await assert.rejects(
+    bootstrapLocalOwner(8801, 'local-admin', 'valid owner password'),
+    /reserved for a virtual principal/,
+  );
+  assert.equal(existsSync(markerPath), false);
+
+  // An existing non-admin principal must be rejected before writing auth-setup.json.
+  const runtime = new CredentialStoreRuntime();
+  const writer = new CredentialStoreWriter(runtime, true);
+  writer.createPrincipal(
+    { type: 'person', displayName: 'viewer' },
+    [{ role: 'operator', scope: { kind: 'global' } }],
+    'viewer',
+  );
+  await assert.rejects(
+    bootstrapLocalOwner(8801, 'viewer', 'valid owner password'),
+    /not an admin person/,
+  );
+  assert.equal(existsSync(markerPath), false);
+
+  // Subsequent setup with a valid owner ID succeeds without being pinned to the rejected ID.
+  const result = await bootstrapLocalOwner(8801, 'real-owner', 'valid owner password');
+  assert.equal(result.credential.personSession?.session.principalId, 'real-owner');
+  assert.equal(existsSync(markerPath), false);
+});
+
+test('setup journals planned CLI and node credential IDs in auth-setup.json before issuance commits', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-journal-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  const originalIssue = CredentialStoreWriter.prototype.issueCredential;
+  const markerSeenBeforeCommit: Array<{ kind: 'cli' | 'node'; id: string; present: boolean }> = [];
+  let crashNodeOnce = true;
+  t.after(() => {
+    CredentialStoreWriter.prototype.issueCredential = originalIssue;
+  });
+  CredentialStoreWriter.prototype.issueCredential = function (
+    principalId,
+    displayName,
+    origin,
+    expectedPrincipalGeneration,
+    options,
+  ) {
+    const marker = readSetupMarker();
+    const plannedId = options?.credentialId;
+    const kind = displayName === 'local-cli' ? 'cli' : 'node';
+    markerSeenBeforeCommit.push({
+      kind,
+      id: plannedId ?? '',
+      present: Boolean(
+        plannedId && marker?.issued.some((entry) => entry.id === plannedId && entry.kind === kind),
+      ),
+    });
+    const issued = originalIssue.call(
+      this,
+      principalId,
+      displayName,
+      origin,
+      expectedPrincipalGeneration,
+      options,
+    );
+    if (kind === 'node' && crashNodeOnce) {
+      crashNodeOnce = false;
+      throw new Error('simulated crash immediately after node credential issuance');
+    }
+    return issued;
+  };
+
+  await assert.rejects(
+    bootstrapLocalOwner(8801, 'journaled-owner', 'journaled owner password'),
+    /simulated crash/,
+  );
+  // Both CLI and node credential IDs were written to auth-setup.json BEFORE issueCredential ran.
+  assert.equal(markerSeenBeforeCommit.length, 2);
+  assert.equal(markerSeenBeforeCommit[0].kind, 'cli');
+  assert.equal(markerSeenBeforeCommit[0].present, true);
+  assert.equal(markerSeenBeforeCommit[1].kind, 'node');
+  assert.equal(markerSeenBeforeCommit[1].present, true);
+
+  // Rerunning after the simulated crash revokes the journaled node credential and finishes setup
+  // instead of refusing it as a foreign credential.
+  const crashedNodeId = markerSeenBeforeCommit[1].id;
+  const recovered = await bootstrapLocalOwner(8801, 'journaled-owner', 'journaled owner password');
+  assert.ok(recovered.credential.personSession);
+  const store = loadCredentialStore(join(home, 'credentials.json'));
+  assert.ok(store.credentials.find((record) => record.id === crashedNodeId)?.revokedAt);
+  const finalNodeId = parseCredentialWire(
+    readFileSync(join(home, 'node.secret'), 'utf8').trim(),
+  )?.credentialId;
+  assert.ok(finalNodeId && finalNodeId !== crashedNodeId);
+  assert.equal(store.credentials.find((record) => record.id === finalNodeId)?.revokedAt, null);
+  assert.equal(existsSync(join(home, 'auth-setup.json')), false);
 });

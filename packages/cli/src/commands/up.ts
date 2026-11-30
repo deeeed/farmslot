@@ -27,12 +27,15 @@ import type { Command } from 'commander';
 import {
   activePersonSession,
   assertPersonPassword,
+  type CredentialStore,
   CredentialStoreRuntime,
   CredentialStoreWriter,
+  generateCredentialId,
   isGlobalAdminBinding,
   parseCredentialWire,
   readCredentialStoreOffline,
   verifySecret,
+  VIRTUAL_PRINCIPAL_IDS,
 } from '@farmslot/credential-store';
 import {
   type CredentialIssueResult,
@@ -384,21 +387,33 @@ export async function bootstrapLocalOwner(
   const runtime = new CredentialStoreRuntime();
   const writer = new CredentialStoreWriter(runtime, true);
   const pending = readSetupMarker();
-  if (!pending && runtime.isActivated())
-    throw new Error('Sign-in is already set up on this gateway home.');
   if (pending && pending.principalId !== principalId)
     throw new Error(
       `An interrupted setup for '${pending.principalId}' is pending. Rerun with --principal ${pending.principalId}.`,
     );
-  const marker: LocalSetupMarker = pending ?? { version: 1, principalId, port, issued: [] };
-  writeSetupMarker(marker);
-  const existing = runtime.findPrincipal(principalId);
+  // Validate offline preconditions (no live gateway) and owner eligibility under the store lock
+  // BEFORE publishing a new setup marker, so a rejected owner never pins auth-setup.json.
+  const store = readCredentialStoreOffline(process.env);
+  if (!pending && store.activatedAt !== null)
+    throw new Error('Sign-in is already set up on this gateway home.');
+  if ((VIRTUAL_PRINCIPAL_IDS as readonly string[]).includes(principalId))
+    throw new Error(
+      `Principal id '${principalId}' is reserved for a virtual principal. Choose another with --principal.`,
+    );
+  if (store.retiredPrincipalIds?.includes(principalId))
+    throw new Error(
+      `Principal '${principalId}' has been retired. Choose another with --principal.`,
+    );
+  const existing = store.principals.find((principal) => principal.id === principalId);
   if (existing) {
     if (existing.subject.type !== 'person' || !existing.roles.some(isGlobalAdminBinding))
       throw new Error(
         `Principal '${principalId}' exists and is not an admin person. Choose another with --principal.`,
       );
-  } else {
+  }
+  const marker: LocalSetupMarker = pending ?? { version: 1, principalId, port, issued: [] };
+  writeSetupMarker(marker);
+  if (!existing) {
     writer.createPrincipal(
       { type: 'person', displayName: principalId },
       [{ role: 'admin', scope: { kind: 'global' } }],
@@ -462,15 +477,31 @@ function revokeIssued(
   writeSetupMarker(marker);
 }
 
+function reserveCredentialId(store: CredentialStore): string {
+  let id = generateCredentialId();
+  while (
+    store.credentials.some((record) => record.id === id) ||
+    store.retiredCredentialIds?.includes(id)
+  ) {
+    id = generateCredentialId();
+  }
+  return id;
+}
+
 /** A new CLI device session for the setup owner. */
 async function signInLocalCli(
   writer: CredentialStoreWriter,
   marker: LocalSetupMarker,
 ): Promise<GatewayCredential> {
   revokeIssued(writer, marker, 'cli');
-  const issued = writer.issueCredential(marker.principalId, 'local-cli');
-  marker.issued.push({ id: issued.record.id, kind: 'cli' });
+  // Journal the planned credential ID in auth-setup.json BEFORE committing issuance so a crash
+  // immediately after issueCredential still recognizes and revokes this credential on resume.
+  const credentialId = reserveCredentialId(readCredentialStoreOffline(process.env));
+  marker.issued.push({ id: credentialId, kind: 'cli' });
   writeSetupMarker(marker);
+  const issued = writer.issueCredential(marker.principalId, 'local-cli', 'issued', undefined, {
+    credentialId,
+  });
   // The offline first-owner bootstrap uses the same locked issuer as the gateway.
   // Persist its device authority before boot so a failed daemon start cannot lose the only login.
   const grant = await writer.exchangePersonCredential(issued.secret, {
@@ -523,9 +554,12 @@ async function ensureLocalNodeSecret(
     throw new Error(
       `Node '${node.id}' already has an active credential that this setup did not issue. Install it as ${secretPath}, or revoke it with \`farmslot credential revoke <id> --offline\`, then rerun.`,
     );
-  const issued = writer.issueCredential(node.id, machine);
-  marker.issued.push({ id: issued.record.id, kind: 'node' });
+  // Journal the planned node credential ID BEFORE committing issuance so a crash between
+  // issueCredential and writing node.secret never treats setup's own credential as foreign.
+  const credentialId = reserveCredentialId(store);
+  marker.issued.push({ id: credentialId, kind: 'node' });
   writeSetupMarker(marker);
+  const issued = writer.issueCredential(node.id, machine, 'issued', undefined, { credentialId });
   const staging = `${secretPath}.${process.pid}.tmp`;
   try {
     writeFileSync(staging, `${issued.secret}\n`, { flag: 'wx', mode: 0o600 });

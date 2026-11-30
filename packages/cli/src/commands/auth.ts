@@ -2,7 +2,12 @@ import { createInterface } from 'node:readline/promises';
 
 import type { Command } from 'commander';
 
-import { hasAuthErrorCode, personSessionCaption } from '@farmslot/protocol';
+import {
+  hasAuthErrorCode,
+  passwordProtectedUrl,
+  passwordTransportMessage,
+  personSessionCaption,
+} from '@farmslot/protocol';
 
 import { dim, green, red, yellow } from '../colors.js';
 import { isMachineMode } from '../envelope.js';
@@ -25,6 +30,7 @@ import { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
 import { registerAuthPasswordCommand } from './auth-password.js';
+import { readExistingPassword } from './password-prompt.js';
 
 function requireProfile(
   profiles: GatewayProfilesFile,
@@ -48,7 +54,9 @@ function requireProfile(
 interface LoginOptions {
   code?: string;
   token?: string;
-  password?: string;
+  password?: boolean;
+  passwordStdin?: boolean;
+  principal?: string;
 }
 
 export function registerAuthCommands(program: Command): void {
@@ -58,13 +66,27 @@ export function registerAuthCommands(program: Command): void {
     .argument('[profile]', 'profile name; defaults to the active profile')
     .option('--code <pairing-code>', 'pairing code from Command Center / pairing.create')
     .option('--token <token>', 'gateway token credential')
-    .option('--password <password>', 'gateway password credential')
+    .option(
+      '--password',
+      'prompt interactively for a person password (exchanged for a device session)',
+    )
+    .option('--password-stdin', 'read the person password from stdin instead of a terminal prompt')
+    .option('--principal <principal-id>', 'username for password sign-in on multi-user gateways')
     .action(async (profileArg: string | undefined, opts: LoginOptions, cmd: Command) => {
       const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
       try {
-        const flagCount = [opts.code, opts.token, opts.password].filter(Boolean).length;
+        if (opts.password && opts.passwordStdin) {
+          output.error('use either --password or --password-stdin, not both');
+          process.exit(1);
+        }
+        const passwordRequested = Boolean(opts.password || opts.passwordStdin);
+        const flagCount = [opts.code, opts.token, passwordRequested].filter(Boolean).length;
         if (flagCount > 1) {
-          output.error('use exactly one of --code, --token, or --password');
+          output.error('use exactly one of --code, --token, or --password/--password-stdin');
+          process.exit(1);
+        }
+        if (opts.principal && !passwordRequested) {
+          output.error('--principal can only be used with --password or --password-stdin');
           process.exit(1);
         }
         const profiles = loadProfiles();
@@ -90,10 +112,21 @@ export function registerAuthCommands(program: Command): void {
           profile.authMode = 'token';
           profile.secret = opts.token;
           delete profile.personSession;
-        } else if (opts.password) {
-          profile.authMode = 'password';
-          profile.secret = opts.password;
-          delete profile.personSession;
+        } else if (passwordRequested) {
+          if (!passwordProtectedUrl(profile.url)) {
+            throw new Error(passwordTransportMessage());
+          }
+          const password = await readExistingPassword({ passwordStdin: opts.passwordStdin });
+          const principalId = opts.principal?.trim();
+          personAccess = await withProgress(
+            `Signing in to ${name}`,
+            () =>
+              exchangePerson(profile, profiles, {
+                password,
+                ...(principalId ? { principalId } : {}),
+              }),
+            !isMachineMode(output),
+          );
         }
         // No credential flags: verify whatever is stored (or that none is needed).
 
@@ -154,11 +187,11 @@ export function registerAuthCommands(program: Command): void {
         }
         // Failed verification must not persist a bad credential.
         output.error(describeProbe(name, profile, probe));
-        if (probe.state === 'inactive' && !opts.code && !opts.token && !opts.password) {
+        if (probe.state === 'inactive' && flagCount === 0) {
           output.error(
             'provide a credential: farmslot login ' +
               name +
-              ' --code <pairing-code> | --token <t> | --password <p>',
+              ' --code <pairing-code> | --token <t> | --password | --password-stdin',
           );
         }
         process.exit(1);

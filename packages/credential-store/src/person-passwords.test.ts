@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 
+import { generateCredentialId } from './credential-secret.js';
 import { CredentialStoreRuntime, loadCredentialStore } from './credential-store.js';
 import { CredentialStoreRefusalError } from './credential-store-lock.js';
 import { CredentialStoreWriter } from './credential-store-writer.js';
-import { activePersonPasswords, gatewaySignInMethods } from './person-passwords.js';
+import {
+  activePersonPasswords,
+  commitVerifiedPersonPassword,
+  gatewaySignInMethods,
+} from './person-passwords.js';
+import { inlineSecretWork } from './secret-work.js';
 
 function fixture(t: { after(fn: () => void): void }) {
   const home = mkdtempSync(join(tmpdir(), 'person-passwords-'));
@@ -88,4 +94,111 @@ test('retirement drops the password and a reused id starts without one', (t) => 
     reuseRetiredId: true,
   });
   assert.deepEqual(activePersonPasswords(loadCredentialStore(f.runtime.path)), []);
+});
+
+test('failed password checks reject before acquiring the credential store write lock', async (t) => {
+  const f = fixture(t);
+  f.writer.setPersonPassword(f.owner.id, 'owner valid password');
+  const lockPath = join(dirname(f.runtime.path), 'credentials.lock');
+  // Hold the store lock as a live process: any write-lock acquisition would fail with contention.
+  writeFileSync(lockPath, `${process.pid}\n`, { mode: 0o600 });
+  t.after(() => rmSync(lockPath, { force: true }));
+  const device = { deviceName: 'Lock check', deviceKind: 'cli' as const };
+  await assert.rejects(
+    f.writer.exchangePersonPassword({ password: 'wrong password value', device }),
+    refused('AUTH_FAILED', /sign-in failed/i),
+  );
+  await assert.rejects(
+    f.writer.exchangePersonPassword({
+      principalId: 'unknown-person',
+      password: 'owner valid password',
+      device,
+    }),
+    refused('AUTH_FAILED', /sign-in failed/i),
+  );
+});
+
+test('password rotation during async verification retries off-lock without sync scrypt under the lock', async (t) => {
+  const f = fixture(t);
+  const first = f.writer.setPersonPassword(f.owner.id, 'rotated same password');
+  // Re-hash with a fresh salt: commit detects the changed hash and asks for an async retry.
+  const second = f.writer.setPersonPassword(f.owner.id, 'rotated same password');
+  const storeAfterRotation = loadCredentialStore(f.runtime.path);
+  const device = { deviceName: 'Retry device', deviceKind: 'cli' as const };
+  const noSyncVerify = {
+    verify: () => {
+      throw new Error('sync verify must never run under the lock');
+    },
+    issue: inlineSecretWork.issue,
+  };
+  const staleOutcome = commitVerifiedPersonPassword(
+    storeAfterRotation,
+    {
+      principalId: f.owner.id,
+      principalGeneration: first.principalGeneration,
+      secret: first.secret,
+    },
+    device,
+    Date.now(),
+    noSyncVerify,
+  );
+  assert.equal(staleOutcome.next, storeAfterRotation);
+  assert.equal(staleOutcome.result.status, 'stale');
+  assert.deepEqual(staleOutcome.result.candidate.secret, second.secret);
+
+  // Simulate a stale projection in a second runtime: first commit sees stale hash, retries async, and succeeds.
+  const staleRuntime = new CredentialStoreRuntime(f.runtime.env);
+  const staleWriter = new CredentialStoreWriter(staleRuntime, true);
+  const beforeRehash = staleRuntime.snapshot();
+  assert.equal(beforeRehash.personPasswords?.[0]?.secret.salt, second.secret.salt);
+  f.writer.setPersonPassword(f.owner.id, 'rotated same password');
+  const originalSnapshot = staleRuntime.snapshot.bind(staleRuntime);
+  let servedStale = false;
+  staleRuntime.snapshot = () => {
+    if (!servedStale) {
+      servedStale = true;
+      return beforeRehash;
+    }
+    return originalSnapshot();
+  };
+  const grant = await staleWriter.exchangePersonPassword({
+    password: 'rotated same password',
+    device,
+  });
+  assert.equal(servedStale, true);
+  assert.equal(grant.session.principalId, f.owner.id);
+
+  // If rotated to a different password during verification, the async retry rejects with AUTH_FAILED.
+  const beforeRotate = staleRuntime.snapshot();
+  assert.ok(beforeRotate.personPasswords?.[0]);
+  f.writer.setPersonPassword(f.owner.id, 'brand new password value');
+  let servedStaleSecond = false;
+  staleRuntime.snapshot = () => {
+    if (!servedStaleSecond) {
+      servedStaleSecond = true;
+      return beforeRotate;
+    }
+    return originalSnapshot();
+  };
+  await assert.rejects(
+    staleWriter.exchangePersonPassword({ password: 'rotated same password', device }),
+    refused('AUTH_FAILED', /sign-in failed/i),
+  );
+  assert.equal(servedStaleSecond, true);
+});
+
+test('issueCredential honors a pre-generated credential id and rejects duplicates', (t) => {
+  const f = fixture(t);
+  const planned = generateCredentialId();
+  const issued = f.writer.issueCredential(f.owner.id, 'planned', 'issued', undefined, {
+    credentialId: planned,
+  });
+  assert.equal(issued.record.id, planned);
+  assert.throws(
+    () =>
+      f.writer.issueCredential(f.owner.id, 'duplicate', 'issued', undefined, {
+        credentialId: planned,
+      }),
+    /already reserved/,
+  );
 });

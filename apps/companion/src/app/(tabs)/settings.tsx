@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Asset } from 'expo-asset';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,7 +17,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   ACCOUNT_SESSION_CONTROL,
-  hasAuthErrorCode,
   personSessionCaption,
   SIGN_IN_FIELD_PLACEHOLDER,
 } from '@farmslot/protocol';
@@ -36,6 +35,7 @@ import {
   mergeVisibleProfiles,
   useGatewayProfileController,
 } from '../../features/settings/use-gateway-profile-controller';
+import { useGatewaySignInController } from '../../features/settings/use-gateway-sign-in-controller';
 import { SourceStatusSection } from '../../features/sources/SourceStatusSection';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import {
@@ -51,18 +51,9 @@ import { connectionHealthLabel, formatLastGatewayResponse } from '../../lib/conn
 import {
   type GatewayProfile,
   type GatewayProfileAuthMode,
-  gatewayProfileKindUrlError,
-  mobileGatewayProfileUrlError,
   profilesSharingPersonLogin,
   readGatewayProfilePersonSession,
-  readGatewayProfileSecret,
 } from '../../lib/gateway-profiles';
-import {
-  type CompanionProfileAuth,
-  keepCompanionSignIn,
-  resolveCompanionSignIn,
-  signInFieldMissing,
-} from '../../lib/gateway-sign-in';
 import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
 import {
@@ -98,10 +89,6 @@ function microphonePermissionColor(
   return colors.statusFail;
 }
 
-function makeCustomProfileId(): string {
-  return `custom-${Date.now()}`;
-}
-
 async function smokeTestVoiceModel(modelId: string): Promise<string> {
   const [asset] = await Asset.loadAsync(voiceAsrTestClipAssetModule);
   const fileUri = asset.localUri ?? asset.uri;
@@ -117,9 +104,7 @@ function SettingsScreen() {
     gatewayUrl,
     profiles,
     activeProfileId,
-    saveProfile,
     deleteProfile,
-    setProfileAuth,
     healthStatus,
     lastSuccessfulProbeAt,
     lastProbeLatencyMs,
@@ -150,9 +135,24 @@ function SettingsScreen() {
   const [authMode, setAuthMode] = useState<GatewayProfileAuthMode>(
     activeProfile?.authMode ?? 'none',
   );
-  const [authSecret, setAuthSecret] = useState('');
-  const [authUsername, setAuthUsername] = useState('');
-  const [authUsernameShown, setAuthUsernameShown] = useState(false);
+  const {
+    authSecret,
+    setAuthSecret,
+    authUsername,
+    setAuthUsername,
+    authUsernameShown,
+    setAuthUsernameShown,
+    signingIn,
+    handleAddProfile,
+    handleSaveAuth,
+  } = useGatewaySignInController({
+    activeProfile,
+    profileName,
+    urlInput,
+    profileKind,
+    authMode,
+    setAuthMode,
+  });
   const [pairingImportMessage, setPairingImportMessage] = useState<string | null>(null);
   const [advancedGatewaySetupOpen, setAdvancedGatewaySetupOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
@@ -414,134 +414,6 @@ function SettingsScreen() {
   useEffect(() => {
     void refreshVoiceModelState(selectedVoiceModelId);
   }, [refreshVoiceModelState, selectedVoiceModelId]);
-
-  useEffect(() => {
-    let disposed = false;
-    setAuthMode(activeProfile?.authMode ?? 'none');
-    setAuthSecret('');
-    if (!activeProfile) return;
-    readGatewayProfileSecret(activeProfile)
-      .then((secret) => {
-        if (!disposed) setAuthSecret(secret ?? '');
-      })
-      .catch((error: Error) => {
-        if (!disposed) Alert.alert('Credential load failed', error.message);
-      });
-    return () => {
-      disposed = true;
-    };
-  }, [activeProfile]);
-
-  // One profile sign-in at a time: a second submit could mint a session the first save refuses.
-  const signInBusy = useRef(false);
-  const [signingIn, setSigningIn] = useState(false);
-  const serializeSignIn = async (work: () => Promise<void>) => {
-    if (signInBusy.current) return;
-    signInBusy.current = true;
-    setSigningIn(true);
-    try {
-      await work();
-    } finally {
-      signInBusy.current = false;
-      setSigningIn(false);
-    }
-  };
-
-  const handleAddProfile = () => serializeSignIn(addProfile);
-
-  const addProfile = async () => {
-    const name = profileName.trim();
-    const url = urlInput.trim();
-    if (!name) {
-      Alert.alert('Missing name', 'Enter a profile name.');
-      return;
-    }
-    const urlError = mobileGatewayProfileUrlError(url);
-    if (urlError) {
-      Alert.alert('Invalid URL', urlError);
-      return;
-    }
-    const profile: GatewayProfile = {
-      id: makeCustomProfileId(),
-      name,
-      url,
-      kind: profileKind,
-      authMode,
-    };
-    const kindUrlError = gatewayProfileKindUrlError(profile);
-    if (kindUrlError) {
-      Alert.alert('Invalid profile kind', kindUrlError);
-      return;
-    }
-    const auth = await signInForProfile(url);
-    if (!auth) return;
-    try {
-      await keepCompanionSignIn(auth, () =>
-        saveProfile(
-          { ...profile, authMode: auth.authMode },
-          auth.secret,
-          auth.personSession,
-          auth.verification,
-        ),
-      );
-    } catch (error) {
-      Alert.alert('Save failed', error instanceof Error ? error.message : String(error));
-      return;
-    }
-    Alert.alert(
-      'Profile saved',
-      `${profile.name} was saved. Use “Switch to this” to switch to it.`,
-    );
-  };
-
-  /** The one sign-in field: a password or code becomes a device session; only that is saved. */
-  const signInForProfile = async (
-    url: string,
-    profile?: GatewayProfile,
-  ): Promise<CompanionProfileAuth | null> => {
-    try {
-      const auth = await resolveCompanionSignIn(url, authSecret, {
-        username: authUsername,
-        heldSession: profile ? await readGatewayProfilePersonSession(profile) : null,
-      });
-      setAuthSecret('');
-      return auth;
-    } catch (error) {
-      if (hasAuthErrorCode(error, 'PRINCIPAL_REQUIRED')) setAuthUsernameShown(true);
-      Alert.alert('Sign-in failed', error instanceof Error ? error.message : String(error));
-      return null;
-    }
-  };
-
-  const handleSaveAuth = () => serializeSignIn(saveAuth);
-
-  const saveAuth = async () => {
-    if (!activeProfile) return;
-    if (signInFieldMissing(activeProfile.authMode, authSecret)) {
-      Alert.alert(
-        'Missing credential',
-        `Enter a password, pairing code, or token for ${activeProfile.name}.`,
-      );
-      return;
-    }
-    const auth = await signInForProfile(activeProfile.url, activeProfile);
-    if (!auth) return;
-    try {
-      await keepCompanionSignIn(auth, () =>
-        setProfileAuth(
-          activeProfile.id,
-          auth.authMode,
-          auth.secret ?? '',
-          auth.personSession,
-          auth.verification,
-        ),
-      );
-    } catch (error) {
-      Alert.alert('Save failed', error instanceof Error ? error.message : String(error));
-      return;
-    }
-    connect();
-  };
 
   const handleDeleteProfile = async (profile: GatewayProfile) => {
     if (profile.readonly) return;

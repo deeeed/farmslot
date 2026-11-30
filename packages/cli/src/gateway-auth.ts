@@ -3,11 +3,12 @@ import os from 'node:os';
 // gateway-auth.ts — auth probing + login flows against a gateway (ADR-036).
 // Uses the shared gateway authentication and person-device session contracts.
 import {
+  exchangeSignInSecret,
   type GatewayAuthConnectResult,
   type PairingExchangeResult,
   PersonSessionClient,
   PersonSessionEndedError,
-  type PersonSessionExchangeParams,
+  type PersonSignInSecret,
   type SelfPrincipalSummary,
 } from '@farmslot/protocol';
 
@@ -152,16 +153,19 @@ export function personSessionClient(
 export async function exchangePerson(
   profile: GatewayProfile,
   profiles: GatewayProfilesFile,
-  input: { credential: string } | { code: string },
+  input: PersonSignInSecret,
 ): Promise<string> {
   const client = personSessionClient(profile, profiles);
-  const params: PersonSessionExchangeParams = {
-    ...input,
+  const device = {
     deviceName: `CLI on ${os.hostname()}`.slice(0, 128),
-    deviceKind: 'cli',
+    deviceKind: 'cli' as const,
   };
   try {
-    return await client.exchange(params);
+    return await exchangeSignInSecret(
+      input,
+      (secret) => client.exchange({ ...secret, ...device }),
+      profile.url,
+    );
   } finally {
     await client.dispose();
   }

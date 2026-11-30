@@ -16,6 +16,7 @@ import {
   generateCredentialSecret,
   hashSecret,
   parseCredentialWire,
+  verifySecretAsync,
 } from './credential-secret.js';
 import {
   activeAdminCredentialCount,
@@ -30,7 +31,7 @@ import { assertNoLiveGatewaysUnlocked } from './gateway-presence.js';
 import {
   assertPersonPassword,
   clearPersonPassword,
-  exchangePersonPassword,
+  commitVerifiedPersonPassword,
   personPasswordCandidate,
   type PersonPasswordExchange,
   primeDecoyPasswordSecret,
@@ -44,7 +45,7 @@ import {
   refreshPersonSession,
   revokePersonSession,
 } from './person-sessions.js';
-import { prepareSecretWork } from './secret-work.js';
+import { prepareSecretWork, type SecretWork } from './secret-work.js';
 
 export { VIRTUAL_PRINCIPAL_IDS } from './credential-store.js';
 import { type PrincipalRetirement, retireSelectedPrincipals } from './credential-retirement.js';
@@ -192,6 +193,7 @@ export class CredentialStoreWriter {
     displayName: string,
     origin: CredentialRecord['origin'] = 'issued',
     expectedPrincipalGeneration?: number,
+    options: { credentialId?: string } = {},
   ): CredentialIssue {
     const rawSecret = generateCredentialSecret();
     return this.issueCredentialWithSecret(
@@ -200,6 +202,7 @@ export class CredentialStoreWriter {
       origin,
       rawSecret,
       expectedPrincipalGeneration,
+      options,
     );
   }
 
@@ -249,6 +252,7 @@ export class CredentialStoreWriter {
     origin: CredentialRecord['origin'],
     rawSecret: string,
     expectedPrincipalGeneration?: number,
+    options: { credentialId?: string } = {},
   ): CredentialIssue {
     return this.mutate((store) => {
       const principal = requiredPrincipal(store, principalId);
@@ -262,7 +266,15 @@ export class CredentialStoreWriter {
       }
       const now = new Date().toISOString();
       const activationLatched = store.activatedAt === null;
-      const issued = buildCredential(store, principalId, displayName, origin, rawSecret, now);
+      const issued = buildCredential(
+        store,
+        principalId,
+        displayName,
+        origin,
+        rawSecret,
+        now,
+        options.credentialId,
+      );
       let next: CredentialStore = {
         ...store,
         activatedAt: store.activatedAt ?? now,
@@ -360,12 +372,23 @@ export class CredentialStoreWriter {
 
   async exchangePersonPassword(request: PersonPasswordExchange): Promise<PersonSessionGrant> {
     // A sign-in that needs a username is refused before any derivation.
-    const candidate = personPasswordCandidate(this.runtime.snapshot(), request.principalId);
-    const stored = candidate?.secret ?? (await primeDecoyPasswordSecret());
-    const secrets = await prepareSecretWork([[request.password, stored]], 2);
-    return this.mutate((store) =>
-      exchangePersonPassword(store, request, candidate?.principalId, this.now(), secrets),
-    );
+    let candidate = personPasswordCandidate(this.runtime.snapshot(), request.principalId);
+    let secrets: SecretWork | undefined;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const stored = candidate?.secret ?? (await primeDecoyPasswordSecret());
+      const matched = await verifySecretAsync(request.password, stored);
+      // Reject failed password checks before acquiring the store write lock.
+      if (!candidate || !matched)
+        throw new CredentialStoreRefusalError('Person sign-in failed.', 'AUTH_FAILED');
+      const verified = candidate;
+      secrets ??= await prepareSecretWork([], 2);
+      const outcome = this.mutate((store) =>
+        commitVerifiedPersonPassword(store, verified, request.device, this.now(), secrets!),
+      );
+      if (outcome.status === 'issued') return outcome.grant;
+      candidate = outcome.candidate;
+    }
+    throw new CredentialStoreRefusalError('Person sign-in failed.', 'AUTH_FAILED');
   }
 
   async issuePersonSession(
@@ -477,13 +500,28 @@ function buildCredential(
   origin: CredentialRecord['origin'],
   rawSecret: string,
   now: string,
+  requestedId?: string,
 ): IssuedCredential {
-  let id = generateCredentialId();
-  while (
-    store.credentials.some((record) => record.id === id) ||
-    store.retiredCredentialIds?.includes(id)
-  ) {
+  let id: string;
+  if (requestedId !== undefined) {
+    if (!/^[a-f0-9]{32}$/u.test(requestedId)) {
+      throw new CredentialStoreRefusalError(`Invalid credential id '${requestedId}'`);
+    }
+    if (
+      store.credentials.some((record) => record.id === requestedId) ||
+      store.retiredCredentialIds?.includes(requestedId)
+    ) {
+      throw new CredentialStoreRefusalError(`Credential id '${requestedId}' is already reserved`);
+    }
+    id = requestedId;
+  } else {
     id = generateCredentialId();
+    while (
+      store.credentials.some((record) => record.id === id) ||
+      store.retiredCredentialIds?.includes(id)
+    ) {
+      id = generateCredentialId();
+    }
   }
   return {
     record: {

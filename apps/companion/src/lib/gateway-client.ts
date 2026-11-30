@@ -433,7 +433,11 @@ export class GatewayClient {
           throw error;
         }
       }
-      if (result.principal?.subjectKind === 'person' && !session?.session) {
+      if (
+        result.authMode !== 'none' &&
+        result.principal?.subjectKind === 'person' &&
+        !session?.session
+      ) {
         if (!this.auth.explicitPersonSignIn) await this.auth.sessionStorage?.save(null);
         throw new PersonSessionEndedError();
       }

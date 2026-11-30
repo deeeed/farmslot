@@ -1,6 +1,7 @@
 import {
   exchangeSignInSecret,
   type GatewayAuthConnectResult,
+  hasAuthErrorCode,
   Methods,
   parsePersonSessionGrant,
   type PersonSessionAuth,
@@ -9,9 +10,13 @@ import {
   type ResponseFrame,
 } from '@farmslot/protocol';
 
-import { isGatewayAuthConnectResult } from './gateway-connection-test';
+import { isGatewayAuthConnectResult, testGatewayConnection } from './gateway-connection-test';
 import { pairingWebSocketConnectionError } from './gateway-pairing-errors';
-import type { GatewayProfileAuthMode } from './gateway-profiles';
+import {
+  type GatewayProfile,
+  type GatewayProfileAuthMode,
+  restoreGatewayProfileLogin,
+} from './gateway-profiles';
 
 /** How the one sign-in field is saved: nothing, a service token, or a device session. */
 export type CompanionSignInPlan =
@@ -163,24 +168,69 @@ export interface CompanionProfileAuth {
   discard?: () => Promise<void>;
 }
 
-/** Saves a sign-in. A device session the save refuses is signed out again, never left behind. */
+export interface CompanionSignInSaveControls {
+  /** Records the SecureStore value replaced by this save so a failure can roll it back. */
+  onReplace: (previous: string | null) => void;
+  /** Marks durable persistence complete so post-save activation failures keep the committed login. */
+  onCommitted: () => void;
+}
+
+export interface KeepCompanionSignInOptions {
+  profile?: GatewayProfile;
+  restore?: typeof restoreGatewayProfileLogin;
+}
+
+/**
+ * Saves a sign-in. If durable persistence fails before commit, rolls back SecureStore using the
+ * ownership-checked `restoreGatewayProfileLogin` before revoking the unpersisted grant. Once
+ * `onCommitted` has fired, a post-save activation failure leaves the committed login intact.
+ */
 export async function keepCompanionSignIn(
   auth: CompanionProfileAuth,
-  save: () => Promise<void>,
+  save: (controls: CompanionSignInSaveControls) => Promise<void>,
+  options: KeepCompanionSignInOptions = {},
 ): Promise<void> {
+  let replaced: { value: string | null } | undefined;
+  let committed = false;
   try {
-    await save();
+    await save({
+      onReplace: (previous) => {
+        if (!replaced) replaced = { value: previous };
+      },
+      onCommitted: () => {
+        committed = true;
+      },
+    });
   } catch (error) {
-    if (!auth.discard) throw error;
+    if (committed) throw error;
+    const failures: unknown[] = [error];
     const reason = error instanceof Error ? error.message : String(error);
-    try {
-      await auth.discard();
-    } catch (discardError) {
+    if (replaced && options.profile) {
+      const restore = options.restore ?? restoreGatewayProfileLogin;
+      try {
+        await restore(options.profile, replaced.value, {
+          personSessionId: auth.personSession?.session.id,
+          credential: auth.secret,
+        });
+      } catch (restoreError) {
+        failures.push(restoreError);
+      }
+    }
+    if (auth.discard) {
+      try {
+        await auth.discard();
+      } catch (discardError) {
+        failures.push(discardError);
+      }
+    }
+    if (failures.length > 1) {
+      const details = failures
+        .slice(1)
+        .map((cause) => (cause instanceof Error ? cause.message : String(cause)))
+        .join(' ');
       throw new AggregateError(
-        [error, discardError],
-        `${reason} The new device session could not be signed out: ${
-          discardError instanceof Error ? discardError.message : String(discardError)
-        }`,
+        failures,
+        `${reason} The failed sign-in could not be cleaned up: ${details}`,
       );
     }
     throw error;
@@ -192,6 +242,7 @@ export interface CompanionSignInOptions {
   /** The device session this profile already holds; a second one is refused before exchange. */
   heldSession?: PersonSessionAuth | null;
   exchange?: typeof exchangeCompanionSignIn;
+  verifyUnauthenticated?: (url: string) => Promise<GatewayAuthConnectResult>;
 }
 
 export async function resolveCompanionSignIn(
@@ -200,7 +251,34 @@ export async function resolveCompanionSignIn(
   options: CompanionSignInOptions = {},
 ): Promise<CompanionProfileAuth> {
   const plan = companionSignInPlan(secret, options.username);
-  if (plan.kind === 'none') return { authMode: 'none' };
+  if (plan.kind === 'none') {
+    const verify =
+      options.verifyUnauthenticated ??
+      ((targetUrl: string) => testGatewayConnection(targetUrl, {}));
+    let verification: GatewayAuthConnectResult;
+    try {
+      verification = await verify(url);
+    } catch (error) {
+      if (
+        hasAuthErrorCode(error, 'AUTH_FAILED') ||
+        hasAuthErrorCode(error, 'AUTH_REQUIRED') ||
+        hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')
+      ) {
+        throw Object.assign(
+          new Error('This gateway requires sign-in. Enter a password, pairing code, or token.'),
+          { code: 'AUTH_REQUIRED' },
+        );
+      }
+      throw error;
+    }
+    if (verification.authMode !== 'none') {
+      throw Object.assign(
+        new Error('This gateway requires sign-in. Enter a password, pairing code, or token.'),
+        { code: 'AUTH_REQUIRED' },
+      );
+    }
+    return { authMode: 'none', verification };
+  }
   if (plan.kind === 'token') return { authMode: 'token', secret: plan.token };
   // Checked before a password is sent or a one-time code is spent: the save would refuse it.
   if (options.heldSession)

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { describeProbe, probeGatewayAuth } from './gateway-auth.js';
+import { Command } from 'commander';
+
+import { registerAuthCommands } from './commands/auth.js';
+import { describeProbe, exchangePerson, probeGatewayAuth } from './gateway-auth.js';
 import { effectiveCredential } from './gateway-client.js';
+import type { GatewayProfile, GatewayProfilesFile } from './gateway-profiles.js';
 
 test('effectiveCredential never discovers a credential for an uncredentialed target', () => {
   assert.equal(effectiveCredential(undefined), null);
@@ -65,4 +69,34 @@ test('auth status description reports transport and authority as separate axes',
   assert.match(description, /authenticated \(token\)/u);
   assert.match(description, /as sam \[operator:global\]/u);
   assert.doesNotMatch(description, /hidden/u);
+});
+
+test('login never accepts a password in argv and refuses password exchange over plain remote ws://', async () => {
+  const program = new Command();
+  registerAuthCommands(program);
+  const login = program.commands.find((cmd) => cmd.name() === 'login');
+  assert.ok(login);
+  const passwordOption = login.options.find((opt) => opt.long === '--password');
+  assert.ok(passwordOption);
+  assert.equal(
+    passwordOption.required,
+    false,
+    '--password must be a boolean prompt flag, not argv',
+  );
+  assert.equal(passwordOption.optional, false);
+  assert.ok(login.options.some((opt) => opt.long === '--password-stdin'));
+  assert.ok(login.options.some((opt) => opt.long === '--principal'));
+
+  const profile: GatewayProfile = { url: 'ws://192.168.128.61:7777' };
+  const profiles: GatewayProfilesFile = { gateways: { remote: profile } };
+  await assert.rejects(
+    exchangePerson(profile, profiles, { password: 'correct horse battery' }),
+    (error: unknown) =>
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'AUTH_TRANSPORT_INSECURE',
+  );
+  assert.equal(profile.secret, undefined);
+  assert.equal(profile.personSession, undefined);
 });

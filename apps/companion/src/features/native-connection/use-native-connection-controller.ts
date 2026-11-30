@@ -143,8 +143,13 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
             kind: inferGatewayProfileKindFromUrl(url.trim()),
             authMode: auth.authMode,
           };
-          await keepCompanionSignIn(auth, () =>
-            connection.saveProfile(profile, auth.secret, auth.personSession, auth.verification),
+          await keepCompanionSignIn(
+            auth,
+            ({ onReplace }) =>
+              connection.saveProfile(profile, auth.secret, auth.personSession, auth.verification, {
+                onReplace,
+              }),
+            { profile },
           );
           await connection.setActiveProfile(profile.id);
         }),

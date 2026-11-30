@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import test, { mock } from 'node:test';
+
+import type { GatewayAuthConnectResult, PersonSessionAuth } from '@farmslot/protocol';
+
+import type { GatewayProfile } from '../lib/gateway-profiles';
+
+const asyncStore = new Map<string, string>();
+const secureStore = new Map<string, string>();
+let failAsyncSetKey: string | null = null;
+let failAsyncRemoveKey: string | null = null;
+
+mock.module('@react-native-async-storage/async-storage', {
+  defaultExport: {
+    getItem: async (key: string) => asyncStore.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      if (failAsyncSetKey === key) throw new Error('AsyncStorage unavailable');
+      asyncStore.set(key, value);
+    },
+    removeItem: async (key: string) => {
+      if (failAsyncRemoveKey === key) throw new Error('AsyncStorage remove failed');
+      asyncStore.delete(key);
+    },
+    multiSet: async (entries: Array<[string, string]>) => {
+      for (const [k, v] of entries) asyncStore.set(k, v);
+    },
+  },
+});
+mock.module('expo-network', {
+  namedExports: { addNetworkStateListener: () => ({ remove: () => undefined }) },
+});
+mock.module('react-native', {
+  namedExports: {
+    AppState: {
+      currentState: 'active',
+      addEventListener: () => ({ remove: () => undefined }),
+    },
+  },
+});
+mock.module('expo-constants', { defaultExport: { expoConfig: { extra: {} } } });
+mock.module('expo-secure-store', {
+  namedExports: {
+    getItemAsync: async (key: string) => secureStore.get(key) ?? null,
+    setItemAsync: async (key: string, value: string) => {
+      secureStore.set(key, value);
+    },
+    deleteItemAsync: async (key: string) => {
+      secureStore.delete(key);
+    },
+  },
+});
+mock.module('../lib/notifications', {
+  namedExports: {
+    notifyRunCompleted: async () => undefined,
+    notifyViolation: () => undefined,
+  },
+});
+
+let useConnectionStore: typeof import('./connection').useConnectionStore;
+let profilesLib: typeof import('../lib/gateway-profiles');
+let signInLib: typeof import('../lib/gateway-sign-in');
+
+test.before(async () => {
+  ({ useConnectionStore } = await import('./connection'));
+  profilesLib = await import('../lib/gateway-profiles');
+  signInLib = await import('../lib/gateway-sign-in');
+});
+
+test.beforeEach(() => {
+  asyncStore.clear();
+  secureStore.clear();
+  failAsyncSetKey = null;
+  failAsyncRemoveKey = null;
+  useConnectionStore.setState({
+    profiles: [],
+    activeProfileId: '',
+    client: null,
+  });
+});
+
+const personSession: PersonSessionAuth = {
+  refreshToken: `fsr_${'e'.repeat(32)}_${'r'.repeat(43)}`,
+  session: {
+    id: 'e'.repeat(32),
+    principalId: 'owner',
+    principalGeneration: 0,
+    deviceName: 'Mobile Companion',
+    deviceKind: 'companion',
+    createdAt: '2026-10-30T03:00:00.000Z',
+    lastRefreshedAt: '2026-10-30T03:00:00.000Z',
+    refreshExpiresAt: '2026-11-29T03:00:00.000Z',
+    revokedAt: null,
+  },
+};
+
+const verifiedPerson: GatewayAuthConnectResult = {
+  ok: true,
+  clientKind: 'companion',
+  authMode: 'token',
+  authenticatedAt: 1,
+  capabilities: { httpBearerAuth: true, voiceInstructionFormatting: true },
+  principal: {
+    id: 'owner',
+    generation: 0,
+    displayName: 'Owner',
+    subjectKind: 'person',
+    roles: [],
+  },
+};
+
+test('setProfileAuth throws when the target profile disappeared so keepCompanionSignIn revokes the grant', async () => {
+  let revoked = false;
+  await assert.rejects(
+    signInLib.keepCompanionSignIn(
+      {
+        authMode: 'token',
+        personSession,
+        verification: verifiedPerson,
+        discard: async () => {
+          revoked = true;
+        },
+      },
+      ({ onReplace, onCommitted }) =>
+        useConnectionStore
+          .getState()
+          .setProfileAuth('deleted-profile', 'token', '', personSession, verifiedPerson, {
+            onReplace,
+            onCommitted,
+          }),
+    ),
+    /removed while signing in/i,
+  );
+  assert.equal(revoked, true);
+});
+
+test('saveProfile rolls back SecureStore when AsyncStorage fails, and setProfileAuth keeps committed login on activation failure', async () => {
+  const existingProfile: GatewayProfile = {
+    id: 'prod-gw',
+    name: 'Prod Gateway',
+    url: 'wss://gw.example',
+    kind: 'remote',
+    authMode: 'token',
+    secretStorageKey: profilesLib.profileSecretStorageKey('prod-gw'),
+  };
+  useConnectionStore.setState({
+    profiles: [existingProfile],
+    activeProfileId: existingProfile.id,
+  });
+  const seed = await profilesLib.prepareGatewayProfileLogin(existingProfile, 'fs_old_service_key');
+  await seed.commitVerifiedCredential({
+    ...verifiedPerson,
+    principal: {
+      id: 'svc-old',
+      generation: 0,
+      displayName: 'Old Svc',
+      subjectKind: 'service',
+      roles: [],
+    },
+  });
+  assert.equal(await profilesLib.readGatewayProfileSecret(existingProfile), 'fs_old_service_key');
+
+  // If AsyncStorage fails during saveProfile, SecureStore rolls back BEFORE discard revokes the grant.
+  failAsyncSetKey = '@farmslot:gatewayProfiles';
+  let revokedOnStorageFailure = false;
+  await assert.rejects(
+    signInLib.keepCompanionSignIn(
+      {
+        authMode: 'token',
+        personSession,
+        verification: verifiedPerson,
+        discard: async () => {
+          assert.equal(
+            await profilesLib.readGatewayProfileSecret(existingProfile),
+            'fs_old_service_key',
+          );
+          revokedOnStorageFailure = true;
+        },
+      },
+      ({ onReplace, onCommitted }) =>
+        useConnectionStore
+          .getState()
+          .setProfileAuth(existingProfile.id, 'token', '', personSession, verifiedPerson, {
+            onReplace,
+            onCommitted,
+          }),
+      { profile: existingProfile },
+    ),
+    /AsyncStorage unavailable/,
+  );
+  assert.equal(revokedOnStorageFailure, true);
+  assert.equal(await profilesLib.readGatewayProfileSecret(existingProfile), 'fs_old_service_key');
+
+  // If saveProfile succeeds and post-save activation fails (e.g. removing SIGNED_OUT_KEY throws),
+  // keepCompanionSignIn must NOT roll back or revoke the committed login.
+  failAsyncSetKey = null;
+  failAsyncRemoveKey = '@farmslot:signedOut';
+  let revokedOnActivationFailure = false;
+  await assert.rejects(
+    signInLib.keepCompanionSignIn(
+      {
+        authMode: 'token',
+        personSession,
+        verification: verifiedPerson,
+        discard: async () => {
+          revokedOnActivationFailure = true;
+        },
+      },
+      ({ onReplace, onCommitted }) =>
+        useConnectionStore
+          .getState()
+          .setProfileAuth(existingProfile.id, 'token', '', personSession, verifiedPerson, {
+            onReplace,
+            onCommitted,
+          }),
+      { profile: existingProfile },
+    ),
+    /AsyncStorage remove failed/,
+  );
+  assert.equal(revokedOnActivationFailure, false);
+  assert.equal(
+    (await profilesLib.readGatewayProfilePersonSession(existingProfile))?.session.id,
+    personSession.session.id,
+  );
+});

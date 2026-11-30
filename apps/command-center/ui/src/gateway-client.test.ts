@@ -924,3 +924,148 @@ test('sign-in field: a password is never sent to a plain ws:// LAN gateway', asy
     false,
   );
 });
+
+test('saved sessions recover after temporary AUTH_RATE_LIMITED while explicit sign-in stops and shows it', async (t) => {
+  const fake = installFakeGateway(t);
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const { CommandCenterPersonSessionStorage } = await import('./person-session-storage.js');
+  const now = Date.now();
+  const grant = {
+    session: {
+      id: 'b'.repeat(32),
+      principalId: 'person-rate',
+      principalGeneration: 0,
+      deviceName: 'Browser',
+      deviceKind: 'command-center' as const,
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86400_000).toISOString(),
+      revokedAt: null,
+    },
+    refreshToken: `fsr_${'b'.repeat(32)}_${'r'.repeat(43)}`,
+    accessToken: `fsa_${'b'.repeat(32)}_${'s'.repeat(43)}`,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+  };
+  const url = 'ws://localhost:1234/ws';
+  await new CommandCenterPersonSessionStorage([url]).save({
+    session: grant.session,
+    refreshToken: grant.refreshToken,
+  });
+  fake.authPayload = {
+    ok: true,
+    authMode: 'token',
+    principal: {
+      id: 'person-rate',
+      generation: 0,
+      subjectKind: 'person',
+      displayName: 'Person',
+      roles: [],
+    },
+    capabilities: { workspaceAccess: 'farm' },
+  };
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const savedClient = new GatewayClient(url);
+  t.after(() => {
+    savedClient.disconnect();
+    gateway.disconnect();
+  });
+  savedClient.connect();
+  await flush();
+  const firstSocket = fake.sockets.at(-1)!;
+  assert.equal(firstSocket.sent.at(-1)!.method, 'auth.session.refresh');
+  firstSocket.failure(firstSocket.sent.at(-1)!.id, {
+    code: 'AUTH_RATE_LIMITED',
+    message: 'Too many sign-in attempts. Try again shortly.',
+  });
+  await flush();
+  assert.equal(
+    savedClient.connectionState,
+    'disconnected',
+    'saved-session rate limit must stay recoverable instead of entering auth_required',
+  );
+  assert.equal(savedClient.recoveryEnabled, true);
+  t.mock.timers.tick(1000);
+  await flush();
+  const retrySocket = fake.sockets.at(-1)!;
+  assert.notEqual(retrySocket, firstSocket);
+  assert.equal(retrySocket.sent.at(-1)!.method, 'auth.session.refresh');
+  retrySocket.response(retrySocket.sent.at(-1)!.id, grant);
+  await flush();
+  assert.equal(savedClient.connectionState, 'connected');
+
+  // Explicit one-shot sign-in submission receiving AUTH_RATE_LIMITED stops and surfaces the error.
+  const formClient = new GatewayClient('ws://localhost:5678/ws');
+  t.after(() => formClient.disconnect());
+  await formClient.signIn('wrong typed password');
+  formClient.connect();
+  await flush();
+  const formSocket = fake.sockets.at(-1)!;
+  const exchange = formSocket.sent.at(-1)!;
+  assert.equal(exchange.method, 'auth.session.exchange');
+  formSocket.failure(exchange.id, {
+    code: 'AUTH_RATE_LIMITED',
+    message: 'Too many sign-in attempts. Try again shortly.',
+  });
+  await flush();
+  assert.equal(formClient.connectionState, 'auth_required');
+  assert.equal(formClient.authError?.code, 'AUTH_RATE_LIMITED');
+  assert.equal(formClient.recoveryEnabled, false);
+});
+
+test('explicit typed sign-in surfaces INVALID_PARAMS instead of falling back to anonymous auth, while TIMEOUT stays recoverable', async (t) => {
+  const fake = installFakeGateway(t);
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient('ws://localhost:1234/ws');
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  await client.signIn('typed password value');
+  client.connect();
+  await flush();
+  const firstSocket = fake.sockets.at(-1)!;
+  const firstExchange = firstSocket.sent.at(-1)!;
+  assert.equal(firstExchange.method, 'auth.session.exchange');
+  firstSocket.failure(firstExchange.id, {
+    code: 'INVALID_PARAMS',
+    message: 'Provide the required sign-in or device fields.',
+  });
+  await flush();
+  assert.equal(client.connectionState, 'auth_required');
+  assert.equal(client.authError?.code, 'INVALID_PARAMS');
+  assert.equal(client.authError?.message, 'Provide the required sign-in or device fields.');
+  const socketsAfterRefusal = fake.sockets.length;
+  t.mock.timers.tick(5_000);
+  await flush();
+  assert.equal(
+    fake.sockets.length,
+    socketsAfterRefusal,
+    'definitive INVALID_PARAMS must not reconnect and overwrite the refusal with token_missing',
+  );
+
+  // Transport errors (TIMEOUT) during explicit sign-in remain eligible for recovery.
+  const retryClient = new GatewayClient('ws://localhost:1234/ws');
+  t.after(() => retryClient.disconnect());
+  await retryClient.signIn('typed password value');
+  retryClient.connect();
+  await flush();
+  const timeoutSocket = fake.sockets.at(-1)!;
+  const timeoutExchange = timeoutSocket.sent.at(-1)!;
+  assert.equal(timeoutExchange.method, 'auth.session.exchange');
+  timeoutSocket.failure(timeoutExchange.id, {
+    code: 'TIMEOUT',
+    message: 'Gateway timed out',
+  });
+  await flush();
+  assert.equal(retryClient.connectionState, 'disconnected');
+  assert.equal(retryClient.recoveryEnabled, true);
+  t.mock.timers.tick(2000);
+  await flush();
+  const recoveredSocket = fake.sockets.at(-1)!;
+  assert.notEqual(recoveredSocket, timeoutSocket);
+  assert.equal(recoveredSocket.sent.at(-1)!.method, 'auth.session.exchange');
+});

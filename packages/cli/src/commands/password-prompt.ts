@@ -9,6 +9,20 @@ export async function readNewPassword(opts: { passwordStdin?: boolean }): Promis
   return promptNewPassword();
 }
 
+/** Reads an existing password for login: hidden single prompt on a TTY, or stdin via --password-stdin. */
+export async function readExistingPassword(opts: { passwordStdin?: boolean }): Promise<string> {
+  if (opts.passwordStdin) {
+    const password = (await readAll(process.stdin)).replace(/\r?\n$/u, '');
+    if (!password) throw new Error('Password cannot be empty.');
+    return password;
+  }
+  if (!process.stdin.isTTY || !process.stdout.isTTY)
+    throw new Error('Run this in a terminal, or pipe the password with --password-stdin.');
+  const password = await promptHidden('Password: ');
+  if (!password) throw new Error('Password cannot be empty.');
+  return password;
+}
+
 /** Asks twice on a terminal; never takes a password from argv, where shell history keeps it. */
 export async function promptNewPassword(): Promise<string> {
   if (!process.stdin.isTTY || !process.stdout.isTTY)

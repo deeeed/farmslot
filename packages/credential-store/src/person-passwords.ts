@@ -6,7 +6,7 @@ import {
   type Principal,
 } from '@farmslot/protocol';
 
-import { hashSecret, hashSecretAsync } from './credential-secret.js';
+import { hashSecret, hashSecretAsync, sameStoredSecret } from './credential-secret.js';
 import type { CredentialStore, PersonPasswordRecord, StoredSecret } from './credential-store.js';
 import { CredentialStoreRefusalError } from './credential-store-lock.js';
 import { issuePersonSession, type PersonSessionMutation } from './person-sessions.js';
@@ -189,6 +189,48 @@ export function exchangePersonPassword(
     undefined,
     secrets,
   );
+}
+
+export interface VerifiedPersonPassword {
+  principalId: string;
+  principalGeneration: number;
+  secret: StoredSecret;
+}
+
+export type VerifiedPasswordCommit =
+  | { status: 'issued'; grant: PersonSessionGrant }
+  | { status: 'stale'; candidate: PersonPasswordRecord };
+
+/**
+ * Commits an async-verified password exchange under the store lock without running scrypt inline.
+ * When the stored hash or principal generation changed during verification, returns `stale` with
+ * the current record so the caller can re-verify off the event loop.
+ */
+export function commitVerifiedPersonPassword(
+  store: CredentialStore,
+  verified: VerifiedPersonPassword,
+  device: PersonDeviceDescription,
+  now: number,
+  secrets: SecretWork,
+): PersonSessionMutation<VerifiedPasswordCommit> {
+  const current = currentPasswordRecord(store, verified.principalId);
+  if (!current) throw new CredentialStoreRefusalError('Person sign-in failed.', 'AUTH_FAILED');
+  if (
+    current.principalGeneration !== verified.principalGeneration ||
+    !sameStoredSecret(current.secret, verified.secret)
+  ) {
+    return { next: store, result: { status: 'stale', candidate: current } };
+  }
+  const issued = issuePersonSession(
+    store,
+    current.principalId,
+    current.principalGeneration,
+    device,
+    now,
+    undefined,
+    secrets,
+  );
+  return { next: issued.next, result: { status: 'issued', grant: issued.result } };
 }
 
 function currentPasswordRecord(

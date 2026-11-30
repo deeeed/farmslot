@@ -19,6 +19,7 @@ import {
   exchangeSignInSecret,
   gatewayAuthenticationRefused,
   GatewayRecovery,
+  gatewaySignInSubmissionRefused,
   hasAuthErrorCode,
   Methods,
   parseGatewaySignInMethods,
@@ -548,6 +549,8 @@ export class GatewayClient {
       closeSession: () => {
         this.person.stopRefresh();
         this.auth = {};
+        this.pendingSignIn = undefined;
+        this.pairingCode = undefined;
         this.credentialRevision += 1;
         clearGatewayMemoryAuth();
         syncBrowserHttpAuthCookie({}, this.url);
@@ -602,6 +605,7 @@ export class GatewayClient {
     ws.addEventListener(
       'open',
       () => {
+        const explicitSubmission = this.explicitSignIn;
         this.authenticate(ws).catch((err: Error) => {
           if (this.ws !== ws || this.disposed || this.authBlocked) return;
           if (
@@ -621,13 +625,22 @@ export class GatewayClient {
                   // A client-side refusal, such as an unprotected password transport, keeps its code.
                   'code' in err && typeof err.code === 'string' ? err.code : 'AUTH_FAILED',
                 );
-          if (!gatewayAuthenticationRefused(err)) {
+          const refused =
+            gatewayAuthenticationRefused(err) ||
+            (explicitSubmission &&
+              (gatewaySignInSubmissionRefused(err) ||
+                (err instanceof GatewayRequestError &&
+                  err.code !== 'TIMEOUT' &&
+                  err.code !== 'INTERNAL_ERROR')));
+          if (!refused) {
             this.rejectAllPending(`Gateway authentication did not complete: ${authError.message}`);
             this.teardownSocket();
             this.setState('disconnected');
             this.advanceGatewayCandidate();
             return;
           }
+          this.pendingSignIn = undefined;
+          this.pairingCode = undefined;
           this.authBlocked = true;
           this.lastAuthError = authError;
           this.signInHint = parseGatewaySignInMethods(authError.details) ?? this.signInHint;
@@ -735,7 +748,6 @@ export class GatewayClient {
     }
     if (this.pendingSignIn) {
       const reading = this.pendingSignIn;
-      this.pendingSignIn = undefined;
       const device = {
         deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
         deviceKind: 'command-center' as const,
@@ -745,6 +757,7 @@ export class GatewayClient {
         (secret) => this.person.exchange({ ...secret, ...device }),
         this.url,
       );
+      this.pendingSignIn = undefined;
       this.explicitSignIn = false;
       this.person.startRefresh((error) => this.failPersonRefresh(error));
       return;
@@ -854,6 +867,8 @@ export class GatewayClient {
 
   disconnect(): void {
     this.disposed = true;
+    this.pendingSignIn = undefined;
+    this.pairingCode = undefined;
     this.recovery.dispose();
     this.stopRecoveryEvents?.();
     this.performanceReporter.dispose();

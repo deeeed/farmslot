@@ -59,6 +59,7 @@ import {
   profileIdForUrl,
   profileSecretStorageKey,
   readGatewayProfilePersonSession,
+  restoreGatewayProfileLogin,
 } from '../lib/gateway-profiles';
 import { notifyRunCompleted, notifyViolation } from '../lib/notifications';
 import {
@@ -128,6 +129,7 @@ interface ConnectionStore {
     secret: string,
     personSession?: PersonSessionAuth,
     verification?: GatewayAuthConnectResult,
+    options?: GatewayProfileLoginOptions & { onCommitted?: () => void },
   ) => Promise<void>;
   /** A profile with a person login signs this device out of its gateway as part of the delete. */
   deleteProfile: (profileId: string) => Promise<ProfileDeleteResult>;
@@ -370,12 +372,14 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
           ? (profile.secretStorageKey ?? profileSecretStorageKey(profile.id))
           : undefined,
     };
-    const login = await prepareGatewayProfileLogin(
-      normalizedProfile,
-      secret,
-      personSession,
-      options,
-    );
+    let replaced: { value: string | null } | undefined;
+    const login = await prepareGatewayProfileLogin(normalizedProfile, secret, personSession, {
+      ...options,
+      onReplace: (previous) => {
+        if (!replaced) replaced = { value: previous };
+        options.onReplace?.(previous);
+      },
+    });
     if (personSession) {
       const current = await readGatewayProfilePersonSession(normalizedProfile);
       if (current && current.session.id !== personSession.session.id && !options.replacePersonLogin)
@@ -389,21 +393,41 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
         verification ?? (await testGatewayConnection(normalizedProfile.url, login.credentials));
       await login.commitVerifiedCredential(result);
     }
-    const profiles = mergeGatewayProfiles([
-      ...get().profiles.filter((candidate) => candidate.id !== normalizedProfile.id),
-      normalizedProfile,
-    ]);
-    await AsyncStorage.setItem(
-      GATEWAY_PROFILES_KEY,
-      JSON.stringify(sanitizeGatewayProfilesForStorage(profiles)),
-    );
-    const persistedProfiles = mergeGatewayProfiles(await readSavedProfiles());
-    if (!persistedProfiles.some((candidate) => candidate.id === normalizedProfile.id)) {
-      throw new Error(
-        `Gateway profile ${normalizedProfile.name} was not persisted. Check the profile URL and retry pairing.`,
+    try {
+      const profiles = mergeGatewayProfiles([
+        ...get().profiles.filter((candidate) => candidate.id !== normalizedProfile.id),
+        normalizedProfile,
+      ]);
+      await AsyncStorage.setItem(
+        GATEWAY_PROFILES_KEY,
+        JSON.stringify(sanitizeGatewayProfilesForStorage(profiles)),
       );
+      const persistedProfiles = mergeGatewayProfiles(await readSavedProfiles());
+      if (!persistedProfiles.some((candidate) => candidate.id === normalizedProfile.id)) {
+        throw new Error(
+          `Gateway profile ${normalizedProfile.name} was not persisted. Check the profile URL and retry pairing.`,
+        );
+      }
+      set({ profiles });
+    } catch (error) {
+      if (replaced) {
+        try {
+          await restoreGatewayProfileLogin(normalizedProfile, replaced.value, {
+            personSessionId: personSession?.session.id,
+            credential: secret,
+          });
+        } catch (restoreError) {
+          const reason = error instanceof Error ? error.message : String(error);
+          const restoreMessage =
+            restoreError instanceof Error ? restoreError.message : String(restoreError);
+          throw new AggregateError(
+            [error, restoreError],
+            `${reason} Previous SecureStore login could not be restored: ${restoreMessage}`,
+          );
+        }
+      }
+      throw error;
     }
-    set({ profiles });
   },
 
   setProfileAuth: async (
@@ -412,9 +436,14 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
     secret: string,
     personSession?: PersonSessionAuth,
     verification?: GatewayAuthConnectResult,
+    options?: GatewayProfileLoginOptions & { onCommitted?: () => void },
   ) => {
     const profile = get().profiles.find((candidate) => candidate.id === profileId);
-    if (!profile) return;
+    if (!profile) {
+      throw new Error(
+        'The gateway profile was removed while signing in. Add the profile again before signing in.',
+      );
+    }
     const updated: GatewayProfile = {
       ...profile,
       authMode,
@@ -423,7 +452,8 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
           ? undefined
           : (profile.secretStorageKey ?? profileSecretStorageKey(profile.id)),
     };
-    await get().saveProfile(updated, secret, personSession, verification);
+    await get().saveProfile(updated, secret, personSession, verification, options);
+    options?.onCommitted?.();
     await AsyncStorage.removeItem(SIGNED_OUT_KEY);
     set({ signedOut: false });
     if (profileId === get().activeProfileId) {

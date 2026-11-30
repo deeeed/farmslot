@@ -1,15 +1,31 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 
 import type { GatewayAuthConnectResult, PersonDeviceSession } from '@farmslot/protocol';
 
-import {
-  companionSignInPlan,
-  exchangeCompanionSignIn,
-  keepCompanionSignIn,
-  resolveCompanionSignIn,
-  signInFieldMissing,
-} from './gateway-sign-in';
+import type { GatewayProfile } from './gateway-profiles';
+
+const secrets = new Map<string, string>();
+mock.module('expo-constants', { defaultExport: { expoConfig: { extra: {} } } });
+mock.module('expo-secure-store', {
+  namedExports: {
+    getItemAsync: async (key: string) => secrets.get(key) ?? null,
+    setItemAsync: async (key: string, value: string) => {
+      secrets.set(key, value);
+    },
+    deleteItemAsync: async (key: string) => {
+      secrets.delete(key);
+    },
+  },
+});
+test.beforeEach(() => secrets.clear());
+
+let profiles: typeof import('./gateway-profiles');
+let signIn: typeof import('./gateway-sign-in');
+test.before(async () => {
+  profiles = await import('./gateway-profiles');
+  signIn = await import('./gateway-sign-in');
+});
 
 type Frame = { id: string; method: string; params: Record<string, unknown> };
 
@@ -90,15 +106,18 @@ function installSocket(t: test.TestContext): FakeSocket[] {
 
 test('sign-in field: Companion saves a token, nothing, or a device session but never a password', async () => {
   const token = `fs_${'c'.repeat(32)}_secret`;
-  assert.deepEqual(companionSignInPlan('  '), { kind: 'none' });
-  assert.deepEqual(companionSignInPlan(token), { kind: 'token', token });
-  assert.deepEqual(companionSignInPlan('my long password', 'second'), {
+  assert.deepEqual(signIn.companionSignInPlan('  '), { kind: 'none' });
+  assert.deepEqual(signIn.companionSignInPlan(token), { kind: 'token', token });
+  assert.deepEqual(signIn.companionSignInPlan('my long password', 'second'), {
     kind: 'session',
     reading: { password: 'my long password', principalId: 'second' },
   });
   const code = 'C'.repeat(32);
-  assert.deepEqual(companionSignInPlan(code, 'second'), { kind: 'session', reading: { code } });
-  const saved = await resolveCompanionSignIn('ws://localhost:7777', 'my long password', {
+  assert.deepEqual(signIn.companionSignInPlan(code, 'second'), {
+    kind: 'session',
+    reading: { code },
+  });
+  const saved = await signIn.resolveCompanionSignIn('ws://localhost:7777', 'my long password', {
     exchange: async (_url, reading) => {
       assert.deepEqual(reading, { password: 'my long password' });
       return {
@@ -119,7 +138,7 @@ test('sign-in field: Companion exchanges over wss://, verifies, and can sign the
     if (frame.method === 'auth.session.exchange') socket.respond(frame.id, true, grant);
     else socket.respond(frame.id, true, frame.method === 'auth.connect' ? verified : {});
   };
-  const result = await exchangeCompanionSignIn('wss://gateway.example', {
+  const result = await signIn.exchangeCompanionSignIn('wss://gateway.example', {
     password: 'my long password',
   });
   assert.equal(result.personSession.session.principalId, 'second');
@@ -148,7 +167,7 @@ test('sign-in field: Companion signs out a grant its profile save refused', asyn
   let discarded = false;
   const refusal = new Error('Sign out this device before replacing its person login.');
   await assert.rejects(
-    keepCompanionSignIn(
+    signIn.keepCompanionSignIn(
       {
         authMode: 'token',
         discard: async () => {
@@ -164,6 +183,133 @@ test('sign-in field: Companion signs out a grant its profile save refused', asyn
   assert.equal(discarded, true);
 });
 
+test('sign-in field: failed save rolls back SecureStore before revoking and preserves committed logins on activation error', async () => {
+  const profile: GatewayProfile = {
+    id: 'existing-profile',
+    name: 'Existing',
+    url: 'wss://gateway.example',
+    kind: 'remote',
+    authMode: 'token',
+    secretStorageKey: 'existing-profile-key',
+  };
+  const previousService = {
+    ok: true,
+    clientKind: 'companion',
+    authMode: 'token',
+    authenticatedAt: 1,
+    capabilities: { httpBearerAuth: true, voiceInstructionFormatting: true },
+    principal: {
+      id: 'svc-prev',
+      generation: 0,
+      displayName: 'Prev',
+      subjectKind: 'service',
+      roles: [],
+    },
+  } as GatewayAuthConnectResult;
+  // Seed an existing working service credential in SecureStore.
+  const initialLogin = await profiles.prepareGatewayProfileLogin(profile, 'fs_prev_working_secret');
+  await initialLogin.commitVerifiedCredential(previousService);
+  assert.equal(await profiles.readGatewayProfileSecret(profile), 'fs_prev_working_secret');
+
+  const events: string[] = [];
+  const personSession = { session, refreshToken: grant.refreshToken };
+  await assert.rejects(
+    signIn.keepCompanionSignIn(
+      {
+        authMode: 'token',
+        personSession,
+        discard: async () => {
+          // SecureStore must already be restored BEFORE the failed grant is revoked.
+          assert.equal(await profiles.readGatewayProfileSecret(profile), 'fs_prev_working_secret');
+          assert.equal(await profiles.readGatewayProfilePersonSession(profile), null);
+          events.push('discard');
+        },
+      },
+      async ({ onReplace }) => {
+        const nextLogin = await profiles.prepareGatewayProfileLogin(
+          profile,
+          undefined,
+          personSession,
+          { onReplace },
+        );
+        await nextLogin.credentials.sessionStorage.save(personSession);
+        await nextLogin.commitVerifiedCredential(verified);
+        events.push('wrote-secure-store');
+        throw new Error('AsyncStorage write failed');
+      },
+      { profile },
+    ),
+    /AsyncStorage write failed/,
+  );
+  assert.deepEqual(events, ['wrote-secure-store', 'discard']);
+  assert.equal(await profiles.readGatewayProfileSecret(profile), 'fs_prev_working_secret');
+
+  // Once durable persistence commits, a post-save activation error must NOT roll back or revoke.
+  let revokedAfterCommit = false;
+  await assert.rejects(
+    signIn.keepCompanionSignIn(
+      {
+        authMode: 'token',
+        personSession,
+        discard: async () => {
+          revokedAfterCommit = true;
+        },
+      },
+      async ({ onReplace, onCommitted }) => {
+        const nextLogin = await profiles.prepareGatewayProfileLogin(
+          profile,
+          undefined,
+          personSession,
+          { onReplace },
+        );
+        await nextLogin.credentials.sessionStorage.save(personSession);
+        await nextLogin.commitVerifiedCredential(verified);
+        onCommitted();
+        throw new Error('Post-save activation failed');
+      },
+      { profile },
+    ),
+    /Post-save activation failed/,
+  );
+  assert.equal(revokedAfterCommit, false);
+  assert.equal(
+    (await profiles.readGatewayProfilePersonSession(profile))?.session.id,
+    personSession.session.id,
+  );
+});
+
+test('sign-in field: blank submission verifies unauthenticated gateway access before saving', async (t) => {
+  installSocket(t);
+  FakeSocket.reply = (socket, frame) => {
+    if (frame.method === 'auth.connect') {
+      socket.respond(frame.id, false, {
+        code: 'AUTH_FAILED',
+        message: 'Gateway authentication failed: token_missing.',
+      });
+    }
+  };
+  await assert.rejects(
+    signIn.resolveCompanionSignIn('ws://127.0.0.1:7777', '   '),
+    (error: unknown) =>
+      error instanceof Error &&
+      (error as { code?: string }).code === 'AUTH_REQUIRED' &&
+      /requires sign-in/i.test(error.message),
+  );
+
+  FakeSocket.reply = (socket, frame) => {
+    if (frame.method === 'auth.connect') {
+      socket.respond(frame.id, true, {
+        ...verified,
+        authMode: 'none',
+        principal: { id: 'local-admin', displayName: 'Local', subjectKind: 'person', roles: [] },
+      });
+    }
+  };
+  const unsigned = await signIn.resolveCompanionSignIn('ws://127.0.0.1:7777', '');
+  assert.equal(unsigned.authMode, 'none');
+  assert.equal(unsigned.verification?.authMode, 'none');
+});
+
 test('sign-in field: Companion reports PRINCIPAL_REQUIRED so the username field can appear', async (t) => {
   installSocket(t);
   FakeSocket.reply = (socket, frame) =>
@@ -172,23 +318,23 @@ test('sign-in field: Companion reports PRINCIPAL_REQUIRED so the username field 
       message: 'Enter your username too.',
     });
   await assert.rejects(
-    exchangeCompanionSignIn('wss://gateway.example', { password: 'shared password' }),
+    signIn.exchangeCompanionSignIn('wss://gateway.example', { password: 'shared password' }),
     (error: unknown) => (error as { code?: string }).code === 'PRINCIPAL_REQUIRED',
   );
 });
 
 test('sign-in field: Companion settings refuse an empty field for a profile that signs in', () => {
-  assert.equal(signInFieldMissing('token', '  '), true);
-  assert.equal(signInFieldMissing('password', ''), true);
-  assert.equal(signInFieldMissing('none', ''), false);
-  assert.equal(signInFieldMissing(undefined, ''), false);
-  assert.equal(signInFieldMissing('token', 'my long password'), false);
+  assert.equal(signIn.signInFieldMissing('token', '  '), true);
+  assert.equal(signIn.signInFieldMissing('password', ''), true);
+  assert.equal(signIn.signInFieldMissing('none', ''), false);
+  assert.equal(signIn.signInFieldMissing(undefined, ''), false);
+  assert.equal(signIn.signInFieldMissing('token', 'my long password'), false);
 });
 
 test('sign-in field: Companion refuses a second device session before spending the password', async () => {
   let exchanged = false;
   await assert.rejects(
-    resolveCompanionSignIn('ws://localhost:7777', 'my long password', {
+    signIn.resolveCompanionSignIn('ws://localhost:7777', 'my long password', {
       heldSession: { session, refreshToken: grant.refreshToken },
       exchange: async () => {
         exchanged = true;
@@ -204,7 +350,7 @@ test('sign-in field: Companion never sends a password over plain ws:// to a LAN 
   const sockets = installSocket(t);
   FakeSocket.reply = (socket, frame) => socket.respond(frame.id, true, grant);
   await assert.rejects(
-    exchangeCompanionSignIn('ws://192.168.128.61:7777', { password: 'my long password' }),
+    signIn.exchangeCompanionSignIn('ws://192.168.128.61:7777', { password: 'my long password' }),
     (error: unknown) => (error as { code?: string }).code === 'AUTH_TRANSPORT_INSECURE',
   );
   assert.deepEqual(sockets[0]?.sent ?? [], []);
