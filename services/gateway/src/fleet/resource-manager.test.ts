@@ -76,10 +76,14 @@ mock.module('../core/exec.js', {
   },
 });
 const realNodeRpc = await import('./node-rpc.js');
+let remoteLocality = false;
 mock.module('./node-rpc.js', {
   namedExports: {
     ...realNodeRpc,
-    getSlotLocality: async () => ({ isLocal: true, machine: 'fixture' }),
+    getSlotLocality: async () => ({
+      isLocal: !remoteLocality,
+      machine: remoteLocality ? 'remote-fixture' : 'fixture',
+    }),
   },
 });
 
@@ -537,4 +541,49 @@ test('an already stopped device retains its idempotent shutdown shortcut', async
     'already stopped',
   );
   assert.ok(!cleanupCommands.some((cmd) => cmd.endsWith('stop-owned-helper')));
+});
+
+test('remote executeResourceControl fails immediately when the node connection closes mid-boot', async () => {
+  const { WebSocket } = await import('ws');
+  const { registerNode, unregisterByWs } = await import('./machine-registry.js');
+  const sent: string[] = [];
+  let onSentFrame!: () => void;
+  const sentFrame = new Promise<void>((resolve) => {
+    onSentFrame = resolve;
+  });
+  const ws = {
+    readyState: WebSocket.OPEN,
+    send(payload: string) {
+      sent.push(payload);
+      onSentFrame();
+    },
+    close() {},
+    terminate() {},
+  } as unknown as InstanceType<typeof WebSocket>;
+  registerNode('remote-fixture', 99999, ws);
+  remoteLocality = true;
+  try {
+    const startedAt = Date.now();
+    const controlPromise = executeResourceControl(
+      'cleanup-slot',
+      'server',
+      'boot',
+      undefined,
+      undefined,
+      {
+        bootTimeoutMs: 600_000,
+      },
+    );
+    await sentFrame;
+    assert.equal(sent.length, 1);
+    realNodeRpc.failRequestsBoundTo(ws);
+    const result = await controlPromise;
+    const elapsedMs = Date.now() - startedAt;
+    assert.equal(result.ok, false);
+    assert.match(result.detail ?? '', /connection closed before it replied/);
+    assert.ok(elapsedMs < 5_000, `expected immediate disconnect failure, took ${elapsedMs}ms`);
+  } finally {
+    remoteLocality = false;
+    unregisterByWs(ws);
+  }
 });

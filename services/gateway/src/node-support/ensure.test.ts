@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { FILE_TRANSFER_CHUNK_MAX_BYTES, NODE_LINK_LIMITS } from '@farmslot/protocol';
+
 import {
   farmslotRoot,
   type ProjectVars,
@@ -22,6 +24,7 @@ import {
   collectNodeSupportBundle,
   ensureNodeSupportBundle,
   fixtureCheckVars,
+  NODE_SUPPORT_UPLOAD_CHUNK_BYTES,
   nodeSupportBundlePaths,
   type NodeSupportIo,
   selectedNodeSupportDir,
@@ -478,4 +481,17 @@ test('gateway source drift refuses a collected bundle before selection or public
   );
   assert.deepEqual(rec.execs, []);
   assert.deepEqual(rec.written, []);
+});
+
+test('default node-support upload chunk stays within FILE_TRANSFER_CHUNK_MAX_BYTES and 1 MiB node-link frame budget', () => {
+  assert.ok(
+    NODE_SUPPORT_UPLOAD_CHUNK_BYTES <= FILE_TRANSFER_CHUNK_MAX_BYTES,
+    `NODE_SUPPORT_UPLOAD_CHUNK_BYTES (${NODE_SUPPORT_UPLOAD_CHUNK_BYTES}) must not exceed FILE_TRANSFER_CHUNK_MAX_BYTES (${FILE_TRANSFER_CHUNK_MAX_BYTES})`,
+  );
+  // Base64 expansion is ceil(n/3)*4; leave comfortable headroom for JSON-RPC metadata under 1 MiB.
+  const base64Bytes = Math.ceil(NODE_SUPPORT_UPLOAD_CHUNK_BYTES / 3) * 4;
+  assert.ok(
+    base64Bytes < NODE_LINK_LIMITS.frameBytes - 128 * 1024,
+    `base64 payload (${base64Bytes} B) must stay comfortably under NODE_LINK_LIMITS.frameBytes (${NODE_LINK_LIMITS.frameBytes} B)`,
+  );
 });
