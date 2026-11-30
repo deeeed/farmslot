@@ -51,7 +51,7 @@ VALIDATION_DEPTH: static-code
   cd "/nonexistent/golden-repo" || exit 1
   skill=".sandbox/farmslot-farm/agent/fs-review-pr.md"
   lane="fs-domain-$(basename "REVIEW.md" .md | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-')"
-  temp/tasks/golden/review/mark sub start "$lane" --step 7 --checklist REVIEW.md --from "$skill" --sha256 fee905382ef05b34540e5320bb133c63fc9b1254ccbbda22ee20710fc9a0b90d
+  temp/tasks/golden/review/mark sub start "$lane" --step 7 --checklist REVIEW.md --from "$skill" --sha256 f6b42feb9c29871006490ea9f50ffdd88898771cad4ff69cfb733a702f724ee4
   ```
   Answer its rows from source, the diff and recorded evidence only, ticking them with `temp/tasks/golden/review/mark sub <id> <rows>` (the id `sub start` printed; a resumed attempt whose unit already exists continues it, see `mark sub <id> status`), then `temp/tasks/golden/review/mark sub <id> complete --mark-last`, which ticks this step. Its tables go into the feedback's `## Domain review` section.
 - [ ] **8. Recipe and evidence audit** - read supplied artifact-contract results, `artifacts/recipe-coverage.md`, the attempt `artifacts/latest-valid-recipe-run.json` selects, and supplied screenshots for the claimed UI. Check each AC is proven by an assertion that would fail without the change. Mark missing proof unverified; do not run artifact checkers or recipes.

@@ -5,6 +5,7 @@ import {
   RECIPE_REDACTED_PARAM_KEY_PATTERN,
   type RecipeClaimDeclaration,
   type RecipeComparisonDependency,
+  type RecipeValidationFinding,
 } from '@farmslot/protocol';
 
 import type { RecipeRunSource } from './types.js';
@@ -71,6 +72,23 @@ export function redactRecipeParams(
     return value;
   }
   return { params: visit(params, schema, '') as Record<string, unknown>, redactedPaths };
+}
+
+/**
+ * Authoring/preflight guard for root recipe inputs: flags effective parameter values that
+ * `redactRecipeParams` would redact into `recipe-invocation.json` and fail artifact validation.
+ */
+export function validateRecipeRedactedParamValues(
+  params: Record<string, unknown>,
+  schema: unknown,
+): RecipeValidationFinding[] {
+  const { redactedPaths } = redactRecipeParams(params, schema);
+  return redactedPaths.map((pointer) => ({
+    severity: 'error',
+    code: 'recipe.redacted_param_value',
+    path: `params${pointer.replaceAll('/', '.')}`,
+    message: `Effective parameter at ${pointer} would be redacted in recipe-invocation.json and fail artifact validation (recipe.invalid_invocation). Pass a non-secret fixture reference (for example, fixture_path) and read the secret at execution time.`,
+  }));
 }
 
 export function createRecipeInvocation(

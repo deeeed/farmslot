@@ -190,3 +190,53 @@ test('adapter-aware proof lint checks redacted params on the recorded root recip
   );
   assert.equal(result.status, 'valid', JSON.stringify(result.findings));
 });
+
+test('adapter-aware proof lint rejects root effective parameter values that would be redacted', async () => {
+  const indexRecipe = {
+    $schema: RECIPE_PROTOCOL_SCHEMA_URL,
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        api_key_index: { type: 'integer', default: 0 },
+      },
+    },
+    workflow: {
+      entry: 'done',
+      nodes: {
+        done: { action: 'end', status: 'pass' },
+      },
+    },
+  };
+
+  const negative = await validateRecipeAdapterAware(
+    'core',
+    indexRecipe,
+    MANIFEST,
+    undefined,
+    undefined,
+    { api_key_index: -1 },
+    false,
+    true,
+  );
+  assert.equal(negative.status, 'invalid');
+  assert.ok(
+    negative.findings.some(
+      (finding) =>
+        finding.code === 'recipe.redacted_param_value' && finding.path === 'params.api_key_index',
+    ),
+    JSON.stringify(negative.findings),
+  );
+
+  const nonNegative = await validateRecipeAdapterAware(
+    'core',
+    indexRecipe,
+    MANIFEST,
+    undefined,
+    undefined,
+    { api_key_index: 0 },
+    false,
+    true,
+  );
+  assert.equal(nonNegative.status, 'valid', JSON.stringify(nonNegative.findings));
+});

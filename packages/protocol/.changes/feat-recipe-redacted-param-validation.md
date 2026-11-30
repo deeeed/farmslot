@@ -1,1 +1,1 @@
-- Export `RECIPE_REDACTED_PARAM_KEY_PATTERN`, `RECIPE_PUBLIC_PARAM_KEY_PATTERN`, and `isRedactedRecipeParamKey`, and reject redacted parameter names in `validateRecipeParamsSchema` / `validateRecipeDocument` when authoring lint (`lintIntent`) is enabled.
+- Export `RECIPE_REDACTED_PARAM_KEY_PATTERN`, `RECIPE_PUBLIC_PARAM_KEY_PATTERN`, and `isRedactedRecipeParamKey`, and reject redacted parameter names when `rejectRedactedParamKeys` is enabled in `validateRecipeParamsSchema` or `lintRedactedParams` is enabled in `validateRecipeDocument` / `validateRecipeWithManifest`.

@@ -20,7 +20,7 @@ import {
   rootResolutionRef,
   validateRecipeDependencyParams,
 } from '../core/compose.js';
-import { recordedRecipeParams, redactRecipeParams } from '../core/invocation.js';
+import { recordedRecipeParams, validateRecipeRedactedParamValues } from '../core/invocation.js';
 import { loadRecipeLibraries } from '../core/library.js';
 import { readFileWithinRoot } from '../core/path.js';
 import { RecipeResolutionError } from '../core/resolution-error.js';
@@ -242,17 +242,15 @@ export async function validateRecipeCliInput({
     // effective defaults/supplied inputs so values like `api_key_index: -1`, undeclared keys
     // inside open nested objects, or credential-bearing default URLs fail before execution.
     if (!artifactDir && !artifactManifestPath) {
-      const { redactedPaths } = redactRecipeParams(effectiveParams, recipe.paramsSchema);
-      if (redactedPaths.length > 0) {
+      const redactedFindings = validateRecipeRedactedParamValues(
+        effectiveParams,
+        recipe.paramsSchema,
+      );
+      if (redactedFindings.length > 0) {
         results.push({
           status: 'invalid',
-          findings: redactedPaths.map((pointer) => ({
-            severity: 'error',
-            code: 'recipe.redacted_param_value',
-            path: `params${pointer.replaceAll('/', '.')}`,
-            message: `Effective parameter at ${pointer} would be redacted in recipe-invocation.json and fail artifact validation (recipe.invalid_invocation). Pass a non-secret fixture reference (for example, fixture_path) and read the secret at execution time.`,
-          })),
-          summary: { errors: redactedPaths.length, warnings: 0 },
+          findings: redactedFindings,
+          summary: { errors: redactedFindings.length, warnings: 0 },
         });
       }
     }

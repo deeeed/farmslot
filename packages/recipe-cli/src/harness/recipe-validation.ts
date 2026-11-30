@@ -23,6 +23,7 @@ import {
   resolveRecipeDependencies,
   resolveRecipeValue,
   validateRecipeDependencyParams,
+  validateRecipeRedactedParamValues,
 } from '@farmslot/recipe-runner';
 
 import { harnessAdapters } from './adapters.js';
@@ -137,8 +138,14 @@ export async function validateRecipeAdapterAware(
     lintRedactedParams: lintIntent,
   };
   const withManifest = validateRecipeWithManifest(recipe, manifest, rootValidationOptions);
+  const rootEffectiveParams = isRecord(recipe)
+    ? applyRecipeParamDefaults(params ?? {}, recipe.paramsSchema)
+    : undefined;
   const findings = [
     ...withManifest.findings,
+    ...(lintIntent && isRecord(recipe) && rootEffectiveParams
+      ? validateRecipeRedactedParamValues(rootEffectiveParams, recipe.paramsSchema)
+      : []),
     ...(withManifest.status === 'valid' && params
       ? validateRecipeWithManifest(
           resolveStaticParams(recipe, params),
