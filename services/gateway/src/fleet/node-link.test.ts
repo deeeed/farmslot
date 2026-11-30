@@ -1427,6 +1427,343 @@ test('cleanup control lane bypasses saturated normal permits and expired waiters
     { code: 'COMMAND_EXPIRED' },
   );
 
+  // 3. Duplicate concurrent invocations coalesce while queued (and reject conflicts immediately).
+  const dupId = createNodeLinkCommandId(10_000);
+  const dupReq = {
+    operation: 'file.write' as const,
+    input: { root, relPath: 'dup-queued.txt', content: 'once', expectedHash: null },
+  };
+  const dupInv = {
+    commandId: dupId,
+    target: { nodeId: machine, resourceId: 'dup-slot' },
+    authority: {
+      requester: { principalId: 'operator', generation: 1 },
+      executor: principal,
+      grantId: 'dup-grant',
+      approvalId: 'dup-approval',
+      approval: 'framework' as const,
+    },
+    root,
+    assertCurrent: () => undefined,
+  };
+  const dupA = invokeNodeLink(dupReq, dupInv);
+  const dupB = invokeNodeLink(dupReq, dupInv);
+  await assert.rejects(
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'dup-queued.txt', content: 'conflict', expectedHash: null },
+      },
+      dupInv,
+    ),
+    { code: 'IDEMPOTENCY_CONFLICT' },
+  );
+
+  // 4. Terminal attachment uses the control lane and completes even while normal permits are full.
+  const termReceipt = await invokeNodeLink(
+    {
+      operation: 'process.run',
+      input: {
+        argv: [process.execPath, '-e', 'process.stdout.write("term-ok")'],
+        cwd: root,
+        timeoutMs: 5000,
+        maxOutputBytes: 1024,
+        terminal: { cols: 80, rows: 24 },
+      },
+    },
+    {
+      commandId: createNodeLinkCommandId(5_000),
+      target: { nodeId: machine, resourceId: 'term-slot' },
+      authority: {
+        requester: { principalId: 'operator', generation: 1 },
+        executor: principal,
+        grantId: 'term-grant',
+        approvalId: 'term-approval',
+        approval: 'framework',
+      },
+      assertCurrent: () => undefined,
+    },
+  );
+  assert.equal(termReceipt.state, 'completed');
+
   releaseHolders();
+  const [rA, rB] = await Promise.all([dupA, dupB]);
+  assert.equal(rA.state, 'completed');
+  assert.equal(rB.state, 'completed');
+  assert.equal(await readFile(path.join(root, 'dup-queued.txt'), 'utf8'), 'once');
   await Promise.all(holders);
+});
+
+test('normal queue byte saturation preserves reserved queue bytes for control operations', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-queue-bytes-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-queue-bytes';
+  const { principal, agent } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createNodeLinkCommandId, NODE_LINK_GATEWAY_CONCURRENCY, NODE_LINK_NORMAL_QUEUED_BYTES } =
+    await import('./node-link.js');
+  const { withCleanupSignal } = await import('../core/cleanup-scope.js');
+  let releaseHolders!: () => void;
+  const holdPromise = new Promise<void>((resolve) => {
+    releaseHolders = resolve;
+  });
+  let heldCount = 0;
+  let allHeld!: () => void;
+  const allHeldPromise = new Promise<void>((resolve) => {
+    allHeld = resolve;
+  });
+  const origHandle = agent.handle.bind(agent);
+  t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (
+      method === 'node.link.command' &&
+      value &&
+      typeof value === 'object' &&
+      'input' in value &&
+      typeof (value.input as { relPath?: unknown })?.relPath === 'string' &&
+      (value.input as { relPath: string }).relPath.startsWith('hold-')
+    ) {
+      heldCount += 1;
+      if (heldCount === NODE_LINK_GATEWAY_CONCURRENCY + 8) allHeld();
+      await holdPromise;
+    }
+    return origHandle(method, value);
+  });
+
+  // Saturate all 32 permits (24 normal + 8 control) so both normal and control callers must queue.
+  const queueController = new AbortController();
+  t.after(() => {
+    queueController.abort();
+    releaseHolders();
+  });
+  const holders = [
+    ...Array.from({ length: NODE_LINK_GATEWAY_CONCURRENCY }, (_, i) =>
+      invokeNodeLink(
+        {
+          operation: 'file.write',
+          input: { root, relPath: `hold-${i}.txt`, content: 'h', expectedHash: null },
+        },
+        {
+          commandId: createNodeLinkCommandId(10_000),
+          target: { nodeId: machine, resourceId: `slot-${i}` },
+          authority: {
+            requester: { principalId: 'operator', generation: 1 },
+            executor: principal,
+            grantId: `hold-grant-${i}`,
+            approvalId: `hold-approval-${i}`,
+            approval: 'framework',
+          },
+          root,
+          assertCurrent: () => undefined,
+        },
+      ),
+    ),
+    ...Array.from({ length: 8 }, (_, i) =>
+      withCleanupSignal(new AbortController().signal, () =>
+        invokeNodeLink(
+          {
+            operation: 'file.write',
+            input: { root, relPath: `hold-ctrl-${i}.txt`, content: 'h', expectedHash: null },
+          },
+          {
+            commandId: createNodeLinkCommandId(10_000),
+            target: { nodeId: machine, resourceId: `ctrl-slot-${i}` },
+            authority: {
+              requester: { principalId: 'operator', generation: 1 },
+              executor: principal,
+              grantId: `hold-ctrl-grant-${i}`,
+              approvalId: `hold-ctrl-approval-${i}`,
+              approval: 'framework',
+            },
+            root,
+            assertCurrent: () => undefined,
+          },
+        ),
+      ),
+    ),
+  ];
+  await allHeldPromise;
+
+  // Fill normal queue bytes to NODE_LINK_NORMAL_QUEUED_BYTES with valid 60 KiB file.write requests.
+  const chunk = 'a'.repeat(60 * 1024);
+  const sampleBytes = Buffer.byteLength(
+    JSON.stringify({
+      operation: 'file.write',
+      input: { root, relPath: 'q-999.txt', content: chunk, expectedHash: null },
+    }),
+  );
+  const fillCount = Math.floor(NODE_LINK_NORMAL_QUEUED_BYTES / sampleBytes);
+  const queuedNormal: Array<Promise<unknown>> = [];
+  for (let i = 0; i < fillCount; i++) {
+    queuedNormal.push(
+      invokeNodeLink(
+        {
+          operation: 'file.write',
+          input: { root, relPath: `q-${i}.txt`, content: chunk, expectedHash: null },
+        },
+        {
+          commandId: createNodeLinkCommandId(10_000),
+          target: { nodeId: machine, resourceId: `q-${i}` },
+          authority: {
+            requester: { principalId: 'operator', generation: 1 },
+            executor: principal,
+            grantId: `q-grant-${i}`,
+            approvalId: `q-approval-${i}`,
+            approval: 'framework',
+          },
+          root,
+          signal: queueController.signal,
+          assertCurrent: () => undefined,
+        },
+      ),
+    );
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  // One more normal write must reject with CAPACITY before consuming reserved control queue bytes.
+  await assert.rejects(
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'q-overflow.txt', content: chunk, expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(10_000),
+        target: { nodeId: machine, resourceId: 'q-overflow' },
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'q-overflow-grant',
+          approvalId: 'q-overflow-approval',
+          approval: 'framework',
+        },
+        root,
+        assertCurrent: () => undefined,
+      },
+    ),
+    { code: 'CAPACITY' },
+  );
+
+  // A queued cleanup control write still fits in the reserved control queue bytes and completes once released.
+  const cleanupPromise = withCleanupSignal(new AbortController().signal, () =>
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'cleanup-queued.txt', content: chunk, expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(10_000),
+        target: { nodeId: machine, resourceId: 'cleanup-queued' },
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'cleanup-queued-grant',
+          approvalId: 'cleanup-queued-approval',
+          approval: 'framework',
+        },
+        root,
+        assertCurrent: () => undefined,
+      },
+    ),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  queueController.abort();
+  await Promise.allSettled(queuedNormal);
+  releaseHolders();
+  const cleanupReceipt = await cleanupPromise;
+  assert.equal(cleanupReceipt.state, 'completed');
+  await Promise.all(holders);
+});
+
+test('reconcileNodeLinkIntent preserves OUTCOME_UNKNOWN and retries pending release on next call', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-reconcile-unknown-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-reconcile-unknown';
+  const { principal, agent } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createHash } = await import('node:crypto');
+  const { createNodeLinkCommandId, reconcileNodeLinkIntent } = await import('./node-link.js');
+  const commandId = createNodeLinkCommandId(10_000);
+  const authority = {
+    requester: { principalId: 'operator', generation: 1 },
+    executor: principal,
+    grantId: 'reconcile-grant',
+    approvalId: 'reconcile-approval',
+    approval: 'framework' as const,
+  };
+  const target = { nodeId: machine, resourceId: 'reconcile-slot' };
+  const command = {
+    commandId,
+    operation: 'file.write' as const,
+    input: { root, relPath: 'unknown.txt', content: 'x', expectedHash: null },
+    target,
+    authority,
+    expiresAt: Date.now() + 10_000,
+  };
+  const intentDir = path.join(root, 'node-link-intents', encodeURIComponent(machine));
+  await mkdir(intentDir, { recursive: true });
+  const intentPath = path.join(
+    intentDir,
+    `${createHash('sha256').update(commandId).digest('hex')}.json`,
+  );
+  await writeFile(
+    intentPath,
+    JSON.stringify({
+      command,
+      grant: { target, authority, expiresAt: command.expiresAt, operations: ['file.write'], root },
+      sent: true,
+    }),
+  );
+
+  let releaseCalls = 0;
+  const origHandle = agent.handle.bind(agent);
+  t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (method === 'node.link.receipt') {
+      return {
+        commandId,
+        digest: 'a'.repeat(64),
+        operation: 'file.write',
+        target,
+        authority,
+        expiresAt: command.expiresAt,
+        admittedAt: Date.now(),
+        state: 'failed',
+        closeoutConfirmed: false,
+        error: { code: 'OUTCOME_UNKNOWN', message: 'Interrupted before receipt confirmation.' },
+      };
+    }
+    if (method === 'node.link.release') {
+      releaseCalls += 1;
+      if (releaseCalls === 1) {
+        throw new NodeLinkFailure('STALE_AUTHORITY', 'Authority rotated during release');
+      }
+      return { released: true };
+    }
+    return origHandle(method, value);
+  });
+
+  // First reconcile must still report OUTCOME_UNKNOWN (not STALE_AUTHORITY) and mark release pending.
+  await assert.rejects(reconcileNodeLinkIntent(machine, commandId), { code: 'OUTCOME_UNKNOWN' });
+  const persistedAfterFirst = JSON.parse(await readFile(intentPath, 'utf8')) as {
+    observationReleasePending?: boolean;
+  };
+  assert.equal(persistedAfterFirst.observationReleasePending, true);
+  assert.equal(releaseCalls, 1);
+
+  // Second reconcile retries the pending release, clears the flag, and still throws OUTCOME_UNKNOWN.
+  await assert.rejects(reconcileNodeLinkIntent(machine, commandId), { code: 'OUTCOME_UNKNOWN' });
+  const persistedAfterSecond = JSON.parse(await readFile(intentPath, 'utf8')) as {
+    observationReleasePending?: boolean;
+  };
+  assert.equal(persistedAfterSecond.observationReleasePending, false);
+  assert.equal(releaseCalls, 2);
 });

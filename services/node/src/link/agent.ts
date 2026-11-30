@@ -47,6 +47,7 @@ interface ProcessStream {
   omitted: number;
   state?: NodeLinkReceipt['state'];
   settledAt?: number;
+  grantReleased?: boolean;
   waiters: Array<{ offset: number; resolve(): void; reject(error: unknown): void }>;
 }
 
@@ -268,9 +269,13 @@ export class NodeLinkAgent {
       const streamsFull = this.streams.size >= NODE_LINK_LIMITS.inFlight;
       const grantsFull = this.executor.grantCount() >= NODE_LINK_LIMITS.inFlight;
       if (!expired && !streamsFull && !grantsFull) continue;
-      // Always free the execution grant once settled under pressure; keep the stream
-      // record intact until its final ACK arrives unless stream table capacity/TTL forces eviction.
-      this.executor.release(stream.command);
+      // Free the execution grant at most once when settled under pressure; keep the stream
+      // record intact until its final ACK arrives unless stream table capacity/TTL forces
+      // eviction, and never revoke a grant freshly rebound for a later retry.
+      if (!stream.grantReleased) {
+        this.executor.release(stream.command);
+        stream.grantReleased = true;
+      }
       if (expired || streamsFull || stream.acknowledged >= stream.sent.offset) {
         this.streams.delete(id);
       }

@@ -177,9 +177,30 @@ test('authorize reclaims settled streams when mixed grants reach inFlight capaci
     const policy = grant(root, `file-grant-${n}`);
     await trackingAgent.handle('node.link.authorize', policy);
   }
+  // Rebinding and retrying a command whose settled unacked stream already had its grant reclaimed
+  // must not revoke the freshly rebound grant when grant capacity is reached again.
+  const firstFrame = sentFrames[0]!;
+  const retryGrant: NodeLinkGrant = {
+    authority: firstFrame.command.authority,
+    target: firstFrame.command.target,
+    expiresAt: Date.now() + 60_000,
+    operations: ['process.run'],
+    process: firstFrame.command.input as NodeLinkGrant['process'],
+  };
+  await trackingAgent.handle('node.link.authorize', retryGrant);
+  // Top up grants to full 32 capacity before retrying node.link.command so pruneStreams runs under pressure.
+  for (let n = 20; n < 31; n++) {
+    await trackingAgent.handle('node.link.authorize', grant(root, `file-grant-${n}`));
+  }
+  const retriedReceipt = await trackingAgent.handle('node.link.command', firstFrame.command);
+  assert(
+    retriedReceipt &&
+      typeof retriedReceipt === 'object' &&
+      'state' in retriedReceipt &&
+      retriedReceipt.state === 'completed',
+  );
   // Final ACK for an earlier settled stream must still match its original incarnation (no INVALID_CURSOR).
   assert.ok(sentFrames.length > 0, 'at least one stream frame was emitted');
-  const firstFrame = sentFrames[0]!;
   const ack = await trackingAgent.handle('node.link.ack', {
     command: firstFrame.command,
     cursor: firstFrame.cursor,
