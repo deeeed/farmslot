@@ -239,3 +239,132 @@ test('authoring counts Unicode code points after trimming; old graph/evidence va
   assert.equal(validateRecipeDocument(document, { lintIntent: true }).summary.warnings, 1);
   assert.equal(validateRecipeDocument(recipe('x'.repeat(121))).summary.errors, 0);
 });
+
+test('authoring lint rejects redacted parameter names while allowing fixture refs and integer key indexes', () => {
+  const withSecrets = {
+    ...recipe('Verify sign in'),
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        password: { type: 'string' },
+        fixture_path: { type: 'string' },
+        api_key_index: { type: 'integer' },
+        apiKeyIndex: { type: 'string' },
+        nested: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            token: { type: 'string' },
+          },
+        },
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              secret: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+  };
+  assert.equal(
+    validateRecipeDocument(withSecrets).summary.errors,
+    0,
+    'runtime/artifact validation without lintRedactedParams stays backwards compatible',
+  );
+  assert.equal(
+    validateRecipeDocument(withSecrets, { lintIntent: true }).summary.errors,
+    0,
+    'lintIntent alone (used on child dependencies) does not fail on child parameter names',
+  );
+  const linted = validateRecipeDocument(withSecrets, {
+    lintIntent: true,
+    lintRedactedParams: true,
+  });
+  const redactedPaths = linted.findings
+    .filter((finding) => finding.code === 'recipe.redacted_param_name')
+    .map((finding) => finding.path)
+    .sort();
+  assert.deepEqual(redactedPaths, [
+    'paramsSchema.properties.apiKeyIndex',
+    'paramsSchema.properties.items.items.properties.secret',
+    'paramsSchema.properties.nested.properties.token',
+    'paramsSchema.properties.password',
+  ]);
+  const negativeIndexEnum = {
+    ...recipe('Verify key index enum'),
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['api_key_index'],
+      properties: {
+        api_key_index: { type: 'integer', enum: [-1] },
+      },
+    },
+  };
+  const negativeLinted = validateRecipeDocument(negativeIndexEnum, {
+    lintIntent: true,
+    lintRedactedParams: true,
+  });
+  assert.equal(negativeLinted.status, 'invalid');
+  assert.ok(
+    negativeLinted.findings.some(
+      (finding) =>
+        finding.code === 'recipe.redacted_param_name' &&
+        finding.path === 'paramsSchema.properties.api_key_index',
+    ),
+  );
+
+  const validIndexEnum = {
+    ...recipe('Verify valid key index enum'),
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['api_key_index'],
+      properties: {
+        api_key_index: { type: 'integer', enum: [0, 1] },
+      },
+    },
+  };
+  assert.equal(
+    validateRecipeDocument(validIndexEnum, { lintIntent: true, lintRedactedParams: true }).status,
+    'valid',
+  );
+
+  const aboveSafeIntMinimum = {
+    ...recipe('Verify key index minimum above safe int'),
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['api_key_index'],
+      properties: {
+        api_key_index: { type: 'integer', minimum: Number.MAX_SAFE_INTEGER + 2 },
+      },
+    },
+  };
+  assert.equal(
+    validateRecipeDocument(aboveSafeIntMinimum, { lintIntent: true, lintRedactedParams: true })
+      .status,
+    'invalid',
+  );
+
+  const enumBelowMinimum = {
+    ...recipe('Verify key index enum below minimum'),
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['api_key_index'],
+      properties: {
+        api_key_index: { type: 'integer', minimum: 2, enum: [0, 1] },
+      },
+    },
+  };
+  assert.equal(
+    validateRecipeDocument(enumBelowMinimum, { lintIntent: true, lintRedactedParams: true }).status,
+    'invalid',
+  );
+});

@@ -6,6 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import type { RecipeClaimLedger } from '@farmslot/protocol';
+import { RecipeTrustError } from '@farmslot/recipe-runner';
 
 import { runExpoRecipeDocument } from '../src/runner.js';
 
@@ -81,6 +82,227 @@ test('native host transports only successful selected task claims', async () => 
     else process.env.RECIPE_TASK_DIR = previousTask;
     if (previousPlatform === undefined) delete process.env.PLATFORM;
     else process.env.PLATFORM = previousPlatform;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('runExpoRecipeDocument exports FARMSLOT_AGENT_DEVICE_SESSION to command nodes and restores env on close', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'farmslot-rn-session-env-'));
+  const appRoot = path.join(root, 'app');
+  const recipePath = path.join(root, 'recipe.json');
+  const manifestPath = fileURLToPath(
+    new URL('../templates/scripts/agentic/recipe/action-manifest.json', import.meta.url),
+  );
+  const savedEnv = {
+    PLATFORM: process.env.PLATFORM,
+    IOS_SIMULATOR: process.env.IOS_SIMULATOR,
+    FARMSLOT_RECIPE_APP_ID: process.env.FARMSLOT_RECIPE_APP_ID,
+    FARMSLOT_SLOT_ID: process.env.FARMSLOT_SLOT_ID,
+    FARMSLOT_AGENT_DEVICE_SESSION: process.env.FARMSLOT_AGENT_DEVICE_SESSION,
+    FARMSLOT_AGENT_DEVICE_STATE_DIR: process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR,
+  };
+  process.env.PLATFORM = 'ios';
+  process.env.IOS_SIMULATOR = '11111111-2222-3333-4444-555555555555';
+  process.env.FARMSLOT_RECIPE_APP_ID = 'net.siteed.farmslot.development';
+  process.env.FARMSLOT_SLOT_ID = 'slot-test';
+  process.env.FARMSLOT_AGENT_DEVICE_SESSION = 'foreign-caller-override';
+  delete process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
+  try {
+    await mkdir(appRoot);
+    await writeFile(
+      recipePath,
+      JSON.stringify({
+        $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+        description: 'Verify runner exports exact agent-device session identity to command nodes.',
+        workflow: {
+          entry: 'print-session',
+          nodes: {
+            'print-session': {
+              action: 'command',
+              intent: 'Read exported session identity',
+              cmd: 'printf "%s" "$FARMSLOT_AGENT_DEVICE_SESSION"',
+              next: 'check',
+            },
+            check: {
+              action: 'assert_output',
+              intent: 'Verify session includes slot and runner pid',
+              source: 'print-session',
+              contains: `farmslot-slot-test-${process.pid}`,
+              next: 'done',
+            },
+            done: { action: 'end', status: 'pass' },
+          },
+        },
+      }),
+    );
+    const result = await runExpoRecipeDocument(recipePath, {
+      projectRoot: appRoot,
+      manifestPath,
+      artifactsDir: path.join(root, 'artifacts'),
+    });
+    assert.equal(result.status, 'pass');
+    assert.equal(process.env.FARMSLOT_AGENT_DEVICE_SESSION, 'foreign-caller-override');
+    assert.equal(process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR, undefined);
+
+    // Cross-process approval stability: an untrusted native recipe with a restricted command
+    // action produces the same approval digest across different OS processes (different
+    // PID-scoped FARMSLOT_AGENT_DEVICE_SESSION) while keeping FARMSLOT_AGENT_DEVICE_STATE_DIR pinned.
+    const savedTrustSource = process.env.FARMSLOT_RECIPE_SOURCE_TRUST;
+    const savedTrustKind = process.env.FARMSLOT_RECIPE_SOURCE_KIND;
+    const savedApproval = process.env.FARMSLOT_RECIPE_APPROVE_PLAN;
+    const untrustedRecipePath = path.join(root, 'untrusted-recipe.json');
+    await writeFile(
+      untrustedRecipePath,
+      JSON.stringify({
+        $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+        description: 'Verify cross-process approval for native command node.',
+        workflow: {
+          entry: 'print-session',
+          nodes: {
+            'print-session': {
+              action: 'command',
+              intent: 'Read exported session identity',
+              cmd: 'printf "%s" "$FARMSLOT_AGENT_DEVICE_SESSION"',
+              next: 'check',
+            },
+            check: {
+              action: 'assert_output',
+              intent: 'Verify session prefix matches slot',
+              source: 'print-session',
+              contains: 'farmslot-slot-test-',
+              next: 'done',
+            },
+            done: { action: 'end', status: 'pass' },
+          },
+        },
+      }),
+    );
+    const untrustedArtifacts = path.join(root, 'untrusted-artifacts');
+    process.env.FARMSLOT_RECIPE_SOURCE_TRUST = 'untrusted';
+    process.env.FARMSLOT_RECIPE_SOURCE_KIND = 'recipe-file';
+    delete process.env.FARMSLOT_RECIPE_APPROVE_PLAN;
+    try {
+      let planDigest = '';
+      await assert.rejects(
+        runExpoRecipeDocument(untrustedRecipePath, {
+          projectRoot: appRoot,
+          manifestPath,
+          artifactsDir: untrustedArtifacts,
+        }),
+        (error: unknown) => {
+          assert.ok(error instanceof RecipeTrustError);
+          assert.equal(error.code, 'RECIPE_TRUST_REQUIRED');
+          planDigest = error.failure.recipeDigest ?? '';
+          return true;
+        },
+      );
+      assert.match(planDigest, /^sha256:[a-f0-9]{64}$/u);
+      // Execute in a separate Node child process (a brand-new PID and therefore a brand-new
+      // FARMSLOT_AGENT_DEVICE_SESSION) with the approved planDigest from this parent process.
+      const { execFileSync } = await import('node:child_process');
+      const runnerModuleUrl = new URL('../src/runner.ts', import.meta.url).href;
+      const childOutput = execFileSync(
+        process.execPath,
+        [
+          '--import',
+          'tsx',
+          '-e',
+          `import { runExpoRecipeDocument } from ${JSON.stringify(runnerModuleUrl)};
+           const res = await runExpoRecipeDocument(${JSON.stringify(untrustedRecipePath)}, {
+             projectRoot: ${JSON.stringify(appRoot)},
+             manifestPath: ${JSON.stringify(manifestPath)},
+             artifactsDir: ${JSON.stringify(untrustedArtifacts)},
+           });
+           console.log(JSON.stringify({ status: res.status, pid: process.pid }));`,
+        ],
+        {
+          cwd: path.resolve(fileURLToPath(new URL('..', import.meta.url))),
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            FARMSLOT_RECIPE_SOURCE_TRUST: 'untrusted',
+            FARMSLOT_RECIPE_SOURCE_KIND: 'recipe-file',
+            FARMSLOT_RECIPE_APPROVE_PLAN: planDigest,
+          },
+        },
+      ).trim();
+      const parsedChild = JSON.parse(childOutput.split('\n').at(-1) ?? '{}') as {
+        status?: string;
+        pid?: number;
+      };
+      assert.equal(parsedChild.status, 'pass');
+      assert.notEqual(parsedChild.pid, process.pid);
+
+      // Changing only the device state directory (keeping artifactsDir identical to the
+      // approved plan) must invalidate the approval.
+      process.env.FARMSLOT_RECIPE_APPROVE_PLAN = planDigest;
+      process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR = path.join(root, 'other-state-dir');
+      await assert.rejects(
+        runExpoRecipeDocument(untrustedRecipePath, {
+          projectRoot: appRoot,
+          manifestPath,
+          artifactsDir: untrustedArtifacts,
+        }),
+        (error: unknown) =>
+          error instanceof RecipeTrustError && error.code === 'RECIPE_APPROVAL_MISMATCH',
+      );
+
+      // A relative FARMSLOT_AGENT_DEVICE_STATE_DIR must be resolved to an absolute path
+      // once in the runner so command nodes running from projectRoot see the same directory
+      // as the native transport and approval digest.
+      delete process.env.FARMSLOT_RECIPE_APPROVE_PLAN;
+      delete process.env.FARMSLOT_RECIPE_SOURCE_TRUST;
+      delete process.env.FARMSLOT_RECIPE_SOURCE_KIND;
+      const expectedAbsStateDir = path.join(root, 'relative-state-dir');
+      const relativeStateDir = path.relative(process.cwd(), expectedAbsStateDir);
+      const relativeRecipePath = path.join(root, 'relative-state-dir-recipe.json');
+      await writeFile(
+        relativeRecipePath,
+        JSON.stringify({
+          $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+          description: 'Verify relative FARMSLOT_AGENT_DEVICE_STATE_DIR is resolved before export.',
+          workflow: {
+            entry: 'print-state-dir',
+            nodes: {
+              'print-state-dir': {
+                action: 'command',
+                intent: 'Print exported state dir',
+                cmd: 'printf "STATE_DIR=%s:" "$FARMSLOT_AGENT_DEVICE_STATE_DIR"',
+                next: 'check-state-dir',
+              },
+              'check-state-dir': {
+                action: 'assert_output',
+                intent: 'Verify state dir is resolved absolute path',
+                source: 'print-state-dir',
+                contains: `STATE_DIR=${path.resolve(relativeStateDir)}:`,
+                next: 'done',
+              },
+              done: { action: 'end', status: 'pass' },
+            },
+          },
+        }),
+      );
+      process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR = relativeStateDir;
+      const relativeArtifacts = path.join(root, 'artifacts-relative');
+      const relativeResult = await runExpoRecipeDocument(relativeRecipePath, {
+        projectRoot: appRoot,
+        manifestPath,
+        artifactsDir: relativeArtifacts,
+      });
+      assert.equal(relativeResult.status, 'pass');
+    } finally {
+      if (savedTrustSource === undefined) delete process.env.FARMSLOT_RECIPE_SOURCE_TRUST;
+      else process.env.FARMSLOT_RECIPE_SOURCE_TRUST = savedTrustSource;
+      if (savedTrustKind === undefined) delete process.env.FARMSLOT_RECIPE_SOURCE_KIND;
+      else process.env.FARMSLOT_RECIPE_SOURCE_KIND = savedTrustKind;
+      if (savedApproval === undefined) delete process.env.FARMSLOT_RECIPE_APPROVE_PLAN;
+      else process.env.FARMSLOT_RECIPE_APPROVE_PLAN = savedApproval;
+    }
+  } finally {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     await rm(root, { recursive: true, force: true });
   }
 });

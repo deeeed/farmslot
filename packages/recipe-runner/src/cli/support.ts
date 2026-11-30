@@ -20,7 +20,7 @@ import {
   rootResolutionRef,
   validateRecipeDependencyParams,
 } from '../core/compose.js';
-import { recordedRecipeParams } from '../core/invocation.js';
+import { recordedRecipeParams, validateRecipeRedactedParamValues } from '../core/invocation.js';
 import { loadRecipeLibraries } from '../core/library.js';
 import { readFileWithinRoot } from '../core/path.js';
 import { RecipeResolutionError } from '../core/resolution-error.js';
@@ -238,6 +238,22 @@ export async function validateRecipeCliInput({
   if (isRecord(recipe)) {
     const paramsResult = validateRecipeParams(effectiveParams, recipe.paramsSchema);
     results.push(deferRuntimeParams ? withoutAbsentRootParams(paramsResult) : paramsResult);
+    // For authoring validation of the root recipe, run the real invocation redactor against
+    // effective defaults/supplied inputs so values like `api_key_index: -1`, undeclared keys
+    // inside open nested objects, or credential-bearing default URLs fail before execution.
+    if (!artifactDir && !artifactManifestPath) {
+      const redactedFindings = validateRecipeRedactedParamValues(
+        effectiveParams,
+        recipe.paramsSchema,
+      );
+      if (redactedFindings.length > 0) {
+        results.push({
+          status: 'invalid',
+          findings: redactedFindings,
+          summary: { errors: redactedFindings.length, warnings: 0 },
+        });
+      }
+    }
   }
   const resolvedRecipes: Record<string, unknown> = {};
   if (artifactRoot && isRecord(recipeResolution) && Array.isArray(recipeResolution.dependencies)) {
@@ -265,10 +281,12 @@ export async function validateRecipeCliInput({
       }
     }
   }
+  const authoringRoot = !artifactDir && !artifactManifestPath;
   const validationOptions = {
     externalRecipeIds,
     adapter,
-    lintIntent: !artifactDir && !artifactManifestPath,
+    lintIntent: authoringRoot,
+    lintRedactedParams: authoringRoot,
   };
   const actionManifest = actionManifestPath
     ? await readRecipeCliJsonFile(actionManifestPath, baseDir)

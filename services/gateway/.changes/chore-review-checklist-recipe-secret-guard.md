@@ -1,0 +1,1 @@
+- Update the pinned `fs-review-pr` checklist SHA-256 digest in review prompt golden fixtures.

@@ -51,7 +51,7 @@ VALIDATION_DEPTH: {{VALIDATION_DEPTH}}
   cd "{{REPO}}" || exit 1
   skill="{{RUNTIME_DIR}}/fs-review-pr.md"
   lane="fs-domain-$(basename "{{REVIEW_CHECKLIST}}" .md | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-')"
-  {{TASK_DIR}}/mark sub start "$lane" --step 7 --checklist {{REVIEW_CHECKLIST}} --from "$skill" --sha256 fee905382ef05b34540e5320bb133c63fc9b1254ccbbda22ee20710fc9a0b90d
+  {{TASK_DIR}}/mark sub start "$lane" --step 7 --checklist {{REVIEW_CHECKLIST}} --from "$skill" --sha256 f6b42feb9c29871006490ea9f50ffdd88898771cad4ff69cfb733a702f724ee4
   ```
   Answer its rows from source, the diff and recorded evidence only, ticking them with `{{TASK_DIR}}/mark sub <id> <rows>` (the id `sub start` printed; a resumed attempt whose unit already exists continues it, see `mark sub <id> status`), then `{{TASK_DIR}}/mark sub <id> complete --mark-last`, which ticks this step. Its tables go into the feedback's `## Domain review` section.
 - [ ] **8. Recipe and evidence audit** - read supplied artifact-contract results, `artifacts/recipe-coverage.md`, the attempt `artifacts/latest-valid-recipe-run.json` selects, and supplied screenshots for the claimed UI. Check each AC is proven by an assertion that would fail without the change. Mark missing proof unverified; do not run artifact checkers or recipes.

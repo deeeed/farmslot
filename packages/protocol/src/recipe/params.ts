@@ -12,6 +12,31 @@ import { hasRecipeTemplate, parseRecipeTemplate } from './template.js';
 
 const PARAM_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array']);
 const REFERENCE_SEGMENT_PATTERN = /^[A-Za-z0-9_-]+$/u;
+export const RECIPE_REDACTED_PARAM_KEY_PATTERN =
+  /(?:api[-_]?key|auth|credential|mnemonic|pass(?:word)?|private[-_]?key|secret|seed|srp|token|vault)/iu;
+export const RECIPE_PUBLIC_PARAM_KEY_PATTERN = /^(?:api_key_index|apiKeyIndex)$/u;
+
+export function isRedactedRecipeParamKey(key: string, propertySchema?: unknown): boolean {
+  if (!RECIPE_REDACTED_PARAM_KEY_PATTERN.test(key)) return false;
+  if (!RECIPE_PUBLIC_PARAM_KEY_PATTERN.test(key)) return true;
+  if (!isRecord(propertySchema) || propertySchema.type !== 'integer') return true;
+  const min =
+    typeof propertySchema.minimum === 'number' && Number.isFinite(propertySchema.minimum)
+      ? propertySchema.minimum
+      : 0;
+  const lowerBound = Math.max(0, Math.ceil(min));
+  if (lowerBound > Number.MAX_SAFE_INTEGER) return true;
+  if (
+    Array.isArray(propertySchema.enum) &&
+    !propertySchema.enum.some(
+      (entry) => typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= lowerBound,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 const OBJECT_SCHEMA_FIELDS = new Set(['type', 'additionalProperties', 'required', 'properties']);
 const PARAM_SCHEMA_FIELDS = new Set([
   'type',
@@ -30,7 +55,7 @@ const PARAM_SCHEMA_FIELDS = new Set([
 
 export function validateRecipeParamsSchema(
   schema: unknown,
-  options?: { requireClosedRoot?: boolean },
+  options?: { requireClosedRoot?: boolean; rejectRedactedParamKeys?: boolean },
 ): RecipeValidationResult {
   const ctx = createContext();
   validateObjectSchema(
@@ -40,6 +65,7 @@ export function validateRecipeParamsSchema(
     OBJECT_SCHEMA_FIELDS,
     true,
     options?.requireClosedRoot !== false,
+    options?.rejectRedactedParamKeys === true,
   );
   return finishResult(ctx);
 }
@@ -80,6 +106,7 @@ function validateObjectSchema(
   supportedFields: ReadonlySet<string> = OBJECT_SCHEMA_FIELDS,
   exactObjectType = true,
   strictObjectBoundary = false,
+  rejectRedactedParamKeys = false,
 ): void {
   if (!isRecord(schema)) {
     addFinding(ctx, 'error', 'recipe.invalid_params_schema', path, `${path} must be an object.`);
@@ -95,7 +122,14 @@ function validateObjectSchema(
       `${path}.type must be object.`,
     );
   }
-  validateObjectSchemaKeywords(ctx, schema, path, exactObjectType, strictObjectBoundary);
+  validateObjectSchemaKeywords(
+    ctx,
+    schema,
+    path,
+    exactObjectType,
+    strictObjectBoundary,
+    rejectRedactedParamKeys,
+  );
 }
 
 function validateObjectSchemaKeywords(
@@ -104,6 +138,7 @@ function validateObjectSchemaKeywords(
   path: string,
   requireAdditionalProperties = false,
   strictObjectBoundary = false,
+  rejectRedactedParamKeys = false,
 ): void {
   if (hasOwn(schema, 'additionalProperties') && typeof schema.additionalProperties !== 'boolean') {
     addFinding(
@@ -149,8 +184,21 @@ function validateObjectSchemaKeywords(
         `${path}.properties.${name}`,
         `${name} must contain only letters, numbers, underscores, or hyphens.`,
       );
+    } else if (rejectRedactedParamKeys && isRedactedRecipeParamKey(name, propertySchema)) {
+      addFinding(
+        ctx,
+        'error',
+        'recipe.redacted_param_name',
+        `${path}.properties.${name}`,
+        `Parameter "${name}" matches recipe invocation redaction rules and will fail artifact validation (recipe.invalid_invocation). Pass a non-secret fixture reference (for example, fixture_path) and read the secret at execution time.`,
+      );
     }
-    validatePropertySchema(ctx, propertySchema, `${path}.properties.${name}`);
+    validatePropertySchema(
+      ctx,
+      propertySchema,
+      `${path}.properties.${name}`,
+      rejectRedactedParamKeys,
+    );
   }
   if (hasOwn(schema, 'required') && !Array.isArray(schema.required)) {
     addFinding(
@@ -198,6 +246,7 @@ function validatePropertySchema(
   ctx: MutableValidationContext,
   schema: unknown,
   path: string,
+  rejectRedactedParamKeys = false,
 ): void {
   if (!isRecord(schema)) {
     addFinding(ctx, 'error', 'recipe.invalid_param_schema', path, `${path} must be an object.`);
@@ -343,9 +392,9 @@ function validatePropertySchema(
       `${path}.maxItems must be a non-negative integer for an array parameter.`,
     );
   }
-  validateObjectSchemaKeywords(ctx, schema, path);
+  validateObjectSchemaKeywords(ctx, schema, path, false, false, rejectRedactedParamKeys);
   if (hasOwn(schema, 'items')) {
-    validatePropertySchema(ctx, schema.items, `${path}.items`);
+    validatePropertySchema(ctx, schema.items, `${path}.items`, rejectRedactedParamKeys);
   } else if (schemaIncludesType(schema.type, 'array')) {
     addFinding(
       ctx,

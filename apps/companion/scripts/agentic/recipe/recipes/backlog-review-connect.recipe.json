@@ -1,16 +1,13 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "Connect the Companion to the backlog review proof gateway",
-  "description": "One-time setup for backlog-review-rounds. Run `node scripts/agentic/backlog-review-proof.mjs setup` first and pass its port and the token from temp/companion-backlog-review-proof/token. Adds a manual gateway profile through the connection screen; the saved profile persists in the app.",
+  "description": "One-time setup for backlog-review-rounds. Run `node scripts/agentic/backlog-review-proof.mjs setup` first and pass its port; the recipe reads the fixture token from temp/companion-backlog-review-proof/token at execution time. Adds a manual gateway profile through the connection screen; the saved profile persists in the app.",
   "paramsSchema": {
     "type": "object",
-    "required": ["gateway_port", "token"],
+    "required": ["gateway_port"],
     "properties": {
       "gateway_port": {
         "type": "integer"
-      },
-      "token": {
-        "type": "string"
       }
     },
     "additionalProperties": false
@@ -94,13 +91,32 @@
         "direction": "down",
         "pixels": 300,
         "intent": "Bring the focused credential field above the keyboard.",
+        "next": "wrong-url"
+      },
+      "wrong-url": {
+        "action": "ui.set_input",
+        "test_id": "companion-native-profile-url",
+        "value": "ws://127.0.0.1:1",
+        "intent": "Point the gateway form at a non-fixture address.",
+        "next": "refuse-wrong-url"
+      },
+      "refuse-wrong-url": {
+        "action": "command",
+        "cmd": "node scripts/agentic/backlog-review-proof.mjs verify-refuses-wrong-url --port {{params.gateway_port}}",
+        "intent": "Prove fill-token refuses a mismatched URL and leaves the field empty.",
+        "next": "restore-profile-url"
+      },
+      "restore-profile-url": {
+        "action": "ui.set_input",
+        "test_id": "companion-native-profile-url",
+        "value": "ws://127.0.0.1:{{params.gateway_port}}",
+        "intent": "Restore the private fixture gateway URL.",
         "next": "profile-secret"
       },
       "profile-secret": {
-        "action": "ui.set_input",
-        "test_id": "companion-native-profile-secret",
-        "value": "{{params.token}}",
-        "intent": "Enter the fixture gateway token.",
+        "action": "command",
+        "cmd": "node scripts/agentic/backlog-review-proof.mjs fill-token --port {{params.gateway_port}}",
+        "intent": "Verify the fixture port and fill the gateway credential field from disk.",
         "next": "reveal-save"
       },
       "reveal-save": {
@@ -117,10 +133,9 @@
         "next": "connected"
       },
       "connected": {
-        "action": "ui.wait_for",
-        "text_contains": ["connected"],
-        "timeout_ms": 30000,
-        "intent": "The Companion reports it is connected to the fixture gateway.",
+        "action": "command",
+        "cmd": "node scripts/agentic/backlog-review-proof.mjs verify-connected",
+        "intent": "Verify the Companion is authenticated and connected to the fixture gateway.",
         "next": "done"
       },
       "done": {

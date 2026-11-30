@@ -1,0 +1,1 @@
+- Pass `FARMSLOT_AGENT_DEVICE_SESSION` and `FARMSLOT_AGENT_DEVICE_STATE_DIR` through the recipe run environment (without mutating `process.env`) when running through the agent-device UI transport.

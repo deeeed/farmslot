@@ -23,6 +23,7 @@ import {
   resolveRecipeDependencies,
   resolveRecipeValue,
   validateRecipeDependencyParams,
+  validateRecipeRedactedParamValues,
 } from '@farmslot/recipe-runner';
 
 import { harnessAdapters } from './adapters.js';
@@ -131,13 +132,26 @@ export async function validateRecipeAdapterAware(
     });
     externalRecipeIds = new Set(libraryResolution.recipes.keys());
   }
-  const validationOptions = { externalRecipeIds, lintIntent };
-  const withManifest = validateRecipeWithManifest(recipe, manifest, validationOptions);
+  const dependencyValidationOptions = { externalRecipeIds, lintIntent };
+  const rootValidationOptions = {
+    ...dependencyValidationOptions,
+    lintRedactedParams: lintIntent,
+  };
+  const withManifest = validateRecipeWithManifest(recipe, manifest, rootValidationOptions);
+  const rootEffectiveParams = isRecord(recipe)
+    ? applyRecipeParamDefaults(params ?? {}, recipe.paramsSchema)
+    : undefined;
   const findings = [
     ...withManifest.findings,
+    ...(lintIntent && isRecord(recipe) && rootEffectiveParams
+      ? validateRecipeRedactedParamValues(rootEffectiveParams, recipe.paramsSchema)
+      : []),
     ...(withManifest.status === 'valid' && params
-      ? validateRecipeWithManifest(resolveStaticParams(recipe, params), manifest, validationOptions)
-          .findings
+      ? validateRecipeWithManifest(
+          resolveStaticParams(recipe, params),
+          manifest,
+          rootValidationOptions,
+        ).findings
       : []),
     ...validateActionInputs(recipe, adapter, params),
     ...validateCommandNodes(params ? resolveStaticParams(recipe, params) : recipe),
@@ -166,7 +180,8 @@ export async function validateRecipeAdapterAware(
       }
       for (const dependency of dependencies.recipes.values()) {
         findings.push(
-          ...validateRecipeWithManifest(dependency.document, manifest, validationOptions).findings,
+          ...validateRecipeWithManifest(dependency.document, manifest, dependencyValidationOptions)
+            .findings,
         );
       }
       const validateDependencyInstances = (
@@ -193,7 +208,7 @@ export async function validateRecipeAdapterAware(
             ...validateRecipeWithManifest(
               resolveStaticParams(dependency.document, childParams),
               manifest,
-              validationOptions,
+              dependencyValidationOptions,
             ).findings,
           );
           findings.push(...validateActionInputs(dependency.document, adapter, childParams));

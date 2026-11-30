@@ -112,6 +112,9 @@ export {
 } from './manifest.js';
 export {
   applyRecipeParamDefaults,
+  isRedactedRecipeParamKey,
+  RECIPE_PUBLIC_PARAM_KEY_PATTERN,
+  RECIPE_REDACTED_PARAM_KEY_PATTERN,
   validateRecipeParams,
   validateRecipeParamsSchema,
 } from './params.js';

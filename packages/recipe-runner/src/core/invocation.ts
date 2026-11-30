@@ -1,15 +1,17 @@
 import {
   digestRecipeDocument,
   isRecord,
+  RECIPE_PUBLIC_PARAM_KEY_PATTERN,
+  RECIPE_REDACTED_PARAM_KEY_PATTERN,
   type RecipeClaimDeclaration,
   type RecipeComparisonDependency,
+  type RecipeValidationFinding,
 } from '@farmslot/protocol';
 
 import type { RecipeRunSource } from './types.js';
 
-const SENSITIVE_KEY =
-  /(?:api[-_]?key|auth|credential|mnemonic|pass(?:word)?|private[-_]?key|secret|seed|srp|token|vault)/iu;
-const PUBLIC_KEY_INDEX = /^(?:api_key_index|apiKeyIndex)$/u;
+const SENSITIVE_KEY = RECIPE_REDACTED_PARAM_KEY_PATTERN;
+const PUBLIC_KEY_INDEX = RECIPE_PUBLIC_PARAM_KEY_PATTERN;
 
 export interface RecipeInvocationDocument extends RecipeRunSource {
   version: 1;
@@ -70,6 +72,56 @@ export function redactRecipeParams(
     return value;
   }
   return { params: visit(params, schema, '') as Record<string, unknown>, redactedPaths };
+}
+
+function sanitizeRedactedPointer(pointer: string, schema: unknown, value: unknown): string {
+  const segments = pointer.split('/').filter(Boolean);
+  let currentSchema: unknown = schema;
+  let currentValue: unknown = value;
+  const safeSegments: string[] = [];
+  for (const segment of segments) {
+    if (Array.isArray(currentValue) && /^\d+$/u.test(segment)) {
+      safeSegments.push(segment);
+      const index = Number(segment);
+      currentValue = currentValue[index];
+      currentSchema = isRecord(currentSchema) ? currentSchema.items : undefined;
+    } else if (
+      isRecord(currentValue) &&
+      isRecord(currentSchema) &&
+      isRecord(currentSchema.properties) &&
+      Object.hasOwn(currentSchema.properties, segment)
+    ) {
+      safeSegments.push(segment);
+      currentValue = currentValue[segment];
+      currentSchema = currentSchema.properties[segment];
+    } else {
+      safeSegments.push('<redacted-key>');
+      currentValue = isRecord(currentValue) ? currentValue[segment] : undefined;
+      currentSchema = undefined;
+    }
+  }
+  return safeSegments.length > 0 ? `/${safeSegments.join('/')}` : '/';
+}
+
+/**
+ * Authoring/preflight guard for root recipe inputs: flags effective parameter values that
+ * `redactRecipeParams` would redact into `recipe-invocation.json` and fail artifact validation.
+ */
+export function validateRecipeRedactedParamValues(
+  params: Record<string, unknown>,
+  schema: unknown,
+): RecipeValidationFinding[] {
+  const { redactedPaths } = redactRecipeParams(params, schema);
+  return redactedPaths.map((pointer) => {
+    const safePointer = sanitizeRedactedPointer(pointer, schema, params);
+    const safePath = safePointer === '/' ? 'params' : `params${safePointer.replaceAll('/', '.')}`;
+    return {
+      severity: 'error',
+      code: 'recipe.redacted_param_value',
+      path: safePath,
+      message: `Effective parameter at ${safePointer} would be redacted in recipe-invocation.json and fail artifact validation (recipe.invalid_invocation). Pass a non-secret fixture reference (for example, fixture_path) and read the secret at execution time.`,
+    };
+  });
 }
 
 export function createRecipeInvocation(

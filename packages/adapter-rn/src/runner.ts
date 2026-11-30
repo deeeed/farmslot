@@ -139,7 +139,7 @@ export async function runExpoRecipeDocument(
     : undefined;
   const adapters = withNodeEvents(
     [
-      ...createRedactingCoreAdapters(actions),
+      ...createRedactingCoreAdapters(actions, transport.runtimeCommandEnv),
       ...createStandardUiAdapters({
         actions,
         transport,
@@ -181,6 +181,7 @@ export async function runExpoRecipeDocument(
       ...(platform ? { adapter: platform } : {}),
       env: {
         FARMSLOT_RECIPE_ARTIFACTS_DIR: artifactsDir,
+        ...(transport.env ?? {}),
       },
       recordVideo: options.recordVideo,
       ...(options.recordingReason ? { recordingReason: options.recordingReason } : {}),
@@ -356,7 +357,11 @@ export function resolveExpoVideoRecorder(env: Record<string, string | undefined>
   return createCaptureHelperVideoRecorder();
 }
 
-type CloseableUiTransport = UiActionTransport & { close?(): Promise<void> };
+type CloseableUiTransport = UiActionTransport & {
+  close?(): Promise<void>;
+  env?: Record<string, string | undefined>;
+  runtimeCommandEnv?: Record<string, string>;
+};
 
 function createExpoUiTransport(options: ExpoRecipeRunOptions): CloseableUiTransport {
   if (options.dryRun === true) {
@@ -382,6 +387,8 @@ function createExpoUiTransport(options: ExpoRecipeRunOptions): CloseableUiTransp
     };
   }
   return {
+    env: native.env,
+    runtimeCommandEnv: native.runtimeCommandEnv,
     execute(action, node, context) {
       return isNativeUiAction(action)
         ? native.execute(action, node, context)
@@ -396,7 +403,12 @@ function createExpoUiTransport(options: ExpoRecipeRunOptions): CloseableUiTransp
   };
 }
 
-function resolveAgentDeviceTransport(): AgentDeviceUiTransport | undefined {
+function resolveAgentDeviceTransport():
+  | (AgentDeviceUiTransport & {
+      env: Record<string, string | undefined>;
+      runtimeCommandEnv: Record<string, string>;
+    })
+  | undefined {
   const platform = normalizeNativePlatform(process.env.PLATFORM);
   const device =
     platform === 'ios'
@@ -406,15 +418,32 @@ function resolveAgentDeviceTransport(): AgentDeviceUiTransport | undefined {
   if (!platform || !device || !app) return undefined;
   const slot = process.env.FARMSLOT_SLOT_ID ?? path.basename(process.env.RUNTIME_DIR ?? 'local');
   const deviceKey = device.replace(/[^a-zA-Z0-9._-]/gu, '-');
-  return createAgentDeviceUiTransport({
+  // Keep the runner-generated session name authoritative so existing Companion proofs
+  // looking up `farmslot-<slot>-<pid>` never diverge from the active runner session.
+  const session = `farmslot-${slot}-${process.pid}`.replace(/[^a-zA-Z0-9._-]/gu, '-');
+  const stateDir = path.resolve(
+    process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
+      path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey),
+  );
+  const transport = createAgentDeviceUiTransport({
     platform,
     device,
     app,
-    session: `farmslot-${slot}-${process.pid}`.replace(/[^a-zA-Z0-9._-]/gu, '-'),
-    stateDir:
-      process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
-      path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey),
+    session,
+    stateDir,
   });
+  return {
+    ...transport,
+    // Keep stateDir bound to exact-plan approval while clearing any caller-supplied session
+    // override from the plan; the PID-scoped runner session is injected only into command nodes.
+    env: {
+      FARMSLOT_AGENT_DEVICE_SESSION: undefined,
+      FARMSLOT_AGENT_DEVICE_STATE_DIR: stateDir,
+    },
+    runtimeCommandEnv: {
+      FARMSLOT_AGENT_DEVICE_SESSION: session,
+    },
+  };
 }
 
 function normalizeNativePlatform(value: string | undefined): 'ios' | 'android' | undefined {

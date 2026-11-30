@@ -91,7 +91,7 @@ Review here, while a finding is cheap to fix; steps 12-17 then validate and prov
   ```bash
   cd {{REPO}}
   {{TASK_DIR}}/mark sub start fs-review --step 11 --from .agents/skills/fs-review-pr/SKILL.md
-  {{TASK_DIR}}/mark sub fs-review 1-12   # rows as you finish them: n or 2,4-6
+  {{TASK_DIR}}/mark sub fs-review <rows>  # mark the rows listed in the registered child (n or 2,4-6)
   {{TASK_DIR}}/mark sub fs-review complete --mark-last --report artifacts/review.md
   ```
   `complete --mark-last` ticks the last row and this step; `mark 11` alone is refused until the child is registered, and completion requires its settled signal and `artifacts/review.md`. Fix every BLOCKER first.
