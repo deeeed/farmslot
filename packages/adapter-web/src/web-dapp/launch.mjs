@@ -541,9 +541,9 @@ export async function launchWebDappBrowser(
   // --account is an account name or address; the browser runs under its name.
   // Without one, keep the browser's current account (else the fixture's first).
   // Only a live browser's record names the current account; a stale record does not.
-  const recorded = args.account ? null : readStateFile(stateFile);
-  const current =
-    recorded && ownsProcess('browser', recorded.browserPid, runtime) ? recorded.account : undefined;
+  const recorded = readStateFile(stateFile);
+  const browserLive = Boolean(recorded) && ownsProcess('browser', recorded.browserPid, runtime);
+  const current = !args.account && browserLive ? recorded.account : undefined;
   // The current account by its recorded name when that name still holds its address (aliases share one).
   const sameAccount = (candidate) =>
     candidate.name === current?.name &&
@@ -558,9 +558,9 @@ export async function launchWebDappBrowser(
     index: selected.index,
   };
 
-  const previous = readStateFile(stateFile);
+  const previous = recorded;
   const reusable =
-    previous &&
+    browserLive &&
     !args['fresh-profile'] &&
     previous.signer === signer &&
     previous.cdpPort === cdpPort &&
@@ -571,7 +571,6 @@ export async function launchWebDappBrowser(
     Boolean(previous.browser?.outerSeatbelt) === blindBrowser.direct &&
     (previous.network ?? 'testnet') === network &&
     previous.networkEnforcement?.fingerprint === enforcementFingerprint &&
-    ownsProcess('browser', previous.browserPid, runtime) &&
     ownsProcess('wallet-host', previous.hostPid, runtime);
   if (
     reusable &&
@@ -644,7 +643,7 @@ export async function launchWebDappBrowser(
         target,
         runtime,
         profile,
-        account: account.name,
+        account: account.address,
         fixture,
         env,
         freshProfile,
