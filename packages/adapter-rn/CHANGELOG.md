@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-rn` (published as `@farmslot/expo-reci
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.31.40 - 2026-11-30
+
+- Depend on `@farmslot/agent-runtime` 0.51.7, so consumers resolve one copy of `@farmslot/protocol` and `@farmslot/recipe-runner`.
+
 ## 0.31.39 - 2026-11-30
 
 - Scroll `ui.capture_surface` with a timed pan instead of a timed swipe. agent-device 0.21.39 rejects a swipe duration, so every scrolling Mobile capture failed with `swipe does not accept durationMs`.
