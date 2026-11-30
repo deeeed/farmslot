@@ -20,12 +20,21 @@ interface AuthPasswordOptions {
   port?: string;
 }
 
+/** `farmslot auth password` always edits the local credential store and must reject remote target flags. */
+export function assertLocalAuthPasswordTarget(globals: { gateway?: string; url?: string }): void {
+  if (globals.gateway || globals.url) {
+    throw new Error(
+      '`farmslot auth password` only updates the local credential store (FARMSLOT_HOME) and does not accept --gateway or --url. Run it on the gateway host without remote target flags.',
+    );
+  }
+}
+
 /** `farmslot auth password`: owner password sign-in, and the first activation of a fresh home. */
 export function registerAuthPasswordCommand(auth: Command): void {
   auth
     .command('password')
     .description(
-      'Set or clear the sign-in password of a person; on a fresh home, activate sign-in for its owner',
+      'Set or clear a person sign-in password in the local credential store (local-only; on a fresh home, activates sign-in for its owner)',
     )
     .option('--principal <principal-id>', 'person to change; defaults to the sole admin person')
     .option('--clear', 'remove password sign-in; pairing and issued credentials keep working')
@@ -36,8 +45,10 @@ export function registerAuthPasswordCommand(auth: Command): void {
       String(DEFAULT_GATEWAY_PORT),
     )
     .action(async (opts: AuthPasswordOptions, cmd: Command) => {
-      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
+      const globals = cmd.optsWithGlobals() as { json?: boolean; gateway?: string; url?: string };
+      const output = new OutputContext(globals.json ?? false);
       try {
+        assertLocalAuthPasswordTarget(globals);
         const runtime = new CredentialStoreRuntime();
         const activated = runtime.isActivated();
         // Only the durable setup record, never a missing profile, marks setup as unfinished.

@@ -157,6 +157,23 @@ export function assertPasswordSessionIdentity(snapshot, expectedPort, expectedPr
   };
 }
 
+export function assertPasswordSessionBaselineReady(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object' || snapshot.initialized !== true) {
+    throw new Error('Companion connection store has not finished restoring saved sessions yet.');
+  }
+  return {
+    initialized: true,
+    priorSessionId:
+      typeof snapshot.priorSessionId === 'string' && snapshot.priorSessionId
+        ? snapshot.priorSessionId
+        : null,
+    priorGatewayUrl:
+      typeof snapshot.priorGatewayUrl === 'string' && snapshot.priorGatewayUrl
+        ? snapshot.priorGatewayUrl
+        : null,
+  };
+}
+
 export function assertPasswordSessionCreated(
   snapshot,
   expectedPort,
@@ -294,7 +311,7 @@ function parseCliArgs(argv) {
     else if (argv[i] === '--timeout-ms') timeoutMs = Number(argv[++i]);
   }
   if (mode === 'baseline' && statePath) {
-    return { mode, statePath };
+    return { mode, statePath, timeoutMs };
   }
   if (mode === 'fill-secret' && fixturePath) {
     return { mode, fixturePath, testId };
@@ -311,7 +328,17 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(imp
 if (isMain) {
   const args = parseCliArgs(process.argv.slice(2));
   if (args.mode === 'baseline') {
-    const baseline = readProbeSnapshot('password-session-prior.js');
+    if (process.env.METRO_PORT) {
+      await waitForSimulatorRecipeBridge({
+        platform: process.env.PLATFORM || 'ios',
+        simulator: process.env.IOS_SIMULATOR,
+      });
+    }
+    const baseline = await waitForPasswordSessionSnapshot(
+      () => readProbeSnapshot('password-session-prior.js'),
+      assertPasswordSessionBaselineReady,
+      { timeoutMs: args.timeoutMs ?? 30_000 },
+    );
     mkdirSync(dirname(args.statePath), { recursive: true });
     writeFileSync(args.statePath, `${JSON.stringify(baseline, null, 2)}\n`, 'utf8');
     console.log(JSON.stringify({ baseline }));

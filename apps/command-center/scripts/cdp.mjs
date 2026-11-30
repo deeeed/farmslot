@@ -26,10 +26,11 @@
 //   node scripts/cdp.mjs idle-reads <hash> <ms> <methodsJson> Count outgoing reads in a settled page.
 //
 // Env:
-//   FARMSLOT_CDP_PORT   CDP port (default 9323).
-//   FARMSLOT_CDP_HOST   CDP address (default 127.0.0.1); must match debug-chrome.sh.
-//   FARMSLOT_UI_URL     Command Center URL used by `goto` for hash targets (default from .env.ports VITE_PORT, else 5174).
-//   FARMSLOT_GATEWAY    Gateway WS url (default ws://localhost:7777).
+//   FARMSLOT_CDP_PORT       CDP port (default 9323).
+//   FARMSLOT_CDP_HOST       CDP address (default 127.0.0.1); must match debug-chrome.sh.
+//   FARMSLOT_UI_URL         Command Center URL used by `goto` for hash targets (default from .env.ports VITE_PORT, else 5174).
+//   FARMSLOT_DESKTOP_ORIGIN Explicit trusted Electron desktop UI origin (required when driving Farmslot Desktop).
+//   FARMSLOT_GATEWAY        Gateway WS url (default ws://localhost:7777).
 //   FARMSLOT_GATEWAY_PROFILE names an explicit automation/test profile in FARMSLOT_HOME.
 //
 // Exit codes: 0 on success, 1 on usage error, 2 on runtime error (no tab / WS failure).
@@ -210,6 +211,12 @@ function connect(wsUrl, onEvent) {
     const ws = new WebSocket(wsUrl);
     const pending = new Map();
     let id = 0;
+    let opened = false;
+    let closed = false;
+    const rejectAllPending = (err) => {
+      for (const { reject: rj } of pending.values()) rj(err);
+      pending.clear();
+    };
     ws.on('message', (buf) => {
       const msg = JSON.parse(buf);
       if (msg.id && pending.has(msg.id)) {
@@ -220,10 +227,24 @@ function connect(wsUrl, onEvent) {
         onEvent(msg);
       }
     });
-    ws.on('error', reject);
-    ws.once('open', () =>
+    ws.on('error', (err) => {
+      if (!opened) {
+        reject(err);
+      } else {
+        rejectAllPending(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+    ws.on('close', () => {
+      closed = true;
+      rejectAllPending(new Error('CDP WebSocket closed before response'));
+    });
+    ws.once('open', () => {
+      opened = true;
       resolve({
         call(method, params = {}) {
+          if (closed || ws.readyState !== WebSocket.OPEN) {
+            return Promise.reject(new Error('CDP WebSocket is not connected'));
+          }
           return new Promise((res, rej) => {
             const i = ++id;
             pending.set(i, { resolve: res, reject: rej });
@@ -231,11 +252,22 @@ function connect(wsUrl, onEvent) {
           });
         },
         close() {
+          if (closed) return;
+          closed = true;
           ws.close();
         },
-      }),
-    );
+      });
+    });
   });
+}
+
+export async function withCdpConnection(connectFn, wsUrl, work, onEvent) {
+  const connection = await connectFn(wsUrl, onEvent);
+  try {
+    return await work(connection);
+  } finally {
+    connection.close();
+  }
 }
 
 function sleep(ms) {
@@ -277,12 +309,12 @@ async function navigateTab(target, forceNew = false) {
   } else {
     tab = await createTab(url);
   }
-  const { call, close } = await connect(tab.webSocketDebuggerUrl);
-  await call('Page.enable');
-  await call('Runtime.enable');
-  await call('Page.navigate', { url });
-  await waitForNavigatedRoute(call, url);
-  close();
+  await withCdpConnection(connect, tab.webSocketDebuggerUrl, async ({ call }) => {
+    await call('Page.enable');
+    await call('Runtime.enable');
+    await call('Page.navigate', { url });
+    await waitForNavigatedRoute(call, url);
+  });
   return { id: tab.id, url, reused };
 }
 
@@ -298,20 +330,25 @@ async function navigateTab(target, forceNew = false) {
 async function focusTab(hash) {
   const tab = await findTab(hash);
   if (!tab) die(`no CDP tab matching hash=${hash || '(any)'}`, 2);
-  const { call, close } = await connect(tab.webSocketDebuggerUrl);
-  await call('Page.enable');
-  await call('Page.bringToFront');
-  const deadline = Date.now() + 5000;
-  let visibility;
-  do {
-    visibility = await call('Runtime.evaluate', {
-      expression: 'document.visibilityState',
-      returnByValue: true,
-    });
-    if (visibility.result?.value === 'visible') break;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  } while (Date.now() < deadline);
-  close();
+  const visibility = await withCdpConnection(
+    connect,
+    tab.webSocketDebuggerUrl,
+    async ({ call }) => {
+      await call('Page.enable');
+      await call('Page.bringToFront');
+      const deadline = Date.now() + 5000;
+      let state;
+      do {
+        state = await call('Runtime.evaluate', {
+          expression: 'document.visibilityState',
+          returnByValue: true,
+        });
+        if (state.result?.value === 'visible') break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      } while (Date.now() < deadline);
+      return state;
+    },
+  );
   if (visibility.result?.value !== 'visible') die('The selected tab did not become visible', 2);
   const origin = new URL(tab.url).origin;
   // `about:blank` and similar yield the literal string "null", which would make
@@ -320,12 +357,12 @@ async function focusTab(hash) {
   const versionRes = await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/version`);
   if (!versionRes.ok) die(`CDP not reachable on :${CDP_PORT}`, 2);
   const { webSocketDebuggerUrl } = await versionRes.json();
-  const browser = await connect(webSocketDebuggerUrl);
-  await browser.call('Browser.grantPermissions', {
-    origin,
-    permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+  await withCdpConnection(connect, webSocketDebuggerUrl, async (browser) => {
+    await browser.call('Browser.grantPermissions', {
+      origin,
+      permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+    });
   });
-  browser.close();
   return {
     id: tab.id,
     url: tab.url,
@@ -338,36 +375,37 @@ async function focusTab(hash) {
 async function evalInTab(hash, expr) {
   const tab = await findTab(hash);
   if (!tab) die(`no CDP tab matching hash=${hash || '(any)'}`, 2);
-  const { call, close } = await connect(tab.webSocketDebuggerUrl);
-  await call('Runtime.enable');
-  // Always try the implicit-return expression form first so bare snippets
-  // like `document.title` return their value. Fall back to the body form
-  // only on a SyntaxError (statements, multi-line blocks, explicit `return`).
-  // This avoids regex heuristics that false-positive on `;` or `return`
-  // inside string literals — the parser is authoritative.
-  const trimmed = expr.trim();
-  const exprForm = `(async () => (${trimmed}))()`;
-  const stmtForm = `(async () => { ${trimmed} })()`;
-  let r = await call('Runtime.evaluate', {
-    expression: exprForm,
-    awaitPromise: true,
-    returnByValue: true,
-  });
-  // Chrome splits the diagnostic across fields: `text` is usually "Uncaught"
-  // and `exception.description` carries the actual "SyntaxError: ..." line.
-  // Match on either so the fallback fires for any parse failure.
-  const exceptionText = [
-    r.exceptionDetails?.text ?? '',
-    r.exceptionDetails?.exception?.description ?? '',
-  ].join(' ');
-  if (r.exceptionDetails && /SyntaxError/.test(exceptionText)) {
-    r = await call('Runtime.evaluate', {
-      expression: stmtForm,
+  const r = await withCdpConnection(connect, tab.webSocketDebuggerUrl, async ({ call }) => {
+    await call('Runtime.enable');
+    // Always try the implicit-return expression form first so bare snippets
+    // like `document.title` return their value. Fall back to the body form
+    // only on a SyntaxError (statements, multi-line blocks, explicit `return`).
+    // This avoids regex heuristics that false-positive on `;` or `return`
+    // inside string literals — the parser is authoritative.
+    const trimmed = expr.trim();
+    const exprForm = `(async () => (${trimmed}))()`;
+    const stmtForm = `(async () => { ${trimmed} })()`;
+    let evaluated = await call('Runtime.evaluate', {
+      expression: exprForm,
       awaitPromise: true,
       returnByValue: true,
     });
-  }
-  close();
+    // Chrome splits the diagnostic across fields: `text` is usually "Uncaught"
+    // and `exception.description` carries the actual "SyntaxError: ..." line.
+    // Match on either so the fallback fires for any parse failure.
+    const exceptionText = [
+      evaluated.exceptionDetails?.text ?? '',
+      evaluated.exceptionDetails?.exception?.description ?? '',
+    ].join(' ');
+    if (evaluated.exceptionDetails && /SyntaxError/.test(exceptionText)) {
+      evaluated = await call('Runtime.evaluate', {
+        expression: stmtForm,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+    }
+    return evaluated;
+  });
   if (r.exceptionDetails)
     die(
       `eval threw: ${r.exceptionDetails.text}\n${r.exceptionDetails.exception?.description ?? ''}`,
@@ -802,14 +840,29 @@ export function assertCommandCenterOriginMatches(
       /* ignore malformed gateway URL */
     }
   }
-  const isDesktopLoopback =
-    options.isDesktop === true &&
-    actual.protocol === 'http:' &&
-    (actual.hostname === '127.0.0.1' || actual.hostname === 'localhost');
-  if (!allowedOrigins.has(actual.origin) && !isDesktopLoopback) {
+  if (options.expectedDesktopOrigin) {
+    let desktopOrigin;
+    try {
+      desktopOrigin = new URL(options.expectedDesktopOrigin);
+    } catch {
+      throw new Error(
+        `Configured FARMSLOT_DESKTOP_ORIGIN (${options.expectedDesktopOrigin}) is not a valid URL.`,
+      );
+    }
+    if (desktopOrigin.protocol !== 'http:' && desktopOrigin.protocol !== 'https:') {
+      throw new Error(
+        `Configured FARMSLOT_DESKTOP_ORIGIN (${options.expectedDesktopOrigin}) must use http: or https:.`,
+      );
+    }
+    allowedOrigins.add(desktopOrigin.origin);
+  }
+  if (!allowedOrigins.has(actual.origin)) {
     const allowedList = [...allowedOrigins].join(', ') || 'none';
+    const desktopHint = !options.expectedDesktopOrigin
+      ? ' For Farmslot Desktop, set FARMSLOT_DESKTOP_ORIGIN to the trusted desktop UI origin.'
+      : '';
     throw new Error(
-      `Pinned tab origin (${actual.origin}) does not match expected Command Center origin (${allowedList}).`,
+      `Pinned tab origin (${actual.origin}) does not match expected Command Center origin (${allowedList}).${desktopHint}`,
     );
   }
 }
@@ -844,6 +897,10 @@ async function verifyPinnedTabGatewayUrl(tabTarget, expectedGatewayUrl, expected
   if (!tab?.url) {
     throw new Error(`Pinned CDP tab ${tabTarget} is no longer available.`);
   }
+  const expectedDesktopOrigin = process.env.FARMSLOT_DESKTOP_ORIGIN;
+  assertCommandCenterOriginMatches(tab.url, UI_URL, expectedGatewayUrl, {
+    expectedDesktopOrigin,
+  });
   const info = await evalInTab(
     tabTarget,
     `const inputUrl = document.querySelector('#gateway-url')?.value?.trim();
@@ -864,9 +921,6 @@ async function verifyPinnedTabGatewayUrl(tabTarget, expectedGatewayUrl, expected
        gatewayUrl: inputUrl || desktopUrl || appUrl || storedUrl,
      };`,
   );
-  assertCommandCenterOriginMatches(tab.url, UI_URL, expectedGatewayUrl, {
-    isDesktop: info?.isDesktop === true,
-  });
   const tabOrigin = new URL(tab.url).origin;
   if (!info || info.pageOrigin !== tabOrigin) {
     throw new Error(
@@ -915,6 +969,9 @@ async function loginInTab(hash, username, credential) {
   // to another open Command Center tab sharing the same #doctor hash.
   const initialTab = await findTab(hash);
   if (!initialTab) die(`no tab matching "${hash}" on :${CDP_PORT}`, 2);
+  assertCommandCenterOriginMatches(initialTab.url, UI_URL, GATEWAY_URL, {
+    expectedDesktopOrigin: process.env.FARMSLOT_DESKTOP_ORIGIN,
+  });
   const tabTarget = `@${initialTab.id}`;
   const formInfo = await evalInTab(
     tabTarget,
@@ -928,9 +985,6 @@ async function loginInTab(hash, username, credential) {
          : 'browser';
      return { form, isDesktop: Boolean(window.farmslotDesktop) };`,
   );
-  assertCommandCenterOriginMatches(initialTab.url, UI_URL, GATEWAY_URL, {
-    isDesktop: formInfo?.isDesktop === true,
-  });
   const form = formInfo?.form ?? 'browser';
   let beforeSessionId = null;
   if (form === 'onboarding') {

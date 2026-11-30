@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  assertPasswordSessionBaselineReady,
   assertPasswordSessionCreated,
   assertPasswordSessionIdentity,
   assertPasswordSessionIdentityMatch,
@@ -258,6 +259,70 @@ test('password-sign-in recipe uses only non-secret fixture reference params and 
   assert.match(probeSource, /storageRedactionVerified/);
   assert.match(probeSource, /containsDecodedSecret/);
   assert.match(probeSource, /isStrictPersonSessionRecord/);
+
+  const priorProbeSource = readFileSync(
+    new URL('./probes/password-session-prior.js', import.meta.url),
+    'utf8',
+  );
+  assert.match(priorProbeSource, /connection\.initializing/);
+  assert.match(priorProbeSource, /!connection\.client/);
+  assert.match(priorProbeSource, /initialized:\s*true/);
+});
+
+test('baseline recording waits for restored sessions before capturing priorSessionId', async () => {
+  let attempts = 0;
+  let clock = 0;
+  const restoredId = '8'.repeat(32);
+  const baseline = await waitForPasswordSessionSnapshot(
+    async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error(
+          'Companion connection store has not finished restoring saved sessions yet.',
+        );
+      }
+      if (attempts === 2) {
+        return { initialized: false, priorSessionId: null, priorGatewayUrl: null };
+      }
+      return {
+        initialized: true,
+        priorSessionId: restoredId,
+        priorGatewayUrl: 'ws://127.0.0.1:7890/ws',
+      };
+    },
+    assertPasswordSessionBaselineReady,
+    {
+      timeoutMs: 2_000,
+      intervalMs: 100,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    },
+  );
+  assert.equal(attempts, 3);
+  assert.deepEqual(baseline, {
+    initialized: true,
+    priorSessionId: restoredId,
+    priorGatewayUrl: 'ws://127.0.0.1:7890/ws',
+  });
+  // Reusing that restored baseline session during capture must be rejected.
+  assert.throws(
+    () =>
+      assertPasswordSessionCreated(
+        {
+          gatewayUrl: 'ws://127.0.0.1:7890/ws',
+          principalId: 'owner',
+          sessionId: restoredId,
+          activeOnGateway: true,
+          ...cleanStorageFlags,
+        },
+        7890,
+        'owner',
+        baseline.priorSessionId,
+      ),
+    /did not create a new device session/,
+  );
 });
 
 test('decoded storage inspection catches JSON-escaped quotes/backslashes and unexpected SecureStore keys', () => {

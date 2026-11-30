@@ -277,8 +277,11 @@ test('Expo config disables Android OkHttp WebSocket redirects so wss:// cannot d
     'package net.siteed.farmslot',
     '',
     'import android.app.Application',
+    'import com.facebook.react.PackageList',
     '',
     'class MainApplication : Application() {',
+    '  val packages = PackageList(this).packages.apply {',
+    '  }',
     '  override fun onCreate() {',
     '    super.onCreate()',
     '  }',
@@ -290,6 +293,9 @@ test('Expo config disables Android OkHttp WebSocket redirects so wss:// cannot d
   assert.match(patched, /WebSocketModule\.setCustomClientBuilder/);
   assert.match(patched, /builder\.followRedirects\(false\)/);
   assert.match(patched, /builder\.followSslRedirects\(false\)/);
+  assert.match(patched, /FarmslotWebSocketSecurity\.redirectsDisabled = true/);
+  assert.match(patched, /add\(FarmslotWebSocketSecurityPackage\(\)\)/);
+  assert.match(patched, /class FarmslotWebSocketSecurityModule/);
   // Applying twice must be idempotent.
   assert.equal(noWebSocketRedirects.applyNoWebSocketRedirects(patched, 'kt'), patched);
 });

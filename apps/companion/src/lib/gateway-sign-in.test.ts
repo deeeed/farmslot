@@ -412,7 +412,7 @@ test('sign-in field: Companion rejects parser-disagreement URLs and opens the ex
   assert.equal(sockets[1]!.url, 'ws://[::ffff:127.0.0.1]:7800/ws');
 });
 
-test('sign-in field: Android password sign-in requires a native binary with redirect protection', async (t) => {
+test('sign-in field: Android password sign-in requires the compiled native redirect-protection capability', async (t) => {
   const sockets = installSocket(t);
   FakeSocket.reply = (socket, frame) => {
     if (frame.method === 'auth.session.exchange') socket.respond(frame.id, true, grant);
@@ -420,37 +420,35 @@ test('sign-in field: Android password sign-in requires a native binary with redi
     else socket.respond(frame.id, true, {});
   };
 
-  // Pre-fix Android 0.12.0 binary or missing runtimeVersion fails closed before opening a socket.
-  for (const legacyRuntime of ['0.12.0', '0.11.9', null, undefined]) {
+  // Pre-fix Android binary (native capability absent or false) fails closed before opening a socket,
+  // regardless of JS config or runtimeVersion strings.
+  for (const capability of [false, undefined]) {
     await assert.rejects(
       signIn.exchangeCompanionSignIn(
         'wss://gateway.example/ws',
         { password: 'my long password' },
-        { platformOs: 'android', nativeRuntimeVersion: legacyRuntime },
+        { platformOs: 'android', nativeWebSocketRedirectsDisabled: capability },
       ),
       (error: unknown) => (error as { code?: string }).code === 'AUTH_TRANSPORT_INSECURE',
     );
   }
   assert.equal(sockets.length, 0);
 
-  // Pairing codes remain usable on older Android builds; passwords succeed once rebuilt with 0.12.0-native.1 or newer.
+  // Pairing codes remain usable on older Android builds; passwords succeed only when the native
+  // FarmslotWebSocketSecurity module reports redirectsDisabled === true.
   await signIn.exchangeCompanionSignIn(
     'wss://gateway.example/ws',
     { code: 'C'.repeat(32) },
-    { platformOs: 'android', nativeRuntimeVersion: '0.12.0' },
+    { platformOs: 'android', nativeWebSocketRedirectsDisabled: false },
   );
   assert.equal(sockets.length, 1);
 
   await signIn.exchangeCompanionSignIn(
     'wss://gateway.example/ws',
     { password: 'my long password' },
-    { platformOs: 'android', nativeRuntimeVersion: '0.12.0-native.1' },
+    { platformOs: 'android', nativeWebSocketRedirectsDisabled: true },
   );
   assert.equal(sockets.length, 2);
-
-  assert.equal(signIn.hasAndroidNoWebSocketRedirectsRuntime('0.13.0'), true);
-  assert.equal(signIn.hasAndroidNoWebSocketRedirectsRuntime('0.12.1'), true);
-  assert.equal(signIn.hasAndroidNoWebSocketRedirectsRuntime('0.12.0'), false);
 });
 
 test('sign-in field: Companion revokes a just-minted grant when follow-up auth.connect verification fails', async (t) => {

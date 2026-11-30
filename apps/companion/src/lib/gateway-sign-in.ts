@@ -115,37 +115,17 @@ function withSignInSocket<T>(
 
 export interface CompanionNativeRuntime {
   platformOs?: string;
-  nativeRuntimeVersion?: string | null;
+  /** Compiled-in native Android capability exposed by FarmslotWebSocketSecurityModule. */
+  nativeWebSocketRedirectsDisabled?: boolean;
 }
 
-/**
- * Returns whether an Android binary's native runtimeVersion includes the withNoWebSocketRedirects
- * OkHttp protection (introduced in 0.12.0-native.1 and carried forward by every version > 0.12.0).
- */
-export function hasAndroidNoWebSocketRedirectsRuntime(
-  runtimeVersion: string | null | undefined,
-): boolean {
-  if (!runtimeVersion) return false;
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-native\.(\d+))?$/u.exec(runtimeVersion.trim());
-  if (!match) return false;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-  const nativeRev = match[4] ? Number(match[4]) : 0;
-  if (major > 0) return true;
-  if (minor > 12) return true;
-  if (minor < 12) return false;
-  if (patch > 0) return true;
-  return nativeRev >= 1;
-}
-
-/** Fails closed on Android binaries built before native WebSocket redirect protection existed. */
+/** Fails closed on Android binaries built without native OkHttp WebSocket redirect protection. */
 export function assertAndroidPasswordSignInSupported(runtime: CompanionNativeRuntime): void {
   if (runtime.platformOs !== 'android') return;
-  if (!hasAndroidNoWebSocketRedirectsRuntime(runtime.nativeRuntimeVersion)) {
+  if (runtime.nativeWebSocketRedirectsDisabled !== true) {
     throw Object.assign(
       new Error(
-        'Update the Farmslot Android app before signing in with a password. Use a pairing code or token on this build.',
+        'Update or rebuild the Farmslot Android app before signing in with a password. Use a pairing code or token on this build.',
       ),
       { code: PASSWORD_TRANSPORT_INSECURE },
     );
@@ -154,20 +134,27 @@ export function assertAndroidPasswordSignInSupported(runtime: CompanionNativeRun
 
 async function readCompanionNativeRuntime(): Promise<CompanionNativeRuntime> {
   let platformOs: string | undefined;
+  let nativeWebSocketRedirectsDisabled = false;
   try {
-    const rn = (await import('react-native')) as { Platform?: { OS?: string } };
+    const rn = (await import('react-native')) as {
+      Platform?: { OS?: string };
+      NativeModules?: {
+        FarmslotWebSocketSecurity?: {
+          redirectsDisabled?: boolean;
+          getConstants?: () => { redirectsDisabled?: boolean };
+        };
+      };
+    };
     platformOs = rn.Platform?.OS;
+    if (platformOs !== 'android') return { platformOs };
+    const securityModule = rn.NativeModules?.FarmslotWebSocketSecurity;
+    nativeWebSocketRedirectsDisabled =
+      securityModule?.redirectsDisabled === true ||
+      securityModule?.getConstants?.()?.redirectsDisabled === true;
+    return { platformOs, nativeWebSocketRedirectsDisabled };
   } catch {
     // Pure Node unit tests without react-native do not run on Android.
     return {};
-  }
-  if (platformOs !== 'android') return { platformOs };
-  try {
-    const updates = (await import('expo-updates')) as { runtimeVersion?: string | null };
-    return { platformOs, nativeRuntimeVersion: updates.runtimeVersion ?? null };
-  } catch {
-    // Fail closed on Android if native runtime metadata cannot be verified.
-    return { platformOs, nativeRuntimeVersion: null };
   }
 }
 

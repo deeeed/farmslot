@@ -308,12 +308,12 @@ export async function ensureLocalCredential(
       'A verified local profile is required. Add the local gateway profile and log in with a person pairing code or `farmslot login --password`; for offline recovery, stop every gateway and use `farmslot credential issue --offline`.',
     );
   }
-  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+  if (!process.stdin.isTTY || (!process.stderr.isTTY && !process.stdout.isTTY)) {
     throw new Error(
       'Sign-in setup requires a terminal, or stop every gateway and run `farmslot auth password --password-stdin`.',
     );
   }
-  process.stdout.write(
+  process.stderr.write(
     'Set the password you will use to sign in to Command Center and Companion.\n',
   );
   const password = await readOwnerPassword();
@@ -518,9 +518,12 @@ export async function bootstrapLocalOwner(
         principalId,
       );
     }
-    writer.setPersonPassword(principalId, password);
+    const passwordRecord = writer.setPersonPassword(principalId, password);
     const credential =
-      verifiedLocalProfile(runtime, marker.port) ?? (await signInLocalCli(writer, marker));
+      verifiedLocalProfile(runtime, marker.port, {
+        principalId: marker.principalId,
+        principalGeneration: passwordRecord.principalGeneration,
+      }) ?? (await signInLocalCli(writer, marker));
     const nodeSecretPath = skipLocalNode
       ? undefined
       : await ensureLocalNodeSecret(writer, runtime, marker);
@@ -532,20 +535,30 @@ export async function bootstrapLocalOwner(
 /**
  * The saved local login for this port, when its saved proof still verifies: a person refresh
  * token against its live device session, or a service credential against its stored hash.
+ * When `expectedOwner` is given (e.g. during setup resume), the verified login must also belong
+ * to that exact principal ID and generation.
  */
 export function verifiedLocalProfile(
   runtime: CredentialStoreRuntime,
   port: number,
+  expectedOwner?: { principalId: string; principalGeneration: number },
 ): GatewayCredential | undefined {
   const profile = loadProfiles().gateways[LOCAL_PROFILE];
   if (profile?.url !== localGatewayUrl(port)) return undefined;
+  const snapshot = runtime.snapshot();
   if (profile.personSession) {
     const parsed = parsePersonSessionToken(profile.personSession.refreshToken, 'fsr');
     const session =
       parsed && parsed.id === profile.personSession.session.id
-        ? activePersonSession(runtime.snapshot(), parsed.id, Date.now())
+        ? activePersonSession(snapshot, parsed.id, Date.now())
         : undefined;
     if (!parsed || !session || !verifySecret(parsed.secret, session.refreshSecret))
+      return undefined;
+    if (
+      expectedOwner &&
+      (session.principalId !== expectedOwner.principalId ||
+        session.principalGeneration !== expectedOwner.principalGeneration)
+    )
       return undefined;
   } else {
     const parsed = profile.secret ? parseCredentialWire(profile.secret) : null;
@@ -557,6 +570,15 @@ export function verifiedLocalProfile(
       !verifySecret(parsed.secret, record.secret)
     )
       return undefined;
+    if (expectedOwner) {
+      const principal = snapshot.principals.find((entry) => entry.id === record.principalId);
+      if (
+        !principal ||
+        principal.id !== expectedOwner.principalId ||
+        (principal.generation ?? 0) !== expectedOwner.principalGeneration
+      )
+        return undefined;
+    }
   }
   return storedProfileCredential(LOCAL_PROFILE, profile);
 }

@@ -13,6 +13,7 @@ import {
   resolveLoginCredential,
   resolveLoginGatewayUrl,
   waitAcrossNavigation,
+  withCdpConnection,
 } from './cdp.mjs';
 
 test('cdp login verifies the Command Center origin before reading or submitting credentials', () => {
@@ -32,14 +33,36 @@ test('cdp login verifies the Command Center origin before reading or submitting 
       'wss://gw.example/ws',
     ),
   );
-  // Desktop loopback origin is allowed only when Electron bridge is present.
+  // Desktop origin is allowed ONLY when explicitly supplied independently of page JS.
   assert.doesNotThrow(() =>
     assertCommandCenterOriginMatches(
       'http://127.0.0.1:49152/settings',
       'http://localhost:5174',
       'wss://gw.example/ws',
-      { isDesktop: true },
+      { expectedDesktopOrigin: 'http://127.0.0.1:49152' },
     ),
+  );
+  // Arbitrary loopback ports are refused even if page JS claims window.farmslotDesktop.
+  assert.throws(
+    () =>
+      assertCommandCenterOriginMatches(
+        'http://127.0.0.1:49152/settings',
+        'http://localhost:5174',
+        'wss://gw.example/ws',
+        { isDesktop: true },
+      ),
+    /does not match expected Command Center origin.*FARMSLOT_DESKTOP_ORIGIN/,
+  );
+  // A different loopback port than expectedDesktopOrigin is refused.
+  assert.throws(
+    () =>
+      assertCommandCenterOriginMatches(
+        'http://127.0.0.1:49999/settings',
+        'http://localhost:5174',
+        'wss://gw.example/ws',
+        { expectedDesktopOrigin: 'http://127.0.0.1:49152' },
+      ),
+    /does not match expected Command Center origin/,
   );
   // Unrelated web origins, file:// pages, and non-matching localhost ports are refused.
   assert.throws(
@@ -66,7 +89,6 @@ test('cdp login verifies the Command Center origin before reading or submitting 
         'http://127.0.0.1:49152/#doctor',
         'http://localhost:5174',
         'wss://gw.example/ws',
-        { isDesktop: false },
       ),
     /does not match expected Command Center origin/,
   );
@@ -217,6 +239,59 @@ test('cdp waitAcrossNavigation retries across context-destroyed reload errors an
     /pinned tab gateway URL does not match/,
   );
   assert.equal(mismatchAttempts, 1);
+});
+
+test('cdp withCdpConnection always closes sockets when navigation probes reject', async () => {
+  let opened = 0;
+  let closed = 0;
+  const fakeConnect = async () => {
+    opened += 1;
+    return {
+      call: async () => {
+        throw new Error('Execution context was destroyed.');
+      },
+      close: () => {
+        closed += 1;
+      },
+    };
+  };
+
+  let attempt = 0;
+  let clock = 0;
+  const result = await waitAcrossNavigation(
+    async () => {
+      attempt += 1;
+      if (attempt < 3) {
+        return await withCdpConnection(fakeConnect, 'ws://127.0.0.1:9323/devtools/page/1', (c) =>
+          c.call('Runtime.evaluate'),
+        );
+      }
+      return await withCdpConnection(
+        async () => {
+          opened += 1;
+          return {
+            call: async () => ({ status: 'needs_auth' }),
+            close: () => {
+              closed += 1;
+            },
+          };
+        },
+        'ws://127.0.0.1:9323/devtools/page/1',
+        (c) => c.call('Runtime.evaluate'),
+      );
+    },
+    {
+      timeoutMs: 1_000,
+      intervalMs: 50,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    },
+  );
+  assert.deepEqual(result, { status: 'needs_auth' });
+  assert.equal(opened, 3);
+  assert.equal(closed, 3);
 });
 
 test('cdp login parses --username with --password-stdin and --password-file while refusing raw argv passwords', () => {

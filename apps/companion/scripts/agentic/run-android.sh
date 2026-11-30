@@ -156,12 +156,32 @@ native_android_package() {
   sed -n "s/^[[:space:]]*applicationId ['\"]\([^'\"]*\)['\"].*/\1/p" "${build_gradle}" | head -1
 }
 
+native_android_main_application() {
+  local src_root="${APP_DIR}/android/app/src/main/java"
+  if [[ ! -d "${src_root}" ]]; then
+    return 0
+  fi
+  find "${src_root}" \( -name 'MainApplication.kt' -o -name 'MainApplication.java' \) -type f | head -1
+}
+
+native_android_has_websocket_redirect_guard() {
+  local main_app
+  main_app="$(native_android_main_application)"
+  if [[ -z "${main_app}" || ! -f "${main_app}" ]]; then
+    return 1
+  fi
+  grep -q 'WebSocketModule\.setCustomClientBuilder' "${main_app}" &&
+    grep -q 'followRedirects(false)' "${main_app}" &&
+    grep -q 'followSslRedirects(false)' "${main_app}" &&
+    grep -q 'FarmslotWebSocketSecurity' "${main_app}"
+}
+
 repair_android_native_identity() {
   env "$@" yarn expo prebuild --platform android --clean
 }
 
 ensure_android_native_identity() {
-  local build_gradle native_package
+  local build_gradle native_package stale_reason=""
   build_gradle="$(native_android_build_gradle)"
   if [[ ! -f "${build_gradle}" ]]; then
     echo "[run-android] Generated android/ is missing; Expo will create it for ${APP_VARIANT} (${BUNDLE_ID})." >&2
@@ -169,21 +189,33 @@ ensure_android_native_identity() {
   fi
 
   native_package="$(native_android_package)"
-  if [[ "${native_package}" == "${BUNDLE_ID}" ]]; then
+  if [[ "${native_package}" != "${BUNDLE_ID}" ]]; then
+    stale_reason="identity"
+  elif ! native_android_has_websocket_redirect_guard; then
+    stale_reason="websocket-redirects"
+  else
     return 0
   fi
 
-  echo "ERROR: Android native identity does not match the selected app variant." >&2
-  echo "  APP_VARIANT=${APP_VARIANT}" >&2
-  echo "  script BUNDLE_ID=${BUNDLE_ID}" >&2
-  if [[ -z "${native_package}" ]]; then
-    echo "  android/app/build.gradle applicationId=<missing android/>" >&2
+  if [[ "${stale_reason}" == "identity" ]]; then
+    echo "ERROR: Android native identity does not match the selected app variant." >&2
+    echo "  APP_VARIANT=${APP_VARIANT}" >&2
+    echo "  script BUNDLE_ID=${BUNDLE_ID}" >&2
+    if [[ -z "${native_package}" ]]; then
+      echo "  android/app/build.gradle applicationId=<missing android/>" >&2
+    else
+      echo "  android/app/build.gradle applicationId=${native_package}" >&2
+    fi
+    echo "" >&2
+    echo "Refusing to build/install because this could mix production and development builds." >&2
+    echo "Generated android/ must match the selected variant before Gradle runs." >&2
   else
-    echo "  android/app/build.gradle applicationId=${native_package}" >&2
+    echo "ERROR: Generated android/ is stale and missing native WebSocket redirect protection (withNoWebSocketRedirects)." >&2
+    echo "  APP_VARIANT=${APP_VARIANT}" >&2
+    echo "  MainApplication=$(native_android_main_application || echo '<missing>')" >&2
+    echo "" >&2
+    echo "Regenerate android/ with 'yarn expo prebuild --platform android --clean' before building." >&2
   fi
-  echo "" >&2
-  echo "Refusing to build/install because this could mix production and development builds." >&2
-  echo "Generated android/ must match the selected variant before Gradle runs." >&2
 
   if [[ "${ANDROID_REPAIR_NATIVE:-0}" == "1" ]]; then
     echo "[run-android] ANDROID_REPAIR_NATIVE=1 set; rebuilding generated android/ for ${APP_VARIANT}." >&2

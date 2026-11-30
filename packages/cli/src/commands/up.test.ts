@@ -849,3 +849,110 @@ test('resuming an interrupted --no-node setup preserves gateway-only mode withou
   );
   assert.equal(readSetupMarker(), undefined);
 });
+
+test('resumed setup only reuses a local profile belonging to the owner principal and generation', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-mismatch-profile-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+
+  const runtime = new CredentialStoreRuntime();
+  const writer = new CredentialStoreWriter(runtime, true);
+  writer.createPrincipal(
+    { type: 'person', displayName: 'other' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'other',
+  );
+  const otherIssued = writer.issueCredential('other', 'other-cli');
+  const otherSession = await writer.exchangePersonCredential(otherIssued.secret, {
+    deviceName: 'other-cli',
+    deviceKind: 'cli',
+  });
+  saveProfiles({
+    gateways: {
+      local: {
+        url: 'ws://localhost:8801',
+        authMode: 'token',
+        personSession: {
+          refreshToken: otherSession.refreshToken,
+          session: otherSession.session,
+        },
+      },
+    },
+  });
+
+  // Valid for 'other' at generation 0, rejected for 'owner' or a newer generation.
+  assert.ok(verifiedLocalProfile(runtime, 8801, { principalId: 'other', principalGeneration: 0 }));
+  assert.equal(
+    verifiedLocalProfile(runtime, 8801, { principalId: 'owner', principalGeneration: 0 }),
+    undefined,
+  );
+  assert.equal(
+    verifiedLocalProfile(runtime, 8801, { principalId: 'other', principalGeneration: 1 }),
+    undefined,
+  );
+
+  // An interrupted setup for 'owner' must NOT reuse 'other's local profile; it issues a fresh session for 'owner'.
+  writeFileSync(
+    join(home, 'auth-setup.json'),
+    JSON.stringify({
+      version: 1,
+      principalId: 'owner',
+      port: 8801,
+      issued: [],
+      skipLocalNode: true,
+    }),
+    { mode: 0o600 },
+  );
+  const resumed = await bootstrapLocalOwner(8801, 'owner', 'fresh owner password');
+  assert.equal(resumed.credential.personSession?.session.principalId, 'owner');
+  assert.notEqual(resumed.credential.personSession?.session.id, otherSession.session.id);
+  assert.equal(loadProfiles().gateways.local.personSession?.session.principalId, 'owner');
+});
+
+test('first local setup writes prompt intro to stderr so piped --json stdout stays clean', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const stdinTty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+  const stdoutTty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+  const stderrTty = Object.getOwnPropertyDescriptor(process.stderr, 'isTTY');
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-stderr-prompt-'));
+  const origStdoutWrite = process.stdout.write.bind(process.stdout);
+  const origStderrWrite = process.stderr.write.bind(process.stderr);
+  let stdoutText = '';
+  let stderrText = '';
+  t.after(() => {
+    process.stdout.write = origStdoutWrite;
+    process.stderr.write = origStderrWrite;
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    if (stdinTty) Object.defineProperty(process.stdin, 'isTTY', stdinTty);
+    else Reflect.deleteProperty(process.stdin, 'isTTY');
+    if (stdoutTty) Object.defineProperty(process.stdout, 'isTTY', stdoutTty);
+    else Reflect.deleteProperty(process.stdout, 'isTTY');
+    if (stderrTty) Object.defineProperty(process.stderr, 'isTTY', stderrTty);
+    else Reflect.deleteProperty(process.stderr, 'isTTY');
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  // Simulate `farmslot up --json | jq`: stdin & stderr are TTYs, stdout is piped.
+  Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true });
+  Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: false });
+  Object.defineProperty(process.stderr, 'isTTY', { configurable: true, value: true });
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    stdoutText += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+    return true;
+  }) as typeof process.stdout.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderrText += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+    return true;
+  }) as typeof process.stderr.write;
+
+  const result = await ensureLocalCredential(8801, async () => 'stderr prompt password');
+  assert.ok(result.personSession);
+  assert.equal(stdoutText, '');
+  assert.match(stderrText, /Set the password you will use to sign in/);
+});
