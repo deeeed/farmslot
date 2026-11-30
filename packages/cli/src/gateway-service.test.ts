@@ -176,6 +176,14 @@ test('a replacement that cannot be stopped keeps the previous definition and the
     ),
   );
   assert.equal(readFileSync(`${service.plist}.previous`, 'utf8'), before);
+  // A retry neither overwrites nor removes that recovery definition.
+  launchd.host.healthy = healthy;
+  launchd.silent.clear();
+  await assert.rejects(
+    service.install(config(checkout.root, home, 7777)),
+    /an earlier replacement of com\.farmslot\.gateway did not finish; its previous definition is kept at .*\.previous/,
+  );
+  assert.equal(readFileSync(`${service.plist}.previous`, 'utf8'), before);
 });
 
 test('lsof listener output is read per process and address', () => {

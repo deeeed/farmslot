@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
+import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import {
   type GatewayInstance,
   GatewayService,
@@ -233,7 +234,12 @@ export async function refreshProdRuntime(
       );
       continue;
     }
-    const command = `GATEWAY_PORT=${port} bash scripts/deploy-node.sh ${machine} ${endpoint.hostname} --home ${nodeHome}`;
+    const command = [
+      `GATEWAY_PORT=${port} bash scripts/deploy-node.sh`,
+      ...[machine, endpoint.hostname].map(shSingleQuote),
+      '--home',
+      shSingleQuote(nodeHome),
+    ].join(' ');
     const busy = await deps.busySlots(port, machine);
     if (busy !== 0) {
       note(

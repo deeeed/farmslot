@@ -2684,22 +2684,29 @@ test('a direct build is current only while the packages it builds against are', 
       cwd: path.join(f.root, 'services/svc'),
       encoding: 'utf8',
     });
-  // @fixture/a's dist/ was built directly by a script that records nothing.
+  const svcReceipt = path.join(f.root, 'services/svc/dist/.build-hash');
+  // @fixture/a's dist/ was built directly by a script that records nothing: no receipt.
   let finished = finish();
   assert.equal(finished.status, 0);
   assert.match(
     finished.stderr,
-    /@fixture\/svc was compiled against workspace packages whose dist\/ is not recorded as current/,
+    /@fixture\/svc was compiled against @fixture\/a, whose dist\/ is not built from current sources; no build receipt recorded/,
   );
+  assert.equal(fs.existsSync(svcReceipt), false);
   assert.deepEqual(fixtureAtomic.staleDists(f.root, ['@fixture/svc']), ['@fixture/svc']);
-  // Built with a receipt, then edited: still stale. Rebuilt: current, and the finish is quiet.
+  // A current dependency: the direct build is recorded, and the finish is quiet.
   await fixtureAtomic.buildDistAtomic(f.root, ['@fixture/a'], () => {});
   finished = finish();
   assert.equal(finished.stderr, '');
   assert.deepEqual(fixtureAtomic.staleDists(f.root, ['@fixture/svc']), []);
+  // The dependency's source moves on; a direct rebuild of svc compiles against a's old dist/.
   f.write('packages/a/src/index.ts', 'export const a = 2;\n');
   finish();
-  assert.deepEqual(fixtureAtomic.staleDists(f.root, ['@fixture/svc']), ['@fixture/svc']);
+  assert.equal(fs.existsSync(svcReceipt), false, 'an old receipt is withdrawn');
+  // The recommended recovery, with that stale svc output in place, recompiles both.
+  const recovered = await fixtureAtomic.buildDistAtomic(f.root, ['@fixture/svc'], () => {});
+  assert.deepEqual(recovered.built, ['@fixture/a', '@fixture/svc']);
+  assert.deepEqual(fixtureAtomic.staleDists(f.root, ['@fixture/svc']), []);
 });
 
 const READER = `const fs = require('node:fs');

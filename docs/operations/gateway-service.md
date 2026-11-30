@@ -64,7 +64,7 @@ process itself is bound to (the checkout `.env` can change the bind the plist na
 running installation is then left unchanged. The previous definition is kept at
 `<plist>.previous` until the replacement serves. A replacement that does not serve is stopped and
 the previous definition put back, started again only if it was running. If the failed replacement
-cannot be stopped, the error says so and the previous definition stays at `<plist>.previous`.
+cannot be stopped, the error says so and the previous definition stays at `<plist>.previous`. Until an operator restores or removes that file, `install` refuses to run again.
 
 `farmslot update` restarts a gateway service only when its plist runs the updated checkout with
 the same Farmslot home. A node service runs a deployed copy. `update` redeploys it with

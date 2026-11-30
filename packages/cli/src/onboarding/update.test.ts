@@ -403,9 +403,44 @@ test("update defers the node redeploy while its machine's slots hold runs or can
     assert.ok(!ran.some((call) => call.cmd === 'bash'), 'no redeploy');
     assert.deepEqual(result.restarted, ['com.farmslot.gateway']);
     assert.deepEqual(result.pending, [
-      `com.farmslot.node redeploy deferred: ${reason}; apply it when they settle with: GATEWAY_PORT=7795 bash scripts/deploy-node.sh mini 127.0.0.1 --home /Users/me/.farmslot`,
+      `com.farmslot.node redeploy deferred: ${reason}; apply it when they settle with: GATEWAY_PORT=7795 bash scripts/deploy-node.sh 'mini' '127.0.0.1' --home '/Users/me/.farmslot'`,
     ]);
   }
+});
+
+test('the printed redeploy command keeps a home with spaces and quotes as one argument', async (t) => {
+  const launchd = fakeLaunchd(t);
+  const { checkout, home } = await installedCheckout(t, launchd, 'prod', 7795);
+  const nodeHome = "/Volumes/My Farm/it's home";
+  nodeService(launchd, 'com.farmslot.node', 'ws://127.0.0.1:7795', nodeHome);
+  const result = await refreshProdRuntime(
+    checkout.root,
+    {
+      run: () => {},
+      capture: dryRun(legacyLabel),
+      host: launchd.host,
+      home,
+      machine: 'mini',
+      busySlots: async () => 1,
+    },
+    quietProgress,
+  );
+  const command = result.pending[0].split('apply it when they settle with: ')[1];
+  // The shell reads back exactly the arguments the automated deploy passes.
+  const argv = execFileSync(
+    'bash',
+    ['-c', `set -- ${command.replace(/^GATEWAY_PORT=\d+ bash /, '')}; printf '%s\\n' "$@"`],
+    {
+      encoding: 'utf8',
+    },
+  );
+  assert.deepEqual(argv.trimEnd().split('\n'), [
+    'scripts/deploy-node.sh',
+    'mini',
+    '127.0.0.1',
+    '--home',
+    nodeHome,
+  ]);
 });
 
 test('update leaves a stopped or absent gateway service alone', async (t) => {

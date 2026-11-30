@@ -279,7 +279,8 @@ export class GatewayService {
    * by another process is refused before anything changes. The previous definition is kept at
    * `<plist>.previous` until the replacement serves; a replacement that does not is stopped and
    * the previous definition is put back, started again only if it was running before. When the
-   * failed replacement cannot be stopped, the previous definition stays at `<plist>.previous`.
+   * failed replacement cannot be stopped, the previous definition stays at `<plist>.previous`,
+   * and every later install refuses until an operator restores or removes it.
    */
   async install(config: GatewayServiceConfig): Promise<GatewayServiceStatus> {
     this.assertLaunchd();
@@ -287,6 +288,13 @@ export class GatewayService {
     if (build !== 'current')
       throw new GatewayServiceError(
         `the compiled gateway is ${build === 'missing' ? 'not built' : 'stale'}; build it first: node scripts/build-dist-atomic.mjs ${config.root} @farmslot/gateway`,
+      );
+    const kept = `${this.plist}.previous`;
+    // A replacement that could not be stopped left its predecessor here: it is the recovery
+    // definition until an operator resolves it, so nothing may overwrite it.
+    if (existsSync(kept))
+      throw new GatewayServiceError(
+        `an earlier replacement of ${this.label} did not finish; its previous definition is kept at ${kept}. Restore it (mv ${kept} ${this.plist}) or remove it, then install again`,
       );
     const previous = existsSync(this.plist) ? readFileSync(this.plist, 'utf8') : null;
     const own = this.pid();
@@ -306,7 +314,6 @@ export class GatewayService {
     mkdirSync(dirname(gatewayLogPath(config.home)), { recursive: true, mode: 0o700 });
     mkdirSync(dirname(this.plist), { recursive: true });
     const staged = `${this.plist}.tmp-${process.pid}`;
-    const kept = `${this.plist}.previous`;
     writeFileSync(staged, renderGatewayPlist(config), { mode: 0o600 });
     chmodSync(staged, 0o600);
     if (previous !== null) writeFileSync(kept, previous, { mode: 0o600 });
