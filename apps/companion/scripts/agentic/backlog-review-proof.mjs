@@ -39,6 +39,31 @@ export function sanitizeGatewayOrigin(value) {
   }
 }
 
+export function normalizeGatewayOriginCompat(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(
+    /^(wss?|https?):\/\/(?:[^/?#@]*@)?(\[[0-9a-fA-F:]+\]|[^/?#@:]+)(?::(\d+))?(?:[/?#]|$)/iu,
+  );
+  if (!match) return '<invalid-url>';
+  const protocol = `${match[1].toLowerCase()}:`;
+  const host = match[2].toLowerCase();
+  const port = match[3] ?? '';
+  const isDefaultPort =
+    ((protocol === 'ws:' || protocol === 'http:') && port === '80') ||
+    ((protocol === 'wss:' || protocol === 'https:') && port === '443');
+  return `${protocol}//${host}${port && !isDefaultPort ? `:${port}` : ''}`;
+}
+
+export function extractSimulatorUdidFromUri(uri) {
+  if (typeof uri !== 'string') return null;
+  const match = uri.match(
+    /\/CoreSimulator\/Devices\/([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})\//iu,
+  );
+  return match ? match[1].toUpperCase() : null;
+}
+
 export function sanitizeDiagnosticText(text) {
   if (typeof text !== 'string') return '';
   return text
@@ -82,7 +107,17 @@ function cdpPageNumber(entry) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function selectLeasedCdpTarget(
+function pickRuntimeTargetForDevice(deviceTargets) {
+  const runtimeCandidates = deviceTargets.filter(
+    (entry) =>
+      /react|hermes/iu.test(entry.title ?? '') ||
+      /bridgeless|hermes/iu.test(entry.description ?? ''),
+  );
+  const pool = runtimeCandidates.length > 0 ? runtimeCandidates : deviceTargets;
+  return [...pool].sort((a, b) => cdpPageNumber(b) - cdpPageNumber(a))[0];
+}
+
+export function selectLeasedCdpCandidates(
   targets,
   { bundleId, platform, expectedDeviceName, explicitTargetId, explicitAndroidDevice },
 ) {
@@ -98,7 +133,8 @@ export function selectLeasedCdpTarget(
       entry.webSocketDebuggerUrl.length > 0,
   );
   if (explicitTargetId) {
-    return usable.find((entry) => entry.id === explicitTargetId) ?? null;
+    const found = usable.find((entry) => entry.id === explicitTargetId);
+    return found ? [found] : [];
   }
   const candidates = usable.filter((entry) => {
     if (bundleId && entry.appId !== bundleId) return false;
@@ -109,20 +145,26 @@ export function selectLeasedCdpTarget(
     }
     return deviceName === expectedDeviceName;
   });
+  if (candidates.length === 0) return [];
+  const byDevice = new Map();
+  for (const entry of candidates) {
+    const key = cdpLogicalDeviceKey(entry);
+    const list = byDevice.get(key) ?? [];
+    list.push(entry);
+    byDevice.set(key, list);
+  }
+  return Array.from(byDevice.values(), pickRuntimeTargetForDevice);
+}
+
+export function selectLeasedCdpTarget(targets, opts) {
+  const candidates = selectLeasedCdpCandidates(targets, opts);
   if (candidates.length === 0) return null;
-  const distinctDevices = new Set(candidates.map(cdpLogicalDeviceKey));
-  if (distinctDevices.size > 1) {
+  if (candidates.length > 1) {
     throw new Error(
-      `Ambiguous Metro CDP targets for ${expectedDeviceName} (${bundleId}): matched ${distinctDevices.size} devices. Disconnect extra clients or set FARMSLOT_CDP_TARGET_ID.`,
+      `Ambiguous Metro CDP targets for ${opts.expectedDeviceName} (${opts.bundleId}): matched ${candidates.length} devices. Disconnect extra clients or set FARMSLOT_CDP_TARGET_ID.`,
     );
   }
-  const runtimeCandidates = candidates.filter(
-    (entry) =>
-      /react|hermes/iu.test(entry.title ?? '') ||
-      /bridgeless|hermes/iu.test(entry.description ?? ''),
-  );
-  const pool = runtimeCandidates.length > 0 ? runtimeCandidates : candidates;
-  return [...pool].sort((a, b) => cdpPageNumber(b) - cdpPageNumber(a))[0];
+  return candidates[0];
 }
 
 export function isRecoverableCdpError(error) {
@@ -188,7 +230,7 @@ function resolveSimulatorName(udid) {
   return null;
 }
 
-async function resolveLeasedCdpTarget(opts, remainingMs) {
+async function listLeasedCdpCandidates(opts, remainingMs) {
   const origin = metroListOrigin();
   let response;
   try {
@@ -208,19 +250,48 @@ async function resolveLeasedCdpTarget(opts, remainingMs) {
     throw err;
   }
   const targets = await response.json();
-  return selectLeasedCdpTarget(targets, opts);
+  return { origin, targets, candidates: selectLeasedCdpCandidates(targets, opts) };
 }
 
-function runCdpEval(cdpEval, targetId, expr, remainingMs) {
-  return execFileSync(process.execPath, [cdpEval, expr], {
-    cwd: path.join(root, 'apps/companion'),
-    encoding: 'utf8',
-    timeout: Math.max(1000, remainingMs),
-    env: {
-      ...process.env,
-      FARMSLOT_CDP_TARGET_ID: targetId,
-    },
-  }).trim();
+export function isLoopbackMetroOrigin(origin) {
+  try {
+    const parsed = new URL(origin);
+    return (
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '[::1]'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function runCdpEval(cdpEval, targetId, expr, remainingMs, execFile = execFileSync) {
+  try {
+    return execFile(process.execPath, [cdpEval, expr], {
+      cwd: path.join(root, 'apps/companion'),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: Math.max(1000, remainingMs),
+      env: {
+        ...process.env,
+        FARMSLOT_CDP_TARGET_ID: targetId,
+      },
+    }).trim();
+  } catch (error) {
+    const sanitizedStderr = sanitizeDiagnosticText(String(error?.stderr ?? ''));
+    const sanitizedMessage = sanitizeDiagnosticText(String(error?.message ?? error));
+    const sanitizedError = new Error(
+      sanitizedStderr
+        ? `CDP probe failed (${error?.status ?? error?.code ?? 'error'}): ${sanitizedStderr}`
+        : `CDP probe failed: ${sanitizedMessage}`,
+    );
+    if (typeof error?.status === 'number') sanitizedError.status = error.status;
+    if (typeof error?.code === 'string') sanitizedError.code = error.code;
+    if (error?.killed === true) sanitizedError.killed = true;
+    if (sanitizedStderr) sanitizedError.stderr = sanitizedStderr;
+    throw sanitizedError;
+  }
 }
 
 const readState = () => JSON.parse(fs.readFileSync(statePath, 'utf8'));
@@ -427,13 +498,20 @@ async function runPhase(phase) {
       explicitAndroidDevice,
     };
     const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
+    const expectedSimulatorUdid =
+      platform === 'ios' && resolvedUdid ? resolvedUdid.toUpperCase() : null;
     const baselineExpr = [
       'const modules = Array.from(__r.getModules().values());',
       "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
       'const s = store?.getState();',
       'const client = s?.client ?? null;',
       'const connectionGeneration = Number.isSafeInteger(client?.connectionGeneration) ? client.connectionGeneration : null;',
-      'return { initialized: Boolean(s && !s.initializing && client && connectionGeneration !== null), activeProfileId: typeof s?.activeProfileId === "string" ? s.activeProfileId : null, connectionGeneration };',
+      "const fsLegacy = modules.find((m) => m.verboseName?.includes('expo-file-system/build/legacy'))?.publicModule?.exports;",
+      'const expoFs = globalThis.expo?.modules?.FileSystem ?? globalThis.expo?.modules?.ExponentFileSystem;',
+      'const containerUri = expoFs?.documentDirectory ?? expoFs?.cacheDirectory ?? fsLegacy?.documentDirectory ?? fsLegacy?.cacheDirectory ?? null;',
+      'const udidMatch = typeof containerUri === "string" ? containerUri.match(/\\/CoreSimulator\\/Devices\\/([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})\\//i) : null;',
+      'const simulatorUdid = udidMatch ? udidMatch[1].toUpperCase() : null;',
+      'return { initialized: Boolean(s && !s.initializing && client && connectionGeneration !== null), activeProfileId: typeof s?.activeProfileId === "string" ? s.activeProfileId : null, connectionGeneration, simulatorUdid };',
     ].join('\n');
     const baselineDeadline = Date.now() + 15_000;
     let baselineSnapshot = null;
@@ -442,25 +520,93 @@ async function runPhase(phase) {
     while (Date.now() < baselineDeadline) {
       const remainingMs = baselineDeadline - Date.now();
       if (remainingMs <= 0) break;
-      let rawBaseline = null;
+      let candidates = [];
+      let listOrigin = null;
+      let allTargets = [];
       try {
-        const target = await resolveLeasedCdpTarget(targetOptions, remainingMs);
-        if (!target) {
-          lastBaselineError = `No Metro CDP target matched ${expectedDeviceName ?? explicitTargetId} (${bundleId})`;
-        } else {
-          const evalRemainingMs = baselineDeadline - Date.now();
-          if (evalRemainingMs <= 0) break;
-          cdpTargetId = target.id;
-          rawBaseline = runCdpEval(cdpEval, cdpTargetId, baselineExpr, evalRemainingMs);
-        }
+        const listed = await listLeasedCdpCandidates(targetOptions, remainingMs);
+        listOrigin = listed.origin;
+        allTargets = listed.targets;
+        candidates = listed.candidates;
       } catch (error) {
         if (!isRecoverableCdpError(error)) throw error;
         lastBaselineError = sanitizeDiagnosticText(error.stderr || error.message || String(error));
       }
-      if (rawBaseline !== null) {
-        const parsedBaseline = JSON.parse(rawBaseline);
-        if (parsedBaseline?.initialized === true) {
-          baselineSnapshot = parsedBaseline;
+      if (candidates.length === 0) {
+        if (!lastBaselineError) {
+          lastBaselineError = `No Metro CDP target matched ${expectedDeviceName ?? explicitTargetId} (${bundleId})`;
+        }
+      } else if (!explicitTargetId && !expectedSimulatorUdid) {
+        if (!isLoopbackMetroOrigin(listOrigin)) {
+          throw new Error(
+            `Refusing to select CDP target on non-isolated Metro origin ${sanitizeGatewayOrigin(listOrigin) ?? '<invalid-url>'} without simulator UDID binding; set FARMSLOT_CDP_TARGET_ID.`,
+          );
+        }
+        const allBundleDevices = new Set(
+          allTargets
+            .filter((entry) => entry?.appId === bundleId && entry?.webSocketDebuggerUrl)
+            .map(cdpLogicalDeviceKey),
+        );
+        if (allBundleDevices.size > 1 || candidates.length > 1) {
+          throw new Error(
+            `Ambiguous Metro CDP targets for ${expectedDeviceName} (${bundleId}): found ${Math.max(allBundleDevices.size, candidates.length)} devices on Metro without UDID binding. Disconnect extra clients or set FARMSLOT_CDP_TARGET_ID.`,
+          );
+        }
+        const evalRemainingMs = baselineDeadline - Date.now();
+        if (evalRemainingMs <= 0) break;
+        let rawBaseline = null;
+        try {
+          rawBaseline = runCdpEval(cdpEval, candidates[0].id, baselineExpr, evalRemainingMs);
+        } catch (error) {
+          if (!isRecoverableCdpError(error)) throw error;
+          lastBaselineError = sanitizeDiagnosticText(
+            error.stderr || error.message || String(error),
+          );
+        }
+        if (rawBaseline !== null) {
+          const parsedBaseline = JSON.parse(rawBaseline);
+          if (parsedBaseline?.initialized === true) {
+            cdpTargetId = candidates[0].id;
+            baselineSnapshot = parsedBaseline;
+            break;
+          }
+        }
+      } else {
+        const matchedLeased = [];
+        for (const candidate of candidates) {
+          const evalRemainingMs = baselineDeadline - Date.now();
+          if (evalRemainingMs <= 0) break;
+          let rawBaseline = null;
+          try {
+            rawBaseline = runCdpEval(cdpEval, candidate.id, baselineExpr, evalRemainingMs);
+          } catch (error) {
+            if (!isRecoverableCdpError(error)) throw error;
+            lastBaselineError = sanitizeDiagnosticText(
+              error.stderr || error.message || String(error),
+            );
+            continue;
+          }
+          const parsedBaseline = JSON.parse(rawBaseline);
+          if (expectedSimulatorUdid) {
+            const observedUdid =
+              typeof parsedBaseline?.simulatorUdid === 'string'
+                ? parsedBaseline.simulatorUdid.toUpperCase()
+                : null;
+            if (observedUdid !== expectedSimulatorUdid) {
+              lastBaselineError = `Ignoring Metro CDP target ${candidate.id} (observed simulator UDID ${observedUdid ?? '<none>'}, expected ${expectedSimulatorUdid})`;
+              continue;
+            }
+          }
+          matchedLeased.push({ targetId: candidate.id, snapshot: parsedBaseline });
+        }
+        if (matchedLeased.length > 1) {
+          throw new Error(
+            `Ambiguous Metro CDP targets matched leased simulator ${expectedSimulatorUdid ?? explicitTargetId} (${matchedLeased.length} targets). Set FARMSLOT_CDP_TARGET_ID.`,
+          );
+        }
+        if (matchedLeased.length === 1 && matchedLeased[0].snapshot?.initialized === true) {
+          cdpTargetId = matchedLeased[0].targetId;
+          baselineSnapshot = matchedLeased[0].snapshot;
           break;
         }
       }
@@ -481,6 +627,7 @@ async function runPhase(phase) {
       priorProfileId,
       priorConnectionGeneration,
       cdpTargetId,
+      expectedSimulatorUdid,
       expectedPort: state.port,
       capturedAt: new Date().toISOString(),
     });
@@ -536,20 +683,14 @@ async function runPhase(phase) {
       Number.isSafeInteger(baseline.priorConnectionGeneration),
       'Connection baseline is missing priorConnectionGeneration; refusing stale connection verification.',
     );
-    const expectedOrigin = sanitizeGatewayOrigin(`ws://127.0.0.1:${state.port}`);
+    const expectedOrigin = normalizeGatewayOriginCompat(`ws://127.0.0.1:${state.port}`);
     const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
     const expr = [
       'const modules = Array.from(__r.getModules().values());',
       "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
       'const s = store?.getState();',
       'const client = s?.client ?? null;',
-      'const sanitizeOrigin = (raw) => {',
-      "  if (typeof raw !== 'string') return null;",
-      '  const trimmed = raw.trim();',
-      '  if (!trimmed) return null;',
-      '  const match = trimmed.match(/^(wss?|https?):\\/\\/(?:[^/?#@]*@)?(\\[[0-9a-fA-F:]+\\](?::\\d+)?|[^/?#@:]+(?::\\d+)?)(?:[/?#]|$)/i);',
-      "  return match ? `${match[1].toLowerCase()}://${match[2].toLowerCase()}` : '<invalid-url>';",
-      '};',
+      `const sanitizeOrigin = ${normalizeGatewayOriginCompat.toString()};`,
       'const status = s?.status ?? null;',
       'const connectionState = client?.connectionState ?? null;',
       'const connectionGeneration = Number.isSafeInteger(client?.connectionGeneration) ? client.connectionGeneration : null;',

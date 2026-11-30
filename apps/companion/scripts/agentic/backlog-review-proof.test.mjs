@@ -3,23 +3,114 @@ import test from 'node:test';
 
 import {
   assertExpectedGatewayUrlField,
+  extractSimulatorUdidFromUri,
   isFreshConnectedSnapshot,
+  isLoopbackMetroOrigin,
   isRecoverableCdpError,
+  normalizeGatewayOriginCompat,
+  runCdpEval,
   sanitizeDiagnosticText,
   sanitizeGatewayOrigin,
+  selectLeasedCdpCandidates,
   selectLeasedCdpTarget,
 } from './backlog-review-proof.mjs';
 
-test('sanitizeGatewayOrigin strips embedded credentials, path, query, and hash', () => {
-  assert.equal(
-    sanitizeGatewayOrigin('ws://alice:super-secret@127.0.0.1:18791/ws?token=fs_live_abc#frag'),
-    'ws://127.0.0.1:18791',
+test('sanitizeGatewayOrigin and normalizeGatewayOriginCompat agree on default ports and credentials', () => {
+  const cases = [
+    ['ws://alice:super-secret@127.0.0.1:18791/ws?token=fs_live_abc#frag', 'ws://127.0.0.1:18791'],
+    ['ws://127.0.0.1:80/ws', 'ws://127.0.0.1'],
+    ['wss://user:pass@example.com:443/path?a=1', 'wss://example.com'],
+    ['wss://user:pass@[::1]:7801/path', 'wss://[::1]:7801'],
+    ['http://localhost:80/x', 'http://localhost'],
+    ['https://example.com:443', 'https://example.com'],
+    ['javascript:alert(1)', '<invalid-url>'],
+    ['not-a-url', '<invalid-url>'],
+    ['   ', null],
+    [null, null],
+  ];
+  const inAppEval = new Function(
+    'raw',
+    `const sanitizeOrigin = ${normalizeGatewayOriginCompat.toString()}; return sanitizeOrigin(raw);`,
   );
-  assert.equal(sanitizeGatewayOrigin('wss://user:pass@[::1]:7801/path'), 'wss://[::1]:7801');
-  assert.equal(sanitizeGatewayOrigin('javascript:alert(1)'), '<invalid-url>');
-  assert.equal(sanitizeGatewayOrigin('not-a-url'), '<invalid-url>');
-  assert.equal(sanitizeGatewayOrigin('   '), null);
-  assert.equal(sanitizeGatewayOrigin(null), null);
+  for (const [input, expected] of cases) {
+    assert.equal(sanitizeGatewayOrigin(input), expected, `sanitizeGatewayOrigin(${String(input)})`);
+    assert.equal(
+      normalizeGatewayOriginCompat(input),
+      expected,
+      `normalizeGatewayOriginCompat(${String(input)})`,
+    );
+    assert.equal(inAppEval(input), expected, `inAppEval(${String(input)})`);
+  }
+});
+
+test('extractSimulatorUdidFromUri extracts leased CoreSimulator UDIDs only', () => {
+  assert.equal(
+    extractSimulatorUdidFromUri(
+      'file:///Users/dev/Library/Developer/CoreSimulator/Devices/11111111-2222-3333-4444-555555555555/data/Containers/Data/Application/AAAA/Documents/',
+    ),
+    '11111111-2222-3333-4444-555555555555',
+  );
+  assert.equal(extractSimulatorUdidFromUri('file:///data/user/0/net.siteed.farmslot/files/'), null);
+  assert.equal(extractSimulatorUdidFromUri(null), null);
+});
+
+test('runCdpEval pipes stderr and redacts credentialed URLs on fatal and transient errors', () => {
+  let capturedOptions = null;
+  assert.throws(
+    () =>
+      runCdpEval('/tmp/cdp-eval.mjs', 'target-1', 'return 1;', 5000, (_cmd, _args, opts) => {
+        capturedOptions = opts;
+        throw Object.assign(new Error('Command failed: ws://alice:topsecret@127.0.0.1:7801/ws'), {
+          status: 1,
+          stderr: 'SyntaxError near wss://bob:hunter2@gateway.example.com:7801/?token=xyz',
+        });
+      }),
+    (error) => {
+      assert.deepEqual(capturedOptions?.stdio, ['ignore', 'pipe', 'pipe']);
+      assert(!error.message.includes('topsecret'));
+      assert(!error.message.includes('hunter2'));
+      assert(!error.message.includes('token=xyz'));
+      assert(!String(error.stderr ?? '').includes('hunter2'));
+      assert.match(error.message, /wss:\/\/gateway\.example\.com:7801/);
+      assert.equal(isRecoverableCdpError(error), false);
+      return true;
+    },
+  );
+});
+
+test('isLoopbackMetroOrigin accepts loopback only and selectLeasedCdpCandidates enumerates same-name simulators', () => {
+  assert.equal(isLoopbackMetroOrigin('http://127.0.0.1:8081'), true);
+  assert.equal(isLoopbackMetroOrigin('http://localhost:8081'), true);
+  assert.equal(isLoopbackMetroOrigin('http://192.168.1.50:8081'), false);
+  const candidates = selectLeasedCdpCandidates(
+    [
+      {
+        id: 'sim-a-2',
+        appId: 'net.siteed.farmslot.development',
+        deviceName: 'iPhone 16 Pro',
+        description: 'Hermes React Native Bridgeless',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?device=sim-a&page=2',
+        reactNative: { logicalDeviceId: 'sim-a' },
+      },
+      {
+        id: 'sim-b-2',
+        appId: 'net.siteed.farmslot.development',
+        deviceName: 'iPhone 16 Pro',
+        description: 'Hermes React Native Bridgeless',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?device=sim-b&page=2',
+        reactNative: { logicalDeviceId: 'sim-b' },
+      },
+    ],
+    {
+      bundleId: 'net.siteed.farmslot.development',
+      platform: 'ios',
+      expectedDeviceName: 'iPhone 16 Pro',
+    },
+  );
+  assert.deepEqual(
+    candidates.map((c) => c.id),
+    ['sim-a-2', 'sim-b-2'],
+  );
 });
 
 test('assertExpectedGatewayUrlField refuses mismatches without leaking raw credentials', () => {
