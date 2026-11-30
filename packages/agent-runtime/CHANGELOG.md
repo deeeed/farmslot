@@ -4,6 +4,10 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.51.6 - 2026-11-30
+
+- Export `./task-init`, which the compiled gateway imports at runtime.
+
 ## 0.51.5 - 2026-11-29
 
 - `mark sub start` serializes the shared `subtasks/index.json` registry, so reviewer lanes registering children in one task directory at once keep every unit. The lock is a directory beside `subtasks/` whose every step is one atomic rename or unlink, so a refused registration writes nothing and a `mark` killed at any point never leaves it held.

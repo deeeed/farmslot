@@ -1,1 +1,0 @@
-- fix(gateway): queue concurrent `invokeNodeLink` operations per node below `NODE_LINK_LIMITS.inFlight - reservedControl` so bursts on machines with >32 slots never exhaust node grant capacity or starve cleanup, and release grants on failed reconciliation.

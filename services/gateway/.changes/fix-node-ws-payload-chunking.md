@@ -1,1 +1,0 @@
-- fix(gateway): bound `node-support` uploads (`NODE_SUPPORT_UPLOAD_CHUNK_BYTES = FILE_TRANSFER_CHUNK_MAX_BYTES`) and remote `slotWriteFiles`/`slotWriteFile` wire frames under `NODE_LINK_LIMITS.frameBytes` (1 MiB) so `node-link` sockets never disconnect with `Max payload size exceeded`.

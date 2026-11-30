@@ -6,6 +6,10 @@ All notable changes to `@farmslot/command-center-ui` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.36.14 - 2026-11-30
+
+- The pool config page shows each slot's fixture overrides with an Override badge and edits `fixture_overrides` and `vars` in place.
+
 ## 0.36.13 - 2026-11-28
 
 - Add Antigravity (`antigravity` / `agy`) to Command Center runner pickers and node model catalogs, auto-selecting Conversation transport and disabling Terminal transport for native-only runners.

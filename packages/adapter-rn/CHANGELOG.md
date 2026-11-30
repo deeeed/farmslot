@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-rn` (published as `@farmslot/expo-reci
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.31.39 - 2026-11-30
+
+- Scroll `ui.capture_surface` with a timed pan instead of a timed swipe. agent-device 0.21.39 rejects a swipe duration, so every scrolling Mobile capture failed with `swipe does not accept durationMs`.
+
 ## 0.31.38 - 2026-11-27
 
 - Report why iOS recording falls back to simctl. The warning uses the recorder's existing fallback reason and appears once per recording.
