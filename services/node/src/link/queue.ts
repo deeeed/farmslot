@@ -1,6 +1,6 @@
-import { NODE_LINK_LIMITS, NodeLinkFailure } from '@farmslot/protocol';
+import { NODE_LINK_LIMITS, NodeLinkFailure, type NodeLinkPriority } from '@farmslot/protocol';
 
-export type NodeLinkPriority = 'control' | 'interactive' | 'bulk';
+export type { NodeLinkPriority };
 interface QueueItem {
   bytes: number;
   priority: NodeLinkPriority;
