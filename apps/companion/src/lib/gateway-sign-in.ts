@@ -1,12 +1,12 @@
 import {
-  exchangeSignInAttempts,
+  exchangeSignInSecret,
   type GatewayAuthConnectResult,
   Methods,
   parsePersonSessionGrant,
   type PersonSessionAuth,
   type PersonSignInSecret,
+  readSignInSecret,
   type ResponseFrame,
-  signInAttempts,
 } from '@farmslot/protocol';
 
 import { isGatewayAuthConnectResult } from './gateway-connection-test';
@@ -17,32 +17,28 @@ import type { GatewayProfileAuthMode } from './gateway-profiles';
 export type CompanionSignInPlan =
   | { kind: 'none' }
   | { kind: 'token'; token: string }
-  | { kind: 'session'; attempts: PersonSignInSecret[] };
+  | { kind: 'session'; reading: PersonSignInSecret };
 
 export function companionSignInPlan(secret: string, username?: string): CompanionSignInPlan {
   if (!secret.trim()) return { kind: 'none' };
-  const attempts = signInAttempts(secret, username);
-  const [first] = attempts;
-  return first && 'credential' in first
-    ? { kind: 'token', token: first.credential }
-    : { kind: 'session', attempts };
+  const reading = readSignInSecret(secret, username);
+  return 'credential' in reading
+    ? { kind: 'token', token: reading.credential }
+    : { kind: 'session', reading };
 }
 
 export interface CompanionDeviceSignIn {
   personSession: PersonSessionAuth;
   verification: GatewayAuthConnectResult;
+  /** Signs the new device session out again, for a grant the profile could not keep. */
+  discard: () => Promise<void>;
 }
 
 const SIGN_IN_TIMEOUT_MS = 20_000;
+type SignInRequest = (method: string, params: unknown) => Promise<unknown>;
 
-/**
- * Exchanges a typed password or pairing code for a device session over one unauthenticated
- * socket, then verifies the access token. The typed secret is sent once and never stored.
- */
-export function exchangeCompanionSignIn(
-  url: string,
-  attempts: readonly PersonSignInSecret[],
-): Promise<CompanionDeviceSignIn> {
+/** Runs requests on one short-lived socket and closes it when `run` settles. */
+function withSignInSocket<T>(url: string, run: (request: SignInRequest) => Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
     const pending = new Map<string, (frame: ResponseFrame) => void>();
@@ -59,7 +55,7 @@ export function exchangeCompanionSignIn(
       () => settle(() => reject(pairingWebSocketConnectionError(url))),
       SIGN_IN_TIMEOUT_MS,
     );
-    const request = (method: string, params: unknown): Promise<unknown> =>
+    const request: SignInRequest = (method, params) =>
       new Promise((done, fail) => {
         const id = `sign-in-${++sequence}`;
         pending.set(id, (frame) =>
@@ -91,40 +87,58 @@ export function exchangeCompanionSignIn(
     ws.onclose = () =>
       settle(() => reject(new Error('The gateway closed the connection during sign-in.')));
     ws.onopen = () => {
-      void (async () => {
-        const grant = parsePersonSessionGrant(
-          await exchangeSignInAttempts(
-            attempts,
-            (secret) =>
-              request(Methods.AUTH_SESSION_EXCHANGE, {
-                ...secret,
-                deviceName: 'Mobile Companion',
-                deviceKind: 'companion',
-              }),
-            url,
-          ),
-        );
-        if (!grant) throw new Error('Gateway returned an invalid person session.');
-        const verification = await request(Methods.AUTH_CONNECT, {
-          clientKind: 'companion',
-          token: grant.accessToken,
-        });
-        if (
-          !isGatewayAuthConnectResult(verification) ||
-          verification.principal?.subjectKind !== 'person' ||
-          verification.principal.id !== grant.session.principalId
-        )
-          throw new Error('The gateway did not verify this person sign-in.');
-        return {
-          personSession: { session: grant.session, refreshToken: grant.refreshToken },
-          verification,
-        };
-      })().then(
+      run(request).then(
         (result) => settle(() => resolve(result)),
         (error: unknown) => settle(() => reject(error)),
       );
     };
   });
+}
+
+/**
+ * Exchanges a typed password or pairing code for a device session over one unauthenticated
+ * socket, then verifies the access token. The typed secret is sent once and never stored; a
+ * password is refused before sending unless the URL protects it in transit.
+ */
+export async function exchangeCompanionSignIn(
+  url: string,
+  reading: PersonSignInSecret,
+): Promise<CompanionDeviceSignIn> {
+  const { grant, verification } = await withSignInSocket(url, async (request) => {
+    const grant = parsePersonSessionGrant(
+      await exchangeSignInSecret(
+        reading,
+        (secret) =>
+          request(Methods.AUTH_SESSION_EXCHANGE, {
+            ...secret,
+            deviceName: 'Mobile Companion',
+            deviceKind: 'companion',
+          }),
+        url,
+      ),
+    );
+    if (!grant) throw new Error('Gateway returned an invalid person session.');
+    const verification = await request(Methods.AUTH_CONNECT, {
+      clientKind: 'companion',
+      token: grant.accessToken,
+    });
+    if (
+      !isGatewayAuthConnectResult(verification) ||
+      verification.principal?.subjectKind !== 'person' ||
+      verification.principal.id !== grant.session.principalId
+    )
+      throw new Error('The gateway did not verify this person sign-in.');
+    return { grant, verification };
+  });
+  return {
+    personSession: { session: grant.session, refreshToken: grant.refreshToken },
+    verification,
+    discard: () =>
+      withSignInSocket(url, async (request) => {
+        await request(Methods.AUTH_CONNECT, { clientKind: 'companion', token: grant.accessToken });
+        await request(Methods.AUTH_SESSION_REVOKE, { sessionId: grant.session.id });
+      }),
+  };
 }
 
 /** An empty field must not silently sign out a profile that signs in today. */
@@ -141,6 +155,31 @@ export interface CompanionProfileAuth {
   secret?: string;
   personSession?: PersonSessionAuth;
   verification?: GatewayAuthConnectResult;
+  discard?: () => Promise<void>;
+}
+
+/** Saves a sign-in. A device session the save refuses is signed out again, never left behind. */
+export async function keepCompanionSignIn(
+  auth: CompanionProfileAuth,
+  save: () => Promise<void>,
+): Promise<void> {
+  try {
+    await save();
+  } catch (error) {
+    if (!auth.discard) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    try {
+      await auth.discard();
+    } catch (discardError) {
+      throw new AggregateError(
+        [error, discardError],
+        `${reason} The new device session could not be signed out: ${
+          discardError instanceof Error ? discardError.message : String(discardError)
+        }`,
+      );
+    }
+    throw error;
+  }
 }
 
 export interface CompanionSignInOptions {
@@ -167,7 +206,7 @@ export async function resolveCompanionSignIn(
       },
     );
   const exchange = options.exchange ?? exchangeCompanionSignIn;
-  return { authMode: 'token', ...(await exchange(url, plan.attempts)) };
+  return { authMode: 'token', ...(await exchange(url, plan.reading)) };
 }
 
 function isResponseFrame(value: unknown): value is ResponseFrame {

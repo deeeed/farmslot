@@ -346,7 +346,7 @@ export async function authorizeHttpRequest(params: {
 
 /**
  * Whether a password presented on this request was protected in transit: TLS to this gateway, a
- * trusted proxy that terminated https, or a loopback or Tailscale (WireGuard) peer.
+ * trusted proxy that terminated https, or a loopback peer. A peer address cannot prove a tunnel.
  */
 export function requestProtectsPassword(
   req: IncomingMessage,

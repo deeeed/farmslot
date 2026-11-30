@@ -298,10 +298,62 @@ export interface LocalOwnerBootstrap {
 }
 
 /**
+ * Setup in progress, kept beside credentials.json until the node file is published. It is the
+ * only authority to resume setup on an activated home, and it names every credential setup
+ * issued, so a resume revokes those and nothing else.
+ */
+export interface LocalSetupMarker {
+  version: 1;
+  principalId: string;
+  port: number;
+  issued: Array<{ id: string; kind: 'cli' | 'node' }>;
+}
+
+function setupMarkerPath(): string {
+  return join(currentFarmPaths('gateway').config, 'auth-setup.json');
+}
+
+export function readSetupMarker(): LocalSetupMarker | undefined {
+  const path = setupMarkerPath();
+  if (!existsSync(path)) return undefined;
+  const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('version' in value) ||
+    value.version !== 1 ||
+    !('principalId' in value) ||
+    typeof value.principalId !== 'string' ||
+    !('port' in value) ||
+    typeof value.port !== 'number' ||
+    !('issued' in value) ||
+    !Array.isArray(value.issued)
+  )
+    throw new Error(`Unreadable setup record ${path}. Remove it only after checking credentials.`);
+  const issued = value.issued.filter(
+    (entry): entry is LocalSetupMarker['issued'][number] =>
+      typeof entry === 'object' &&
+      entry !== null &&
+      typeof entry.id === 'string' &&
+      (entry.kind === 'cli' || entry.kind === 'node'),
+  );
+  return { version: 1, principalId: value.principalId, port: value.port, issued };
+}
+
+function writeSetupMarker(marker: LocalSetupMarker): void {
+  const path = setupMarkerPath();
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const staging = `${path}.${process.pid}.tmp`;
+  writeFileSync(staging, `${JSON.stringify(marker, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(staging, 0o600);
+  renameSync(staging, path);
+}
+
+/**
  * Sets up sign-in on this home while every gateway is stopped: the owner gets a password, this CLI
  * a device session, and the local node its own machine-bound credential, so nothing local asks for
- * the password again. Every step keeps or replaces what an interrupted run left, so rerunning
- * converges instead of refusing.
+ * the password again. A setup record written first and removed last lets a rerun resume after any
+ * interruption; each step keeps what verifies and revokes only what setup itself issued.
  */
 export async function bootstrapLocalOwner(
   port: number,
@@ -311,16 +363,21 @@ export async function bootstrapLocalOwner(
   assertPersonPassword(password);
   const runtime = new CredentialStoreRuntime();
   const writer = new CredentialStoreWriter(runtime, true);
+  const pending = readSetupMarker();
+  if (!pending && runtime.isActivated())
+    throw new Error('Sign-in is already set up on this gateway home.');
+  if (pending && pending.principalId !== principalId)
+    throw new Error(
+      `An interrupted setup for '${pending.principalId}' is pending. Rerun with --principal ${pending.principalId}.`,
+    );
+  const marker: LocalSetupMarker = pending ?? { version: 1, principalId, port, issued: [] };
+  writeSetupMarker(marker);
   const existing = runtime.findPrincipal(principalId);
   if (existing) {
     if (existing.subject.type !== 'person' || !existing.roles.some(isGlobalAdminBinding))
       throw new Error(
         `Principal '${principalId}' exists and is not an admin person. Choose another with --principal.`,
       );
-  } else if (runtime.isActivated()) {
-    throw new Error(
-      `Sign-in is already set up and '${principalId}' does not exist. Name the admin person with --principal.`,
-    );
   } else {
     writer.createPrincipal(
       { type: 'person', displayName: principalId },
@@ -330,23 +387,30 @@ export async function bootstrapLocalOwner(
   }
   writer.setPersonPassword(principalId, password);
   const credential =
-    verifiedLocalProfile(runtime) ?? (await signInLocalCli(port, writer, principalId));
-  return {
-    credential,
-    profile: LOCAL_PROFILE,
-    nodeSecretPath: await ensureLocalNodeSecret(writer, runtime),
-  };
+    verifiedLocalProfile(runtime, marker.port) ?? (await signInLocalCli(writer, marker));
+  const nodeSecretPath = await ensureLocalNodeSecret(writer, runtime, marker);
+  rmSync(setupMarkerPath(), { force: true });
+  return { credential, profile: LOCAL_PROFILE, nodeSecretPath };
 }
 
-/** The saved local login, at whatever port it names, when its session or credential verifies. */
+/**
+ * The saved local login for this port, when its saved proof still verifies: a person refresh
+ * token against its live device session, or a service credential against its stored hash.
+ */
 export function verifiedLocalProfile(
   runtime: CredentialStoreRuntime,
+  port: number,
 ): GatewayCredential | undefined {
   const profile = loadProfiles().gateways[LOCAL_PROFILE];
-  if (!profile) return undefined;
-  const store = runtime.snapshot();
+  if (profile?.url !== localGatewayUrl(port)) return undefined;
   if (profile.personSession) {
-    if (!activePersonSession(store, profile.personSession.session.id, Date.now())) return undefined;
+    const parsed = parsePersonSessionToken(profile.personSession.refreshToken, 'fsr');
+    const session =
+      parsed && parsed.id === profile.personSession.session.id
+        ? activePersonSession(runtime.snapshot(), parsed.id, Date.now())
+        : undefined;
+    if (!parsed || !session || !verifySecret(parsed.secret, session.refreshSecret))
+      return undefined;
   } else {
     const parsed = profile.secret ? parseCredentialWire(profile.secret) : null;
     const record = parsed && runtime.findCredential(parsed.credentialId);
@@ -361,16 +425,32 @@ export function verifiedLocalProfile(
   return storedProfileCredential(LOCAL_PROFILE, profile);
 }
 
-/** A new CLI device session; credentials left by an interrupted run had no saved secret. */
-async function signInLocalCli(
-  port: number,
+/** Revokes credentials an earlier attempt issued, then records each new one before it is used. */
+function revokeIssued(
   writer: CredentialStoreWriter,
-  principalId: string,
+  marker: LocalSetupMarker,
+  kind: 'cli' | 'node',
+): void {
+  const active = new Set(
+    readCredentialStoreOffline(process.env)
+      .credentials.filter((record) => record.revokedAt === null)
+      .map((record) => record.id),
+  );
+  for (const entry of marker.issued)
+    if (entry.kind === kind && active.has(entry.id)) writer.revokeCredential(entry.id);
+  marker.issued = marker.issued.filter((entry) => entry.kind !== kind);
+  writeSetupMarker(marker);
+}
+
+/** A new CLI device session for the setup owner. */
+async function signInLocalCli(
+  writer: CredentialStoreWriter,
+  marker: LocalSetupMarker,
 ): Promise<GatewayCredential> {
-  for (const stale of readCredentialStoreOffline(process.env).credentials)
-    if (stale.principalId === principalId && stale.displayName === 'local-cli' && !stale.revokedAt)
-      writer.revokeCredential(stale.id);
-  const issued = writer.issueCredential(principalId, 'local-cli');
+  revokeIssued(writer, marker, 'cli');
+  const issued = writer.issueCredential(marker.principalId, 'local-cli');
+  marker.issued.push({ id: issued.record.id, kind: 'cli' });
+  writeSetupMarker(marker);
   // The offline first-owner bootstrap uses the same locked issuer as the gateway.
   // Persist its device authority before boot so a failed daemon start cannot lose the only login.
   const grant = await writer.exchangePersonCredential(issued.secret, {
@@ -379,7 +459,7 @@ async function signInLocalCli(
   });
   const profiles = loadProfiles();
   profiles.gateways[LOCAL_PROFILE] = {
-    url: localGatewayUrl(port),
+    url: localGatewayUrl(marker.port),
     authMode: 'token',
     personSession: { session: grant.session, refreshToken: grant.refreshToken },
   };
@@ -392,12 +472,14 @@ async function signInLocalCli(
 
 /**
  * Kept where `farmslot up` and farmdev look for the local node credential. A file that verifies
- * stays; otherwise the machine's node gets one new credential, published by rename so no reader
- * sees a partial file, and revoked again if the file cannot be written.
+ * stays. Otherwise setup revokes only node credentials it issued itself, refuses when the machine
+ * holds others (they may be installed elsewhere or mid-rotation), issues one, and publishes it by
+ * rename so no reader sees a partial file, revoking it again if the file cannot be written.
  */
 async function ensureLocalNodeSecret(
   writer: CredentialStoreWriter,
   runtime: CredentialStoreRuntime,
+  marker: LocalSetupMarker,
 ): Promise<string | undefined> {
   const machine = hostname().replace(/\.local$/, '');
   const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
@@ -408,15 +490,22 @@ async function ensureLocalNodeSecret(
     localNodeSecretValid(readFileSync(secretPath, 'utf8'), runtime, machine)
   )
     return undefined;
+  revokeIssued(writer, marker, 'node');
   const store = readCredentialStoreOffline(process.env);
   const node =
     store.principals.find(
       (principal) => principal.subject.type === 'node' && principal.subject.machine === machine,
     ) ?? writer.createPrincipal({ type: 'node', displayName: `node-${machine}`, machine }, []);
-  // Its earlier credentials have no readable secret on this machine any more.
-  for (const stale of store.credentials)
-    if (stale.principalId === node.id && !stale.revokedAt) writer.revokeCredential(stale.id);
+  const others = store.credentials.filter(
+    (record) => record.principalId === node.id && record.revokedAt === null,
+  );
+  if (others.length > 0)
+    throw new Error(
+      `Node '${node.id}' already has an active credential that this setup did not issue. Install it as ${secretPath}, or revoke it with \`farmslot credential revoke <id> --offline\`, then rerun.`,
+    );
   const issued = writer.issueCredential(node.id, machine);
+  marker.issued.push({ id: issued.record.id, kind: 'node' });
+  writeSetupMarker(marker);
   const staging = `${secretPath}.${process.pid}.tmp`;
   try {
     writeFileSync(staging, `${issued.secret}\n`, { flag: 'wx', mode: 0o600 });

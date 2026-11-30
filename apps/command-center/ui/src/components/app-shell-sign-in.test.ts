@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { signInAttempts } from '@farmslot/protocol';
+import { readSignInSecret } from '@farmslot/protocol';
 
 import { showSignInUsername, visibleSignInError } from './app-shell-sign-in.js';
 
@@ -40,14 +40,15 @@ test('sign-in field: the username appears only when the gateway or the person as
 
 test('sign-in field: one input reads tokens, pairing codes and passwords', () => {
   const token = `fs_${'a'.repeat(32)}_secret`;
-  assert.deepEqual(signInAttempts(` ${token} `), [{ credential: token }]);
+  assert.deepEqual(readSignInSecret(` ${token} `), { credential: token });
   const code = 'Ab-_'.repeat(8);
-  assert.deepEqual(signInAttempts(code), [{ code }, { password: code }]);
-  assert.deepEqual(signInAttempts('my long password '), [{ password: 'my long password ' }]);
+  assert.deepEqual(readSignInSecret(code), { code });
+  assert.deepEqual(readSignInSecret('my long password '), { password: 'my long password ' });
   // A typed username keeps tokens and codes; it only names the password's owner.
-  assert.deepEqual(signInAttempts(token, 'second'), [{ credential: token }]);
-  assert.deepEqual(signInAttempts(code, ' second '), [
-    { code },
-    { password: code, principalId: 'second' },
-  ]);
+  assert.deepEqual(readSignInSecret(token, 'second'), { credential: token });
+  assert.deepEqual(readSignInSecret(code, ' second '), { code });
+  assert.deepEqual(readSignInSecret('my long password', ' second '), {
+    password: 'my long password',
+    principalId: 'second',
+  });
 });

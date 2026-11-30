@@ -6,6 +6,7 @@ import type { GatewayAuthConnectResult, PersonDeviceSession } from '@farmslot/pr
 import {
   companionSignInPlan,
   exchangeCompanionSignIn,
+  keepCompanionSignIn,
   resolveCompanionSignIn,
   signInFieldMissing,
 } from './gateway-sign-in';
@@ -93,14 +94,17 @@ test('sign-in field: Companion saves a token, nothing, or a device session but n
   assert.deepEqual(companionSignInPlan(token), { kind: 'token', token });
   assert.deepEqual(companionSignInPlan('my long password', 'second'), {
     kind: 'session',
-    attempts: [{ password: 'my long password', principalId: 'second' }],
+    reading: { password: 'my long password', principalId: 'second' },
   });
+  const code = 'C'.repeat(32);
+  assert.deepEqual(companionSignInPlan(code, 'second'), { kind: 'session', reading: { code } });
   const saved = await resolveCompanionSignIn('ws://localhost:7777', 'my long password', {
-    exchange: async (_url, attempts) => {
-      assert.deepEqual(attempts, [{ password: 'my long password' }]);
+    exchange: async (_url, reading) => {
+      assert.deepEqual(reading, { password: 'my long password' });
       return {
         personSession: { session, refreshToken: grant.refreshToken },
         verification: verified,
+        discard: async () => undefined,
       };
     },
   });
@@ -109,35 +113,55 @@ test('sign-in field: Companion saves a token, nothing, or a device session but n
   assert.ok(!JSON.stringify(saved).includes('my long password'));
 });
 
-test('sign-in field: Companion retries a refused code as a password and verifies the session', async (t) => {
+test('sign-in field: Companion exchanges over wss://, verifies, and can sign the grant out again', async (t) => {
   const sockets = installSocket(t);
-  const code = 'B'.repeat(32);
   FakeSocket.reply = (socket, frame) => {
-    if (frame.method === 'auth.session.exchange' && 'code' in frame.params)
-      socket.respond(frame.id, false, {
-        code: 'PAIRING_FAILED',
-        message: 'Pairing code is invalid',
-      });
-    else if (frame.method === 'auth.session.exchange') socket.respond(frame.id, true, grant);
-    else socket.respond(frame.id, true, verified);
+    if (frame.method === 'auth.session.exchange') socket.respond(frame.id, true, grant);
+    else socket.respond(frame.id, true, frame.method === 'auth.connect' ? verified : {});
   };
-  const result = await exchangeCompanionSignIn('wss://gateway.example', [
-    { code },
-    { password: code },
-  ]);
+  const result = await exchangeCompanionSignIn('wss://gateway.example', {
+    password: 'my long password',
+  });
   assert.equal(result.personSession.session.principalId, 'second');
   assert.ok(!('accessToken' in result.personSession));
   assert.deepEqual(
     sockets[0]!.sent.map((frame) => [frame.method, frame.params]),
     [
-      ['auth.session.exchange', { code, deviceName: 'Mobile Companion', deviceKind: 'companion' }],
       [
         'auth.session.exchange',
-        { password: code, deviceName: 'Mobile Companion', deviceKind: 'companion' },
+        { password: 'my long password', deviceName: 'Mobile Companion', deviceKind: 'companion' },
       ],
       ['auth.connect', { clientKind: 'companion', token: grant.accessToken }],
     ],
   );
+  await result.discard();
+  assert.deepEqual(
+    sockets[1]!.sent.map((frame) => [frame.method, frame.params]),
+    [
+      ['auth.connect', { clientKind: 'companion', token: grant.accessToken }],
+      ['auth.session.revoke', { sessionId: session.id }],
+    ],
+  );
+});
+
+test('sign-in field: Companion signs out a grant its profile save refused', async () => {
+  let discarded = false;
+  const refusal = new Error('Sign out this device before replacing its person login.');
+  await assert.rejects(
+    keepCompanionSignIn(
+      {
+        authMode: 'token',
+        discard: async () => {
+          discarded = true;
+        },
+      },
+      async () => {
+        throw refusal;
+      },
+    ),
+    (error: unknown) => error === refusal,
+  );
+  assert.equal(discarded, true);
 });
 
 test('sign-in field: Companion reports PRINCIPAL_REQUIRED so the username field can appear', async (t) => {
@@ -148,7 +172,7 @@ test('sign-in field: Companion reports PRINCIPAL_REQUIRED so the username field 
       message: 'Enter your username too.',
     });
   await assert.rejects(
-    exchangeCompanionSignIn('wss://gateway.example', [{ password: 'shared password' }]),
+    exchangeCompanionSignIn('wss://gateway.example', { password: 'shared password' }),
     (error: unknown) => (error as { code?: string }).code === 'PRINCIPAL_REQUIRED',
   );
 });
@@ -180,7 +204,7 @@ test('sign-in field: Companion never sends a password over plain ws:// to a LAN 
   const sockets = installSocket(t);
   FakeSocket.reply = (socket, frame) => socket.respond(frame.id, true, grant);
   await assert.rejects(
-    exchangeCompanionSignIn('ws://192.168.128.61:7777', [{ password: 'my long password' }]),
+    exchangeCompanionSignIn('ws://192.168.128.61:7777', { password: 'my long password' }),
     (error: unknown) => (error as { code?: string }).code === 'AUTH_TRANSPORT_INSECURE',
   );
   assert.deepEqual(sockets[0]?.sent ?? [], []);

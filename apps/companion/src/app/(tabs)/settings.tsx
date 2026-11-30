@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Asset } from 'expo-asset';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -59,6 +59,7 @@ import {
 } from '../../lib/gateway-profiles';
 import {
   type CompanionProfileAuth,
+  keepCompanionSignIn,
   resolveCompanionSignIn,
   signInFieldMissing,
 } from '../../lib/gateway-sign-in';
@@ -431,7 +432,24 @@ function SettingsScreen() {
     };
   }, [activeProfile]);
 
-  const handleAddProfile = async () => {
+  // One profile sign-in at a time: a second submit could mint a session the first save refuses.
+  const signInBusy = useRef(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const serializeSignIn = async (work: () => Promise<void>) => {
+    if (signInBusy.current) return;
+    signInBusy.current = true;
+    setSigningIn(true);
+    try {
+      await work();
+    } finally {
+      signInBusy.current = false;
+      setSigningIn(false);
+    }
+  };
+
+  const handleAddProfile = () => serializeSignIn(addProfile);
+
+  const addProfile = async () => {
     const name = profileName.trim();
     const url = urlInput.trim();
     if (!name) {
@@ -458,11 +476,13 @@ function SettingsScreen() {
     const auth = await signInForProfile(url);
     if (!auth) return;
     try {
-      await saveProfile(
-        { ...profile, authMode: auth.authMode },
-        auth.secret,
-        auth.personSession,
-        auth.verification,
+      await keepCompanionSignIn(auth, () =>
+        saveProfile(
+          { ...profile, authMode: auth.authMode },
+          auth.secret,
+          auth.personSession,
+          auth.verification,
+        ),
       );
     } catch (error) {
       Alert.alert('Save failed', error instanceof Error ? error.message : String(error));
@@ -493,7 +513,9 @@ function SettingsScreen() {
     }
   };
 
-  const handleSaveAuth = async () => {
+  const handleSaveAuth = () => serializeSignIn(saveAuth);
+
+  const saveAuth = async () => {
     if (!activeProfile) return;
     if (signInFieldMissing(activeProfile.authMode, authSecret)) {
       Alert.alert(
@@ -505,12 +527,14 @@ function SettingsScreen() {
     const auth = await signInForProfile(activeProfile.url, activeProfile);
     if (!auth) return;
     try {
-      await setProfileAuth(
-        activeProfile.id,
-        auth.authMode,
-        auth.secret ?? '',
-        auth.personSession,
-        auth.verification,
+      await keepCompanionSignIn(auth, () =>
+        setProfileAuth(
+          activeProfile.id,
+          auth.authMode,
+          auth.secret ?? '',
+          auth.personSession,
+          auth.verification,
+        ),
       );
     } catch (error) {
       Alert.alert('Save failed', error instanceof Error ? error.message : String(error));
@@ -1237,7 +1261,12 @@ function SettingsScreen() {
                 <Text style={styles.helperText}>Sign in as another user</Text>
               </Pressable>
             )}
-            <Pressable testID="gateway-auth-save" style={styles.button} onPress={handleSaveAuth}>
+            <Pressable
+              testID="gateway-auth-save"
+              style={styles.button}
+              disabled={signingIn}
+              onPress={() => void handleSaveAuth()}
+            >
               <Text style={styles.buttonText}>Save Auth for Active Profile</Text>
             </Pressable>
           </View>
@@ -1268,7 +1297,11 @@ function SettingsScreen() {
                 </Pressable>
               ))}
             </View>
-            <Pressable style={styles.button} onPress={handleAddProfile}>
+            <Pressable
+              style={styles.button}
+              disabled={signingIn}
+              onPress={() => void handleAddProfile()}
+            >
               <Text style={styles.buttonText}>Add Profile from URL</Text>
             </Pressable>
             <Text style={styles.helperText}>

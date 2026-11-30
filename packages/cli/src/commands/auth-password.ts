@@ -11,7 +11,7 @@ import { DEFAULT_GATEWAY_PORT } from '../gateway-profiles.js';
 import { OutputContext } from '../output.js';
 
 import { readNewPassword } from './password-prompt.js';
-import { bootstrapLocalOwner, defaultOwnerPrincipalId, verifiedLocalProfile } from './up.js';
+import { bootstrapLocalOwner, defaultOwnerPrincipalId, readSetupMarker } from './up.js';
 
 interface AuthPasswordOptions {
   principal?: string;
@@ -40,9 +40,12 @@ export function registerAuthPasswordCommand(auth: Command): void {
       try {
         const runtime = new CredentialStoreRuntime();
         const activated = runtime.isActivated();
+        // Only the durable setup record, never a missing profile, marks setup as unfinished.
+        const pending = readSetupMarker();
         const principalId =
-          opts.principal ?? (activated ? soleAdminPerson(runtime) : defaultOwnerPrincipalId());
-        const target = runtime.findPrincipal(principalId);
+          opts.principal ??
+          pending?.principalId ??
+          (activated ? soleAdminPerson(runtime) : defaultOwnerPrincipalId());
         if (opts.clear) {
           if (!activated)
             throw new Error('Sign-in is not set up yet; there is no password to clear.');
@@ -50,13 +53,7 @@ export function registerAuthPasswordCommand(auth: Command): void {
           report(output, { principalId, password: cleared ? 'cleared' : 'none', activated: false });
           return;
         }
-        // Setup resumes until this CLI holds a verified login, so an interrupted run converges.
-        const resume =
-          !activated ||
-          (!verifiedLocalProfile(runtime) &&
-            target?.subject.type === 'person' &&
-            target.roles.some(isGlobalAdminBinding));
-        if (resume) {
+        if (!activated || pending) {
           const password = await readNewPassword(opts);
           const result = await bootstrapLocalOwner(port(opts.port), principalId, password);
           report(output, {

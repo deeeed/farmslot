@@ -242,7 +242,7 @@ test('startup browser handoff never puts a person access token in output or a UR
   assert.equal(payload.token, undefined);
 });
 
-test('interrupted owner setup resumes at each durable step and converges on one usable login', async (t) => {
+test('interrupted owner setup resumes from its setup record and revokes only what it issued', async (t) => {
   const previousHome = process.env.FARMSLOT_HOME;
   const home = mkdtempSync(join(tmpdir(), 'local-owner-resume-'));
   t.after(() => {
@@ -251,46 +251,93 @@ test('interrupted owner setup resumes at each durable step and converges on one 
     rmSync(home, { recursive: true, force: true });
   });
   process.env.FARMSLOT_HOME = home;
+  const markerPath = join(home, 'auth-setup.json');
+  const writeMarker = (issued: Array<{ id: string; kind: 'cli' | 'node' }>) =>
+    writeFileSync(
+      markerPath,
+      JSON.stringify({ version: 1, principalId: 'resumed', port: 8801, issued }),
+      { mode: 0o600 },
+    );
   const runtime = new CredentialStoreRuntime();
   const writer = new CredentialStoreWriter(runtime, true);
-  // Interrupted after the owner, then after activation with no saved CLI login.
+  // Interrupted after activation: the CLI credential was issued, its login never saved.
   writer.createPrincipal(
     { type: 'person', displayName: 'resumed' },
     [{ role: 'admin', scope: { kind: 'global' } }],
     'resumed',
   );
   const lost = writer.issueCredential('resumed', 'local-cli');
-  assert.equal(loadCredentialStore(join(home, 'credentials.json')).activatedAt !== null, true);
-  // An interrupted node file write left empty bytes behind.
+  const unrelated = writer.issueCredential('resumed', 'local-cli');
+  writeMarker([{ id: lost.record.id, kind: 'cli' }]);
   writeFileSync(join(home, 'node.secret'), '', { mode: 0o600 });
 
   const first = await bootstrapLocalOwner(8801, 'resumed', 'resumed owner password');
   assert.ok(first.credential.personSession);
-  assert.equal(first.nodeSecretPath, join(home, 'node.secret'));
-  const store = loadCredentialStore(join(home, 'credentials.json'));
-  assert.equal(store.principals.filter((principal) => principal.id === 'resumed').length, 1);
-  assert.ok(store.credentials.find((record) => record.id === lost.record.id)?.revokedAt);
-  const nodeSecret = readFileSync(join(home, 'node.secret'), 'utf8').trim();
-  const nodeRecord = store.credentials.find(
-    (record) => record.id === parseCredentialWire(nodeSecret)?.credentialId,
-  );
-  assert.equal(nodeRecord?.revokedAt, null);
-  assert.equal(statSync(join(home, 'node.secret')).mode & 0o777, 0o600);
+  assert.equal(existsSync(markerPath), false);
+  const store = () => loadCredentialStore(join(home, 'credentials.json'));
+  assert.ok(store().credentials.find((record) => record.id === lost.record.id)?.revokedAt);
+  // A credential with the same label that setup did not record is left alone.
   assert.equal(
-    verifiedLocalProfile(runtime)?.personSession?.session.id,
-    first.credential.personSession.session.id,
+    store().credentials.find((record) => record.id === unrelated.record.id)?.revokedAt,
+    null,
+  );
+  const nodeSecret = readFileSync(join(home, 'node.secret'), 'utf8').trim();
+  const nodeId = parseCredentialWire(nodeSecret)?.credentialId;
+  assert.equal(store().credentials.find((record) => record.id === nodeId)?.revokedAt, null);
+  assert.equal(statSync(join(home, 'node.secret')).mode & 0o777, 0o600);
+  assert.ok(verifiedLocalProfile(runtime, 8801));
+
+  // Without a setup record an activated home is configured, not interrupted.
+  await assert.rejects(
+    bootstrapLocalOwner(8801, 'resumed', 'changed owner password'),
+    /already set up/,
   );
 
-  // A complete setup reruns without replacing the login or the node credential.
-  const again = await bootstrapLocalOwner(8801, 'resumed', 'changed owner password');
+  // Interrupted after the login was saved and the node credential issued, before the file landed.
+  rmSync(join(home, 'node.secret'));
+  writeMarker([{ id: nodeId!, kind: 'node' }]);
+  const second = await bootstrapLocalOwner(8801, 'resumed', 'resumed owner password');
   assert.equal(
-    again.credential.personSession?.session.id,
+    second.credential.personSession?.session.id,
     first.credential.personSession.session.id,
   );
-  assert.equal(again.nodeSecretPath, undefined);
-  assert.equal(readFileSync(join(home, 'node.secret'), 'utf8').trim(), nodeSecret);
+  assert.ok(store().credentials.find((record) => record.id === nodeId)?.revokedAt);
+  const replacement = parseCredentialWire(
+    readFileSync(join(home, 'node.secret'), 'utf8').trim(),
+  )?.credentialId;
+  assert.equal(store().credentials.find((record) => record.id === replacement)?.revokedAt, null);
+  assert.equal(existsSync(markerPath), false);
+
+  // A node credential setup did not issue may be installed elsewhere: refuse, never revoke it.
+  rmSync(join(home, 'node.secret'));
+  writeMarker([]);
   await assert.rejects(
-    bootstrapLocalOwner(8801, 'someone-else', 'another owner password'),
-    /does not exist/,
+    bootstrapLocalOwner(8801, 'resumed', 'resumed owner password'),
+    /did not issue/,
   );
+  assert.equal(store().credentials.find((record) => record.id === replacement)?.revokedAt, null);
+});
+
+test('a saved local login counts only when its refresh token verifies', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-proof-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  const { credential } = await bootstrapLocalOwner(8801, 'owner-proof', 'owner proof password');
+  const runtime = new CredentialStoreRuntime();
+  assert.ok(verifiedLocalProfile(runtime, 8801));
+  assert.equal(verifiedLocalProfile(runtime, 8802), undefined);
+  const profiles = loadProfiles();
+  const saved = profiles.gateways.local.personSession!;
+  profiles.gateways.local.personSession = {
+    ...saved,
+    refreshToken: `fsr_${saved.session.id}_${'z'.repeat(43)}`,
+  };
+  saveProfiles(profiles);
+  assert.equal(verifiedLocalProfile(runtime, 8801), undefined);
+  assert.ok(credential.personSession);
 });

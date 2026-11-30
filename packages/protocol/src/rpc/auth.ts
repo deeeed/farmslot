@@ -271,50 +271,37 @@ export function parseGatewaySignInMethods(details: unknown): GatewaySignInMethod
 /** The one sign-in field's label in Command Center and Companion. */
 export const SIGN_IN_FIELD_PLACEHOLDER = 'Password, pairing code, or token';
 
-/** Pairing codes are 24 random bytes, base64url-encoded. */
+/** Pairing codes are 24 random bytes, base64url-encoded. Passwords may never take this shape. */
 const PAIRING_CODE_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
 
-/**
- * Reads the one sign-in field: an `fs_` credential, a pairing code, or a password. Passwords never
- * start with `fs_` (the store refuses them), so a token stays a token with a username typed. A
- * password can look like a pairing code, so a refused code is retried as the password.
- */
-export function signInAttempts(secret: string, principalId?: string): PersonSignInSecret[] {
-  const value = secret.trim();
-  const username = principalId?.trim();
-  const password = { password: secret, ...(username ? { principalId: username } : {}) };
-  if (value.startsWith('fs_')) return [{ credential: value }];
-  if (PAIRING_CODE_PATTERN.test(value)) return [{ code: value }, password];
-  return [password];
+export function isPairingCodeShape(value: string): boolean {
+  return PAIRING_CODE_PATTERN.test(value.trim());
 }
 
 /**
- * Tries each reading in turn; only a refused pairing code falls through to the password. A
- * password is never sent to a gateway URL that does not protect it in transit.
+ * Reads the one sign-in field as exactly one of: an `fs_` credential, a pairing code, or a
+ * password. The store refuses passwords that start with `fs_` or look like a pairing code, so no
+ * input has two readings and a typed username only names a password's owner.
  */
-export async function exchangeSignInAttempts<T>(
-  attempts: readonly PersonSignInSecret[],
+export function readSignInSecret(secret: string, principalId?: string): PersonSignInSecret {
+  const value = secret.trim();
+  const username = principalId?.trim();
+  if (value.startsWith('fs_')) return { credential: value };
+  if (isPairingCodeShape(value)) return { code: value };
+  return { password: secret, ...(username ? { principalId: username } : {}) };
+}
+
+/** A password is never sent to a gateway URL that does not protect it in transit. */
+export async function exchangeSignInSecret<T>(
+  reading: PersonSignInSecret,
   exchange: (secret: PersonSignInSecret) => Promise<T>,
   gatewayUrl: string,
 ): Promise<T> {
-  for (const [index, attempt] of attempts.entries()) {
-    if ('password' in attempt && !passwordProtectedUrl(gatewayUrl))
-      throw Object.assign(new Error(passwordTransportMessage()), {
-        code: PASSWORD_TRANSPORT_INSECURE,
-      });
-    try {
-      return await exchange(attempt);
-    } catch (error) {
-      const refusedCode =
-        'code' in attempt &&
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        error.code === 'PAIRING_FAILED';
-      if (!refusedCode || index === attempts.length - 1) throw error;
-    }
-  }
-  throw new Error('Enter a password, pairing code or token.');
+  if ('password' in reading && !passwordProtectedUrl(gatewayUrl))
+    throw Object.assign(new Error(passwordTransportMessage()), {
+      code: PASSWORD_TRANSPORT_INSECURE,
+    });
+  return exchange(reading);
 }
 export type PersonSessionExchangeResult = PersonSessionGrant;
 export interface PersonSessionRefreshParams {

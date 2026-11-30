@@ -872,7 +872,7 @@ test('sign-in field: a typed password becomes a device session and is never stor
   assert.ok(persisted.includes(`fsr_${sessionId}_${'d'.repeat(43)}`));
 });
 
-test('sign-in field: a code-shaped secret tries pairing first, then the password', async (t) => {
+test('sign-in field: a code-shaped secret is only ever sent as a pairing code', async (t) => {
   const fake = installFakeGateway(t);
   const { GatewayClient, gateway } = await import('./gateway-client.js');
   const client = new GatewayClient();
@@ -883,7 +883,7 @@ test('sign-in field: a code-shaped secret tries pairing first, then the password
   const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
   const codeShaped = 'A'.repeat(32);
   fake.responseForRequest = () => undefined;
-  await client.signIn(codeShaped);
+  await client.signIn(codeShaped, 'second-person');
   client.connect();
   await flush();
   const socket = fake.sockets.at(-1)!;
@@ -895,17 +895,12 @@ test('sign-in field: a code-shaped secret tries pairing first, then the password
   });
   socket.failure(pairing.id, { code: 'PAIRING_FAILED', message: 'Pairing code is invalid' });
   await flush();
-  const password = fake.requests.at(-1)!;
-  assert.equal(password.method, 'auth.session.exchange');
-  assert.deepEqual(password.params, {
-    password: codeShaped,
-    deviceName: 'Command Center browser',
-    deviceKind: 'command-center',
-  });
-  socket.failure(password.id, { code: 'PRINCIPAL_REQUIRED', message: 'Enter your username too.' });
-  await flush();
+  assert.equal(
+    fake.requests.filter((request) => request.method === 'auth.session.exchange').length,
+    1,
+  );
   assert.equal(client.connectionState, 'auth_required');
-  assert.equal(client.authError?.code, 'PRINCIPAL_REQUIRED');
+  assert.equal(client.authError?.code, 'PAIRING_FAILED');
   assert.equal(fake.sockets.length, 1, 'a refused sign-in does not reconnect');
 });
 

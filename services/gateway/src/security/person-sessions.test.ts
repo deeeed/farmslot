@@ -1009,7 +1009,7 @@ test('password sign-in shares the sign-in limit and rejects mixed or malformed p
   assert.equal(await attempt({ password: 'owner password here' }), 'AUTH_RATE_LIMITED');
 });
 
-test('a password counts as protected only over TLS, loopback, Tailscale or a trusted https proxy', async () => {
+test('a password counts as protected only over TLS, loopback or a trusted https proxy', async () => {
   const { IncomingMessage } = await import('node:http');
   const { Socket } = await import('node:net');
   const { TLSSocket } = await import('node:tls');
@@ -1021,8 +1021,9 @@ test('a password counts as protected only over TLS, loopback, Tailscale or a tru
   };
   assert.equal(requestProtectsPassword(peer('127.0.0.1'), {}), true);
   assert.equal(requestProtectsPassword(peer('::ffff:127.0.0.1'), {}), true);
-  assert.equal(requestProtectsPassword(peer('100.113.11.11'), {}), true);
-  assert.equal(requestProtectsPassword(peer('fd7a:115c:a1e0::1'), {}), true);
+  // A Tailscale-shaped peer address does not prove the tunnel.
+  assert.equal(requestProtectsPassword(peer('100.113.11.11'), {}), false);
+  assert.equal(requestProtectsPassword(peer('fd7a:115c:a1e0::1'), {}), false);
   assert.equal(requestProtectsPassword(peer('192.168.128.61'), {}), false);
   assert.equal(requestProtectsPassword(peer('100.128.0.1'), {}), false);
   assert.equal(requestProtectsPassword(new IncomingMessage(new TLSSocket(new Socket())), {}), true);

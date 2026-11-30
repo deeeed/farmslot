@@ -5,7 +5,7 @@ import { hasAuthErrorCode } from '@farmslot/protocol';
 
 import { inferGatewayProfileKindFromUrl } from '../../lib/gateway-profile-kind';
 import { type GatewayProfile, mobileGatewayProfileUrlError } from '../../lib/gateway-profiles';
-import { resolveCompanionSignIn } from '../../lib/gateway-sign-in';
+import { keepCompanionSignIn, resolveCompanionSignIn } from '../../lib/gateway-sign-in';
 import { workspaceHome } from '../../lib/workspace-access';
 import { useConnectionStore } from '../../store/connection';
 import { useGatewayPairingController } from '../settings/use-gateway-pairing-controller';
@@ -143,7 +143,9 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
             kind: inferGatewayProfileKindFromUrl(url.trim()),
             authMode: auth.authMode,
           };
-          await connection.saveProfile(profile, auth.secret, auth.personSession, auth.verification);
+          await keepCompanionSignIn(auth, () =>
+            connection.saveProfile(profile, auth.secret, auth.personSession, auth.verification),
+          );
           await connection.setActiveProfile(profile.id);
         }),
     },

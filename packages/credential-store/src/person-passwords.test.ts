@@ -70,6 +70,10 @@ test('only people with a long enough password are accepted', (t) => {
     () => f.writer.setPersonPassword(f.owner.id, '  fs_long enough password'),
     refused('INVALID_PARAMS', /fs_/),
   );
+  assert.throws(
+    () => f.writer.setPersonPassword(f.owner.id, 'Ab-_'.repeat(8)),
+    refused('INVALID_PARAMS', /pairing code/),
+  );
   f.writer.setPersonPassword(f.owner.id, '  spaced password  ');
   assert.equal(loadCredentialStore(f.runtime.path).personPasswords?.length, 1);
 });

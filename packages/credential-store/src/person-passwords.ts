@@ -1,8 +1,9 @@
-import type {
-  GatewaySignInMethods,
-  PersonDeviceDescription,
-  PersonSessionGrant,
-  Principal,
+import {
+  type GatewaySignInMethods,
+  isPairingCodeShape,
+  type PersonDeviceDescription,
+  type PersonSessionGrant,
+  type Principal,
 } from '@farmslot/protocol';
 
 import { hashSecret, hashSecretAsync } from './credential-secret.js';
@@ -53,6 +54,12 @@ export function assertPersonPassword(password: string): void {
   if (password.trim().startsWith('fs_'))
     throw new CredentialStoreRefusalError(
       'Choose a password that does not start with fs_; that prefix marks a token.',
+      'INVALID_PARAMS',
+    );
+  // A pairing code may cross a plain connection; a password shaped like one would follow it.
+  if (isPairingCodeShape(password))
+    throw new CredentialStoreRefusalError(
+      'Choose a password that is not 32 letters, digits, - or _; that shape marks a pairing code.',
       'INVALID_PARAMS',
     );
 }
@@ -153,14 +160,23 @@ export function clearPersonPassword(
   return { next: { ...store, personPasswords: remaining }, result: true };
 }
 
+/**
+ * `candidatePrincipalId` is the holder chosen from the indexed projection before the lock. Under
+ * the lock only that holder is revalidated, with early-exit lookups, never a whole-store index.
+ * A second holder added meanwhile does not change who this password belongs to.
+ */
 export function exchangePersonPassword(
   store: CredentialStore,
   request: PersonPasswordExchange,
+  candidatePrincipalId: string | undefined,
   now: number,
   secrets: SecretWork = inlineSecretWork,
 ): PersonSessionMutation<PersonSessionGrant> {
-  const candidate = personPasswordCandidate(store, request.principalId);
-  // Derive against a decoy when nothing matches, so a missing username costs the same as a wrong password.
+  const candidate =
+    candidatePrincipalId === undefined
+      ? undefined
+      : currentPasswordRecord(store, candidatePrincipalId);
+  // An unmatched name still derives once, against the decoy.
   const matched = secrets.verify(request.password, candidate?.secret ?? decoyPasswordSecret());
   if (!candidate || !matched)
     throw new CredentialStoreRefusalError('Person sign-in failed.', 'AUTH_FAILED');
@@ -173,6 +189,19 @@ export function exchangePersonPassword(
     undefined,
     secrets,
   );
+}
+
+function currentPasswordRecord(
+  store: CredentialStore,
+  principalId: string,
+): PersonPasswordRecord | undefined {
+  const record = store.personPasswords?.find((entry) => entry.principalId === principalId);
+  if (!record) return undefined;
+  const principal = store.principals.find((entry) => entry.id === principalId);
+  return principal?.subject.type === 'person' &&
+    (principal.generation ?? 0) === record.principalGeneration
+    ? record
+    : undefined;
 }
 
 function requiredPerson(store: CredentialStore, principalId: string): Principal {

@@ -16,7 +16,7 @@ import type {
 } from '@farmslot/protocol';
 import {
   Events,
-  exchangeSignInAttempts,
+  exchangeSignInSecret,
   gatewayAuthenticationRefused,
   GatewayRecovery,
   hasAuthErrorCode,
@@ -25,7 +25,7 @@ import {
   parsePersonSessionToken,
   PersonSessionClient,
   PersonSessionEndedError,
-  signInAttempts,
+  readSignInSecret,
   signOutAccount,
   workspaceAccessFromAuth,
 } from '@farmslot/protocol';
@@ -328,7 +328,7 @@ export class GatewayClient {
   private rememberMe?: boolean;
   private pairingCode?: string;
   /** A typed password or code, held in memory for one exchange and never stored. */
-  private pendingSignIn?: PersonSignInSecret[];
+  private pendingSignIn?: PersonSignInSecret;
   private signInHint: GatewaySignInMethods | null = null;
   private authBlocked = false;
 
@@ -487,14 +487,13 @@ export class GatewayClient {
    * exchanged once for a device session, and only that session is saved.
    */
   async signIn(secret: string, principalId?: string, rememberMe?: boolean): Promise<void> {
-    const attempts = signInAttempts(secret, principalId);
-    const [first] = attempts;
-    if (first && 'credential' in first) {
-      await this.setAuthCredentials({ token: first.credential }, rememberMe);
+    const reading = readSignInSecret(secret, principalId);
+    if ('credential' in reading) {
+      await this.setAuthCredentials({ token: reading.credential }, rememberMe);
       return;
     }
     await this.setAuthCredentials({}, rememberMe);
-    this.pendingSignIn = attempts;
+    this.pendingSignIn = reading;
   }
 
   get authCredentialKind(): 'token' | 'password' | 'none' {
@@ -735,14 +734,14 @@ export class GatewayClient {
       return;
     }
     if (this.pendingSignIn) {
-      const attempts = this.pendingSignIn;
+      const reading = this.pendingSignIn;
       this.pendingSignIn = undefined;
       const device = {
         deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
         deviceKind: 'command-center' as const,
       };
-      await exchangeSignInAttempts(
-        attempts,
+      await exchangeSignInSecret(
+        reading,
         (secret) => this.person.exchange({ ...secret, ...device }),
         this.url,
       );

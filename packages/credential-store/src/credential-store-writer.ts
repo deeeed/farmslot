@@ -363,7 +363,9 @@ export class CredentialStoreWriter {
     const candidate = personPasswordCandidate(this.runtime.snapshot(), request.principalId);
     const stored = candidate?.secret ?? (await primeDecoyPasswordSecret());
     const secrets = await prepareSecretWork([[request.password, stored]], 2);
-    return this.mutate((store) => exchangePersonPassword(store, request, this.now(), secrets));
+    return this.mutate((store) =>
+      exchangePersonPassword(store, request, candidate?.principalId, this.now(), secrets),
+    );
   }
 
   async issuePersonSession(
