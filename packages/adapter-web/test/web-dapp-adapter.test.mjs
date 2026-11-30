@@ -33,6 +33,7 @@ import {
   webDappLaunchAccount,
   webDappPolicy,
   webDappReadiness,
+  webDappRuntimeDir,
 } from '../src/web-dapp/index.mjs';
 
 import { policy } from './fixtures/web-dapp-policy.mjs';
@@ -199,7 +200,7 @@ describe('wallet fixture accounts', () => {
     const { dir, env } = await fixtureEnv([
       { name: 'alice', type: 'mnemonic', value: MNEMONIC, count: 2 },
     ]);
-    const runtime = path.join(dir, 'temp/recipe/runtime/web-dapp');
+    const runtime = webDappRuntimeDir(dir);
     await mkdir(runtime, { recursive: true });
     // A record left by a browser that is no longer running (pid 2^22 + 1 is never ours).
     await writeFile(

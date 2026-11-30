@@ -212,7 +212,12 @@ function portFromEnv(...names) {
   return undefined;
 }
 
-/** The account the public launch passes: explicit, else TERMINAL_ACCOUNT, else none (current or first fixture account). */
+/**
+ * The account the public launch passes: explicit, else TERMINAL_ACCOUNT, else none (current or first fixture account).
+ * @param {Record<string, unknown>} [options]
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string}
+ */
 export function webDappLaunchAccount(options = {}, env = process.env) {
   const explicit = typeof options.account === 'string' ? options.account : undefined;
   return explicit ?? env.TERMINAL_ACCOUNT ?? '';

@@ -299,11 +299,10 @@ export function walletAccount(fixture, selector, projectRoot, env = process.env)
   const accounts = walletAccounts(fixture, projectRoot, env);
   const wanted = String(selector ?? '').trim();
   if (!wanted && accounts.length > 0) return accounts[0];
-  const found =
-    accounts.find((account) => account.name === wanted) ??
-    (/^0x[0-9a-fA-F]{40}$/u.test(wanted)
-      ? accounts.find((account) => account.address.toLowerCase() === wanted.toLowerCase())
-      : undefined);
+  // An address selects by address, never by an entry that happens to be named like it.
+  const found = /^0x[0-9a-fA-F]{40}$/u.test(wanted)
+    ? accounts.find((account) => account.address.toLowerCase() === wanted.toLowerCase())
+    : accounts.find((account) => account.name === wanted);
   if (!found) {
     const names = accounts.map((account) => account.name).join(', ');
     throw new Error(`wallet fixture has no account named "${wanted}". Available: ${names}.`);
