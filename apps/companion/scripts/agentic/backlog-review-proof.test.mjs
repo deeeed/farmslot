@@ -25,6 +25,8 @@ import {
   isRecoverableCdpError,
   isRecoverableConnectionProofRpcError,
   normalizeGatewayOriginCompat,
+  parseBundlePidsFromLaunchctlList,
+  parseConnectedPidsForPortFromLsof,
   readMetroJsonListResponse,
   resolveSimulatorUdid,
   resolveSlotMetroOrigin,
@@ -814,10 +816,17 @@ test('resolveSimulatorUdid resolves simulator names to UDIDs and readMetroJsonLi
   await assert.rejects(
     readMetroJsonListResponse({
       json: async () => {
-        throw new SyntaxError('Unexpected token < in JSON');
+        throw new SyntaxError(
+          'Unexpected token < in JSON: <html>ws://user:secret@10.0.0.1:8081</html>',
+        );
       },
     }),
-    (err) => err instanceof SyntaxError && err.cdpTransient !== true,
+    (err) =>
+      err instanceof SyntaxError &&
+      err.cdpTransient !== true &&
+      /malformed JSON/u.test(err.message) &&
+      !err.message.includes('secret') &&
+      !err.message.includes('10.0.0.1'),
   );
 });
 
@@ -852,10 +861,11 @@ test('evalCdpWebSocket rejects malformed and non-object CDP frames cleanly throu
   }
 });
 
-test('assertOnlyLeasedSimulatorRunningApp blocks attaching when a foreign booted simulator runs the app or cannot be inspected', () => {
+test('assertOnlyLeasedSimulatorRunningApp scopes isolation to the slot Metro port and enforces the readiness deadline', () => {
   const leased = '11111111-2222-3333-4444-555555555555';
   const foreign = 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
   const bundleId = 'net.siteed.farmslot.development';
+  const metroOrigin = 'http://127.0.0.1:8091';
   const bootedDevices = {
     devices: {
       'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
@@ -872,37 +882,66 @@ test('assertOnlyLeasedSimulatorRunningApp blocks attaching when a foreign booted
     ),
     true,
   );
-  assert.equal(
-    isBundleRunningInLaunchctlList(
-      `-\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]\n256\t0\tUIKitApplication:io.metamask.MetaMask[dee4]`,
-      bundleId,
+  assert.deepEqual(
+    Array.from(
+      parseBundlePidsFromLaunchctlList(
+        `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]\n256\t0\tUIKitApplication:io.metamask.MetaMask[dee4]`,
+        bundleId,
+      ),
     ),
-    false,
+    [4242],
+  );
+  assert.deepEqual(
+    Array.from(
+      parseConnectedPidsForPortFromLsof(
+        [
+          'p999',
+          'n127.0.0.1:8091->127.0.0.1:52001',
+          'p4242',
+          'n127.0.0.1:52001->127.0.0.1:8091',
+          'p8888',
+          'n127.0.0.1:52002->127.0.0.1:8092',
+        ].join('\n'),
+        '8091',
+      ),
+    ),
+    [4242],
   );
 
-  // Passes when only the leased simulator has a running PID for bundleId.
+  // Parallel slots: foreign simulator ALSO runs bundleId, but on its OWN Metro port (8092),
+  // while only the leased simulator (pid 4242) is connected to this slot's Metro port (8091).
   assertOnlyLeasedSimulatorRunningApp({
     expectedSimulatorUdid: leased,
     bundleId,
+    metroOrigin,
     simctlBootedDevices: bootedDevices,
     listLaunchctl: (udid) =>
       udid === leased
         ? `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`
-        : `256\t0\tUIKitApplication:io.metamask.MetaMask[dee4]`,
+        : `8888\t0\tUIKitApplication:${bundleId}[ef01][rb-legacy]`,
+    listConnectedPidsForPort: (port) => {
+      assert.equal(port, '8091');
+      return new Set([4242]);
+    },
   });
 
-  // Refuses fatally BEFORE CDP attach if a foreign booted simulator is also running bundleId.
+  // Refuses fatally BEFORE CDP attach if a foreign booted simulator is connected to THIS slot's Metro port.
   assert.throws(
     () =>
       assertOnlyLeasedSimulatorRunningApp({
         expectedSimulatorUdid: leased,
         bundleId,
+        metroOrigin,
         simctlBootedDevices: bootedDevices,
-        listLaunchctl: () => `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`,
+        listLaunchctl: (udid) =>
+          udid === leased
+            ? `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`
+            : `8888\t0\tUIKitApplication:${bundleId}[ef01][rb-legacy]`,
+        listConnectedPidsForPort: () => new Set([4242, 8888]),
       }),
     (err) =>
       err instanceof Error &&
-      /foreign booted simulator .* is also running/u.test(err.message) &&
+      /foreign booted simulator .* is connected to http:\/\/127\.0\.0\.1:8091/u.test(err.message) &&
       !isRecoverableCdpError(err),
   );
 
@@ -912,11 +951,13 @@ test('assertOnlyLeasedSimulatorRunningApp blocks attaching when a foreign booted
       assertOnlyLeasedSimulatorRunningApp({
         expectedSimulatorUdid: leased,
         bundleId,
+        metroOrigin,
         simctlBootedDevices: bootedDevices,
         listLaunchctl: (udid) => {
           if (udid === foreign) throw new Error('simctl spawn timed out');
           return `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`;
         },
+        listConnectedPidsForPort: () => new Set([4242]),
       }),
     (err) =>
       err instanceof Error &&
@@ -924,20 +965,53 @@ test('assertOnlyLeasedSimulatorRunningApp blocks attaching when a foreign booted
       !isRecoverableCdpError(err),
   );
 
-  // Throws transient if the leased simulator has not started the app yet (allows polling).
+  // Throws transient if the leased simulator is running bundleId but has not connected to this Metro port yet.
   assert.throws(
     () =>
       assertOnlyLeasedSimulatorRunningApp({
         expectedSimulatorUdid: leased,
         bundleId,
+        metroOrigin,
         simctlBootedDevices: bootedDevices,
-        listLaunchctl: () => `256\t0\tUIKitApplication:io.metamask.MetaMask[dee4]`,
+        listLaunchctl: (udid) =>
+          udid === leased
+            ? `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`
+            : `256\t0\tUIKitApplication:io.metamask.MetaMask[dee4]`,
+        listConnectedPidsForPort: () => new Set(),
       }),
     (err) =>
       err instanceof Error &&
-      /is not running .* yet/u.test(err.message) &&
+      /is not connected to http:\/\/127\.0\.0\.1:8091 yet/u.test(err.message) &&
       isRecoverableCdpError(err),
   );
+
+  // Enforces the absolute deadline across subprocess checks and passes capped timeouts.
+  let fakeNow = 1_000;
+  const observedTimeouts = [];
+  assert.throws(
+    () =>
+      assertOnlyLeasedSimulatorRunningApp({
+        expectedSimulatorUdid: leased,
+        bundleId,
+        metroOrigin,
+        deadlineMs: 2_500,
+        now: () => fakeNow,
+        simctlBootedDevices: bootedDevices,
+        listConnectedPidsForPort: (_port, timeoutMs) => {
+          observedTimeouts.push(timeoutMs);
+          fakeNow = 2_600;
+          return new Set([4242]);
+        },
+        listLaunchctl: () => {
+          assert.fail('must not invoke launchctl after deadline expires');
+        },
+      }),
+    (err) =>
+      err instanceof Error &&
+      /Baseline readiness deadline exceeded/u.test(err.message) &&
+      isRecoverableCdpError(err),
+  );
+  assert.deepEqual(observedTimeouts, [1_500]);
 });
 
 test('fill-token validates observed gateway URL before probing Metro CDP and refuses wrong URL fast', async () => {

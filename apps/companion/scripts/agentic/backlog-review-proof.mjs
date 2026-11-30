@@ -440,7 +440,9 @@ export async function readMetroJsonListResponse(response) {
   try {
     return await response.json();
   } catch (error) {
-    if (error instanceof SyntaxError) throw error;
+    if (error instanceof SyntaxError) {
+      throw new SyntaxError('Metro /json/list returned malformed JSON (response body redacted).');
+    }
     const wrapped = new Error(
       `Metro /json/list body read interrupted: ${sanitizeDiagnosticText(error?.message ?? String(error))}`,
     );
@@ -527,8 +529,9 @@ export function assertMetroIsolatedWhileTerminated(targets, { bundleId, metroOri
   }
 }
 
-export function isBundleRunningInLaunchctlList(output, bundleId) {
-  if (typeof output !== 'string' || !bundleId) return false;
+export function parseBundlePidsFromLaunchctlList(output, bundleId) {
+  const pids = new Set();
+  if (typeof output !== 'string' || !bundleId) return pids;
   const prefix = `UIKitApplication:${bundleId}`;
   for (const rawLine of output.split(/\r?\n/u)) {
     const line = rawLine.trim();
@@ -537,25 +540,106 @@ export function isBundleRunningInLaunchctlList(output, bundleId) {
     if (parts.length < 3) continue;
     const [pidText, , label] = parts;
     if (!/^[1-9]\d*$/u.test(pidText)) continue;
-    if (label === prefix || label.startsWith(`${prefix}[`) || label === bundleId) return true;
+    if (label === prefix || label.startsWith(`${prefix}[`) || label === bundleId) {
+      pids.add(Number.parseInt(pidText, 10));
+    }
   }
-  return false;
+  return pids;
+}
+
+export function isBundleRunningInLaunchctlList(output, bundleId) {
+  return parseBundlePidsFromLaunchctlList(output, bundleId).size > 0;
+}
+
+export function parseConnectedPidsForPortFromLsof(output, metroPort) {
+  const pids = new Set();
+  if (typeof output !== 'string' || !metroPort) return pids;
+  const targetSuffix = `:${String(metroPort)}`;
+  let currentPid = null;
+  for (const rawLine of output.split(/\r?\n/u)) {
+    if (!rawLine) continue;
+    const tag = rawLine[0];
+    const value = rawLine.slice(1).trim();
+    if (tag === 'p') {
+      currentPid = /^[1-9]\d*$/u.test(value) ? Number.parseInt(value, 10) : null;
+    } else if (tag === 'n' && currentPid !== null) {
+      const arrowIdx = value.indexOf('->');
+      if (arrowIdx < 0) continue;
+      const remoteEndpoint = value.slice(arrowIdx + 2).trim();
+      if (remoteEndpoint.endsWith(targetSuffix)) {
+        pids.add(currentPid);
+      }
+    }
+  }
+  return pids;
+}
+
+function listConnectedPidsForMetroPort(metroPort, timeoutMs) {
+  try {
+    const output = execFileSync(
+      'lsof',
+      ['-nP', '-a', `-iTCP:${String(metroPort)}`, '-sTCP:ESTABLISHED', '-F', 'pn'],
+      { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    return parseConnectedPidsForPortFromLsof(output, metroPort);
+  } catch (error) {
+    // lsof exits 1 with empty stderr when no sockets currently match the filter.
+    if (error?.status === 1 && !String(error?.stderr ?? '').trim()) {
+      return new Set();
+    }
+    throw error;
+  }
 }
 
 export function assertOnlyLeasedSimulatorRunningApp({
   expectedSimulatorUdid,
   bundleId,
+  metroOrigin = null,
+  deadlineMs = null,
+  now = Date.now,
   simctlBootedDevices = null,
   listLaunchctl = null,
+  listConnectedPidsForPort = null,
 }) {
   if (!expectedSimulatorUdid) return;
   const normalizedExpected = expectedSimulatorUdid.toUpperCase();
+  const nextTimeoutMs = () => {
+    if (deadlineMs === null) return 5_000;
+    const remaining = deadlineMs - now();
+    if (remaining <= 0) {
+      const err = new Error('Baseline readiness deadline exceeded during simulator verification.');
+      err.cdpTransient = true;
+      throw err;
+    }
+    return capCdpAttemptTimeoutMs(remaining, 5_000);
+  };
+  let metroPort = null;
+  if (metroOrigin) {
+    const parsedOrigin = new URL(metroOrigin);
+    metroPort = parsedOrigin.port || (parsedOrigin.protocol === 'https:' ? '443' : '80');
+  }
+
+  let connectedPids = null;
+  if (metroPort) {
+    const timeoutMs = nextTimeoutMs();
+    try {
+      connectedPids = listConnectedPidsForPort
+        ? listConnectedPidsForPort(metroPort, timeoutMs)
+        : listConnectedPidsForMetroPort(metroPort, timeoutMs);
+    } catch (error) {
+      if (error?.cdpTransient === true) throw error;
+      throw new Error(
+        `Refusing to attach to Metro CDP on ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'}: could not inspect TCP clients on port ${metroPort} (${sanitizeDiagnosticText(error?.message ?? String(error))}).`,
+      );
+    }
+  }
+
   const parsed =
     simctlBootedDevices ??
     JSON.parse(
       execFileSync('xcrun', ['simctl', 'list', 'devices', 'booted', '-j'], {
         encoding: 'utf8',
-        timeout: 5_000,
+        timeout: nextTimeoutMs(),
       }),
     );
   const booted = [];
@@ -569,27 +653,33 @@ export function assertOnlyLeasedSimulatorRunningApp({
   }
   const readLaunchctl =
     listLaunchctl ??
-    ((udid) =>
+    ((udid, timeoutMs) =>
       execFileSync('xcrun', ['simctl', 'spawn', udid, 'launchctl', 'list'], {
         encoding: 'utf8',
-        timeout: 5_000,
+        timeout: timeoutMs,
       }));
 
-  // First check every OTHER booted simulator so a foreign simulator running the same bundle
-  // refuses immediately before any CDP WebSocket connection is opened.
+  // Check every OTHER booted simulator: only refuse when a foreign simulator's bundle PID
+  // is actually connected to THIS slot's Metro port (or when port-scoping is unavailable),
+  // so parallel slots running Companion on separate Metro ports are never blocked.
   for (const other of booted) {
     if (other.udid === normalizedExpected) continue;
+    const timeoutMs = nextTimeoutMs();
     let output;
     try {
-      output = readLaunchctl(other.udid);
+      output = readLaunchctl(other.udid, timeoutMs);
     } catch (error) {
       throw new Error(
-        `Refusing to attach to Metro CDP: could not verify whether foreign booted simulator ${other.udid} is running ${bundleId} (${sanitizeDiagnosticText(error?.message ?? String(error))}). Terminate foreign simulators or set FARMSLOT_CDP_TARGET_ID.`,
+        `Refusing to attach to Metro CDP: could not verify whether foreign booted simulator ${other.udid} is connected to ${sanitizeGatewayOrigin(metroOrigin) ?? 'Metro'} (${sanitizeDiagnosticText(error?.message ?? String(error))}). Set FARMSLOT_CDP_TARGET_ID or stop conflicting simulators.`,
       );
     }
-    if (isBundleRunningInLaunchctlList(output, bundleId)) {
+    const otherPids = parseBundlePidsFromLaunchctlList(output, bundleId);
+    if (otherPids.size === 0) continue;
+    const connectedToSlotMetro =
+      connectedPids === null ? true : Array.from(otherPids).some((pid) => connectedPids.has(pid));
+    if (connectedToSlotMetro) {
       throw new Error(
-        `Refusing to attach to Metro CDP: foreign booted simulator ${other.udid} is also running ${bundleId}. Terminate the foreign simulator app or set FARMSLOT_CDP_TARGET_ID.`,
+        `Refusing to attach to Metro CDP: foreign booted simulator ${other.udid} is connected to ${sanitizeGatewayOrigin(metroOrigin) ?? 'this slot Metro'} for ${bundleId}. Disconnect the foreign simulator or set FARMSLOT_CDP_TARGET_ID.`,
       );
     }
   }
@@ -600,9 +690,10 @@ export function assertOnlyLeasedSimulatorRunningApp({
       `Refusing to attach to Metro CDP: leased simulator ${normalizedExpected} is not booted.`,
     );
   }
+  const leasedTimeoutMs = nextTimeoutMs();
   let leasedOutput;
   try {
-    leasedOutput = readLaunchctl(normalizedExpected);
+    leasedOutput = readLaunchctl(normalizedExpected, leasedTimeoutMs);
   } catch (error) {
     const err = new Error(
       `Could not inspect leased simulator ${normalizedExpected} launchctl state: ${sanitizeDiagnosticText(error?.message ?? String(error))}`,
@@ -610,9 +701,17 @@ export function assertOnlyLeasedSimulatorRunningApp({
     err.cdpTransient = true;
     throw err;
   }
-  if (!isBundleRunningInLaunchctlList(leasedOutput, bundleId)) {
+  const leasedPids = parseBundlePidsFromLaunchctlList(leasedOutput, bundleId);
+  if (leasedPids.size === 0) {
     const err = new Error(
       `Leased simulator ${normalizedExpected} is not running ${bundleId} yet; refusing to attach to Metro CDP.`,
+    );
+    err.cdpTransient = true;
+    throw err;
+  }
+  if (connectedPids !== null && !Array.from(leasedPids).some((pid) => connectedPids.has(pid))) {
+    const err = new Error(
+      `Leased simulator ${normalizedExpected} is not connected to ${sanitizeGatewayOrigin(metroOrigin) ?? 'slot Metro'} yet; waiting before attaching to CDP.`,
     );
     err.cdpTransient = true;
     throw err;
@@ -1283,18 +1382,24 @@ async function runPhase(phase) {
           expectedDeviceName,
           relaunchLease,
         });
-        const evalRemainingMs = baselineDeadline - Date.now();
-        if (evalRemainingMs <= 0) break;
+        if (baselineDeadline - Date.now() <= 0) break;
         let rawBaseline = null;
         try {
           if (!explicitTargetId && expectedSimulatorUdid) {
-            assertOnlyLeasedSimulatorRunningApp({ expectedSimulatorUdid, bundleId });
+            assertOnlyLeasedSimulatorRunningApp({
+              expectedSimulatorUdid,
+              bundleId,
+              metroOrigin: listOrigin,
+              deadlineMs: baselineDeadline,
+            });
           }
+          const attachRemainingMs = baselineDeadline - Date.now();
+          if (attachRemainingMs <= 0) break;
           rawBaseline = await evalCdpWebSocket(
             candidate.webSocketDebuggerUrl,
             listOrigin,
             baselineExpr,
-            evalRemainingMs,
+            attachRemainingMs,
             { maxAttemptMs: 5_000 },
           );
         } catch (error) {
@@ -1303,7 +1408,7 @@ async function runPhase(phase) {
             error.stderr || error.message || String(error),
           );
         }
-        if (rawBaseline !== null) {
+        if (rawBaseline !== null && Date.now() <= baselineDeadline) {
           const parsedBaseline = JSON.parse(rawBaseline);
           const probe = evaluateBaselineProbe(parsedBaseline, expectedSimulatorUdid, candidate.id);
           if (probe.ready) {
