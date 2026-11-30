@@ -122,7 +122,8 @@ try {
     (v) => v.auth || v.connected,
     'Actual private sign-in',
   );
-  if (login.auth) assert((await cdp('login', tab)).authenticated);
+  if (login.auth)
+    assert((await cdp('login', tab, '--gateway', 'ws://127.0.0.1:7915/ws')).authenticated);
   evidence.warm = await until(
     inspect,
     (v) => v.connected && v.mode === 'management' && v.text.includes(fixture.ruleName),

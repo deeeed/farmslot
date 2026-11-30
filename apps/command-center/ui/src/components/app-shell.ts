@@ -336,6 +336,7 @@ export class FarmApp extends LitElement {
   @state() private authSecret = '';
   @state() private authUsername = '';
   @state() private authUsernameRequested = false;
+  private authDraftGatewayUrl = gateway.gatewayUrl;
   /** Errors show only after the person submits; a first visit has presented nothing. */
   @state() private authAttempted = false;
   @state() private authSaving = false;
@@ -1040,12 +1041,21 @@ export class FarmApp extends LitElement {
     }
     this.summary = s.fleet?.summary ?? null;
     this.fleetSlots = s.fleet?.slots ?? [];
+    const currentGatewayUrl = gateway.gatewayUrl;
+    const gatewayUrlChanged = currentGatewayUrl !== this.authDraftGatewayUrl;
     this.authSecret = nextSignInSecret(
       this.authSecret,
       this.connection,
       s.connection,
       gateway.authError?.code,
+      this.authDraftGatewayUrl,
+      currentGatewayUrl,
     );
+    if (gatewayUrlChanged) {
+      this.authUsername = '';
+      this.authUsernameRequested = false;
+      this.authDraftGatewayUrl = currentGatewayUrl;
+    }
     // The Setup page exists to establish a connection — once one is live,
     // showing it again only confuses; move the operator to the fleet.
     if (s.connection === 'connected' && this.connection !== 'connected') {
@@ -1066,6 +1076,14 @@ export class FarmApp extends LitElement {
   private async submitGatewayAuth(event: Event): Promise<void> {
     event.preventDefault();
     if (!this.authSecret.trim() || this.authSaving) return;
+    if (this.authDraftGatewayUrl !== gateway.gatewayUrl) {
+      this.authSecret = '';
+      this.authUsername = '';
+      this.authUsernameRequested = false;
+      this.authDraftGatewayUrl = gateway.gatewayUrl;
+      this.authSaveError = 'Gateway endpoint changed. Re-enter your credentials for this gateway.';
+      return;
+    }
     this.authSaving = true;
     this.authSaveError = '';
     this.authAttempted = true;
@@ -2045,6 +2063,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
               placeholder="Username"
               aria-label="Username"
               @input=${(event: InputEvent) => {
+                this.authDraftGatewayUrl = gateway.gatewayUrl;
                 this.authUsername = (event.target as HTMLInputElement).value;
               }}
             />`
@@ -2057,6 +2076,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
           placeholder=${SIGN_IN_FIELD_PLACEHOLDER}
           aria-label=${SIGN_IN_FIELD_PLACEHOLDER}
           @input=${(event: InputEvent) => {
+            this.authDraftGatewayUrl = gateway.gatewayUrl;
             this.authSecret = (event.target as HTMLInputElement).value;
           }}
         />

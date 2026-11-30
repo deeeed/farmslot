@@ -34,15 +34,25 @@ export function showSignInUsername(
 }
 
 /**
- * Clears the in-memory sign-in input once authentication succeeds or a device session ends,
- * while preserving the typed secret across failed sign-in attempts and username retries.
+ * Clears the in-memory sign-in input when the target gateway URL changes, authentication
+ * succeeds, or a device session ends, while preserving the typed secret across same-gateway
+ * failed attempts and username retries.
  */
 export function nextSignInSecret(
   currentSecret: string,
   previousConnection: string,
   nextConnection: string,
   authErrorCode: string | undefined,
+  previousGatewayUrl?: string,
+  nextGatewayUrl?: string,
 ): string {
+  if (
+    previousGatewayUrl !== undefined &&
+    nextGatewayUrl !== undefined &&
+    previousGatewayUrl !== nextGatewayUrl
+  ) {
+    return '';
+  }
   if (nextConnection === 'connected' && previousConnection !== 'connected') return '';
   if (
     nextConnection === 'auth_required' &&

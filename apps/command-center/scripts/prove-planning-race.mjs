@@ -125,7 +125,8 @@ try {
     tab,
     `const deadline=Date.now()+12000;while(!document.querySelector('.auth-card')&&!document.querySelector('backlog-panel')&&Date.now()<deadline)await new Promise(r=>setTimeout(r,50));return {auth:Boolean(document.querySelector('.auth-card'))};`,
   );
-  if (session.auth) assert((await cdp('login', tab)).authenticated);
+  if (session.auth)
+    assert((await cdp('login', tab, '--gateway', `ws://127.0.0.1:${ready.port}/ws`)).authenticated);
   signedIn = true;
   evidence.warm = await until(
     inspect,

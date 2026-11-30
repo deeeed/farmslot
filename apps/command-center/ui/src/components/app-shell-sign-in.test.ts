@@ -90,23 +90,68 @@ test('cdp login helper targets the unified .auth-secret input without clicking r
   assert.match(shellSource, /class="auth-input auth-secret"/);
   assert.match(shellSource, /presentedCredential:\s*gateway\.presentedSignInProof/);
   assert.match(shellSource, /this\.authSecret\s*=\s*nextSignInSecret\(/);
+  assert.match(shellSource, /authDraftGatewayUrl\s*!==\s*gateway\.gatewayUrl/);
 });
 
-test('sign-in field: clears the typed password when authentication succeeds while keeping it for retries', () => {
+test('sign-in field: clears the typed password when authentication succeeds or gateway URL changes while keeping it for same-gateway retries', () => {
   const password = 'correct horse battery staple';
+  const primary = 'wss://primary.example/ws';
+  const fallback = 'wss://fallback.example/ws';
   // Entering connected clears the in-memory password so it never lingers or reappears later.
-  assert.equal(nextSignInSecret(password, 'connecting', 'connected', undefined), '');
-  assert.equal(nextSignInSecret(password, 'auth_required', 'connected', undefined), '');
-  // Failed attempts and username retries preserve the typed secret.
-  assert.equal(nextSignInSecret(password, 'connecting', 'auth_required', 'AUTH_FAILED'), password);
   assert.equal(
-    nextSignInSecret(password, 'connecting', 'auth_required', 'PRINCIPAL_REQUIRED'),
+    nextSignInSecret(password, 'connecting', 'connected', undefined, primary, primary),
+    '',
+  );
+  assert.equal(
+    nextSignInSecret(password, 'auth_required', 'connected', undefined, primary, primary),
+    '',
+  );
+  // Changing target gateway URL (e.g. failover to fallback candidate) clears the draft password.
+  assert.equal(
+    nextSignInSecret(password, 'connecting', 'auth_required', 'AUTH_REQUIRED', primary, fallback),
+    '',
+  );
+  assert.equal(
+    nextSignInSecret(password, 'auth_required', 'auth_required', 'AUTH_FAILED', primary, fallback),
+    '',
+  );
+  // Same-gateway failed attempts and username retries preserve the typed secret.
+  assert.equal(
+    nextSignInSecret(password, 'connecting', 'auth_required', 'AUTH_FAILED', primary, primary),
     password,
   );
   assert.equal(
-    nextSignInSecret(password, 'auth_required', 'auth_required', 'AUTH_SESSION_ENDED'),
+    nextSignInSecret(
+      password,
+      'connecting',
+      'auth_required',
+      'PRINCIPAL_REQUIRED',
+      primary,
+      primary,
+    ),
+    password,
+  );
+  assert.equal(
+    nextSignInSecret(
+      password,
+      'auth_required',
+      'auth_required',
+      'AUTH_SESSION_ENDED',
+      primary,
+      primary,
+    ),
     password,
   );
   // Session-ended transitions clear any stale input.
-  assert.equal(nextSignInSecret(password, 'connected', 'auth_required', 'AUTH_SESSION_ENDED'), '');
+  assert.equal(
+    nextSignInSecret(
+      password,
+      'connected',
+      'auth_required',
+      'AUTH_SESSION_ENDED',
+      primary,
+      primary,
+    ),
+    '',
+  );
 });

@@ -2433,3 +2433,64 @@ test('socket closing during desktop storage.commit reconnects with the committed
   assert.equal(client.connectionState, 'connected');
   assert.equal(client.personSession?.id, sessionId);
 });
+
+test('desktop pending no-credential handoff completes cleanly against a solo gateway (authMode: none)', async (t) => {
+  const fake = installFakeGateway(t, 'local-admin');
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+
+  let storedConnection: Record<string, unknown> = {
+    url: 'ws://127.0.0.1:7777/ws',
+    rememberMe: true,
+    pending: true,
+  };
+  const savedPayloads: Array<Record<string, unknown>> = [];
+  const desktopBridge = {
+    loadConnection: async () => storedConnection,
+    saveConnection: async (next: Record<string, unknown>) => {
+      savedPayloads.push(next);
+      storedConnection = { ...storedConnection, ...next, pending: false };
+      return storedConnection;
+    },
+    openSettings: async () => {},
+  };
+  Object.defineProperty(globalThis.window, 'farmslotDesktop', {
+    configurable: true,
+    value: desktopBridge,
+  });
+  await initializeDesktopConnection();
+
+  fake.authPayload = {
+    ok: true,
+    authMode: 'none',
+    capabilities: {},
+    principal: {
+      id: 'local-admin',
+      subjectKind: 'person',
+      displayName: 'Local Admin',
+      roles: [{ role: 'admin', scope: { kind: 'global' } }],
+    },
+  };
+
+  const client = new GatewayClient();
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+
+  const connected = new Promise<void>((resolve) =>
+    client.onConnectionChange((state) => {
+      if (state === 'connected') resolve();
+    }),
+  );
+  client.connect();
+  await connected;
+
+  assert.equal(client.connectionState, 'connected');
+  assert.equal(client.authenticatedPrincipalId, 'local-admin');
+  assert.equal(
+    savedPayloads.length,
+    1,
+    'Desktop must persist the no-credential connection to clear pending handoff on a solo gateway',
+  );
+  assert.equal(savedPayloads[0].token, undefined);
+});

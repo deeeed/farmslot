@@ -1116,7 +1116,7 @@ export class GatewayClient {
     }
     if (!result.ok) throw new GatewayRequestError('Gateway authentication failed', 'AUTH_FAILED');
     if (this.ws !== socket || this.disposed) return;
-    if (result.principal?.subjectKind === 'person')
+    if (result.authMode !== 'none' && result.principal?.subjectKind === 'person')
       throw new GatewayRequestError(
         'Sign in with a person credential or pairing code, not an access token.',
         'AUTH_PERSON_SESSION_REQUIRED',

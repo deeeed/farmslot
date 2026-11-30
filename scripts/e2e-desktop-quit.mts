@@ -167,6 +167,7 @@ try {
     'settings',
   );
   cdp('fill', '-', '#gateway-url', gateway);
+  cdp('select', '-', '#auth-mode', 'token');
   cdp('fill', '-', '#secret', token);
   cdp('click', '-', '#connection-form button');
   await connected();

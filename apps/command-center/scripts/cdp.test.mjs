@@ -760,6 +760,7 @@ test('cdp login parses --username with --password-stdin and --password-file whil
   assert.deepEqual(parseLoginArgs(['doctor']), {
     hash: 'doctor',
     username: undefined,
+    gatewayUrl: undefined,
     passwordStdin: false,
     passwordFile: undefined,
   });
@@ -767,6 +768,7 @@ test('cdp login parses --username with --password-stdin and --password-file whil
   assert.deepEqual(parseLoginArgs(['doctor', '--username', 'alice', '--password-stdin']), {
     hash: 'doctor',
     username: 'alice',
+    gatewayUrl: undefined,
     passwordStdin: true,
     passwordFile: undefined,
   });
@@ -774,9 +776,27 @@ test('cdp login parses --username with --password-stdin and --password-file whil
   assert.deepEqual(parseLoginArgs(['doctor', '--password-file', '/tmp/pw', '--username', 'bob']), {
     hash: 'doctor',
     username: 'bob',
+    gatewayUrl: undefined,
     passwordStdin: false,
     passwordFile: '/tmp/pw',
   });
+
+  assert.deepEqual(parseLoginArgs(['@tab-1', '--gateway', 'ws://127.0.0.1:7915/ws']), {
+    hash: '@tab-1',
+    username: undefined,
+    gatewayUrl: 'ws://127.0.0.1:7915/ws',
+    passwordStdin: false,
+    passwordFile: undefined,
+  });
+
+  assert.throws(
+    () => parseLoginArgs(['@tab-1', '--gateway', 'http://127.0.0.1:7915/']),
+    /Invalid --gateway URL protocol/,
+  );
+  assert.throws(
+    () => parseLoginArgs(['@tab-1', '--gateway', 'not-a-url']),
+    /Invalid --gateway URL/,
+  );
 
   // Never accept raw passwords in argv or conflicting sources.
   assert.throws(() => parseLoginArgs(['doctor', '--password', 'secret']), /usage: cdp\.mjs login/);

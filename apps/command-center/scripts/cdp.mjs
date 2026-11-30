@@ -62,12 +62,13 @@ let GATEWAY_URL = process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
 let GATEWAY_CREDENTIAL = null;
 
 const LOGIN_USAGE =
-  'usage: cdp.mjs login <hash> [--username <principal-id>] [--password-stdin | --password-file <path>]';
+  'usage: cdp.mjs login <hash> [--username <principal-id>] [--gateway <ws-url>] [--password-stdin | --password-file <path>]';
 
 export function parseLoginArgs(args) {
   const [hash, ...flags] = args;
   if (!hash || (hash.startsWith('--') && hash !== '-')) throw new Error(LOGIN_USAGE);
   let username;
+  let gatewayUrl;
   let passwordStdin = false;
   let passwordFile;
   for (let i = 0; i < flags.length; i += 1) {
@@ -76,6 +77,21 @@ export function parseLoginArgs(args) {
       const value = flags[++i];
       if (!value || value.startsWith('--')) throw new Error(LOGIN_USAGE);
       username = value;
+    } else if (flag === '--gateway') {
+      const value = flags[++i];
+      if (!value || value.startsWith('--')) throw new Error(LOGIN_USAGE);
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(value);
+      } catch {
+        throw new Error(`Invalid --gateway URL: ${value}`);
+      }
+      if (parsedUrl.protocol !== 'ws:' && parsedUrl.protocol !== 'wss:') {
+        throw new Error(
+          `Invalid --gateway URL protocol (${parsedUrl.protocol}): use ws:// or wss://.`,
+        );
+      }
+      gatewayUrl = value;
     } else if (flag === '--password-stdin') {
       passwordStdin = true;
     } else if (flag === '--password-file') {
@@ -89,7 +105,7 @@ export function parseLoginArgs(args) {
   if (passwordStdin && passwordFile) {
     throw new Error('Use either --password-stdin or --password-file, not both.');
   }
-  return { hash, username, passwordStdin, passwordFile };
+  return { hash, username, gatewayUrl, passwordStdin, passwordFile };
 }
 
 export async function resolveLoginGatewayUrl(
@@ -97,18 +113,19 @@ export async function resolveLoginGatewayUrl(
   env = process.env,
   resolveProfileUrl = automationGatewayUrl,
 ) {
+  const explicitGateway = parsed.gatewayUrl ?? env.FARMSLOT_GATEWAY;
   if (parsed.passwordStdin || parsed.passwordFile) {
     if (env.FARMSLOT_GATEWAY_PROFILE) {
-      return await resolveProfileUrl(env.FARMSLOT_GATEWAY, env.FARMSLOT_GATEWAY_PROFILE);
+      return await resolveProfileUrl(explicitGateway, env.FARMSLOT_GATEWAY_PROFILE);
     }
-    if (env.FARMSLOT_GATEWAY) {
-      return env.FARMSLOT_GATEWAY;
+    if (explicitGateway) {
+      return explicitGateway;
     }
     throw new Error(
       'Password login requires FARMSLOT_GATEWAY or FARMSLOT_GATEWAY_PROFILE so credentials are never sent to a default localhost target.',
     );
   }
-  return env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
+  return explicitGateway ?? 'ws://localhost:7777';
 }
 
 const PAIRING_CODE_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
@@ -1498,7 +1515,10 @@ if (isMain) {
     GATEWAY_URL =
       cmd === 'login' && (loginArgs.passwordStdin || loginArgs.passwordFile)
         ? await resolveLoginGatewayUrl(loginArgs)
-        : (gatewayTarget?.url ?? process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777');
+        : (loginArgs?.gatewayUrl ??
+          gatewayTarget?.url ??
+          process.env.FARMSLOT_GATEWAY ??
+          'ws://localhost:7777');
     GATEWAY_CREDENTIAL = gatewayTarget?.credential ?? null;
 
     if (cmd === 'tabs') {

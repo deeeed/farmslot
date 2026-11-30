@@ -73,6 +73,20 @@ import { resetFarmState } from './reset-farm-state';
 const SIGNED_OUT_KEY = '@farmslot:signedOut';
 const GATEWAY_URL_KEY = '@farmslot:gatewayUrl';
 const GATEWAY_PROFILES_KEY = '@farmslot:gatewayProfiles';
+let profileStorageMutationQueue: Promise<void> = Promise.resolve();
+
+/**
+ * Serializes profile-list reads, updates, AsyncStorage writes, and readbacks so overlapping
+ * pairing and manual profile saves never read the same stale list and overwrite each other.
+ */
+function serializeProfileStorageMutation<T>(work: () => Promise<T>): Promise<T> {
+  const next = profileStorageMutationQueue.then(work, work);
+  profileStorageMutationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 const ACTIVE_GATEWAY_PROFILE_KEY = '@farmslot:activeGatewayProfileId';
 const LIVENESS_PROBE_TIMEOUT_MS = 8_000;
 // Deleting a signed-in profile waits this long for its gateway before ending the login locally.
@@ -396,25 +410,27 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
     const effectivePersonSession = personSession ?? login.committedPersonSession();
     let committed = false;
     try {
-      const profiles = mergeGatewayProfiles([
-        ...get().profiles.filter((candidate) => candidate.id !== normalizedProfile.id),
-        normalizedProfile,
-      ]);
-      await AsyncStorage.setItem(
-        GATEWAY_PROFILES_KEY,
-        JSON.stringify(sanitizeGatewayProfilesForStorage(profiles)),
-      );
-      // AsyncStorage.setItem is the durable commit point: once the new profile metadata is on disk,
-      // never roll back SecureStore or let callers revoke the committed session if a post-write read fails.
-      committed = true;
-      options.onCommitted?.();
-      set({ profiles });
-      const persistedProfiles = mergeGatewayProfiles(await readSavedProfiles());
-      if (!persistedProfiles.some((candidate) => candidate.id === normalizedProfile.id)) {
-        throw new Error(
-          `Gateway profile ${normalizedProfile.name} was not persisted. Check the profile URL and retry pairing.`,
+      await serializeProfileStorageMutation(async () => {
+        const profiles = mergeGatewayProfiles([
+          ...get().profiles.filter((candidate) => candidate.id !== normalizedProfile.id),
+          normalizedProfile,
+        ]);
+        await AsyncStorage.setItem(
+          GATEWAY_PROFILES_KEY,
+          JSON.stringify(sanitizeGatewayProfilesForStorage(profiles)),
         );
-      }
+        // Because all profile-list mutations are serialized through profileStorageMutationQueue,
+        // AsyncStorage.setItem is the durable commit point and no concurrent save can clobber it.
+        committed = true;
+        options.onCommitted?.();
+        set({ profiles });
+        const persistedProfiles = mergeGatewayProfiles(await readSavedProfiles());
+        if (!persistedProfiles.some((candidate) => candidate.id === normalizedProfile.id)) {
+          throw new Error(
+            `Gateway profile ${normalizedProfile.name} was not persisted. Check the profile URL and retry pairing.`,
+          );
+        }
+      });
     } catch (error) {
       if (!committed) {
         const failures: unknown[] = [error];
@@ -522,16 +538,19 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
       get().profiles,
       (credentials) => signOutGatewayDevice(profile.url, credentials, PROFILE_SIGN_OUT_TIMEOUTS),
     ));
-    const profiles = mergeGatewayProfiles(
-      get().profiles.filter((candidate) => candidate.id !== profileId),
-    );
-    await AsyncStorage.setItem(
-      GATEWAY_PROFILES_KEY,
-      JSON.stringify(sanitizeGatewayProfilesForStorage(profiles)),
-    );
+    const profiles = await serializeProfileStorageMutation(async () => {
+      const nextProfiles = mergeGatewayProfiles(
+        get().profiles.filter((candidate) => candidate.id !== profileId),
+      );
+      await AsyncStorage.setItem(
+        GATEWAY_PROFILES_KEY,
+        JSON.stringify(sanitizeGatewayProfilesForStorage(nextProfiles)),
+      );
+      set({ profiles: nextProfiles });
+      return nextProfiles;
+    });
     await forgetGatewayProfileSecret(profile);
     if (profileId !== get().activeProfileId) {
-      set({ profiles });
       return { deviceStillListed };
     }
     const state = get();
@@ -603,7 +622,10 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
         !preservedSecretKeys.has(profile.secretStorageKey ?? profileSecretStorageKey(profile.id)),
     );
     await Promise.all(removableProfiles.map((profile) => forgetGatewayProfileSecret(profile)));
-    await AsyncStorage.removeItem(GATEWAY_PROFILES_KEY);
+    await serializeProfileStorageMutation(async () => {
+      await AsyncStorage.removeItem(GATEWAY_PROFILES_KEY);
+      set({ profiles });
+    });
 
     const nextProfile = profiles[0] ?? null;
     const state = get();

@@ -141,6 +141,7 @@ assert.equal(
 );
 assert.equal(value('document.querySelector("#remember-me").checked'), true);
 cdp('fill', '-', '#gateway-url', gateway);
+cdp('select', '-', '#auth-mode', 'token');
 cdp('fill', '-', '#secret', token);
 cdp('click', '-', '#connection-form button');
 await connected();
@@ -211,6 +212,7 @@ assert.equal(value('document.querySelector("#secret").value'), '');
 checks.push('session-only credentials are absent after a full quit');
 cdp('screenshot', '-', path.join(evidence, 'session-only-relaunch.png'));
 cdp('fill', '-', '#gateway-url', gateway);
+cdp('select', '-', '#auth-mode', 'token');
 cdp('fill', '-', '#secret', 'invalid-local-test-token');
 cdp('click', '-', '#remember-me');
 cdp('click', '-', '#connection-form button');

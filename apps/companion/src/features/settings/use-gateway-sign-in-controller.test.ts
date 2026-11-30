@@ -375,3 +375,69 @@ test('add-profile sign-in draft is bound to its target URL and cleared on URL ed
   );
   assert.match(settingsSource, /onPaired:\s*clearAddProfileDraft/);
 });
+
+test('active-profile sign-in draft stays bound to its original profile and refuses pre-effect submit after profile switch', async () => {
+  stateValues.length = 0;
+  refs.length = 0;
+  effects.length = 0;
+  prevDeps.length = 0;
+  cleanups.length = 0;
+  alerts.length = 0;
+
+  const setAuthMode = () => undefined;
+  const profileA = {
+    id: 'gateway-a',
+    name: 'Gateway A',
+    url: 'wss://a.example/ws',
+    kind: 'remote' as const,
+    authMode: 'token' as const,
+  };
+  const profileB = {
+    id: 'gateway-b',
+    name: 'Gateway B',
+    url: 'wss://b.example/ws',
+    kind: 'remote' as const,
+    authMode: 'token' as const,
+  };
+
+  let controller = renderController({
+    activeProfile: profileA,
+    profileName: profileA.name,
+    urlInput: profileA.url,
+    profileKind: profileA.kind,
+    authMode: 'token',
+    setAuthMode,
+  });
+  controller.setAuthSecret('password entered for profile a');
+  controller.setAuthUsername('owner-a');
+  controller = renderController({
+    activeProfile: profileA,
+    profileName: profileA.name,
+    urlInput: profileA.url,
+    profileKind: profileA.kind,
+    authMode: 'token',
+    setAuthMode,
+  });
+  assert.equal(controller.authSecret, 'password entered for profile a');
+
+  // Switch activeProfile to profileB and invoke handleSaveAuth BEFORE the reset useEffect flushes:
+  // the draft was bound to profileA (id + URL), so submit must fail closed without sending it to B.
+  stateIndex = 0;
+  refIndex = 0;
+  effectIndex = 0;
+  const preEffectController = controllerModule.useGatewaySignInController({
+    activeProfile: profileB,
+    profileName: profileB.name,
+    urlInput: profileB.url,
+    profileKind: profileB.kind,
+    authMode: 'token',
+    setAuthMode,
+  });
+  await preEffectController.handleSaveAuth();
+  assert.ok(
+    alerts.some(
+      (entry) => entry.title === 'Sign-in failed' && entry.message?.includes('Gateway URL changed'),
+    ),
+    'pre-effect saveAuth after activeProfile switch must reject stale draft instead of sending it to the new profile',
+  );
+});

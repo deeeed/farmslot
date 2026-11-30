@@ -149,6 +149,7 @@ await waitFor(
 );
 assert.equal(value('location.pathname'), '/settings');
 cdp('fill', '-', '#gateway-url', gateway);
+cdp('select', '-', '#auth-mode', 'token');
 cdp('fill', '-', '#secret', token);
 cdp('click', '-', '#connection-form button');
 await connected();

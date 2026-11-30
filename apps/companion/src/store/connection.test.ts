@@ -10,6 +10,7 @@ const secureStore = new Map<string, string>();
 let failAsyncSetKey: string | null = null;
 let failAsyncGetKey: string | null = null;
 let failAsyncRemoveKey: string | null = null;
+let asyncSetDelayMs = 0;
 
 mock.module('@react-native-async-storage/async-storage', {
   defaultExport: {
@@ -18,6 +19,9 @@ mock.module('@react-native-async-storage/async-storage', {
       return asyncStore.get(key) ?? null;
     },
     setItem: async (key: string, value: string) => {
+      if (asyncSetDelayMs > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, asyncSetDelayMs));
+      }
       if (failAsyncSetKey === key) throw new Error('AsyncStorage unavailable');
       asyncStore.set(key, value);
     },
@@ -428,4 +432,66 @@ test('saveProfile rolls back SecureStore and revokes the exchanged device sessio
     [exchangedId],
     'exchanged device session must be revoked on the gateway when AsyncStorage fails',
   );
+});
+
+test('concurrent saveProfile calls serialize profile-list persistence so neither overwrites the other', async () => {
+  asyncStore.clear();
+  secureStore.clear();
+  failAsyncSetKey = null;
+  failAsyncGetKey = null;
+  failAsyncRemoveKey = null;
+  useConnectionStore.setState({ profiles: [], activeProfileId: '' });
+
+  const profileA: GatewayProfile = {
+    id: 'concurrent-a',
+    name: 'Concurrent A',
+    url: 'wss://a.example/ws',
+    kind: 'remote',
+    authMode: 'token',
+    secretStorageKey: profilesLib.profileSecretStorageKey('concurrent-a'),
+  };
+  const profileB: GatewayProfile = {
+    id: 'concurrent-b',
+    name: 'Concurrent B',
+    url: 'wss://b.example/ws',
+    kind: 'remote',
+    authMode: 'token',
+    secretStorageKey: profilesLib.profileSecretStorageKey('concurrent-b'),
+  };
+  const sessionA: PersonSessionAuth = {
+    refreshToken: `fsr_${'a'.repeat(32)}_${'r'.repeat(43)}`,
+    session: {
+      ...personSession.session,
+      id: 'a'.repeat(32),
+    },
+  };
+  const sessionB: PersonSessionAuth = {
+    refreshToken: `fsr_${'b'.repeat(32)}_${'r'.repeat(43)}`,
+    session: {
+      ...personSession.session,
+      id: 'b'.repeat(32),
+    },
+  };
+
+  asyncSetDelayMs = 25;
+  try {
+    await Promise.all([
+      useConnectionStore.getState().saveProfile(profileA, undefined, sessionA, verifiedPerson),
+      useConnectionStore.getState().saveProfile(profileB, undefined, sessionB, verifiedPerson),
+    ]);
+  } finally {
+    asyncSetDelayMs = 0;
+  }
+
+  const persisted = JSON.parse(asyncStore.get('@farmslot:gatewayProfiles') ?? '[]') as Array<{
+    id: string;
+  }>;
+  const persistedIds = persisted.map((entry) => entry.id).sort();
+  assert.deepEqual(persistedIds, ['concurrent-a', 'concurrent-b']);
+  const stateIds = useConnectionStore
+    .getState()
+    .profiles.map((entry) => entry.id)
+    .sort();
+  assert.ok(stateIds.includes('concurrent-a'));
+  assert.ok(stateIds.includes('concurrent-b'));
 });
