@@ -236,7 +236,7 @@ async function handshake(socket: WebSocket): Promise<void> {
       taskRuntime: 1,
       conditionalWrites: true,
       ...(nodeLinkEnabled
-        ? { nodeLink: { commands: 1, streams: 1, operations: NODE_LINK_OPERATIONS } }
+        ? { nodeLink: { commands: 1, streams: 1, priority: 1, operations: NODE_LINK_OPERATIONS } }
         : {}),
       terminalInputSequence: tmuxKeepsPaneOptions(tmux.TMUX_VERSION),
       observationCapabilities: {

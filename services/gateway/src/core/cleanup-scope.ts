@@ -19,6 +19,9 @@ export function cleanupSignal(signal?: AbortSignal): AbortSignal | undefined {
 export function assertCleanupCurrent(): void {
   cleanup.getStore()?.signal.throwIfAborted();
 }
+export function isInCleanupScope(): boolean {
+  return cleanup.getStore() !== undefined;
+}
 export function withCleanupSignal<T>(
   signal: AbortSignal,
   operation: () => Promise<T>,

@@ -92,3 +92,187 @@ test('settled process streams with lost release cannot permanently exhaust conne
     );
   }
 });
+
+test('authorize reclaims settled streams when mixed grants reach inFlight capacity', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-mixed-grants-')));
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+  // Populate 20 settled process streams (below streams.size === 32) without releasing them,
+  // capturing emitted stream frame cursors so we can verify an unacknowledged stream
+  // stays valid for final ACK even after mixed grants reclaim its execution grant.
+  const sentFrames: Array<{
+    command: NodeLinkCommand;
+    cursor: { streamId: string; incarnation: string; offset: number };
+  }> = [];
+  const commands = new Map<string, NodeLinkCommand>();
+  const trackingAgent = new NodeLinkAgent(
+    path.join(root, 'receipts-ack'),
+    'fixture',
+    principal,
+    () => true,
+    (event) => {
+      const payload =
+        event && typeof event === 'object' && 'payload' in event
+          ? (event as { payload?: unknown }).payload
+          : undefined;
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        'kind' in payload &&
+        payload.kind === 'frame' &&
+        'frame' in payload
+      ) {
+        const inner = payload.frame as {
+          streamId: string;
+          incarnation: string;
+          offset: number;
+          payload: { commandId: string };
+        };
+        const match = commands.get(inner.payload.commandId);
+        if (match) {
+          sentFrames.push({
+            command: match,
+            cursor: {
+              streamId: inner.streamId,
+              incarnation: inner.incarnation,
+              offset: inner.offset,
+            },
+          });
+        }
+      }
+      return true;
+    },
+  );
+  t.after(() => trackingAgent.retire());
+  for (let n = 0; n < 20; n++) {
+    const process = {
+      argv: [globalThis.process.execPath, '-e', 'process.stdout.write("ok")'],
+      cwd: root,
+      timeoutMs: 10_000,
+      maxOutputBytes: 1024,
+    };
+    const policy: NodeLinkGrant = {
+      ...grant(root, `stream-grant-${n}`),
+      operations: ['process.run'],
+      process,
+    };
+    const cmd: NodeLinkCommand = {
+      commandId: `stream-cmd-${n}`,
+      operation: 'process.run',
+      target: policy.target,
+      authority: policy.authority,
+      expiresAt: policy.expiresAt,
+      input: process,
+    };
+    commands.set(cmd.commandId, cmd);
+    await trackingAgent.handle('node.link.authorize', policy);
+    const result = await trackingAgent.handle('node.link.command', cmd);
+    assert(
+      result && typeof result === 'object' && 'state' in result && result.state === 'completed',
+    );
+  }
+  // Bind 20 additional non-stream grants; total grants would exceed 32 unless settled streams are reclaimed.
+  for (let n = 0; n < 20; n++) {
+    const policy = grant(root, `file-grant-${n}`);
+    await trackingAgent.handle('node.link.authorize', policy);
+  }
+  // Rebinding and retrying a command whose settled unacked stream already had its grant reclaimed
+  // must not revoke the freshly rebound grant when grant capacity is reached again.
+  const firstFrame = sentFrames[0]!;
+  const retryGrant: NodeLinkGrant = {
+    authority: firstFrame.command.authority,
+    target: firstFrame.command.target,
+    expiresAt: Date.now() + 60_000,
+    operations: ['process.run'],
+    process: firstFrame.command.input as NodeLinkGrant['process'],
+  };
+  await trackingAgent.handle('node.link.authorize', retryGrant);
+  // Top up grants to full 32 capacity before retrying node.link.command so pruneStreams runs under pressure.
+  for (let n = 20; n < 31; n++) {
+    await trackingAgent.handle('node.link.authorize', grant(root, `file-grant-${n}`));
+  }
+  const retriedReceipt = await trackingAgent.handle('node.link.command', firstFrame.command);
+  assert(
+    retriedReceipt &&
+      typeof retriedReceipt === 'object' &&
+      'state' in retriedReceipt &&
+      retriedReceipt.state === 'completed',
+  );
+  // Final ACK for an earlier settled stream must still match its original incarnation (no INVALID_CURSOR).
+  assert.ok(sentFrames.length > 0, 'at least one stream frame was emitted');
+  const ack = await trackingAgent.handle('node.link.ack', {
+    command: firstFrame.command,
+    cursor: firstFrame.cursor,
+  });
+  assert.deepEqual(ack, { acknowledged: firstFrame.cursor.offset });
+});
+
+test('refreshing a settled stream grant below capacity is not revoked when later pressure triggers pruning', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-refresh-grant-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const agent = new NodeLinkAgent(
+    path.join(root, 'receipts'),
+    'fixture',
+    principal,
+    () => true,
+    () => true,
+  );
+  t.after(() => agent.retire());
+
+  // Settle two unacked process streams (2 grants).
+  const streamCommands: NodeLinkCommand[] = [];
+  for (let n = 0; n < 2; n++) {
+    const proc = {
+      argv: [globalThis.process.execPath, '-e', 'process.stdout.write("hi")'],
+      cwd: root,
+      timeoutMs: 10_000,
+      maxOutputBytes: 1024,
+    };
+    const policy: NodeLinkGrant = {
+      ...grant(root, `refresh-stream-${n}`),
+      operations: ['process.run'],
+      process: proc,
+    };
+    const cmd: NodeLinkCommand = {
+      commandId: `refresh-stream-cmd-${n}`,
+      operation: 'process.run',
+      target: policy.target,
+      authority: policy.authority,
+      expiresAt: policy.expiresAt,
+      input: proc,
+    };
+    streamCommands.push(cmd);
+    await agent.handle('node.link.authorize', policy);
+    await agent.handle('node.link.command', cmd);
+  }
+
+  // Fill to 31 grants (below 32, so neither settled stream has been pruned yet).
+  for (let n = 0; n < 29; n++) {
+    await agent.handle('node.link.authorize', grant(root, `filler-grant-${n}`));
+  }
+
+  // Refresh stream 0's grant while at 31 grants (still below capacity).
+  const targetCmd = streamCommands[0]!;
+  await agent.handle('node.link.authorize', {
+    authority: targetCmd.authority,
+    target: targetCmd.target,
+    expiresAt: Date.now() + 60_000,
+    operations: ['process.run'],
+    process: targetCmd.input as NodeLinkGrant['process'],
+  });
+
+  // Fill to 32 grants and add one more binding so pruneStreams(true) runs under pressure:
+  // stream 1's stale grant is reclaimed, while stream 0's refreshed grant stays bound.
+  await agent.handle('node.link.authorize', grant(root, 'filler-grant-29'));
+  await agent.handle('node.link.authorize', grant(root, 'filler-grant-30'));
+
+  // Retrying stream 0 must succeed with its refreshed grant (no STALE_AUTHORITY).
+  const retryReceipt = await agent.handle('node.link.command', targetCmd);
+  assert(
+    retryReceipt &&
+      typeof retryReceipt === 'object' &&
+      'state' in retryReceipt &&
+      retryReceipt.state === 'completed',
+  );
+});
