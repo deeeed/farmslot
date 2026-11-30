@@ -1330,6 +1330,7 @@ async function runNativeReviewAttempt(
               'stop',
               'reviewer process cleanup is unconfirmed',
               stopError,
+              { contextId, leaseId: context.nativeSession?.leaseId },
             ),
           ],
           `${failure instanceof Error ? failure.message : String(failure)}; reviewer process cleanup is unconfirmed`,

@@ -42,6 +42,7 @@ import { usesNodeLink } from '../fleet/node-link-policy.js';
 import {
   assertNodeReconnectCurrent,
   isNodeTransportUnavailableError,
+  NodeTransportUnavailableError,
   sendNodeRequest,
   waitForNode,
 } from '../fleet/node-rpc.js';
@@ -496,8 +497,26 @@ export async function slotWriteFiles(
     return;
   }
   const request = requestFor(ctx);
+  let sentAny = false;
+  const sendWithAdmittedGuard = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const priorSent = sentAny;
+    try {
+      const value = await fn();
+      sentAny = true;
+      return value;
+    } catch (error) {
+      if (priorSent && error instanceof NodeTransportUnavailableError && error.admitted === false) {
+        throw new NodeTransportUnavailableError(error.machine, error.reason, error.message, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
+  };
   if (files.length === 0) {
-    await request('fs.writeFiles', { root: baseDir, relPath: '.', files });
+    await sendWithAdmittedGuard(() =>
+      request('fs.writeFiles', { root: baseDir, relPath: '.', files }),
+    );
     return;
   }
   const envelopeBytes = Buffer.byteLength(
@@ -507,7 +526,10 @@ export async function slotWriteFiles(
   let batchBytes = envelopeBytes;
   const flush = async () => {
     if (batch.length === 0) return;
-    await request('fs.writeFiles', { root: baseDir, relPath: '.', files: batch });
+    const currentBatch = batch;
+    await sendWithAdmittedGuard(() =>
+      request('fs.writeFiles', { root: baseDir, relPath: '.', files: currentBatch }),
+    );
     batch = [];
     batchBytes = envelopeBytes;
   };
@@ -524,12 +546,14 @@ export async function slotWriteFiles(
       }
       const fullPath = path.posix.join(baseDir, normalizedRel);
       const parentDir = path.posix.dirname(fullPath);
-      await slotMkdir(ctx, parentDir);
-      await slotWriteFileBuffer(
-        ctx,
-        fullPath,
-        Buffer.from(file.content, 'base64'),
-        typeof file.mode === 'number' ? { mode: file.mode } : undefined,
+      await sendWithAdmittedGuard(() => slotMkdir(ctx, parentDir));
+      await sendWithAdmittedGuard(() =>
+        slotWriteFileBuffer(
+          ctx,
+          fullPath,
+          Buffer.from(file.content, 'base64'),
+          typeof file.mode === 'number' ? { mode: file.mode } : undefined,
+        ),
       );
       continue;
     }
@@ -976,17 +1000,27 @@ export async function slotWriteFileBuffer(
       }
       const end = Math.min(offset + FILE_TRANSFER_CHUNK_MAX_BYTES, totalBytes);
       const slice = data.subarray(offset, end);
-      const written = (await request(
-        'fs.writeChunk',
-        {
-          ...pathParams,
-          offset,
-          content: slice.toString('base64'),
-          truncate: offset === 0,
-          ...modePayload,
-        },
-        { timeout: FILE_TRANSFER_CHUNK_RPC_TIMEOUT_MS },
-      )) as { bytesWritten?: number };
+      let written: { bytesWritten?: number };
+      try {
+        written = (await request(
+          'fs.writeChunk',
+          {
+            ...pathParams,
+            offset,
+            content: slice.toString('base64'),
+            truncate: offset === 0,
+            ...modePayload,
+          },
+          { timeout: FILE_TRANSFER_CHUNK_RPC_TIMEOUT_MS },
+        )) as { bytesWritten?: number };
+      } catch (err) {
+        if (offset > 0 && err instanceof NodeTransportUnavailableError && err.admitted === false) {
+          throw new NodeTransportUnavailableError(err.machine, err.reason, err.message, {
+            cause: err,
+          });
+        }
+        throw err;
+      }
       if (typeof written.bytesWritten === 'number' && written.bytesWritten !== slice.byteLength) {
         throw new Error(
           `fs.writeChunk short write at offset ${offset}: got ${written.bytesWritten}, expected ${slice.byteLength}`,

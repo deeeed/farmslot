@@ -1,11 +1,21 @@
+export interface NativeWorkerUncertainTarget {
+  contextId?: string;
+  leaseId?: string;
+}
+
 export class NativeWorkerOperationUncertainError extends Error {
   override name = 'NativeWorkerOperationUncertainError';
+  readonly contextId?: string;
+  readonly leaseId?: string;
   constructor(
     readonly operation: 'launch' | 'delivery' | 'handoff' | 'observation' | 'stop',
     message: string,
     cause: unknown,
+    target?: NativeWorkerUncertainTarget,
   ) {
     super(message, { cause });
+    if (target?.contextId) this.contextId = target.contextId;
+    if (target?.leaseId) this.leaseId = target.leaseId;
   }
 }
 

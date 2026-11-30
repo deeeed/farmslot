@@ -792,6 +792,11 @@ test('replaying review after an unconfirmed reviewer stop requires stop confirma
         refreshedSource?.nativeSession?.releasedAt,
         'source handoff lease must be released before settling the round and launching replacement',
       );
+      const refreshedDest = refreshed.agentContexts?.find((c) => c.id === closedPendingHandoff.id);
+      assert.ok(
+        refreshedDest?.nativeSession?.handoffSourceReleasedAt,
+        'destination binding must persist handoffSourceReleasedAt after releasing source lease',
+      );
       assert.equal(
         refreshed.reviewRoundSettlements?.[handoffRoundId]?.reason,
         'reviewer process stop confirmed on replay',
@@ -806,4 +811,142 @@ test('replaying review after an unconfirmed reviewer stop requires stop confirma
     0,
     'already-closed destination finishes source release without re-sending cancel RPC',
   );
+
+  // Once handoffSourceReleasedAt is persisted, a subsequent cancellation converges even if
+  // the source run has since replaced or retired its old binding.
+  store.updateRun(sourceRun.id, { agentContexts: [] });
+  const { cancelNativeWorkerContext } = await import('../runners/native/worker.js');
+  const acknowledgedDest = store
+    .getRun(handoffRun.id)!
+    .agentContexts!.find((c) => c.id === closedPendingHandoff.id)!;
+  await cancelNativeWorkerContext(handoffRun.id, acknowledgedDest);
+
+  // Persisted nativeWorkerOperationUncertainContextId + LeaseId reconciles ONLY the named
+  // destination lease without sending a stale cancel for an earlier open source context.
+  const targetedRun = store.createRun(
+    {
+      project: 'snapshot-proj',
+      flowType: 'dev',
+      mode: 'autonomous',
+      ticketOrPr: 'SNAP-9',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'reviewing',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: targetedRun.id,
+  });
+  const staleOlderLease = {
+    ...unconfirmedReviewer,
+    id: 'review-older-open',
+    runId: targetedRun.id,
+    reviewId: 'rev-target-1',
+    reviewLoopNumber: 1,
+    nativeSession: {
+      ...unconfirmedReviewer.nativeSession,
+      sessionId: 'rev-session-target',
+      leaseId: 'rev-lease-older',
+      closedAt: undefined,
+    },
+  };
+  const namedFailedStop = {
+    ...unconfirmedReviewer,
+    id: 'review-named-dest',
+    runId: targetedRun.id,
+    reviewId: 'rev-target-1',
+    reviewLoopNumber: 2,
+    nativeSession: {
+      ...unconfirmedReviewer.nativeSession,
+      sessionId: 'rev-session-target',
+      leaseId: 'rev-lease-dest-only',
+      closedAt: undefined,
+    },
+  };
+  const targetedRoundId = reviewContextRoundId(namedFailedStop)!;
+  store.updateRun(targetedRun.id, {
+    status: 'reconciling',
+    slotId,
+    taskFile,
+    engineState: { generation: 1 },
+    agentContexts: [staleOlderLease, namedFailedStop],
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status: index < reviewIndex ? 'done' : index === reviewIndex ? 'failed' : 'skipped',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+      ...(name === S.REVIEW
+        ? {
+            outputs: {
+              nativeWorkerOperationUncertain: 'stop',
+              nativeWorkerOperationUncertainContextId: namedFailedStop.id,
+              nativeWorkerOperationUncertainLeaseId: namedFailedStop.nativeSession.leaseId,
+            },
+          }
+        : {}),
+    })),
+  });
+  await admitReviewRound(targetedRun.id, targetedRoundId);
+  cancelReviewerCalls = [];
+  let targetedReplayDone: Promise<void> | undefined;
+  await runReplayStep({ runId: targetedRun.id, stepName: S.REVIEW }, () => {}, {
+    startEngine: async (id) => {
+      assert.equal(cancelReviewerCalls.length, 1, 'only the named failing stop lease is cancelled');
+      assert.equal(
+        (cancelReviewerCalls[0] as { leaseId?: string })?.leaseId,
+        namedFailedStop.nativeSession.leaseId,
+      );
+      targetedReplayDone = startRun(id);
+      await targetedReplayDone;
+    },
+  });
+  await targetedReplayDone;
+});
+
+test('slotWriteFiles preserves admitted: false on pre-send offline waitForNode refusal and strips it after partial batch dispatch', async () => {
+  const { slotWriteFiles } = await import('../core/slot-io.js');
+  // 1. Offline remote node before sending any batch preserves admitted: false.
+  await assert.rejects(
+    slotWriteFiles(
+      { host: 'offline.invalid', machine: 'offline-slot-io-test-node', sshTarget: '' },
+      '/tmp/remote',
+      [{ path: 'review.diff', content: Buffer.from('diff').toString('base64') }],
+    ),
+    (err: unknown) =>
+      err instanceof NodeTransportUnavailableError &&
+      err.reason === 'not-connected' &&
+      err.admitted === false,
+  );
+  // 2. If batch 1 already ran and batch 2 fails with a pre-send error, admitted: false is stripped.
+  let calls = 0;
+  await assert.rejects(
+    slotWriteFiles(
+      {
+        host: 'offline.invalid',
+        machine: 'offline-slot-io-test-node',
+        sshTarget: '',
+        nodeRequest: async () => {
+          calls += 1;
+          if (calls === 1) return { ok: true };
+          throw new NodeTransportUnavailableError(
+            'offline-slot-io-test-node',
+            'not-connected',
+            'Node went offline before batch 2',
+            { admitted: false },
+          );
+        },
+      },
+      '/tmp/remote',
+      [
+        { path: 'a.txt', content: Buffer.alloc(600_000, 'a').toString('base64') },
+        { path: 'b.txt', content: Buffer.alloc(600_000, 'b').toString('base64') },
+      ],
+    ),
+    (err: unknown) =>
+      err instanceof NodeTransportUnavailableError &&
+      err.reason === 'not-connected' &&
+      err.admitted !== false,
+  );
+  assert.equal(calls, 2);
 });

@@ -1126,6 +1126,14 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
           uncertainOperation instanceof NativeWorkerOperationUncertainError
             ? uncertainOperation.operation
             : undefined;
+        const uncertainContextId =
+          uncertainOperation instanceof NativeWorkerOperationUncertainError
+            ? uncertainOperation.contextId
+            : undefined;
+        const uncertainLeaseId =
+          uncertainOperation instanceof NativeWorkerOperationUncertainError
+            ? uncertainOperation.leaseId
+            : undefined;
         console.warn(
           `[run-engine] run ${runId.slice(0, 8)} step ${stepName} has uncertain ${nativeOperation ?? 'prompt delivery'}; preserving the claimed slot and runner`,
         );
@@ -1140,6 +1148,12 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
           outputs: {
             ...(partialIO?.outputs ?? {}),
             ...(nativeOperation ? { nativeWorkerOperationUncertain: nativeOperation } : {}),
+            ...(uncertainContextId
+              ? { nativeWorkerOperationUncertainContextId: uncertainContextId }
+              : {}),
+            ...(uncertainLeaseId
+              ? { nativeWorkerOperationUncertainLeaseId: uncertainLeaseId }
+              : {}),
             ...(!nativeOperation || nativeOperation === 'delivery'
               ? { promptDeliveryUncertain: true }
               : {}),

@@ -40,6 +40,8 @@ export interface NativeWorkerSessionBinding {
   /** Durable source of an idle-session transfer, retained until reconciliation completes. */
   handoffFrom?: { runId: string; contextId: string; leaseId: string };
   handoffCompletedAt?: string;
+  /** Recorded after cancellation finishes releasing the source handoff lease so retries converge. */
+  handoffSourceReleasedAt?: string;
   /** Correlates an explicit stopped-worker resume across a lost host reply. */
   recovery?: {
     fromGeneration: string;

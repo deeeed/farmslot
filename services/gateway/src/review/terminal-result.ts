@@ -170,20 +170,22 @@ function matchesRecoverableReviewInfrastructureError(error: unknown, seen: Set<u
     if (!error.missingReason || !RECOVERABLE_SNAPSHOT_MISSING_REASONS.has(error.missingReason)) {
       return false;
     }
-    // Read-only snapshot capture has no side effects, so an unconfirmed read
-    // closeout during snapshot capture is safe to hold for replay.
-    if (error.cause instanceof NodeExecUnconfirmedError) return true;
+    // Read-only snapshot capture has no side effects, so any transport failure
+    // (including timeout or unconfirmed read closeout) during snapshot capture is safe
+    // to hold for replay.
+    if (error.cause instanceof NodeTransportUnavailableError) return true;
     return error.cause !== undefined
       ? matchesRecoverableReviewInfrastructureError(error.cause, seen)
       : false;
   }
   if (error instanceof NodeLinkFailure && RECOVERABLE_REVIEW_NODE_LINK_CODES.has(error.code))
     return true;
-  // NodeExecUnconfirmedError subclasses NodeTransportUnavailableError; outside an
-  // explicit read-only ReviewSnapshotUnavailableError it may represent an in-flight
-  // review mutation that must be reconciled before replay.
+  // Outside an explicit read-only ReviewSnapshotUnavailableError, only a transport
+  // refusal that proves zero command dispatch (admitted === false) is safe to hold
+  // for replay. Post-dispatch timeouts (NodeRpcTimeoutError), disconnects, and
+  // NodeExecUnconfirmedError may leave an in-flight review mutation running.
   if (error instanceof NodeExecUnconfirmedError) return false;
-  if (error instanceof NodeTransportUnavailableError) return true;
+  if (error instanceof NodeTransportUnavailableError) return error.admitted === false;
   if (error instanceof AggregateError) {
     // finishReviewCleanup and native-review-agent attach the authoritative primary
     // review failure as `cause` and add secondary cleanup/restore errors as sibling

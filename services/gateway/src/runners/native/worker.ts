@@ -200,16 +200,44 @@ export async function cancelNativeWorkerContext(
   if (current) context = current;
   const initialBinding = current?.nativeSession;
   if (!initialBinding || initialBinding.releasedAt) return;
+  const finishAndAcknowledgeSourceHandoff = async (targetBinding: NativeWorkerSessionBinding) => {
+    if (
+      !targetBinding.handoffFrom ||
+      targetBinding.handoffCompletedAt ||
+      targetBinding.handoffSourceReleasedAt
+    )
+      return;
+    if (!current?.slotId) throw new Error('Retained slot handoff has no owned slot');
+    await finishNativeHandoffSource(
+      runId,
+      targetBinding,
+      current.slotId,
+      options.machineTransitionHeld,
+    );
+    await upsertAgentContext(
+      runId,
+      context.role,
+      { id: context.id },
+      {
+        mirrorIf: (slot) => slot.current_run_id === runId,
+        resolvePatch: (latest) =>
+          latest?.nativeSession?.sessionId === targetBinding.sessionId &&
+          latest.nativeSession.leaseId === targetBinding.leaseId &&
+          latest.nativeSession.generation === targetBinding.generation
+            ? {
+                nativeSession: {
+                  ...latest.nativeSession,
+                  handoffSourceReleasedAt:
+                    latest.nativeSession.handoffSourceReleasedAt ?? new Date().toISOString(),
+                },
+              }
+            : null,
+      },
+    );
+    await persistRunNow(ownedRun(runId), 'native worker stop handoff acknowledged');
+  };
   if (initialBinding.closedAt && !initialBinding.recovery) {
-    if (initialBinding.handoffFrom && !initialBinding.handoffCompletedAt) {
-      if (!current?.slotId) throw new Error('Retained slot handoff has no owned slot');
-      await finishNativeHandoffSource(
-        runId,
-        initialBinding,
-        current.slotId,
-        options.machineTransitionHeld,
-      );
-    }
+    await finishAndAcknowledgeSourceHandoff(initialBinding);
     return;
   }
   let binding: NativeWorkerSessionBinding = initialBinding;
@@ -325,10 +353,7 @@ export async function cancelNativeWorkerContext(
     },
   );
   await persistRunNow(ownedRun(runId), 'native worker stop');
-  if (binding.handoffFrom && !binding.handoffCompletedAt) {
-    if (!current?.slotId) throw new Error('Retained slot handoff has no owned slot');
-    await finishNativeHandoffSource(runId, binding, current!.slotId, options.machineTransitionHeld);
-  }
+  await finishAndAcknowledgeSourceHandoff(binding);
 }
 
 export async function cancelNativeRunWorkers(

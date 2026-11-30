@@ -2147,16 +2147,36 @@ async function replayRunStep(
         const { cancelNativeWorkerContext } = await import('../../runners/native/worker.js');
         const { reviewContextRoundId, settleReviewRoundNoVerdict } =
           await import('../../review/review-round-budget.js');
-        const reviewContexts = (getRun(params.runId)?.agentContexts ?? []).filter(
+        const reviewStepOutputs = existing.steps[reviewStepIdx]?.outputs;
+        const targetContextId =
+          typeof reviewStepOutputs?.nativeWorkerOperationUncertainContextId === 'string'
+            ? reviewStepOutputs.nativeWorkerOperationUncertainContextId
+            : undefined;
+        const targetLeaseId =
+          typeof reviewStepOutputs?.nativeWorkerOperationUncertainLeaseId === 'string'
+            ? reviewStepOutputs.nativeWorkerOperationUncertainLeaseId
+            : undefined;
+        const allReviewContexts = (getRun(params.runId)?.agentContexts ?? []).filter(
           (ctx) => ctx.role === 'review',
         );
+        const reviewContexts = targetContextId
+          ? allReviewContexts.filter(
+              (ctx) =>
+                ctx.id === targetContextId &&
+                (!targetLeaseId || ctx.nativeSession?.leaseId === targetLeaseId),
+            )
+          : // Pre-upgrade holds without a persisted target context: reconcile newest binding first
+            // so a warm handoff destination is cancelled before any older source lease.
+            [...allReviewContexts].reverse();
         for (const reviewCtx of reviewContexts) {
           if (
             reviewCtx.nativeSession &&
             !reviewCtx.nativeSession.releasedAt &&
             (!reviewCtx.nativeSession.closedAt ||
               reviewCtx.nativeSession.recovery ||
-              (reviewCtx.nativeSession.handoffFrom && !reviewCtx.nativeSession.handoffCompletedAt))
+              (reviewCtx.nativeSession.handoffFrom &&
+                !reviewCtx.nativeSession.handoffCompletedAt &&
+                !reviewCtx.nativeSession.handoffSourceReleasedAt))
           ) {
             await cancelNativeWorkerContext(params.runId, reviewCtx, { machineTransitionHeld });
             assertNativeReplayCurrent();

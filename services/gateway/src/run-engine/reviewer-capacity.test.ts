@@ -176,7 +176,9 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
     new ReviewSnapshotUnavailableError('slot-exec-error', resultExpired.message, resultExpired),
     resultExpired,
     new NodeLinkFailure('CAPACITY', 'Node grant capacity exhausted.'),
-    new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'),
+    new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected', {
+      admitted: false,
+    }),
   ]) {
     setup();
     failure = recoverable;
@@ -273,13 +275,33 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
     true,
     'pre-admission node queue backpressure must be recoverable for replay',
   );
-  const { NodeExecUnconfirmedError } = await import('../fleet/node-rpc.js');
+  const { NodeExecUnconfirmedError, NodeRpcTimeoutError } = await import('../fleet/node-rpc.js');
   assert.equal(
     isRecoverableReviewInfrastructureError(
       new NodeExecUnconfirmedError('mini', 'cmd-mutation-1', 'timeout'),
     ),
     false,
     'bare NodeExecUnconfirmedError (possible in-flight review mutation) must not hold for replay',
+  );
+  const rpcTimeout = new NodeRpcTimeoutError('mini', 15_000, ' during fs.writeFiles');
+  assert.equal(
+    isRecoverableReviewInfrastructureError(rpcTimeout),
+    false,
+    'bare post-dispatch NodeRpcTimeoutError must not hold an unconfirmed review mutation for replay',
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected after dispatch'),
+    ),
+    false,
+    'bare NodeTransportUnavailableError without admitted: false must not hold for replay',
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new ReviewSnapshotUnavailableError('slot-exec-error', rpcTimeout.message, rpcTimeout),
+    ),
+    true,
+    'read-only snapshot capture wrapped around NodeRpcTimeoutError remains recoverable',
   );
 
   // Structured reviewer launch/delivery/stop uncertainty (direct or wrapped in AggregateError
@@ -332,6 +354,7 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
             'stop',
             'reviewer process cleanup is unconfirmed',
             new NodeTransportUnavailableError('mini', 'timeout', 'cancel timed out'),
+            { contextId: 'rev-handoff-dest', leaseId: 'lease-dest-1' },
           ),
         ],
         'the retained reviewer could not resume; reviewer process cleanup is unconfirmed',
@@ -344,9 +367,17 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
     failure = uncertain;
     await startRun(run.id);
     assert.equal(run.status, 'reconciling');
-    assert.equal(
-      run.steps.find((step) => step.name === S.REVIEW)?.outputs?.nativeWorkerOperationUncertain,
-      expectedOp,
-    );
+    const reviewOutputs = run.steps.find((step) => step.name === S.REVIEW)?.outputs;
+    assert.equal(reviewOutputs?.nativeWorkerOperationUncertain, expectedOp);
+    if (
+      uncertain instanceof AggregateError &&
+      uncertain.errors.some(
+        (e) =>
+          e instanceof NativeWorkerOperationUncertainError && e.contextId === 'rev-handoff-dest',
+      )
+    ) {
+      assert.equal(reviewOutputs?.nativeWorkerOperationUncertainContextId, 'rev-handoff-dest');
+      assert.equal(reviewOutputs?.nativeWorkerOperationUncertainLeaseId, 'lease-dest-1');
+    }
   }
 });
