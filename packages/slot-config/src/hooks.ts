@@ -42,6 +42,13 @@ export function resolveEffectiveDomain(
   return configured || undefined;
 }
 
+/** Error code of a template that names a binding this slot does not have (a metro_port). */
+export const TEMPLATE_BINDING_MISSING = 'TEMPLATE_BINDING_MISSING';
+
+export function isMissingTemplateBinding(error: unknown): error is Error {
+  return error instanceof Error && 'code' in error && error.code === TEMPLATE_BINDING_MISSING;
+}
+
 export function expandTemplate(
   template: string,
   slotVars: SlotVars,
@@ -80,7 +87,9 @@ function expandTemplateInternal(
     /\{\{(?:metro_port|METRO_PORT)\}\}/u.test(template) &&
     !slotVars.resourceVars.metro_port?.trim()
   ) {
-    throw new Error(missingMetroPortMessage(slotVars));
+    throw Object.assign(new Error(missingMetroPortMessage(slotVars)), {
+      code: TEMPLATE_BINDING_MISSING,
+    });
   }
   let result = expandSourceBindings(
     template,

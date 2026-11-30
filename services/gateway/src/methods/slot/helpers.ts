@@ -29,6 +29,7 @@ import {
   fixtureDestinations,
   fixtureOverrideFor,
   fixtureOverrideMissingMessage,
+  isMissingTemplateBinding,
   runSessionUsage,
 } from '@farmslot/slot-config';
 
@@ -431,9 +432,8 @@ async function slotReopenWithSources(
   }
   // Explicit overrides and undeclared launchers keep their retained-script contract.
   const launcherDst = `${runtimeDir}/reopen-browser.sh`;
-  // Only templates that could expand to the launcher are expanded: one with a variable name
-  // ({{runtime_dir}}/{{launcher_name}}) is a candidate, while an unrelated template needing a
-  // binding this slot lacks (a metro_port, say) is never expanded and cannot block reopen.
+  // Only templates that could expand to the launcher are candidates, so a variable name such
+  // as {{runtime_dir}}/{{launcher_name}} is found.
   const launchers =
     params.repo === undefined && params.runtimeDir === undefined
       ? (projectVars.projectJson.fixtures?.templates ?? []).filter((entry) =>
@@ -442,9 +442,18 @@ async function slotReopenWithSources(
       : [];
   // The node-support bundle fixture sync rendered with; one node read, only for a declared launcher.
   const bindings = launchers.length ? await fixtureCheckVars(vars, projectVars) : undefined;
-  const declared = fixtureDestinations(launchers, vars, projectVars, bindings).find(
-    ({ expanded }) => expanded === launcherDst,
-  );
+  // Each candidate expands on its own: one needing a binding this slot lacks ({{metro_port}})
+  // cannot be the launcher sync installed here, so it is passed over instead of failing reopen.
+  const declared = launchers
+    .flatMap((entry) => {
+      try {
+        return fixtureDestinations([entry], vars, projectVars, bindings);
+      } catch (error) {
+        if (isMissingTemplateBinding(error)) return [];
+        throw error;
+      }
+    })
+    .find(({ expanded }) => expanded === launcherDst);
   // A slot override of the launcher, src or compose, is what fixture sync installed, so
   // reopen renders it too instead of the retained checkout copy.
   const override = declared

@@ -11,7 +11,7 @@ import { computeFixturePlan } from '@farmslot/slot-config';
 
 import type { ProjectVars, RawProjectJson, SlotVars } from '../../core/config.js';
 
-import { appliedFixtureDomainPath, checkFixtureSteps } from './check.js';
+import { checkFixtureSteps, fixtureSyncPaths } from './check.js';
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'check-fixture-overrides-'));
 after(() => rm(root, { recursive: true, force: true }));
@@ -252,54 +252,79 @@ test('drift on a domain-dependent destination names the domain check judged it i
   });
 });
 
-test('a slot synced under a non-default domain checks clean against that sync', async (t) => {
-  const overlayJson: RawProjectJson = {
-    name: 'pack',
-    vars: { wallet_label: 'shared' },
-    fixtures: {
-      templates: [
-        { dst: '{{runtime_dir}}/{{domain}}-wallet.json' },
-        { src: 'runtime/notes.md', dst: '{{runtime_dir}}/{{domain}}-notes.md' },
-      ],
-    },
-  };
-  const overlayProject: ProjectVars = { ...projectVars, projectJson: overlayJson };
-  // The slot default is perps; overrides are keyed by the expanded spot path and by the raw one.
-  const vars = slotVars({
-    domain: 'perps',
-    fixtureOverrides: {
-      '.agent/spot-wallet.json': 'runtime/wallets/slot-2.json',
-      '{{runtime_dir}}/{{domain}}-notes.md': '~/.farmslot-dev/slot-fixtures/notes.md',
-    },
-  });
-  // What `sync-fixtures.sh --slot mme-2 --domain spot` installs and then records.
+const domainPack: RawProjectJson = {
+  name: 'pack',
+  // A competing binding: sync's --domain wins over it, so check must too.
+  vars: { wallet_label: 'shared', domain: 'perps' },
+  fixtures: {
+    templates: [
+      { dst: '{{runtime_dir}}/{{domain}}-wallet.json' },
+      { src: 'runtime/notes.md', dst: '{{runtime_dir}}/{{domain}}-notes.md' },
+    ],
+  },
+};
+const domainProject: ProjectVars = { ...projectVars, projectJson: domainPack };
+// The slot default is perps; overrides are keyed by the expanded spot path and by the raw one.
+const domainSlot = slotVars({
+  domain: 'perps',
+  fixtureOverrides: {
+    '.agent/spot-wallet.json': 'runtime/wallets/slot-2.json',
+    '{{runtime_dir}}/{{domain}}-notes.md': '~/.farmslot-dev/slot-fixtures/notes.md',
+  },
+});
+
+/** What `sync-fixtures.sh --slot mme-2 --domain spot` installs, then records as `state`. */
+async function syncSpot(t: { after: (fn: () => Promise<void>) => void }, record: string) {
   const plan = await computeFixturePlan({
-    slotVars: vars,
-    projectVars: overlayProject,
+    slotVars: domainSlot,
+    projectVars: domainProject,
     extraVars: { domain: 'spot' },
   });
   for (const file of plan.files) await writeFile(path.join(repo, file.dst), file.content);
-  const record = appliedFixtureDomainPath('mme-2');
-  await mkdir(path.dirname(record), { recursive: true });
-  await writeFile(record, 'spot\n');
-  t.after(() => rm(record, { force: true }));
-  const steps = (await checkFixtureSteps(vars, overlayProject, overlayJson)).filter((step) =>
+  const file = fixtureSyncPaths('mme-2').record;
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, record);
+  t.after(() => rm(file, { force: true }));
+}
+
+const domainSteps = async () =>
+  (await checkFixtureSteps(domainSlot, domainProject, domainPack)).filter((step) =>
     step.name.startsWith('fixture'),
   );
+
+test('a slot synced under a non-default domain checks clean despite a competing domain var', async (t) => {
+  await syncSpot(t, '{"state":"applied","domain":"spot"}\n');
   assert.deepEqual(
-    steps.map(({ name, status }) => ({ name, status })),
+    (await domainSteps()).map(({ name, status }) => ({ name, status })),
     [
       { name: 'fixture:.agent/spot-wallet.json', status: 'pass' },
       { name: 'fixture:.agent/spot-notes.md', status: 'pass' },
     ],
   );
   // Without the record, check judges the slot default and says so.
-  await rm(record);
-  const [unmatched] = (await checkFixtureSteps(vars, overlayProject, overlayJson)).filter(
-    (step) => step.name === 'fixture:overrides',
-  );
+  await rm(fixtureSyncPaths('mme-2').record);
+  const unmatched = (await domainSteps()).find((step) => step.name === 'fixture:overrides');
   assert.equal(
-    unmatched.detail,
+    unmatched?.detail,
     "Slot mme-2 fixture_overrides name no fixture destination: .agent/spot-wallet.json (checked for domain perps, the slot's default; no other sync domain is recorded)",
+  );
+});
+
+test('a sync that stopped mid-copy is reported, and a corrupt record fails', async (t) => {
+  await syncSpot(t, '{"state":"applying","domain":"spot"}\n');
+  const [interrupted] = await domainSteps();
+  assert.deepEqual(interrupted, {
+    name: 'fixture:sync-record',
+    status: 'warn',
+    detail:
+      'The last fixture sync of mme-2 stopped before every fixture was installed; they may be partial. Next: farmslot slot fixtures mme-2',
+  });
+  await writeFile(fixtureSyncPaths('mme-2').record, '{"state":"applied","domain":"../x"}');
+  const [corrupt] = await domainSteps();
+  assert.equal(corrupt.name, 'fixture:sync-record');
+  assert.equal(corrupt.status, 'fail');
+  assert.match(
+    corrupt.detail,
+    /^Unreadable fixture sync record .*mme-2\.json; checked for the slot's default domain/,
   );
 });

@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto';
 import { type BigIntStats, existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, readlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-import { DEFAULT_BRANCH, type SlotCheckParams, type SlotCheckResult } from '@farmslot/protocol';
+import {
+  DEFAULT_BRANCH,
+  isValidDomainName,
+  type SlotCheckParams,
+  type SlotCheckResult,
+} from '@farmslot/protocol';
 import {
   fixtureDestinations,
   fixtureOverrideFor,
@@ -436,37 +441,98 @@ function isInvalidFixtureOverride(error: unknown): error is Error {
   return error instanceof Error && 'code' in error && error.code === 'INVALID_FIXTURE_OVERRIDE';
 }
 
-/** Where sync-fixtures.sh records the `--domain` overlay of its last successful run for a slot. */
-export function appliedFixtureDomainPath(slotId: string): string {
-  return path.join(farmslotRoot(), '.farm-cache', 'fixture-sync', `${slotId}.domain`);
+/** What sync-fixtures.sh last did to a slot's fixtures: `applied` once every copy landed. */
+interface FixtureSyncRecord {
+  state: 'applying' | 'applied';
+  /** The sync's `--domain`; null when it ran without one (the slot default). */
+  domain: string | null;
 }
 
-/**
- * The domain the slot's fixtures were last synced with. The script deletes the record before
- * each sync and writes it only after an explicit `--domain` sync succeeds, so no record means
- * the sync rendered the slot's own default domain.
- */
-async function appliedFixtureDomain(slotId: string): Promise<string | undefined> {
+/** sync-fixtures.sh writes the record under `<slot>.json` and holds `<slot>.lock` while it runs. */
+export function fixtureSyncPaths(slotId: string): { record: string; lock: string } {
+  const dir = path.join(farmslotRoot(), '.farm-cache', 'fixture-sync');
+  return { record: path.join(dir, `${slotId}.json`), lock: path.join(dir, `${slotId}.lock`) };
+}
+
+function isFixtureSyncRecord(value: unknown): value is FixtureSyncRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const { state, domain } = value as Record<string, unknown>;
+  return (
+    (state === 'applying' || state === 'applied') &&
+    (domain === null || (typeof domain === 'string' && isValidDomainName(domain)))
+  );
+}
+
+/** The record, or the step that reports why it can't be trusted. No record: never synced here. */
+async function readFixtureSyncRecord(
+  slotId: string,
+): Promise<{ record?: FixtureSyncRecord; step?: CheckStep }> {
+  const { record: file, lock } = fixtureSyncPaths(slotId);
+  let text: string;
   try {
-    return (await readFile(appliedFixtureDomainPath(slotId), 'utf8')).trim() || undefined;
+    text = await readFile(file, 'utf8');
   } catch (error) {
-    // No record is the normal state of a slot synced without --domain, or never synced.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    // A slot not synced on this gateway host since the record existed has none.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
     throw error;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    // A corrupt record is this slot's problem: report it and judge the slot default.
+    if (!(error instanceof SyntaxError)) throw error;
+    parsed = undefined;
+  }
+  if (!isFixtureSyncRecord(parsed)) {
+    return {
+      step: {
+        name: 'fixture:sync-record',
+        status: 'fail',
+        detail: `Unreadable fixture sync record ${file}; checked for the slot's default domain. Next: farmslot slot fixtures ${slotId}`,
+      },
+    };
+  }
+  if (parsed.state === 'applied') return { record: parsed };
+  const running = await syncHolderAlive(lock);
+  return {
+    record: parsed,
+    step: {
+      name: 'fixture:sync-record',
+      status: 'warn',
+      detail: running
+        ? `A fixture sync of ${slotId} is running now; installed fixtures are changing.`
+        : `The last fixture sync of ${slotId} stopped before every fixture was installed; they may be partial. Next: farmslot slot fixtures ${slotId}`,
+    },
+  };
+}
+
+/** Whether the pid the sync lock names is a live process (the lock is a symlink to it). */
+async function syncHolderAlive(lock: string): Promise<boolean> {
+  let holder: string;
+  try {
+    holder = await readlink(lock);
+  } catch (error) {
+    // No lock: no sync holds it.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  try {
+    process.kill(Number(holder), 0);
+    return true;
+  } catch (error) {
+    // ESRCH: the holder is gone. EPERM means it exists under another user.
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
 export async function checkFixtureSteps(
-  slotVars: SlotVars,
+  vars: SlotVars,
   projectVars: ProjectVars | undefined,
   projectJson: RawProjectJson,
   timeoutMs?: number,
 ): Promise<CheckStep[]> {
   const steps: CheckStep[] = [];
-  // Judge the fixtures in the context sync installed them in: a prepare under another domain
-  // wrote domain-dependent destinations and content for that domain, not the slot default.
-  const syncedDomain = await appliedFixtureDomain(slotVars.slotId);
-  const vars: SlotVars = syncedDomain ? { ...slotVars, domain: syncedDomain } : slotVars;
   // A slot override on a pack without fixtures still has to fail as unmatched, as sync does.
   const hasOverrides = Object.keys(vars.fixtureOverrides ?? {}).length > 0;
   if (!projectVars || (!projectJson.fixtures && !hasOverrides)) {
@@ -477,7 +543,16 @@ export async function checkFixtureSteps(
   const templates = projectJson.fixtures?.templates ?? [];
   const directories = projectJson.fixtures?.directories ?? [];
   let mismatches = 0;
-  const extraVars = await fixtureCheckVars(vars, projectVars, timeoutMs);
+  // Judge the fixtures in the context sync installed them in. Its --domain reaches the plan as
+  // an extra binding, which wins over project vars and resources, so check passes it the same way.
+  const sync = await readFixtureSyncRecord(vars.slotId);
+  if (sync.step) {
+    steps.push(sync.step);
+    mismatches++;
+  }
+  const syncedDomain = sync.record?.domain ?? undefined;
+  const syncBindings: Record<string, string> = syncedDomain ? { domain: syncedDomain } : {};
+  const extraVars = { ...(await fixtureCheckVars(vars, projectVars, timeoutMs)), ...syncBindings };
   // Resolved with the destinations and lookup fixture sync uses, so an overridden slot hashes
   // against its own file at the installed path and never reads as drifted from the pack default.
   const destinations = fixtureDestinations(templates, vars, projectVars, extraVars);
@@ -500,7 +575,9 @@ export async function checkFixtureSteps(
   // Drift and unmatched keys on a domain-dependent path say which domain judged them.
   const domainContext = (paths: string) =>
     /\{\{domain\}\}/iu.test(paths)
-      ? ` (checked for ${vars.domain ? `domain ${vars.domain}` : 'no domain'}, ${syncedDomain ? 'the domain of the last fixture sync' : "the slot's default; no other sync domain is recorded"})`
+      ? syncedDomain
+        ? ` (checked for domain ${syncedDomain}, the domain of the last fixture sync)`
+        : ` (checked for ${vars.domain ? `domain ${vars.domain}` : 'no domain'}, the slot's default; no other sync domain is recorded)`
       : '';
   if (unmatched.length > 0) {
     steps.push({
@@ -518,11 +595,15 @@ export async function checkFixtureSteps(
       ...checked.map(({ dst }) => `${vars.remoteRepo}/${dst}`),
       ...directories.flatMap((dir) =>
         dir.sentinel
-          ? [`${vars.remoteRepo}/${expandTemplate(dir.dst, vars, projectVars)}/${dir.sentinel}`]
+          ? [
+              `${vars.remoteRepo}/${expandTemplate(dir.dst, vars, projectVars, extraVars)}/${dir.sentinel}`,
+            ]
           : [],
       ),
     ],
-    directories.map((dir) => `${vars.remoteRepo}/${expandTemplate(dir.dst, vars, projectVars)}`),
+    directories.map(
+      (dir) => `${vars.remoteRepo}/${expandTemplate(dir.dst, vars, projectVars, extraVars)}`,
+    ),
     timeoutMs,
   );
   const remoteMd5 = (remotePath: string) =>
@@ -539,7 +620,9 @@ export async function checkFixtureSteps(
       mismatches++;
       continue;
     }
-    const src = override ? override.source : expandTemplate(tpl.src ?? '', vars, projectVars);
+    const src = override
+      ? override.source
+      : expandTemplate(tpl.src ?? '', vars, projectVars, extraVars);
     const localPath = override ? override.path : path.join(projectVars.projectFixturesDir, src);
     if (!override && !existsSync(localPath)) {
       if (isOptionalFixtureAbsence(tpl, src)) {
@@ -618,7 +701,7 @@ export async function checkFixtureSteps(
 
   // Check directories (sentinel-based)
   for (const dir of directories) {
-    const dst = expandTemplate(dir.dst, vars, projectVars);
+    const dst = expandTemplate(dir.dst, vars, projectVars, extraVars);
     const remoteDirPath = `${vars.remoteRepo}/${dst}`;
     try {
       const dirExists = facts

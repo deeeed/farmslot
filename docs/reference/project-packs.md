@@ -197,10 +197,14 @@ must not share one account, such as trading wallets, each name their own file in
   derives, such as `slot_id`, `repo`, `session`, `run_id`, ports and directories,
   are refused, as are values with control characters or `{{...}}`.
 - `farmslot slot check <id>` hashes the installed file against the resolved
-  override and slot vars, so a synced overridden slot reports no drift. A sync
-  run with `--domain` records that domain on the gateway host
-  (`.farm-cache/fixture-sync/<slot>.domain`), and check judges `{{domain}}`
-  destinations under it; without a record it uses the slot's default domain.
+  override and slot vars, so a synced overridden slot reports no drift.
+  `sync-fixtures.sh` records what it installed in
+  `.farm-cache/fixture-sync/<slot>.json` on the gateway host: `applying` once
+  copies start, `applied` with its `--domain` when they all land. A plan that
+  fails before copying keeps the previous record. Check renders under the
+  recorded domain, with the same precedence as sync, and warns on an
+  `applying` record. One sync per slot runs at a time; a second is refused
+  while the first lives.
 - Command Center's pool page lists each slot's overrides with an **Override**
   badge and edits `fixture_overrides` and `vars` through `config.slot.update`,
   which replaces only those two fields.

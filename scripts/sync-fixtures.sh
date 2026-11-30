@@ -177,10 +177,41 @@ if [ -n "${SLOT_ID}" ]; then
   # remote copy + skip-worktree marking below stay shell edges. The plan streams
   # [PLAN]/[SKIP]/[WARN] lines; [OK] is printed here, after each copy lands, so a
   # failed scp/update-index never leaves a log claiming a file was installed.
-  # The gateway's slot check reads this record to judge domain-dependent fixtures under the
-  # domain this sync applied. Dropped first so a failed sync never leaves an older domain behind.
-  FIXTURE_SYNC_DOMAIN_FILE="${PROJECT_DIR}/.farm-cache/fixture-sync/${SLOT_ID}.domain"
-  rm -f "$FIXTURE_SYNC_DOMAIN_FILE"
+  # The gateway's slot check reads <slot>.json to judge fixtures in the context this sync
+  # installed them in. One sync per slot at a time on this host, so a record always describes
+  # the bytes of the sync that wrote it. The lock is a symlink naming its holder's pid: taking
+  # it is atomic and no file descriptor leaks into ssh masters that outlive this script.
+  FIXTURE_SYNC_DIR="${PROJECT_DIR}/.farm-cache/fixture-sync"
+  FIXTURE_SYNC_RECORD="${FIXTURE_SYNC_DIR}/${SLOT_ID}.json"
+  FIXTURE_SYNC_LOCK="${FIXTURE_SYNC_DIR}/${SLOT_ID}.lock"
+  mkdir -p "$FIXTURE_SYNC_DIR"
+  release_fixture_sync_lock() {
+    if [ "$(readlink "$FIXTURE_SYNC_LOCK" 2>/dev/null)" = "$$" ]; then rm -f "$FIXTURE_SYNC_LOCK"; fi
+    if [ -n "${SSH_CTL_DIR:-}" ]; then rm -rf "$SSH_CTL_DIR"; fi
+  }
+  if ! ln -s "$$" "$FIXTURE_SYNC_LOCK" 2>/dev/null; then
+    # Empty when the holder released between our ln and this read: then it is free to take.
+    holder="$(readlink "$FIXTURE_SYNC_LOCK" 2>/dev/null || true)"
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+      echo "[FAIL] Another fixture sync for slot ${SLOT_ID} is running (pid ${holder}). Next: rerun after it finishes." >&2
+      exit 1
+    fi
+    # The holder exited without releasing (killed mid-sync), so the lock is stale.
+    rm -f "$FIXTURE_SYNC_LOCK"
+    if ! ln -s "$$" "$FIXTURE_SYNC_LOCK"; then
+      echo "[FAIL] Another fixture sync for slot ${SLOT_ID} took the lock first. Next: rerun after it finishes." >&2
+      exit 1
+    fi
+  fi
+  trap release_fixture_sync_lock EXIT
+  # Atomic replace, so a reader never sees a half-written record.
+  write_fixture_sync_record() {
+    local domain_json=null
+    # --domain is a validated lowercase slug, safe to embed without escaping.
+    if [ -n "${DOMAIN:-}" ]; then domain_json="\"${DOMAIN}\""; fi
+    printf '{"state":"%s","domain":%s}\n' "$1" "$domain_json" > "${FIXTURE_SYNC_RECORD}.$$"
+    mv -f "${FIXTURE_SYNC_RECORD}.$$" "$FIXTURE_SYNC_RECORD"
+  }
   FIXTURE_STAGE=$(mktemp -d)
   FIXTURE_MANIFEST=$(mktemp)
   "$FARMSLOT_CLI" internal fixture-plan "$SLOT_ID" \
@@ -193,6 +224,9 @@ if [ -n "${SLOT_ID}" ]; then
       rm -rf "$FIXTURE_STAGE" "$FIXTURE_MANIFEST"
       exit "$fixture_status"
     }
+  # A failed plan stops above and leaves the previous record, which still describes the
+  # installed bytes. From here copies change them: "applying" until every one has landed.
+  write_fixture_sync_record applying
   while IFS=$'\t' read -r TPL_DST STAGED_FILE; do
     [ -z "$TPL_DST" ] && continue
     copy_to_slot "$STAGED_FILE" "${REMOTE_REPO}/${TPL_DST}"
@@ -271,10 +305,7 @@ if [ -n "${SLOT_ID}" ]; then
   done
   fi
 
-  if [ -n "${DOMAIN:-}" ]; then
-    mkdir -p "$(dirname "$FIXTURE_SYNC_DOMAIN_FILE")"
-    printf '%s\n' "$DOMAIN" > "$FIXTURE_SYNC_DOMAIN_FILE"
-  fi
+  write_fixture_sync_record applied
 
   echo ""
   echo "Slot ${SLOT_ID} fixtures synced to ${REMOTE_REPO}"

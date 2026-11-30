@@ -218,12 +218,14 @@ test('an unrelated template needing a binding this slot lacks does not block reo
   assert.ok(result.stdout.includes(`arg=${vars.slotId}\n`));
 });
 
-test('a launcher declared under a variable name is found while an unrelated template is never expanded', async (t) => {
+test('a launcher declared under a variable name is found next to candidates this slot cannot expand', async (t) => {
   const packJson = project.projectJson;
   project.projectJson = {
     fixtures: {
       templates: [
         { src: 'metro.env', dst: '{{runtime_dir}}/metro-{{metro_port}}.env' },
+        // Also a candidate (it could expand to any name), and it needs the missing metro_port.
+        { src: 'metro.env', dst: '{{runtime_dir}}/{{metro_port}}' },
         { src: 'reopen.sh', dst: '{{runtime_dir}}/{{launcher_name}}' },
       ],
     },
