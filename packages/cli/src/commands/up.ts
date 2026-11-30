@@ -59,6 +59,7 @@ import {
   storedProfileCredential,
 } from '../gateway-profiles.js';
 import { resolveGatewayTls } from '../gateway-tls.js';
+import { UI_BUILD_ARGS } from '../onboarding/update.js';
 import { repoRoot } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 import { compiledEntryPath, serviceEntry, sourceEntryPath } from '../prod-runtime.js';
@@ -498,9 +499,11 @@ export function writeUpResult(params: {
 }): void {
   // The connect link carries the gateway token, so it only reaches stdout (terminals,
   // agent transcripts, logs) on explicit --print-connect-url; the browser gets it directly.
-  // Without TLS the hosted HTTPS page cannot reach ws:// (mixed content), so the browser
-  // opens the Command Center the gateway serves on its own origin when it is built.
-  const sameOrigin = params.tlsPort === null && params.dashboardBuilt;
+  // Without TLS a hosted HTTPS page cannot reach ws:// (mixed content), so the link is the
+  // Command Center the gateway serves on its own origin; until that UI is built, nothing that
+  // could connect exists, so no browser is opened and the build is the next step.
+  const sameOrigin = params.tlsPort === null;
+  const uiBuildRequired = sameOrigin && !params.dashboardBuilt;
   const hostedDashboard = hostedCommandCenterUrl(params.port, null, params.tlsPort);
   const token = params.token && !parsePersonSessionToken(params.token, 'fsa') ? params.token : null;
   const connectUrl = sameOrigin
@@ -517,6 +520,7 @@ export function writeUpResult(params: {
       pairCommand: pairHint(params.localActive),
       dashboard: params.dashboardBuilt ? fallbackDashboard : null,
       sameOrigin,
+      uiBuildRequired,
       hostedDashboard,
       // The raw token, like the link that carries it, only on --print-connect-url.
       ...(params.printConnectUrl ? { ...(token ? { token } : {}), connectUrl } : {}),
@@ -526,17 +530,13 @@ export function writeUpResult(params: {
     return;
   }
 
-  // The connect link auto-registers this gateway. With TLS it opens the hosted HTTPS
-  // Command Center (wss://); without TLS the same-origin one the gateway serves. Opening
-  // the hosted page is not connecting: without TLS it blocks ws:// as mixed content, so it
-  // is opened only when the local UI is not built.
-  const opened = params.openBrowser && (params.open ?? openUrl)(connectUrl);
-  const mixedContent = params.tlsPort === null && !sameOrigin;
+  const opened = params.openBrowser && !uiBuildRequired && (params.open ?? openUrl)(connectUrl);
   params.output.write(`${green(params.status)} ${dim(`pid ${params.pid}`)}\n`);
   params.output.write(`  ${dim('dashboard')}      ${cyan(dashboard)}\n`);
-  if (opened) {
+  if (opened) params.output.write(`  ${dim('browser')}        opened the auto-connect link\n`);
+  if (uiBuildRequired) {
     params.output.write(
-      `  ${dim('browser')}        opened the auto-connect link${mixedContent ? dim(' (the HTTPS page needs wss:// to connect: farmslot certs setup)') : ''}\n`,
+      `  ${yellow('ui not built')}   ${dim(`build the Command Center this gateway serves, then open the dashboard link: yarn --cwd ${repoRoot()} ${UI_BUILD_ARGS.join(' ')}`)}\n`,
     );
   }
   if (params.printConnectUrl) {
@@ -553,13 +553,9 @@ export function writeUpResult(params: {
     params.output.write(
       `  ${dim('hosted cc')}      ${cyan(HOSTED_COMMAND_CENTER_BASE)} ${dim('(needs wss://: farmslot certs setup)')}\n`,
     );
-  } else {
+  } else if (params.dashboardBuilt) {
     params.output.write(
-      `  ${dim('local ui')}       ${cyan(fallbackDashboard)} ${dim(
-        params.dashboardBuilt
-          ? '(fallback if your browser blocks ws://localhost from HTTPS)'
-          : '(optional — build: yarn --cwd apps/command-center/ui build)',
-      )}\n`,
+      `  ${dim('local ui')}       ${cyan(fallbackDashboard)} ${dim('(fallback if your browser blocks the hosted page)')}\n`,
     );
   }
   params.output.write(`  ${dim('gateway')}        ${cyan(`ws://localhost:${params.port}/ws`)}\n`);

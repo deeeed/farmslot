@@ -152,6 +152,12 @@ test('doctor reports missing, stale and current compiled gateway, node and UI', 
   assert.equal(checks.get('compiled node')!.warn, true);
   assert.match(String(checks.get('Command Center UI')!.detail), /older than its sources/);
   assert.equal(checks.get('compiled gateway')!.warn, undefined);
+
+  // An edit only to a workspace package the UI builds from also leaves the built UI stale.
+  checkout.buildUi();
+  assert.match(String((await byName()).get('Command Center UI')!.detail), /\(current\)$/);
+  checkout.touch('packages/theme/src/index.ts');
+  assert.match(String((await byName()).get('Command Center UI')!.detail), /older than its sources/);
 });
 
 test('doctor reports the gateway service health', async (t) => {
@@ -175,12 +181,16 @@ test('doctor reports the gateway service health', async (t) => {
   assert.deepEqual(await serviceCheck(), {
     name: 'gateway service com.farmslot.gateway',
     ok: true,
-    detail: 'running pid 4242, healthy on :7796',
+    detail: `running pid 4242 on 127.0.0.1:7796 from ${checkout.root}`,
   });
+  // A process launchd does not run answering on the port is not the service being healthy.
+  const healthy = launchd.host.healthy;
   launchd.host.healthy = async () => false;
-  assert.match(String((await serviceCheck()).detail), /pid 4242 not healthy on :7796/);
+  assert.equal((await serviceCheck()).detail, 'pid 4242 does not answer /health on 127.0.0.1:7796');
   assert.equal((await serviceCheck()).hint, 'run: farmslot gateway logs');
-  await service.stop(7796);
+  launchd.host.healthy = healthy;
+  await service.stop();
+  launchd.foreign.set(7796, 999);
   assert.equal((await serviceCheck()).detail, 'installed but not running');
   assert.equal((await serviceCheck()).hint, 'run: farmslot gateway start');
 });

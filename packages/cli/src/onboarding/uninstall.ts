@@ -23,6 +23,8 @@ import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import { resolveRunsDir } from '@farmslot/run-bundle';
 import { ORCHESTRATOR_TASK_DIR } from '@farmslot/slot-config';
 
+import { GatewayService, type ServiceHost, systemServiceHost } from '../gateway-service.js';
+
 import { readPool } from './pool-config.js';
 import { type Workspace, type WorkspaceState } from './workspace.js';
 
@@ -312,6 +314,23 @@ function pidBelongsToWorkspace(pid: number, workspaceRoot: string): boolean {
   return command ? commandMatchesWorkspace(command, workspaceRoot) : false;
 }
 
+/** Unload and remove the gateway LaunchAgents whose installed checkout lies in `workspaceRoot`. */
+async function unloadWorkspaceGatewayServices(
+  workspaceRoot: string,
+  homeDir: string,
+  host: ServiceHost,
+  hooks: UninstallHooks,
+): Promise<void> {
+  if (host.platform !== 'darwin') return;
+  for (const instance of ['prod', 'dev'] as const) {
+    const service = new GatewayService(host, instance, homeDir);
+    const installed = service.definition();
+    if (!installed || !isInsideDir(installed.root, workspaceRoot)) continue;
+    await service.uninstall();
+    hooks.step(`unloaded ${service.label}`);
+  }
+}
+
 /** Stop a farmslot service (gateway/node) recorded in `pidFile` before its files are removed.
  *  Otherwise a live gateway keeps writing state (e.g. .monitor_state.json) into the tree being
  *  deleted → ENOTEMPTY. The `up` command starts these detached (process-group leaders), so a
@@ -490,6 +509,7 @@ async function sweepWorkspaceProcesses(
 export async function executeUninstallPlan(
   plan: UninstallPlan,
   hooks: UninstallHooks,
+  serviceHost: ServiceHost = systemServiceHost(),
 ): Promise<UninstallResult> {
   const leftovers: UninstallResult['leftovers'] = [];
   const stranded: UninstallResult['stranded'] = [];
@@ -537,6 +557,13 @@ export async function executeUninstallPlan(
       hooks.step(`${label} teardown warning: ${errMessage(err)}`);
     }
   };
+
+  // 0. A gateway LaunchAgent (`farmslot gateway install`) is KeepAlive: launchd would respawn it
+  //    while its files are removed and keep it registered against deleted paths. Unload each
+  //    one whose installed checkout is in this workspace, before the pidfile stops and sweep.
+  await safeStop('gateway service', () =>
+    unloadWorkspaceGatewayServices(plan.workspaceRoot, plan.homeDir, serviceHost, hooks),
+  );
 
   // 0. Stop running services first. Their pidfiles live in homeDir (removed in step 2), and a
   //    live gateway/node keeps writing into the workspace being deleted → ENOTEMPTY. Must run

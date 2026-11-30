@@ -7,31 +7,31 @@ import {
   GatewayService,
   type GatewayServiceConfig,
   GatewayServiceError,
+  parseGatewayPlist,
   renderGatewayPlist,
 } from './gateway-service.js';
 import { type FakeLaunchd, fakeLaunchd } from './gateway-service.test-support.js';
 import { fixtureCheckout } from './prod-runtime.test-support.js';
 
-function config(root: string, home: string, port = 7777): GatewayServiceConfig {
-  return {
-    instance: 'prod',
-    root,
-    home,
-    port,
-    host: '0.0.0.0',
-    nodeBinary: '/opt/node/bin/node',
-  };
+function config(root: string, home: string, port = 7777, host = '0.0.0.0'): GatewayServiceConfig {
+  return { instance: 'prod', root, home, port, host, nodeBinary: '/opt/node/bin/node' };
 }
 
 const verbs = (launchd: FakeLaunchd) =>
   launchd.calls.map((call) => call[0]).filter((verb) => verb !== 'print');
 
-test('install writes a launchd job for the compiled gateway and starts it', async (t) => {
+/** A built fixture checkout, a fake launchd and a prod service on it. */
+function setup(t: Parameters<typeof fakeLaunchd>[0]) {
   const checkout = fixtureCheckout(t);
   checkout.build('gateway');
   const launchd = fakeLaunchd(t);
   const home = join(checkout.root, 'home');
   const service = new GatewayService(launchd.host, 'prod', home);
+  return { checkout, launchd, home, service };
+}
+
+test('install writes a launchd job for the compiled gateway and starts it', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
   const status = await service.install({
     ...config(checkout.root, home, 7790),
     env: { FARMSLOT_GATEWAY_TLS_PORT: '7791' },
@@ -53,15 +53,19 @@ test('install writes a launchd job for the compiled gateway and starts it', asyn
     ),
   );
   assert.doesNotMatch(plist, /tsx|watch|src\/index\.ts/);
-  assert.match(plist, /<key>GATEWAY_PORT<\/key>\s*<string>7790<\/string>/);
   assert.match(plist, /<key>FARMSLOT_GATEWAY_TLS_PORT<\/key>\s*<string>7791<\/string>/);
-  assert.match(plist, new RegExp(`<key>StandardOutPath</key>\\s*<string>${home}/logs/gateway.log`));
   assert.equal(statSync(service.plist).mode & 0o777, 0o600);
   assert.ok(existsSync(join(home, 'logs')));
-  assert.equal(service.installedPort(), 7790);
+  assert.deepEqual(service.definition(), {
+    root: checkout.root,
+    home,
+    port: 7790,
+    host: '0.0.0.0',
+    log: join(home, 'logs', 'gateway.log'),
+  });
 });
 
-test('install refuses a missing or stale compiled gateway and a port it does not own', async (t) => {
+test('install refuses a missing or stale compiled gateway and a port another process holds', async (t) => {
   const checkout = fixtureCheckout(t);
   const launchd = fakeLaunchd(t);
   const home = join(checkout.root, 'home');
@@ -71,108 +75,145 @@ test('install refuses a missing or stale compiled gateway and a port it does not
   checkout.write('services/gateway/src/index.ts', 'export const edited = true;\n');
   await assert.rejects(service.install(config(checkout.root, home)), /stale/);
   checkout.build('gateway');
-  launchd.foreignPort = true;
-  await assert.rejects(service.install(config(checkout.root, home)), /already in use/);
+  launchd.foreign.set(7777, 999);
+  await assert.rejects(
+    service.install(config(checkout.root, home)),
+    /port :7777 is held by pid 999, which com\.farmslot\.gateway does not run; nothing was installed/,
+  );
   assert.deepEqual(verbs(launchd), []);
+  assert.equal(existsSync(service.plist), false);
 });
 
-test('stop boots the job out and waits for its port; start bootstraps it again', async (t) => {
+test('reinstall onto a port another process holds keeps the running installation', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
+  await service.install(config(checkout.root, home, 7777));
+  const before = readFileSync(service.plist, 'utf8');
+  launchd.foreign.set(7800, 999);
+  launchd.calls.length = 0;
+  await assert.rejects(
+    service.install(config(checkout.root, home, 7800)),
+    /held by pid 999.*the installed service is unchanged/,
+  );
+  assert.deepEqual(verbs(launchd), []);
+  assert.equal(readFileSync(service.plist, 'utf8'), before);
+  assert.equal(await service.notServing(service.definition()!), null);
+});
+
+test('a replacement that cannot start is rolled back to the previous definition', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
+  await service.install(config(checkout.root, home, 7777));
+  const before = readFileSync(service.plist, 'utf8');
+  // The new bind is an address nothing on this machine answers on: the job never serves.
+  launchd.host.healthy = async (address, port) => address !== '10.9.9.9' && port === 7777;
+  await assert.rejects(
+    service.install(config(checkout.root, home, 7777, '10.9.9.9')),
+    /did not start: pid \d+ does not answer \/health on 10\.9\.9\.9:7777.*the previous definition is restored and running/,
+  );
+  assert.equal(readFileSync(service.plist, 'utf8'), before);
+  assert.equal(service.status().pid !== null, true);
+});
+
+test('a gateway bound to a LAN address is probed on that address', async (t) => {
+  const { checkout, home, service } = setup(t);
+  const status = await service.install(config(checkout.root, home, 7777, '192.168.1.5'));
+  assert.equal(status.pid, 4242);
+  assert.equal(await service.notServing(service.definition()!), null);
+});
+
+test('start does not accept a /health answer from a process launchd does not run', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
+  await service.install(config(checkout.root, home));
+  await service.stop();
+  launchd.crashing.add('com.farmslot.gateway');
+  launchd.foreign.set(7777, 999);
+  await assert.rejects(
+    service.start(0),
+    /did not start: launchd has no running com\.farmslot\.gateway process/,
+  );
+});
+
+test('stop boots the job out and waits for its process; start bootstraps it again', async (t) => {
   const checkout = fixtureCheckout(t);
   checkout.build('gateway');
   const launchd = fakeLaunchd(t);
   const home = join(checkout.root, 'home');
   const service = new GatewayService(launchd.host, 'dev', home);
   assert.equal(service.label, 'com.farmslot.gateway.dev');
-  await service.install(config(checkout.root, home));
+  await service.install({ ...config(checkout.root, home), instance: 'dev' });
   launchd.calls.length = 0;
 
-  const stopped = await service.stop(7777);
+  const stopped = await service.stop();
   assert.equal(stopped.loaded, false);
   assert.equal(stopped.pid, null);
-  assert.deepEqual(verbs(launchd), ['bootout']);
   assert.deepEqual(
     launchd.calls.find((call) => call[0] === 'bootout'),
     ['bootout', 'gui/501/com.farmslot.gateway.dev'],
   );
 
   launchd.calls.length = 0;
-  assert.equal((await service.start(7777)).pid, 4242);
+  assert.equal((await service.start()).pid, 4243);
   assert.deepEqual(verbs(launchd), ['enable', 'bootstrap']);
 
   // Loaded but not running (crashed between throttles): kickstart, no reload.
-  launchd.running = false;
+  launchd.jobs.get('com.farmslot.gateway.dev')!.pid = null;
   launchd.calls.length = 0;
-  assert.equal((await service.start(7777)).pid, 4242);
+  assert.equal((await service.start()).pid, 4244);
   assert.deepEqual(verbs(launchd), ['kickstart']);
 });
 
-test('stop fails when another process keeps the port after bootout', async (t) => {
-  const checkout = fixtureCheckout(t);
-  checkout.build('gateway');
-  const launchd = fakeLaunchd(t);
-  const home = join(checkout.root, 'home');
-  const service = new GatewayService(launchd.host, 'prod', home);
+test('stop reports a refused bootout apart from a process that outlives the unload', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
   await service.install(config(checkout.root, home));
-  launchd.foreignPort = true;
-  await assert.rejects(service.stop(7777, 0), /still in use/);
+  launchd.bootoutRefusals = 1;
+  await assert.rejects(
+    service.stop(0),
+    /launchctl bootout gui\/501\/com\.farmslot\.gateway failed \(exit 5\): Boot-out failed: 5: Input\/output error/,
+  );
+  assert.equal(service.status().loaded, true);
+  launchd.lingerOnBootout = true;
+  await assert.rejects(
+    service.stop(0),
+    /com\.farmslot\.gateway was unloaded but its process 4242 is still running/,
+  );
 });
 
 test('restart reloads the job; bootstrap is retried before it fails', async (t) => {
-  const checkout = fixtureCheckout(t);
-  checkout.build('gateway');
-  const launchd = fakeLaunchd(t);
-  const home = join(checkout.root, 'home');
-  const service = new GatewayService(launchd.host, 'prod', home);
+  const { checkout, launchd, home, service } = setup(t);
   await service.install(config(checkout.root, home));
   launchd.calls.length = 0;
   launchd.bootstrapFailures = 2;
-  assert.equal((await service.restart(7777)).pid, 4242);
+  assert.equal((await service.restart()).pid, 4243);
   assert.deepEqual(verbs(launchd), ['bootout', 'enable', 'bootstrap', 'bootstrap', 'bootstrap']);
 
-  await service.stop(7777);
+  await service.stop();
   launchd.bootstrapFailures = 5;
-  await assert.rejects(service.start(7777), /bootstrap failed after 5 attempts/);
-});
-
-test('start fails when the gateway never answers /health', async (t) => {
-  const checkout = fixtureCheckout(t);
-  checkout.build('gateway');
-  const launchd = fakeLaunchd(t);
-  const home = join(checkout.root, 'home');
-  const service = new GatewayService(launchd.host, 'prod', home);
-  await service.install(config(checkout.root, home));
-  await service.stop(7777);
-  launchd.host.healthy = async () => false;
-  await assert.rejects(service.start(7777, 0), /did not become healthy/);
+  await assert.rejects(service.start(), /bootstrap failed after 5 attempts/);
 });
 
 test('uninstall stops the job and removes its plist, keeping the log', async (t) => {
-  const checkout = fixtureCheckout(t);
-  checkout.build('gateway');
-  const launchd = fakeLaunchd(t);
-  const home = join(checkout.root, 'home');
-  const service = new GatewayService(launchd.host, 'prod', home);
+  const { checkout, home, service } = setup(t);
   await service.install(config(checkout.root, home));
-  const status = await service.uninstall(7777);
+  const status = await service.uninstall();
   assert.equal(status.installed, false);
   assert.equal(status.loaded, false);
   assert.equal(existsSync(service.plist), false);
   assert.equal(service.installedPort(), null);
-  await assert.rejects(service.start(7777), /not installed; run: farmslot gateway install/);
+  await assert.rejects(service.start(), /not installed; run: farmslot gateway install/);
 });
 
-test('logs tails the service log, following only on request', (t) => {
-  const launchd = fakeLaunchd(t);
-  const service = new GatewayService(launchd.host, 'prod', '/farm/home');
+test('logs tails the installed job log, whatever home the caller has', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
   assert.deepEqual(service.logsCommand(50, false), {
     command: 'tail',
-    args: ['-n', '50', '/farm/home/logs/gateway.log'],
+    args: ['-n', '50', join(home, 'logs', 'gateway.log')],
   });
-  assert.deepEqual(service.logsCommand(10, true).args, [
+  await service.install(config(checkout.root, home));
+  const otherCaller = new GatewayService(launchd.host, 'prod', '/another/home');
+  assert.deepEqual(otherCaller.logsCommand(10, true).args, [
     '-n',
     '10',
     '-F',
-    '/farm/home/logs/gateway.log',
+    join(home, 'logs', 'gateway.log'),
   ]);
 });
 
@@ -184,17 +225,17 @@ test('lifecycle commands refuse a host without launchd', async (t) => {
   const service = new GatewayService(launchd.host, 'prod', home);
   for (const run of [
     () => service.install(config(checkout.root, home)),
-    () => service.start(7777),
-    () => service.stop(7777),
-    () => service.restart(7777),
-    () => service.uninstall(7777),
+    () => service.start(),
+    () => service.stop(),
+    () => service.restart(),
+    () => service.uninstall(),
   ])
     await assert.rejects(run(), GatewayServiceError);
   assert.equal(service.status().loaded, false);
   assert.deepEqual(launchd.calls, []);
 });
 
-test('the plist escapes XML in paths and environment', () => {
+test('the plist escapes XML in paths and environment and reads back', () => {
   const plist = renderGatewayPlist({
     ...config('/farm/a&b', '/home/<me>'),
     env: { NOTE: '"quoted"' },
@@ -202,4 +243,11 @@ test('the plist escapes XML in paths and environment', () => {
   assert.match(plist, /<string>\/farm\/a&amp;b\/services\/gateway\/dist\/index\.js<\/string>/);
   assert.match(plist, /<string>\/home\/&lt;me&gt;<\/string>/);
   assert.match(plist, /<string>&quot;quoted&quot;<\/string>/);
+  assert.deepEqual(parseGatewayPlist(plist), {
+    root: '/farm/a&b',
+    home: '/home/<me>',
+    port: 7777,
+    host: '0.0.0.0',
+    log: '/home/<me>/logs/gateway.log',
+  });
 });

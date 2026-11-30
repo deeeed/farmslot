@@ -61,7 +61,7 @@ const deployFixture = (t, prefix) => {
   for (const relative of [
     'scripts/deploy-node.sh',
     'scripts/build-dist-atomic.mjs',
-    'scripts/copy-dist-assets.mjs',
+    'scripts/finish-dist-build.mjs',
     'scripts/lib/worker-env-prefix.sh',
     'scripts/lib/tmux-bin.sh',
     'scripts/lib/node-cli-refresh.sh',
@@ -2562,17 +2562,24 @@ test('build-dist-atomic reads only plain tsc build scripts', () => {
   assert.deepEqual(parseBuild('rm -rf dist && tsc --project tsconfig.build.json'), {
     chain: [],
     tsconfig: 'tsconfig.build.json',
+    finish: false,
     assets: false,
   });
   assert.deepEqual(
     parseBuild('yarn workspace x build && yarn workspace y build && tsc --project tsconfig.json'),
-    { chain: ['x', 'y'], tsconfig: 'tsconfig.json', assets: false },
+    { chain: ['x', 'y'], tsconfig: 'tsconfig.json', finish: false, assets: false },
   );
   assert.deepEqual(
     parseBuild(
-      'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/copy-dist-assets.mjs',
+      'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs',
     ),
-    { chain: [], tsconfig: 'tsconfig.build.json', assets: true },
+    { chain: [], tsconfig: 'tsconfig.build.json', finish: true, assets: false },
+  );
+  assert.deepEqual(
+    parseBuild(
+      'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets',
+    ),
+    { chain: [], tsconfig: 'tsconfig.build.json', finish: true, assets: true },
   );
   assert.equal(parseBuild('tsc --project tsconfig.json && node copy-assets.mjs'), null);
   assert.equal(parseBuild('node codegen.mjs && tsc --project tsconfig.json'), null);
@@ -2591,7 +2598,7 @@ test('build-dist-atomic builds services/ packages and copies their runtime asset
       dependencies: { '@fixture/a': 'workspace:*' },
       scripts: {
         build:
-          'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/copy-dist-assets.mjs',
+          'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets',
       },
     }),
   );
@@ -2608,6 +2615,44 @@ test('build-dist-atomic builds services/ packages and copies their runtime asset
   assert.ok(!fs.existsSync(path.join(dist, 'evals/audit.test.ts')));
   assert.ok(!fs.existsSync(path.join(dist, 'tasks/__fixtures__')));
   assert.ok(!fs.existsSync(path.join(dist, 'index.ts')));
+});
+
+// A package's own build script (tsc, then the finish step) records the receipt the atomic
+// builder writes, so its readers (staleDists, the CLI's compiled-runtime checks) see it current.
+// The finish step and the copier are build inputs: changing them invalidates the receipt.
+test('a direct build records the receipt staleDists reads, and the finish tools are inputs', async (t) => {
+  const f = atomicFixture(t);
+  for (const tool of ['build-dist-atomic.mjs', 'finish-dist-build.mjs'])
+    f.write(`scripts/${tool}`, fs.readFileSync(path.join(repo, 'scripts', tool)));
+  f.write(
+    'services/svc/package.json',
+    JSON.stringify({
+      name: '@fixture/svc',
+      main: 'dist/index.js',
+      scripts: {
+        build:
+          'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets',
+      },
+    }),
+  );
+  f.write('services/svc/src/index.ts', 'export {};\n');
+  f.write('services/svc/src/runs/pins.cjs', 'module.exports = 1;\n');
+  // What `rm -rf dist && tsc` leaves before the finish step runs.
+  f.write('services/svc/dist/index.js', 'export {};\n');
+  const svc = path.join(f.root, 'services/svc');
+  // The fixture's own copy, so its finish tools are the ones hashed.
+  const fixtureAtomic = await import(
+    `${pathToFileURL(path.join(f.root, 'scripts/build-dist-atomic.mjs')).href}?receipt`
+  );
+  const stale = () => fixtureAtomic.staleDists(f.root, ['@fixture/svc']);
+  assert.deepEqual(stale(), ['@fixture/svc']);
+  execFileSync(process.execPath, [path.join(f.root, 'scripts/finish-dist-build.mjs'), '--assets'], {
+    cwd: svc,
+  });
+  assert.ok(fs.existsSync(path.join(svc, 'dist/runs/pins.cjs')));
+  assert.deepEqual(stale(), []);
+  fs.appendFileSync(path.join(f.root, 'scripts/finish-dist-build.mjs'), '// copier changed\n');
+  assert.deepEqual(stale(), ['@fixture/svc']);
 });
 
 const READER = `const fs = require('node:fs');

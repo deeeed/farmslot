@@ -30,7 +30,6 @@ export function fixtureCheckout(t: TestContext): FixtureCheckout {
     mkdirSync(dirname(join(root, relative)), { recursive: true });
     writeFileSync(join(root, relative), content);
   };
-  mkdirSync(join(root, 'packages'));
   for (const service of ['gateway', 'node'] as const) {
     write(
       `services/${service}/package.json`,
@@ -38,9 +37,29 @@ export function fixtureCheckout(t: TestContext): FixtureCheckout {
     );
     write(`services/${service}/src/index.ts`, `export const service = '${service}';\n`);
   }
+  // The UI builds from its own sources and a sibling workspace package's (as Vite aliases them).
+  write(
+    'apps/command-center/ui/package.json',
+    JSON.stringify({
+      name: '@farmslot/command-center-ui',
+      dependencies: { '@farmslot/theme': 'workspace:*' },
+    }),
+  );
   write('apps/command-center/ui/src/main.ts', 'export {};\n');
+  write('packages/theme/package.json', JSON.stringify({ name: '@farmslot/theme' }));
+  write('packages/theme/src/index.ts', 'export const accent = "#6366f1";\n');
+  // Each build or touch lands a step after the previous one, so the order of events is the
+  // order of modification times.
+  let step = 0;
+  const later = () => new Date(Date.now() + (step += 60_000));
   const past = new Date(Date.now() - 60_000);
-  utimesSync(join(root, 'apps/command-center/ui/src/main.ts'), past, past);
+  for (const file of [
+    'apps/command-center/ui/package.json',
+    'apps/command-center/ui/src/main.ts',
+    'packages/theme/package.json',
+    'packages/theme/src/index.ts',
+  ])
+    utimesSync(join(root, file), past, past);
   return {
     root,
     write,
@@ -51,10 +70,12 @@ export function fixtureCheckout(t: TestContext): FixtureCheckout {
     },
     buildUi() {
       write('apps/command-center/ui/dist/index.html', '<title>Farmslot Command Center</title>\n');
+      const at = later();
+      utimesSync(join(root, 'apps/command-center/ui/dist/index.html'), at, at);
     },
     touch(relative) {
-      const future = new Date(Date.now() + 60_000);
-      utimesSync(join(root, relative), future, future);
+      const at = later();
+      utimesSync(join(root, relative), at, at);
     },
   };
 }

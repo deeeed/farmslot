@@ -42,7 +42,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc --project tsconfig.build.json",
+    "build": "rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs",
     "test": "node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig tsconfig.json src",
     "typecheck": "tsc --noEmit --project tsconfig.json",
     "quality": "yarn test && yarn typecheck"

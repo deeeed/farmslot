@@ -4,9 +4,17 @@
   "private": true,
   "type": "module",
   "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
   "scripts": {
     "dev": "tsx watch --exclude .runs --exclude .backlog --exclude projects --exclude repos --exclude pool --exclude temp src/index.ts",
-    "build": "rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/copy-dist-assets.mjs",
+    "build": "rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/finish-dist-build.mjs --assets",
     "start": "tsx src/index.ts",
     "start:dist": "node dist/index.js",
     "typecheck": "tsc --noEmit --project tsconfig.json",

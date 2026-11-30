@@ -3,8 +3,10 @@
 // The job runs the compiled `node services/gateway/dist/index.js` (never TSX or a watcher) and
 // writes stdout/stderr to <FARMSLOT_HOME>/logs/gateway.log. Reload follows
 // scripts/lib/launchd-reload.sh: boot the job out, wait for the old process to go, enable and
-// bootstrap it again (RunAtLoad starts it). Every launchctl call goes through ServiceHost, so
-// tests drive the whole lifecycle against a mocked launchctl on any platform.
+// bootstrap it again (RunAtLoad starts it). The installed plist is the record of what runs: its
+// checkout (WorkingDirectory), home, port, bind and log. The service is up only when launchd's
+// own process for the label holds the port and answers /health on that bind. Every launchctl
+// and process probe goes through ServiceHost, so tests drive the lifecycle on any platform.
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -16,7 +18,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -36,10 +37,14 @@ export interface ServiceHost {
   uid: number;
   launchAgentsDir: string;
   launchctl(args: string[]): LaunchctlResult;
-  /** Whether the gateway answers GET /health on the port. */
-  healthy(port: number): Promise<boolean>;
-  /** Whether anything accepts TCP connections on the port. */
-  portInUse(port: number): Promise<boolean>;
+  /** Whether GET /health on address:port answers 200. */
+  healthy(address: string, port: number): Promise<boolean>;
+  /** The pids listening on the TCP port, on any local address. */
+  listenerPids(port: number): number[];
+  /** Whether a process with this pid exists. */
+  alive(pid: number): boolean;
+  /** Milliseconds, for lifecycle deadlines. */
+  now(): number;
   sleep(ms: number): Promise<void>;
 }
 
@@ -53,6 +58,15 @@ export interface GatewayServiceConfig {
   nodeBinary: string;
   /** Extra environment for the job (TLS paths), beside port, host, home and PATH. */
   env?: Record<string, string>;
+}
+
+/** What an installed job definition runs, read back from its plist. */
+export interface InstalledGateway {
+  root: string;
+  home: string;
+  port: number;
+  host: string;
+  log: string;
 }
 
 export interface GatewayServiceStatus {
@@ -74,8 +88,40 @@ export const gatewayLogPath = (home: string): string => join(home, 'logs', 'gate
 export const gatewayPlistPath = (host: ServiceHost, instance: GatewayInstance): string =>
   join(host.launchAgentsDir, `${gatewayServiceLabel(instance)}.plist`);
 
+/** The address that reaches a listener bound to `bind`: loopback for a wildcard bind. */
+export const probeAddress = (bind: string): string =>
+  bind === '' || bind === '0.0.0.0' || bind === '::' ? '127.0.0.1' : bind;
+
 const xml = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const unxml = (value: string): string =>
+  value
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, '>')
+    .replace(/&lt;/g, '<')
+    .replace(/&amp;/g, '&');
+
+/** A `<key>key</key><string>…</string>` value of a launchd plist (this module's or deploy-node's). */
+export function plistString(text: string, key: string): string | undefined {
+  const match = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(text);
+  return match ? unxml(match[1]) : undefined;
+}
+
+/** Read back a job definition renderGatewayPlist wrote; null for any other plist. */
+export function parseGatewayPlist(text: string): InstalledGateway | null {
+  const root = plistString(text, 'WorkingDirectory');
+  const home = plistString(text, 'FARMSLOT_HOME');
+  const port = Number(plistString(text, 'GATEWAY_PORT'));
+  const host = plistString(text, 'GATEWAY_HOST');
+  const log = plistString(text, 'StandardOutPath');
+  if (!root || !home || !Number.isInteger(port) || port <= 0 || host === undefined || !log)
+    return null;
+  return { root, home, port, host, log };
+}
+
+const message = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 /** The launchd job definition (pure). */
 export function renderGatewayPlist(config: GatewayServiceConfig): string {
@@ -137,9 +183,9 @@ ${envXml}    </dict>
 export class GatewayService {
   readonly label: string;
   readonly plist: string;
-  readonly log: string;
   private readonly target: string;
 
+  /** `home` locates the log only while nothing is installed; the installed plist names its own. */
   constructor(
     private readonly host: ServiceHost,
     readonly instance: GatewayInstance,
@@ -147,7 +193,6 @@ export class GatewayService {
   ) {
     this.label = gatewayServiceLabel(instance);
     this.plist = gatewayPlistPath(host, instance);
-    this.log = gatewayLogPath(home);
     this.target = `gui/${host.uid}/${this.label}`;
   }
 
@@ -158,20 +203,30 @@ export class GatewayService {
       );
   }
 
+  /** The installed definition, or null when none is installed. */
+  definition(): InstalledGateway | null {
+    if (!existsSync(this.plist)) return null;
+    const installed = parseGatewayPlist(readFileSync(this.plist, 'utf8'));
+    if (!installed)
+      throw new GatewayServiceError(`${this.plist} is not a Farmslot gateway job definition`);
+    return installed;
+  }
+
+  /** The port the installed job definition serves, or null when none is installed. */
+  installedPort(): number | null {
+    return this.definition()?.port ?? null;
+  }
+
+  /** The installed job's log, or where a job installed under `home` would write it. */
+  logPath(): string {
+    return this.definition()?.log ?? gatewayLogPath(this.home);
+  }
+
   /** The job's pid from `launchctl print`, or null when it is not loaded or not running. */
   pid(): number | null {
     const printed = this.host.launchctl(['print', this.target]);
     if (printed.status !== 0) return null;
     const match = /^\s*pid = (\d+)/m.exec(printed.stdout);
-    return match ? Number(match[1]) : null;
-  }
-
-  /** The port the installed job definition serves, or null when none is installed. */
-  installedPort(): number | null {
-    if (!existsSync(this.plist)) return null;
-    const match = /<key>GATEWAY_PORT<\/key>\s*<string>(\d+)<\/string>/.exec(
-      readFileSync(this.plist, 'utf8'),
-    );
     return match ? Number(match[1]) : null;
   }
 
@@ -184,14 +239,33 @@ export class GatewayService {
     return {
       label: this.label,
       plist: this.plist,
-      log: this.log,
+      log: this.logPath(),
       installed: existsSync(this.plist),
       loaded,
       pid: loaded ? this.pid() : null,
     };
   }
 
-  /** Write the job definition for the compiled gateway and (re)start it. */
+  /**
+   * Why the installed job is not serving, or null when it is: launchd's process for the label
+   * holds the installed port and answers /health on the installed bind.
+   */
+  async notServing(installed: InstalledGateway): Promise<string | null> {
+    const pid = this.pid();
+    if (pid === null) return `launchd has no running ${this.label} process`;
+    if (!this.host.listenerPids(installed.port).includes(pid))
+      return `pid ${pid} does not listen on :${installed.port}`;
+    const address = probeAddress(installed.host);
+    if (!(await this.host.healthy(address, installed.port)))
+      return `pid ${pid} does not answer /health on ${address}:${installed.port}`;
+    return null;
+  }
+
+  /**
+   * Write the job definition for the compiled gateway and (re)start it. A replacement port held
+   * by another process is refused before anything changes; a replacement that cannot start is
+   * rolled back to the previous definition.
+   */
   async install(config: GatewayServiceConfig): Promise<GatewayServiceStatus> {
     this.assertLaunchd();
     const build = serviceBuildState(config.root, 'gateway');
@@ -199,24 +273,47 @@ export class GatewayService {
       throw new GatewayServiceError(
         `the compiled gateway is ${build === 'missing' ? 'not built' : 'stale'}; build it first: node scripts/build-dist-atomic.mjs ${config.root} @farmslot/gateway`,
       );
-    if (!this.loaded() && (await this.host.portInUse(config.port)))
+    const previous = existsSync(this.plist) ? readFileSync(this.plist, 'utf8') : null;
+    const own = this.pid();
+    const foreign = this.host.listenerPids(config.port).filter((pid) => pid !== own);
+    if (foreign.length > 0)
       throw new GatewayServiceError(
-        `port :${config.port} is already in use by a process launchd does not manage; stop it (farmslot down) or pick another --port`,
+        `port :${config.port} is held by pid ${foreign.join(', ')}, which ${this.label} does not run; ${previous ? 'the installed service is unchanged' : 'nothing was installed'}. Stop that process (farmslot down) or pick another --port`,
       );
-    mkdirSync(dirname(this.log), { recursive: true, mode: 0o700 });
+    mkdirSync(dirname(gatewayLogPath(config.home)), { recursive: true, mode: 0o700 });
     mkdirSync(dirname(this.plist), { recursive: true });
     const staged = `${this.plist}.tmp-${process.pid}`;
     writeFileSync(staged, renderGatewayPlist(config), { mode: 0o600 });
     chmodSync(staged, 0o600);
+    await this.stop();
     renameSync(staged, this.plist);
-    await this.stop(config.port);
-    return this.start(config.port);
+    try {
+      return await this.start();
+    } catch (error) {
+      await this.stop();
+      if (previous === null) {
+        rmSync(this.plist, { force: true });
+        throw error;
+      }
+      writeFileSync(this.plist, previous, { mode: 0o600 });
+      try {
+        await this.start();
+      } catch (restoreError) {
+        throw new GatewayServiceError(
+          `${message(error)}; restoring the previous definition also failed: ${message(restoreError)}`,
+        );
+      }
+      throw new GatewayServiceError(
+        `${message(error)}; the previous definition is restored and running`,
+      );
+    }
   }
 
-  /** Start the installed job and wait for /health. */
-  async start(port: number, timeoutMs = 30_000): Promise<GatewayServiceStatus> {
+  /** Start the installed job and wait until it serves (see notServing). */
+  async start(timeoutMs = 30_000): Promise<GatewayServiceStatus> {
     this.assertLaunchd();
-    if (!existsSync(this.plist))
+    const installed = this.definition();
+    if (!installed)
       throw new GatewayServiceError(
         `${this.label} is not installed; run: farmslot gateway install`,
       );
@@ -239,57 +336,71 @@ export class GatewayService {
         await this.host.sleep(1000);
       }
     }
-    const deadline = Date.now() + timeoutMs;
-    while (!(await this.host.healthy(port))) {
-      if (Date.now() >= deadline)
-        throw new GatewayServiceError(
-          `${this.label} did not become healthy on :${port}; see ${this.log}`,
-        );
+    const deadline = this.host.now() + timeoutMs;
+    for (let why = await this.notServing(installed); why; why = await this.notServing(installed)) {
+      if (this.host.now() >= deadline)
+        throw new GatewayServiceError(`${this.label} did not start: ${why}; see ${installed.log}`);
       await this.host.sleep(500);
     }
     return this.status();
   }
 
-  /** Boot the job out and wait until launchd unloaded it and the port is released. */
-  async stop(port: number, timeoutMs = 20_000): Promise<GatewayServiceStatus> {
+  /**
+   * Boot the job out and wait until launchd unloaded it and its process is gone (with it every
+   * listener it held, on any address). A refused bootout and a process that outlives the unload
+   * fail with what launchctl or the process table said.
+   */
+  async stop(timeoutMs = 20_000): Promise<GatewayServiceStatus> {
     this.assertLaunchd();
-    if (this.loaded()) this.host.launchctl(['bootout', this.target]);
-    const deadline = Date.now() + timeoutMs;
-    while (this.loaded() || (await this.host.portInUse(port))) {
-      if (Date.now() >= deadline)
+    if (!this.loaded()) return this.status();
+    const pid = this.pid();
+    const out = this.host.launchctl(['bootout', this.target]);
+    if (out.status !== 0 && this.loaded())
+      throw new GatewayServiceError(
+        `launchctl bootout ${this.target} failed (exit ${out.status}): ${(out.stderr || out.stdout).trim()}`,
+      );
+    const deadline = this.host.now() + timeoutMs;
+    while (this.loaded() || (pid !== null && this.host.alive(pid))) {
+      if (this.host.now() >= deadline)
         throw new GatewayServiceError(
-          `${this.label} stopped but :${port} is still in use; check for another gateway on that port`,
+          this.loaded()
+            ? `${this.label} is still loaded after launchctl bootout`
+            : `${this.label} was unloaded but its process ${pid} is still running`,
         );
       await this.host.sleep(250);
     }
     return this.status();
   }
 
-  async restart(port: number): Promise<GatewayServiceStatus> {
-    await this.stop(port);
-    return this.start(port);
+  async restart(): Promise<GatewayServiceStatus> {
+    await this.stop();
+    return this.start();
   }
 
   /** Stop the job and remove its definition; the log stays. */
-  async uninstall(port: number): Promise<GatewayServiceStatus> {
+  async uninstall(): Promise<GatewayServiceStatus> {
     this.assertLaunchd();
-    await this.stop(port);
+    await this.stop();
     rmSync(this.plist, { force: true });
     return this.status();
   }
 
-  /** The `tail` invocation that prints (or follows) the service log. */
+  /** The `tail` invocation that prints (or follows) the installed job's log. */
   logsCommand(lines: number, follow: boolean): { command: string; args: string[] } {
-    return { command: 'tail', args: ['-n', String(lines), ...(follow ? ['-F'] : []), this.log] };
+    return {
+      command: 'tail',
+      args: ['-n', String(lines), ...(follow ? ['-F'] : []), this.logPath()],
+    };
   }
 }
 
-function healthOnce(port: number): Promise<boolean> {
+function healthOnce(address: string, port: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 1500 }, (res) => {
+    const req = http.get({ host: address, port, path: '/health', timeout: 1500 }, (res) => {
       res.resume();
       resolve(res.statusCode === 200);
     });
+    // Refused or unreachable: not serving yet.
     req.on('error', () => resolve(false));
     req.on('timeout', () => {
       req.destroy();
@@ -298,21 +409,28 @@ function healthOnce(port: number): Promise<boolean> {
   });
 }
 
-function portInUse(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.connect({ host: '127.0.0.1', port });
-    socket.setTimeout(1000);
-    socket.once('connect', () => {
-      socket.destroy();
-      resolve(true);
-    });
-    // Refused, unreachable or silent: nothing holds the port for clients.
-    socket.once('error', () => resolve(false));
-    socket.once('timeout', () => {
-      socket.destroy();
-      resolve(false);
-    });
+function listenerPids(port: number): number[] {
+  const result = spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], {
+    encoding: 'utf8',
   });
+  if (result.error) throw new GatewayServiceError(`lsof failed to start: ${result.error.message}`);
+  // lsof exits 1 with no output when nothing listens.
+  if (result.status !== 0 && result.stdout.trim() !== '')
+    throw new GatewayServiceError(`lsof failed (exit ${result.status}): ${result.stderr.trim()}`);
+  return result.stdout
+    .split('\n')
+    .map((line) => Number(line.trim()))
+    .filter((pid) => Number.isInteger(pid) && pid > 0);
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: it exists under another user. ESRCH: gone.
+    return error instanceof Error && 'code' in error && error.code === 'EPERM';
+  }
 }
 
 export function systemServiceHost(): ServiceHost {
@@ -327,7 +445,9 @@ export function systemServiceHost(): ServiceHost {
       return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
     },
     healthy: healthOnce,
-    portInUse,
+    listenerPids,
+    alive,
+    now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   };
 }

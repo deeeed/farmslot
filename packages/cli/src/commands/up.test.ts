@@ -130,6 +130,7 @@ test('up --json carries no token by default; token and connectUrl only with --pr
 test('up reports the browser open on its own line, without promising a connection', () => {
   const opened: string[] = [];
   const { text } = runUpResult({
+    dashboardBuilt: true,
     open: (url) => {
       opened.push(url);
       return true;
@@ -140,12 +141,36 @@ test('up reports the browser open on its own line, without promising a connectio
   assert.ok(!text.includes(TOKEN));
   const dashboardLine = text.split('\n').find((line) => line.includes('dashboard'));
   assert.doesNotMatch(String(dashboardLine), /opened|auto-connect/);
-  assert.match(text, /\n {2}browser {8}opened the auto-connect link \(.*farmslot certs setup\)\n/);
+  assert.match(text, /\n {2}browser {8}opened the auto-connect link\n/);
 
   const tls = runUpResult({ open: () => true, tlsPort: 7778 }).text;
   assert.match(tls, /\n {2}browser {8}opened the auto-connect link\n/);
 
-  assert.doesNotMatch(runUpResult({ open: () => false }).text, /\n {2}browser /);
+  assert.doesNotMatch(
+    runUpResult({ dashboardBuilt: true, open: () => false }).text,
+    /\n {2}browser /,
+  );
+});
+
+test('up without TLS and without a built UI opens nothing and names the build', () => {
+  const opened: string[] = [];
+  const { text } = runUpResult({
+    dashboardBuilt: false,
+    open: (url) => {
+      opened.push(url);
+      return true;
+    },
+  });
+  // The hosted HTTPS page cannot reach ws://, and the local one does not exist yet.
+  assert.deepEqual(opened, []);
+  assert.doesNotMatch(text, /\n {2}browser /);
+  assert.doesNotMatch(text, /farmslot\.io\/cc#/);
+  assert.match(text, /\n {2}ui not built {3}.*workspace @farmslot\/command-center-ui build/);
+  // The printed link is the same-origin one, which works once the UI is built.
+  assert.match(text, /\n {2}dashboard {6}http:\/\/localhost:7777#connect=/);
+  const json = runUpResult({ json: true, printConnectUrl: true }).data!;
+  assert.equal(json.uiBuildRequired, true);
+  assert.match(String(json.connectUrl), /^http:\/\/localhost:7777#connect=/);
 });
 
 test('up without TLS opens the same-origin Command Center the gateway serves', () => {

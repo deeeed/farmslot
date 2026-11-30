@@ -6,13 +6,16 @@
 // the Command Center UI and restarts a running gateway service so the prod
 // runtime never serves stale code. Ends with doctor (command side).
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { hostname } from 'node:os';
+import { join, resolve } from 'node:path';
 
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
 import {
   type GatewayInstance,
   GatewayService,
+  plistString,
   type ServiceHost,
   systemServiceHost,
 } from '../gateway-service.js';
@@ -99,9 +102,9 @@ function sh(
 }
 
 export interface ProdRuntimeResult {
-  /** Gateway service labels restarted onto the rebuilt dist/. */
+  /** Service labels restarted (gateway) or redeployed (node) onto the rebuilt code. */
   restarted: string[];
-  /** Services left running the previous code, each with how to apply the update. */
+  /** Services of this checkout left running the previous code, each with why and how to apply. */
   pending: string[];
 }
 
@@ -113,15 +116,27 @@ export interface UpdateResult extends ProdRuntimeResult {
 }
 
 export interface ProdRuntimeDeps {
-  run: (cmd: string, args: string[], cwd: string) => void;
+  run: (cmd: string, args: string[], cwd: string, env?: Record<string, string>) => void;
   host: ServiceHost;
   home: string;
+  /** This machine's name, as deploy-node.sh takes it for a local deploy (`hostname -s`). */
+  machine: string;
+  /** Active runs on the gateway serving `port`, or null when that cannot be read. */
+  activeRuns: (port: number) => Promise<number | null>;
 }
 
+const samePath = (a: string, b: string): boolean => {
+  const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
+  return real(a) === real(b);
+};
+
 /**
- * Rebuild the compiled gateway/node and the Command Center UI from the updated clone, then
- * restart each running gateway service onto them (it recovers active runs on boot). The node
- * service runs a deployed copy, so a restart alone would not apply the update: it is reported.
+ * Rebuild the compiled gateway/node and the Command Center UI from the updated clone, then put
+ * this checkout's running services onto them. A gateway service is restarted (it recovers active
+ * runs on boot) only when its installed definition runs this clone with this Farmslot home. A
+ * node service runs a deployed copy: when it serves one of those gateways it is redeployed by
+ * deploy-node.sh, keeping its gateway URL, unless runs are active (or their count is unknown),
+ * which defers it.
  */
 export async function refreshProdRuntime(
   clone: string,
@@ -138,26 +153,53 @@ export async function refreshProdRuntime(
 
   const result: ProdRuntimeResult = { restarted: [], pending: [] };
   if (deps.host.platform !== 'darwin') return result;
+  const servedPorts: number[] = [];
   for (const instance of GATEWAY_INSTANCES) {
     const service = new GatewayService(deps.host, instance, deps.home);
-    const status = service.status();
-    if (!status.installed || !status.loaded) continue;
-    const port = service.installedPort();
-    if (port === null) {
-      result.pending.push(
-        `${service.label}: no GATEWAY_PORT in ${service.plist}; reinstall it: farmslot gateway install`,
+    const installed = service.definition();
+    if (!installed || !service.loaded()) continue;
+    if (!samePath(installed.root, clone) || !samePath(installed.home, deps.home)) {
+      progress.info(
+        `${service.label} runs ${installed.root} (home ${installed.home}); not part of this update`,
       );
       continue;
     }
-    await service.restart(port);
+    await service.restart();
+    servedPorts.push(installed.port);
     result.restarted.push(service.label);
-    progress.step(`${service.label} restarted`, `:${port}`);
+    progress.step(`${service.label} restarted`, `:${installed.port}`);
   }
   for (const label of NODE_SERVICE_LABELS) {
     if (deps.host.launchctl(['print', `gui/${deps.host.uid}/${label}`]).status !== 0) continue;
-    const note = `${label} runs a deployed copy; apply this update with: bash scripts/deploy-node.sh <machine>${label.endsWith('.dev') ? ' --instance dev' : ''}`;
-    result.pending.push(note);
-    progress.info(note);
+    const plist = join(deps.host.launchAgentsDir, `${label}.plist`);
+    const url = existsSync(plist)
+      ? plistString(readFileSync(plist, 'utf8'), 'GATEWAY_URL')
+      : undefined;
+    const gateway = url ? new URL(url) : null;
+    const port = gateway ? Number(gateway.port) : NaN;
+    if (!gateway || !servedPorts.includes(port)) {
+      progress.info(
+        `${label} serves ${url ?? 'an unknown gateway'}, not one this update restarted`,
+      );
+      continue;
+    }
+    const instanceArgs = label.endsWith('.dev') ? ['--instance', 'dev'] : [];
+    const deploy = `GATEWAY_PORT=${port} bash scripts/deploy-node.sh ${deps.machine} ${gateway.hostname}${instanceArgs.length ? ' --instance dev' : ''}`;
+    const active = await deps.activeRuns(port);
+    if (active !== 0) {
+      const note = `${label} redeploy deferred: ${active === null ? 'active runs on :' + port + ' could not be read' : `${active} active run(s) on :${port}`}; apply it when they settle with: ${deploy}`;
+      result.pending.push(note);
+      progress.info(note);
+      continue;
+    }
+    deps.run(
+      'bash',
+      [join(clone, 'scripts', 'deploy-node.sh'), deps.machine, gateway.hostname, ...instanceArgs],
+      clone,
+      { GATEWAY_PORT: String(port) },
+    );
+    result.restarted.push(label);
+    progress.step(`${label} redeployed`, url);
   }
   return result;
 }
@@ -166,6 +208,7 @@ export async function farmslotUpdate(
   ws: Workspace,
   progress: UpdateProgress,
   host: ServiceHost = systemServiceHost(),
+  activeRuns: ProdRuntimeDeps['activeRuns'] = async () => null,
 ): Promise<UpdateResult> {
   const state = readState(ws);
   if (!state) {
@@ -330,7 +373,13 @@ export async function farmslotUpdate(
   // 5. Rebuild the prod runtime and restart a running gateway service onto it.
   const runtime = await refreshProdRuntime(
     clone,
-    { run: (cmd, args, cwd) => sh(cmd, args, cwd, {}, stdio), host, home: farmslotHome() },
+    {
+      run: (cmd, args, cwd, env = {}) => sh(cmd, args, cwd, env, stdio),
+      host,
+      home: farmslotHome(),
+      machine: hostname().split('.')[0],
+      activeRuns,
+    },
     progress,
   );
 

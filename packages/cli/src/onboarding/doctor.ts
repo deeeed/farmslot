@@ -445,24 +445,22 @@ export async function prodRuntimeSection(
     const status = service.status();
     if (!status.installed) continue;
     installed += 1;
-    const port = service.installedPort();
-    const healthy = status.pid !== null && port !== null && (await host.healthy(port));
+    const definition = service.definition();
+    const why = definition ? await service.notServing(definition) : 'no readable definition';
+    const flag = instance === 'dev' ? ' --instance dev' : '';
     checks.push(
-      healthy
+      why === null && definition
         ? {
             name: `gateway service ${status.label}`,
             ok: true,
-            detail: `running pid ${status.pid}, healthy on :${port}`,
+            detail: `running pid ${status.pid} on ${definition.host}:${definition.port} from ${definition.root}`,
           }
         : {
             name: `gateway service ${status.label}`,
             ok: true,
             warn: true,
-            detail:
-              status.pid === null
-                ? 'installed but not running'
-                : `pid ${status.pid} not healthy on :${port}`,
-            hint: `run: farmslot gateway ${status.pid === null ? 'start' : 'logs'}${instance === 'dev' ? ' --instance dev' : ''}`,
+            detail: status.pid === null ? 'installed but not running' : String(why),
+            hint: `run: farmslot gateway ${status.pid === null ? 'start' : 'logs'}${flag}`,
           },
     );
   }

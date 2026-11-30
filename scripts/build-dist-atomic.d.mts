@@ -15,5 +15,9 @@ export function inputHash(
   repoRoot: string,
   name: string,
   byName: Map<string, WorkspacePackage>,
+  memo?: Map<string, string>,
 ): string;
 export const BUILD_HASH_FILE: string;
+export function distMatches(dir: string, hash: string): boolean;
+export function buildOrder(names: string[], byName: Map<string, WorkspacePackage>): string[];
+export function copyDistAssets(packageDir: string, outDir?: string): string[];
