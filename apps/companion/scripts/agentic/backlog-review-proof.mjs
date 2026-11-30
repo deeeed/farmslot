@@ -67,10 +67,10 @@ export function extractSimulatorUdidFromUri(uri) {
 export function sanitizeDiagnosticText(text) {
   if (typeof text !== 'string') return '';
   return text
-    .replace(
-      /\b(wss?|https?):\/\/[^\s"'`<>)}\]]+/giu,
-      (raw) => sanitizeGatewayOrigin(raw) ?? '<redacted-url>',
-    )
+    .replace(/\b(?:wss?|https?):\/\/[^\s"'`<>]+/giu, (raw) => {
+      const origin = normalizeGatewayOriginCompat(raw.replace(/[.,;:!?)]+$/u, ''));
+      return origin && origin !== '<invalid-url>' ? origin : '<redacted-url>';
+    })
     .replace(/\s+/gu, ' ')
     .trim()
     .slice(0, 300);
@@ -119,7 +119,14 @@ function pickRuntimeTargetForDevice(deviceTargets) {
 
 export function selectLeasedCdpCandidates(
   targets,
-  { bundleId, platform, expectedDeviceName, explicitTargetId, explicitAndroidDevice },
+  {
+    bundleId,
+    platform,
+    expectedDeviceName,
+    explicitTargetId,
+    explicitAndroidDevice,
+    matchAllBundleTargetsForUdid = false,
+  },
 ) {
   if (!Array.isArray(targets)) {
     throw new Error('Metro /json/list did not return a JSON array of targets.');
@@ -138,6 +145,7 @@ export function selectLeasedCdpCandidates(
   }
   const candidates = usable.filter((entry) => {
     if (bundleId && entry.appId !== bundleId) return false;
+    if (matchAllBundleTargetsForUdid) return true;
     const deviceName = typeof entry.deviceName === 'string' ? entry.deviceName.trim() : '';
     if (platform === 'android') {
       if (explicitAndroidDevice) return deviceName === explicitAndroidDevice;
@@ -153,7 +161,16 @@ export function selectLeasedCdpCandidates(
     list.push(entry);
     byDevice.set(key, list);
   }
-  return Array.from(byDevice.values(), pickRuntimeTargetForDevice);
+  const perDevice = Array.from(byDevice.values(), pickRuntimeTargetForDevice);
+  if (matchAllBundleTargetsForUdid && expectedDeviceName) {
+    // Probe name-matching devices first, without dropping targets whose UIDevice.name differs.
+    perDevice.sort((a, b) => {
+      const aMatches = (a.deviceName ?? '').trim() === expectedDeviceName ? 0 : 1;
+      const bMatches = (b.deviceName ?? '').trim() === expectedDeviceName ? 0 : 1;
+      return aMatches - bMatches;
+    });
+  }
+  return perDevice;
 }
 
 export function selectLeasedCdpTarget(targets, opts) {
@@ -486,9 +503,11 @@ async function runPhase(phase) {
           process.env.ANDROID_TARGET_DEVICE_NAME?.trim() ??
           matching[0].device?.name?.trim())
         : matching[0].device?.name?.trim() || resolveSimulatorName(resolvedUdid)) || undefined;
+    const expectedSimulatorUdid =
+      platform === 'ios' && resolvedUdid ? resolvedUdid.toUpperCase() : null;
     assert(
-      explicitTargetId || expectedDeviceName,
-      `Could not resolve leased ${platform} device name for ${deviceId}; set FARMSLOT_CDP_TARGET_ID or ANDROID_DEVICE.`,
+      explicitTargetId || expectedSimulatorUdid || expectedDeviceName,
+      `Could not resolve leased ${platform} device identity for ${deviceId}; set FARMSLOT_CDP_TARGET_ID or ANDROID_DEVICE.`,
     );
     const targetOptions = {
       bundleId,
@@ -496,10 +515,9 @@ async function runPhase(phase) {
       expectedDeviceName,
       explicitTargetId,
       explicitAndroidDevice,
+      matchAllBundleTargetsForUdid: Boolean(!explicitTargetId && expectedSimulatorUdid),
     };
     const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
-    const expectedSimulatorUdid =
-      platform === 'ios' && resolvedUdid ? resolvedUdid.toUpperCase() : null;
     const baselineExpr = [
       'const modules = Array.from(__r.getModules().values());',
       "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
@@ -573,12 +591,18 @@ async function runPhase(phase) {
         }
       } else {
         const matchedLeased = [];
-        for (const candidate of candidates) {
+        for (let idx = 0; idx < candidates.length; idx += 1) {
+          const candidate = candidates[idx];
+          const remainingCandidates = candidates.length - idx;
           const evalRemainingMs = baselineDeadline - Date.now();
           if (evalRemainingMs <= 0) break;
+          const probeBudgetMs = Math.min(
+            3000,
+            Math.max(1000, Math.floor(evalRemainingMs / remainingCandidates)),
+          );
           let rawBaseline = null;
           try {
-            rawBaseline = runCdpEval(cdpEval, candidate.id, baselineExpr, evalRemainingMs);
+            rawBaseline = runCdpEval(cdpEval, candidate.id, baselineExpr, probeBudgetMs);
           } catch (error) {
             if (!isRecoverableCdpError(error)) throw error;
             lastBaselineError = sanitizeDiagnosticText(

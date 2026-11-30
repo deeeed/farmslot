@@ -111,6 +111,37 @@ test('isLoopbackMetroOrigin accepts loopback only and selectLeasedCdpCandidates 
     candidates.map((c) => c.id),
     ['sim-a-2', 'sim-b-2'],
   );
+
+  const udidCandidates = selectLeasedCdpCandidates(
+    [
+      {
+        id: 'sim-renamed-2',
+        appId: 'net.siteed.farmslot.development',
+        deviceName: 'My Custom Simulator Name',
+        description: 'Hermes React Native Bridgeless',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?device=sim-renamed&page=2',
+        reactNative: { logicalDeviceId: 'sim-renamed' },
+      },
+      {
+        id: 'sim-expected-2',
+        appId: 'net.siteed.farmslot.development',
+        deviceName: 'iPhone 16 Pro',
+        description: 'Hermes React Native Bridgeless',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug?device=sim-expected&page=2',
+        reactNative: { logicalDeviceId: 'sim-expected' },
+      },
+    ],
+    {
+      bundleId: 'net.siteed.farmslot.development',
+      platform: 'ios',
+      expectedDeviceName: 'iPhone 16 Pro',
+      matchAllBundleTargetsForUdid: true,
+    },
+  );
+  assert.deepEqual(
+    udidCandidates.map((c) => c.id),
+    ['sim-expected-2', 'sim-renamed-2'],
+  );
 });
 
 test('assertExpectedGatewayUrlField refuses mismatches without leaking raw credentials', () => {
@@ -134,13 +165,21 @@ test('assertExpectedGatewayUrlField refuses mismatches without leaking raw crede
   assert.match(thrown.message, /extra credentials\/path\/query/);
 });
 
-test('sanitizeDiagnosticText redacts credentialed URLs inside error output', () => {
+test('sanitizeDiagnosticText redacts credentialed URLs including IPv6 and parentheses', () => {
   const sanitized = sanitizeDiagnosticText(
     'Failed connecting to wss://bob:hunter2@gateway.example.com:7801/api?token=abc',
   );
   assert(!sanitized.includes('hunter2'));
   assert(!sanitized.includes('token=abc'));
   assert.match(sanitized, /wss:\/\/gateway\.example\.com:7801/);
+
+  const ipv6AndParens = sanitizeDiagnosticText(
+    'Handshake failed (ws://alice:p(a)ss@[::1]:18791/ws?token=fs_secret_999&mode=test).',
+  );
+  assert(!ipv6AndParens.includes('p(a)ss'));
+  assert(!ipv6AndParens.includes('fs_secret_999'));
+  assert(!ipv6AndParens.includes('mode=test'));
+  assert.match(ipv6AndParens, /ws:\/\/\[::1\]:18791/);
 });
 
 test('selectLeasedCdpTarget binds to leased simulator and rejects ambiguous devices', () => {
