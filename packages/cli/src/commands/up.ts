@@ -569,7 +569,7 @@ export async function bootstrapLocalOwner(
         principalGeneration: passwordRecord.principalGeneration,
       }) ?? (await signInLocalCli(writer, marker));
     const nodeSecretPath = skipLocalNode
-      ? undefined
+      ? (await cleanupUnpublishedStagedNodeCredentials(writer, runtime, marker), undefined)
       : await ensureLocalNodeSecret(writer, runtime, marker);
     rmSync(setupMarkerPath(), { force: true });
     return { credential, profile: LOCAL_PROFILE, nodeSecretPath };
@@ -632,6 +632,7 @@ function revokeIssued(
   writer: CredentialStoreWriter,
   marker: LocalSetupMarker,
   kind: 'cli' | 'node',
+  preserveCredentialId?: string,
 ): void {
   const active = new Set(
     readCredentialStoreOffline(process.env)
@@ -639,9 +640,36 @@ function revokeIssued(
       .map((record) => record.id),
   );
   for (const entry of marker.issued)
-    if (entry.kind === kind && active.has(entry.id)) writer.revokeCredential(entry.id);
+    if (entry.kind === kind && entry.id !== preserveCredentialId && active.has(entry.id))
+      writer.revokeCredential(entry.id);
   marker.issued = marker.issued.filter((entry) => entry.kind !== kind);
   writeSetupMarker(marker);
+}
+
+/**
+ * When resuming an interrupted setup with `--no-node`, revoke any unpublished staged node
+ * credentials recorded in `auth-setup.json` before deleting the marker, while preserving any
+ * node credential already published and verified for this machine.
+ */
+async function cleanupUnpublishedStagedNodeCredentials(
+  writer: CredentialStoreWriter,
+  runtime: CredentialStoreRuntime,
+  marker: LocalSetupMarker,
+): Promise<void> {
+  if (!marker.issued.some((entry) => entry.kind === 'node')) return;
+  const machine = hostname().replace(/\.local$/, '');
+  const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
+  let publishedCredentialId: string | undefined;
+  const installed = await installedNodeCredential();
+  if (installed && localNodeSecretValid(installed, runtime, machine)) {
+    publishedCredentialId = parseCredentialWire(installed.trim())?.credentialId;
+  } else if (existsSync(secretPath)) {
+    const fileSecret = readFileSync(secretPath, 'utf8');
+    if (localNodeSecretValid(fileSecret, runtime, machine)) {
+      publishedCredentialId = parseCredentialWire(fileSecret.trim())?.credentialId;
+    }
+  }
+  revokeIssued(writer, marker, 'node', publishedCredentialId);
 }
 
 function reserveCredentialId(store: CredentialStore): string {

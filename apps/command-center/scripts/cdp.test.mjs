@@ -156,6 +156,44 @@ test('cdp password login refuses onboarding auto-connect without submission and 
       }),
     /did not create a new device session/,
   );
+  // Post-submit gateway verification rejects a new session on a mismatched or unset gateway URL.
+  assert.doesNotThrow(() =>
+    assertPasswordSignInCompleted(
+      null,
+      {
+        authenticated: true,
+        sessionId: 'b'.repeat(32),
+        gatewayUrl: 'ws://127.0.0.1:7777/ws',
+      },
+      'ws://127.0.0.1:7777',
+    ),
+  );
+  assert.throws(
+    () =>
+      assertPasswordSignInCompleted(
+        null,
+        {
+          authenticated: true,
+          sessionId: 'b'.repeat(32),
+          gatewayUrl: 'wss://other.example/ws',
+        },
+        'ws://127.0.0.1:7777/ws',
+      ),
+    /pinned tab gateway URL .* does not match/,
+  );
+  assert.throws(
+    () =>
+      assertPasswordSignInCompleted(
+        null,
+        {
+          authenticated: true,
+          sessionId: 'b'.repeat(32),
+          gatewayUrl: '',
+        },
+        'ws://127.0.0.1:7777/ws',
+      ),
+    /pinned tab gateway URL \(unset\) does not match/,
+  );
 });
 
 test('cdp login verifies the pinned tab gateway URL including routing queries before entering any credential', () => {

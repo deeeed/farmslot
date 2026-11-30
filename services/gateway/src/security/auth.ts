@@ -12,7 +12,7 @@ import {
 } from '@farmslot/protocol';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
-import { shouldTrustProxyHeaders } from '../core/listen-address.js';
+import { isConfiguredTrustedProxyPeer, shouldTrustProxyHeaders } from '../core/listen-address.js';
 import { GatewayMethodError } from '../core/method-error.js';
 
 export { shouldTrustProxyHeaders };
@@ -375,14 +375,35 @@ function isDirectTlsRequest(req: IncomingMessage): boolean {
 
 /**
  * Only a plaintext connection from a loopback peer (e.g. tailscale serve or a local TLS proxy) is
- * a trusted reverse proxy when proxy-header trust is enabled. Direct TLS connections and direct
- * non-loopback peers must never have their X-Forwarded-* headers trusted.
+ * trusted for password transport header verification when proxy-header trust is enabled. Direct
+ * TLS connections and non-loopback peers must never have their X-Forwarded-Proto trusted for
+ * password transport.
  */
-function isTrustedProxyPeer(req: IncomingMessage, env: NodeJS.ProcessEnv = process.env): boolean {
+function isTrustedPasswordProxyPeer(
+  req: IncomingMessage,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
   return (
     shouldTrustProxyHeaders(env) &&
     !isDirectTlsRequest(req) &&
     isLoopbackClientIp(req.socket.remoteAddress ?? '')
+  );
+}
+
+/**
+ * For per-client IP resolution (rate limiting), trust X-Forwarded-For from loopback reverse proxies
+ * and non-loopback proxy peers explicitly configured via `FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS`
+ * (such as a container bridge or ingress proxy).
+ */
+function isTrustedClientIpProxyPeer(
+  req: IncomingMessage,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const remoteAddress = req.socket.remoteAddress ?? '';
+  return (
+    shouldTrustProxyHeaders(env) &&
+    !isDirectTlsRequest(req) &&
+    (isLoopbackClientIp(remoteAddress) || isConfiguredTrustedProxyPeer(remoteAddress, env))
   );
 }
 
@@ -416,7 +437,7 @@ export function requestProtectsPassword(
 ): boolean {
   if (isDirectTlsRequest(req)) return true;
   if (shouldTrustProxyHeaders(env)) {
-    if (!isTrustedProxyPeer(req, env)) return false;
+    if (!isTrustedPasswordProxyPeer(req, env)) return false;
     const header = req.headers['x-forwarded-proto'];
     const parts = (Array.isArray(header) ? header.join(',') : (header ?? ''))
       .split(',')
@@ -445,7 +466,7 @@ export function resolveRequestIp(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const socketAddress = req.socket.remoteAddress || 'unknown';
-  if (!isTrustedProxyPeer(req, env)) return socketAddress;
+  if (!isTrustedClientIpProxyPeer(req, env)) return socketAddress;
 
   // Behind a trusted loopback reverse proxy, the proxy appends the verified remote peer to the
   // right of X-Forwarded-For; leftmost entries can be spoofed by the caller.

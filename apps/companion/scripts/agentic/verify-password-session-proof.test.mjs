@@ -9,7 +9,9 @@ import {
   assertPasswordSessionCreated,
   assertPasswordSessionIdentity,
   assertPasswordSessionIdentityMatch,
+  buildPasswordCheckProbeSource,
   containsDecodedSecret,
+  createPasswordFingerprint,
   inspectCompanionStorageForPassword,
   readPasswordFixture,
   readRequiredBaselineState,
@@ -335,6 +337,9 @@ test('password-sign-in recipe uses only non-secret fixture reference params and 
   assert.match(probeSource, /storageRedactionVerified/);
   assert.match(probeSource, /containsDecodedSecret/);
   assert.match(probeSource, /isStrictPersonSessionRecord/);
+  assert.match(probeSource, /__EXPECTED_PASSWORD_CHECK__/);
+  assert.match(probeSource, /sha256Hex/);
+  assert.doesNotMatch(probeSource, /__EXPECTED_PASSWORD__\b/);
 
   const priorProbeSource = readFileSync(
     new URL('./probes/password-session-prior.js', import.meta.url),
@@ -498,4 +503,154 @@ test('decoded storage inspection catches JSON-escaped quotes/backslashes and une
     ),
     { passwordPersisted: false, storageRedactionVerified: false },
   );
+
+  // Salted fingerprint check catches the exact same leaked secrets without holding the raw password.
+  const fingerprint = createPasswordFingerprint(trickyPassword, 'fixed-salt-for-test');
+  assert.equal(JSON.stringify(fingerprint).includes(trickyPassword), false);
+  assert.deepEqual(
+    inspectCompanionStorageForPassword(
+      cleanProfilesJson,
+      cleanSecretJson,
+      activeProfile,
+      fingerprint,
+    ),
+    { passwordPersisted: false, storageRedactionVerified: true },
+  );
+  assert.deepEqual(
+    inspectCompanionStorageForPassword(
+      escapedInProfiles,
+      cleanSecretJson,
+      activeProfile,
+      fingerprint,
+    ),
+    { passwordPersisted: true, storageRedactionVerified: false },
+  );
+});
+
+test('inspector probe source never embeds raw fixture password and detects leaks via salted SHA-256', async () => {
+  const probePath = new URL('./probes/password-session-identity.js', import.meta.url);
+  const trickyPassword = 'my "quoted" \\ pässwörd🔑 ';
+  const probeSource = buildPasswordCheckProbeSource(probePath, trickyPassword);
+
+  assert.equal(probeSource.includes(trickyPassword), false);
+  assert.equal(probeSource.includes(trickyPassword.trim()), false);
+  assert.equal(probeSource.includes(JSON.stringify(trickyPassword)), false);
+  assert.match(probeSource, /const __EXPECTED_PASSWORD_CHECK__ = /);
+
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const runProbe = async ({ rawProfiles, rawSecretRecord }) => {
+    const sessionId = 'a'.repeat(32);
+    const activeProfile = {
+      id: 'p1',
+      name: 'Local',
+      url: 'ws://127.0.0.1:7890/ws',
+      authMode: 'token',
+      secretStorageKey: 'farmslot.gateway-profile.p1.secret',
+    };
+    const fakeModules = new Map([
+      [
+        1,
+        {
+          verboseName: '/app/src/store/connection.ts',
+          publicModule: {
+            exports: {
+              useConnectionStore: {
+                getState: () => ({
+                  signedOut: false,
+                  status: 'connected',
+                  gatewayUrl: 'ws://127.0.0.1:7890/ws',
+                  principalId: 'owner',
+                  personSession: { id: sessionId },
+                  activeProfileId: 'p1',
+                  profiles: [activeProfile],
+                  client: {
+                    request: async () => ({
+                      sessions: [{ id: sessionId, revokedAt: null }],
+                    }),
+                  },
+                }),
+              },
+            },
+          },
+        },
+      ],
+      [
+        2,
+        {
+          verboseName: 'node_modules/@react-native-async-storage/async-storage/index.js',
+          publicModule: {
+            exports: {
+              default: {
+                getItem: async (key) => (key === '@farmslot:gatewayProfiles' ? rawProfiles : null),
+              },
+            },
+          },
+        },
+      ],
+      [
+        3,
+        {
+          verboseName: 'node_modules/expo-secure-store/build/SecureStore.js',
+          publicModule: {
+            exports: {
+              getItemAsync: async (key) =>
+                key === 'farmslot.gateway-profile.p1.secret' ? rawSecretRecord : null,
+            },
+          },
+        },
+      ],
+    ]);
+    const execute = new AsyncFunction('__r', probeSource);
+    return await execute({ getModules: () => fakeModules });
+  };
+
+  const cleanProfiles = JSON.stringify([
+    { id: 'p1', name: 'Local', url: 'ws://127.0.0.1:7890/ws', authMode: 'token' },
+  ]);
+  const cleanSecret = JSON.stringify({
+    format: 'farmslot.profile-login.v1',
+    kind: 'person',
+    gatewayUrl: 'ws://127.0.0.1:7890/ws',
+    auth: {
+      refreshToken: `fsr_${'a'.repeat(32)}_${'r'.repeat(43)}`,
+      session: { id: 'a'.repeat(32), principalId: 'owner' },
+    },
+  });
+
+  const cleanResult = await runProbe({ rawProfiles: cleanProfiles, rawSecretRecord: cleanSecret });
+  assert.equal(cleanResult.passwordPersisted, false);
+  assert.equal(cleanResult.storageRedactionVerified, true);
+
+  // JSON-escaped password with quotes, backslash, accented chars, and emoji in AsyncStorage is caught.
+  const leakedProfiles = JSON.stringify([
+    {
+      id: 'p1',
+      name: `prefix ${trickyPassword} suffix`,
+      url: 'ws://127.0.0.1:7890/ws',
+      authMode: 'token',
+    },
+  ]);
+  const leakedProfilesResult = await runProbe({
+    rawProfiles: leakedProfiles,
+    rawSecretRecord: cleanSecret,
+  });
+  assert.equal(leakedProfilesResult.passwordPersisted, true);
+  assert.equal(leakedProfilesResult.storageRedactionVerified, false);
+
+  // Trimmed password leaked inside SecureStore record is caught.
+  const leakedSecret = JSON.stringify({
+    format: 'farmslot.profile-login.v1',
+    kind: 'person',
+    gatewayUrl: 'ws://127.0.0.1:7890/ws',
+    auth: {
+      refreshToken: `fsr_${'a'.repeat(32)}_${'r'.repeat(43)}`,
+      session: { id: 'a'.repeat(32), deviceName: trickyPassword.trim() },
+    },
+  });
+  const leakedSecretResult = await runProbe({
+    rawProfiles: cleanProfiles,
+    rawSecretRecord: leakedSecret,
+  });
+  assert.equal(leakedSecretResult.passwordPersisted, true);
+  assert.equal(leakedSecretResult.storageRedactionVerified, false);
 });

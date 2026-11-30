@@ -1105,3 +1105,92 @@ test('ensureLocalCredential in --json mode refuses with stderr-TTY message when 
     /Sign-in setup requires a terminal.*farmslot auth password --password-stdin/,
   );
 });
+
+test('resuming gateway-only setup revokes unpublished staged node credentials and preserves published ones', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-no-node-cleanup-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  const machine = hostname().replace(/\.local$/, '');
+
+  // Case 1: Crash after issuing an exclusive local node credential before writing node.secret,
+  // then resume with --no-node (skipLocalNode: true). The unpublished node credential must be
+  // revoked before auth-setup.json is removed.
+  const runtime = new CredentialStoreRuntime();
+  const writer = new CredentialStoreWriter(runtime, true);
+  const owner = writer.createPrincipal(
+    { type: 'person', displayName: 'owner' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'owner',
+  );
+  const staged = writer.issueExclusiveLocalNodeCredential(machine, { displayName: machine });
+  writeFileSync(
+    join(home, 'auth-setup.json'),
+    JSON.stringify({
+      version: 1,
+      principalId: owner.id,
+      ownerGeneration: owner.generation ?? 0,
+      port: 8801,
+      issued: [{ id: staged.record.id, kind: 'node' }],
+      skipLocalNode: false,
+    }),
+    { mode: 0o600 },
+  );
+
+  await bootstrapLocalOwner(8801, 'owner', 'gateway only password', { skipLocalNode: true });
+  assert.equal(existsSync(join(home, 'auth-setup.json')), false);
+  const afterUnpublished = loadCredentialStore(join(home, 'credentials.json'));
+  const revokedNodeCred = afterUnpublished.credentials.find((c) => c.id === staged.record.id);
+  assert.ok(revokedNodeCred?.revokedAt, 'unpublished staged node credential must be revoked');
+
+  // Case 2: If node.secret WAS already published and valid, resuming with --no-node must preserve
+  // the published credential while still revoking any extra unpublished staged node credential.
+  const publishedHome = mkdtempSync(join(tmpdir(), 'local-owner-no-node-preserve-'));
+  t.after(() => rmSync(publishedHome, { recursive: true, force: true }));
+  process.env.FARMSLOT_HOME = publishedHome;
+
+  const runtime2 = new CredentialStoreRuntime();
+  const writer2 = new CredentialStoreWriter(runtime2, true);
+  const owner2 = writer2.createPrincipal(
+    { type: 'person', displayName: 'owner' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'owner',
+  );
+  const publishedNode = writer2.issueExclusiveLocalNodeCredential(machine, {
+    displayName: machine,
+  });
+  const orphanNode = writer2.issueCredential(publishedNode.record.principalId, 'local-node');
+  writeFileSync(join(publishedHome, 'node.secret'), `${publishedNode.secret}\n`, { mode: 0o600 });
+  writeFileSync(
+    join(publishedHome, 'auth-setup.json'),
+    JSON.stringify({
+      version: 1,
+      principalId: owner2.id,
+      ownerGeneration: owner2.generation ?? 0,
+      port: 8801,
+      issued: [
+        { id: orphanNode.record.id, kind: 'node' },
+        { id: publishedNode.record.id, kind: 'node' },
+      ],
+      skipLocalNode: false,
+    }),
+    { mode: 0o600 },
+  );
+
+  await bootstrapLocalOwner(8801, 'owner', 'gateway only password', { skipLocalNode: true });
+  assert.equal(existsSync(join(publishedHome, 'auth-setup.json')), false);
+  const afterPublished = loadCredentialStore(join(publishedHome, 'credentials.json'));
+  assert.ok(
+    afterPublished.credentials.find((c) => c.id === orphanNode.record.id)?.revokedAt,
+    'unpublished staged node credential must be revoked',
+  );
+  assert.equal(
+    afterPublished.credentials.find((c) => c.id === publishedNode.record.id)?.revokedAt,
+    null,
+    'already-published valid node.secret credential must be preserved',
+  );
+});

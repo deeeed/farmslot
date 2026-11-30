@@ -7,6 +7,41 @@ export interface GatewayListenSnapshot {
 }
 
 const TRUST_PROXY_HEADERS_ENV = 'FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS';
+const TRUSTED_PROXY_PEERS_ENV = 'FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS';
+
+function normalizePeerIp(value: string): string | null {
+  const trimmed = value
+    .trim()
+    .replace(/^\[|\]$/gu, '')
+    .toLowerCase();
+  if (!trimmed) return null;
+  const unmapped = trimmed.startsWith('::ffff:') ? trimmed.slice('::ffff:'.length) : trimmed;
+  return net.isIP(unmapped) !== 0 ? unmapped : null;
+}
+
+/**
+ * Comma-separated IP addresses of additional trusted reverse-proxy peers (e.g. a container bridge
+ * or ingress proxy IP) used for client-IP resolution when `FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1`.
+ */
+export function configuredTrustedProxyPeers(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  const raw = env[TRUSTED_PROXY_PEERS_ENV];
+  if (!raw) return new Set();
+  const peers = new Set<string>();
+  for (const entry of raw.split(',')) {
+    const normalized = normalizePeerIp(entry);
+    if (normalized) peers.add(normalized);
+  }
+  return peers;
+}
+
+export function isConfiguredTrustedProxyPeer(
+  remoteAddress: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const normalized = normalizePeerIp(remoteAddress);
+  if (!normalized) return false;
+  return configuredTrustedProxyPeers(env).has(normalized);
+}
 
 let listenSnapshot: GatewayListenSnapshot | null = null;
 

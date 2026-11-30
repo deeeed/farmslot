@@ -989,9 +989,12 @@ export function assertPostOnboardingSignInState(postOnboarding, mode) {
   }
 }
 
-export function assertPasswordSignInCompleted(beforeSessionId, afterState) {
+export function assertPasswordSignInCompleted(beforeSessionId, afterState, expectedGatewayUrl) {
   if (!afterState || afterState.authenticated !== true) {
     throw new Error('Password sign-in did not reach an authenticated connection.');
+  }
+  if (expectedGatewayUrl) {
+    assertTabGatewayUrlMatches(afterState.gatewayUrl, expectedGatewayUrl);
   }
   if (typeof afterState.sessionId !== 'string' || !afterState.sessionId) {
     throw new Error('Password sign-in did not produce an active device session.');
@@ -1467,18 +1470,21 @@ async function loginInTab(hash, username, credential) {
     () =>
       evalInTab(
         tabTarget,
-        `const app = document.querySelector('farm-app');
+        `${READ_DOCUMENT_IDENTITY_SNIPPET}
          if (app?.connection !== 'connected') return false;
          const sessionId = typeof app?.personSessionId === 'string' ? app.personSessionId : null;
          if (${JSON.stringify(mode === 'password')} && (!sessionId || sessionId === ${JSON.stringify(beforeSessionId)})) {
            return false;
          }
-         return { authenticated: true, sessionId };`,
+         return { authenticated: true, sessionId, gatewayUrl };`,
       ),
     { timeoutMs: 5000 },
   );
+  if (afterState?.authenticated) {
+    assertTabGatewayUrlMatches(afterState.gatewayUrl, GATEWAY_URL);
+  }
   if (mode === 'password') {
-    assertPasswordSignInCompleted(beforeSessionId, afterState);
+    assertPasswordSignInCompleted(beforeSessionId, afterState, GATEWAY_URL);
     return { authenticated: true, sessionId: afterState.sessionId };
   }
   return { authenticated: Boolean(afterState?.authenticated) };

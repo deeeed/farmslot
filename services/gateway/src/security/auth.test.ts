@@ -10,6 +10,7 @@ import {
   createGatewayAuthRuntime,
   GatewayAuthRateLimiter,
   initializeGatewayIdentity,
+  requestProtectsPassword,
   resolveGatewayAuth,
   resolveRequestIp,
 } from './auth.js';
@@ -284,6 +285,149 @@ try {
       ),
       '10.0.0.10',
     );
+
+    // Explicitly configured non-loopback proxy peers (e.g. Docker bridge or ingress controller)
+    // preserve per-client rate limits when FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1 is also set,
+    // while password transport protection stays strictly loopback-only.
+    const originalTrustedProxyPeers = process.env.FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS;
+    try {
+      process.env.FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS = '172.17.0.1, 10.0.0.2';
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: '172.17.0.1',
+            forwardedFor: '198.51.100.7, 203.0.113.10',
+          }),
+        ),
+        '203.0.113.10',
+      );
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: '::ffff:172.17.0.1',
+            forwardedFor: '203.0.113.11',
+          }),
+        ),
+        '203.0.113.11',
+      );
+      // Unconfigured non-loopback peers remain ignored.
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: '10.0.0.10',
+            forwardedFor: '203.0.113.12',
+          }),
+        ),
+        '10.0.0.10',
+      );
+      // Password transport remains strictly loopback-only even for configured rate-limit proxies.
+      assert.equal(
+        requestProtectsPassword(
+          createFakeRequest({
+            remoteAddress: '172.17.0.1',
+            forwardedProto: 'https',
+          }),
+        ),
+        false,
+      );
+      // Per-client rate limiting stays isolated across clients behind a configured proxy peer.
+      const proxiedLimited = { ...runtime, limiter: new GatewayAuthRateLimiter(1, 60_000) };
+      const clientAReq = createFakeRequest({
+        remoteAddress: '172.17.0.1',
+        forwardedFor: '203.0.113.10',
+      });
+      const clientBReq = createFakeRequest({
+        remoteAddress: '172.17.0.1',
+        forwardedFor: '203.0.113.11',
+      });
+      await authenticateGatewayClient({
+        runtime: proxiedLimited,
+        connectParams: { clientKind: 'ui', token: 'bad' },
+        clientIp: resolveRequestIp(clientAReq),
+      });
+      const clientALimited = await authenticateGatewayClient({
+        runtime: proxiedLimited,
+        connectParams: { clientKind: 'ui', token: secret },
+        clientIp: resolveRequestIp(clientAReq),
+      });
+      assert.equal(clientALimited.rateLimited, true);
+      const clientBAllowed = await authenticateGatewayClient({
+        runtime: proxiedLimited,
+        connectParams: { clientKind: 'ui', token: secret },
+        clientIp: resolveRequestIp(clientBReq),
+      });
+      assert.equal(clientBAllowed.ok, true);
+
+      // Same isolation for HTTP authorization behind the configured proxy peer.
+      const { runtime: proxiedHttpRuntime, secret: proxiedHttpSecret } = createInitializedRuntime({
+        FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS: '1',
+        FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS: '172.17.0.1',
+      });
+      const httpLimited = { ...proxiedHttpRuntime, limiter: new GatewayAuthRateLimiter(1, 60_000) };
+      const resA1 = createFakeResponse();
+      assert.equal(
+        await authorizeHttpRequest({
+          runtime: httpLimited,
+          req: createFakeRequest({
+            remoteAddress: '172.17.0.1',
+            forwardedFor: '203.0.113.20',
+            cookie: 'farmslot_gateway_credential=wrong',
+          }),
+          res: resA1,
+          resource: 'run-artifact',
+        }),
+        false,
+      );
+      assert.equal(resA1.statusCode, 401);
+      const resA2 = createFakeResponse();
+      assert.equal(
+        await authorizeHttpRequest({
+          runtime: httpLimited,
+          req: createFakeRequest({
+            remoteAddress: '172.17.0.1',
+            forwardedFor: '203.0.113.20',
+            cookie: `farmslot_gateway_credential=${proxiedHttpSecret}`,
+          }),
+          res: resA2,
+          resource: 'run-artifact',
+        }),
+        false,
+      );
+      assert.equal(resA2.statusCode, 429);
+      const resB = createFakeResponse();
+      assert.equal(
+        await authorizeHttpRequest({
+          runtime: httpLimited,
+          req: createFakeRequest({
+            remoteAddress: '172.17.0.1',
+            forwardedFor: '203.0.113.21',
+            cookie: `farmslot_gateway_credential=${proxiedHttpSecret}`,
+          }),
+          res: resB,
+          resource: 'run-artifact',
+        }),
+        true,
+      );
+
+      // Without FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1, FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS alone
+      // must NOT trust X-Forwarded-For.
+      delete process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: '172.17.0.1',
+            forwardedFor: '203.0.113.10',
+          }),
+        ),
+        '172.17.0.1',
+      );
+    } finally {
+      if (originalTrustedProxyPeers === undefined) {
+        delete process.env.FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS;
+      } else {
+        process.env.FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS = originalTrustedProxyPeers;
+      }
+    }
   } finally {
     if (originalTrustProxyHeaders === undefined) {
       delete process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;
@@ -350,6 +494,7 @@ function createInitializedRuntime(env: NodeJS.ProcessEnv) {
 function createFakeRequest(params: {
   cookie?: string;
   forwardedFor?: string;
+  forwardedProto?: string;
   remoteAddress?: string;
   url?: string;
 }): IncomingMessage {
@@ -358,6 +503,7 @@ function createFakeRequest(params: {
     headers: {
       ...(params.cookie ? { cookie: params.cookie } : {}),
       ...(params.forwardedFor ? { 'x-forwarded-for': params.forwardedFor } : {}),
+      ...(params.forwardedProto ? { 'x-forwarded-proto': params.forwardedProto } : {}),
     },
     socket: { remoteAddress: params.remoteAddress ?? '127.0.0.1' },
   } as IncomingMessage;

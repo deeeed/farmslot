@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -13,10 +14,82 @@ function normalizeLoopbackUrl(value) {
   return `${parsed.protocol}//${parsed.host}${path}`;
 }
 
-export function containsDecodedSecret(value, secret, depth = 0) {
-  if (!secret || depth > 4 || value === null || value === undefined) return false;
+function sha256Hex(value) {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+export function createPasswordFingerprint(
+  expectedPassword,
+  salt = randomBytes(16).toString('hex'),
+) {
+  if (typeof expectedPassword !== 'string' || !expectedPassword) {
+    throw new Error('Cannot build password fingerprint for an empty password.');
+  }
+  if (typeof salt !== 'string' || !salt) {
+    throw new Error('Cannot build password fingerprint without a non-empty salt.');
+  }
+  const checks = [
+    {
+      length: expectedPassword.length,
+      digest: sha256Hex(`${salt}:${expectedPassword}`),
+    },
+  ];
+  const trimmed = expectedPassword.trim();
+  if (trimmed && trimmed !== expectedPassword) {
+    checks.push({
+      length: trimmed.length,
+      digest: sha256Hex(`${salt}:${trimmed}`),
+    });
+  }
+  return { salt, checks };
+}
+
+export function buildPasswordCheckProbeSource(probePath, expectedPassword, options = {}) {
+  const fingerprint = createPasswordFingerprint(expectedPassword, options.salt);
+  return `const __EXPECTED_PASSWORD_CHECK__ = ${JSON.stringify(fingerprint)};\n${readFileSync(probePath, 'utf8')}`;
+}
+
+function isPasswordFingerprint(value) {
+  return Boolean(
+    value &&
+    typeof value === 'object' &&
+    typeof value.salt === 'string' &&
+    value.salt.length > 0 &&
+    Array.isArray(value.checks) &&
+    value.checks.length > 0 &&
+    value.checks.every(
+      (entry) =>
+        entry &&
+        typeof entry.length === 'number' &&
+        Number.isInteger(entry.length) &&
+        entry.length > 0 &&
+        typeof entry.digest === 'string' &&
+        /^[0-9a-f]{64}$/u.test(entry.digest),
+    ),
+  );
+}
+
+function stringMatchesSecret(text, secretOrCheck) {
+  if (typeof text !== 'string') return false;
+  if (typeof secretOrCheck === 'string') {
+    return secretOrCheck.length > 0 && text.includes(secretOrCheck);
+  }
+  if (!isPasswordFingerprint(secretOrCheck)) return false;
+  for (const check of secretOrCheck.checks) {
+    if (text.length < check.length) continue;
+    for (let i = 0; i <= text.length - check.length; i += 1) {
+      if (sha256Hex(`${secretOrCheck.salt}:${text.slice(i, i + check.length)}`) === check.digest) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function containsDecodedSecret(value, secretOrCheck, depth = 0) {
+  if (!secretOrCheck || depth > 4 || value === null || value === undefined) return false;
   if (typeof value === 'string') {
-    if (value.includes(secret)) return true;
+    if (stringMatchesSecret(value, secretOrCheck)) return true;
     const trimmed = value.trim();
     if (
       (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
@@ -24,7 +97,7 @@ export function containsDecodedSecret(value, secret, depth = 0) {
       (trimmed.startsWith('"') && trimmed.endsWith('"'))
     ) {
       try {
-        return containsDecodedSecret(JSON.parse(trimmed), secret, depth + 1);
+        return containsDecodedSecret(JSON.parse(trimmed), secretOrCheck, depth + 1);
       } catch {
         return false;
       }
@@ -32,11 +105,13 @@ export function containsDecodedSecret(value, secret, depth = 0) {
     return false;
   }
   if (Array.isArray(value)) {
-    return value.some((entry) => containsDecodedSecret(entry, secret, depth + 1));
+    return value.some((entry) => containsDecodedSecret(entry, secretOrCheck, depth + 1));
   }
   if (typeof value === 'object') {
     return Object.entries(value).some(
-      ([key, entry]) => key.includes(secret) || containsDecodedSecret(entry, secret, depth + 1),
+      ([key, entry]) =>
+        stringMatchesSecret(key, secretOrCheck) ||
+        containsDecodedSecret(entry, secretOrCheck, depth + 1),
     );
   }
   return false;
@@ -46,8 +121,14 @@ export function inspectCompanionStorageForPassword(
   rawProfiles,
   rawSecretRecord,
   activeProfile,
-  expectedPassword,
+  expectedPasswordOrCheck,
 ) {
+  const secretCheck =
+    typeof expectedPasswordOrCheck === 'string' && expectedPasswordOrCheck
+      ? createPasswordFingerprint(expectedPasswordOrCheck)
+      : isPasswordFingerprint(expectedPasswordOrCheck)
+        ? expectedPasswordOrCheck
+        : null;
   let parsedSecret = null;
   if (typeof rawSecretRecord === 'string') {
     try {
@@ -57,8 +138,8 @@ export function inspectCompanionStorageForPassword(
     }
   }
   const passwordPersisted =
-    containsDecodedSecret(rawProfiles, expectedPassword) ||
-    containsDecodedSecret(rawSecretRecord, expectedPassword);
+    containsDecodedSecret(rawProfiles, secretCheck) ||
+    containsDecodedSecret(rawSecretRecord, secretCheck);
   const allowedTopKeys = new Set(['format', 'kind', 'gatewayUrl', 'auth']);
   const allowedAuthKeys = new Set(['refreshToken', 'session']);
   const secureStoreIsPersonSessionOnly = Boolean(
@@ -80,7 +161,7 @@ export function inspectCompanionStorageForPassword(
     activeProfile && activeProfile.authMode !== 'password' && !activeProfile.presetSecret,
   );
   const storageRedactionVerified = Boolean(
-    expectedPassword &&
+    secretCheck &&
     !passwordPersisted &&
     typeof rawProfiles === 'string' &&
     typeof rawSecretRecord === 'string' &&
@@ -326,7 +407,7 @@ function readProbeSnapshot(probeFile, expectedPassword) {
   const scriptDir = dirname(fileURLToPath(import.meta.url));
   const probePath = resolve(scriptDir, 'probes', probeFile);
   if (typeof expectedPassword === 'string') {
-    const probeSource = `const __EXPECTED_PASSWORD__ = ${JSON.stringify(expectedPassword)};\n${readFileSync(probePath, 'utf8')}`;
+    const probeSource = buildPasswordCheckProbeSource(probePath, expectedPassword);
     const stdout = execFileSync(process.execPath, [resolve(scriptDir, 'cdp-eval.mjs'), '--stdin'], {
       encoding: 'utf8',
       input: probeSource,
