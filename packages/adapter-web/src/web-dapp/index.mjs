@@ -497,7 +497,7 @@ export function createWebDappAdapter(factoryOptions = {}) {
         '--signer',
         str(options, 'signer') ?? process.env.TERMINAL_SIGNER ?? defaultSigner(signerModule),
         '--account',
-        str(options, 'account') ?? process.env.TERMINAL_ACCOUNT ?? 'dev1',
+        str(options, 'account') ?? process.env.TERMINAL_ACCOUNT ?? '',
         '--json',
       ];
       if (signerModule) args.push('--signer-module', signerModule);
@@ -609,7 +609,7 @@ export function createWebDappAdapter(factoryOptions = {}) {
           appPort: webDappAppPort(),
           cdpPort: webDappCdpPort(),
           signer: process.env.TERMINAL_SIGNER || defaultSigner(signerModule),
-          account: process.env.TERMINAL_ACCOUNT || 'dev1',
+          account: process.env.TERMINAL_ACCOUNT || '',
           probeBrowser: resolveBrowser,
         });
         return report.checks.map((item) => ({

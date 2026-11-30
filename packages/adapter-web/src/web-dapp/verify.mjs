@@ -45,7 +45,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     ),
     cdpPort: num(value('--cdp-port') ?? process.env.RECIPE_CDP_PORT ?? process.env.CDP_PORT),
     signer: value('--signer') ?? process.env.TERMINAL_SIGNER ?? defaultSigner(signerModule),
-    account: value('--account') ?? process.env.TERMINAL_ACCOUNT ?? 'dev1',
+    account: value('--account') ?? process.env.TERMINAL_ACCOUNT ?? '',
     probeBrowser: resolveBrowser,
   });
   if (argv.includes('--json')) {

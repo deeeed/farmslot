@@ -539,7 +539,12 @@ export async function launchWebDappBrowser(
   const { fixture } = await loadWalletFixture(target, env);
   // --account is an account name or address; the browser runs under its name.
   // Without one, keep the browser's current account (else the fixture's first).
-  const current = args['fresh-profile'] ? undefined : readStateFile(stateFile)?.account?.name;
+  // Only a live browser's record names the current account; a stale record does not.
+  const recorded = args['fresh-profile'] ? null : readStateFile(stateFile);
+  const current =
+    recorded && ownsProcess('browser', recorded.browserPid, runtime)
+      ? recorded.account?.name
+      : undefined;
   const selected = walletAccount(fixture, args.account || current, target, env);
   const account = {
     name: selected.name,

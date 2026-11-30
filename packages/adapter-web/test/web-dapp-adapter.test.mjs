@@ -278,6 +278,11 @@ describe('web-dapp launch helpers', () => {
         'fresh-profile': true,
       },
     );
+    // No account named: the launch picks the current or first fixture account, never dev1.
+    assert.equal(
+      parseLaunchArgs(['--target', '/t', '--cdp-port', '9541', '--app-port', '9341']).account,
+      '',
+    );
     assert.throws(() => parseLaunchArgs(['--target', '/t']), /--cdp-port/);
   });
 

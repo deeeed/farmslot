@@ -45,6 +45,18 @@ test('captures a full native surface without stopping at a premature virtualized
       },
       async pan(options: Record<string, unknown>) {
         if (failTopSwipe) throw new Error('reset to top failed');
+        // A slow, single-axis drag in this session keeps the stitched captures free of momentum.
+        if (
+          options.durationMs !== 250 ||
+          options.dx !== 0 ||
+          typeof options.session !== 'string' ||
+          typeof options.x !== 'number' ||
+          typeof options.y !== 'number'
+        ) {
+          throw new Error(
+            `capture pan lost its timing, session or origin: ${JSON.stringify(options)}`,
+          );
+        }
         const dy = options.dy as number;
         if (dy > 0) position = Math.max(0, position - 10);
         if (dy < 0) {
