@@ -131,7 +131,7 @@ test('recipe CLI validate rejects redacted parameter names before execution and 
           extra: {
             type: 'object',
             additionalProperties: true,
-            default: { nested_token: 'value' },
+            default: { 'ws://alice:top-secret@127.0.0.1:7801/api_key': 'value' },
           },
         },
       },
@@ -149,9 +149,13 @@ test('recipe CLI validate rejects redacted parameter names before execution and 
     deferRuntimeParams: true,
   });
   assert.equal(badDefaultResult.status, 'invalid');
-  const redactedValuePaths = badDefaultResult.findings
-    .filter((finding) => finding.code === 'recipe.redacted_param_value')
-    .map((finding) => finding.path)
-    .sort();
-  assert.deepEqual(redactedValuePaths, ['params.api_key_index', 'params.extra.nested_token']);
+  const redactedFindings = badDefaultResult.findings.filter(
+    (finding) => finding.code === 'recipe.redacted_param_value',
+  );
+  const redactedValuePaths = redactedFindings.map((finding) => finding.path).sort();
+  assert.deepEqual(redactedValuePaths, ['params.api_key_index', 'params.extra.<redacted-key>']);
+  for (const finding of redactedFindings) {
+    assert(!finding.path.includes('top-secret'));
+    assert(!finding.message.includes('top-secret'));
+  }
 });

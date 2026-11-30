@@ -219,12 +219,15 @@ export function assertWrongUrlRefusalSnapshot(screen, { expectedWrongUrl, token 
     secretNode,
     'Expected companion-native-profile-secret to be observable in UI snapshot during wrong-URL refusal proof.',
   );
-  assert.equal(
-    typeof secretNode.value,
-    'string',
-    'Expected companion-native-profile-secret to expose an observable string value during wrong-URL refusal proof.',
+  // On iOS Simulator, agent-device snapshotValueText omits `value` when a native text/secure field
+  // is empty. Accept omitted/null or a string value, and reject non-string types or populated tokens.
+  assert.ok(
+    secretNode.value === undefined ||
+      secretNode.value === null ||
+      typeof secretNode.value === 'string',
+    'Expected companion-native-profile-secret value to be omitted or a string during wrong-URL refusal proof.',
   );
-  const secretValue = secretNode.value.trim();
+  const secretValue = typeof secretNode.value === 'string' ? secretNode.value.trim() : '';
   assert.equal(
     secretValue.includes(token),
     false,
@@ -880,8 +883,14 @@ async function runPhase(phase) {
       ') {',
       '  try {',
       "    const savedRaw = asyncStorage ? await asyncStorage.getItem('@farmslot:gatewayProfiles') : null;",
+      "    const savedActiveId = asyncStorage ? await asyncStorage.getItem('@farmslot:activeGatewayProfileId') : null;",
+      "    const savedGatewayUrl = asyncStorage ? await asyncStorage.getItem('@farmslot:gatewayUrl') : null;",
       '    const savedProfiles = typeof savedRaw === "string" ? JSON.parse(savedRaw) : [];',
-      '    profilePersisted = Array.isArray(savedProfiles) && savedProfiles.some((p) => p?.id === activeProfileId);',
+      '    profilePersisted =',
+      '      Array.isArray(savedProfiles) &&',
+      '      savedProfiles.some((p) => p?.id === activeProfileId && sanitizeOrigin(p?.url) === expectedOrigin) &&',
+      '      savedActiveId === activeProfileId &&',
+      '      sanitizeOrigin(savedGatewayUrl) === expectedOrigin;',
       "    const res = await client.request('backlog.list', {}, 5000);",
       '    fixtureItemFound = Array.isArray(res?.items) && res.items.some((item) => item?.id === expectedSeededId);',
       '  } catch (err) {',

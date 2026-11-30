@@ -74,6 +74,29 @@ export function redactRecipeParams(
   return { params: visit(params, schema, '') as Record<string, unknown>, redactedPaths };
 }
 
+function sanitizeRedactedPointer(pointer: string, schema: unknown): string {
+  const segments = pointer.split('/').filter(Boolean);
+  let current: unknown = schema;
+  const safeSegments: string[] = [];
+  for (const segment of segments) {
+    if (
+      isRecord(current) &&
+      isRecord(current.properties) &&
+      Object.hasOwn(current.properties, segment)
+    ) {
+      safeSegments.push(segment);
+      current = current.properties[segment];
+    } else if (isRecord(current) && 'items' in current && /^\d+$/u.test(segment)) {
+      safeSegments.push(segment);
+      current = current.items;
+    } else {
+      safeSegments.push('<redacted-key>');
+      current = undefined;
+    }
+  }
+  return safeSegments.length > 0 ? `/${safeSegments.join('/')}` : '/';
+}
+
 /**
  * Authoring/preflight guard for root recipe inputs: flags effective parameter values that
  * `redactRecipeParams` would redact into `recipe-invocation.json` and fail artifact validation.
@@ -83,12 +106,16 @@ export function validateRecipeRedactedParamValues(
   schema: unknown,
 ): RecipeValidationFinding[] {
   const { redactedPaths } = redactRecipeParams(params, schema);
-  return redactedPaths.map((pointer) => ({
-    severity: 'error',
-    code: 'recipe.redacted_param_value',
-    path: `params${pointer.replaceAll('/', '.')}`,
-    message: `Effective parameter at ${pointer} would be redacted in recipe-invocation.json and fail artifact validation (recipe.invalid_invocation). Pass a non-secret fixture reference (for example, fixture_path) and read the secret at execution time.`,
-  }));
+  return redactedPaths.map((pointer) => {
+    const safePointer = sanitizeRedactedPointer(pointer, schema);
+    const safePath = safePointer === '/' ? 'params' : `params${safePointer.replaceAll('/', '.')}`;
+    return {
+      severity: 'error',
+      code: 'recipe.redacted_param_value',
+      path: safePath,
+      message: `Effective parameter at ${safePointer} would be redacted in recipe-invocation.json and fail artifact validation (recipe.invalid_invocation). Pass a non-secret fixture reference (for example, fixture_path) and read the secret at execution time.`,
+    };
+  });
 }
 
 export function createRecipeInvocation(

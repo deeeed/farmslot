@@ -319,18 +319,29 @@ test('assertWrongUrlRefusalSnapshot requires observable wrong URL and observable
       ),
     /companion-native-profile-secret to be observable/,
   );
+  assert.doesNotThrow(() =>
+    assertWrongUrlRefusalSnapshot(
+      {
+        nodes: [
+          { identifier: 'companion-native-profile-url', value: 'ws://127.0.0.1:1' },
+          { identifier: 'companion-native-profile-secret' },
+        ],
+      },
+      { expectedWrongUrl: 'ws://127.0.0.1:1', token: 'fs_fixture_secret' },
+    ),
+  );
   assert.throws(
     () =>
       assertWrongUrlRefusalSnapshot(
         {
           nodes: [
             { identifier: 'companion-native-profile-url', value: 'ws://127.0.0.1:1' },
-            { identifier: 'companion-native-profile-secret' },
+            { identifier: 'companion-native-profile-secret', value: 123 },
           ],
         },
         { expectedWrongUrl: 'ws://127.0.0.1:1', token: 'fs_fixture_secret' },
       ),
-    /observable string value/,
+    /value to be omitted or a string/,
   );
   assert.throws(
     () =>
