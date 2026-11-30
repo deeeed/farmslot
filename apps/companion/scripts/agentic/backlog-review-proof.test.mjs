@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   assertExpectedGatewayUrlField,
+  assertWrongUrlRefusalSnapshot,
   extractSimulatorUdidFromUri,
   isFreshConnectedSnapshot,
   isLoopbackMetroOrigin,
@@ -297,7 +298,56 @@ test('isRecoverableCdpError retries only known transient CDP errors and surfaces
   );
 });
 
-test('isFreshConnectedSnapshot requires a newer connectionGeneration and fixture RPC proof', () => {
+test('assertWrongUrlRefusalSnapshot requires observable wrong URL and observable empty secret field', () => {
+  const validScreen = {
+    nodes: [
+      { identifier: 'companion-native-profile-url', value: 'ws://127.0.0.1:1' },
+      { identifier: 'companion-native-profile-secret', value: '', placeholder: 'Token' },
+    ],
+  };
+  assert.doesNotThrow(() =>
+    assertWrongUrlRefusalSnapshot(validScreen, {
+      expectedWrongUrl: 'ws://127.0.0.1:1',
+      token: 'fs_fixture_secret',
+    }),
+  );
+  assert.throws(
+    () =>
+      assertWrongUrlRefusalSnapshot(
+        { nodes: [{ identifier: 'companion-native-profile-url', value: 'ws://127.0.0.1:1' }] },
+        { expectedWrongUrl: 'ws://127.0.0.1:1', token: 'fs_fixture_secret' },
+      ),
+    /companion-native-profile-secret to be observable/,
+  );
+  assert.throws(
+    () =>
+      assertWrongUrlRefusalSnapshot(
+        {
+          nodes: [
+            { identifier: 'companion-native-profile-url', value: 'ws://127.0.0.1:1' },
+            { identifier: 'companion-native-profile-secret' },
+          ],
+        },
+        { expectedWrongUrl: 'ws://127.0.0.1:1', token: 'fs_fixture_secret' },
+      ),
+    /observable string value/,
+  );
+  assert.throws(
+    () =>
+      assertWrongUrlRefusalSnapshot(
+        {
+          nodes: [
+            { identifier: 'companion-native-profile-url', value: 'ws://127.0.0.1:1' },
+            { identifier: 'companion-native-profile-secret', value: 'fs_fixture_secret' },
+          ],
+        },
+        { expectedWrongUrl: 'ws://127.0.0.1:1', token: 'fs_fixture_secret' },
+      ),
+    /must not receive the fixture token/,
+  );
+});
+
+test('isFreshConnectedSnapshot requires a newly created persisted profile, newer generation, and fixture RPC proof', () => {
   const base = {
     status: 'connected',
     connectionState: 'connected',
@@ -305,14 +355,21 @@ test('isFreshConnectedSnapshot requires a newer connectionGeneration and fixture
     gatewayOrigin: 'ws://127.0.0.1:18791',
     clientGatewayOrigin: 'ws://127.0.0.1:18791',
     activeProfileId: 'profile-new',
+    profilePersisted: true,
     fixtureItemFound: true,
   };
   const expectation = {
     expectedOrigin: 'ws://127.0.0.1:18791',
     priorProfileId: 'profile-old',
+    priorProfileIds: ['profile-old', 'profile-existing-fixture'],
     priorConnectionGeneration: 1,
   };
   assert.equal(isFreshConnectedSnapshot(base, expectation), true);
+  assert.equal(
+    isFreshConnectedSnapshot({ ...base, activeProfileId: 'profile-existing-fixture' }, expectation),
+    false,
+  );
+  assert.equal(isFreshConnectedSnapshot({ ...base, profilePersisted: false }, expectation), false);
   assert.equal(isFreshConnectedSnapshot({ ...base, connectionGeneration: 1 }, expectation), false);
   assert.equal(isFreshConnectedSnapshot({ ...base, fixtureItemFound: false }, expectation), false);
   assert.equal(

@@ -20,10 +20,16 @@ export function isRedactedRecipeParamKey(key: string, propertySchema?: unknown):
   if (!RECIPE_REDACTED_PARAM_KEY_PATTERN.test(key)) return false;
   if (!RECIPE_PUBLIC_PARAM_KEY_PATTERN.test(key)) return true;
   if (!isRecord(propertySchema) || propertySchema.type !== 'integer') return true;
+  const min =
+    typeof propertySchema.minimum === 'number' && Number.isFinite(propertySchema.minimum)
+      ? propertySchema.minimum
+      : 0;
+  const lowerBound = Math.max(0, Math.ceil(min));
+  if (lowerBound > Number.MAX_SAFE_INTEGER) return true;
   if (
     Array.isArray(propertySchema.enum) &&
     !propertySchema.enum.some(
-      (entry) => typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0,
+      (entry) => typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= lowerBound,
     )
   ) {
     return true;

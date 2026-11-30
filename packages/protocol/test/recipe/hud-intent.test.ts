@@ -334,4 +334,37 @@ test('authoring lint rejects redacted parameter names while allowing fixture ref
     validateRecipeDocument(validIndexEnum, { lintIntent: true, lintRedactedParams: true }).status,
     'valid',
   );
+
+  const aboveSafeIntMinimum = {
+    ...recipe('Verify key index minimum above safe int'),
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['api_key_index'],
+      properties: {
+        api_key_index: { type: 'integer', minimum: Number.MAX_SAFE_INTEGER + 2 },
+      },
+    },
+  };
+  assert.equal(
+    validateRecipeDocument(aboveSafeIntMinimum, { lintIntent: true, lintRedactedParams: true })
+      .status,
+    'invalid',
+  );
+
+  const enumBelowMinimum = {
+    ...recipe('Verify key index enum below minimum'),
+    paramsSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['api_key_index'],
+      properties: {
+        api_key_index: { type: 'integer', minimum: 2, enum: [0, 1] },
+      },
+    },
+  };
+  assert.equal(
+    validateRecipeDocument(enumBelowMinimum, { lintIntent: true, lintRedactedParams: true }).status,
+    'invalid',
+  );
 });

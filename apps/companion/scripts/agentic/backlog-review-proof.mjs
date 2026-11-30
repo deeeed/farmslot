@@ -202,15 +202,53 @@ export function isRecoverableCdpError(error) {
   );
 }
 
+export function assertWrongUrlRefusalSnapshot(screen, { expectedWrongUrl, token }) {
+  const nodes = Array.isArray(screen?.nodes) ? screen.nodes : [];
+  const urlNode = nodes.find((node) => node?.identifier === 'companion-native-profile-url');
+  assert(
+    urlNode,
+    'Expected companion-native-profile-url to be observable in UI snapshot during wrong-URL refusal proof.',
+  );
+  const actualWrongUrl = String(urlNode.value ?? urlNode.label ?? '').trim();
+  assert.ok(
+    actualWrongUrl === expectedWrongUrl,
+    `Expected mismatched URL field ${expectedWrongUrl} to be observable (observed origin: ${sanitizeGatewayOrigin(actualWrongUrl) ?? '<empty>'}).`,
+  );
+  const secretNode = nodes.find((node) => node?.identifier === 'companion-native-profile-secret');
+  assert(
+    secretNode,
+    'Expected companion-native-profile-secret to be observable in UI snapshot during wrong-URL refusal proof.',
+  );
+  assert.equal(
+    typeof secretNode.value,
+    'string',
+    'Expected companion-native-profile-secret to expose an observable string value during wrong-URL refusal proof.',
+  );
+  const secretValue = secretNode.value.trim();
+  assert.equal(
+    secretValue.includes(token),
+    false,
+    'Credential field must not receive the fixture token on a URL mismatch.',
+  );
+  assert.ok(
+    secretValue === '' ||
+      (typeof secretNode.placeholder === 'string' && secretValue === secretNode.placeholder.trim()),
+    'Credential field must remain empty after a URL mismatch refusal.',
+  );
+}
+
 export function isFreshConnectedSnapshot(
   snapshot,
-  { expectedOrigin, priorProfileId, priorConnectionGeneration },
+  { expectedOrigin, priorProfileId, priorProfileIds, priorConnectionGeneration },
 ) {
   if (!snapshot || typeof snapshot !== 'object') return false;
-  const profileChanged =
+  const knownPriorIds = Array.isArray(priorProfileIds) ? priorProfileIds : [];
+  const profileCreated =
     typeof snapshot.activeProfileId === 'string' &&
     snapshot.activeProfileId.length > 0 &&
-    snapshot.activeProfileId !== priorProfileId;
+    snapshot.activeProfileId !== priorProfileId &&
+    !knownPriorIds.includes(snapshot.activeProfileId) &&
+    snapshot.profilePersisted === true;
   const generationAdvanced =
     Number.isSafeInteger(snapshot.connectionGeneration) &&
     Number.isSafeInteger(priorConnectionGeneration) &&
@@ -220,7 +258,7 @@ export function isFreshConnectedSnapshot(
     snapshot.connectionState === 'connected' &&
     snapshot.gatewayOrigin === expectedOrigin &&
     snapshot.clientGatewayOrigin === expectedOrigin &&
-    profileChanged &&
+    profileCreated &&
     generationAdvanced &&
     snapshot.fixtureItemFound === true
   );
@@ -528,19 +566,7 @@ async function runPhase(phase) {
       ...(platform === 'ios' && resolvedUdid ? { udid: resolvedUdid } : {}),
     };
     const screen = await device.capture.snapshot({ ...selection, raw: true, depth: 40 });
-    const secretNode = screen.nodes?.find(
-      (node) => node.identifier === 'companion-native-profile-secret',
-    );
-    const secretValue = String(secretNode?.value ?? '').trim();
-    assert.equal(
-      secretValue.includes(token),
-      false,
-      'Credential field must not receive the fixture token on a URL mismatch.',
-    );
-    assert.ok(
-      secretValue === '' || secretValue === String(secretNode?.placeholder ?? '').trim(),
-      'Credential field must remain empty after a URL mismatch refusal.',
-    );
+    assertWrongUrlRefusalSnapshot(screen, { expectedWrongUrl: 'ws://127.0.0.1:1', token });
     evidence('backlog-wrong-url-refused', { refused: true, secretFieldEmpty: true });
     console.log(JSON.stringify({ refused: true, secretFieldEmpty: true }));
   } else if (phase === 'fill-token') {
@@ -624,7 +650,8 @@ async function runPhase(phase) {
       'const containerUri = expoFs?.documentDirectory ?? expoFs?.cacheDirectory ?? fsLegacy?.documentDirectory ?? fsLegacy?.cacheDirectory ?? null;',
       'const udidMatch = typeof containerUri === "string" ? containerUri.match(/\\/CoreSimulator\\/Devices\\/([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})\\//i) : null;',
       'const simulatorUdid = udidMatch ? udidMatch[1].toUpperCase() : null;',
-      'return { initialized: Boolean(s && !s.initializing && client && connectionGeneration !== null), activeProfileId: typeof s?.activeProfileId === "string" ? s.activeProfileId : null, connectionGeneration, simulatorUdid };',
+      'const priorProfileIds = Array.isArray(s?.profiles) ? s.profiles.map((p) => p?.id).filter((id) => typeof id === "string") : null;',
+      'return { initialized: Boolean(s && !s.initializing && client && connectionGeneration !== null && Array.isArray(priorProfileIds)), activeProfileId: typeof s?.activeProfileId === "string" ? s.activeProfileId : null, priorProfileIds, connectionGeneration, simulatorUdid };',
     ].join('\n');
     const baselineDeadline = Date.now() + 15_000;
     let baselineSnapshot = null;
@@ -740,10 +767,14 @@ async function runPhase(phase) {
       typeof baselineSnapshot.activeProfileId === 'string'
         ? baselineSnapshot.activeProfileId
         : null;
+    const priorProfileIds = Array.isArray(baselineSnapshot.priorProfileIds)
+      ? baselineSnapshot.priorProfileIds.filter((id) => typeof id === 'string')
+      : [];
     const priorConnectionGeneration = baselineSnapshot.connectionGeneration;
     writeJson(path.join(proofDir, 'connect-baseline.json'), {
       initialized: true,
       priorProfileId,
+      priorProfileIds,
       priorConnectionGeneration,
       cdpTargetId,
       expectedSimulatorUdid,
@@ -761,7 +792,11 @@ async function runPhase(phase) {
     const urlNode = screen.nodes?.find(
       (node) => node.identifier === 'companion-native-profile-url',
     );
-    const actualUrl = String(urlNode?.value ?? urlNode?.label ?? '').trim();
+    assert(
+      urlNode,
+      'Expected companion-native-profile-url to be observable in UI snapshot before filling token.',
+    );
+    const actualUrl = String(urlNode.value ?? urlNode.label ?? '').trim();
     assertExpectedGatewayUrlField(actualUrl, expectedUrl);
     await device.interactions.fill({
       ...selection,
@@ -802,11 +837,16 @@ async function runPhase(phase) {
       Number.isSafeInteger(baseline.priorConnectionGeneration),
       'Connection baseline is missing priorConnectionGeneration; refusing stale connection verification.',
     );
+    assert(
+      Array.isArray(baseline.priorProfileIds),
+      'Connection baseline is missing priorProfileIds; refusing verification without prior profile list.',
+    );
     const expectedOrigin = normalizeGatewayOriginCompat(`ws://127.0.0.1:${state.port}`);
     const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
     const expr = [
       'const modules = Array.from(__r.getModules().values());',
       "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
+      "const asyncStorage = modules.find((m) => m.verboseName?.includes('@react-native-async-storage/async-storage'))?.publicModule?.exports?.default;",
       'const s = store?.getState();',
       'const client = s?.client ?? null;',
       `const sanitizeOrigin = ${normalizeGatewayOriginCompat.toString()};`,
@@ -817,11 +857,14 @@ async function runPhase(phase) {
       'const gatewayOrigin = sanitizeOrigin(s?.gatewayUrl ?? null);',
       'const clientGatewayOrigin = sanitizeOrigin(client?.gatewayUrl ?? null);',
       'let fixtureItemFound = false;',
+      'let profilePersisted = false;',
       'let rpcError = null;',
       `const expectedOrigin = ${JSON.stringify(expectedOrigin)};`,
       `const priorProfileId = ${JSON.stringify(baseline.priorProfileId)};`,
+      `const priorProfileIds = ${JSON.stringify(baseline.priorProfileIds)};`,
       `const priorGeneration = ${JSON.stringify(baseline.priorConnectionGeneration)};`,
       `const expectedSeededId = ${JSON.stringify(seededId)};`,
+      'const inStoreProfiles = Array.isArray(s?.profiles) && s.profiles.some((p) => p?.id === activeProfileId);',
       'if (',
       "  status === 'connected' &&",
       "  connectionState === 'connected' &&",
@@ -829,18 +872,23 @@ async function runPhase(phase) {
       '  clientGatewayOrigin === expectedOrigin &&',
       '  activeProfileId &&',
       '  activeProfileId !== priorProfileId &&',
+      '  !priorProfileIds.includes(activeProfileId) &&',
+      '  inStoreProfiles &&',
       '  connectionGeneration !== null &&',
       '  connectionGeneration > priorGeneration &&',
       "  typeof client?.request === 'function'",
       ') {',
       '  try {',
+      "    const savedRaw = asyncStorage ? await asyncStorage.getItem('@farmslot:gatewayProfiles') : null;",
+      '    const savedProfiles = typeof savedRaw === "string" ? JSON.parse(savedRaw) : [];',
+      '    profilePersisted = Array.isArray(savedProfiles) && savedProfiles.some((p) => p?.id === activeProfileId);',
       "    const res = await client.request('backlog.list', {}, 5000);",
       '    fixtureItemFound = Array.isArray(res?.items) && res.items.some((item) => item?.id === expectedSeededId);',
       '  } catch (err) {',
       '    rpcError = String(err?.message ?? err);',
       '  }',
       '}',
-      'return { status, connectionState, connectionGeneration, gatewayOrigin, clientGatewayOrigin, activeProfileId, fixtureItemFound, rpcError };',
+      'return { status, connectionState, connectionGeneration, gatewayOrigin, clientGatewayOrigin, activeProfileId, profilePersisted, fixtureItemFound, rpcError };',
     ].join('\n');
     const deadline = Date.now() + 30_000;
     let lastSnapshot = null;
@@ -862,10 +910,11 @@ async function runPhase(phase) {
           status: parsed?.status ?? null,
           connectionState: parsed?.connectionState ?? null,
           connectionGeneration: parsed?.connectionGeneration ?? null,
-          gatewayOrigin: sanitizeGatewayOrigin(parsed?.gatewayOrigin ?? null),
-          clientGatewayOrigin: sanitizeGatewayOrigin(parsed?.clientGatewayOrigin ?? null),
+          gatewayOrigin: normalizeGatewayOriginCompat(parsed?.gatewayOrigin ?? null),
+          clientGatewayOrigin: normalizeGatewayOriginCompat(parsed?.clientGatewayOrigin ?? null),
           activeProfileId:
             typeof parsed?.activeProfileId === 'string' ? parsed.activeProfileId : null,
+          profilePersisted: parsed?.profilePersisted === true,
           fixtureItemFound: parsed?.fixtureItemFound === true,
           ...(parsed?.rpcError
             ? { rpcError: sanitizeDiagnosticText(String(parsed.rpcError)) }
@@ -875,6 +924,7 @@ async function runPhase(phase) {
           isFreshConnectedSnapshot(lastSnapshot, {
             expectedOrigin,
             priorProfileId: baseline.priorProfileId,
+            priorProfileIds: baseline.priorProfileIds,
             priorConnectionGeneration: baseline.priorConnectionGeneration,
           })
         ) {
