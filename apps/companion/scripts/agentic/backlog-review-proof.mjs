@@ -141,6 +141,9 @@ if (phase === 'setup') {
   // Start from a fresh app process so screens from an earlier step or attempt (an open manual
   // form, a still-mounted create sheet sharing test ids) cannot receive the next step's input.
   // The recipe waits for the tab bar before deep-linking. Relaunching reuses the installed dev client.
+  if (phase === 'relaunch-connect') {
+    fs.rmSync(path.join(proofDir, 'connect-baseline.json'), { force: true });
+  }
   assert(process.env.IOS_SIMULATOR, 'Set IOS_SIMULATOR to the leased simulator');
   const bundleId = process.env.BUNDLE_ID ?? 'net.siteed.farmslot.development';
   execFileSync('xcrun', ['simctl', 'terminate', process.env.IOS_SIMULATOR, bundleId]);
@@ -195,35 +198,64 @@ if (phase === 'setup') {
     'const modules = Array.from(__r.getModules().values());',
     "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
     'const s = store?.getState();',
-    'return { activeProfileId: s?.activeProfileId ?? null, gatewayUrl: s?.gatewayUrl ?? null };',
+    'return { initialized: Boolean(s && !s.initializing), activeProfileId: s?.activeProfileId ?? null, gatewayUrl: s?.gatewayUrl ?? null };',
   ].join('\n');
-  let priorProfileId = null;
-  try {
-    const rawBaseline = execFileSync(process.execPath, [cdpEval, baselineExpr], {
-      cwd: path.join(root, 'apps/companion'),
-      encoding: 'utf8',
-      timeout: 10_000,
-    }).trim();
-    const parsedBaseline = JSON.parse(rawBaseline);
-    priorProfileId =
-      typeof parsedBaseline?.activeProfileId === 'string' ? parsedBaseline.activeProfileId : null;
-  } catch {
-    priorProfileId = null;
+  const baselineDeadline = Date.now() + 15_000;
+  let baselineSnapshot = null;
+  while (Date.now() < baselineDeadline) {
+    const remainingMs = baselineDeadline - Date.now();
+    if (remainingMs <= 0) break;
+    try {
+      const rawBaseline = execFileSync(process.execPath, [cdpEval, baselineExpr], {
+        cwd: path.join(root, 'apps/companion'),
+        encoding: 'utf8',
+        timeout: Math.max(1000, remainingMs),
+      }).trim();
+      const parsedBaseline = JSON.parse(rawBaseline);
+      if (parsedBaseline?.initialized === true) {
+        baselineSnapshot = parsedBaseline;
+        break;
+      }
+    } catch {
+      // Wait for Metro inspector and connection store initialization to finish.
+    }
+    const sleepMs = Math.min(500, Math.max(0, baselineDeadline - Date.now()));
+    if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
   }
+  assert(
+    baselineSnapshot?.initialized === true,
+    'Could not read initialized Companion connection baseline before filling token; refusing to proceed.',
+  );
+  const priorProfileId =
+    typeof baselineSnapshot.activeProfileId === 'string' ? baselineSnapshot.activeProfileId : null;
   writeJson(path.join(proofDir, 'connect-baseline.json'), {
+    initialized: true,
     priorProfileId,
     expectedPort: state.port,
+    capturedAt: new Date().toISOString(),
   });
   const resolvedUdid =
     matching[0].device?.ios?.udid ??
     (/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/iu.test(deviceId)
       ? deviceId
       : undefined);
-  await device.interactions.fill({
+  const selection = {
     session: matching[0].name,
     platform,
     target: 'mobile',
     ...(platform === 'ios' && resolvedUdid ? { udid: resolvedUdid } : {}),
+  };
+  const expectedUrl = `ws://127.0.0.1:${state.port}`;
+  const screen = await device.capture.snapshot({ ...selection, raw: true, depth: 40 });
+  const urlNode = screen.nodes?.find((node) => node.identifier === 'companion-native-profile-url');
+  const actualUrl = String(urlNode?.value ?? urlNode?.label ?? '').trim();
+  assert.equal(
+    actualUrl,
+    expectedUrl,
+    `Refusing to fill fixture token: gateway URL field is ${JSON.stringify(actualUrl)}, expected ${JSON.stringify(expectedUrl)}.`,
+  );
+  await device.interactions.fill({
+    ...selection,
     selector: 'id="companion-native-profile-secret"',
     text: token,
     verify: false,
@@ -238,9 +270,21 @@ if (phase === 'setup') {
 } else if (phase === 'verify-connected') {
   const state = readState();
   const baselinePath = path.join(proofDir, 'connect-baseline.json');
-  const baseline = fs.existsSync(baselinePath)
-    ? JSON.parse(fs.readFileSync(baselinePath, 'utf8'))
-    : { priorProfileId: null };
+  assert(
+    fs.existsSync(baselinePath),
+    `Missing ${baselinePath}; fill-token must capture a fresh connection baseline before verify-connected.`,
+  );
+  const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
+  assert.equal(
+    baseline.initialized,
+    true,
+    'Connection baseline was not initialized before Save; refusing stale verification.',
+  );
+  assert.equal(
+    baseline.expectedPort,
+    state.port,
+    `Connection baseline port (${String(baseline.expectedPort)}) does not match fixture gateway port (${state.port}).`,
+  );
   const expectedOrigin = new URL(`ws://127.0.0.1:${state.port}`).origin;
   const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
   const expr = [
@@ -251,6 +295,7 @@ if (phase === 'setup') {
   ].join('\n');
   const deadline = Date.now() + 30_000;
   let lastSnapshot = null;
+  let connectedSnapshot = null;
   while (Date.now() < deadline) {
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) break;
@@ -275,15 +320,8 @@ if (phase === 'setup') {
         liveOrigin === expectedOrigin &&
         profileChanged
       ) {
-        evidence('backlog-connected', { ...lastSnapshot, priorProfileId: baseline.priorProfileId });
-        console.log(
-          JSON.stringify({
-            connected: true,
-            gatewayUrl: lastSnapshot.gatewayUrl,
-            activeProfileId: lastSnapshot.activeProfileId,
-          }),
-        );
-        process.exit(0);
+        connectedSnapshot = lastSnapshot;
+        break;
       }
     } catch {
       // Wait for Metro/app reconnection to settle.
@@ -291,8 +329,20 @@ if (phase === 'setup') {
     const sleepMs = Math.min(1000, Math.max(0, deadline - Date.now()));
     if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
   }
-  assert.fail(
+  assert(
+    connectedSnapshot,
     `Companion did not connect a newly saved profile to fixture gateway ${expectedOrigin} within 30s (priorProfileId=${String(baseline.priorProfileId)}, last=${JSON.stringify(lastSnapshot)})`,
+  );
+  evidence('backlog-connected', {
+    ...connectedSnapshot,
+    priorProfileId: baseline.priorProfileId,
+  });
+  console.log(
+    JSON.stringify({
+      connected: true,
+      gatewayUrl: connectedSnapshot.gatewayUrl,
+      activeProfileId: connectedSnapshot.activeProfileId,
+    }),
   );
 } else if (phase === 'open-create') {
   openUrl('/backlog/create');
