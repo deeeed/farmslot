@@ -1566,7 +1566,9 @@ test('desktop socket replacement after commit() succeeds preserves the committed
     principal: { id: 'owner', subjectKind: 'person', displayName: 'Owner', roles: [] },
   };
   fake.responseForRequest = (request) => {
-    if (request.method === 'auth.session.exchange') return { payload: grantPayload };
+    if (request.method === 'auth.session.exchange' || request.method === 'auth.session.refresh') {
+      return { payload: grantPayload };
+    }
     if (request.method === 'auth.session.revoke') {
       const sid = (request.params as { sessionId?: string } | undefined)?.sessionId;
       if (sid) revoked.push(sid);
@@ -1584,11 +1586,14 @@ test('desktop socket replacement after commit() succeeds preserves the committed
     gateway.disconnect();
   });
 
+  const reconnected = new Promise<void>((resolve) =>
+    client.onConnectionChange((state) => {
+      if (state === 'connected') resolve();
+    }),
+  );
   await client.signIn('desktop committed password');
   client.connect();
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await reconnected;
 
   assert.equal(
     savedPersonSessionId,
@@ -1600,6 +1605,116 @@ test('desktop socket replacement after commit() succeeds preserves the committed
     [],
     'a device session that already committed to Keychain must NOT be revoked on post-commit socket replacement',
   );
+  assert.equal(client.connectionState, 'connected');
+  assert.equal(client.personSession?.id, sessionId);
+  assert.equal(
+    fake.requests.some((request) => request.method === 'auth.session.refresh'),
+    true,
+    'replacement socket must authenticate with the newly committed session without restarting the app',
+  );
+});
+
+test('expired single-endpoint session cleanup persists immediately so subsequent password sign-in succeeds', async (t) => {
+  const fake = installFakeGateway(t);
+  const primaryUrl = 'ws://localhost:1234/ws';
+  const secondaryUrl = 'ws://127.0.0.1:5678/ws';
+  const expiredSessionId = '3'.repeat(32);
+  const newSessionId = '4'.repeat(32);
+  const storageKey = `farmslot.gateway.person-session:${JSON.stringify([primaryUrl])}`;
+  const now = Date.now();
+  fake.store.set(
+    storageKey,
+    JSON.stringify({
+      refreshToken: `fsr_${expiredSessionId}_${'r'.repeat(43)}`,
+      session: {
+        id: expiredSessionId,
+        principalId: 'owner',
+        principalGeneration: 0,
+        deviceName: 'Command Center browser',
+        deviceKind: 'command-center',
+        createdAt: new Date(now - 86_400_000).toISOString(),
+        lastRefreshedAt: new Date(now - 86_400_000).toISOString(),
+        refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+        revokedAt: null,
+      },
+    }),
+  );
+  const payload = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      code: 'Ab-_'.repeat(8),
+      gateways: [
+        { url: primaryUrl, label: 'Primary' },
+        { url: secondaryUrl, label: 'Secondary' },
+      ],
+    }),
+    'utf8',
+  ).toString('base64url');
+  globalThis.location.hash = `#doctor?connect=${payload}`;
+
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const freshGrant = {
+    accessToken: `fsa_${newSessionId}_${'a'.repeat(43)}`,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+    refreshToken: `fsr_${newSessionId}_${'r'.repeat(43)}`,
+    session: {
+      id: newSessionId,
+      principalId: 'owner',
+      principalGeneration: 0,
+      deviceName: 'Command Center browser',
+      deviceKind: 'command-center',
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+    },
+  };
+  fake.authPayload = {
+    ok: true,
+    authMode: 'token',
+    capabilities: {},
+    principal: { id: 'owner', subjectKind: 'person', displayName: 'Owner', roles: [] },
+  };
+  fake.responseForRequest = (request) => {
+    if (request.method === 'auth.session.refresh') {
+      fake.sockets.at(-1)!.failure(request.id, {
+        code: 'AUTH_SESSION_ENDED',
+        message: 'Device session expired.',
+      });
+      return undefined;
+    }
+    if (request.method === 'auth.session.exchange') {
+      return { payload: freshGrant };
+    }
+    return undefined;
+  };
+
+  const client = new GatewayClient();
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+
+  client.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(client.connectionState, 'auth_required');
+  assert.equal(
+    fake.store.get(storageKey),
+    'null',
+    'confirmed expired-session cleanup must persist null to storage immediately',
+  );
+
+  // Subsequent password sign-in must NOT restore the expired session and must exchange cleanly.
+  const connected = new Promise<void>((resolve) =>
+    client.onConnectionChange((state) => {
+      if (state === 'connected') resolve();
+    }),
+  );
+  await client.signIn('fresh recovery password');
+  client.connect();
+  await connected;
+  assert.equal(client.personSession?.id, newSessionId);
 });
 
 test('hosted pairing link failover stages the fallback exchange so failed verification saves nothing and revokes the grant', async (t) => {

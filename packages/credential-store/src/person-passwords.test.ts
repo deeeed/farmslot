@@ -211,3 +211,38 @@ test('issueCredential honors a pre-generated credential id and rejects duplicate
     /already reserved/,
   );
 });
+
+test('setPersonPassword fails closed when the target principal generation changed before commit', (t) => {
+  const f = fixture(t);
+  const original = f.writer.createPrincipal(
+    { type: 'person', displayName: 'Original User' },
+    [{ role: 'operator', scope: { kind: 'global' } }],
+    'shared-person',
+  );
+  assert.equal(original.generation ?? 0, 0);
+
+  // Admin retires the original account and reuses its ID for a replacement person (generation 1).
+  f.writer.retirePrincipals([original.id]);
+  const replacement = f.writer.createPrincipal(
+    { type: 'person', displayName: 'Replacement User' },
+    [{ role: 'operator', scope: { kind: 'global' } }],
+    original.id,
+    { reuseRetiredId: true },
+  );
+  assert.equal(replacement.generation, 1);
+
+  // Stale generation from before an interactive password prompt must be refused.
+  assert.throws(
+    () => f.writer.setPersonPassword(original.id, 'password for original', 0),
+    /changed identity/,
+  );
+  assert.equal(
+    f.runtime.snapshot().personPasswords?.some((entry) => entry.principalId === original.id) ??
+      false,
+    false,
+  );
+
+  // Matching the replacement account's current generation succeeds.
+  const record = f.writer.setPersonPassword(original.id, 'password for replacement', 1);
+  assert.equal(record.principalGeneration, 1);
+});

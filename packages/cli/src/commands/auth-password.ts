@@ -65,8 +65,15 @@ export function registerAuthPasswordCommand(auth: Command): void {
           });
           return;
         }
+        const targetPrincipal = runtime
+          .snapshot()
+          .principals.find((p) => p.id === principalId && p.subject.type === 'person');
+        if (!targetPrincipal) {
+          throw new Error(`Principal '${principalId}' does not exist or is not a person.`);
+        }
+        const expectedGeneration = targetPrincipal.generation ?? 0;
         const writer = new CredentialStoreWriter(runtime);
-        writer.setPersonPassword(principalId, await readNewPassword(opts));
+        writer.setPersonPassword(principalId, await readNewPassword(opts), expectedGeneration);
         report(output, { principalId, password: 'set', activated: false });
       } catch (error) {
         output.error(error instanceof Error ? error.message : String(error));

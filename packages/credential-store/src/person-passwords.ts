@@ -131,9 +131,18 @@ export function setPersonPassword(
   password: string,
   now: number,
   secret: StoredSecret = hashSecret(password),
+  expectedPrincipalGeneration?: number,
 ): PersonSessionMutation<PersonPasswordRecord> {
   assertPersonPassword(password);
   const principal = requiredPerson(store, principalId);
+  if (
+    expectedPrincipalGeneration !== undefined &&
+    (principal.generation ?? 0) !== expectedPrincipalGeneration
+  ) {
+    throw new CredentialStoreRefusalError(
+      `Principal '${principalId}' changed identity while setting its password. Run the command again for the current account.`,
+    );
+  }
   const record: PersonPasswordRecord = {
     principalId,
     principalGeneration: principal.generation ?? 0,

@@ -58,9 +58,11 @@ const [, , ...rest] = process.argv;
 let expr = rest.join(' ').trim();
 if (rest[0] === '--file') {
   expr = readFileSync(rest[1], 'utf8');
+} else if (rest[0] === '--stdin') {
+  expr = readFileSync(0, 'utf8');
 }
 if (!expr) {
-  console.error('Usage: node scripts/agentic/cdp-eval.mjs <expr>|--file <path>');
+  console.error('Usage: node scripts/agentic/cdp-eval.mjs <expr>|--file <path>|--stdin');
   process.exit(1);
 }
 

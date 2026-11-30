@@ -26,6 +26,7 @@ import {
   parseGatewaySignInMethods,
   parsePersonSessionToken,
   PersonSessionClient,
+  PersonSessionCommittedError,
   PersonSessionEndedError,
   readSignInSecret,
   signOutAccount,
@@ -457,8 +458,6 @@ export class GatewayClient {
           verifiedOnSocket = true;
           await this.personStorage.commit();
           committed = true;
-          if (socket !== this.ws || this.disposed)
-            throw new Error('Gateway connection changed during sign-in.');
           // Bind reconnects to the verified endpoint that issued this device session so
           // candidate rotation can never send its refresh token to an unverified URL.
           if (this.urls.length > 1 || this.urls[0] !== targetUrl) {
@@ -467,6 +466,8 @@ export class GatewayClient {
             this.url = targetUrl;
             this.persistConnection();
           }
+          if (socket !== this.ws || this.disposed)
+            throw new PersonSessionCommittedError('Gateway connection changed during sign-in.');
           replaceStoredGatewayAuthForHttp({});
           this.auth = { token: grant.accessToken };
           setGatewayMemoryAuth(this.auth, this.url, this.person);
@@ -539,9 +540,6 @@ export class GatewayClient {
     if (this.pairingCode) localStorage.removeItem(GATEWAY_SIGNED_OUT_STORAGE_KEY);
     this.personUrl = this.url;
     this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
-    if (this.explicitSignIn || this.pairingCode || this.pendingSignIn) {
-      this.personStorage.beginValidation();
-    }
     const retiredLegacyMultiUrl = retireLegacyMultiUrlPersonSession(this.urls);
     this.person = this.createPersonClient();
     // Desktop settings return a newly saved credential after sign-out.
@@ -683,7 +681,6 @@ export class GatewayClient {
     retireLegacyMultiUrlPersonSession(this.urls);
     this.personUrl = this.url;
     this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
-    this.personStorage.beginValidation();
     this.person = this.createPersonClient();
     this.rememberMe = rememberMe;
     this.auth = auth;
@@ -912,6 +909,16 @@ export class GatewayClient {
     }
   }
 
+  private async runStagedExchange<T>(operation: () => Promise<T>): Promise<T> {
+    this.personStorage.beginValidation();
+    try {
+      return await operation();
+    } catch (error) {
+      this.personStorage.discardPending();
+      throw error;
+    }
+  }
+
   private async authenticate(socket: WebSocket): Promise<void> {
     this.lastAuthPresentedProof = false;
     if (this.personUrl !== this.url) {
@@ -923,9 +930,6 @@ export class GatewayClient {
       clearGatewayMemoryAuth();
       this.personUrl = this.url;
       this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
-      if (this.explicitSignIn || this.pairingCode || this.pendingSignIn) {
-        this.personStorage.beginValidation();
-      }
       this.person = this.createPersonClient();
     }
     await this.person.restore();
@@ -938,12 +942,13 @@ export class GatewayClient {
     }
     if (this.pairingCode) {
       this.lastAuthPresentedProof = true;
-      this.personStorage.beginValidation();
-      await this.person.exchange({
-        code: this.pairingCode,
-        deviceName: 'Command Center browser',
-        deviceKind: 'command-center',
-      });
+      await this.runStagedExchange(() =>
+        this.person.exchange({
+          code: this.pairingCode!,
+          deviceName: 'Command Center browser',
+          deviceKind: 'command-center',
+        }),
+      );
       this.pairingCode = undefined;
       this.explicitSignIn = false;
       this.person.startRefresh((error) => this.failPersonRefresh(error));
@@ -965,11 +970,12 @@ export class GatewayClient {
         deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
         deviceKind: 'command-center' as const,
       };
-      this.personStorage.beginValidation();
-      await exchangeSignInSecret(
-        reading,
-        (secret) => this.person.exchange({ ...secret, ...device }),
-        this.url,
+      await this.runStagedExchange(() =>
+        exchangeSignInSecret(
+          reading,
+          (secret) => this.person.exchange({ ...secret, ...device }),
+          this.url,
+        ),
       );
       this.explicitSignIn = false;
       this.person.startRefresh((error) => this.failPersonRefresh(error));
@@ -998,12 +1004,13 @@ export class GatewayClient {
           'Use a person credential or pairing code to sign in.',
           'AUTH_PERSON_SESSION_REQUIRED',
         );
-      this.personStorage.beginValidation();
-      await this.person.exchange({
-        credential: this.auth.token,
-        deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
-        deviceKind: 'command-center',
-      });
+      await this.runStagedExchange(() =>
+        this.person.exchange({
+          credential: this.auth.token!,
+          deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
+          deviceKind: 'command-center',
+        }),
+      );
       this.explicitSignIn = false;
       this.person.startRefresh((error) => this.failPersonRefresh(error));
       return;
@@ -1344,9 +1351,6 @@ export class GatewayClient {
     clearGatewayMemoryAuth();
     this.personUrl = this.url;
     this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
-    if (this.explicitSignIn || this.pairingCode || this.pendingSignIn) {
-      this.personStorage.beginValidation();
-    }
     this.person = this.createPersonClient();
   }
 

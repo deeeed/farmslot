@@ -4,14 +4,38 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { assertTabGatewayUrlMatches, parseLoginArgs, resolveLoginCredential } from './cdp.mjs';
+import {
+  assertTabGatewayUrlMatches,
+  parseLoginArgs,
+  resolveLoginCredential,
+  resolveLoginGatewayUrl,
+  waitAcrossNavigation,
+} from './cdp.mjs';
 
-test('cdp login verifies the pinned tab gateway URL before entering any credential', () => {
+test('cdp login verifies the pinned tab gateway URL including routing queries before entering any credential', () => {
   assert.doesNotThrow(() =>
     assertTabGatewayUrlMatches('ws://127.0.0.1:7777/ws', 'ws://127.0.0.1:7777'),
   );
   assert.doesNotThrow(() =>
     assertTabGatewayUrlMatches('wss://gw.example/ws/', 'wss://gw.example/ws'),
+  );
+  assert.doesNotThrow(() =>
+    assertTabGatewayUrlMatches(
+      'ws://127.0.0.1:7777/?route=alpha',
+      'ws://127.0.0.1:7777/ws?route=alpha',
+    ),
+  );
+  assert.throws(
+    () =>
+      assertTabGatewayUrlMatches(
+        'wss://gw.example/ws?route=alpha',
+        'wss://gw.example/ws?route=beta',
+      ),
+    /pinned tab gateway URL .* does not match/,
+  );
+  assert.throws(
+    () => assertTabGatewayUrlMatches('wss://gw.example/ws?route=alpha', 'wss://gw.example/ws'),
+    /pinned tab gateway URL .* does not match/,
   );
   assert.throws(
     () => assertTabGatewayUrlMatches('ws://127.0.0.1:8888/ws', 'ws://127.0.0.1:7777/ws'),
@@ -29,6 +53,75 @@ test('cdp login verifies the pinned tab gateway URL before entering any credenti
     () => assertTabGatewayUrlMatches('not-a-url', 'ws://127.0.0.1:7777/ws'),
     /pinned tab gateway URL \(not-a-url\) does not match/,
   );
+});
+
+test('cdp password login honors FARMSLOT_GATEWAY_PROFILE and never falls back to localhost silently', async () => {
+  const passwordArgs = parseLoginArgs(['doctor', '--password-stdin']);
+
+  const resolvedFromProfile = await resolveLoginGatewayUrl(
+    passwordArgs,
+    { FARMSLOT_GATEWAY_PROFILE: 'remote-prod' },
+    async (requestedUrl, profileName) => {
+      assert.equal(requestedUrl, undefined);
+      assert.equal(profileName, 'remote-prod');
+      return 'wss://prod.example/ws';
+    },
+  );
+  assert.equal(resolvedFromProfile, 'wss://prod.example/ws');
+
+  const resolvedFromEnv = await resolveLoginGatewayUrl(passwordArgs, {
+    FARMSLOT_GATEWAY: 'wss://explicit.example/ws',
+  });
+  assert.equal(resolvedFromEnv, 'wss://explicit.example/ws');
+
+  await assert.rejects(
+    () => resolveLoginGatewayUrl(passwordArgs, {}),
+    /requires FARMSLOT_GATEWAY or FARMSLOT_GATEWAY_PROFILE/,
+  );
+});
+
+test('cdp waitAcrossNavigation retries across context-destroyed reload errors and stops immediately on non-transient errors', async () => {
+  let attempts = 0;
+  let clock = 0;
+  const result = await waitAcrossNavigation(
+    async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('Execution context was destroyed.');
+      if (attempts === 2) throw new Error('Cannot find context with specified id');
+      if (attempts === 3) return false;
+      return { status: 'needs_auth' };
+    },
+    {
+      timeoutMs: 2_000,
+      intervalMs: 100,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    },
+  );
+  assert.equal(attempts, 4);
+  assert.deepEqual(result, { status: 'needs_auth' });
+
+  // Non-transient errors (e.g. URL mismatch) must fail immediately without retrying.
+  let mismatchAttempts = 0;
+  await assert.rejects(
+    () =>
+      waitAcrossNavigation(
+        async () => {
+          mismatchAttempts += 1;
+          throw new Error('pinned tab gateway URL does not match');
+        },
+        {
+          timeoutMs: 2_000,
+          intervalMs: 100,
+          now: () => 0,
+          sleep: async () => {},
+        },
+      ),
+    /pinned tab gateway URL does not match/,
+  );
+  assert.equal(mismatchAttempts, 1);
 });
 
 test('cdp login parses --username with --password-stdin and --password-file while refusing raw argv passwords', () => {

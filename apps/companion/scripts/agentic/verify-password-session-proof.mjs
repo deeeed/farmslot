@@ -62,11 +62,21 @@ export function assertPasswordSessionIdentity(snapshot, expectedPort, expectedPr
   if (snapshot.activeOnGateway !== true) {
     throw new Error(`Session ${snapshot.sessionId} was not confirmed active on the gateway.`);
   }
+  if (snapshot.passwordPersisted !== false) {
+    throw new Error('Raw fixture password was persisted in Companion storage.');
+  }
+  if (snapshot.storageRedactionVerified !== true) {
+    throw new Error(
+      'Companion storage redaction check did not confirm person-session-only persistence without raw password.',
+    );
+  }
   return {
     gatewayUrl: normalizeLoopbackUrl(snapshot.gatewayUrl),
     principalId: snapshot.principalId,
     sessionId: snapshot.sessionId,
     activeOnGateway: true,
+    passwordPersisted: false,
+    storageRedactionVerified: true,
   };
 }
 
@@ -136,11 +146,20 @@ export async function waitForPasswordSessionSnapshot(readSnapshot, verifySnapsho
   }
 }
 
-function readProbeSnapshot(probeFile) {
+function readProbeSnapshot(probeFile, expectedPassword) {
   const scriptDir = dirname(fileURLToPath(import.meta.url));
+  const probePath = resolve(scriptDir, 'probes', probeFile);
+  if (typeof expectedPassword === 'string') {
+    const probeSource = `const __EXPECTED_PASSWORD__ = ${JSON.stringify(expectedPassword)};\n${readFileSync(probePath, 'utf8')}`;
+    const stdout = execFileSync(process.execPath, [resolve(scriptDir, 'cdp-eval.mjs'), '--stdin'], {
+      encoding: 'utf8',
+      input: probeSource,
+    }).trim();
+    return JSON.parse(stdout);
+  }
   const stdout = execFileSync(
     process.execPath,
-    [resolve(scriptDir, 'cdp-eval.mjs'), '--file', resolve(scriptDir, 'probes', probeFile)],
+    [resolve(scriptDir, 'cdp-eval.mjs'), '--file', probePath],
     { encoding: 'utf8' },
   ).trim();
   return JSON.parse(stdout);
@@ -223,9 +242,9 @@ if (isMain) {
     const filled = await fillSecretFromFixture(args.fixturePath, args.testId);
     console.log(JSON.stringify(filled));
   } else {
-    const expectedPrincipal =
-      args.principal ??
-      (args.fixturePath ? readPasswordFixture(args.fixturePath).principalId : undefined);
+    const fixture = args.fixturePath ? readPasswordFixture(args.fixturePath) : null;
+    const expectedPrincipal = args.principal ?? fixture?.principalId;
+    const expectedPassword = fixture?.password;
     if (args.mode === 'capture') {
       const prior = existsSync(args.statePath)
         ? JSON.parse(readFileSync(args.statePath, 'utf8'))
@@ -235,7 +254,7 @@ if (isMain) {
           ? prior.priorSessionId
           : null;
       const captured = await waitForPasswordSessionSnapshot(
-        () => readProbeSnapshot('password-session-identity.js'),
+        () => readProbeSnapshot('password-session-identity.js', expectedPassword),
         (live) => assertPasswordSessionCreated(live, args.port, expectedPrincipal, priorSessionId),
         { timeoutMs: args.timeoutMs ?? 30_000 },
       );
@@ -251,7 +270,7 @@ if (isMain) {
       }
       const before = JSON.parse(readFileSync(args.statePath, 'utf8'));
       const verified = await waitForPasswordSessionSnapshot(
-        () => readProbeSnapshot('password-session-identity.js'),
+        () => readProbeSnapshot('password-session-identity.js', expectedPassword),
         (live) => assertPasswordSessionIdentityMatch(before, live, args.port, expectedPrincipal),
         { timeoutMs: args.timeoutMs ?? 45_000 },
       );

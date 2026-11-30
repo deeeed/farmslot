@@ -40,7 +40,10 @@ import { fileURLToPath } from 'node:url';
 
 import WebSocket from 'ws';
 
-import { automationGatewayTarget } from '../../../scripts/lib/gateway-profile.mjs';
+import {
+  automationGatewayTarget,
+  automationGatewayUrl,
+} from '../../../scripts/lib/gateway-profile.mjs';
 
 import {
   measureOfflineClientStore,
@@ -85,6 +88,25 @@ export function parseLoginArgs(args) {
     throw new Error('Use either --password-stdin or --password-file, not both.');
   }
   return { hash, username, passwordStdin, passwordFile };
+}
+
+export async function resolveLoginGatewayUrl(
+  parsed,
+  env = process.env,
+  resolveProfileUrl = automationGatewayUrl,
+) {
+  if (parsed.passwordStdin || parsed.passwordFile) {
+    if (env.FARMSLOT_GATEWAY_PROFILE) {
+      return await resolveProfileUrl(env.FARMSLOT_GATEWAY, env.FARMSLOT_GATEWAY_PROFILE);
+    }
+    if (env.FARMSLOT_GATEWAY) {
+      return env.FARMSLOT_GATEWAY;
+    }
+    throw new Error(
+      'Password login requires FARMSLOT_GATEWAY or FARMSLOT_GATEWAY_PROFILE so credentials are never sent to a default localhost target.',
+    );
+  }
+  return env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
 }
 
 export function resolveLoginCredential(parsed, gatewayCredential, options = {}) {
@@ -686,7 +708,39 @@ async function inputInTab(hash, selector, value, select) {
 function normalizeWsUrlForComparison(value) {
   const parsed = new URL(value);
   const path = parsed.pathname.replace(/\/+$/, '') || '/ws';
-  return `${parsed.protocol}//${parsed.host}${path}`;
+  return `${parsed.protocol}//${parsed.host}${path}${parsed.search}`;
+}
+
+function isTransientNavigationError(message) {
+  return /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed|Target closed|Session closed|WebSocket|not connected/iu.test(
+    message,
+  );
+}
+
+/** Poll from the Node CDP driver across reload/navigation context destruction. */
+export async function waitAcrossNavigation(probe, options = {}) {
+  const timeoutMs = options.timeoutMs ?? 10_000;
+  const intervalMs = options.intervalMs ?? 100;
+  const now = options.now ?? (() => Date.now());
+  const sleepFn = options.sleep ?? sleep;
+  const deadline = now() + timeoutMs;
+  let lastError;
+  for (;;) {
+    try {
+      const result = await probe();
+      if (result !== undefined && result !== null && result !== false) return result;
+      lastError = undefined;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!isTransientNavigationError(message)) throw error;
+      lastError = error;
+    }
+    if (now() >= deadline) {
+      if (lastError) throw lastError;
+      return null;
+    }
+    await sleepFn(intervalMs);
+  }
 }
 
 export function assertTabGatewayUrlMatches(actualGatewayUrl, expectedGatewayUrl) {
@@ -768,17 +822,23 @@ async function loginInTab(hash, username, credential) {
   );
   if (form === 'onboarding') {
     // Enter only the gateway URL during onboarding so no credential ever appears in a URL
-    // fragment; then stay pinned to the same CDP target, verify its gateway URL, and sign in.
+    // fragment; then stay pinned to the same CDP target across reload, verify its gateway URL, and sign in.
     await inputInTab(tabTarget, '.onboarding-connect input', GATEWAY_URL);
     await clickInTab(tabTarget, '.onboarding-connect button[type=submit]');
-    const needsAuth = await evalInTab(
-      tabTarget,
-      `const deadline=Date.now()+5000;
-       while(!document.querySelector('.auth-secret') && document.querySelector('farm-app')?.connection!=='connected' && Date.now()<deadline)
-         await new Promise(resolve=>setTimeout(resolve,50));
-       return Boolean(document.querySelector('.auth-secret'));`,
-    );
-    if (needsAuth) {
+    const postOnboarding = await waitAcrossNavigation(async () => {
+      const state = await evalInTab(
+        tabTarget,
+        `if (document.querySelector('.onboarding-connect')) return null;
+         if (document.querySelector('farm-app')?.connection === 'connected') return { status: 'connected' };
+         if (document.querySelector('.auth-secret')) return { status: 'needs_auth' };
+         return null;`,
+      );
+      return state ?? false;
+    });
+    if (!postOnboarding) {
+      die('Timed out waiting for reloaded Command Center sign-in form after onboarding', 2);
+    }
+    if (postOnboarding.status === 'needs_auth') {
       await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL);
       await submitUnifiedSignInForm(tabTarget, secret, username);
     }
@@ -787,13 +847,17 @@ async function loginInTab(hash, username, credential) {
     if (mode === 'password') {
       await inputInTab(tabTarget, '#auth-mode', 'none', true);
       await clickInTab(tabTarget, '#connection-form button[type=submit]');
-      await evalInTab(
-        tabTarget,
-        `const deadline=Date.now()+5000;
-         while(!document.querySelector('.auth-secret') && Date.now()<deadline)
-           await new Promise(resolve=>setTimeout(resolve,50));
-         return Boolean(document.querySelector('.auth-secret'));`,
-      );
+      const desktopSignInReady = await waitAcrossNavigation(async () => {
+        const ready = await evalInTab(
+          tabTarget,
+          `if (document.querySelector('#connection-form')) return false;
+           return Boolean(document.querySelector('.auth-secret'));`,
+        );
+        return ready ? true : false;
+      });
+      if (!desktopSignInReady) {
+        die('Timed out waiting for Command Center sign-in form after desktop handoff', 2);
+      }
       await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL);
       await submitUnifiedSignInForm(tabTarget, secret, username);
     } else {
@@ -805,13 +869,17 @@ async function loginInTab(hash, username, credential) {
     await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL);
     await submitUnifiedSignInForm(tabTarget, secret, username);
   }
-  return evalInTab(
-    tabTarget,
-    `const deadline=Date.now()+5000;
-     while(document.querySelector('farm-app')?.connection!=='connected' && Date.now()<deadline)
-       await new Promise(resolve=>setTimeout(resolve,50));
-     return {authenticated:document.querySelector('farm-app')?.connection==='connected'};`,
+  const authenticated = Boolean(
+    await waitAcrossNavigation(
+      () =>
+        evalInTab(
+          tabTarget,
+          `return document.querySelector('farm-app')?.connection==='connected';`,
+        ),
+      { timeoutMs: 5000 },
+    ),
   );
+  return { authenticated };
 }
 
 async function gatewayRpc(method, paramsJson, observed = false) {
@@ -892,7 +960,10 @@ if (isMain) {
     const needsTokenTarget =
       cmd === 'gateway' || (cmd === 'login' && !loginArgs.passwordStdin && !loginArgs.passwordFile);
     const gatewayTarget = needsTokenTarget ? await automationGatewayTarget() : null;
-    GATEWAY_URL = gatewayTarget?.url ?? process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
+    GATEWAY_URL =
+      cmd === 'login' && (loginArgs.passwordStdin || loginArgs.passwordFile)
+        ? await resolveLoginGatewayUrl(loginArgs)
+        : (gatewayTarget?.url ?? process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777');
     GATEWAY_CREDENTIAL = gatewayTarget?.credential ?? null;
 
     if (cmd === 'tabs') {

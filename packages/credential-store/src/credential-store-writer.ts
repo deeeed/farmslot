@@ -357,12 +357,23 @@ export class CredentialStoreWriter {
   }
 
   /** One-shot local command: hashes inline. */
-  setPersonPassword(principalId: string, password: string): PersonPasswordRecord {
+  setPersonPassword(
+    principalId: string,
+    password: string,
+    expectedPrincipalGeneration?: number,
+  ): PersonPasswordRecord {
     assertPersonPassword(password);
     // Hash before the lock: a running gateway's sign-ins wait on it.
     const secret = hashSecret(password);
     return this.mutate((store) =>
-      setPersonPassword(store, principalId, password, this.now(), secret),
+      setPersonPassword(
+        store,
+        principalId,
+        password,
+        this.now(),
+        secret,
+        expectedPrincipalGeneration,
+      ),
     );
   }
 

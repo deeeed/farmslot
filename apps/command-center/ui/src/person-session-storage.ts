@@ -89,8 +89,16 @@ export class CommandCenterPersonSessionStorage implements PersonSessionStorage {
   }
 
   async save(value: PersonSessionAuth | null): Promise<void> {
-    const parsed = value === null ? null : parsePersonSessionAuth(value);
-    if (value !== null && !parsed) throw new Error('Invalid device sign-in storage value.');
+    if (value === null) {
+      // Confirmed session end/expiry must always persist immediately so a later sign-in
+      // never restores a stale expired session from storage.
+      this.pending = undefined;
+      this.validating = false;
+      await this.persist(null);
+      return;
+    }
+    const parsed = parsePersonSessionAuth(value);
+    if (!parsed) throw new Error('Invalid device sign-in storage value.');
     if (this.validating) {
       this.pending = parsed;
       return;

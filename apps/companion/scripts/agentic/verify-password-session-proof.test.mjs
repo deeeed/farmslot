@@ -12,7 +12,12 @@ import {
   waitForPasswordSessionSnapshot,
 } from './verify-password-session-proof.mjs';
 
-test('password session proof verifies a newly created device session and exact identity across relaunch', () => {
+const cleanStorageFlags = {
+  passwordPersisted: false,
+  storageRedactionVerified: true,
+};
+
+test('password session proof verifies a newly created device session, exact identity across relaunch, and zero raw password persistence', () => {
   const priorSessionId = '9'.repeat(32);
   const newSessionId = 'a'.repeat(32);
 
@@ -25,6 +30,7 @@ test('password session proof verifies a newly created device session and exact i
           principalId: 'owner',
           sessionId: priorSessionId,
           activeOnGateway: true,
+          ...cleanStorageFlags,
         },
         7890,
         'owner',
@@ -33,18 +39,55 @@ test('password session proof verifies a newly created device session and exact i
     /did not create a new device session/,
   );
 
+  // Persisting the raw fixture password or skipping the storage redaction check must fail.
+  assert.throws(
+    () =>
+      assertPasswordSessionIdentity(
+        {
+          gatewayUrl: 'ws://127.0.0.1:7890',
+          principalId: 'owner',
+          sessionId: newSessionId,
+          activeOnGateway: true,
+          passwordPersisted: true,
+          storageRedactionVerified: false,
+        },
+        7890,
+        'owner',
+      ),
+    /Raw fixture password was persisted/,
+  );
+  assert.throws(
+    () =>
+      assertPasswordSessionIdentity(
+        {
+          gatewayUrl: 'ws://127.0.0.1:7890',
+          principalId: 'owner',
+          sessionId: newSessionId,
+          activeOnGateway: true,
+          passwordPersisted: false,
+          storageRedactionVerified: false,
+        },
+        7890,
+        'owner',
+      ),
+    /storage redaction check did not confirm/,
+  );
+
   const before = assertPasswordSessionCreated(
     {
       gatewayUrl: 'ws://127.0.0.1:7890',
       principalId: 'owner',
       sessionId: newSessionId,
       activeOnGateway: true,
+      ...cleanStorageFlags,
     },
     7890,
     'owner',
     priorSessionId,
   );
   assert.equal(before.priorSessionId, priorSessionId);
+  assert.equal(before.passwordPersisted, false);
+  assert.equal(before.storageRedactionVerified, true);
 
   const matched = assertPasswordSessionIdentityMatch(
     before,
@@ -53,6 +96,7 @@ test('password session proof verifies a newly created device session and exact i
       principalId: 'owner',
       sessionId: newSessionId,
       activeOnGateway: true,
+      ...cleanStorageFlags,
     },
     7890,
     'owner',
@@ -69,6 +113,7 @@ test('password session proof verifies a newly created device session and exact i
           principalId: 'owner',
           sessionId: newSessionId,
           activeOnGateway: true,
+          ...cleanStorageFlags,
         },
         7890,
       ),
@@ -83,6 +128,7 @@ test('password session proof verifies a newly created device session and exact i
           principalId: 'other-user',
           sessionId: newSessionId,
           activeOnGateway: true,
+          ...cleanStorageFlags,
         },
         7890,
       ),
@@ -97,6 +143,7 @@ test('password session proof verifies a newly created device session and exact i
           principalId: 'owner',
           sessionId: 'b'.repeat(32),
           activeOnGateway: true,
+          ...cleanStorageFlags,
         },
         7890,
       ),
@@ -142,6 +189,7 @@ test('relaunch verification polls until the app reconnects and fails cleanly on 
         principalId: 'owner',
         sessionId: 'c'.repeat(32),
         activeOnGateway: true,
+        ...cleanStorageFlags,
       };
     },
     (snapshot) => assertPasswordSessionIdentity(snapshot, 7890, 'owner'),
@@ -178,7 +226,7 @@ test('relaunch verification polls until the app reconnects and fails cleanly on 
   );
 });
 
-test('password-sign-in recipe uses only non-secret fixture reference params (never redacted)', () => {
+test('password-sign-in recipe uses only non-secret fixture reference params and verifies no raw password persistence', () => {
   const recipe = JSON.parse(
     readFileSync(new URL('./recipe/recipes/password-sign-in.recipe.json', import.meta.url), 'utf8'),
   );
@@ -197,4 +245,13 @@ test('password-sign-in recipe uses only non-secret fixture reference params (nev
   assert.equal(recipe.workflow.nodes['profile-password'].action, 'command');
   assert.ok(recipe.workflow.nodes['record-prior-session']);
   assert.ok(recipe.workflow.nodes['relaunch-app-ready']);
+
+  const probeSource = readFileSync(
+    new URL('./probes/password-session-identity.js', import.meta.url),
+    'utf8',
+  );
+  assert.match(probeSource, /@farmslot:gatewayProfiles/);
+  assert.match(probeSource, /expo-secure-store/);
+  assert.match(probeSource, /passwordPersisted/);
+  assert.match(probeSource, /storageRedactionVerified/);
 });
