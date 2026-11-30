@@ -714,8 +714,9 @@ test('withLocalSetupLock creates populated locks atomically and serializes concu
   const outcomes: string[] = [];
   const first = withLocalSetupLock(async () => {
     // Lock file must already contain the live PID & token on entry (never empty).
-    const content = readFileSync(lockPath, 'utf8');
-    assert.match(content, new RegExp(`^${process.pid}:`));
+    const owner = JSON.parse(readFileSync(lockPath, 'utf8')) as { pid: number; token: string };
+    assert.equal(owner.pid, process.pid);
+    assert.ok(owner.token.length > 0);
     const winnerIno = statSync(lockPath).ino;
     outcomes.push('first-entered');
     releaseWinner();
@@ -738,21 +739,44 @@ test('withLocalSetupLock creates populated locks atomically and serializes concu
   assert.equal(await first, 'winner');
   assert.deepEqual(outcomes, ['first-entered']);
   assert.equal(existsSync(lockPath), false);
-  assert.equal(existsSync(`${lockPath}.reclaim`), false);
 
-  // An existing per-inode reclaim claim held by another process is never deleted by mtime.
-  writeFileSync(lockPath, '99999999:stale-token-2\n', { mode: 0o600 });
-  const staleIno = statSync(lockPath).ino;
-  const claimPath = `${lockPath}.reclaim.${staleIno}`;
-  writeFileSync(claimPath, `${process.pid}:active-reclaimer\n`, { mode: 0o600 });
-  await assert.rejects(
-    withLocalSetupLock(async () => 'should-not-enter'),
-    /already running/i,
-  );
-  assert.equal(existsSync(claimPath), true);
-  assert.equal(statSync(lockPath).ino, staleIno);
-  rmSync(claimPath, { force: true });
-  rmSync(lockPath, { force: true });
+  // Crash recovery: even if an earlier dead process left behind both a dead-PID claim and the
+  // kernel flock anchor file (`auth-setup.lock.lock`), the next invocation recovers cleanly
+  // without deadlocking because the kernel releases flock automatically on process death.
+  writeFileSync(lockPath, JSON.stringify({ pid: 99999999, token: 'abandoned-owner' }), {
+    mode: 0o600,
+  });
+  writeFileSync(`${lockPath}.lock`, '', { mode: 0o600 });
+  const recovered = await withLocalSetupLock(async () => {
+    const owner = JSON.parse(readFileSync(lockPath, 'utf8')) as { pid: number; token: string };
+    assert.equal(owner.pid, process.pid);
+    assert.notEqual(owner.token, 'abandoned-owner');
+    return 'recovered';
+  });
+  assert.equal(recovered, 'recovered');
+  assert.equal(existsSync(lockPath), false);
+});
+
+test('ensureLocalCredential directs activated homes with a missing profile to offline credential recovery', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-activated-missing-profile-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  await bootstrapLocalOwner(8801, 'activated-owner', 'activated owner password');
+  // Remove the local profile (gateways.json) on an already-activated home with no setup marker.
+  rmSync(profilesPath(), { force: true });
+  assert.equal(readSetupMarker(), undefined);
+
+  await assert.rejects(ensureLocalCredential(8801), (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    assert.match(message, /credential issue --offline/i);
+    assert.doesNotMatch(message, /farmslot auth password/i);
+    return true;
+  });
 });
 
 test('bootstrapLocalOwner validates FARMSLOT_NODE_TOKEN before skipping node provisioning or clearing auth-setup.json', async (t) => {

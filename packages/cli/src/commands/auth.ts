@@ -164,7 +164,7 @@ export function registerAuthCommands(program: Command): void {
           probe.state === 'authenticated' &&
           probe.principal?.subjectKind === 'person' &&
           !committedPerson &&
-          !profile.personSession
+          (Boolean(stagedSecret) || !profile.personSession)
         ) {
           throw new Error(
             'Person access tokens are not saved. Sign in with a person credential or a pairing code.',

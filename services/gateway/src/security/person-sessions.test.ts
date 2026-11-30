@@ -580,6 +580,28 @@ test('CLI access-token input cannot replace or overwrite a saved service credent
     /Unexpected CLI exit/,
   );
   assert.equal(readFileSync(path, 'utf8'), before);
+
+  // Likewise, when the profile already holds a refreshable person device session, a raw access
+  // token must never replace it with a short-lived secret.
+  saveProfiles(
+    {
+      active: 'selected',
+      gateways: {
+        selected: {
+          url: f.url,
+          authMode: 'token',
+          personSession: { session: grant.session, refreshToken: grant.refreshToken },
+        },
+      },
+    },
+    path,
+  );
+  const beforeSession = readFileSync(path, 'utf8');
+  await assert.rejects(
+    command.run('login', 'selected', '--token', grant.accessToken),
+    /Unexpected CLI exit/,
+  );
+  assert.equal(readFileSync(path, 'utf8'), beforeSession);
 });
 
 test('CLI refusal does not classify or delete an opaque legacy service profile', async (t) => {
@@ -1348,4 +1370,60 @@ test('password attempts are rate-limited on loopback while token traffic keeps t
     true,
   );
   assert.ok(grant && typeof grant === 'object' && 'accessToken' in grant);
+});
+
+test('real client password sign-in over a protected connection persists only a device session and reconnects without the password', async (t) => {
+  const { PersonSessionClient } = await import('@farmslot/protocol');
+  const f = await rpcFixture(t);
+  const password = 'live client password proof';
+  f.writer.setPersonPassword(f.person.id, password);
+
+  // 1) Initial sign-in exchanges the password over the protected loopback WebSocket and stores
+  // ONLY the refreshable person session (never the raw password or access token).
+  const storageState: { raw: string | null } = { raw: null };
+  const makeStorage = () => ({
+    load: async () => (storageState.raw ? JSON.parse(storageState.raw) : null),
+    save: async (value: unknown) => {
+      storageState.raw = value === null ? null : JSON.stringify(value);
+    },
+  });
+  const firstClient = new PersonSessionClient({
+    storage: makeStorage(),
+    request: (method, params, accessToken) => f.client(accessToken).call(method, params),
+  });
+  t.after(() => firstClient.dispose());
+  const firstAccess = await firstClient.exchange({
+    password,
+    deviceName: 'Live Companion Proof',
+    deviceKind: 'companion',
+  });
+  assert.ok(firstAccess.startsWith('fsa_'));
+  assert.ok(storageState.raw);
+  assert.equal(storageState.raw.includes(password), false);
+  assert.equal(storageState.raw.includes('fsa_'), false);
+  const firstAuth = await f.client().call<{
+    ok: boolean;
+    principal?: { id: string; subjectKind: string };
+  }>(Methods.AUTH_CONNECT, { clientKind: 'companion', token: firstAccess });
+  assert.equal(firstAuth.ok, true);
+  assert.equal(firstAuth.principal?.id, f.person.id);
+  assert.equal(firstAuth.principal?.subjectKind, 'person');
+  const sessionId = firstClient.session?.id;
+  assert.ok(sessionId);
+
+  // 2) Cold reconnect: a brand-new client instance with only the persisted device session
+  // refreshes an access token and runs an authorized RPC without ever seeing the password again.
+  const reconnectedClient = new PersonSessionClient({
+    storage: makeStorage(),
+    request: (method, params, accessToken) => f.client(accessToken).call(method, params),
+  });
+  t.after(() => reconnectedClient.dispose());
+  await reconnectedClient.restore();
+  assert.equal(reconnectedClient.session?.id, sessionId);
+  const renewedAccess = await reconnectedClient.accessToken(true);
+  assert.ok(renewedAccess.startsWith('fsa_'));
+  const devices = await reconnectedClient.list();
+  assert.equal(devices.length, 1);
+  assert.equal(devices[0]!.id, sessionId);
+  assert.equal(devices[0]!.deviceKind, 'companion');
 });

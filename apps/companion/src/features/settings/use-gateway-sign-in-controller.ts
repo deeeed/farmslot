@@ -164,9 +164,10 @@ export function useGatewaySignInController(options: GatewaySignInControllerOptio
     try {
       await keepCompanionSignIn(
         auth,
-        ({ onReplace }) =>
+        ({ onReplace, onCommitted }) =>
           saveProfile(savedProfile, auth.secret, auth.personSession, auth.verification, {
             onReplace,
+            onCommitted,
           }),
         { profile: savedProfile },
       );

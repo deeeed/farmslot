@@ -343,25 +343,53 @@ export class GatewayClient {
       request: (method, params) => this.rawRequest(method, params),
       onAccess: async (grant) => {
         const socket = this.ws;
-        const result = await this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
-          clientKind: 'ui',
-          token: grant.accessToken,
-        });
-        if (!socket || socket !== this.ws || this.disposed)
-          throw new Error('Gateway connection changed during sign-in.');
-        if (
-          result.principal?.subjectKind !== 'person' ||
-          result.principal.id !== grant.session.principalId
-        )
-          throw new Error('The gateway did not verify this person sign-in.');
-        await this.personStorage.commit();
-        if (socket !== this.ws || this.disposed)
-          throw new Error('Gateway connection changed during sign-in.');
-        replaceStoredGatewayAuthForHttp({});
-        this.auth = { token: grant.accessToken };
-        setGatewayMemoryAuth(this.auth, this.url, this.person);
-        syncBrowserHttpAuthCookie({}, this.url);
-        this.acceptAuthentication(result);
+        let verifiedOnSocket = false;
+        try {
+          const result = await this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
+            clientKind: 'ui',
+            token: grant.accessToken,
+          });
+          if (!socket || socket !== this.ws || this.disposed)
+            throw new Error('Gateway connection changed during sign-in.');
+          if (
+            result.principal?.subjectKind !== 'person' ||
+            result.principal.id !== grant.session.principalId
+          )
+            throw new Error('The gateway did not verify this person sign-in.');
+          verifiedOnSocket = true;
+          await this.personStorage.commit();
+          if (socket !== this.ws || this.disposed)
+            throw new Error('Gateway connection changed during sign-in.');
+          replaceStoredGatewayAuthForHttp({});
+          this.auth = { token: grant.accessToken };
+          setGatewayMemoryAuth(this.auth, this.url, this.person);
+          syncBrowserHttpAuthCookie({}, this.url);
+          this.acceptAuthentication(result);
+        } catch (error) {
+          this.personStorage.discardPending();
+          if (
+            verifiedOnSocket &&
+            socket &&
+            socket === this.ws &&
+            socket.readyState === WebSocket.OPEN &&
+            !this.disposed
+          ) {
+            try {
+              await this.rawRequest(Methods.AUTH_SESSION_REVOKE, {
+                sessionId: grant.session.id,
+              });
+            } catch (revokeError) {
+              const reason = error instanceof Error ? error.message : String(error);
+              throw new AggregateError(
+                [error, revokeError],
+                `${reason} The uncommitted device session could not be revoked: ${
+                  revokeError instanceof Error ? revokeError.message : String(revokeError)
+                }`,
+              );
+            }
+          }
+          throw error;
+        }
       },
     });
   }

@@ -121,7 +121,7 @@ interface ConnectionStore {
     secret?: string,
     personSession?: PersonSessionAuth,
     verification?: GatewayAuthConnectResult,
-    options?: GatewayProfileLoginOptions,
+    options?: GatewayProfileLoginOptions & { onCommitted?: () => void },
   ) => Promise<void>;
   setProfileAuth: (
     profileId: string,
@@ -358,7 +358,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
     secret?: string,
     personSession?: PersonSessionAuth,
     verification?: GatewayAuthConnectResult,
-    options: GatewayProfileLoginOptions = {},
+    options: GatewayProfileLoginOptions & { onCommitted?: () => void } = {},
   ) => {
     const normalizedProfile: GatewayProfile = {
       ...profile,
@@ -393,6 +393,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
         verification ?? (await testGatewayConnection(normalizedProfile.url, login.credentials));
       await login.commitVerifiedCredential(result);
     }
+    let committed = false;
     try {
       const profiles = mergeGatewayProfiles([
         ...get().profiles.filter((candidate) => candidate.id !== normalizedProfile.id),
@@ -402,15 +403,19 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
         GATEWAY_PROFILES_KEY,
         JSON.stringify(sanitizeGatewayProfilesForStorage(profiles)),
       );
+      // AsyncStorage.setItem is the durable commit point: once the new profile metadata is on disk,
+      // never roll back SecureStore or let callers revoke the committed session if a post-write read fails.
+      committed = true;
+      options.onCommitted?.();
+      set({ profiles });
       const persistedProfiles = mergeGatewayProfiles(await readSavedProfiles());
       if (!persistedProfiles.some((candidate) => candidate.id === normalizedProfile.id)) {
         throw new Error(
           `Gateway profile ${normalizedProfile.name} was not persisted. Check the profile URL and retry pairing.`,
         );
       }
-      set({ profiles });
     } catch (error) {
-      if (replaced) {
+      if (!committed && replaced) {
         try {
           await restoreGatewayProfileLogin(normalizedProfile, replaced.value, {
             personSessionId: personSession?.session.id,

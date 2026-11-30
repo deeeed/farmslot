@@ -649,6 +649,12 @@ def parse_owner(raw):
         pid = int(s)
         if pid > 0:
             return ("pid", pid, None)
+    if ":" in s:
+        head = s.split(":", 1)[0].strip()
+        if head.isdigit():
+            pid = int(head)
+            if pid > 0:
+                return ("pid", pid, None)
     return None
 
 def read_claim():

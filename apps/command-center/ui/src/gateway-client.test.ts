@@ -1211,3 +1211,79 @@ test('desktop setup passwords always route through the protected exchange and ne
     deviceKind: 'command-center',
   });
 });
+
+test('failed post-exchange verification clears the uncommitted session so the user can retry sign-in', async (t) => {
+  const fake = installFakeGateway(t);
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const sessionId = 'e'.repeat(32);
+  const accessToken = `fsa_${sessionId}_${'a'.repeat(43)}`;
+  const now = Date.now();
+  const grantPayload = {
+    accessToken,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+    refreshToken: `fsr_${sessionId}_${'r'.repeat(43)}`,
+    session: {
+      id: sessionId,
+      principalId: 'owner',
+      principalGeneration: 0,
+      deviceName: 'Command Center browser',
+      deviceKind: 'command-center',
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+    },
+  };
+  let attempt = 0;
+  fake.responseForRequest = (request) => {
+    if (request.method === 'auth.session.exchange') {
+      attempt += 1;
+      // First attempt fails verification because auth.connect returns a mismatched principal.
+      fake.authPayload =
+        attempt === 1
+          ? {
+              ok: true,
+              authMode: 'token',
+              capabilities: {},
+              principal: {
+                id: 'wrong-principal',
+                subjectKind: 'person',
+                displayName: 'Wrong',
+                roles: [],
+              },
+            }
+          : {
+              ok: true,
+              authMode: 'token',
+              capabilities: {},
+              principal: { id: 'owner', subjectKind: 'person', displayName: 'Owner', roles: [] },
+            };
+      return { payload: grantPayload };
+    }
+    return undefined;
+  };
+  const client = new GatewayClient('ws://localhost:1234/ws');
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+
+  await client.signIn('first attempt password');
+  client.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(client.connectionState, 'auth_required');
+  assert.equal(client.personSession ?? null, null);
+
+  // Retrying sign-in must NOT throw "Sign out this device before switching accounts."
+  await client.signIn('second attempt password');
+  const connected = new Promise<void>((resolve) =>
+    client.onConnectionChange((state) => {
+      if (state === 'connected') resolve();
+    }),
+  );
+  client.connect();
+  await connected;
+  assert.equal(client.authenticatedPrincipalId, 'owner');
+  assert.equal(client.personSession?.id, sessionId);
+});

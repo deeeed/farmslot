@@ -169,6 +169,25 @@ test('verifyAndSavePersonExchange preserves the previous login and revokes the n
   assert.equal(saved, 0);
   assert.equal(discarded, 2);
 
+  // Failed saveProfiles (e.g. concurrent gateways.json edit): restore profile and revoke the unsaved session.
+  await assert.rejects(
+    verifyAndSavePersonExchange(profile, profiles, staged, {
+      probe: async () => ({
+        state: 'authenticated',
+        authMode: 'token',
+        principal: { id: 'owner', displayName: 'owner', subjectKind: 'person', roles: [] },
+      }),
+      save: () => {
+        throw new Error('gateways.json changed on disk');
+      },
+    }),
+    /gateways\.json changed on disk/,
+  );
+  assert.equal(profile.secret, existingSecret);
+  assert.equal(profile.personSession, undefined);
+  assert.equal(saved, 0);
+  assert.equal(discarded, 3);
+
   // Successful verification commits personSession, removes the old secret, and saves profiles.
   const ok = await verifyAndSavePersonExchange(profile, profiles, staged, {
     probe: async () => ({
@@ -184,7 +203,7 @@ test('verifyAndSavePersonExchange preserves the previous login and revokes the n
   assert.equal(profile.secret, undefined);
   assert.deepEqual(profile.personSession, staged.personSession);
   assert.equal(saved, 1);
-  assert.equal(discarded, 2);
+  assert.equal(discarded, 3);
 });
 
 test('promptHidden deletes a whole Unicode code point on Backspace without leaving lone surrogates', async () => {

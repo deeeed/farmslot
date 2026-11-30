@@ -265,9 +265,33 @@ export async function verifyAndSavePersonExchange(
       ? { ...probe, detail: `${probe.detail ?? 'Verification failed.'}${revokeNote}` }
       : probe;
   }
+  const previousSession = profile.personSession;
+  const previousAuthMode = profile.authMode;
+  const previousSecret = profile.secret;
   profile.personSession = staged.personSession;
   profile.authMode = 'token';
   delete profile.secret;
-  saveFn(profiles);
+  try {
+    saveFn(profiles);
+  } catch (error) {
+    if (previousSession !== undefined) profile.personSession = previousSession;
+    else delete profile.personSession;
+    if (previousAuthMode !== undefined) profile.authMode = previousAuthMode;
+    else delete profile.authMode;
+    if (previousSecret !== undefined) profile.secret = previousSecret;
+    else delete profile.secret;
+    const reason = error instanceof Error ? error.message : String(error);
+    try {
+      await staged.discard();
+    } catch (discardError) {
+      throw new AggregateError(
+        [error, discardError],
+        `${reason} The unsaved device session could not be revoked: ${
+          discardError instanceof Error ? discardError.message : String(discardError)
+        }`,
+      );
+    }
+    throw error;
+  }
   return probe;
 }

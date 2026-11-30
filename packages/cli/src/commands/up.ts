@@ -6,18 +6,15 @@
 // authed profile for subsequent commands (pair, fleet, …). `farmslot down`
 // stops it. pid + log live under <FARMSLOT_HOME> (default ~/.farmslot).
 import { spawn, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
   existsSync,
-  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
@@ -69,6 +66,12 @@ import {
   saveProfiles,
   storedProfileCredential,
 } from '../gateway-profiles.js';
+import {
+  acquireInstallClaim,
+  GatewayServiceError,
+  type InstallClaimOwner,
+  releaseInstallClaim,
+} from '../gateway-service.js';
 import { resolveGatewayTls } from '../gateway-tls.js';
 import { UI_BUILD_ARGS } from '../onboarding/update.js';
 import { repoRoot } from '../onboarding/workspace.js';
@@ -300,9 +303,14 @@ export async function ensureLocalCredential(
     throw new Error(
       'The local profile has an unverified credential. Verify or replace it explicitly before starting a new gateway.',
     );
-  if (runtime.isActivated() || !process.stdin.isTTY || !process.stdout.isTTY) {
+  if (runtime.isActivated()) {
     throw new Error(
-      'A verified local profile is required. Stop every gateway and run `farmslot auth password` to finish or repair sign-in setup, or log in with a person pairing code.',
+      'A verified local profile is required. Add the local gateway profile and log in with a person pairing code or `farmslot login --password`; for offline recovery, stop every gateway and use `farmslot credential issue --offline`.',
+    );
+  }
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new Error(
+      'Sign-in setup requires a terminal, or stop every gateway and run `farmslot auth password --password-stdin`.',
     );
   }
   process.stdout.write(
@@ -350,143 +358,42 @@ function setupLockPath(): string {
   return join(currentFarmPaths('gateway').config, 'auth-setup.lock');
 }
 
-interface SetupLockSnapshot {
-  ino: number;
-  content: string;
-  pid: number;
-}
-
-function readSetupLockSnapshot(lockPath: string): SetupLockSnapshot | null {
-  try {
-    const stats = statSync(lockPath);
-    const content = readFileSync(lockPath, 'utf8');
-    const firstLine = content.split('\n')[0]?.trim() ?? '';
-    const pid = Number(firstLine.split(':')[0]);
-    return { ino: stats.ino, content, pid };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-}
-
-function tryLinkSetupLock(tmpPath: string, lockPath: string): boolean {
-  try {
-    linkSync(tmpPath, lockPath);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
-    throw error;
-  }
-}
-
-function removePathQuietly(path: string, recursive = false): void {
-  try {
-    rmSync(path, { force: true, recursive });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
-}
-
-function releaseLockFileIfOwned(path: string, token: string, expectedIno: number): void {
-  try {
-    const current = readSetupLockSnapshot(path);
-    if (current && current.ino === expectedIno && current.content === token) {
-      rmSync(path, { force: true });
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
-}
-
-/**
- * Atomically reclaims one specific stale setup lock inode using a per-inode claim link
- * (`auth-setup.lock.reclaim.<staleIno>`). Neither `auth-setup.lock` nor any claim file is ever
- * deleted based on mtime or by a non-owner, so racing reclaimers can never delete a live lock or
- * a successor's replacement.
- */
-function tryReclaimStaleSetupLock(
-  lockPath: string,
-  tmpPath: string,
-  stale: SetupLockSnapshot,
-): boolean {
-  const claimPath = `${lockPath}.reclaim.${stale.ino}`;
-  const claimToken = `${process.pid}:${Date.now()}:${randomUUID()}\n`;
-  const claimTmp = `${claimPath}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(claimTmp, claimToken, { mode: 0o600 });
-  chmodSync(claimTmp, 0o600);
-  const claimIno = statSync(claimTmp).ino;
-  let claimed = false;
-  try {
-    claimed = tryLinkSetupLock(claimTmp, claimPath);
-  } finally {
-    removePathQuietly(claimTmp);
-  }
-  if (!claimed) {
-    // Another process already claimed reclamation of this exact stale inode.
-    return false;
-  }
-  try {
-    const current = readSetupLockSnapshot(lockPath);
-    if (!current) return tryLinkSetupLock(tmpPath, lockPath);
-    if (current.ino !== stale.ino || current.content !== stale.content) {
-      // Another process already replaced the stale lock with a fresh one; never touch it.
-      return false;
-    }
-    rmSync(lockPath, { force: true });
-    return tryLinkSetupLock(tmpPath, lockPath);
-  } finally {
-    releaseLockFileIfOwned(claimPath, claimToken, claimIno);
-  }
-}
-
 /**
  * Serializes offline owner bootstrap across concurrent CLI invocations in the same FARMSLOT_HOME
- * so a second process never mistakes a live setup's auth-setup.json for an interrupted attempt.
- * Uses a fully populated temp file + atomic link(2) so the lock file is never observable empty,
- * and serializes stale-lock reclamation per stale inode with no mtime-based deletion so racing
- * processes can never delete a live lock.
+ * using the kernel-flocked claim helper (`auth-setup.lock` + `auth-setup.lock.lock`). Because the
+ * OS kernel releases `flock` automatically on process death, a crash during acquire or reclaim can
+ * never leave an unrecoverable claim file behind, and live locks are never moved or unlinked.
  */
 export async function withLocalSetupLock<T>(fn: () => Promise<T>): Promise<T> {
   const lockPath = setupLockPath();
   mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 });
-  const token = `${process.pid}:${Date.now()}:${randomUUID()}\n`;
-  const tmpPath = `${lockPath}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(tmpPath, token, { mode: 0o600 });
-  chmodSync(tmpPath, 0o600);
-  const acquiredIno = statSync(tmpPath).ino;
-  let holder = NaN;
-  let acquired = false;
-  try {
-    for (let attempt = 0; attempt <= 5; attempt += 1) {
-      if (tryLinkSetupLock(tmpPath, lockPath)) {
-        acquired = true;
-        break;
-      }
-      const snapshot = readSetupLockSnapshot(lockPath);
-      if (!snapshot) continue;
-      holder = snapshot.pid;
-      if (!Number.isInteger(holder) || holder <= 0 || !isAlive(holder)) {
-        if (tryReclaimStaleSetupLock(lockPath, tmpPath, snapshot)) {
-          acquired = true;
-          break;
-        }
+  let owner: InstallClaimOwner | null = null;
+  let lastBusyError: Error | null = null;
+  for (let attempt = 0; attempt <= 5; attempt += 1) {
+    try {
+      owner = acquireInstallClaim(lockPath, 'sign-in setup');
+      break;
+    } catch (error) {
+      if (
+        error instanceof GatewayServiceError &&
+        /is in progress|is starting/i.test(error.message)
+      ) {
+        lastBusyError = error;
         if (attempt < 5) await delay(20);
         continue;
       }
-      if (attempt < 5) await delay(20);
+      throw error;
     }
-  } finally {
-    removePathQuietly(tmpPath);
   }
-  if (!acquired) {
+  if (!owner) {
     throw new Error(
-      `Another sign-in setup is already running for this gateway home (pid ${holder}). Wait for it to finish and retry.`,
+      `Another sign-in setup is already running for this gateway home (${lastBusyError?.message ?? 'lock busy'}). Wait for it to finish and retry.`,
     );
   }
   try {
     return await fn();
   } finally {
-    releaseLockFileIfOwned(lockPath, token, acquiredIno);
+    releaseInstallClaim(lockPath, owner);
   }
 }
 

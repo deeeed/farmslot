@@ -263,13 +263,27 @@ export class PersonSessionClient {
     if (expected && !samePersonSessionAuthority(grant, expected))
       throw new Error('The gateway refresh changed the selected device sign-in. Sign in again.');
     const saved = { session: grant.session, refreshToken: grant.refreshToken };
+    const previousSaved = this.saved;
+    const previousGrant = this.grant;
+    const previousDeadline = this.accessDeadline;
     await this.persist(saved, generation);
     this.assertCurrent(generation);
     this.saved = saved;
     this.grant = grant;
     // The gateway owns UTC expiry. Plan renewal from its issued lifetime, not a device's clock offset.
     this.accessDeadline = this.now() + lifetime;
-    await this.options.onAccess?.(grant);
+    try {
+      await this.options.onAccess?.(grant);
+    } catch (error) {
+      // A fresh exchange whose follow-up verification or commit failed must not stay adopted in
+      // memory, or the caller cannot retry signing in without signing out an uncommitted session.
+      if (!expected && !this.disposed && generation === this.generation) {
+        this.saved = previousSaved;
+        this.grant = previousGrant;
+        this.accessDeadline = previousDeadline;
+      }
+      throw error;
+    }
     this.assertCurrent(generation);
     this.scheduleRefresh();
     return grant;
