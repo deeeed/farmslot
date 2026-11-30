@@ -2,36 +2,71 @@ import { StringDecoder } from 'node:string_decoder';
 
 import { assertPersonPassword } from '@farmslot/credential-store';
 
-export async function readNewPassword(opts: { passwordStdin?: boolean }): Promise<string> {
+export interface PromptStreamSelectionOptions {
+  json?: boolean;
+  stdin?: { isTTY?: boolean };
+  stdout?: Pick<NodeJS.WritableStream, 'write'> & { isTTY?: boolean };
+  stderr?: Pick<NodeJS.WritableStream, 'write'> & { isTTY?: boolean };
+}
+
+/**
+ * Picks the visible terminal stream for interactive password prompts:
+ * - Prefers stderr whenever it is a TTY so stdout remains clean for piping or `--json`.
+ * - Under `--json`, requires a TTY on stderr and refuses rather than touching stdout or hiding the prompt.
+ * - Outside `--json`, falls back to stdout when stderr is redirected and stdout is a TTY.
+ */
+export function selectPromptOutputStream(
+  opts: PromptStreamSelectionOptions = {},
+): Pick<NodeJS.WritableStream, 'write'> {
+  const stdin = opts.stdin ?? process.stdin;
+  const stdout = opts.stdout ?? process.stdout;
+  const stderr = opts.stderr ?? process.stderr;
+  if (!stdin.isTTY) {
+    throw new Error('Run this in a terminal, or pipe the password with --password-stdin.');
+  }
+  if (stderr.isTTY) return stderr;
+  if (!opts.json && stdout.isTTY) return stdout;
+  throw new Error(
+    opts.json
+      ? 'Interactive password prompts with --json require a TTY on stderr, or pipe the password with --password-stdin.'
+      : 'Run this in a terminal, or pipe the password with --password-stdin.',
+  );
+}
+
+export async function readNewPassword(opts: {
+  passwordStdin?: boolean;
+  json?: boolean;
+}): Promise<string> {
   if (opts.passwordStdin) {
     const password = (await readStreamUtf8(process.stdin)).replace(/\r?\n$/u, '');
     assertPersonPassword(password);
     return password;
   }
-  return promptNewPassword();
+  return promptNewPassword({ json: opts.json });
 }
 
 /** Reads an existing password for login: hidden single prompt on a TTY, or stdin via --password-stdin. */
-export async function readExistingPassword(opts: { passwordStdin?: boolean }): Promise<string> {
+export async function readExistingPassword(opts: {
+  passwordStdin?: boolean;
+  json?: boolean;
+}): Promise<string> {
   if (opts.passwordStdin) {
     const password = (await readStreamUtf8(process.stdin)).replace(/\r?\n$/u, '');
     if (!password) throw new Error('Password cannot be empty.');
     return password;
   }
-  if (!process.stdin.isTTY || (!process.stderr.isTTY && !process.stdout.isTTY))
-    throw new Error('Run this in a terminal, or pipe the password with --password-stdin.');
-  const password = await promptHidden('Password: ');
+  const output = selectPromptOutputStream({ json: opts.json });
+  const password = await promptHidden('Password: ', { output });
   if (!password) throw new Error('Password cannot be empty.');
   return password;
 }
 
 /** Asks twice on a terminal; never takes a password from argv, where shell history keeps it. */
-export async function promptNewPassword(): Promise<string> {
-  if (!process.stdin.isTTY || (!process.stderr.isTTY && !process.stdout.isTTY))
-    throw new Error('Run this in a terminal, or pipe the password with --password-stdin.');
-  const password = await promptHidden('Password: ');
+export async function promptNewPassword(opts: { json?: boolean } = {}): Promise<string> {
+  const output = selectPromptOutputStream({ json: opts.json });
+  const password = await promptHidden('Password: ', { output });
   assertPersonPassword(password);
-  if ((await promptHidden('Confirm password: ')) !== password)
+  if ((await promptHidden('Confirm password: ', { output })) !== password)
     throw new Error('The passwords did not match. Nothing was changed.');
   return password;
 }

@@ -78,7 +78,7 @@ import { repoRoot } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 import { compiledEntryPath, serviceEntry, sourceEntryPath } from '../prod-runtime.js';
 
-import { promptNewPassword } from './password-prompt.js';
+import { promptNewPassword, selectPromptOutputStream } from './password-prompt.js';
 
 const LOCAL_PROFILE = 'local';
 const UI_DIST_INDEX = join(repoRoot(), 'apps', 'command-center', 'ui', 'dist', 'index.html');
@@ -260,7 +260,7 @@ function readPid(): number | null {
 export async function ensureLocalCredential(
   port: number,
   readOwnerPassword: () => Promise<string> = promptNewPassword,
-  options: { skipLocalNode?: boolean } = {},
+  options: { skipLocalNode?: boolean; json?: boolean } = {},
 ): Promise<GatewayCredential> {
   const pendingSetup = readSetupMarker();
   if (pendingSetup) {
@@ -308,14 +308,17 @@ export async function ensureLocalCredential(
       'A verified local profile is required. Add the local gateway profile and log in with a person pairing code or `farmslot login --password`; for offline recovery, stop every gateway and use `farmslot credential issue --offline`.',
     );
   }
-  if (!process.stdin.isTTY || (!process.stderr.isTTY && !process.stdout.isTTY)) {
+  let promptOut: Pick<NodeJS.WritableStream, 'write'>;
+  try {
+    promptOut = selectPromptOutputStream({ json: options.json });
+  } catch {
     throw new Error(
-      'Sign-in setup requires a terminal, or stop every gateway and run `farmslot auth password --password-stdin`.',
+      options.json
+        ? 'Sign-in setup with --json requires a TTY on stderr, or stop every gateway and run `farmslot auth password --password-stdin`.'
+        : 'Sign-in setup requires a terminal, or stop every gateway and run `farmslot auth password --password-stdin`.',
     );
   }
-  process.stderr.write(
-    'Set the password you will use to sign in to Command Center and Companion.\n',
-  );
+  promptOut.write('Set the password you will use to sign in to Command Center and Companion.\n');
   const password = await readOwnerPassword();
   return (await bootstrapLocalOwner(port, defaultOwnerPrincipalId(), password, options)).credential;
 }
@@ -1075,9 +1078,14 @@ async function up(
   const existingPid = readPid();
   if (existingPid && isAlive(existingPid)) {
     if (await waitForHealth(port, 2000)) {
-      const credential = await ensureLocalCredential(port, promptNewPassword, {
-        skipLocalNode: !startNode,
-      });
+      const credential = await ensureLocalCredential(
+        port,
+        () => promptNewPassword({ json: output.json }),
+        {
+          skipLocalNode: !startNode,
+          json: output.json,
+        },
+      );
       await verifyTokenAuth(port, credential, output);
       const localActive = registerLocalProfile(port, credential);
       if (startNode)
@@ -1129,9 +1137,14 @@ async function up(
     process.exit(1);
   }
 
-  const credential = await ensureLocalCredential(port, promptNewPassword, {
-    skipLocalNode: !startNode,
-  });
+  const credential = await ensureLocalCredential(
+    port,
+    () => promptNewPassword({ json: output.json }),
+    {
+      skipLocalNode: !startNode,
+      json: output.json,
+    },
+  );
   mkdirSync(farmslotHome(), { recursive: true, mode: 0o700 });
   mkdirSync(dirname(logFilePath()), { recursive: true, mode: 0o700 });
   mkdirSync(dirname(pidFilePath()), { recursive: true, mode: 0o700 });

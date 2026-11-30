@@ -65,7 +65,7 @@ export function registerAuthPasswordCommand(auth: Command): void {
           return;
         }
         if (!activated || pending) {
-          const password = await readNewPassword(opts);
+          const password = await readNewPassword({ ...opts, json: Boolean(globals.json) });
           const result = await bootstrapLocalOwner(port(opts.port), principalId, password);
           report(output, {
             principalId,
@@ -84,7 +84,11 @@ export function registerAuthPasswordCommand(auth: Command): void {
         }
         const expectedGeneration = targetPrincipal.generation ?? 0;
         const writer = new CredentialStoreWriter(runtime);
-        writer.setPersonPassword(principalId, await readNewPassword(opts), expectedGeneration);
+        writer.setPersonPassword(
+          principalId,
+          await readNewPassword({ ...opts, json: Boolean(globals.json) }),
+          expectedGeneration,
+        );
         report(output, { principalId, password: 'set', activated: false });
       } catch (error) {
         output.error(error instanceof Error ? error.message : String(error));

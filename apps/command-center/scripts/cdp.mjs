@@ -35,6 +35,7 @@
 //
 // Exit codes: 0 on success, 1 on usage error, 2 on runtime error (no tab / WS failure).
 
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -892,69 +893,313 @@ export function assertPasswordSignInCompleted(beforeSessionId, afterState) {
   }
 }
 
-async function verifyPinnedTabGatewayUrl(tabTarget, expectedGatewayUrl, expectedForm = 'browser') {
+const VERIFIED_DOC_TOKEN_PROP = '__farmslotCdpVerifiedDocToken';
+
+const READ_DOCUMENT_IDENTITY_SNIPPET = `
+  const inputUrl = document.querySelector('#gateway-url')?.value?.trim();
+  let desktopUrl = '';
+  if (window.farmslotDesktop?.loadConnection) {
+    const connection = await window.farmslotDesktop.loadConnection();
+    if (connection?.url) desktopUrl = connection.url;
+  }
+  const app = document.querySelector('farm-app');
+  const appUrl = typeof app?.gatewayUrl === 'string' ? app.gatewayUrl.trim() : '';
+  const storedUrl = localStorage.getItem('farmslot.gateway.url') ?? '';
+  const gatewayUrl = inputUrl || desktopUrl || appUrl || storedUrl;
+`;
+
+/**
+ * Verifies the pinned tab's frame origin and gateway URL, stamps a per-session document token,
+ * monitors navigation/context-destruction events, and runs credential entry + submit inside ONE
+ * CDP WebSocket session. Any navigation, execution-context swap, origin change, or gateway-URL
+ * mutation aborts before typing or submitting.
+ */
+export async function runInVerifiedDocumentSession(connectFn, tab, expected, work) {
+  if (!tab?.url || !tab?.webSocketDebuggerUrl) {
+    throw new Error('Pinned CDP tab is no longer available.');
+  }
+  assertCommandCenterOriginMatches(tab.url, expected.uiUrl, expected.gatewayUrl, {
+    expectedDesktopOrigin: expected.desktopOrigin,
+  });
+
+  let mainFrameId = null;
+  let capturedContextId = null;
+  let invalidatedReason = null;
+  const invalidate = (reason) => {
+    if (!invalidatedReason) invalidatedReason = reason;
+  };
+  const onEvent = (event) => {
+    if (!event || typeof event.method !== 'string') return;
+    if (event.method === 'Page.frameNavigated') {
+      const frame = event.params?.frame;
+      if (!frame?.parentId || (mainFrameId && frame.id === mainFrameId)) {
+        invalidate('Pinned tab navigated away from the verified document.');
+      }
+    } else if (event.method === 'Runtime.executionContextsCleared') {
+      invalidate('Pinned tab execution context was cleared before credential submission.');
+    } else if (event.method === 'Runtime.executionContextDestroyed') {
+      if (capturedContextId !== null && event.params?.executionContextId === capturedContextId) {
+        invalidate('Pinned tab execution context was destroyed before credential submission.');
+      }
+    } else if (event.method === 'Runtime.executionContextCreated') {
+      const ctx = event.params?.context;
+      if (ctx?.auxData?.isDefault && (!mainFrameId || ctx.auxData.frameId === mainFrameId)) {
+        if (capturedContextId === null) {
+          capturedContextId = ctx.id;
+        } else if (ctx.id !== capturedContextId) {
+          invalidate(
+            'Pinned tab replaced its main execution context before credential submission.',
+          );
+        }
+      }
+    }
+  };
+
+  return await withCdpConnection(
+    connectFn,
+    tab.webSocketDebuggerUrl,
+    async ({ call }) => {
+      await call('Page.enable');
+      await call('Runtime.enable');
+      const frameTree = await call('Page.getFrameTree');
+      mainFrameId = frameTree?.frameTree?.frame?.id ?? null;
+      const liveFrameUrl = frameTree?.frameTree?.frame?.url ?? tab.url;
+      assertCommandCenterOriginMatches(liveFrameUrl, expected.uiUrl, expected.gatewayUrl, {
+        expectedDesktopOrigin: expected.desktopOrigin,
+      });
+      const verifiedOrigin = new URL(liveFrameUrl).origin;
+      const docToken = randomBytes(16).toString('hex');
+
+      const evalInSession = async (body) => {
+        if (invalidatedReason) throw new Error(invalidatedReason);
+        const result = await call('Runtime.evaluate', {
+          expression: `(async () => { ${body} })()`,
+          awaitPromise: true,
+          returnByValue: true,
+        });
+        if (invalidatedReason) throw new Error(invalidatedReason);
+        if (result.exceptionDetails) {
+          throw new Error(
+            result.exceptionDetails.exception?.description ?? result.exceptionDetails.text,
+          );
+        }
+        return result.result?.value;
+      };
+
+      const info = await evalInSession(`
+        ${READ_DOCUMENT_IDENTITY_SNIPPET}
+        Object.defineProperty(globalThis, ${JSON.stringify(VERIFIED_DOC_TOKEN_PROP)}, {
+          value: ${JSON.stringify(docToken)},
+          configurable: true,
+          writable: true,
+          enumerable: false,
+        });
+        return {
+          pageOrigin: location.origin,
+          isDesktop: Boolean(window.farmslotDesktop),
+          hasFarmApp: Boolean(app),
+          hasConnectionForm: Boolean(document.querySelector('#connection-form')),
+          sessionId: typeof app?.personSessionId === 'string' ? app.personSessionId : null,
+          gatewayUrl,
+        };
+      `);
+
+      if (!info || info.pageOrigin !== verifiedOrigin) {
+        throw new Error(
+          `Pinned tab page origin (${info?.pageOrigin ?? 'unknown'}) changed from target origin (${verifiedOrigin}).`,
+        );
+      }
+      if (expected.expectedForm === 'desktop') {
+        if (!info.hasConnectionForm || !info.isDesktop) {
+          throw new Error('Pinned tab is not the Farmslot Desktop connection settings view.');
+        }
+      } else if (!info.hasFarmApp) {
+        throw new Error('Pinned tab does not host the Command Center <farm-app> root.');
+      }
+      assertTabGatewayUrlMatches(info.gatewayUrl, expected.gatewayUrl);
+
+      const assertDocumentUnchanged = async () => {
+        if (invalidatedReason) throw new Error(invalidatedReason);
+        const state = await evalInSession(`
+          ${READ_DOCUMENT_IDENTITY_SNIPPET}
+          return {
+            tokenMatches: globalThis[${JSON.stringify(VERIFIED_DOC_TOKEN_PROP)}] === ${JSON.stringify(docToken)},
+            pageOrigin: location.origin,
+            gatewayUrl,
+          };
+        `);
+        if (!state || state.tokenMatches !== true || state.pageOrigin !== verifiedOrigin) {
+          throw new Error('Pinned tab document or origin changed before credential submission.');
+        }
+        assertTabGatewayUrlMatches(state.gatewayUrl, expected.gatewayUrl);
+      };
+
+      const clickControl = async (selector) => {
+        await assertDocumentUnchanged();
+        await call('Page.bringToFront');
+        const coords = await evalInSession(`
+          const parts = ${JSON.stringify(selector)}.split('>>>').map(part => part.trim());
+          function find(root, part) {
+            const element = root.querySelector(part);
+            if (element) return element;
+            for (const child of root.querySelectorAll('*')) {
+              if (child.shadowRoot) {
+                const found = find(child.shadowRoot, part);
+                if (found) return found;
+              }
+            }
+          }
+          let root = document, element;
+          for (const [index, part] of parts.entries()) {
+            element = parts.length === 1 ? find(root, part) : root?.querySelector(part);
+            if (index < parts.length - 1) root = element?.shadowRoot;
+          }
+          if (!element) throw new Error('Click target unavailable: missing');
+          if (element.disabled) throw new Error('Click target unavailable: disabled');
+          element.scrollIntoView({ block: 'center' });
+          if (!element.getClientRects().length) throw new Error('Click target unavailable: hidden');
+          const rect = element.getBoundingClientRect();
+          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        `);
+        await assertDocumentUnchanged();
+        for (const type of ['mousePressed', 'mouseReleased']) {
+          await call('Input.dispatchMouseEvent', {
+            type,
+            ...coords,
+            button: 'left',
+            clickCount: 1,
+          });
+        }
+        return { clicked: selector };
+      };
+
+      const fillControl = async (selector, value, select = false) => {
+        await assertDocumentUnchanged();
+        await call('Page.bringToFront');
+        const resolveControl = `
+          let root = document, control;
+          for (const part of ${JSON.stringify(selector)}.split('>>>')) {
+            control = root?.querySelector(part.trim());
+            root = control?.shadowRoot;
+          }
+          if (!control || control.disabled || !control.getClientRects().length) {
+            throw new Error('Input control is missing, hidden, or disabled');
+          }
+        `;
+        const target = await evalInSession(`
+          ${resolveControl}
+          control.scrollIntoView({ block: 'center' });
+          if (${select}) control.blur();
+          control.focus();
+          if (${select}) {
+            if (!(control instanceof HTMLSelectElement) || control.multiple) {
+              throw new Error('Expected a single native select');
+            }
+            const index = Array.from(control.options).findIndex(
+              (option) => option.value === ${JSON.stringify(value)} && !option.disabled,
+            );
+            if (index < 0) throw new Error('Requested option unavailable');
+            return control.options[index].label;
+          }
+          if (
+            !(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) ||
+            control.readOnly
+          ) {
+            throw new Error('Expected an editable text control');
+          }
+          return -1;
+        `);
+        await assertDocumentUnchanged();
+        if (select) {
+          for (const character of target) {
+            await call('Input.dispatchKeyEvent', {
+              type: 'char',
+              text: character,
+              unmodifiedText: character,
+            });
+          }
+        } else {
+          await call('Input.dispatchKeyEvent', {
+            type: 'rawKeyDown',
+            key: 'a',
+            code: 'KeyA',
+            windowsVirtualKeyCode: 65,
+            commands: ['selectAll'],
+          });
+          await call('Input.dispatchKeyEvent', {
+            type: 'keyUp',
+            key: 'a',
+            code: 'KeyA',
+            windowsVirtualKeyCode: 65,
+          });
+          await call('Input.insertText', { text: value });
+        }
+        await sleep(100);
+        const matches = await evalInSession(`
+          ${resolveControl}
+          return control.value === ${JSON.stringify(value)};
+        `);
+        if (!matches) throw new Error('Browser input did not produce the requested value');
+        return select ? { selected: true } : { filled: true };
+      };
+
+      try {
+        return await work({
+          info,
+          assertDocumentUnchanged,
+          evaluate: async (body) => {
+            await assertDocumentUnchanged();
+            return await evalInSession(body);
+          },
+          fillControl,
+          clickControl,
+        });
+      } finally {
+        if (!invalidatedReason) {
+          await call('Runtime.evaluate', {
+            expression: `delete globalThis[${JSON.stringify(VERIFIED_DOC_TOKEN_PROP)}]`,
+            returnByValue: true,
+          }).catch(() => {});
+        }
+      }
+    },
+    onEvent,
+  );
+}
+
+async function verifyAndSubmitInTab(tabTarget, expectedGatewayUrl, expectedForm, work) {
   const tab = await findTab(tabTarget);
   if (!tab?.url) {
     throw new Error(`Pinned CDP tab ${tabTarget} is no longer available.`);
   }
-  const expectedDesktopOrigin = process.env.FARMSLOT_DESKTOP_ORIGIN;
-  assertCommandCenterOriginMatches(tab.url, UI_URL, expectedGatewayUrl, {
-    expectedDesktopOrigin,
-  });
-  const info = await evalInTab(
-    tabTarget,
-    `const inputUrl = document.querySelector('#gateway-url')?.value?.trim();
-     let desktopUrl = '';
-     if (window.farmslotDesktop?.loadConnection) {
-       const connection = await window.farmslotDesktop.loadConnection();
-       if (connection?.url) desktopUrl = connection.url;
-     }
-     const app = document.querySelector('farm-app');
-     const appUrl = typeof app?.gatewayUrl === 'string' ? app.gatewayUrl.trim() : '';
-     const storedUrl = localStorage.getItem('farmslot.gateway.url') ?? '';
-     return {
-       pageOrigin: location.origin,
-       isDesktop: Boolean(window.farmslotDesktop),
-       hasFarmApp: Boolean(app),
-       hasConnectionForm: Boolean(document.querySelector('#connection-form')),
-       sessionId: typeof app?.personSessionId === 'string' ? app.personSessionId : null,
-       gatewayUrl: inputUrl || desktopUrl || appUrl || storedUrl,
-     };`,
+  return await runInVerifiedDocumentSession(
+    connect,
+    tab,
+    {
+      uiUrl: UI_URL,
+      gatewayUrl: expectedGatewayUrl,
+      desktopOrigin: process.env.FARMSLOT_DESKTOP_ORIGIN,
+      expectedForm,
+    },
+    work,
   );
-  const tabOrigin = new URL(tab.url).origin;
-  if (!info || info.pageOrigin !== tabOrigin) {
-    throw new Error(
-      `Pinned tab page origin (${info?.pageOrigin ?? 'unknown'}) changed from target origin (${tabOrigin}).`,
-    );
-  }
-  if (expectedForm === 'desktop') {
-    if (!info.hasConnectionForm || !info.isDesktop) {
-      throw new Error('Pinned tab is not the Farmslot Desktop connection settings view.');
-    }
-  } else if (!info.hasFarmApp) {
-    throw new Error('Pinned tab does not host the Command Center <farm-app> root.');
-  }
-  assertTabGatewayUrlMatches(info.gatewayUrl, expectedGatewayUrl);
-  return info;
 }
 
-async function submitUnifiedSignInForm(tabTarget, secret, username) {
+async function submitUnifiedSignInFormInSession(session, secret, username) {
   if (username) {
-    const hasUsernameField = await evalInTab(
-      tabTarget,
+    const hasUsernameField = await session.evaluate(
       `return Boolean(document.querySelector('.auth-username'));`,
     );
     if (!hasUsernameField) {
-      const hasSwitchUser = await evalInTab(
-        tabTarget,
+      const hasSwitchUser = await session.evaluate(
         `return Boolean(document.querySelector('.auth-switch-user'));`,
       );
-      if (hasSwitchUser) await clickInTab(tabTarget, '.auth-switch-user');
+      if (hasSwitchUser) await session.clickControl('.auth-switch-user');
     }
-    await inputInTab(tabTarget, '.auth-username', username);
+    await session.fillControl('.auth-username', username);
   }
-  await inputInTab(tabTarget, '.auth-secret', secret);
-  await clickInTab(tabTarget, '.auth-card button[type=submit]');
+  await session.fillControl('.auth-secret', secret);
+  await session.clickControl('.auth-card button[type=submit]');
 }
 
 async function loginInTab(hash, username, credential) {
@@ -989,7 +1234,8 @@ async function loginInTab(hash, username, credential) {
   let beforeSessionId = null;
   if (form === 'onboarding') {
     // Enter only the gateway URL during onboarding so no credential ever appears in a URL
-    // fragment; then stay pinned to the same CDP target across reload, verify its origin + gateway URL, and sign in.
+    // fragment; then stay pinned to the same CDP target across reload, verify its origin + gateway URL
+    // and submit inside a single bound CDP session.
     await inputInTab(tabTarget, '.onboarding-connect input', GATEWAY_URL);
     await clickInTab(tabTarget, '.onboarding-connect button[type=submit]');
     const postOnboarding = await waitAcrossNavigation(async () => {
@@ -1003,14 +1249,16 @@ async function loginInTab(hash, username, credential) {
       return state ?? false;
     });
     assertPostOnboardingSignInState(postOnboarding, mode);
-    const verified = await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL, 'browser');
-    beforeSessionId = verified.sessionId;
-    await submitUnifiedSignInForm(tabTarget, secret, username);
+    await verifyAndSubmitInTab(tabTarget, GATEWAY_URL, 'browser', async (session) => {
+      beforeSessionId = session.info.sessionId;
+      await submitUnifiedSignInFormInSession(session, secret, username);
+    });
   } else if (form === 'desktop') {
-    await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL, 'desktop');
     if (mode === 'password') {
-      await inputInTab(tabTarget, '#auth-mode', 'none', true);
-      await clickInTab(tabTarget, '#connection-form button[type=submit]');
+      await verifyAndSubmitInTab(tabTarget, GATEWAY_URL, 'desktop', async (session) => {
+        await session.fillControl('#auth-mode', 'none', true);
+        await session.clickControl('#connection-form button[type=submit]');
+      });
       const desktopSignInReady = await waitAcrossNavigation(async () => {
         const ready = await evalInTab(
           tabTarget,
@@ -1022,18 +1270,22 @@ async function loginInTab(hash, username, credential) {
       if (!desktopSignInReady) {
         die('Timed out waiting for Command Center sign-in form after desktop handoff', 2);
       }
-      const verified = await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL, 'browser');
-      beforeSessionId = verified.sessionId;
-      await submitUnifiedSignInForm(tabTarget, secret, username);
+      await verifyAndSubmitInTab(tabTarget, GATEWAY_URL, 'browser', async (session) => {
+        beforeSessionId = session.info.sessionId;
+        await submitUnifiedSignInFormInSession(session, secret, username);
+      });
     } else {
-      await inputInTab(tabTarget, '#auth-mode', 'token', true);
-      await inputInTab(tabTarget, '#secret', secret);
-      await clickInTab(tabTarget, '#connection-form button[type=submit]');
+      await verifyAndSubmitInTab(tabTarget, GATEWAY_URL, 'desktop', async (session) => {
+        await session.fillControl('#auth-mode', 'token', true);
+        await session.fillControl('#secret', secret);
+        await session.clickControl('#connection-form button[type=submit]');
+      });
     }
   } else {
-    const verified = await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL, 'browser');
-    beforeSessionId = verified.sessionId;
-    await submitUnifiedSignInForm(tabTarget, secret, username);
+    await verifyAndSubmitInTab(tabTarget, GATEWAY_URL, 'browser', async (session) => {
+      beforeSessionId = session.info.sessionId;
+      await submitUnifiedSignInFormInSession(session, secret, username);
+    });
   }
   const afterState = await waitAcrossNavigation(
     () =>

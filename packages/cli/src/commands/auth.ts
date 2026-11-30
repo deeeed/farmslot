@@ -61,6 +61,27 @@ interface LoginOptions {
   principal?: string;
 }
 
+/**
+ * Resolves the target profile for `farmslot login` from positional `[profile]` and global
+ * `--gateway` / `--url` flags BEFORE prompting for or reading any credential.
+ */
+export function resolveLoginProfileName(
+  profileArg: string | undefined,
+  globals: { gateway?: string; url?: string },
+): string | undefined {
+  if (globals.url) {
+    throw new Error(
+      '`farmslot login` saves credentials to a named profile and does not accept --url. Add a profile first with `farmslot gateway add <name> <ws-url>`, then run `farmslot login <name>`.',
+    );
+  }
+  if (globals.gateway && profileArg && globals.gateway !== profileArg) {
+    throw new Error(
+      `Conflicting profile targets: positional '${profileArg}' and --gateway '${globals.gateway}'. Pass only one.`,
+    );
+  }
+  return profileArg ?? globals.gateway;
+}
+
 export function registerAuthCommands(program: Command): void {
   program
     .command('login')
@@ -75,7 +96,12 @@ export function registerAuthCommands(program: Command): void {
     .option('--password-stdin', 'read the person password from stdin instead of a terminal prompt')
     .option('--principal <principal-id>', 'username for password sign-in on multi-user gateways')
     .action(async (profileArg: string | undefined, opts: LoginOptions, cmd: Command) => {
-      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
+      const globals = cmd.optsWithGlobals() as {
+        json?: boolean;
+        gateway?: string;
+        url?: string;
+      };
+      const output = new OutputContext(globals.json ?? false);
       try {
         if (opts.password && opts.passwordStdin) {
           output.error('use either --password or --password-stdin, not both');
@@ -91,8 +117,9 @@ export function registerAuthCommands(program: Command): void {
           output.error('--principal can only be used with --password or --password-stdin');
           process.exit(1);
         }
+        const targetProfile = resolveLoginProfileName(profileArg, globals);
         const profiles = loadProfiles();
-        const { name } = requireProfile(profiles, profileArg, output);
+        const { name } = requireProfile(profiles, targetProfile, output);
         const profile = profiles.gateways[name];
 
         let stagedPerson: StagedPersonExchange | undefined;
@@ -115,7 +142,10 @@ export function registerAuthCommands(program: Command): void {
           if (!passwordProtectedUrl(profile.url)) {
             throw new Error(passwordTransportMessage());
           }
-          const password = await readExistingPassword({ passwordStdin: opts.passwordStdin });
+          const password = await readExistingPassword({
+            passwordStdin: opts.passwordStdin,
+            json: Boolean(globals.json),
+          });
           const principalId = opts.principal?.trim();
           stagedPerson = await withProgress(
             `Signing in to ${name}`,

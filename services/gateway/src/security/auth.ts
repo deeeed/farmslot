@@ -375,9 +375,29 @@ function isTrustedProxyPeer(req: IncomingMessage, env: NodeJS.ProcessEnv = proce
   );
 }
 
+const PROXY_FORWARDING_HEADERS = [
+  'forwarded',
+  'x-forwarded-for',
+  'x-forwarded-proto',
+  'x-forwarded-host',
+  'x-forwarded-port',
+  'x-real-ip',
+  'via',
+] as const;
+
+function hasProxyForwardingHeaders(req: IncomingMessage): boolean {
+  return PROXY_FORWARDING_HEADERS.some((name) => {
+    const value = req.headers[name];
+    if (Array.isArray(value)) return value.some((entry) => entry.trim().length > 0);
+    return typeof value === 'string' && value.trim().length > 0;
+  });
+}
+
 /**
  * Whether a password presented on this request was protected in transit: TLS to this gateway, a
- * trusted proxy that terminated https, or a loopback peer. A peer address cannot prove a tunnel.
+ * trusted proxy that terminated https, or a direct loopback peer without forwarding metadata.
+ * A peer address cannot prove a tunnel, and a loopback request carrying proxy forwarding headers
+ * without trusted-proxy verification may have crossed an unencrypted client-to-proxy hop.
  */
 export function requestProtectsPassword(
   req: IncomingMessage,
@@ -393,6 +413,7 @@ export function requestProtectsPassword(
       .filter(Boolean);
     return parts.length > 0 && parts.every((proto) => proto === 'https' || proto === 'wss');
   }
+  if (hasProxyForwardingHeaders(req)) return false;
   return passwordProtectedHost(req.socket.remoteAddress ?? '');
 }
 

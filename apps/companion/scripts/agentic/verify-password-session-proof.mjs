@@ -161,12 +161,20 @@ export function assertPasswordSessionBaselineReady(snapshot) {
   if (!snapshot || typeof snapshot !== 'object' || snapshot.initialized !== true) {
     throw new Error('Companion connection store has not finished restoring saved sessions yet.');
   }
+  const priorSessionId =
+    typeof snapshot.priorSessionId === 'string' && snapshot.priorSessionId
+      ? snapshot.priorSessionId
+      : null;
+  const priorSessionIds = new Set(
+    Array.isArray(snapshot.priorSessionIds)
+      ? snapshot.priorSessionIds.filter((entry) => typeof entry === 'string' && entry.length > 0)
+      : [],
+  );
+  if (priorSessionId) priorSessionIds.add(priorSessionId);
   return {
     initialized: true,
-    priorSessionId:
-      typeof snapshot.priorSessionId === 'string' && snapshot.priorSessionId
-        ? snapshot.priorSessionId
-        : null,
+    priorSessionId,
+    priorSessionIds: Array.from(priorSessionIds),
     priorGatewayUrl:
       typeof snapshot.priorGatewayUrl === 'string' && snapshot.priorGatewayUrl
         ? snapshot.priorGatewayUrl
@@ -178,26 +186,39 @@ export function assertPasswordSessionCreated(
   snapshot,
   expectedPort,
   expectedPrincipal,
-  priorSessionId,
+  priorSessionRef,
 ) {
   const verified = assertPasswordSessionIdentity(snapshot, expectedPort, expectedPrincipal);
-  if (priorSessionId && verified.sessionId === priorSessionId) {
+  const priorIds = new Set();
+  if (typeof priorSessionRef === 'string' && priorSessionRef) {
+    priorIds.add(priorSessionRef);
+  } else if (Array.isArray(priorSessionRef)) {
+    for (const id of priorSessionRef) {
+      if (typeof id === 'string' && id) priorIds.add(id);
+    }
+  }
+  if (priorIds.has(verified.sessionId)) {
     throw new Error(
-      `Password sign-in did not create a new device session (still ${priorSessionId}).`,
+      `Password sign-in did not create a new device session (still ${verified.sessionId}).`,
     );
   }
+  const priorSessionIds = Array.from(priorIds);
   return {
     ...verified,
-    priorSessionId: priorSessionId ?? null,
+    priorSessionId: priorSessionIds[0] ?? null,
+    priorSessionIds,
   };
 }
 
 export function assertPasswordSessionIdentityMatch(before, after, expectedPort, expectedPrincipal) {
+  const priorRefs = Array.isArray(before?.priorSessionIds)
+    ? before.priorSessionIds
+    : (before?.priorSessionId ?? null);
   const verifiedBefore = assertPasswordSessionCreated(
     before,
     expectedPort,
     expectedPrincipal,
-    before?.priorSessionId ?? null,
+    priorRefs,
   );
   const verifiedAfter = assertPasswordSessionIdentity(after, expectedPort, expectedPrincipal);
   if (verifiedAfter.gatewayUrl !== verifiedBefore.gatewayUrl) {
@@ -353,13 +374,19 @@ if (isMain) {
       const prior = existsSync(args.statePath)
         ? JSON.parse(readFileSync(args.statePath, 'utf8'))
         : null;
-      const priorSessionId =
-        typeof prior?.priorSessionId === 'string' && prior.priorSessionId
-          ? prior.priorSessionId
-          : null;
+      const priorIds = new Set();
+      if (typeof prior?.priorSessionId === 'string' && prior.priorSessionId) {
+        priorIds.add(prior.priorSessionId);
+      }
+      if (Array.isArray(prior?.priorSessionIds)) {
+        for (const id of prior.priorSessionIds) {
+          if (typeof id === 'string' && id) priorIds.add(id);
+        }
+      }
       const captured = await waitForPasswordSessionSnapshot(
         () => readProbeSnapshot('password-session-identity.js', expectedPassword),
-        (live) => assertPasswordSessionCreated(live, args.port, expectedPrincipal, priorSessionId),
+        (live) =>
+          assertPasswordSessionCreated(live, args.port, expectedPrincipal, Array.from(priorIds)),
         { timeoutMs: args.timeoutMs ?? 30_000 },
       );
       mkdirSync(dirname(args.statePath), { recursive: true });

@@ -56,7 +56,7 @@ test('sign-in field: one input reads tokens, pairing codes and passwords', () =>
 
 test('cdp login helper targets the unified .auth-secret input without clicking removed .auth-mode tabs', () => {
   const cdpSource = readFileSync(new URL('../../../scripts/cdp.mjs', import.meta.url), 'utf8');
-  const loginFnStart = cdpSource.indexOf('async function verifyPinnedTabGatewayUrl(');
+  const loginFnStart = cdpSource.indexOf('const VERIFIED_DOC_TOKEN_PROP');
   assert.ok(loginFnStart >= 0);
   const loginFnEnd = cdpSource.indexOf('async function gatewayRpc(', loginFnStart);
   assert.ok(loginFnEnd > loginFnStart);
@@ -72,12 +72,14 @@ test('cdp login helper targets the unified .auth-secret input without clicking r
   assert.match(cdpSource, /--password-stdin/);
   assert.match(cdpSource, /--password-file/);
   assert.match(cdpSource, /!loginArgs\.passwordStdin && !loginArgs\.passwordFile/);
-  // Every login path (onboarding, desktop, direct browser) must verify the pinned tab's origin & gateway URL before submitting.
+  // Every login path (onboarding, desktop password handoff + browser, desktop token, direct browser)
+  // must verify the pinned tab's origin, document identity & gateway URL in a single bound CDP session.
   const verifyCalls = loginFn.match(
-    /await verifyPinnedTabGatewayUrl\(tabTarget,\s*GATEWAY_URL(?:,\s*'(?:browser|desktop)')?\)/gu,
+    /await verifyAndSubmitInTab\(tabTarget,\s*GATEWAY_URL,\s*'(?:browser|desktop)'/gu,
   );
-  assert.equal(verifyCalls?.length, 4);
+  assert.equal(verifyCalls?.length, 5);
   assert.match(cdpSource, /assertCommandCenterOriginMatches/);
+  assert.match(cdpSource, /runInVerifiedDocumentSession/);
   assert.match(cdpSource, /assertPostOnboardingSignInState/);
   assert.match(cdpSource, /assertPasswordSignInCompleted/);
 

@@ -12,6 +12,7 @@ import {
   parseLoginArgs,
   resolveLoginCredential,
   resolveLoginGatewayUrl,
+  runInVerifiedDocumentSession,
   waitAcrossNavigation,
   withCdpConnection,
 } from './cdp.mjs';
@@ -292,6 +293,211 @@ test('cdp withCdpConnection always closes sockets when navigation probes reject'
   assert.deepEqual(result, { status: 'needs_auth' });
   assert.equal(opened, 3);
   assert.equal(closed, 3);
+});
+
+test('cdp runInVerifiedDocumentSession binds verification, entry, and submit to one CDP session and aborts on navigation or mutation', async () => {
+  const tab = {
+    id: 'tab-1',
+    url: 'http://localhost:5174/#doctor',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9323/devtools/page/1',
+  };
+  const expected = {
+    uiUrl: 'http://localhost:5174',
+    gatewayUrl: 'ws://127.0.0.1:7777/ws',
+    expectedForm: 'browser',
+  };
+
+  // 1. Happy path: ONE CDP session performs verification, typing, and clicking submit.
+  let connections = 0;
+  let closes = 0;
+  const insertedTexts = [];
+  const mouseEvents = [];
+  await runInVerifiedDocumentSession(
+    async (_wsUrl, _onEvent) => {
+      connections += 1;
+      return {
+        call: async (method, params = {}) => {
+          if (method === 'Page.getFrameTree') {
+            return { frameTree: { frame: { id: 'frame-main', url: tab.url } } };
+          }
+          if (method === 'Runtime.evaluate') {
+            if (params.expression.includes('hasFarmApp')) {
+              return {
+                result: {
+                  value: {
+                    pageOrigin: 'http://localhost:5174',
+                    isDesktop: false,
+                    hasFarmApp: true,
+                    hasConnectionForm: false,
+                    sessionId: null,
+                    gatewayUrl: 'ws://127.0.0.1:7777/ws',
+                  },
+                },
+              };
+            }
+            if (params.expression.includes('tokenMatches')) {
+              return {
+                result: {
+                  value: {
+                    tokenMatches: true,
+                    pageOrigin: 'http://localhost:5174',
+                    gatewayUrl: 'ws://127.0.0.1:7777/ws',
+                  },
+                },
+              };
+            }
+            if (params.expression.includes('getBoundingClientRect')) {
+              return { result: { value: { x: 100, y: 200 } } };
+            }
+            if (params.expression.includes('control.value ===')) {
+              return { result: { value: true } };
+            }
+            return { result: { value: -1 } };
+          }
+          if (method === 'Input.insertText') insertedTexts.push(params.text);
+          if (method === 'Input.dispatchMouseEvent') mouseEvents.push(params.type);
+          return {};
+        },
+        close: () => {
+          closes += 1;
+        },
+      };
+    },
+    tab,
+    expected,
+    async (session) => {
+      await session.fillControl('.auth-secret', 'super-secret');
+      await session.clickControl('.auth-card button[type=submit]');
+    },
+  );
+  assert.equal(connections, 1);
+  assert.equal(closes, 1);
+  assert.deepEqual(insertedTexts, ['super-secret']);
+  assert.deepEqual(mouseEvents, ['mousePressed', 'mouseReleased']);
+
+  // 2. Navigation event before typing aborts BEFORE Input.insertText and closes the socket.
+  let navCloses = 0;
+  const navInserted = [];
+  await assert.rejects(
+    () =>
+      runInVerifiedDocumentSession(
+        async (_wsUrl, onEvent) => ({
+          call: async (method, params = {}) => {
+            if (method === 'Page.getFrameTree') {
+              return { frameTree: { frame: { id: 'frame-main', url: tab.url } } };
+            }
+            if (method === 'Runtime.evaluate') {
+              if (params.expression.includes('hasFarmApp')) {
+                return {
+                  result: {
+                    value: {
+                      pageOrigin: 'http://localhost:5174',
+                      isDesktop: false,
+                      hasFarmApp: true,
+                      hasConnectionForm: false,
+                      sessionId: null,
+                      gatewayUrl: 'ws://127.0.0.1:7777/ws',
+                    },
+                  },
+                };
+              }
+              if (params.expression.includes('tokenMatches')) {
+                return {
+                  result: {
+                    value: {
+                      tokenMatches: true,
+                      pageOrigin: 'http://localhost:5174',
+                      gatewayUrl: 'ws://127.0.0.1:7777/ws',
+                    },
+                  },
+                };
+              }
+              // Simulate a main-frame navigation right after focusing the input, before insertText!
+              if (params.expression.includes('control.focus()')) {
+                onEvent({
+                  method: 'Page.frameNavigated',
+                  params: { frame: { id: 'frame-main', url: 'https://evil.example/' } },
+                });
+                return { result: { value: -1 } };
+              }
+            }
+            if (method === 'Input.insertText') navInserted.push(params.text);
+            return {};
+          },
+          close: () => {
+            navCloses += 1;
+          },
+        }),
+        tab,
+        expected,
+        async (session) => {
+          await session.fillControl('.auth-secret', 'never-typed');
+        },
+      ),
+    /navigated away from the verified document/i,
+  );
+  assert.equal(navCloses, 1);
+  assert.deepEqual(navInserted, []);
+
+  // 3. Gateway URL mutation in the SPA before typing aborts BEFORE Input.insertText.
+  let mutatedCloses = 0;
+  const mutatedInserted = [];
+  let tokenChecks = 0;
+  await assert.rejects(
+    () =>
+      runInVerifiedDocumentSession(
+        async () => ({
+          call: async (method, params = {}) => {
+            if (method === 'Page.getFrameTree') {
+              return { frameTree: { frame: { id: 'frame-main', url: tab.url } } };
+            }
+            if (method === 'Runtime.evaluate') {
+              if (params.expression.includes('hasFarmApp')) {
+                return {
+                  result: {
+                    value: {
+                      pageOrigin: 'http://localhost:5174',
+                      isDesktop: false,
+                      hasFarmApp: true,
+                      hasConnectionForm: false,
+                      sessionId: null,
+                      gatewayUrl: 'ws://127.0.0.1:7777/ws',
+                    },
+                  },
+                };
+              }
+              if (params.expression.includes('tokenMatches')) {
+                tokenChecks += 1;
+                return {
+                  result: {
+                    value: {
+                      tokenMatches: true,
+                      pageOrigin: 'http://localhost:5174',
+                      gatewayUrl:
+                        tokenChecks === 1 ? 'ws://127.0.0.1:7777/ws' : 'ws://127.0.0.1:9999/ws',
+                    },
+                  },
+                };
+              }
+              return { result: { value: -1 } };
+            }
+            if (method === 'Input.insertText') mutatedInserted.push(params.text);
+            return {};
+          },
+          close: () => {
+            mutatedCloses += 1;
+          },
+        }),
+        tab,
+        expected,
+        async (session) => {
+          await session.fillControl('.auth-secret', 'never-typed');
+        },
+      ),
+    /pinned tab gateway URL .* does not match/,
+  );
+  assert.equal(mutatedCloses, 1);
+  assert.deepEqual(mutatedInserted, []);
 });
 
 test('cdp login parses --username with --password-stdin and --password-file while refusing raw argv passwords', () => {

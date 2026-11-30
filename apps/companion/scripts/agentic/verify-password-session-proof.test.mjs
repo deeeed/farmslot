@@ -266,13 +266,17 @@ test('password-sign-in recipe uses only non-secret fixture reference params and 
   );
   assert.match(priorProbeSource, /connection\.initializing/);
   assert.match(priorProbeSource, /!connection\.client/);
+  assert.match(priorProbeSource, /expo-secure-store/);
+  assert.match(priorProbeSource, /@farmslot:gatewayProfiles/);
+  assert.match(priorProbeSource, /priorSessionIds/);
   assert.match(priorProbeSource, /initialized:\s*true/);
 });
 
-test('baseline recording waits for restored sessions before capturing priorSessionId', async () => {
+test('baseline recording waits for restored sessions and preserves persisted SecureStore session IDs', async () => {
   let attempts = 0;
   let clock = 0;
   const restoredId = '8'.repeat(32);
+  const persistedInactiveId = '7'.repeat(32);
   const baseline = await waitForPasswordSessionSnapshot(
     async () => {
       attempts += 1;
@@ -287,6 +291,7 @@ test('baseline recording waits for restored sessions before capturing priorSessi
       return {
         initialized: true,
         priorSessionId: restoredId,
+        priorSessionIds: [restoredId, persistedInactiveId],
         priorGatewayUrl: 'ws://127.0.0.1:7890/ws',
       };
     },
@@ -304,25 +309,28 @@ test('baseline recording waits for restored sessions before capturing priorSessi
   assert.deepEqual(baseline, {
     initialized: true,
     priorSessionId: restoredId,
+    priorSessionIds: [restoredId, persistedInactiveId],
     priorGatewayUrl: 'ws://127.0.0.1:7890/ws',
   });
-  // Reusing that restored baseline session during capture must be rejected.
-  assert.throws(
-    () =>
-      assertPasswordSessionCreated(
-        {
-          gatewayUrl: 'ws://127.0.0.1:7890/ws',
-          principalId: 'owner',
-          sessionId: restoredId,
-          activeOnGateway: true,
-          ...cleanStorageFlags,
-        },
-        7890,
-        'owner',
-        baseline.priorSessionId,
-      ),
-    /did not create a new device session/,
-  );
+  // Reusing either the active restored session or any persisted SecureStore baseline session must fail.
+  for (const reusedId of [restoredId, persistedInactiveId]) {
+    assert.throws(
+      () =>
+        assertPasswordSessionCreated(
+          {
+            gatewayUrl: 'ws://127.0.0.1:7890/ws',
+            principalId: 'owner',
+            sessionId: reusedId,
+            activeOnGateway: true,
+            ...cleanStorageFlags,
+          },
+          7890,
+          'owner',
+          baseline.priorSessionIds,
+        ),
+      /did not create a new device session/,
+    );
+  }
 });
 
 test('decoded storage inspection catches JSON-escaped quotes/backslashes and unexpected SecureStore keys', () => {

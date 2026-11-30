@@ -2,7 +2,58 @@ import assert from 'node:assert/strict';
 import { PassThrough, Readable } from 'node:stream';
 import test from 'node:test';
 
-import { promptHidden, readStreamUtf8 } from './password-prompt.js';
+import { promptHidden, readStreamUtf8, selectPromptOutputStream } from './password-prompt.js';
+
+test('selectPromptOutputStream writes to an available TTY and keeps --json strictly on stderr', () => {
+  const stdout = { isTTY: true, write: () => true };
+  const stderr = { isTTY: true, write: () => true };
+  // Prefers stderr whenever it is a TTY (both normal and --json).
+  assert.equal(selectPromptOutputStream({ stdin: { isTTY: true }, stdout, stderr }), stderr);
+  assert.equal(
+    selectPromptOutputStream({
+      json: true,
+      stdin: { isTTY: true },
+      stdout: { ...stdout, isTTY: false },
+      stderr,
+    }),
+    stderr,
+  );
+  // Outside --json, falls back to stdout when stderr is redirected (not a TTY) and stdout is a TTY.
+  assert.equal(
+    selectPromptOutputStream({
+      json: false,
+      stdin: { isTTY: true },
+      stdout,
+      stderr: { ...stderr, isTTY: false },
+    }),
+    stdout,
+  );
+  // Under --json, refuses rather than polluting JSON stdout or hanging with an invisible prompt.
+  assert.throws(
+    () =>
+      selectPromptOutputStream({
+        json: true,
+        stdin: { isTTY: true },
+        stdout,
+        stderr: { ...stderr, isTTY: false },
+      }),
+    /require a TTY on stderr/i,
+  );
+  // Non-TTY stdin or no TTY output stream refuses cleanly.
+  assert.throws(
+    () => selectPromptOutputStream({ stdin: { isTTY: false }, stdout, stderr }),
+    /--password-stdin/i,
+  );
+  assert.throws(
+    () =>
+      selectPromptOutputStream({
+        stdin: { isTTY: true },
+        stdout: { ...stdout, isTTY: false },
+        stderr: { ...stderr, isTTY: false },
+      }),
+    /--password-stdin/i,
+  );
+});
 
 test('readStreamUtf8 decodes multi-byte UTF-8 passwords split across arbitrary Buffer chunk boundaries', async () => {
   const password = 'pässwörd🔐🔑-日本語\n';

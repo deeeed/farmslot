@@ -1059,6 +1059,25 @@ test('a password counts as protected only over TLS, loopback or a trusted https 
   const ipv6LoopbackProxied = peer('::ffff:127.0.0.1');
   ipv6LoopbackProxied.headers['x-forwarded-proto'] = 'wss';
   assert.equal(requestProtectsPassword(ipv6LoopbackProxied, trust), true);
+  // Direct loopback without forwarding metadata is protected, but loopback carrying proxy
+  // forwarding headers while trustProxyHeaders is disabled must fail closed because the
+  // client-to-proxy hop may be plaintext HTTP.
+  for (const [header, value] of [
+    ['x-forwarded-for', '203.0.113.10'],
+    ['x-forwarded-proto', 'http'],
+    ['x-forwarded-proto', 'https'],
+    ['forwarded', 'for=203.0.113.10;proto=http'],
+    ['x-real-ip', '203.0.113.10'],
+    ['via', '1.1 reverse-proxy'],
+  ] as const) {
+    const untrustedForwarded = peer('127.0.0.1');
+    untrustedForwarded.headers[header] = value;
+    assert.equal(
+      requestProtectsPassword(untrustedForwarded, {}),
+      false,
+      `untrusted loopback request carrying ${header}: ${value} must not bypass password TLS check`,
+    );
+  }
   // Direct non-loopback connections must fail closed even when spoofing X-Forwarded-Proto: https.
   for (const remote of ['192.168.128.61', '10.0.0.5', '100.113.11.11', '203.0.113.9']) {
     const spoofed = peer(remote);
