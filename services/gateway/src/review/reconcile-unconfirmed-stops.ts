@@ -47,8 +47,9 @@ export async function reconcileUnconfirmedReviewStops(
       generation: originalSession.generation,
       stopUnconfirmedAt: originalSession.stopUnconfirmedAt,
     };
+    let cancelResult: { confirmed: boolean; generation?: string };
     try {
-      await cancelNativeWorkerContext(runId, ctx, {
+      cancelResult = await cancelNativeWorkerContext(runId, ctx, {
         machineTransitionHeld: options.machineTransitionHeld,
         keepStopUnconfirmedMarker: true,
         expectedStopIntent,
@@ -65,10 +66,34 @@ export async function reconcileUnconfirmedReviewStops(
     const postCancelSession = getRun(runId)?.agentContexts?.find(
       (entry) => entry.id === ctx.id,
     )?.nativeSession;
+    const confirmedGeneration =
+      cancelResult === undefined
+        ? postCancelSession?.generation
+        : cancelResult.confirmed
+          ? cancelResult.generation
+          : undefined;
+    if (!confirmedGeneration) {
+      if (
+        postCancelSession &&
+        postCancelSession.sessionId === expectedStopIntent.sessionId &&
+        postCancelSession.leaseId === expectedStopIntent.leaseId &&
+        postCancelSession.stopUnconfirmedAt === expectedStopIntent.stopUnconfirmedAt
+      ) {
+        throw new NativeWorkerOperationUncertainError(
+          'stop',
+          `Cannot start another review while prior reviewer ${ctx.id} stop is still unconfirmed after generation transition`,
+          undefined,
+          { contextId: ctx.id, leaseId: originalSession.leaseId },
+        );
+      }
+      // Another concurrent reconciler already settled and cleared this exact stop intent.
+      continue;
+    }
     if (
       !postCancelSession ||
       postCancelSession.sessionId !== expectedStopIntent.sessionId ||
       postCancelSession.leaseId !== expectedStopIntent.leaseId ||
+      postCancelSession.generation !== confirmedGeneration ||
       postCancelSession.stopUnconfirmedAt !== expectedStopIntent.stopUnconfirmedAt
     ) {
       // Another concurrent reconciler already settled and cleared this exact stop intent.
@@ -77,7 +102,7 @@ export async function reconcileUnconfirmedReviewStops(
     const settledIntent: ExpectedNativeStopIntent = {
       sessionId: expectedStopIntent.sessionId,
       leaseId: expectedStopIntent.leaseId,
-      generation: postCancelSession.generation,
+      generation: confirmedGeneration,
       stopUnconfirmedAt: expectedStopIntent.stopUnconfirmedAt,
     };
     const roundId = reviewContextRoundId(ctx);

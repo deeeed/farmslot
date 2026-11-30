@@ -399,7 +399,29 @@ test('unconfirmed snapshot stat write does not overwrite statRel again and does 
       error instanceof NodeExecUnconfirmedError && error.requestId === 'cmd-write-1',
     'slot release/replay fence must block while the ambiguous snapshot write is unsettled',
   );
+  // Automatic failure teardown (`releaseCompletedRunSlot`) must also enforce the fence
+  // before touching tmux/git or publishing the slot as reusable.
+  const { releaseCompletedRunSlot } = await import('../methods/run/lifecycle-control.js');
+  await assert.rejects(
+    releaseCompletedRunSlot(failed),
+    (error: unknown) =>
+      error instanceof NodeExecUnconfirmedError && error.requestId === 'cmd-write-1',
+    'releaseCompletedRunSlot must refuse teardown while an ambiguous snapshot write is fenced',
+  );
   await clearSnapshotWriteFence(slotId, loop1FenceKey);
+
+  // An acknowledged remote write failure (for example EISDIR) proves the remote handler
+  // exited and must NOT leave a permanent fence wedging replay or slot release.
+  injectedStatWriteError = Object.assign(new Error('EISDIR: illegal operation on a directory'), {
+    code: 'EISDIR',
+  });
+  try {
+    const acknowledgedErr = await captureReviewSnapshot(vars, taskDir, 1, null, { mode: 'cold' });
+    assert.equal(acknowledgedErr.snapshot.source, 'unavailable');
+  } finally {
+    injectedStatWriteError = null;
+  }
+  await reconcileSlotSnapshotWriteFences(slotId);
 
   // A legacy transport not-connected error during stat write cannot prove an earlier
   // retry never dispatched, so it fails fast instead of allowing unsafe replay.
@@ -2109,4 +2131,64 @@ test('overlapping stop reconciliation, partial handoff source cleanup, and marke
   } finally {
     cancelReviewerError = null;
   }
+
+  // 4. markNativeWorkerStopUnconfirmed returns the exact persisted intent so a caller holding
+  //    a pre-marker context snapshot can clear stopUnconfirmedAt once stop & settlement confirm.
+  const { markNativeWorkerStopUnconfirmed } = await import('../runners/native/stop-unconfirmed.js');
+  const markClearRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-915',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const preMarkerCtx = {
+    id: 'review:pre-marker-ctx',
+    role: 'review' as const,
+    label: 'Review',
+    status: 'working' as const,
+    runId: markClearRun.id,
+    slotId: 'snapshot-slot',
+    runner: 'codex',
+    reviewLoopNumber: 1,
+    reviewId: 'rev-pre-marker-1',
+    startedAt: handoffAt,
+    nativeSession: {
+      sessionId: 'sess-pre-marker',
+      leaseId: 'lease-pre-marker',
+      commandId: 'cmd-pre-marker',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      generation: 'gen-pm-1',
+      launchRequestedAt: handoffAt,
+    },
+  };
+  store.updateRun(markClearRun.id, {
+    status: 'reviewing',
+    slotId: 'snapshot-slot',
+    taskFile,
+    agentContexts: [preMarkerCtx],
+  });
+  const persistedStop = await markNativeWorkerStopUnconfirmed(markClearRun.id, preMarkerCtx);
+  assert.ok(
+    persistedStop?.stopUnconfirmedAt,
+    'markNativeWorkerStopUnconfirmed must return persisted intent',
+  );
+  const cancelRes = await cancelNativeWorkerContext(markClearRun.id, preMarkerCtx, {
+    keepStopUnconfirmedMarker: true,
+    expectedStopIntent: persistedStop!,
+  });
+  assert.equal(cancelRes.confirmed, true);
+  assert.equal(cancelRes.generation, 'gen-pm-1');
+  const clearedWithIntent = await clearNativeWorkerStopUnconfirmed(markClearRun.id, preMarkerCtx, {
+    expectedIntent: { ...persistedStop!, generation: cancelRes.generation },
+  });
+  assert.equal(clearedWithIntent, true);
+  assert.equal(
+    store.getRun(markClearRun.id)?.agentContexts?.[0]?.nativeSession?.stopUnconfirmedAt,
+    undefined,
+  );
 });

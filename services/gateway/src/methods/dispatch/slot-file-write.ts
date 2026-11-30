@@ -9,7 +9,7 @@ export async function writeTextFileOnSlot(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   relativePath: string,
   content: string,
-  options?: { commandId?: string },
+  options?: { commandId?: string; noRetry?: boolean },
 ): Promise<void> {
   const targetPath = `${vars.remoteRepo}/${relativePath}`;
   const parentDir = path.dirname(targetPath);
@@ -33,8 +33,15 @@ export async function writeTextFileOnSlot(
     `target.write_bytes(base64.b64decode(${JSON.stringify(payload)}))`,
     'PY',
   ].join('\n');
-  const result = options?.commandId
-    ? await execOnSlot(vars, remoteScript, { commandId: options.commandId, noRetry: true })
+  const execOpts =
+    options?.commandId || options?.noRetry
+      ? {
+          ...(options.commandId ? { commandId: options.commandId } : {}),
+          ...(options.noRetry || options.commandId ? { noRetry: true } : {}),
+        }
+      : undefined;
+  const result = execOpts
+    ? await execOnSlot(vars, remoteScript, execOpts)
     : await execOnSlot(vars, remoteScript);
   if (result.exitCode !== 0) {
     throw new Error(

@@ -248,7 +248,7 @@ export async function cancelNativeWorkerContext(
     keepStopUnconfirmedMarker?: boolean;
     expectedStopIntent?: ExpectedNativeStopIntent;
   } = {},
-): Promise<void> {
+): Promise<{ confirmed: boolean; generation?: string }> {
   const run = ownedRun(runId);
   const selected = run.agentContexts?.find((item) => item.id === context.id);
   const resolved = resolveNativeContext(run, selected);
@@ -257,8 +257,12 @@ export async function cancelNativeWorkerContext(
   const current = resolved?.owner;
   if (current) context = current;
   const initialBinding = current?.nativeSession;
-  if (!initialBinding || initialBinding.releasedAt) return;
-  if (!bindingMatchesStopIntent(initialBinding, options.expectedStopIntent)) return;
+  if (!initialBinding || initialBinding.releasedAt) {
+    return options.expectedStopIntent ? { confirmed: false } : { confirmed: true };
+  }
+  if (!bindingMatchesStopIntent(initialBinding, options.expectedStopIntent)) {
+    return { confirmed: false };
+  }
   const finishAndAcknowledgeSourceHandoff = async (targetBinding: NativeWorkerSessionBinding) => {
     if (
       !targetBinding.handoffFrom ||
@@ -300,7 +304,7 @@ export async function cancelNativeWorkerContext(
     if (!options.keepStopUnconfirmedMarker && context.role !== 'review') {
       await clearNativeWorkerStopUnconfirmed(runId, context);
     }
-    return;
+    return { confirmed: true, generation: initialBinding.generation };
   }
   let binding: NativeWorkerSessionBinding = initialBinding;
   const readRecoveryForStop = async () => {
@@ -363,7 +367,7 @@ export async function cancelNativeWorkerContext(
           latestSession.stopUnconfirmedAt !== options.expectedStopIntent.stopUnconfirmedAt ||
           latestSession.generation !== binding.generation
         ) {
-          return;
+          return { confirmed: false };
         }
       }
       const before = binding;
@@ -398,6 +402,7 @@ export async function cancelNativeWorkerContext(
     }
     if (!stopped) throw new Error('Native recovery generation did not settle during cancellation');
   }
+  let patched = false;
   await upsertAgentContext(
     runId,
     context.role,
@@ -424,6 +429,7 @@ export async function cancelNativeWorkerContext(
           latest.nativeSession.recovery?.commandId !== binding.recovery?.commandId
         )
           throw new Error('Native worker binding changed during stop');
+        patched = true;
         return {
           nativeSession: {
             ...latest.nativeSession,
@@ -439,11 +445,15 @@ export async function cancelNativeWorkerContext(
       },
     },
   );
+  if (!patched) {
+    return { confirmed: false };
+  }
   await persistRunNow(ownedRun(runId), 'native worker stop');
   await finishAndAcknowledgeSourceHandoff(binding);
   if (!options.keepStopUnconfirmedMarker && context.role !== 'review') {
     await clearNativeWorkerStopUnconfirmed(runId, context);
   }
+  return { confirmed: true, generation: binding.generation };
 }
 
 export async function cancelNativeRunWorkers(

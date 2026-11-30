@@ -47,9 +47,10 @@ import { interdiffCommand, type InterdiffInput, parseInterdiffReceipt } from './
 import type { ReviewAgentResult } from './review-agent.js';
 import {
   clearSnapshotWriteFence,
-  reconcileSnapshotWriteFence,
+  reconcileSnapshotWriteFenceUnlocked,
   recordSnapshotWriteFence,
   snapshotWriteFenceKey,
+  withSlotSnapshotWriteFenceLock,
 } from './snapshot-write-fence.js';
 import {
   isRecoverableReviewInfrastructureError,
@@ -473,6 +474,17 @@ export async function captureCurrentReviewSnapshot(
   }
 }
 
+function isUnconfirmedSnapshotWriteError(err: unknown): boolean {
+  if (err instanceof NodeExecUnconfirmedError) return true;
+  if (err instanceof NodeTransportUnavailableError && err.admitted !== false) return true;
+  return (
+    err instanceof NodeLinkFailure &&
+    (err.code === 'OUTCOME_UNKNOWN' ||
+      err.code === 'RESULT_EXPIRED' ||
+      err.code === 'STREAM_BACKPRESSURE')
+  );
+}
+
 export async function captureReviewSnapshot(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   taskDir: string,
@@ -486,7 +498,9 @@ export async function captureReviewSnapshot(
   const fenceKey = snapshotWriteFenceKey(vars.remoteRepo, taskDir, artifactDir);
   // Require any prior ambiguous write into this artifact directory to settle before
   // probing or overwriting review artifacts on replay.
-  await reconcileSnapshotWriteFence(vars.slotId, fenceKey);
+  await withSlotSnapshotWriteFenceLock(vars.slotId, () =>
+    reconcileSnapshotWriteFenceUnlocked(vars.slotId, fenceKey),
+  );
   const captured = await captureCurrentReviewSnapshot(vars, range);
   const snapshot: ReviewDiffSnapshot = {
     ...captured.snapshot,
@@ -515,107 +529,148 @@ export async function captureReviewSnapshot(
   }
   const remoteWrite = !isLocal(vars.host, vars.machine);
   const usesDurableNodeLink = remoteWrite && usesNodeLink(vars.machine);
-  let statWriteCommandId: string | undefined;
-  let statWriteFenced = false;
-  try {
-    if (captured.diffText !== undefined) {
-      await writeLargeTextFileOnSlot(vars, `${taskDir}/${diffRel}`, captured.diffText);
-    }
-    if (captured.interdiffText !== undefined)
-      await writeLargeTextFileOnSlot(
-        vars,
-        `${taskDir}/${artifactDir}/review-range-diff.txt`,
-        captured.interdiffText,
-      );
-    if (usesDurableNodeLink) {
-      statWriteCommandId = createNodeLinkCommandId();
-      // Persist the write command identity BEFORE invoking node-link so a gateway crash
-      // mid-write still requires receipt closeout before reusing the artifact path or slot.
-      await recordSnapshotWriteFence({
-        slotId: vars.slotId,
-        machine: vars.machine,
-        artifactDir,
-        key: fenceKey,
-        commandId: statWriteCommandId,
-        transport: 'node-link',
-        createdAt: new Date().toISOString(),
-        error: 'review-diff-stat.json write awaiting closeout confirmation',
-      });
-      statWriteFenced = true;
-    }
-    await (statWriteCommandId
-      ? writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2), {
+  return withSlotSnapshotWriteFenceLock(vars.slotId, async () => {
+    await reconcileSnapshotWriteFenceUnlocked(vars.slotId, fenceKey);
+    let statWriteCommandId: string | undefined;
+    let fenceActive = false;
+    let statFenceActive = false;
+    try {
+      if (
+        remoteWrite &&
+        (captured.diffText !== undefined || captured.interdiffText !== undefined)
+      ) {
+        // Persist a durable write fence BEFORE dispatching remote review.diff or
+        // review-range-diff.txt writes so a gateway crash mid-transfer still blocks reuse/release.
+        await recordSnapshotWriteFence({
+          slotId: vars.slotId,
+          machine: vars.machine,
+          artifactDir,
+          key: fenceKey,
+          transport: 'legacy-unconfirmed',
+          createdAt: new Date().toISOString(),
+          error: 'review diff artifact write in flight',
+        });
+        fenceActive = true;
+      }
+      if (captured.diffText !== undefined) {
+        await writeLargeTextFileOnSlot(vars, `${taskDir}/${diffRel}`, captured.diffText);
+      }
+      if (captured.interdiffText !== undefined)
+        await writeLargeTextFileOnSlot(
+          vars,
+          `${taskDir}/${artifactDir}/review-range-diff.txt`,
+          captured.interdiffText,
+        );
+      if (usesDurableNodeLink) {
+        statWriteCommandId = createNodeLinkCommandId();
+        // Persist the write command identity BEFORE invoking node-link so a gateway crash
+        // mid-write still requires receipt closeout before reusing the artifact path or slot.
+        await recordSnapshotWriteFence({
+          slotId: vars.slotId,
+          machine: vars.machine,
+          artifactDir,
+          key: fenceKey,
           commandId: statWriteCommandId,
-        })
-      : writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2)));
-    if (statWriteFenced) {
-      await clearSnapshotWriteFence(vars.slotId, fenceKey);
-    }
-    return {
-      snapshot,
-      artifactPaths: [
-        ...(captured.diffText !== undefined ? [diffRel] : []),
-        statRel,
-        ...(captured.interdiffText !== undefined ? [`${artifactDir}/review-range-diff.txt`] : []),
-      ],
-      ...(captured.errorCause !== undefined ? { errorCause: captured.errorCause } : {}),
-    };
-  } catch (err) {
-    // Only an explicit structured non-admission refusal from the node-link pre-command
-    // phase proves no remote writer was dispatched to the artifact paths. Any other
-    // write error (including legacy transport errors after possible retry or unconfirmed
-    // closeout) must not rewrite statRel or allow unsafe replay against the same path.
-    const confirmedUnadmittedWrite =
-      (err instanceof NodeLinkFailure && err.details?.admitted === false) ||
-      (err instanceof NodeTransportUnavailableError &&
-        !(err instanceof NodeExecUnconfirmedError) &&
-        err.admitted === false);
-    if (confirmedUnadmittedWrite) {
-      if (statWriteFenced) {
+          transport: 'node-link',
+          createdAt: new Date().toISOString(),
+          error: 'review-diff-stat.json write awaiting closeout confirmation',
+        });
+        fenceActive = true;
+        statFenceActive = true;
+      } else if (remoteWrite && !fenceActive) {
+        await recordSnapshotWriteFence({
+          slotId: vars.slotId,
+          machine: vars.machine,
+          artifactDir,
+          key: fenceKey,
+          transport: 'legacy-unconfirmed',
+          createdAt: new Date().toISOString(),
+          error: 'review-diff-stat.json write in flight',
+        });
+        fenceActive = true;
+      }
+      await (remoteWrite
+        ? writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2), {
+            noRetry: true,
+            ...(statWriteCommandId ? { commandId: statWriteCommandId } : {}),
+          })
+        : writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2)));
+      if (fenceActive) {
         await clearSnapshotWriteFence(vars.slotId, fenceKey);
       }
       return {
-        snapshot: unavailableReviewSnapshot('slot-exec-error', err.message),
+        snapshot,
+        artifactPaths: [
+          ...(captured.diffText !== undefined ? [diffRel] : []),
+          statRel,
+          ...(captured.interdiffText !== undefined ? [`${artifactDir}/review-range-diff.txt`] : []),
+        ],
+        ...(captured.errorCause !== undefined ? { errorCause: captured.errorCause } : {}),
+      };
+    } catch (err) {
+      // Only an explicit structured non-admission refusal from the node-link pre-command
+      // phase proves no remote writer was dispatched to the artifact paths. Any other
+      // write error (including legacy transport errors after possible retry or unconfirmed
+      // closeout) must not rewrite statRel or allow unsafe replay against the same path.
+      const confirmedUnadmittedWrite =
+        (err instanceof NodeLinkFailure && err.details?.admitted === false) ||
+        (err instanceof NodeTransportUnavailableError &&
+          !(err instanceof NodeExecUnconfirmedError) &&
+          err.admitted === false);
+      if (confirmedUnadmittedWrite) {
+        if (fenceActive) {
+          await clearSnapshotWriteFence(vars.slotId, fenceKey);
+        }
+        return {
+          snapshot: unavailableReviewSnapshot('slot-exec-error', err.message),
+          artifactPaths: [],
+          errorCause: err,
+        };
+      }
+      const errMessage = err instanceof Error ? err.message : String(err);
+      if (!isUnconfirmedSnapshotWriteError(err)) {
+        // The remote handler already replied and exited (for example EISDIR or non-zero exit);
+        // clear the in-flight fence so replay or explicit release is not permanently wedged.
+        if (fenceActive) {
+          await clearSnapshotWriteFence(vars.slotId, fenceKey);
+        }
+        return {
+          snapshot: unavailableReviewSnapshot('slot-write-unconfirmed', errMessage),
+          artifactPaths: [],
+        };
+      }
+      if (statFenceActive && statWriteCommandId) {
+        await recordSnapshotWriteFence({
+          slotId: vars.slotId,
+          machine: vars.machine,
+          artifactDir,
+          key: fenceKey,
+          commandId: statWriteCommandId,
+          transport: 'node-link',
+          createdAt: new Date().toISOString(),
+          error: errMessage,
+        });
+      } else {
+        await recordSnapshotWriteFence({
+          slotId: vars.slotId,
+          machine:
+            err instanceof NodeExecUnconfirmedError || err instanceof NodeTransportUnavailableError
+              ? err.machine
+              : vars.machine,
+          artifactDir,
+          key: fenceKey,
+          ...(err instanceof NodeExecUnconfirmedError ? { commandId: err.requestId } : {}),
+          transport: 'legacy-unconfirmed',
+          createdAt: new Date().toISOString(),
+          error: errMessage,
+        });
+      }
+      return {
+        snapshot: unavailableReviewSnapshot('slot-write-unconfirmed', errMessage),
         artifactPaths: [],
-        errorCause: err,
       };
     }
-    const errMessage = err instanceof Error ? err.message : String(err);
-    if (statWriteFenced && statWriteCommandId) {
-      await recordSnapshotWriteFence({
-        slotId: vars.slotId,
-        machine: vars.machine,
-        artifactDir,
-        key: fenceKey,
-        commandId: statWriteCommandId,
-        transport: 'node-link',
-        createdAt: new Date().toISOString(),
-        error: errMessage,
-      });
-    } else if (
-      remoteWrite ||
-      err instanceof NodeExecUnconfirmedError ||
-      err instanceof NodeTransportUnavailableError
-    ) {
-      await recordSnapshotWriteFence({
-        slotId: vars.slotId,
-        machine:
-          err instanceof NodeExecUnconfirmedError || err instanceof NodeTransportUnavailableError
-            ? err.machine
-            : vars.machine,
-        artifactDir,
-        key: fenceKey,
-        ...(err instanceof NodeExecUnconfirmedError ? { commandId: err.requestId } : {}),
-        transport: 'legacy-unconfirmed',
-        createdAt: new Date().toISOString(),
-        error: errMessage,
-      });
-    }
-    return {
-      snapshot: unavailableReviewSnapshot('slot-write-unconfirmed', errMessage),
-      artifactPaths: [],
-    };
-  }
+  });
 }
 
 /** A lineage's change since its last reviewed head (ADR-063 Amendment 5). */

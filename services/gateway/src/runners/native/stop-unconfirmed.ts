@@ -12,37 +12,51 @@ import { getRun, persistRunNow } from '../../runs/store.js';
 export async function markNativeWorkerStopUnconfirmed(
   runId: string,
   context: Pick<AgentContext, 'id' | 'role' | 'nativeSession'>,
-): Promise<void> {
+): Promise<ExpectedNativeStopIntent | null> {
   const run = getRun(runId);
-  if (!run) return;
+  if (!run) return null;
   const selected = run.agentContexts?.find((item) => item.id === context.id);
   const resolved = resolveNativeContext(run, selected);
   const current = resolved?.owner ?? selected;
   const binding = current?.nativeSession ?? context.nativeSession;
-  if (!current || !binding) return;
+  if (!current || !binding) return null;
   const stopUnconfirmedAt = binding.stopUnconfirmedAt ?? new Date().toISOString();
+  let persistedIntent: ExpectedNativeStopIntent | null = null;
   await upsertAgentContext(
     runId,
     current.role,
     { id: current.id },
     {
       mirrorIf: (slot) => slot.current_run_id === runId,
-      resolvePatch: (latest) =>
-        latest?.nativeSession?.sessionId === binding.sessionId &&
-        latest.nativeSession.leaseId === binding.leaseId
-          ? {
-              nativeSession: {
-                ...latest.nativeSession,
-                stopUnconfirmedAt: latest.nativeSession.stopUnconfirmedAt ?? stopUnconfirmedAt,
-              },
-            }
-          : null,
+      resolvePatch: (latest) => {
+        if (
+          latest?.nativeSession?.sessionId !== binding.sessionId ||
+          latest.nativeSession.leaseId !== binding.leaseId
+        ) {
+          return null;
+        }
+        const persistedStopAt = latest.nativeSession.stopUnconfirmedAt ?? stopUnconfirmedAt;
+        persistedIntent = {
+          sessionId: latest.nativeSession.sessionId,
+          leaseId: latest.nativeSession.leaseId,
+          generation: latest.nativeSession.generation,
+          stopUnconfirmedAt: persistedStopAt,
+        };
+        return {
+          nativeSession: {
+            ...latest.nativeSession,
+            stopUnconfirmedAt: persistedStopAt,
+          },
+        };
+      },
     },
   );
+  if (!persistedIntent) return null;
   const updated = getRun(runId);
   if (updated) {
     await persistRunNow(updated, 'native worker stop intent persisted', true);
   }
+  return persistedIntent;
 }
 
 export interface ExpectedNativeStopIntent {

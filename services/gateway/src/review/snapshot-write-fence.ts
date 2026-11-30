@@ -21,6 +21,31 @@ export interface SnapshotWriteFenceRecord {
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
+// Serialize fence publication, write dispatch, and reconciliation per slot so a concurrent
+// release or replay cannot inspect a newly recorded fence before invokeNodeLink writes its
+// intent file and mistakenly delete a live writer's fence.
+const slotFenceLocks = new Map<string, Promise<void>>();
+
+export async function withSlotSnapshotWriteFenceLock<T>(
+  slotId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = slotFenceLocks.get(slotId) ?? Promise.resolve();
+  const run = previous.then(fn, fn);
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  slotFenceLocks.set(slotId, settled);
+  try {
+    return await run;
+  } finally {
+    if (slotFenceLocks.get(slotId) === settled) {
+      slotFenceLocks.delete(slotId);
+    }
+  }
+}
+
 export function snapshotWriteFenceKey(
   remoteRepo: string,
   taskDir: string,
@@ -89,7 +114,7 @@ export async function clearSnapshotWriteFence(slotId: string, key: string): Prom
   }
 }
 
-async function reconcileFenceFile(file: string): Promise<void> {
+async function reconcileFenceFileUnlocked(file: string): Promise<void> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(await readFile(file, 'utf8'));
@@ -130,23 +155,35 @@ async function reconcileFenceFile(file: string): Promise<void> {
   );
 }
 
+/** Caller already holds `withSlotSnapshotWriteFenceLock(slotId, ...)`. */
+export async function reconcileSnapshotWriteFenceUnlocked(
+  slotId: string,
+  key: string,
+): Promise<void> {
+  await reconcileFenceFileUnlocked(fenceFilePath(slotId, key));
+}
+
 /** Require any ambiguous snapshot write to this artifact path to settle before reusing it. */
 export async function reconcileSnapshotWriteFence(slotId: string, key: string): Promise<void> {
-  await reconcileFenceFile(fenceFilePath(slotId, key));
+  await withSlotSnapshotWriteFenceLock(slotId, () =>
+    reconcileFenceFileUnlocked(fenceFilePath(slotId, key)),
+  );
 }
 
 /** Require every ambiguous snapshot write on this slot to settle before replay or slot release. */
 export async function reconcileSlotSnapshotWriteFences(slotId: string): Promise<void> {
-  const dir = slotFenceDir(slotId);
-  let entries: string[];
-  try {
-    entries = await readdir(dir);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
-    throw error;
-  }
-  for (const entry of entries) {
-    if (!/^[a-f0-9]{64}\.json$/.test(entry)) continue;
-    await reconcileFenceFile(path.join(dir, entry));
-  }
+  await withSlotSnapshotWriteFenceLock(slotId, async () => {
+    const dir = slotFenceDir(slotId);
+    let entries: string[];
+    try {
+      entries = await readdir(dir);
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
+      throw error;
+    }
+    for (const entry of entries) {
+      if (!/^[a-f0-9]{64}\.json$/.test(entry)) continue;
+      await reconcileFenceFileUnlocked(path.join(dir, entry));
+    }
+  });
 }

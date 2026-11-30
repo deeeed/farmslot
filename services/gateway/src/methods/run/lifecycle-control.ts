@@ -418,6 +418,8 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
       });
     });
   }
+  const { reconcileSlotSnapshotWriteFences } = await import('../../review/snapshot-write-fence.js');
+  await reconcileSlotSnapshotWriteFences(slotId);
   const {
     clearCheckoutRetainedNote,
     recordSlotTeardownBlocker,

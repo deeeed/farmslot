@@ -1321,7 +1321,9 @@ async function runNativeReviewAttempt(
       (run!.engineState?.generation ?? 0) === generation;
     let stopped = true;
     let stopConfirmed = false;
-    let stopIntentPersisted = false;
+    let settledStopIntent:
+      | import('../runners/native/stop-unconfirmed.js').ExpectedNativeStopIntent
+      | null = null;
     if (
       (!isUncertainReviewerOperation(failure) || failure instanceof NativeReviewResumeFailure) &&
       context?.nativeSession &&
@@ -1330,16 +1332,42 @@ async function runNativeReviewAttempt(
       try {
         // Persist stop intent durably BEFORE sending host cancellation so a crash between
         // sending cancel and writing the step output still forces stop reconciliation on startup.
+        let persistedIntent:
+          | import('../runners/native/stop-unconfirmed.js').ExpectedNativeStopIntent
+          | null = null;
         await withNativeReviewMutation(async () => {
           admit();
-          await markNativeWorkerStopUnconfirmed(runId, context!);
+          persistedIntent = await markNativeWorkerStopUnconfirmed(runId, context!);
         });
-        stopIntentPersisted = true;
+        let cancelResult: { confirmed: boolean; generation?: string } | undefined;
         await withNativeReviewMutation(async () => {
           admit();
-          await cancelNativeWorkerContext(runId, context!, { keepStopUnconfirmedMarker: true });
+          cancelResult = await cancelNativeWorkerContext(runId, context!, {
+            keepStopUnconfirmedMarker: true,
+            ...(persistedIntent ? { expectedStopIntent: persistedIntent } : {}),
+          });
         });
+        const confirmedGeneration =
+          cancelResult === undefined
+            ? (
+                persistedIntent as
+                  | import('../runners/native/stop-unconfirmed.js').ExpectedNativeStopIntent
+                  | null
+              )?.generation
+            : cancelResult.confirmed
+              ? cancelResult.generation
+              : undefined;
+        if (persistedIntent && !confirmedGeneration) {
+          throw new Error('reviewer stop confirmation did not settle the persisted stop intent');
+        }
         stopConfirmed = true;
+        settledStopIntent =
+          persistedIntent && confirmedGeneration
+            ? {
+                ...(persistedIntent as import('../runners/native/stop-unconfirmed.js').ExpectedNativeStopIntent),
+                generation: confirmedGeneration,
+              }
+            : persistedIntent;
       } catch (stopError) {
         stopped = false;
         primaryFailure = new AggregateError(
@@ -1467,8 +1495,10 @@ async function runNativeReviewAttempt(
           roundId,
           failure instanceof Error ? failure.message : String(failure),
         );
-        if (stopIntentPersisted && stopConfirmed && context?.nativeSession) {
-          await clearNativeWorkerStopUnconfirmed(runId, context);
+        if (settledStopIntent && stopConfirmed && context?.nativeSession) {
+          await clearNativeWorkerStopUnconfirmed(runId, context, {
+            expectedIntent: settledStopIntent,
+          });
         }
       }
     } catch (settleError) {

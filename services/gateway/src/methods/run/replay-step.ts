@@ -2208,6 +2208,7 @@ async function replayRunStep(
               stopUnconfirmedAt: reviewCtx.nativeSession.stopUnconfirmedAt,
             }
           : undefined;
+        let cancelResult: { confirmed: boolean; generation?: string } | undefined;
         if (
           reviewCtx.nativeSession &&
           !reviewCtx.nativeSession.releasedAt &&
@@ -2218,7 +2219,7 @@ async function replayRunStep(
               !reviewCtx.nativeSession.handoffCompletedAt &&
               !reviewCtx.nativeSession.handoffSourceReleasedAt))
         ) {
-          await cancelNativeWorkerContext(params.runId, reviewCtx, {
+          cancelResult = await cancelNativeWorkerContext(params.runId, reviewCtx, {
             machineTransitionHeld,
             keepStopUnconfirmedMarker: true,
             ...(expectedStopIntent ? { expectedStopIntent } : {}),
@@ -2228,14 +2229,35 @@ async function replayRunStep(
         const postCancelSession = getRun(params.runId)?.agentContexts?.find(
           (entry) => entry.id === reviewCtx.id,
         )?.nativeSession;
-        if (
-          expectedStopIntent &&
-          (!postCancelSession ||
+        const confirmedGeneration =
+          cancelResult === undefined
+            ? postCancelSession?.generation
+            : cancelResult.confirmed
+              ? cancelResult.generation
+              : undefined;
+        if (expectedStopIntent) {
+          if (!confirmedGeneration) {
+            if (
+              postCancelSession &&
+              postCancelSession.sessionId === expectedStopIntent.sessionId &&
+              postCancelSession.leaseId === expectedStopIntent.leaseId &&
+              postCancelSession.stopUnconfirmedAt === expectedStopIntent.stopUnconfirmedAt
+            ) {
+              throw new Error(
+                `Cannot replay while prior reviewer ${reviewCtx.id} stop is still unconfirmed after generation transition`,
+              );
+            }
+            continue;
+          }
+          if (
+            !postCancelSession ||
             postCancelSession.sessionId !== expectedStopIntent.sessionId ||
             postCancelSession.leaseId !== expectedStopIntent.leaseId ||
-            postCancelSession.stopUnconfirmedAt !== expectedStopIntent.stopUnconfirmedAt)
-        ) {
-          continue;
+            postCancelSession.generation !== confirmedGeneration ||
+            postCancelSession.stopUnconfirmedAt !== expectedStopIntent.stopUnconfirmedAt
+          ) {
+            continue;
+          }
         }
         // Settle any still-pending round receipt even if closedAt was already persisted
         // before a crash between cancelNativeWorkerContext and settleReviewRoundNoVerdict.
@@ -2250,12 +2272,12 @@ async function replayRunStep(
             'reviewer process stop confirmed on replay',
           );
         }
-        if (expectedStopIntent && postCancelSession) {
+        if (expectedStopIntent && confirmedGeneration) {
           await clearNativeWorkerStopUnconfirmed(params.runId, reviewCtx, {
             expectedIntent: {
               sessionId: expectedStopIntent.sessionId,
               leaseId: expectedStopIntent.leaseId,
-              generation: postCancelSession.generation,
+              generation: confirmedGeneration,
               stopUnconfirmedAt: expectedStopIntent.stopUnconfirmedAt,
             },
             markFailedIfNonTerminal: true,
