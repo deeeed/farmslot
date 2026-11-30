@@ -72,6 +72,7 @@ export interface AgentDeviceClientLike {
     fill(options: Record<string, unknown>): Promise<AgentDeviceInteractionResult>;
     scroll(options: Record<string, unknown>): Promise<unknown>;
     swipe(options: Record<string, unknown>): Promise<unknown>;
+    pan(options: Record<string, unknown>): Promise<unknown>;
   };
   command: {
     back?(options: Record<string, unknown>): Promise<unknown>;
@@ -1312,22 +1313,16 @@ async function moveSurface(
   // Stay near the edge to avoid nested scroll views, but outside iOS's
   // system back-gesture zone where a vertical swipe can be dropped.
   const x = surfaceRect.x + Math.min(32, surfaceRect.width * 0.1);
-  if (direction === 'toward-bottom') {
-    await client.interactions.swipe({
-      ...selection,
-      session,
-      from: { x, y: lowerY },
-      to: { x, y: upperY },
-      durationMs: 250,
-      responseLevel: 'digest',
-    });
-    return pixels;
-  }
-  await client.interactions.swipe({
+  // A timed pan, not a swipe: agent-device no longer accepts a swipe duration,
+  // and a slow drag keeps the stitched captures free of scroll momentum.
+  const fromY = direction === 'toward-bottom' ? lowerY : upperY;
+  await client.interactions.pan({
     ...selection,
     session,
-    from: { x, y: upperY },
-    to: { x, y: lowerY },
+    x,
+    y: fromY,
+    dx: 0,
+    dy: direction === 'toward-bottom' ? upperY - lowerY : lowerY - upperY,
     durationMs: 250,
     responseLevel: 'digest',
   });

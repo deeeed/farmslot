@@ -1,0 +1,1 @@
+- Without a named account, the web-dapp launch keeps the browser's current account, else the fixture's first one, instead of assuming `dev1`.

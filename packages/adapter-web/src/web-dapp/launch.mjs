@@ -75,6 +75,7 @@ import {
   loadWalletFixture,
   resolveSigner,
   walletAccount,
+  walletAccounts,
   webDappPolicy,
   webDappRuntimeDir,
 } from './lib/runtime.mjs';
@@ -94,7 +95,7 @@ function usage() {
 
 export function parseLaunchArgs(argv, env = process.env) {
   const args = {
-    account: 'dev1',
+    account: '',
     'fresh-profile': false,
     headless: false,
     headful: false,
@@ -538,7 +539,18 @@ export async function launchWebDappBrowser(
 
   const { fixture } = await loadWalletFixture(target, env);
   // --account is an account name or address; the browser runs under its name.
-  const selected = walletAccount(fixture, args.account, target, env);
+  // Without one, keep the browser's current account (else the fixture's first).
+  // Only a live browser's record names the current account; a stale record does not.
+  const recorded = readStateFile(stateFile);
+  const browserLive = Boolean(recorded) && ownsProcess('browser', recorded.browserPid, runtime);
+  const current = !args.account && browserLive ? recorded.account : undefined;
+  // The current account by its recorded name when that name still holds its address (aliases share one).
+  const sameAccount = (candidate) =>
+    candidate.name === current?.name &&
+    candidate.address.toLowerCase() === String(current?.address ?? '').toLowerCase();
+  const selected =
+    (current && walletAccounts(fixture, target, env).find(sameAccount)) ??
+    walletAccount(fixture, args.account || current?.address, target, env);
   const account = {
     name: selected.name,
     address: selected.address,
@@ -546,9 +558,9 @@ export async function launchWebDappBrowser(
     index: selected.index,
   };
 
-  const previous = readStateFile(stateFile);
+  const previous = recorded;
   const reusable =
-    previous &&
+    browserLive &&
     !args['fresh-profile'] &&
     previous.signer === signer &&
     previous.cdpPort === cdpPort &&
@@ -559,7 +571,6 @@ export async function launchWebDappBrowser(
     Boolean(previous.browser?.outerSeatbelt) === blindBrowser.direct &&
     (previous.network ?? 'testnet') === network &&
     previous.networkEnforcement?.fingerprint === enforcementFingerprint &&
-    ownsProcess('browser', previous.browserPid, runtime) &&
     ownsProcess('wallet-host', previous.hostPid, runtime);
   if (
     reusable &&
@@ -632,7 +643,7 @@ export async function launchWebDappBrowser(
         target,
         runtime,
         profile,
-        account: account.name,
+        account: account.address,
         fixture,
         env,
         freshProfile,
@@ -744,7 +755,7 @@ export async function launchWebDappBrowser(
       '--target',
       target,
       '--account',
-      account.name,
+      account.address,
       '--start-chain',
       String(args['start-chain'] ?? policy.startChain),
       '--network',

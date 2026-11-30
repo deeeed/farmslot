@@ -30,8 +30,11 @@ import {
   resolveBrowser,
   resolveSigner,
   SPAWN,
+  webDappLaunchAccount,
+  webDappLaunchArgv,
   webDappPolicy,
   webDappReadiness,
+  webDappRuntimeDir,
 } from '../src/web-dapp/index.mjs';
 
 import { policy } from './fixtures/web-dapp-policy.mjs';
@@ -163,6 +166,14 @@ describe('wallet fixture accounts', () => {
     return { dir, env: { RECIPE_WALLET_FIXTURE: file } };
   }
 
+  it("uses the fixture's first account when no account is named, whatever its name", async () => {
+    const { dir, env } = await fixtureEnv([
+      { name: 'alice', type: 'mnemonic', value: MNEMONIC, count: 2 },
+    ]);
+    assert.equal((await fixtureAccount(dir, '', env)).address, ADDRESSES[0]);
+    assert.equal((await fixtureAccount(dir, undefined, env)).address, ADDRESSES[0]);
+  });
+
   it('derives every account a mnemonic entry counts, selectable by name or address', async () => {
     const { dir, env } = await fixtureEnv([
       { name: 'dev1', type: 'mnemonic', value: MNEMONIC, count: 3 },
@@ -184,6 +195,45 @@ describe('wallet fixture accounts', () => {
       fixtureAccount(dir, 'dev4', env),
       /no account named "dev4"\. Available: dev1, dev2, dev3\./,
     );
+  });
+
+  it('ignores a dead browser record and passes no account to the public launch by default', async () => {
+    const { dir, env } = await fixtureEnv([
+      { name: 'alice', type: 'mnemonic', value: MNEMONIC, count: 2 },
+    ]);
+    const runtime = webDappRuntimeDir(dir);
+    await mkdir(runtime, { recursive: true });
+    // A record left by a browser that is no longer running (pid 2^22 + 1 is never ours).
+    await writeFile(
+      path.join(runtime, 'browser.json'),
+      JSON.stringify({ browserPid: 4194305, account: { name: 'alice2', address: ADDRESSES[1] } }),
+    );
+    assert.deepEqual(
+      await resolveAccountAddress({ node: {}, context: { projectRoot: dir } }, env),
+      { name: 'alice1', address: ADDRESSES[0] },
+    );
+    assert.equal(webDappLaunchAccount({}, {}), '');
+    // The argv the public launch runs names no account unless one is given.
+    const argv = webDappLaunchArgv(
+      { target: dir, cdpPort: '9541', appPort: '9341', options: {} },
+      {},
+    );
+    assert.equal(argv[argv.indexOf('--account') + 1], '');
+    assert.ok(!argv.includes('dev1'));
+    const named = webDappLaunchArgv(
+      { target: dir, cdpPort: '9541', appPort: '9341', options: { account: 'alice2' } },
+      {},
+    );
+    assert.equal(named[named.indexOf('--account') + 1], 'alice2');
+    // A label shaped like another address never selects it: an address selects by address only,
+    // and the wallet host is handed the address, so a label cannot redirect signing.
+    const { dir: odd, env: oddEnv } = await fixtureEnv([
+      { name: ADDRESSES[1], type: 'mnemonic', value: MNEMONIC },
+    ]);
+    assert.equal((await fixtureAccount(odd, ADDRESSES[0], oddEnv)).address, ADDRESSES[0]);
+    await assert.rejects(fixtureAccount(odd, ADDRESSES[1], oddEnv), /no account named/u);
+    assert.equal(webDappLaunchAccount({}, { TERMINAL_ACCOUNT: 'alice2' }), 'alice2');
+    assert.equal(webDappLaunchAccount({ account: 'bob' }, { TERMINAL_ACCOUNT: 'alice2' }), 'bob');
   });
 
   it("adds the host's named derivations of a fixture secret and checks their address", async () => {
@@ -269,6 +319,11 @@ describe('web-dapp launch helpers', () => {
         signer: 'injected',
         'fresh-profile': true,
       },
+    );
+    // No account named: the launch picks the current or first fixture account, never dev1.
+    assert.equal(
+      parseLaunchArgs(['--target', '/t', '--cdp-port', '9541', '--app-port', '9341']).account,
+      '',
     );
     assert.throws(() => parseLaunchArgs(['--target', '/t']), /--cdp-port/);
   });
