@@ -9,6 +9,7 @@ import {
   type NodeLinkCursor,
   NodeLinkFailure,
   type NodeLinkPrincipal,
+  type NodeLinkPriority,
   type NodeLinkProcessUpdate,
   type NodeLinkReceipt,
 } from '@farmslot/protocol';
@@ -124,11 +125,38 @@ export class NodeLinkAgent {
       this.executor.resizeTerminal(value.command, parseNodeLinkTerminalSize(value.size));
       return { resized: true };
     }
-    if (!isNodeLinkCommand(value) && method !== 'node.link.resume' && method !== 'node.link.ack')
+    if (
+      !isNodeLinkCommand(value) &&
+      method !== 'node.link.command' &&
+      method !== 'node.link.resume' &&
+      method !== 'node.link.ack'
+    )
       throw new NodeLinkFailure('INVALID_PARAMS', 'Invalid node link command.');
     if (method === 'node.link.command') {
+      let rawCommand: unknown = value;
+      let requestedPriority: NodeLinkPriority | undefined;
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        'command' in value &&
+        'priority' in value &&
+        Object.keys(value).every((key) => key === 'command' || key === 'priority')
+      ) {
+        const envelope = value as { command: unknown; priority: unknown };
+        if (
+          envelope.priority !== 'control' &&
+          envelope.priority !== 'interactive' &&
+          envelope.priority !== 'bulk'
+        )
+          throw new NodeLinkFailure('INVALID_PARAMS', 'Invalid command priority.');
+        rawCommand = envelope.command;
+        requestedPriority = envelope.priority;
+      }
+      if (!isNodeLinkCommand(rawCommand))
+        throw new NodeLinkFailure('INVALID_PARAMS', 'Invalid node link command.');
       this.pruneStreams(false);
-      const command = parseNodeLinkOperation(value);
+      const command = parseNodeLinkOperation(rawCommand);
       this.executor.authorize(command);
       const boundGrantRevision = this.executor.grantRevisionFor(command);
       const previous = this.pending.get(command.commandId);
@@ -142,7 +170,7 @@ export class NodeLinkAgent {
       }
       const bytes = Buffer.byteLength(JSON.stringify(command));
       const priority =
-        command.priority ?? (command.operation.startsWith('file.write') ? 'bulk' : 'interactive');
+        requestedPriority ?? (command.operation.startsWith('file.write') ? 'bulk' : 'interactive');
       const pending: PendingCommand = {
         command,
         cancelled: false,
@@ -284,7 +312,7 @@ export class NodeLinkAgent {
         this.executor.release(stream.command, stream.grantRevision);
         stream.grantReleased = true;
       }
-      if (expired || streamsFull || stream.acknowledged >= stream.sent.offset) {
+      if (expired || streamsFull || stream.acknowledged >= stream.journal.cursor.offset) {
         this.streams.delete(id);
       }
     }

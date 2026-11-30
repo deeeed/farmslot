@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -27,7 +26,7 @@ import {
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import { TASK_RUNTIME_CLOSEOUT_MS } from '@farmslot/slot-config/task-runtime';
 
-import { assertCleanupCurrent, isInCleanupScope } from '../core/cleanup-scope.js';
+import { assertCleanupCurrent, cleanupSignal, isInCleanupScope } from '../core/cleanup-scope.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { type ConnectedNode, getNode } from './machine-registry.js';
@@ -100,6 +99,7 @@ async function invokeUnqueued(
   request: NodeLinkOperationRequest,
   invocation: NodeLinkInvocation,
   lane: NodeLinkLane,
+  preloadedIntent?: NodeLinkIntent,
 ): Promise<NodeLinkReceipt> {
   const { operation, input } = request;
   if (Buffer.byteLength(JSON.stringify(request)) > NODE_LINK_LIMITS.frameBytes - 16 * 1024)
@@ -157,11 +157,8 @@ async function invokeUnqueued(
     `${sha256(invocation.commandId)}.json`,
   );
   let intent: NodeLinkIntent;
-  try {
-    const value: unknown = JSON.parse(await readFile(file, 'utf8'));
-    if (!isIntent(value))
-      throw new NodeLinkFailure('INTENT_CORRUPT', 'Stored node command requires reconciliation.');
-    intent = value;
+  if (preloadedIntent) {
+    intent = preloadedIntent;
     if (
       intent.command.operation !== operation ||
       !isDeepStrictEqual(intent.command.input, input) ||
@@ -172,8 +169,7 @@ async function invokeUnqueued(
         'IDEMPOTENCY_CONFLICT',
         'Stored invocation key has different input or authority.',
       );
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+  } else {
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     const retained = (await readdir(path.dirname(file))).filter((name) =>
       /^[a-f0-9]{64}\.json$/.test(name),
@@ -202,9 +198,6 @@ async function invokeUnqueued(
       authority: invocation.authority,
       target: invocation.target,
       expiresAt,
-      ...(lane === 'control' && node.nodeLink.priority === 1
-        ? { priority: 'control' as const }
-        : {}),
     };
     intent = {
       command,
@@ -299,7 +292,11 @@ async function invokeUnqueued(
       try {
         await assertCurrent();
         invocation.signal?.throwIfAborted();
-        response = sendNodeRequest(node, 'node.link.command', intent.command, {
+        const commandPayload =
+          lane === 'control' && node.nodeLink.priority === 1
+            ? { command: intent.command, priority: 'control' as const }
+            : intent.command;
+        response = sendNodeRequest(node, 'node.link.command', commandPayload, {
           timeout: (invocation.timeoutMs ?? 60_000) + operationCloseoutMs(request) + 5000,
           requireSameConnection: true,
           onRequestId: (id) => {
@@ -817,13 +814,23 @@ async function acquireNodeLinkSlot(
   };
 }
 
-function hasSentOrSettledIntent(intentFile: string): boolean {
+async function loadRetainedIntent(intentFile: string): Promise<NodeLinkIntent | undefined> {
+  let raw: string;
   try {
-    const value: unknown = JSON.parse(readFileSync(intentFile, 'utf8'));
-    return isIntent(value) && (value.sent || value.receipt?.closeoutConfirmed === true);
-  } catch {
-    return false;
+    raw = await readFile(intentFile, 'utf8');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+    throw error;
   }
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new NodeLinkFailure('INTENT_CORRUPT', 'Stored node command requires reconciliation.');
+  }
+  if (!isIntent(value))
+    throw new NodeLinkFailure('INTENT_CORRUPT', 'Stored node command requires reconciliation.');
+  return value;
 }
 
 export async function invokeNodeLink(
@@ -860,15 +867,10 @@ export async function invokeNodeLink(
     encodeURIComponent(invocation.target.nodeId),
     `${sha256(invocation.commandId)}.json`,
   );
-  const receiptOnlyRetry = hasSentOrSettledIntent(intentFile);
-  // Already-recorded intents may be reconciling a settled receipt past their admission deadline.
-  const admissionDeadline = existsSync(intentFile)
-    ? undefined
-    : (nodeLinkCommandDeadline(invocation.commandId) ??
-      (invocation.timeoutMs ? Date.now() + invocation.timeoutMs : undefined));
   const controller = new AbortController();
-  const signal = invocation.signal
-    ? AbortSignal.any([invocation.signal, controller.signal])
+  const callerSignal = cleanupSignal(invocation.signal);
+  const signal = callerSignal
+    ? AbortSignal.any([callerSignal, controller.signal])
     : controller.signal;
   const held: PendingInvocation = {
     output: { stdout: [], stderr: [], bytes: 0 },
@@ -884,6 +886,16 @@ export async function invokeNodeLink(
     delivery: Promise.resolve(),
     queuedDeliveryBytes: 0,
     result: Promise.resolve().then(async () => {
+      const retainedIntent = await loadRetainedIntent(intentFile);
+      const receiptOnlyRetry = Boolean(
+        retainedIntent && (retainedIntent.sent || retainedIntent.receipt?.closeoutConfirmed),
+      );
+      const admissionDeadline = receiptOnlyRetry
+        ? undefined
+        : retainedIntent
+          ? retainedIntent.command.expiresAt
+          : (nodeLinkCommandDeadline(invocation.commandId) ??
+            (invocation.timeoutMs ? Date.now() + invocation.timeoutMs : undefined));
       const releaseSlot = receiptOnlyRetry
         ? undefined
         : await acquireNodeLinkSlot(
@@ -903,6 +915,7 @@ export async function invokeNodeLink(
             signal,
           },
           lane,
+          retainedIntent,
         );
       } finally {
         releaseSlot?.();

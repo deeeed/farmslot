@@ -1531,13 +1531,17 @@ test('normal queue byte saturation preserves reserved queue bytes for control op
   });
   const origHandle = agent.handle.bind(agent);
   t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    const cmd =
+      value && typeof value === 'object' && 'command' in value
+        ? (value as { command: unknown }).command
+        : value;
     if (
       method === 'node.link.command' &&
-      value &&
-      typeof value === 'object' &&
-      'input' in value &&
-      typeof (value.input as { relPath?: unknown })?.relPath === 'string' &&
-      (value.input as { relPath: string }).relPath.startsWith('hold-')
+      cmd &&
+      typeof cmd === 'object' &&
+      'input' in cmd &&
+      typeof (cmd.input as { relPath?: unknown })?.relPath === 'string' &&
+      (cmd.input as { relPath: string }).relPath.startsWith('hold-')
     ) {
       heldCount += 1;
       if (heldCount === NODE_LINK_GATEWAY_CONCURRENCY + 8) allHeld();
@@ -1995,6 +1999,130 @@ test('receipt lookup for an already-sent normal command bypasses a saturated adm
   assert.equal(retried.state, 'completed');
   assert.equal(retried.closeoutConfirmed, true);
   assert.equal(retryAuthorizeCalls, 0);
+
+  // An unsent retained intent must still enforce its stored expiresAt while queued.
+  const unsentId = createNodeLinkCommandId(40);
+  const unsentExpiresAt = nodeLinkCommandDeadline(unsentId)!;
+  const unsentAuthority = {
+    requester: { principalId: 'operator', generation: 1 },
+    executor: principal,
+    grantId: 'unsent-grant',
+    approvalId: 'unsent-approval',
+    approval: 'framework' as const,
+  };
+  const unsentTarget = { nodeId: machine, resourceId: 'unsent-slot' };
+  const unsentInput = { root, relPath: 'unsent-expired.txt', content: 'x', expectedHash: null };
+  const unsentPath = path.join(
+    root,
+    'node-link-intents',
+    encodeURIComponent(machine),
+    `${createHash('sha256').update(unsentId).digest('hex')}.json`,
+  );
+  await writeFile(
+    unsentPath,
+    JSON.stringify({
+      command: {
+        commandId: unsentId,
+        operation: 'file.write',
+        input: unsentInput,
+        target: unsentTarget,
+        authority: unsentAuthority,
+        expiresAt: unsentExpiresAt,
+      },
+      grant: {
+        target: unsentTarget,
+        authority: unsentAuthority,
+        expiresAt: unsentExpiresAt,
+        operations: ['file.write'],
+        root,
+      },
+      sent: false,
+    }),
+  );
+  await assert.rejects(
+    invokeNodeLink(
+      { operation: 'file.write', input: unsentInput },
+      {
+        commandId: unsentId,
+        target: unsentTarget,
+        authority: unsentAuthority,
+        root,
+        assertCurrent: () => undefined,
+      },
+    ),
+    { code: 'COMMAND_EXPIRED' },
+  );
+
+  // Verify cleanup-scoped commands do not persist scheduling priority inside durable intent.command,
+  // and that aborting an inherited cleanup scope cancels a queued waiter immediately.
+  const { withCleanupSignal } = await import('../core/cleanup-scope.js');
+  const cleanupCtrlId = createNodeLinkCommandId(5_000);
+  const cleanupReceipt = await withCleanupSignal(new AbortController().signal, () =>
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: {
+          root,
+          relPath: 'cleanup-no-durable-priority.txt',
+          content: 'ok',
+          expectedHash: null,
+        },
+      },
+      {
+        commandId: cleanupCtrlId,
+        target: { nodeId: machine, resourceId: 'cleanup-durable-slot' },
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'cleanup-durable-grant',
+          approvalId: 'cleanup-durable-approval',
+          approval: 'framework',
+        },
+        root,
+        assertCurrent: () => undefined,
+      },
+    ),
+  );
+  assert.equal(cleanupReceipt.state, 'completed');
+  const persistedCleanup = JSON.parse(
+    await readFile(
+      path.join(
+        root,
+        'node-link-intents',
+        encodeURIComponent(machine),
+        `${createHash('sha256').update(cleanupCtrlId).digest('hex')}.json`,
+      ),
+      'utf8',
+    ),
+  ) as { command: Record<string, unknown> };
+  assert.equal('priority' in persistedCleanup.command, false);
+
+  const abortedScope = new AbortController();
+  abortedScope.abort(new Error('teardown aborted'));
+  await assert.rejects(
+    withCleanupSignal(abortedScope.signal, () =>
+      invokeNodeLink(
+        {
+          operation: 'file.write',
+          input: { root, relPath: 'cleanup-aborted-scope.txt', content: 'no', expectedHash: null },
+        },
+        {
+          commandId: createNodeLinkCommandId(5_000),
+          target: { nodeId: machine, resourceId: 'cleanup-aborted-slot' },
+          authority: {
+            requester: { principalId: 'operator', generation: 1 },
+            executor: principal,
+            grantId: 'cleanup-aborted-grant',
+            approvalId: 'cleanup-aborted-approval',
+            approval: 'framework',
+          },
+          root,
+          assertCurrent: () => undefined,
+        },
+      ),
+    ),
+    /teardown aborted/,
+  );
 
   releaseHolders();
   await Promise.all(holders);
