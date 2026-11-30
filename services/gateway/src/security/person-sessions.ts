@@ -2,7 +2,12 @@ import {
   CredentialStoreRefusalError,
   type PersonSessionAuthority,
 } from '@farmslot/credential-store';
-import { Methods, parsePersonDeviceDescription } from '@farmslot/protocol';
+import {
+  Methods,
+  parsePersonDeviceDescription,
+  PASSWORD_TRANSPORT_INSECURE,
+  passwordTransportMessage,
+} from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import { pairingExchangePersonSession } from '../fleet/pairing.js';
@@ -23,6 +28,7 @@ export async function routePersonSessionMethod(
   runtime: GatewayAuthRuntime,
   session: GatewayAuthSession,
   clientIp: string,
+  passwordTransportProtected: boolean,
 ): Promise<unknown> {
   if (!isRecord(value)) throw invalid();
   const unauthenticated =
@@ -45,6 +51,8 @@ export async function routePersonSessionMethod(
         const proofs = ['credential', 'code', 'password'].filter((key) => key in value);
         if (!device || proofs.length !== 1 || ('principalId' in value && !('password' in value)))
           throw invalid();
+        if ('password' in value && !passwordTransportProtected)
+          throw new GatewayMethodError(PASSWORD_TRANSPORT_INSECURE, passwordTransportMessage());
         if ('password' in value)
           result = await runtime.writer.exchangePersonPassword({
             password: password(value.password),

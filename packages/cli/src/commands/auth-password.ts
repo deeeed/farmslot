@@ -11,7 +11,7 @@ import { DEFAULT_GATEWAY_PORT } from '../gateway-profiles.js';
 import { OutputContext } from '../output.js';
 
 import { readNewPassword } from './password-prompt.js';
-import { bootstrapLocalOwner, defaultOwnerPrincipalId } from './up.js';
+import { bootstrapLocalOwner, defaultOwnerPrincipalId, verifiedLocalProfile } from './up.js';
 
 interface AuthPasswordOptions {
   principal?: string;
@@ -39,10 +39,24 @@ export function registerAuthPasswordCommand(auth: Command): void {
       const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
       try {
         const runtime = new CredentialStoreRuntime();
-        if (!runtime.isActivated()) {
-          if (opts.clear)
+        const activated = runtime.isActivated();
+        const principalId =
+          opts.principal ?? (activated ? soleAdminPerson(runtime) : defaultOwnerPrincipalId());
+        const target = runtime.findPrincipal(principalId);
+        if (opts.clear) {
+          if (!activated)
             throw new Error('Sign-in is not set up yet; there is no password to clear.');
-          const principalId = opts.principal ?? defaultOwnerPrincipalId();
+          const cleared = new CredentialStoreWriter(runtime).clearPersonPassword(principalId);
+          report(output, { principalId, password: cleared ? 'cleared' : 'none', activated: false });
+          return;
+        }
+        // Setup resumes until this CLI holds a verified login, so an interrupted run converges.
+        const resume =
+          !activated ||
+          (!verifiedLocalProfile(runtime) &&
+            target?.subject.type === 'person' &&
+            target.roles.some(isGlobalAdminBinding));
+        if (resume) {
           const password = await readNewPassword(opts);
           const result = await bootstrapLocalOwner(port(opts.port), principalId, password);
           report(output, {
@@ -54,13 +68,7 @@ export function registerAuthPasswordCommand(auth: Command): void {
           });
           return;
         }
-        const principalId = opts.principal ?? soleAdminPerson(runtime);
         const writer = new CredentialStoreWriter(runtime);
-        if (opts.clear) {
-          const cleared = writer.clearPersonPassword(principalId);
-          report(output, { principalId, password: cleared ? 'cleared' : 'none', activated: false });
-          return;
-        }
         writer.setPersonPassword(principalId, await readNewPassword(opts));
         report(output, { principalId, password: 'set', activated: false });
       } catch (error) {

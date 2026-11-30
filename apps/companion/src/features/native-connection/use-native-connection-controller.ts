@@ -134,7 +134,7 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
           const problem = mobileGatewayProfileUrlError(url.trim());
           if (problem) throw new Error(problem);
           if (!name.trim()) throw new Error('Enter a profile name.');
-          const auth = await resolveCompanionSignIn(url.trim(), secret, username);
+          const auth = await resolveCompanionSignIn(url.trim(), secret, { username });
           if (alive.current) setSecret('');
           const profile = {
             id: `native-profile-${Date.now()}`,

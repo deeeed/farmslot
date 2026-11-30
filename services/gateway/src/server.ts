@@ -128,6 +128,7 @@ import {
   authenticateGatewayClient,
   GatewayAuthError,
   type GatewayAuthRuntime,
+  requestProtectsPassword,
   requireAuthenticatedSession,
   resolveRequestIp,
   sanitizeAuthFailureReason,
@@ -739,6 +740,7 @@ async function dispatchMessage(
         authRuntime,
         state,
         resolveRequestIp(req, authRuntime.store.env),
+        requestProtectsPassword(req, authRuntime.store.env),
       );
       sendResponse(state.ws, frame.id, true, result);
     } catch (error) {

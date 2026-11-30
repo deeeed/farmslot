@@ -29,6 +29,24 @@ Command Center and Companion have one field for a password, pairing code or `fs_
 token. A password or code is exchanged once through `auth.session.exchange` for a
 device session, and only that session is saved. When more than one person has a
 password, the gateway answers `PRINCIPAL_REQUIRED` and the client asks for a username.
+A username only names the password's owner: an `fs_` token and a pairing code keep
+their own meaning, and a refused pairing-code-shaped value is retried as the password.
+Passwords are 10 or more characters, not only spaces, and never start with `fs_`.
+
+A password travels only over a protected connection, checked by the client before it
+sends and by the gateway (`AUTH_TRANSPORT_INSECURE`):
+
+| Connection                                                                                | Protection                                    |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `wss://` (`farmslot certs setup`, or a TLS proxy with trusted `X-Forwarded-Proto: https`) | TLS                                           |
+| `ws://` to a Tailscale address (100.64.0.0/10, `fd7a:115c:a1e0::/48`, `*.ts.net`)         | WireGuard                                     |
+| `ws://localhost`                                                                          | Never leaves the machine                      |
+| `ws://` to a LAN address                                                                  | None: use `wss://`, a pairing code or a token |
+
+Unauthenticated loopback access remains only for a gateway started directly on
+loopback with an unactivated home (development stacks and tests). `farmslot up`
+always sets up sign-in first. If setup is interrupted, stop every gateway and rerun
+`farmslot auth password`; it resumes from what was already written.
 
 ### Pair a device
 

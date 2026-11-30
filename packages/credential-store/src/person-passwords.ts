@@ -44,22 +44,52 @@ export function assertPersonPassword(password: string): void {
       `Choose a password of at most ${PERSON_PASSWORD_MAX_LENGTH} characters.`,
       'INVALID_PARAMS',
     );
+  // The clients' one sign-in field reads blank input as empty and `fs_…` as a token.
+  if (!password.trim())
+    throw new CredentialStoreRefusalError(
+      'Choose a password that is not only spaces.',
+      'INVALID_PARAMS',
+    );
+  if (password.trim().startsWith('fs_'))
+    throw new CredentialStoreRefusalError(
+      'Choose a password that does not start with fs_; that prefix marks a token.',
+      'INVALID_PARAMS',
+    );
+}
+
+/**
+ * Active password holders by principal id, built once per store value: a projection or a
+ * mutation's freshly read store is never changed in place, so the index cannot go stale.
+ */
+const activeIndexes = new WeakMap<CredentialStore, Map<string, PersonPasswordRecord>>();
+
+function activePasswordIndex(store: CredentialStore): Map<string, PersonPasswordRecord> {
+  let index = activeIndexes.get(store);
+  if (index) return index;
+  index = new Map();
+  if (store.personPasswords?.length) {
+    const principals = new Map(store.principals.map((principal) => [principal.id, principal]));
+    for (const record of store.personPasswords) {
+      const principal = principals.get(record.principalId);
+      if (
+        principal?.subject.type === 'person' &&
+        (principal.generation ?? 0) === record.principalGeneration
+      )
+        index.set(record.principalId, record);
+    }
+  }
+  activeIndexes.set(store, index);
+  return index;
 }
 
 /** Passwords whose person principal still exists at the generation that set them. */
 export function activePersonPasswords(store: CredentialStore): PersonPasswordRecord[] {
-  return (store.personPasswords ?? []).filter((record) => {
-    const principal = store.principals.find((candidate) => candidate.id === record.principalId);
-    return (
-      principal?.subject.type === 'person' &&
-      (principal.generation ?? 0) === record.principalGeneration
-    );
-  });
+  return [...activePasswordIndex(store).values()];
 }
 
 /** The unauthenticated sign-in hint. It names no principal. */
 export function gatewaySignInMethods(store: CredentialStore): GatewaySignInMethods {
-  const passwords = activePersonPasswords(store).length;
+  const passwords = activePasswordIndex(store).size;
   return {
     passwordEnabled: passwords > 0,
     passwordRequiresUsername: passwords > 1,
@@ -72,14 +102,14 @@ export function personPasswordCandidate(
   store: CredentialStore,
   principalId: string | undefined,
 ): PersonPasswordRecord | undefined {
-  const active = activePersonPasswords(store);
-  if (principalId !== undefined) return active.find((record) => record.principalId === principalId);
-  if (active.length > 1)
+  const index = activePasswordIndex(store);
+  if (principalId !== undefined) return index.get(principalId);
+  if (index.size > 1)
     throw new CredentialStoreRefusalError(
       'More than one person can sign in with a password here. Enter your username too.',
       'PRINCIPAL_REQUIRED',
     );
-  return active[0];
+  return index.values().next().value;
 }
 
 export function setPersonPassword(

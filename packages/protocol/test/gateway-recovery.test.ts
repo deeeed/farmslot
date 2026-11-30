@@ -176,6 +176,7 @@ test('only an explicit authentication refusal blocks automatic recovery and offl
     'AUTH_PERSON_SESSION_REQUIRED',
     'AUTH_SESSION_ENDED',
     'AUTH_RATE_LIMITED',
+    'AUTH_TRANSPORT_INSECURE',
     'PAIRING_FAILED',
     'PRINCIPAL_REQUIRED',
   ])

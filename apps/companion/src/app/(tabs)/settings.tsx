@@ -457,12 +457,17 @@ function SettingsScreen() {
     }
     const auth = await signInForProfile(url);
     if (!auth) return;
-    await saveProfile(
-      { ...profile, authMode: auth.authMode },
-      auth.secret,
-      auth.personSession,
-      auth.verification,
-    );
+    try {
+      await saveProfile(
+        { ...profile, authMode: auth.authMode },
+        auth.secret,
+        auth.personSession,
+        auth.verification,
+      );
+    } catch (error) {
+      Alert.alert('Save failed', error instanceof Error ? error.message : String(error));
+      return;
+    }
     Alert.alert(
       'Profile saved',
       `${profile.name} was saved. Use “Switch to this” to switch to it.`,
@@ -470,9 +475,15 @@ function SettingsScreen() {
   };
 
   /** The one sign-in field: a password or code becomes a device session; only that is saved. */
-  const signInForProfile = async (url: string): Promise<CompanionProfileAuth | null> => {
+  const signInForProfile = async (
+    url: string,
+    profile?: GatewayProfile,
+  ): Promise<CompanionProfileAuth | null> => {
     try {
-      const auth = await resolveCompanionSignIn(url, authSecret, authUsername);
+      const auth = await resolveCompanionSignIn(url, authSecret, {
+        username: authUsername,
+        heldSession: profile ? await readGatewayProfilePersonSession(profile) : null,
+      });
       setAuthSecret('');
       return auth;
     } catch (error) {
@@ -491,15 +502,20 @@ function SettingsScreen() {
       );
       return;
     }
-    const auth = await signInForProfile(activeProfile.url);
+    const auth = await signInForProfile(activeProfile.url, activeProfile);
     if (!auth) return;
-    await setProfileAuth(
-      activeProfile.id,
-      auth.authMode,
-      auth.secret ?? '',
-      auth.personSession,
-      auth.verification,
-    );
+    try {
+      await setProfileAuth(
+        activeProfile.id,
+        auth.authMode,
+        auth.secret ?? '',
+        auth.personSession,
+        auth.verification,
+      );
+    } catch (error) {
+      Alert.alert('Save failed', error instanceof Error ? error.message : String(error));
+      return;
+    }
     connect();
   };
 

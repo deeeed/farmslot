@@ -1,11 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
 
-import type {
-  AuthenticationRef,
-  GatewayAuthClientKind,
-  GatewayAuthConnectParams,
-  Principal,
+import {
+  type AuthenticationRef,
+  type GatewayAuthClientKind,
+  type GatewayAuthConnectParams,
+  passwordProtectedHost,
+  type Principal,
 } from '@farmslot/protocol';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
@@ -341,6 +342,23 @@ export async function authorizeHttpRequest(params: {
     params.res.end(JSON.stringify({ error: 'Internal error' }));
     return false;
   }
+}
+
+/**
+ * Whether a password presented on this request was protected in transit: TLS to this gateway, a
+ * trusted proxy that terminated https, or a loopback or Tailscale (WireGuard) peer.
+ */
+export function requestProtectsPassword(
+  req: IncomingMessage,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if ('encrypted' in req.socket && req.socket.encrypted === true) return true;
+  if (shouldTrustProxyHeaders(env)) {
+    const header = req.headers['x-forwarded-proto'];
+    const proto = (Array.isArray(header) ? header[0] : header)?.split(',')[0]?.trim().toLowerCase();
+    return proto === 'https' || proto === 'wss';
+  }
+  return passwordProtectedHost(req.socket.remoteAddress ?? '');
 }
 
 export function resolveRequestIp(

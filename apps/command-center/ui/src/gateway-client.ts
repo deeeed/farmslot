@@ -619,7 +619,8 @@ export class GatewayClient {
               ? err
               : new GatewayRequestError(
                   err.message,
-                  err instanceof PersonSessionEndedError ? err.code : 'AUTH_FAILED',
+                  // A client-side refusal, such as an unprotected password transport, keeps its code.
+                  'code' in err && typeof err.code === 'string' ? err.code : 'AUTH_FAILED',
                 );
           if (!gatewayAuthenticationRefused(err)) {
             this.rejectAllPending(`Gateway authentication did not complete: ${authError.message}`);
@@ -740,8 +741,10 @@ export class GatewayClient {
         deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
         deviceKind: 'command-center' as const,
       };
-      await exchangeSignInAttempts(attempts, (secret) =>
-        this.person.exchange({ ...secret, ...device }),
+      await exchangeSignInAttempts(
+        attempts,
+        (secret) => this.person.exchange({ ...secret, ...device }),
+        this.url,
       );
       this.explicitSignIn = false;
       this.person.startRefresh((error) => this.failPersonRefresh(error));

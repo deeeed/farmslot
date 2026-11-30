@@ -44,5 +44,10 @@ test('sign-in field: one input reads tokens, pairing codes and passwords', () =>
   const code = 'Ab-_'.repeat(8);
   assert.deepEqual(signInAttempts(code), [{ code }, { password: code }]);
   assert.deepEqual(signInAttempts('my long password '), [{ password: 'my long password ' }]);
-  assert.deepEqual(signInAttempts(code, ' second '), [{ password: code, principalId: 'second' }]);
+  // A typed username keeps tokens and codes; it only names the password's owner.
+  assert.deepEqual(signInAttempts(token, 'second'), [{ credential: token }]);
+  assert.deepEqual(signInAttempts(code, ' second '), [
+    { code },
+    { password: code, principalId: 'second' },
+  ]);
 });

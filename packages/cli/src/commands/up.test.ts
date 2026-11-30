@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { loadCredentialStore } from '@farmslot/credential-store';
+import {
+  CredentialStoreRuntime,
+  CredentialStoreWriter,
+  loadCredentialStore,
+  parseCredentialWire,
+} from '@farmslot/credential-store';
 
 import { loadProfiles, profilesPath, saveProfiles } from '../gateway-profiles.js';
 import { OutputContext } from '../output.js';
 
-import { buildHostedGatewayCandidates, ensureLocalCredential, writeUpResult } from './up.js';
+import {
+  bootstrapLocalOwner,
+  buildHostedGatewayCandidates,
+  ensureLocalCredential,
+  verifiedLocalProfile,
+  writeUpResult,
+} from './up.js';
 
 const TOKEN = 'test-gateway-token-abc123';
 
@@ -229,4 +240,57 @@ test('startup browser handoff never puts a person access token in output or a UR
   const payload = connectPayloads(String(output.data?.connectUrl))[0];
   assert.equal(payload.code, 'one-use-invitation');
   assert.equal(payload.token, undefined);
+});
+
+test('interrupted owner setup resumes at each durable step and converges on one usable login', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-resume-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  const runtime = new CredentialStoreRuntime();
+  const writer = new CredentialStoreWriter(runtime, true);
+  // Interrupted after the owner, then after activation with no saved CLI login.
+  writer.createPrincipal(
+    { type: 'person', displayName: 'resumed' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'resumed',
+  );
+  const lost = writer.issueCredential('resumed', 'local-cli');
+  assert.equal(loadCredentialStore(join(home, 'credentials.json')).activatedAt !== null, true);
+  // An interrupted node file write left empty bytes behind.
+  writeFileSync(join(home, 'node.secret'), '', { mode: 0o600 });
+
+  const first = await bootstrapLocalOwner(8801, 'resumed', 'resumed owner password');
+  assert.ok(first.credential.personSession);
+  assert.equal(first.nodeSecretPath, join(home, 'node.secret'));
+  const store = loadCredentialStore(join(home, 'credentials.json'));
+  assert.equal(store.principals.filter((principal) => principal.id === 'resumed').length, 1);
+  assert.ok(store.credentials.find((record) => record.id === lost.record.id)?.revokedAt);
+  const nodeSecret = readFileSync(join(home, 'node.secret'), 'utf8').trim();
+  const nodeRecord = store.credentials.find(
+    (record) => record.id === parseCredentialWire(nodeSecret)?.credentialId,
+  );
+  assert.equal(nodeRecord?.revokedAt, null);
+  assert.equal(statSync(join(home, 'node.secret')).mode & 0o777, 0o600);
+  assert.equal(
+    verifiedLocalProfile(runtime)?.personSession?.session.id,
+    first.credential.personSession.session.id,
+  );
+
+  // A complete setup reruns without replacing the login or the node credential.
+  const again = await bootstrapLocalOwner(8801, 'resumed', 'changed owner password');
+  assert.equal(
+    again.credential.personSession?.session.id,
+    first.credential.personSession.session.id,
+  );
+  assert.equal(again.nodeSecretPath, undefined);
+  assert.equal(readFileSync(join(home, 'node.secret'), 'utf8').trim(), nodeSecret);
+  await assert.rejects(
+    bootstrapLocalOwner(8801, 'someone-else', 'another owner password'),
+    /does not exist/,
+  );
 });

@@ -61,7 +61,17 @@ test('only people with a long enough password are accepted', (t) => {
     refused('AUTH_PERSON_REQUIRED', /not a person/),
   );
   assert.throws(() => f.writer.setPersonPassword('missing', 'long enough password'), /not exist/);
-  assert.equal(loadCredentialStore(f.runtime.path).personPasswords, undefined);
+  // The clients read blank input as empty and an fs_ prefix as a token.
+  assert.throws(
+    () => f.writer.setPersonPassword(f.owner.id, ' '.repeat(12)),
+    refused('INVALID_PARAMS', /not only spaces/),
+  );
+  assert.throws(
+    () => f.writer.setPersonPassword(f.owner.id, '  fs_long enough password'),
+    refused('INVALID_PARAMS', /fs_/),
+  );
+  f.writer.setPersonPassword(f.owner.id, '  spaced password  ');
+  assert.equal(loadCredentialStore(f.runtime.path).personPasswords?.length, 1);
 });
 
 test('retirement drops the password and a reused id starts without one', (t) => {

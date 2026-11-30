@@ -93,12 +93,15 @@ export function exchangeCompanionSignIn(
     ws.onopen = () => {
       void (async () => {
         const grant = parsePersonSessionGrant(
-          await exchangeSignInAttempts(attempts, (secret) =>
-            request(Methods.AUTH_SESSION_EXCHANGE, {
-              ...secret,
-              deviceName: 'Mobile Companion',
-              deviceKind: 'companion',
-            }),
+          await exchangeSignInAttempts(
+            attempts,
+            (secret) =>
+              request(Methods.AUTH_SESSION_EXCHANGE, {
+                ...secret,
+                deviceName: 'Mobile Companion',
+                deviceKind: 'companion',
+              }),
+            url,
           ),
         );
         if (!grant) throw new Error('Gateway returned an invalid person session.');
@@ -140,15 +143,30 @@ export interface CompanionProfileAuth {
   verification?: GatewayAuthConnectResult;
 }
 
+export interface CompanionSignInOptions {
+  username?: string;
+  /** The device session this profile already holds; a second one is refused before exchange. */
+  heldSession?: PersonSessionAuth | null;
+  exchange?: typeof exchangeCompanionSignIn;
+}
+
 export async function resolveCompanionSignIn(
   url: string,
   secret: string,
-  username?: string,
-  exchange: typeof exchangeCompanionSignIn = exchangeCompanionSignIn,
+  options: CompanionSignInOptions = {},
 ): Promise<CompanionProfileAuth> {
-  const plan = companionSignInPlan(secret, username);
+  const plan = companionSignInPlan(secret, options.username);
   if (plan.kind === 'none') return { authMode: 'none' };
   if (plan.kind === 'token') return { authMode: 'token', secret: plan.token };
+  // Checked before a password is sent or a one-time code is spent: the save would refuse it.
+  if (options.heldSession)
+    throw Object.assign(
+      new Error('Sign out this device from the profile before signing in again.'),
+      {
+        code: 'AUTH_SESSION_HELD',
+      },
+    );
+  const exchange = options.exchange ?? exchangeCompanionSignIn;
   return { authMode: 'token', ...(await exchange(url, plan.attempts)) };
 }
 

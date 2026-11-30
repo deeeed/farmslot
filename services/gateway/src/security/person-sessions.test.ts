@@ -830,7 +830,7 @@ test('concurrent sign-ins and refreshes count against the limit while they verif
     limiter: new GatewayAuthRateLimiter(1, 60_000),
   };
   const attempt = (method: string, params: Record<string, string>) =>
-    routePersonSessionMethod(method, params, runtime, { authenticated: false }, '9.9.9.9');
+    routePersonSessionMethod(method, params, runtime, { authenticated: false }, '9.9.9.9', true);
   const device = { deviceName: 'Test device', deviceKind: 'cli' };
   const outcomes = await Promise.allSettled([
     attempt(Methods.AUTH_SESSION_EXCHANGE, { credential: 'invalid', ...device }),
@@ -985,13 +985,14 @@ test('password sign-in shares the sign-in limit and rejects mixed or malformed p
   const owner = runtime.writer.createPrincipal({ type: 'person', displayName: 'Owner' }, []);
   runtime.writer.setPersonPassword(owner.id, 'owner password here');
   const device = { deviceName: 'Test device', deviceKind: 'cli' };
-  const attempt = (params: Record<string, string>) =>
+  const attempt = (params: Record<string, string>, protectedTransport = true) =>
     routePersonSessionMethod(
       Methods.AUTH_SESSION_EXCHANGE,
       { ...device, ...params },
       runtime,
       { authenticated: false },
       '9.9.9.9',
+      protectedTransport,
     ).then(
       () => 'ok',
       (error: unknown) => (error instanceof GatewayMethodError ? error.code : String(error)),
@@ -1001,6 +1002,33 @@ test('password sign-in shares the sign-in limit and rejects mixed or malformed p
     'INVALID_PARAMS',
   );
   assert.equal(await attempt({ code: 'x', principalId: owner.id }), 'INVALID_PARAMS');
-  assert.equal(await attempt({ password: 'wrong password' }), 'AUTH_FAILED');
+  assert.equal(
+    await attempt({ password: 'owner password here' }, false),
+    'AUTH_TRANSPORT_INSECURE',
+  );
   assert.equal(await attempt({ password: 'owner password here' }), 'AUTH_RATE_LIMITED');
+});
+
+test('a password counts as protected only over TLS, loopback, Tailscale or a trusted https proxy', async () => {
+  const { IncomingMessage } = await import('node:http');
+  const { Socket } = await import('node:net');
+  const { TLSSocket } = await import('node:tls');
+  const { requestProtectsPassword } = await import('./auth.js');
+  const peer = (address: string) => {
+    const socket = new Socket();
+    Object.defineProperty(socket, 'remoteAddress', { value: address });
+    return new IncomingMessage(socket);
+  };
+  assert.equal(requestProtectsPassword(peer('127.0.0.1'), {}), true);
+  assert.equal(requestProtectsPassword(peer('::ffff:127.0.0.1'), {}), true);
+  assert.equal(requestProtectsPassword(peer('100.113.11.11'), {}), true);
+  assert.equal(requestProtectsPassword(peer('fd7a:115c:a1e0::1'), {}), true);
+  assert.equal(requestProtectsPassword(peer('192.168.128.61'), {}), false);
+  assert.equal(requestProtectsPassword(peer('100.128.0.1'), {}), false);
+  assert.equal(requestProtectsPassword(new IncomingMessage(new TLSSocket(new Socket())), {}), true);
+  const proxied = peer('127.0.0.1');
+  const trust = { FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS: '1' };
+  assert.equal(requestProtectsPassword(proxied, trust), false);
+  proxied.headers['x-forwarded-proto'] = 'https';
+  assert.equal(requestProtectsPassword(proxied, trust), true);
 });

@@ -82,6 +82,7 @@ export * from './transport/gateway-tls.js';
 export * from './transport/node-link.js';
 export * from './transport/node-link-operations.js';
 export * from './transport/observations.js';
+export * from './transport/password-transport.js';
 export * from './transport/signal.js';
 export { MINIMUM_PROTOCOL_VERSION, PROTOCOL_VERSION } from './version.js';
 export * from './workers/tmux-worker-watchlist.js';

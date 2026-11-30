@@ -13,6 +13,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -24,10 +25,13 @@ import { pathToFileURL } from 'node:url';
 import type { Command } from 'commander';
 
 import {
+  activePersonSession,
   assertPersonPassword,
   CredentialStoreRuntime,
   CredentialStoreWriter,
+  isGlobalAdminBinding,
   parseCredentialWire,
+  readCredentialStoreOffline,
   verifySecret,
 } from '@farmslot/credential-store';
 import {
@@ -265,7 +269,7 @@ export async function ensureLocalCredential(
     );
   if (runtime.isActivated() || !process.stdin.isTTY || !process.stdout.isTTY) {
     throw new Error(
-      'A verified local profile is required. Add the local gateway profile and log in with a person pairing code; for recovery, stop every gateway and use credential issue --offline.',
+      'A verified local profile is required. Stop every gateway and run `farmslot auth password` to finish or repair sign-in setup, or log in with a person pairing code.',
     );
   }
   process.stdout.write(
@@ -294,9 +298,10 @@ export interface LocalOwnerBootstrap {
 }
 
 /**
- * Activates a fresh home while every gateway is stopped: the owner gets a password, this CLI a
- * device session, and the local node its own machine-bound credential, so nothing local asks for
- * the password again.
+ * Sets up sign-in on this home while every gateway is stopped: the owner gets a password, this CLI
+ * a device session, and the local node its own machine-bound credential, so nothing local asks for
+ * the password again. Every step keeps or replaces what an interrupted run left, so rerunning
+ * converges instead of refusing.
  */
 export async function bootstrapLocalOwner(
   port: number,
@@ -305,42 +310,153 @@ export async function bootstrapLocalOwner(
 ): Promise<LocalOwnerBootstrap> {
   assertPersonPassword(password);
   const runtime = new CredentialStoreRuntime();
-  if (runtime.isActivated()) throw new Error('Sign-in is already set up on this gateway home.');
   const writer = new CredentialStoreWriter(runtime, true);
-  const principal = writer.createPrincipal(
-    { type: 'person', displayName: principalId },
-    [{ role: 'admin', scope: { kind: 'global' } }],
-    principalId,
-  );
-  writer.setPersonPassword(principal.id, password);
-  const issued = writer.issueCredential(principal.id, 'local-cli');
+  const existing = runtime.findPrincipal(principalId);
+  if (existing) {
+    if (existing.subject.type !== 'person' || !existing.roles.some(isGlobalAdminBinding))
+      throw new Error(
+        `Principal '${principalId}' exists and is not an admin person. Choose another with --principal.`,
+      );
+  } else if (runtime.isActivated()) {
+    throw new Error(
+      `Sign-in is already set up and '${principalId}' does not exist. Name the admin person with --principal.`,
+    );
+  } else {
+    writer.createPrincipal(
+      { type: 'person', displayName: principalId },
+      [{ role: 'admin', scope: { kind: 'global' } }],
+      principalId,
+    );
+  }
+  writer.setPersonPassword(principalId, password);
+  const credential =
+    verifiedLocalProfile(runtime) ?? (await signInLocalCli(port, writer, principalId));
+  return {
+    credential,
+    profile: LOCAL_PROFILE,
+    nodeSecretPath: await ensureLocalNodeSecret(writer, runtime),
+  };
+}
+
+/** The saved local login, at whatever port it names, when its session or credential verifies. */
+export function verifiedLocalProfile(
+  runtime: CredentialStoreRuntime,
+): GatewayCredential | undefined {
+  const profile = loadProfiles().gateways[LOCAL_PROFILE];
+  if (!profile) return undefined;
+  const store = runtime.snapshot();
+  if (profile.personSession) {
+    if (!activePersonSession(store, profile.personSession.session.id, Date.now())) return undefined;
+  } else {
+    const parsed = profile.secret ? parseCredentialWire(profile.secret) : null;
+    const record = parsed && runtime.findCredential(parsed.credentialId);
+    if (
+      !parsed ||
+      !record ||
+      record.revokedAt !== null ||
+      !verifySecret(parsed.secret, record.secret)
+    )
+      return undefined;
+  }
+  return storedProfileCredential(LOCAL_PROFILE, profile);
+}
+
+/** A new CLI device session; credentials left by an interrupted run had no saved secret. */
+async function signInLocalCli(
+  port: number,
+  writer: CredentialStoreWriter,
+  principalId: string,
+): Promise<GatewayCredential> {
+  for (const stale of readCredentialStoreOffline(process.env).credentials)
+    if (stale.principalId === principalId && stale.displayName === 'local-cli' && !stale.revokedAt)
+      writer.revokeCredential(stale.id);
+  const issued = writer.issueCredential(principalId, 'local-cli');
   // The offline first-owner bootstrap uses the same locked issuer as the gateway.
   // Persist its device authority before boot so a failed daemon start cannot lose the only login.
   const grant = await writer.exchangePersonCredential(issued.secret, {
     deviceName: `CLI on ${hostname()}`.slice(0, 128),
     deviceKind: 'cli',
   });
-  registerLocalProfile(port, {
+  const profiles = loadProfiles();
+  profiles.gateways[LOCAL_PROFILE] = {
+    url: localGatewayUrl(port),
+    authMode: 'token',
     personSession: { session: grant.session, refreshToken: grant.refreshToken },
-  });
+  };
+  if (!profiles.active) profiles.active = LOCAL_PROFILE;
+  saveProfiles(profiles);
   const credential = storedProfileCredential(LOCAL_PROFILE, loadProfiles().gateways[LOCAL_PROFILE]);
   if (!credential) throw new Error('The local device sign-in could not be saved.');
-  return { credential, profile: LOCAL_PROFILE, nodeSecretPath: issueLocalNodeSecret(writer) };
+  return credential;
 }
 
-/** Kept where `farmslot up` and farmdev look for the local node credential. */
-function issueLocalNodeSecret(writer: CredentialStoreWriter): string | undefined {
-  const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
-  if (existsSync(secretPath)) return undefined;
+/**
+ * Kept where `farmslot up` and farmdev look for the local node credential. A file that verifies
+ * stays; otherwise the machine's node gets one new credential, published by rename so no reader
+ * sees a partial file, and revoked again if the file cannot be written.
+ */
+async function ensureLocalNodeSecret(
+  writer: CredentialStoreWriter,
+  runtime: CredentialStoreRuntime,
+): Promise<string | undefined> {
   const machine = hostname().replace(/\.local$/, '');
-  const node = writer.createPrincipal(
-    { type: 'node', displayName: `node-${machine}`, machine },
-    [],
-  );
+  const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
+  // An installed node credential outranks the startup file; `up` caches it there.
+  if (await installedNodeCredential()) return undefined;
+  if (
+    existsSync(secretPath) &&
+    localNodeSecretValid(readFileSync(secretPath, 'utf8'), runtime, machine)
+  )
+    return undefined;
+  const store = readCredentialStoreOffline(process.env);
+  const node =
+    store.principals.find(
+      (principal) => principal.subject.type === 'node' && principal.subject.machine === machine,
+    ) ?? writer.createPrincipal({ type: 'node', displayName: `node-${machine}`, machine }, []);
+  // Its earlier credentials have no readable secret on this machine any more.
+  for (const stale of store.credentials)
+    if (stale.principalId === node.id && !stale.revokedAt) writer.revokeCredential(stale.id);
   const issued = writer.issueCredential(node.id, machine);
-  writeFileSync(secretPath, `${issued.secret}\n`, { flag: 'wx', mode: 0o600 });
-  chmodSync(secretPath, 0o600);
+  const staging = `${secretPath}.${process.pid}.tmp`;
+  try {
+    writeFileSync(staging, `${issued.secret}\n`, { flag: 'wx', mode: 0o600 });
+    chmodSync(staging, 0o600);
+    renameSync(staging, secretPath);
+  } catch (error) {
+    rmSync(staging, { force: true });
+    writer.revokeCredential(issued.record.id);
+    throw error;
+  }
   return secretPath;
+}
+
+function localNodeSecretValid(
+  value: string,
+  runtime: CredentialStoreRuntime,
+  machine: string,
+): boolean {
+  const parsed = parseCredentialWire(value.trim());
+  const credential = parsed ? runtime.findCredential(parsed.credentialId) : undefined;
+  const principal = credential ? runtime.findPrincipal(credential.principalId) : undefined;
+  return Boolean(
+    parsed &&
+    credential?.revokedAt === null &&
+    verifySecret(parsed.secret, credential.secret) &&
+    principal?.subject.type === 'node' &&
+    principal.subject.machine === machine,
+  );
+}
+
+/** The node's own install/reconnect resolution, read before the startup cache. */
+async function installedNodeCredential(): Promise<string | undefined> {
+  const { resolveGatewayCredential } = await import(
+    pathToFileURL(join(repoRoot(), 'services/node/src/gateway-credential.ts')).href
+  );
+  return resolveGatewayCredential(process.env, repoRoot())?.token;
+}
+
+function localGatewayUrl(port: number): string {
+  return port === DEFAULT_GATEWAY_PORT ? DEFAULT_GATEWAY_URL : `ws://localhost:${port}`;
 }
 
 /** The local node has its own machine-bound credential, never the CLI's identity. */
@@ -349,23 +465,10 @@ async function localNodeCredential(port: number, credential: GatewayCredential):
   const secretPath = join(currentFarmPaths('gateway').config, 'node.secret');
   // Use the node's own install/reconnect resolution before the startup cache.
   // A verified rotation must also survive a later up without the inherited env.
-  const { resolveGatewayCredential } = await import(
-    pathToFileURL(join(repoRoot(), 'services/node/src/gateway-credential.ts')).href
-  );
-  const installed: string | undefined = resolveGatewayCredential(process.env, repoRoot())?.token;
+  const installed = await installedNodeCredential();
   if (installed || existsSync(secretPath)) {
     const secret = installed ?? readFileSync(secretPath, 'utf8').trim();
-    const runtime = new CredentialStoreRuntime();
-    const parsed = parseCredentialWire(secret);
-    const credential = parsed ? runtime.findCredential(parsed.credentialId) : undefined;
-    const principal = credential ? runtime.findPrincipal(credential.principalId) : undefined;
-    if (
-      !parsed ||
-      credential?.revokedAt !== null ||
-      !verifySecret(parsed.secret, credential.secret) ||
-      principal?.subject.type !== 'node' ||
-      principal.subject.machine !== machine
-    ) {
+    if (!localNodeSecretValid(secret, new CredentialStoreRuntime(), machine)) {
       throw new Error(
         'The local node credential is invalid. Rotate it with credential issue --principal <node-id>, verify the replacement, and revoke the old credential.',
       );

@@ -1,4 +1,9 @@
 import { isRecord } from '../recipe/common.js';
+import {
+  PASSWORD_TRANSPORT_INSECURE,
+  passwordProtectedUrl,
+  passwordTransportMessage,
+} from '../transport/password-transport.js';
 
 import type { RoleBinding, SelfPrincipalSummary } from './principal.js';
 import { Methods } from './registry.js';
@@ -270,24 +275,33 @@ export const SIGN_IN_FIELD_PLACEHOLDER = 'Password, pairing code, or token';
 const PAIRING_CODE_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
 
 /**
- * Reads the one sign-in field: an `fs_` credential, a pairing code, or a password. A password can
- * look like a pairing code, so callers retry a refused code as a password (see `signInAttempts`).
+ * Reads the one sign-in field: an `fs_` credential, a pairing code, or a password. Passwords never
+ * start with `fs_` (the store refuses them), so a token stays a token with a username typed. A
+ * password can look like a pairing code, so a refused code is retried as the password.
  */
 export function signInAttempts(secret: string, principalId?: string): PersonSignInSecret[] {
   const value = secret.trim();
   const username = principalId?.trim();
   const password = { password: secret, ...(username ? { principalId: username } : {}) };
-  if (value.startsWith('fs_') && !username) return [{ credential: value }];
-  if (PAIRING_CODE_PATTERN.test(value) && !username) return [{ code: value }, password];
+  if (value.startsWith('fs_')) return [{ credential: value }];
+  if (PAIRING_CODE_PATTERN.test(value)) return [{ code: value }, password];
   return [password];
 }
 
-/** Tries each reading in turn; only a refused pairing code falls through to the password. */
+/**
+ * Tries each reading in turn; only a refused pairing code falls through to the password. A
+ * password is never sent to a gateway URL that does not protect it in transit.
+ */
 export async function exchangeSignInAttempts<T>(
   attempts: readonly PersonSignInSecret[],
   exchange: (secret: PersonSignInSecret) => Promise<T>,
+  gatewayUrl: string,
 ): Promise<T> {
   for (const [index, attempt] of attempts.entries()) {
+    if ('password' in attempt && !passwordProtectedUrl(gatewayUrl))
+      throw Object.assign(new Error(passwordTransportMessage()), {
+        code: PASSWORD_TRANSPORT_INSECURE,
+      });
     try {
       return await exchange(attempt);
     } catch (error) {

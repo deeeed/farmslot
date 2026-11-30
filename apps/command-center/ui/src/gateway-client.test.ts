@@ -908,3 +908,24 @@ test('sign-in field: a code-shaped secret tries pairing first, then the password
   assert.equal(client.authError?.code, 'PRINCIPAL_REQUIRED');
   assert.equal(fake.sockets.length, 1, 'a refused sign-in does not reconnect');
 });
+
+test('sign-in field: a password is never sent to a plain ws:// LAN gateway', async (t) => {
+  const fake = installFakeGateway(t);
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient('ws://192.168.128.61:7777/ws');
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  await client.signIn('typed password value');
+  client.connect();
+  await flush();
+  await flush();
+  assert.equal(client.connectionState, 'auth_required');
+  assert.equal(client.authError?.code, 'AUTH_TRANSPORT_INSECURE');
+  assert.equal(
+    fake.requests.some((request) => request.method === 'auth.session.exchange'),
+    false,
+  );
+});
