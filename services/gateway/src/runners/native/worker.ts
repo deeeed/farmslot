@@ -61,6 +61,7 @@ import { assertNativeRunnerAuthReady, classifyRunnerAuthRequiredError } from './
 import { waitForNativeHostReady } from './host-wait.js';
 import { routeNativeExecution } from './node.js';
 import { nativeReviewerOwner } from './review-owner.js';
+import { clearNativeWorkerStopUnconfirmed } from './stop-unconfirmed.js';
 import { clearSettledWorkerError } from './worker-control.js';
 import { NativeSlotOwnershipError, NativeWorkerOperationUncertainError } from './worker-error.js';
 import { prepareNativeWorkerLaunch } from './worker-launch.js';
@@ -184,38 +185,6 @@ async function finishNativeHandoffSource(
     if (result.effects?.some((effect) => effect.status === 'failed'))
       throw new Error('Retained source run did not finish its cancellation effects');
   }
-}
-
-export async function clearNativeWorkerStopUnconfirmed(
-  runId: string,
-  context: AgentContext,
-): Promise<void> {
-  const run = ownedRun(runId);
-  const selected = run.agentContexts?.find((item) => item.id === context.id);
-  const resolved = resolveNativeContext(run, selected);
-  const current = resolved?.owner ?? selected;
-  const targetBinding = current?.nativeSession;
-  if (!current || !targetBinding?.stopUnconfirmedAt) return;
-  await upsertAgentContext(
-    runId,
-    current.role,
-    { id: current.id },
-    {
-      mirrorIf: (slot) => slot.current_run_id === runId,
-      resolvePatch: (latest) =>
-        latest?.nativeSession?.sessionId === targetBinding.sessionId &&
-        latest.nativeSession.leaseId === targetBinding.leaseId &&
-        latest.nativeSession.stopUnconfirmedAt
-          ? {
-              nativeSession: {
-                ...latest.nativeSession,
-                stopUnconfirmedAt: undefined,
-              },
-            }
-          : null,
-    },
-  );
-  await persistRunNow(ownedRun(runId), 'native worker stop confirmed');
 }
 
 export async function cancelNativeWorkerContext(

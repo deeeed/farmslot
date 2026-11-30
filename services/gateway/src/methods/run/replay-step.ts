@@ -1781,9 +1781,18 @@ async function replayRunStep(
   const hasReviewStepUncertainStop =
     reviewStepIdxForGuard >= 0 &&
     replaySnapshot.steps[reviewStepIdxForGuard]?.outputs?.nativeWorkerOperationUncertain === 'stop';
+  // A publication-gate reviewer records `stopUnconfirmedAt` while `REVIEW` is already `done`.
+  // Allow `HUMAN_GATE` replay to enter and reconcile its own reviewer lease below, while still
+  // blocking any step after `HUMAN_GATE` or any replay that would bypass a `REVIEW` stop hold.
+  const allowsHumanGateStopReconciliation =
+    replayStepName === PS.HUMAN_GATE &&
+    !hasReviewStepUncertainStop &&
+    reviewStepIdxForGuard >= 0 &&
+    replaySnapshot.steps[reviewStepIdxForGuard]?.status === 'done';
   if (
     reviewStepIdxForGuard >= 0 &&
     targetIdx > reviewStepIdxForGuard &&
+    !allowsHumanGateStopReconciliation &&
     (hasReviewStepUncertainStop || hasPersistedUnconfirmedReviewStop(replaySnapshot))
   ) {
     throw new Error(
@@ -2138,8 +2147,10 @@ async function replayRunStep(
       ),
     ].reverse();
     if (reviewStepHasUncertainStop || durableUnconfirmedReviewContexts.length > 0) {
-      const { cancelNativeWorkerContext, clearNativeWorkerStopUnconfirmed } =
-        await import('../../runners/native/worker.js');
+      const { cancelNativeWorkerContext } = await import('../../runners/native/worker.js');
+      const { clearNativeWorkerStopUnconfirmed } =
+        await import('../../runners/native/stop-unconfirmed.js');
+      const { markAgentContextStatus } = await import('../../agents/contexts.js');
       const { reviewContextRoundId, settleReviewRoundNoVerdict } =
         await import('../../review/review-round-budget.js');
       const reviewStepOutputs = reviewStepHasUncertainStop
@@ -2206,6 +2217,9 @@ async function replayRunStep(
           );
         }
         if (reviewCtx.nativeSession?.stopUnconfirmedAt) {
+          if (reviewCtx.status === 'waiting') {
+            await markAgentContextStatus(params.runId, 'review', 'failed', { id: reviewCtx.id });
+          }
           await clearNativeWorkerStopUnconfirmed(params.runId, reviewCtx);
         }
       }

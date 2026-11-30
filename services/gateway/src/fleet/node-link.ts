@@ -190,15 +190,29 @@ async function invokeUnqueued(
         requireSameConnection: true,
       });
     } catch (error) {
-      if (intentSent && error instanceof NodeTransportUnavailableError) {
-        throw new NodeExecUnconfirmedError(
-          node.machine,
-          invocation.commandId,
-          error.reason,
-          node.ws,
-          undefined,
-          error,
-        );
+      if (intentSent) {
+        if (error instanceof NodeTransportUnavailableError) {
+          throw new NodeExecUnconfirmedError(
+            node.machine,
+            invocation.commandId,
+            error.reason,
+            node.ws,
+            undefined,
+            error,
+          );
+        }
+        const normalized = normalizeNodeLinkRpcError(error);
+        if (normalized instanceof NodeLinkFailure && normalized.details?.admitted === false) {
+          throw new NodeExecUnconfirmedError(
+            node.machine,
+            invocation.commandId,
+            'disconnected',
+            node.ws,
+            undefined,
+            normalized,
+          );
+        }
+        throw normalized;
       }
       if (
         !preAdmission &&
@@ -614,10 +628,38 @@ export async function reconcileNodeLinkIntent(nodeId: string, commandId: string)
     throw new NodeExecUnconfirmedError(nodeId, commandId, 'not-connected', node?.ws);
   // Receipt lookup validates the enrolled executor and command digest without an
   // execution grant; avoid renewing an execution grant while polling an unsettled command.
-  const receipt = await sendNodeRequest(node, 'node.link.receipt', intent.command, {
-    timeout: 5000,
-    requireSameConnection: true,
-  });
+  // A transport refusal (including NODE_SHUTTING_DOWN / admitted: false) describes the
+  // refused lookup, NOT the already-sent original command — convert it to unconfirmed.
+  let receipt: unknown;
+  try {
+    receipt = await sendNodeRequest(node, 'node.link.receipt', intent.command, {
+      timeout: 5000,
+      requireSameConnection: true,
+    });
+  } catch (error) {
+    if (error instanceof NodeTransportUnavailableError) {
+      throw new NodeExecUnconfirmedError(
+        nodeId,
+        commandId,
+        error.reason,
+        node.ws,
+        undefined,
+        error,
+      );
+    }
+    const normalized = normalizeNodeLinkRpcError(error);
+    if (normalized instanceof NodeLinkFailure && normalized.details?.admitted === false) {
+      throw new NodeExecUnconfirmedError(
+        nodeId,
+        commandId,
+        'disconnected',
+        node.ws,
+        undefined,
+        normalized,
+      );
+    }
+    throw normalized;
+  }
   if (
     isNodeLinkReceipt(receipt) &&
     receipt.commandId === commandId &&

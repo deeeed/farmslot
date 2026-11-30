@@ -72,6 +72,7 @@ export function reviewerIsActiveForReview(
     (context) =>
       context.role === 'review' &&
       ['launching', 'working', 'waiting'].includes(context.status) &&
+      !context.nativeSession?.stopUnconfirmedAt &&
       context.artifactScope === review.id,
   );
 }

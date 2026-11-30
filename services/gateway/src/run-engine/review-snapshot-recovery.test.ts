@@ -1336,7 +1336,8 @@ test('persisted stopUnconfirmedAt blocks later-step replay, enforces stop confir
     id: 'review:cont-unconfirmed',
     role: 'review' as const,
     label: 'Review',
-    status: 'failed' as const,
+    status: 'waiting' as const,
+    artifactScope: 'rev-cont-1',
     runId: contRun.id,
     slotId: 'snapshot-slot',
     runner: 'codex',
@@ -1393,6 +1394,13 @@ test('persisted stopUnconfirmedAt blocks later-step replay, enforces stop confir
       },
     },
   });
+  const { reviewerIsActiveForReview } = await import('./gate-policy.js');
+  const contReviewRow = store.getRun(contRun.id)!.engineState!.publishGate!.reviews![0]!;
+  assert.equal(
+    reviewerIsActiveForReview(store.getRun(contRun.id)!, contReviewRow),
+    false,
+    'a waiting review context with stopUnconfirmedAt must not hide Continue Fixing or bypass reconciliation',
+  );
   let executeReviewInvoked = 0;
   cancelReviewerCalls = [];
   cancelReviewerError = new Error('node offline during continuation');
@@ -1413,6 +1421,56 @@ test('persisted stopUnconfirmedAt blocks later-step replay, enforces stop confir
     store.getRun(contRun.id)?.agentContexts?.find((c) => c.id === contCtx.id)?.nativeSession
       ?.stopUnconfirmedAt,
   );
+
+  // 2b. HUMAN_GATE replay reconciles a gate reviewer's unconfirmed stop when REVIEW is done,
+  //     while COMPLETE replay remains blocked until stop is confirmed.
+  const humanGateStepIndex = FLOW_STEPS.dev.indexOf(S.HUMAN_GATE);
+  store.updateRun(contRun.id, {
+    status: 'human-gating',
+    engineState: { ...store.getRun(contRun.id)!.engineState, generation: 1 },
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status:
+        index < humanGateStepIndex ? 'done' : index === humanGateStepIndex ? 'failed' : 'skipped',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+    })),
+  });
+  await updateSlotStatus('snapshot-slot', {
+    status: 'busy',
+    phase: 'human-gating',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: contRun.id,
+  });
+  await assert.rejects(
+    runReplayStep({ runId: contRun.id, stepName: S.COMPLETE }, () => undefined, {
+      startEngine: async () => undefined,
+    }),
+    /reviewer process stop is still unconfirmed/,
+  );
+  cancelReviewerCalls = [];
+  cancelReviewerError = new Error('gate node still offline');
+  await assert.rejects(
+    runReplayStep({ runId: contRun.id, stepName: S.HUMAN_GATE }, () => undefined, {
+      startEngine: async () => undefined,
+    }),
+    /gate node still offline/,
+  );
+  assert.deepEqual(cancelReviewerCalls, ['native.worker.cancel:lease-cont-unconfirmed']);
+  assert.ok(
+    store.getRun(contRun.id)?.agentContexts?.find((c) => c.id === contCtx.id)?.nativeSession
+      ?.stopUnconfirmedAt,
+  );
+  cancelReviewerCalls = [];
+  cancelReviewerError = null;
+  await runReplayStep({ runId: contRun.id, stepName: S.HUMAN_GATE }, () => undefined, {
+    startEngine: async () => undefined,
+  });
+  assert.deepEqual(cancelReviewerCalls, ['native.worker.cancel:lease-cont-unconfirmed']);
+  const reconciledGateCtx = store
+    .getRun(contRun.id)
+    ?.agentContexts?.find((c) => c.id === contCtx.id);
+  assert.equal(reconciledGateCtx?.nativeSession?.stopUnconfirmedAt, undefined);
+  assert.equal(reconciledGateCtx?.status, 'failed');
 
   // 3. copyTaskFilesToSlot preserves typed pre-dispatch refusal cause for review recovery classifier.
   const taskSyncRun = store.createRun(

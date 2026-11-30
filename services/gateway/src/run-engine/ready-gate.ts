@@ -62,12 +62,12 @@ import {
   type ReviewFixSignalReader,
   settleFinishedReviewFixContext,
 } from '../review/fix-settlement.js';
-import { reconcileUnconfirmedReviewStops } from '../review/native-review-agent.js';
 import {
   executeReview as executeReviewDefault,
   reReviewMode,
   type ReviewResult,
 } from '../review/orchestrator.js';
+import { reconcileUnconfirmedReviewStops } from '../review/reconcile-unconfirmed-stops.js';
 import {
   assertReviewRoundAvailable,
   reviewNoVerdictCapReason,

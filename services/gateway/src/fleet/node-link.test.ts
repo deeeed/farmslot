@@ -2494,6 +2494,14 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
         err.requestId === sentShutdownId &&
         err.admitted !== false,
     );
+    const { reconcileNodeLinkIntent } = await import('./node-link.js');
+    await assert.rejects(
+      reconcileNodeLinkIntent(sentShutdownMachine, sentShutdownId),
+      (err: unknown) =>
+        err instanceof NodeExecUnconfirmedError &&
+        err.requestId === sentShutdownId &&
+        err.admitted !== false,
+    );
   } finally {
     sentShutdownMock.mock.restore();
   }

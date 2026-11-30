@@ -398,7 +398,7 @@ export async function executeReview(
   const run = getRun(runId);
   if (!run) throw new Error('Run not found');
   const result = await withNativeReviewOperation(run, async () => {
-    const { reconcileUnconfirmedReviewStops } = await import('./native-review-agent.js');
+    const { reconcileUnconfirmedReviewStops } = await import('./reconcile-unconfirmed-stops.js');
     await reconcileUnconfirmedReviewStops(runId);
     const cached = await readEvalJudgeReceipt(getRun(runId) ?? run);
     if (cached) {
