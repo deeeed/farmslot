@@ -423,28 +423,51 @@ function hasProxyForwardingHeaders(req: IncomingMessage): boolean {
   });
 }
 
+function hasProtectedForwardedProto(req: IncomingMessage): boolean {
+  const xfp = req.headers['x-forwarded-proto'];
+  const xfpParts = (Array.isArray(xfp) ? xfp.join(',') : (xfp ?? ''))
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+  if (xfpParts.length > 0) {
+    return xfpParts.every((proto) => proto === 'https' || proto === 'wss');
+  }
+  const forwarded = req.headers.forwarded;
+  const forwardedEntries = (Array.isArray(forwarded) ? forwarded.join(',') : (forwarded ?? ''))
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (forwardedEntries.length === 0) return false;
+  return forwardedEntries.every((entry) => {
+    const match = /(?:^|;)\s*proto\s*=\s*"?([a-z0-9+.-]+)"?(?:\s*;|$)/iu.exec(entry);
+    const proto = match?.[1]?.toLowerCase();
+    return proto === 'https' || proto === 'wss';
+  });
+}
+
 /**
- * Whether a password presented on this request was protected in transit: TLS to this gateway, a
- * trusted proxy that terminated https, or a direct loopback peer without forwarding metadata.
- * A peer address cannot prove a tunnel, and a loopback request carrying proxy forwarding headers
- * without trusted-proxy verification may have crossed an unencrypted client-to-proxy hop.
+ * Whether a password presented on this request was protected in transit: direct TLS from a client
+ * (not an allowlisted proxy), a trusted proxy (plaintext loopback or allowlisted TLS ingress)
+ * reporting an https/wss client-facing hop, or a direct loopback peer without forwarding metadata.
+ * A peer address cannot prove a tunnel, TLS on a known proxy-to-gateway hop does not prove the
+ * client-to-proxy hop used TLS, and a loopback request carrying proxy forwarding headers without
+ * trusted-proxy verification may have crossed an unencrypted client-to-proxy hop.
  */
 export function requestProtectsPassword(
   req: IncomingMessage,
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-  if (isDirectTlsRequest(req)) return true;
+  const remoteAddress = req.socket.remoteAddress ?? '';
+  const isTls = isDirectTlsRequest(req);
+  const isKnownTlsProxy =
+    isTls && shouldTrustProxyHeaders(env) && isConfiguredTrustedProxyPeer(remoteAddress, env);
+  if (isTls && !isKnownTlsProxy) return true;
   if (shouldTrustProxyHeaders(env)) {
-    if (!isTrustedPasswordProxyPeer(req, env)) return false;
-    const header = req.headers['x-forwarded-proto'];
-    const parts = (Array.isArray(header) ? header.join(',') : (header ?? ''))
-      .split(',')
-      .map((entry) => entry.trim().toLowerCase())
-      .filter(Boolean);
-    return parts.length > 0 && parts.every((proto) => proto === 'https' || proto === 'wss');
+    if (!isKnownTlsProxy && !isTrustedPasswordProxyPeer(req, env)) return false;
+    return hasProtectedForwardedProto(req);
   }
   if (hasProxyForwardingHeaders(req)) return false;
-  return passwordProtectedHost(req.socket.remoteAddress ?? '');
+  return passwordProtectedHost(remoteAddress);
 }
 
 /**

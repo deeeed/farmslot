@@ -614,10 +614,17 @@ test('recoverPendingProfileSaves recovers interrupted password profile saves acr
     secretStorageKey: profilesLib.profileSecretStorageKey('crash-recovery-token-gw'),
   };
   const serviceToken = 'fs_service_token_recovery_secret';
+  const tokenSaveId = 'save-token-001';
   asyncStore.clear();
   secureStore.clear();
   const tokenJournalPayload = JSON.stringify({
-    [tokenProfile.id]: { profile: tokenProfile, loginKind: 'token', sessionId: null },
+    [tokenProfile.id]: {
+      profile: tokenProfile,
+      loginKind: 'token',
+      sessionId: null,
+      saveId: tokenSaveId,
+      previousSessionId: null,
+    },
   });
   assert.equal(tokenJournalPayload.includes(serviceToken), false);
 
@@ -630,8 +637,13 @@ test('recoverPendingProfileSaves recovers interrupted password profile saves acr
   );
   assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
 
-  // Crash after SecureStore write: verified service-token profile is recovered into AsyncStorage.
-  const tokenLogin = await profilesLib.prepareGatewayProfileLogin(tokenProfile, serviceToken);
+  // Crash after SecureStore write with matching saveId: verified service-token profile is recovered.
+  const tokenLogin = await profilesLib.prepareGatewayProfileLogin(
+    tokenProfile,
+    serviceToken,
+    undefined,
+    { saveId: tokenSaveId },
+  );
   await tokenLogin.commitVerifiedCredential({
     ...verifiedPerson,
     principal: {
@@ -654,9 +666,8 @@ test('recoverPendingProfileSaves recovers interrupted password profile saves acr
   assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
 
   // (f) Interrupted upgrade of an EXISTING profile (`authMode: 'none'` -> `'token'` with service
-  // token or person session): recovery must replay the updated metadata onto the existing profile
-  // when SecureStore holds the verified credential, and preserve `authMode: 'none'` if crashed
-  // before SecureStore write.
+  // token or person session): recovery must ONLY replay when SecureStore holds the credential
+  // written by THIS journaled save (matching `saveId` or `sessionId`), never an older leftover token.
   const existingNoneProfile: GatewayProfile = {
     id: 'existing-upgrade-gw',
     name: 'Existing Gateway',
@@ -670,24 +681,53 @@ test('recoverPendingProfileSaves recovers interrupted password profile saves acr
     secretStorageKey: profilesLib.profileSecretStorageKey(existingNoneProfile.id),
   };
 
-  // Crash before SecureStore write: existing `none` profile stays untouched.
+  // Leftover old service token in SecureStore (legacy plain string OR old v1 record without matching
+  // saveId) when app crashes BEFORE writing the new token: MUST NOT flip `none` back to `token`!
+  for (const staleSecretValue of [
+    'fs_old_legacy_token',
+    JSON.stringify({
+      format: 'farmslot.profile-login.v1',
+      kind: 'service',
+      gatewayUrl: upgradedProfile.url,
+      credential: 'fs_old_service_token',
+      saveId: 'old-unrelated-save-id',
+    }),
+  ]) {
+    asyncStore.clear();
+    secureStore.clear();
+    asyncStore.set('@farmslot:gatewayProfiles', JSON.stringify([existingNoneProfile]));
+    secureStore.set(upgradedProfile.secretStorageKey!, staleSecretValue);
+    asyncStore.set(
+      PENDING_PROFILE_SAVES_KEY,
+      JSON.stringify({
+        [upgradedProfile.id]: {
+          profile: upgradedProfile,
+          loginKind: 'token',
+          sessionId: null,
+          saveId: 'new-crashed-save-id',
+          previousSessionId: null,
+        },
+      }),
+    );
+    const afterStaleLeftoverCrash = await recoverPendingProfileSaves();
+    assert.equal(
+      afterStaleLeftoverCrash.find((p) => p.id === existingNoneProfile.id)?.authMode,
+      'none',
+      'leftover SecureStore token without matching saveId must not replay a crashed upgrade',
+    );
+    assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
+  }
+
+  // Crash after SecureStore write (service token with matching saveId): existing profile is updated.
   asyncStore.clear();
   secureStore.clear();
   asyncStore.set('@farmslot:gatewayProfiles', JSON.stringify([existingNoneProfile]));
-  asyncStore.set(
-    PENDING_PROFILE_SAVES_KEY,
-    JSON.stringify({
-      [upgradedProfile.id]: { profile: upgradedProfile, loginKind: 'token', sessionId: null },
-    }),
-  );
-  const afterPreUpgradeCrash = await recoverPendingProfileSaves();
-  assert.equal(afterPreUpgradeCrash.find((p) => p.id === existingNoneProfile.id)?.authMode, 'none');
-  assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
-
-  // Crash after SecureStore write (service token): existing profile is updated to `authMode: 'token'`.
+  const upgradeSaveId = 'upgrade-service-save-002';
   const upgradeTokenLogin = await profilesLib.prepareGatewayProfileLogin(
     upgradedProfile,
     'fs_upgraded_service_token',
+    undefined,
+    { saveId: upgradeSaveId },
   );
   await upgradeTokenLogin.commitVerifiedCredential({
     ...verifiedPerson,
@@ -702,7 +742,13 @@ test('recoverPendingProfileSaves recovers interrupted password profile saves acr
   asyncStore.set(
     PENDING_PROFILE_SAVES_KEY,
     JSON.stringify({
-      [upgradedProfile.id]: { profile: upgradedProfile, loginKind: 'token', sessionId: null },
+      [upgradedProfile.id]: {
+        profile: upgradedProfile,
+        loginKind: 'token',
+        sessionId: null,
+        saveId: upgradeSaveId,
+        previousSessionId: null,
+      },
     }),
   );
   const afterTokenUpgradeCrash = await recoverPendingProfileSaves();
@@ -714,7 +760,7 @@ test('recoverPendingProfileSaves recovers interrupted password profile saves acr
   assert.equal(recoveredUpgradedToken[0]?.secretStorageKey, upgradedProfile.secretStorageKey);
   assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
 
-  // Crash after SecureStore write (person session): existing `none` profile is updated to `token`.
+  // Crash after SecureStore write (person session with matching sessionId): existing profile is updated.
   asyncStore.clear();
   secureStore.clear();
   asyncStore.set('@farmslot:gatewayProfiles', JSON.stringify([existingNoneProfile]));
@@ -732,6 +778,8 @@ test('recoverPendingProfileSaves recovers interrupted password profile saves acr
         profile: upgradedProfile,
         loginKind: 'person',
         sessionId: personSession.session.id,
+        saveId: 'upgrade-person-save-003',
+        previousSessionId: null,
       },
     }),
   );

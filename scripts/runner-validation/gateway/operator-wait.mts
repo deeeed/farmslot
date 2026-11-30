@@ -219,7 +219,10 @@ try {
   });
   const gatewayPort = await port();
   const uiPort = await port();
-  const token = testGatewayIdentity(path.join(temporary, 'home'), `ws://127.0.0.1:${gatewayPort}`);
+  const token = testGatewayIdentity(
+    path.join(temporary, 'home'),
+    `ws://127.0.0.1:${gatewayPort}/ws`,
+  );
   const owner = new CredentialStoreRuntime({ FARMSLOT_HOME: path.join(temporary, 'home') })
     .snapshot()
     .principals.find((principal) => principal.subject.displayName === 'test-automation');
@@ -234,7 +237,7 @@ try {
     FARMSLOT_HOME: path.join(temporary, 'home'),
     FARMSLOT_GATEWAY_PROFILE: 'proof',
     FARMSLOT_RPC_TIMEOUT_MS: '120000',
-    FARMSLOT_GATEWAY: `ws://127.0.0.1:${gatewayPort}`,
+    FARMSLOT_GATEWAY: `ws://127.0.0.1:${gatewayPort}/ws`,
     FARMSLOT_GATEWAY_PASSWORD: '',
     GATEWAY_HOST: '127.0.0.1',
     GATEWAY_PORT: String(gatewayPort),

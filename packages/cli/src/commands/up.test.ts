@@ -1330,3 +1330,49 @@ test('resuming interrupted setup with a replacement node credential revokes the 
     'verified replacement node.secret credential must be preserved',
   );
 });
+
+test('withLocalSetupLock reclaims a stale claim whose PID was reused by a different process', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-pid-reuse-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+
+  // Seed a stale claim holding OUR live PID (process.pid) with a mismatched historical start time,
+  // simulating an unrelated process reusing the dead setup process's PID.
+  const lockPath = join(home, 'auth-setup.lock');
+  writeFileSync(
+    lockPath,
+    JSON.stringify({
+      pid: process.pid,
+      token: 'stale-reused-pid-token',
+      processStart: 'Thu Jan  1 00:00:00 1970',
+    }),
+    { mode: 0o600 },
+  );
+
+  let entered = false;
+  let recordedStart: string | undefined;
+  await withLocalSetupLock(async () => {
+    entered = true;
+    const activeClaim = JSON.parse(readFileSync(lockPath, 'utf8')) as {
+      pid: number;
+      token: string;
+      processStart?: string;
+    };
+    assert.equal(activeClaim.pid, process.pid);
+    assert.notEqual(activeClaim.token, 'stale-reused-pid-token');
+    recordedStart = activeClaim.processStart;
+    // While our live lock with matching processStart is held, a concurrent caller must be refused.
+    await assert.rejects(
+      withLocalSetupLock(async () => undefined),
+      /Another sign-in setup is already running/i,
+    );
+  });
+  assert.equal(entered, true);
+  assert.ok(recordedStart && recordedStart !== 'Thu Jan  1 00:00:00 1970');
+  assert.equal(existsSync(lockPath), false);
+});

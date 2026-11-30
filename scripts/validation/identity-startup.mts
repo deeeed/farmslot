@@ -391,7 +391,11 @@ try {
 
   if (process.env.IDENTITY_UI_PROOF === '1') {
     const uiPort = await freePort();
+    const uiGatewayUrl = `${url}/ws`;
+    testGatewayProfile(home, uiGatewayUrl, token, 'ui-proof');
     env.FARMSLOT_UI_URL = `http://127.0.0.1:${uiPort}`;
+    env.FARMSLOT_GATEWAY = uiGatewayUrl;
+    env.FARMSLOT_GATEWAY_PROFILE = 'ui-proof';
     vite = spawn(
       process.execPath,
       [
@@ -406,7 +410,7 @@ try {
         cwd: join(source, 'apps/command-center/ui'),
         env: {
           ...env,
-          VITE_FARMSLOT_GATEWAY_URL: url,
+          VITE_FARMSLOT_GATEWAY_URL: uiGatewayUrl,
           VITE_FARMSLOT_GATEWAY_TOKEN: token,
           VITE_FARMSLOT_GATEWAY_PASSWORD: 'obsolete-build-proof',
         },

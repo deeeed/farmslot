@@ -585,6 +585,9 @@ function parseCliArgs(argv) {
   if (mode === 'relaunch' || mode === 'open-connection') {
     return { mode };
   }
+  if (mode === 'wait-ready') {
+    return { mode, timeoutMs };
+  }
   if (mode === 'baseline' && statePath) {
     return { mode, statePath, timeoutMs };
   }
@@ -595,7 +598,7 @@ function parseCliArgs(argv) {
     return { mode, port, statePath, principal, fixturePath, timeoutMs };
   }
   throw new Error(
-    'Usage: node scripts/agentic/verify-password-session-proof.mjs <relaunch|open-connection|baseline|fill-secret|capture|verify> [--port <port>] [--fixture <file> | --fixture-from-invocation] [--state <file> | --state-in-artifacts] [--principal <id>] [--timeout-ms <ms>]',
+    'Usage: node scripts/agentic/verify-password-session-proof.mjs <relaunch|wait-ready|open-connection|baseline|fill-secret|capture|verify> [--port <port>] [--fixture <file> | --fixture-from-invocation] [--state <file> | --state-in-artifacts] [--principal <id>] [--timeout-ms <ms>]',
   );
 }
 
@@ -606,6 +609,19 @@ if (isMain) {
   if (args.mode === 'relaunch') {
     const relaunched = await relaunchCompanionApp();
     console.log(JSON.stringify({ relaunched }));
+  } else if (args.mode === 'wait-ready') {
+    if (process.env.METRO_PORT) {
+      await waitForSimulatorRecipeBridge({
+        platform,
+        simulator: process.env.IOS_SIMULATOR,
+      });
+    }
+    const ready = await waitForPasswordSessionSnapshot(
+      () => readProbeSnapshot('password-session-prior.js'),
+      assertPasswordSessionBaselineReady,
+      { timeoutMs: args.timeoutMs ?? 60_000 },
+    );
+    console.log(JSON.stringify({ ready: true, initialized: ready.initialized }));
   } else if (args.mode === 'open-connection') {
     const opened = openCompanionRoute('/connection');
     console.log(JSON.stringify({ opened }));

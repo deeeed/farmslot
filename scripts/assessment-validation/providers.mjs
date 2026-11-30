@@ -47,7 +47,7 @@ execFileSync(
   ],
   { stdio: 'pipe' },
 );
-const gatewayToken = testGatewayIdentity(home, `ws://127.0.0.1:${port}`);
+const gatewayToken = testGatewayIdentity(home, `ws://127.0.0.1:${port}/ws`);
 const env = {
   ...process.env,
   FARMSLOT_ROOT: root,
@@ -60,7 +60,7 @@ const env = {
   FARMSLOT_GATEWAY_PROFILE: 'proof',
   GATEWAY_PORT: String(port),
   GATEWAY_HOST: '127.0.0.1',
-  FARMSLOT_GATEWAY: `ws://127.0.0.1:${port}`,
+  FARMSLOT_GATEWAY: `ws://127.0.0.1:${port}/ws`,
   TYPESAFE_API_KEY: 'provider-fixture-key',
   CODEX_LB_API_KEY: 'provider-fixture-lb-key',
   TSX_TSCONFIG_PATH: path.resolve('services/gateway/tsconfig.json'),

@@ -387,7 +387,7 @@ const token = testGatewayIdentity(path.join(fixture, 'home'));
 const log = path.join(evidence, 'gateway.log');
 function startGateway(recovery = false) {
   const fd = openSync(log, 'a', 0o600);
-  testGatewayProfile(path.join(fixture, 'home'), `ws://127.0.0.1:${port}`, token);
+  testGatewayProfile(path.join(fixture, 'home'), `ws://127.0.0.1:${port}/ws`, token);
   const processHandle = spawn('yarn', ['workspace', '@farmslot/gateway', 'start'], {
     cwd: root,
     detached: true,
@@ -662,7 +662,7 @@ async function openReviewUi(route: string) {
       env: {
         ...process.env,
         GATEWAY_PORT: String(port),
-        VITE_FARMSLOT_GATEWAY_URL: `ws://127.0.0.1:${port}`,
+        VITE_FARMSLOT_GATEWAY_URL: `ws://127.0.0.1:${port}/ws`,
       },
     },
   );

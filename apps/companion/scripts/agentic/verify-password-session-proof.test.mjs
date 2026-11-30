@@ -326,12 +326,25 @@ test('password-sign-in recipe uses only non-secret fixture reference params and 
     /verify-password-session-proof\.mjs relaunch/,
   );
   assert.match(
+    recipe.workflow.nodes['connect-app-ready'].cmd,
+    /verify-password-session-proof\.mjs wait-ready/,
+  );
+  assert.match(
     recipe.workflow.nodes['open-connection'].cmd,
     /verify-password-session-proof\.mjs open-connection/,
   );
   assert.match(
     recipe.workflow.nodes['relaunch-after-password'].cmd,
     /verify-password-session-proof\.mjs relaunch/,
+  );
+  assert.match(
+    recipe.workflow.nodes['relaunch-app-ready'].cmd,
+    /verify-password-session-proof\.mjs wait-ready/,
+  );
+  assert.equal(
+    JSON.stringify(recipe).includes('companion-tab-settings'),
+    false,
+    'Password sign-in recipe must not depend on companion-tab-settings (unavailable for native-only accounts)',
   );
   for (const [nodeId, node] of Object.entries(recipe.workflow.nodes)) {
     if (node.action === 'command') {

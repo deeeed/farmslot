@@ -603,6 +603,8 @@ export interface InstallClaimOptions {
   pid?: number;
   /** Test override: treat exactly these PIDs as alive instead of probing the OS process table. */
   livePids?: number[];
+  /** Test override: map PID -> process start-time string for deterministic PID-reuse tests. */
+  processStarts?: Record<number, string>;
   /** Test override: wall clock in milliseconds for the unreadable-claim grace window. */
   nowMs?: number;
 }
@@ -612,14 +614,16 @@ const CLAIM_OWNER_GRACE_MS = 5_000;
 // Serialize install-claim acquire, stale-reclaim and release inside a kernel fcntl.flock(LOCK_EX)
 // on `<claim>.lock` (never unlinked, automatically released by the kernel on crash). Inside the
 // lock a live claim is never moved or overwritten, and replacement publishes a complete
-// `{ pid, token }` record atomically via staged write + os.replace.
-const CLAIM_FLOCK_SCRIPT = `import errno, fcntl, json, os, sys, time
+// `{ pid, token, processStart }` record atomically via staged write + os.replace so PID reuse by
+// an unrelated process after a crash is recognized as stale and reclaimed cleanly.
+const CLAIM_FLOCK_SCRIPT = `import errno, fcntl, json, os, subprocess, sys, time
 req = json.loads(sys.argv[1])
 op = req["op"]
 claim = req["claim"]
 lock_path = claim + ".lock"
 grace_ms = req.get("graceMs", 5000)
 live_pids = set(req["livePids"]) if req.get("livePids") is not None else None
+process_starts = req.get("processStarts")
 now_ms = req["nowMs"] if req.get("nowMs") is not None else time.time() * 1000.0
 
 def is_alive(pid):
@@ -633,6 +637,28 @@ def is_alive(pid):
     except OSError as e:
         return e.errno != errno.ESRCH
 
+def process_start(pid):
+    if process_starts is not None:
+        return process_starts.get(str(pid))
+    if live_pids is not None:
+        return None
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        out = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        if out.returncode != 0:
+            return None
+        val = out.stdout.strip()
+        return val if val else None
+    except Exception:
+        return None
+
 def parse_owner(raw):
     s = raw.strip()
     if not s:
@@ -641,20 +667,21 @@ def parse_owner(raw):
         try:
             d = json.loads(s)
             if isinstance(d, dict) and isinstance(d.get("pid"), int) and d["pid"] > 0 and isinstance(d.get("token"), str) and d["token"]:
-                return ("json", d["pid"], d["token"])
+                pstart = d.get("processStart")
+                return ("json", d["pid"], d["token"], pstart if isinstance(pstart, str) and pstart else None)
         except Exception:
             return None
         return None
     if s.isdigit():
         pid = int(s)
         if pid > 0:
-            return ("pid", pid, None)
+            return ("pid", pid, None, None)
     if ":" in s:
         head = s.split(":", 1)[0].strip()
         if head.isdigit():
             pid = int(head)
             if pid > 0:
-                return ("pid", pid, None)
+                return ("pid", pid, None, None)
     return None
 
 def read_claim():
@@ -674,12 +701,18 @@ try:
         st, owner = read_claim()
         if st is not None:
             if owner is not None and is_alive(owner[1]):
-                print(json.dumps({"status": "busy", "pid": owner[1]}))
-                sys.exit(0)
+                owner_start = owner[3]
+                current_start = process_start(owner[1]) if owner_start is not None else None
+                if owner_start is None or current_start is None or current_start == owner_start:
+                    print(json.dumps({"status": "busy", "pid": owner[1]}))
+                    sys.exit(0)
             if owner is None and (now_ms - st.st_mtime * 1000.0) < grace_ms:
                 print(json.dumps({"status": "starting"}))
                 sys.exit(0)
         new_owner = {"pid": req["pid"], "token": req["token"]}
+        my_start = process_start(req["pid"])
+        if my_start is not None:
+            new_owner["processStart"] = my_start
         staged = claim + ".stage-" + req["token"]
         sfd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         try:
@@ -743,6 +776,7 @@ export function acquireInstallClaim(
     token: owner.token,
     graceMs: CLAIM_OWNER_GRACE_MS,
     ...(options.livePids !== undefined ? { livePids: options.livePids } : {}),
+    ...(options.processStarts !== undefined ? { processStarts: options.processStarts } : {}),
     ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
   });
   if (reply.status === 'busy')

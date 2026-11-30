@@ -436,7 +436,7 @@ if (phase === 'serve') {
     const uiPort = await port();
     const proofToken = testGatewayIdentity(
       path.join(temporary, 'home'),
-      `ws://127.0.0.1:${gatewayPort}`,
+      `ws://127.0.0.1:${gatewayPort}/ws`,
     );
     env = {
       ...process.env,
@@ -451,7 +451,7 @@ if (phase === 'serve') {
       FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
       FARMSLOT_GATEWAY_PROFILE: 'proof',
       FARMSLOT_GATEWAY_PASSWORD: '',
-      FARMSLOT_GATEWAY: `ws://127.0.0.1:${gatewayPort}`,
+      FARMSLOT_GATEWAY: `ws://127.0.0.1:${gatewayPort}/ws`,
       GATEWAY_HOST: '127.0.0.1',
       GATEWAY_PORT: String(gatewayPort),
       FARMSLOT_UI_URL: `http://127.0.0.1:${uiPort}`,

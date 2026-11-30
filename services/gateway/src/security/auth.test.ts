@@ -320,7 +320,9 @@ try {
         ),
         '10.0.0.10',
       );
-      // Password transport remains strictly loopback-only even for configured rate-limit proxies.
+      // Password transport remains strictly loopback-only for plaintext non-loopback proxies,
+      // AND for allowlisted TLS proxies requires a protected client-facing forwarded scheme
+      // (https/wss) rather than blindly accepting an HTTP client hop over upstream TLS.
       assert.equal(
         requestProtectsPassword(
           createFakeRequest({
@@ -329,6 +331,54 @@ try {
           }),
         ),
         false,
+      );
+      assert.equal(
+        requestProtectsPassword(
+          createFakeRequest({
+            encrypted: true,
+            remoteAddress: '172.17.0.1',
+            forwardedProto: 'http',
+          }),
+        ),
+        false,
+      );
+      assert.equal(
+        requestProtectsPassword(
+          createFakeRequest({
+            encrypted: true,
+            remoteAddress: '172.17.0.1',
+          }),
+        ),
+        false,
+      );
+      assert.equal(
+        requestProtectsPassword(
+          createFakeRequest({
+            encrypted: true,
+            remoteAddress: '172.17.0.1',
+            forwardedProto: 'https',
+          }),
+        ),
+        true,
+      );
+      assert.equal(
+        requestProtectsPassword(
+          createFakeRequest({
+            encrypted: true,
+            remoteAddress: '172.17.0.1',
+            forwarded: 'for=203.0.113.10;proto=https',
+          }),
+        ),
+        true,
+      );
+      assert.equal(
+        requestProtectsPassword(
+          createFakeRequest({
+            encrypted: true,
+            remoteAddress: '10.0.0.50',
+          }),
+        ),
+        true,
       );
       // Per-client rate limiting stays isolated across clients behind a configured proxy peer.
       const proxiedLimited = { ...runtime, limiter: new GatewayAuthRateLimiter(1, 60_000) };
@@ -678,6 +728,7 @@ function createInitializedRuntime(env: NodeJS.ProcessEnv) {
 function createFakeRequest(params: {
   cookie?: string;
   encrypted?: boolean;
+  forwarded?: string;
   forwardedFor?: string;
   forwardedProto?: string;
   remoteAddress?: string;
@@ -687,6 +738,7 @@ function createFakeRequest(params: {
     url: params.url,
     headers: {
       ...(params.cookie ? { cookie: params.cookie } : {}),
+      ...(params.forwarded ? { forwarded: params.forwarded } : {}),
       ...(params.forwardedFor ? { 'x-forwarded-for': params.forwardedFor } : {}),
       ...(params.forwardedProto ? { 'x-forwarded-proto': params.forwardedProto } : {}),
     },

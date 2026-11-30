@@ -25,6 +25,7 @@ import {
   type GatewayProfilesFile,
   loadProfiles,
   loadProfilesOrExit,
+  profileForUrl,
   saveProfiles,
   storedProfileCredential,
 } from '../gateway-profiles.js';
@@ -61,35 +62,11 @@ interface LoginOptions {
   principal?: string;
 }
 
-function exactGatewayUrlKey(raw: string): string | undefined {
-  try {
-    const parsed = new URL(raw);
-    const port = parsed.port || (parsed.protocol === 'wss:' ? '443' : '80');
-    return `${parsed.protocol}//${parsed.hostname}:${port}${parsed.pathname}${parsed.search}`;
-  } catch {
-    return undefined;
-  }
-}
-
-function profileForExactGatewayUrl(
-  url: string,
-  profiles: GatewayProfilesFile,
-): { name: string } | undefined {
-  const target = exactGatewayUrlKey(url);
-  if (!target) return undefined;
-  const names = Object.keys(profiles.gateways).sort(
-    (a, b) => Number(b === profiles.active) - Number(a === profiles.active),
-  );
-  const name = names.find(
-    (candidate) => exactGatewayUrlKey(profiles.gateways[candidate].url) === target,
-  );
-  return name ? { name } : undefined;
-}
-
 /**
  * Resolves the target profile for `farmslot login` from positional `[profile]`, global
  * `--gateway` / `--url` flags, and `GW_URL` (ahead of the active profile, matching CLI routing
- * precedence) BEFORE prompting for or reading any credential.
+ * precedence) BEFORE prompting for or reading any credential. Uses the exact same URL matcher
+ * as `resolveGatewayTarget` so login and subsequent requests always target the same profile.
  */
 export function resolveLoginProfileName(
   profileArg: string | undefined,
@@ -111,7 +88,7 @@ export function resolveLoginProfileName(
   if (explicit) return explicit;
   const envGatewayUrl = env.GW_URL?.trim();
   if (envGatewayUrl && profiles) {
-    const matched = profileForExactGatewayUrl(envGatewayUrl, profiles);
+    const matched = profileForUrl(envGatewayUrl, profiles, { exactOnly: true });
     if (!matched) {
       throw new Error(
         `No stored gateway profile matches GW_URL (${envGatewayUrl}). Add one with \`farmslot gateway add <name> <ws-url>\`, or pass a profile name explicitly.`,

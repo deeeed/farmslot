@@ -242,7 +242,7 @@ try {
   const port = await freePort();
   const uiPort = await freePort();
   mkdirSync(path.join(temporary, 'tmux'));
-  testGatewayIdentity(path.join(temporary, 'home'), `ws://127.0.0.1:${port}`);
+  testGatewayIdentity(path.join(temporary, 'home'), `ws://127.0.0.1:${port}/ws`);
   env = {
     ...process.env,
     FARMSLOT_ROOT: root,
@@ -251,7 +251,7 @@ try {
     FARMSLOT_POOL_DIR: path.join(root, 'pool'),
     FARMSLOT_RUNS_DIR: path.join(root, '.runs'),
     FARMSLOT_CAPABILITY_STORE_FILE: path.join(root, '.runs/capabilities.json'),
-    FARMSLOT_GATEWAY: `ws://127.0.0.1:${port}`,
+    FARMSLOT_GATEWAY: `ws://127.0.0.1:${port}/ws`,
     FARMSLOT_GATEWAY_PROFILE: 'proof',
     FARMSLOT_NATIVE_STATE_DIR: native.root,
     FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
@@ -918,7 +918,7 @@ try {
     gateway.stderr?.on('data', (data) => logs.push(String(data)));
     await waitFor(async () => {
       try {
-        return (await fetch(env.FARMSLOT_GATEWAY!.replace('ws:', 'http:') + '/health')).ok;
+        return (await fetch(new URL('/health', env.FARMSLOT_GATEWAY!.replace(/^ws/u, 'http')))).ok;
       } catch (error) {
         if (!(error instanceof TypeError)) throw error;
         return false;

@@ -210,6 +210,37 @@ test('profileForUrl is the one URL lookup: normalized, active profile first', ()
       ),
     /No stored gateway profile/,
   );
+
+  // When two profiles differ only by a trailing slash, both `profileForUrl` and
+  // `resolveGatewayTarget` must select the exact path match even when the other profile is active.
+  const slashSiblingProfiles: GatewayProfilesFile = {
+    active: 'slash',
+    gateways: {
+      slash: { url: 'wss://proxy.example/farm/', authMode: 'token', secret: 'tok-slash' },
+      plain: { url: 'wss://proxy.example/farm', authMode: 'token', secret: 'tok-plain' },
+    },
+  };
+  assert.equal(
+    resolveGatewayTarget({}, { GW_URL: 'wss://proxy.example/farm' }, slashSiblingProfiles)
+      .profileName,
+    'plain',
+  );
+  assert.equal(
+    resolveGatewayTarget({}, { GW_URL: 'wss://proxy.example/farm/' }, slashSiblingProfiles)
+      .profileName,
+    'slash',
+  );
+  // And when only `/farm` exists, `resolveGatewayTarget` refuses `/farm/` rather than sending
+  // `/farm`'s credential to a different proxy route.
+  assert.throws(
+    () =>
+      resolveGatewayTarget(
+        {},
+        { GW_URL: 'wss://proxy.example/farm/' },
+        { gateways: { plain: slashSiblingProfiles.gateways.plain } },
+      ),
+    /No stored gateway profile/,
+  );
 });
 
 test('resolveGatewayTarget rejects unknown --gateway with an actionable hint', () => {

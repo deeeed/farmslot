@@ -128,6 +128,22 @@ test('login resolves --gateway or rejects --url and conflicting targets before r
       /No stored gateway profile matches GW_URL/i,
     );
   }
+  // When both `/farm` and `/farm/` exist (with `/farm/` active), login selects the exact route.
+  const slashProfiles = {
+    active: 'slash',
+    gateways: {
+      slash: { url: 'wss://proxy.example/farm/' },
+      plain: { url: 'wss://proxy.example/farm' },
+    },
+  };
+  assert.equal(
+    resolveLoginProfileName(undefined, {}, slashProfiles, { GW_URL: 'wss://proxy.example/farm' }),
+    'plain',
+  );
+  assert.equal(
+    resolveLoginProfileName(undefined, {}, slashProfiles, { GW_URL: 'wss://proxy.example/farm/' }),
+    'slash',
+  );
 
   const previousHome = process.env.FARMSLOT_HOME;
   const home = mkdtempSync(join(tmpdir(), 'login-target-flags-'));

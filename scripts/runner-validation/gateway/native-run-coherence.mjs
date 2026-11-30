@@ -223,7 +223,7 @@ async function restartGateway(mutate) {
   while (true) {
     assert.equal(gateway.exitCode, null, 'isolated gateway exited during recovery restart');
     try {
-      if ((await fetch(env.FARMSLOT_GATEWAY.replace('ws://', 'http://') + '/health')).ok) break;
+      if ((await fetch(new URL('/health', env.FARMSLOT_GATEWAY.replace(/^ws/u, 'http')))).ok) break;
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
     }
@@ -616,7 +616,7 @@ try {
     mode({ mode: 'complete' });
   }
   const port = await freePort();
-  testGatewayIdentity(path.join(temporary, 'home'), `ws://127.0.0.1:${port}`);
+  testGatewayIdentity(path.join(temporary, 'home'), `ws://127.0.0.1:${port}/ws`);
   env = {
     ...process.env,
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
@@ -630,7 +630,7 @@ try {
     FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
     FARMSLOT_GATEWAY_PROFILE: 'proof',
     FARMSLOT_GATEWAY_PASSWORD: '',
-    FARMSLOT_GATEWAY: `ws://127.0.0.1:${port}`,
+    FARMSLOT_GATEWAY: `ws://127.0.0.1:${port}/ws`,
     GW_URL: `ws://127.0.0.1:${port}`,
     GATEWAY_HOST: '127.0.0.1',
     GATEWAY_PORT: String(port),
