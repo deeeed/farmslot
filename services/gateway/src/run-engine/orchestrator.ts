@@ -58,7 +58,10 @@ import {
   reapSlotPrepareScope,
 } from '../methods/slot.js';
 import type { PrepareCommandError } from '../methods/slot/shared.js';
-import { isReviewerCapacityError } from '../review/terminal-result.js';
+import {
+  isRecoverableReviewInfrastructureError,
+  isReviewerCapacityError,
+} from '../review/terminal-result.js';
 import {
   executeReviewWorkspaceStep,
   reconcileReviewWorkspaceCleanup,
@@ -1065,8 +1068,10 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
         return;
       }
 
-      const capacityHold = stepName === S.REVIEW && isReviewerCapacityError(err);
-      if (isTerminalReviewArtifactError(err) || capacityHold) {
+      const reviewRecoveryHold =
+        stepName === S.REVIEW &&
+        (isReviewerCapacityError(err) || isRecoverableReviewInfrastructureError(err));
+      if (isTerminalReviewArtifactError(err) || reviewRecoveryHold) {
         console.warn(
           `[run-engine] run ${runId.slice(0, 8)} step ${stepName} requires operator review: ${msg}`,
         );
@@ -1080,7 +1085,7 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
         );
         if (runSupersededSince(getRun(runId), myGen)) return;
         updateRunStep(runId, stepName, {
-          status: capacityHold ? 'failed' : 'done',
+          status: reviewRecoveryHold ? 'failed' : 'done',
           detail: msg,
           completedAt: new Date().toISOString(),
         });
@@ -1088,7 +1093,7 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
           updateRunStep(runId, steps[j], { status: 'skipped' });
         }
         updateRun(runId, {
-          status: capacityHold
+          status: reviewRecoveryHold
             ? 'review-failed'
             : runDecisionWaitingStatus(getRun(runId)!, progress, 'review_artifact'),
           error: msg,

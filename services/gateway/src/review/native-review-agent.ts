@@ -148,6 +148,7 @@ import {
   isUncertainReviewerOperation,
   nativeReviewerFailure,
   reviewerExitForNativeSnapshot,
+  ReviewSnapshotUnavailableError,
   TerminalReviewArtifactError,
   terminalReviewArtifactErrorForCompletion,
 } from './terminal-result.js';
@@ -458,7 +459,8 @@ async function runNativeReviewAttempt(
         fallBack(new WarmReviewRefusal(qualifiedFallback.reason, qualifiedFallback.detail));
       let comparedRanges = delta?.comparedRanges;
       const snapshot = recovering
-        ? await readPersistedReviewSnapshot(vars, taskDir, loopNumber, artifactScope)
+        ? ((await readPersistedReviewSnapshot(vars, taskDir, loopNumber, artifactScope)) ??
+          (await readPersistedReviewSnapshot(vars, taskDir, loopNumber, artifactScope)))
         : (delta ??
           (await captureReviewSnapshot(vars, taskDir, loopNumber, artifactScope, {
             mode: input.mode,
@@ -475,7 +477,10 @@ async function runNativeReviewAttempt(
         !snapshot.snapshot.headSha ||
         snapshot.snapshot.source === 'unavailable'
       )
-        throw new Error('Native reviewer requires immutable captured base/head commits');
+        throw new ReviewSnapshotUnavailableError(
+          snapshot?.snapshot.missingReason,
+          snapshot?.snapshot.error,
+        );
       const range = { baseSha: snapshot.snapshot.baseSha, headSha: snapshot.snapshot.headSha };
       let visualInput = recovering
         ? context?.pipelineVisualReviewInput

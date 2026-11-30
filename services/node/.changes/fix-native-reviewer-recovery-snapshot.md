@@ -1,0 +1,1 @@
+- fix(node): serialize concurrent `NodeLinkAgent.output` stream appends per command so simultaneous stdout and stderr bursts above `NODE_LINK_LIMITS.streamBytes` never evict unsent frames or trigger stream resets.

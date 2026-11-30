@@ -276,3 +276,90 @@ test('refreshing a settled stream grant below capacity is not revoked when later
       retryReceipt.state === 'completed',
   );
 });
+
+test('concurrent stdout and stderr bursts above streamBytes never evict unsent frames or reset', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-concurrent-streams-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const frames: Array<{
+    kind: string;
+    frame?: {
+      offset: number;
+      streamId: string;
+      incarnation: string;
+      payload: { stream?: string; text?: string };
+    };
+  }> = [];
+  let command: NodeLinkCommand;
+  let ackChain = Promise.resolve();
+  const agent = new NodeLinkAgent(
+    path.join(root, 'receipts'),
+    'fixture',
+    principal,
+    () => true,
+    (event) => {
+      if (event.event === 'node.link.stream') {
+        const payload = event.payload as (typeof frames)[number];
+        frames.push(payload);
+        if (payload.kind === 'frame' && payload.frame) {
+          const cursor = {
+            streamId: payload.frame.streamId,
+            incarnation: payload.frame.incarnation,
+            offset: payload.frame.offset,
+          };
+          ackChain = ackChain.then(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 1));
+            await agent.handle('node.link.ack', { command, cursor });
+          });
+        }
+      }
+      return true;
+    },
+  );
+  t.after(async () => {
+    await ackChain.catch(() => {});
+    await agent.retire();
+  });
+  const proc = {
+    argv: [
+      globalThis.process.execPath,
+      '-e',
+      'for (let i = 0; i < 6; i++) { process.stdout.write("A".repeat(60000)); process.stderr.write("B".repeat(60000)); }',
+    ],
+    cwd: root,
+    timeoutMs: 15_000,
+    maxOutputBytes: 2 * 1024 * 1024,
+  };
+  const policy: NodeLinkGrant = {
+    ...grant(root, 'concurrent-stream-burst'),
+    operations: ['process.run'],
+    process: proc,
+  };
+  command = {
+    commandId: 'concurrent-stream-burst-cmd',
+    operation: 'process.run',
+    target: policy.target,
+    authority: policy.authority,
+    expiresAt: policy.expiresAt,
+    input: proc,
+  };
+  await agent.handle('node.link.authorize', policy);
+  const receipt = await agent.handle('node.link.command', command);
+  assert(
+    receipt && typeof receipt === 'object' && 'state' in receipt && receipt.state === 'completed',
+  );
+  assert.equal(
+    frames.filter((entry) => entry.kind === 'reset').length,
+    0,
+    'serialized appends must never evict unsent frames and trigger reset',
+  );
+  const stdout = frames
+    .filter((entry) => entry.kind === 'frame' && entry.frame?.payload.stream === 'stdout')
+    .map((entry) => entry.frame?.payload.text ?? '')
+    .join('');
+  const stderr = frames
+    .filter((entry) => entry.kind === 'frame' && entry.frame?.payload.stream === 'stderr')
+    .map((entry) => entry.frame?.payload.text ?? '')
+    .join('');
+  assert.equal(stdout.length, 360_000);
+  assert.equal(stderr.length, 360_000);
+});

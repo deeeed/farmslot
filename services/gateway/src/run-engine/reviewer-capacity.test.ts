@@ -4,7 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, mock, test } from 'node:test';
 
-import { FLOW_STEPS, PipelineSteps as S, type Run, type RunStep } from '@farmslot/protocol';
+import {
+  FLOW_STEPS,
+  NodeLinkFailure,
+  PipelineSteps as S,
+  type Run,
+  type RunStep,
+} from '@farmslot/protocol';
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'reviewer-capacity-'));
 process.env.FARMSLOT_HOME = path.join(root, 'home');
@@ -15,8 +21,13 @@ after(() => rm(root, { recursive: true, force: true }));
 await import('../runtime/mock-pty.test-support.js');
 
 const { makeRun } = await import('./test-fixtures.js');
-const { isReviewerCapacityError, ReviewerExitedError } =
-  await import('../review/terminal-result.js');
+const {
+  isRecoverableReviewInfrastructureError,
+  isReviewerCapacityError,
+  ReviewerExitedError,
+  ReviewSnapshotUnavailableError,
+} = await import('../review/terminal-result.js');
+const { NodeTransportUnavailableError } = await import('../fleet/node-rpc.js');
 let run: Run;
 let failure: Error;
 let duringReview: () => void = () => {};
@@ -141,4 +152,40 @@ test('only the observed provider capacity refusal is classified for this hold', 
     new Error('Authentication failed'),
   ])
     assert.equal(isReviewerCapacityError(other), false);
+});
+
+test('recoverable review snapshot and node-link failures hold as review-failed without releasing the slot', async () => {
+  for (const recoverable of [
+    new ReviewSnapshotUnavailableError(
+      'slot-exec-error',
+      'Output window is incomplete; reconcile the known outcome without replay.',
+    ),
+    new NodeLinkFailure(
+      'RESULT_EXPIRED',
+      'Output window is incomplete; reconcile the known outcome without replay.',
+    ),
+    new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node has no issued execution identity.'),
+    new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'),
+  ]) {
+    setup();
+    failure = recoverable;
+    await startRun(run.id);
+    assert.equal(run.status, 'review-failed');
+    assert.equal(run.engineState?.publishGate?.reviewRecovery?.status, 'operator-required');
+    assert.equal(run.engineState?.publishGate?.reviewRecovery?.lastError, recoverable.message);
+    assert.equal(run.steps.find((step) => step.name === S.REVIEW)?.status, 'failed');
+    assert.equal(run.slotId, 'owned-slot');
+    assert.equal(run.completedAt, undefined);
+    assert.notEqual(run.metrics.outcome, 'failure');
+  }
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new NodeLinkFailure('POLICY_REFUSED', 'Denied by policy'),
+    ),
+    false,
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(new Error('Invalid reviewer artifact')),
+    false,
+  );
 });

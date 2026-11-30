@@ -222,6 +222,21 @@ export async function captureCurrentReviewSnapshot(
   range?: ReviewSnapshotRange,
   deps: ReviewSnapshotDependencies = { resolveContext: resolveReviewContext, exec: execOnSlot },
 ): Promise<{ snapshot: ReviewDiffSnapshot; diffText?: string; interdiffText?: string }> {
+  const first = await captureCurrentReviewSnapshotOnce(vars, range, deps);
+  if (
+    first.snapshot.source === 'unavailable' &&
+    first.snapshot.missingReason === 'slot-exec-error'
+  ) {
+    return captureCurrentReviewSnapshotOnce(vars, range, deps);
+  }
+  return first;
+}
+
+async function captureCurrentReviewSnapshotOnce(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  range?: ReviewSnapshotRange,
+  deps: ReviewSnapshotDependencies = { resolveContext: resolveReviewContext, exec: execOnSlot },
+): Promise<{ snapshot: ReviewDiffSnapshot; diffText?: string; interdiffText?: string }> {
   if (range?.frozenContribution) return range.frozenContribution;
   try {
     const pinned = range?.committedBaseSha && range?.committedHeadSha;

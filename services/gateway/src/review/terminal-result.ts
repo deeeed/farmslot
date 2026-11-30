@@ -12,6 +12,23 @@ export class ReviewerExitedError extends Error {
   }
 }
 
+export class ReviewSnapshotUnavailableError extends Error {
+  readonly missingReason?: string;
+  readonly detail?: string;
+
+  constructor(missingReason?: string, detail?: string) {
+    const suffix = [missingReason?.trim(), detail?.trim()].filter(Boolean).join(': ');
+    super(
+      suffix
+        ? `Native reviewer requires immutable captured base/head commits (${suffix})`
+        : 'Native reviewer requires immutable captured base/head commits',
+    );
+    this.name = 'ReviewSnapshotUnavailableError';
+    if (missingReason) this.missingReason = missingReason;
+    if (detail) this.detail = detail;
+  }
+}
+
 export function reviewerExitForNativeSnapshot(
   snapshot: NativeSessionReadResult,
   cause?: unknown,
@@ -79,6 +96,45 @@ export function isReviewerCapacityError(error: unknown): boolean {
   return error instanceof Error && /\bselected model is at capacity\b/iu.test(error.message);
 }
 
+const RECOVERABLE_REVIEW_NODE_LINK_CODES = new Set([
+  'RESULT_EXPIRED',
+  'UNSUPPORTED_OPERATION',
+  'NODE_LINK_NOT_READY',
+  'CAPACITY',
+  'STREAM_BACKPRESSURE',
+  'STREAM_GAP',
+  'SOURCE_REPLACED',
+  'STALE_AUTHORITY',
+  'STALE_SOCKET',
+  'OUTCOME_UNKNOWN',
+  'COMMAND_EXPIRED',
+]);
+
+/**
+ * A transient infrastructure or snapshot-capture error during review has no verdict
+ * and did not invalidate the worker's committed branch; hold the run for replay instead
+ * of failing and tearing down the slot.
+ */
+export function isRecoverableReviewInfrastructureError(
+  error: unknown,
+  seen: Set<unknown> = new Set(),
+): boolean {
+  if (!error || typeof error !== 'object' || seen.has(error)) return false;
+  seen.add(error);
+  if (error instanceof ReviewSnapshotUnavailableError) return true;
+  if (error instanceof NodeLinkFailure && RECOVERABLE_REVIEW_NODE_LINK_CODES.has(error.code))
+    return true;
+  if (error instanceof NodeTransportUnavailableError || error instanceof NodeExecUnconfirmedError)
+    return true;
+  if (error instanceof AggregateError) {
+    return error.errors.some((entry) => isRecoverableReviewInfrastructureError(entry, seen));
+  }
+  if ('cause' in error && error.cause !== undefined) {
+    return isRecoverableReviewInfrastructureError(error.cause, seen);
+  }
+  return false;
+}
+
 export function isSuccessfulTerminalReviewSignal(
   signal: { status: string } | null | undefined,
 ): boolean {
@@ -97,9 +153,15 @@ export function terminalReviewArtifactErrorForCompletion(
 import path from 'node:path';
 
 import { formatTerminalDiagnostics } from '@farmslot/agent-runtime/native/auth-error';
-import type { NativeSessionReadResult, ReviewAttempt, ReviewStatus } from '@farmslot/protocol';
+import {
+  type NativeSessionReadResult,
+  NodeLinkFailure,
+  type ReviewAttempt,
+  type ReviewStatus,
+} from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import { classifyRunnerAuthRequiredError } from '../runners/native/auth-preflight.js';
 import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 import { PromptDeliveryUncertainError } from '../runners/registry.js';

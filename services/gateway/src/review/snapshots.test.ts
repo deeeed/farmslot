@@ -474,3 +474,36 @@ test('a committed maintenance range never resolves or reads mutable endpoints', 
   assert.ok(commands.some((command) => command.includes(`'${base}' '${head}' -- '.'`)));
   assert.ok(commands.every((command) => !/merge-base|rev-parse HEAD|ls-files/.test(command)));
 });
+
+test('captureCurrentReviewSnapshot retries a transient slot-exec-error once and succeeds', async () => {
+  const base = 'a'.repeat(40);
+  const head = 'b'.repeat(40);
+  let diffAttempts = 0;
+  const result = await captureCurrentReviewSnapshot(
+    makeVars(),
+    {
+      baseRef: 'origin/main',
+      committedBaseSha: base,
+      committedHeadSha: head,
+    },
+    {
+      resolveContext: async () => ({ baseRef: 'origin/main', pathspecs: ['.'] }),
+      exec: async (_vars, command) => {
+        if (command.includes('--abbrev-ref'))
+          return { exitCode: 0, stdout: 'feat/test', stderr: '' };
+        if (command.includes('--numstat')) return { exitCode: 0, stdout: '1\t0\tx\n', stderr: '' };
+        diffAttempts++;
+        if (diffAttempts === 1) {
+          throw new Error(
+            'Output window is incomplete; reconcile the known outcome without replay.',
+          );
+        }
+        return { exitCode: 0, stdout: 'diff --git a/x b/x\n', stderr: '' };
+      },
+    },
+  );
+  assert.equal(diffAttempts, 2);
+  assert.equal(result.snapshot.source, 'local-git');
+  assert.equal(result.snapshot.baseSha, base);
+  assert.equal(result.snapshot.headSha, head);
+});
