@@ -90,12 +90,13 @@ When the operator says the interactive session is complete:
 3. Write `{{TASK_DIR}}/artifacts/learnings.md` — required packaged evidence. Write it in Learnings v1: first line `# Learnings v1`, then `- None` when there is none, or one entry per failure in this run that is likely to recur: `- <kind>: <one-line lesson>` with two-space-indented fields. Kinds: `add`, `edit` or `retire` for a review rule (`evidence: <repo> <path>:<line>`; `family: <file>.md#<section>`, or `examined: <file>.md#<section>, ...` for an add; `confirmation: run <other run id> <path>:<line>`, `fix <owner/repo#n>` or `none`, where this run's own report or review is `none`), `recipe-broken` or `recipe-missing` for a recipe, `workflow` for a template, tool or setup step. `./mark` prints the full format and warns on a malformed file.
 4. When `artifacts/recipe.json` exists, validate the recipe artifacts (applies to both PR and Done Without PR completions):
    ```bash
-   {{ARTIFACT_CHECK_CMD}} "{{TASK_DIR}}" --require-recipe-coverage-if-recipe --require-learnings
+   (cd "{{REPO}}" && {{ARTIFACT_CHECK_CMD}} "{{TASK_DIR}}" --require-recipe-coverage-if-recipe --require-learnings)
    ```
 5. If the operator explicitly approved publication, run the full terminal contract check chained with repo hygiene before creating the PR (if either fails, fix it before pushing):
    ```bash
-   {{ARTIFACT_CHECK_CMD}} "{{TASK_DIR}}" --contract "{{TASK_DIR}}/inputs/worker-terminal-contract.json" --terminal complete --require-recipe-coverage-if-recipe --require-learnings \
-     && (cd "{{REPO}}" && node scripts/quality/check-conventional-commits.mjs --subject "$(git log --format=%s -1)")
+   (cd "{{REPO}}" \
+     && {{ARTIFACT_CHECK_CMD}} "{{TASK_DIR}}" --contract "{{TASK_DIR}}/inputs/worker-terminal-contract.json" --terminal complete --require-recipe-coverage-if-recipe --require-learnings \
+     && node scripts/quality/check-conventional-commits.mjs --subject "$(git log --format=%s -1)")
    ```
    Then create/push the PR and run `{{TASK_DIR}}/mark complete --mark-last`. Farmslot holds that signal and presents the operator-owned completion actions.
 6. If the operator chose a no-PR, blocked, failed, or abort outcome in Farmslot, do not run `--terminal complete` or manufacture a worker terminal signal; report what you did and **stop**.
