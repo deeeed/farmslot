@@ -265,7 +265,9 @@ export class NodeLinkAgent {
     for (const [id, stream] of this.streams) {
       if (
         !stream.settledAt ||
-        (this.streams.size < NODE_LINK_LIMITS.inFlight && Date.now() - stream.settledAt < 60_000) ||
+        (this.streams.size < NODE_LINK_LIMITS.inFlight &&
+          this.executor.grantCount() < NODE_LINK_LIMITS.inFlight &&
+          Date.now() - stream.settledAt < 60_000) ||
         stream.waiters.length
       )
         continue;

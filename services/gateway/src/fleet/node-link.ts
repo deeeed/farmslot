@@ -508,28 +508,43 @@ export async function reconcileNodeLinkIntent(nodeId: string, commandId: string)
     { ...intent.grant, expiresAt: Date.now() + 60_000 },
     { timeout: 5000, requireSameConnection: true },
   );
-  const receipt = await sendNodeRequest(node, 'node.link.receipt', intent.command, {
-    timeout: 5000,
-    requireSameConnection: true,
-  });
-  if (
-    isNodeLinkReceipt(receipt) &&
-    receipt.commandId === commandId &&
-    receipt.state === 'failed' &&
-    receipt.error?.code === 'OUTCOME_UNKNOWN'
-  ) {
+  let released = false;
+  try {
+    const receipt = await sendNodeRequest(node, 'node.link.receipt', intent.command, {
+      timeout: 5000,
+      requireSameConnection: true,
+    });
+    if (
+      isNodeLinkReceipt(receipt) &&
+      receipt.commandId === commandId &&
+      receipt.state === 'failed' &&
+      receipt.error?.code === 'OUTCOME_UNKNOWN'
+    ) {
+      intent.receipt = receipt;
+      await writeIntent(file, intent);
+      throw new NodeLinkFailure('OUTCOME_UNKNOWN', receipt.error.message);
+    }
+    if (
+      !isNodeLinkReceipt(receipt) ||
+      receipt.commandId !== commandId ||
+      !receipt.closeoutConfirmed
+    )
+      throw new NodeExecUnconfirmedError(nodeId, commandId, 'timeout', node.ws);
     intent.receipt = receipt;
     await writeIntent(file, intent);
-    throw new NodeLinkFailure('OUTCOME_UNKNOWN', receipt.error.message);
+    await sendNodeRequest(node, 'node.link.release', intent.command, {
+      timeout: 5000,
+      requireSameConnection: true,
+    });
+    released = true;
+  } finally {
+    if (!released && getNode(nodeId) === node) {
+      await sendNodeRequest(node, 'node.link.release', intent.command, {
+        timeout: 5000,
+        requireSameConnection: true,
+      }).catch(() => undefined);
+    }
   }
-  if (!isNodeLinkReceipt(receipt) || receipt.commandId !== commandId || !receipt.closeoutConfirmed)
-    throw new NodeExecUnconfirmedError(nodeId, commandId, 'timeout', node.ws);
-  intent.receipt = receipt;
-  await writeIntent(file, intent);
-  await sendNodeRequest(node, 'node.link.release', intent.command, {
-    timeout: 5000,
-    requireSameConnection: true,
-  });
 }
 
 function isIntent(value: unknown): value is NodeLinkIntent {
@@ -568,6 +583,59 @@ const pendingInvocations = new Map<string, PendingInvocation>();
 const invocationKey = (invocation: Pick<NodeLinkInvocation, 'target' | 'commandId'>) =>
   JSON.stringify([farmslotHome(), invocation.target.nodeId, invocation.commandId]);
 
+/**
+ * Per-node gateway concurrency cap for `invokeNodeLink`. Staying below
+ * `NODE_LINK_LIMITS.inFlight - NODE_LINK_LIMITS.reservedControl` queues bursts
+ * cleanly in FIFO order on machines with >32 slots instead of exhausting the
+ * node's grant table and starving cleanup/reconciliation control calls.
+ */
+export const NODE_LINK_GATEWAY_CONCURRENCY = Math.max(
+  1,
+  NODE_LINK_LIMITS.inFlight - NODE_LINK_LIMITS.reservedControl,
+);
+
+interface NodeLinkConcurrencyState {
+  active: number;
+  waiters: Array<() => void>;
+}
+const nodeConcurrency = new Map<string, NodeLinkConcurrencyState>();
+
+async function acquireNodeLinkSlot(nodeId: string, signal?: AbortSignal): Promise<() => void> {
+  signal?.throwIfAborted();
+  let state = nodeConcurrency.get(nodeId);
+  if (!state) {
+    state = { active: 0, waiters: [] };
+    nodeConcurrency.set(nodeId, state);
+  }
+  if (state.active >= NODE_LINK_GATEWAY_CONCURRENCY) {
+    await new Promise<void>((resolve, reject) => {
+      const wake = () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        const idx = state!.waiters.indexOf(wake);
+        if (idx >= 0) state!.waiters.splice(idx, 1);
+        reject(signal?.reason ?? new Error('Aborted while waiting for node-link capacity.'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      state!.waiters.push(wake);
+    });
+  }
+  state.active += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    state!.active -= 1;
+    const next = state!.waiters.shift();
+    if (next) next();
+    else if (state!.active === 0 && nodeConcurrency.get(nodeId) === state) {
+      nodeConcurrency.delete(nodeId);
+    }
+  };
+}
+
 export async function invokeNodeLink(
   request: NodeLinkOperationRequest,
   invocation: NodeLinkInvocation,
@@ -600,16 +668,22 @@ export async function invokeNodeLink(
     assertCurrent: AsyncLocalStorage.bind(invocation.assertCurrent),
     delivery: Promise.resolve(),
     queuedDeliveryBytes: 0,
-    result: Promise.resolve().then(() =>
-      invokeUnqueued(held.request, {
-        ...invocation,
-        target: held.target,
-        authority: held.authority,
-        signal: invocation.signal
-          ? AbortSignal.any([invocation.signal, held.controller.signal])
-          : held.controller.signal,
-      }),
-    ),
+    result: Promise.resolve().then(async () => {
+      const combinedSignal = invocation.signal
+        ? AbortSignal.any([invocation.signal, held.controller.signal])
+        : held.controller.signal;
+      const releaseSlot = await acquireNodeLinkSlot(held.target.nodeId, combinedSignal);
+      try {
+        return await invokeUnqueued(held.request, {
+          ...invocation,
+          target: held.target,
+          authority: held.authority,
+          signal: combinedSignal,
+        });
+      } finally {
+        releaseSlot();
+      }
+    }),
   };
   pendingInvocations.set(key, held);
   try {

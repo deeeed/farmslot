@@ -1250,3 +1250,66 @@ test('a corrupt intent mid-prune fails admission after its batch settles and sto
   );
   await assert.rejects(readFile(path.join(root, 'after-corrupt')), { code: 'ENOENT' });
 });
+
+test('burst of 40 concurrent invokeNodeLink calls queues cleanly below node grant capacity', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-burst-queue-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-burst-queue';
+  const { principal, agent } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  let inFlight = 0;
+  let peakInFlight = 0;
+  const origHandle = agent.handle.bind(agent);
+  t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (method === 'node.link.command') {
+      inFlight += 1;
+      peakInFlight = Math.max(peakInFlight, inFlight);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return await origHandle(method, value);
+      } finally {
+        inFlight -= 1;
+      }
+    }
+    return origHandle(method, value);
+  });
+  const { createNodeLinkCommandId, NODE_LINK_GATEWAY_CONCURRENCY } = await import('./node-link.js');
+  const results = await Promise.all(
+    Array.from({ length: 40 }, (_, i) =>
+      invokeNodeLink(
+        {
+          operation: 'file.write',
+          input: { root, relPath: `burst-${i}.txt`, content: `v-${i}`, expectedHash: null },
+        },
+        {
+          commandId: createNodeLinkCommandId(),
+          target: { nodeId: machine, resourceId: `slot-${i}` },
+          authority: {
+            requester: { principalId: 'operator', generation: 1 },
+            executor: principal,
+            grantId: `grant-${i}`,
+            approvalId: `approval-${i}`,
+            approval: 'framework',
+          },
+          root,
+          assertCurrent: () => undefined,
+        },
+      ),
+    ),
+  );
+  assert.equal(results.length, 40);
+  for (const r of results) {
+    assert.equal(r.state, 'completed');
+    assert.equal(r.closeoutConfirmed, true);
+  }
+  assert.ok(
+    peakInFlight <= NODE_LINK_GATEWAY_CONCURRENCY,
+    `peak concurrent node commands (${peakInFlight}) must stay <= NODE_LINK_GATEWAY_CONCURRENCY (${NODE_LINK_GATEWAY_CONCURRENCY})`,
+  );
+  assert.equal(await readFile(path.join(root, 'burst-39.txt'), 'utf8'), 'v-39');
+});

@@ -1,0 +1,1 @@
+- fix(node): reclaim settled `node-link` streams in `pruneStreams` whenever total executor grants reach `NODE_LINK_LIMITS.inFlight`, preventing mixed stream and non-stream grants from spuriously failing with `CAPACITY`.

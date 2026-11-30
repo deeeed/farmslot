@@ -130,6 +130,11 @@ export class NodeLinkExecutor {
     });
   }
 
+  grantCount(): number {
+    this.pruneGrants();
+    return this.grants.size;
+  }
+
   bind(value: unknown): { granted: true } {
     this.assertCurrent();
     this.pruneGrants();

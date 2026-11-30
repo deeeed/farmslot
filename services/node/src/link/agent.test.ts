@@ -92,3 +92,49 @@ test('settled process streams with lost release cannot permanently exhaust conne
     );
   }
 });
+
+test('authorize reclaims settled streams when mixed grants reach inFlight capacity', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-mixed-grants-')));
+  const agent = new NodeLinkAgent(
+    path.join(root, 'receipts'),
+    'fixture',
+    principal,
+    () => true,
+    () => true,
+  );
+  t.after(async () => {
+    await agent.retire();
+    await rm(root, { recursive: true, force: true });
+  });
+  // Populate 20 settled process streams (below streams.size === 32) without releasing them.
+  for (let n = 0; n < 20; n++) {
+    const process = {
+      argv: [globalThis.process.execPath, '-e', 'process.stdout.write("ok")'],
+      cwd: root,
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+    };
+    const policy: NodeLinkGrant = {
+      ...grant(root, `stream-grant-${n}`),
+      operations: ['process.run'],
+      process,
+    };
+    await agent.handle('node.link.authorize', policy);
+    const result = await agent.handle('node.link.command', {
+      commandId: `stream-cmd-${n}`,
+      operation: 'process.run',
+      target: policy.target,
+      authority: policy.authority,
+      expiresAt: policy.expiresAt,
+      input: process,
+    });
+    assert(
+      result && typeof result === 'object' && 'state' in result && result.state === 'completed',
+    );
+  }
+  // Bind 20 additional non-stream grants; total grants would exceed 32 unless settled streams are reclaimed.
+  for (let n = 0; n < 20; n++) {
+    const policy = grant(root, `file-grant-${n}`);
+    await agent.handle('node.link.authorize', policy);
+  }
+});
