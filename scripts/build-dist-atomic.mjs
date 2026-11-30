@@ -540,7 +540,9 @@ export async function buildDistAtomic(repoRoot, names, log = console.log, { forc
   return { built, skipped };
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as a script only. Imported (by the CLI, by tests), argv[1] can be anything, even a flag.
+const script = process.argv[1];
+if (script && fs.existsSync(script) && fs.realpathSync(script) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const force = args.includes('--force');
   const [repoRoot, ...names] = args.filter((arg) => arg !== '--force');

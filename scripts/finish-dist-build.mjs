@@ -29,6 +29,8 @@ export function finishDistBuild(packageDir, { assets = false } = {}) {
   return hash;
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as a script only. Imported (by the CLI, by tests), argv[1] can be anything, even a flag.
+const script = process.argv[1];
+if (script && fs.existsSync(script) && fs.realpathSync(script) === fileURLToPath(import.meta.url)) {
   finishDistBuild(process.cwd(), { assets: process.argv.includes('--assets') });
 }
