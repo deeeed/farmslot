@@ -328,8 +328,8 @@ export class GatewayClient {
   private explicitSignIn: boolean;
   private rememberMe?: boolean;
   private pairingCode?: string;
-  /** A typed password or code, held in memory for one exchange and never stored. */
-  private pendingSignIn?: PersonSignInSecret;
+  /** A typed password or code, bound to the URL it was submitted for, held in memory for one exchange and never stored. */
+  private pendingSignIn?: { reading: PersonSignInSecret; targetUrl: string };
   private signInHint: GatewaySignInMethods | null = null;
   private authBlocked = false;
 
@@ -494,7 +494,7 @@ export class GatewayClient {
       return;
     }
     await this.setAuthCredentials({}, rememberMe);
-    this.pendingSignIn = reading;
+    this.pendingSignIn = { reading, targetUrl: this.url };
   }
 
   get authCredentialKind(): 'token' | 'password' | 'none' {
@@ -747,7 +747,14 @@ export class GatewayClient {
       return;
     }
     if (this.pendingSignIn) {
-      const reading = this.pendingSignIn;
+      const { reading, targetUrl } = this.pendingSignIn;
+      if (this.url !== targetUrl) {
+        this.pendingSignIn = undefined;
+        throw new GatewayRequestError(
+          'Gateway endpoint changed during sign-in. Submit your credentials again.',
+          'AUTH_REQUIRED',
+        );
+      }
       const device = {
         deviceName: isDesktopClient() ? 'Command Center desktop' : 'Command Center browser',
         deviceKind: 'command-center' as const,

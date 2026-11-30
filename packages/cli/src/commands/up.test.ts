@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -427,6 +427,15 @@ test('first setup validates owner and offline preconditions before publishing au
   process.env.FARMSLOT_HOME = home;
   const markerPath = join(home, 'auth-setup.json');
 
+  // Empty or whitespace-only owner IDs must be rejected before writing auth-setup.json.
+  for (const badId of ['', '   ', ' alice ']) {
+    await assert.rejects(
+      bootstrapLocalOwner(8801, badId, 'valid owner password'),
+      /cannot be empty|whitespace/i,
+    );
+    assert.equal(existsSync(markerPath), false);
+  }
+
   // Reserved virtual principal IDs must be rejected before writing auth-setup.json.
   await assert.rejects(
     bootstrapLocalOwner(8801, 'local-admin', 'valid owner password'),
@@ -525,4 +534,125 @@ test('setup journals planned CLI and node credential IDs in auth-setup.json befo
   assert.ok(finalNodeId && finalNodeId !== crashedNodeId);
   assert.equal(store.credentials.find((record) => record.id === finalNodeId)?.revokedAt, null);
   assert.equal(existsSync(join(home, 'auth-setup.json')), false);
+});
+
+test('owner setup serializes via auth-setup.lock and reclaims stale dead-PID locks', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-lock-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  const lockPath = join(home, 'auth-setup.lock');
+  const markerPath = join(home, 'auth-setup.json');
+
+  // Seed an active setup's live lock + journaled credential: a second setup must refuse without
+  // revoking the first setup's credential or disturbing its marker.
+  const runtime = new CredentialStoreRuntime();
+  const writer = new CredentialStoreWriter(runtime, true);
+  writer.createPrincipal(
+    { type: 'person', displayName: 'concurrent-owner' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'concurrent-owner',
+  );
+  const inFlight = writer.issueCredential('concurrent-owner', 'local-cli');
+  writeFileSync(
+    markerPath,
+    JSON.stringify({
+      version: 1,
+      principalId: 'concurrent-owner',
+      port: 8801,
+      issued: [{ id: inFlight.record.id, kind: 'cli' }],
+    }),
+    { mode: 0o600 },
+  );
+  writeFileSync(lockPath, `${process.pid}:live-token\n`, { mode: 0o600 });
+
+  await assert.rejects(
+    bootstrapLocalOwner(8801, 'concurrent-owner', 'concurrent owner password'),
+    /already running/i,
+  );
+  assert.equal(
+    loadCredentialStore(join(home, 'credentials.json')).credentials.find(
+      (record) => record.id === inFlight.record.id,
+    )?.revokedAt,
+    null,
+    'live lock must prevent a second invocation from revoking the first invocation credential',
+  );
+  assert.equal(existsSync(lockPath), true);
+
+  // A stale lock from a dead PID is reclaimed automatically.
+  writeFileSync(lockPath, '99999999:stale-token\n', { mode: 0o600 });
+  const recovered = await bootstrapLocalOwner(
+    8801,
+    'concurrent-owner',
+    'concurrent owner password',
+  );
+  assert.ok(recovered.credential.personSession);
+  assert.equal(existsSync(lockPath), false);
+  assert.equal(existsSync(markerPath), false);
+});
+
+test('first startup honors skipLocalNode / FARMSLOT_SKIP_LOCAL_NODE without provisioning a node credential', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const previousSkip = process.env.FARMSLOT_SKIP_LOCAL_NODE;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-no-node-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    if (previousSkip === undefined) delete process.env.FARMSLOT_SKIP_LOCAL_NODE;
+    else process.env.FARMSLOT_SKIP_LOCAL_NODE = previousSkip;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  const result = await bootstrapLocalOwner(8801, 'no-node-owner', 'no node owner password', {
+    skipLocalNode: true,
+  });
+  assert.equal(result.nodeSecretPath, undefined);
+  assert.equal(existsSync(join(home, 'node.secret')), false);
+  const store = loadCredentialStore(join(home, 'credentials.json'));
+  assert.equal(
+    store.principals.some((principal) => principal.subject.type === 'node'),
+    false,
+  );
+
+  // Also verify FARMSLOT_SKIP_LOCAL_NODE=1 env var is honored automatically.
+  const homeEnv = mkdtempSync(join(tmpdir(), 'local-owner-no-node-env-'));
+  t.after(() => rmSync(homeEnv, { recursive: true, force: true }));
+  process.env.FARMSLOT_HOME = homeEnv;
+  process.env.FARMSLOT_SKIP_LOCAL_NODE = '1';
+  const envResult = await bootstrapLocalOwner(8801, 'env-no-node', 'no node env password');
+  assert.equal(envResult.nodeSecretPath, undefined);
+  assert.equal(existsSync(join(homeEnv, 'node.secret')), false);
+});
+
+test('offline setup refuses ambiguous node principals for the current machine', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-ambiguous-node-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  const machine = hostname().replace(/\.local$/, '');
+  const runtime = new CredentialStoreRuntime();
+  const writer = new CredentialStoreWriter(runtime, true);
+  writer.createPrincipal({ type: 'node', displayName: `node-${machine}-a`, machine }, [], 'node-a');
+  writer.createPrincipal({ type: 'node', displayName: `node-${machine}-b`, machine }, [], 'node-b');
+
+  await assert.rejects(
+    bootstrapLocalOwner(8801, 'owner-ambiguous', 'owner ambiguous password'),
+    /Consolidate node principals/,
+  );
+  const store = loadCredentialStore(join(home, 'credentials.json'));
+  assert.equal(
+    store.credentials.some(
+      (record) => record.principalId === 'node-a' || record.principalId === 'node-b',
+    ),
+    false,
+  );
+  assert.equal(existsSync(join(home, 'node.secret')), false);
 });

@@ -355,3 +355,39 @@ test('sign-in field: Companion never sends a password over plain ws:// to a LAN 
   );
   assert.deepEqual(sockets[0]?.sent ?? [], []);
 });
+
+test('sign-in field: Companion revokes a just-minted grant when follow-up auth.connect verification fails', async (t) => {
+  const sockets = installSocket(t);
+  let connectAttempts = 0;
+  FakeSocket.reply = (socket, frame) => {
+    if (frame.method === 'auth.session.exchange') {
+      socket.respond(frame.id, true, grant);
+    } else if (frame.method === 'auth.connect') {
+      connectAttempts += 1;
+      if (connectAttempts === 1) {
+        // First auth.connect returns a mismatched principal, failing verification.
+        socket.respond(frame.id, true, {
+          ...verified,
+          principal: { ...verified.principal!, id: 'different-person' },
+        });
+      } else {
+        // Second auth.connect is the cleanup socket authenticating to revoke the grant.
+        socket.respond(frame.id, true, verified);
+      }
+    } else {
+      socket.respond(frame.id, true, {});
+    }
+  };
+  await assert.rejects(
+    signIn.exchangeCompanionSignIn('wss://gateway.example', { password: 'my long password' }),
+    /did not verify this person sign-in/i,
+  );
+  assert.equal(sockets.length, 2);
+  assert.deepEqual(
+    sockets[1]!.sent.map((frame) => [frame.method, frame.params]),
+    [
+      ['auth.connect', { clientKind: 'companion', token: grant.accessToken }],
+      ['auth.session.revoke', { sessionId: session.id }],
+    ],
+  );
+});

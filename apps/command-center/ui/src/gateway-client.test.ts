@@ -1069,3 +1069,46 @@ test('explicit typed sign-in surfaces INVALID_PARAMS instead of falling back to 
   assert.notEqual(recoveredSocket, timeoutSocket);
   assert.equal(recoveredSocket.sent.at(-1)!.method, 'auth.session.exchange');
 });
+
+test('a pending password submission is bound to its target gateway URL and never sent after candidate failover', async (t) => {
+  const fake = installFakeGateway(t);
+  fake.store.set(
+    'farmslot.gateway.candidates',
+    JSON.stringify(['ws://localhost:1234/ws', 'ws://127.0.0.1:5678/ws']),
+  );
+  fake.store.set('farmslot.gateway.url', 'ws://localhost:1234/ws');
+  fake.store.set('farmslot.gateway.source', 'stored');
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient();
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.equal(client.gatewayUrl, 'ws://localhost:1234/ws');
+  await client.signIn('target-bound password');
+  client.connect();
+  await flush();
+  const primarySocket = fake.sockets.at(-1)!;
+  const firstExchange = primarySocket.sent.at(-1)!;
+  assert.equal(firstExchange.method, 'auth.session.exchange');
+
+  // Primary times out; recovery advances to the secondary candidate URL.
+  primarySocket.failure(firstExchange.id, { code: 'TIMEOUT', message: 'Gateway timed out' });
+  await flush();
+  assert.equal(client.gatewayUrl, 'ws://127.0.0.1:5678/ws');
+
+  t.mock.timers.tick(2000);
+  await flush();
+  const secondarySocket = fake.sockets.at(-1)!;
+  assert.notEqual(secondarySocket, primarySocket);
+  assert.equal(
+    secondarySocket.sent.some((request) => request.method === 'auth.session.exchange'),
+    false,
+    'password must never be sent to a different gateway endpoint after failover',
+  );
+  assert.equal(client.connectionState, 'auth_required');
+  assert.equal(client.authError?.code, 'AUTH_REQUIRED');
+});

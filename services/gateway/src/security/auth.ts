@@ -355,6 +355,23 @@ export async function authorizeHttpRequest(params: {
   }
 }
 
+function isDirectTlsRequest(req: IncomingMessage): boolean {
+  return 'encrypted' in req.socket && req.socket.encrypted === true;
+}
+
+/**
+ * Only a plaintext connection from a loopback peer (e.g. tailscale serve or a local TLS proxy) is
+ * a trusted reverse proxy when proxy-header trust is enabled. Direct TLS connections and direct
+ * non-loopback peers must never have their X-Forwarded-* headers trusted.
+ */
+function isTrustedProxyPeer(req: IncomingMessage, env: NodeJS.ProcessEnv = process.env): boolean {
+  return (
+    shouldTrustProxyHeaders(env) &&
+    !isDirectTlsRequest(req) &&
+    isLoopbackClientIp(req.socket.remoteAddress ?? '')
+  );
+}
+
 /**
  * Whether a password presented on this request was protected in transit: TLS to this gateway, a
  * trusted proxy that terminated https, or a loopback peer. A peer address cannot prove a tunnel.
@@ -363,13 +380,9 @@ export function requestProtectsPassword(
   req: IncomingMessage,
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-  if ('encrypted' in req.socket && req.socket.encrypted === true) return true;
-  const peer = req.socket.remoteAddress ?? '';
+  if (isDirectTlsRequest(req)) return true;
   if (shouldTrustProxyHeaders(env)) {
-    // Only accept forwarded TLS claims from a loopback reverse proxy (e.g. tailscale serve or a
-    // local TLS proxy). Direct remote peers on the plaintext listener must fail closed even when
-    // they spoof X-Forwarded-Proto: https.
-    if (!isLoopbackClientIp(peer)) return false;
+    if (!isTrustedProxyPeer(req, env)) return false;
     const header = req.headers['x-forwarded-proto'];
     const parts = (Array.isArray(header) ? header.join(',') : (header ?? ''))
       .split(',')
@@ -377,7 +390,7 @@ export function requestProtectsPassword(
       .filter(Boolean);
     return parts.length > 0 && parts.every((proto) => proto === 'https' || proto === 'wss');
   }
-  return passwordProtectedHost(peer);
+  return passwordProtectedHost(req.socket.remoteAddress ?? '');
 }
 
 export function resolveRequestIp(
@@ -385,7 +398,7 @@ export function resolveRequestIp(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const socketAddress = req.socket.remoteAddress || 'unknown';
-  if (!shouldTrustProxyHeaders(env)) return socketAddress;
+  if (!isTrustedProxyPeer(req, env)) return socketAddress;
 
   const forwarded = req.headers['x-forwarded-for'];
   if (typeof forwarded === 'string' && forwarded.trim()) {

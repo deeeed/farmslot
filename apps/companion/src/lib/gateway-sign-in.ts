@@ -5,6 +5,7 @@ import {
   Methods,
   parsePersonSessionGrant,
   type PersonSessionAuth,
+  type PersonSessionGrant,
   type PersonSignInSecret,
   readSignInSecret,
   type ResponseFrame,
@@ -114,40 +115,63 @@ export async function exchangeCompanionSignIn(
   url: string,
   reading: PersonSignInSecret,
 ): Promise<CompanionDeviceSignIn> {
-  const { grant, verification } = await withSignInSocket(url, async (request) => {
-    const grant = parsePersonSessionGrant(
-      await exchangeSignInSecret(
-        reading,
-        (secret) =>
-          request(Methods.AUTH_SESSION_EXCHANGE, {
-            ...secret,
-            deviceName: 'Mobile Companion',
-            deviceKind: 'companion',
-          }),
-        url,
-      ),
-    );
-    if (!grant) throw new Error('Gateway returned an invalid person session.');
-    const verification = await request(Methods.AUTH_CONNECT, {
-      clientKind: 'companion',
-      token: grant.accessToken,
+  let discard: (() => Promise<void>) | undefined;
+  let result: { grant: PersonSessionGrant; verification: GatewayAuthConnectResult };
+  try {
+    result = await withSignInSocket(url, async (request) => {
+      const grant = parsePersonSessionGrant(
+        await exchangeSignInSecret(
+          reading,
+          (secret) =>
+            request(Methods.AUTH_SESSION_EXCHANGE, {
+              ...secret,
+              deviceName: 'Mobile Companion',
+              deviceKind: 'companion',
+            }),
+          url,
+        ),
+      );
+      if (!grant) throw new Error('Gateway returned an invalid person session.');
+      discard = () =>
+        withSignInSocket(url, async (revokeRequest) => {
+          await revokeRequest(Methods.AUTH_CONNECT, {
+            clientKind: 'companion',
+            token: grant.accessToken,
+          });
+          await revokeRequest(Methods.AUTH_SESSION_REVOKE, { sessionId: grant.session.id });
+        });
+      const verification = await request(Methods.AUTH_CONNECT, {
+        clientKind: 'companion',
+        token: grant.accessToken,
+      });
+      if (
+        !isGatewayAuthConnectResult(verification) ||
+        verification.principal?.subjectKind !== 'person' ||
+        verification.principal.id !== grant.session.principalId
+      )
+        throw new Error('The gateway did not verify this person sign-in.');
+      return { grant, verification };
     });
-    if (
-      !isGatewayAuthConnectResult(verification) ||
-      verification.principal?.subjectKind !== 'person' ||
-      verification.principal.id !== grant.session.principalId
-    )
-      throw new Error('The gateway did not verify this person sign-in.');
-    return { grant, verification };
-  });
+  } catch (error) {
+    if (discard) {
+      const reason = error instanceof Error ? error.message : String(error);
+      try {
+        await discard();
+      } catch (discardError) {
+        throw new AggregateError(
+          [error, discardError],
+          `${reason} The new device session could not be signed out: ${
+            discardError instanceof Error ? discardError.message : String(discardError)
+          }`,
+        );
+      }
+    }
+    throw error;
+  }
   return {
-    personSession: { session: grant.session, refreshToken: grant.refreshToken },
-    verification,
-    discard: () =>
-      withSignInSocket(url, async (request) => {
-        await request(Methods.AUTH_CONNECT, { clientKind: 'companion', token: grant.accessToken });
-        await request(Methods.AUTH_SESSION_REVOKE, { sessionId: grant.session.id });
-      }),
+    personSession: { session: result.grant.session, refreshToken: result.grant.refreshToken },
+    verification: result.verification,
+    discard: discard!,
   };
 }
 

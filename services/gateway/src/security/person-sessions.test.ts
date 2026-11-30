@@ -1144,3 +1144,78 @@ test('successful token or refresh auth never resets the password failure budget'
     (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_RATE_LIMITED',
   );
 });
+
+test('direct TLS and non-loopback password attempts ignore X-Forwarded-For and key rate limits by socket peer', async (t) => {
+  const { IncomingMessage } = await import('node:http');
+  const { Socket } = await import('node:net');
+  const { TLSSocket } = await import('node:tls');
+  const { GatewayAuthRateLimiter, requestProtectsPassword, resolveRequestIp } =
+    await import('./auth.js');
+  const { GatewayMethodError } = await import('../core/method-error.js');
+  const { routePersonSessionMethod } = await import('./person-sessions.js');
+  const trust = { FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS: '1' };
+
+  const tlsRequest = (remoteAddress: string, forwardedFor: string) => {
+    const tlsSocket = new TLSSocket(new Socket());
+    Object.defineProperty(tlsSocket, 'remoteAddress', { value: remoteAddress });
+    const req = new IncomingMessage(tlsSocket);
+    req.headers['x-forwarded-for'] = forwardedFor;
+    return req;
+  };
+  const plainRequest = (remoteAddress: string, forwardedFor: string) => {
+    const socket = new Socket();
+    Object.defineProperty(socket, 'remoteAddress', { value: remoteAddress });
+    const req = new IncomingMessage(socket);
+    req.headers['x-forwarded-for'] = forwardedFor;
+    req.headers['x-forwarded-proto'] = 'https';
+    return req;
+  };
+
+  // Direct TLS connections must never trust X-Forwarded-For even when trustProxy is enabled.
+  assert.equal(
+    resolveRequestIp(tlsRequest('198.51.100.42', '203.0.113.1'), trust),
+    '198.51.100.42',
+  );
+  assert.equal(resolveRequestIp(tlsRequest('127.0.0.1', '203.0.113.2'), trust), '127.0.0.1');
+  // Direct non-loopback plaintext peers must also ignore X-Forwarded-For.
+  assert.equal(
+    resolveRequestIp(plainRequest('192.168.128.61', '203.0.113.3'), trust),
+    '192.168.128.61',
+  );
+  // Plaintext loopback reverse proxy peer IS trusted.
+  assert.equal(resolveRequestIp(plainRequest('127.0.0.1', '203.0.113.4'), trust), '203.0.113.4');
+
+  // Rotating X-Forwarded-For on direct TLS cannot evade the password attempt limit.
+  const home = mkdtempSync(join(tmpdir(), 'person-password-direct-tls-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const runtime = {
+    ...createGatewayAuthRuntime({ FARMSLOT_HOME: home, ...trust }),
+    limiter: new GatewayAuthRateLimiter(2, 60_000),
+  };
+  const owner = runtime.writer.createPrincipal({ type: 'person', displayName: 'Owner' }, []);
+  runtime.writer.setPersonPassword(owner.id, 'owner valid password');
+  const device = { deviceName: 'Direct TLS', deviceKind: 'cli' };
+  const attempt = (spoofedXff: string, password: string) => {
+    const req = tlsRequest('198.51.100.42', spoofedXff);
+    return routePersonSessionMethod(
+      Methods.AUTH_SESSION_EXCHANGE,
+      { ...device, password },
+      runtime,
+      { authenticated: false },
+      resolveRequestIp(req, runtime.store.env),
+      requestProtectsPassword(req, runtime.store.env),
+    );
+  };
+  await assert.rejects(
+    () => attempt('203.0.113.10', 'wrong password 1'),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_FAILED',
+  );
+  await assert.rejects(
+    () => attempt('203.0.113.11', 'wrong password 2'),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_FAILED',
+  );
+  await assert.rejects(
+    () => attempt('203.0.113.12', 'owner valid password'),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_RATE_LIMITED',
+  );
+});

@@ -80,6 +80,15 @@ test('only people with a long enough password are accepted', (t) => {
     () => f.writer.setPersonPassword(f.owner.id, 'Ab-_'.repeat(8)),
     refused('INVALID_PARAMS', /pairing code/),
   );
+  // HTML password inputs strip CR and LF, so embedded line breaks must be rejected before hashing.
+  assert.throws(
+    () => f.writer.setPersonPassword(f.owner.id, 'line one\nline two'),
+    refused('INVALID_PARAMS', /line breaks/),
+  );
+  assert.throws(
+    () => f.writer.setPersonPassword(f.owner.id, 'line one\rline two'),
+    refused('INVALID_PARAMS', /line breaks/),
+  );
   f.writer.setPersonPassword(f.owner.id, '  spaced password  ');
   assert.equal(loadCredentialStore(f.runtime.path).personPasswords?.length, 1);
 });

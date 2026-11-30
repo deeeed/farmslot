@@ -7,7 +7,7 @@
 //   node scripts/cdp.mjs eval <hash> --file <p> --out <f>  Also write the result JSON to a file (evidence).
 //   node scripts/cdp.mjs focus <hash>                 Front the tab + grant clipboard (probes that click copy buttons).
 //   node scripts/cdp.mjs goto <hash|url> [--new]      Navigate a reused Command Center tab.
-//   node scripts/cdp.mjs login <hash>                 Fill the auth form from an explicit test profile.
+//   node scripts/cdp.mjs login <hash> [--username <u>] Fill the auth form from an explicit test profile.
 //   node scripts/cdp.mjs screenshot <hash> <path> [--appearance dark|light] [--width N --height N]
 //   node scripts/cdp.mjs viewport <hash> <width> <height> Resize the browser content area.
 //   node scripts/cdp.mjs fill <hash> <selector> <text> Type into a control with real CDP input.
@@ -637,7 +637,7 @@ async function inputInTab(hash, selector, value, select) {
   }
 }
 
-async function loginInTab(hash) {
+async function loginInTab(hash, username) {
   const secret = GATEWAY_CREDENTIAL?.token ?? GATEWAY_CREDENTIAL?.password;
   const mode = GATEWAY_CREDENTIAL?.token ? 'token' : 'password';
   if (!secret) die('login requires an explicit FARMSLOT_GATEWAY_PROFILE', 2);
@@ -666,8 +666,21 @@ async function loginInTab(hash) {
     await inputInTab(hash, '#secret', secret);
     await clickInTab(hash, '#connection-form button[type=submit]');
   } else {
-    await clickInTab(hash, `.auth-mode:nth-child(${mode === 'token' ? 1 : 2})`);
-    await inputInTab(hash, '.auth-input', secret);
+    if (username) {
+      const hasUsernameField = await evalInTab(
+        hash,
+        `return Boolean(document.querySelector('.auth-username'));`,
+      );
+      if (!hasUsernameField) {
+        const hasSwitchUser = await evalInTab(
+          hash,
+          `return Boolean(document.querySelector('.auth-switch-user'));`,
+        );
+        if (hasSwitchUser) await clickInTab(hash, '.auth-switch-user');
+      }
+      await inputInTab(hash, '.auth-username', username);
+    }
+    await inputInTab(hash, '.auth-secret', secret);
     await clickInTab(hash, '.auth-card button[type=submit]');
   }
   return evalInTab(
@@ -792,9 +805,16 @@ try {
     if (!hash || !key) die('usage: cdp.mjs key <hash> <1-9|Enter|Escape|Tab>');
     console.log(JSON.stringify(await keyInTab(hash, key)));
   } else if (cmd === 'login') {
-    const [hash] = rest;
-    if (!hash) die('usage: cdp.mjs login <hash>');
-    const result = await loginInTab(hash);
+    const [hash, maybeFlag, maybeUsername] = rest;
+    if (!hash) die('usage: cdp.mjs login <hash> [--username <principal-id>]');
+    let username;
+    if (maybeFlag === '--username') {
+      if (!maybeUsername) die('usage: cdp.mjs login <hash> [--username <principal-id>]');
+      username = maybeUsername;
+    } else if (maybeFlag !== undefined) {
+      die('usage: cdp.mjs login <hash> [--username <principal-id>]');
+    }
+    const result = await loginInTab(hash, username);
     console.log(JSON.stringify(result, null, 2));
   } else if (cmd === 'click') {
     const [hash, selector, dialogFlag, expectedDialog] = rest;
