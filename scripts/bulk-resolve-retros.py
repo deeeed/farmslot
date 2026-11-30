@@ -22,6 +22,8 @@ also appends one JSON line per decision with its outcome and reason.
 
 Refuses to run if the gateway is not reachable.
 """
+from __future__ import annotations
+
 import argparse
 import json
 import hashlib
@@ -41,41 +43,48 @@ RUNS_DIR = Path(os.environ.get("FARMSLOT_RUNS_DIR", REPO / ".runs")).expanduser(
 DIGEST_DIR = Path(os.environ.get("FARMSLOT_RETRO_DIGEST_DIR", REPO / ".omc" / "retro-digest")).expanduser().resolve()
 CDP_BIN = REPO / "apps" / "command-center" / "scripts" / "cdp.mjs"
 LOCAL_CLI_BIN = REPO / "packages" / "cli" / "bin" / "farmslot.mjs"
+CLI_TIMEOUT_SECONDS = max(1, int(os.environ.get("FARMSLOT_BULK_RESOLVE_TIMEOUT", "90")))
+
+_PINNED_TARGET: dict | None = None
 
 
 def _explicit_gateway() -> str:
     return os.environ.get("FARMSLOT_GATEWAY", "").strip()
 
 
+def _explicit_profile() -> str:
+    return os.environ.get("FARMSLOT_GATEWAY_PROFILE", "").strip()
+
+
 def _resolve_cli_cmd() -> list[str] | None:
-    """Locate the farmslot CLI binary unless cdp transport was explicitly requested."""
+    """Locate the farmslot CLI binary unless cdp transport was explicitly requested.
+
+    Follows scripts/lib/resolve-farmslot-cli.sh: explicit FARMSLOT_CLI override,
+    then checkout-local packages/cli/bin/farmslot.mjs, then PATH farmslot.
+    """
     transport = os.environ.get("FARMSLOT_BULK_RESOLVE_TRANSPORT", "").strip().lower()
     if transport == "cdp":
         return None
     override = os.environ.get("FARMSLOT_CLI", "").strip()
     if override:
         return [override]
+    if LOCAL_CLI_BIN.exists():
+        return ["node", str(LOCAL_CLI_BIN)]
     found = shutil.which("farmslot")
     if found:
         return [found]
-    if LOCAL_CLI_BIN.exists():
-        return ["node", str(LOCAL_CLI_BIN)]
     return None
 
 
-def _gateway_endpoints() -> tuple[str, str]:
-    """Normalize FARMSLOT_GATEWAY ONCE into (ws url, health url) so the
-    reachability gate and RPC target the same instance — a value
-    normalized only for the probe would let health pass while every RPC
-    fails on the raw form. Userinfo is dropped (credentials must not leak into
-    error output); wss maps to https for the probe; IPv6 hosts re-bracket."""
-    raw = _explicit_gateway() or "ws://localhost:7777"
+def _normalize_gateway_url(raw: str) -> tuple[str, str]:
+    """Normalize a gateway URL into (ws url, health url). Userinfo is dropped;
+    wss maps to https for the probe; IPv6 hosts re-bracket."""
     parts = urllib.parse.urlsplit(raw)
     if not parts.netloc:
         # Bare host:port without a scheme — reparse so netloc populates.
         parts = urllib.parse.urlsplit(f"ws://{raw}")
-    ws_scheme = "wss" if parts.scheme.lower() == "wss" else "ws"
-    host = parts.hostname or "localhost"
+    ws_scheme = "wss" if parts.scheme.lower() in ("wss", "https") else "ws"
+    host = (parts.hostname or "localhost").lower()
     if ":" in host:
         host = f"[{host}]"
     port = f":{parts.port}" if parts.port else ""
@@ -87,37 +96,210 @@ def _gateway_endpoints() -> tuple[str, str]:
     return f"{ws_scheme}://{authority}{path}", f"{http_scheme}://{authority}/health"
 
 
+def _comparable_gateway_url(raw: str) -> str:
+    """Canonical comparable form matching packages/cli/src/gateway-profiles.ts."""
+    ws_url, _ = _normalize_gateway_url(raw)
+    parts = urllib.parse.urlsplit(ws_url)
+    host = (parts.hostname or "localhost").lower()
+    if ":" in host:
+        host = f"[{host}]"
+    port = parts.port
+    default_port = 443 if parts.scheme == "wss" else 80
+    port_suffix = "" if port is None or port == default_port else f":{port}"
+    path = parts.path.rstrip("/")
+    return f"{parts.scheme}://{host}{port_suffix}{path}"
+
+
+def _gateway_endpoints() -> tuple[str, str]:
+    """Normalize FARMSLOT_GATEWAY ONCE into (ws url, health url) so the
+    reachability gate and RPC target the same instance."""
+    raw = _explicit_gateway() or "ws://localhost:7777"
+    return _normalize_gateway_url(raw)
+
+
 GATEWAY_WS, GATEWAY_HEALTH = _gateway_endpoints()
 
 
-def _cli_base_args(cli_cmd: list[str]) -> list[str]:
-    args = [*cli_cmd, "--json"]
-    if _explicit_gateway():
+def _cli_error_detail(result: subprocess.CompletedProcess) -> str:
+    for stream in (result.stdout, result.stderr):
+        text = (stream or "").strip()
+        if not text:
+            continue
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                err = parsed.get("error")
+                if isinstance(err, dict):
+                    msg = err.get("message") or err.get("code")
+                    if msg:
+                        return str(msg)[:300]
+                elif isinstance(err, str) and err.strip():
+                    return err.strip()[:300]
+                data = parsed.get("data")
+                if isinstance(data, dict) and data.get("error"):
+                    return str(data["error"])[:300]
+        except Exception:
+            pass
+    raw = (result.stderr or "").strip() or (result.stdout or "").strip()
+    return raw[:300] if raw else f"exit code {result.returncode}"
+
+
+def _list_cli_profiles(cli_cmd: list[str]) -> tuple[dict | None, str | None]:
+    cmd = [*cli_cmd, "--json", "gateway", "list"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=CLI_TIMEOUT_SECONDS, env=os.environ.copy())
+    except OSError as exc:
+        return None, f"failed to run farmslot CLI ({' '.join(cli_cmd)}): {exc}"
+    except subprocess.TimeoutExpired:
+        return None, f"timed out listing gateway profiles via {' '.join(cli_cmd)}"
+    if r.returncode != 0:
+        return None, f"failed to load gateway profiles: {_cli_error_detail(r)}"
+    try:
+        parsed = json.loads(r.stdout)
+    except Exception as exc:
+        return None, f"invalid JSON from gateway list: {exc}"
+    if isinstance(parsed, dict) and isinstance(parsed.get("data"), dict):
+        parsed = parsed["data"]
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("gateways"), list):
+        return None, "unexpected response from gateway list"
+    return parsed, None
+
+
+def _resolve_transport_target(*, pin: bool) -> tuple[dict | None, str | None]:
+    """Resolve and optionally pin the gateway transport target for a batch."""
+    cli_cmd = _resolve_cli_cmd()
+    if cli_cmd is None:
+        ws_url, health_url = _gateway_endpoints()
+        return {
+            "transport": "cdp",
+            "ws_url": ws_url,
+            "health_url": health_url,
+            "url": ws_url,
+            "label": health_url,
+        }, None
+
+    profile = _explicit_profile()
+    explicit_url = _explicit_gateway()
+
+    if profile:
+        if pin or explicit_url:
+            data, err = _list_cli_profiles(cli_cmd)
+            if err:
+                return None, err
+            entry = next((g for g in data["gateways"] if isinstance(g, dict) and g.get("name") == profile), None)
+            if entry is None:
+                return None, f"Unknown gateway profile '{profile}'"
+            profile_url = str(entry.get("url") or "")
+            if explicit_url:
+                ws_url, _ = _gateway_endpoints()
+                if _comparable_gateway_url(profile_url) != _comparable_gateway_url(ws_url):
+                    return (
+                        None,
+                        f"Selected profile '{profile}' ({profile_url}) does not match FARMSLOT_GATEWAY ({ws_url})",
+                    )
+            return {
+                "transport": "cli",
+                "cli_cmd": cli_cmd,
+                "args": ["--gateway", profile],
+                "url": profile_url or None,
+                "label": f"profile '{profile}' ({profile_url})",
+            }, None
+        return {
+            "transport": "cli",
+            "cli_cmd": cli_cmd,
+            "args": ["--gateway", profile],
+            "url": None,
+            "label": f"profile '{profile}'",
+        }, None
+
+    if explicit_url:
         ws_url, _ = _gateway_endpoints()
-        args.extend(["--url", ws_url])
-    return args
+        return {
+            "transport": "cli",
+            "cli_cmd": cli_cmd,
+            "args": ["--url", ws_url],
+            "url": ws_url,
+            "label": ws_url,
+        }, None
+
+    if pin:
+        data, err = _list_cli_profiles(cli_cmd)
+        if err:
+            return None, err
+        active = data.get("active")
+        if isinstance(active, str) and active.strip():
+            active_name = active.strip()
+            entry = next((g for g in data["gateways"] if isinstance(g, dict) and g.get("name") == active_name), None)
+            active_url = str(entry.get("url") or "") if entry else ""
+            return {
+                "transport": "cli",
+                "cli_cmd": cli_cmd,
+                "args": ["--gateway", active_name],
+                "url": active_url or None,
+                "label": f"profile '{active_name}' ({active_url})" if active_url else f"profile '{active_name}'",
+            }, None
+        default_ws = "ws://localhost:7777"
+        return {
+            "transport": "cli",
+            "cli_cmd": cli_cmd,
+            "args": ["--url", default_ws],
+            "url": default_ws,
+            "label": default_ws,
+        }, None
+
+    return {
+        "transport": "cli",
+        "cli_cmd": cli_cmd,
+        "args": [],
+        "url": None,
+        "label": "active profile",
+    }, None
+
+
+def _is_local_url(url: str | None) -> bool:
+    if not url:
+        return False
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "::1")
+
+
+def preflight_gateway(target: dict) -> tuple[bool, str]:
+    if target["transport"] == "cli":
+        cmd = [*target["cli_cmd"], "--json", *target["args"], "gateway", "status"]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=CLI_TIMEOUT_SECONDS, env=os.environ.copy())
+        except OSError as exc:
+            return False, f"gateway preflight failed for {target['label']}: {exc}"
+        except subprocess.TimeoutExpired:
+            return False, f"gateway preflight timed out for {target['label']}"
+        if r.returncode != 0:
+            return False, f"gateway preflight failed for {target['label']}: {_cli_error_detail(r)}"
+        try:
+            parsed = json.loads(r.stdout)
+            if isinstance(parsed, dict) and isinstance(parsed.get("data"), dict):
+                parsed = parsed["data"]
+            if isinstance(parsed, dict) and (parsed.get("reachable") is False or parsed.get("error")):
+                return False, f"gateway preflight failed for {target['label']}: {parsed.get('error') or 'unreachable'}"
+        except Exception:
+            pass
+        return True, target["label"]
+
+    health_url = target["health_url"]
+    try:
+        with urllib.request.urlopen(health_url, timeout=2) as r:
+            if r.status == 200:
+                return True, health_url
+            return False, f"gateway not reachable at {health_url}: HTTP {r.status}"
+    except Exception as exc:
+        return False, f"gateway not reachable at {health_url}: {exc}"
 
 
 def gateway_alive() -> bool:
-    cli_cmd = _resolve_cli_cmd()
-    if cli_cmd is not None and not _explicit_gateway():
-        try:
-            r = subprocess.run(
-                [*_cli_base_args(cli_cmd), "gateway", "status"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                env=os.environ.copy(),
-            )
-            return r.returncode == 0
-        except Exception:
-            return False
-    _, health_url = _gateway_endpoints()
-    try:
-        with urllib.request.urlopen(health_url, timeout=2) as r:
-            return r.status == 200
-    except Exception:
+    target, err = _resolve_transport_target(pin=True)
+    if err or target is None:
         return False
+    ok, _ = preflight_gateway(target)
+    return ok
 
 
 def find_pending_retros(run_id: str):
@@ -194,30 +376,41 @@ def all_pending_run_ids():
     return out
 
 
-def resolve_one(run_id: str, decision_id: str, dry_run: bool) -> tuple[bool, str]:
+def resolve_one(
+    run_id: str,
+    decision_id: str,
+    dry_run: bool,
+    *,
+    target: dict | None = None,
+) -> tuple[bool, str]:
     payload = json.dumps({"runId": run_id, "decisionId": decision_id, "actionId": "dismiss"})
-    cli_cmd = _resolve_cli_cmd()
-    if cli_cmd is not None:
-        cmd = [*_cli_base_args(cli_cmd), "rpc", "run.resolveDecision", payload]
+    effective_target = target if target is not None else _PINNED_TARGET
+    if effective_target is None:
+        effective_target, err = _resolve_transport_target(pin=not dry_run)
+        if err or effective_target is None:
+            return False, err or "failed to resolve gateway target"
+    if effective_target["transport"] == "cli":
+        cmd = [*effective_target["cli_cmd"], "--json", *effective_target["args"], "rpc", "run.resolveDecision", payload]
         env = os.environ.copy()
     else:
-        ws_url, _ = _gateway_endpoints()
         cmd = ["node", str(CDP_BIN), "gateway", "run.resolveDecision", payload]
         # The SAME normalized target the health gate probed — never the raw env.
-        env = {**os.environ, "FARMSLOT_GATEWAY": ws_url}
+        env = {**os.environ, "FARMSLOT_GATEWAY": effective_target["ws_url"]}
     if dry_run:
         return True, f"DRY: {' '.join(cmd)}"
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=15, env=env)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=CLI_TIMEOUT_SECONDS, env=env)
     except subprocess.TimeoutExpired:
         return False, "timeout"
+    except OSError as exc:
+        return False, f"exec failed: {exc}"
     if r.returncode != 0:
-        err = (r.stderr.strip() or r.stdout.strip())[:300]
-        return False, f"rc={r.returncode} stderr={err}"
+        return False, f"rc={r.returncode} stderr={_cli_error_detail(r)}"
     return True, r.stdout.strip()[:200] or "ok"
 
 
 def main():
+    global _PINNED_TARGET
     ap = argparse.ArgumentParser(description=__doc__)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--run-ids", nargs="+")
@@ -229,13 +422,28 @@ def main():
     ap.add_argument("--receipt", type=Path, help="Append one JSON line per decision outcome to this file")
     args = ap.parse_args()
 
-    if not args.dry_run and not gateway_alive():
-        print("ERROR: gateway not reachable at", GATEWAY_HEALTH, file=sys.stderr)
-        print(
-            "Start it with: cd apps/command-center && yarn farmdev > /tmp/farmslot-dev.log 2>&1 &",
-            file=sys.stderr,
-        )
-        return 2
+    pinned_target: dict | None = None
+    if not args.dry_run:
+        pinned_target, err = _resolve_transport_target(pin=True)
+        if err or pinned_target is None:
+            print(f"ERROR: {err or 'failed to resolve gateway target'}", file=sys.stderr)
+            return 2
+        ok_preflight, preflight_detail = preflight_gateway(pinned_target)
+        if not ok_preflight:
+            print(f"ERROR: {preflight_detail}", file=sys.stderr)
+            lower = preflight_detail.lower()
+            is_auth_error = any(token in lower for token in ("auth", "token", "unauthorized", "forbidden", "credential", "profile", "permission"))
+            if _is_local_url(pinned_target.get("url")) and not is_auth_error:
+                print(
+                    "Start it with: farmslot up  (or in a dev checkout: cd apps/command-center && yarn farmdev)",
+                    file=sys.stderr,
+                )
+            return 2
+    elif _explicit_profile() and _explicit_gateway():
+        pinned_target, err = _resolve_transport_target(pin=True)
+        if err:
+            print(f"ERROR: {err}", file=sys.stderr)
+            return 2
 
     selection = None
     plan_mode = False
@@ -279,66 +487,71 @@ def main():
         receipt_rows.append(row)
         return row
 
-    with open(log_path, "a") as log:
-        log.write(f"\n# bulk-resolve pass {ts_run} — reason: {args.reason}\n")
-        ok = 0
-        skipped = 0
-        failed = 0
-        for run_id in ids:
-            run, decisions = find_pending_retros(run_id)
-            wanted = selection[run_id] if selection is not None else None
-            if wanted is not None:
-                # Every audited decision gets an explicit outcome, including ones no longer pending.
-                pending_ids = {decision["id"] for decision in decisions}
-                for decision_id in wanted:
-                    if decision_id in pending_ids:
-                        continue
-                    reason = "run-missing" if run is None else "already-resolved-or-missing"
-                    print(f"  SKIP {run_id[:8]}/{decision_id[:8]} — {reason}")
-                    log.write(f"SKIP {run_id} {decision_id} {reason}\n")
-                    record("SKIP", run_id, decision_id, reason, run)
-                    skipped += 1
-                decisions = [decision for decision in decisions if decision["id"] in wanted]
-                if not decisions:
-                    continue
-            if not decisions:
-                print(f"  SKIP {run_id[:8]} — no pending retro")
-                log.write(f"SKIP {run_id} no-pending-retro\n")
-                record("SKIP", run_id, None, "no-pending-retro", run)
-                skipped += 1
-                continue
-            for dec in decisions:
-                short = f"{run_id[:8]}/{dec['id'][:8]} flow={run.get('flowType','?')} project={run.get('project','?')}"
-                current_hash = decision_hash(dec)
-                skip_reason = None
-                destination = None
+    previous_target = _PINNED_TARGET
+    _PINNED_TARGET = pinned_target
+    try:
+        with open(log_path, "a") as log:
+            log.write(f"\n# bulk-resolve pass {ts_run} — reason: {args.reason}\n")
+            ok = 0
+            skipped = 0
+            failed = 0
+            for run_id in ids:
+                run, decisions = find_pending_retros(run_id)
+                wanted = selection[run_id] if selection is not None else None
                 if wanted is not None:
-                    expected = wanted[dec["id"]]
-                    destination = expected["destination"]
-                    if current_hash != expected["hash"]:
-                        skip_reason = "changed-since-extraction" if not plan_mode else "changed-since-audit"
-                    elif plan_mode and not destination:
-                        skip_reason = "no-recorded-destination"
-                if skip_reason is None and run.get("status") not in TERMINAL_RUN_STATUSES:
-                    skip_reason = f"run-active:{run.get('status')}"
-                if skip_reason:
-                    print(f"  SKIP {short} — {skip_reason}")
-                    log.write(f"SKIP {run_id} {dec['id']} {skip_reason}\n")
-                    record("SKIP", run_id, dec["id"], skip_reason, run, {"decisionHash": current_hash})
+                    # Every audited decision gets an explicit outcome, including ones no longer pending.
+                    pending_ids = {decision["id"] for decision in decisions}
+                    for decision_id in wanted:
+                        if decision_id in pending_ids:
+                            continue
+                        reason = "run-missing" if run is None else "already-resolved-or-missing"
+                        print(f"  SKIP {run_id[:8]}/{decision_id[:8]} — {reason}")
+                        log.write(f"SKIP {run_id} {decision_id} {reason}\n")
+                        record("SKIP", run_id, decision_id, reason, run)
+                        skipped += 1
+                    decisions = [decision for decision in decisions if decision["id"] in wanted]
+                    if not decisions:
+                        continue
+                if not decisions:
+                    print(f"  SKIP {run_id[:8]} — no pending retro")
+                    log.write(f"SKIP {run_id} no-pending-retro\n")
+                    record("SKIP", run_id, None, "no-pending-retro", run)
                     skipped += 1
                     continue
-                ok_call, detail = resolve_one(run_id, dec["id"], args.dry_run)
-                extra = {"decisionHash": current_hash, **({"destination": destination} if destination else {})}
-                if ok_call:
-                    print(f"  OK   {short}")
-                    log.write(f"OK   {run_id} {dec['id']} flow={run.get('flowType')} project={run.get('project')} {detail}\n")
-                    record("DRY" if args.dry_run else "OK", run_id, dec["id"], args.reason, run, extra)
-                    ok += 1
-                else:
-                    print(f"  FAIL {short} — {detail}")
-                    log.write(f"FAIL {run_id} {dec['id']} {detail}\n")
-                    record("FAIL", run_id, dec["id"], detail, run, extra)
-                    failed += 1
+                for dec in decisions:
+                    short = f"{run_id[:8]}/{dec['id'][:8]} flow={run.get('flowType','?')} project={run.get('project','?')}"
+                    current_hash = decision_hash(dec)
+                    skip_reason = None
+                    destination = None
+                    if wanted is not None:
+                        expected = wanted[dec["id"]]
+                        destination = expected["destination"]
+                        if current_hash != expected["hash"]:
+                            skip_reason = "changed-since-extraction" if not plan_mode else "changed-since-audit"
+                        elif plan_mode and not destination:
+                            skip_reason = "no-recorded-destination"
+                    if skip_reason is None and run.get("status") not in TERMINAL_RUN_STATUSES:
+                        skip_reason = f"run-active:{run.get('status')}"
+                    if skip_reason:
+                        print(f"  SKIP {short} — {skip_reason}")
+                        log.write(f"SKIP {run_id} {dec['id']} {skip_reason}\n")
+                        record("SKIP", run_id, dec["id"], skip_reason, run, {"decisionHash": current_hash})
+                        skipped += 1
+                        continue
+                    ok_call, detail = resolve_one(run_id, dec["id"], args.dry_run)
+                    extra = {"decisionHash": current_hash, **({"destination": destination} if destination else {})}
+                    if ok_call:
+                        print(f"  OK   {short}")
+                        log.write(f"OK   {run_id} {dec['id']} flow={run.get('flowType')} project={run.get('project')} {detail}\n")
+                        record("DRY" if args.dry_run else "OK", run_id, dec["id"], args.reason, run, extra)
+                        ok += 1
+                    else:
+                        print(f"  FAIL {short} — {detail}")
+                        log.write(f"FAIL {run_id} {dec['id']} {detail}\n")
+                        record("FAIL", run_id, dec["id"], detail, run, extra)
+                        failed += 1
+    finally:
+        _PINNED_TARGET = previous_target
 
     if args.receipt:
         args.receipt.parent.mkdir(parents=True, exist_ok=True)

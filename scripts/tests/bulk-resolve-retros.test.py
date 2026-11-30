@@ -113,12 +113,20 @@ class BulkResolveRetrosTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(calls, [])
 
-    def test_resolve_one_prefers_authenticated_farmslot_cli_and_supports_cdp_fallback(self):
+    def test_resolve_cli_cmd_prefers_checkout_over_path_and_supports_cdp_fallback(self):
         import os
         from unittest import mock
 
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FARMSLOT_CLI", None)
+            os.environ.pop("FARMSLOT_BULK_RESOLVE_TRANSPORT", None)
+            with mock.patch.object(MODULE.shutil, "which", return_value="/opt/homebrew/bin/farmslot"):
+                cmd = MODULE._resolve_cli_cmd()
+                self.assertEqual(cmd, ["node", str(MODULE.LOCAL_CLI_BIN)])
+
         with mock.patch.dict(os.environ, {"FARMSLOT_CLI": "/usr/local/bin/farmslot"}, clear=False):
             os.environ.pop("FARMSLOT_GATEWAY", None)
+            os.environ.pop("FARMSLOT_GATEWAY_PROFILE", None)
             os.environ.pop("FARMSLOT_BULK_RESOLVE_TRANSPORT", None)
             ok, detail = MODULE.resolve_one("run-1", "dec-1", dry_run=True)
             self.assertTrue(ok)
@@ -130,6 +138,7 @@ class BulkResolveRetrosTest(unittest.TestCase):
             {"FARMSLOT_CLI": "/usr/local/bin/farmslot", "FARMSLOT_GATEWAY": "ws://macpro.local:7801/ws"},
             clear=False,
         ):
+            os.environ.pop("FARMSLOT_GATEWAY_PROFILE", None)
             os.environ.pop("FARMSLOT_BULK_RESOLVE_TRANSPORT", None)
             ok, detail = MODULE.resolve_one("run-1", "dec-1", dry_run=True)
             self.assertTrue(ok)
@@ -143,6 +152,92 @@ class BulkResolveRetrosTest(unittest.TestCase):
             ok, detail = MODULE.resolve_one("run-1", "dec-1", dry_run=True)
             self.assertTrue(ok)
             self.assertIn("cdp.mjs gateway run.resolveDecision", detail)
+
+    def test_profile_selection_validates_url_and_pins_gateway_for_batch(self):
+        import os
+        from unittest import mock
+
+        profiles = {
+            "active": "primary",
+            "gateways": [
+                {"name": "primary", "url": "ws://macpro.local:7801/ws", "active": True},
+                {"name": "automation", "url": "ws://macpro.local:7801/ws", "active": False},
+            ],
+        }
+
+        # Explicit FARMSLOT_GATEWAY_PROFILE targets --gateway <name>, not --url, even when URLs collide.
+        with mock.patch.dict(
+            os.environ,
+            {
+                "FARMSLOT_CLI": "/usr/local/bin/farmslot",
+                "FARMSLOT_GATEWAY_PROFILE": "automation",
+                "FARMSLOT_GATEWAY": "ws://macpro.local:7801/ws/",
+            },
+            clear=False,
+        ):
+            os.environ.pop("FARMSLOT_BULK_RESOLVE_TRANSPORT", None)
+            with mock.patch.object(MODULE, "_list_cli_profiles", return_value=(profiles, None)):
+                target, err = MODULE._resolve_transport_target(pin=True)
+                self.assertIsNone(err)
+                self.assertEqual(target["args"], ["--gateway", "automation"])
+                ok, detail = MODULE.resolve_one("run-1", "dec-1", dry_run=True, target=target)
+                self.assertTrue(ok)
+                self.assertIn("--gateway automation rpc run.resolveDecision", detail)
+                self.assertNotIn("--url", detail)
+
+        # Conflicting FARMSLOT_GATEWAY and FARMSLOT_GATEWAY_PROFILE is rejected.
+        with mock.patch.dict(
+            os.environ,
+            {
+                "FARMSLOT_CLI": "/usr/local/bin/farmslot",
+                "FARMSLOT_GATEWAY_PROFILE": "automation",
+                "FARMSLOT_GATEWAY": "ws://other-host:7777",
+            },
+            clear=False,
+        ):
+            os.environ.pop("FARMSLOT_BULK_RESOLVE_TRANSPORT", None)
+            with mock.patch.object(MODULE, "_list_cli_profiles", return_value=(profiles, None)):
+                target, err = MODULE._resolve_transport_target(pin=True)
+                self.assertIsNone(target)
+                self.assertIn("does not match", err)
+
+        # Unspecified target pins the active profile once for the entire batch.
+        with mock.patch.dict(os.environ, {"FARMSLOT_CLI": "/usr/local/bin/farmslot"}, clear=False):
+            os.environ.pop("FARMSLOT_GATEWAY_PROFILE", None)
+            os.environ.pop("FARMSLOT_GATEWAY", None)
+            os.environ.pop("FARMSLOT_BULK_RESOLVE_TRANSPORT", None)
+            with mock.patch.object(MODULE, "_list_cli_profiles", return_value=(profiles, None)):
+                target, err = MODULE._resolve_transport_target(pin=True)
+                self.assertIsNone(err)
+                self.assertEqual(target["args"], ["--gateway", "primary"])
+
+    def test_preflight_preserves_actual_cli_failure(self):
+        from unittest import mock
+
+        target = {
+            "transport": "cli",
+            "cli_cmd": ["/nonexistent/farmslot"],
+            "args": ["--gateway", "remote-prod"],
+            "url": "wss://farm.example.com",
+            "label": "profile 'remote-prod' (wss://farm.example.com)",
+        }
+        with mock.patch.object(MODULE.subprocess, "run", side_effect=FileNotFoundError("No such file")):
+            ok, detail = MODULE.preflight_gateway(target)
+            self.assertFalse(ok)
+            self.assertIn("No such file", detail)
+            self.assertIn("remote-prod", detail)
+            self.assertNotIn("localhost:7777", detail)
+
+        fake_proc = mock.Mock(
+            returncode=1,
+            stdout=json.dumps({"error": {"code": "AUTH_REQUIRED", "message": "Invalid gateway token"}}),
+            stderr="",
+        )
+        with mock.patch.object(MODULE.subprocess, "run", return_value=fake_proc):
+            ok, detail = MODULE.preflight_gateway(target)
+            self.assertFalse(ok)
+            self.assertIn("Invalid gateway token", detail)
+            self.assertNotIn("localhost:7777", detail)
 
 
 if __name__ == "__main__":

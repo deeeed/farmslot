@@ -27,6 +27,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { testGatewayIdentity } from './lib/test-gateway-identity.mjs';
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CDP = path.join(REPO, 'apps', 'command-center', 'scripts', 'cdp.mjs');
 const PROJECT = 'e2e-feedback-farm';
@@ -344,7 +346,12 @@ async function rpc(gatewayUrl, method, params, options = {}) {
   const result = await exec(
     'node',
     [CDP, 'gateway', method, JSON.stringify(params)],
-    { FARMSLOT_GATEWAY: gatewayUrl, FARMSLOT_ROOT: REPO },
+    {
+      FARMSLOT_GATEWAY: gatewayUrl,
+      FARMSLOT_HOME: home,
+      FARMSLOT_GATEWAY_PROFILE: 'proof',
+      FARMSLOT_ROOT: REPO,
+    },
     options,
   );
   if (result.code !== 0) return { error: result.stderr.trim() || result.stdout.trim() };
@@ -376,6 +383,7 @@ async function main() {
   seedRuns();
   const port = await freePort();
   const gatewayUrl = `ws://127.0.0.1:${port}`;
+  testGatewayIdentity(home, gatewayUrl);
   const ledgerPath = path.join(home, 'state', 'feedback-ledger.json');
   const env = {
     GATEWAY_PORT: String(port),
@@ -664,11 +672,43 @@ async function main() {
     const planPath = path.join(scratch, 'plan.json');
     writeFileSync(planPath, JSON.stringify(plan, null, 2));
     const receipt = path.join(scratch, 'closeout-receipt.jsonl');
+    const unauthHome = path.join(scratch, 'unauth-home');
+    mkdirSync(unauthHome, { recursive: true });
+    const unauth = await exec(
+      'python3',
+      [
+        path.join(REPO, 'scripts', 'bulk-resolve-retros.py'),
+        '--from-plan',
+        planPath,
+        '--reason',
+        'e2e unauth',
+      ],
+      {
+        FARMSLOT_ROOT: REPO,
+        FARMSLOT_HOME: unauthHome,
+        FARMSLOT_RUNS_DIR: runsDir,
+        FARMSLOT_RETRO_DIGEST_DIR: digestDir,
+        FARMSLOT_GATEWAY: gatewayUrl,
+        FARMSLOT_GATEWAY_PROFILE: '',
+      },
+      { allowFailure: true },
+    );
+    check(
+      unauth.code !== 0 && !/localhost:7777/.test(unauth.stderr),
+      'unauthenticated closeout fails with real preflight error against authenticated gateway',
+      { code: unauth.code, stderr: unauth.stderr },
+    );
+    check(
+      !readRun('e2e-retro-run').decisions[0].resolvedAt,
+      'unauthenticated closeout leaves audited decision pending on disk',
+    );
     const scriptEnv = {
       FARMSLOT_ROOT: REPO,
+      FARMSLOT_HOME: home,
       FARMSLOT_RUNS_DIR: runsDir,
       FARMSLOT_RETRO_DIGEST_DIR: digestDir,
       FARMSLOT_GATEWAY: gatewayUrl,
+      FARMSLOT_GATEWAY_PROFILE: 'proof',
     };
     const dry = await exec(
       'python3',
