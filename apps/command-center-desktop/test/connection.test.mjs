@@ -102,4 +102,105 @@ test('desktop connection settings route password sign-in through Command Center 
   const script = await readFile(join(settingsDir, 'settings.js'), 'utf8');
   assert.doesNotMatch(html, /value="password"/);
   assert.doesNotMatch(script, /connection\.password/);
+  // Command Center sign-in ("none") must be the default option on fresh launches.
+  const selectMatch = html.match(/<select id="auth-mode"[^>]*>([\s\S]*?)<\/select>/u);
+  assert.ok(selectMatch, 'expected #auth-mode select');
+  const optionValues = [...selectMatch[1].matchAll(/<option value="([^"]+)"/gu)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(optionValues, ['none', 'token']);
+  assert.match(selectMatch[1], /<option value="none" selected>/u);
+
+  const runSettings = async (savedConnection) => {
+    const saved = [];
+    let openedUi = 0;
+    const makeEl = (initial = {}) => {
+      const listeners = new Map();
+      return {
+        value: '',
+        checked: false,
+        hidden: false,
+        required: false,
+        disabled: false,
+        textContent: '',
+        ...initial,
+        addEventListener: (type, fn) => listeners.set(type, fn),
+        querySelector: (sel) => (sel === 'button' ? submitButton : null),
+        querySelectorAll: () => [],
+        dispatch: (type, event = {}) => listeners.get(type)?.(event),
+      };
+    };
+    const submitButton = makeEl();
+    const elements = {
+      '#connection-form': makeEl(),
+      '#gateway-url': makeEl({ value: 'ws://127.0.0.1:7777/ws' }),
+      '#auth-mode': makeEl({ value: optionValues[0] }),
+      '#secret': makeEl({ hidden: true }),
+      '#secret-label': makeEl({ hidden: true }),
+      '#error': makeEl(),
+      '#remember-me': makeEl({ checked: true }),
+      '#cancel': makeEl({ hidden: true }),
+      '#desktop-form': makeEl(),
+      '#shortcut': makeEl(),
+      '#shortcut-status': makeEl(),
+      '#development-form': makeEl({ hidden: true }),
+      '#development-enabled': makeEl(),
+      '#development-url': makeEl(),
+      '#development-status': makeEl(),
+      '#development-recovery': makeEl({ hidden: true }),
+      '#development-retry': makeEl(),
+      '#development-bundled': makeEl(),
+    };
+    const doc = {
+      title: '',
+      querySelector: (selector) => elements[selector] ?? makeEl(),
+    };
+    const win = {
+      farmslotDesktop: {
+        loadConnection: async () => savedConnection,
+        saveConnection: async (conn) => {
+          saved.push(conn);
+        },
+        openUi: async () => {
+          openedUi += 1;
+        },
+        loadPreferences: async () => ({
+          profile: 'Farmslot',
+          shortcut: '',
+          shortcutError: '',
+          supportsDevelopment: false,
+          development: { enabled: false, url: 'http://127.0.0.1:5173' },
+        }),
+        saveShortcut: async () => {},
+        saveDevelopment: async () => {},
+      },
+    };
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+    await new AsyncFunction('window', 'document', 'location', script)(win, doc, { search: '' });
+    return { elements, saved, getOpenedUi: () => openedUi };
+  };
+
+  // Fresh first launch (no saved connection): defaults to Command Center sign-in, no token needed.
+  const fresh = await runSettings(null);
+  assert.equal(fresh.elements['#auth-mode'].value, 'none');
+  assert.equal(fresh.elements['#secret'].hidden, true);
+  assert.equal(fresh.elements['#secret'].required, false);
+  assert.equal(fresh.elements['#secret-label'].hidden, true);
+  await fresh.elements['#connection-form'].dispatch('submit', { preventDefault: () => {} });
+  assert.deepEqual(fresh.saved, [
+    { url: 'ws://127.0.0.1:7777/ws', rememberMe: true, pending: true },
+  ]);
+  assert.equal(fresh.getOpenedUi(), 1);
+
+  // Saved connection with a service token still selects Service token and populates the secret.
+  const withToken = await runSettings({
+    url: 'wss://farm.example/ws',
+    token: 'fs_service_token',
+    rememberMe: true,
+  });
+  assert.equal(withToken.elements['#auth-mode'].value, 'token');
+  assert.equal(withToken.elements['#secret'].hidden, false);
+  assert.equal(withToken.elements['#secret'].required, true);
+  assert.equal(withToken.elements['#secret'].value, 'fs_service_token');
+  assert.equal(withToken.elements['#cancel'].hidden, false);
 });

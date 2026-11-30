@@ -1183,6 +1183,31 @@ export async function runInVerifiedDocumentSession(connectFn, tab, expected, wor
             code: 'KeyA',
             windowsVirtualKeyCode: 65,
           });
+          // Revalidate the document and verify the target input still owns focus right before
+          // typing, so navigation or context destruction during selectAll never receives a secret.
+          await assertDocumentUnchanged();
+          const stillFocused = await evalInSession(`
+            ${resolveControl}
+            if (
+              !(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) ||
+              control.readOnly
+            ) {
+              throw new Error('Expected an editable text control');
+            }
+            let active = document.activeElement;
+            while (active?.shadowRoot?.activeElement) {
+              active = active.shadowRoot.activeElement;
+            }
+            return active === control;
+          `);
+          if (!stillFocused) {
+            throw new Error('Input control lost focus before credential entry; refusing to type.');
+          }
+          if (invalidatedReason) {
+            throw new Error(
+              `Pinned tab document became invalid before credential entry (${invalidatedReason}).`,
+            );
+          }
           await call('Input.insertText', { text: value });
         }
         await sleep(100);

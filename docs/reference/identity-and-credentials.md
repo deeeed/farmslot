@@ -41,8 +41,13 @@ so Tailscale counts only with `wss://`:
 | Connection                                                                                                                                 | Protection                                    |
 | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
 | `wss://` on a LAN or Tailscale address (`farmslot certs setup`, `tailscale serve`, or a TLS proxy with trusted `X-Forwarded-Proto: https`) | TLS                                           |
-| `ws://localhost`                                                                                                                           | Never leaves the machine                      |
+| `ws://localhost` (when `FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS` is not `1`)                                                                  | Never leaves the machine                      |
 | `ws://` to any other address, Tailscale included                                                                                           | None: use `wss://`, a pairing code or a token |
+
+When `FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1` is enabled for a reverse proxy, the gateway requires a
+verified `X-Forwarded-Proto: https` (or `wss`) header on password sign-in and refuses direct
+`ws://localhost` password attempts fail-closed. Sign in through the configured `wss://`
+reverse-proxy URL, or use a pairing code or token.
 
 Unauthenticated loopback access remains only for a gateway started directly on
 loopback with an unactivated home (development stacks and tests). `farmslot up`

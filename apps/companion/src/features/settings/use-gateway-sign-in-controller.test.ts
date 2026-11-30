@@ -32,10 +32,15 @@ mock.module('react', {
     },
   },
 });
+const alerts: Array<{ title: string; message?: string }> = [];
 mock.module('react-native', {
   namedExports: {
     Platform: { OS: 'ios' },
-    Alert: { alert: () => undefined },
+    Alert: {
+      alert: (title: string, message?: string) => {
+        alerts.push({ title, message });
+      },
+    },
     AppState: {
       currentState: 'active',
       addEventListener: () => ({ remove: () => undefined }),
@@ -220,4 +225,153 @@ test('switching active profiles resets the username input and its visibility fla
   });
   assert.equal(controller.authUsername, '');
   assert.equal(controller.authUsernameShown, false);
+});
+
+test('add-profile sign-in draft is bound to its target URL and cleared on URL edit, profile switch, or pairing import', async () => {
+  stateValues.length = 0;
+  refs.length = 0;
+  effects.length = 0;
+  prevDeps.length = 0;
+  cleanups.length = 0;
+  alerts.length = 0;
+
+  // Direct URL-binding guard refuses sending a secret typed for gateway A to gateway B.
+  assert.throws(
+    () =>
+      controllerModule.scopedSignInInputFor(
+        'add-profile',
+        {
+          activeProfile: { secret: '', username: '' },
+          addProfile: {
+            secret: 'secret for gateway a',
+            username: 'alice',
+            targetUrl: 'wss://a.example/ws',
+          },
+        },
+        'wss://b.example/ws',
+      ),
+    /Gateway URL changed/,
+  );
+
+  const setAuthMode = () => undefined;
+  const profileA = {
+    id: 'gateway-a',
+    name: 'Gateway A',
+    url: 'wss://a.example/ws',
+    kind: 'remote' as const,
+    authMode: 'token' as const,
+  };
+  const profileB = {
+    id: 'gateway-b',
+    name: 'Gateway B',
+    url: 'wss://b.example/ws',
+    kind: 'remote' as const,
+    authMode: 'token' as const,
+  };
+
+  let controller = renderController({
+    activeProfile: profileA,
+    profileName: 'Gateway A',
+    urlInput: 'wss://a.example/ws',
+    profileKind: 'remote',
+    authMode: 'token',
+    setAuthMode,
+  });
+  controller.setAddProfileAuthSecret('owner password for gateway a');
+  controller.setAddProfileAuthUsername('owner-a');
+  controller.setAddProfileAuthUsernameShown(true);
+  controller = renderController({
+    activeProfile: profileA,
+    profileName: 'Gateway A',
+    urlInput: 'wss://a.example/ws',
+    profileKind: 'remote',
+    authMode: 'token',
+    setAuthMode,
+  });
+  assert.equal(controller.addProfileAuthSecret, 'owner password for gateway a');
+  assert.equal(controller.addProfileAuthUsername, 'owner-a');
+  assert.equal(controller.addProfileAuthUsernameShown, true);
+
+  // Even before effects flush, submitting after urlInput changed to gateway B refuses to send A's secret.
+  stateIndex = 0;
+  refIndex = 0;
+  effectIndex = 0;
+  const preEffectController = controllerModule.useGatewaySignInController({
+    activeProfile: profileA,
+    profileName: 'Gateway B',
+    urlInput: 'wss://b.example/ws',
+    profileKind: 'remote',
+    authMode: 'token',
+    setAuthMode,
+  });
+  await preEffectController.handleAddProfile();
+  assert.ok(
+    alerts.some(
+      (entry) => entry.title === 'Sign-in failed' && entry.message?.includes('Gateway URL changed'),
+    ),
+  );
+
+  // Re-enter secret for gateway A, then switch saved profile to gateway B: draft clears.
+  controller = renderController({
+    activeProfile: profileA,
+    profileName: 'Gateway A',
+    urlInput: 'wss://a.example/ws',
+    profileKind: 'remote',
+    authMode: 'token',
+    setAuthMode,
+  });
+  controller.setAddProfileAuthSecret('owner password for gateway a');
+  controller.setAddProfileAuthUsername('owner-a');
+  controller.setAddProfileAuthUsernameShown(true);
+  renderController({
+    activeProfile: profileB,
+    profileName: 'Gateway B',
+    urlInput: 'wss://b.example/ws',
+    profileKind: 'remote',
+    authMode: 'token',
+    setAuthMode,
+  });
+  controller = renderController({
+    activeProfile: profileB,
+    profileName: 'Gateway B',
+    urlInput: 'wss://b.example/ws',
+    profileKind: 'remote',
+    authMode: 'token',
+    setAuthMode,
+  });
+  assert.equal(controller.addProfileAuthSecret, '');
+  assert.equal(controller.addProfileAuthUsername, '');
+  assert.equal(controller.addProfileAuthUsernameShown, false);
+
+  // Importing a pairing link clears the draft via both URL update and onPaired callback.
+  controller.setAddProfileAuthSecret('typed before pairing import');
+  controller.setAddProfileAuthUsername('owner-b');
+  controller.setAddProfileAuthUsernameShown(true);
+  controller = renderController({
+    activeProfile: profileB,
+    profileName: 'Gateway B',
+    urlInput: 'wss://b.example/ws',
+    profileKind: 'remote',
+    authMode: 'token',
+    setAuthMode,
+  });
+  controller.clearAddProfileDraft();
+  controller = renderController({
+    activeProfile: profileB,
+    profileName: 'Gateway B',
+    urlInput: 'wss://b.example/ws',
+    profileKind: 'remote',
+    authMode: 'token',
+    setAuthMode,
+  });
+  assert.equal(controller.addProfileAuthSecret, '');
+  assert.equal(controller.addProfileAuthUsername, '');
+  assert.equal(controller.addProfileAuthUsernameShown, false);
+
+  // Verify Settings wires onPaired to clearAddProfileDraft.
+  const settingsSource = readFileSync(
+    new URL('../../app/(tabs)/settings.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(settingsSource, /onPaired:\s*clearAddProfileDraft/);
 });

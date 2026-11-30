@@ -379,6 +379,9 @@ test('cdp runInVerifiedDocumentSession binds verification, entry, and submit to 
             if (params.expression.includes('control.value ===')) {
               return { result: { value: true } };
             }
+            if (params.expression.includes('active === control')) {
+              return { result: { value: true } };
+            }
             return { result: { value: -1 } };
           }
           if (method === 'Input.insertText') insertedTexts.push(params.text);
@@ -410,6 +413,15 @@ test('cdp runInVerifiedDocumentSession binds verification, entry, and submit to 
       runInVerifiedDocumentSession(
         async (_wsUrl, onEvent) => ({
           call: async (method, params = {}) => {
+            if (method === 'Runtime.enable') {
+              onEvent({
+                method: 'Runtime.executionContextCreated',
+                params: {
+                  context: { id: 1, auxData: { isDefault: true, frameId: 'frame-main' } },
+                },
+              });
+              return {};
+            }
             if (method === 'Page.getFrameTree') {
               return { frameTree: { frame: { id: 'frame-main', url: tab.url } } };
             }
@@ -473,8 +485,17 @@ test('cdp runInVerifiedDocumentSession binds verification, entry, and submit to 
   await assert.rejects(
     () =>
       runInVerifiedDocumentSession(
-        async () => ({
+        async (_wsUrl, onEvent) => ({
           call: async (method, params = {}) => {
+            if (method === 'Runtime.enable') {
+              onEvent({
+                method: 'Runtime.executionContextCreated',
+                params: {
+                  context: { id: 1, auxData: { isDefault: true, frameId: 'frame-main' } },
+                },
+              });
+              return {};
+            }
             if (method === 'Page.getFrameTree') {
               return { frameTree: { frame: { id: 'frame-main', url: tab.url } } };
             }
@@ -554,8 +575,17 @@ test('cdp runInVerifiedDocumentSession binds verification, entry, and submit to 
   await assert.rejects(
     () =>
       runInVerifiedDocumentSession(
-        async () => ({
+        async (_wsUrl, onEvent) => ({
           call: async (method, params = {}) => {
+            if (method === 'Runtime.enable') {
+              onEvent({
+                method: 'Runtime.executionContextCreated',
+                params: {
+                  context: { id: 1, auxData: { isDefault: true, frameId: 'frame-main' } },
+                },
+              });
+              return {};
+            }
             if (method === 'Page.getFrameTree') {
               return { frameTree: { frame: { id: 'frame-main', url: tab.url } } };
             }
@@ -588,6 +618,142 @@ test('cdp runInVerifiedDocumentSession binds verification, entry, and submit to 
     /Refusing to type a password into insecure browser context/,
   );
   assert.deepEqual(insecureInserted, []);
+
+  // 5. Navigation or context destruction during selectAll key events aborts BEFORE Input.insertText.
+  const selectAllInserted = [];
+  await assert.rejects(
+    () =>
+      runInVerifiedDocumentSession(
+        async (_wsUrl, onEvent) => ({
+          call: async (method, params = {}) => {
+            if (method === 'Runtime.enable') {
+              onEvent({
+                method: 'Runtime.executionContextCreated',
+                params: {
+                  context: { id: 1, auxData: { isDefault: true, frameId: 'frame-main' } },
+                },
+              });
+              return {};
+            }
+            if (method === 'Page.getFrameTree') {
+              return { frameTree: { frame: { id: 'frame-main', url: tab.url } } };
+            }
+            if (method === 'Runtime.evaluate') {
+              if (params.expression.includes('hasFarmApp')) {
+                return {
+                  result: {
+                    value: {
+                      pageOrigin: 'http://localhost:5174',
+                      isDesktop: false,
+                      hasFarmApp: true,
+                      hasConnectionForm: false,
+                      sessionId: null,
+                      gatewayUrl: 'ws://127.0.0.1:7777/ws',
+                    },
+                  },
+                };
+              }
+              if (params.expression.includes('tokenMatches')) {
+                return {
+                  result: {
+                    value: {
+                      tokenMatches: true,
+                      pageOrigin: 'http://localhost:5174',
+                      gatewayUrl: 'ws://127.0.0.1:7777/ws',
+                    },
+                  },
+                };
+              }
+              if (params.expression.includes('active === control')) {
+                return { result: { value: true } };
+              }
+              return { result: { value: -1 } };
+            }
+            if (method === 'Input.dispatchKeyEvent' && params.type === 'keyUp') {
+              onEvent({
+                method: 'Runtime.executionContextDestroyed',
+                params: { executionContextId: 1 },
+              });
+            }
+            if (method === 'Input.insertText') selectAllInserted.push(params.text);
+            return {};
+          },
+          close: () => {},
+        }),
+        tab,
+        expected,
+        async (session) => {
+          await session.fillControl('.auth-secret', 'never-typed-after-select-all');
+        },
+      ),
+    /execution context was destroyed/i,
+  );
+  assert.deepEqual(selectAllInserted, []);
+
+  // 6. Losing focus on the target input before Input.insertText aborts BEFORE sending the secret.
+  const unfocusedInserted = [];
+  await assert.rejects(
+    () =>
+      runInVerifiedDocumentSession(
+        async (_wsUrl, onEvent) => ({
+          call: async (method, params = {}) => {
+            if (method === 'Runtime.enable') {
+              onEvent({
+                method: 'Runtime.executionContextCreated',
+                params: {
+                  context: { id: 1, auxData: { isDefault: true, frameId: 'frame-main' } },
+                },
+              });
+              return {};
+            }
+            if (method === 'Page.getFrameTree') {
+              return { frameTree: { frame: { id: 'frame-main', url: tab.url } } };
+            }
+            if (method === 'Runtime.evaluate') {
+              if (params.expression.includes('hasFarmApp')) {
+                return {
+                  result: {
+                    value: {
+                      pageOrigin: 'http://localhost:5174',
+                      isDesktop: false,
+                      hasFarmApp: true,
+                      hasConnectionForm: false,
+                      sessionId: null,
+                      gatewayUrl: 'ws://127.0.0.1:7777/ws',
+                    },
+                  },
+                };
+              }
+              if (params.expression.includes('tokenMatches')) {
+                return {
+                  result: {
+                    value: {
+                      tokenMatches: true,
+                      pageOrigin: 'http://localhost:5174',
+                      gatewayUrl: 'ws://127.0.0.1:7777/ws',
+                    },
+                  },
+                };
+              }
+              if (params.expression.includes('active === control')) {
+                return { result: { value: false } };
+              }
+              return { result: { value: -1 } };
+            }
+            if (method === 'Input.insertText') unfocusedInserted.push(params.text);
+            return {};
+          },
+          close: () => {},
+        }),
+        tab,
+        expected,
+        async (session) => {
+          await session.fillControl('.auth-secret', 'never-typed-unfocused');
+        },
+      ),
+    /lost focus before credential entry/i,
+  );
+  assert.deepEqual(unfocusedInserted, []);
 });
 
 test('cdp login parses --username with --password-stdin and --password-file while refusing raw argv passwords', () => {

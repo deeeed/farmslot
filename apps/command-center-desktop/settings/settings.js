@@ -27,6 +27,9 @@ try {
     secret.value = connection.token ?? '';
     document.querySelector('#cancel').hidden = false;
     updateAuth();
+  } else {
+    auth.value = 'none';
+    updateAuth();
   }
 } catch (cause) {
   error.textContent = `Could not read the saved connection. Enter it again to replace it. ${cause.message}`;

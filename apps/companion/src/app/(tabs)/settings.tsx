@@ -148,6 +148,7 @@ function SettingsScreen() {
     setAddProfileAuthUsername,
     addProfileAuthUsernameShown,
     setAddProfileAuthUsernameShown,
+    clearAddProfileDraft,
     signingIn,
     handleAddProfile,
     handleSaveAuth,
@@ -200,6 +201,7 @@ function SettingsScreen() {
     setRecentImportedProfiles,
     setUrlInput,
     setAdvancedGatewaySetupOpen,
+    onPaired: clearAddProfileDraft,
   });
   const configuredVoiceModelId = getConfiguredSherpaAsrModelId();
   const voiceModelSelectionLocked = Boolean(configuredVoiceModelId);

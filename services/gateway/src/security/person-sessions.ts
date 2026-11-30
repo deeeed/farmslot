@@ -7,13 +7,17 @@ import {
   Methods,
   parsePersonDeviceDescription,
   PASSWORD_TRANSPORT_INSECURE,
-  passwordTransportMessage,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import { pairingExchangePersonSession } from '../fleet/pairing.js';
 
-import { authRateLimitApplies, type GatewayAuthRuntime, type GatewayAuthSession } from './auth.js';
+import {
+  authRateLimitApplies,
+  type GatewayAuthRuntime,
+  type GatewayAuthSession,
+  passwordTransportRefusalMessage,
+} from './auth.js';
 
 const DEFAULT_MAX_CONCURRENT_PASSWORD_VERIFICATIONS = 2;
 const activePasswordVerifications = new WeakMap<GatewayAuthRuntime, number>();
@@ -85,7 +89,10 @@ export async function routePersonSessionMethod(
         if (!device || proofs.length !== 1 || ('principalId' in value && !('password' in value)))
           throw invalid();
         if ('password' in value && !passwordTransportProtected)
-          throw new GatewayMethodError(PASSWORD_TRANSPORT_INSECURE, passwordTransportMessage());
+          throw new GatewayMethodError(
+            PASSWORD_TRANSPORT_INSECURE,
+            passwordTransportRefusalMessage(runtime.store.env),
+          );
         if ('password' in value) {
           // Reject before taking a global scrypt slot when no password is configured on this gateway.
           if (!gatewaySignInMethods(runtime.store.snapshot()).passwordEnabled) {

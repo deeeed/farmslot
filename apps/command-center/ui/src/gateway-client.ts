@@ -106,6 +106,7 @@ interface BrowserGatewayConnection {
   source: 'configured' | 'hosted' | 'stored' | 'implicit';
   explicit?: boolean;
   explicitPassword?: boolean;
+  stripConnectFragment?: boolean;
   code?: string;
 }
 
@@ -205,6 +206,11 @@ function resolveBrowserGatewayConnection(): BrowserGatewayConnection {
   const env = (import.meta as ImportMetaWithEnv).env ?? {};
   const storedAuth = readStoredGatewayAuth();
   const hosted = parseHostedGatewayConnection(location.hash);
+  const rawHash = location.hash.slice(1);
+  const hashSplit = rawHash.indexOf('?');
+  const hasConnectFragment = new URLSearchParams(
+    hashSplit < 0 ? rawHash : rawHash.slice(hashSplit + 1),
+  ).has('connect');
   const signedOut = localStorage.getItem(GATEWAY_SIGNED_OUT_STORAGE_KEY) === 'true';
   // Keep hosted-link credential provenance strictly separate from legacy browser storage,
   // and never accept person passwords from hosted connect links (prompt on the selected gateway).
@@ -245,6 +251,7 @@ function resolveBrowserGatewayConnection(): BrowserGatewayConnection {
     source,
     explicit: hasHostedCredential,
     explicitPassword: false,
+    stripConnectFragment: hasConnectFragment,
     code: hosted.code,
     auth: {
       ...(token ? { token } : {}),
@@ -412,7 +419,13 @@ export class GatewayClient {
   });
   private stopRecoveryEvents?: () => void;
   get recoveryEnabled(): boolean {
-    return !this.disposed && !this.authBlocked && !this.insecureBlocked && Boolean(this.url);
+    return (
+      !this.disposed &&
+      !this.authBlocked &&
+      !this.insecureBlocked &&
+      this.activeExplicitSignInTargetUrl === null &&
+      Boolean(this.url)
+    );
   }
   wake(): void {
     this.recovery.wake();
@@ -431,6 +444,11 @@ export class GatewayClient {
   private pairingCode?: string;
   /** A typed password or code, bound to the URL it was submitted for, held in memory for one exchange and never stored. */
   private pendingSignIn?: { reading: PersonSignInSecret; targetUrl: string };
+  /**
+   * Locks failover and automatic reconnect to the explicit sign-in target URL after the one-use
+   * secret is consumed, until verification commits or the attempt (including grant cleanup) settles.
+   */
+  private activeExplicitSignInTargetUrl: string | null = null;
   private signInHint: GatewaySignInMethods | null = null;
   private authBlocked = false;
   private lastAuthPresentedProof = false;
@@ -612,13 +630,15 @@ export class GatewayClient {
       visibilityTarget.removeEventListener('visibilitychange', visible);
       if (network instanceof EventTarget) network.removeEventListener('change', wake);
     };
-    if (resolved.explicit && typeof history !== 'undefined') {
+    if ((resolved.explicit || resolved.stripConnectFragment) && typeof history !== 'undefined') {
       const raw = location.hash.slice(1);
       const split = raw.indexOf('?');
       const route = split < 0 ? '' : raw.slice(0, split);
       const query = new URLSearchParams(split < 0 ? raw : raw.slice(split + 1));
-      query.delete('connect');
-      navigateHash(`#${route}${query.size ? `?${query}` : ''}`, 'replace');
+      if (query.has('connect')) {
+        query.delete('connect');
+        navigateHash(`#${route}${query.size ? `?${query}` : ''}`, 'replace');
+      }
     }
     setGatewayMemoryAuth({}, this.url);
     syncBrowserHttpAuthCookie({}, this.url);
@@ -717,6 +737,7 @@ export class GatewayClient {
     this.explicitSignIn = true;
     this.pairingCode = undefined;
     this.pendingSignIn = undefined;
+    this.activeExplicitSignInTargetUrl = null;
     this.lastAuthPresentedProof = false;
     localStorage.removeItem(GATEWAY_SIGNED_OUT_STORAGE_KEY);
     this.authBlocked = false;
@@ -749,6 +770,7 @@ export class GatewayClient {
         this.person.stopRefresh();
         this.auth = {};
         this.pendingSignIn = undefined;
+        this.activeExplicitSignInTargetUrl = null;
         this.pairingCode = undefined;
         this.lastAuthPresentedProof = false;
         this.credentialRevision += 1;
@@ -841,6 +863,7 @@ export class GatewayClient {
                   err.code !== 'TIMEOUT' &&
                   err.code !== 'INTERNAL_ERROR')));
           if (!refused) {
+            this.activeExplicitSignInTargetUrl = null;
             this.rejectAllPending(`Gateway authentication did not complete: ${authError.message}`);
             this.teardownSocket();
             this.setState('disconnected');
@@ -848,6 +871,7 @@ export class GatewayClient {
             return;
           }
           this.pendingSignIn = undefined;
+          this.activeExplicitSignInTargetUrl = null;
           this.pairingCode = undefined;
           this.authBlocked = true;
           this.recovery.reset();
@@ -879,6 +903,12 @@ export class GatewayClient {
         this.rejectAllPending('Connection closed');
         if (this.authBlocked) {
           this.setState('auth_required', this.resourceReason);
+          return;
+        }
+        // Keep failover and automatic reconnect paused while an explicit sign-in exchange
+        // (including async grant cleanup) is still settling on the target gateway.
+        if (this.activeExplicitSignInTargetUrl !== null) {
+          this.setState('disconnected');
           return;
         }
         this.setState('disconnected');
@@ -963,9 +993,12 @@ export class GatewayClient {
     // Check explicit pending submission target BEFORE restoring any saved session on this endpoint:
     // if failover moved to a fallback candidate that happens to hold a saved session for another
     // account/gateway, fail the explicit sign-in rather than silently connecting to that fallback.
-    if (this.pendingSignIn && this.url !== this.pendingSignIn.targetUrl) {
+    const expectedSignInTargetUrl =
+      this.pendingSignIn?.targetUrl ?? this.activeExplicitSignInTargetUrl;
+    if (expectedSignInTargetUrl && this.url !== expectedSignInTargetUrl) {
       this.lastAuthPresentedProof = true;
       this.pendingSignIn = undefined;
+      this.activeExplicitSignInTargetUrl = null;
       throw new GatewayRequestError(
         'Gateway endpoint changed during sign-in. Submit your credentials again.',
         'AUTH_REQUIRED',
@@ -996,9 +1029,11 @@ export class GatewayClient {
     if (this.pendingSignIn) {
       this.lastAuthPresentedProof = true;
       // Consume immediately before sending so a mid-exchange disconnect or timeout never replays
-      // the typed password or one-time pairing code automatically on reconnect.
+      // the typed password or one-time pairing code automatically on reconnect, while keeping
+      // failover locked to targetUrl until verification commits or cleanup settles.
       const { reading, targetUrl } = this.pendingSignIn;
       this.pendingSignIn = undefined;
+      this.activeExplicitSignInTargetUrl = targetUrl;
       if (this.url !== targetUrl) {
         throw new GatewayRequestError(
           'Gateway endpoint changed during sign-in. Submit your credentials again.',
@@ -1117,6 +1152,7 @@ export class GatewayClient {
     this.epoch += 1;
     this.lastAuthError = null;
     this.lastAuthPresentedProof = false;
+    this.activeExplicitSignInTargetUrl = null;
     this.authBlocked = false;
     if (this.source === 'implicit' && (this.auth.token || this.auth.password)) {
       // A verified sign-in selects this endpoint even if discovery defaults change later.
@@ -1138,6 +1174,7 @@ export class GatewayClient {
   disconnect(): void {
     this.disposed = true;
     this.pendingSignIn = undefined;
+    this.activeExplicitSignInTargetUrl = null;
     this.pairingCode = undefined;
     this.recovery.dispose();
     this.stopRecoveryEvents?.();
@@ -1400,7 +1437,7 @@ export class GatewayClient {
   }
 
   private advanceGatewayCandidate(): void {
-    if (this.urls.length <= 1) return;
+    if (this.urls.length <= 1 || this.activeExplicitSignInTargetUrl !== null) return;
     const previousUrl = this.url;
     this.urlIndex = (this.urlIndex + 1) % this.urls.length;
     this.url = this.urls[this.urlIndex];

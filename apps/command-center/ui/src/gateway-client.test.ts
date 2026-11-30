@@ -2145,12 +2145,28 @@ test('hosted connect links ignore password fields and never send link passwords 
   globalThis.location.hash = hash;
   fake.holdAuth = true;
 
+  const replacedUrls: string[] = [];
+  globalThis.history.replaceState = (
+    _state: unknown,
+    _title: string,
+    url?: string | URL | null,
+  ) => {
+    if (url !== undefined && url !== null) replacedUrls.push(String(url));
+  };
   const { GatewayClient, gateway } = await import('./gateway-client.js');
   const client = new GatewayClient();
   t.after(() => {
     client.disconnect();
     gateway.disconnect();
   });
+  assert.ok(
+    replacedUrls.includes('#doctor'),
+    `legacy connect link containing an ignored password must still be stripped from location.hash (got ${JSON.stringify(replacedUrls)})`,
+  );
+  assert.equal(
+    replacedUrls.some((entry) => entry.includes('connect=')),
+    false,
+  );
   const authRequired = new Promise<void>((resolve) =>
     client.onConnectionChange((state) => {
       if (state === 'auth_required') resolve();
@@ -2174,4 +2190,132 @@ test('hosted connect links ignore password fields and never send link passwords 
   for (const req of fake.requests) {
     assert.equal((req.params as { password?: string } | undefined)?.password, undefined);
   }
+});
+
+test('explicit password sign-in keeps failover blocked across mid-exchange drop and slow grant cleanup', async (t) => {
+  const primaryUrl = 'wss://primary.example/ws';
+  const fallbackUrl = 'wss://fallback.example/ws';
+  const fallbackSessionId = '8'.repeat(32);
+  const issuedSessionId = '9'.repeat(32);
+  const fake = installFakeGateway(t, 'owner');
+  const now = Date.now();
+  const grantPayload = {
+    accessToken: `fsa_${issuedSessionId}_${'a'.repeat(43)}`,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+    refreshToken: `fsr_${issuedSessionId}_${'r'.repeat(43)}`,
+    session: {
+      id: issuedSessionId,
+      principalId: 'owner',
+      principalGeneration: 0,
+      deviceName: 'Command Center browser',
+      deviceKind: 'command-center',
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+    },
+  };
+
+  // Seed a saved person device session on the fallback gateway.
+  fake.store.set(
+    `farmslot.gateway.person-session:${JSON.stringify([fallbackUrl])}`,
+    JSON.stringify({
+      refreshToken: `fsr_${fallbackSessionId}_${'r'.repeat(43)}`,
+      session: {
+        id: fallbackSessionId,
+        principalId: 'fallback-user',
+        principalGeneration: 0,
+        deviceName: 'Fallback Browser',
+        deviceKind: 'command-center',
+        createdAt: new Date(now).toISOString(),
+        lastRefreshedAt: new Date(now).toISOString(),
+        refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+        revokedAt: null,
+      },
+    }),
+  );
+  fake.store.set('farmslot.gateway.url', primaryUrl);
+  fake.store.set('farmslot.gateway.candidates', JSON.stringify([primaryUrl, fallbackUrl]));
+  fake.store.set('farmslot.gateway.source', 'stored');
+
+  // Hold auth.connect on primary so we can drop the socket after exchange issues a grant,
+  // and hold cleanup auth.connect long enough to verify failover stays blocked during slow cleanup.
+  const revoked: string[] = [];
+  fake.holdAuth = true;
+  fake.responseForRequest = (frame) => {
+    if (frame.method === 'auth.session.exchange') return { payload: grantPayload };
+    if (frame.method === 'auth.session.revoke') {
+      const sid = (frame.params as { sessionId?: string } | undefined)?.sessionId;
+      if (sid) revoked.push(sid);
+      return {
+        payload: { session: { ...grantPayload.session, revokedAt: new Date().toISOString() } },
+      };
+    }
+    return undefined;
+  };
+
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient();
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+
+  const authRequired = new Promise<void>((resolve) =>
+    client.onConnectionChange((state) => {
+      if (state === 'auth_required') resolve();
+    }),
+  );
+
+  await client.signIn('primary owner secret password');
+  client.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  const primarySocket = fake.sockets.find((socket) => socket.url === primaryUrl);
+  assert.ok(primarySocket, 'primary socket should be open');
+  assert.equal(
+    primarySocket.sent.some((frame) => frame.method === 'auth.connect'),
+    true,
+    'auth.connect must be in flight after exchange',
+  );
+
+  // Drop primary mid-verification: revokeUncommittedBrowserGrant opens a cleanup socket to
+  // primaryUrl. Even while cleanup waits, failover must NOT advance to fallbackUrl.
+  fake.restart();
+  await new Promise<void>((resolve) => setTimeout(resolve, 40));
+  assert.equal(client.gatewayUrl, primaryUrl);
+  assert.equal(client.recoveryEnabled, false);
+  assert.equal(
+    fake.sockets.some((socket) => socket.url === fallbackUrl),
+    false,
+    'failover must stay blocked while explicit sign-in grant cleanup is settling',
+  );
+
+  // Complete auth.connect on the revocation cleanup socket so cleanup finishes cleanly.
+  const cleanupSocket = fake.sockets.find(
+    (socket) => socket !== primarySocket && socket.url === primaryUrl,
+  );
+  assert.ok(cleanupSocket, 'uncommitted grant cleanup should connect back to primaryUrl');
+  const cleanupAuth = [...fake.requests].reverse().find((frame) => frame.method === 'auth.connect');
+  assert.ok(cleanupAuth, 'cleanup socket should send auth.connect before revoking');
+  cleanupSocket.response(cleanupAuth.id, {
+    ok: true,
+    authMode: 'token',
+    principal: { id: 'owner', displayName: 'owner', subjectKind: 'person', roles: [] },
+    capabilities: {
+      gatewayPing: true,
+      resourceChanges: true,
+      conditionalFileWrites: false,
+    },
+  });
+
+  await authRequired;
+  assert.deepEqual(revoked, [issuedSessionId]);
+  assert.equal(client.gatewayUrl, primaryUrl);
+  assert.equal(client.connectionState, 'auth_required');
+  assert.equal(
+    fake.sockets.some((socket) => socket.url === fallbackUrl),
+    false,
+    'fallback candidate must never open or restore its saved session after mid-exchange drop',
+  );
 });

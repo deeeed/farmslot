@@ -1090,6 +1090,49 @@ test('a password counts as protected only over TLS, loopback or a trusted https 
   }
 });
 
+test('proxy-header trust refuses direct ws://localhost password exchange with wss:// proxy guidance', async (t) => {
+  const { IncomingMessage } = await import('node:http');
+  const { Socket } = await import('node:net');
+  const { requestProtectsPassword } = await import('./auth.js');
+  const { GatewayMethodError } = await import('../core/method-error.js');
+  const { routePersonSessionMethod } = await import('./person-sessions.js');
+  const home = mkdtempSync(join(tmpdir(), 'person-password-proxy-guidance-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { FARMSLOT_HOME: home, FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS: '1' };
+  const runtime = createGatewayAuthRuntime(env);
+  runtime.writer.createPrincipal(
+    { type: 'person', displayName: 'Owner' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'owner',
+  );
+  runtime.writer.setPersonPassword('owner', 'owner password here');
+
+  const socket = new Socket();
+  Object.defineProperty(socket, 'remoteAddress', { value: '127.0.0.1' });
+  const directLoopback = new IncomingMessage(socket);
+  assert.equal(requestProtectsPassword(directLoopback, env), false);
+
+  await assert.rejects(
+    routePersonSessionMethod(
+      Methods.AUTH_SESSION_EXCHANGE,
+      {
+        password: 'owner password here',
+        deviceName: 'Local CLI',
+        deviceKind: 'cli',
+      },
+      runtime,
+      { authenticated: false },
+      '127.0.0.1',
+      requestProtectsPassword(directLoopback, env),
+    ),
+    (error: unknown) =>
+      error instanceof GatewayMethodError &&
+      error.code === 'AUTH_TRANSPORT_INSECURE' &&
+      error.message.includes('FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1') &&
+      error.message.includes('wss://'),
+  );
+});
+
 test('successful token or refresh auth never resets the password failure budget', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'person-password-budget-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));

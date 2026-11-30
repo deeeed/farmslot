@@ -26,11 +26,20 @@
         />
         <label for="auth-mode">Authentication</label>
         <select id="auth-mode" name="auth">
+          <option value="none" selected>
+            Sign in in Command Center (password, pairing code, or none)
+          </option>
           <option value="token">Service token</option>
-          <option value="none">Sign in in Command Center (password, pairing code, or none)</option>
         </select>
-        <label for="secret" id="secret-label">Service token</label>
-        <input id="secret" name="secret" type="password" autocomplete="off" spellcheck="false" />
+        <label for="secret" id="secret-label" hidden>Service token</label>
+        <input
+          id="secret"
+          name="secret"
+          type="password"
+          autocomplete="off"
+          spellcheck="false"
+          hidden
+        />
         <label class="checkbox"
           ><input id="remember-me" type="checkbox" checked /> Remember me</label
         >

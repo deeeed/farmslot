@@ -7,6 +7,7 @@ import {
   type GatewayAuthClientKind,
   type GatewayAuthConnectParams,
   passwordProtectedHost,
+  passwordTransportMessage,
   type Principal,
 } from '@farmslot/protocol';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
@@ -415,6 +416,18 @@ export function requestProtectsPassword(
   }
   if (hasProxyForwardingHeaders(req)) return false;
   return passwordProtectedHost(req.socket.remoteAddress ?? '');
+}
+
+/**
+ * Actionable password-transport refusal copy. When reverse-proxy header trust is enabled, direct
+ * `ws://localhost` requests fail closed without `X-Forwarded-Proto: https`, so tell the operator
+ * to connect through their configured `wss://` proxy URL (or use a pairing code / token).
+ */
+export function passwordTransportRefusalMessage(env: NodeJS.ProcessEnv = process.env): string {
+  if (shouldTrustProxyHeaders(env)) {
+    return 'Password sign-in through a trusted reverse proxy requires the HTTPS/wss:// proxy URL (with X-Forwarded-Proto: https); direct ws://localhost is refused while FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1. Connect via your wss:// URL, or use a pairing code or token.';
+  }
+  return passwordTransportMessage();
 }
 
 export function resolveRequestIp(
