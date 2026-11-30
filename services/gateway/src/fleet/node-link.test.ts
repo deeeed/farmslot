@@ -171,11 +171,14 @@ async function linkedNode(
     },
   );
   t.after(async () => {
-    await agent.retire();
-    unregisterByWs(gatewaySocket);
-    nodeSocket.terminate();
-    gatewaySocket.terminate();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    try {
+      await agent.retire();
+    } finally {
+      unregisterByWs(gatewaySocket);
+      nodeSocket.terminate();
+      gatewaySocket.terminate();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
   const calls: Array<{ method: string; params: unknown }> = [];
   let cancelRequestId: string | undefined;
@@ -2493,5 +2496,67 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
     );
   } finally {
     sentShutdownMock.mock.restore();
+  }
+});
+
+test('stream node.link.ack NODE_SHUTTING_DOWN strips admitted: false from command delivery error', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-ack-shutdown-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createNodeLinkCommandId } = await import('./node-link.js');
+  const ackShutdownMachine = 'node-link-ack-shutdown';
+  const ackShutdownNode = await linkedNode(t, root, ackShutdownMachine);
+  const ackShutdownOrigin = ackShutdownNode.agent.handle.bind(ackShutdownNode.agent);
+  const ackShutdownMock = t.mock.method(
+    ackShutdownNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      if (method === 'node.link.ack') {
+        const err = new Error('Node is shutting down') as NodeJS.ErrnoException;
+        err.code = 'NODE_SHUTTING_DOWN';
+        throw err;
+      }
+      return ackShutdownOrigin(method, value);
+    },
+  );
+  try {
+    await assert.rejects(
+      invokeNodeLink(
+        {
+          operation: 'process.run',
+          input: {
+            argv: [process.execPath, '-e', 'process.stdout.write("admitted-output\\n")'],
+            cwd: root,
+            timeoutMs: 15_000,
+            maxOutputBytes: 4096,
+          },
+        },
+        {
+          commandId: createNodeLinkCommandId(60_000),
+          target: { nodeId: ackShutdownMachine, resourceId: 'workspace' },
+          root,
+          authority: {
+            requester: { principalId: 'operator', generation: 1 },
+            executor: ackShutdownNode.principal,
+            grantId: 'ack-shutdown',
+            approvalId: 'ack-shutdown',
+            approval: 'framework',
+          },
+          assertCurrent: () => undefined,
+        },
+      ),
+      (err: unknown) =>
+        err instanceof NodeTransportUnavailableError &&
+        err.admitted !== false &&
+        err.name !== 'NodeRequestNotAcceptedError',
+    );
+    await ackShutdownNode.commandHandled;
+  } finally {
+    ackShutdownMock.mock.restore();
   }
 });

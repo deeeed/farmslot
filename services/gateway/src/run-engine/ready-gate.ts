@@ -62,6 +62,7 @@ import {
   type ReviewFixSignalReader,
   settleFinishedReviewFixContext,
 } from '../review/fix-settlement.js';
+import { reconcileUnconfirmedReviewStops } from '../review/native-review-agent.js';
 import {
   executeReview as executeReviewDefault,
   reReviewMode,
@@ -69,9 +70,7 @@ import {
 } from '../review/orchestrator.js';
 import {
   assertReviewRoundAvailable,
-  reviewContextRoundId,
   reviewNoVerdictCapReason,
-  settleReviewRoundNoVerdict,
 } from '../review/review-round-budget.js';
 import { recordReviewedInputs, reviewedInputsChanged } from '../review/reviewed-inputs.js';
 import {
@@ -286,6 +285,7 @@ async function resumeInterruptedPublicationReviewOnce(
   let result: ReviewResult;
   const resumeFromResult = reviewResultFromInterruptedReview(interrupted);
   try {
+    await reconcileUnconfirmedReviewStops(runId);
     result = await executeReview(runId, slotId, {
       reviewRunner: interrupted.runner ?? null,
       model: interrupted.model ?? null,
@@ -368,6 +368,15 @@ async function resumeVisualRepairOnce(
   const repair = run ? activeVisualRepair(run) : undefined;
   const review = run?.engineState?.publishGate?.reviews?.find(({ id }) => id === repair?.reviewId);
   if (!run || !repair || !review) return null;
+  try {
+    await reconcileUnconfirmedReviewStops(runId);
+  } catch (error) {
+    if (isTerminalReviewArtifactError(error)) throw error;
+    updateVisualRepair(runId, repair.repairId, {
+      reason: `Delivery is recoverable: ${(error as Error).message}`,
+    });
+    return null;
+  }
   const vars = await loadSlotVars(slotId);
   const taskDir = await resolveWorkerTaskDir(vars, run.project, run.taskFile);
   if (!taskDir) {
@@ -538,51 +547,7 @@ export function reconcileReviewLaunchRejectionForCurrentHead(
   return undefined;
 }
 
-/**
- * Reconcile any prior reviewer whose stop was unconfirmed before allowing budget checks
- * or launching a new review. Keeps `stopUnconfirmedAt` durably persisted until BOTH
- * host cancellation and review-round settlement are recorded so a crash between them
- * converges on the next attempt.
- */
-export async function reconcileUnconfirmedReviewStops(runId: string): Promise<void> {
-  const snapshot = getRun(runId);
-  if (!snapshot) return;
-  const unconfirmedStops = (snapshot.agentContexts ?? []).filter(
-    (ctx) =>
-      ctx.role === 'review' &&
-      Boolean(ctx.nativeSession?.stopUnconfirmedAt) &&
-      !ctx.nativeSession?.releasedAt,
-  );
-  if (unconfirmedStops.length === 0) return;
-  const { cancelNativeWorkerContext, clearNativeWorkerStopUnconfirmed } =
-    await import('../runners/native/worker.js');
-  const { markAgentContextStatus } = await import('../agents/contexts.js');
-  for (const ctx of unconfirmedStops) {
-    try {
-      await cancelNativeWorkerContext(runId, ctx, { keepStopUnconfirmedMarker: true });
-    } catch (stopError) {
-      const detail = stopError instanceof Error ? stopError.message : String(stopError);
-      throw new GatewayMethodError(
-        PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.launchRejected,
-        `Cannot start another review while prior reviewer ${ctx.id} stop is unconfirmed: ${detail}`,
-        {
-          userAction:
-            'Restore the node connection and retry once the prior reviewer stop is confirmed.',
-        },
-      );
-    }
-    const roundId = reviewContextRoundId(ctx);
-    if (roundId && getRun(runId)?.reviewRoundSettlements?.[roundId]?.kind === 'pending') {
-      await settleReviewRoundNoVerdict(
-        runId,
-        roundId,
-        'unconfirmed reviewer stop reconciled before publication review launch',
-      );
-    }
-    await markAgentContextStatus(runId, 'review', 'failed', { id: ctx.id });
-    await clearNativeWorkerStopUnconfirmed(runId, ctx);
-  }
-}
+export { reconcileUnconfirmedReviewStops };
 
 export async function executePublishGateReviewPlan(
   runId: string,

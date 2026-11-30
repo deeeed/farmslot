@@ -371,6 +371,10 @@ async function invokeUnqueued(
           },
           onSent: () => invocation.onDispatch?.(node),
         });
+        // Prevent unhandled rejections if the other branch of Promise.race settles first
+        // and retireBoundNodeRequest or late cancellation rejects the losing promise.
+        void response.catch(() => undefined);
+        void cancellation.catch(() => undefined);
         receipt = await Promise.race([response, cancellation]);
       } catch (error) {
         const refused =
@@ -456,6 +460,7 @@ async function invokeUnqueued(
     intent.observationReleasePending = true;
   }
   await writeIntent(file, intent);
+  if (receipt.state === 'failed' && receipt.error?.code === 'OUTCOME_UNKNOWN') return receipt;
   if (pending?.deliveryError) throw pending.deliveryError;
   const result = receipt.result;
   if (
@@ -1196,9 +1201,18 @@ function applyNodeLinkStream(socket: WebSocket, value: unknown): boolean {
       );
       return { ok: true } as const;
     } catch (error) {
-      candidate.deliveryError = error;
-      candidate.controller.abort(error);
-      return { ok: false, error } as const;
+      const ackError =
+        error instanceof NodeTransportUnavailableError && error.admitted === false
+          ? new NodeTransportUnavailableError(
+              error.machine,
+              'disconnected',
+              `Stream acknowledgment failed after command admission: ${error.message}`,
+              { cause: error },
+            )
+          : error;
+      candidate.deliveryError = ackError;
+      candidate.controller.abort(ackError);
+      return { ok: false, error: ackError } as const;
     }
   });
   return true;

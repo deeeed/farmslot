@@ -1152,7 +1152,7 @@ test('replaying review after an unconfirmed reviewer stop requires stop confirma
   );
   assert.equal(
     store.getRun(lastRoundRun.id)?.reviewRoundSettlements?.[lastRoundId]?.reason,
-    'unconfirmed reviewer stop reconciled before publication review launch',
+    'unconfirmed reviewer stop reconciled before review launch',
     'resolveDecision must settle the pending round before checking budget',
   );
   assert.notEqual(
@@ -1212,4 +1212,241 @@ test('slotWriteFiles preserves admitted: false on pre-send offline waitForNode r
       err.admitted !== false,
   );
   assert.equal(calls, 2);
+});
+
+test('persisted stopUnconfirmedAt blocks later-step replay, enforces stop confirmation on review replay without step outputs, and gates continuation paths', async () => {
+  const { resumeInterruptedPublicationReview } = await import('./ready-gate.js');
+  const { isRecoverableReviewInfrastructureError } = await import('../review/terminal-result.js');
+  const { copyTaskFilesToSlot } = await import('./task-sync.js');
+  const { reviewContextRoundId } = await import('../review/review-round-budget.js');
+  const taskFile = path.join(root, 'TASK.md');
+
+  // 1. Crash after persisting stopUnconfirmedAt BEFORE writing review step output:
+  //    - Replaying a later step (create-pr) must be rejected.
+  //    - Replaying review while host cancel fails must fail without clearing stopUnconfirmedAt.
+  //    - Replaying review once host cancel succeeds confirms stop, settles pending round, and clears marker.
+  const crashRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-902',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const crashStartedAt = '2026-11-30T10:20:00.000Z';
+  const crashCtx = {
+    id: 'review:crash-unconfirmed',
+    role: 'review' as const,
+    label: 'Review',
+    status: 'failed' as const,
+    runId: crashRun.id,
+    slotId: 'snapshot-slot',
+    runner: 'codex',
+    reviewLoopNumber: 1,
+    reviewId: 'rev-crash-1',
+    startedAt: crashStartedAt,
+    nativeSession: {
+      sessionId: 'sess-crash-unconfirmed',
+      leaseId: 'lease-crash-unconfirmed',
+      commandId: 'cmd-crash-unconfirmed',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      generation: 'gen-crash-1',
+      launchRequestedAt: crashStartedAt,
+      stopUnconfirmedAt: new Date().toISOString(),
+    },
+  };
+  const crashRoundId = reviewContextRoundId(crashCtx)!;
+  const reviewStepIndex = FLOW_STEPS.dev.indexOf(S.REVIEW);
+  store.updateRun(crashRun.id, {
+    status: 'review-failed',
+    slotId: 'snapshot-slot',
+    taskFile,
+    engineState: { generation: 1 },
+    agentContexts: [crashCtx],
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status: index < reviewStepIndex ? 'done' : index === reviewStepIndex ? 'failed' : 'skipped',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+      // Notice: NO outputs.nativeWorkerOperationUncertain = 'stop' (simulating crash before step output write)
+    })),
+  });
+  await admitReviewRound(crashRun.id, crashRoundId);
+  await updateSlotStatus('snapshot-slot', {
+    status: 'busy',
+    phase: 'reviewing',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: crashRun.id,
+  });
+
+  await assert.rejects(
+    runReplayStep({ runId: crashRun.id, stepName: S.COMPLETE }, () => undefined, {
+      startEngine: async () => undefined,
+    }),
+    /reviewer process stop is still unconfirmed/,
+  );
+
+  cancelReviewerCalls = [];
+  cancelReviewerError = new Error('node still offline');
+  await assert.rejects(
+    runReplayStep({ runId: crashRun.id, stepName: S.REVIEW }, () => undefined, {
+      startEngine: async () => undefined,
+    }),
+    /node still offline/,
+  );
+  assert.deepEqual(cancelReviewerCalls, ['native.worker.cancel:lease-crash-unconfirmed']);
+  assert.ok(
+    store.getRun(crashRun.id)?.agentContexts?.find((c) => c.id === crashCtx.id)?.nativeSession
+      ?.stopUnconfirmedAt,
+    'stopUnconfirmedAt must remain set when host cancel fails on replay',
+  );
+
+  cancelReviewerCalls = [];
+  cancelReviewerError = null;
+  await runReplayStep({ runId: crashRun.id, stepName: S.REVIEW }, () => undefined, {
+    startEngine: async () => undefined,
+  });
+  assert.deepEqual(cancelReviewerCalls, ['native.worker.cancel:lease-crash-unconfirmed']);
+  assert.equal(
+    store.getRun(crashRun.id)?.agentContexts?.find((c) => c.id === crashCtx.id)?.nativeSession
+      ?.stopUnconfirmedAt,
+    undefined,
+    'stopUnconfirmedAt must clear after confirmed cancel and round settlement on replay',
+  );
+  assert.notEqual(
+    store.getRun(crashRun.id)?.reviewRoundSettlements?.[crashRoundId]?.kind,
+    'pending',
+  );
+
+  // 2. Gate continuation (resumeInterruptedPublicationReview) cannot bypass unconfirmed stop guard.
+  const contRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-903',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const contStartedAt = '2026-11-30T10:25:00.000Z';
+  const contCtx = {
+    id: 'review:cont-unconfirmed',
+    role: 'review' as const,
+    label: 'Review',
+    status: 'failed' as const,
+    runId: contRun.id,
+    slotId: 'snapshot-slot',
+    runner: 'codex',
+    reviewLoopNumber: 1,
+    reviewId: 'rev-cont-1',
+    startedAt: contStartedAt,
+    nativeSession: {
+      sessionId: 'sess-cont-unconfirmed',
+      leaseId: 'lease-cont-unconfirmed',
+      commandId: 'cmd-cont-unconfirmed',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      generation: 'gen-cont-1',
+      launchRequestedAt: contStartedAt,
+      stopUnconfirmedAt: new Date().toISOString(),
+    },
+  };
+  store.updateRun(contRun.id, {
+    status: 'human-gating',
+    slotId: 'snapshot-slot',
+    taskFile,
+    agentContexts: [
+      contCtx,
+      {
+        id: 'review-fix:cont-1',
+        role: 'review-fix' as const,
+        label: 'Fix',
+        status: 'working' as const,
+        runId: contRun.id,
+        slotId: 'snapshot-slot',
+        startedAt: contStartedAt,
+      },
+    ],
+    engineState: {
+      publishGate: {
+        reviews: [
+          {
+            id: 'rev-cont-1',
+            source: 'human-gate',
+            mode: 'cold',
+            loopNumber: 1,
+            verdict: 'issues',
+            runner: 'codex',
+            model: 'gpt-6.1-sol',
+            effort: 'high',
+            issues: [{ file: 'src/example.ts', description: 'Fix edge case' }],
+            unresolvedCount: 1,
+            retryCount: 0,
+            feedbackSent: false,
+            recoveryContinuationPending: true,
+            completedAt: new Date().toISOString(),
+          },
+        ],
+      },
+    },
+  });
+  let executeReviewInvoked = 0;
+  cancelReviewerCalls = [];
+  cancelReviewerError = new Error('node offline during continuation');
+  const blockedCont = await resumeInterruptedPublicationReview(contRun.id, 'snapshot-slot', {
+    executeReview: async () => {
+      executeReviewInvoked += 1;
+      return { verdict: 'pass', issues: [], retryCount: 1, feedbackSent: true };
+    },
+  });
+  assert.equal(blockedCont, null, 'continuation must stay recoverable when stop cancel fails');
+  assert.equal(
+    executeReviewInvoked,
+    0,
+    'resumeInterruptedPublicationReview must not call executeReview while prior stop is unconfirmed',
+  );
+  assert.deepEqual(cancelReviewerCalls, ['native.worker.cancel:lease-cont-unconfirmed']);
+  assert.ok(
+    store.getRun(contRun.id)?.agentContexts?.find((c) => c.id === contCtx.id)?.nativeSession
+      ?.stopUnconfirmedAt,
+  );
+
+  // 3. copyTaskFilesToSlot preserves typed pre-dispatch refusal cause for review recovery classifier.
+  const taskSyncRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-904',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  store.updateRun(taskSyncRun.id, {
+    slotId: 'snapshot-slot',
+    taskFile: path.join(root, 'missing-task-dir', 'TASK.md'),
+  });
+  await assert.rejects(
+    copyTaskFilesToSlot(taskSyncRun.id, { slotId: 'snapshot-slot' }),
+    (err: unknown) => err instanceof Error && err.cause !== undefined,
+    'copyTaskFilesToSlot must preserve underlying cause on failure',
+  );
+  const wrappedOffline = new Error('[run-engine] task file copy to slot failed: offline', {
+    cause: new NodeTransportUnavailableError(
+      'mini',
+      'not-connected',
+      'Configured node link is offline.',
+      {
+        admitted: false,
+      },
+    ),
+  });
+  assert.equal(
+    isRecoverableReviewInfrastructureError(wrappedOffline),
+    true,
+    'classifier must recognize pre-dispatch offline refusal through copyTaskFilesToSlot cause',
+  );
 });

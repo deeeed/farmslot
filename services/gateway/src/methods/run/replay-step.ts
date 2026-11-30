@@ -1768,11 +1768,24 @@ async function replayRunStep(
     replayStepName,
     Boolean(adoptedTaskSignal),
   );
-  const unconfirmedReviewStopIdx = replaySnapshot.steps.findIndex(
-    (candidate) =>
-      candidate.name === PS.REVIEW && candidate.outputs?.nativeWorkerOperationUncertain === 'stop',
+  const reviewStepIdxForGuard = replaySnapshot.steps.findIndex(
+    (candidate) => candidate.name === PS.REVIEW,
   );
-  if (unconfirmedReviewStopIdx >= 0 && targetIdx > unconfirmedReviewStopIdx) {
+  const hasPersistedUnconfirmedReviewStop = (candidateRun: Run): boolean =>
+    (candidateRun.agentContexts ?? []).some(
+      (ctx) =>
+        ctx.role === 'review' &&
+        Boolean(ctx.nativeSession?.stopUnconfirmedAt) &&
+        !ctx.nativeSession?.releasedAt,
+    );
+  const hasReviewStepUncertainStop =
+    reviewStepIdxForGuard >= 0 &&
+    replaySnapshot.steps[reviewStepIdxForGuard]?.outputs?.nativeWorkerOperationUncertain === 'stop';
+  if (
+    reviewStepIdxForGuard >= 0 &&
+    targetIdx > reviewStepIdxForGuard &&
+    (hasReviewStepUncertainStop || hasPersistedUnconfirmedReviewStop(replaySnapshot))
+  ) {
     throw new Error(
       `Cannot replay ${replayStepName}: reviewer process stop is still unconfirmed; replay ${PS.REVIEW} or earlier to confirm stop first`,
     );
@@ -2106,19 +2119,32 @@ async function replayRunStep(
 
     // Reconcile any unconfirmed reviewer stop BEFORE slot release or fresh-dispatch worker
     // restart so a warm handoff destination lease is cancelled before stored-order cleanup
-    // can touch an older source lease.
+    // can touch an older source lease. Consult BOTH the review step output and the durable
+    // nativeSession.stopUnconfirmedAt marker so a crash before step output write still
+    // requires stop confirmation before replay proceeds.
     const reviewStepIdx = existing.steps.findIndex((candidate) => candidate.name === PS.REVIEW);
-    if (
+    const reviewStepHasUncertainStop =
       reviewStepIdx >= 0 &&
       targetIdx >= 0 &&
       targetIdx <= reviewStepIdx &&
-      existing.steps[reviewStepIdx]?.outputs?.nativeWorkerOperationUncertain === 'stop'
-    ) {
+      existing.steps[reviewStepIdx]?.outputs?.nativeWorkerOperationUncertain === 'stop';
+    const currentRunForReviewStop = getRun(params.runId) ?? existing;
+    const durableUnconfirmedReviewContexts = [
+      ...(currentRunForReviewStop.agentContexts ?? []).filter(
+        (ctx) =>
+          ctx.role === 'review' &&
+          Boolean(ctx.nativeSession?.stopUnconfirmedAt) &&
+          !ctx.nativeSession?.releasedAt,
+      ),
+    ].reverse();
+    if (reviewStepHasUncertainStop || durableUnconfirmedReviewContexts.length > 0) {
       const { cancelNativeWorkerContext, clearNativeWorkerStopUnconfirmed } =
         await import('../../runners/native/worker.js');
       const { reviewContextRoundId, settleReviewRoundNoVerdict } =
         await import('../../review/review-round-budget.js');
-      const reviewStepOutputs = existing.steps[reviewStepIdx]?.outputs;
+      const reviewStepOutputs = reviewStepHasUncertainStop
+        ? existing.steps[reviewStepIdx]?.outputs
+        : undefined;
       const targetContextId =
         typeof reviewStepOutputs?.nativeWorkerOperationUncertainContextId === 'string'
           ? reviewStepOutputs.nativeWorkerOperationUncertainContextId
@@ -2130,20 +2156,31 @@ async function replayRunStep(
       const allReviewContexts = (getRun(params.runId)?.agentContexts ?? []).filter(
         (ctx) => ctx.role === 'review',
       );
-      const reviewContexts = targetContextId
-        ? allReviewContexts.filter(
-            (ctx) =>
-              ctx.id === targetContextId &&
-              (!targetLeaseId || ctx.nativeSession?.leaseId === targetLeaseId),
-          )
-        : // Pre-upgrade holds without a persisted target context: reconcile newest binding first
-          // so a warm handoff destination is cancelled before any older source lease.
-          [...allReviewContexts].reverse();
+      const stepMatchedContexts = reviewStepHasUncertainStop
+        ? targetContextId
+          ? allReviewContexts.filter(
+              (ctx) =>
+                ctx.id === targetContextId &&
+                (!targetLeaseId || ctx.nativeSession?.leaseId === targetLeaseId),
+            )
+          : // Pre-upgrade holds without a persisted target context: reconcile newest binding first
+            // so a warm handoff destination is cancelled before any older source lease.
+            [...allReviewContexts].reverse()
+        : [];
+      const seenContextIds = new Set<string>();
+      const reviewContexts = [...durableUnconfirmedReviewContexts, ...stepMatchedContexts].filter(
+        (ctx) => {
+          if (seenContextIds.has(ctx.id)) return false;
+          seenContextIds.add(ctx.id);
+          return true;
+        },
+      );
       for (const reviewCtx of reviewContexts) {
         if (
           reviewCtx.nativeSession &&
           !reviewCtx.nativeSession.releasedAt &&
-          (!reviewCtx.nativeSession.closedAt ||
+          (reviewCtx.nativeSession.stopUnconfirmedAt ||
+            !reviewCtx.nativeSession.closedAt ||
             reviewCtx.nativeSession.recovery ||
             (reviewCtx.nativeSession.handoffFrom &&
               !reviewCtx.nativeSession.handoffCompletedAt &&

@@ -141,7 +141,10 @@ export async function copyTaskFilesToSlot(
     // present, and silent loss leads to opaque downstream failures (missing
     // review-input artifacts, unresolved fixtures). The caller (task
     // initialization in PREPARE or DISPATCH) propagates this as a step failure.
-    throw new Error(`[run-engine] task file copy to slot failed: ${(err as Error).message}`);
+    throw new Error(
+      `[run-engine] task file copy to slot failed: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
   }
 }
 
