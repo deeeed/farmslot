@@ -162,7 +162,7 @@ it from the frozen selection after approval; refresh through its public RPC.
 
 Also write `{{TASK_DIR}}/artifacts/recipe-coverage.md` (for fix-bug, derive it with `farmslot-agent ac render`). Do **not** author `recipe-quality.json` — the gateway computes recipe quality from your `recipe.json` + coverage.
 
-Validate before done:
+Validate before `mark complete` (for operator-closed no-PR interactive runs, omit `--contract` and `--terminal complete`):
 
 ```bash
 node {{farmslot_dir}}/scripts/quality/check-task-artifact-contract.mjs "{{TASK_DIR}}" --contract "{{TASK_DIR}}/inputs/worker-terminal-contract.json" --terminal complete --require-recipe-coverage-if-recipe
