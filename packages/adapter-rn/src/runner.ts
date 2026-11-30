@@ -421,9 +421,10 @@ function resolveAgentDeviceTransport():
   // Keep the runner-generated session name authoritative so existing Companion proofs
   // looking up `farmslot-<slot>-<pid>` never diverge from the active runner session.
   const session = `farmslot-${slot}-${process.pid}`.replace(/[^a-zA-Z0-9._-]/gu, '-');
-  const stateDir =
+  const stateDir = path.resolve(
     process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
-    path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey);
+      path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey),
+  );
   const transport = createAgentDeviceUiTransport({
     platform,
     device,

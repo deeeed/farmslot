@@ -246,6 +246,50 @@ test('runExpoRecipeDocument exports FARMSLOT_AGENT_DEVICE_SESSION to command nod
         (error: unknown) =>
           error instanceof RecipeTrustError && error.code === 'RECIPE_APPROVAL_MISMATCH',
       );
+
+      // A relative FARMSLOT_AGENT_DEVICE_STATE_DIR must be resolved to an absolute path
+      // once in the runner so command nodes running from projectRoot see the same directory
+      // as the native transport and approval digest.
+      delete process.env.FARMSLOT_RECIPE_APPROVE_PLAN;
+      delete process.env.FARMSLOT_RECIPE_SOURCE_TRUST;
+      delete process.env.FARMSLOT_RECIPE_SOURCE_KIND;
+      const expectedAbsStateDir = path.join(root, 'relative-state-dir');
+      const relativeStateDir = path.relative(process.cwd(), expectedAbsStateDir);
+      const relativeRecipePath = path.join(root, 'relative-state-dir-recipe.json');
+      await writeFile(
+        relativeRecipePath,
+        JSON.stringify({
+          $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+          description: 'Verify relative FARMSLOT_AGENT_DEVICE_STATE_DIR is resolved before export.',
+          workflow: {
+            entry: 'print-state-dir',
+            nodes: {
+              'print-state-dir': {
+                action: 'command',
+                intent: 'Print exported state dir',
+                cmd: 'printf "STATE_DIR=%s:" "$FARMSLOT_AGENT_DEVICE_STATE_DIR"',
+                next: 'check-state-dir',
+              },
+              'check-state-dir': {
+                action: 'assert_output',
+                intent: 'Verify state dir is resolved absolute path',
+                source: 'print-state-dir',
+                contains: `STATE_DIR=${path.resolve(relativeStateDir)}:`,
+                next: 'done',
+              },
+              done: { action: 'end', status: 'pass' },
+            },
+          },
+        }),
+      );
+      process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR = relativeStateDir;
+      const relativeArtifacts = path.join(root, 'artifacts-relative');
+      const relativeResult = await runExpoRecipeDocument(relativeRecipePath, {
+        projectRoot: appRoot,
+        manifestPath,
+        artifactsDir: relativeArtifacts,
+      });
+      assert.equal(relativeResult.status, 'pass');
     } finally {
       if (savedTrustSource === undefined) delete process.env.FARMSLOT_RECIPE_SOURCE_TRUST;
       else process.env.FARMSLOT_RECIPE_SOURCE_TRUST = savedTrustSource;

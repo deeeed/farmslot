@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -26,7 +27,7 @@ import {
   isRecoverableConnectionProofRpcError,
   normalizeGatewayOriginCompat,
   parseBundlePidsFromLaunchctlList,
-  parseConnectedPidsForPortFromLsof,
+  parseSlotMetroTcpSnapshot,
   readMetroJsonListResponse,
   resolveSimulatorUdid,
   resolveSlotMetroOrigin,
@@ -861,7 +862,58 @@ test('evalCdpWebSocket rejects malformed and non-object CDP frames cleanly throu
   }
 });
 
-test('assertOnlyLeasedSimulatorRunningApp scopes isolation to the slot Metro port and enforces the readiness deadline', () => {
+test('evalCdpWebSocket fails fast on permanent HTTP 403 handshake and Runtime.enable errors', async () => {
+  // 1. HTTP 403 WebSocket upgrade rejection must NOT be marked transient.
+  const server = http.createServer((_req, res) => {
+    res.writeHead(403, 'Forbidden');
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const origin = `http://127.0.0.1:${port}`;
+    await assert.rejects(
+      evalCdpWebSocket(`ws://127.0.0.1:${port}/inspector/debug?page=1`, origin, 'return 1;', 2000),
+      (err) => err instanceof Error && !isRecoverableCdpError(err),
+    );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  // 2. Permanent Runtime.enable protocol error must NOT be marked transient.
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise((resolve) => wss.once('listening', resolve));
+  const wsPort = wss.address().port;
+  wss.on('connection', (socket) => {
+    socket.on('message', (buf) => {
+      const msg = JSON.parse(String(buf));
+      if (msg.method === 'Runtime.enable') {
+        socket.send(
+          JSON.stringify({ id: msg.id, error: { code: -32601, message: 'Method not found' } }),
+        );
+      }
+    });
+  });
+  try {
+    const origin = `http://127.0.0.1:${wsPort}`;
+    await assert.rejects(
+      evalCdpWebSocket(
+        `ws://127.0.0.1:${wsPort}/inspector/debug?page=1`,
+        origin,
+        'return 1;',
+        2000,
+      ),
+      (err) =>
+        err instanceof Error &&
+        /Method not found/u.test(err.message) &&
+        !isRecoverableCdpError(err),
+    );
+  } finally {
+    await new Promise((resolve) => wss.close(resolve));
+  }
+});
+
+test('assertOnlyLeasedSimulatorRunningApp binds TCP clients to this slot Metro listener, blocks physical/adb/foreign clients, and enforces the deadline', () => {
   const leased = '11111111-2222-3333-4444-555555555555';
   const foreign = 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
   const bundleId = 'net.siteed.farmslot.development';
@@ -891,77 +943,97 @@ test('assertOnlyLeasedSimulatorRunningApp scopes isolation to the slot Metro por
     ),
     [4242],
   );
-  assert.deepEqual(
-    Array.from(
-      parseConnectedPidsForPortFromLsof(
-        [
-          'p999',
-          'n127.0.0.1:8091->127.0.0.1:52001',
-          'p4242',
-          'n127.0.0.1:52001->127.0.0.1:8091',
-          'p8888',
-          'n127.0.0.1:52002->127.0.0.1:8092',
-        ].join('\n'),
-        '8091',
-      ),
-    ),
-    [4242],
-  );
 
-  // Parallel slots: foreign simulator ALSO runs bundleId, but on its OWN Metro port (8092),
-  // while only the leased simulator (pid 4242) is connected to this slot's Metro port (8091).
+  // Exact 4-tuple pairing: foreign simulator connected to a DIFFERENT host (10.0.0.5:8091)
+  // is NOT counted as connected to our local Metro listener (pid 999), while our leased
+  // simulator (pid 4242) IS matched, and a LAN physical device (192.168.1.50:54321) IS flagged.
+  const snapshot = parseSlotMetroTcpSnapshot(
+    [
+      'p999',
+      'f10',
+      'n*:8091',
+      'TST=LISTEN',
+      'f11',
+      'n127.0.0.1:8091->127.0.0.1:52001',
+      'TST=ESTABLISHED',
+      'f12',
+      'n192.168.1.10:8091->192.168.1.50:54321',
+      'TST=ESTABLISHED',
+      'p4242',
+      'f21',
+      'n127.0.0.1:52001->127.0.0.1:8091',
+      'TST=ESTABLISHED',
+      'p8888',
+      'f31',
+      'n10.0.0.2:55000->10.0.0.5:8091',
+      'TST=ESTABLISHED',
+    ].join('\n'),
+    '8091',
+  );
+  assert.deepEqual(Array.from(snapshot.listenerPids), [999]);
+  assert.deepEqual(Array.from(snapshot.clientPids), [4242]);
+  assert.deepEqual(snapshot.unknownPeers, ['192.168.1.50:54321']);
+
+  // Parallel slots & remote-host simulator on same port: only leased pid 4242 + selfPid 777
+  // are connected to this slot's Metro listener -> PASSES!
   assertOnlyLeasedSimulatorRunningApp({
     expectedSimulatorUdid: leased,
     bundleId,
     metroOrigin,
+    selfPid: 777,
     simctlBootedDevices: bootedDevices,
     listLaunchctl: (udid) =>
       udid === leased
         ? `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`
         : `8888\t0\tUIKitApplication:${bundleId}[ef01][rb-legacy]`,
-    listConnectedPidsForPort: (port) => {
+    inspectMetroTcp: (port) => {
       assert.equal(port, '8091');
-      return new Set([4242]);
+      return { listenerPids: new Set([999]), clientPids: new Set([4242, 777]), unknownPeers: [] };
     },
   });
 
-  // Refuses fatally BEFORE CDP attach if a foreign booted simulator is connected to THIS slot's Metro port.
+  // Refuses fatally BEFORE CDP attach if a physical LAN device is connected to this Metro listener.
   assert.throws(
     () =>
       assertOnlyLeasedSimulatorRunningApp({
         expectedSimulatorUdid: leased,
         bundleId,
         metroOrigin,
+        selfPid: 777,
         simctlBootedDevices: bootedDevices,
-        listLaunchctl: (udid) =>
-          udid === leased
-            ? `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`
-            : `8888\t0\tUIKitApplication:${bundleId}[ef01][rb-legacy]`,
-        listConnectedPidsForPort: () => new Set([4242, 8888]),
+        listLaunchctl: () => `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`,
+        inspectMetroTcp: () => ({
+          listenerPids: new Set([999]),
+          clientPids: new Set([4242]),
+          unknownPeers: ['192.168.1.50:54321'],
+        }),
       }),
     (err) =>
       err instanceof Error &&
-      /foreign booted simulator .* is connected to http:\/\/127\.0\.0\.1:8091/u.test(err.message) &&
+      /non-local or unverified peer/u.test(err.message) &&
       !isRecoverableCdpError(err),
   );
 
-  // Fails closed if the foreign booted simulator's launchctl state cannot be inspected.
+  // Refuses fatally BEFORE CDP attach if an adb-forwarded Android emulator or foreign simulator
+  // (unexpected local PID 8888) is connected to this slot's Metro listener.
   assert.throws(
     () =>
       assertOnlyLeasedSimulatorRunningApp({
         expectedSimulatorUdid: leased,
         bundleId,
         metroOrigin,
+        selfPid: 777,
         simctlBootedDevices: bootedDevices,
-        listLaunchctl: (udid) => {
-          if (udid === foreign) throw new Error('simctl spawn timed out');
-          return `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`;
-        },
-        listConnectedPidsForPort: () => new Set([4242]),
+        listLaunchctl: () => `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`,
+        inspectMetroTcp: () => ({
+          listenerPids: new Set([999]),
+          clientPids: new Set([4242, 8888]),
+          unknownPeers: [],
+        }),
       }),
     (err) =>
       err instanceof Error &&
-      /could not verify whether foreign booted simulator/u.test(err.message) &&
+      /unexpected local client PID.*8888/u.test(err.message) &&
       !isRecoverableCdpError(err),
   );
 
@@ -972,12 +1044,14 @@ test('assertOnlyLeasedSimulatorRunningApp scopes isolation to the slot Metro por
         expectedSimulatorUdid: leased,
         bundleId,
         metroOrigin,
+        selfPid: 777,
         simctlBootedDevices: bootedDevices,
-        listLaunchctl: (udid) =>
-          udid === leased
-            ? `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`
-            : `256\t0\tUIKitApplication:io.metamask.MetaMask[dee4]`,
-        listConnectedPidsForPort: () => new Set(),
+        listLaunchctl: () => `4242\t0\tUIKitApplication:${bundleId}[abcd][rb-legacy]`,
+        inspectMetroTcp: () => ({
+          listenerPids: new Set([999]),
+          clientPids: new Set([777]),
+          unknownPeers: [],
+        }),
       }),
     (err) =>
       err instanceof Error &&
@@ -996,11 +1070,12 @@ test('assertOnlyLeasedSimulatorRunningApp scopes isolation to the slot Metro por
         metroOrigin,
         deadlineMs: 2_500,
         now: () => fakeNow,
+        selfPid: 777,
         simctlBootedDevices: bootedDevices,
-        listConnectedPidsForPort: (_port, timeoutMs) => {
+        inspectMetroTcp: (_port, timeoutMs) => {
           observedTimeouts.push(timeoutMs);
           fakeNow = 2_600;
-          return new Set([4242]);
+          return { listenerPids: new Set([999]), clientPids: new Set([4242]), unknownPeers: [] };
         },
         listLaunchctl: () => {
           assert.fail('must not invoke launchctl after deadline expires');

@@ -233,7 +233,7 @@ export function isRecoverableCdpError(error) {
   if (error.status === 2) return true;
   if (error.code === 'ETIMEDOUT' || error.killed === true) return true;
   const details = `${error.stderr ?? ''}\n${error.message ?? ''}`;
-  return /No React Native CDP target|Metro CDP closed|Metro CDP list failed: HTTP (?:429|5\d\d)\b|Metro CDP .* timed out|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|Execution context was destroyed|Property '__r' doesn't exist|__r is not defined|Cannot read propert/iu.test(
+  return /No React Native CDP target|Metro CDP closed|Metro CDP list failed: HTTP (?:429|5\d\d)\b|Unexpected server response: (?:429|5\d\d)\b|Metro CDP .* timed out|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|Execution context was destroyed|Property '__r' doesn't exist|__r is not defined|Cannot read propert/iu.test(
     details,
   );
 }
@@ -551,41 +551,90 @@ export function isBundleRunningInLaunchctlList(output, bundleId) {
   return parseBundlePidsFromLaunchctlList(output, bundleId).size > 0;
 }
 
-export function parseConnectedPidsForPortFromLsof(output, metroPort) {
-  const pids = new Set();
-  if (typeof output !== 'string' || !metroPort) return pids;
-  const targetSuffix = `:${String(metroPort)}`;
+export function parseSlotMetroTcpSnapshot(output, metroPort) {
+  const listenerPids = new Set();
+  const records = [];
+  if (typeof output !== 'string' || !metroPort) {
+    return { listenerPids, clientPids: new Set(), unknownPeers: [] };
+  }
+  const portSuffix = `:${String(metroPort)}`;
   let currentPid = null;
+  let currentFd = null;
+  let currentName = null;
+  let currentState = null;
+  const flush = () => {
+    if (currentPid !== null && currentName !== null) {
+      records.push({ pid: currentPid, name: currentName, state: currentState });
+      if (currentState === 'LISTEN' && currentName.endsWith(portSuffix)) {
+        listenerPids.add(currentPid);
+      }
+    }
+    currentFd = null;
+    currentName = null;
+    currentState = null;
+  };
   for (const rawLine of output.split(/\r?\n/u)) {
     if (!rawLine) continue;
     const tag = rawLine[0];
     const value = rawLine.slice(1).trim();
     if (tag === 'p') {
+      flush();
       currentPid = /^[1-9]\d*$/u.test(value) ? Number.parseInt(value, 10) : null;
-    } else if (tag === 'n' && currentPid !== null) {
-      const arrowIdx = value.indexOf('->');
-      if (arrowIdx < 0) continue;
-      const remoteEndpoint = value.slice(arrowIdx + 2).trim();
-      if (remoteEndpoint.endsWith(targetSuffix)) {
-        pids.add(currentPid);
-      }
+    } else if (tag === 'f') {
+      if (currentFd !== null) flush();
+      currentFd = value;
+    } else if (tag === 'n') {
+      currentName = value;
+    } else if (tag === 'T' && value.startsWith('ST=')) {
+      currentState = value.slice(3);
     }
   }
-  return pids;
+  flush();
+
+  // Pair every ESTABLISHED socket owned by THIS slot's Metro listener with its exact
+  // reverse 4-tuple (clientLocal->metroLocal) owned by a local process on this host.
+  // Connections to remote hosts on the same port do not appear on listenerPids, while
+  // physical LAN devices and adb-forwarded Android emulators DO appear on listenerPids.
+  const localByReverseTuple = new Map();
+  for (const rec of records) {
+    if (listenerPids.has(rec.pid) || rec.state !== 'ESTABLISHED') continue;
+    const arrowIdx = rec.name.indexOf('->');
+    if (arrowIdx < 0) continue;
+    const localEp = rec.name.slice(0, arrowIdx).trim();
+    const remoteEp = rec.name.slice(arrowIdx + 2).trim();
+    localByReverseTuple.set(`${remoteEp}->${localEp}`, rec.pid);
+  }
+
+  const clientPids = new Set();
+  const unknownPeers = [];
+  for (const rec of records) {
+    if (!listenerPids.has(rec.pid) || rec.state !== 'ESTABLISHED') continue;
+    const arrowIdx = rec.name.indexOf('->');
+    if (arrowIdx < 0) continue;
+    const localEp = rec.name.slice(0, arrowIdx).trim();
+    const remoteEp = rec.name.slice(arrowIdx + 2).trim();
+    if (!localEp.endsWith(portSuffix)) continue;
+    const matchedPid = localByReverseTuple.get(`${localEp}->${remoteEp}`);
+    if (matchedPid !== undefined) {
+      clientPids.add(matchedPid);
+    } else {
+      unknownPeers.push(remoteEp);
+    }
+  }
+  return { listenerPids, clientPids, unknownPeers };
 }
 
-function listConnectedPidsForMetroPort(metroPort, timeoutMs) {
+function inspectSlotMetroTcpClients(metroPort, timeoutMs) {
   try {
-    const output = execFileSync(
-      'lsof',
-      ['-nP', '-a', `-iTCP:${String(metroPort)}`, '-sTCP:ESTABLISHED', '-F', 'pn'],
-      { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-    return parseConnectedPidsForPortFromLsof(output, metroPort);
+    const output = execFileSync('lsof', ['-nP', '-a', `-iTCP:${String(metroPort)}`, '-F', 'pnT'], {
+      encoding: 'utf8',
+      timeout: timeoutMs,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return parseSlotMetroTcpSnapshot(output, metroPort);
   } catch (error) {
-    // lsof exits 1 with empty stderr when no sockets currently match the filter.
     if (error?.status === 1 && !String(error?.stderr ?? '').trim()) {
-      return new Set();
+      return { listenerPids: new Set(), clientPids: new Set(), unknownPeers: [] };
     }
     throw error;
   }
@@ -597,9 +646,10 @@ export function assertOnlyLeasedSimulatorRunningApp({
   metroOrigin = null,
   deadlineMs = null,
   now = Date.now,
+  selfPid = process.pid,
   simctlBootedDevices = null,
   listLaunchctl = null,
-  listConnectedPidsForPort = null,
+  inspectMetroTcp = null,
 }) {
   if (!expectedSimulatorUdid) return;
   const normalizedExpected = expectedSimulatorUdid.toUpperCase();
@@ -619,17 +669,29 @@ export function assertOnlyLeasedSimulatorRunningApp({
     metroPort = parsedOrigin.port || (parsedOrigin.protocol === 'https:' ? '443' : '80');
   }
 
-  let connectedPids = null;
+  let tcpSnapshot = null;
   if (metroPort) {
     const timeoutMs = nextTimeoutMs();
     try {
-      connectedPids = listConnectedPidsForPort
-        ? listConnectedPidsForPort(metroPort, timeoutMs)
-        : listConnectedPidsForMetroPort(metroPort, timeoutMs);
+      tcpSnapshot = inspectMetroTcp
+        ? inspectMetroTcp(metroPort, timeoutMs)
+        : inspectSlotMetroTcpClients(metroPort, timeoutMs);
     } catch (error) {
       if (error?.cdpTransient === true) throw error;
       throw new Error(
         `Refusing to attach to Metro CDP on ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'}: could not inspect TCP clients on port ${metroPort} (${sanitizeDiagnosticText(error?.message ?? String(error))}).`,
+      );
+    }
+    if (tcpSnapshot.listenerPids.size === 0) {
+      const err = new Error(
+        `No local Metro listener found on port ${metroPort} yet; waiting before attaching to CDP.`,
+      );
+      err.cdpTransient = true;
+      throw err;
+    }
+    if (tcpSnapshot.unknownPeers.length > 0) {
+      throw new Error(
+        `Refusing to attach to Metro CDP on ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'}: non-local or unverified peer(s) connected to this slot Metro (${tcpSnapshot.unknownPeers.length} peer(s)). Use a slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
       );
     }
   }
@@ -659,31 +721,6 @@ export function assertOnlyLeasedSimulatorRunningApp({
         timeout: timeoutMs,
       }));
 
-  // Check every OTHER booted simulator: only refuse when a foreign simulator's bundle PID
-  // is actually connected to THIS slot's Metro port (or when port-scoping is unavailable),
-  // so parallel slots running Companion on separate Metro ports are never blocked.
-  for (const other of booted) {
-    if (other.udid === normalizedExpected) continue;
-    const timeoutMs = nextTimeoutMs();
-    let output;
-    try {
-      output = readLaunchctl(other.udid, timeoutMs);
-    } catch (error) {
-      throw new Error(
-        `Refusing to attach to Metro CDP: could not verify whether foreign booted simulator ${other.udid} is connected to ${sanitizeGatewayOrigin(metroOrigin) ?? 'Metro'} (${sanitizeDiagnosticText(error?.message ?? String(error))}). Set FARMSLOT_CDP_TARGET_ID or stop conflicting simulators.`,
-      );
-    }
-    const otherPids = parseBundlePidsFromLaunchctlList(output, bundleId);
-    if (otherPids.size === 0) continue;
-    const connectedToSlotMetro =
-      connectedPids === null ? true : Array.from(otherPids).some((pid) => connectedPids.has(pid));
-    if (connectedToSlotMetro) {
-      throw new Error(
-        `Refusing to attach to Metro CDP: foreign booted simulator ${other.udid} is connected to ${sanitizeGatewayOrigin(metroOrigin) ?? 'this slot Metro'} for ${bundleId}. Disconnect the foreign simulator or set FARMSLOT_CDP_TARGET_ID.`,
-      );
-    }
-  }
-
   const leased = booted.find((item) => item.udid === normalizedExpected);
   if (!leased) {
     throw new Error(
@@ -709,12 +746,47 @@ export function assertOnlyLeasedSimulatorRunningApp({
     err.cdpTransient = true;
     throw err;
   }
-  if (connectedPids !== null && !Array.from(leasedPids).some((pid) => connectedPids.has(pid))) {
-    const err = new Error(
-      `Leased simulator ${normalizedExpected} is not connected to ${sanitizeGatewayOrigin(metroOrigin) ?? 'slot Metro'} yet; waiting before attaching to CDP.`,
+
+  if (tcpSnapshot !== null) {
+    // Every established TCP client connected to THIS slot's Metro listener must be either
+    // our leased simulator's bundle process or this proof process itself. This rejects
+    // foreign simulators, adb-forwarded Android emulators, and physical devices BEFORE attach,
+    // without blocking parallel slots connected to other Metro listeners or remote hosts.
+    const unexpectedLocalPids = Array.from(tcpSnapshot.clientPids).filter(
+      (pid) => pid !== selfPid && !leasedPids.has(pid),
     );
-    err.cdpTransient = true;
-    throw err;
+    if (unexpectedLocalPids.length > 0) {
+      throw new Error(
+        `Refusing to attach to Metro CDP on ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'}: unexpected local client PID(s) (${unexpectedLocalPids.join(', ')}) connected to this slot Metro. Disconnect foreign clients or set FARMSLOT_CDP_TARGET_ID.`,
+      );
+    }
+    if (!Array.from(leasedPids).some((pid) => tcpSnapshot.clientPids.has(pid))) {
+      const err = new Error(
+        `Leased simulator ${normalizedExpected} is not connected to ${sanitizeGatewayOrigin(metroOrigin) ?? 'slot Metro'} yet; waiting before attaching to CDP.`,
+      );
+      err.cdpTransient = true;
+      throw err;
+    }
+    return;
+  }
+
+  // Fallback when no metroOrigin was supplied: ensure no other booted simulator runs bundleId.
+  for (const other of booted) {
+    if (other.udid === normalizedExpected) continue;
+    const timeoutMs = nextTimeoutMs();
+    let output;
+    try {
+      output = readLaunchctl(other.udid, timeoutMs);
+    } catch (error) {
+      throw new Error(
+        `Refusing to attach to Metro CDP: could not verify foreign booted simulator ${other.udid} (${sanitizeDiagnosticText(error?.message ?? String(error))}).`,
+      );
+    }
+    if (parseBundlePidsFromLaunchctlList(output, bundleId).size > 0) {
+      throw new Error(
+        `Refusing to attach to Metro CDP: foreign booted simulator ${other.udid} is also running ${bundleId}.`,
+      );
+    }
   }
 }
 
@@ -813,7 +885,6 @@ export async function evalCdpWebSocket(
   });
   const pending = new Map();
   let nextId = 0;
-  let evaluationStarted = false;
   let fatalProtocolError = null;
   const failPending = (error) => {
     for (const entry of pending.values()) {
@@ -910,7 +981,6 @@ export async function evalCdpWebSocket(
       );
       return observation;
     })()`;
-    evaluationStarted = true;
     const result = await call('Runtime.evaluate', {
       expression: wrap(
         statement ? `(async () => { ${trimmed} })()` : `(async () => (${trimmed}))()`,
@@ -938,7 +1008,7 @@ export async function evalCdpWebSocket(
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   } catch (error) {
-    const transient = !fatalProtocolError && (!evaluationStarted || isRecoverableCdpError(error));
+    const transient = !fatalProtocolError && isRecoverableCdpError(error);
     const sanitizedMessage = sanitizeDiagnosticText(String(error?.message ?? error));
     const sanitizedError = new Error(`CDP probe failed: ${sanitizedMessage}`);
     if (transient) sanitizedError.cdpTransient = true;
