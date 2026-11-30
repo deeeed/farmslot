@@ -223,7 +223,7 @@ appear in command output):
 
 ```bash
 farmslot gateway add lab wss://lab-host:7777   # first profile becomes active
-farmslot login lab --token <token>      # or --password <p> / --code <pairing-code>
+farmslot login lab --token <token>      # or --password / --code <pairing-code>
 farmslot auth status --all              # authenticated / not signed in / unreachable per profile
 farmslot fleet status --gateway lab     # any command can target a profile
 farmslot gateway use lab                # set the default for future commands
@@ -233,8 +233,8 @@ farmslot logout lab                     # forget the stored credential
 Resolution order per invocation: `--url` > `--gateway <name>` > `GW_URL` env >
 active profile > `ws://localhost:7777`. `login` verifies against the gateway's
 existing `auth.connect` / pairing flow before storing anything; a wrong
-credential is never persisted. Prefer `--code` (pairing) on shared machines —
-`--token`/`--password` values land in shell history. Local single-gateway use needs no profiles at
+credential is never persisted. Prefer `--code` (pairing) or interactive `--password` on shared
+machines — `--token` values land in shell history. Local single-gateway use needs no profiles at
 all. Inherited `GW_URL` and checkout-derived remote URLs require a matching
 profile. Locally derived loopback sandbox URLs retain local discovery.
 A matching profile without a stored credential sends no credential; use `login`

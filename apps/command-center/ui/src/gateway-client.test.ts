@@ -2319,3 +2319,117 @@ test('explicit password sign-in keeps failover blocked across mid-exchange drop 
     'fallback candidate must never open or restore its saved session after mid-exchange drop',
   );
 });
+
+test('socket closing during desktop storage.commit reconnects with the committed session instead of marking a closed socket connected', async (t) => {
+  const fake = installFakeGateway(t, 'owner');
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const sessionId = 'c'.repeat(32);
+  const now = Date.now();
+  const grantPayload = {
+    accessToken: `fsa_${sessionId}_${'a'.repeat(43)}`,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+    refreshToken: `fsr_${sessionId}_${'r'.repeat(43)}`,
+    session: {
+      id: sessionId,
+      principalId: 'owner',
+      principalGeneration: 0,
+      deviceName: 'Command Center desktop',
+      deviceKind: 'command-center',
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+    },
+  };
+
+  let storedConnection: Record<string, unknown> = {
+    url: 'wss://desktop-close.example/ws',
+    rememberMe: true,
+    pending: false,
+  };
+  let closedDuringCommit = false;
+  const desktopBridge = {
+    loadConnection: async () => storedConnection,
+    saveConnection: async (next: Record<string, unknown>) => {
+      storedConnection = { ...storedConnection, ...next };
+      const ps = next.personSession as { session?: { id?: string } } | null | undefined;
+      if (ps?.session?.id && !closedDuringCommit) {
+        closedDuringCommit = true;
+        // Close the active socket while Keychain commit awaits (without replacing it yet).
+        fake.restart();
+      }
+      return storedConnection;
+    },
+    openSettings: async () => {},
+  };
+  Object.defineProperty(globalThis.window, 'farmslotDesktop', {
+    configurable: true,
+    value: desktopBridge,
+  });
+  await initializeDesktopConnection();
+
+  const revoked: string[] = [];
+  fake.authPayload = {
+    ok: true,
+    authMode: 'token',
+    capabilities: {},
+    principal: { id: 'owner', subjectKind: 'person', displayName: 'Owner', roles: [] },
+  };
+  fake.responseForRequest = (request) => {
+    if (request.method === 'auth.session.exchange' || request.method === 'auth.session.refresh') {
+      return { payload: grantPayload };
+    }
+    if (request.method === 'auth.session.revoke') {
+      const sid = (request.params as { sessionId?: string } | undefined)?.sessionId;
+      if (sid) revoked.push(sid);
+      return {
+        payload: { session: { ...grantPayload.session, revokedAt: new Date().toISOString() } },
+      };
+    }
+    return undefined;
+  };
+
+  const client = new GatewayClient();
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+
+  const states: string[] = [];
+  const connectedOnLiveSocket = new Promise<void>((resolve) =>
+    client.onConnectionChange((state) => {
+      states.push(state);
+      if (state === 'connected') resolve();
+    }),
+  );
+
+  await client.signIn('desktop close-during-commit password');
+  client.connect();
+  await connectedOnLiveSocket;
+
+  assert.equal(closedDuringCommit, true);
+  assert.equal(
+    fake.sockets.length,
+    2,
+    'client must open a replacement socket when the first socket closed during commit()',
+  );
+  assert.equal(fake.sockets[0].readyState, 3, 'first socket closed during commit');
+  assert.equal(
+    fake.sockets[1].readyState,
+    1,
+    'connected state must reflect the live second socket',
+  );
+  assert.equal(
+    states.includes('auth_required'),
+    false,
+    'must not prompt for the password again after commit succeeded',
+  );
+  assert.equal(
+    fake.requests.filter((request) => request.method === 'auth.session.exchange').length,
+    1,
+    'password must only be exchanged once',
+  );
+  assert.deepEqual(revoked, [], 'committed session must not be revoked');
+  assert.equal(client.connectionState, 'connected');
+  assert.equal(client.personSession?.id, sessionId);
+});

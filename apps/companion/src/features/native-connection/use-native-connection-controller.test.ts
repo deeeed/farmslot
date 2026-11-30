@@ -398,3 +398,43 @@ test('manual setup forwards onCommitted so post-write readback failure preserves
     'committed device session must not be revoked when post-write readback fails',
   );
 });
+
+test('manual connection clears password and username drafts when the gateway URL changes and refuses stale submits', async () => {
+  refs.length = 0;
+  stateValues.length = 0;
+  lastError = '';
+  saveProfileCalls = 0;
+  setActiveProfileCalls = 0;
+  connection.profiles = [profile];
+  connection.gatewayUrl = 'wss://gateway-a.example/ws';
+
+  let controller = renderConnection();
+  controller.actions.setSecret('password for gateway a');
+  controller.actions.setUsername('owner-a');
+  controller.actions.showUsername();
+  controller = renderConnection();
+  assert.equal(controller.viewModel.url, 'wss://gateway-a.example/ws');
+  assert.equal(controller.viewModel.secret, 'password for gateway a');
+  assert.equal(controller.viewModel.username, 'owner-a');
+  assert.equal(controller.viewModel.usernameShown, true);
+
+  // Editing the URL must immediately clear the password, username, and username visibility.
+  controller.actions.setUrl('wss://gateway-b.example/ws');
+  controller = renderConnection();
+  assert.equal(controller.viewModel.url, 'wss://gateway-b.example/ws');
+  assert.equal(controller.viewModel.secret, '');
+  assert.equal(controller.viewModel.username, '');
+  assert.equal(controller.viewModel.usernameShown, false);
+
+  // Even if a stale URL/draft mismatch existed at save time, save() must fail closed without sending.
+  controller.actions.setSecret('password for gateway b');
+  controller = renderConnection();
+  // Mutate the url state slot directly to simulate a pre-effect URL change before save().
+  stateValues[1] = 'wss://gateway-c.example/ws';
+  const staleController = renderConnection();
+  await staleController.actions.save();
+  assert.match(lastError, /Gateway URL changed/);
+  assert.equal(saveProfileCalls, 0);
+  const afterStale = renderConnection();
+  assert.equal(afterStale.viewModel.secret, '');
+});

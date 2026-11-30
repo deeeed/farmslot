@@ -78,7 +78,7 @@ export async function routePersonSessionMethod(
   // Count the attempt as failed in the turn that admitted it, so concurrent attempts count
   // against the limit. Password attempts keep a separate failure budget that successful
   // token/refresh traffic or another account's valid password login cannot reset.
-  if (limited) runtime.limiter.recordFailure(bucketKey);
+  const reservation = limited ? runtime.limiter.recordFailure(bucketKey) : undefined;
   try {
     let result: unknown;
     switch (method) {
@@ -102,7 +102,7 @@ export async function routePersonSessionMethod(
           if (!releaseSlot) {
             // Refund this IP's admission when shedding global concurrency load so legitimate clients
             // are not locked out by distributed password traffic.
-            if (limited) runtime.limiter.release(bucketKey);
+            if (reservation) runtime.limiter.release(reservation);
             throw new GatewayMethodError(
               'AUTH_RATE_LIMITED',
               'Too many sign-in attempts. Try again shortly.',
@@ -145,14 +145,19 @@ export async function routePersonSessionMethod(
         throw new GatewayMethodError('METHOD_NOT_FOUND', 'Unknown person-session method.');
     }
     if (limited) {
-      if (isPasswordAttempt) runtime.limiter.release(bucketKey);
+      if (isPasswordAttempt && reservation) runtime.limiter.release(reservation);
       else runtime.limiter.reset(bucketKey);
     }
     return result;
   } catch (error) {
     if (error instanceof CredentialStoreRefusalError) {
-      if (limited && isPasswordAttempt && error.diagnostic === 'PRINCIPAL_REQUIRED') {
-        runtime.limiter.release(bucketKey);
+      if (
+        limited &&
+        isPasswordAttempt &&
+        reservation &&
+        error.diagnostic === 'PRINCIPAL_REQUIRED'
+      ) {
+        runtime.limiter.release(reservation);
       }
       throw new GatewayMethodError(error.diagnostic ?? 'AUTH_FAILED', error.message);
     }

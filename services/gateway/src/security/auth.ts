@@ -78,6 +78,11 @@ interface RateLimitBucket {
   resetAt: number;
 }
 
+export interface RateLimitReservation {
+  readonly key: string;
+  readonly bucket: RateLimitBucket;
+}
+
 export class GatewayAuthRateLimiter {
   private readonly buckets = new Map<string, RateLimitBucket>();
 
@@ -103,26 +108,31 @@ export class GatewayAuthRateLimiter {
     };
   }
 
-  recordFailure(key: string): void {
+  recordFailure(key: string): RateLimitReservation {
     const now = Date.now();
     const existing = this.buckets.get(key);
     if (!existing || existing.resetAt <= now) {
-      this.buckets.set(key, { count: 1, resetAt: now + this.windowMs });
-      return;
+      const bucket: RateLimitBucket = { count: 1, resetAt: now + this.windowMs };
+      this.buckets.set(key, bucket);
+      return { key, bucket };
     }
     existing.count += 1;
+    return { key, bucket: existing };
   }
 
   reset(key: string): void {
     this.buckets.delete(key);
   }
 
-  /** Undo one in-flight admission after success without clearing prior failures in the bucket. */
-  release(key: string): void {
-    const existing = this.buckets.get(key);
-    if (!existing) return;
+  /**
+   * Undo one in-flight admission after success without clearing prior failures or subtracting
+   * from a newer rate-limit window created after the original bucket expired.
+   */
+  release(reservation: RateLimitReservation): void {
+    const existing = this.buckets.get(reservation.key);
+    if (!existing || existing !== reservation.bucket) return;
     if (existing.count <= 1 || existing.resetAt <= Date.now()) {
-      this.buckets.delete(key);
+      this.buckets.delete(reservation.key);
       return;
     }
     existing.count -= 1;

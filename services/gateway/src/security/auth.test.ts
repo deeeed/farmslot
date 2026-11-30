@@ -292,6 +292,39 @@ try {
     }
   }
 
+  // Rate-limit release() only refunds the bucket/window it reserved and never subtracts from a
+  // newer window created after the original window expired.
+  {
+    const realDateNow = Date.now;
+    let fakeNow = 1_700_000_000_000;
+    Date.now = () => fakeNow;
+    try {
+      const limiter = new GatewayAuthRateLimiter(2, 1000);
+      const firstReservation = limiter.recordFailure('password:10.0.0.1');
+      // Advance past the first window and exhaust a brand-new window for the same key.
+      fakeNow += 2000;
+      limiter.recordFailure('password:10.0.0.1');
+      limiter.recordFailure('password:10.0.0.1');
+      assert.equal(limiter.check('password:10.0.0.1')?.rateLimited, true);
+      // Late release from the expired window must NOT decrement the active new window.
+      limiter.release(firstReservation);
+      assert.equal(
+        limiter.check('password:10.0.0.1')?.rateLimited,
+        true,
+        'releasing an expired reservation must not refund attempts in a newer window',
+      );
+      // Releasing an active reservation in the current window DOES refund that attempt.
+      const sameWindow = new GatewayAuthRateLimiter(2, 1000);
+      const activeA = sameWindow.recordFailure('password:10.0.0.2');
+      sameWindow.recordFailure('password:10.0.0.2');
+      assert.equal(sameWindow.check('password:10.0.0.2')?.rateLimited, true);
+      sameWindow.release(activeA);
+      assert.equal(sameWindow.check('password:10.0.0.2'), null);
+    } finally {
+      Date.now = realDateNow;
+    }
+  }
+
   console.log('gateway auth tests passed');
 } finally {
   for (const home of homes) rmSync(home, { recursive: true, force: true });

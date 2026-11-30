@@ -508,7 +508,12 @@ export class GatewayClient {
             this.url = targetUrl;
             this.persistConnection();
           }
-          if (socket !== this.ws || storage !== this.personStorage || this.disposed)
+          if (
+            socket !== this.ws ||
+            socket.readyState !== WebSocket.OPEN ||
+            storage !== this.personStorage ||
+            this.disposed
+          )
             throw new PersonSessionCommittedError('Gateway connection changed during sign-in.');
           replaceStoredGatewayAuthForHttp({});
           this.auth = { token: grant.accessToken };
@@ -831,6 +836,20 @@ export class GatewayClient {
         const submittedPendingSignIn = Boolean(this.pendingSignIn);
         this.authenticate(ws).catch((err: Error) => {
           if (this.ws !== ws || this.disposed || this.authBlocked) return;
+          if (err instanceof PersonSessionCommittedError) {
+            // The device session already verified and committed; if the socket closed while
+            // commit waited (e.g. Desktop Keychain write), release the sign-in lock and
+            // reconnect with the saved session instead of leaving a closed socket connected
+            // or prompting for the password again.
+            this.activeExplicitSignInTargetUrl = null;
+            this.explicitSignIn = false;
+            this.pendingSignIn = undefined;
+            this.pairingCode = undefined;
+            this.teardownSocket();
+            this.setState('disconnected');
+            this.connect();
+            return;
+          }
           if (
             !submittedPendingSignIn &&
             !(err instanceof GatewayRequestError) &&

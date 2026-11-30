@@ -17,9 +17,9 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
   const connection = useConnectionStore();
   const router = useRouter();
   const [name, setName] = useState('My gateway');
-  const [url, setUrl] = useState(connection.gatewayUrl);
-  const [secret, setSecret] = useState('');
-  const [username, setUsername] = useState('');
+  const [url, setUrlState] = useState(connection.gatewayUrl);
+  const [secret, setSecretState] = useState('');
+  const [username, setUsernameState] = useState('');
   const [usernameShown, setUsernameShown] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -28,10 +28,35 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
   const [pairingImportMessage, setPairingImportMessage] = useState<string | null>(null);
   const [, setProfileConnectionTests] = useState<Record<string, ProfileConnectionTestState>>({});
   const [, setRecentImportedProfiles] = useState<GatewayProfile[]>([]);
+  const [draftTargetUrl, setDraftTargetUrl] = useState(connection.gatewayUrl.trim());
   const alive = useRef(true);
   const mutation = useRef(false);
   const autoOpenedScanner = useRef(false);
   const openScannerRef = useRef<() => Promise<void>>(async () => undefined);
+  const lastDraftUrl = useRef(url.trim());
+  const trimmedUrl = url.trim();
+  const clearSignInDraft = (nextTargetUrl: string) => {
+    setDraftTargetUrl(nextTargetUrl);
+    setSecretState('');
+    setUsernameState('');
+    setUsernameShown(false);
+  };
+  const setUrl = (nextUrl: string) => {
+    setUrlState(nextUrl);
+    const nextTrimmed = nextUrl.trim();
+    if (nextTrimmed !== trimmedUrl) {
+      lastDraftUrl.current = nextTrimmed;
+      clearSignInDraft(nextTrimmed);
+    }
+  };
+  const setSecret = (nextSecret: string) => {
+    setDraftTargetUrl(trimmedUrl);
+    setSecretState(nextSecret);
+  };
+  const setUsername = (nextUsername: string) => {
+    setDraftTargetUrl(trimmedUrl);
+    setUsernameState(nextUsername);
+  };
   const pairing = useGatewayPairingController({
     // The one sign-in field has no mode to restore from an imported profile.
     setAuthMode: () => undefined,
@@ -40,7 +65,10 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
     setRecentImportedProfiles,
     setUrlInput: setUrl,
     setAdvancedGatewaySetupOpen: setManualOpen,
-    onPaired: () => setPaired(true),
+    onPaired: () => {
+      clearSignInDraft(trimmedUrl);
+      setPaired(true);
+    },
     onPairingLinkCancelled: () => {
       if (!alive.current) return;
       const { status, workspaceAccess } = useConnectionStore.getState();
@@ -68,6 +96,12 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
     autoOpenedScanner.current = true;
     void openScannerRef.current();
   }, [connection.profiles.length, pairingLink]);
+  useEffect(() => {
+    if (lastDraftUrl.current !== trimmedUrl) {
+      lastDraftUrl.current = trimmedUrl;
+      clearSignInDraft(trimmedUrl);
+    }
+  }, [trimmedUrl]);
   useEffect(() => {
     // The prompt names the saved profiles a pairing replaces, so it waits for the store to load them.
     if (pairingLink && storeReady) pairFromLinkRef.current(pairingLink);
@@ -131,16 +165,21 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
       retry: () => act(() => connection.retryConnection()),
       save: () =>
         act(async () => {
-          const problem = mobileGatewayProfileUrlError(url.trim());
+          const targetUrl = url.trim();
+          const problem = mobileGatewayProfileUrlError(targetUrl);
           if (problem) throw new Error(problem);
           if (!name.trim()) throw new Error('Enter a profile name.');
-          const auth = await resolveCompanionSignIn(url.trim(), secret, { username });
-          if (alive.current) setSecret('');
+          if ((secret.length > 0 || username.length > 0) && draftTargetUrl !== targetUrl) {
+            if (alive.current) clearSignInDraft(targetUrl);
+            throw new Error('Gateway URL changed. Re-enter credentials for the current URL.');
+          }
+          const auth = await resolveCompanionSignIn(targetUrl, secret, { username });
+          if (alive.current) setSecretState('');
           const profile = {
             id: `native-profile-${Date.now()}`,
             name: name.trim(),
-            url: url.trim(),
-            kind: inferGatewayProfileKindFromUrl(url.trim()),
+            url: targetUrl,
+            kind: inferGatewayProfileKindFromUrl(targetUrl),
             authMode: auth.authMode,
           };
           await keepCompanionSignIn(
@@ -153,7 +192,7 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
             { profile },
           );
           if (alive.current) {
-            setUsername('');
+            setUsernameState('');
             setUsernameShown(false);
           }
           await connection.setActiveProfile(profile.id);
