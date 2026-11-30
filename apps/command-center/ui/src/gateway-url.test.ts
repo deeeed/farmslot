@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  filterConnectableGatewayUrls,
+  gatewayWebSocketToHttpOrigin,
   parseHostedGatewayConnection,
   resolveGatewayConnectionSource,
   resolveGatewayWebSocketUrl,
@@ -103,6 +105,32 @@ test('dev gateway url follows the page host and keeps the gateway port', () => {
   assert.equal(
     resolveGatewayWebSocketUrl('wss://gateway.example/ws', page, '7801'),
     'wss://gateway.example/ws',
+  );
+});
+
+test('a same-origin http gateway page consumes its #connect= link without mixed content', () => {
+  // `farmslot up` without TLS opens http://localhost:<port>#connect=..., the UI the gateway serves.
+  const payload = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      gateways: [
+        { url: 'ws://localhost:7777/ws', label: 'Local gateway' },
+        { url: 'ws://192.168.1.10:7777/ws', label: 'mac LAN' },
+      ],
+      code: 'one-use-invitation',
+    }),
+  ).toString('base64url');
+  const page = { protocol: 'http:', host: 'localhost:7777', hash: `#connect=${payload}` };
+  const urls = resolveGatewayWebSocketUrls(undefined, page, null, 'ws://stale:1/ws');
+  assert.deepEqual(urls, ['ws://localhost:7777/ws', 'ws://192.168.1.10:7777/ws']);
+  assert.equal(resolveGatewayConnectionSource(undefined, page, null, 'ws://stale:1/ws'), 'hosted');
+  assert.deepEqual(filterConnectableGatewayUrls(urls, page).blocked, []);
+  assert.equal(gatewayWebSocketToHttpOrigin(urls[0]), 'http://localhost:7777');
+  assert.equal(parseHostedGatewayConnection(page.hash).code, 'one-use-invitation');
+  // The same ws:// candidates from the hosted HTTPS page are refused as mixed content.
+  assert.deepEqual(
+    filterConnectableGatewayUrls(urls, { protocol: 'https:', host: 'farmslot.io' }).connectable,
+    [],
   );
 });
 

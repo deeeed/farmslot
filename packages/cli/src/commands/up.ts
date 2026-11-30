@@ -59,8 +59,10 @@ import {
   storedProfileCredential,
 } from '../gateway-profiles.js';
 import { resolveGatewayTls } from '../gateway-tls.js';
+import { UI_BUILD_ARGS } from '../onboarding/update.js';
 import { repoRoot } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
+import { compiledEntryPath, serviceEntry, sourceEntryPath } from '../prod-runtime.js';
 
 const LOCAL_PROFILE = 'local';
 const UI_DIST_INDEX = join(repoRoot(), 'apps', 'command-center', 'ui', 'dist', 'index.html');
@@ -122,19 +124,35 @@ function hostedGatewayCandidates(port: number, tlsPort: number | null): HostedGa
 
 // Without a token the payload still pre-fills the gateway candidates; the Command
 // Center then reuses a token it already stores or asks for one.
+function connectPayload(
+  port: number,
+  token: string | null,
+  tlsPort: number | null,
+  code?: string,
+): string {
+  return encodeBase64UrlJson({
+    v: 1,
+    gateways: hostedGatewayCandidates(port, tlsPort),
+    ...(token ? { token } : {}),
+    ...(code ? { code } : {}),
+  });
+}
+
 function hostedCommandCenterUrl(
   port: number,
   token: string | null,
   tlsPort: number | null,
   code?: string,
 ): string {
-  const payload = {
-    v: 1,
-    gateways: hostedGatewayCandidates(port, tlsPort),
-    ...(token ? { token } : {}),
-    ...(code ? { code } : {}),
-  };
-  return `${HOSTED_COMMAND_CENTER_BASE}#doctor?connect=${encodeBase64UrlJson(payload)}`;
+  return `${HOSTED_COMMAND_CENTER_BASE}#doctor?connect=${connectPayload(port, token, tlsPort, code)}`;
+}
+
+/**
+ * The Command Center the gateway itself serves, on its own http:// origin, so its ws://
+ * connection is same-origin and no browser refuses it as mixed content.
+ */
+function sameOriginCommandCenterUrl(port: number, token: string | null, code?: string): string {
+  return `http://localhost:${port}#connect=${connectPayload(port, token, null, code)}`;
 }
 
 function openUrl(url: string): boolean {
@@ -186,13 +204,15 @@ function isAlive(pid: number): boolean {
 
 // The node.pid file can go stale and the OS can reuse that pid for an unrelated process.
 // Before trusting it (skip respawn) or killing it, confirm the pid is actually THIS repo's
-// node — its command line runs `tsx services/node/src/index.ts` from repoRoot. Prevents both
-// "won't start because a foreign pid looks alive" and "down() kills an unrelated process".
+// node — its command line runs services/node/dist/index.js (compiled) or
+// services/node/src/index.ts (TSX) from repoRoot. Prevents both "won't start because a
+// foreign pid looks alive" and "down() kills an unrelated process".
 function isLocalNodeProcess(pid: number): boolean {
-  const entry = join(repoRoot(), 'services', 'node', 'src', 'index.ts');
   const res = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf-8' });
   if (res.status !== 0 || !res.stdout) return false;
-  return res.stdout.includes(entry);
+  return [compiledEntryPath(repoRoot(), 'node'), sourceEntryPath(repoRoot(), 'node')].some(
+    (entry) => res.stdout.includes(entry),
+  );
 }
 
 /** SIGTERM, wait up to 5s for exit, escalate to SIGKILL — shared by down() and failed boots. */
@@ -479,9 +499,17 @@ export function writeUpResult(params: {
 }): void {
   // The connect link carries the gateway token, so it only reaches stdout (terminals,
   // agent transcripts, logs) on explicit --print-connect-url; the browser gets it directly.
+  // Without TLS a hosted HTTPS page cannot reach ws:// (mixed content), so the link is the
+  // Command Center the gateway serves on its own origin; until that UI is built, nothing that
+  // could connect exists, so no browser is opened and the build is the next step.
+  const sameOrigin = params.tlsPort === null;
+  const uiBuildRequired = sameOrigin && !params.dashboardBuilt;
   const hostedDashboard = hostedCommandCenterUrl(params.port, null, params.tlsPort);
   const token = params.token && !parsePersonSessionToken(params.token, 'fsa') ? params.token : null;
-  const connectUrl = hostedCommandCenterUrl(params.port, token, params.tlsPort, params.pairingCode);
+  const connectUrl = sameOrigin
+    ? sameOriginCommandCenterUrl(params.port, token, params.pairingCode)
+    : hostedCommandCenterUrl(params.port, token, params.tlsPort, params.pairingCode);
+  const dashboard = sameOrigin ? sameOriginCommandCenterUrl(params.port, null) : hostedDashboard;
   const fallbackDashboard = `http://localhost:${params.port}`;
   if (params.output.json) {
     params.output.writeJson({
@@ -491,6 +519,8 @@ export function writeUpResult(params: {
       profile: LOCAL_PROFILE,
       pairCommand: pairHint(params.localActive),
       dashboard: params.dashboardBuilt ? fallbackDashboard : null,
+      sameOrigin,
+      uiBuildRequired,
       hostedDashboard,
       // The raw token, like the link that carries it, only on --print-connect-url.
       ...(params.printConnectUrl ? { ...(token ? { token } : {}), connectUrl } : {}),
@@ -500,16 +530,13 @@ export function writeUpResult(params: {
     return;
   }
 
-  // Open the hosted Command Center by default: its connect link auto-registers this
-  // gateway, so there is nothing local to run. Opening is not connecting: the HTTPS
-  // page blocks ws:// as mixed content, so without TLS it cannot reach the gateway.
-  // The local UI (if built) stays as a printed fallback.
-  const opened = params.openBrowser && (params.open ?? openUrl)(connectUrl);
+  const opened = params.openBrowser && !uiBuildRequired && (params.open ?? openUrl)(connectUrl);
   params.output.write(`${green(params.status)} ${dim(`pid ${params.pid}`)}\n`);
-  params.output.write(`  ${dim('dashboard')}      ${cyan(hostedDashboard)}\n`);
-  if (opened) {
+  params.output.write(`  ${dim('dashboard')}      ${cyan(dashboard)}\n`);
+  if (opened) params.output.write(`  ${dim('browser')}        opened the auto-connect link\n`);
+  if (uiBuildRequired) {
     params.output.write(
-      `  ${dim('browser')}        opened the auto-connect link${params.tlsPort ? '' : dim(' (the HTTPS page needs wss:// to connect: farmslot certs setup)')}\n`,
+      `  ${yellow('ui not built')}   ${dim(`build the Command Center this gateway serves, then open the dashboard link: yarn --cwd ${repoRoot()} ${UI_BUILD_ARGS.join(' ')}`)}\n`,
     );
   }
   if (params.printConnectUrl) {
@@ -522,13 +549,15 @@ export function writeUpResult(params: {
       `  ${dim('connect url')}    ${dim(`run \`farmslot up${portFlag} --print-connect-url\` for the auto-connect link (it contains the gateway token)`)}\n`,
     );
   }
-  params.output.write(
-    `  ${dim('local ui')}       ${cyan(fallbackDashboard)} ${dim(
-      params.dashboardBuilt
-        ? '(fallback if your browser blocks ws://localhost from HTTPS)'
-        : '(optional — build: yarn --cwd apps/command-center/ui build)',
-    )}\n`,
-  );
+  if (sameOrigin) {
+    params.output.write(
+      `  ${dim('hosted cc')}      ${cyan(HOSTED_COMMAND_CENTER_BASE)} ${dim('(needs wss://: farmslot certs setup)')}\n`,
+    );
+  } else if (params.dashboardBuilt) {
+    params.output.write(
+      `  ${dim('local ui')}       ${cyan(fallbackDashboard)} ${dim('(fallback if your browser blocks the hosted page)')}\n`,
+    );
+  }
   params.output.write(`  ${dim('gateway')}        ${cyan(`ws://localhost:${params.port}/ws`)}\n`);
   if (params.tlsPort) {
     params.output.write(
@@ -551,9 +580,8 @@ async function startLocalNode(port: number, token: string, output: OutputContext
   if (existing && isAlive(existing) && isLocalNodeProcess(existing)) return; // already running
   if (existing) rmSync(nodePidFilePath(), { force: true }); // stale/foreign pid — clear and start fresh
 
-  const tsx = join(repoRoot(), 'node_modules', '.bin', 'tsx');
-  const entry = join(repoRoot(), 'services', 'node', 'src', 'index.ts');
-  if (!existsSync(tsx) || !existsSync(entry)) {
+  const node = serviceEntry(repoRoot(), 'node');
+  if (!existsSync(node.command) || !existsSync(node.entry)) {
     output.write(
       `${yellow('  local node not started')} ${dim('(node service missing — degraded)')}\n`,
     );
@@ -564,12 +592,13 @@ async function startLocalNode(port: number, token: string, output: OutputContext
   mkdirSync(dirname(nodeLogFilePath()), { recursive: true, mode: 0o700 });
   mkdirSync(dirname(nodePidFilePath()), { recursive: true, mode: 0o700 });
   const logFd = openSync(nodeLogFilePath(), 'a');
-  const child = spawn(tsx, [entry], {
+  const child = spawn(node.command, node.args, {
     cwd: repoRoot(),
     detached: true,
     stdio: ['ignore', logFd, logFd],
     env: {
       ...process.env,
+      TSX_TSCONFIG_PATH: join(repoRoot(), 'services', 'node', 'tsconfig.json'),
       GATEWAY_URL: `ws://127.0.0.1:${port}`,
       MACHINE_NAME: machine,
       FARMSLOT_NODE_TOKEN: token,
@@ -665,11 +694,11 @@ async function up(
     process.exit(1);
   }
 
-  const tsx = join(repoRoot(), 'node_modules', '.bin', 'tsx');
-  const entry = join(repoRoot(), 'services', 'gateway', 'src', 'index.ts');
-  if (!existsSync(tsx) || !existsSync(entry)) {
+  // The compiled gateway when its dist/ is current (plain node, no TSX); else the sources.
+  const gateway = serviceEntry(repoRoot(), 'gateway');
+  if (!existsSync(gateway.command) || !existsSync(gateway.entry)) {
     output.error(
-      `cannot start gateway: ${tsx} or ${entry} missing — run install.sh / yarn install in ${repoRoot()}`,
+      `cannot start gateway: ${gateway.command} or ${gateway.entry} missing — run install.sh / yarn install in ${repoRoot()}`,
     );
     process.exit(1);
   }
@@ -679,12 +708,13 @@ async function up(
   mkdirSync(dirname(logFilePath()), { recursive: true, mode: 0o700 });
   mkdirSync(dirname(pidFilePath()), { recursive: true, mode: 0o700 });
   const logFd = openSync(logFilePath(), 'a');
-  const child = spawn(tsx, [entry], {
+  const child = spawn(gateway.command, gateway.args, {
     cwd: repoRoot(),
     detached: true,
     stdio: ['ignore', logFd, logFd],
     env: {
       ...process.env,
+      // Its own loader in TSX mode; in either mode what the gateway's children inherit.
       TSX_TSCONFIG_PATH: join(repoRoot(), 'services', 'gateway', 'tsconfig.json'),
       GATEWAY_PORT: String(port),
       GATEWAY_HOST: '0.0.0.0',
