@@ -313,6 +313,10 @@ function installPort(service: GatewayService, opts: ServiceOptions): number {
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
+export function isGatewayHomeActivated(home: string): boolean {
+  return new CredentialStoreRuntime({ ...process.env, FARMSLOT_HOME: home }).isActivated();
+}
+
 export function resolveInstallHost(
   service: GatewayService,
   opts: ServiceOptions,
@@ -379,7 +383,7 @@ export function registerServiceSubcommands(
   ).action(
     action('installed', (service, opts) => {
       const tls = resolveGatewayTls();
-      const activated = new CredentialStoreRuntime({ homeDir: service.home }).isActivated();
+      const activated = isGatewayHomeActivated(service.home);
       const host = resolveInstallHost(service, opts, activated);
       return service.install({
         instance: service.instance,
