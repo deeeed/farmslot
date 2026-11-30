@@ -559,11 +559,16 @@ export async function checkFixtureSteps(
               getProjectField(projectJson, 'repo_url'),
             ));
     }
+    // Check knows only the slot's default domain; a prepare that synced another one wrote
+    // domain-dependent fixtures elsewhere, so say which context this drift was judged in.
+    const context = /\{\{domain\}\}/iu.test(`${tpl.dst}\n${override ? '' : (tpl.src ?? '')}`)
+      ? ` (checked for ${vars.domain ? `domain ${vars.domain}` : 'no domain'}; a prepare with another domain installs elsewhere)`
+      : '';
     if (!remoteHash) {
       steps.push({
         name: `fixture:${dst}`,
         status: 'warn',
-        detail: `${dst} missing on worker`,
+        detail: `${dst} missing on worker${context}`,
       });
       mismatches++;
     } else if (matches) {
@@ -579,7 +584,7 @@ export async function checkFixtureSteps(
       steps.push({
         name: `fixture:${dst}`,
         status: 'warn',
-        detail: `${dst} mismatch (expected ${localMd5.slice(0, 8)}, got ${remoteHash.slice(0, 8)})`,
+        detail: `${dst} mismatch (expected ${localMd5.slice(0, 8)}, got ${remoteHash.slice(0, 8)})${context}`,
       });
       mismatches++;
     }

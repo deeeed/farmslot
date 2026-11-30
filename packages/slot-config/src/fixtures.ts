@@ -99,6 +99,8 @@ export async function fixtureOverrideFor(
   const exists = await fixtureExists(resolved);
   // The lexical check above cannot see links: a pack-relative file, or one of its parent
   // directories, may be a symlink out of the pack. Absolute and ~/ sources are the operator's.
+  // Consumers read the verified link-free path, so a link retargeted after this check is
+  // never followed out of the pack.
   if (exists && fixtureOverrideSourceKind(source) === 'pack') {
     const [real, root] = await Promise.all([realpath(resolved), realpath(fixturesDir)]);
     if (!real.startsWith(`${root}${path.sep}`)) {
@@ -110,6 +112,7 @@ export async function fixtureOverrideFor(
         },
       );
     }
+    return { source, path: real, exists };
   }
   return { source, path: resolved, exists };
 }

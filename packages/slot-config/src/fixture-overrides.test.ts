@@ -6,6 +6,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,7 +28,7 @@ import {
   type RawProjectJson,
   type SlotVars,
 } from './config.js';
-import { computeFixturePlan, resolveFixtureOverridePath } from './fixtures.js';
+import { computeFixturePlan, fixtureOverrideFor, resolveFixtureOverridePath } from './fixtures.js';
 import { expandTemplate, knownTemplatePlaceholders } from './hooks.js';
 
 function slotVars(overrides: Partial<SlotVars> = {}): SlotVars {
@@ -360,6 +361,9 @@ test('pool.schema.json accepts exactly the slot override maps the shared validat
     'a/..',
     'a..b/w.json',
     'w\n.json',
+    'a\u2028/../w.json',
+    '\u2028',
+    '\u2029w.json',
     '',
     '\u007f',
   ];
@@ -382,6 +386,8 @@ test('pool.schema.json accepts exactly the slot override maps the shared validat
     '  ',
     '',
     '\tx',
+    'a\u2028/../x',
+    '\u2028',
   ];
   for (const key of keys) {
     assert.equal(
@@ -413,11 +419,42 @@ test('pool.schema.json accepts exactly the slot override maps the shared validat
       `var name ${JSON.stringify(name)}`,
     );
   }
-  for (const value of ['plain', '', '{{slot_id}}', '{{}}', 'a{{b', '{{ open', 'x}}', 'a\nb']) {
+  for (const value of [
+    'plain',
+    '',
+    '{{slot_id}}',
+    '{{}}',
+    'a{{b',
+    '{{ open',
+    'x}}',
+    'a\nb',
+    'a\u2028{{slot_id}}',
+    '\u2029{{x}}',
+  ]) {
     assert.equal(
       matches(vars.additionalProperties, value),
       slotTemplateVarsProblems({ wallet_label: value }).length === 0,
       `var value ${JSON.stringify(value)}`,
     );
   }
+});
+
+test('consumers read the verified file, not a link retargeted after the containment check', async (t) => {
+  const fixtures = seedPack(t);
+  const outside = tempDir(t, 'fixture-retarget-');
+  writeFileSync(path.join(outside, 'secret.json'), '{"secret":true}\n');
+  const link = path.join(fixtures, 'runtime', 'wallets', 'current.json');
+  symlinkSync(path.join(fixtures, 'runtime', 'wallets', 'slot-2.json'), link);
+  const override = await fixtureOverrideFor(
+    slotVars({
+      fixtureOverrides: { '.agent/wallet-fixture.json': 'runtime/wallets/current.json' },
+    }),
+    '{{runtime_dir}}/wallet-fixture.json',
+    '.agent/wallet-fixture.json',
+    fixtures,
+  );
+  unlinkSync(link);
+  symlinkSync(path.join(outside, 'secret.json'), link);
+  assert.equal(override?.path, path.join(fixtures, 'runtime', 'wallets', 'slot-2.json'));
+  assert.match(readFileSync(override?.path ?? '', 'utf8'), /"account":"slot-2"/);
 });

@@ -216,3 +216,25 @@ test('an override that links out of the pack fails its fixture instead of the wh
   assert.equal(step.status, 'fail');
   assert.match(step.detail, /runtime\/escape\.json resolves outside /);
 });
+
+test('drift on a domain-dependent destination names the domain check judged it in', async () => {
+  const overlayJson: RawProjectJson = {
+    name: 'pack',
+    fixtures: { templates: [{ dst: '{{runtime_dir}}/{{domain}}-wallet.json' }] },
+  };
+  const overlayProject: ProjectVars = { ...projectVars, projectJson: overlayJson };
+  const vars = slotVars({
+    domain: 'perps',
+    fixtureOverrides: { '{{runtime_dir}}/{{domain}}-wallet.json': 'runtime/notes.md' },
+  });
+  // A prepare for another domain installed .agent/spot-wallet.json; check looks for perps.
+  const [step] = (await checkFixtureSteps(vars, overlayProject, overlayJson)).filter((s) =>
+    s.name.startsWith('fixture:'),
+  );
+  assert.deepEqual(step, {
+    name: 'fixture:.agent/perps-wallet.json',
+    status: 'warn',
+    detail:
+      '.agent/perps-wallet.json missing on worker (checked for domain perps; a prepare with another domain installs elsewhere)',
+  });
+});

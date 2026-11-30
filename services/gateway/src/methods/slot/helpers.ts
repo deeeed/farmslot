@@ -47,6 +47,7 @@ import {
   withProjectMachineEnv,
 } from '../../core/index.js';
 import { shellQuote } from '../../core/tmux.js';
+import { fixtureCheckVars } from '../../node-support/ensure.js';
 import { runnerProcessPatternSource } from '../../runners/registry.js';
 import { buildFindRunnerDescendantPidFromVariableCommand } from '../../runners/session-process.js';
 import { withSlotSources } from '../../sources/runtime.js';
@@ -420,14 +421,19 @@ async function slotReopenWithSources(
   }
   // Explicit overrides and undeclared launchers keep their retained-script contract.
   const launcherDst = `${runtimeDir}/reopen-browser.sh`;
-  const declared =
+  // Only launcher entries are expanded: an unrelated template needing a binding this slot
+  // lacks (a metro_port, say) must not block reopen.
+  const launchers =
     params.repo === undefined && params.runtimeDir === undefined
-      ? fixtureDestinations(
-          projectVars.projectJson.fixtures?.templates ?? [],
-          vars,
-          projectVars,
-        ).find(({ expanded }) => expanded === launcherDst)
-      : undefined;
+      ? (projectVars.projectJson.fixtures?.templates ?? []).filter(
+          (entry) => path.posix.basename(entry.dst) === 'reopen-browser.sh',
+        )
+      : [];
+  // The node-support bundle fixture sync rendered with; one node read, only for a declared launcher.
+  const bindings = launchers.length ? await fixtureCheckVars(vars, projectVars) : undefined;
+  const declared = fixtureDestinations(launchers, vars, projectVars, bindings).find(
+    ({ expanded }) => expanded === launcherDst,
+  );
   // A slot override of the launcher, src or compose, is what fixture sync installed, so
   // reopen renders it too instead of the retained checkout copy.
   const override = declared
@@ -454,7 +460,7 @@ async function slotReopenWithSources(
       : undefined;
   const launcherSource = override?.path ?? packSource;
   const fixtureContent = launcherSource
-    ? await renderFixtureTemplate(launcherSource, vars, projectVars)
+    ? await renderFixtureTemplate(launcherSource, vars, projectVars, bindings)
     : undefined;
   const requestId = params.requestId ?? `reopen-${randomUUID()}`;
   const startTime = Date.now();

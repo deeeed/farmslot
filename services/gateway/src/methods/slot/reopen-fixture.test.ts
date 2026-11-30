@@ -67,6 +67,15 @@ mock.module('../../sources/runtime.js', {
     },
   },
 });
+// The node-support bundle the gateway selected for this slot; sync renders it as {{node_support_dir}}.
+const selectedSupport = '/node/support/selected';
+const realNodeSupport = await import('../../node-support/ensure.js');
+mock.module('../../node-support/ensure.js', {
+  namedExports: {
+    ...realNodeSupport,
+    fixtureCheckVars: async () => ({ node_support_dir: selectedSupport }),
+  },
+});
 mock.module('../../core/index.js', {
   namedExports: {
     ...realCore,
@@ -97,6 +106,7 @@ beforeEach(async () => {
     [
       '#!/bin/bash',
       'printf "root=%s\\n" "{{farmslot_dir}}"',
+      'printf "support=%s\\n" "{{node_support_dir}}"',
       'printf "directory=%s\\n" "$(dirname "${BASH_SOURCE[0]}")"',
       'printf "arg=%s\\n" "$@"',
     ].join('\n'),
@@ -108,6 +118,7 @@ test('reopen renders the selected fixture with the current remote workspace, ret
   assert.deepEqual(sourceSelections, [vars.slotId]);
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stdout, new RegExp(`root=${vars.machineEnv?.FARMSLOT_WORKSPACE}`));
+  assert.ok(result.stdout.includes(`support=${selectedSupport}\n`));
   assert.ok(result.stdout.includes(`directory=${runtime}\n`));
   assert.ok(result.stdout.includes(`arg=${vars.slotId}\n`));
   assert.ok(result.stdout.includes('arg=9543\n'));
@@ -186,4 +197,23 @@ test('a slot override of a compose launcher is what reopen runs, and a missing o
     },
   );
   assert.equal(executedCommands.length, 1, 'the retained launcher never ran');
+});
+
+test('an unrelated template needing a binding this slot lacks does not block reopen', async (t) => {
+  const packJson = project.projectJson;
+  project.projectJson = {
+    fixtures: {
+      templates: [
+        ...(packJson.fixtures?.templates ?? []),
+        // demo-ff slots have no metro_port: expanding this destination would throw.
+        { src: 'metro.env', dst: '{{runtime_dir}}/metro-{{metro_port}}.env' },
+      ],
+    },
+  };
+  t.after(() => {
+    project.projectJson = packJson;
+  });
+  const result = await slotReopen({ slotId: vars.slotId }, () => {});
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.ok(result.stdout.includes(`arg=${vars.slotId}\n`));
 });
