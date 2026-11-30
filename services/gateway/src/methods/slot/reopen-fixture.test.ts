@@ -69,11 +69,15 @@ mock.module('../../sources/runtime.js', {
 });
 // The node-support bundle the gateway selected for this slot; sync renders it as {{node_support_dir}}.
 const selectedSupport = '/node/support/selected';
+let supportReads = 0;
 const realNodeSupport = await import('../../node-support/ensure.js');
 mock.module('../../node-support/ensure.js', {
   namedExports: {
     ...realNodeSupport,
-    fixtureCheckVars: async () => ({ node_support_dir: selectedSupport }),
+    fixtureCheckVars: async () => {
+      supportReads++;
+      return { node_support_dir: selectedSupport };
+    },
   },
 });
 mock.module('../../core/index.js', {
@@ -241,4 +245,23 @@ test('a launcher declared under a variable name is found next to candidates this
   const result = await slotReopen({ slotId: vars.slotId }, () => {});
   assert.equal(result.exitCode, 0, result.stderr);
   assert.equal(result.stdout.trim(), `named launcher ${vars.slotId}`);
+});
+
+test('a pack with no template that could be the launcher makes no node-support read', async (t) => {
+  const packJson = project.projectJson;
+  project.projectJson = {
+    fixtures: {
+      templates: [{ src: 'metro.env', dst: '{{runtime_dir}}/metro-{{metro_port}}.env' }],
+    },
+  };
+  t.after(() => {
+    project.projectJson = packJson;
+  });
+  const before = supportReads;
+  const result = await slotReopen({ slotId: vars.slotId }, () => {});
+  // Nothing declared the launcher, so the retained checkout copy ran (it exits 127).
+  assert.equal(result.exitCode, 127);
+  assert.match(result.stderr, /retired-root/);
+  // Remote slots pay one exec per read: reopen must not spend it on a pack with no launcher.
+  assert.equal(supportReads, before);
 });
