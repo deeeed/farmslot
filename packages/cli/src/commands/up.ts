@@ -348,6 +348,7 @@ export interface LocalSetupMarker {
   principalId: string;
   port: number;
   issued: Array<{ id: string; kind: 'cli' | 'node' }>;
+  skipLocalNode?: boolean;
 }
 
 function setupMarkerPath(): string {
@@ -411,7 +412,10 @@ export function readSetupMarker(): LocalSetupMarker | undefined {
     !('port' in value) ||
     typeof value.port !== 'number' ||
     !('issued' in value) ||
-    !Array.isArray(value.issued)
+    !Array.isArray(value.issued) ||
+    ('skipLocalNode' in value &&
+      value.skipLocalNode !== undefined &&
+      typeof value.skipLocalNode !== 'boolean')
   )
     throw new Error(`Unreadable setup record ${path}. Remove it only after checking credentials.`);
   const issued = value.issued.filter(
@@ -421,7 +425,14 @@ export function readSetupMarker(): LocalSetupMarker | undefined {
       typeof entry.id === 'string' &&
       (entry.kind === 'cli' || entry.kind === 'node'),
   );
-  return { version: 1, principalId: value.principalId, port: value.port, issued };
+  const skipLocalNode = 'skipLocalNode' in value && value.skipLocalNode === true;
+  return {
+    version: 1,
+    principalId: value.principalId,
+    port: value.port,
+    issued,
+    ...(skipLocalNode ? { skipLocalNode: true } : {}),
+  };
 }
 
 function writeSetupMarker(marker: LocalSetupMarker): void {
@@ -451,7 +462,6 @@ export async function bootstrapLocalOwner(
       'Owner principal id cannot be empty or have leading/trailing whitespace. Choose a valid id with --principal.',
     );
   }
-  const skipLocalNode = options.skipLocalNode ?? process.env.FARMSLOT_SKIP_LOCAL_NODE === '1';
   return withLocalSetupLock(async () => {
     const runtime = new CredentialStoreRuntime();
     const writer = new CredentialStoreWriter(runtime, true);
@@ -460,6 +470,11 @@ export async function bootstrapLocalOwner(
       throw new Error(
         `An interrupted setup for '${pending.principalId}' is pending. Rerun with --principal ${pending.principalId}.`,
       );
+    // Preserve gateway-only opt-out recorded by an interrupted `up --no-node` unless explicitly overridden.
+    const skipLocalNode =
+      options.skipLocalNode !== undefined
+        ? options.skipLocalNode
+        : process.env.FARMSLOT_SKIP_LOCAL_NODE === '1' || pending?.skipLocalNode === true;
     // Validate offline preconditions (no live gateway) and owner eligibility under the store lock
     // BEFORE publishing a new setup marker, so a rejected owner never pins auth-setup.json.
     const store = readCredentialStoreOffline(process.env);
@@ -480,7 +495,21 @@ export async function bootstrapLocalOwner(
           `Principal '${principalId}' exists and is not an admin person. Choose another with --principal.`,
         );
     }
-    const marker: LocalSetupMarker = pending ?? { version: 1, principalId, port, issued: [] };
+    const marker: LocalSetupMarker = pending
+      ? {
+          version: 1,
+          principalId: pending.principalId,
+          port: pending.port,
+          issued: pending.issued,
+          ...(skipLocalNode ? { skipLocalNode: true } : {}),
+        }
+      : {
+          version: 1,
+          principalId,
+          port,
+          issued: [],
+          ...(skipLocalNode ? { skipLocalNode: true } : {}),
+        };
     writeSetupMarker(marker);
     if (!existing) {
       writer.createPrincipal(

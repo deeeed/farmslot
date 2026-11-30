@@ -1235,6 +1235,7 @@ test('failed post-exchange verification clears the uncommitted session so the us
     },
   };
   let attempt = 0;
+  const revokedSessionIds: string[] = [];
   fake.responseForRequest = (request) => {
     if (request.method === 'auth.session.exchange') {
       attempt += 1;
@@ -1260,6 +1261,13 @@ test('failed post-exchange verification clears the uncommitted session so the us
             };
       return { payload: grantPayload };
     }
+    if (request.method === 'auth.session.revoke') {
+      const sid = (request.params as { sessionId?: string } | undefined)?.sessionId;
+      if (sid) revokedSessionIds.push(sid);
+      return {
+        payload: { session: { ...grantPayload.session, revokedAt: new Date().toISOString() } },
+      };
+    }
     return undefined;
   };
   const client = new GatewayClient('ws://localhost:1234/ws');
@@ -1274,6 +1282,7 @@ test('failed post-exchange verification clears the uncommitted session so the us
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(client.connectionState, 'auth_required');
   assert.equal(client.personSession ?? null, null);
+  assert.deepEqual(revokedSessionIds, [sessionId]);
 
   // Retrying sign-in must NOT throw "Sign out this device before switching accounts."
   await client.signIn('second attempt password');
@@ -1286,4 +1295,65 @@ test('failed post-exchange verification clears the uncommitted session so the us
   await connected;
   assert.equal(client.authenticatedPrincipalId, 'owner');
   assert.equal(client.personSession?.id, sessionId);
+});
+
+test('closing the socket after password exchange before auth.connect revokes the uncommitted grant over a cleanup socket', async (t) => {
+  const fake = installFakeGateway(t);
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const sessionId = 'f'.repeat(32);
+  const accessToken = `fsa_${sessionId}_${'a'.repeat(43)}`;
+  const now = Date.now();
+  const grantPayload = {
+    accessToken,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+    refreshToken: `fsr_${sessionId}_${'r'.repeat(43)}`,
+    session: {
+      id: sessionId,
+      principalId: 'owner',
+      principalGeneration: 0,
+      deviceName: 'Command Center browser',
+      deviceKind: 'command-center',
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+    },
+  };
+  const revoked: string[] = [];
+  fake.holdAuth = true;
+  fake.responseForRequest = (request) => {
+    if (request.method === 'auth.session.exchange') return { payload: grantPayload };
+    if (request.method === 'auth.session.revoke') {
+      const sid = (request.params as { sessionId?: string } | undefined)?.sessionId;
+      if (sid) revoked.push(sid);
+      return {
+        payload: { session: { ...grantPayload.session, revokedAt: new Date().toISOString() } },
+      };
+    }
+    return undefined;
+  };
+  const client = new GatewayClient('ws://localhost:1234/ws');
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+
+  await client.signIn('dropped verification password');
+  client.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const exchangeSocket = fake.sockets.at(-1)!;
+  assert.equal(
+    exchangeSocket.sent.map((frame) => frame.method).includes('auth.connect'),
+    true,
+    'auth.connect must be in flight after exchange',
+  );
+
+  // Socket drops before auth.connect completes; allow the cleanup socket's auth.connect to succeed.
+  fake.holdAuth = false;
+  fake.restart();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(revoked, [sessionId]);
+  assert.equal(client.personSession ?? null, null);
+  assert.equal(client.connectionState, 'auth_required');
 });

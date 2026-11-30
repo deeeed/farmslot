@@ -64,6 +64,9 @@ test('cdp login helper targets the unified .auth-secret input without clicking r
   assert.doesNotMatch(loginFn, /\.auth-mode/);
   assert.doesNotMatch(loginFn, /'\.auth-input'/);
   assert.doesNotMatch(loginFn, /#connect=/);
+  assert.doesNotMatch(loginFn, /hash\s*=\s*'doctor'/);
+  assert.match(loginFn, /`@\$\{initialTab\.id\}`/);
+  assert.match(loginFn, /farmslot\.gateway\.url/);
   assert.match(loginFn, /\.auth-secret/);
   assert.match(loginFn, /\.auth-username/);
 

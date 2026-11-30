@@ -7,6 +7,7 @@ import type {
   GatewayAuthConnectResult,
   GatewaySignInMethods,
   PersonDeviceSession,
+  PersonSessionGrant,
   PersonSignInSecret,
   RequestFrame,
   ResourceObserversReplaceParams,
@@ -259,6 +260,80 @@ function syncBrowserHttpAuthCookie(auth: GatewayAuthCredentials, gatewayUrl: str
   )}; Path=/; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
+function revokeUncommittedBrowserGrant(url: string, grant: PersonSessionGrant): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    let settled = false;
+    let stage: 'connect' | 'revoke' = 'connect';
+    const settle = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        ws.close();
+      } catch {
+        /* already closed */
+      }
+      fn();
+    };
+    const timer = setTimeout(
+      () => settle(() => reject(new Error('Timed out revoking uncommitted browser session.'))),
+      5_000,
+    );
+    ws.addEventListener('open', () => {
+      ws.send(
+        JSON.stringify({
+          type: 'req',
+          id: 'revoke-connect',
+          method: Methods.AUTH_CONNECT,
+          params: { clientKind: 'ui', token: grant.accessToken },
+        }),
+      );
+    });
+    ws.addEventListener('message', (event) => {
+      let frame: Frame;
+      try {
+        frame = JSON.parse(String(event.data)) as Frame;
+      } catch {
+        return;
+      }
+      if (frame.type !== 'res') return;
+      const response = frame as ResponseFrame;
+      if (stage === 'connect' && response.id === 'revoke-connect') {
+        if (!response.ok) {
+          settle(() =>
+            reject(new Error(response.error?.message ?? 'Failed to authenticate revoke socket.')),
+          );
+          return;
+        }
+        stage = 'revoke';
+        ws.send(
+          JSON.stringify({
+            type: 'req',
+            id: 'revoke-session',
+            method: Methods.AUTH_SESSION_REVOKE,
+            params: { sessionId: grant.session.id },
+          }),
+        );
+      } else if (stage === 'revoke' && response.id === 'revoke-session') {
+        if (!response.ok) {
+          settle(() =>
+            reject(new Error(response.error?.message ?? 'Gateway refused session revocation.')),
+          );
+          return;
+        }
+        settle(resolve);
+      }
+    });
+    ws.addEventListener('close', () =>
+      settle(() => reject(new Error('Cleanup socket closed before revoking browser session.'))),
+    );
+    ws.addEventListener('error', () =>
+      settle(() => reject(new Error('Cleanup socket failed while revoking browser session.'))),
+    );
+  });
+}
+
 export class GatewayClient {
   readonly performance = new PerformanceRecorder('command-center');
   private readonly performanceReporter = new PerformanceReporter(
@@ -343,6 +418,8 @@ export class GatewayClient {
       request: (method, params) => this.rawRequest(method, params),
       onAccess: async (grant) => {
         const socket = this.ws;
+        const targetUrl = this.url;
+        const uncommitted = this.personStorage.hasPending();
         let verifiedOnSocket = false;
         try {
           const result = await this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
@@ -367,17 +444,20 @@ export class GatewayClient {
           this.acceptAuthentication(result);
         } catch (error) {
           this.personStorage.discardPending();
-          if (
-            verifiedOnSocket &&
-            socket &&
-            socket === this.ws &&
-            socket.readyState === WebSocket.OPEN &&
-            !this.disposed
-          ) {
+          if (uncommitted && !this.disposed) {
             try {
-              await this.rawRequest(Methods.AUTH_SESSION_REVOKE, {
-                sessionId: grant.session.id,
-              });
+              if (
+                verifiedOnSocket &&
+                socket &&
+                socket === this.ws &&
+                socket.readyState === WebSocket.OPEN
+              ) {
+                await this.rawRequest(Methods.AUTH_SESSION_REVOKE, {
+                  sessionId: grant.session.id,
+                });
+              } else {
+                await revokeUncommittedBrowserGrant(targetUrl, grant);
+              }
             } catch (revokeError) {
               const reason = error instanceof Error ? error.message : String(error);
               throw new AggregateError(

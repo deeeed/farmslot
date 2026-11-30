@@ -637,31 +637,42 @@ async function inputInTab(hash, selector, value, select) {
   }
 }
 
-async function submitUnifiedSignInForm(hash, secret, username) {
+function normalizeWsUrlForComparison(value) {
+  const parsed = new URL(value);
+  const path = parsed.pathname.replace(/\/+$/, '') || '/ws';
+  return `${parsed.protocol}//${parsed.host}${path}`;
+}
+
+async function submitUnifiedSignInForm(tabTarget, secret, username) {
   if (username) {
     const hasUsernameField = await evalInTab(
-      hash,
+      tabTarget,
       `return Boolean(document.querySelector('.auth-username'));`,
     );
     if (!hasUsernameField) {
       const hasSwitchUser = await evalInTab(
-        hash,
+        tabTarget,
         `return Boolean(document.querySelector('.auth-switch-user'));`,
       );
-      if (hasSwitchUser) await clickInTab(hash, '.auth-switch-user');
+      if (hasSwitchUser) await clickInTab(tabTarget, '.auth-switch-user');
     }
-    await inputInTab(hash, '.auth-username', username);
+    await inputInTab(tabTarget, '.auth-username', username);
   }
-  await inputInTab(hash, '.auth-secret', secret);
-  await clickInTab(hash, '.auth-card button[type=submit]');
+  await inputInTab(tabTarget, '.auth-secret', secret);
+  await clickInTab(tabTarget, '.auth-card button[type=submit]');
 }
 
 async function loginInTab(hash, username) {
   const secret = GATEWAY_CREDENTIAL?.token ?? GATEWAY_CREDENTIAL?.password;
   const mode = GATEWAY_CREDENTIAL?.token ? 'token' : 'password';
   if (!secret) die('login requires an explicit FARMSLOT_GATEWAY_PROFILE', 2);
+  // Pin the original CDP target ID before any navigation/reload so sign-in can never retarget
+  // to another open Command Center tab sharing the same #doctor hash.
+  const initialTab = await findTab(hash);
+  if (!initialTab) die(`no tab matching "${hash}" on :${CDP_PORT}`, 2);
+  const tabTarget = `@${initialTab.id}`;
   const form = await evalInTab(
-    hash,
+    tabTarget,
     `const deadline=Date.now()+5000;
      while(!document.querySelector('.auth-card,#connection-form,.onboarding-connect') && Date.now()<deadline)
        await new Promise(resolve=>setTimeout(resolve,50));
@@ -670,40 +681,54 @@ async function loginInTab(hash, username) {
   );
   if (form === 'onboarding') {
     // Enter only the gateway URL during onboarding so no credential ever appears in a URL
-    // fragment; then sign in through the unified credential form once the page reloads.
-    await inputInTab(hash, '.onboarding-connect input', GATEWAY_URL);
-    await clickInTab(hash, '.onboarding-connect button[type=submit]');
-    hash = 'doctor';
+    // fragment; then stay pinned to the same CDP target, verify its gateway URL, and sign in.
+    await inputInTab(tabTarget, '.onboarding-connect input', GATEWAY_URL);
+    await clickInTab(tabTarget, '.onboarding-connect button[type=submit]');
     const needsAuth = await evalInTab(
-      hash,
+      tabTarget,
       `const deadline=Date.now()+5000;
        while(!document.querySelector('.auth-secret') && document.querySelector('farm-app')?.connection!=='connected' && Date.now()<deadline)
          await new Promise(resolve=>setTimeout(resolve,50));
        return Boolean(document.querySelector('.auth-secret'));`,
     );
-    if (needsAuth) await submitUnifiedSignInForm(hash, secret, username);
+    if (needsAuth) {
+      const targetGatewayUrl = await evalInTab(
+        tabTarget,
+        `return localStorage.getItem('farmslot.gateway.url') ?? '';`,
+      );
+      if (
+        !targetGatewayUrl ||
+        normalizeWsUrlForComparison(targetGatewayUrl) !== normalizeWsUrlForComparison(GATEWAY_URL)
+      ) {
+        die(
+          `pinned tab gateway URL (${targetGatewayUrl || 'unset'}) does not match ${GATEWAY_URL}`,
+          1,
+        );
+      }
+      await submitUnifiedSignInForm(tabTarget, secret, username);
+    }
   } else if (form === 'desktop') {
     if (mode === 'password') {
-      await inputInTab(hash, '#auth-mode', 'none', true);
-      await clickInTab(hash, '#connection-form button[type=submit]');
+      await inputInTab(tabTarget, '#auth-mode', 'none', true);
+      await clickInTab(tabTarget, '#connection-form button[type=submit]');
       await evalInTab(
-        hash,
+        tabTarget,
         `const deadline=Date.now()+5000;
          while(!document.querySelector('.auth-secret') && Date.now()<deadline)
            await new Promise(resolve=>setTimeout(resolve,50));
          return Boolean(document.querySelector('.auth-secret'));`,
       );
-      await submitUnifiedSignInForm(hash, secret, username);
+      await submitUnifiedSignInForm(tabTarget, secret, username);
     } else {
-      await inputInTab(hash, '#auth-mode', 'token', true);
-      await inputInTab(hash, '#secret', secret);
-      await clickInTab(hash, '#connection-form button[type=submit]');
+      await inputInTab(tabTarget, '#auth-mode', 'token', true);
+      await inputInTab(tabTarget, '#secret', secret);
+      await clickInTab(tabTarget, '#connection-form button[type=submit]');
     }
   } else {
-    await submitUnifiedSignInForm(hash, secret, username);
+    await submitUnifiedSignInForm(tabTarget, secret, username);
   }
   return evalInTab(
-    hash,
+    tabTarget,
     `const deadline=Date.now()+5000;
      while(document.querySelector('farm-app')?.connection!=='connected' && Date.now()<deadline)
        await new Promise(resolve=>setTimeout(resolve,50));

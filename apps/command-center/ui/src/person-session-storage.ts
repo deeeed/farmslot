@@ -87,6 +87,10 @@ export class CommandCenterPersonSessionStorage implements PersonSessionStorage {
     this.validating = false;
   }
 
+  hasPending(): boolean {
+    return this.pending !== undefined;
+  }
+
   private read(): string | null {
     if (!this.desktop) return localStorage.getItem(this.key);
     const connection = getDesktopConnection();

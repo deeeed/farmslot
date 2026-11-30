@@ -367,31 +367,35 @@ export async function persistOwnerCredential(
   url: string,
   profileName: string | undefined,
   secret: string,
+  options: { save?: typeof saveProfiles } = {},
 ): Promise<string> {
+  const saveFn = options.save ?? saveProfiles;
   const profiles = loadProfiles();
   const matching = profileForUrl(url, profiles)?.name;
   const name = profileName ?? matching ?? uniqueProfileName(profiles.gateways, 'activated-gateway');
   const profile = { url, authMode: 'token' as const, secret };
   profiles.gateways[name] = profile;
+  if (!profiles.active || profiles.active === name || !profiles.gateways[profiles.active]) {
+    profiles.active = name;
+  }
   const probe = await probeGatewayAuth(url, { token: secret });
   if (probe.errorCode === 'AUTH_PERSON_SESSION_REQUIRED') {
     const staged = await exchangePerson(profile, { credential: secret });
     const verified = await verifyAndSavePersonExchange(profile, profiles, staged, {
-      save: () => undefined,
+      save: saveFn,
     });
     if (verified.state !== 'authenticated') {
       throw new Error(
         'The newly issued owner credential could not be verified. Sign in again before continuing.',
       );
     }
-  } else if (probe.state !== 'authenticated' || probe.principal?.subjectKind !== 'service')
+    return name;
+  }
+  if (probe.state !== 'authenticated' || probe.principal?.subjectKind !== 'service')
     throw new Error(
       'The newly issued owner credential could not be verified. Sign in again before continuing.',
     );
-  if (!profiles.active || profiles.active === name || !profiles.gateways[profiles.active]) {
-    profiles.active = name;
-  }
-  saveProfiles(profiles);
+  saveFn(profiles);
   return name;
 }
 

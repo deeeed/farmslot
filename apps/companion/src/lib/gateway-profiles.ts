@@ -176,6 +176,8 @@ export async function readGatewayProfileSecret(profile: GatewayProfile): Promise
 export interface GatewayProfileLogin {
   credentials: InteractiveGatewayCredentials & { sessionStorage: PersonSessionStorage };
   commitVerifiedCredential(result: GatewayAuthConnectResult): Promise<void>;
+  /** Returns the person session persisted by commitVerifiedCredential (including token exchanges). */
+  committedPersonSession(): PersonSessionAuth | undefined;
 }
 
 export interface GatewayProfileLoginOptions {
@@ -232,6 +234,7 @@ export async function prepareGatewayProfileLogin(
         : await readGatewayProfileSecret(profile);
   let validating = explicit || Boolean(personSession);
   let pendingPerson: PersonSessionAuth | null | undefined;
+  let committedPerson: PersonSessionAuth | undefined;
   const persistPerson = async (value: PersonSessionAuth | null) =>
     serializeProfileWrite(key, async () => {
       const current = await storedLogin(profile);
@@ -279,6 +282,7 @@ export async function prepareGatewayProfileLogin(
         )
           throw new Error('The gateway did not verify this person sign-in.');
         await persistPerson(pendingPerson);
+        committedPerson = pendingPerson;
       } else if (explicit && result.authMode !== 'none') {
         if (result.principal?.subjectKind !== 'service' && result.principal?.subjectKind !== 'node')
           throw new Error(
@@ -299,6 +303,7 @@ export async function prepareGatewayProfileLogin(
       validating = false;
       pendingPerson = undefined;
     },
+    committedPersonSession: () => committedPerson,
   };
 }
 

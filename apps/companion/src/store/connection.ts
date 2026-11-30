@@ -393,6 +393,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
         verification ?? (await testGatewayConnection(normalizedProfile.url, login.credentials));
       await login.commitVerifiedCredential(result);
     }
+    const effectivePersonSession = personSession ?? login.committedPersonSession();
     let committed = false;
     try {
       const profiles = mergeGatewayProfiles([
@@ -415,19 +416,45 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
         );
       }
     } catch (error) {
-      if (!committed && replaced) {
-        try {
-          await restoreGatewayProfileLogin(normalizedProfile, replaced.value, {
-            personSessionId: personSession?.session.id,
-            credential: secret,
-          });
-        } catch (restoreError) {
+      if (!committed) {
+        const failures: unknown[] = [error];
+        if (replaced) {
+          try {
+            await restoreGatewayProfileLogin(normalizedProfile, replaced.value, {
+              personSessionId: effectivePersonSession?.session.id,
+              credential: secret,
+            });
+          } catch (restoreError) {
+            failures.push(restoreError);
+          }
+        }
+        // When saveProfile minted a person session from a raw person token during
+        // testGatewayConnection, the caller has no discard() handle for it, so revoke it here.
+        if (!personSession && effectivePersonSession) {
+          let held: PersonSessionAuth | null = effectivePersonSession;
+          try {
+            await signOutGatewayDevice(normalizedProfile.url, {
+              sessionStorage: {
+                load: async () => held,
+                save: async (value) => {
+                  held = value;
+                },
+              },
+              personSessionRequired: true,
+            });
+          } catch (revokeError) {
+            failures.push(revokeError);
+          }
+        }
+        if (failures.length > 1) {
           const reason = error instanceof Error ? error.message : String(error);
-          const restoreMessage =
-            restoreError instanceof Error ? restoreError.message : String(restoreError);
+          const details = failures
+            .slice(1)
+            .map((cause) => (cause instanceof Error ? cause.message : String(cause)))
+            .join(' ');
           throw new AggregateError(
-            [error, restoreError],
-            `${reason} Previous SecureStore login could not be restored: ${restoreMessage}`,
+            failures,
+            `${reason} Failed sign-in cleanup could not complete: ${details}`,
           );
         }
       }

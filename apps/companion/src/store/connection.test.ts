@@ -287,3 +287,144 @@ test('saveProfile treats AsyncStorage.setItem as the commit point and never roll
     'profile metadata must remain persisted in AsyncStorage',
   );
 });
+
+test('saveProfile rolls back SecureStore and revokes the exchanged device session when a person-token save fails at AsyncStorage.setItem', async (t) => {
+  asyncStore.clear();
+  secureStore.clear();
+  failAsyncSetKey = null;
+  failAsyncGetKey = null;
+  failAsyncRemoveKey = null;
+
+  const existingProfile: GatewayProfile = {
+    id: 'person-token-gw',
+    name: 'Person Token Gateway',
+    url: 'wss://gw.example/ws',
+    kind: 'remote',
+    authMode: 'token',
+    secretStorageKey: profilesLib.profileSecretStorageKey('person-token-gw'),
+  };
+  useConnectionStore.setState({
+    profiles: [existingProfile],
+    activeProfileId: existingProfile.id,
+  });
+  const seed = await profilesLib.prepareGatewayProfileLogin(existingProfile, 'fs_old_service_key');
+  await seed.commitVerifiedCredential({
+    ...verifiedPerson,
+    principal: {
+      id: 'svc-old',
+      generation: 0,
+      displayName: 'Old Svc',
+      subjectKind: 'service',
+      roles: [],
+    },
+  });
+  assert.equal(await profilesLib.readGatewayProfileSecret(existingProfile), 'fs_old_service_key');
+
+  const exchangedId = 'd'.repeat(32);
+  const now = Date.now();
+  const exchangedGrant = {
+    accessToken: `fsa_${exchangedId}_${'a'.repeat(43)}`,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+    refreshToken: `fsr_${exchangedId}_${'r'.repeat(43)}`,
+    session: {
+      id: exchangedId,
+      principalId: 'owner',
+      principalGeneration: 0,
+      deviceName: 'Mobile Companion',
+      deviceKind: 'companion' as const,
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+    },
+  };
+  const revokedSessions: string[] = [];
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+  class FakePersonTokenSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = 0;
+    onopen?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    onerror?: () => void;
+    onclose?: () => void;
+    constructor(readonly url: string) {
+      setImmediate(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+    send(raw: string) {
+      const frame = JSON.parse(raw) as {
+        id: string;
+        method: string;
+        params?: Record<string, unknown>;
+      };
+      const reply = (ok: boolean, body: unknown) =>
+        setImmediate(() =>
+          this.onmessage?.({
+            data: JSON.stringify(
+              ok
+                ? { type: 'res', id: frame.id, ok: true, payload: body }
+                : { type: 'res', id: frame.id, ok: false, error: body },
+            ),
+          }),
+        );
+      if (frame.method === 'auth.connect') {
+        if (frame.params?.token === 'fs_person_issued_token') {
+          reply(false, { code: 'AUTH_PERSON_SESSION_REQUIRED', message: 'Exchange required' });
+        } else {
+          reply(true, verifiedPerson);
+        }
+      } else if (
+        frame.method === 'auth.session.exchange' ||
+        frame.method === 'auth.session.refresh'
+      ) {
+        reply(true, exchangedGrant);
+      } else if (frame.method === 'gateway.ping') {
+        reply(true, { ok: true, serverTime: Date.now() });
+      } else if (frame.method === 'auth.session.revoke') {
+        if (typeof frame.params?.sessionId === 'string') {
+          revokedSessions.push(frame.params.sessionId);
+        }
+        reply(true, {
+          session: { ...exchangedGrant.session, revokedAt: new Date().toISOString() },
+        });
+      }
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+  Object.defineProperty(globalThis, 'WebSocket', {
+    configurable: true,
+    value: FakePersonTokenSocket,
+  });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'WebSocket', descriptor);
+    else Reflect.deleteProperty(globalThis, 'WebSocket');
+  });
+
+  failAsyncSetKey = '@farmslot:gatewayProfiles';
+  try {
+    await assert.rejects(
+      useConnectionStore
+        .getState()
+        .saveProfile(existingProfile, 'fs_person_issued_token', undefined, undefined),
+      /AsyncStorage unavailable/,
+    );
+  } finally {
+    failAsyncSetKey = null;
+  }
+
+  assert.equal(
+    await profilesLib.readGatewayProfileSecret(existingProfile),
+    'fs_old_service_key',
+    'previous SecureStore service credential must be restored when AsyncStorage fails after person-token exchange',
+  );
+  assert.deepEqual(
+    revokedSessions,
+    [exchangedId],
+    'exchanged device session must be revoked on the gateway when AsyncStorage fails',
+  );
+});

@@ -809,3 +809,43 @@ test('bootstrapLocalOwner validates FARMSLOT_NODE_TOKEN before skipping node pro
   assert.ok(completed.nodeSecretPath && existsSync(completed.nodeSecretPath));
   assert.equal(readSetupMarker(), undefined);
 });
+
+test('resuming an interrupted --no-node setup preserves gateway-only mode without provisioning a node', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const previousSkip = process.env.FARMSLOT_SKIP_LOCAL_NODE;
+  const home = mkdtempSync(join(tmpdir(), 'local-owner-resume-no-node-'));
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    if (previousSkip === undefined) delete process.env.FARMSLOT_SKIP_LOCAL_NODE;
+    else process.env.FARMSLOT_SKIP_LOCAL_NODE = previousSkip;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  delete process.env.FARMSLOT_SKIP_LOCAL_NODE;
+
+  // Simulate an interrupted `farmslot up --no-node` that persisted auth-setup.json with skipLocalNode: true.
+  writeFileSync(
+    join(home, 'auth-setup.json'),
+    JSON.stringify({
+      version: 1,
+      principalId: 'gateway-only-owner',
+      port: 8801,
+      issued: [],
+      skipLocalNode: true,
+    }),
+    { mode: 0o600 },
+  );
+  assert.equal(readSetupMarker()?.skipLocalNode, true);
+
+  // Resuming via `farmslot auth password` (no skipLocalNode flag, no env var) must keep gateway-only mode.
+  const resumed = await bootstrapLocalOwner(8801, 'gateway-only-owner', 'gateway only password');
+  assert.equal(resumed.nodeSecretPath, undefined);
+  assert.equal(existsSync(join(home, 'node.secret')), false);
+  const store = loadCredentialStore(join(home, 'credentials.json'));
+  assert.equal(
+    store.principals.some((principal) => principal.subject.type === 'node'),
+    false,
+  );
+  assert.equal(readSetupMarker(), undefined);
+});
