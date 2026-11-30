@@ -5,8 +5,10 @@ import {
   assertExpectedGatewayUrlField,
   assertMetroIsolatedWhileTerminated,
   assertNoFatalConnectionProbeError,
+  assertValidatedCdpWebSocketUrl,
   assertWrongUrlRefusalError,
   assertWrongUrlRefusalSnapshot,
+  capCdpAttemptTimeoutMs,
   evaluateBaselineProbe,
   extractSimulatorUdidFromUri,
   GATEWAY_URL_MISMATCH_REFUSAL_CODE,
@@ -132,7 +134,7 @@ test('isLoopbackMetroOrigin and resolveSlotMetroOrigin bind CDP listing to the s
   );
   assert.equal(
     resolveSlotMetroOrigin(
-      { FARMSLOT_METRO_ORIGIN: 'http://127.0.0.1:8081/' },
+      { METRO_PORT: '8084', FARMSLOT_METRO_ORIGIN: 'http://127.0.0.1:8081/' },
       { explicitTargetId: 'sim-explicit-2' },
     ),
     'http://127.0.0.1:8081',
@@ -707,5 +709,43 @@ test('assertMetroIsolatedWhileTerminated and selectVerifiedCdpAttachCandidate bl
       relaunchLease: null,
     }),
     foreignTarget,
+  );
+});
+
+test('resolveSlotMetroOrigin always requires METRO_PORT, capCdpAttemptTimeoutMs caps single attempts, and assertValidatedCdpWebSocketUrl binds WS to origin', () => {
+  assert.throws(
+    () =>
+      resolveSlotMetroOrigin(
+        { FARMSLOT_METRO_ORIGIN: 'http://10.0.0.5:8081' },
+        { explicitTargetId: 'target-1' },
+      ),
+    /METRO_PORT must come from the Farmslot slot\/worktree port configuration/,
+  );
+  assert.equal(capCdpAttemptTimeoutMs(15_000, 5_000), 5_000);
+  assert.equal(capCdpAttemptTimeoutMs(2_500, 5_000), 2_500);
+  assert.equal(capCdpAttemptTimeoutMs(300, 5_000), 1_000);
+
+  assert.equal(
+    assertValidatedCdpWebSocketUrl(
+      'ws://127.0.0.1:8081/inspector/debug?page=1',
+      'http://127.0.0.1:8081',
+    ),
+    'ws://127.0.0.1:8081/inspector/debug?page=1',
+  );
+  assert.throws(
+    () =>
+      assertValidatedCdpWebSocketUrl(
+        'ws://127.0.0.1:9999/inspector/debug?page=1',
+        'http://127.0.0.1:8081',
+      ),
+    /does not match validated Metro origin/,
+  );
+  assert.throws(
+    () =>
+      assertValidatedCdpWebSocketUrl(
+        'ws://user:pass@127.0.0.1:8081/inspector/debug?page=1',
+        'http://127.0.0.1:8081',
+      ),
+    /does not match validated Metro origin/,
   );
 });

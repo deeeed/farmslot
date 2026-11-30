@@ -11,13 +11,21 @@ const SENSITIVE_TEXT_PATTERN =
 const REDACTED_VALUE = '<redacted>';
 
 // Recipe traces persist adapter outputs, so the Expo package redacts command output before the runner writes any artifacts.
-export function createRedactingCoreAdapters(actions: string[]): ActionHandler[] {
+// When the native runner owns a PID-scoped agent-device session, inject it here at command execution
+// time instead of runner.run({ env }) so volatile PIDs do not break cross-process approval digests.
+export function createRedactingCoreAdapters(
+  actions: string[],
+  runtimeCommandEnv?: Readonly<Record<string, string>>,
+): ActionHandler[] {
   return createStandardCoreAdapters({ actions }).map((adapter) => {
     if (adapter.action !== 'command') return adapter;
     return {
       ...adapter,
       async execute(node, context) {
-        return redactActionResult(await adapter.execute(node, context));
+        const commandContext = runtimeCommandEnv
+          ? { ...context, env: { ...context.env, ...runtimeCommandEnv } }
+          : context;
+        return redactActionResult(await adapter.execute(node, commandContext));
       },
     };
   });

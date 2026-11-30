@@ -139,7 +139,7 @@ export async function runExpoRecipeDocument(
     : undefined;
   const adapters = withNodeEvents(
     [
-      ...createRedactingCoreAdapters(actions),
+      ...createRedactingCoreAdapters(actions, transport.runtimeCommandEnv),
       ...createStandardUiAdapters({
         actions,
         transport,
@@ -359,7 +359,8 @@ export function resolveExpoVideoRecorder(env: Record<string, string | undefined>
 
 type CloseableUiTransport = UiActionTransport & {
   close?(): Promise<void>;
-  env?: Record<string, string>;
+  env?: Record<string, string | undefined>;
+  runtimeCommandEnv?: Record<string, string>;
 };
 
 function createExpoUiTransport(options: ExpoRecipeRunOptions): CloseableUiTransport {
@@ -387,6 +388,7 @@ function createExpoUiTransport(options: ExpoRecipeRunOptions): CloseableUiTransp
   }
   return {
     env: native.env,
+    runtimeCommandEnv: native.runtimeCommandEnv,
     execute(action, node, context) {
       return isNativeUiAction(action)
         ? native.execute(action, node, context)
@@ -402,7 +404,10 @@ function createExpoUiTransport(options: ExpoRecipeRunOptions): CloseableUiTransp
 }
 
 function resolveAgentDeviceTransport():
-  | (AgentDeviceUiTransport & { env: Record<string, string> })
+  | (AgentDeviceUiTransport & {
+      env: Record<string, string | undefined>;
+      runtimeCommandEnv: Record<string, string>;
+    })
   | undefined {
   const platform = normalizeNativePlatform(process.env.PLATFORM);
   const device =
@@ -428,9 +433,14 @@ function resolveAgentDeviceTransport():
   });
   return {
     ...transport,
+    // Keep stateDir bound to exact-plan approval while clearing any caller-supplied session
+    // override from the plan; the PID-scoped runner session is injected only into command nodes.
     env: {
-      FARMSLOT_AGENT_DEVICE_SESSION: session,
+      FARMSLOT_AGENT_DEVICE_SESSION: undefined,
       FARMSLOT_AGENT_DEVICE_STATE_DIR: stateDir,
+    },
+    runtimeCommandEnv: {
+      FARMSLOT_AGENT_DEVICE_SESSION: session,
     },
   };
 }

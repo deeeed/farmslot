@@ -629,46 +629,6 @@ test('approval survives a new run owner but still binds every substantive enviro
     });
     assert.equal(result.status, 'pass');
     assert.equal(await missing(path.join(root, 'owner-marker.txt')), false);
-
-    // Native recipe approval also survives a new PID-scoped FARMSLOT_AGENT_DEVICE_SESSION
-    // while keeping FARMSLOT_AGENT_DEVICE_STATE_DIR bound to the approved plan.
-    const nativeRequest = {
-      ...request,
-      artifactsDir: path.join(root, 'native-artifacts'),
-      env: {
-        RECIPE_MODE: 'review',
-        FARMSLOT_AGENT_DEVICE_SESSION: 'farmslot-slot-1-1001',
-        FARMSLOT_AGENT_DEVICE_STATE_DIR: '/tmp/farmslot-agent-device/sim-1',
-      },
-    };
-    let nativePlanDigest = '';
-    await assert.rejects(runner.preflight(nativeRequest), (error: unknown) => {
-      assert.ok(error instanceof RecipeTrustError);
-      assert.equal(error.code, 'RECIPE_TRUST_REQUIRED');
-      nativePlanDigest = error.failure.recipeDigest ?? '';
-      return true;
-    });
-    await assert.rejects(
-      runner.run({
-        ...nativeRequest,
-        env: {
-          ...nativeRequest.env,
-          FARMSLOT_AGENT_DEVICE_STATE_DIR: '/tmp/farmslot-agent-device/sim-2',
-        },
-        approval: { planDigest: nativePlanDigest },
-      }),
-      (error: unknown) =>
-        error instanceof RecipeTrustError && error.code === 'RECIPE_APPROVAL_MISMATCH',
-    );
-    const nativeResult = await runner.run({
-      ...nativeRequest,
-      env: {
-        ...nativeRequest.env,
-        FARMSLOT_AGENT_DEVICE_SESSION: 'farmslot-slot-1-2002',
-      },
-      approval: { planDigest: nativePlanDigest },
-    });
-    assert.equal(nativeResult.status, 'pass');
   } finally {
     await rm(root, { recursive: true, force: true });
   }

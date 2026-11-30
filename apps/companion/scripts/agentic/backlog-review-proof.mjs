@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import WebSocket from 'ws';
+
 import { testGatewayIdentity } from '../../../../scripts/lib/test-gateway-identity.mjs';
 
 import { openSimulatorDevClient } from './simulator-dev-client.mjs';
@@ -323,6 +325,10 @@ export function isFreshConnectedSnapshot(
 export function resolveSlotMetroOrigin(env = process.env, { explicitTargetId } = {}) {
   const explicitOrigin = env.FARMSLOT_METRO_ORIGIN?.trim().replace(/\/$/u, '');
   const metroPort = env.METRO_PORT?.trim();
+  assert(
+    /^[1-9]\d*$/u.test(metroPort ?? ''),
+    'METRO_PORT must come from the Farmslot slot/worktree port configuration.',
+  );
   const parsePureOrigin = (raw, message) => {
     let parsed;
     try {
@@ -347,10 +353,6 @@ export function resolveSlotMetroOrigin(env = process.env, { explicitTargetId } =
     );
     return parsed.origin;
   }
-  assert(
-    /^[1-9]\d*$/u.test(metroPort ?? ''),
-    'METRO_PORT must come from the Farmslot slot/worktree port configuration.',
-  );
   if (explicitOrigin) {
     const parsed = parsePureOrigin(
       explicitOrigin,
@@ -384,11 +386,13 @@ function resolveSimulatorName(udid) {
 }
 
 async function listLeasedCdpCandidates(opts, remainingMs) {
-  const origin = resolveSlotMetroOrigin(process.env, { explicitTargetId: opts?.explicitTargetId });
+  const origin =
+    opts?.metroOrigin ??
+    resolveSlotMetroOrigin(process.env, { explicitTargetId: opts?.explicitTargetId });
   let response;
   try {
     response = await fetch(`${origin}/json/list`, {
-      signal: AbortSignal.timeout(Math.max(1000, remainingMs)),
+      signal: AbortSignal.timeout(capCdpAttemptTimeoutMs(remainingMs, 5_000)),
     });
   } catch (error) {
     const wrapped = new Error(
@@ -506,20 +510,181 @@ export function selectVerifiedCdpAttachCandidate({
   return candidates[0];
 }
 
+export const DEFAULT_CDP_ATTEMPT_TIMEOUT_MS = 5_000;
+
+export function capCdpAttemptTimeoutMs(remainingMs, maxAttemptMs = DEFAULT_CDP_ATTEMPT_TIMEOUT_MS) {
+  return Math.max(1000, Math.min(remainingMs, maxAttemptMs));
+}
+
+export function assertValidatedCdpWebSocketUrl(wsUrl, metroOrigin) {
+  assert(
+    typeof wsUrl === 'string' && wsUrl.trim().length > 0,
+    'Metro CDP target is missing webSocketDebuggerUrl.',
+  );
+  let parsedWs;
+  let parsedOrigin;
+  try {
+    parsedWs = new URL(wsUrl.trim());
+    parsedOrigin = new URL(metroOrigin);
+  } catch {
+    throw new Error(
+      `Invalid Metro CDP debugger URL for origin ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'}.`,
+    );
+  }
+  const expectedProtocol = parsedOrigin.protocol === 'https:' ? 'wss:' : 'ws:';
+  assert(
+    parsedWs.protocol === expectedProtocol &&
+      !parsedWs.username &&
+      !parsedWs.password &&
+      parsedWs.host === parsedOrigin.host,
+    `Refusing Metro CDP debugger URL ${sanitizeGatewayOrigin(wsUrl) ?? '<invalid-url>'}: it does not match validated Metro origin ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'}.`,
+  );
+  return parsedWs.toString();
+}
+
+export async function evalCdpWebSocket(
+  webSocketDebuggerUrl,
+  metroOrigin,
+  expression,
+  remainingMs,
+  { maxAttemptMs = DEFAULT_CDP_ATTEMPT_TIMEOUT_MS } = {},
+) {
+  const validatedWsUrl = assertValidatedCdpWebSocketUrl(webSocketDebuggerUrl, metroOrigin);
+  const timeoutMs = capCdpAttemptTimeoutMs(remainingMs, maxAttemptMs);
+  const deadline = Date.now() + timeoutMs;
+  const ws = new WebSocket(validatedWsUrl, {
+    headers: { Origin: metroOrigin },
+    handshakeTimeout: timeoutMs,
+  });
+  const pending = new Map();
+  let nextId = 0;
+  let evaluationStarted = false;
+  const failPending = (error) => {
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(error);
+    }
+    pending.clear();
+  };
+  ws.on('error', failPending);
+  ws.on('close', (code, reason) =>
+    failPending(new Error(`Metro CDP closed (${code}): ${String(reason)}`)),
+  );
+  ws.on('message', (buf) => {
+    const msg = JSON.parse(String(buf));
+    const entry = pending.get(msg.id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    pending.delete(msg.id);
+    if (msg.error) entry.reject(new Error(msg.error.message ?? JSON.stringify(msg.error)));
+    else entry.resolve(msg.result);
+  });
+  const call = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timer = setTimeout(
+        () => {
+          pending.delete(id);
+          reject(new Error(`Metro CDP ${method} timed out`));
+        },
+        Math.max(1, deadline - Date.now()),
+      );
+      pending.set(id, { resolve, reject, timer });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  const assertResult = (result) => {
+    if (result?.exceptionDetails) {
+      throw new Error(
+        result.exceptionDetails.exception?.description ??
+          result.exceptionDetails.text ??
+          'Runtime evaluation failed',
+      );
+    }
+  };
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('Metro CDP handshake timed out')),
+        Math.max(1, deadline - Date.now()),
+      );
+      ws.once('open', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      ws.once('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+    await call('Runtime.enable');
+    const trimmed = expression.trim();
+    const statement =
+      trimmed.includes('\n') || /\b(const|let|var|return|await|require\()\b/u.test(trimmed);
+    const wrap = (body) => `(() => {
+      const observation = { done: false };
+      (${body}).then(
+        value => { observation.value = value; observation.done = true; },
+        error => { observation.error = String(error?.stack ?? error); observation.done = true; }
+      );
+      return observation;
+    })()`;
+    evaluationStarted = true;
+    const result = await call('Runtime.evaluate', {
+      expression: wrap(
+        statement ? `(async () => { ${trimmed} })()` : `(async () => (${trimmed}))()`,
+      ),
+      returnByValue: false,
+    });
+    assertResult(result);
+    const objectId = result.result?.objectId;
+    if (!objectId) throw new Error('Metro CDP did not retain the evaluation observer');
+    for (;;) {
+      const observed = await call('Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: 'function() { return this; }',
+        returnByValue: true,
+      });
+      assertResult(observed);
+      const state = observed.result?.value;
+      if (state && typeof state === 'object' && state.done) {
+        if (state.error !== undefined) throw new Error(state.error);
+        return JSON.stringify(state.value ?? null);
+      }
+      if (Date.now() >= deadline) {
+        throw new Error('Metro CDP Runtime.evaluate timed out waiting for promise');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  } catch (error) {
+    const transient = !evaluationStarted || isRecoverableCdpError(error);
+    const sanitizedMessage = sanitizeDiagnosticText(String(error?.message ?? error));
+    const sanitizedError = new Error(`CDP probe failed: ${sanitizedMessage}`);
+    if (transient) sanitizedError.cdpTransient = true;
+    throw sanitizedError;
+  } finally {
+    failPending(new Error('Metro CDP evaluation closed'));
+    try {
+      ws.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+}
+
 export function runCdpEval(
   cdpEval,
   targetId,
   expr,
   remainingMs,
   execFile = execFileSync,
-  { metroOrigin } = {},
+  { metroOrigin, maxAttemptMs = DEFAULT_CDP_ATTEMPT_TIMEOUT_MS } = {},
 ) {
   try {
     return execFile(process.execPath, [cdpEval, expr], {
       cwd: path.join(root, 'apps/companion'),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: Math.max(1000, remainingMs),
+      timeout: capCdpAttemptTimeoutMs(remainingMs, maxAttemptMs),
       env: {
         ...process.env,
         ...(metroOrigin ? { FARMSLOT_METRO_ORIGIN: metroOrigin } : {}),
@@ -864,7 +1029,6 @@ async function runPhase(phase) {
       explicitAndroidDevice,
       matchAllBundleTargetsForUdid: Boolean(!explicitTargetId && expectedSimulatorUdid),
     };
-    const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
     const baselineExpr = [
       'const modules = Array.from(__r.getModules().values());',
       "const fsLegacy = modules.find((m) => m.verboseName?.includes('expo-file-system/build/legacy'))?.publicModule?.exports;",
@@ -929,15 +1093,12 @@ async function runPhase(phase) {
         if (evalRemainingMs <= 0) break;
         let rawBaseline = null;
         try {
-          rawBaseline = runCdpEval(
-            cdpEval,
-            candidate.id,
+          rawBaseline = await evalCdpWebSocket(
+            candidate.webSocketDebuggerUrl,
+            listOrigin,
             baselineExpr,
             evalRemainingMs,
-            execFileSync,
-            {
-              metroOrigin: listOrigin,
-            },
+            { maxAttemptMs: 5_000 },
           );
         } catch (error) {
           if (!isRecoverableCdpError(error)) throw error;
@@ -1067,7 +1228,6 @@ async function runPhase(phase) {
         ? baseline.expectedSimulatorUdid.toUpperCase()
         : null);
     const expectedOrigin = normalizeGatewayOriginCompat(`ws://127.0.0.1:${state.port}`);
-    const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
     const expr = [
       'const modules = Array.from(__r.getModules().values());',
       "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
@@ -1126,19 +1286,50 @@ async function runPhase(phase) {
       '    storageError = String(err?.message ?? err);',
       '  }',
       '  if (!storageError) {',
-      '    try {',
-      "      const res = await client.request('backlog.list', {}, 5000);",
-      '      fixtureItemFound = Array.isArray(res?.items) && res.items.some((item) => item?.id === expectedSeededId);',
-      '    } catch (err) {',
-      '      rpcError = String(err?.message ?? err);',
+      '    const sBeforeRpc = store?.getState();',
+      '    const clientBeforeRpc = sBeforeRpc?.client ?? null;',
+      '    const sameGenerationBeforeRpc =',
+      '      clientBeforeRpc === client &&',
+      "      sBeforeRpc?.status === 'connected' &&",
+      "      clientBeforeRpc?.connectionState === 'connected' &&",
+      '      sBeforeRpc?.activeProfileId === activeProfileId &&',
+      '      clientBeforeRpc?.connectionGeneration === connectionGeneration &&',
+      '      sanitizeOrigin(sBeforeRpc?.gatewayUrl ?? null) === expectedOrigin &&',
+      '      sanitizeOrigin(clientBeforeRpc?.gatewayUrl ?? null) === expectedOrigin;',
+      '    if (sameGenerationBeforeRpc) {',
+      '      try {',
+      "        const res = await client.request('backlog.list', {}, 5000);",
+      '        const sAfterRpc = store?.getState();',
+      '        const clientAfterRpc = sAfterRpc?.client ?? null;',
+      '        const sameGenerationAfterRpc =',
+      '          clientAfterRpc === client &&',
+      "          sAfterRpc?.status === 'connected' &&",
+      "          clientAfterRpc?.connectionState === 'connected' &&",
+      '          sAfterRpc?.activeProfileId === activeProfileId &&',
+      '          clientAfterRpc?.connectionGeneration === connectionGeneration &&',
+      '          sanitizeOrigin(sAfterRpc?.gatewayUrl ?? null) === expectedOrigin &&',
+      '          sanitizeOrigin(clientAfterRpc?.gatewayUrl ?? null) === expectedOrigin;',
+      '        fixtureItemFound =',
+      '          sameGenerationAfterRpc &&',
+      '          Array.isArray(res?.items) &&',
+      '          res.items.some((item) => item?.id === expectedSeededId);',
+      '      } catch (err) {',
+      '        rpcError = String(err?.message ?? err);',
+      '      }',
       '    }',
       '  }',
       '}',
       'return { status, connectionState, connectionGeneration, gatewayOrigin, clientGatewayOrigin, activeProfileId, simulatorUdid, profilePersisted, fixtureItemFound, storageError, rpcError };',
     ].join('\n');
+    const bundleId = process.env.BUNDLE_ID ?? 'net.siteed.farmslot.development';
+    const explicitTargetId = process.env.FARMSLOT_CDP_TARGET_ID?.trim() || undefined;
     const verifyMetroOrigin = resolveSlotMetroOrigin(process.env, {
-      explicitTargetId: process.env.FARMSLOT_CDP_TARGET_ID?.trim() || undefined,
+      explicitTargetId,
     });
+    const relaunchLeasePath = path.join(attemptDir, 'relaunch-lease.json');
+    const relaunchLease = fs.existsSync(relaunchLeasePath)
+      ? JSON.parse(fs.readFileSync(relaunchLeasePath, 'utf8'))
+      : null;
     const deadline = Date.now() + 30_000;
     let lastSnapshot = null;
     let connectedSnapshot = null;
@@ -1148,9 +1339,41 @@ async function runPhase(phase) {
       if (remainingMs <= 0) break;
       let raw = null;
       try {
-        raw = runCdpEval(cdpEval, baseline.cdpTargetId, expr, remainingMs, execFileSync, {
-          metroOrigin: verifyMetroOrigin,
-        });
+        const listed = await listLeasedCdpCandidates(
+          {
+            bundleId,
+            platform: process.env.PLATFORM?.startsWith('android') ? 'android' : 'ios',
+            explicitTargetId: baseline.cdpTargetId,
+            metroOrigin: verifyMetroOrigin,
+          },
+          capCdpAttemptTimeoutMs(remainingMs, 5_000),
+        );
+        if (listed.candidates.length === 0) {
+          lastVerifyError = `Metro CDP target ${baseline.cdpTargetId} not found on ${sanitizeGatewayOrigin(listed.origin) ?? '<invalid-url>'}`;
+        } else {
+          const verifiedCandidate = selectVerifiedCdpAttachCandidate({
+            targets: listed.targets,
+            candidates: listed.candidates,
+            listOrigin: listed.origin,
+            bundleId,
+            explicitTargetId,
+            expectedSimulatorUdid,
+            expectedDeviceName: undefined,
+            relaunchLease,
+          });
+          assert.equal(
+            verifiedCandidate.id,
+            baseline.cdpTargetId,
+            `Verified Metro CDP target ${verifiedCandidate.id} changed from baseline target ${baseline.cdpTargetId}.`,
+          );
+          raw = await evalCdpWebSocket(
+            verifiedCandidate.webSocketDebuggerUrl,
+            verifyMetroOrigin,
+            expr,
+            deadline - Date.now(),
+            { maxAttemptMs: 6_000 },
+          );
+        }
       } catch (error) {
         if (!isRecoverableCdpError(error)) throw error;
         lastVerifyError = sanitizeDiagnosticText(error.stderr || error.message || String(error));
