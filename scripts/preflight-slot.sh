@@ -102,25 +102,23 @@ check_fixture() {
   fi
 }
 
-# Check templates (with var substitution)
+# Check templates against the shared fixture plan: the same files sync-fixtures.sh
+# installs, so slot fixture_overrides and vars are compared, never the pack default.
 if [ -n "$PROJECT_JSON" ]; then
-  # Guard the seq loops: BSD seq counts DOWN from 0 to -1 when the list is empty.
-  TEMPLATE_COUNT=$(echo "$PROJECT_JSON" | python3 -c "import json,sys; print(len(json.load(sys.stdin).get('fixtures',{}).get('templates',[])))")
-  if [ "$TEMPLATE_COUNT" -gt 0 ]; then
-  for i in $(seq 0 $((TEMPLATE_COUNT - 1))); do
-    TPL_SRC=$(echo "$PROJECT_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin)['fixtures']['templates'][$i]['src'])")
-    TPL_DST=$(echo "$PROJECT_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin)['fixtures']['templates'][$i]['dst'])")
-    LOCAL_TPL="${PROJECT_FIXTURES_DIR}/${TPL_SRC}"
-    if [ -f "$LOCAL_TPL" ]; then
-      RENDERED=$(render_fixture_template "$LOCAL_TPL")
-      check_fixture "$TPL_DST" "$RENDERED" "${REMOTE_REPO}/${TPL_DST}"
-      rm -f "$RENDERED"
-    else
-      warn "${TPL_SRC} template not found at ${LOCAL_TPL}"
-      FIXTURE_MISMATCHES+=("${TPL_SRC} (template missing locally)")
-    fi
-  done
+  FIXTURE_STAGE=$(mktemp -d)
+  FIXTURE_MANIFEST=$(mktemp)
+  if "$FARMSLOT_CLI" internal fixture-plan "$SLOT_ID" ${DOMAIN:+--domain "$DOMAIN"} \
+    --stage "$FIXTURE_STAGE" --manifest "$FIXTURE_MANIFEST" >/dev/null; then
+    while IFS=$'\t' read -r TPL_DST STAGED_FILE; do
+      [ -z "$TPL_DST" ] && continue
+      check_fixture "$TPL_DST" "$STAGED_FILE" "${REMOTE_REPO}/${TPL_DST}"
+    done < "$FIXTURE_MANIFEST"
+  else
+    # The plan printed why (a missing required source or slot override).
+    warn "fixture plan failed for ${SLOT_ID}"
+    FIXTURE_MISMATCHES+=("fixture plan failed")
   fi
+  rm -rf "$FIXTURE_STAGE" "$FIXTURE_MANIFEST"
 
   # Check plain files
   FILE_COUNT=$(echo "$PROJECT_JSON" | python3 -c "import json,sys; print(len(json.load(sys.stdin).get('fixtures',{}).get('files',[])))")

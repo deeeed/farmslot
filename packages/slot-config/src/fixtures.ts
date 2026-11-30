@@ -11,7 +11,10 @@
 // logic.
 
 import { readFile, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+
+import { fixtureOverrideSourceKind } from '@farmslot/protocol';
 
 import type { ProjectVars, SlotVars } from './config.js';
 import { expandFixturePath, expandTemplate, fixtureTemplateVars } from './hooks.js';
@@ -22,7 +25,7 @@ export interface FixturePlanLog {
    * `[OK]` line only after the copy actually lands, so a failed scp/update-index
    * never leaves a log claiming success for a file that was never installed.
    */
-  level: 'PLAN' | 'SKIP' | 'WARN';
+  level: 'PLAN' | 'OVERRIDE' | 'SKIP' | 'WARN';
   /** Operator-facing message, without the leading indent sync-fixtures.sh adds. */
   message: string;
 }
@@ -50,6 +53,70 @@ export interface FixturePlanOptions {
   selectionVars?: Record<string, string>;
   /** Runtime overlay vars forwarded to template expansion (e.g. `domain`). */
   extraVars?: Record<string, string>;
+}
+
+/** A slot's `fixture_overrides` entry resolved for one fixture destination. */
+export interface ResolvedFixtureOverride {
+  /** The configured path, as the pool names it. */
+  source: string;
+  /** Absolute path on the gateway host. */
+  path: string;
+  exists: boolean;
+}
+
+/**
+ * Where a configured override source lives on the gateway host: `~/` against $HOME, an
+ * absolute path as is, anything else under the pack's fixtures/ (never outside it).
+ */
+export function resolveFixtureOverridePath(source: string, fixturesDir: string): string {
+  if (fixtureOverrideSourceKind(source) === 'local') {
+    return source.startsWith('~/') ? path.join(os.homedir(), source.slice(2)) : source;
+  }
+  const root = path.resolve(fixturesDir);
+  const resolved = path.resolve(root, source);
+  if (!resolved.startsWith(`${root}${path.sep}`)) {
+    throw Object.assign(new Error(`Fixture override ${source} escapes ${root}`), {
+      code: 'INVALID_FIXTURE_OVERRIDE',
+      userAction: 'Name a file under the pack fixtures/ directory, or an absolute or ~/ path.',
+    });
+  }
+  return resolved;
+}
+
+/**
+ * The one lookup every fixture consumer uses: the expanded destination first, then the
+ * raw template form. Undefined when the slot does not override this destination.
+ */
+export async function fixtureOverrideFor(
+  slotVars: SlotVars,
+  rawDst: string,
+  expandedDst: string,
+  fixturesDir: string,
+): Promise<ResolvedFixtureOverride | undefined> {
+  const source = slotVars.fixtureOverrides?.[expandedDst] ?? slotVars.fixtureOverrides?.[rawDst];
+  if (source === undefined) return undefined;
+  const resolved = resolveFixtureOverridePath(source, fixturesDir);
+  return { source, path: resolved, exists: await fixtureExists(resolved) };
+}
+
+/** Override keys that match no `fixtures.templates[].dst` in raw or expanded form. */
+export function unmatchedFixtureOverrides(
+  slotVars: SlotVars,
+  destinations: readonly { raw: string; expanded: string }[],
+): string[] {
+  const known = new Set(destinations.flatMap(({ raw, expanded }) => [raw, expanded]));
+  return Object.keys(slotVars.fixtureOverrides ?? {}).filter((key) => !known.has(key));
+}
+
+export function fixtureOverrideMissingMessage(slotId: string, overridePath: string): string {
+  return `Slot ${slotId} fixture override missing: ${overridePath}`;
+}
+
+function fixtureOverrideError(code: string, message: string, slotId: string): Error {
+  return Object.assign(new Error(message), {
+    code,
+    userAction: `Create the file, or fix fixture_overrides for slot ${slotId} in its pool JSON. The shared default is never used in its place.`,
+  });
 }
 
 interface ComposeVariant {
@@ -100,6 +167,18 @@ export async function computeFixturePlan(opts: FixturePlanOptions): Promise<Fixt
   const render = (content: string): string =>
     expandTemplate(content, slotVars, projectVars, extraVars);
 
+  const unmatched = unmatchedFixtureOverrides(
+    slotVars,
+    templates.map((entry) => ({ raw: entry.dst, expanded: expandPath(entry.dst) })),
+  );
+  if (unmatched.length > 0) {
+    throw fixtureOverrideError(
+      'FIXTURE_OVERRIDE_UNMATCHED',
+      `Slot ${slotVars.slotId} fixture_overrides name no fixture destination of ${projectVars.projectName}: ${unmatched.join(', ')}`,
+      slotVars.slotId,
+    );
+  }
+
   for (const entry of templates) {
     const dst = expandPath(entry.dst);
     // The dst→staged-file manifest sync-fixtures.sh reads is tab/newline
@@ -115,6 +194,20 @@ export async function computeFixturePlan(opts: FixturePlanOptions): Promise<Fixt
             'Fix the fixtures.templates[].dst value in project.json — destinations are file paths without tabs or newlines.',
         },
       );
+    }
+    const override = await fixtureOverrideFor(slotVars, entry.dst, dst, fixturesDir);
+    if (override) {
+      // The slot's own file replaces the pack default (src or compose) whole.
+      if (!override.exists) {
+        throw fixtureOverrideError(
+          'FIXTURE_OVERRIDE_MISSING',
+          fixtureOverrideMissingMessage(slotVars.slotId, override.path),
+          slotVars.slotId,
+        );
+      }
+      files.push({ dst, content: render(await readFile(override.path, 'utf-8')) });
+      logs.push({ level: 'OVERRIDE', message: `${dst} <- ${path.basename(override.source)}` });
+      continue;
     }
     const src = entry.src ? expandPath(entry.src) : '';
     const optional = Boolean(entry.optional);

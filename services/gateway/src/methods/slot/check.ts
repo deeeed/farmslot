@@ -4,7 +4,13 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { DEFAULT_BRANCH, type SlotCheckParams, type SlotCheckResult } from '@farmslot/protocol';
-import { isMissingProjectConfigError } from '@farmslot/slot-config';
+import {
+  fixtureOverrideFor,
+  fixtureOverrideMissingMessage,
+  isMissingProjectConfigError,
+  type ResolvedFixtureOverride,
+  unmatchedFixtureOverrides,
+} from '@farmslot/slot-config';
 
 import { assertCleanupCurrent } from '../../core/cleanup-scope.js';
 import {
@@ -415,6 +421,15 @@ async function probeBinary(
   };
 }
 
+type FixtureTemplate = NonNullable<NonNullable<RawProjectJson['fixtures']>['templates']>[number];
+
+/** A template the fixture check hashes: one with a pack source or a slot override. */
+interface CheckedFixture {
+  tpl: FixtureTemplate;
+  dst: string;
+  override?: ResolvedFixtureOverride;
+}
+
 export async function checkFixtureSteps(
   vars: SlotVars,
   projectVars: ProjectVars | undefined,
@@ -431,14 +446,33 @@ export async function checkFixtureSteps(
   const directories = projectJson.fixtures.directories ?? [];
   let mismatches = 0;
   const extraVars = await fixtureCheckVars(vars, projectVars, timeoutMs);
+  // Resolved with the same lookup fixture sync uses, so an overridden slot hashes against
+  // its own file and never reads as drifted from the pack default.
+  const destinations = templates.map((tpl) => ({
+    tpl,
+    raw: tpl.dst,
+    expanded: expandTemplate(tpl.dst, vars, projectVars),
+  }));
+  const checked: CheckedFixture[] = [];
+  for (const { tpl, raw, expanded } of destinations) {
+    const override = await fixtureOverrideFor(vars, raw, expanded, projectVars.projectFixturesDir);
+    if (tpl.src || override) checked.push({ tpl, dst: expanded, override });
+  }
+  const unmatched = unmatchedFixtureOverrides(vars, destinations);
+  if (unmatched.length > 0) {
+    steps.push({
+      name: 'fixture:overrides',
+      status: 'fail',
+      detail: `Slot ${vars.slotId} fixture_overrides name no fixture destination: ${unmatched.join(', ')}`,
+    });
+    mismatches++;
+  }
   // One remote command for every hash and directory test this check needs: per-item calls cost a
   // process (an ssh for remote slots) each, and macOS pays two per file (md5sum, then md5).
   const facts = await remoteFixtureFacts(
     vars,
     [
-      ...templates.flatMap((tpl) =>
-        tpl.src ? [`${vars.remoteRepo}/${expandTemplate(tpl.dst, vars, projectVars)}`] : [],
-      ),
+      ...checked.map(({ dst }) => `${vars.remoteRepo}/${dst}`),
       ...directories.flatMap((dir) =>
         dir.sentinel
           ? [`${vars.remoteRepo}/${expandTemplate(dir.dst, vars, projectVars)}/${dir.sentinel}`]
@@ -451,13 +485,20 @@ export async function checkFixtureSteps(
   const remoteMd5 = (remotePath: string) =>
     facts ? (facts.md5.get(remotePath) ?? null) : getRemoteMd5(vars, remotePath, timeoutMs);
 
-  // Check templates (skip compose entries without src)
-  for (const tpl of templates) {
-    const dst = expandTemplate(tpl.dst, vars, projectVars);
-    if (!tpl.src) continue;
-    const src = expandTemplate(tpl.src, vars, projectVars);
-    const localPath = path.join(projectVars.projectFixturesDir, src);
-    if (!existsSync(localPath)) {
+  // Check templates (compose entries without src are checked only when overridden)
+  for (const { tpl, dst, override } of checked) {
+    if (override && !override.exists) {
+      steps.push({
+        name: `fixture:${dst}`,
+        status: 'fail',
+        detail: fixtureOverrideMissingMessage(vars.slotId, override.path),
+      });
+      mismatches++;
+      continue;
+    }
+    const src = override ? override.source : expandTemplate(tpl.src ?? '', vars, projectVars);
+    const localPath = override ? override.path : path.join(projectVars.projectFixturesDir, src);
+    if (!override && !existsSync(localPath)) {
       if (isOptionalFixtureAbsence(tpl, src)) {
         steps.push({
           name: `fixture:${dst}`,
@@ -518,7 +559,7 @@ export async function checkFixtureSteps(
         status: 'pass',
         detail:
           localMd5 === remoteHash
-            ? `${dst} — ${localMd5.slice(0, 8)}`
+            ? `${dst} — ${localMd5.slice(0, 8)}${override ? ` (override ${path.basename(override.source)})` : ''}`
             : `${dst} preserves required seed settings and installer additions`,
       });
     } else {

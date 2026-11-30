@@ -36,6 +36,7 @@ import {
   projectPackRoot,
   projectsDirectory,
   readSourceRuntimeSettings,
+  slotOverridesProblems,
   usesRuntimeSettings,
   writeSourceRuntimeSettings,
 } from '@farmslot/slot-config';
@@ -365,6 +366,19 @@ function statusFieldsForModeChange(
   return fields;
 }
 
+/** Refuse a pool write the slot loader would reject, before it reaches the file. */
+function assertSlotOverridesValid(
+  slot: Pick<RawPoolSlot, 'id' | 'fixture_overrides' | 'vars' | 'resources'>,
+) {
+  const problems = slotOverridesProblems(slot);
+  if (problems.length > 0) {
+    throw new GatewayMethodError(
+      'INVALID_SLOT_OVERRIDES',
+      `Slot ${slot.id} has invalid overrides: ${problems.join('; ')}`,
+    );
+  }
+}
+
 // ─── Slot enable/disable (Phase 3) ───
 
 export async function configSlotUpdate(
@@ -395,6 +409,18 @@ export async function configSlotUpdate(
   if (update.mode !== undefined) {
     raw.slots[slotIdx].mode = update.mode;
   }
+  // Whole-map replacement keeps every other slot field as the pool file has it.
+  for (const [field, value] of [
+    ['fixture_overrides', update.fixtureOverrides],
+    ['vars', update.vars],
+  ] as const) {
+    if (value === undefined) continue;
+    if (Object.keys(value).length === 0) delete raw.slots[slotIdx][field];
+    else raw.slots[slotIdx][field] = value;
+  }
+  // The slot as it will be written, so a var that collides with its resources is refused too.
+  if (update.fixtureOverrides !== undefined || update.vars !== undefined)
+    assertSlotOverridesValid(raw.slots[slotIdx]);
 
   // Backup + write
   // A temp file renamed over the pool: a refresh never reads it half-written (F306).
@@ -413,14 +439,17 @@ export async function configSlotUpdate(
   // From the slot as written, not the patch: `enabled: false` disables it whatever its mode says.
   // The previous lifecycle is the raw row's: the storage overlay reports `disabled` for a missing
   // volume, which would turn a held or busy row ready on an enabled-only update.
-  const mode = effectiveSlotMode(raw.slots[slotIdx]);
-  const rawRow = await readSlotRow(slotId);
-  const prevLifecycle =
-    typeof rawRow?.lifecycle === 'string' ? rawRow.lifecycle : slotStatus?.lifecycle;
-  await updateSlotStatus(
-    slotId,
-    statusFieldsForModeChange(mode, mode !== 'disabled', prevLifecycle),
-  );
+  // An overrides-only edit leaves the slot's status row alone.
+  if (update.enabled !== undefined || update.mode !== undefined) {
+    const mode = effectiveSlotMode(raw.slots[slotIdx]);
+    const rawRow = await readSlotRow(slotId);
+    const prevLifecycle =
+      typeof rawRow?.lifecycle === 'string' ? rawRow.lifecycle : slotStatus?.lifecycle;
+    await updateSlotStatus(
+      slotId,
+      statusFieldsForModeChange(mode, mode !== 'disabled', prevLifecycle),
+    );
+  }
   await loadFleetStatus(true);
 
   publishConfigurationResources();
@@ -454,6 +483,7 @@ export async function configPoolUpdate(
     if (!slot.id || !slot.repo || !slot.session) {
       throw new Error(`Slot missing required fields (id, repo, session): ${JSON.stringify(slot)}`);
     }
+    assertSlotOverridesValid(slot);
   }
 
   const poolFilePath = await loadMachinePoolFile(machine);

@@ -319,6 +319,36 @@
             "type": "object",
             "additionalProperties": true
           }
+        },
+        "fixture_overrides": {
+          "type": "object",
+          "description": "Per-slot fixture sources. Keys are fixtures.templates[].dst values (raw like '{{runtime_dir}}/wallet-fixture.json' or expanded like '.agent/wallet-fixture.json'); values are a path under the pack's fixtures/ or an absolute or ~/ path on the gateway host. A missing file fails fixture sync; the pack default is never used in its place.",
+          "propertyNames": {
+            "minLength": 1,
+            "pattern": "^(?![/~])(?!(.*/)?\\.\\.(/|$))[^\\u0000-\\u001f\\u007f]+$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!~[^/])(?!(.*/)?\\.\\.(/|$))[^\\u0000-\\u001f\\u007f]+$"
+          },
+          "examples": [
+            {
+              "{{runtime_dir}}/wallet-fixture.json": "~/.farmslot-dev/slot-fixtures/hl-trader-2.json"
+            }
+          ]
+        },
+        "vars": {
+          "type": "object",
+          "description": "Per-slot template vars rendered as {{name}} in fixtures, hooks and task templates. They win over project vars; Farmslot-owned names (slot_id, repo, run_id, ports...) are refused.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^(?!.*\\{\\{)[^\\u0000-\\u001f\\u007f]*$"
+          },
+          "examples": [{ "wallet_label": "hl-trader-2" }]
         }
       },
       "additionalProperties": false

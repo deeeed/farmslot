@@ -20,6 +20,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 import './llm-config.js';
 import './template-viewer.js';
 import './slot-toggle.js';
+import './slot-overrides-editor.js';
 import '../flow-graph/flow-graph.js';
 import '../shared/source-status-panel.js';
 
@@ -583,6 +584,7 @@ export class ConfigPanel extends LitElement {
             <th>Mode</th>
             <th>Enabled</th>
             <th>Resources</th>
+            <th>Overrides</th>
           </tr>
         </thead>
         <tbody>
@@ -612,6 +614,15 @@ export class ConfigPanel extends LitElement {
                 </td>
                 <td class="cp-resources-cell">
                   ${slot.resources ? Object.keys(slot.resources).join(', ') : '-'}
+                </td>
+                <td>
+                  <slot-overrides-editor
+                    data-slot-id=${slot.id}
+                    slotId=${slot.id}
+                    .fixtureOverrides=${slot.fixtureOverrides}
+                    .vars=${slot.vars}
+                    .configurationReady=${this.configurationCurrent}
+                  ></slot-overrides-editor>
                 </td>
               </tr>
             `,

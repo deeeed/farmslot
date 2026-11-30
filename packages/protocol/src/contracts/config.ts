@@ -19,6 +19,7 @@ import type { PRReviewOptions } from './pr-rules.js';
 import type { ResourceDefinition, SlotActionDefinition } from './resources.js';
 import type { FlowType, ReviewSelection } from './runs.js';
 import type { ProjectRuntimeCapabilitiesConfig } from './runtime-capabilities.js';
+import type { SlotFixtureOverrides, SlotTemplateVars } from './slot-overrides.js';
 import type { PoolSlotMode } from './slots.js';
 import type { TaskSchema } from './task.js';
 import { isTaskDebriefPromptRelativePath } from './task-debrief.js';
@@ -66,6 +67,9 @@ export interface PoolConfig {
     /** The app this slot is prepared for, when its project declares several. */
     app?: string;
     resources?: Record<string, Record<string, string | number | boolean>>;
+    /** Fixture destination to the configured override path (never the file's content). */
+    fixtureOverrides?: SlotFixtureOverrides;
+    vars?: SlotTemplateVars;
   }>;
 }
 
@@ -551,4 +555,8 @@ export interface TemplatePreview {
 export interface SlotConfigUpdate {
   enabled?: boolean;
   mode?: PoolSlotMode;
+  /** Replaces the slot's `fixture_overrides`; an empty map removes the field. */
+  fixtureOverrides?: SlotFixtureOverrides;
+  /** Replaces the slot's `vars`; an empty map removes the field. */
+  vars?: SlotTemplateVars;
 }

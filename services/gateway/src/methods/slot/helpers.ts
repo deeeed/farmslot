@@ -25,7 +25,11 @@ import type {
   SlotShowParams,
   SlotSoftRefreshParams,
 } from '@farmslot/protocol';
-import { runSessionUsage } from '@farmslot/slot-config';
+import {
+  fixtureOverrideFor,
+  fixtureOverrideMissingMessage,
+  runSessionUsage,
+} from '@farmslot/slot-config';
 
 import {
   execLocal,
@@ -423,12 +427,29 @@ async function slotReopenWithSources(
             expandTemplate(entry.dst, vars, projectVars) === `${runtimeDir}/reopen-browser.sh`,
         )
       : undefined;
+  // A slot override of the launcher is what fixture sync installed, so reopen renders it too.
+  const override = fixture
+    ? await fixtureOverrideFor(
+        vars,
+        fixture.dst,
+        `${runtimeDir}/reopen-browser.sh`,
+        projectVars.projectFixturesDir,
+      )
+    : undefined;
+  if (override && !override.exists) {
+    throw new GatewayMethodError(
+      'SLOT_FIXTURES_MISSING',
+      fixtureOverrideMissingMessage(vars.slotId, override.path),
+      { userAction: `Fix fixture_overrides for ${params.slotId} in its pool JSON` },
+    );
+  }
   const fixtureContent = fixture?.src
     ? await renderFixtureTemplate(
-        path.resolve(
-          projectVars.projectFixturesDir,
-          expandTemplate(fixture.src, vars, projectVars),
-        ),
+        override?.path ??
+          path.resolve(
+            projectVars.projectFixturesDir,
+            expandTemplate(fixture.src, vars, projectVars),
+          ),
         vars,
         projectVars,
       )

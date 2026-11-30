@@ -56,8 +56,8 @@ sync >/dev/null
 
 [ "$(cat "$TMP/repo/temp/tree/farm-path.sh")" = "lower=$TMP upper=$TMP" ] || fail 'directory workspace aliases differ'
 
-# 3. The bash drift check (preflight-slot.sh) renders the same default, so a
-#    direct sync followed by preflight matches.
+# 3. The single-file render (internal render-fixture-template) renders the same
+#    default as a direct sync.
 "$FARMSLOT_CLI" internal render-fixture-template ns-1 "$TMP/projects/support-test-farm/fixtures/ci-parity" \
   | cmp -s - "$TMP/repo/temp/ci-parity" || fail "render-fixture-template differs from the synced default"
 

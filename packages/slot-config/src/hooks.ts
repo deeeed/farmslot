@@ -173,6 +173,13 @@ function expandTemplateInternal(
       result = result.replaceAll(placeholder.toUpperCase(), literalReplacement(refPath));
     }
   }
+  // Slot vars: after every reserved value above (so a pool edit cannot retarget them) and
+  // before project vars (so the slot wins). Also in the nested pass, so a project var can
+  // reference a slot var. Values are validated placeholder-free and land verbatim.
+  for (const [key, value] of Object.entries(slotVars.templateVars ?? {})) {
+    result = result.replaceAll(`{{${key}}}`, literalReplacement(value));
+    result = result.replaceAll(`{{${key.toUpperCase()}}}`, literalReplacement(value));
+  }
   if (includeProjectTemplateVars && projectVars?.projectJson.vars) {
     for (const [key, rawValue] of Object.entries(projectVars.projectJson.vars)) {
       const value = expandTemplateInternal(
@@ -305,6 +312,7 @@ export function knownTemplatePlaceholders(
     addTo(nested, key);
   for (const key of Object.keys(projectVars?.projectJson.reference_repos ?? {}))
     addTo(nested, referenceRepoName(key));
+  for (const key of Object.keys(slotVars.templateVars ?? {})) addTo(nested, key);
 
   const known = new Set(nested);
   // Extras are substituted verbatim — same smuggling rule as resources.

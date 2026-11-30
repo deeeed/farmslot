@@ -1172,6 +1172,8 @@ export async function writeTaskFile(
   const farmslotDirForSlot = await farmslotDirectoryForSlot(slotVars);
   const runtimeBindings = { farmslot_dir: farmslotDirForSlot };
 
+  // Run and slot values set above stay reserved: a slot var never replaces them.
+  const reservedTaskVars = new Set(Object.keys(vars));
   // Project-level command snippets are part of the template contract. Keep them
   // in project.json so worker templates don't hardcode repo-local tool paths.
   if (projectVars.projectJson.vars) {
@@ -1196,6 +1198,12 @@ export async function writeTaskFile(
       }
       vars[key] = rendered;
       vars[key.toUpperCase()] = rendered;
+    }
+  }
+  // Slot vars win over project vars (validated placeholder-free when the pool loads).
+  for (const [key, value] of Object.entries(slotVars.templateVars ?? {})) {
+    for (const name of [key, key.toUpperCase()]) {
+      if (!reservedTaskVars.has(name)) vars[name] = value;
     }
   }
 
