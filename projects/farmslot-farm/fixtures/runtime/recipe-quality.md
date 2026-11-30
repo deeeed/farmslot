@@ -165,7 +165,7 @@ Also write `{{TASK_DIR}}/artifacts/recipe-coverage.md` (for fix-bug, derive it w
 Validate before done:
 
 ```bash
-node {{farmslot_dir}}/scripts/quality/check-task-artifact-contract.mjs {{TASK_DIR}} --require-recipe-coverage-if-recipe
+node {{farmslot_dir}}/scripts/quality/check-task-artifact-contract.mjs "{{TASK_DIR}}" --contract "{{TASK_DIR}}/inputs/worker-terminal-contract.json" --terminal complete --require-recipe-coverage-if-recipe
 ```
 
 ## Examples

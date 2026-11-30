@@ -89,7 +89,7 @@ When the operator says the interactive session is complete:
 2. Recipe evidence is engine-derived. Only external captures or comparison labels need a task-root declaration using the existing evidence manifest format. Never copy recipe media into it.
 3. When `artifacts/recipe.json` exists, run:
    ```bash
-   node {{farmslot_dir}}/scripts/quality/check-task-artifact-contract.mjs {{TASK_DIR}} --require-recipe-coverage-if-recipe --require-learnings
+   node {{farmslot_dir}}/scripts/quality/check-task-artifact-contract.mjs "{{TASK_DIR}}" --contract "{{TASK_DIR}}/inputs/worker-terminal-contract.json" --terminal complete --require-recipe-coverage-if-recipe --require-learnings
    ```
 4. Write `{{TASK_DIR}}/artifacts/learnings.md` — required packaged evidence. Write it in Learnings v1: first line `# Learnings v1`, then `- None` when there is none, or one entry per failure in this run that is likely to recur: `- <kind>: <one-line lesson>` with two-space-indented fields. Kinds: `add`, `edit` or `retire` for a review rule (`evidence: <repo> <path>:<line>`; `family: <file>.md#<section>`, or `examined: <file>.md#<section>, ...` for an add; `confirmation: run <other run id> <path>:<line>`, `fix <owner/repo#n>` or `none`, where this run's own report or review is `none`), `recipe-broken` or `recipe-missing` for a recipe, `workflow` for a template, tool or setup step. `./mark` prints the full format and warns on a malformed file.
 5. If the operator explicitly approved publication, run repo hygiene before creating the PR:
