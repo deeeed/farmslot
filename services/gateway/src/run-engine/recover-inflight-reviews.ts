@@ -85,6 +85,7 @@ export interface PublicationReviewRecoveryResult {
   recoveredIds: string[];
   repairedIds?: string[];
   relaunchIds?: string[];
+  reconciledStopIds?: string[];
   terminalErrors: Array<{ contextId: string; message: string }>;
 }
 
@@ -102,6 +103,9 @@ export function publicationReviewRecoveryNeedsReplay(
     result.recoveredIds.length > 0 ||
     (result.repairedIds?.length ?? 0) > 0 ||
     (result.relaunchIds?.length ?? 0) > 0 ||
+    ((result.reconciledStopIds?.length ?? 0) > 0 &&
+      (!run ||
+        !run.decisions.some((decision) => isGateDecision(decision) && !decision.resolvedAt))) ||
     pendingReviewContinuation(reviews) !== undefined ||
     (run !== undefined && gateWaitsOnNoReviewer(run))
   );
@@ -669,18 +673,25 @@ export async function recoverInflightPublicationReviews(
       Boolean(ctx.nativeSession?.stopUnconfirmedAt) &&
       !ctx.nativeSession?.releasedAt,
   );
+  let reconciledStopIds: string[] = [];
   if (hasStopUnconfirmed) {
     try {
       const { reconcileUnconfirmedReviewStops } =
         await import('../review/reconcile-unconfirmed-stops.js');
-      await reconcileUnconfirmedReviewStops(runId);
+      reconciledStopIds = await reconcileUnconfirmedReviewStops(runId);
     } catch (stopErr) {
       console.warn(
         `[run-engine] run ${runId.slice(0, 8)} — skipping recovery of reviewer with unconfirmed stop: ${(stopErr as Error).message}`,
       );
     }
     run = getRun(runId);
-    if (!run) return { recoveredIds: [], terminalErrors: [] };
+    if (!run) {
+      return {
+        recoveredIds: [],
+        terminalErrors: [],
+        ...(reconciledStopIds.length > 0 ? { reconciledStopIds } : {}),
+      };
+    }
     reviews = run.engineState?.publishGate?.reviews ?? [];
   }
   const candidates = (run.agentContexts ?? []).filter(
@@ -688,7 +699,13 @@ export async function recoverInflightPublicationReviews(
       !ctx.nativeSession?.stopUnconfirmedAt &&
       reviewerContextNeedsRecovery(ctx, reviews, { includeFailed: true, includeBlocked: true }),
   );
-  if (candidates.length === 0) return { recoveredIds: [], terminalErrors: [] };
+  if (candidates.length === 0) {
+    return {
+      recoveredIds: [],
+      terminalErrors: [],
+      ...(reconciledStopIds.length > 0 ? { reconciledStopIds } : {}),
+    };
+  }
   const vars = await (options.readers?.slot ?? loadSlotVars)(slotId);
 
   const reviewConfig = await (options.readers?.config ?? getReviewConfig)(run.project);
@@ -747,7 +764,13 @@ export async function recoverInflightPublicationReviews(
       );
     }
   }
-  return { recoveredIds, repairedIds, relaunchIds, terminalErrors };
+  return {
+    recoveredIds,
+    repairedIds,
+    relaunchIds,
+    ...(reconciledStopIds.length > 0 ? { reconciledStopIds } : {}),
+    terminalErrors,
+  };
 }
 
 /** A review launch reaches its reviewer, or fails with a reason, within this bound. */

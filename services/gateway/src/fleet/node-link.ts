@@ -648,7 +648,13 @@ export async function reconcileNodeLinkIntent(nodeId: string, commandId: string)
       );
     }
     const normalized = normalizeNodeLinkRpcError(error);
-    if (normalized instanceof NodeLinkFailure && normalized.details?.admitted === false) {
+    if (
+      normalized instanceof NodeLinkFailure &&
+      (normalized.details?.admitted === false ||
+        normalized.code === 'NODE_LINK_NOT_READY' ||
+        normalized.code === 'CAPACITY' ||
+        normalized.code === 'BACKPRESSURE')
+    ) {
       throw new NodeExecUnconfirmedError(
         nodeId,
         commandId,

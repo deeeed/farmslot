@@ -1646,4 +1646,93 @@ test('persisted stopUnconfirmedAt blocks later-step replay, enforces stop confir
     'execReadOnlyReviewProbe must wrap unrecovered RESULT_EXPIRED as recoverable infrastructure error',
   );
   assert.equal(probeCalls, 2, 'execReadOnlyReviewProbe must retry transient RESULT_EXPIRED once');
+
+  // 5. Bare NODE_LINK_NOT_READY without admitted:false is NOT replay-safe outside snapshot reads;
+  //    explicit admitted:false IS replay-safe.
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new NodeLinkFailure('NODE_LINK_NOT_READY', 'Daemon registering'),
+    ),
+    false,
+    'bare NODE_LINK_NOT_READY without admitted:false must not allow write replay',
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new NodeLinkFailure('NODE_LINK_NOT_READY', 'Daemon registering', { admitted: false }),
+    ),
+    true,
+    'pre-admission NODE_LINK_NOT_READY with admitted:false remains replay-safe',
+  );
+
+  // 6. cancelNativeWorkerContext preserves stopUnconfirmedAt on review contexts (even when
+  //    closedAt is already set), reconcileUnconfirmedReviewStops transitions idle->failed before
+  //    clearing, and recoverInflightPublicationReviews reports reconciledStopIds to reopen gate.
+  const { cancelNativeWorkerContext } = await import('../runners/native/worker.js');
+  const { recoverInflightPublicationReviews, publicationReviewRecoveryNeedsReplay } =
+    await import('./recover-inflight-reviews.js');
+  const idleStopRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-906',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const idleStopStartedAt = '2026-11-30T11:00:00.000Z';
+  const idleStopCtx = {
+    id: 'review:idle-stop-gate',
+    role: 'review' as const,
+    label: 'Review',
+    status: 'idle' as const,
+    runId: idleStopRun.id,
+    slotId: 'snapshot-slot',
+    runner: 'codex',
+    reviewLoopNumber: 1,
+    reviewId: 'rev-idle-stop-1',
+    startedAt: idleStopStartedAt,
+    nativeSession: {
+      sessionId: 'sess-idle-stop',
+      leaseId: 'lease-idle-stop',
+      commandId: 'cmd-idle-stop',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      generation: 'gen-idle-stop',
+      launchRequestedAt: idleStopStartedAt,
+      closedAt: idleStopStartedAt,
+      stopUnconfirmedAt: idleStopStartedAt,
+    },
+  };
+  const idleStopRoundId = reviewContextRoundId(idleStopCtx)!;
+  store.updateRun(idleStopRun.id, {
+    status: 'human-gating',
+    slotId: 'snapshot-slot',
+    taskFile,
+    agentContexts: [idleStopCtx],
+    decisions: [],
+  });
+  await admitReviewRound(idleStopRun.id, idleStopRoundId);
+  await cancelNativeWorkerContext(idleStopRun.id, idleStopCtx);
+  assert.ok(
+    store.getRun(idleStopRun.id)?.agentContexts?.find((c) => c.id === idleStopCtx.id)?.nativeSession
+      ?.stopUnconfirmedAt,
+    'cancelNativeWorkerContext must not clear stopUnconfirmedAt on review contexts before round settlement',
+  );
+  const recoveryRes = await recoverInflightPublicationReviews(idleStopRun.id, 'snapshot-slot');
+  assert.deepEqual(recoveryRes.reconciledStopIds, [idleStopCtx.id]);
+  const afterIdleRecovery = store.getRun(idleStopRun.id)!;
+  const reconciledIdleCtx = afterIdleRecovery.agentContexts?.find((c) => c.id === idleStopCtx.id);
+  assert.equal(
+    reconciledIdleCtx?.status,
+    'failed',
+    'reconcileUnconfirmedReviewStops must mark idle stop-marked reviewer failed for warm continuation',
+  );
+  assert.equal(reconciledIdleCtx?.nativeSession?.stopUnconfirmedAt, undefined);
+  assert.notEqual(afterIdleRecovery.reviewRoundSettlements?.[idleStopRoundId]?.kind, 'pending');
+  assert.equal(
+    publicationReviewRecoveryNeedsReplay(recoveryRes, [], afterIdleRecovery),
+    true,
+    'reconciling the last gate reviewer stop must trigger gate replay when no decision is pending',
+  );
 });

@@ -239,7 +239,9 @@ export async function cancelNativeWorkerContext(
   };
   if (initialBinding.closedAt && !initialBinding.recovery) {
     await finishAndAcknowledgeSourceHandoff(initialBinding);
-    if (!options.keepStopUnconfirmedMarker) await clearNativeWorkerStopUnconfirmed(runId, context);
+    if (!options.keepStopUnconfirmedMarker && context.role !== 'review') {
+      await clearNativeWorkerStopUnconfirmed(runId, context);
+    }
     return;
   }
   let binding: NativeWorkerSessionBinding = initialBinding;
@@ -356,7 +358,9 @@ export async function cancelNativeWorkerContext(
   );
   await persistRunNow(ownedRun(runId), 'native worker stop');
   await finishAndAcknowledgeSourceHandoff(binding);
-  if (!options.keepStopUnconfirmedMarker) await clearNativeWorkerStopUnconfirmed(runId, context);
+  if (!options.keepStopUnconfirmedMarker && context.role !== 'review') {
+    await clearNativeWorkerStopUnconfirmed(runId, context);
+  }
 }
 
 export async function cancelNativeRunWorkers(

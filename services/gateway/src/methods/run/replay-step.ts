@@ -2217,7 +2217,14 @@ async function replayRunStep(
           );
         }
         if (reviewCtx.nativeSession?.stopUnconfirmedAt) {
-          if (reviewCtx.status === 'waiting') {
+          const latestReviewCtx =
+            getRun(params.runId)?.agentContexts?.find((entry) => entry.id === reviewCtx.id) ??
+            reviewCtx;
+          if (
+            latestReviewCtx.status !== 'complete' &&
+            latestReviewCtx.status !== 'failed' &&
+            latestReviewCtx.status !== 'blocked'
+          ) {
             await markAgentContextStatus(params.runId, 'review', 'failed', { id: reviewCtx.id });
           }
           await clearNativeWorkerStopUnconfirmed(params.runId, reviewCtx);

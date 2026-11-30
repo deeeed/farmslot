@@ -22,9 +22,9 @@ import { reviewContextRoundId, settleReviewRoundNoVerdict } from './review-round
 export async function reconcileUnconfirmedReviewStops(
   runId: string,
   options: { machineTransitionHeld?: boolean } = {},
-): Promise<void> {
+): Promise<string[]> {
   const snapshot = getRun(runId);
-  if (!snapshot) return;
+  if (!snapshot) return [];
   const unconfirmedStops = [
     ...(snapshot.agentContexts ?? []).filter(
       (ctx) =>
@@ -33,8 +33,9 @@ export async function reconcileUnconfirmedReviewStops(
         !ctx.nativeSession?.releasedAt,
     ),
   ].reverse();
-  if (unconfirmedStops.length === 0) return;
+  if (unconfirmedStops.length === 0) return [];
   const { cancelNativeWorkerContext } = await import('../runners/native/worker.js');
+  const reconciledIds: string[] = [];
   for (const ctx of unconfirmedStops) {
     try {
       await cancelNativeWorkerContext(runId, ctx, {
@@ -58,11 +59,18 @@ export async function reconcileUnconfirmedReviewStops(
         'unconfirmed reviewer stop reconciled before review launch',
       );
     }
-    if (ctx.status === 'waiting') {
+    const latestCtx = getRun(runId)?.agentContexts?.find((entry) => entry.id === ctx.id) ?? ctx;
+    if (
+      latestCtx.status !== 'complete' &&
+      latestCtx.status !== 'failed' &&
+      latestCtx.status !== 'blocked'
+    ) {
       await markAgentContextStatus(runId, 'review', 'failed', { id: ctx.id });
     }
     await clearNativeWorkerStopUnconfirmed(runId, ctx);
+    reconciledIds.push(ctx.id);
   }
+  return reconciledIds;
 }
 
 /**

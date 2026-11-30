@@ -41,7 +41,7 @@ export async function markNativeWorkerStopUnconfirmed(
   );
   const updated = getRun(runId);
   if (updated) {
-    await persistRunNow(updated, 'native worker stop intent persisted');
+    await persistRunNow(updated, 'native worker stop intent persisted', true);
   }
 }
 
@@ -82,6 +82,6 @@ export async function clearNativeWorkerStopUnconfirmed(
   );
   const updated = getRun(runId);
   if (updated) {
-    await persistRunNow(updated, 'native worker stop confirmed');
+    await persistRunNow(updated, 'native worker stop confirmed', true);
   }
 }

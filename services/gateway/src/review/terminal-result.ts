@@ -141,15 +141,6 @@ const RECOVERABLE_SNAPSHOT_NODE_LINK_CODES = new Set([
   'COMMAND_EXPIRED',
 ]);
 
-// Outside explicitly read-only snapshot capture, only strictly pre-admission refusals
-// are safe to hold for replay with a new run generation. Codes like OUTCOME_UNKNOWN
-// can reflect an in-flight or executed staging write whose command fence must be reconciled.
-const RECOVERABLE_PRE_ADMISSION_NODE_LINK_CODES = new Set([
-  'NODE_LINK_NOT_READY',
-  'CAPACITY',
-  'BACKPRESSURE',
-]);
-
 const RECOVERABLE_SNAPSHOT_MISSING_REASONS = new Set(['slot-exec-error']);
 
 /**
@@ -192,12 +183,14 @@ function matchesRecoverableReviewInfrastructureError(error: unknown, seen: Set<u
       ? matchesRecoverableReviewInfrastructureError(error.cause, seen)
       : false;
   }
+  // Outside an explicit read-only ReviewSnapshotUnavailableError, only a NodeLinkFailure
+  // with explicit pre-admission provenance (details.admitted === false) proves the mutation
+  // was never dispatched; a bare code like NODE_LINK_NOT_READY can come from a post-dispatch
+  // receipt lookup and must stay unconfirmed.
   if (error instanceof NodeLinkFailure) {
-    if (RECOVERABLE_PRE_ADMISSION_NODE_LINK_CODES.has(error.code)) return true;
-    if (error.details?.admitted === false && RECOVERABLE_SNAPSHOT_NODE_LINK_CODES.has(error.code)) {
-      return true;
-    }
-    return false;
+    return (
+      error.details?.admitted === false && RECOVERABLE_SNAPSHOT_NODE_LINK_CODES.has(error.code)
+    );
   }
   // Outside an explicit read-only ReviewSnapshotUnavailableError, only a transport
   // refusal that proves zero command dispatch (admitted === false) is safe to hold
