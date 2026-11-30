@@ -2176,7 +2176,9 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
     ),
     (err: unknown) => {
       wireCapacityError = err;
-      return err instanceof NodeLinkFailure && err.code === 'CAPACITY';
+      return (
+        err instanceof NodeLinkFailure && err.code === 'CAPACITY' && err.details?.admitted === false
+      );
     },
   );
   assert.equal(isRetryableSnapshotExecError(wireCapacityError), true);

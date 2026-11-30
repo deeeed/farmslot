@@ -376,52 +376,62 @@ test('unconfirmed snapshot stat write does not overwrite statRel again and does 
   );
   assert.equal(failed.engineState?.publishGate?.reviewRecovery, undefined);
 
-  // By contrast, if the stat write never reached the node (pre-dispatch not-connected),
-  // no remote writer can still land, so the run holds cleanly in review-failed.
-  const notConnectedRun = store.createRun(
-    {
-      project: 'snapshot-proj',
-      flowType: 'dev',
-      mode: 'autonomous',
-      ticketOrPr: 'SNAP-3B',
-    },
-    { deferBackgroundPersist: true },
-  );
-  await updateSlotStatus(slotId, {
-    status: 'busy',
-    phase: 'reviewing',
-    branch: 'feat/snapshot-recovery',
-    current_run_id: notConnectedRun.id,
-  });
-  store.updateRun(notConnectedRun.id, {
-    status: 'reviewing',
-    slotId,
-    taskFile,
-    engineState: { generation: 1 },
-    steps: FLOW_STEPS.dev.map((name, index) => ({
-      name,
-      status: index < reviewIndex ? 'done' : 'pending',
-      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
-    })),
-  });
-  statWriteCalls = 0;
-  injectedStatWriteError = new NodeTransportUnavailableError(
-    'mini',
-    'not-connected',
-    'Configured node link is offline.',
-  );
-  try {
-    await startRun(notConnectedRun.id);
-  } finally {
-    injectedStatWriteError = null;
+  // A legacy transport not-connected error during stat write cannot prove an earlier
+  // retry never dispatched, so it fails fast instead of allowing unsafe replay.
+  // Only an explicit structured non-admission refusal ({ admitted: false }) holds.
+  for (const [ticket, writeErr, expectedStatus] of [
+    [
+      'SNAP-3B',
+      new NodeTransportUnavailableError(
+        'mini',
+        'not-connected',
+        'Configured node link is offline.',
+      ),
+      'failed',
+    ],
+    [
+      'SNAP-3C',
+      new NodeLinkFailure('CAPACITY', 'Node grant table is full.', { admitted: false }),
+      'review-failed',
+    ],
+  ] as const) {
+    const writeRun = store.createRun(
+      {
+        project: 'snapshot-proj',
+        flowType: 'dev',
+        mode: 'autonomous',
+        ticketOrPr: ticket,
+      },
+      { deferBackgroundPersist: true },
+    );
+    await updateSlotStatus(slotId, {
+      status: 'busy',
+      phase: 'reviewing',
+      branch: 'feat/snapshot-recovery',
+      current_run_id: writeRun.id,
+    });
+    store.updateRun(writeRun.id, {
+      status: 'reviewing',
+      slotId,
+      taskFile,
+      engineState: { generation: 1 },
+      steps: FLOW_STEPS.dev.map((name, index) => ({
+        name,
+        status: index < reviewIndex ? 'done' : 'pending',
+        ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+      })),
+    });
+    statWriteCalls = 0;
+    injectedStatWriteError = writeErr;
+    try {
+      await startRun(writeRun.id);
+    } finally {
+      injectedStatWriteError = null;
+    }
+    const resultRun = store.getRun(writeRun.id)!;
+    assert.equal(statWriteCalls, 1);
+    assert.equal(resultRun.status, expectedStatus);
   }
-  const heldPreDispatch = store.getRun(notConnectedRun.id)!;
-  assert.equal(statWriteCalls, 1);
-  assert.equal(heldPreDispatch.status, 'review-failed');
-  assert.equal(
-    heldPreDispatch.engineState?.publishGate?.reviewRecovery?.status,
-    'operator-required',
-  );
 });
 
 test('resolveReviewContext retries a transient base-ref probe once without repeating git fetch', async () => {
@@ -452,6 +462,7 @@ test('offline snapshot read skips stat write and still holds in review-failed, a
       new NodeLinkFailure('BACKPRESSURE', 'Link queue byte limit reached.', { admitted: false }),
       2,
     ],
+    ['SNAP-5B', new NodeExecUnconfirmedError('mini', 'cmd-read-unconfirmed', 'timeout'), 1],
   ] as const) {
     const run = store.createRun(
       {
@@ -615,4 +626,65 @@ test('replaying review after an unconfirmed reviewer stop requires stop confirma
   assert.equal(cancelReviewerCalls.length, 1);
   assert.equal(capturedSnapshots, 1);
   assert.equal(store.getRun(run.id)?.steps.find((step) => step.name === S.REVIEW)?.status, 'done');
+
+  // Crash-window idempotency: if a previous replay persisted closedAt on the stopped
+  // reviewer but crashed before settleReviewRoundNoVerdict, the next replay still
+  // settles the pending round receipt without calling cancel again.
+  const crashedRun = store.createRun(
+    {
+      project: 'snapshot-proj',
+      flowType: 'dev',
+      mode: 'autonomous',
+      ticketOrPr: 'SNAP-7',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'reviewing',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: crashedRun.id,
+  });
+  const alreadyStoppedReviewer = {
+    ...unconfirmedReviewer,
+    id: 'review-already-closed',
+    runId: crashedRun.id,
+    reviewId: 'rev-stop-2',
+    nativeSession: {
+      ...unconfirmedReviewer.nativeSession,
+      sessionId: 'rev-session-2',
+      leaseId: 'rev-lease-2',
+      closedAt: '2026-11-30T10:05:00.000Z',
+    },
+  };
+  const crashedRoundId = reviewContextRoundId(alreadyStoppedReviewer)!;
+  store.updateRun(crashedRun.id, {
+    status: 'reconciling',
+    slotId,
+    taskFile,
+    engineState: { generation: 1 },
+    agentContexts: [alreadyStoppedReviewer],
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status: index < reviewIndex ? 'done' : index === reviewIndex ? 'failed' : 'skipped',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+      ...(name === S.REVIEW ? { outputs: { nativeWorkerOperationUncertain: 'stop' } } : {}),
+    })),
+  });
+  await admitReviewRound(crashedRun.id, crashedRoundId);
+  cancelReviewerCalls = [];
+  let crashedReplayDone: Promise<void> | undefined;
+  await runReplayStep({ runId: crashedRun.id, stepName: S.REVIEW }, () => {}, {
+    startEngine: async (id) => {
+      assert.equal(
+        store.getRun(id)?.reviewRoundSettlements?.[crashedRoundId]?.reason,
+        'reviewer process stop confirmed on replay',
+      );
+      crashedReplayDone = startRun(id);
+      await crashedReplayDone;
+    },
+  });
+  await crashedReplayDone;
+  assert.equal(cancelReviewerCalls.length, 0, 'already-closed reviewer does not re-cancel');
 });

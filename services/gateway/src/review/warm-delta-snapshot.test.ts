@@ -14,12 +14,14 @@ const gitMethods = await import('../methods/git.js');
 let repo = '';
 let failFirstInterdiff = false;
 let interdiffCalls = 0;
+let injectInterdiffError: Error | null = null;
 mock.module('../core/exec.js', {
   namedExports: {
     ...core,
     execOnSlot: async (_vars: unknown, command: string): Promise<ExecResult> => {
       if (command.startsWith('node -e')) {
         interdiffCalls++;
+        if (injectInterdiffError) throw injectInterdiffError;
         if (failFirstInterdiff && interdiffCalls === 1) {
           throw new NodeLinkFailure(
             'RESULT_EXPIRED',
@@ -124,5 +126,29 @@ test('a WARM re-review with no requested base records the base branch, so a pass
     assert.equal(retried.snapshot.headSha, head);
   } finally {
     failFirstInterdiff = false;
+  }
+
+  // An unconfirmed closeout during warm delta read is tagged as ReviewSnapshotUnavailableError
+  // without retrying the unconfirmed execution, so review holds for replay safely.
+  const { NodeExecUnconfirmedError } = await import('../fleet/node-rpc.js');
+  const { isRecoverableReviewInfrastructureError, ReviewSnapshotUnavailableError } =
+    await import('./terminal-result.js');
+  interdiffCalls = 0;
+  injectInterdiffError = new NodeExecUnconfirmedError('mini', 'cmd-delta-1', 'timeout');
+  try {
+    let thrown: unknown;
+    await assert.rejects(
+      captureReviewDeltaSnapshot(vars, 'temp/task', 6, null, { lastReviewedHeadSha: head }),
+      (err: unknown) => {
+        thrown = err;
+        return (
+          err instanceof ReviewSnapshotUnavailableError && err.missingReason === 'slot-exec-error'
+        );
+      },
+    );
+    assert.equal(interdiffCalls, 1, 'unconfirmed delta read must never be retried');
+    assert.equal(isRecoverableReviewInfrastructureError(thrown), true);
+  } finally {
+    injectInterdiffError = null;
   }
 });

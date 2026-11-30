@@ -23,7 +23,7 @@ import {
   tmuxFieldFormat,
   tmuxShellSnippet,
 } from '../core/tmux.js';
-import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from '../fleet/node-rpc.js';
+import { NodeExecUnconfirmedError } from '../fleet/node-rpc.js';
 import {
   writeLargeTextFileOnSlot,
   writeTextFileOnSlot,
@@ -43,7 +43,10 @@ import {
 
 import { interdiffCommand, type InterdiffInput, parseInterdiffReceipt } from './interdiff.js';
 import type { ReviewAgentResult } from './review-agent.js';
-import { isRecoverableReviewInfrastructureError } from './terminal-result.js';
+import {
+  isRecoverableReviewInfrastructureError,
+  ReviewSnapshotUnavailableError,
+} from './terminal-result.js';
 
 const REVIEW_WINDOW = agentRoleWindow('review') ?? 'review';
 const REVIEW_DIFF_MAX_BUFFER = 5 * 1024 * 1024;
@@ -440,13 +443,19 @@ export async function captureReviewSnapshot(
     ...(captured.diffText !== undefined ? { diffPath: diffRel } : {}),
   };
   // If captureCurrentReviewSnapshot already failed with a recoverable read-side
-  // infrastructure error (for example the node disconnected), return that error
-  // directly instead of writing review-diff-stat.json back to the failing node
-  // and masking the read error as slot-write-unconfirmed.
+  // infrastructure error (including an unconfirmed read closeout on a read-only
+  // git probe), return that error directly instead of writing review-diff-stat.json
+  // back to the failing node and masking the read error as slot-write-unconfirmed.
   if (
     captured.snapshot.source === 'unavailable' &&
     captured.errorCause !== undefined &&
-    isRecoverableReviewInfrastructureError(captured.errorCause)
+    isRecoverableReviewInfrastructureError(
+      new ReviewSnapshotUnavailableError(
+        captured.snapshot.missingReason,
+        captured.snapshot.error,
+        captured.errorCause,
+      ),
+    )
   ) {
     return {
       snapshot,
@@ -475,14 +484,12 @@ export async function captureReviewSnapshot(
       ...(captured.errorCause !== undefined ? { errorCause: captured.errorCause } : {}),
     };
   } catch (err) {
-    // Only a refusal explicitly confirmed not admitted or a pre-dispatch
-    // not-connected transport failure leaves the artifact paths untouched and
-    // safe for replay. Any other write failure (including unconfirmed closeout)
-    // may still land on the same path, so do not write statRel again and do not
-    // expose a replayable errorCause.
+    // Only an explicit structured non-admission refusal from the node-link pre-command
+    // phase proves no remote writer was dispatched to the artifact paths. Any other
+    // write error (including legacy transport errors after possible retry or unconfirmed
+    // closeout) must not rewrite statRel or allow unsafe replay against the same path.
     const confirmedUnadmittedWrite =
-      (err instanceof NodeLinkFailure && err.details?.admitted === false) ||
-      (err instanceof NodeTransportUnavailableError && err.reason === 'not-connected');
+      err instanceof NodeLinkFailure && err.details?.admitted === false;
     if (confirmedUnadmittedWrite) {
       return {
         snapshot: unavailableReviewSnapshot('slot-exec-error', err.message),
@@ -573,17 +580,28 @@ export async function captureReviewDeltaSnapshot(
   const execReadOnce = withRetryableSnapshotExec(execOnSlot);
   const exec = (command: string) =>
     execReadOnce(vars, command, { timeout: 30_000, maxBuffer: REVIEW_DIFF_MAX_BUFFER });
-  const head = await exec('git rev-parse HEAD');
-  const headSha = head.stdout.trim();
-  if (head.exitCode !== 0 || !/^[0-9a-f]{7,40}$/i.test(headSha))
-    throw new Error(`Review head is unavailable: ${head.stderr || head.stdout}`);
-  const { baseRef } = await resolveReviewContext(vars, range.baseRef);
-  const delta = await reviewDeltaSinceReviewedHead(exec, {
-    lastReviewedHeadSha: range.lastReviewedHeadSha,
-    priorBaseSha: range.priorBaseSha,
-    headSha,
-    baseRef,
-  });
+  let head: ExecResult;
+  let baseRef: string;
+  let delta: ReviewDelta;
+  let headSha: string;
+  try {
+    head = await exec('git rev-parse HEAD');
+    headSha = head.stdout.trim();
+    if (head.exitCode !== 0 || !/^[0-9a-f]{7,40}$/i.test(headSha))
+      throw new Error(`Review head is unavailable: ${head.stderr || head.stdout}`);
+    ({ baseRef } = await resolveReviewContext(vars, range.baseRef));
+    delta = await reviewDeltaSinceReviewedHead(exec, {
+      lastReviewedHeadSha: range.lastReviewedHeadSha,
+      priorBaseSha: range.priorBaseSha,
+      headSha,
+      baseRef,
+    });
+  } catch (err) {
+    if (err instanceof NodeExecUnconfirmedError) {
+      throw new ReviewSnapshotUnavailableError('slot-exec-error', err.message, err);
+    }
+    throw err;
+  }
   const deltaUnavailable =
     delta.interdiff?.qualification === 'missing-objects' ? delta.interdiff.reason : undefined;
   const current = delta.comparedRanges.at(-1)!;

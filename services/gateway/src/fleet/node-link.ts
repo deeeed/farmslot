@@ -94,9 +94,13 @@ async function writeIntent(file: string, value: NodeLinkIntent): Promise<void> {
   }
 }
 
-function normalizeNodeLinkRpcError(error: unknown): unknown {
+function normalizeNodeLinkRpcError(error: unknown, defaultDetails?: { admitted: false }): unknown {
+  if (error instanceof NodeLinkFailure) {
+    return !error.details && defaultDetails
+      ? new NodeLinkFailure(error.code, error.message, defaultDetails)
+      : error;
+  }
   if (
-    error instanceof NodeLinkFailure ||
     error instanceof NodeTransportUnavailableError ||
     error instanceof NodeExecUnconfirmedError ||
     !(error instanceof Error)
@@ -112,7 +116,7 @@ function normalizeNodeLinkRpcError(error: unknown): unknown {
     'admitted' in rawDetails &&
     rawDetails.admitted === false
       ? ({ admitted: false } as const)
-      : undefined;
+      : defaultDetails;
   return new NodeLinkFailure(code, error.message, details);
 }
 
@@ -170,13 +174,14 @@ async function invokeUnqueued(
   };
   const call = async (method: string, params: unknown): Promise<unknown> => {
     await assertCurrent();
+    const preAdmission = method === 'node.link.ready' || method === 'node.link.authorize';
     try {
       return await sendNodeRequest(node, method, params, {
         timeout: invocation.timeoutMs ?? 60_000,
         requireSameConnection: true,
       });
     } catch (error) {
-      throw normalizeNodeLinkRpcError(error);
+      throw normalizeNodeLinkRpcError(error, preAdmission ? { admitted: false } : undefined);
     }
   };
   await ready(node, call, assertCurrent);

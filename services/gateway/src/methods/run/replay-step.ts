@@ -2147,20 +2147,25 @@ async function replayRunStep(
         const { cancelNativeWorkerContext } = await import('../../runners/native/worker.js');
         const { reviewContextRoundId, settleReviewRoundNoVerdict } =
           await import('../../review/review-round-budget.js');
-        const unconfirmedReviewers = (getRun(params.runId)?.agentContexts ?? []).filter(
-          (ctx) =>
-            ctx.role === 'review' &&
-            Boolean(
-              ctx.nativeSession &&
-              !ctx.nativeSession.releasedAt &&
-              (!ctx.nativeSession.closedAt || ctx.nativeSession.recovery),
-            ),
+        const reviewContexts = (getRun(params.runId)?.agentContexts ?? []).filter(
+          (ctx) => ctx.role === 'review',
         );
-        for (const reviewCtx of unconfirmedReviewers) {
-          await cancelNativeWorkerContext(params.runId, reviewCtx, { machineTransitionHeld });
-          assertNativeReplayCurrent();
+        for (const reviewCtx of reviewContexts) {
+          if (
+            reviewCtx.nativeSession &&
+            !reviewCtx.nativeSession.releasedAt &&
+            (!reviewCtx.nativeSession.closedAt || reviewCtx.nativeSession.recovery)
+          ) {
+            await cancelNativeWorkerContext(params.runId, reviewCtx, { machineTransitionHeld });
+            assertNativeReplayCurrent();
+          }
+          // Settle any still-pending round receipt even if closedAt was already persisted
+          // before a crash between cancelNativeWorkerContext and settleReviewRoundNoVerdict.
           const roundId = reviewContextRoundId(reviewCtx);
-          if (roundId) {
+          if (
+            roundId &&
+            getRun(params.runId)?.reviewRoundSettlements?.[roundId]?.kind === 'pending'
+          ) {
             await settleReviewRoundNoVerdict(
               params.runId,
               roundId,
