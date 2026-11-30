@@ -1257,10 +1257,15 @@ export async function sendWatchInstructions(machine: string): Promise<void> {
 
           // The node treats this as the complete watch set for the slot, so send
           // an empty set too. Omitting the request would leave removed watches alive.
-          await sendNodeRequest(node, 'resource.watch.start', {
-            slotId: slot.slot,
-            resources: watchInstructions,
-          });
+          await sendNodeRequest(
+            node,
+            'resource.watch.start',
+            {
+              slotId: slot.slot,
+              resources: watchInstructions,
+            },
+            { requireSameConnection: true },
+          );
           totalWatches += watchInstructions.length;
         });
       } catch (err) {
@@ -1312,7 +1317,12 @@ export async function setResourceWatchesEnabled(
     if (!slot.enabled || !affectedMachines.includes(slot.machine)) continue;
     const node = getNode(slot.machine);
     if (!node) continue;
-    await sendNodeRequest(node, 'resource.watch.stop', { slotId: slot.slot });
+    await sendNodeRequest(
+      node,
+      'resource.watch.stop',
+      { slotId: slot.slot },
+      { requireSameConnection: true },
+    );
   }
 
   for (const machine of affectedMachines) {
@@ -1556,7 +1566,7 @@ async function executeResourceControlWithSources(
         node,
         'exec',
         { cmd, cwd: slotVars.repo, timeout: timeoutMs },
-        { timeout: timeoutMs + 10_000 },
+        { timeout: timeoutMs + 10_000, requireSameConnection: true },
       )) as { stdout: string; stderr: string; exitCode: number };
       if (execResult.exitCode === 0) {
         result = { ok: true, detail: execResult.stdout?.trim() || undefined };
@@ -1696,10 +1706,20 @@ async function writeSidecarMeta(
   // projects that nest the pidfile deeper, skipping mkdir would ENOENT the
   // fs.write and drop the sidecar.
   const metaDir = path.dirname(metaPath);
-  await sendNodeRequest(node, 'fs.mkdir', { root: metaDir, relPath: '.' });
-  await sendNodeRequest(node, 'fs.write', {
-    root: metaDir,
-    relPath: path.basename(metaPath),
-    content,
-  });
+  await sendNodeRequest(
+    node,
+    'fs.mkdir',
+    { root: metaDir, relPath: '.' },
+    { requireSameConnection: true },
+  );
+  await sendNodeRequest(
+    node,
+    'fs.write',
+    {
+      root: metaDir,
+      relPath: path.basename(metaPath),
+      content,
+    },
+    { requireSameConnection: true },
+  );
 }
