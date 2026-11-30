@@ -1,11 +1,11 @@
 {
-  "version": "0.12.0",
-  "date": "2026-11-15",
+  "version": "0.13.0",
+  "date": "2026-11-30",
   "items": [
-    "Native conversations render Markdown, highlighted code, file links and diffs with the T3 Code renderer.",
-    "Copy conversation text, open web links and receive links or text in the new Clipboard under Advanced.",
-    "Keep the Android composer above the keyboard and restore shared History and local conversation links.",
-    "Open Advanced workspaces reliably and show sync progress while fleet and PR data catch up.",
-    "Expand checklist instructions on demand and follow long conversations with incremental, virtualized rendering."
+    "Read the fixture token at execution time in `backlog-review-connect.recipe.json` instead of passing `token` as a recipe parameter",
+    "Antigravity Copilot capability coverage and live native conversation smoke support in Companion",
+    "View and seek the full recorded timeline in the Companion evidence player",
+    "View known run costs by phase and exact review-round prices in Run Detail",
+    "The Runs list matches Command Center: product runs list before eval runs (comparison lane) and eval-only families after product families, eval runs carry an EVAL · <variant> marker and an accent edge, and the lane filter adds Hide evals"
   ]
 }

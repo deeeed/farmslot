@@ -1,1 +1,0 @@
-- Read the fixture token at execution time in `backlog-review-connect.recipe.json` instead of passing `token` as a recipe parameter.

@@ -266,12 +266,10 @@ test('Expo config disables Android OkHttp WebSocket redirects so wss:// cannot d
     pluginNames.includes('./plugins/withNoWebSocketRedirects.cjs'),
     'withNoWebSocketRedirects plugin must be registered in app.config.ts',
   );
-  // iOS keeps APP_VERSION runtimeVersion for OTA compatibility with existing iOS binaries,
-  // while Android bumps its platform runtimeVersion so pre-fix 0.12.0 Android binaries do not receive OTA.
+  // Both iOS and Android share the bumped APP_VERSION runtimeVersion (0.13.0+) so fresh native
+  // binaries with withNoWebSocketRedirects receive matching OTA updates and pre-0.13.0 binaries do not.
   assert.equal(config.runtimeVersion, config.version);
-  assert.equal(typeof config.android?.runtimeVersion, 'string');
-  assert.notEqual(config.android?.runtimeVersion, config.version);
-  assert.match(String(config.android?.runtimeVersion), /^\d+\.\d+\.\d+-native\.\d+$/);
+  assert.equal(config.android?.runtimeVersion, undefined);
 
   const sampleKotlin = [
     'package net.siteed.farmslot',

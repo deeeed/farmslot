@@ -174,10 +174,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     android: {
       package: appIdentifier,
       googleServicesFile: env.GOOGLE_SERVICES_FILE || undefined,
-      // Native Android WebSocket redirect protection (withNoWebSocketRedirects) requires a fresh
-      // Android binary; keep top-level runtimeVersion at APP_VERSION so existing iOS binaries keep
-      // OTA. Maintainer-approved scope for PR #2612 (new native Android + iOS release builds).
-      runtimeVersion: `${APP_VERSION}-native.1`,
       permissions: ['android.permission.CAMERA'],
       adaptiveIcon: {
         foregroundImage: variantInfo.icon,

@@ -1,1 +1,0 @@
-- Fix Companion terminal viewer injecting raw SGR mouse and focus escape sequences (`^[[O`, `^[[I`, `^[[<0;...M`, `^[[<64;...M`) into panes without SGR mouse parsing such as Antigravity (`agy`).

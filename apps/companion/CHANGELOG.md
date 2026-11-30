@@ -6,6 +6,29 @@ All notable changes to `@farmslot/mobile` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.13.0 - 2026-11-30
+
+- Read the fixture token at execution time in `backlog-review-connect.recipe.json` instead of passing `token` as a recipe parameter.
+- Add Antigravity Copilot capability coverage and live native conversation smoke support in Companion.
+- Show and seek the full recorded timeline in the Companion evidence player.
+- Show known run costs by phase and exact review-round prices in Run Detail.
+- The Runs list matches Command Center: product runs list before eval runs (comparison lane) and eval-only families after product families, eval runs carry an EVAL · <variant> marker and an accent edge, and the lane filter adds Hide evals.
+- Keep Resume conversation and its saved runner configuration in the footer of closed conversations while you scroll the transcript.
+- Show runner configuration refreshes and blockers in the native profile picker, with the gateway’s reason.
+- Add repo-owned Companion iOS live smoke entrypoint (`apps/companion/scripts/agentic/companion-ios-smoke.sh`) that runs against a dedicated ephemeral simulator and isolated gateway/Metro ports with PID/process-group ownership checks, verifies entry-to-seal Git source identity, and confirms full teardown of recipe, agent-device daemon, gateway/detached native host, Metro, and ephemeral simulator on pass, failure, or signal.
+- Replace the token/password/none switch with one sign-in field; a password or pairing code is exchanged for a device session and never saved.
+- Add Android native WebSocket redirect protection (`withNoWebSocketRedirects`) and bump Android `runtimeVersion` for fresh native release builds (maintainer-approved scope).
+- Dismissing a pairing link keeps your saved gateway and returns you to your connected workspace.
+- Restore cold-opened run evidence and Run Detail links after Companion verifies the startup account.
+- Restore the saved recording time when opening a timed evidence link on Android.
+- Fix Companion terminal viewer injecting raw SGR mouse and focus escape sequences (`^[[O`, `^[[I`, `^[[<0;...M`, `^[[<64;...M`) into panes without SGR mouse parsing such as Antigravity (`agy`).
+- Show the active recipe breadcrumb and overall progress in the Companion recipe HUD.
+- Gate review rows label a fix the gateway accepted without a reviewer "fix accepted without re-review" in amber and never count it as an approval.
+- Show high as the omitted PI effort on every companion backlog picker.
+- Refresh package waits while the gateway waits for a worker still finishing its turn, instead of timing out first.
+- A child unit left open by a stopped or replaced reviewer reads "owner ended", muted, with no current step, instead of live running work.
+- Native conversations on Android stay at the end when they open and while a turn streams, and follow again once a fling back to the end comes to rest: the follow distance reads the content height only from content-size changes, and the end of a fling's momentum updates it.
+
 ## 0.12.0 - 2026-11-15
 
 - An assigned review card uses the same reasoning-effort label as Command Center. A blank effort reads "default". A stored "off" stays "off".
