@@ -28,6 +28,7 @@ function runUpResult(opts: {
   status?: 'gateway up' | 'gateway already running';
   open?: (url: string) => boolean;
   tlsPort?: number;
+  dashboardBuilt?: boolean;
 }): CaptureOutput {
   const output = new CaptureOutput(opts.json ?? false);
   writeUpResult({
@@ -37,7 +38,7 @@ function runUpResult(opts: {
     port: 7777,
     token: TOKEN,
     localActive: true,
-    dashboardBuilt: false,
+    dashboardBuilt: opts.dashboardBuilt ?? false,
     openBrowser: opts.open !== undefined,
     printConnectUrl: opts.printConnectUrl ?? false,
     tlsPort: opts.tlsPort ?? null,
@@ -145,6 +146,53 @@ test('up reports the browser open on its own line, without promising a connectio
   assert.match(tls, /\n {2}browser {8}opened the auto-connect link\n/);
 
   assert.doesNotMatch(runUpResult({ open: () => false }).text, /\n {2}browser /);
+});
+
+test('up without TLS opens the same-origin Command Center the gateway serves', () => {
+  const opened: string[] = [];
+  const { text } = runUpResult({
+    dashboardBuilt: true,
+    open: (url) => {
+      opened.push(url);
+      return true;
+    },
+  });
+  // http:// page + ws:// gateway on the same origin: no mixed-content refusal.
+  assert.match(opened[0], /^http:\/\/localhost:7777#connect=[A-Za-z0-9_-]+$/);
+  const payload = connectPayloads(opened[0])[0];
+  assert.equal(payload.token, TOKEN);
+  assert.deepEqual(
+    (payload.gateways as Array<{ url: string }>).map((gateway) => gateway.url)[0],
+    'ws://localhost:7777/ws',
+  );
+  assert.ok(!(payload.gateways as Array<{ url: string }>).some((g) => g.url.startsWith('wss:')));
+  assert.match(text, /\n {2}dashboard {6}http:\/\/localhost:7777#connect=/);
+  assert.match(text, /\n {2}browser {8}opened the auto-connect link\n/);
+  assert.doesNotMatch(text, /farmslot\.io\/cc#/);
+  assert.ok(!text.includes(TOKEN));
+
+  const json = runUpResult({ json: true, dashboardBuilt: true, printConnectUrl: true }).data!;
+  assert.equal(json.sameOrigin, true);
+  assert.match(String(json.connectUrl), /^http:\/\/localhost:7777#connect=/);
+});
+
+test('up keeps the hosted HTTPS Command Center when TLS is configured', () => {
+  const opened: string[] = [];
+  runUpResult({
+    dashboardBuilt: true,
+    tlsPort: 7778,
+    open: (url) => {
+      opened.push(url);
+      return true;
+    },
+  });
+  assert.match(opened[0], /^https:\/\/farmslot\.io\/cc#doctor\?connect=/);
+  const gateways = connectPayloads(opened[0])[0].gateways as Array<{ url: string }>;
+  assert.equal(gateways[0].url, 'wss://localhost:7778/ws');
+  assert.equal(
+    runUpResult({ json: true, dashboardBuilt: true, tlsPort: 7778 }).data!.sameOrigin,
+    false,
+  );
 });
 
 test('first local bootstrap and restart preserve one refresh-only person device', async (t) => {

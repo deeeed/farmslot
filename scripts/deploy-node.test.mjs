@@ -61,6 +61,7 @@ const deployFixture = (t, prefix) => {
   for (const relative of [
     'scripts/deploy-node.sh',
     'scripts/build-dist-atomic.mjs',
+    'scripts/copy-dist-assets.mjs',
     'scripts/lib/worker-env-prefix.sh',
     'scripts/lib/tmux-bin.sh',
     'scripts/lib/node-cli-refresh.sh',
@@ -2561,14 +2562,52 @@ test('build-dist-atomic reads only plain tsc build scripts', () => {
   assert.deepEqual(parseBuild('rm -rf dist && tsc --project tsconfig.build.json'), {
     chain: [],
     tsconfig: 'tsconfig.build.json',
+    assets: false,
   });
   assert.deepEqual(
     parseBuild('yarn workspace x build && yarn workspace y build && tsc --project tsconfig.json'),
-    { chain: ['x', 'y'], tsconfig: 'tsconfig.json' },
+    { chain: ['x', 'y'], tsconfig: 'tsconfig.json', assets: false },
+  );
+  assert.deepEqual(
+    parseBuild(
+      'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/copy-dist-assets.mjs',
+    ),
+    { chain: [], tsconfig: 'tsconfig.build.json', assets: true },
   );
   assert.equal(parseBuild('tsc --project tsconfig.json && node copy-assets.mjs'), null);
   assert.equal(parseBuild('node codegen.mjs && tsc --project tsconfig.json'), null);
   assert.equal(parseBuild(undefined), null);
+});
+
+// Gateway and node live under services/ and read non-TypeScript files beside their modules
+// (task-pins.cjs, the eval .py scripts), which tsc does not emit.
+test('build-dist-atomic builds services/ packages and copies their runtime assets', async (t) => {
+  const f = atomicFixture(t);
+  f.write(
+    'services/svc/package.json',
+    JSON.stringify({
+      name: '@fixture/svc',
+      main: 'dist/index.js',
+      dependencies: { '@fixture/a': 'workspace:*' },
+      scripts: {
+        build:
+          'rm -rf dist && tsc --project tsconfig.build.json && node ../../scripts/copy-dist-assets.mjs',
+      },
+    }),
+  );
+  f.write('services/svc/src/index.ts', 'export {};\n');
+  f.write('services/svc/src/runs/pins.cjs', 'module.exports = 1;\n');
+  f.write('services/svc/src/runs/pins.d.cts', 'export {};\n');
+  f.write('services/svc/src/evals/audit.py', 'print(1)\n');
+  f.write('services/svc/src/evals/audit.test.ts', 'export {};\n');
+  f.write('services/svc/src/tasks/__fixtures__/golden.txt', 'fixture\n');
+  assert.deepEqual((await f.build('@fixture/svc')).built, ['@fixture/a', '@fixture/svc']);
+  const dist = path.join(f.root, 'services/svc/dist');
+  for (const asset of ['runs/pins.cjs', 'runs/pins.d.cts', 'evals/audit.py'])
+    assert.ok(fs.existsSync(path.join(dist, asset)), asset);
+  assert.ok(!fs.existsSync(path.join(dist, 'evals/audit.test.ts')));
+  assert.ok(!fs.existsSync(path.join(dist, 'tasks/__fixtures__')));
+  assert.ok(!fs.existsSync(path.join(dist, 'index.ts')));
 });
 
 const READER = `const fs = require('node:fs');

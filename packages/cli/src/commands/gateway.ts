@@ -1,9 +1,11 @@
+import { spawn } from 'node:child_process';
 import http from 'node:http';
 import https from 'node:https';
 
 import type { Command } from 'commander';
 
 import type { NodesListResult } from '@farmslot/protocol';
+import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
 import { bold, cyan, dim, green, red } from '../colors.js';
 import { resolveContext } from '../context.js';
@@ -11,11 +13,22 @@ import { isMachineMode } from '../envelope.js';
 import {
   assertGatewayUrl,
   assertProfileName,
+  DEFAULT_GATEWAY_PORT,
   type GatewayProfile,
   loadProfiles,
   loadProfilesOrExit,
   saveProfiles,
 } from '../gateway-profiles.js';
+import {
+  type GatewayInstance,
+  GatewayService,
+  GatewayServiceError,
+  type GatewayServiceStatus,
+  type ServiceHost,
+  systemServiceHost,
+} from '../gateway-service.js';
+import { resolveGatewayTls } from '../gateway-tls.js';
+import { repoRoot } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
@@ -161,6 +174,7 @@ export function registerGatewayCommand(program: Command): void {
     });
 
   registerProfileSubcommands(gateway);
+  registerServiceSubcommands(gateway);
 }
 
 /** Strip secrets for any output path — tokens never leave the store file. */
@@ -272,5 +286,133 @@ function registerProfileSubcommands(gateway: Command): void {
       if (output.json) output.writeJson({ active: name });
       else
         output.write(`${green('active profile:')} ${name} ${dim(profiles.gateways[name].url)}\n`);
+    });
+}
+
+interface ServiceOptions {
+  instance?: string;
+  port?: string;
+}
+
+function parseInstance(value: string | undefined): GatewayInstance {
+  if (value === undefined || value === 'prod' || value === 'dev') return value ?? 'prod';
+  throw new GatewayServiceError(`--instance must be prod or dev (got ${value})`);
+}
+
+/** --port, else the installed job's port, else GATEWAY_PORT, else the default. */
+function servicePort(service: GatewayService, opts: ServiceOptions): number {
+  const port = Number(
+    opts.port ?? service.installedPort() ?? process.env.GATEWAY_PORT ?? DEFAULT_GATEWAY_PORT,
+  );
+  if (!Number.isInteger(port) || port <= 0 || port > 65535)
+    throw new GatewayServiceError(`invalid port: ${opts.port}`);
+  return port;
+}
+
+function writeServiceStatus(output: OutputContext, verb: string, status: GatewayServiceStatus) {
+  if (output.json) {
+    output.writeJson({ action: verb, ...status });
+    return;
+  }
+  const state = status.pid ? green(`running pid ${status.pid}`) : dim('not running');
+  output.write(`${green(verb)} ${bold(status.label)} ${state}\n`);
+  output.write(`  ${dim('plist')}  ${status.installed ? status.plist : dim('not installed')}\n`);
+  output.write(`  ${dim('log')}    ${status.log}\n`);
+}
+
+/**
+ * `farmslot gateway install|start|stop|restart|logs|uninstall`: the launchd lifecycle of the
+ * compiled gateway (gateway-service.ts). `host` is injectable for tests.
+ */
+export function registerServiceSubcommands(
+  gateway: Command,
+  host: () => ServiceHost = systemServiceHost,
+): void {
+  const action =
+    (
+      verb: string,
+      run: (
+        service: GatewayService,
+        port: number,
+        opts: ServiceOptions & Record<string, string | boolean | undefined>,
+      ) => Promise<GatewayServiceStatus>,
+    ) =>
+    async (opts: ServiceOptions & Record<string, string | boolean | undefined>, cmd: Command) => {
+      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
+      try {
+        const service = new GatewayService(host(), parseInstance(opts.instance), farmslotHome());
+        writeServiceStatus(output, verb, await run(service, servicePort(service, opts), opts));
+      } catch (err) {
+        output.error(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
+    };
+  const withService = (command: Command) =>
+    command
+      .option('--instance <instance>', 'service instance: prod (com.farmslot.gateway) or dev')
+      .option('--port <port>', 'gateway port (default: the installed service port, else 7777)');
+
+  withService(
+    gateway
+      .command('install')
+      .description('Install and start the compiled gateway as a launchd service (macOS)')
+      .option('--host <host>', 'listen address', '0.0.0.0'),
+  ).action(
+    action('installed', (service, port, opts) => {
+      const tls = resolveGatewayTls();
+      return service.install({
+        instance: service.instance,
+        root: repoRoot(),
+        home: service.home,
+        port,
+        host: String(opts.host),
+        nodeBinary: process.execPath,
+        env: tls
+          ? {
+              FARMSLOT_GATEWAY_TLS_CERT: tls.certPath,
+              FARMSLOT_GATEWAY_TLS_KEY: tls.keyPath,
+              FARMSLOT_GATEWAY_TLS_PORT: String(tls.port),
+            }
+          : {},
+      });
+    }),
+  );
+  withService(gateway.command('start').description('Start the installed gateway service')).action(
+    action('started', (service, port) => service.start(port)),
+  );
+  withService(
+    gateway.command('stop').description('Stop the gateway service and wait for its port'),
+  ).action(action('stopped', (service, port) => service.stop(port)));
+  withService(gateway.command('restart').description('Restart the gateway service')).action(
+    action('restarted', (service, port) => service.restart(port)),
+  );
+  withService(
+    gateway.command('uninstall').description('Stop the gateway service and remove its plist'),
+  ).action(action('uninstalled', (service, port) => service.uninstall(port)));
+
+  gateway
+    .command('logs')
+    .description('Print the gateway service log')
+    .option('--instance <instance>', 'service instance: prod or dev')
+    .option('--lines <n>', 'lines to print', '100')
+    .option('--follow', 'keep printing new lines')
+    .action((opts: { instance?: string; lines: string; follow?: boolean }, cmd: Command) => {
+      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
+      try {
+        const service = new GatewayService(host(), parseInstance(opts.instance), farmslotHome());
+        const lines = Number(opts.lines);
+        if (!Number.isInteger(lines) || lines < 0)
+          throw new GatewayServiceError(`--lines must be a whole number (got ${opts.lines})`);
+        const { command, args } = service.logsCommand(lines, opts.follow === true);
+        const child = spawn(command, args, { stdio: 'inherit' });
+        child.once('error', (error) => {
+          output.error(`tail failed to start: ${error.message}`);
+          process.exit(1);
+        });
+        child.once('exit', (code) => process.exit(code ?? 1));
+      } catch (err) {
+        output.error(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
     });
 }

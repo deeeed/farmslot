@@ -1,0 +1,3 @@
+- Add `farmslot gateway install|start|stop|restart|logs|uninstall`: the compiled gateway as a macOS launchd service (`com.farmslot.gateway`, `.dev` with `--instance dev`), logging to `<FARMSLOT_HOME>/logs/gateway.log`.
+- `farmslot up` runs the compiled gateway and node when their `dist/` is current, and without TLS opens the same-origin `http://localhost:<port>#connect=…` Command Center instead of the hosted HTTPS page that refuses `ws://`.
+- `farmslot update` rebuilds the compiled gateway, node and Command Center UI, then restarts a running gateway service; `farmslot doctor` reports their freshness and the service health.

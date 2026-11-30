@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { captureHelperResultCheck, poolSection } from './doctor.js';
+import { GatewayService } from '../gateway-service.js';
+import { fakeLaunchd } from '../gateway-service.test-support.js';
+import { fixtureCheckout } from '../prod-runtime.test-support.js';
+
+import { captureHelperResultCheck, poolSection, prodRuntimeSection } from './doctor.js';
 import { readPool } from './pool-config.js';
 import { workspaceAt, type WorkspaceState } from './workspace.js';
 
@@ -100,4 +104,83 @@ test('doctor rejects dated/versioned slot paths without blocking structural tear
       );
     }
   }
+});
+
+test('doctor reports missing, stale and current compiled gateway, node and UI', async (t) => {
+  const checkout = fixtureCheckout(t);
+  const home = join(checkout.root, 'home');
+  const launchd = fakeLaunchd(t);
+  const byName = async () =>
+    new Map(
+      (await prodRuntimeSection(checkout.root, home, launchd.host)).checks.map((check) => [
+        check.name,
+        check,
+      ]),
+    );
+
+  let checks = await byName();
+  for (const name of ['compiled gateway', 'compiled node', 'Command Center UI']) {
+    const check = checks.get(name)!;
+    assert.equal(check.ok, true, name);
+    assert.equal(check.warn, true, name);
+    assert.match(String(check.detail), /not built/, name);
+  }
+  assert.match(
+    String(checks.get('compiled gateway')!.hint),
+    /build-dist-atomic\.mjs .*@farmslot\/gateway @farmslot\/node/,
+  );
+  assert.match(
+    String(checks.get('Command Center UI')!.hint),
+    /workspace @farmslot\/command-center-ui build/,
+  );
+  assert.match(String(checks.get('gateway service')!.detail), /not installed/);
+
+  checkout.build('gateway');
+  checkout.build('node');
+  checkout.buildUi();
+  checks = await byName();
+  for (const name of ['compiled gateway', 'compiled node', 'Command Center UI']) {
+    assert.equal(checks.get(name)!.warn, undefined, name);
+    assert.match(String(checks.get(name)!.detail), /\(current\)$/, name);
+  }
+
+  // A source edit after the build: the dist (input hash) and the UI (mtime) are stale.
+  checkout.write('services/node/src/index.ts', 'export const edited = true;\n');
+  checkout.touch('apps/command-center/ui/src/main.ts');
+  checks = await byName();
+  assert.match(String(checks.get('compiled node')!.detail), /older than its sources/);
+  assert.equal(checks.get('compiled node')!.warn, true);
+  assert.match(String(checks.get('Command Center UI')!.detail), /older than its sources/);
+  assert.equal(checks.get('compiled gateway')!.warn, undefined);
+});
+
+test('doctor reports the gateway service health', async (t) => {
+  const checkout = fixtureCheckout(t);
+  checkout.build('gateway');
+  const home = join(checkout.root, 'home');
+  const launchd = fakeLaunchd(t);
+  const service = new GatewayService(launchd.host, 'prod', home);
+  await service.install({
+    instance: 'prod',
+    root: checkout.root,
+    home,
+    port: 7796,
+    host: '127.0.0.1',
+    nodeBinary: process.execPath,
+  });
+  const serviceCheck = async () =>
+    (await prodRuntimeSection(checkout.root, home, launchd.host)).checks.find(
+      (check) => check.name === 'gateway service com.farmslot.gateway',
+    )!;
+  assert.deepEqual(await serviceCheck(), {
+    name: 'gateway service com.farmslot.gateway',
+    ok: true,
+    detail: 'running pid 4242, healthy on :7796',
+  });
+  launchd.host.healthy = async () => false;
+  assert.match(String((await serviceCheck()).detail), /pid 4242 not healthy on :7796/);
+  assert.equal((await serviceCheck()).hint, 'run: farmslot gateway logs');
+  await service.stop(7796);
+  assert.equal((await serviceCheck()).detail, 'installed but not running');
+  assert.equal((await serviceCheck()).hint, 'run: farmslot gateway start');
 });

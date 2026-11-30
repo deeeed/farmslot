@@ -24,6 +24,7 @@ This folder holds product scope, architecture decisions, historical snapshots, a
 - [`archive/`](archive/) — sanitized historical summaries only; not a scratch dump.
 - [`../apps/docs/docs/`](../apps/docs/docs/) — curated Docusaurus website pages; keep public claims consistent with this folder, but prefer concise website explanations over raw planning detail.
 - [Refresh published PR evidence](operations/publication-evidence.md) covers uploading and re-rendering evidence for a finished run.
+- [Compiled gateway service](operations/gateway-service.md) covers the compiled gateway and node, the Gateway/Node/Project model and `farmslot gateway install|start|stop|restart|logs|uninstall`.
 
 ## Before adding a doc
 

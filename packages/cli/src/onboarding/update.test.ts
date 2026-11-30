@@ -6,8 +6,17 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { GatewayService } from '../gateway-service.js';
+import { fakeLaunchd } from '../gateway-service.test-support.js';
+import { fixtureCheckout } from '../prod-runtime.test-support.js';
+
 import { hashPackDir } from './pack.js';
-import { CLI_DEPENDENCY_BUILD_ARGS } from './update.js';
+import {
+  CLI_DEPENDENCY_BUILD_ARGS,
+  PROD_RUNTIME_PACKAGES,
+  refreshProdRuntime,
+  UI_BUILD_ARGS,
+} from './update.js';
 
 const CLI_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(CLI_SRC, '../../..');
@@ -140,4 +149,79 @@ test('update refuses an installed nonportable pack whose hash is unchanged', (t)
       return /templates\/task.md:2:.*nonportable/.test(result.stdout + result.stderr);
     },
   );
+});
+
+const quietProgress = { step: () => {}, info: () => {} };
+
+test('update rebuilds the compiled gateway, node and UI, then restarts the gateway service', async (t) => {
+  const checkout = fixtureCheckout(t);
+  checkout.build('gateway');
+  const launchd = fakeLaunchd(t);
+  const home = path.join(checkout.root, 'home');
+  const service = new GatewayService(launchd.host, 'prod', home);
+  await service.install({
+    instance: 'prod',
+    root: checkout.root,
+    home,
+    port: 7795,
+    host: '0.0.0.0',
+    nodeBinary: process.execPath,
+  });
+  launchd.nodeServices = ['com.farmslot.node'];
+  launchd.calls.length = 0;
+  const ran: string[][] = [];
+  const steps: string[] = [];
+  const result = await refreshProdRuntime(
+    checkout.root,
+    { run: (cmd, args) => ran.push([cmd, ...args]), host: launchd.host, home },
+    { step: (label) => steps.push(label), info: () => {} },
+  );
+  // Atomic dist builds (a running gateway never sees dist/ missing), then the served UI.
+  assert.deepEqual(ran, [
+    [
+      'node',
+      path.join(checkout.root, 'scripts', 'build-dist-atomic.mjs'),
+      checkout.root,
+      '@farmslot/gateway',
+      '@farmslot/node',
+    ],
+    ['yarn', ...UI_BUILD_ARGS],
+  ]);
+  assert.deepEqual([...PROD_RUNTIME_PACKAGES], ['@farmslot/gateway', '@farmslot/node']);
+  assert.deepEqual(result.restarted, ['com.farmslot.gateway']);
+  assert.deepEqual(
+    launchd.calls.map((call) => call[0]).filter((verb) => verb !== 'print'),
+    ['bootout', 'enable', 'bootstrap'],
+  );
+  assert.ok(steps.includes('com.farmslot.gateway restarted'));
+  // The node service runs a deployed copy: the update is reported, not silently skipped.
+  assert.equal(result.pending.length, 1);
+  assert.match(result.pending[0], /com\.farmslot\.node .*deploy-node\.sh/);
+});
+
+test('update leaves a stopped or absent gateway service alone', async (t) => {
+  const checkout = fixtureCheckout(t);
+  const launchd = fakeLaunchd(t);
+  const result = await refreshProdRuntime(
+    checkout.root,
+    { run: () => {}, host: launchd.host, home: path.join(checkout.root, 'home') },
+    quietProgress,
+  );
+  assert.deepEqual(result, { restarted: [], pending: [] });
+  assert.ok(!launchd.calls.some((call) => ['bootout', 'bootstrap', 'kickstart'].includes(call[0])));
+
+  const linux = fakeLaunchd(t, 'linux');
+  const ran: string[] = [];
+  const onLinux = await refreshProdRuntime(
+    checkout.root,
+    { run: (cmd) => ran.push(cmd), host: linux.host, home: path.join(checkout.root, 'home') },
+    quietProgress,
+  );
+  assert.deepEqual(ran, ['node', 'yarn']);
+  assert.deepEqual(onLinux, { restarted: [], pending: [] });
+  assert.deepEqual(linux.calls, []);
+});
+
+test('the UI build target is the Command Center UI workspace', async () => {
+  assert.ok((await workspaceNames()).has(UI_BUILD_ARGS[1]));
 });

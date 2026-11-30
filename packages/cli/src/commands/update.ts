@@ -40,7 +40,9 @@ export function registerUpdateCommand(program: Command): void {
           output.write(
             `\n${bold('update complete')} ${dim(`${result.branch} @ ${result.commit}`)}\n` +
               `  migrations: ${result.migrationsApplied.length ? result.migrationsApplied.join(', ') : 'none'}\n` +
-              `  packs re-synced: ${result.packsSynced.length ? result.packsSynced.join(', ') : 'none'}\n`,
+              `  packs re-synced: ${result.packsSynced.length ? result.packsSynced.join(', ') : 'none'}\n` +
+              `  services restarted: ${result.restarted.length ? result.restarted.join(', ') : 'none'}\n` +
+              result.pending.map((note) => `  ${dim(`pending: ${note}`)}\n`).join(''),
           );
           output.write(`\n${bold('doctor')}\n`);
           for (const section of report.sections) {

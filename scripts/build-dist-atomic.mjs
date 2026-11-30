@@ -13,8 +13,10 @@
 // Does what `yarn workspace <package> build` does for each named package, atomically: it also
 // builds the packages a build script chains (`yarn workspace <dep> build && ...`), each package
 // once and after the packages it depends on. A build script that is not only chained builds, an
-// optional dist/ removal and a final `tsc --project <file>` falls back to its own (non-atomic)
-// build. The tsconfig must emit to dist/, as every package's does.
+// optional dist/ removal, a `tsc --project <file>` and an optional final asset copy
+// (`node ../../scripts/copy-dist-assets.mjs`) falls back to its own (non-atomic) build. The
+// tsconfig must emit to dist/, as every package's does. Workspace packages live under packages/
+// and services/.
 //
 // Incremental: each build records a hash of its inputs in dist/.build-hash (written into the new
 // build before the exchange), and a package whose dist/ holds the hash of its current inputs is
@@ -26,32 +28,42 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { copyDistAssets } from './copy-dist-assets.mjs';
+
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 let builds = 0;
 
 /** Workspace packages by name, as { dir, pkg }. A directory without a readable package.json is not one. */
 export function workspacePackages(repoRoot) {
   const byName = new Map();
-  const packagesDir = path.join(repoRoot, 'packages');
-  for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    let pkg;
-    try {
-      pkg = readJson(path.join(packagesDir, entry.name, 'package.json'));
-    } catch {
-      continue;
+  for (const group of ['packages', 'services']) {
+    const groupDir = path.join(repoRoot, group);
+    if (!fs.existsSync(groupDir)) continue;
+    for (const entry of fs.readdirSync(groupDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      let pkg;
+      try {
+        pkg = readJson(path.join(groupDir, entry.name, 'package.json'));
+      } catch {
+        continue;
+      }
+      byName.set(pkg.name, { dir: path.join(groupDir, entry.name), pkg });
     }
-    byName.set(pkg.name, { dir: path.join(packagesDir, entry.name), pkg });
   }
   return byName;
 }
 
+export const COPY_ASSETS_STEP = 'node ../../scripts/copy-dist-assets.mjs';
+
 /**
- * A build script of the form `[yarn workspace <dep> build && ]...[rm -rf dist && ]tsc --project <file>`
- * as { chain: [<dep>...], tsconfig: <file> }, or null for any other script.
+ * A build script of the form
+ * `[yarn workspace <dep> build && ]...[rm -rf dist && ]tsc --project <file>[ && node ../../scripts/copy-dist-assets.mjs]`
+ * as { chain: [<dep>...], tsconfig: <file>, assets: <boolean> }, or null for any other script.
  */
 export function parseBuild(buildScript) {
   const steps = (buildScript ?? '').split('&&').map((step) => step.trim());
+  const assets = steps.at(-1) === COPY_ASSETS_STEP;
+  if (assets) steps.pop();
   const tsc = /^tsc --project (\S+)$/.exec(steps.pop());
   if (!tsc) return null;
   const chain = [];
@@ -60,7 +72,7 @@ export function parseBuild(buildScript) {
     if (dep) chain.push(dep[1]);
     else if (step !== 'rm -rf dist') return null;
   }
-  return { chain, tsconfig: tsc[1] };
+  return { chain, tsconfig: tsc[1], assets };
 }
 
 /** The workspace packages `entry` builds against: those its build chains, and its dependencies. */
@@ -457,6 +469,7 @@ async function buildOne(repoRoot, name, { dir, pkg }, hash, log) {
     fs.rmSync(path.join(dir, buildName), { recursive: true, force: true });
     throw new Error(`build-dist-atomic: ${name} build failed; its dist/ is unchanged`);
   }
+  if (plan.assets) copyDistAssets(dir, buildName);
   await publishBuild(repoRoot, name, dir, buildName, hash, log);
 }
 

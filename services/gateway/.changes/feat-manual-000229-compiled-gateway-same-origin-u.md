@@ -1,0 +1,1 @@
+- Build to `dist/` (`build`, `start:dist`): `node services/gateway/dist/index.js` runs the gateway with no TSX or watcher, serving WebSocket RPC and the built Command Center on one port. Runtime assets (`task-pins.cjs`, eval `.py` scripts) and forked children are emitted beside the modules.

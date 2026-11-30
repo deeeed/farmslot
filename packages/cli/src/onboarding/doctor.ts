@@ -15,12 +15,20 @@ import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import { probeGatewayAuth } from '../gateway-auth.js';
 import { probeLocalGatewayListen } from '../gateway-health.js';
 import { loadProfiles, profilesPath, storedProfileCredential } from '../gateway-profiles.js';
+import { GatewayService, type ServiceHost, systemServiceHost } from '../gateway-service.js';
+import {
+  type BuildState,
+  compiledEntryPath,
+  serviceBuildState,
+  uiBuildState,
+  uiDistIndex,
+} from '../prod-runtime.js';
 
 import { type PackParityReport, packParitySection } from './pack-parity.js';
 import { readPool } from './pool-config.js';
 import { checkPrereqs, commandPath, detectRunners, runnerHint } from './prereqs.js';
-import { CLI_DEPENDENCY_BUILD_ARGS } from './update.js';
-import { readState, type Workspace, type WorkspaceState } from './workspace.js';
+import { CLI_DEPENDENCY_BUILD_ARGS, PROD_RUNTIME_PACKAGES, UI_BUILD_ARGS } from './update.js';
+import { readState, repoRoot, type Workspace, type WorkspaceState } from './workspace.js';
 
 export interface DoctorCheck {
   name: string;
@@ -388,6 +396,85 @@ function cliSection(ws: Workspace | null, state: WorkspaceState | null): DoctorS
   return { title: 'CLI', checks };
 }
 
+function buildCheck(name: string, state: BuildState, path: string, hint: string): DoctorCheck {
+  if (state === 'current') return { name, ok: true, detail: `${path} (current)` };
+  return {
+    name,
+    ok: true,
+    warn: true,
+    detail: state === 'stale' ? `${path} is older than its sources` : `${path} not built`,
+    hint,
+  };
+}
+
+/**
+ * The compiled ("prod") runtime of the checkout this CLI runs: gateway/node dist/ and the
+ * Command Center UI the gateway serves, each present and built from current sources, and the
+ * health of an installed gateway service. Advice only: a checkout runs from source without them.
+ */
+export async function prodRuntimeSection(
+  root: string,
+  home: string,
+  host: ServiceHost = systemServiceHost(),
+): Promise<DoctorSection> {
+  const distHint = `run: node ${join(root, 'scripts', 'build-dist-atomic.mjs')} ${root} ${PROD_RUNTIME_PACKAGES.join(' ')}`;
+  const checks: DoctorCheck[] = [
+    buildCheck(
+      'compiled gateway',
+      serviceBuildState(root, 'gateway'),
+      compiledEntryPath(root, 'gateway'),
+      distHint,
+    ),
+    buildCheck(
+      'compiled node',
+      serviceBuildState(root, 'node'),
+      compiledEntryPath(root, 'node'),
+      distHint,
+    ),
+    buildCheck(
+      'Command Center UI',
+      uiBuildState(root),
+      uiDistIndex(root),
+      `run: yarn --cwd ${root} ${UI_BUILD_ARGS.join(' ')}`,
+    ),
+  ];
+  if (host.platform !== 'darwin') return { title: 'Prod runtime', checks };
+  let installed = 0;
+  for (const instance of ['prod', 'dev'] as const) {
+    const service = new GatewayService(host, instance, home);
+    const status = service.status();
+    if (!status.installed) continue;
+    installed += 1;
+    const port = service.installedPort();
+    const healthy = status.pid !== null && port !== null && (await host.healthy(port));
+    checks.push(
+      healthy
+        ? {
+            name: `gateway service ${status.label}`,
+            ok: true,
+            detail: `running pid ${status.pid}, healthy on :${port}`,
+          }
+        : {
+            name: `gateway service ${status.label}`,
+            ok: true,
+            warn: true,
+            detail:
+              status.pid === null
+                ? 'installed but not running'
+                : `pid ${status.pid} not healthy on :${port}`,
+            hint: `run: farmslot gateway ${status.pid === null ? 'start' : 'logs'}${instance === 'dev' ? ' --instance dev' : ''}`,
+          },
+    );
+  }
+  if (installed === 0)
+    checks.push({
+      name: 'gateway service',
+      ok: true,
+      detail: 'not installed (optional: farmslot gateway install)',
+    });
+  return { title: 'Prod runtime', checks };
+}
+
 function captureHelperSection(): DoctorSection {
   if (process.platform !== 'darwin') {
     return {
@@ -634,6 +721,7 @@ export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
     packSection(ws, state),
     parity.section,
     cliSection(ws, state),
+    await prodRuntimeSection(ws?.farmslotDir ?? repoRoot(), farmslotHome()),
     captureHelperSection(),
     updatesSection(ws),
     await gatewaySection(),

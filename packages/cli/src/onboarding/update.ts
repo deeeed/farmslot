@@ -1,10 +1,21 @@
 // onboarding/update.ts — engine for `farmslot update`.
 //
 // Hard-updates the workspace farmslot clone (it is a tool, not a workspace),
-// reinstalls dependencies, applies pool schema migrations, and re-syncs
-// registered packs whose content hash changed. Ends with doctor (command side).
+// reinstalls dependencies, applies pool schema migrations, re-syncs registered
+// packs whose content hash changed, then rebuilds the compiled gateway/node and
+// the Command Center UI and restarts a running gateway service so the prod
+// runtime never serves stale code. Ends with doctor (command side).
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+
+import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
+
+import {
+  type GatewayInstance,
+  GatewayService,
+  type ServiceHost,
+  systemServiceHost,
+} from '../gateway-service.js';
 
 import {
   AddError,
@@ -40,6 +51,14 @@ export const CLI_DEPENDENCY_BUILD_ARGS = [
   'run',
   'build',
 ] as const;
+
+// The compiled ("prod") runtime: built atomically (scripts/build-dist-atomic.mjs) so a gateway
+// running from dist/ never sees it missing mid-build, with every workspace package they import.
+export const PROD_RUNTIME_PACKAGES = ['@farmslot/gateway', '@farmslot/node'] as const;
+// The Command Center the gateway serves on its own port (apps/command-center/ui/dist).
+export const UI_BUILD_ARGS = ['workspace', '@farmslot/command-center-ui', 'build'] as const;
+const NODE_SERVICE_LABELS = ['com.farmslot.node', 'com.farmslot.node.dev'] as const;
+const GATEWAY_INSTANCES: GatewayInstance[] = ['prod', 'dev'];
 
 export interface UpdateProgress {
   step: (label: string, detail?: string) => void;
@@ -79,16 +98,74 @@ function sh(
   }
 }
 
-export interface UpdateResult {
+export interface ProdRuntimeResult {
+  /** Gateway service labels restarted onto the rebuilt dist/. */
+  restarted: string[];
+  /** Services left running the previous code, each with how to apply the update. */
+  pending: string[];
+}
+
+export interface UpdateResult extends ProdRuntimeResult {
   branch: string;
   commit: string;
   migrationsApplied: string[];
   packsSynced: string[];
 }
 
+export interface ProdRuntimeDeps {
+  run: (cmd: string, args: string[], cwd: string) => void;
+  host: ServiceHost;
+  home: string;
+}
+
+/**
+ * Rebuild the compiled gateway/node and the Command Center UI from the updated clone, then
+ * restart each running gateway service onto them (it recovers active runs on boot). The node
+ * service runs a deployed copy, so a restart alone would not apply the update: it is reported.
+ */
+export async function refreshProdRuntime(
+  clone: string,
+  deps: ProdRuntimeDeps,
+  progress: UpdateProgress,
+): Promise<ProdRuntimeResult> {
+  deps.run(
+    'node',
+    [join(clone, 'scripts', 'build-dist-atomic.mjs'), clone, ...PROD_RUNTIME_PACKAGES],
+    clone,
+  );
+  deps.run('yarn', [...UI_BUILD_ARGS], clone);
+  progress.step('compiled gateway, node and Command Center UI rebuilt');
+
+  const result: ProdRuntimeResult = { restarted: [], pending: [] };
+  if (deps.host.platform !== 'darwin') return result;
+  for (const instance of GATEWAY_INSTANCES) {
+    const service = new GatewayService(deps.host, instance, deps.home);
+    const status = service.status();
+    if (!status.installed || !status.loaded) continue;
+    const port = service.installedPort();
+    if (port === null) {
+      result.pending.push(
+        `${service.label}: no GATEWAY_PORT in ${service.plist}; reinstall it: farmslot gateway install`,
+      );
+      continue;
+    }
+    await service.restart(port);
+    result.restarted.push(service.label);
+    progress.step(`${service.label} restarted`, `:${port}`);
+  }
+  for (const label of NODE_SERVICE_LABELS) {
+    if (deps.host.launchctl(['print', `gui/${deps.host.uid}/${label}`]).status !== 0) continue;
+    const note = `${label} runs a deployed copy; apply this update with: bash scripts/deploy-node.sh <machine>${label.endsWith('.dev') ? ' --instance dev' : ''}`;
+    result.pending.push(note);
+    progress.info(note);
+  }
+  return result;
+}
+
 export async function farmslotUpdate(
   ws: Workspace,
   progress: UpdateProgress,
+  host: ServiceHost = systemServiceHost(),
 ): Promise<UpdateResult> {
   const state = readState(ws);
   if (!state) {
@@ -250,5 +327,12 @@ export async function farmslotUpdate(
     pool_migrations: { applied: [...new Set([...state.pool_migrations.applied, ...applied])] },
   });
 
-  return { branch, commit, migrationsApplied: applied, packsSynced };
+  // 5. Rebuild the prod runtime and restart a running gateway service onto it.
+  const runtime = await refreshProdRuntime(
+    clone,
+    { run: (cmd, args, cwd) => sh(cmd, args, cwd, {}, stdio), host, home: farmslotHome() },
+    progress,
+  );
+
+  return { branch, commit, migrationsApplied: applied, packsSynced, ...runtime };
 }

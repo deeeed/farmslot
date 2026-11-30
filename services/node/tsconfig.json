@@ -7,7 +7,9 @@
       "@farmslot/protocol": ["../../packages/protocol/src/index.ts"],
       "@farmslot/protocol/*": ["../../packages/protocol/src/*"],
       "@farmslot/capabilities": ["../../packages/capabilities/src/index.ts"],
-      "@farmslot/capabilities/*": ["../../packages/capabilities/src/*"]
+      "@farmslot/capabilities/*": ["../../packages/capabilities/src/*"],
+      "@farmslot/slot-config": ["../../packages/slot-config/src/index.ts"],
+      "@farmslot/slot-config/*": ["../../packages/slot-config/src/*"]
     }
   },
   "include": ["src/**/*.ts"]
