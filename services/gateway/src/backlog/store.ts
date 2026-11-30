@@ -824,7 +824,9 @@ function releaseBacklogRunLink(
   }
   if (item.runId !== runId) {
     if (touched) {
-      rollUpLaunchPlanStatus(item);
+      if (item.status !== 'done' && item.status !== 'archived') {
+        rollUpLaunchPlanStatus(item);
+      }
       item.updatedAt = new Date().toISOString();
     }
     return touched;
@@ -843,7 +845,9 @@ function releaseBacklogRunLink(
     delete item.lastObservedRunStatus;
     if (REDISPATCH_AFTER_RUN_RELEASE.has(item.status)) item.status = 'ready';
   }
-  if (item.launchPlanState) rollUpLaunchPlanStatus(item);
+  if (item.launchPlanState && item.status !== 'done' && item.status !== 'archived') {
+    rollUpLaunchPlanStatus(item);
+  }
   item.updatedAt = new Date().toISOString();
   return touched;
 }

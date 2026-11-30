@@ -18,7 +18,10 @@ import {
 } from '@farmslot/protocol';
 
 import { getBacklogRefinementSession, startBacklogRefinement } from '../backlog/refinement.js';
-import { archiveFailedRunsBeforeEnqueue } from '../backlog/standing-rerun.js';
+import {
+  archiveFailedRunsAfterCloseShipped,
+  archiveFailedRunsBeforeEnqueue,
+} from '../backlog/standing-rerun.js';
 import {
   archiveBacklogItem,
   assertBacklogItemNativeOwnerForEnqueue,
@@ -81,8 +84,14 @@ export const backlogReconcileRun = async (
   emit(Events.RUN_UPDATED, { run: result.run });
   return result;
 };
-export const backlogCloseShipped = (params: BacklogCloseShippedParams) =>
-  closeShippedBacklogItem(params, currentSessionOriginator());
+export const backlogCloseShipped = async (
+  params: BacklogCloseShippedParams,
+  emit: (event: string, payload: unknown) => void = () => {},
+) => {
+  const result = await closeShippedBacklogItem(params, currentSessionOriginator());
+  await archiveFailedRunsAfterCloseShipped(result.item, emit);
+  return result;
+};
 export const backlogRefine = (params: BacklogRefineParams) => startBacklogRefinement(params);
 export const backlogRefinementSessionGet = (params: BacklogRefinementSessionGetParams) =>
   getBacklogRefinementSession(params);
