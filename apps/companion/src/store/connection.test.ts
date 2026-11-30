@@ -601,4 +601,55 @@ test('recoverPendingProfileSaves recovers interrupted password profile saves acr
   );
   assert.equal(journalContainedRefreshToken, false);
   assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
+
+  // (e) Interrupted service-token profile save: crash AFTER writing verified service token to
+  // SecureStore and BEFORE saving @farmslot:gatewayProfiles must recover the profile on startup
+  // (and never write the token secret into the AsyncStorage journal).
+  const tokenProfile: GatewayProfile = {
+    id: 'crash-recovery-token-gw',
+    name: 'Crash Recovery Token Gateway',
+    url: 'wss://token-recover.example/ws',
+    kind: 'remote',
+    authMode: 'token',
+    secretStorageKey: profilesLib.profileSecretStorageKey('crash-recovery-token-gw'),
+  };
+  const serviceToken = 'fs_service_token_recovery_secret';
+  asyncStore.clear();
+  secureStore.clear();
+  const tokenJournalPayload = JSON.stringify({
+    [tokenProfile.id]: { profile: tokenProfile, loginKind: 'token', sessionId: null },
+  });
+  assert.equal(tokenJournalPayload.includes(serviceToken), false);
+
+  // Crash before SecureStore write: empty token journal is cleared without creating a profile.
+  asyncStore.set(PENDING_PROFILE_SAVES_KEY, tokenJournalPayload);
+  const afterPreTokenWriteCrash = await recoverPendingProfileSaves();
+  assert.equal(
+    afterPreTokenWriteCrash.some((p) => p.id === tokenProfile.id),
+    false,
+  );
+  assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
+
+  // Crash after SecureStore write: verified service-token profile is recovered into AsyncStorage.
+  const tokenLogin = await profilesLib.prepareGatewayProfileLogin(tokenProfile, serviceToken);
+  await tokenLogin.commitVerifiedCredential({
+    ...verifiedPerson,
+    principal: {
+      id: 'svc-recover',
+      generation: 0,
+      displayName: 'Service',
+      subjectKind: 'service',
+      roles: [],
+    },
+  });
+  asyncStore.set(PENDING_PROFILE_SAVES_KEY, tokenJournalPayload);
+  const afterTokenWriteCrash = await recoverPendingProfileSaves();
+  assert.equal(
+    afterTokenWriteCrash.some((p) => p.id === tokenProfile.id),
+    true,
+    'crash between verified service-token SecureStore write and AsyncStorage commit must recover the profile',
+  );
+  assert.ok(asyncStore.get('@farmslot:gatewayProfiles')?.includes(tokenProfile.id));
+  assert.equal(await profilesLib.readGatewayProfileSecret(tokenProfile), serviceToken);
+  assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
 });

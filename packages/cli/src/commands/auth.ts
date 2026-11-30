@@ -25,6 +25,7 @@ import {
   type GatewayProfilesFile,
   loadProfiles,
   loadProfilesOrExit,
+  profileForUrl,
   saveProfiles,
   storedProfileCredential,
 } from '../gateway-profiles.js';
@@ -62,12 +63,15 @@ interface LoginOptions {
 }
 
 /**
- * Resolves the target profile for `farmslot login` from positional `[profile]` and global
- * `--gateway` / `--url` flags BEFORE prompting for or reading any credential.
+ * Resolves the target profile for `farmslot login` from positional `[profile]`, global
+ * `--gateway` / `--url` flags, and `GW_URL` (ahead of the active profile, matching CLI routing
+ * precedence) BEFORE prompting for or reading any credential.
  */
 export function resolveLoginProfileName(
   profileArg: string | undefined,
   globals: { gateway?: string; url?: string },
+  profiles?: GatewayProfilesFile,
+  env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   if (globals.url) {
     throw new Error(
@@ -79,7 +83,19 @@ export function resolveLoginProfileName(
       `Conflicting profile targets: positional '${profileArg}' and --gateway '${globals.gateway}'. Pass only one.`,
     );
   }
-  return profileArg ?? globals.gateway;
+  const explicit = profileArg ?? globals.gateway;
+  if (explicit) return explicit;
+  const envGatewayUrl = env.GW_URL?.trim();
+  if (envGatewayUrl && profiles) {
+    const matched = profileForUrl(envGatewayUrl, profiles);
+    if (!matched) {
+      throw new Error(
+        `No stored gateway profile matches GW_URL (${envGatewayUrl}). Add one with \`farmslot gateway add <name> <ws-url>\`, or pass a profile name explicitly.`,
+      );
+    }
+    return matched.name;
+  }
+  return undefined;
 }
 
 export function registerAuthCommands(program: Command): void {
@@ -117,8 +133,8 @@ export function registerAuthCommands(program: Command): void {
           output.error('--principal can only be used with --password or --password-stdin');
           process.exit(1);
         }
-        const targetProfile = resolveLoginProfileName(profileArg, globals);
         const profiles = loadProfiles();
+        const targetProfile = resolveLoginProfileName(profileArg, globals, profiles);
         const { name } = requireProfile(profiles, targetProfile, output);
         const profile = profiles.gateways[name];
 

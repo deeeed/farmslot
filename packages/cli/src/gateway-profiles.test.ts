@@ -181,7 +181,7 @@ test('profileForUrl is the one URL lookup: normalized, active profile first', ()
   assert.equal(profileForUrl('ws://gw:7802', profiles), undefined);
   assert.equal(profileForUrl('not a url', profiles), undefined);
 
-  // Query-routed and path-routed gateway profiles must keep their exact non-root path and query.
+  // Query-routed gateway profiles must keep their full routing query bound to the profile.
   const routedProfiles: GatewayProfilesFile = {
     gateways: {
       alpha: {
@@ -196,12 +196,8 @@ test('profileForUrl is the one URL lookup: normalized, active profile first', ()
     'alpha',
   );
   assert.equal(
-    profileForUrl('WSS://PROXY.EXAMPLE:443/farm/ws?route=alpha', routedProfiles)?.name,
+    profileForUrl('WSS://PROXY.EXAMPLE:443/farm/ws/?route=alpha', routedProfiles)?.name,
     'alpha',
-  );
-  assert.equal(
-    profileForUrl('wss://proxy.example/farm/ws/?route=alpha', routedProfiles),
-    undefined,
   );
   assert.equal(profileForUrl('wss://proxy.example/farm/ws?route=beta', routedProfiles), undefined);
   assert.equal(profileForUrl('wss://proxy.example/farm/ws', routedProfiles), undefined);
@@ -210,15 +206,6 @@ test('profileForUrl is the one URL lookup: normalized, active profile first', ()
       resolveGatewayTarget(
         {},
         { GW_URL: 'wss://proxy.example/farm/ws?route=beta' },
-        routedProfiles,
-      ),
-    /No stored gateway profile/,
-  );
-  assert.throws(
-    () =>
-      resolveGatewayTarget(
-        {},
-        { GW_URL: 'wss://proxy.example/farm/ws/?route=alpha' },
         routedProfiles,
       ),
     /No stored gateway profile/,

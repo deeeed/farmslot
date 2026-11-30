@@ -59,6 +59,7 @@ import {
   profileIdForUrl,
   profileSecretStorageKey,
   readGatewayProfilePersonSession,
+  readGatewayProfileSecret,
   restoreGatewayProfileLogin,
 } from '../lib/gateway-profiles';
 import { notifyRunCompleted, notifyViolation } from '../lib/notifications';
@@ -78,6 +79,7 @@ let profileStorageMutationQueue: Promise<void> = Promise.resolve();
 
 interface PendingProfileSaveEntry {
   profile: GatewayProfile;
+  loginKind: 'person' | 'token';
   sessionId: string | null;
 }
 
@@ -103,14 +105,20 @@ async function readPendingProfileSavesUnlocked(): Promise<Record<string, Pending
     const result: Record<string, PendingProfileSaveEntry> = {};
     for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
       if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-      const entry = value as { profile?: unknown; sessionId?: unknown };
+      const entry = value as { profile?: unknown; loginKind?: unknown; sessionId?: unknown };
       const sanitized = parseGatewayProfilesFromStorage(
         JSON.stringify(entry.profile ? [entry.profile] : []),
       )[0];
       if (!sanitized || sanitized.id !== id) continue;
       const sessionId =
         typeof entry.sessionId === 'string' && entry.sessionId ? entry.sessionId : null;
-      result[id] = { profile: sanitized, sessionId };
+      const loginKind =
+        entry.loginKind === 'token' || entry.loginKind === 'person'
+          ? entry.loginKind
+          : sessionId
+            ? 'person'
+            : 'token';
+      result[id] = { profile: sanitized, loginKind, sessionId };
     }
     return result;
   } catch {
@@ -130,13 +138,14 @@ async function writePendingProfileSavesUnlocked(
 
 async function recordPendingProfileSave(
   profile: GatewayProfile,
+  loginKind: 'person' | 'token',
   sessionId: string | null,
 ): Promise<void> {
   const sanitized = sanitizeGatewayProfilesForStorage([profile])[0];
   if (!sanitized) return;
   await serializeProfileStorageMutation(async () => {
     const entries = await readPendingProfileSavesUnlocked();
-    entries[sanitized.id] = { profile: sanitized, sessionId };
+    entries[sanitized.id] = { profile: sanitized, loginKind, sessionId };
     await writePendingProfileSavesUnlocked(entries);
   });
 }
@@ -153,12 +162,12 @@ async function clearPendingProfileSave(profileId: string): Promise<void> {
 }
 
 /**
- * Reconciles any interrupted person-session profile save recorded before writing to SecureStore:
+ * Reconciles any interrupted credential-backed profile save recorded before writing to SecureStore:
  * - If the profile is already in AsyncStorage, drops the stale journal entry.
- * - If the profile is missing from AsyncStorage but its person session exists in SecureStore,
- *   commits the non-secret profile metadata to AsyncStorage so startup recovers the saved session
- *   instead of orphaning it and creating another device session on retry.
- * - If SecureStore has no matching session (crash before SecureStore write or after rollback),
+ * - If the profile is missing from AsyncStorage but its verified person session or service token
+ *   exists in SecureStore, commits the non-secret profile metadata to AsyncStorage so startup
+ *   recovers the saved credential instead of orphaning it.
+ * - If SecureStore has no matching credential (crash before SecureStore write or after rollback),
  *   drops the empty journal entry without adding an unbacked profile.
  */
 export async function recoverPendingProfileSaves(): Promise<GatewayProfile[]> {
@@ -172,11 +181,18 @@ export async function recoverPendingProfileSaves(): Promise<GatewayProfile[]> {
       if (storedProfiles.some((candidate) => candidate.id === profileId)) continue;
       const entry = pending[profileId];
       const storedSession = await readGatewayProfilePersonSession(entry.profile);
-      if (
-        storedSession &&
-        (entry.sessionId === null || storedSession.session.id === entry.sessionId)
-      ) {
-        recovered.push(entry.profile);
+      if (entry.loginKind === 'person') {
+        if (
+          storedSession &&
+          (entry.sessionId === null || storedSession.session.id === entry.sessionId)
+        ) {
+          recovered.push(entry.profile);
+        }
+      } else {
+        const storedSecret = storedSession ? null : await readGatewayProfileSecret(entry.profile);
+        if (storedSession || storedSecret) {
+          recovered.push(entry.profile);
+        }
       }
     }
     const nextProfiles =
@@ -504,9 +520,13 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
       personSession || (secret?.trim() && normalizedProfile.authMode !== 'none'),
     );
     if (shouldJournalPendingSave) {
-      // Journal non-secret profile metadata BEFORE writing any person session to SecureStore so
+      // Journal non-secret profile metadata BEFORE writing any credential to SecureStore so
       // a crash between SecureStore write and AsyncStorage commit can recover the profile on startup.
-      await recordPendingProfileSave(normalizedProfile, personSession?.session.id ?? null);
+      await recordPendingProfileSave(
+        normalizedProfile,
+        personSession ? 'person' : 'token',
+        personSession?.session.id ?? null,
+      );
     }
     let committed = false;
     let effectivePersonSession: PersonSessionAuth | undefined = personSession;

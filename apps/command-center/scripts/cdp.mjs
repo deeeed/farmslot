@@ -58,7 +58,7 @@ const CDP_PORT = process.env.FARMSLOT_CDP_PORT ?? '9323';
 // resolution pick a different socket than the one that was checked.
 const CDP_HOST = process.env.FARMSLOT_CDP_HOST ?? '127.0.0.1';
 const UI_URL = process.env.FARMSLOT_UI_URL ?? defaultUiUrl();
-let GATEWAY_URL = process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
+let GATEWAY_URL = process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777/ws';
 let GATEWAY_CREDENTIAL = null;
 
 const LOGIN_USAGE =
@@ -834,12 +834,24 @@ async function inputInTab(hash, selector, value, select) {
   }
 }
 
+export function resolveDefaultWsPath(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return rawUrl;
+  const trimmed = rawUrl.trim();
+  // Only append the default /ws path when the configured URL omitted the path completely
+  // (e.g. `ws://127.0.0.1:7801`). An explicit `/` (e.g. `wss://proxy.example/`) is preserved
+  // verbatim so reverse proxies routing `/` and `/ws` to different gateways stay distinct.
+  if (/^wss?:\/\/[^/?#]+(?=[?#]|$)/iu.test(trimmed)) {
+    const parsed = new URL(trimmed);
+    parsed.pathname = '/ws';
+    return parsed.toString();
+  }
+  return trimmed;
+}
+
 function normalizeWsUrlForComparison(value) {
   const parsed = new URL(value);
-  // Treat bare root (`""` / `"/"`) as equivalent to default `/ws`, while preserving exact
-  // non-root paths (including trailing slashes such as `/farm/ws` vs `/farm/ws/`) and queries.
-  const path = parsed.pathname === '/' || parsed.pathname === '' ? '/ws' : parsed.pathname;
-  return `${parsed.protocol}//${parsed.host}${path}${parsed.search}`;
+  const port = parsed.port || (parsed.protocol === 'wss:' ? '443' : '80');
+  return `${parsed.protocol}//${parsed.hostname}:${port}${parsed.pathname}${parsed.search}`;
 }
 
 function isTransientNavigationError(message) {
@@ -1568,18 +1580,20 @@ if (isMain) {
       }
     }
     if (cmd === 'login' && (loginArgs.passwordStdin || loginArgs.passwordFile)) {
-      GATEWAY_URL = await resolveLoginGatewayUrl(loginArgs);
+      GATEWAY_URL = resolveDefaultWsPath(await resolveLoginGatewayUrl(loginArgs));
       GATEWAY_CREDENTIAL = null;
     } else if (cmd === 'login') {
       const resolvedTarget = await resolveTokenLoginGatewayTarget(loginArgs);
-      GATEWAY_URL = resolvedTarget.url;
+      GATEWAY_URL = resolveDefaultWsPath(resolvedTarget.url);
       GATEWAY_CREDENTIAL = resolvedTarget.credential;
     } else if (cmd === 'gateway') {
       const gatewayTarget = await automationGatewayTarget();
-      GATEWAY_URL = gatewayTarget?.url ?? process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
+      GATEWAY_URL = resolveDefaultWsPath(
+        gatewayTarget?.url ?? process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777/ws',
+      );
       GATEWAY_CREDENTIAL = gatewayTarget?.credential ?? null;
     } else {
-      GATEWAY_URL = process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
+      GATEWAY_URL = resolveDefaultWsPath(process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777/ws');
       GATEWAY_CREDENTIAL = null;
     }
 

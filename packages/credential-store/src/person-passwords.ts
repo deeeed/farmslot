@@ -45,10 +45,12 @@ export function assertPersonPassword(password: string): void {
       `Choose a password of at most ${PERSON_PASSWORD_MAX_LENGTH} characters.`,
       'INVALID_PARAMS',
     );
-  // HTML <input type="password"> strips CR/LF, so passwords with line breaks cannot be submitted.
-  if (/[\r\n]/u.test(password))
+  // HTML <input type="password"> strips CR/LF and the interactive CLI prompt drops control
+  // characters (< 0x20, 0x7f..0x9f), so reject any control character here to keep saved passwords
+  // enterable across all clients.
+  if (/[\u0000-\u001f\u007f-\u009f]/u.test(password))
     throw new CredentialStoreRefusalError(
-      'Choose a password without line breaks; browser password fields strip them.',
+      'Choose a password without line breaks or control characters.',
       'INVALID_PARAMS',
     );
   // The clients' one sign-in field reads blank input as empty and `fs_…` as a token.

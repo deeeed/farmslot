@@ -88,6 +88,37 @@ test('login resolves --gateway or rejects --url and conflicting targets before r
     /Conflicting profile targets/i,
   );
 
+  // GW_URL takes precedence over the active profile (matching CLI routing order) and fails before
+  // reading any password when no stored profile matches GW_URL.
+  const routedProfiles = {
+    active: 'active-gw',
+    gateways: {
+      'active-gw': { url: 'wss://active.example/ws' },
+      'env-gw': { url: 'wss://env.example/ws' },
+    },
+  };
+  assert.equal(
+    resolveLoginProfileName(undefined, {}, routedProfiles, { GW_URL: 'wss://env.example/ws' }),
+    'env-gw',
+  );
+  assert.equal(
+    resolveLoginProfileName('active-gw', {}, routedProfiles, { GW_URL: 'wss://env.example/ws' }),
+    'active-gw',
+  );
+  assert.equal(
+    resolveLoginProfileName(undefined, { gateway: 'active-gw' }, routedProfiles, {
+      GW_URL: 'wss://env.example/ws',
+    }),
+    'active-gw',
+  );
+  assert.throws(
+    () =>
+      resolveLoginProfileName(undefined, {}, routedProfiles, {
+        GW_URL: 'wss://unknown.example/ws',
+      }),
+    /No stored gateway profile matches GW_URL/i,
+  );
+
   const previousHome = process.env.FARMSLOT_HOME;
   const home = mkdtempSync(join(tmpdir(), 'login-target-flags-'));
   const origExit = process.exit;
@@ -147,6 +178,34 @@ test('login resolves --gateway or rejects --url and conflicting targets before r
   );
   assert.equal(exitCode, 1);
   assert.match(stderr, /HTTPS|wss|TLS/i);
+
+  // `GW_URL` takes precedence over the active `local` profile: matching `remoteInsecure` fails the
+  // transport check before prompting, and an unmatched `GW_URL` fails before reading stdin.
+  const previousGwUrl = process.env.GW_URL;
+  try {
+    process.env.GW_URL = 'ws://192.168.1.50:7777';
+    stderr = '';
+    exitCode = undefined;
+    await assert.rejects(
+      () => makeProgram().parseAsync(['node', 'farmslot', 'login', '--password']),
+      /EXIT:1/,
+    );
+    assert.equal(exitCode, 1);
+    assert.match(stderr, /HTTPS|wss|TLS/i);
+
+    process.env.GW_URL = 'wss://unmatched.example/ws';
+    stderr = '';
+    exitCode = undefined;
+    await assert.rejects(
+      () => makeProgram().parseAsync(['node', 'farmslot', 'login', '--password-stdin']),
+      /EXIT:1/,
+    );
+    assert.equal(exitCode, 1);
+    assert.match(stderr, /No stored gateway profile matches GW_URL/i);
+  } finally {
+    if (previousGwUrl === undefined) delete process.env.GW_URL;
+    else process.env.GW_URL = previousGwUrl;
+  }
 
   // `--url` must be rejected before reading stdin or prompting.
   stderr = '';

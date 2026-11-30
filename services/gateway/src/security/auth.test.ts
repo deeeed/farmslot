@@ -544,6 +544,55 @@ try {
         '2001:db8::99',
       );
 
+      // Zone-qualified IPv6 entries (e.g. `fe80::1%en0`) in FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS
+      // are ignored safely without throwing or breaking unrelated auth requests.
+      process.env.FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS = 'fe80::1%en0, 2001:0db8::1';
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: 'fe80::1%en0',
+            forwardedFor: '203.0.113.50',
+          }),
+        ),
+        'fe80::1%en0',
+      );
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: 'fe80::1',
+            forwardedFor: '203.0.113.50',
+          }),
+        ),
+        'fe80::1',
+      );
+      assert.equal(
+        resolveRequestIp(
+          createFakeRequest({
+            remoteAddress: '2001:db8::1',
+            forwardedFor: '203.0.113.51',
+          }),
+        ),
+        '203.0.113.51',
+      );
+      const { runtime: zoneRuntime, secret: zoneSecret } = createInitializedRuntime({
+        FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS: '1',
+        FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS: 'fe80::1%en0, 2001:0db8::1',
+      });
+      const zoneRes = createFakeResponse();
+      assert.equal(
+        await authorizeHttpRequest({
+          runtime: zoneRuntime,
+          req: createFakeRequest({
+            remoteAddress: '10.0.0.50',
+            forwardedFor: '203.0.113.52',
+            cookie: `farmslot_gateway_credential=${zoneSecret}`,
+          }),
+          res: zoneRes,
+          resource: 'run-artifact',
+        }),
+        true,
+      );
+
       // Without FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1, FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS alone
       // must NOT trust X-Forwarded-For.
       delete process.env.FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS;

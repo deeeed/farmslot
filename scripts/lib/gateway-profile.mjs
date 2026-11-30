@@ -18,16 +18,32 @@ async function loadCliGatewayProfiles() {
   }
 }
 
+function exactGatewayUrlKey(raw) {
+  try {
+    const parsed = new URL(raw);
+    const port = parsed.port || (parsed.protocol === 'wss:' ? '443' : '80');
+    return `${parsed.protocol}//${parsed.hostname}:${port}${parsed.pathname}${parsed.search}`;
+  } catch {
+    return undefined;
+  }
+}
+
+function matchesProfileGatewayUrl(requestedUrl, profileUrl) {
+  const requestedKey = exactGatewayUrlKey(requestedUrl);
+  const profileKey = exactGatewayUrlKey(profileUrl);
+  return Boolean(requestedKey && profileKey && requestedKey === profileKey);
+}
+
 export async function automationGatewayUrl(
   requestedUrl = process.env.FARMSLOT_GATEWAY,
   name = process.env.FARMSLOT_GATEWAY_PROFILE,
 ) {
   if (!name) return requestedUrl ?? null;
-  const { loadProfiles, profileForUrl } = await loadCliGatewayProfiles();
+  const { loadProfiles } = await loadCliGatewayProfiles();
   const profile = loadProfiles().gateways[name];
   if (!profile) throw new Error(`Unknown gateway profile '${name}'`);
   const url = requestedUrl ?? profile.url;
-  if (!profileForUrl(url, { gateways: { [name]: profile } }))
+  if (!matchesProfileGatewayUrl(url, profile.url))
     throw new Error('Selected profile does not match the requested gateway URL');
   return url;
 }
@@ -37,11 +53,11 @@ export async function automationGatewayTarget(
   name = process.env.FARMSLOT_GATEWAY_PROFILE,
 ) {
   if (!name) return null;
-  const { loadProfiles, profileForUrl } = await loadCliGatewayProfiles();
+  const { loadProfiles } = await loadCliGatewayProfiles();
   const profile = loadProfiles().gateways[name];
   if (!profile) throw new Error(`Unknown gateway profile '${name}'`);
   const url = requestedUrl ?? profile.url;
-  if (!profileForUrl(url, { gateways: { [name]: profile } }))
+  if (!matchesProfileGatewayUrl(url, profile.url))
     throw new Error('Selected profile does not match the requested gateway URL');
   if (profile.authMode !== 'token' || !profile.secret)
     throw new Error('Select an authenticated automation/test profile');

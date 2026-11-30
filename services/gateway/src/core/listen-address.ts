@@ -8,17 +8,25 @@ export interface GatewayListenSnapshot {
 
 const TRUST_PROXY_HEADERS_ENV = 'FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS';
 const TRUSTED_PROXY_PEERS_ENV = 'FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS';
+const warnedInvalidProxyPeerEntries = new Set<string>();
 
 function normalizePeerIp(value: string): string | null {
   const trimmed = value
     .trim()
     .replace(/^\[|\]$/gu, '')
     .toLowerCase();
-  if (!trimmed) return null;
+  // Zone-qualified IPv6 addresses (e.g. `fe80::1%en0`) pass net.isIP() in Node but are not valid
+  // WHATWG URL hosts and cannot be portably matched across interfaces; reject cleanly without throwing.
+  if (!trimmed || trimmed.includes('%')) return null;
   const version = net.isIP(trimmed);
   if (version === 4) return trimmed;
   if (version !== 6) return null;
-  const canonical = new URL(`http://[${trimmed}]`).hostname.slice(1, -1);
+  let canonical: string;
+  try {
+    canonical = new URL(`http://[${trimmed}]`).hostname.slice(1, -1);
+  } catch {
+    return null;
+  }
   const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(canonical);
   if (mappedHex) {
     const hi = Number.parseInt(mappedHex[1], 16);
@@ -31,14 +39,25 @@ function normalizePeerIp(value: string): string | null {
 /**
  * Comma-separated IP addresses of additional trusted reverse-proxy peers (e.g. a container bridge
  * or ingress proxy IP) used for client-IP resolution when `FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS=1`.
+ * Unsupported or malformed entries (including zone-qualified IPv6 literals) are ignored with a
+ * one-time warning rather than failing auth requests.
  */
 export function configuredTrustedProxyPeers(env: NodeJS.ProcessEnv = process.env): Set<string> {
   const raw = env[TRUSTED_PROXY_PEERS_ENV];
   if (!raw) return new Set();
   const peers = new Set<string>();
   for (const entry of raw.split(',')) {
-    const normalized = normalizePeerIp(entry);
-    if (normalized) peers.add(normalized);
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    const normalized = normalizePeerIp(trimmed);
+    if (normalized) {
+      peers.add(normalized);
+    } else if (!warnedInvalidProxyPeerEntries.has(trimmed)) {
+      warnedInvalidProxyPeerEntries.add(trimmed);
+      console.warn(
+        `[auth] ignoring unsupported ${TRUSTED_PROXY_PEERS_ENV} entry '${trimmed}' (expected plain IPv4 or IPv6 address without zone ID)`,
+      );
+    }
   }
   return peers;
 }

@@ -10,6 +10,7 @@ import {
   assertPostOnboardingSignInState,
   assertTabGatewayUrlMatches,
   parseLoginArgs,
+  resolveDefaultWsPath,
   resolveLoginCredential,
   resolveLoginGatewayUrl,
   resolveTokenLoginGatewayTarget,
@@ -165,7 +166,7 @@ test('cdp password login refuses onboarding auto-connect without submission and 
         sessionId: 'b'.repeat(32),
         gatewayUrl: 'ws://127.0.0.1:7777/ws',
       },
-      'ws://127.0.0.1:7777',
+      'ws://127.0.0.1:7777/ws',
     ),
   );
   assert.throws(
@@ -197,19 +198,33 @@ test('cdp password login refuses onboarding auto-connect without submission and 
 });
 
 test('cdp login verifies the pinned tab gateway URL including exact paths and routing queries before entering any credential', () => {
-  assert.doesNotThrow(() =>
-    assertTabGatewayUrlMatches('ws://127.0.0.1:7777/ws', 'ws://127.0.0.1:7777'),
-  );
+  // Bare host:port matches explicit `/` via standard URL parsing, while `/` and `/ws` stay distinct.
   assert.doesNotThrow(() =>
     assertTabGatewayUrlMatches('ws://127.0.0.1:7777/', 'ws://127.0.0.1:7777'),
   );
   assert.doesNotThrow(() =>
+    assertTabGatewayUrlMatches('ws://127.0.0.1:7777/ws', 'ws://127.0.0.1:7777/ws'),
+  );
+  assert.doesNotThrow(() =>
     assertTabGatewayUrlMatches(
-      'ws://127.0.0.1:7777/?route=alpha',
-      'ws://127.0.0.1:7777/ws?route=alpha',
+      'WSS://GW.EXAMPLE:443/ws?route=alpha',
+      'wss://gw.example/ws?route=alpha',
     ),
   );
-  // Non-root trailing slashes can route to distinct gateways behind a reverse proxy and must not match.
+  assert.equal(resolveDefaultWsPath('ws://127.0.0.1:7777'), 'ws://127.0.0.1:7777/ws');
+  assert.equal(resolveDefaultWsPath('wss://proxy.example/'), 'wss://proxy.example/');
+  assert.equal(resolveDefaultWsPath('wss://proxy.example/ws'), 'wss://proxy.example/ws');
+
+  // Distinct paths (`/` vs `/ws` and `/farm/ws` vs `/farm/ws/`) can route to different gateways
+  // behind a reverse proxy and must NEVER match.
+  assert.throws(
+    () => assertTabGatewayUrlMatches('ws://proxy.example/', 'ws://proxy.example/ws'),
+    /pinned tab gateway URL .* does not match/,
+  );
+  assert.throws(
+    () => assertTabGatewayUrlMatches('wss://proxy.example/', 'wss://proxy.example/ws'),
+    /pinned tab gateway URL .* does not match/,
+  );
   assert.throws(
     () => assertTabGatewayUrlMatches('wss://gw.example/ws/', 'wss://gw.example/ws'),
     /pinned tab gateway URL .* does not match/,
@@ -1019,8 +1034,13 @@ test('automationGatewayUrl and automationGatewayTarget bind credentials to the f
     credential: { token: 'fs_alpha_token' },
   });
 
-  // Mismatched or stripped routing queries must be rejected by both paths.
-  for (const mismatch of ['wss://proxy.example/ws?route=beta', 'wss://proxy.example/ws']) {
+  // Mismatched paths, trailing slashes, or routing queries must be rejected by both paths.
+  for (const mismatch of [
+    'wss://proxy.example/ws?route=beta',
+    'wss://proxy.example/ws',
+    'wss://proxy.example/ws/?route=alpha',
+    'wss://proxy.example/?route=alpha',
+  ]) {
     await assert.rejects(
       () => automationGatewayUrl(mismatch, 'alpha'),
       /Selected profile does not match the requested gateway URL/,
