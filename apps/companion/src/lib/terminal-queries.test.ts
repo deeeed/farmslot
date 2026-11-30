@@ -75,6 +75,7 @@ test('stripClientTerminalReports removes SGR/X10/URXVT mouse and focus reports w
     ['\x1b[O\x1b[I\x1b[<0;29;35M\x1b[<0;29;35mprogress report', 'progress report'],
     ['\x1b[<64;54;23M\x1b[<64;54;24M\x1b[<65;55;25M\x1b[I\x1b[<0;35;40M', ''],
     ['\x1b[0;29;35M\x1b[M !#hello', 'hello'],
+    ['\x1b[200~\x1b[Mfoo\x1b[201~', '\x1b[200~\x1b[Mfoo\x1b[201~'],
     [
       '\x1b[A\x1b[B\x1b[C\x1b[D\x1b[1;5C\x1b[Z\r\x03\x7f',
       '\x1b[A\x1b[B\x1b[C\x1b[D\x1b[1;5C\x1b[Z\r\x03\x7f',

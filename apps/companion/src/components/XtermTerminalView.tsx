@@ -490,10 +490,11 @@ function terminalHtml(): string {
       function handleTerminalWheel(event) {
         if (!term) return;
         if (Math.abs(event.deltaY) < 1) return;
-        if (scrollTerminalByPixels(event.deltaY)) {
-          event.stopPropagation();
-          event.preventDefault();
-        }
+        scrollTerminalByPixels(event.deltaY);
+        // Always consume wheel events so xterm 6 never translates alternate-screen
+        // scrolling into Up/Down arrow keystrokes sent to the pane.
+        event.stopPropagation();
+        event.preventDefault();
       }
 
       function fitAndReport() {

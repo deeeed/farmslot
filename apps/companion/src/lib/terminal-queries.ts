@@ -52,13 +52,15 @@ function silenceTerminalQueries(term) {
 `;
 
 // Strips xterm client mouse (SGR, URXVT, X10) and focus-in/focus-out reports so pane-directed
-// input never injects raw escape sequences into shells or runners like Antigravity (`agy`).
+// input never injects raw escape sequences into shells or runners like Antigravity (agy).
+// Bracketed clipboard pastes (\x1b[200~...\x1b[201~) are preserved verbatim.
 const CLIENT_TERMINAL_REPORT_PATTERN =
   '\\x1b\\[(?:<\\d+;\\d+;\\d+[Mm]|\\d+;\\d+;\\d+M|M[\\x20-\\xff]{3}|[IO])';
 
 export const STRIP_CLIENT_TERMINAL_REPORTS_JS = `
 function stripClientTerminalReports(data) {
   if (typeof data !== 'string' || data.indexOf('\\x1b[') === -1) return data;
+  if (data.indexOf('\\x1b[200~') !== -1) return data;
   return data.replace(/${CLIENT_TERMINAL_REPORT_PATTERN}/g, '');
 }
 `;
@@ -67,5 +69,6 @@ const CLIENT_TERMINAL_REPORT_RE = new RegExp(CLIENT_TERMINAL_REPORT_PATTERN, 'g'
 
 export function stripClientTerminalReports(data: string): string {
   if (!data || !data.includes('\x1b[')) return data;
+  if (data.includes('\x1b[200~')) return data;
   return data.replace(CLIENT_TERMINAL_REPORT_RE, '');
 }
