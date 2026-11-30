@@ -17,6 +17,8 @@ import {
   isRecoverableCdpError,
   isRecoverableConnectionProofRpcError,
   normalizeGatewayOriginCompat,
+  readMetroJsonListResponse,
+  resolveSimulatorUdid,
   resolveSlotMetroOrigin,
   runCdpEval,
   sanitizeDiagnosticText,
@@ -723,7 +725,8 @@ test('resolveSlotMetroOrigin always requires METRO_PORT, capCdpAttemptTimeoutMs 
   );
   assert.equal(capCdpAttemptTimeoutMs(15_000, 5_000), 5_000);
   assert.equal(capCdpAttemptTimeoutMs(2_500, 5_000), 2_500);
-  assert.equal(capCdpAttemptTimeoutMs(300, 5_000), 1_000);
+  assert.equal(capCdpAttemptTimeoutMs(300, 5_000), 300);
+  assert.equal(capCdpAttemptTimeoutMs(0, 5_000), 1);
 
   assert.equal(
     assertValidatedCdpWebSocketUrl(
@@ -747,5 +750,65 @@ test('resolveSlotMetroOrigin always requires METRO_PORT, capCdpAttemptTimeoutMs 
         'http://127.0.0.1:8081',
       ),
     /does not match validated Metro origin/,
+  );
+});
+
+test('resolveSimulatorUdid resolves simulator names to UDIDs and readMetroJsonListResponse retries body transport errors only', async () => {
+  const simctlDevices = {
+    devices: {
+      'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
+        {
+          name: 'iPhone 16 Pro',
+          udid: '11111111-2222-3333-4444-555555555555',
+          state: 'Booted',
+          isAvailable: true,
+        },
+        {
+          name: 'iPhone 16 Pro',
+          udid: 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE',
+          state: 'Shutdown',
+          isAvailable: true,
+        },
+        {
+          name: 'iPhone 15',
+          udid: '99999999-8888-7777-6666-555555555555',
+          state: 'Shutdown',
+          isAvailable: true,
+        },
+      ],
+    },
+  };
+  assert.equal(
+    resolveSimulatorUdid('11111111-2222-3333-4444-555555555555', simctlDevices),
+    '11111111-2222-3333-4444-555555555555',
+  );
+  assert.equal(
+    resolveSimulatorUdid('iPhone 16 Pro', simctlDevices),
+    '11111111-2222-3333-4444-555555555555',
+  );
+  assert.equal(
+    resolveSimulatorUdid('iPhone 15', simctlDevices),
+    '99999999-8888-7777-6666-555555555555',
+  );
+  assert.throws(
+    () => resolveSimulatorUdid('Nonexistent Phone', simctlDevices),
+    /Could not resolve simulator/,
+  );
+
+  await assert.rejects(
+    readMetroJsonListResponse({
+      json: async () => {
+        throw new Error('socket hang up');
+      },
+    }),
+    (err) => err instanceof Error && err.cdpTransient === true,
+  );
+  await assert.rejects(
+    readMetroJsonListResponse({
+      json: async () => {
+        throw new SyntaxError('Unexpected token < in JSON');
+      },
+    }),
+    (err) => err instanceof SyntaxError && err.cdpTransient !== true,
   );
 });

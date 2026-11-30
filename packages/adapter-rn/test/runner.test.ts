@@ -233,14 +233,15 @@ test('runExpoRecipeDocument exports FARMSLOT_AGENT_DEVICE_SESSION to command nod
       assert.equal(parsedChild.status, 'pass');
       assert.notEqual(parsedChild.pid, process.pid);
 
-      // Changing the device state directory still invalidates the approval.
+      // Changing only the device state directory (keeping artifactsDir identical to the
+      // approved plan) must invalidate the approval.
       process.env.FARMSLOT_RECIPE_APPROVE_PLAN = planDigest;
       process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR = path.join(root, 'other-state-dir');
       await assert.rejects(
         runExpoRecipeDocument(untrustedRecipePath, {
           projectRoot: appRoot,
           manifestPath,
-          artifactsDir: path.join(root, 'untrusted-artifacts-mismatch'),
+          artifactsDir: untrustedArtifacts,
         }),
         (error: unknown) =>
           error instanceof RecipeTrustError && error.code === 'RECIPE_APPROVAL_MISMATCH',

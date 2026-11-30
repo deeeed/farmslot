@@ -370,6 +370,45 @@ export function resolveSlotMetroOrigin(env = process.env, { explicitTargetId } =
   return `http://127.0.0.1:${metroPort}`;
 }
 
+const SIMULATOR_UDID_RE = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/iu;
+
+export function resolveSimulatorUdid(selector, simctlDevices = null) {
+  const trimmed = typeof selector === 'string' ? selector.trim() : '';
+  if (!trimmed) return null;
+  if (SIMULATOR_UDID_RE.test(trimmed)) return trimmed.toUpperCase();
+  const parsed =
+    simctlDevices ??
+    JSON.parse(
+      execFileSync('xcrun', ['simctl', 'list', 'devices', '-j'], {
+        encoding: 'utf8',
+        timeout: 5000,
+      }),
+    );
+  const matches = [];
+  for (const list of Object.values(parsed?.devices ?? {})) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (item?.isAvailable === false) continue;
+      if (
+        typeof item?.name === 'string' &&
+        item.name.trim() === trimmed &&
+        typeof item?.udid === 'string'
+      ) {
+        matches.push(item);
+      }
+    }
+  }
+  const booted = matches.filter((item) => item.state === 'Booted');
+  const chosen = booted.length === 1 ? booted : matches;
+  if (chosen.length === 1) return chosen[0].udid.toUpperCase();
+  if (chosen.length > 1) {
+    throw new Error(
+      `Simulator selector "${trimmed}" matched ${chosen.length} simulators; set IOS_SIMULATOR to the leased simulator UDID.`,
+    );
+  }
+  throw new Error(`Could not resolve simulator "${trimmed}" to a CoreSimulator UDID via simctl.`);
+}
+
 function resolveSimulatorName(udid) {
   if (!udid) return null;
   const raw = execFileSync('xcrun', ['simctl', 'list', 'devices', '-j'], {
@@ -383,6 +422,19 @@ function resolveSimulatorName(udid) {
     if (typeof found?.name === 'string' && found.name.trim()) return found.name.trim();
   }
   return null;
+}
+
+export async function readMetroJsonListResponse(response) {
+  try {
+    return await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) throw error;
+    const wrapped = new Error(
+      `Metro /json/list body read interrupted: ${sanitizeDiagnosticText(error?.message ?? String(error))}`,
+    );
+    wrapped.cdpTransient = true;
+    throw wrapped;
+  }
 }
 
 async function listLeasedCdpCandidates(opts, remainingMs) {
@@ -406,7 +458,7 @@ async function listLeasedCdpCandidates(opts, remainingMs) {
     if (response.status >= 500 || response.status === 429) err.cdpTransient = true;
     throw err;
   }
-  const targets = await response.json();
+  const targets = await readMetroJsonListResponse(response);
   return { origin, targets, candidates: selectLeasedCdpCandidates(targets, opts) };
 }
 
@@ -513,7 +565,7 @@ export function selectVerifiedCdpAttachCandidate({
 export const DEFAULT_CDP_ATTEMPT_TIMEOUT_MS = 5_000;
 
 export function capCdpAttemptTimeoutMs(remainingMs, maxAttemptMs = DEFAULT_CDP_ATTEMPT_TIMEOUT_MS) {
-  return Math.max(1000, Math.min(remainingMs, maxAttemptMs));
+  return Math.max(1, Math.min(remainingMs, maxAttemptMs));
 }
 
 export function assertValidatedCdpWebSocketUrl(wsUrl, metroOrigin) {
@@ -664,7 +716,7 @@ export async function evalCdpWebSocket(
   } finally {
     failPending(new Error('Metro CDP evaluation closed'));
     try {
-      ws.close();
+      ws.terminate();
     } catch {
       // ignore close errors
     }
@@ -876,9 +928,10 @@ async function runPhase(phase) {
         `Could not verify Metro isolation on ${sanitizeGatewayOrigin(metroOrigin) ?? '<invalid-url>'} while leased simulator ${process.env.IOS_SIMULATOR} was terminated; start the slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
       );
       assertMetroIsolatedWhileTerminated(lastTargets, { bundleId, metroOrigin });
+      const leasedSimulatorUdid = resolveSimulatorUdid(process.env.IOS_SIMULATOR);
       writeJson(path.join(attemptDir, 'relaunch-lease.json'), {
         verifiedIsolated: true,
-        simulatorUdid: process.env.IOS_SIMULATOR.toUpperCase(),
+        simulatorUdid: leasedSimulatorUdid,
         metroOrigin,
         verifiedAt: new Date().toISOString(),
       });
