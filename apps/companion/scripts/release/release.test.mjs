@@ -61,8 +61,8 @@ const fs=require('node:fs');const args=process.argv.slice(2);
 fs.appendFileSync(process.env.RELEASE_TEST_LOG,JSON.stringify({args})+'\\n');
 const yarnArgs=args.slice(0,args.findIndex(arg=>arg.startsWith('eas-cli@')));
 if(args[0]==='dlx'&&!yarnArgs.includes('-q')&&!yarnArgs.includes('--quiet'))console.log('➤ YN0000: · Yarn 4.5.3 install report');
-if(args.includes('build')||args.includes('build:list'))console.log(JSON.stringify([{id:'returned-build-id',status:'FINISHED',platform:'ANDROID',buildProfile:'production',distribution:'STORE',appBuildVersion:'15'}]));
-if(args.includes('submit')){if(process.env.RELEASE_TEST_SUBMIT_FAIL)process.exit(9);const s=JSON.parse(fs.readFileSync(process.env.RELEASE_TEST_STORE));s.internal={releases:[{status:'completed',versionCodes:['15']}]};fs.writeFileSync(process.env.RELEASE_TEST_STORE,JSON.stringify(s));}
+if(args.includes('build')||args.includes('build:list')){const pIdx=args.indexOf('--platform');const platform=(pIdx>=0?args[pIdx+1]:'android').toUpperCase();const status=process.env.RELEASE_TEST_BUILD_STATUS||'FINISHED';console.log(JSON.stringify([{id:'returned-'+platform.toLowerCase()+'-build-id',status,platform,buildProfile:'production',distribution:'STORE',appBuildVersion:'15'}]));}
+if(args.includes('submit')){if(process.env.RELEASE_TEST_SUBMIT_FAIL)process.exit(9);const pIdx=args.indexOf('--platform');if(pIdx>=0&&args[pIdx+1]==='android'){const s=JSON.parse(fs.readFileSync(process.env.RELEASE_TEST_STORE));s.internal={releases:[{status:'completed',versionCodes:['15']}]};fs.writeFileSync(process.env.RELEASE_TEST_STORE,JSON.stringify(s));}}
 `,
     { mode: 0o755 },
   );
@@ -118,7 +118,7 @@ test('real script with stubbed EAS and Play uploads once, promotes the returned 
     .map((entry) => entry.args);
   assert.equal(commands.filter((args) => args.includes('submit')).length, 1);
   const submit = commands.find((args) => args.includes('submit'));
-  assert.ok(submit.includes('returned-build-id'));
+  assert.ok(submit.includes('returned-android-build-id'));
   assert.ok(!submit.includes('--latest'));
   assert.ok(commands.find((args) => args.includes('build')).includes('--non-interactive'));
   const update = commands.find((args) => args.includes('update'));
@@ -147,7 +147,7 @@ test('skip-build captures clean EAS list JSON and promotes its returned build', 
   assert.ok(commands.some((args) => args.includes('build:list')));
   assert.ok(!commands.some((args) => args.includes('build')));
   assert.equal(commands.filter((args) => args.includes('submit')).length, 1);
-  assert.ok(commands.find((args) => args.includes('submit')).includes('returned-build-id'));
+  assert.ok(commands.find((args) => args.includes('submit')).includes('returned-android-build-id'));
   for (const track of ['internal', 'alpha'])
     assert.deepEqual(f.store()[track].releases[0].versionCodes, ['15']);
 });
@@ -159,4 +159,75 @@ test('iOS requires the explicit platform and does not call Play', (t) => {
   assert.match(result.stdout, /build --platform ios/);
   assert.doesNotMatch(result.stdout, /play-tracks|submit|--platform android/);
   assert.notEqual(f.run(['--platform', 'all']).status, 0);
+});
+
+test('iOS with --submit waits for the build and submits its exact build id instead of --latest', (t) => {
+  const f = fixture(t);
+  const dry = f.run(['--platform', 'ios', '--submit', '--skip-update']);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(
+    dry.stdout,
+    /build --platform ios --profile production --non-interactive --wait --json/,
+  );
+  assert.match(
+    dry.stdout,
+    /submit --platform ios --profile production --id \\<built-production-ios-id\\> --wait --non-interactive/,
+  );
+  assert.doesNotMatch(dry.stdout, /--latest|play-tracks/);
+
+  const exec = f.run(['--platform', 'ios', '--submit', '--skip-update', '--execute']);
+  assert.equal(exec.status, 0, exec.stderr);
+  const commands = f
+    .calls()
+    .filter((entry) => entry.args)
+    .map((entry) => entry.args);
+  const build = commands.find((args) => args.includes('build'));
+  assert.ok(build.includes('--wait'));
+  assert.ok(build.includes('--json'));
+  const submit = commands.find((args) => args.includes('submit'));
+  assert.ok(submit.includes('--id'));
+  assert.ok(submit.includes('returned-ios-build-id'));
+  assert.ok(submit.includes('--wait'));
+  assert.ok(!submit.includes('--latest'));
+});
+
+test('iOS --submit fails before updating or submitting when the awaited build did not finish cleanly', (t) => {
+  const f = fixture(t);
+  const result = f.run(['--platform', 'ios', '--submit', '--message', 'test', '--execute'], {
+    RELEASE_TEST_BUILD_STATUS: 'CANCELED',
+  });
+  assert.notEqual(result.status, 0);
+  const commands = f
+    .calls()
+    .filter((entry) => entry.args)
+    .map((entry) => entry.args);
+  assert.ok(!commands.some((args) => args.includes('update')));
+  assert.ok(!commands.some((args) => args.includes('submit')));
+});
+
+test('preview iOS --submit is rejected before building or updating', (t) => {
+  const f = fixture(t);
+  const result = f.run(['--variant', 'preview', '--platform', 'ios', '--submit']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /preview iOS builds/);
+});
+
+test('iOS --skip-build --submit keeps --latest without invoking build', (t) => {
+  const f = fixture(t);
+  const result = f.run([
+    '--platform',
+    'ios',
+    '--skip-build',
+    '--skip-update',
+    '--submit',
+    '--execute',
+  ]);
+  assert.equal(result.status, 0, result.stderr);
+  const commands = f
+    .calls()
+    .filter((entry) => entry.args)
+    .map((entry) => entry.args);
+  assert.ok(!commands.some((args) => args.includes('build')));
+  const submit = commands.find((args) => args.includes('submit'));
+  assert.ok(submit.includes('--latest'));
 });
