@@ -318,6 +318,26 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
       ),
       'stop',
     ],
+    [
+      new AggregateError(
+        [
+          new Error('the retained reviewer could not resume', {
+            cause: new NativeWorkerOperationUncertainError(
+              'handoff',
+              'transfer reply lost',
+              new Error('disconnected'),
+            ),
+          }),
+          new NativeWorkerOperationUncertainError(
+            'stop',
+            'reviewer process cleanup is unconfirmed',
+            new NodeTransportUnavailableError('mini', 'timeout', 'cancel timed out'),
+          ),
+        ],
+        'the retained reviewer could not resume; reviewer process cleanup is unconfirmed',
+      ),
+      'stop',
+    ],
   ] as const) {
     assert.equal(isRecoverableReviewInfrastructureError(uncertain), false);
     setup();

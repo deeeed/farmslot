@@ -2213,7 +2213,11 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
     ),
     (err: unknown) => {
       offlineError = err;
-      return err instanceof NodeTransportUnavailableError && err.reason === 'not-connected';
+      return (
+        err instanceof NodeTransportUnavailableError &&
+        err.reason === 'not-connected' &&
+        err.admitted === false
+      );
     },
   );
   assert.equal(isRecoverableReviewInfrastructureError(offlineError), true);
@@ -2232,7 +2236,11 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
     ),
     (err: unknown) => {
       processOfflineError = err;
-      return err instanceof NodeTransportUnavailableError && err.reason === 'not-connected';
+      return (
+        err instanceof NodeTransportUnavailableError &&
+        err.reason === 'not-connected' &&
+        err.admitted === false
+      );
     },
   );
   assert.equal(isRecoverableReviewInfrastructureError(processOfflineError), true);

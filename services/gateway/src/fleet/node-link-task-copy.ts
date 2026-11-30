@@ -80,6 +80,7 @@ export async function createNodeLinkTaskStager(
       vars.machine,
       !node ? 'not-connected' : 'disconnected',
       'Configured node link is offline.',
+      { admitted: false },
     );
   if (!node.nodePrincipal)
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node identity is unavailable.');

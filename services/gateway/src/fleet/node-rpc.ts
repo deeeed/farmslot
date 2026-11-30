@@ -152,24 +152,33 @@ export type NodeTransportUnavailableReason =
   | 'timeout'
   | 'connection-replaced';
 
+export interface NodeTransportUnavailableOptions extends ErrorOptions {
+  /** Set to false only when the transport proves no command was dispatched to the node. */
+  admitted?: false;
+}
+
 /** Transport evidence only; arbitrary remote command errors never instantiate this error. */
 export class NodeTransportUnavailableError extends Error {
   readonly code = 'NODE_TRANSPORT_UNAVAILABLE';
+  readonly admitted?: false;
   constructor(
     readonly machine: string,
     readonly reason: NodeTransportUnavailableReason,
     message: string,
-    options?: ErrorOptions,
+    options?: NodeTransportUnavailableOptions,
   ) {
     super(message, options);
     this.name = 'NodeTransportUnavailableError';
+    if (options?.admitted === false) this.admitted = false;
   }
 }
 
 /** The authenticated daemon rejected admission before executing the request. */
 class NodeRequestNotAcceptedError extends NodeTransportUnavailableError {
   constructor(machine: string) {
-    super(machine, 'not-connected', `Node ${machine} is stopping; request was not accepted`);
+    super(machine, 'not-connected', `Node ${machine} is stopping; request was not accepted`, {
+      admitted: false,
+    });
     this.name = 'NodeRequestNotAcceptedError';
   }
 }

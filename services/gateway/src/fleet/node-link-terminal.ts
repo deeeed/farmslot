@@ -36,6 +36,7 @@ export async function openLinkedPty(options: LinkedPtyOptions): Promise<LinkedPt
       options.nodeId,
       !node ? 'not-connected' : 'disconnected',
       'Configured node link is offline.',
+      { admitted: false },
     );
   if (!node.nodePrincipal)
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node execution identity is unavailable.');

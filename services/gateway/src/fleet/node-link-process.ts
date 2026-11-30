@@ -66,6 +66,7 @@ async function executeThroughNodeLink(
       vars.machine,
       !node ? 'not-connected' : 'disconnected',
       'Configured node link is offline.',
+      { admitted: false },
     );
   if (!node.nodePrincipal)
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node has no issued execution identity.');

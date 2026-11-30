@@ -199,12 +199,19 @@ export async function cancelNativeWorkerContext(
   const current = resolved?.owner;
   if (current) context = current;
   const initialBinding = current?.nativeSession;
-  if (
-    !initialBinding ||
-    initialBinding.releasedAt ||
-    (initialBinding.closedAt && !initialBinding.recovery)
-  )
+  if (!initialBinding || initialBinding.releasedAt) return;
+  if (initialBinding.closedAt && !initialBinding.recovery) {
+    if (initialBinding.handoffFrom && !initialBinding.handoffCompletedAt) {
+      if (!current?.slotId) throw new Error('Retained slot handoff has no owned slot');
+      await finishNativeHandoffSource(
+        runId,
+        initialBinding,
+        current.slotId,
+        options.machineTransitionHeld,
+      );
+    }
     return;
+  }
   let binding: NativeWorkerSessionBinding = initialBinding;
   const readRecoveryForStop = async () => {
     const before = binding;

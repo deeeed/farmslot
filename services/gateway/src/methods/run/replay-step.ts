@@ -2154,7 +2154,9 @@ async function replayRunStep(
           if (
             reviewCtx.nativeSession &&
             !reviewCtx.nativeSession.releasedAt &&
-            (!reviewCtx.nativeSession.closedAt || reviewCtx.nativeSession.recovery)
+            (!reviewCtx.nativeSession.closedAt ||
+              reviewCtx.nativeSession.recovery ||
+              (reviewCtx.nativeSession.handoffFrom && !reviewCtx.nativeSession.handoffCompletedAt))
           ) {
             await cancelNativeWorkerContext(params.runId, reviewCtx, { machineTransitionHeld });
             assertNativeReplayCurrent();

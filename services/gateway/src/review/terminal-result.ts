@@ -95,10 +95,15 @@ export function findUncertainReviewerOperation(
   // diagnostic uncertainty cause back into an unresolved operation.
   if (error instanceof ReviewerExitedError) return undefined;
   if (error instanceof AggregateError) {
+    let fallback: NativeWorkerOperationUncertainError | PromptDeliveryUncertainError | undefined;
     for (const entry of error.errors) {
       const found = findUncertainReviewerOperation(entry, seen);
-      if (found) return found;
+      if (found instanceof NativeWorkerOperationUncertainError && found.operation === 'stop') {
+        return found;
+      }
+      fallback ??= found;
     }
+    if (fallback) return fallback;
   }
   if ('cause' in error && error.cause !== undefined) {
     return findUncertainReviewerOperation(error.cause, seen);

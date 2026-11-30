@@ -100,12 +100,16 @@ function normalizeNodeLinkRpcError(error: unknown, defaultDetails?: { admitted: 
       ? new NodeLinkFailure(error.code, error.message, defaultDetails)
       : error;
   }
-  if (
-    error instanceof NodeTransportUnavailableError ||
-    error instanceof NodeExecUnconfirmedError ||
-    !(error instanceof Error)
-  ) {
+  if (error instanceof NodeExecUnconfirmedError || !(error instanceof Error)) {
     return error;
+  }
+  if (error instanceof NodeTransportUnavailableError) {
+    return defaultDetails?.admitted === false && error.admitted !== false
+      ? new NodeTransportUnavailableError(error.machine, error.reason, error.message, {
+          cause: error,
+          admitted: false,
+        })
+      : error;
   }
   const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined;
   if (!code) return error;
@@ -137,12 +141,14 @@ async function invokeUnqueued(
       'Node-link pilot is disabled for this machine.',
     );
   await invocation.assertCurrent();
+  let intentSent = Boolean(preloadedIntent?.sent);
   const node = getNode(invocation.target.nodeId);
   if (!node || !node.observationAuthority?.())
     throw new NodeTransportUnavailableError(
       invocation.target.nodeId,
       !node ? 'not-connected' : 'disconnected',
       'Configured node link is offline.',
+      !intentSent ? { admitted: false } : undefined,
     );
   if (
     node.nodeLink?.commands !== 1 ||
@@ -153,7 +159,6 @@ async function invokeUnqueued(
       'UNSUPPORTED_OPERATION',
       'Configured node link lacks this operation.',
     );
-  const neverSent = !preloadedIntent?.sent;
   if (
     node.nodePrincipal.principalId !== invocation.authority.executor.principalId ||
     node.nodePrincipal.generation !== invocation.authority.executor.generation
@@ -161,7 +166,7 @@ async function invokeUnqueued(
     throw new NodeLinkFailure(
       'STALE_AUTHORITY',
       'Invocation executor differs from its enrolled node.',
-      neverSent ? { admitted: false } : undefined,
+      !intentSent ? { admitted: false } : undefined,
     );
   const assertCurrent = async () => {
     assertCleanupCurrent();
@@ -172,12 +177,13 @@ async function invokeUnqueued(
         node.machine,
         'connection-replaced',
         'Node connection changed before admission.',
+        !intentSent ? { admitted: false } : undefined,
       );
   };
   const call = async (method: string, params: unknown): Promise<unknown> => {
     await assertCurrent();
     const preAdmission =
-      neverSent && (method === 'node.link.status' || method === 'node.link.authorize');
+      !intentSent && (method === 'node.link.status' || method === 'node.link.authorize');
     try {
       return await sendNodeRequest(node, method, params, {
         timeout: invocation.timeoutMs ?? 60_000,
@@ -187,7 +193,7 @@ async function invokeUnqueued(
       throw normalizeNodeLinkRpcError(error, preAdmission ? { admitted: false } : undefined);
     }
   };
-  await ready(node, call, assertCurrent, neverSent);
+  await ready(node, call, assertCurrent, !intentSent);
   const file = path.join(
     farmslotHome(),
     'node-link-intents',
@@ -275,6 +281,7 @@ async function invokeUnqueued(
   if (!isNodeLinkReceipt(receipt) || !receipt.closeoutConfirmed) {
     if (intent.sent) receipt = await call('node.link.receipt', intent.command);
     else {
+      intentSent = true;
       intent.sent = true;
       await writeIntent(file, intent);
       let dispatched = false;

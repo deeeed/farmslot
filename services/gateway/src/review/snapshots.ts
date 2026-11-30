@@ -23,7 +23,7 @@ import {
   tmuxFieldFormat,
   tmuxShellSnippet,
 } from '../core/tmux.js';
-import { NodeExecUnconfirmedError } from '../fleet/node-rpc.js';
+import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import {
   writeLargeTextFileOnSlot,
   writeTextFileOnSlot,
@@ -502,7 +502,10 @@ export async function captureReviewSnapshot(
     // write error (including legacy transport errors after possible retry or unconfirmed
     // closeout) must not rewrite statRel or allow unsafe replay against the same path.
     const confirmedUnadmittedWrite =
-      err instanceof NodeLinkFailure && err.details?.admitted === false;
+      (err instanceof NodeLinkFailure && err.details?.admitted === false) ||
+      (err instanceof NodeTransportUnavailableError &&
+        !(err instanceof NodeExecUnconfirmedError) &&
+        err.admitted === false);
     if (confirmedUnadmittedWrite) {
       return {
         snapshot: unavailableReviewSnapshot('slot-exec-error', err.message),

@@ -394,6 +394,16 @@ test('unconfirmed snapshot stat write does not overwrite statRel again and does 
       new NodeLinkFailure('CAPACITY', 'Node grant table is full.', { admitted: false }),
       'review-failed',
     ],
+    [
+      'SNAP-3D',
+      new NodeTransportUnavailableError(
+        'mini',
+        'not-connected',
+        'Configured node link is offline.',
+        { admitted: false },
+      ),
+      'review-failed',
+    ],
   ] as const) {
     const writeRun = store.createRun(
       {
@@ -687,4 +697,113 @@ test('replaying review after an unconfirmed reviewer stop requires stop confirma
   });
   await crashedReplayDone;
   assert.equal(cancelReviewerCalls.length, 0, 'already-closed reviewer does not re-cancel');
+
+  // Crash-window idempotency for warm handoff source acknowledgement: if cancelNativeWorkerContext
+  // persisted closedAt on the destination before finishing source lease release, replay still
+  // resumes cancelNativeWorkerContext to release the source lease before settling the round.
+  const sourceRun = store.createRun(
+    {
+      project: 'snapshot-proj',
+      flowType: 'dev',
+      mode: 'autonomous',
+      ticketOrPr: 'SNAP-8A',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const sourceReviewer = {
+    ...unconfirmedReviewer,
+    id: 'review-handoff-source',
+    runId: sourceRun.id,
+    reviewId: 'rev-handoff-1',
+    status: 'complete' as const,
+    nativeSession: {
+      ...unconfirmedReviewer.nativeSession,
+      sessionId: 'rev-session-handoff',
+      leaseId: 'rev-lease-source',
+      closedAt: '2026-11-30T10:00:00.000Z',
+    },
+  };
+  store.updateRun(sourceRun.id, {
+    status: 'done',
+    slotId,
+    taskFile,
+    engineState: { generation: 1 },
+    agentContexts: [sourceReviewer],
+  });
+  const handoffRun = store.createRun(
+    {
+      project: 'snapshot-proj',
+      flowType: 'dev',
+      mode: 'autonomous',
+      ticketOrPr: 'SNAP-8',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'reviewing',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: handoffRun.id,
+  });
+  const closedPendingHandoff = {
+    ...unconfirmedReviewer,
+    id: 'review-handoff-dest',
+    runId: handoffRun.id,
+    reviewId: 'rev-handoff-1',
+    reviewLoopNumber: 2,
+    nativeSession: {
+      ...unconfirmedReviewer.nativeSession,
+      sessionId: 'rev-session-handoff',
+      leaseId: 'rev-lease-dest',
+      closedAt: '2026-11-30T10:06:00.000Z',
+      handoffFrom: {
+        runId: sourceRun.id,
+        contextId: sourceReviewer.id,
+        leaseId: sourceReviewer.nativeSession.leaseId,
+      },
+    },
+  };
+  const handoffRoundId = reviewContextRoundId(closedPendingHandoff)!;
+  store.updateRun(handoffRun.id, {
+    status: 'reconciling',
+    slotId,
+    taskFile,
+    engineState: { generation: 1 },
+    agentContexts: [closedPendingHandoff],
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status: index < reviewIndex ? 'done' : index === reviewIndex ? 'failed' : 'skipped',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+      ...(name === S.REVIEW ? { outputs: { nativeWorkerOperationUncertain: 'stop' } } : {}),
+    })),
+  });
+  await admitReviewRound(handoffRun.id, handoffRoundId);
+  cancelReviewerCalls = [];
+  let handoffReplayDone: Promise<void> | undefined;
+  await runReplayStep({ runId: handoffRun.id, stepName: S.REVIEW }, () => {}, {
+    startEngine: async (id) => {
+      const refreshed = store.getRun(id)!;
+      const refreshedSource = store
+        .getRun(sourceRun.id)
+        ?.agentContexts?.find((c) => c.id === sourceReviewer.id);
+      assert.ok(
+        refreshedSource?.nativeSession?.releasedAt,
+        'source handoff lease must be released before settling the round and launching replacement',
+      );
+      assert.equal(
+        refreshed.reviewRoundSettlements?.[handoffRoundId]?.reason,
+        'reviewer process stop confirmed on replay',
+      );
+      handoffReplayDone = startRun(id);
+      await handoffReplayDone;
+    },
+  });
+  await handoffReplayDone;
+  assert.equal(
+    cancelReviewerCalls.length,
+    0,
+    'already-closed destination finishes source release without re-sending cancel RPC',
+  );
 });
