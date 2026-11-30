@@ -28,7 +28,9 @@ import {
   normalizeGatewayOriginCompat,
   parseBundlePidsFromLaunchctlList,
   parseSlotMetroTcpSnapshot,
+  probeVerifiedCdpTarget,
   readMetroJsonListResponse,
+  resolveMetroCdpRequestOrigin,
   resolveSimulatorUdid,
   resolveSlotMetroOrigin,
   runCdpEval,
@@ -1175,12 +1177,370 @@ test('fill-token validates observed gateway URL before probing Metro CDP and ref
   assert.ok(firstUrlCheckIdx > 0 && cdpBaselineLoopIdx > firstUrlCheckIdx);
   assert.ok(secondUrlCheckIdx > cdpBaselineLoopIdx && fillInteractionIdx > secondUrlCheckIdx);
 
-  // verify-connected must also recheck simulator ownership before attaching to CDP.
+  // verify-connected and fill-token both delegate to probeVerifiedCdpTarget so every attach
+  // enforces lease, target identity, and simulator ownership before opening a WebSocket.
+  assert.ok(fillTokenBody.includes('await probeVerifiedCdpTarget('));
   const verifyBody = proofSource.slice(verifyConnectedStart);
-  const verifyOwnershipIdx = verifyBody.indexOf('assertOnlyLeasedSimulatorRunningApp(');
-  const verifyEvalIdx = verifyBody.indexOf('await evalCdpWebSocket(');
-  assert.ok(
-    verifyOwnershipIdx > 0 && verifyEvalIdx > verifyOwnershipIdx,
-    'verify-connected must verify simulator ownership before calling evalCdpWebSocket',
+  assert.ok(verifyBody.includes('await probeVerifiedCdpTarget('));
+});
+
+test('resolveMetroCdpRequestOrigin uses a Metro-accepted Origin header for LAN and IPv6 probes', async () => {
+  assert.equal(resolveMetroCdpRequestOrigin('http://127.0.0.1:8081'), 'http://127.0.0.1:8081');
+  assert.equal(resolveMetroCdpRequestOrigin('http://localhost:8081'), 'http://localhost:8081');
+  assert.equal(resolveMetroCdpRequestOrigin('http://[::1]:8081'), 'http://localhost:8081');
+  assert.equal(resolveMetroCdpRequestOrigin('http://192.168.1.50:8081'), 'http://localhost:8081');
+  assert.equal(resolveMetroCdpRequestOrigin('https://192.168.1.50:8443'), 'https://localhost:8443');
+
+  // Verify over a real IPv6 loopback WebSocket server that evalCdpWebSocket keeps the socket
+  // URL pinned to [::1] while presenting a Metro-accepted localhost Origin header.
+  const wss = new WebSocketServer({ host: '::1', port: 0 });
+  await new Promise((resolve) => wss.once('listening', resolve));
+  const { port } = wss.address();
+  let observedOrigin = null;
+  wss.on('connection', (socket, req) => {
+    observedOrigin = req.headers.origin ?? null;
+    socket.on('message', (buf) => {
+      const msg = JSON.parse(String(buf));
+      if (msg.method === 'Runtime.enable') {
+        socket.send(JSON.stringify({ id: msg.id, result: {} }));
+      } else if (msg.method === 'Runtime.evaluate') {
+        socket.send(JSON.stringify({ id: msg.id, result: { result: { objectId: 'obs-1' } } }));
+      } else if (msg.method === 'Runtime.callFunctionOn') {
+        socket.send(
+          JSON.stringify({
+            id: msg.id,
+            result: { result: { value: { done: true, value: { ok: true } } } },
+          }),
+        );
+      }
+    });
+  });
+  try {
+    const raw = await evalCdpWebSocket(
+      `ws://[::1]:${port}/inspector/debug?page=1`,
+      `http://[::1]:${port}`,
+      'return { ok: true };',
+      2000,
+    );
+    assert.deepEqual(JSON.parse(raw), { ok: true });
+    assert.equal(observedOrigin, `http://localhost:${port}`);
+  } finally {
+    await new Promise((resolve) => wss.close(resolve));
+  }
+});
+
+test('parseSlotMetroTcpSnapshot scopes peer checks to the selected Metro listener host', () => {
+  const dualListenerLsof = [
+    // Selected loopback Metro listener (pid 999) with ONLY leased simulator (pid 4242)
+    'p999',
+    'f10',
+    'n127.0.0.1:8091',
+    'TST=LISTEN',
+    'f11',
+    'n127.0.0.1:8091->127.0.0.1:52001',
+    'TST=ESTABLISHED',
+    'p4242',
+    'f21',
+    'n127.0.0.1:52001->127.0.0.1:8091',
+    'TST=ESTABLISHED',
+    // Separate unrelated LAN listener (pid 2000) on the same port with a remote LAN peer & local adb
+    'p2000',
+    'f10',
+    'n192.168.1.10:8091',
+    'TST=LISTEN',
+    'f11',
+    'n192.168.1.10:8091->192.168.1.50:54321',
+    'TST=ESTABLISHED',
+    'f12',
+    'n192.168.1.10:8091->192.168.1.10:55555',
+    'TST=ESTABLISHED',
+    'p5150',
+    'f31',
+    'n192.168.1.10:55555->192.168.1.10:8091',
+    'TST=ESTABLISHED',
+  ].join('\n');
+
+  const loopbackSnapshot = parseSlotMetroTcpSnapshot(dualListenerLsof, '8091', '127.0.0.1');
+  assert.deepEqual(Array.from(loopbackSnapshot.listenerPids), [999]);
+  assert.deepEqual(Array.from(loopbackSnapshot.clientPids), [4242]);
+  assert.deepEqual(loopbackSnapshot.unknownPeers, []);
+
+  // A wildcard listener (*:8091) still serves LAN interfaces, so its LAN peers are still caught.
+  const wildcardSnapshot = parseSlotMetroTcpSnapshot(
+    [
+      'p999',
+      'f10',
+      'n*:8091',
+      'TST=LISTEN',
+      'f11',
+      'n127.0.0.1:8091->127.0.0.1:52001',
+      'TST=ESTABLISHED',
+      'f12',
+      'n192.168.1.10:8091->192.168.1.50:54321',
+      'TST=ESTABLISHED',
+      'p4242',
+      'f21',
+      'n127.0.0.1:52001->127.0.0.1:8091',
+      'TST=ESTABLISHED',
+    ].join('\n'),
+    '8091',
+    '127.0.0.1',
   );
+  assert.deepEqual(Array.from(wildcardSnapshot.listenerPids), [999]);
+  assert.deepEqual(Array.from(wildcardSnapshot.clientPids), [4242]);
+  assert.deepEqual(wildcardSnapshot.unknownPeers, ['192.168.1.50:54321']);
+
+  // assertOnlyLeasedSimulatorRunningApp forwards metroHost to inspectMetroTcp.
+  let observedHost = null;
+  const leased = '11111111-2222-3333-4444-555555555555';
+  assertOnlyLeasedSimulatorRunningApp({
+    expectedSimulatorUdid: leased,
+    bundleId: 'net.siteed.farmslot.development',
+    metroOrigin: 'http://127.0.0.1:8091',
+    selfPid: 777,
+    simctlBootedDevices: {
+      devices: {
+        'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+          { udid: leased, name: 'slot-1', state: 'Booted', isAvailable: true },
+        ],
+      },
+    },
+    listLaunchctl: () => '4242\t0\tUIKitApplication:net.siteed.farmslot.development[abcd]',
+    inspectMetroTcp: (port, _timeoutMs, host) => {
+      assert.equal(port, '8091');
+      observedHost = host;
+      return loopbackSnapshot;
+    },
+  });
+  assert.equal(observedHost, '127.0.0.1');
+});
+
+test('sanitizeDiagnosticText, evalCdpWebSocket, and assertNoFatalConnectionProbeError redact non-URL credentials from raw remote errors', async () => {
+  const bearerLeak = sanitizeDiagnosticText(
+    'Unauthorized: Authorization: Bearer fs_live_synthetic_999 password=synthetic_pw',
+  );
+  assert(!bearerLeak.includes('fs_live_synthetic_999'));
+  assert(!bearerLeak.includes('synthetic_pw'));
+  assert.match(bearerLeak, /raw output redacted/);
+
+  assert.throws(
+    () =>
+      assertNoFatalConnectionProbeError({
+        rpcError: 'Forbidden: Bearer fs_live_synthetic_999 password=synthetic_pw',
+      }),
+    (err) =>
+      err instanceof Error &&
+      !err.message.includes('fs_live_synthetic_999') &&
+      !err.message.includes('synthetic_pw') &&
+      /raw output redacted/u.test(err.message),
+  );
+
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise((resolve) => wss.once('listening', resolve));
+  const { port } = wss.address();
+  wss.on('connection', (socket) => {
+    socket.on('message', (buf) => {
+      const msg = JSON.parse(String(buf));
+      socket.send(
+        JSON.stringify({
+          id: msg.id,
+          error: {
+            code: -32000,
+            message: 'Exception: Bearer fs_live_synthetic_999 password=synthetic_pw',
+          },
+        }),
+      );
+    });
+  });
+  try {
+    await assert.rejects(
+      evalCdpWebSocket(
+        `ws://127.0.0.1:${port}/inspector/debug?page=1`,
+        `http://127.0.0.1:${port}`,
+        'return 1;',
+        2000,
+      ),
+      (err) =>
+        err instanceof Error &&
+        !err.message.includes('fs_live_synthetic_999') &&
+        !err.message.includes('synthetic_pw') &&
+        /raw output redacted/u.test(err.message),
+    );
+  } finally {
+    await new Promise((resolve) => wss.close(resolve));
+  }
+});
+
+test('probeVerifiedCdpTarget refuses foreign targets, LAN peers, missing leases, and target drift before attaching to CDP', async () => {
+  const leased = '11111111-2222-3333-4444-555555555555';
+  const foreign = 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
+  const bundleId = 'net.siteed.farmslot.development';
+  const bootedDevices = {
+    devices: {
+      'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+        { udid: leased, name: 'slot-1', state: 'Booted', isAvailable: true },
+        { udid: foreign, name: 'slot-2', state: 'Booted', isAvailable: true },
+      ],
+    },
+  };
+
+  let connections = 0;
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise((resolve) => wss.once('listening', resolve));
+  const { port } = wss.address();
+  wss.on('connection', (socket) => {
+    connections += 1;
+    socket.on('message', (buf) => {
+      const msg = JSON.parse(String(buf));
+      if (msg.method === 'Runtime.enable') {
+        socket.send(JSON.stringify({ id: msg.id, result: {} }));
+      } else if (msg.method === 'Runtime.evaluate') {
+        socket.send(JSON.stringify({ id: msg.id, result: { result: { objectId: 'obs-1' } } }));
+      } else if (msg.method === 'Runtime.callFunctionOn') {
+        socket.send(
+          JSON.stringify({
+            id: msg.id,
+            result: { result: { value: { done: true, value: { verified: true } } } },
+          }),
+        );
+      }
+    });
+  });
+
+  const listOrigin = `http://127.0.0.1:${port}`;
+  const candidate = {
+    id: 'target-leased-1',
+    appId: bundleId,
+    deviceName: 'slot-1',
+    webSocketDebuggerUrl: `ws://127.0.0.1:${port}/inspector/debug?page=1`,
+    reactNative: { logicalDeviceId: 'dev-leased' },
+  };
+  const validLease = {
+    verifiedIsolated: true,
+    simulatorUdid: leased,
+    metroOrigin: listOrigin,
+  };
+
+  try {
+    // 1. Foreign simulator connected to slot Metro -> rejected fatally BEFORE opening WebSocket.
+    await assert.rejects(
+      probeVerifiedCdpTarget({
+        targets: [candidate],
+        candidates: [candidate],
+        listOrigin,
+        bundleId,
+        expectedSimulatorUdid: leased,
+        relaunchLease: validLease,
+        expression: 'return { verified: true };',
+        deadlineMs: Date.now() + 2_000,
+        assertOwnership: (opts) =>
+          assertOnlyLeasedSimulatorRunningApp({
+            ...opts,
+            selfPid: 777,
+            simctlBootedDevices: bootedDevices,
+            listLaunchctl: (udid) =>
+              udid === leased
+                ? `4242\t0\tUIKitApplication:${bundleId}[abcd]`
+                : `8888\t0\tUIKitApplication:${bundleId}[ef01]`,
+            inspectMetroTcp: () => ({
+              listenerPids: new Set([999]),
+              clientPids: new Set([4242, 8888]),
+              unknownPeers: [],
+            }),
+          }),
+      }),
+      /foreign booted simulator/u,
+    );
+    assert.equal(connections, 0, 'foreign simulator must be refused before opening WebSocket');
+
+    // 2. Physical LAN peer connected to slot Metro -> rejected fatally BEFORE opening WebSocket.
+    await assert.rejects(
+      probeVerifiedCdpTarget({
+        targets: [candidate],
+        candidates: [candidate],
+        listOrigin,
+        bundleId,
+        expectedSimulatorUdid: leased,
+        relaunchLease: validLease,
+        expression: 'return { verified: true };',
+        deadlineMs: Date.now() + 2_000,
+        assertOwnership: (opts) =>
+          assertOnlyLeasedSimulatorRunningApp({
+            ...opts,
+            selfPid: 777,
+            simctlBootedDevices: bootedDevices,
+            listLaunchctl: () => `4242\t0\tUIKitApplication:${bundleId}[abcd]`,
+            inspectMetroTcp: () => ({
+              listenerPids: new Set([999]),
+              clientPids: new Set([4242]),
+              unknownPeers: ['192.168.1.50:54321'],
+            }),
+          }),
+      }),
+      /non-local or unverified peer/u,
+    );
+    assert.equal(connections, 0, 'LAN peer must be refused before opening WebSocket');
+
+    // 3. Missing relaunch lease -> rejected fatally BEFORE opening WebSocket.
+    await assert.rejects(
+      probeVerifiedCdpTarget({
+        targets: [candidate],
+        candidates: [candidate],
+        listOrigin,
+        bundleId,
+        expectedSimulatorUdid: leased,
+        relaunchLease: null,
+        expression: 'return { verified: true };',
+        deadlineMs: Date.now() + 2_000,
+      }),
+      /without a verified per-device isolation lease/u,
+    );
+    assert.equal(connections, 0, 'missing lease must be refused before opening WebSocket');
+
+    // 4. Target ID drift during verify-connected -> rejected fatally BEFORE opening WebSocket.
+    await assert.rejects(
+      probeVerifiedCdpTarget({
+        targets: [candidate],
+        candidates: [candidate],
+        listOrigin,
+        bundleId,
+        expectedTargetId: 'target-other-99',
+        expectedSimulatorUdid: leased,
+        relaunchLease: validLease,
+        expression: 'return { verified: true };',
+        deadlineMs: Date.now() + 2_000,
+      }),
+      /changed from baseline target/u,
+    );
+    assert.equal(connections, 0, 'target ID drift must be refused before opening WebSocket');
+
+    // 5. Verified isolated leased simulator -> attaches and evaluates cleanly.
+    const result = await probeVerifiedCdpTarget({
+      targets: [candidate],
+      candidates: [candidate],
+      listOrigin,
+      bundleId,
+      expectedTargetId: 'target-leased-1',
+      expectedSimulatorUdid: leased,
+      relaunchLease: validLease,
+      expression: 'return { verified: true };',
+      deadlineMs: Date.now() + 2_000,
+      assertOwnership: (opts) =>
+        assertOnlyLeasedSimulatorRunningApp({
+          ...opts,
+          selfPid: 777,
+          simctlBootedDevices: bootedDevices,
+          listLaunchctl: () => `4242\t0\tUIKitApplication:${bundleId}[abcd]`,
+          inspectMetroTcp: () => ({
+            listenerPids: new Set([999]),
+            clientPids: new Set([4242, 777]),
+            unknownPeers: [],
+          }),
+        }),
+    });
+    assert.equal(connections, 1);
+    assert.deepEqual(JSON.parse(result.raw), { verified: true });
+  } finally {
+    await new Promise((resolve) => wss.close(resolve));
+  }
 });

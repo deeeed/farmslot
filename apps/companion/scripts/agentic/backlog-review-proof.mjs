@@ -68,6 +68,48 @@ export function extractSimulatorUdidFromUri(uri) {
   return match ? match[1].toUpperCase() : null;
 }
 
+const SAFE_DIAGNOSTIC_PATTERNS = [
+  [
+    /Metro CDP sent a malformed protocol frame/iu,
+    () => 'Metro CDP sent a malformed protocol frame',
+  ],
+  [/Metro CDP closed \((\d+)\)/iu, (match) => `Metro CDP closed (${match[1]})`],
+  [/Metro CDP handshake timed out/iu, () => 'Metro CDP handshake timed out'],
+  [
+    /Metro CDP (Runtime\.(?:enable|evaluate|callFunctionOn)) timed out/iu,
+    (match) => `Metro CDP ${match[1]} timed out`,
+  ],
+  [
+    /Metro CDP did not retain the evaluation observer/iu,
+    () => 'Metro CDP did not retain the evaluation observer',
+  ],
+  [/Unexpected server response:\s*(\d{3})/iu, (match) => `Unexpected server response: ${match[1]}`],
+  [
+    /Metro \/json\/list failed with HTTP (\d{3})/iu,
+    (match) => `Metro /json/list failed with HTTP ${match[1]}`,
+  ],
+  [
+    /Metro \/json\/list returned malformed JSON/iu,
+    () => 'Metro /json/list returned malformed JSON',
+  ],
+  [/Execution context was destroyed/iu, () => 'Execution context was destroyed'],
+  [/Property '__r' doesn't exist|__r is not defined/iu, () => "Property '__r' doesn't exist"],
+  [/No React Native CDP target/iu, () => 'No React Native CDP target'],
+  [/Method not found/iu, () => 'Method not found'],
+  [/Baseline readiness deadline exceeded/iu, () => 'Baseline readiness deadline exceeded'],
+  [/No local Metro listener found/iu, () => 'No local Metro listener found yet'],
+  [/temporarily connected/iu, () => 'Unexpected local client temporarily connected to slot Metro'],
+  [/is not connected to .* yet/iu, () => 'Leased simulator is not connected to slot Metro yet'],
+  [/is not running .* yet/iu, () => 'Leased simulator is not running app yet'],
+  [/Gateway identity changed/iu, () => 'Gateway identity changed'],
+  [/Gateway is unreachable/iu, () => 'Gateway is unreachable'],
+  [/not connected|disconnected/iu, () => 'Gateway client not connected'],
+  [/\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|EHOSTUNREACH|ENOTFOUND)\b/u, (match) => match[1]],
+  [/\bfetch failed\b/iu, () => 'fetch failed'],
+  [/\btimed out\b|\btimeout\b|\bAbortError\b/iu, () => 'Operation timed out'],
+  [/\bSyntaxError\b/u, () => 'SyntaxError (raw output redacted)'],
+];
+
 export function sanitizeDiagnosticText(text) {
   if (typeof text !== 'string') return '';
   const collapsed = text.replace(/\s+/gu, ' ').trim();
@@ -79,7 +121,11 @@ export function sanitizeDiagnosticText(text) {
       ? `CDP diagnostic referencing ${origin} (raw output redacted)`
       : 'CDP diagnostic containing URL (raw output redacted)';
   }
-  return collapsed.slice(0, 300);
+  for (const [pattern, format] of SAFE_DIAGNOSTIC_PATTERNS) {
+    const match = collapsed.match(pattern);
+    if (match) return format(match);
+  }
+  return 'CDP/RPC diagnostic error (raw output redacted)';
 }
 
 export const GATEWAY_URL_MISMATCH_REFUSAL_CODE = 'ERR_GATEWAY_URL_MISMATCH_REFUSAL';
@@ -551,13 +597,48 @@ export function isBundleRunningInLaunchctlList(output, bundleId) {
   return parseBundlePidsFromLaunchctlList(output, bundleId).size > 0;
 }
 
-export function parseSlotMetroTcpSnapshot(output, metroPort) {
+function parseEndpointHostAndPort(endpoint) {
+  if (typeof endpoint !== 'string') return null;
+  const trimmed = endpoint.trim();
+  const lastColon = trimmed.lastIndexOf(':');
+  if (lastColon <= 0 || lastColon === trimmed.length - 1) return null;
+  return {
+    host: trimmed.slice(0, lastColon).toLowerCase(),
+    port: trimmed.slice(lastColon + 1),
+  };
+}
+
+function isWildcardBindHost(host) {
+  return host === '*' || host === '0.0.0.0' || host === '[::]' || host === '::';
+}
+
+function normalizeMetroHost(host) {
+  if (typeof host !== 'string' || !host.trim()) return null;
+  const lower = host.trim().toLowerCase();
+  if (lower.startsWith('[') && lower.endsWith(']')) return lower;
+  if (lower.includes(':')) return `[${lower}]`;
+  return lower;
+}
+
+function listenerBindMatchesMetroHost(bindHost, metroHost) {
+  if (!metroHost) return true;
+  if (isWildcardBindHost(bindHost)) return true;
+  const target = normalizeMetroHost(metroHost);
+  const normalizedBind = normalizeMetroHost(bindHost);
+  if (target === 'localhost') {
+    return normalizedBind === '127.0.0.1' || normalizedBind === '[::1]';
+  }
+  return normalizedBind === target;
+}
+
+export function parseSlotMetroTcpSnapshot(output, metroPort, metroHost = null) {
   const listenerPids = new Set();
+  const listenerBindsByPid = new Map();
   const records = [];
   if (typeof output !== 'string' || !metroPort) {
     return { listenerPids, clientPids: new Set(), unknownPeers: [] };
   }
-  const portSuffix = `:${String(metroPort)}`;
+  const targetPort = String(metroPort);
   let currentPid = null;
   let currentFd = null;
   let currentName = null;
@@ -565,8 +646,21 @@ export function parseSlotMetroTcpSnapshot(output, metroPort) {
   const flush = () => {
     if (currentPid !== null && currentName !== null) {
       records.push({ pid: currentPid, name: currentName, state: currentState });
-      if (currentState === 'LISTEN' && currentName.endsWith(portSuffix)) {
-        listenerPids.add(currentPid);
+      if (currentState === 'LISTEN') {
+        const parsed = parseEndpointHostAndPort(currentName);
+        if (
+          parsed &&
+          parsed.port === targetPort &&
+          listenerBindMatchesMetroHost(parsed.host, metroHost)
+        ) {
+          listenerPids.add(currentPid);
+          let binds = listenerBindsByPid.get(currentPid);
+          if (!binds) {
+            binds = new Set();
+            listenerBindsByPid.set(currentPid, binds);
+          }
+          binds.add(parsed.host);
+        }
       }
     }
     currentFd = null;
@@ -593,8 +687,9 @@ export function parseSlotMetroTcpSnapshot(output, metroPort) {
 
   // Pair every ESTABLISHED socket owned by THIS slot's Metro listener with its exact
   // reverse 4-tuple (clientLocal->metroLocal) owned by a local process on this host.
-  // Connections to remote hosts on the same port do not appear on listenerPids, while
-  // physical LAN devices and adb-forwarded Android emulators DO appear on listenerPids.
+  // Connections to remote hosts or unrelated interface listeners on the same port do not
+  // appear on listenerPids, while physical LAN devices and adb-forwarded Android emulators
+  // connected to THIS listener DO appear.
   const localByReverseTuple = new Map();
   for (const rec of records) {
     if (listenerPids.has(rec.pid) || rec.state !== 'ESTABLISHED') continue;
@@ -613,7 +708,14 @@ export function parseSlotMetroTcpSnapshot(output, metroPort) {
     if (arrowIdx < 0) continue;
     const localEp = rec.name.slice(0, arrowIdx).trim();
     const remoteEp = rec.name.slice(arrowIdx + 2).trim();
-    if (!localEp.endsWith(portSuffix)) continue;
+    const parsedLocal = parseEndpointHostAndPort(localEp);
+    if (!parsedLocal || parsedLocal.port !== targetPort) continue;
+    const matchedBinds = listenerBindsByPid.get(rec.pid);
+    const hasWildcardBind =
+      matchedBinds !== undefined && Array.from(matchedBinds).some(isWildcardBindHost);
+    if (!hasWildcardBind && !listenerBindMatchesMetroHost(parsedLocal.host, metroHost)) {
+      continue;
+    }
     const matchedPid = localByReverseTuple.get(`${localEp}->${remoteEp}`);
     if (matchedPid !== undefined) {
       clientPids.add(matchedPid);
@@ -624,14 +726,14 @@ export function parseSlotMetroTcpSnapshot(output, metroPort) {
   return { listenerPids, clientPids, unknownPeers };
 }
 
-function inspectSlotMetroTcpClients(metroPort, timeoutMs) {
+function inspectSlotMetroTcpClients(metroPort, timeoutMs, metroHost = null) {
   try {
     const output = execFileSync('lsof', ['-nP', '-a', `-iTCP:${String(metroPort)}`, '-F', 'pnT'], {
       encoding: 'utf8',
       timeout: timeoutMs,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    return parseSlotMetroTcpSnapshot(output, metroPort);
+    return parseSlotMetroTcpSnapshot(output, metroPort, metroHost);
   } catch (error) {
     if (error?.status === 1 && !String(error?.stderr ?? '').trim()) {
       return { listenerPids: new Set(), clientPids: new Set(), unknownPeers: [] };
@@ -665,8 +767,10 @@ export function assertOnlyLeasedSimulatorRunningApp({
     return capCdpAttemptTimeoutMs(remaining, 5_000);
   };
   let metroPort = null;
+  let metroHost = null;
   if (metroOrigin) {
     const parsedOrigin = new URL(metroOrigin);
+    metroHost = parsedOrigin.hostname;
     metroPort = parsedOrigin.port || (parsedOrigin.protocol === 'https:' ? '443' : '80');
   }
 
@@ -675,8 +779,8 @@ export function assertOnlyLeasedSimulatorRunningApp({
     const timeoutMs = nextTimeoutMs();
     try {
       tcpSnapshot = inspectMetroTcp
-        ? inspectMetroTcp(metroPort, timeoutMs)
-        : inspectSlotMetroTcpClients(metroPort, timeoutMs);
+        ? inspectMetroTcp(metroPort, timeoutMs, metroHost)
+        : inspectSlotMetroTcpClients(metroPort, timeoutMs, metroHost);
     } catch (error) {
       if (error?.cdpTransient === true) throw error;
       throw new Error(
@@ -914,6 +1018,20 @@ export function assertValidatedCdpWebSocketUrl(wsUrl, metroOrigin) {
   return parsedWs.toString();
 }
 
+export function resolveMetroCdpRequestOrigin(metroOrigin) {
+  const parsed = new URL(metroOrigin);
+  const scheme = parsed.protocol === 'https:' ? 'https:' : 'http:';
+  const portPart = parsed.port ? `:${parsed.port}` : '';
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'localhost' || host === '127.0.0.1') {
+    return `${scheme}//${host}${portPart}`;
+  }
+  // Metro's debugger WebSocket Origin allowlist accepts localhost/127.0.0.1,
+  // not LAN IPs or IPv6 literals like [::1]. Keep the socket URL pinned to
+  // metroOrigin's exact host and port, while presenting a localhost Origin.
+  return `${scheme}//localhost${portPart}`;
+}
+
 export async function evalCdpWebSocket(
   webSocketDebuggerUrl,
   metroOrigin,
@@ -922,10 +1040,11 @@ export async function evalCdpWebSocket(
   { maxAttemptMs = DEFAULT_CDP_ATTEMPT_TIMEOUT_MS } = {},
 ) {
   const validatedWsUrl = assertValidatedCdpWebSocketUrl(webSocketDebuggerUrl, metroOrigin);
+  const requestOrigin = resolveMetroCdpRequestOrigin(metroOrigin);
   const timeoutMs = capCdpAttemptTimeoutMs(remainingMs, maxAttemptMs);
   const deadline = Date.now() + timeoutMs;
   const ws = new WebSocket(validatedWsUrl, {
-    headers: { Origin: metroOrigin },
+    headers: { Origin: requestOrigin },
     handshakeTimeout: timeoutMs,
   });
   const pending = new Map();
@@ -1066,6 +1185,64 @@ export async function evalCdpWebSocket(
       // ignore close errors
     }
   }
+}
+
+export async function probeVerifiedCdpTarget({
+  targets,
+  candidates,
+  listOrigin,
+  metroOrigin = listOrigin,
+  bundleId,
+  explicitTargetId = undefined,
+  expectedTargetId = undefined,
+  expectedSimulatorUdid = null,
+  expectedDeviceName = undefined,
+  relaunchLease = null,
+  expression,
+  deadlineMs,
+  maxAttemptMs = DEFAULT_CDP_ATTEMPT_TIMEOUT_MS,
+  now = Date.now,
+  assertOwnership = assertOnlyLeasedSimulatorRunningApp,
+  evalWebSocket = evalCdpWebSocket,
+}) {
+  const candidate = selectVerifiedCdpAttachCandidate({
+    targets,
+    candidates,
+    listOrigin,
+    bundleId,
+    explicitTargetId,
+    expectedSimulatorUdid,
+    expectedDeviceName,
+    relaunchLease,
+  });
+  if (expectedTargetId !== undefined) {
+    assert.equal(
+      candidate.id,
+      expectedTargetId,
+      `Verified Metro CDP target ${candidate.id} changed from baseline target ${expectedTargetId}.`,
+    );
+  }
+  if (!explicitTargetId && expectedSimulatorUdid) {
+    assertOwnership({
+      expectedSimulatorUdid,
+      bundleId,
+      metroOrigin: listOrigin,
+      deadlineMs,
+      now,
+    });
+  }
+  const attachRemainingMs = deadlineMs - now();
+  if (attachRemainingMs <= 0) {
+    return { candidate, raw: null };
+  }
+  const raw = await evalWebSocket(
+    candidate.webSocketDebuggerUrl,
+    metroOrigin,
+    expression,
+    attachRemainingMs,
+    { maxAttemptMs },
+  );
+  return { candidate, raw };
 }
 
 export function runCdpEval(
@@ -1487,43 +1664,31 @@ async function runPhase(phase) {
           : null;
         // Require either an explicit FARMSLOT_CDP_TARGET_ID or a verified per-device isolation
         // lease from relaunch-connect on a single-client loopback Metro BEFORE attaching.
-        const candidate = selectVerifiedCdpAttachCandidate({
-          targets: allTargets,
-          candidates,
-          listOrigin,
-          bundleId,
-          explicitTargetId,
-          expectedSimulatorUdid,
-          expectedDeviceName,
-          relaunchLease,
-        });
-        if (baselineDeadline - Date.now() <= 0) break;
+        let candidate = null;
         let rawBaseline = null;
         try {
-          if (!explicitTargetId && expectedSimulatorUdid) {
-            assertOnlyLeasedSimulatorRunningApp({
-              expectedSimulatorUdid,
-              bundleId,
-              metroOrigin: listOrigin,
-              deadlineMs: baselineDeadline,
-            });
-          }
-          const attachRemainingMs = baselineDeadline - Date.now();
-          if (attachRemainingMs <= 0) break;
-          rawBaseline = await evalCdpWebSocket(
-            candidate.webSocketDebuggerUrl,
+          const probed = await probeVerifiedCdpTarget({
+            targets: allTargets,
+            candidates,
             listOrigin,
-            baselineExpr,
-            attachRemainingMs,
-            { maxAttemptMs: 5_000 },
-          );
+            bundleId,
+            explicitTargetId,
+            expectedSimulatorUdid,
+            expectedDeviceName,
+            relaunchLease,
+            expression: baselineExpr,
+            deadlineMs: baselineDeadline,
+            maxAttemptMs: 5_000,
+          });
+          candidate = probed.candidate;
+          rawBaseline = probed.raw;
         } catch (error) {
           if (!isRecoverableCdpError(error)) throw error;
           lastBaselineError = sanitizeDiagnosticText(
             error.stderr || error.message || String(error),
           );
         }
-        if (rawBaseline !== null && Date.now() <= baselineDeadline) {
+        if (rawBaseline !== null && candidate && Date.now() <= baselineDeadline) {
           const parsedBaseline = JSON.parse(rawBaseline);
           const probe = evaluateBaselineProbe(parsedBaseline, expectedSimulatorUdid, candidate.id);
           if (probe.ready) {
@@ -1753,38 +1918,22 @@ async function runPhase(phase) {
         if (listed.candidates.length === 0) {
           lastVerifyError = `Metro CDP target ${baseline.cdpTargetId} not found on ${sanitizeGatewayOrigin(listed.origin) ?? '<invalid-url>'}`;
         } else {
-          const verifiedCandidate = selectVerifiedCdpAttachCandidate({
+          const probed = await probeVerifiedCdpTarget({
             targets: listed.targets,
             candidates: listed.candidates,
             listOrigin: listed.origin,
+            metroOrigin: verifyMetroOrigin,
             bundleId,
             explicitTargetId,
+            expectedTargetId: baseline.cdpTargetId,
             expectedSimulatorUdid,
             expectedDeviceName: undefined,
             relaunchLease,
+            expression: expr,
+            deadlineMs: deadline,
+            maxAttemptMs: 6_000,
           });
-          assert.equal(
-            verifiedCandidate.id,
-            baseline.cdpTargetId,
-            `Verified Metro CDP target ${verifiedCandidate.id} changed from baseline target ${baseline.cdpTargetId}.`,
-          );
-          if (!explicitTargetId && expectedSimulatorUdid) {
-            assertOnlyLeasedSimulatorRunningApp({
-              expectedSimulatorUdid,
-              bundleId,
-              metroOrigin: listed.origin,
-              deadlineMs: deadline,
-            });
-          }
-          const attachRemainingMs = deadline - Date.now();
-          if (attachRemainingMs <= 0) break;
-          raw = await evalCdpWebSocket(
-            verifiedCandidate.webSocketDebuggerUrl,
-            verifyMetroOrigin,
-            expr,
-            attachRemainingMs,
-            { maxAttemptMs: 6_000 },
-          );
+          raw = probed.raw;
         }
       } catch (error) {
         if (!isRecoverableCdpError(error)) throw error;
