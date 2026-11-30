@@ -2887,6 +2887,101 @@ test('writeSnapshotFileThroughNodeLink persists durable node-link fences for sma
   // Second call passes cleanly with fence already cleared.
   await reconcileSlotSnapshotWriteFences('slot-nl-snap');
 
+  // 3b. Interrupted node-link file.write-files (node restarted mid-write -> recoverInterrupted
+  //     records failed/OUTCOME_UNKNOWN with closeoutConfirmed: false): once the restarted node
+  //     accepts node.link.release (revoking the grant), snapshot fence reconciliation clears.
+  const interruptedCmdId = createNodeLinkCommandId(60_000);
+  const interruptedExpiresAt = Date.now() + 60_000;
+  const interruptedAuthority = {
+    requester: { principalId: 'operator', generation: 1 } as const,
+    executor: writerNode.principal,
+    grantId: `snapshot-write:${interruptedCmdId}`,
+    approvalId: `framework:${interruptedCmdId}`,
+    approval: 'framework' as const,
+  };
+  await writeFile(
+    path.join(
+      unsentIntentDir,
+      `${createHash('sha256').update(interruptedCmdId).digest('hex')}.json`,
+    ),
+    JSON.stringify({
+      command: {
+        commandId: interruptedCmdId,
+        operation: 'file.write-files',
+        input: {
+          root,
+          relPath: '.',
+          files: [{ path: 'interrupted.diff', content: Buffer.from('x').toString('base64') }],
+        },
+        target: unsentTarget,
+        authority: interruptedAuthority,
+        expiresAt: interruptedExpiresAt,
+      },
+      grant: {
+        target: unsentTarget,
+        authority: interruptedAuthority,
+        expiresAt: interruptedExpiresAt,
+        operations: ['file.write-files'],
+        root,
+      },
+      sent: true,
+    }),
+  );
+  await recordSnapshotWriteFence({
+    slotId: 'slot-nl-snap',
+    machine,
+    artifactDir: 'artifacts/pipeline-review-loop-1',
+    key: fenceKey,
+    commandId: interruptedCmdId,
+    transport: 'node-link',
+    createdAt: new Date().toISOString(),
+    error: 'node restarted during file write',
+  });
+  let releaseAllowed = false;
+  const interruptedOrigin = writerNode.agent.handle.bind(writerNode.agent);
+  const interruptedMock = t.mock.method(
+    writerNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      if (method === 'node.link.receipt') {
+        return {
+          commandId: interruptedCmdId,
+          digest: 'b'.repeat(64),
+          operation: 'file.write-files',
+          target: unsentTarget,
+          authority: interruptedAuthority,
+          expiresAt: interruptedExpiresAt,
+          admittedAt: Date.now(),
+          state: 'failed',
+          closeoutConfirmed: false,
+          error: {
+            code: 'OUTCOME_UNKNOWN',
+            message: 'Node restarted during file write.',
+          },
+        };
+      }
+      if (method === 'node.link.release') {
+        if (!releaseAllowed) {
+          throw new NodeLinkFailure('STALE_AUTHORITY', 'node busy');
+        }
+        return { released: true };
+      }
+      return interruptedOrigin(method, value);
+    },
+  );
+  try {
+    // While node.link.release cannot confirm on the restarted node, the fence stays enforced.
+    await assert.rejects(reconcileSlotSnapshotWriteFences('slot-nl-snap'), {
+      code: 'OUTCOME_UNKNOWN',
+    });
+    // Once node.link.release succeeds (revoking the grant on the restarted node), the fence clears.
+    releaseAllowed = true;
+    await reconcileSlotSnapshotWriteFences('slot-nl-snap');
+  } finally {
+    interruptedMock.mock.restore();
+    await clearSnapshotWriteFence('slot-nl-snap', fenceKey);
+  }
+
   // 4. If a second chunk fails pre-admission after an earlier chunk mutated, writerStopped is set
   //    and admitted:false is stripped.
   const writerOrigin = writerNode.agent.handle.bind(writerNode.agent);

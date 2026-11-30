@@ -2432,13 +2432,18 @@ test('overlapping stop reconciliation, partial handoff source cleanup, and marke
   await new Promise((resolve) => setTimeout(resolve, 25));
   await reconcileSlotSnapshotWriteFences(slotId);
 
-  // Connected legacy node with a new PID clears an in-process fs fence, and ps check gates exec fences.
+  // Connected legacy node with a new PID clears an in-process fs fence, and real exec RPC ps check gates exec fences.
   let psRunning = true;
   const fakeWs = {
     readyState: WebSocket.OPEN,
     send: (raw: string) => {
-      const frame = JSON.parse(raw) as { id: string; method: string };
-      if (frame.method === 'node.exec') {
+      const frame = JSON.parse(raw) as {
+        id: string;
+        method: string;
+        params?: { argv?: string[]; cmd?: string };
+      };
+      if (frame.method === 'exec') {
+        assert.deepEqual(frame.params?.argv, ['ps', '-eo', 'args=']);
         const stdout = psRunning
           ? 'python3 - farmslot-snap-write=write-tag-88\n'
           : 'node services/node/dist/index.js\n';

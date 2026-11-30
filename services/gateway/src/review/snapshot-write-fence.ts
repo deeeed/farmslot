@@ -9,7 +9,7 @@ import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
 import { getNode } from '../fleet/machine-registry.js';
 import { reconcileNodeLinkIntent } from '../fleet/node-link.js';
-import { NodeExecUnconfirmedError, sendNodeRequest } from '../fleet/node-rpc.js';
+import { nodeExecArgv, NodeExecUnconfirmedError } from '../fleet/node-rpc.js';
 
 export interface SnapshotWriteFenceRecord {
   slotId: string;
@@ -24,8 +24,6 @@ export interface SnapshotWriteFenceRecord {
   writeKind?: 'fs' | 'exec';
   writeId?: string;
   remoteRepo?: string;
-  expectedRelPath?: string;
-  expectedSha256?: string;
 }
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -86,9 +84,7 @@ function isSnapshotWriteFenceRecord(value: unknown): value is SnapshotWriteFence
     (record.nodePid === undefined || typeof record.nodePid === 'number') &&
     (record.writeKind === undefined || record.writeKind === 'fs' || record.writeKind === 'exec') &&
     (record.writeId === undefined || typeof record.writeId === 'string') &&
-    (record.remoteRepo === undefined || typeof record.remoteRepo === 'string') &&
-    (record.expectedRelPath === undefined || typeof record.expectedRelPath === 'string') &&
-    (record.expectedSha256 === undefined || typeof record.expectedSha256 === 'string')
+    (record.remoteRepo === undefined || typeof record.remoteRepo === 'string')
   );
 }
 
@@ -123,7 +119,8 @@ export function trackLegacySnapshotCloseout(
 async function tryConfirmLegacyFenceCloseout(parsed: SnapshotWriteFenceRecord): Promise<boolean> {
   const liveNode = getNode(parsed.machine);
   if (!liveNode || liveNode.ws.readyState !== WebSocket.OPEN) return false;
-  // In-process fs.writeFiles / fs.writeChunk handlers cannot outlive their node process.
+  // In-process fs.writeFiles / fs.writeChunk handlers are pinned to a single daemon connection
+  // (requireSameConnection: true) and cannot outlive that daemon process.
   if (
     parsed.writeKind === 'fs' &&
     parsed.nodePid !== undefined &&
@@ -131,40 +128,16 @@ async function tryConfirmLegacyFenceCloseout(parsed: SnapshotWriteFenceRecord): 
   ) {
     return true;
   }
-  if (
-    parsed.writeKind === 'fs' &&
-    parsed.remoteRepo &&
-    parsed.expectedRelPath &&
-    parsed.expectedSha256
-  ) {
-    try {
-      const response = (await sendNodeRequest(
-        liveNode,
-        'fs.read',
-        { root: parsed.remoteRepo, relPath: parsed.expectedRelPath },
-        { timeout: 5_000, requireSameConnection: true },
-      )) as { content?: unknown } | null;
-      if (
-        typeof response?.content === 'string' &&
-        sha256(response.content) === parsed.expectedSha256
-      ) {
-        return true;
-      }
-    } catch {
-      return false;
-    }
-  }
   if (parsed.writeKind === 'exec' && parsed.writeId) {
     try {
-      const result = (await sendNodeRequest(
-        liveNode,
-        'node.exec',
-        { command: 'ps -eo args=', cwd: parsed.remoteRepo ?? '.', timeout: 5_000 },
-        { timeout: 7_000, requireSameConnection: true },
-      )) as { exitCode?: number; stdout?: unknown } | null;
+      const result = await nodeExecArgv(
+        parsed.machine,
+        ['ps', '-eo', 'args='],
+        parsed.remoteRepo ?? '.',
+        { timeout: 5_000, noRetry: true },
+      );
       if (
-        result?.exitCode === 0 &&
-        typeof result.stdout === 'string' &&
+        result.exitCode === 0 &&
         !result.stdout.includes(`farmslot-snap-write=${parsed.writeId}`)
       ) {
         return true;
@@ -233,6 +206,7 @@ async function reconcileFenceFileUnlocked(file: string): Promise<void> {
   if (parsed.transport === 'node-link' && parsed.commandId) {
     await reconcileNodeLinkIntent(parsed.machine, parsed.commandId, {
       confirmAbsentViaRelease: true,
+      allowReleasedFileOutcomeUnknown: true,
     });
     try {
       await unlink(file);

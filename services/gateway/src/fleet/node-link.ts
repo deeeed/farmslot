@@ -575,7 +575,7 @@ async function pruneSettledIntents(
 export async function reconcileNodeLinkIntent(
   nodeId: string,
   commandId: string,
-  options?: { confirmAbsentViaRelease?: boolean },
+  options?: { confirmAbsentViaRelease?: boolean; allowReleasedFileOutcomeUnknown?: boolean },
 ): Promise<void> {
   const file = path.join(
     farmslotHome(),
@@ -595,6 +595,10 @@ export async function reconcileNodeLinkIntent(
     throw error;
   }
   if (!intent.sent || intent.receipt?.closeoutConfirmed) return;
+  const isInProcessFileOp =
+    intent.command.operation === 'file.write-files' ||
+    intent.command.operation === 'file.write-range' ||
+    intent.command.operation === 'file.mkdir';
   if (intent.receipt?.state === 'failed' && intent.receipt.error?.code === 'OUTCOME_UNKNOWN') {
     if (intent.observationReleasePending) {
       const node = getNode(nodeId);
@@ -619,6 +623,16 @@ export async function reconcileNodeLinkIntent(
             throw error;
         }
       }
+    }
+    // In-process node-link file writes cannot outlive the daemon that crashed. Once the
+    // restarted node has accepted node.link.release (revoking the grant so the command
+    // cannot re-run), overwrite-safe callers (such as review snapshot fences) can proceed.
+    if (
+      options?.allowReleasedFileOutcomeUnknown === true &&
+      isInProcessFileOp &&
+      !intent.observationReleasePending
+    ) {
+      return;
     }
     throw new NodeLinkFailure('OUTCOME_UNKNOWN', intent.receipt.error.message);
   }
@@ -709,6 +723,13 @@ export async function reconcileNodeLinkIntent(
         !(error instanceof Error && 'code' in error && error.code === 'STALE_AUTHORITY')
       )
         throw error;
+    }
+    if (
+      options?.allowReleasedFileOutcomeUnknown === true &&
+      isInProcessFileOp &&
+      !intent.observationReleasePending
+    ) {
+      return;
     }
     throw new NodeLinkFailure('OUTCOME_UNKNOWN', receipt.error.message);
   }

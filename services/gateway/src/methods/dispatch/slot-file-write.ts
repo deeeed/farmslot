@@ -59,10 +59,18 @@ export async function writeLargeTextFileOnSlot(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   relativePath: string,
   content: string,
+  options?: {
+    nodeRequest?: (
+      method: string,
+      params: unknown,
+      opts?: { timeout?: number; requireSameConnection?: boolean },
+    ) => Promise<unknown>;
+  },
 ): Promise<void> {
   const targetPath = `${vars.remoteRepo}/${relativePath}`;
   const parentDir = path.dirname(targetPath);
-  await slotWriteFiles(vars, parentDir, [
+  const locality = options?.nodeRequest ? { ...vars, nodeRequest: options.nodeRequest } : vars;
+  await slotWriteFiles(locality, parentDir, [
     {
       path: path.basename(targetPath),
       content: Buffer.from(content, 'utf-8').toString('base64'),

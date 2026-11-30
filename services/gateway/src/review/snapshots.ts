@@ -1,4 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+
+import { WebSocket } from 'ws';
 
 import { GIT_DIFF_COMMAND } from '@farmslot/agent-runtime/scripts/git-diff.cjs';
 import {
@@ -29,7 +31,11 @@ import {
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { writeSnapshotFileThroughNodeLink } from '../fleet/node-link-slot-write.js';
-import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from '../fleet/node-rpc.js';
+import {
+  NodeExecUnconfirmedError,
+  NodeTransportUnavailableError,
+  sendNodeRequest,
+} from '../fleet/node-rpc.js';
 import {
   writeLargeTextFileOnSlot,
   writeTextFileOnSlot,
@@ -562,8 +568,6 @@ export async function captureReviewSnapshot(
           nodePid?: number;
           writeKind: 'fs' | 'exec';
           writeId?: string;
-          expectedRelPath: string;
-          expectedSha256: string;
         }
       | undefined;
     const nodeLinkFenceContext = {
@@ -585,38 +589,81 @@ export async function captureReviewSnapshot(
         activeNodeLinkCommandId = undefined;
         return;
       }
-      const legacyNodePid = remoteWrite ? getNode(vars.machine)?.pid : undefined;
-      const expectedSha256 = createHash('sha256').update(content).digest('hex');
       if (large) {
-        activeLegacyWrite = remoteWrite
-          ? {
-              ...(legacyNodePid !== undefined ? { nodePid: legacyNodePid } : {}),
-              writeKind: 'fs',
-              expectedRelPath: relativePath,
-              expectedSha256,
-            }
-          : undefined;
+        if (remoteWrite) {
+          const boundNode = getNode(vars.machine);
+          if (boundNode && boundNode.ws.readyState !== WebSocket.OPEN) {
+            throw new NodeTransportUnavailableError(
+              vars.machine,
+              'disconnected',
+              'Configured node link is offline.',
+              { admitted: false },
+            );
+          }
+          const boundPid = boundNode?.pid;
+          activeLegacyWrite = {
+            ...(boundPid !== undefined ? { nodePid: boundPid } : {}),
+            writeKind: 'fs',
+          };
+          // Persist the legacy write intent BEFORE dispatching so a gateway crash mid-transfer
+          // still fences the slot until the pinned daemon's exit is confirmed.
+          await recordSnapshotWriteFence({
+            slotId: vars.slotId,
+            machine: vars.machine,
+            artifactDir,
+            key: fenceKey,
+            transport: 'legacy-unconfirmed',
+            createdAt: new Date().toISOString(),
+            error: `${relativePath} write in flight`,
+            ...(boundPid !== undefined ? { nodePid: boundPid } : {}),
+            writeKind: 'fs',
+            remoteRepo: vars.remoteRepo,
+          });
+          fenceActive = true;
+          await (boundNode
+            ? writeLargeTextFileOnSlot(vars, relativePath, content, {
+                nodeRequest: (method, params, opts) =>
+                  sendNodeRequest(boundNode, method, params, {
+                    ...opts,
+                    requireSameConnection: true,
+                  }),
+              })
+            : writeLargeTextFileOnSlot(vars, relativePath, content));
+          activeLegacyWrite = undefined;
+          return;
+        }
         await writeLargeTextFileOnSlot(vars, relativePath, content);
-        activeLegacyWrite = undefined;
-      } else {
-        const writeId = remoteWrite ? randomUUID() : undefined;
-        activeLegacyWrite = remoteWrite
-          ? {
-              ...(legacyNodePid !== undefined ? { nodePid: legacyNodePid } : {}),
-              writeKind: 'exec',
-              ...(writeId ? { writeId } : {}),
-              expectedRelPath: relativePath,
-              expectedSha256,
-            }
-          : undefined;
-        await (remoteWrite
-          ? writeTextFileOnSlot(vars, relativePath, content, {
-              noRetry: true,
-              ...(writeId ? { writeId } : {}),
-            })
-          : writeTextFileOnSlot(vars, relativePath, content));
-        activeLegacyWrite = undefined;
+        return;
       }
+      if (remoteWrite) {
+        const writeId = randomUUID();
+        activeLegacyWrite = {
+          writeKind: 'exec',
+          writeId,
+        };
+        // Persist the tagged legacy exec intent BEFORE dispatching so a gateway crash
+        // mid-write still fences the slot until ps confirms the writer exited.
+        await recordSnapshotWriteFence({
+          slotId: vars.slotId,
+          machine: vars.machine,
+          artifactDir,
+          key: fenceKey,
+          transport: 'legacy-unconfirmed',
+          createdAt: new Date().toISOString(),
+          error: `${relativePath} write in flight`,
+          writeKind: 'exec',
+          writeId,
+          remoteRepo: vars.remoteRepo,
+        });
+        fenceActive = true;
+        await writeTextFileOnSlot(vars, relativePath, content, {
+          noRetry: true,
+          writeId,
+        });
+        activeLegacyWrite = undefined;
+        return;
+      }
+      await writeTextFileOnSlot(vars, relativePath, content);
     };
     try {
       if (captured.diffText !== undefined) {
@@ -712,8 +759,6 @@ export async function captureReviewSnapshot(
                 writeKind: activeLegacyWrite.writeKind,
                 ...(activeLegacyWrite.writeId ? { writeId: activeLegacyWrite.writeId } : {}),
                 remoteRepo: vars.remoteRepo,
-                expectedRelPath: activeLegacyWrite.expectedRelPath,
-                expectedSha256: activeLegacyWrite.expectedSha256,
               }
             : {}),
         });
