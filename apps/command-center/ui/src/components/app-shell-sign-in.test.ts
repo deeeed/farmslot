@@ -75,7 +75,7 @@ test('cdp login helper targets the unified .auth-secret input without clicking r
   // Every login path (onboarding, desktop password handoff + browser, desktop token, direct browser)
   // must verify the pinned tab's origin, document identity & gateway URL in a single bound CDP session.
   const verifyCalls = loginFn.match(
-    /await verifyAndSubmitInTab\(tabTarget,\s*GATEWAY_URL,\s*'(?:browser|desktop)'/gu,
+    /await verifyAndSubmitInTab\(\s*tabTarget,\s*GATEWAY_URL,\s*'(?:browser|desktop)'/gu,
   );
   assert.equal(verifyCalls?.length, 5);
   assert.match(cdpSource, /assertCommandCenterOriginMatches/);

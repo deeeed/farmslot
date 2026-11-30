@@ -206,15 +206,11 @@ function resolveBrowserGatewayConnection(): BrowserGatewayConnection {
   const storedAuth = readStoredGatewayAuth();
   const hosted = parseHostedGatewayConnection(location.hash);
   const signedOut = localStorage.getItem(GATEWAY_SIGNED_OUT_STORAGE_KEY) === 'true';
-  // Keep hosted-link credential provenance strictly separate from legacy browser storage:
-  // an explicit hosted token or pairing code must never activate a stored legacy password.
-  const hasHostedCredential = Boolean(hosted.code || hosted.token || hosted.password);
+  // Keep hosted-link credential provenance strictly separate from legacy browser storage,
+  // and never accept person passwords from hosted connect links (prompt on the selected gateway).
+  const hasHostedCredential = Boolean(hosted.code || hosted.token);
   const token = signedOut ? undefined : hasHostedCredential ? hosted.token : storedAuth.token;
-  const password = signedOut
-    ? undefined
-    : hasHostedCredential
-      ? hosted.password
-      : storedAuth.password;
+  const password = signedOut || hasHostedCredential ? undefined : storedAuth.password;
   const storedCandidates = localStorage.getItem(GATEWAY_CANDIDATES_STORAGE_KEY);
   const storedGatewayUrl = localStorage.getItem(GATEWAY_URL_STORAGE_KEY);
   const storedSource = localStorage.getItem(GATEWAY_SOURCE_STORAGE_KEY);
@@ -234,13 +230,7 @@ function resolveBrowserGatewayConnection(): BrowserGatewayConnection {
     storedSource,
     devGatewayPort,
   );
-  if (
-    source === 'implicit' &&
-    devGatewayPort &&
-    !hosted.code &&
-    !hosted.token &&
-    !hosted.password
-  ) {
+  if (source === 'implicit' && devGatewayPort && !hosted.code && !hosted.token) {
     // The pre-LAN dev UI used its own /ws proxy. Keep that saved login at its
     // original endpoint rather than sending its refresh credential to a new URL.
     const previous = resolveGatewayWebSocketUrls(undefined, location);
@@ -254,7 +244,7 @@ function resolveBrowserGatewayConnection(): BrowserGatewayConnection {
     urls,
     source,
     explicit: hasHostedCredential,
-    explicitPassword: Boolean(hosted.password),
+    explicitPassword: false,
     code: hosted.code,
     auth: {
       ...(token ? { token } : {}),

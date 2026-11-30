@@ -1014,12 +1014,42 @@ test('interrupted setup stays bound to the original owner generation and refuses
   assert.equal(after.personPasswords?.length ?? 0, 0);
   assert.equal(loadProfiles().gateways.local, undefined);
 
-  // Also confirm signInLocalCli binds CLI credential issuance to marker.ownerGeneration under lock.
+  // Also confirm bootstrapLocalOwner writes ownerGeneration BEFORE createPrincipal and
+  // signInLocalCli binds CLI credential issuance to marker.ownerGeneration under lock.
   const upSource = readFileSync(new URL('./up.ts', import.meta.url), 'utf8');
+  const writeMarkerIdx = upSource.indexOf('writeSetupMarker(marker);');
+  const createPrincipalIdx = upSource.indexOf('writer.createPrincipal(', writeMarkerIdx);
+  assert.ok(writeMarkerIdx > 0 && createPrincipalIdx > writeMarkerIdx);
+  assert.match(
+    upSource.slice(writeMarkerIdx - 450, writeMarkerIdx),
+    /ownerGeneration\s*[,:]/u,
+    'ownerGeneration must be written to auth-setup.json BEFORE createPrincipal runs',
+  );
   assert.match(
     upSource,
     /writer\.issueCredential\(\s*marker\.principalId,\s*'local-cli',\s*'issued',\s*marker\.ownerGeneration/u,
   );
+
+  // Crash BEFORE createPrincipal (marker recorded ownerGeneration: 0, no principal created yet)
+  // must still resume cleanly and create generation 0.
+  const preCreateHome = mkdtempSync(join(tmpdir(), 'local-owner-pre-create-resume-'));
+  t.after(() => rmSync(preCreateHome, { recursive: true, force: true }));
+  process.env.FARMSLOT_HOME = preCreateHome;
+  writeFileSync(
+    join(preCreateHome, 'auth-setup.json'),
+    JSON.stringify({
+      version: 1,
+      principalId: 'fresh-owner',
+      ownerGeneration: 0,
+      port: 8801,
+      issued: [],
+      skipLocalNode: true,
+    }),
+    { mode: 0o600 },
+  );
+  const createdOnResume = await bootstrapLocalOwner(8801, 'fresh-owner', 'fresh owner password');
+  assert.equal(createdOnResume.credential.personSession?.session.principalId, 'fresh-owner');
+  assert.equal(createdOnResume.credential.personSession?.session.principalGeneration, 0);
 });
 
 test('ensureLocalCredential in --json mode refuses with stderr-TTY message when stderr is non-TTY', async (t) => {

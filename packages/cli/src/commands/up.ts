@@ -514,27 +514,34 @@ export async function bootstrapLocalOwner(
     }
     if (pending && pending.ownerGeneration !== undefined) {
       if (!existing) {
-        throw new Error(
-          `Pending setup owner '${principalId}' (generation ${pending.ownerGeneration}) no longer exists. Inspect credentials and remove auth-setup.json before retrying.`,
+        // A fresh setup records ownerGeneration: 0 BEFORE createPrincipal so a crash after
+        // createPrincipal still rejects retirement/reuse; crashing before createPrincipal leaves
+        // no principal and no retirement history, so generation 0 may proceed to create it.
+        const wasReused = (store.principalIdReuses ?? []).some(
+          (entry) => entry.principalId === principalId,
         );
-      }
-      const currentGeneration = existing.generation ?? 0;
-      if (currentGeneration !== pending.ownerGeneration) {
-        throw new Error(
-          `Pending setup owner '${principalId}' changed generation (${pending.ownerGeneration} -> ${currentGeneration}). Refusing to update a replacement principal.`,
-        );
+        if (pending.ownerGeneration !== 0 || wasReused) {
+          throw new Error(
+            `Pending setup owner '${principalId}' (generation ${pending.ownerGeneration}) no longer exists. Inspect credentials and remove auth-setup.json before retrying.`,
+          );
+        }
+      } else {
+        const currentGeneration = existing.generation ?? 0;
+        if (currentGeneration !== pending.ownerGeneration) {
+          throw new Error(
+            `Pending setup owner '${principalId}' changed generation (${pending.ownerGeneration} -> ${currentGeneration}). Refusing to update a replacement principal.`,
+          );
+        }
       }
     }
-    const existingGeneration = existing ? (existing.generation ?? 0) : undefined;
+    // Bind ownerGeneration BEFORE createPrincipal: a pre-existing owner keeps its generation,
+    // and a brand-new never-retired principal is always created at generation 0.
+    const ownerGeneration = pending?.ownerGeneration ?? (existing ? (existing.generation ?? 0) : 0);
     const marker: LocalSetupMarker = pending
       ? {
           version: 1,
           principalId: pending.principalId,
-          ...(pending.ownerGeneration !== undefined
-            ? { ownerGeneration: pending.ownerGeneration }
-            : existingGeneration !== undefined
-              ? { ownerGeneration: existingGeneration }
-              : {}),
+          ownerGeneration,
           port: pending.port,
           issued: pending.issued,
           ...(skipLocalNode ? { skipLocalNode: true } : {}),
@@ -542,22 +549,18 @@ export async function bootstrapLocalOwner(
       : {
           version: 1,
           principalId,
-          ...(existingGeneration !== undefined ? { ownerGeneration: existingGeneration } : {}),
+          ownerGeneration,
           port,
           issued: [],
           ...(skipLocalNode ? { skipLocalNode: true } : {}),
         };
     writeSetupMarker(marker);
-    let ownerGeneration = marker.ownerGeneration;
     if (!existing) {
-      const created = writer.createPrincipal(
+      writer.createPrincipal(
         { type: 'person', displayName: principalId },
         [{ role: 'admin', scope: { kind: 'global' } }],
         principalId,
       );
-      ownerGeneration = created.generation ?? 0;
-      marker.ownerGeneration = ownerGeneration;
-      writeSetupMarker(marker);
     }
     const passwordRecord = writer.setPersonPassword(principalId, password, ownerGeneration);
     const credential =

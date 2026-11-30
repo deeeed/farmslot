@@ -440,3 +440,72 @@ test('update leaves a stopped or absent gateway service alone', async (t) => {
 test('the UI build target is the Command Center UI workspace', async () => {
   assert.ok((await workspaceNames()).has(UI_BUILD_ARGS[1]));
 });
+
+test('install.sh hands farmslot up /dev/tty when piped from curl | bash', (t) => {
+  const script = readFileSync(path.join(REPO_ROOT, 'install.sh'), 'utf-8');
+  assert.match(
+    script,
+    /if \[ ! -t 0 \] && tty_available; then\s+FARMSLOT_WORKSPACE="\$WORKSPACE" "\$FARMSLOT_BIN" up <\/dev\/tty/,
+  );
+
+  // Run the real step_pair function under a controlling PTY with stdin attached to a pipe
+  // (simulating `curl ... | bash`) and confirm `farmslot up` receives a live TTY on fd 0.
+  const dir = mkdtempSync(path.join(tmpdir(), 'install-piped-tty-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fakeBin = path.join(dir, 'farmslot');
+  const marker = path.join(dir, 'stdin-tty.txt');
+  writeFileSync(
+    fakeBin,
+    `#!/usr/bin/env bash
+if [ "$1" = "up" ]; then
+  if [ -t 0 ]; then printf 'tty\\n' > ${JSON.stringify(marker)}; else printf 'pipe\\n' > ${JSON.stringify(marker)}; fi
+  exit 0
+fi
+exit 0
+`,
+    { mode: 0o755 },
+  );
+  // Extract helper functions without running main().
+  const helperEnd = script.indexOf('\nmain()');
+  assert.ok(helperEnd > 0);
+  const harness = path.join(dir, 'harness.sh');
+  writeFileSync(
+    harness,
+    `${script.slice(0, helperEnd)}
+WORKSPACE=${JSON.stringify(dir)}
+FARMSLOT_BIN=${JSON.stringify(fakeBin)}
+FARMSLOT_PAIR=1
+step_pair
+`,
+    { mode: 0o755 },
+  );
+  execFileSync(
+    'python3',
+    [
+      '-c',
+      `import os, pty, subprocess, sys
+master, slave = pty.openpty()
+def setup():
+    os.setsid()
+    import fcntl, termios
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+    os.dup2(slave, 1)
+    os.dup2(slave, 2)
+p = subprocess.Popen(['bash', '-c', 'printf "" | bash "$1"', '_', sys.argv[1]], stdin=subprocess.DEVNULL, stdout=slave, stderr=slave, preexec_fn=setup, close_fds=True)
+os.close(slave)
+try:
+    while True:
+        try:
+            if not os.read(master, 4096):
+                break
+        except OSError:
+            break
+finally:
+    os.close(master)
+sys.exit(p.wait())`,
+      harness,
+    ],
+    { encoding: 'utf8', timeout: 10_000 },
+  );
+  assert.equal(readFileSync(marker, 'utf-8').trim(), 'tty');
+});

@@ -93,6 +93,33 @@ test('cdp login verifies the Command Center origin before reading or submitting 
       ),
     /does not match expected Command Center origin/,
   );
+
+  // Password mode requires HTTPS or a loopback origin even when expectedUiUrl is configured to HTTP.
+  assert.throws(
+    () =>
+      assertCommandCenterOriginMatches(
+        'http://192.168.1.50:5174/#doctor',
+        'http://192.168.1.50:5174',
+        'wss://gw.example/ws',
+        { requireSecureOrigin: true },
+      ),
+    /Refusing to type a password into insecure non-loopback origin/,
+  );
+  for (const allowedPasswordPage of [
+    'https://cc.example/#doctor',
+    'http://localhost:5174/#doctor',
+    'http://127.0.0.1:5174/#doctor',
+    'http://[::1]:5174/#doctor',
+  ]) {
+    assert.doesNotThrow(() =>
+      assertCommandCenterOriginMatches(
+        allowedPasswordPage,
+        new URL(allowedPasswordPage).origin,
+        'wss://gw.example/ws',
+        { requireSecureOrigin: true },
+      ),
+    );
+  }
 });
 
 test('cdp password login refuses onboarding auto-connect without submission and requires a new device session', () => {
@@ -498,6 +525,69 @@ test('cdp runInVerifiedDocumentSession binds verification, entry, and submit to 
   );
   assert.equal(mutatedCloses, 1);
   assert.deepEqual(mutatedInserted, []);
+
+  // 4. Password mode refuses non-loopback HTTP pages and isSecureContext === false BEFORE typing.
+  const insecureInserted = [];
+  await assert.rejects(
+    () =>
+      runInVerifiedDocumentSession(
+        async () => {
+          throw new Error('must not even open CDP socket for insecure non-loopback HTTP page');
+        },
+        {
+          id: 'tab-insecure',
+          url: 'http://192.168.1.50:5174/#doctor',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9323/devtools/page/2',
+        },
+        {
+          uiUrl: 'http://192.168.1.50:5174',
+          gatewayUrl: 'wss://gw.example/ws',
+          expectedForm: 'browser',
+          requireSecureOrigin: true,
+        },
+        async (session) => {
+          await session.fillControl('.auth-secret', 'never-typed');
+        },
+      ),
+    /Refusing to type a password into insecure non-loopback origin/,
+  );
+  await assert.rejects(
+    () =>
+      runInVerifiedDocumentSession(
+        async () => ({
+          call: async (method, params = {}) => {
+            if (method === 'Page.getFrameTree') {
+              return { frameTree: { frame: { id: 'frame-main', url: tab.url } } };
+            }
+            if (method === 'Runtime.evaluate' && params.expression.includes('hasFarmApp')) {
+              return {
+                result: {
+                  value: {
+                    pageOrigin: 'http://localhost:5174',
+                    isSecureContext: false,
+                    isDesktop: false,
+                    hasFarmApp: true,
+                    hasConnectionForm: false,
+                    sessionId: null,
+                    gatewayUrl: 'ws://127.0.0.1:7777/ws',
+                  },
+                },
+              };
+            }
+            if (method === 'Input.insertText') insecureInserted.push(params.text);
+            return {};
+          },
+          close: () => {},
+        }),
+        tab,
+        { ...expected, requireSecureOrigin: true },
+        async (session) => {
+          await session.fillControl('.auth-secret', 'never-typed');
+        },
+      ),
+    /Refusing to type a password into insecure browser context/,
+  );
+  assert.deepEqual(insecureInserted, []);
 });
 
 test('cdp login parses --username with --password-stdin and --password-file while refusing raw argv passwords', () => {

@@ -826,6 +826,17 @@ export function assertTabGatewayUrlMatches(actualGatewayUrl, expectedGatewayUrl)
   }
 }
 
+function isLoopbackHost(hostname) {
+  const normalized = hostname.replace(/^\[|\]$/gu, '').toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized === '::ffff:127.0.0.1' ||
+    normalized === '::ffff:7f00:1'
+  );
+}
+
 export function assertCommandCenterOriginMatches(
   tabUrl,
   expectedUiUrl,
@@ -844,6 +855,15 @@ export function assertCommandCenterOriginMatches(
   if (actual.protocol !== 'http:' && actual.protocol !== 'https:') {
     throw new Error(
       `Pinned tab origin (${actual.origin}) is not an allowed Command Center origin.`,
+    );
+  }
+  if (
+    options.requireSecureOrigin === true &&
+    actual.protocol !== 'https:' &&
+    !isLoopbackHost(actual.hostname)
+  ) {
+    throw new Error(
+      `Refusing to type a password into insecure non-loopback origin (${actual.origin}). Use HTTPS or a loopback Command Center URL.`,
     );
   }
   const allowedOrigins = new Set();
@@ -943,6 +963,7 @@ export async function runInVerifiedDocumentSession(connectFn, tab, expected, wor
   }
   assertCommandCenterOriginMatches(tab.url, expected.uiUrl, expected.gatewayUrl, {
     expectedDesktopOrigin: expected.desktopOrigin,
+    requireSecureOrigin: expected.requireSecureOrigin === true,
   });
 
   let mainFrameId = null;
@@ -989,6 +1010,7 @@ export async function runInVerifiedDocumentSession(connectFn, tab, expected, wor
       const liveFrameUrl = frameTree?.frameTree?.frame?.url ?? tab.url;
       assertCommandCenterOriginMatches(liveFrameUrl, expected.uiUrl, expected.gatewayUrl, {
         expectedDesktopOrigin: expected.desktopOrigin,
+        requireSecureOrigin: expected.requireSecureOrigin === true,
       });
       const verifiedOrigin = new URL(liveFrameUrl).origin;
       const docToken = randomBytes(16).toString('hex');
@@ -1019,6 +1041,7 @@ export async function runInVerifiedDocumentSession(connectFn, tab, expected, wor
         });
         return {
           pageOrigin: location.origin,
+          isSecureContext: window.isSecureContext !== false,
           isDesktop: Boolean(window.farmslotDesktop),
           hasFarmApp: Boolean(app),
           hasConnectionForm: Boolean(document.querySelector('#connection-form')),
@@ -1030,6 +1053,11 @@ export async function runInVerifiedDocumentSession(connectFn, tab, expected, wor
       if (!info || info.pageOrigin !== verifiedOrigin) {
         throw new Error(
           `Pinned tab page origin (${info?.pageOrigin ?? 'unknown'}) changed from target origin (${verifiedOrigin}).`,
+        );
+      }
+      if (expected.requireSecureOrigin === true && info.isSecureContext === false) {
+        throw new Error(
+          `Refusing to type a password into insecure browser context (${verifiedOrigin}).`,
         );
       }
       if (expected.expectedForm === 'desktop') {
@@ -1190,7 +1218,13 @@ export async function runInVerifiedDocumentSession(connectFn, tab, expected, wor
   );
 }
 
-async function verifyAndSubmitInTab(tabTarget, expectedGatewayUrl, expectedForm, work) {
+async function verifyAndSubmitInTab(
+  tabTarget,
+  expectedGatewayUrl,
+  expectedForm,
+  work,
+  options = {},
+) {
   const tab = await findTab(tabTarget);
   if (!tab?.url) {
     throw new Error(`Pinned CDP tab ${tabTarget} is no longer available.`);
@@ -1203,6 +1237,7 @@ async function verifyAndSubmitInTab(tabTarget, expectedGatewayUrl, expectedForm,
       gatewayUrl: expectedGatewayUrl,
       desktopOrigin: process.env.FARMSLOT_DESKTOP_ORIGIN,
       expectedForm,
+      requireSecureOrigin: options.requireSecureOrigin === true,
     },
     work,
   );
@@ -1237,8 +1272,10 @@ async function loginInTab(hash, username, credential) {
   // to another open Command Center tab sharing the same #doctor hash.
   const initialTab = await findTab(hash);
   if (!initialTab) die(`no tab matching "${hash}" on :${CDP_PORT}`, 2);
+  const requireSecureOrigin = mode === 'password';
   assertCommandCenterOriginMatches(initialTab.url, UI_URL, GATEWAY_URL, {
     expectedDesktopOrigin: process.env.FARMSLOT_DESKTOP_ORIGIN,
+    requireSecureOrigin,
   });
   const tabTarget = `@${initialTab.id}`;
   const formInfo = await evalInTab(
@@ -1272,16 +1309,28 @@ async function loginInTab(hash, username, credential) {
       return state ?? false;
     });
     assertPostOnboardingSignInState(postOnboarding, mode);
-    await verifyAndSubmitInTab(tabTarget, GATEWAY_URL, 'browser', async (session) => {
-      beforeSessionId = session.info.sessionId;
-      await submitUnifiedSignInFormInSession(session, secret, username);
-    });
+    await verifyAndSubmitInTab(
+      tabTarget,
+      GATEWAY_URL,
+      'browser',
+      async (session) => {
+        beforeSessionId = session.info.sessionId;
+        await submitUnifiedSignInFormInSession(session, secret, username);
+      },
+      { requireSecureOrigin },
+    );
   } else if (form === 'desktop') {
     if (mode === 'password') {
-      await verifyAndSubmitInTab(tabTarget, GATEWAY_URL, 'desktop', async (session) => {
-        await session.fillControl('#auth-mode', 'none', true);
-        await session.clickControl('#connection-form button[type=submit]');
-      });
+      await verifyAndSubmitInTab(
+        tabTarget,
+        GATEWAY_URL,
+        'desktop',
+        async (session) => {
+          await session.fillControl('#auth-mode', 'none', true);
+          await session.clickControl('#connection-form button[type=submit]');
+        },
+        { requireSecureOrigin },
+      );
       const desktopSignInReady = await waitAcrossNavigation(async () => {
         const ready = await evalInTab(
           tabTarget,
@@ -1293,10 +1342,16 @@ async function loginInTab(hash, username, credential) {
       if (!desktopSignInReady) {
         die('Timed out waiting for Command Center sign-in form after desktop handoff', 2);
       }
-      await verifyAndSubmitInTab(tabTarget, GATEWAY_URL, 'browser', async (session) => {
-        beforeSessionId = session.info.sessionId;
-        await submitUnifiedSignInFormInSession(session, secret, username);
-      });
+      await verifyAndSubmitInTab(
+        tabTarget,
+        GATEWAY_URL,
+        'browser',
+        async (session) => {
+          beforeSessionId = session.info.sessionId;
+          await submitUnifiedSignInFormInSession(session, secret, username);
+        },
+        { requireSecureOrigin },
+      );
     } else {
       await verifyAndSubmitInTab(tabTarget, GATEWAY_URL, 'desktop', async (session) => {
         await session.fillControl('#auth-mode', 'token', true);
@@ -1305,10 +1360,16 @@ async function loginInTab(hash, username, credential) {
       });
     }
   } else {
-    await verifyAndSubmitInTab(tabTarget, GATEWAY_URL, 'browser', async (session) => {
-      beforeSessionId = session.info.sessionId;
-      await submitUnifiedSignInFormInSession(session, secret, username);
-    });
+    await verifyAndSubmitInTab(
+      tabTarget,
+      GATEWAY_URL,
+      'browser',
+      async (session) => {
+        beforeSessionId = session.info.sessionId;
+        await submitUnifiedSignInFormInSession(session, secret, username);
+      },
+      { requireSecureOrigin },
+    );
   }
   const afterState = await waitAcrossNavigation(
     () =>

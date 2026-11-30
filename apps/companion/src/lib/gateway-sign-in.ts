@@ -151,12 +151,22 @@ export function assertAndroidPasswordSignInSupported(runtime: CompanionNativeRun
 
 export interface CompanionReactNativeRuntimeModule {
   Platform?: { OS?: string };
-  NativeModules?: {
-    FarmslotWebSocketSecurity?: {
-      redirectsDisabled?: boolean;
-      getConstants?: () => { redirectsDisabled?: boolean };
-    };
-  };
+  NativeModules?: unknown;
+}
+
+function readNativeWebSocketRedirectsDisabled(nativeModules: unknown): boolean {
+  if (typeof nativeModules !== 'object' || nativeModules === null) return false;
+  const securityModule: unknown = Reflect.get(nativeModules, 'FarmslotWebSocketSecurity');
+  if (typeof securityModule !== 'object' || securityModule === null) return false;
+  if (Reflect.get(securityModule, 'redirectsDisabled') === true) return true;
+  const getConstants: unknown = Reflect.get(securityModule, 'getConstants');
+  if (typeof getConstants !== 'function') return false;
+  const constants: unknown = getConstants.call(securityModule);
+  return (
+    typeof constants === 'object' &&
+    constants !== null &&
+    Reflect.get(constants, 'redirectsDisabled') === true
+  );
 }
 
 /**
@@ -165,8 +175,10 @@ export interface CompanionReactNativeRuntimeModule {
  * `NativeModules.FarmslotWebSocketSecurity` / `getConstants()` throws.
  */
 export async function resolveCompanionNativeRuntime(
-  loadReactNative: () => Promise<CompanionReactNativeRuntimeModule> = async () =>
-    reactNative as unknown as CompanionReactNativeRuntimeModule,
+  loadReactNative: () => Promise<CompanionReactNativeRuntimeModule> = async () => ({
+    Platform: reactNative.Platform,
+    NativeModules: reactNative.NativeModules,
+  }),
 ): Promise<CompanionNativeRuntime> {
   let rn: CompanionReactNativeRuntimeModule;
   try {
@@ -178,11 +190,10 @@ export async function resolveCompanionNativeRuntime(
   if (!platformOs) return { platformOs: 'unknown', nativeWebSocketRedirectsDisabled: false };
   if (platformOs !== 'android') return { platformOs };
   try {
-    const securityModule = rn.NativeModules?.FarmslotWebSocketSecurity;
-    const nativeWebSocketRedirectsDisabled =
-      securityModule?.redirectsDisabled === true ||
-      securityModule?.getConstants?.()?.redirectsDisabled === true;
-    return { platformOs: 'android', nativeWebSocketRedirectsDisabled };
+    return {
+      platformOs: 'android',
+      nativeWebSocketRedirectsDisabled: readNativeWebSocketRedirectsDisabled(rn.NativeModules),
+    };
   } catch {
     return { platformOs: 'android', nativeWebSocketRedirectsDisabled: false };
   }

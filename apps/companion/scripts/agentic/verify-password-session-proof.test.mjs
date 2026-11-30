@@ -12,7 +12,9 @@ import {
   containsDecodedSecret,
   inspectCompanionStorageForPassword,
   readPasswordFixture,
+  readRequiredBaselineState,
   resolveFixturePathFromInvocation,
+  resolveProofStatePath,
   waitForPasswordSessionSnapshot,
 } from './verify-password-session-proof.mjs';
 
@@ -203,6 +205,25 @@ test('password fixture reader supports plain text and JSON fixtures while reject
   const resolvedPath = resolveFixturePathFromInvocation(artifactsDir);
   assert.equal(resolvedPath, spacedFixture);
   assert.deepEqual(readPasswordFixture(resolvedPath), { password: 'space path password' });
+
+  // Attempt-private proof state path resolves inside RECIPE_ARTIFACTS_DIR and capture refuses a missing baseline.
+  const attemptState = resolveProofStatePath(undefined, artifactsDir);
+  assert.equal(attemptState, join(artifactsDir, 'password-session-proof.json'));
+  assert.throws(
+    () => readRequiredBaselineState(attemptState),
+    /Missing baseline proof state.*Run the baseline step/,
+  );
+  writeFileSync(
+    attemptState,
+    JSON.stringify({ initialized: true, priorSessionId: '9'.repeat(32), priorSessionIds: [] }),
+    'utf8',
+  );
+  assert.deepEqual(readRequiredBaselineState(attemptState), {
+    initialized: true,
+    priorSessionId: '9'.repeat(32),
+    priorSessionIds: ['9'.repeat(32)],
+    priorGatewayUrl: null,
+  });
 });
 
 test('relaunch verification polls until the app reconnects and fails cleanly on timeout', async () => {
@@ -291,6 +312,18 @@ test('password-sign-in recipe uses only non-secret fixture reference params and 
     recipe.workflow.nodes['reconnected-after-relaunch'].cmd,
     /--fixture-from-invocation/,
   );
+  assert.match(recipe.workflow.nodes['record-prior-session'].cmd, /--state-in-artifacts/);
+  assert.match(recipe.workflow.nodes['capture-session-identity'].cmd, /--state-in-artifacts/);
+  assert.match(recipe.workflow.nodes['reconnected-after-relaunch'].cmd, /--state-in-artifacts/);
+  for (const [nodeId, node] of Object.entries(recipe.workflow.nodes)) {
+    if (node.action === 'command') {
+      assert.equal(
+        String(node.cmd).includes('temp/password-sign-in-proof.json'),
+        false,
+        `Node '${nodeId}' must not share proof state under temp/`,
+      );
+    }
+  }
 
   const probeSource = readFileSync(
     new URL('./probes/password-session-identity.js', import.meta.url),

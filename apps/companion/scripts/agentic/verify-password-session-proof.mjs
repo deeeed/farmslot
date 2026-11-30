@@ -90,6 +90,31 @@ export function inspectCompanionStorageForPassword(
   return { passwordPersisted, storageRedactionVerified };
 }
 
+export function resolveProofStatePath(
+  explicitStatePath,
+  artifactsDir = process.env.RECIPE_ARTIFACTS_DIR ?? process.env.FARMSLOT_RECIPE_ARTIFACTS_DIR,
+) {
+  if (typeof explicitStatePath === 'string' && explicitStatePath.trim()) {
+    return resolve(explicitStatePath);
+  }
+  if (!artifactsDir) {
+    throw new Error(
+      'Cannot resolve attempt-private proof state path: pass --state <file> or set RECIPE_ARTIFACTS_DIR.',
+    );
+  }
+  return resolve(artifactsDir, 'password-session-proof.json');
+}
+
+export function readRequiredBaselineState(statePath) {
+  if (!existsSync(statePath)) {
+    throw new Error(
+      `Missing baseline proof state ${statePath}. Run the baseline step in this recipe attempt before capture.`,
+    );
+  }
+  const parsed = JSON.parse(readFileSync(statePath, 'utf8'));
+  return assertPasswordSessionBaselineReady(parsed);
+}
+
 export function resolveFixturePathFromInvocation(
   artifactsDir = process.env.RECIPE_ARTIFACTS_DIR ?? process.env.FARMSLOT_RECIPE_ARTIFACTS_DIR,
 ) {
@@ -355,6 +380,7 @@ function parseCliArgs(argv) {
   const mode = argv[0];
   let port;
   let statePath;
+  let stateInArtifacts = false;
   let principal;
   let fixturePath;
   let fixtureFromInvocation = false;
@@ -363,6 +389,7 @@ function parseCliArgs(argv) {
   for (let i = 1; i < argv.length; i += 1) {
     if (argv[i] === '--port') port = Number(argv[++i]);
     else if (argv[i] === '--state') statePath = argv[++i];
+    else if (argv[i] === '--state-in-artifacts') stateInArtifacts = true;
     else if (argv[i] === '--principal') principal = argv[++i];
     else if (argv[i] === '--fixture') fixturePath = argv[++i];
     else if (argv[i] === '--fixture-from-invocation') fixtureFromInvocation = true;
@@ -371,6 +398,9 @@ function parseCliArgs(argv) {
   }
   if (fixtureFromInvocation && !fixturePath) {
     fixturePath = resolveFixturePathFromInvocation();
+  }
+  if (stateInArtifacts && !statePath) {
+    statePath = resolveProofStatePath(undefined);
   }
   if (mode === 'baseline' && statePath) {
     return { mode, statePath, timeoutMs };
@@ -382,7 +412,7 @@ function parseCliArgs(argv) {
     return { mode, port, statePath, principal, fixturePath, timeoutMs };
   }
   throw new Error(
-    'Usage: node scripts/agentic/verify-password-session-proof.mjs <baseline|fill-secret|capture|verify> [--port <port>] [--fixture <file> | --fixture-from-invocation] [--state <file>] [--principal <id>] [--timeout-ms <ms>]',
+    'Usage: node scripts/agentic/verify-password-session-proof.mjs <baseline|fill-secret|capture|verify> [--port <port>] [--fixture <file> | --fixture-from-invocation] [--state <file> | --state-in-artifacts] [--principal <id>] [--timeout-ms <ms>]',
   );
 }
 
@@ -412,18 +442,9 @@ if (isMain) {
     const expectedPrincipal = args.principal ?? fixture?.principalId;
     const expectedPassword = fixture?.password;
     if (args.mode === 'capture') {
-      const prior = existsSync(args.statePath)
-        ? JSON.parse(readFileSync(args.statePath, 'utf8'))
-        : null;
-      const priorIds = new Set();
-      if (typeof prior?.priorSessionId === 'string' && prior.priorSessionId) {
-        priorIds.add(prior.priorSessionId);
-      }
-      if (Array.isArray(prior?.priorSessionIds)) {
-        for (const id of prior.priorSessionIds) {
-          if (typeof id === 'string' && id) priorIds.add(id);
-        }
-      }
+      const prior = readRequiredBaselineState(args.statePath);
+      const priorIds = new Set(prior.priorSessionIds);
+      if (prior.priorSessionId) priorIds.add(prior.priorSessionId);
       const captured = await waitForPasswordSessionSnapshot(
         () => readProbeSnapshot('password-session-identity.js', expectedPassword),
         (live) =>

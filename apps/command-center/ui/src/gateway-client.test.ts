@@ -2127,3 +2127,51 @@ test('explicit password sign-in does not silently restore a fallback candidate s
     'explicit password bound to primaryUrl must never be sent to fallbackUrl',
   );
 });
+
+test('hosted connect links ignore password fields and never send link passwords to any gateway', async (t) => {
+  const fake = installFakeGateway(t);
+  const { parseHostedGatewayConnection } = await import('./gateway-url.js');
+  const payload = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      password: 'leaked-link-password',
+      gateways: [{ url: 'wss://hosted.example/ws', label: 'Hosted' }],
+    }),
+    'utf8',
+  ).toString('base64url');
+  const hash = `#doctor?connect=${payload}`;
+
+  assert.equal(parseHostedGatewayConnection(hash).password, undefined);
+  globalThis.location.hash = hash;
+  fake.holdAuth = true;
+
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient();
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+  const authRequired = new Promise<void>((resolve) =>
+    client.onConnectionChange((state) => {
+      if (state === 'auth_required') resolve();
+    }),
+  );
+  client.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const authReq = fake.requests.find((frame) => frame.method === 'auth.connect');
+  assert.ok(authReq, 'should attempt unauthenticated auth.connect rather than password exchange');
+  fake.sockets.at(-1)!.failure(authReq.id, {
+    code: 'AUTH_FAILED',
+    message: 'Gateway authentication failed: token_missing.',
+  });
+  await authRequired;
+
+  assert.equal(
+    fake.requests.some((frame) => frame.method === 'auth.session.exchange'),
+    false,
+    'hosted link password must never trigger auth.session.exchange',
+  );
+  for (const req of fake.requests) {
+    assert.equal((req.params as { password?: string } | undefined)?.password, undefined);
+  }
+});
