@@ -23,6 +23,8 @@ import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import { resolveRunsDir } from '@farmslot/run-bundle';
 import { ORCHESTRATOR_TASK_DIR } from '@farmslot/slot-config';
 
+import { GatewayService, type ServiceHost, systemServiceHost } from '../gateway-service.js';
+
 import { readPool } from './pool-config.js';
 import { type Workspace, type WorkspaceState } from './workspace.js';
 
@@ -312,6 +314,41 @@ function pidBelongsToWorkspace(pid: number, workspaceRoot: string): boolean {
   return command ? commandMatchesWorkspace(command, workspaceRoot) : false;
 }
 
+/** Unload and remove the gateway LaunchAgents whose installed checkout lies in `workspaceRoot`. */
+async function unloadWorkspaceGatewayServices(
+  workspaceRoot: string,
+  homeDir: string,
+  homeDisposition: UninstallPlan['home'],
+  host: ServiceHost,
+  hooks: UninstallHooks,
+): Promise<void> {
+  if (host.platform !== 'darwin') return;
+  const canonicalHome = canonicalPath(homeDir);
+  const owned: GatewayService[] = [];
+  for (const instance of ['prod', 'dev'] as const) {
+    const service = new GatewayService(host, instance, homeDir);
+    const installed = service.definition();
+    if (!installed) continue;
+    if (isInsideDir(installed.root, workspaceRoot)) {
+      owned.push(service);
+      continue;
+    }
+    if (
+      homeDisposition !== 'keep' &&
+      (canonicalPath(installed.home) === canonicalHome || isInsideDir(installed.home, homeDir))
+    ) {
+      throw new Error(
+        `refusing to ${homeDisposition} ${homeDir}: ${service.label} from ${installed.root} still uses ${installed.home}; uninstall or reconfigure that service first`,
+      );
+    }
+  }
+  for (const service of owned) {
+    if (await service.uninstallIf((current) => isInsideDir(current.root, workspaceRoot))) {
+      hooks.step(`unloaded ${service.label}`);
+    }
+  }
+}
+
 /** Stop a farmslot service (gateway/node) recorded in `pidFile` before its files are removed.
  *  Otherwise a live gateway keeps writing state (e.g. .monitor_state.json) into the tree being
  *  deleted → ENOTEMPTY. The `up` command starts these detached (process-group leaders), so a
@@ -490,6 +527,7 @@ async function sweepWorkspaceProcesses(
 export async function executeUninstallPlan(
   plan: UninstallPlan,
   hooks: UninstallHooks,
+  serviceHost: ServiceHost = systemServiceHost(),
 ): Promise<UninstallResult> {
   const leftovers: UninstallResult['leftovers'] = [];
   const stranded: UninstallResult['stranded'] = [];
@@ -537,6 +575,25 @@ export async function executeUninstallPlan(
       hooks.step(`${label} teardown warning: ${errMessage(err)}`);
     }
   };
+
+  // 0. A gateway LaunchAgent (`farmslot gateway install`) is KeepAlive: launchd would respawn it
+  //    while its files are removed and keep it registered against deleted paths. Unload each
+  //    one whose installed checkout is in this workspace, before the pidfile stops and sweep.
+  //    One that cannot be unloaded holds the whole workspace: nothing is moved or removed.
+  try {
+    await unloadWorkspaceGatewayServices(
+      plan.workspaceRoot,
+      plan.homeDir,
+      plan.home,
+      serviceHost,
+      hooks,
+    );
+  } catch (err) {
+    const error = `its gateway service could not be unloaded: ${errMessage(err)}`;
+    hooks.step(`${error}; nothing was removed`);
+    for (const path of [plan.workspaceRoot, plan.homeDir]) leftovers.push({ path, error });
+    return { leftovers, stranded, historyHeldAt: null };
+  }
 
   // 0. Stop running services first. Their pidfiles live in homeDir (removed in step 2), and a
   //    live gateway/node keeps writing into the workspace being deleted → ENOTEMPTY. Must run

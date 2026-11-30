@@ -94,6 +94,8 @@ function grantValue(value: unknown): NodeLinkGrant {
 export class NodeLinkExecutor {
   readonly commands: NodeLinkCommands;
   private readonly grants = new Map<string, NodeLinkGrant>();
+  private readonly grantRevisions = new Map<string, number>();
+  private nextGrantRevision = 0;
   private readonly resourceOwners = new Map<
     string,
     { lease: NodeLinkGrant['authority']['lease']; executor: NodeLinkPrincipal }
@@ -130,6 +132,17 @@ export class NodeLinkExecutor {
     });
   }
 
+  grantCount(): number {
+    this.pruneGrants();
+    return this.grants.size;
+  }
+
+  grantRevisionFor(command: NodeLinkCommand): number | undefined {
+    return this.grantRevisions.get(
+      this.grantKey(command.target.resourceId, command.authority.grantId),
+    );
+  }
+
   bind(value: unknown): { granted: true } {
     this.assertCurrent();
     this.pruneGrants();
@@ -164,13 +177,15 @@ export class NodeLinkExecutor {
     const previous = this.resourceOwners.get(grant.target.resourceId);
     if (previous && !equal(previous, owner)) {
       for (const [key, existing] of this.grants)
-        if (existing.target.resourceId === grant.target.resourceId) this.grants.delete(key);
+        if (existing.target.resourceId === grant.target.resourceId) {
+          this.grants.delete(key);
+          this.grantRevisions.delete(key);
+        }
     }
     this.resourceOwners.set(grant.target.resourceId, structuredClone(owner));
-    this.grants.set(
-      this.grantKey(grant.target.resourceId, grant.authority.grantId),
-      structuredClone(grant),
-    );
+    const key = this.grantKey(grant.target.resourceId, grant.authority.grantId);
+    this.grants.set(key, structuredClone(grant));
+    this.grantRevisions.set(key, ++this.nextGrantRevision);
     return { granted: true };
   }
 
@@ -178,13 +193,15 @@ export class NodeLinkExecutor {
   async retire(): Promise<void> {
     this.closed = true;
     this.grants.clear();
+    this.grantRevisions.clear();
     this.resourceOwners.clear();
     await this.commands.retire();
   }
 
-  release(command: NodeLinkCommand): void {
+  release(command: NodeLinkCommand, expectedRevision?: number): void {
     this.authorizeCloseout(command);
     const key = this.grantKey(command.target.resourceId, command.authority.grantId);
+    if (expectedRevision !== undefined && this.grantRevisions.get(key) !== expectedRevision) return;
     const grant = this.grants.get(key);
     if (
       grant &&
@@ -192,6 +209,7 @@ export class NodeLinkExecutor {
     )
       throw new NodeLinkFailure('STALE_AUTHORITY', 'Release cannot change another grant.');
     this.grants.delete(key);
+    this.grantRevisions.delete(key);
     this.dropUnusedOwner(command.target.resourceId);
   }
 
@@ -204,6 +222,7 @@ export class NodeLinkExecutor {
     for (const [key, grant] of this.grants) {
       if (grant.expiresAt > Date.now()) continue;
       this.grants.delete(key);
+      this.grantRevisions.delete(key);
       this.dropUnusedOwner(grant.target.resourceId);
     }
   }

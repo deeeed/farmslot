@@ -18,6 +18,8 @@ import test from 'node:test';
 
 import { WebSocket } from 'ws';
 
+import { NODE_LINK_LIMITS } from '@farmslot/protocol';
+
 import { getNode, registerNode, unregisterByWs } from '../fleet/machine-registry.js';
 import {
   failRequestsBoundTo,
@@ -40,6 +42,7 @@ import {
   slotReadFileBuffer,
   slotReadFileIfExists,
   slotRenameFile,
+  slotWriteFile,
   slotWriteFileBuffer,
   slotWriteFiles,
 } from './slot-io.js';
@@ -1412,4 +1415,107 @@ test('an optional remote read is absent exactly when the existence check would b
     true,
   );
   await assert.rejects(slotReadFileIfExists(down, '/t/f.json'), NodeTransportUnavailableError);
+});
+
+test('slotWriteFiles splits oversized batches and chunks oversized single files under the 1 MiB node-link WS frame cap', async () => {
+  const frames: Array<{ method: string; params: Record<string, unknown>; bytes: number }> = [];
+  const ctx = {
+    host: 'remote.invalid',
+    machine: 'ws-frame-cap-fixture',
+    sshTarget: '',
+    nodeRequest: async (method: string, input: unknown) => {
+      const params = input as Record<string, unknown>;
+      const wire = JSON.stringify({ type: 'req', id: 'gw-9999-1700000000000', method, params });
+      const bytes = Buffer.byteLength(wire);
+      assert.ok(
+        bytes <= NODE_LINK_LIMITS.frameBytes,
+        `${method} wire frame (${bytes} B) exceeded NODE_LINK_LIMITS.frameBytes (${NODE_LINK_LIMITS.frameBytes} B)`,
+      );
+      frames.push({ method, params, bytes });
+      if (method === 'fs.writeChunk') {
+        const content = String(params.content ?? '');
+        return { ok: true, bytesWritten: Buffer.from(content, 'base64').byteLength };
+      }
+      return { ok: true };
+    },
+  };
+
+  // Case 1: multiple medium files whose combined base64 JSON exceeds 1 MiB
+  const chunkContent = Buffer.alloc(300 * 1024, 0x61).toString('base64');
+  await slotWriteFiles(ctx, '/remote/support/.incoming/abc', [
+    { path: 'a.txt', content: chunkContent, mode: 0o644 },
+    { path: 'b.txt', content: chunkContent, mode: 0o644 },
+    { path: 'c.txt', content: chunkContent, mode: 0o644 },
+  ]);
+  const batchCalls = frames.filter((f) => f.method === 'fs.writeFiles');
+  assert.ok(batchCalls.length >= 2, 'multi-file payload > 1 MiB must split across fs.writeFiles');
+  assert.deepEqual(
+    batchCalls.flatMap((f) => (f.params.files as Array<{ path: string }>).map((e) => e.path)),
+    ['a.txt', 'b.txt', 'c.txt'],
+  );
+
+  // Case 2: a single file whose base64 exceeds 1 MiB falls back to mkdir + chunked fs.writeChunk
+  frames.length = 0;
+  const bigRaw = Buffer.alloc(850 * 1024, 0x62);
+  await slotWriteFiles(ctx, '/remote/support/.incoming/abc', [
+    { path: 'nested/dir/huge.bin', content: bigRaw.toString('base64'), mode: 0o755 },
+  ]);
+  assert.equal(
+    frames.some((f) => f.method === 'fs.writeFiles'),
+    false,
+    'single >1 MiB file must not use unchunked fs.writeFiles',
+  );
+  assert.equal(frames[0]?.method, 'fs.mkdir');
+  const writeChunks = frames.filter((f) => f.method === 'fs.writeChunk');
+  assert.ok(writeChunks.length >= 2, '850 KiB file must stream in multiple <=512 KiB chunks');
+  assert.equal(writeChunks[0]?.params.mode, 0o755);
+  const reassembled = Buffer.concat(
+    writeChunks.map((f) => Buffer.from(String(f.params.content), 'base64')),
+  );
+  assert.ok(reassembled.equals(bigRaw), 'chunked chunks reassemble to exact original bytes');
+
+  // Case 3: escaping path is rejected before any fallback chunk write
+  await assert.rejects(
+    slotWriteFiles(ctx, '/remote/support/.incoming/abc', [
+      { path: '../escape.bin', content: bigRaw.toString('base64') },
+    ]),
+    /escapes baseDir/,
+  );
+});
+
+test('slotWriteFile delegates oversized UTF-8 payloads to chunked fs.writeChunk under 1 MiB per frame', async () => {
+  const frames: Array<{ method: string; params: Record<string, unknown>; bytes: number }> = [];
+  const ctx = {
+    host: 'remote.invalid',
+    machine: 'ws-write-file-cap',
+    sshTarget: '',
+    nodeRequest: async (method: string, input: unknown) => {
+      const params = input as Record<string, unknown>;
+      const wire = JSON.stringify({ type: 'req', id: 'gw-9999-1700000000000', method, params });
+      const bytes = Buffer.byteLength(wire);
+      assert.ok(
+        bytes <= NODE_LINK_LIMITS.frameBytes,
+        `${method} wire frame (${bytes} B) exceeded NODE_LINK_LIMITS.frameBytes (${NODE_LINK_LIMITS.frameBytes} B)`,
+      );
+      frames.push({ method, params, bytes });
+      if (method === 'fs.writeChunk') {
+        const content = String(params.content ?? '');
+        return { ok: true, bytesWritten: Buffer.from(content, 'base64').byteLength };
+      }
+      return { ok: true };
+    },
+  };
+  const largeText = 'x'.repeat(NODE_LINK_LIMITS.frameBytes + 64 * 1024);
+  await slotWriteFile(ctx, '/remote/task/large.md', largeText);
+  assert.equal(
+    frames.some((f) => f.method === 'fs.write'),
+    false,
+    'oversized slotWriteFile must not send a >1 MiB fs.write frame',
+  );
+  const chunks = frames.filter((f) => f.method === 'fs.writeChunk');
+  assert.ok(chunks.length >= 3);
+  const reassembled = Buffer.concat(
+    chunks.map((f) => Buffer.from(String(f.params.content), 'base64')),
+  ).toString('utf8');
+  assert.equal(reassembled, largeText);
 });

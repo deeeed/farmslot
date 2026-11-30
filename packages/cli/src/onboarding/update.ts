@@ -1,10 +1,25 @@
 // onboarding/update.ts — engine for `farmslot update`.
 //
 // Hard-updates the workspace farmslot clone (it is a tool, not a workspace),
-// reinstalls dependencies, applies pool schema migrations, and re-syncs
-// registered packs whose content hash changed. Ends with doctor (command side).
+// reinstalls dependencies, applies pool schema migrations, re-syncs registered
+// packs whose content hash changed, then rebuilds the compiled gateway/node and
+// the Command Center UI and restarts a running gateway service so the prod
+// runtime never serves stale code. Ends with doctor (command side).
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { hostname } from 'node:os';
+import { join, resolve } from 'node:path';
+
+import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
+
+import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
+import {
+  type GatewayInstance,
+  GatewayService,
+  plistString,
+  type ServiceHost,
+  systemServiceHost,
+} from '../gateway-service.js';
 
 import {
   AddError,
@@ -40,6 +55,16 @@ export const CLI_DEPENDENCY_BUILD_ARGS = [
   'run',
   'build',
 ] as const;
+
+// The compiled ("prod") runtime: built atomically (scripts/build-dist-atomic.mjs) so a gateway
+// running from dist/ never sees it missing mid-build, with every workspace package they import.
+export const PROD_RUNTIME_PACKAGES = ['@farmslot/gateway', '@farmslot/node'] as const;
+// The Command Center the gateway serves on its own port (apps/command-center/ui/dist).
+export const UI_BUILD_ARGS = ['workspace', '@farmslot/command-center-ui', 'build'] as const;
+/** A node LaunchAgent deploy-node.sh installs: the legacy labels and Layout 2's com.farmslot.node.<identity>. */
+const NODE_SERVICE_PLIST = /^com\.farmslot\.node(\.[A-Za-z0-9_-]+)?\.plist$/;
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const GATEWAY_INSTANCES: GatewayInstance[] = ['prod', 'dev'];
 
 export interface UpdateProgress {
   step: (label: string, detail?: string) => void;
@@ -79,16 +104,192 @@ function sh(
   }
 }
 
-export interface UpdateResult {
+export interface ProdRuntimeResult {
+  /** Service labels restarted (gateway) or redeployed (node) onto the rebuilt code. */
+  restarted: string[];
+  /** Services of this checkout left running the previous code, each with why and how to apply. */
+  pending: string[];
+}
+
+function capture(cmd: string, args: string[], cwd: string, env: Record<string, string>): string {
+  const result = spawnSync(cmd, args, { cwd, env: { ...process.env, ...env }, encoding: 'utf8' });
+  if (result.error) throw new AddError(`${cmd} failed to start: ${result.error.message}`);
+  if (result.status !== 0)
+    throw new AddError(
+      `${cmd} ${args.join(' ')} exited ${result.status} (cwd ${cwd}): ${result.stderr.trim()}`,
+    );
+  return result.stdout;
+}
+
+export interface UpdateResult extends ProdRuntimeResult {
   branch: string;
   commit: string;
   migrationsApplied: string[];
   packsSynced: string[];
 }
 
+export interface ProdRuntimeDeps {
+  run: (cmd: string, args: string[], cwd: string, env?: Record<string, string>) => void;
+  /** Run a command and return its stdout (deploy-node.sh --dry-run). */
+  capture: (cmd: string, args: string[], cwd: string, env?: Record<string, string>) => string;
+  host: ServiceHost;
+  home: string;
+  /** This machine's name, as deploy-node.sh takes it for a local deploy (`hostname -s`). */
+  machine: string;
+}
+
+const samePath = (a: string, b: string): boolean => {
+  const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
+  return real(a) === real(b);
+};
+
+/**
+ * Build the CLI's workspace dependencies. Uses `scripts/build-dist-atomic.mjs` when the updated
+ * clone ships it so shared `dist/` outputs stay live for a running compiled gateway; falls back
+ * to `yarn workspaces foreach` on older checkouts.
+ */
+function buildCliDependencies(clone: string, stdio: 'inherit' | [number, number, number]): void {
+  const atomicBuilder = join(clone, 'scripts', 'build-dist-atomic.mjs');
+  const cliManifestPath = join(clone, 'packages', 'cli', 'package.json');
+  if (existsSync(atomicBuilder) && existsSync(cliManifestPath)) {
+    const cliManifest = JSON.parse(readFileSync(cliManifestPath, 'utf8')) as {
+      dependencies?: Record<string, string>;
+    };
+    const buildable = new Set<string>();
+    for (const group of ['packages', 'services']) {
+      const groupDir = join(clone, group);
+      if (!existsSync(groupDir)) continue;
+      for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const pkgPath = join(groupDir, entry.name, 'package.json');
+        if (!existsSync(pkgPath)) continue;
+        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
+          name?: string;
+          scripts?: Record<string, string>;
+        };
+        if (pkg.name && pkg.scripts?.build) buildable.add(pkg.name);
+      }
+    }
+    const targets = Object.keys(cliManifest.dependencies ?? {})
+      .filter((dep) => buildable.has(dep))
+      .sort();
+    if (targets.length > 0) {
+      sh('node', [atomicBuilder, clone, ...targets], clone, {}, stdio);
+      return;
+    }
+  }
+  sh('yarn', [...CLI_DEPENDENCY_BUILD_ARGS], clone, {}, stdio);
+}
+
+/**
+ * Rebuild the compiled gateway/node and the Command Center UI from the updated clone, then put
+ * this checkout's running services onto them. A gateway service is restarted (it recovers active
+ * runs on boot) only when its installed definition runs this clone with this Farmslot home. A
+ * node service runs a deployed copy, and redeploying it stops it while its slots may admit runs,
+ * so update never runs that. For a node whose installed gateway URL is a loopback ws:// endpoint
+ * of one of those gateways it reports the exact deploy-node.sh command, after deploy-node's own
+ * dry run confirms that command writes back its label and URL; any other definition is reported
+ * as unsupported. Nodes of other gateways are left alone.
+ */
+export async function refreshProdRuntime(
+  clone: string,
+  deps: ProdRuntimeDeps,
+  progress: UpdateProgress,
+): Promise<ProdRuntimeResult> {
+  deps.run(
+    'node',
+    [join(clone, 'scripts', 'build-dist-atomic.mjs'), clone, ...PROD_RUNTIME_PACKAGES],
+    clone,
+  );
+  deps.run('yarn', [...UI_BUILD_ARGS], clone);
+  progress.step('compiled gateway, node and Command Center UI rebuilt');
+
+  const result: ProdRuntimeResult = { restarted: [], pending: [] };
+  if (deps.host.platform !== 'darwin') return result;
+  const servedPorts: number[] = [];
+  for (const instance of GATEWAY_INSTANCES) {
+    const service = new GatewayService(deps.host, instance, deps.home);
+    const installed = service.definition();
+    if (!installed || !service.loaded()) continue;
+    if (!samePath(installed.root, clone) || !samePath(installed.home, deps.home)) {
+      progress.info(
+        `${service.label} runs ${installed.root} (home ${installed.home}); not part of this update`,
+      );
+      continue;
+    }
+    const restarted = await service.restartIf(
+      (current) => samePath(current.root, clone) && samePath(current.home, deps.home),
+    );
+    if (!restarted) continue;
+    const current = service.definition();
+    const activePort = current?.port ?? installed.port;
+    servedPorts.push(activePort);
+    result.restarted.push(service.label);
+    progress.step(`${service.label} restarted`, `:${activePort}`);
+  }
+  const agents = existsSync(deps.host.launchAgentsDir)
+    ? readdirSync(deps.host.launchAgentsDir)
+    : [];
+  for (const file of agents.filter((name) => NODE_SERVICE_PLIST.test(name)).sort()) {
+    const label = file.slice(0, -'.plist'.length);
+    if (deps.host.launchctl(['print', `gui/${deps.host.uid}/${label}`]).status !== 0) continue;
+    const note = (line: string) => {
+      result.pending.push(`${label} ${line}`);
+      progress.info(`${label} ${line}`);
+    };
+    const definition = readFileSync(join(deps.host.launchAgentsDir, file), 'utf8');
+    const url = plistString(definition, 'GATEWAY_URL');
+    const nodeHome = plistString(definition, 'FARMSLOT_HOME');
+    const machine = plistString(definition, 'MACHINE_NAME');
+    if (!url || !URL.canParse(url) || !nodeHome || !machine) {
+      note('not redeployed: its definition has no GATEWAY_URL, FARMSLOT_HOME or MACHINE_NAME');
+      continue;
+    }
+    const endpoint = new URL(url);
+    const port = Number(endpoint.port);
+    // Only an endpoint that is unambiguously this machine's gateway is ours to touch.
+    if (!LOOPBACK_HOSTS.has(endpoint.hostname) || !servedPorts.includes(port)) {
+      progress.info(`${label} dials ${url}, not a gateway this update restarted`);
+      continue;
+    }
+    if (machine !== deps.machine) {
+      note(`not redeployed: it runs as ${machine}, not this machine (${deps.machine})`);
+      continue;
+    }
+    const args = [
+      join(clone, 'scripts', 'deploy-node.sh'),
+      machine,
+      endpoint.hostname,
+      '--home',
+      nodeHome,
+    ];
+    const env = { GATEWAY_PORT: String(port) };
+    const dry = deps.capture('bash', [...args, '--dry-run'], clone, env);
+    const wouldDial = /\sgateway=(\S+)/.exec(dry)?.[1];
+    const wouldLabel = /^PLIST_NAME='([^']*)'$/m.exec(dry)?.[1];
+    if (wouldDial !== url || wouldLabel !== label) {
+      note(
+        `not redeployed: deploy-node.sh would write ${wouldLabel ?? 'an unknown label'} dialing ${wouldDial ?? 'an unknown URL'}, not its installed ${label} dialing ${url}`,
+      );
+      continue;
+    }
+    const command = [
+      `GATEWAY_PORT=${port} bash ${shSingleQuote(join(clone, 'scripts', 'deploy-node.sh'))}`,
+      ...[machine, endpoint.hostname].map(shSingleQuote),
+      '--home',
+      shSingleQuote(nodeHome),
+    ].join(' ');
+    // Redeploying stops the node, and a slot of its machine can admit a run at any moment
+    // until then; nothing here can hold admission across deploy-node.sh, so the operator applies it.
+    note(`redeploy deferred: run it when ${machine} has no runs: ${command}`);
+  }
+  return result;
+}
+
 export async function farmslotUpdate(
   ws: Workspace,
   progress: UpdateProgress,
+  host: ServiceHost = systemServiceHost(),
 ): Promise<UpdateResult> {
   const state = readState(ws);
   if (!state) {
@@ -134,9 +335,10 @@ export async function farmslotUpdate(
     ? [0, 2, 2]
     : 'inherit';
 
-  // 2. Reinstall dependencies + rebuild the CLI's workspace deps.
+  // 2. Reinstall dependencies + rebuild the CLI's workspace deps atomically when available
+  //    so a running compiled gateway never sees shared dist/ (e.g. @farmslot/run-bundle) missing.
   sh('yarn', ['install'], clone, {}, stdio);
-  sh('yarn', [...CLI_DEPENDENCY_BUILD_ARGS], clone, {}, stdio);
+  buildCliDependencies(clone, stdio);
   progress.step('dependencies installed and CLI workspace dependencies built');
 
   // 3. Pool schema migrations (versioned, preserve user edits).
@@ -250,5 +452,18 @@ export async function farmslotUpdate(
     pool_migrations: { applied: [...new Set([...state.pool_migrations.applied, ...applied])] },
   });
 
-  return { branch, commit, migrationsApplied: applied, packsSynced };
+  // 5. Rebuild the prod runtime and restart a running gateway service onto it.
+  const runtime = await refreshProdRuntime(
+    clone,
+    {
+      run: (cmd, args, cwd, env = {}) => sh(cmd, args, cwd, env, stdio),
+      capture: (cmd, args, cwd, env = {}) => capture(cmd, args, cwd, env),
+      host,
+      home: farmslotHome(),
+      machine: hostname().split('.')[0],
+    },
+    progress,
+  );
+
+  return { branch, commit, migrationsApplied: applied, packsSynced, ...runtime };
 }

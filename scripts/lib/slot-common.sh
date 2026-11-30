@@ -339,19 +339,3 @@ expand_platform_field() {
   "$FARMSLOT_CLI" internal expand-platform-field "${SLOT_ID:?expand_platform_field requires load_slot_vars}" "$1"
 }
 
-# ── render_template <src> <dst-path> ────────────────────────────────
-# Renders a fixture template: substitutes resource + auto-injected vars
-# (lowercase placeholders), writes to a temp file.
-# Returns the temp file path via stdout.
-render_fixture_template() {
-  local src_file="$1"
-  [ ! -f "$src_file" ] && return 1
-  local rendered
-  rendered=$(mktemp)
-  "$FARMSLOT_CLI" internal render-fixture-template "$SLOT_ID" "$src_file" \
-    ${DOMAIN:+--var "domain=$DOMAIN"} > "$rendered" || {
-    rm -f "$rendered"
-    return 1
-  }
-  echo "$rendered"
-}

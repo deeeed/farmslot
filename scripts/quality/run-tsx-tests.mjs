@@ -129,7 +129,13 @@ export const GIT_LOCATION_ENV = [
 // read and write the live farm home, pool and projects (29 false failures in
 // MANUAL-000224). Test files start without them, as in CI; a test that needs
 // the caller's farm opts in with FARMSLOT_TEST_INHERIT_FARM_ENV=1.
-export const OPERATOR_FARM_ENV = ['FARMSLOT_HOME', 'FARMSLOT_POOL_DIR', 'FARMSLOT_PROJECTS_DIR'];
+export const OPERATOR_FARM_ENV = [
+  'FARMSLOT_HOME',
+  'FARMSLOT_POOL_DIR',
+  'FARMSLOT_PROJECTS_DIR',
+  'FARMSLOT_DEMO_POOL',
+  'FARMSLOT_RUN_ARCHIVE_ROOT',
+];
 export const INHERIT_FARM_ENV = 'FARMSLOT_TEST_INHERIT_FARM_ENV';
 
 /**

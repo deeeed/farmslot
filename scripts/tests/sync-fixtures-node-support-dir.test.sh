@@ -56,8 +56,8 @@ sync >/dev/null
 
 [ "$(cat "$TMP/repo/temp/tree/farm-path.sh")" = "lower=$TMP upper=$TMP" ] || fail 'directory workspace aliases differ'
 
-# 3. The bash drift check (preflight-slot.sh) renders the same default, so a
-#    direct sync followed by preflight matches.
+# 3. The single-file render (internal render-fixture-template) renders the same
+#    default as a direct sync.
 "$FARMSLOT_CLI" internal render-fixture-template ns-1 "$TMP/projects/support-test-farm/fixtures/ci-parity" \
   | cmp -s - "$TMP/repo/temp/ci-parity" || fail "render-fixture-template differs from the synced default"
 
@@ -73,6 +73,42 @@ for hostile in 'relative/dir' '/a|b' "/a'b" '/a"b' '/a b' '/a$b' "$NEWLINE_DIR";
   printf '%s' "$out" | grep -q "invalid --node-support-dir" || fail "no error for '$hostile': $out"
   [ ! -e "$TMP/repo/temp/ci-parity" ] || fail "fixture written despite rejected '$hostile'"
 done
+
+# 5. Per-slot vars expand in directory fixtures, and explicit template overrides win over directory copies.
+python3 - "$TMP/pool/local.json" "$TMP/projects/support-test-farm/project.json" <<'PYOVR'
+import json, sys
+pool_p, proj_p = sys.argv[1], sys.argv[2]
+pool = json.load(open(pool_p))
+pool['slots'][0]['vars'] = {'wallet_label': 'hl-dir-slot'}
+pool['slots'][0]['fixture_overrides'] = {'temp/tree/override-me.json': 'override-winner.json'}
+with open(pool_p, 'w') as f: json.dump(pool, f)
+proj = json.load(open(proj_p))
+proj['fixtures']['templates'].append({'src': 'default-override.json', 'dst': 'temp/tree/override-me.json'})
+with open(proj_p, 'w') as f: json.dump(proj, f)
+PYOVR
+printf '{"wallet":"{{wallet_label}}"}\n' > "$TMP/projects/support-test-farm/fixtures/tree/wallet.json"
+printf '{"from":"directory"}\n' > "$TMP/projects/support-test-farm/fixtures/tree/override-me.json"
+printf '{"from":"default"}\n' > "$TMP/projects/support-test-farm/fixtures/default-override.json"
+printf '{"from":"override","wallet":"{{wallet_label}}"}\n' > "$TMP/projects/support-test-farm/fixtures/override-winner.json"
+chmod 600 "$TMP/projects/support-test-farm/fixtures/override-winner.json"
+sync >/dev/null
+[ "$(cat "$TMP/repo/temp/tree/wallet.json")" = '{"wallet":"hl-dir-slot"}' ] \
+  || fail "directory slot var not rendered: $(cat "$TMP/repo/temp/tree/wallet.json")"
+[ "$(cat "$TMP/repo/temp/tree/override-me.json")" = '{"from":"override","wallet":"hl-dir-slot"}' ] \
+  || fail "directory copy overwrote slot override: $(cat "$TMP/repo/temp/tree/override-me.json")"
+python3 -I -c 'import os,sys; m=os.stat(sys.argv[1]).st_mode & 0o777; assert m == 0o600, f"expected 0600 got {oct(m)}"' "$TMP/repo/temp/tree/override-me.json" \
+  || fail "private 0600 override permissions were not preserved"
+
+# 6. Template-only packs (zero directories) must succeed cleanly on macOS Bash 3.2 under set -u.
+python3 - "$TMP/projects/support-test-farm/project.json" <<'PYTPLONLY'
+import json, sys
+p = sys.argv[1]
+j = json.load(open(p))
+j['fixtures'].pop('directories', None)
+with open(p, 'w') as f: json.dump(j, f)
+PYTPLONLY
+/bin/bash "$TMP/scripts/sync-fixtures.sh" --slot ns-1 >/dev/null \
+  || fail "template-only sync failed on /bin/bash"
 
 # Remote directory roots use the same real pool-aware expansion as hook/template fixtures.
 python3 - "$TMP/pool/local.json" <<'PYREMOTE'
