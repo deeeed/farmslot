@@ -43,8 +43,10 @@ export function normalizeGatewayOriginCompat(value) {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
+  // Reject backslash-delimited authorities so ambiguous URLs cannot smuggle path/credential bytes
+  // past the in-app Hermes parser.
   const match = trimmed.match(
-    /^(wss?|https?):\/\/(?:[^/?#@]*@)?(\[[0-9a-fA-F:]+\]|[^/?#@:]+)(?::(\d+))?(?:[/?#]|$)/iu,
+    /^(wss?|https?):\/\/(?:[^/?#@\\]*@)?(\[[0-9a-fA-F:]+\]|[^/?#@:\\]+)(?::(\d+))?(?:[/?#]|$)/iu,
   );
   if (!match) return '<invalid-url>';
   const protocol = `${match[1].toLowerCase()}:`;
@@ -70,9 +72,7 @@ export function sanitizeDiagnosticText(text) {
   if (!collapsed) return '';
   if (/\b(?:wss?|https?):\/\//iu.test(collapsed)) {
     const match = collapsed.match(/\b(?:wss?|https?):\/\/[^\s<>]+/iu);
-    const origin = match
-      ? normalizeGatewayOriginCompat(match[0].replace(/['"`.,;:!?)]+$/u, ''))
-      : null;
+    const origin = match ? sanitizeGatewayOrigin(match[0].replace(/['"`.,;:!?)]+$/u, '')) : null;
     return origin && origin !== '<invalid-url>'
       ? `CDP diagnostic referencing ${origin} (raw output redacted)`
       : 'CDP diagnostic containing URL (raw output redacted)';
@@ -80,16 +80,34 @@ export function sanitizeDiagnosticText(text) {
   return collapsed.slice(0, 300);
 }
 
+export const GATEWAY_URL_MISMATCH_REFUSAL_CODE = 'ERR_GATEWAY_URL_MISMATCH_REFUSAL';
+
 export function assertExpectedGatewayUrlField(actualUrl, expectedUrl) {
   const normalizedActual = typeof actualUrl === 'string' ? actualUrl.trim() : '';
   const actualOrigin = sanitizeGatewayOrigin(normalizedActual);
   const expectedOrigin = sanitizeGatewayOrigin(expectedUrl) ?? expectedUrl;
   const hasExtraComponents =
     normalizedActual !== expectedUrl && actualOrigin !== null && actualOrigin === expectedOrigin;
-  assert.ok(
-    normalizedActual === expectedUrl,
-    `Refusing to fill fixture token: gateway URL field did not match ${expectedOrigin} (observed origin: ${actualOrigin ?? '<empty>'}${hasExtraComponents ? ', with extra credentials/path/query' : ''}).`,
-  );
+  if (normalizedActual !== expectedUrl) {
+    const err = new Error(
+      `[${GATEWAY_URL_MISMATCH_REFUSAL_CODE}] Refusing to fill fixture token: gateway URL field did not match ${expectedOrigin} (observed origin: ${actualOrigin ?? '<empty>'}${hasExtraComponents ? ', with extra credentials/path/query' : ''}).`,
+    );
+    err.code = GATEWAY_URL_MISMATCH_REFUSAL_CODE;
+    throw err;
+  }
+}
+
+export function assertWrongUrlRefusalError(error) {
+  const raw = `${error?.stderr ?? ''}\n${error?.message ?? ''}`;
+  const hasRefusalCode =
+    error?.code === GATEWAY_URL_MISMATCH_REFUSAL_CODE ||
+    raw.includes(`[${GATEWAY_URL_MISMATCH_REFUSAL_CODE}]`);
+  if (!hasRefusalCode) {
+    const sanitized = sanitizeDiagnosticText(raw);
+    assert.fail(
+      `Expected fill-token URL mismatch refusal (${GATEWAY_URL_MISMATCH_REFUSAL_CODE}), got: ${sanitized}`,
+    );
+  }
 }
 
 function cdpLogicalDeviceKey(entry) {
@@ -358,6 +376,9 @@ export function runCdpEval(cdpEval, targetId, expr, remainingMs, execFile = exec
       },
     }).trim();
   } catch (error) {
+    // Classify transient CDP errors before redacting diagnostics so URL-bearing stderr
+    // does not drop retry eligibility during readiness polling.
+    const transient = isRecoverableCdpError(error);
     const sanitizedStderr = sanitizeDiagnosticText(String(error?.stderr ?? ''));
     const sanitizedMessage = sanitizeDiagnosticText(String(error?.message ?? error));
     const sanitizedError = new Error(
@@ -365,6 +386,7 @@ export function runCdpEval(cdpEval, targetId, expr, remainingMs, execFile = exec
         ? `CDP probe failed (${error?.status ?? error?.code ?? 'error'}): ${sanitizedStderr}`
         : `CDP probe failed: ${sanitizedMessage}`,
     );
+    if (transient) sanitizedError.cdpTransient = true;
     if (typeof error?.status === 'number') sanitizedError.status = error.status;
     if (typeof error?.code === 'string') sanitizedError.code = error.code;
     if (error?.killed === true) sanitizedError.killed = true;
@@ -539,12 +561,7 @@ async function runPhase(phase) {
       );
     } catch (error) {
       refused = true;
-      const errOut = sanitizeDiagnosticText(`${error?.stderr ?? ''}\n${error?.message ?? ''}`);
-      assert.match(
-        errOut,
-        /Refusing to fill fixture token: gateway URL field did not match/u,
-        `Expected fill-token URL mismatch refusal, got: ${errOut}`,
-      );
+      assertWrongUrlRefusalError(error);
     }
     assert.equal(refused, true, 'fill-token must refuse when gateway URL does not match fixture');
     const deviceId =

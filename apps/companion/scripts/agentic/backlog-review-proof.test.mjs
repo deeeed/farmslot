@@ -3,8 +3,10 @@ import test from 'node:test';
 
 import {
   assertExpectedGatewayUrlField,
+  assertWrongUrlRefusalError,
   assertWrongUrlRefusalSnapshot,
   extractSimulatorUdidFromUri,
+  GATEWAY_URL_MISMATCH_REFUSAL_CODE,
   isFreshConnectedSnapshot,
   isLoopbackMetroOrigin,
   isRecoverableCdpError,
@@ -74,6 +76,25 @@ test('runCdpEval pipes stderr and redacts credentialed URLs on fatal and transie
       assert(!String(error.stderr ?? '').includes('hunter2'));
       assert.match(error.message, /wss:\/\/gateway\.example\.com:7801/);
       assert.equal(isRecoverableCdpError(error), false);
+      return true;
+    },
+  );
+
+  // Transient CDP stderr containing a URL must retain retry eligibility after redaction.
+  assert.throws(
+    () =>
+      runCdpEval('/tmp/cdp-eval.mjs', 'target-1', 'return 1;', 5000, () => {
+        throw Object.assign(new Error('Command failed'), {
+          status: 1,
+          stderr:
+            'Metro CDP closed (1006) while inspecting ws://alice:topsecret@127.0.0.1:8081/inspector/debug?token=xyz',
+        });
+      }),
+    (error) => {
+      assert(!error.message.includes('topsecret'));
+      assert(!error.message.includes('token=xyz'));
+      assert.match(error.message, /ws:\/\/127\.0\.0\.1:8081/);
+      assert.equal(isRecoverableCdpError(error), true);
       return true;
     },
   );
@@ -164,9 +185,34 @@ test('assertExpectedGatewayUrlField refuses mismatches without leaking raw crede
   assert(!String(thrown.actual ?? '').includes('top-secret-password'));
   assert.match(thrown.message, /ws:\/\/127\.0\.0\.1:18791/);
   assert.match(thrown.message, /extra credentials\/path\/query/);
+  assert.equal(thrown.code, GATEWAY_URL_MISMATCH_REFUSAL_CODE);
+
+  // Subprocess-shaped refusal stderr (including the ws:// URL) must still be recognized as the
+  // dedicated URL mismatch refusal, while unrelated URL errors fail with redacted diagnostics.
+  assert.doesNotThrow(() =>
+    assertWrongUrlRefusalError({
+      status: 1,
+      message: 'Command failed: node backlog-review-proof.mjs fill-token --port 18791',
+      stderr: `Error: ${thrown.message}\n    at assertExpectedGatewayUrlField`,
+    }),
+  );
+  assert.throws(
+    () =>
+      assertWrongUrlRefusalError({
+        status: 1,
+        message: 'Command failed',
+        stderr: 'Unexpected failure against ws://alice:hunter2@127.0.0.1:18791/ws?token=fs_secret',
+      }),
+    (err) => {
+      assert.match(err.message, /ERR_GATEWAY_URL_MISMATCH_REFUSAL/);
+      assert(!err.message.includes('hunter2'));
+      assert(!err.message.includes('fs_secret'));
+      return true;
+    },
+  );
 });
 
-test('sanitizeDiagnosticText redacts credentialed URLs including IPv6 and parentheses', () => {
+test('sanitizeDiagnosticText redacts credentialed URLs including IPv6, parentheses, and backslashes', () => {
   const sanitized = sanitizeDiagnosticText(
     'Failed connecting to wss://bob:hunter2@gateway.example.com:7801/api?token=abc',
   );
@@ -182,6 +228,22 @@ test('sanitizeDiagnosticText redacts credentialed URLs including IPv6 and parent
   assert(!ipv6AndParens.includes('fs_secret_999'));
   assert(!ipv6AndParens.includes('mode=test'));
   assert.match(ipv6AndParens, /raw output redacted/);
+
+  const backslashUrl = sanitizeDiagnosticText(
+    'Failed dialing wss://bob:hunter2@gateway.example.com:7801\\secret\\path?token=fs_secret_backslash',
+  );
+  assert(!backslashUrl.includes('hunter2'));
+  assert(!backslashUrl.includes('secret'));
+  assert(!backslashUrl.includes('fs_secret_backslash'));
+  assert.match(backslashUrl, /wss:\/\/gateway\.example\.com:7801 \(raw output redacted\)/);
+  assert.equal(
+    normalizeGatewayOriginCompat('wss://gateway.example.com:7801\\secret\\path'),
+    '<invalid-url>',
+  );
+  assert.equal(
+    normalizeGatewayOriginCompat('ws://127.0.0.1\\@evil.example/secret'),
+    '<invalid-url>',
+  );
 });
 
 test('selectLeasedCdpTarget binds to leased simulator and rejects ambiguous devices', () => {
