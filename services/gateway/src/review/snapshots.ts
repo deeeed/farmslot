@@ -127,9 +127,11 @@ export async function readPersistedReviewSnapshot(
 ): Promise<{ snapshot: ReviewDiffSnapshot; artifactPaths: string[] } | null> {
   const artifactDir = reviewArtifactDir(loopNumber, artifactScope);
   const statRel = `${artifactDir}/review-diff-stat.json`;
-  const result = await execOnSlot(vars, `cat ${shellQuote(`${taskDir}/${statRel}`)} 2>/dev/null`, {
-    timeout: 10_000,
-  });
+  const result = await withRetryableSnapshotExec(execOnSlot)(
+    vars,
+    `cat ${shellQuote(`${taskDir}/${statRel}`)} 2>/dev/null`,
+    { timeout: 10_000 },
+  );
   if (result.exitCode !== 0) return null;
   const snapshot = parseReviewSnapshotArtifact(result.stdout);
   if (!snapshot) return null;
@@ -243,22 +245,33 @@ export function isRetryableSnapshotExecError(error: unknown): boolean {
   return false;
 }
 
+/**
+ * Retry only the failed read-only exec command against already-resolved SHAs so a
+ * transient node-link drop never re-runs git fetch or silently shifts HEAD/base.
+ */
+function withRetryableSnapshotExec(exec: typeof execOnSlot): typeof execOnSlot {
+  return async (slotVars, command, options) => {
+    try {
+      return await exec(slotVars, command, options);
+    } catch (err) {
+      if (!isRetryableSnapshotExecError(err)) throw err;
+      return exec(slotVars, command, options);
+    }
+  };
+}
+
 export async function captureCurrentReviewSnapshot(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   range?: ReviewSnapshotRange,
   deps: ReviewSnapshotDependencies = { resolveContext: resolveReviewContext, exec: execOnSlot },
-): Promise<{ snapshot: ReviewDiffSnapshot; diffText?: string; interdiffText?: string }> {
+): Promise<{
+  snapshot: ReviewDiffSnapshot;
+  diffText?: string;
+  interdiffText?: string;
+  errorCause?: unknown;
+}> {
   if (range?.frozenContribution) return range.frozenContribution;
-  // Retry only the failed read-only exec command against already-resolved SHAs so a
-  // late diff glitch never re-runs git fetch or silently shifts HEAD/base mid-capture.
-  const execReadOnce: typeof execOnSlot = async (slotVars, command, options) => {
-    try {
-      return await deps.exec(slotVars, command, options);
-    } catch (err) {
-      if (!isRetryableSnapshotExecError(err)) throw err;
-      return deps.exec(slotVars, command, options);
-    }
-  };
+  const execReadOnce = withRetryableSnapshotExec(deps.exec);
   try {
     const pinned = range?.committedBaseSha && range?.committedHeadSha;
     const immutableRange = range?.mode !== undefined || !!pinned;
@@ -278,11 +291,14 @@ export async function captureCurrentReviewSnapshot(
         ),
       };
     }
+    const headSha = headResult.stdout.trim();
+    if (!/^[0-9a-f]{7,40}$/i.test(headSha))
+      throw new Error('Review range requires valid immutable commit SHAs');
     const baseResult = pinned
       ? { exitCode: 0, stdout: range!.committedBaseSha!, stderr: '' }
       : await execReadOnce(
           vars,
-          `git merge-base ${shellQuote(baseRef)} HEAD 2>/dev/null || git rev-parse --verify ${shellQuote(baseRef)} 2>/dev/null`,
+          `git merge-base ${shellQuote(baseRef)} ${shellQuote(headSha)} 2>/dev/null || git rev-parse --verify ${shellQuote(baseRef)} 2>/dev/null`,
           { timeout: 10_000 },
         );
     if (baseResult.exitCode !== 0) {
@@ -298,12 +314,11 @@ export async function captureCurrentReviewSnapshot(
       'git rev-parse --abbrev-ref HEAD 2>/dev/null || true',
       { timeout: 10_000 },
     );
-    const headSha = headResult.stdout.trim();
     let baseSha =
       range?.mode === 'warm'
         ? range.lastReviewedHeadSha
         : (baseResult.stdout.trim().split('\n').at(-1)?.trim() ?? '');
-    if (!baseSha || !/^[0-9a-f]{7,40}$/i.test(baseSha) || !/^[0-9a-f]{7,40}$/i.test(headSha))
+    if (!baseSha || !/^[0-9a-f]{7,40}$/i.test(baseSha))
       throw new Error('Review range requires valid immutable commit SHAs');
     let interdiff = range?.interdiff;
     let interdiffText = range?.interdiffText;
@@ -401,6 +416,7 @@ export async function captureCurrentReviewSnapshot(
   } catch (err) {
     return {
       snapshot: unavailableReviewSnapshot('slot-exec-error', (err as Error).message),
+      errorCause: err,
     };
   }
 }
@@ -411,7 +427,7 @@ export async function captureReviewSnapshot(
   loopNumber: number,
   artifactScope?: string | null,
   range?: ReviewSnapshotRange,
-): Promise<{ snapshot: ReviewDiffSnapshot; artifactPaths: string[] }> {
+): Promise<{ snapshot: ReviewDiffSnapshot; artifactPaths: string[]; errorCause?: unknown }> {
   const artifactDir = reviewArtifactDir(loopNumber, artifactScope);
   const diffRel = `${artifactDir}/review.diff`;
   const statRel = `${artifactDir}/review-diff-stat.json`;
@@ -438,17 +454,18 @@ export async function captureReviewSnapshot(
         statRel,
         ...(captured.interdiffText !== undefined ? [`${artifactDir}/review-range-diff.txt`] : []),
       ],
+      ...(captured.errorCause !== undefined ? { errorCause: captured.errorCause } : {}),
     };
   } catch (err) {
     const snapshot = unavailableReviewSnapshot('slot-exec-error', (err as Error).message);
     try {
       await writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2));
-      return { snapshot, artifactPaths: [statRel] };
+      return { snapshot, artifactPaths: [statRel], errorCause: err };
     } catch (writeErr) {
       debugReviewLog(
         `[review] failed to persist unavailable review snapshot: ${(writeErr as Error).message}`,
       );
-      return { snapshot, artifactPaths: [] };
+      return { snapshot, artifactPaths: [], errorCause: err };
     }
   }
 }
@@ -524,9 +541,11 @@ export async function captureReviewDeltaSnapshot(
   comparedRanges: string[];
   rangeDiffPath?: string;
   deltaUnavailable?: string;
+  errorCause?: unknown;
 }> {
+  const execReadOnce = withRetryableSnapshotExec(execOnSlot);
   const exec = (command: string) =>
-    execOnSlot(vars, command, { timeout: 30_000, maxBuffer: REVIEW_DIFF_MAX_BUFFER });
+    execReadOnce(vars, command, { timeout: 30_000, maxBuffer: REVIEW_DIFF_MAX_BUFFER });
   const head = await exec('git rev-parse HEAD');
   const headSha = head.stdout.trim();
   if (head.exitCode !== 0 || !/^[0-9a-f]{7,40}$/i.test(headSha))

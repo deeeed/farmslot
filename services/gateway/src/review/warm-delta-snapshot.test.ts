@@ -5,17 +5,28 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { mock, test } from 'node:test';
 
-import type { ExecResult, ReviewDiffSnapshot } from '@farmslot/protocol';
+import { type ExecResult, NodeLinkFailure, type ReviewDiffSnapshot } from '@farmslot/protocol';
 
 const core = await import('../core/exec.js');
 const slotWrites = await import('../methods/dispatch/slot-file-write.js');
 const gitMethods = await import('../methods/git.js');
 
 let repo = '';
+let failFirstInterdiff = false;
+let interdiffCalls = 0;
 mock.module('../core/exec.js', {
   namedExports: {
     ...core,
     execOnSlot: async (_vars: unknown, command: string): Promise<ExecResult> => {
+      if (command.startsWith('node -e')) {
+        interdiffCalls++;
+        if (failFirstInterdiff && interdiffCalls === 1) {
+          throw new NodeLinkFailure(
+            'RESULT_EXPIRED',
+            'Output window is incomplete; reconcile the known outcome without replay.',
+          );
+        }
+      }
       const result = spawnSync('bash', ['-c', command], {
         cwd: repo,
         encoding: 'utf8',
@@ -100,4 +111,18 @@ test('a WARM re-review with no requested base records the base branch, so a pass
     reviewSnapshot: prepared.snapshot satisfies ReviewDiffSnapshot,
   };
   assert.equal(reviewFinalSnapshotMatchesPreparedPackage(review, preparedPackage), true);
+
+  // A transient RESULT_EXPIRED during native re-review interdiff inspection retries once.
+  failFirstInterdiff = true;
+  interdiffCalls = 0;
+  try {
+    const retried = await captureReviewDeltaSnapshot(vars, 'temp/task', 5, null, {
+      lastReviewedHeadSha: head,
+    });
+    assert.equal(interdiffCalls, 2);
+    assert.equal(retried.snapshot.source, 'local-git');
+    assert.equal(retried.snapshot.headSha, head);
+  } finally {
+    failFirstInterdiff = false;
+  }
 });

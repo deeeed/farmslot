@@ -168,15 +168,13 @@ test('only the observed provider capacity refusal is classified for this hold', 
 });
 
 test('recoverable review snapshot and node-link failures hold as review-failed without releasing the slot', async () => {
+  const resultExpired = new NodeLinkFailure(
+    'RESULT_EXPIRED',
+    'Output window is incomplete; reconcile the known outcome without replay.',
+  );
   for (const recoverable of [
-    new ReviewSnapshotUnavailableError(
-      'slot-exec-error',
-      'Output window is incomplete; reconcile the known outcome without replay.',
-    ),
-    new NodeLinkFailure(
-      'RESULT_EXPIRED',
-      'Output window is incomplete; reconcile the known outcome without replay.',
-    ),
+    new ReviewSnapshotUnavailableError('slot-exec-error', resultExpired.message, resultExpired),
+    resultExpired,
     new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node has no issued execution identity.'),
     new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'),
   ]) {
@@ -191,11 +189,14 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
     assert.equal(run.completedAt, undefined);
     assert.notEqual(run.metrics.outcome, 'failure');
   }
+  const policyRefused = new NodeLinkFailure('POLICY_REFUSED', 'Denied by policy');
+  assert.equal(isRecoverableReviewInfrastructureError(policyRefused), false);
   assert.equal(
     isRecoverableReviewInfrastructureError(
-      new NodeLinkFailure('POLICY_REFUSED', 'Denied by policy'),
+      new ReviewSnapshotUnavailableError('slot-exec-error', policyRefused.message, policyRefused),
     ),
     false,
+    'permanent POLICY_REFUSED wrapped in ReviewSnapshotUnavailableError must not hold the slot',
   );
   assert.equal(
     isRecoverableReviewInfrastructureError(
@@ -221,7 +222,8 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
   };
   failure = new ReviewSnapshotUnavailableError(
     'slot-exec-error',
-    'Output window is incomplete; reconcile the known outcome without replay.',
+    resultExpired.message,
+    resultExpired,
   );
   await startRun(run.id);
   assert.equal(run.status, 'review-failed');
@@ -231,10 +233,21 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
   assert.deepEqual(run.steps.find((step) => step.name === S.REVIEW)?.outputs, { round: 3 });
   assert.equal(capturedPartialIO?.has(run.id), false, 'stepPartialIO must be cleared on hold');
 
+  // A confirmed ReviewerExitedError wrapping an uncertainty + transport diagnostic cause
+  // must NOT be treated as uncertain OR as a recoverable infrastructure error.
+  const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
+  const confirmedExit = new ReviewerExitedError('runner initialization failed', {
+    cause: new NativeWorkerOperationUncertainError(
+      'launch',
+      'lost reply',
+      new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'),
+    ),
+  });
+  assert.equal(isRecoverableReviewInfrastructureError(confirmedExit), false);
+
   // Structured reviewer launch/delivery uncertainty (direct or wrapped in AggregateError
   // alongside cleanup transport failures) must keep routing to the reconciling handler
   // (preserving nativeWorkerOperationUncertain), not review-failed.
-  const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
   for (const uncertain of [
     new NativeWorkerOperationUncertainError(
       'launch',

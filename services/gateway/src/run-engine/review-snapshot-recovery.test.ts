@@ -1,0 +1,267 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, mock, test } from 'node:test';
+
+import {
+  type ExecResult,
+  FLOW_STEPS,
+  NodeLinkFailure,
+  PipelineSteps as S,
+} from '@farmslot/protocol';
+
+const root = await mkdtemp(path.join(os.tmpdir(), 'review-snapshot-recovery-'));
+process.env.FARMSLOT_HOME = path.join(root, 'home');
+process.env.FARMSLOT_RUNS_DIR = path.join(root, 'runs');
+process.env.FARMSLOT_POOL_DIR = path.join(root, 'pool');
+process.env.FARMSLOT_PROJECTS_DIR = path.join(root, 'projects');
+process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');
+after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+await import('../runtime/mock-pty.test-support.js');
+
+const repo = path.join(root, 'repo');
+await mkdir(repo, { recursive: true });
+const git = (...args: string[]) =>
+  execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+git('init', '-q', '-b', 'main');
+git('config', 'user.email', 'fixture@example.invalid');
+git('config', 'user.name', 'Fixture');
+git('config', 'commit.gpgsign', 'false');
+await writeFile(path.join(repo, 'app.ts'), 'export const v = 1;\n');
+git('add', '.');
+git('commit', '-qm', 'seed');
+git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+git('checkout', '-q', '-b', 'feat/snapshot-recovery');
+await writeFile(path.join(repo, 'app.ts'), 'export const v = 2;\n');
+git('add', '.');
+git('commit', '-qm', 'change');
+const headSha = git('rev-parse', 'HEAD');
+
+const slotId = 'snapshot-slot';
+await mkdir(path.join(root, 'pool'), { recursive: true });
+await mkdir(path.join(root, 'projects/snapshot-proj'), { recursive: true });
+await writeFile(
+  path.join(root, 'pool/local.json'),
+  JSON.stringify({
+    machine: os.hostname(),
+    host: 'localhost',
+    ssh_user: os.userInfo().username,
+    project: 'snapshot-proj',
+    platform: 'cli',
+    slots: [{ id: slotId, repo, resources: {} }],
+  }),
+);
+await writeFile(
+  path.join(root, 'projects/snapshot-proj/project.json'),
+  JSON.stringify({ name: 'snapshot-proj', hooks: {}, review: { enabled: true } }),
+);
+await writeFile(
+  process.env.FARMSLOT_TEST_STATUS_FILE!,
+  JSON.stringify({ slots: [{ slot: slotId, status: 'ready', phase: 'idle' }] }),
+);
+
+const coreExec = await import('../core/exec.js');
+const gitMethods = await import('../methods/git.js');
+const slotWrites = await import('../methods/dispatch/slot-file-write.js');
+
+let injectedDiffError: Error | null = null;
+let diffExecCalls = 0;
+
+mock.module('../core/exec.js', {
+  namedExports: {
+    ...coreExec,
+    execOnSlot: async (_vars: unknown, command: string): Promise<ExecResult> => {
+      if (command.includes(' diff ') && !command.includes('--numstat')) {
+        diffExecCalls++;
+        if (injectedDiffError) throw injectedDiffError;
+      }
+      const result = spawnSync('bash', ['-c', command], {
+        cwd: repo,
+        encoding: 'utf8',
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+    },
+  },
+});
+mock.module('../methods/git.js', {
+  namedExports: { ...gitMethods, refreshRemoteBaseRef: async () => undefined },
+});
+mock.module('../methods/dispatch/slot-file-write.js', {
+  namedExports: {
+    ...slotWrites,
+    writeTextFileOnSlot: async () => undefined,
+    writeLargeTextFileOnSlot: async () => undefined,
+  },
+});
+
+const { captureReviewSnapshot } = await import('../review/snapshots.js');
+const { ReviewSnapshotUnavailableError } = await import('../review/terminal-result.js');
+const { loadSlotVars } = await import('../core/config.js');
+const { readSlotField, updateSlotStatus } = await import('../core/state.js');
+const store = await import('../runs/store.js');
+
+let capturedSnapshots = 0;
+mock.module('./post-dispatch-steps.js', {
+  namedExports: {
+    executeReviewStep: async () => {
+      const vars = await loadSlotVars(slotId);
+      const captured = await captureReviewSnapshot(vars, path.join(root, 'task'), 1, null, {
+        mode: 'cold',
+      });
+      if (
+        !captured.snapshot.baseSha ||
+        !captured.snapshot.headSha ||
+        captured.snapshot.source === 'unavailable'
+      ) {
+        throw new ReviewSnapshotUnavailableError(
+          captured.snapshot.missingReason,
+          captured.snapshot.error,
+          captured.errorCause,
+        );
+      }
+      capturedSnapshots++;
+      return {
+        inputs: { mode: 'cold' },
+        outputs: { reviewedHeadSha: captured.snapshot.headSha },
+      };
+    },
+    executeHumanGateStep: async () => ({ inputs: {}, outputs: { skipped: true } }),
+    executeMonitorStep: async () => assert.fail('monitor must not rerun'),
+    executeCompleteStep: async () => ({ inputs: {}, outputs: { completed: true } }),
+    holdInteractiveCompletionForOperator: () => assert.fail('unexpected interactive hold'),
+    isFlowTerminalStep: (stepName: string) => stepName === S.COMPLETE,
+    readyGateReviewSubjectMatches: () => false,
+    persistedUpdateBranchNeedsReview: () => false,
+    shouldSkipRetrospectiveAtComplete: () => true,
+    baseReviewPolicy: () => 'static-code',
+    holdSlotForPublicationGate: () => assert.fail('unexpected publication gate'),
+    rerunReviewIfReviewedInputsChanged: () => false,
+  },
+});
+
+const { isPublicationReviewRecoveryHeld } = await import('./recovery.js');
+const { startRun } = await import('./orchestrator.js');
+const { runReplayStep } = await import('../methods/run/replay-step.js');
+
+test('transient snapshot RESULT_EXPIRED holds run in review-failed and replay succeeds on the retained slot', async () => {
+  const run = store.createRun(
+    {
+      project: 'snapshot-proj',
+      flowType: 'dev',
+      mode: 'autonomous',
+      ticketOrPr: 'SNAP-1',
+    },
+    { deferBackgroundPersist: true },
+  );
+  const reviewIndex = FLOW_STEPS.dev.indexOf(S.REVIEW);
+  const taskDir = path.join(root, 'task');
+  await mkdir(taskDir, { recursive: true });
+  const taskFile = path.join(taskDir, 'TASK.md');
+  await writeFile(taskFile, '# Snapshot recovery fixture\n');
+
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'reviewing',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: run.id,
+  });
+  store.updateRun(run.id, {
+    status: 'reviewing',
+    slotId,
+    taskFile,
+    engineState: { generation: 1 },
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status: index < reviewIndex ? 'done' : 'pending',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+    })),
+  });
+
+  // First attempt: transient RESULT_EXPIRED exhausts the single in-capture retry,
+  // preserving the structured cause so orchestrator holds the run in review-failed.
+  diffExecCalls = 0;
+  capturedSnapshots = 0;
+  injectedDiffError = new NodeLinkFailure(
+    'RESULT_EXPIRED',
+    'Output window is incomplete; reconcile the known outcome without replay.',
+  );
+  await startRun(run.id);
+
+  const held = store.getRun(run.id)!;
+  assert.equal(diffExecCalls, 2, 'capture retried the failed diff command exactly once');
+  assert.equal(held.status, 'review-failed');
+  assert.equal(held.slotId, slotId, 'retained slot must stay owned across review-failed hold');
+  assert.equal(await readSlotField(slotId, 'current_run_id'), run.id);
+  assert.equal(held.engineState?.publishGate?.reviewRecovery?.status, 'operator-required');
+  assert.equal(isPublicationReviewRecoveryHeld(held), true);
+  assert.equal(held.completedAt, undefined);
+
+  // Operator replays the review step after the transient node-link error clears.
+  injectedDiffError = null;
+  let replayEngineDone: Promise<void> | undefined;
+  await runReplayStep({ runId: run.id, stepName: S.REVIEW }, () => {}, {
+    startEngine: async (id) => {
+      replayEngineDone = startRun(id);
+      await replayEngineDone;
+    },
+  });
+  await replayEngineDone;
+
+  const replayed = store.getRun(run.id)!;
+  assert.equal(capturedSnapshots, 1, 'replay captured the immutable snapshot on the retained slot');
+  assert.equal(replayed.engineState?.publishGate?.reviewRecovery, undefined);
+  assert.equal(isPublicationReviewRecoveryHeld(replayed), false);
+  assert.equal(replayed.steps.find((step) => step.name === S.REVIEW)?.status, 'done');
+  assert.equal(
+    replayed.steps.find((step) => step.name === S.REVIEW)?.outputs?.reviewedHeadSha,
+    headSha,
+  );
+});
+
+test('permanent snapshot POLICY_REFUSED fails fast instead of holding the slot', async () => {
+  const run = store.createRun(
+    {
+      project: 'snapshot-proj',
+      flowType: 'dev',
+      mode: 'autonomous',
+      ticketOrPr: 'SNAP-2',
+    },
+    { deferBackgroundPersist: true },
+  );
+  const reviewIndex = FLOW_STEPS.dev.indexOf(S.REVIEW);
+  const taskFile = path.join(root, 'task/TASK.md');
+
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'reviewing',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: run.id,
+  });
+  store.updateRun(run.id, {
+    status: 'reviewing',
+    slotId,
+    taskFile,
+    engineState: { generation: 1 },
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status: index < reviewIndex ? 'done' : 'pending',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+    })),
+  });
+
+  diffExecCalls = 0;
+  injectedDiffError = new NodeLinkFailure('POLICY_REFUSED', 'Denied by node policy');
+  await startRun(run.id);
+
+  const failed = store.getRun(run.id)!;
+  assert.equal(diffExecCalls, 1, 'POLICY_REFUSED is never retried');
+  assert.equal(
+    failed.status,
+    'failed',
+    'permanent snapshot failure must not hold in review-failed',
+  );
+  assert.equal(failed.engineState?.publishGate?.reviewRecovery, undefined);
+});

@@ -138,7 +138,6 @@ import {
   captureReviewDeltaSnapshot,
   captureReviewSnapshot,
   durationBetween,
-  isRetryableSnapshotExecError,
   preferredRemoteReviewBaseRef,
   readPersistedReviewSnapshot,
   removeSlotFiles,
@@ -459,16 +458,8 @@ async function runNativeReviewAttempt(
       if (retained && qualifiedFallback)
         fallBack(new WarmReviewRefusal(qualifiedFallback.reason, qualifiedFallback.detail));
       let comparedRanges = delta?.comparedRanges;
-      const readRecoveringSnapshot = async () => {
-        try {
-          return await readPersistedReviewSnapshot(vars, taskDir, loopNumber, artifactScope);
-        } catch (err) {
-          if (!isRetryableSnapshotExecError(err)) throw err;
-          return readPersistedReviewSnapshot(vars, taskDir, loopNumber, artifactScope);
-        }
-      };
       const snapshot = recovering
-        ? await readRecoveringSnapshot()
+        ? await readPersistedReviewSnapshot(vars, taskDir, loopNumber, artifactScope)
         : (delta ??
           (await captureReviewSnapshot(vars, taskDir, loopNumber, artifactScope, {
             mode: input.mode,
@@ -488,6 +479,7 @@ async function runNativeReviewAttempt(
         throw new ReviewSnapshotUnavailableError(
           snapshot?.snapshot.missingReason,
           snapshot?.snapshot.error,
+          snapshot && 'errorCause' in snapshot ? snapshot.errorCause : undefined,
         );
       const range = { baseSha: snapshot.snapshot.baseSha, headSha: snapshot.snapshot.headSha };
       let visualInput = recovering

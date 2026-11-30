@@ -16,12 +16,13 @@ export class ReviewSnapshotUnavailableError extends Error {
   readonly missingReason?: string;
   readonly detail?: string;
 
-  constructor(missingReason?: string, detail?: string) {
+  constructor(missingReason?: string, detail?: string, cause?: unknown) {
     const suffix = [missingReason?.trim(), detail?.trim()].filter(Boolean).join(': ');
     super(
       suffix
         ? `Native reviewer requires immutable captured base/head commits (${suffix})`
         : 'Native reviewer requires immutable captured base/head commits',
+      cause !== undefined ? { cause } : undefined,
     );
     this.name = 'ReviewSnapshotUnavailableError';
     if (missingReason) this.missingReason = missingReason;
@@ -89,6 +90,10 @@ export function findUncertainReviewerOperation(
     error instanceof PromptDeliveryUncertainError
   )
     return error;
+  // A confirmed ReviewerExitedError (for example from nativeReviewerFailure() after
+  // an ownership-checked stop observation) is authoritative; do not unwrap its
+  // diagnostic uncertainty cause back into an unresolved operation.
+  if (error instanceof ReviewerExitedError) return undefined;
   if (error instanceof AggregateError) {
     for (const entry of error.errors) {
       const found = findUncertainReviewerOperation(entry, seen);
@@ -152,10 +157,17 @@ export function isRecoverableReviewInfrastructureError(
 function matchesRecoverableReviewInfrastructureError(error: unknown, seen: Set<unknown>): boolean {
   if (!error || typeof error !== 'object' || seen.has(error)) return false;
   seen.add(error);
+  // A confirmed ReviewerExitedError is authoritative; do not descend into its
+  // diagnostic transport/uncertainty cause (provider capacity holds use
+  // isReviewerCapacityError instead).
+  if (error instanceof ReviewerExitedError) return false;
   if (error instanceof ReviewSnapshotUnavailableError) {
-    return Boolean(
-      error.missingReason && RECOVERABLE_SNAPSHOT_MISSING_REASONS.has(error.missingReason),
-    );
+    if (!error.missingReason || !RECOVERABLE_SNAPSHOT_MISSING_REASONS.has(error.missingReason)) {
+      return false;
+    }
+    return error.cause !== undefined
+      ? matchesRecoverableReviewInfrastructureError(error.cause, seen)
+      : false;
   }
   if (error instanceof NodeLinkFailure && RECOVERABLE_REVIEW_NODE_LINK_CODES.has(error.code))
     return true;

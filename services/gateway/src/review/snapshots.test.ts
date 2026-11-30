@@ -535,9 +535,11 @@ test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error 
 
   // On an unpinned capture, retrying a late diff glitch must reuse the already-resolved
   // base/head SHAs and never re-run resolveContext (git fetch) or git rev-parse HEAD.
+  // merge-base must also target the captured head SHA rather than live HEAD.
   let resolveContextCalls = 0;
   let headCalls = 0;
   let mergeBaseCalls = 0;
+  const mergeBaseCommands: string[] = [];
   let unpinnedDiffAttempts = 0;
   const unpinned = await captureCurrentReviewSnapshot(
     makeVars(),
@@ -554,6 +556,13 @@ test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error 
         }
         if (command.startsWith('git merge-base')) {
           mergeBaseCalls++;
+          mergeBaseCommands.push(command);
+          if (mergeBaseCalls === 1) {
+            throw new NodeLinkFailure(
+              'RESULT_EXPIRED',
+              'Output window is incomplete; reconcile the known outcome without replay.',
+            );
+          }
           return { exitCode: 0, stdout: base, stderr: '' };
         }
         if (command.includes('--abbrev-ref')) {
@@ -578,9 +587,55 @@ test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error 
   );
   assert.equal(resolveContextCalls, 1, 'late diff retry must not re-run resolveContext / fetch');
   assert.equal(headCalls, 1, 'late diff retry must not re-read mutable HEAD');
-  assert.equal(mergeBaseCalls, 1, 'late diff retry must not recompute merge-base');
+  assert.equal(mergeBaseCalls, 2, 'failed merge-base retries once against the captured head');
+  assert.ok(
+    mergeBaseCommands.every(
+      (command) => command.includes(`'${head}'`) && !command.includes(' HEAD '),
+    ),
+    `merge-base must use captured head SHA, got: ${mergeBaseCommands.join('; ')}`,
+  );
   assert.equal(unpinnedDiffAttempts, 2, 'only the failed read-only diff command is retried');
   assert.equal(unpinned.snapshot.source, 'local-git');
   assert.equal(unpinned.snapshot.baseSha, base);
   assert.equal(unpinned.snapshot.headSha, head);
+
+  // Preserved structured errorCause lets the review classifier distinguish transient
+  // node-link failures from permanent refusals like POLICY_REFUSED.
+  const { isRecoverableReviewInfrastructureError, ReviewSnapshotUnavailableError } =
+    await import('./terminal-result.js');
+  const policyRefused = await captureCurrentReviewSnapshot(
+    makeVars(),
+    { baseRef: 'origin/main', committedBaseSha: base, committedHeadSha: head },
+    {
+      resolveContext: async () => ({ baseRef: 'origin/main', pathspecs: ['.'] }),
+      exec: async () => {
+        throw new NodeLinkFailure('POLICY_REFUSED', 'Denied by node policy');
+      },
+    },
+  );
+  assert.equal(policyRefused.snapshot.source, 'unavailable');
+  assert.equal(policyRefused.snapshot.missingReason, 'slot-exec-error');
+  assert.ok(policyRefused.errorCause instanceof NodeLinkFailure);
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new ReviewSnapshotUnavailableError(
+        policyRefused.snapshot.missingReason,
+        policyRefused.snapshot.error,
+        policyRefused.errorCause,
+      ),
+    ),
+    false,
+    'POLICY_REFUSED during snapshot capture must not hold the slot',
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new ReviewSnapshotUnavailableError(
+        unconfirmed.snapshot.missingReason,
+        unconfirmed.snapshot.error,
+        unconfirmed.errorCause,
+      ),
+    ),
+    true,
+    'unconfirmed node-link exec during snapshot capture must hold the slot for replay',
+  );
 });
