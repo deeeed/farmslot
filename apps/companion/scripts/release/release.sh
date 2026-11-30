@@ -82,6 +82,10 @@ if [[ "${VARIANT}" == "development" && "${SUBMIT}" -eq 1 ]]; then
   echo "ERROR: development builds are not store-submitted." >&2
   exit 1
 fi
+if [[ "${VARIANT}" == "preview" && "${PLATFORM}" == "ios" && "${SUBMIT}" -eq 1 ]]; then
+  echo "ERROR: preview iOS builds use internal distribution and cannot be submitted to App Store Connect." >&2
+  exit 1
+fi
 
 platforms=("${PLATFORM}")
 PLAY_RELEASE=0
@@ -147,6 +151,7 @@ else
   echo "[release] DRY RUN; add --execute to run mutating EAS commands."
 fi
 
+CAPTURED_BUILD_ID=""
 for target_platform in "${platforms[@]}"; do
   if [[ "${SKIP_BUILD}" -eq 0 ]]; then
     build_args=(env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}" yarn dlx --quiet eas-cli@"${EAS_CLI_VERSION}" build --platform "${target_platform}" --profile "${VARIANT}" --non-interactive)
@@ -155,6 +160,9 @@ for target_platform in "${platforms[@]}"; do
     fi
     if [[ "${CAPTURE_BUILD}" -eq 1 ]]; then
       capture_cmd "$BUILD_JSON" "${build_args[@]}" --wait --json
+      if [[ "${PLAY_RELEASE}" -eq 0 && "${EXECUTE}" -eq 1 ]]; then
+        CAPTURED_BUILD_ID="$(node -e 'const builds=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const expected=process.argv[2].toUpperCase();const variant=process.argv[3];const b=Array.isArray(builds)&&builds.length===1?builds[0]:null;if(!b?.id||b.status!=="FINISHED"||b.platform!==expected||(variant==="production"&&b.distribution!=="STORE")){console.error(`[release] Expected one finished ${expected} build in ${process.argv[1]}`);process.exit(1);}process.stdout.write(b.id);' "$BUILD_JSON" "$target_platform" "$VARIANT")"
+      fi
     else
       run_cmd "${build_args[@]}"
     fi
@@ -183,7 +191,7 @@ if [[ "${SUBMIT}" -eq 1 ]]; then
     elif [[ "${CAPTURE_BUILD}" -eq 1 ]]; then
       build_id="<built-${VARIANT}-${target_platform}-id>"
       if [[ "${EXECUTE}" -eq 1 ]]; then
-        build_id="$(node -e 'const builds=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const expected=process.argv[2].toUpperCase();const b=Array.isArray(builds)&&builds.length===1?builds[0]:null;if(!b?.id||b.status!=="FINISHED"||b.platform!==expected){console.error(`[release] Expected one finished ${expected} build in ${process.argv[1]}`);process.exit(1);}process.stdout.write(b.id);' "$BUILD_JSON" "$target_platform")"
+        build_id="${CAPTURED_BUILD_ID}"
       fi
       submit_source=(--id "$build_id" --wait)
     else

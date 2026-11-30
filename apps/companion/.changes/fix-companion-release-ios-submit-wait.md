@@ -1,0 +1,1 @@
+- fix: wait for awaited EAS build completion and submit its exact build id when running Companion `release.sh --submit`

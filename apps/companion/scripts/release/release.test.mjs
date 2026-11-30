@@ -191,17 +191,25 @@ test('iOS with --submit waits for the build and submits its exact build id inste
   assert.ok(!submit.includes('--latest'));
 });
 
-test('iOS --submit fails before submitting when the awaited build did not finish cleanly', (t) => {
+test('iOS --submit fails before updating or submitting when the awaited build did not finish cleanly', (t) => {
   const f = fixture(t);
-  const result = f.run(['--platform', 'ios', '--submit', '--skip-update', '--execute'], {
-    RELEASE_TEST_BUILD_STATUS: 'ERRORED',
+  const result = f.run(['--platform', 'ios', '--submit', '--message', 'test', '--execute'], {
+    RELEASE_TEST_BUILD_STATUS: 'CANCELED',
   });
   assert.notEqual(result.status, 0);
   const commands = f
     .calls()
     .filter((entry) => entry.args)
     .map((entry) => entry.args);
+  assert.ok(!commands.some((args) => args.includes('update')));
   assert.ok(!commands.some((args) => args.includes('submit')));
+});
+
+test('preview iOS --submit is rejected before building or updating', (t) => {
+  const f = fixture(t);
+  const result = f.run(['--variant', 'preview', '--platform', 'ios', '--submit']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /preview iOS builds/);
 });
 
 test('iOS --skip-build --submit keeps --latest without invoking build', (t) => {
