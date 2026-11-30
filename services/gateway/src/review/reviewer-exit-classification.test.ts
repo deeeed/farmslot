@@ -7,6 +7,9 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 
 import {
+  findUncertainReviewerOperation,
+  isRecoverableReviewInfrastructureError,
+  isUncertainReviewerOperation,
   nativeReviewerFailure,
   ReviewerExitedError,
   TerminalReviewArtifactError,
@@ -115,6 +118,13 @@ test('initialization death is classified from the exact reserved worker before a
   assert.ok(error instanceof ReviewerExitedError);
   assert.equal(error.message, 'runner initialization failed');
   assert.equal(error.cause, original);
+  assert.equal(
+    findUncertainReviewerOperation(error),
+    undefined,
+    'confirmed exit is authoritative and must not unwrap its diagnostic uncertainty cause',
+  );
+  assert.equal(isUncertainReviewerOperation(error), false);
+  assert.equal(isRecoverableReviewInfrastructureError(error), false);
   assert.equal(
     current.agentContexts![0]!.nativeSession!.generation,
     undefined,

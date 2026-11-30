@@ -171,11 +171,14 @@ async function linkedNode(
     },
   );
   t.after(async () => {
-    await agent.retire();
-    unregisterByWs(gatewaySocket);
-    nodeSocket.terminate();
-    gatewaySocket.terminate();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    try {
+      await agent.retire();
+    } finally {
+      unregisterByWs(gatewaySocket);
+      nodeSocket.terminate();
+      gatewaySocket.terminate();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
   const calls: Array<{ method: string; params: unknown }> = [];
   let cancelRequestId: string | undefined;
@@ -215,7 +218,14 @@ async function linkedNode(
           id: frame.id,
           ok: false,
           error: {
-            code: error instanceof NodeLinkFailure ? error.code : 'EXECUTION_FAILED',
+            code:
+              error instanceof NodeLinkFailure
+                ? error.code
+                : error instanceof Error &&
+                    'code' in error &&
+                    (error as { code?: unknown }).code === 'NODE_SHUTTING_DOWN'
+                  ? 'NODE_SHUTTING_DOWN'
+                  : 'EXECUTION_FAILED',
             message: error instanceof Error ? error.message : String(error),
           },
         }),
@@ -2126,4 +2136,895 @@ test('receipt lookup for an already-sent normal command bypasses a saturated adm
 
   releaseHolders();
   await Promise.all(holders);
+});
+
+test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguishes offline nodes from unsupported operations', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-wire-refusal-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-wire-refusal';
+  const { principal, agent } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { NodeTransportUnavailableError } = await import('./node-rpc.js');
+  const { isRecoverableReviewInfrastructureError } = await import('../review/terminal-result.js');
+  const { isRetryableSnapshotExecError } = await import('../review/snapshots.js');
+  const { createNodeLinkCommandId } = await import('./node-link.js');
+
+  // 1. Remote node.link.authorize refusal with CAPACITY over the real RPC boundary
+  // must arrive as NodeLinkFailure('CAPACITY') so retry/hold classifiers recognize it.
+  const originalHandle = agent.handle.bind(agent);
+  t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (method === 'node.link.authorize') {
+      throw new NodeLinkFailure('CAPACITY', 'Node grant table is full.');
+    }
+    return originalHandle(method, value);
+  });
+  let wireCapacityError: unknown;
+  await assert.rejects(
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'wire-capacity.txt', content: 'no', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(),
+        target: { nodeId: machine, resourceId: 'workspace' },
+        root,
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'wire-capacity',
+          approvalId: 'wire-capacity',
+          approval: 'framework',
+        },
+        assertCurrent: () => undefined,
+      },
+    ),
+    (err: unknown) => {
+      wireCapacityError = err;
+      return (
+        err instanceof NodeLinkFailure && err.code === 'CAPACITY' && err.details?.admitted === false
+      );
+    },
+  );
+  assert.equal(isRetryableSnapshotExecError(wireCapacityError), true);
+  assert.equal(isRecoverableReviewInfrastructureError(wireCapacityError), true);
+
+  // 2. Offline pilot node throws NodeTransportUnavailableError (not UNSUPPORTED_OPERATION).
+  const offlineMachine = 'node-link-offline-machine';
+  await writeFile(
+    path.join(suiteRoot, 'pool', `${offlineMachine}.json`),
+    JSON.stringify({ machine: offlineMachine, env: { FARMSLOT_NODE_LINK_ENABLED: '1' } }),
+  );
+  let offlineError: unknown;
+  await assert.rejects(
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'offline.txt', content: 'no', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(),
+        target: { nodeId: offlineMachine, resourceId: 'workspace' },
+        root,
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'offline-grant',
+          approvalId: 'offline-approval',
+          approval: 'framework',
+        },
+        assertCurrent: () => undefined,
+      },
+    ),
+    (err: unknown) => {
+      offlineError = err;
+      return (
+        err instanceof NodeTransportUnavailableError &&
+        err.reason === 'not-connected' &&
+        err.admitted === false
+      );
+    },
+  );
+  assert.equal(isRecoverableReviewInfrastructureError(offlineError), true);
+
+  // 3. execThroughNodeLink (used by execOnSlot) also reports an offline node as
+  // NodeTransportUnavailableError before checking execution identity.
+  const { execThroughNodeLink } = await import('./node-link-process.js');
+  const { makeVars } = await import('../runners/test-fixtures.js');
+  let processOfflineError: unknown;
+  await assert.rejects(
+    execThroughNodeLink(
+      makeVars({ slotId: 'offline-slot', machine: offlineMachine, host: 'offline.invalid' }),
+      ['git', 'rev-parse', 'HEAD'],
+      { timeout: 5000 },
+      'service',
+    ),
+    (err: unknown) => {
+      processOfflineError = err;
+      return (
+        err instanceof NodeTransportUnavailableError &&
+        err.reason === 'not-connected' &&
+        err.admitted === false
+      );
+    },
+  );
+  assert.equal(isRecoverableReviewInfrastructureError(processOfflineError), true);
+
+  // 4. Pre-dispatch node.link.status refusal stamps details.admitted = false when the
+  // intent was never sent, whereas an already-sent intent polling status does not.
+  const statusMock = t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (method === 'node.link.status') {
+      throw new NodeLinkFailure('CAPACITY', 'Node status overloaded.');
+    }
+    return originalHandle(method, value);
+  });
+  await assert.rejects(
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'status-refusal.txt', content: 'no', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(),
+        target: { nodeId: machine, resourceId: 'workspace' },
+        root,
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'status-refusal',
+          approvalId: 'status-refusal',
+          approval: 'framework',
+        },
+        assertCurrent: () => undefined,
+      },
+    ),
+    (err: unknown) =>
+      err instanceof NodeLinkFailure && err.code === 'CAPACITY' && err.details?.admitted === false,
+  );
+
+  // An already-sent retained intent failing during node.link.status must NOT claim admitted: false.
+  const { createHash } = await import('node:crypto');
+  const sentExpiresAt = Date.now() + 60_000;
+  const sentCommandId = `nl1:${sentExpiresAt}:already-sent`;
+  const sentDir = path.join(root, 'node-link-intents', machine);
+  await mkdir(sentDir, { recursive: true });
+  const sentAuthority = {
+    requester: { principalId: 'operator', generation: 1 },
+    executor: principal,
+    grantId: 'already-sent',
+    approvalId: 'already-sent',
+    approval: 'framework' as const,
+  };
+  const sentTarget = { nodeId: machine, resourceId: 'workspace' };
+  const sentInput = { root, relPath: 'already-sent.txt', content: 'yes', expectedHash: null };
+  await writeFile(
+    path.join(sentDir, `${createHash('sha256').update(sentCommandId).digest('hex')}.json`),
+    JSON.stringify({
+      command: {
+        commandId: sentCommandId,
+        operation: 'file.write',
+        input: sentInput,
+        target: sentTarget,
+        authority: sentAuthority,
+        expiresAt: sentExpiresAt,
+      },
+      grant: {
+        target: sentTarget,
+        authority: sentAuthority,
+        expiresAt: sentExpiresAt,
+        operations: ['file.write'],
+        root,
+      },
+      sent: true,
+    }),
+  );
+  await assert.rejects(
+    invokeNodeLink(
+      { operation: 'file.write', input: sentInput },
+      {
+        commandId: sentCommandId,
+        target: sentTarget,
+        root,
+        authority: sentAuthority,
+        assertCurrent: () => undefined,
+      },
+    ),
+    (err: unknown) =>
+      err instanceof NodeLinkFailure && err.code === 'CAPACITY' && err.details?.admitted !== false,
+  );
+
+  // 5. Gateway-side pre-dispatch expiration also marks admitted: false.
+  statusMock.mock.restore();
+  const expiredCommandId = `nl1:${Date.now() - 10_000}:pre-expired`;
+  await assert.rejects(
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'pre-expired.txt', content: 'no', expectedHash: null },
+      },
+      {
+        commandId: expiredCommandId,
+        target: { nodeId: machine, resourceId: 'workspace' },
+        root,
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'pre-expired',
+          approvalId: 'pre-expired',
+          approval: 'framework',
+        },
+        assertCurrent: () => undefined,
+      },
+    ),
+    (err: unknown) =>
+      err instanceof NodeLinkFailure &&
+      err.code === 'COMMAND_EXPIRED' &&
+      err.details?.admitted === false,
+  );
+
+  // 6. NODE_SHUTTING_DOWN on node.link.command (where handleNodeResponse sets admitted: false
+  // directly on NodeRequestNotAcceptedError rather than details.admitted) must preserve
+  // admitted: false and mark the intent unsent instead of turning into NodeExecUnconfirmedError.
+  const shutdownCommandId = createNodeLinkCommandId();
+  const shutdownMock = t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (method === 'node.link.command') {
+      const err = new Error('Node is shutting down') as NodeJS.ErrnoException;
+      err.code = 'NODE_SHUTTING_DOWN';
+      throw err;
+    }
+    return originalHandle(method, value);
+  });
+  try {
+    await assert.rejects(
+      invokeNodeLink(
+        {
+          operation: 'file.write',
+          input: { root, relPath: 'shutdown-refusal.txt', content: 'no', expectedHash: null },
+        },
+        {
+          commandId: shutdownCommandId,
+          target: { nodeId: machine, resourceId: 'workspace' },
+          root,
+          authority: {
+            requester: { principalId: 'operator', generation: 1 },
+            executor: principal,
+            grantId: 'shutdown-refusal',
+            approvalId: 'shutdown-refusal',
+            approval: 'framework',
+          },
+          assertCurrent: () => undefined,
+        },
+      ),
+      (err: unknown) =>
+        err instanceof NodeTransportUnavailableError &&
+        err.admitted === false &&
+        err.name === 'NodeRequestNotAcceptedError',
+    );
+  } finally {
+    shutdownMock.mock.restore();
+  }
+  const savedShutdownIntent = JSON.parse(
+    await readFile(
+      path.join(
+        root,
+        'node-link-intents',
+        machine,
+        `${createHash('sha256').update(shutdownCommandId).digest('hex')}.json`,
+      ),
+      'utf8',
+    ),
+  ) as { sent?: boolean };
+  assert.equal(savedShutdownIntent.sent, false, 'NODE_SHUTTING_DOWN must reset intent.sent');
+
+  // 7. NODE_SHUTTING_DOWN on status/receipt observation for an ALREADY-SENT intent must NOT
+  // expose admitted: false; it must throw NodeExecUnconfirmedError preserving the commandId.
+  const sentShutdownMachine = 'node-link-sent-shutdown';
+  const sentShutdownNode = await linkedNode(t, root, sentShutdownMachine);
+  const sentShutdownOrigin = sentShutdownNode.agent.handle.bind(sentShutdownNode.agent);
+  const sentShutdownExpiresAt = Date.now() + 60_000;
+  const sentShutdownId = `nl1:${sentShutdownExpiresAt}:already-sent-shutdown`;
+  const sentShutdownDir = path.join(root, 'node-link-intents', sentShutdownMachine);
+  await mkdir(sentShutdownDir, { recursive: true });
+  const sentShutdownInput = {
+    root,
+    relPath: 'already-sent-shutdown.txt',
+    content: 'yes',
+    expectedHash: null,
+  };
+  const sentShutdownTarget = { nodeId: sentShutdownMachine, resourceId: 'workspace' };
+  const sentShutdownAuthority = {
+    requester: { principalId: 'operator', generation: 1 },
+    executor: sentShutdownNode.principal,
+    grantId: 'already-sent-shutdown',
+    approvalId: 'already-sent-shutdown',
+    approval: 'framework' as const,
+  };
+  await writeFile(
+    path.join(sentShutdownDir, `${createHash('sha256').update(sentShutdownId).digest('hex')}.json`),
+    JSON.stringify({
+      command: {
+        commandId: sentShutdownId,
+        operation: 'file.write',
+        input: sentShutdownInput,
+        target: sentShutdownTarget,
+        authority: sentShutdownAuthority,
+        expiresAt: sentShutdownExpiresAt,
+      },
+      grant: {
+        target: sentShutdownTarget,
+        authority: sentShutdownAuthority,
+        expiresAt: sentShutdownExpiresAt,
+        operations: ['file.write'],
+        root,
+      },
+      sent: true,
+    }),
+  );
+  const sentShutdownMock = t.mock.method(
+    sentShutdownNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      if (method === 'node.link.status' || method === 'node.link.receipt') {
+        const err = new Error('Node is shutting down') as NodeJS.ErrnoException;
+        err.code = 'NODE_SHUTTING_DOWN';
+        throw err;
+      }
+      return sentShutdownOrigin(method, value);
+    },
+  );
+  try {
+    await assert.rejects(
+      invokeNodeLink(
+        { operation: 'file.write', input: sentShutdownInput },
+        {
+          commandId: sentShutdownId,
+          target: sentShutdownTarget,
+          root,
+          authority: sentShutdownAuthority,
+          assertCurrent: () => undefined,
+        },
+      ),
+      (err: unknown) =>
+        err instanceof NodeExecUnconfirmedError &&
+        err.requestId === sentShutdownId &&
+        err.admitted !== false,
+    );
+    const { reconcileNodeLinkIntent } = await import('./node-link.js');
+    await assert.rejects(
+      reconcileNodeLinkIntent(sentShutdownMachine, sentShutdownId),
+      (err: unknown) =>
+        err instanceof NodeExecUnconfirmedError &&
+        err.requestId === sentShutdownId &&
+        err.admitted !== false,
+    );
+  } finally {
+    sentShutdownMock.mock.restore();
+  }
+});
+
+test('stream node.link.ack NODE_SHUTTING_DOWN strips admitted: false from command delivery error', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-ack-shutdown-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createNodeLinkCommandId } = await import('./node-link.js');
+  const ackShutdownMachine = 'node-link-ack-shutdown';
+  const ackShutdownNode = await linkedNode(t, root, ackShutdownMachine);
+  const ackShutdownOrigin = ackShutdownNode.agent.handle.bind(ackShutdownNode.agent);
+  const ackShutdownMock = t.mock.method(
+    ackShutdownNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      if (method === 'node.link.ack') {
+        const err = new Error('Node is shutting down') as NodeJS.ErrnoException;
+        err.code = 'NODE_SHUTTING_DOWN';
+        throw err;
+      }
+      return ackShutdownOrigin(method, value);
+    },
+  );
+  try {
+    await assert.rejects(
+      invokeNodeLink(
+        {
+          operation: 'process.run',
+          input: {
+            argv: [process.execPath, '-e', 'process.stdout.write("admitted-output\\n")'],
+            cwd: root,
+            timeoutMs: 15_000,
+            maxOutputBytes: 4096,
+          },
+        },
+        {
+          commandId: createNodeLinkCommandId(60_000),
+          target: { nodeId: ackShutdownMachine, resourceId: 'workspace' },
+          root,
+          authority: {
+            requester: { principalId: 'operator', generation: 1 },
+            executor: ackShutdownNode.principal,
+            grantId: 'ack-shutdown',
+            approvalId: 'ack-shutdown',
+            approval: 'framework',
+          },
+          assertCurrent: () => undefined,
+        },
+      ),
+      (err: unknown) =>
+        err instanceof NodeTransportUnavailableError &&
+        err.admitted !== false &&
+        err.name !== 'NodeRequestNotAcceptedError',
+    );
+    await ackShutdownNode.commandHandled;
+  } finally {
+    ackShutdownMock.mock.restore();
+  }
+});
+
+test('pre-dispatch socket close after authorize preserves admitted: false and node-link snapshot write fence settles on receipt closeout', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-predispatch-fence-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createHash } = await import('node:crypto');
+  const { createNodeLinkCommandId } = await import('./node-link.js');
+  const {
+    recordSnapshotWriteFence,
+    reconcileSlotSnapshotWriteFences,
+    reconcileSnapshotWriteFence,
+    snapshotWriteFenceKey,
+  } = await import('../review/snapshot-write-fence.js');
+
+  // 1. Socket closes right after node.link.authorize succeeds and BEFORE sendNodeRequest
+  //    allocates a request ID (`!dispatched`). Intent must persist `sent: false` AND the
+  //    rethrown transport error must preserve `admitted: false`.
+  const preDispatchMachine = 'node-link-pre-dispatch-close';
+  const preDispatchNode = await linkedNode(t, root, preDispatchMachine);
+  const preDispatchOrigin = preDispatchNode.agent.handle.bind(preDispatchNode.agent);
+  const preDispatchMock = t.mock.method(
+    preDispatchNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      const result = await preDispatchOrigin(method, value);
+      if (method === 'node.link.authorize') {
+        preDispatchNode.gatewaySocket.close();
+      }
+      return result;
+    },
+  );
+  const preDispatchCmdId = createNodeLinkCommandId(60_000);
+  try {
+    await assert.rejects(
+      invokeNodeLink(
+        {
+          operation: 'file.write',
+          input: { root, relPath: 'never-sent.txt', content: Buffer.from('x').toString('base64') },
+        },
+        {
+          commandId: preDispatchCmdId,
+          target: { nodeId: preDispatchMachine, resourceId: 'workspace' },
+          root,
+          authority: {
+            requester: { principalId: 'operator', generation: 1 },
+            executor: preDispatchNode.principal,
+            grantId: 'pre-dispatch-close',
+            approvalId: 'pre-dispatch-close',
+            approval: 'framework',
+          },
+          assertCurrent: () => undefined,
+        },
+      ),
+      (err: unknown) =>
+        err instanceof NodeTransportUnavailableError &&
+        !(err instanceof NodeExecUnconfirmedError) &&
+        err.admitted === false,
+      'pre-dispatch close must preserve admitted: false once intent.sent = false is persisted',
+    );
+    const intentPath = path.join(
+      root,
+      'node-link-intents',
+      encodeURIComponent(preDispatchMachine),
+      `${createHash('sha256').update(preDispatchCmdId).digest('hex')}.json`,
+    );
+    const savedIntent = JSON.parse(await readFile(intentPath, 'utf8')) as { sent: boolean };
+    assert.equal(savedIntent.sent, false);
+  } finally {
+    preDispatchMock.mock.restore();
+  }
+
+  // 2. Durable node-link snapshot write fence blocks artifact reuse & slot release while
+  //    the write intent is unsettled, then clears automatically once receipt confirms closeout.
+  const fenceMachine = 'node-link-snapshot-fence';
+  const fenceNode = await linkedNode(t, root, fenceMachine);
+  const fenceCmdId = createNodeLinkCommandId(60_000);
+  const fenceExpiresAt = Date.now() + 60_000;
+  const fenceTarget = { nodeId: fenceMachine, resourceId: 'slot-fence' };
+  const fenceAuthority = {
+    requester: { principalId: 'operator', generation: 1 } as const,
+    executor: fenceNode.principal,
+    grantId: 'snapshot-fence-grant',
+    approvalId: 'snapshot-fence-approval',
+    approval: 'framework' as const,
+  };
+  const fenceInput = {
+    argv: ['/bin/zsh', '-f', '-c', 'true'],
+    cwd: root,
+    timeoutMs: 15_000,
+    maxOutputBytes: 4096,
+    environment: 'login' as const,
+  };
+  const fenceIntentDir = path.join(root, 'node-link-intents', encodeURIComponent(fenceMachine));
+  await mkdir(fenceIntentDir, { recursive: true });
+  await writeFile(
+    path.join(fenceIntentDir, `${createHash('sha256').update(fenceCmdId).digest('hex')}.json`),
+    JSON.stringify({
+      command: {
+        commandId: fenceCmdId,
+        operation: 'process.run',
+        input: fenceInput,
+        target: fenceTarget,
+        authority: fenceAuthority,
+        expiresAt: fenceExpiresAt,
+      },
+      grant: {
+        target: fenceTarget,
+        authority: fenceAuthority,
+        expiresAt: fenceExpiresAt,
+        operations: ['process.run'],
+        root,
+      },
+      sent: true,
+    }),
+  );
+  const fenceKey = snapshotWriteFenceKey(root, 'task', 'artifacts/pipeline-review-loop-1');
+  await recordSnapshotWriteFence({
+    slotId: 'slot-fence',
+    machine: fenceMachine,
+    artifactDir: 'artifacts/pipeline-review-loop-1',
+    key: fenceKey,
+    commandId: fenceCmdId,
+    transport: 'node-link',
+    createdAt: new Date().toISOString(),
+    error: 'reply lost during review-diff-stat.json write',
+  });
+  let closeoutSettled = false;
+  const fenceOrigin = fenceNode.agent.handle.bind(fenceNode.agent);
+  const fenceMock = t.mock.method(
+    fenceNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      if (method === 'node.link.receipt') {
+        return {
+          commandId: fenceCmdId,
+          digest: 'a'.repeat(64),
+          operation: 'process.run',
+          target: fenceTarget,
+          authority: fenceAuthority,
+          expiresAt: fenceExpiresAt,
+          admittedAt: Date.now(),
+          state: closeoutSettled ? 'completed' : 'running',
+          closeoutConfirmed: closeoutSettled,
+          ...(closeoutSettled
+            ? {
+                settledAt: Date.now(),
+                result: { exitCode: 0, stdout: '', stderr: '' },
+              }
+            : {}),
+        };
+      }
+      if (method === 'node.link.release') {
+        return { released: true };
+      }
+      return fenceOrigin(method, value);
+    },
+  );
+  try {
+    await assert.rejects(
+      reconcileSnapshotWriteFence('slot-fence', fenceKey),
+      (err: unknown) => err instanceof NodeExecUnconfirmedError && err.requestId === fenceCmdId,
+      'unsettled node-link snapshot write must block artifact path reuse',
+    );
+    await assert.rejects(
+      reconcileSlotSnapshotWriteFences('slot-fence'),
+      (err: unknown) => err instanceof NodeExecUnconfirmedError && err.requestId === fenceCmdId,
+      'unsettled node-link snapshot write must block slot release',
+    );
+    closeoutSettled = true;
+    await reconcileSnapshotWriteFence('slot-fence', fenceKey);
+    // Fence file was cleared after confirmed closeout, so subsequent slot checks pass cleanly.
+    await reconcileSlotSnapshotWriteFences('slot-fence');
+  } finally {
+    fenceMock.mock.restore();
+  }
+});
+
+test('writeSnapshotFileThroughNodeLink persists durable node-link fences for small and chunked writes and marks partial chunk refusal writerStopped', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-snapshot-write-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  const previousRoot = process.env.FARMSLOT_ROOT;
+  process.env.FARMSLOT_HOME = root;
+  process.env.FARMSLOT_ROOT = root;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    if (previousRoot === undefined) delete process.env.FARMSLOT_ROOT;
+    else process.env.FARMSLOT_ROOT = previousRoot;
+    await rm(root, { recursive: true, force: true });
+  });
+  const machine = 'node-link-snapshot-writer';
+  const writerNode = await linkedNode(t, root, machine);
+  const { writeSnapshotFileThroughNodeLink } = await import('./node-link-slot-write.js');
+  const { clearSnapshotWriteFence, reconcileSlotSnapshotWriteFences, snapshotWriteFenceKey } =
+    await import('../review/snapshot-write-fence.js');
+  const { NODE_LINK_LIMITS } = await import('@farmslot/protocol');
+  const { NodeTransportUnavailableError } = await import('./node-rpc.js');
+  const { makeVars } = await import('../runners/test-fixtures.js');
+
+  const vars = makeVars({
+    slotId: 'slot-nl-snap',
+    host: '127.0.0.1',
+    machine,
+    remoteRepo: root,
+  });
+  const fenceKey = snapshotWriteFenceKey(root, 'task', 'artifacts/pipeline-review-loop-1');
+  const seenCommandIds: string[] = [];
+
+  // 1. Small write uses file.write-files and pre-records a durable node-link commandId.
+  await writeSnapshotFileThroughNodeLink(
+    vars,
+    'task/artifacts/pipeline-review-loop-1/review-diff-stat.json',
+    '{"ok":true}\n',
+    {
+      slotId: 'slot-nl-snap',
+      artifactDir: 'artifacts/pipeline-review-loop-1',
+      key: fenceKey,
+      onCommandId: (id) => seenCommandIds.push(id),
+    },
+  );
+  assert.equal(seenCommandIds.length, 1);
+  assert.equal(
+    await readFile(
+      path.join(root, 'task/artifacts/pipeline-review-loop-1/review-diff-stat.json'),
+      'utf8',
+    ),
+    '{"ok":true}\n',
+  );
+  // Because the fence is a durable node-link commandId that already completed on the node,
+  // reconciling recovers cleanly even if the gateway crashed right before clearSnapshotWriteFence.
+  await reconcileSlotSnapshotWriteFences('slot-nl-snap');
+
+  // 2. Large diff (> chunkBytes) uses file.mkdir + file.write-range chunks with durable fences.
+  const largeDiff = 'x'.repeat(NODE_LINK_LIMITS.chunkBytes + 2048);
+  const chunkCmdIds: string[] = [];
+  await writeSnapshotFileThroughNodeLink(
+    vars,
+    'task/artifacts/pipeline-review-loop-1/review.diff',
+    largeDiff,
+    {
+      slotId: 'slot-nl-snap',
+      artifactDir: 'artifacts/pipeline-review-loop-1',
+      key: fenceKey,
+      onCommandId: (id) => chunkCmdIds.push(id),
+    },
+  );
+  assert.ok(
+    chunkCmdIds.length >= 3,
+    'large diff should record durable commandIds for mkdir and chunks',
+  );
+  assert.equal(
+    (await readFile(path.join(root, 'task/artifacts/pipeline-review-loop-1/review.diff'), 'utf8'))
+      .length,
+    largeDiff.length,
+  );
+  await clearSnapshotWriteFence('slot-nl-snap', fenceKey);
+
+  // 3. Crash after persisting intent.sent = true and before transmitting node.link.command
+  //    (node returns RECEIPT_UNKNOWN): reconcileSlotSnapshotWriteFences confirms absence
+  //    via node.link.release (revoking any grant) and clears the fence cleanly.
+  const { createNodeLinkCommandId } = await import('./node-link.js');
+  const { recordSnapshotWriteFence } = await import('../review/snapshot-write-fence.js');
+  const { createHash } = await import('node:crypto');
+  const unsentCmdId = createNodeLinkCommandId(60_000);
+  const unsentExpiresAt = Date.now() + 60_000;
+  const unsentTarget = { nodeId: machine, resourceId: 'slot-nl-snap' };
+  const unsentAuthority = {
+    requester: { principalId: 'operator', generation: 1 } as const,
+    executor: writerNode.principal,
+    grantId: `snapshot-write:${unsentCmdId}`,
+    approvalId: `framework:${unsentCmdId}`,
+    approval: 'framework' as const,
+  };
+  const unsentIntentDir = path.join(root, 'node-link-intents', encodeURIComponent(machine));
+  await mkdir(unsentIntentDir, { recursive: true });
+  await writeFile(
+    path.join(unsentIntentDir, `${createHash('sha256').update(unsentCmdId).digest('hex')}.json`),
+    JSON.stringify({
+      command: {
+        commandId: unsentCmdId,
+        operation: 'file.write-files',
+        input: {
+          root,
+          relPath: '.',
+          files: [{ path: 'never-sent.txt', content: Buffer.from('x').toString('base64') }],
+        },
+        target: unsentTarget,
+        authority: unsentAuthority,
+        expiresAt: unsentExpiresAt,
+      },
+      grant: {
+        target: unsentTarget,
+        authority: unsentAuthority,
+        expiresAt: unsentExpiresAt,
+        operations: ['file.write-files'],
+        root,
+      },
+      sent: true,
+    }),
+  );
+  await recordSnapshotWriteFence({
+    slotId: 'slot-nl-snap',
+    machine,
+    artifactDir: 'artifacts/pipeline-review-loop-1',
+    key: fenceKey,
+    commandId: unsentCmdId,
+    transport: 'node-link',
+    createdAt: new Date().toISOString(),
+    error: 'crashed after intent.sent = true before transmit',
+  });
+  await reconcileSlotSnapshotWriteFences('slot-nl-snap');
+  // Second call passes cleanly with fence already cleared.
+  await reconcileSlotSnapshotWriteFences('slot-nl-snap');
+
+  // 3b. Interrupted node-link file.write-files (node restarted mid-write -> recoverInterrupted
+  //     records failed/OUTCOME_UNKNOWN with closeoutConfirmed: false): once the restarted node
+  //     accepts node.link.release (revoking the grant), snapshot fence reconciliation clears.
+  const interruptedCmdId = createNodeLinkCommandId(60_000);
+  const interruptedExpiresAt = Date.now() + 60_000;
+  const interruptedAuthority = {
+    requester: { principalId: 'operator', generation: 1 } as const,
+    executor: writerNode.principal,
+    grantId: `snapshot-write:${interruptedCmdId}`,
+    approvalId: `framework:${interruptedCmdId}`,
+    approval: 'framework' as const,
+  };
+  await writeFile(
+    path.join(
+      unsentIntentDir,
+      `${createHash('sha256').update(interruptedCmdId).digest('hex')}.json`,
+    ),
+    JSON.stringify({
+      command: {
+        commandId: interruptedCmdId,
+        operation: 'file.write-files',
+        input: {
+          root,
+          relPath: '.',
+          files: [{ path: 'interrupted.diff', content: Buffer.from('x').toString('base64') }],
+        },
+        target: unsentTarget,
+        authority: interruptedAuthority,
+        expiresAt: interruptedExpiresAt,
+      },
+      grant: {
+        target: unsentTarget,
+        authority: interruptedAuthority,
+        expiresAt: interruptedExpiresAt,
+        operations: ['file.write-files'],
+        root,
+      },
+      sent: true,
+    }),
+  );
+  await recordSnapshotWriteFence({
+    slotId: 'slot-nl-snap',
+    machine,
+    artifactDir: 'artifacts/pipeline-review-loop-1',
+    key: fenceKey,
+    commandId: interruptedCmdId,
+    transport: 'node-link',
+    createdAt: new Date().toISOString(),
+    error: 'node restarted during file write',
+  });
+  let releaseAllowed = false;
+  const interruptedOrigin = writerNode.agent.handle.bind(writerNode.agent);
+  const interruptedMock = t.mock.method(
+    writerNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      if (method === 'node.link.receipt') {
+        return {
+          commandId: interruptedCmdId,
+          digest: 'b'.repeat(64),
+          operation: 'file.write-files',
+          target: unsentTarget,
+          authority: interruptedAuthority,
+          expiresAt: interruptedExpiresAt,
+          admittedAt: Date.now(),
+          state: 'failed',
+          closeoutConfirmed: false,
+          error: {
+            code: 'OUTCOME_UNKNOWN',
+            message: 'Node restarted during file write.',
+          },
+        };
+      }
+      if (method === 'node.link.release') {
+        if (!releaseAllowed) {
+          throw new NodeLinkFailure('STALE_AUTHORITY', 'node busy');
+        }
+        return { released: true };
+      }
+      return interruptedOrigin(method, value);
+    },
+  );
+  try {
+    // While node.link.release cannot confirm on the restarted node, the fence stays enforced.
+    await assert.rejects(reconcileSlotSnapshotWriteFences('slot-nl-snap'), {
+      code: 'OUTCOME_UNKNOWN',
+    });
+    // Once node.link.release succeeds (revoking the grant on the restarted node), the fence clears.
+    releaseAllowed = true;
+    await reconcileSlotSnapshotWriteFences('slot-nl-snap');
+  } finally {
+    interruptedMock.mock.restore();
+    await clearSnapshotWriteFence('slot-nl-snap', fenceKey);
+  }
+
+  // 4. If a second chunk fails pre-admission after an earlier chunk mutated, writerStopped is set
+  //    and admitted:false is stripped.
+  const writerOrigin = writerNode.agent.handle.bind(writerNode.agent);
+  let rangeAuthorizeCalls = 0;
+  const writerMock = t.mock.method(
+    writerNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      if (
+        method === 'node.link.authorize' &&
+        Array.isArray((value as { operations?: unknown[] })?.operations) &&
+        (value as { operations?: string[] }).operations?.includes('file.write-range')
+      ) {
+        rangeAuthorizeCalls += 1;
+        if (rangeAuthorizeCalls === 2) {
+          const err = new Error('Node is shutting down') as NodeJS.ErrnoException;
+          err.code = 'NODE_SHUTTING_DOWN';
+          throw err;
+        }
+      }
+      return writerOrigin(method, value);
+    },
+  );
+  try {
+    await assert.rejects(
+      writeSnapshotFileThroughNodeLink(
+        vars,
+        'task/artifacts/pipeline-review-loop-1/partial.diff',
+        largeDiff,
+        {
+          slotId: 'slot-nl-snap',
+          artifactDir: 'artifacts/pipeline-review-loop-1',
+          key: fenceKey,
+        },
+      ),
+      (err: unknown) =>
+        err instanceof NodeTransportUnavailableError &&
+        err.admitted === undefined &&
+        err.writerStopped === true,
+      'later-chunk pre-dispatch refusal must set writerStopped:true and strip admitted:false',
+    );
+  } finally {
+    writerMock.mock.restore();
+    await clearSnapshotWriteFence('slot-nl-snap', fenceKey);
+  }
 });

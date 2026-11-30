@@ -49,6 +49,6 @@ test('a warm child stages its task under the hold its parent left for it; others
       '/tasks/update-branch/c616be16',
       `${vars.remoteRepo}/.agent/tasks/c616be16`,
     );
-  await assert.rejects(stage(child.id), /Node identity is unavailable/);
+  await assert.rejects(stage(child.id), /Configured node link is offline/);
   await assert.rejects(stage('other-run'), /cannot replace another run owner/);
 });

@@ -68,6 +68,10 @@ import {
   type ReviewResult,
 } from '../review/orchestrator.js';
 import {
+  reconcileUnconfirmedReviewStops,
+  reconcileUnconfirmedReviewStopsForPublicationGate,
+} from '../review/reconcile-unconfirmed-stops.js';
+import {
   assertReviewRoundAvailable,
   reviewNoVerdictCapReason,
 } from '../review/review-round-budget.js';
@@ -81,7 +85,10 @@ import {
 } from '../review/session-mode.js';
 import { removeSlotFiles } from '../review/snapshots.js';
 import { resolveWorkerTaskDir } from '../review/templates.js';
-import { isTerminalReviewArtifactError } from '../review/terminal-result.js';
+import {
+  findUncertainReviewerOperation,
+  isTerminalReviewArtifactError,
+} from '../review/terminal-result.js';
 import { assertEvidenceAttestationReceipt } from '../run-completion/evidence-attestation.js';
 import {
   isArtifactOnlyRun,
@@ -95,6 +102,7 @@ import {
   readReadyGatePreparedPackage,
   readyGateCurrentDescription,
 } from '../run-completion/ready-gate-package.js';
+import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 import { runnerDefaultModel } from '../runners/registry.js';
 import { readRunProgress } from '../runners/run-progress.js';
 import {
@@ -280,6 +288,7 @@ async function resumeInterruptedPublicationReviewOnce(
   let result: ReviewResult;
   const resumeFromResult = reviewResultFromInterruptedReview(interrupted);
   try {
+    await reconcileUnconfirmedReviewStops(runId);
     result = await executeReview(runId, slotId, {
       reviewRunner: interrupted.runner ?? null,
       model: interrupted.model ?? null,
@@ -362,6 +371,15 @@ async function resumeVisualRepairOnce(
   const repair = run ? activeVisualRepair(run) : undefined;
   const review = run?.engineState?.publishGate?.reviews?.find(({ id }) => id === repair?.reviewId);
   if (!run || !repair || !review) return null;
+  try {
+    await reconcileUnconfirmedReviewStops(runId);
+  } catch (error) {
+    if (isTerminalReviewArtifactError(error)) throw error;
+    updateVisualRepair(runId, repair.repairId, {
+      reason: `Delivery is recoverable: ${(error as Error).message}`,
+    });
+    return null;
+  }
   const vars = await loadSlotVars(slotId);
   const taskDir = await resolveWorkerTaskDir(vars, run.project, run.taskFile);
   if (!taskDir) {
@@ -532,6 +550,8 @@ export function reconcileReviewLaunchRejectionForCurrentHead(
   return undefined;
 }
 
+export { reconcileUnconfirmedReviewStops, reconcileUnconfirmedReviewStopsForPublicationGate };
+
 export async function executePublishGateReviewPlan(
   runId: string,
   slotId: string,
@@ -553,12 +573,13 @@ export async function executePublishGateReviewPlan(
   if (reviewSequenceContext) parseReviewRequestContext(reviewSequenceContext, boundedPlan.length);
   const automaticLaunch = dependencies.automaticLaunch ?? source !== 'human-gate';
   for (const planStep of boundedPlan) {
-    const launchSnapshot = getRun(runId)!;
     try {
-      await assertReviewRoundAvailable(launchSnapshot);
+      await reconcileUnconfirmedReviewStopsForPublicationGate(runId);
+      const reconciledSnapshot = getRun(runId)!;
+      await assertReviewRoundAvailable(reconciledSnapshot);
       // Only an operator request launches past the no-verdict cap.
       const capReason = automaticLaunch
-        ? await reviewNoVerdictCapReason(launchSnapshot)
+        ? await reviewNoVerdictCapReason(reconciledSnapshot)
         : undefined;
       if (capReason)
         throw new GatewayMethodError(
@@ -567,10 +588,10 @@ export async function executePublishGateReviewPlan(
           { userAction: 'Request a review to retry.' },
         );
       await assertLaunchAllowed(
-        launchSnapshot.engineState?.publishGate?.reviews ?? [],
+        reconciledSnapshot.engineState?.publishGate?.reviews ?? [],
         slotId,
-        source === 'human-gate' ? await readPreparedPackage(launchSnapshot) : undefined,
-        launchSnapshot,
+        source === 'human-gate' ? await readPreparedPackage(reconciledSnapshot) : undefined,
+        reconciledSnapshot,
       );
     } catch (error) {
       const rejection = publicationReviewLaunchRejectionFromError(error);
@@ -637,6 +658,24 @@ export async function executePublishGateReviewPlan(
       if (rejection) {
         recordPublicationReviewLaunchRejection(runId, rejection);
         return { reviewIds, rejection };
+      }
+      const uncertainOp = findUncertainReviewerOperation(err);
+      if (
+        uncertainOp instanceof NativeWorkerOperationUncertainError &&
+        uncertainOp.operation === 'stop'
+      ) {
+        const stopRejection = publicationReviewLaunchRejectionFromError(
+          new GatewayMethodError(
+            PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.launchRejected,
+            `Reviewer ${uncertainOp.contextId ?? reviewId} stop could not be confirmed: ${uncertainOp.message}`,
+            {
+              userAction:
+                'Restore the node connection and retry once the prior reviewer stop is confirmed.',
+            },
+          ),
+        )!;
+        recordPublicationReviewLaunchRejection(runId, stopRejection);
+        return { reviewIds, rejection: stopRejection };
       }
       reviewRecoveryPending = true;
       const message = err instanceof Error ? err.message : String(err);

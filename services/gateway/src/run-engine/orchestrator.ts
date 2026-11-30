@@ -58,7 +58,11 @@ import {
   reapSlotPrepareScope,
 } from '../methods/slot.js';
 import type { PrepareCommandError } from '../methods/slot/shared.js';
-import { isReviewerCapacityError } from '../review/terminal-result.js';
+import {
+  findUncertainReviewerOperation,
+  isRecoverableReviewInfrastructureError,
+  isReviewerCapacityError,
+} from '../review/terminal-result.js';
 import {
   executeReviewWorkspaceStep,
   reconcileReviewWorkspaceCleanup,
@@ -89,7 +93,6 @@ import type { RunTransitionResult } from '../run-lifecycle/transition-router.js'
 import { captureSessionAtEnd } from '../run-traces/session-capture.js';
 import { clearSettledWorkerError } from '../runners/native/worker-control.js';
 import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
-import { PromptDeliveryUncertainError } from '../runners/registry.js';
 import { readRunProgress, runDecisionWaitingStatus } from '../runners/run-progress.js';
 import {
   createRun,
@@ -1065,8 +1068,12 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
         return;
       }
 
-      const capacityHold = stepName === S.REVIEW && isReviewerCapacityError(err);
-      if (isTerminalReviewArtifactError(err) || capacityHold) {
+      const uncertainOperation = findUncertainReviewerOperation(err);
+      const reviewRecoveryHold =
+        stepName === S.REVIEW &&
+        !uncertainOperation &&
+        (isReviewerCapacityError(err) || isRecoverableReviewInfrastructureError(err));
+      if (isTerminalReviewArtifactError(err) || reviewRecoveryHold) {
         console.warn(
           `[run-engine] run ${runId.slice(0, 8)} step ${stepName} requires operator review: ${msg}`,
         );
@@ -1079,16 +1086,20 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
           msg,
         );
         if (runSupersededSince(getRun(runId), myGen)) return;
+        const partialIO = stepPartialIO.get(runId);
+        stepPartialIO.delete(runId);
         updateRunStep(runId, stepName, {
-          status: capacityHold ? 'failed' : 'done',
+          status: reviewRecoveryHold ? 'failed' : 'done',
           detail: msg,
+          inputs: partialIO?.inputs,
+          outputs: partialIO?.outputs,
           completedAt: new Date().toISOString(),
         });
         for (let j = i + 1; j < steps.length; j++) {
           updateRunStep(runId, steps[j], { status: 'skipped' });
         }
         updateRun(runId, {
-          status: capacityHold
+          status: reviewRecoveryHold
             ? 'review-failed'
             : runDecisionWaitingStatus(getRun(runId)!, progress, 'review_artifact'),
           error: msg,
@@ -1110,12 +1121,19 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
         return;
       }
 
-      if (
-        err instanceof PromptDeliveryUncertainError ||
-        err instanceof NativeWorkerOperationUncertainError
-      ) {
+      if (uncertainOperation) {
         const nativeOperation =
-          err instanceof NativeWorkerOperationUncertainError ? err.operation : undefined;
+          uncertainOperation instanceof NativeWorkerOperationUncertainError
+            ? uncertainOperation.operation
+            : undefined;
+        const uncertainContextId =
+          uncertainOperation instanceof NativeWorkerOperationUncertainError
+            ? uncertainOperation.contextId
+            : undefined;
+        const uncertainLeaseId =
+          uncertainOperation instanceof NativeWorkerOperationUncertainError
+            ? uncertainOperation.leaseId
+            : undefined;
         console.warn(
           `[run-engine] run ${runId.slice(0, 8)} step ${stepName} has uncertain ${nativeOperation ?? 'prompt delivery'}; preserving the claimed slot and runner`,
         );
@@ -1130,6 +1148,12 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
           outputs: {
             ...(partialIO?.outputs ?? {}),
             ...(nativeOperation ? { nativeWorkerOperationUncertain: nativeOperation } : {}),
+            ...(uncertainContextId
+              ? { nativeWorkerOperationUncertainContextId: uncertainContextId }
+              : {}),
+            ...(uncertainLeaseId
+              ? { nativeWorkerOperationUncertainLeaseId: uncertainLeaseId }
+              : {}),
             ...(!nativeOperation || nativeOperation === 'delivery'
               ? { promptDeliveryUncertain: true }
               : {}),

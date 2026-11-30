@@ -474,3 +474,240 @@ test('a committed maintenance range never resolves or reads mutable endpoints', 
   assert.ok(commands.some((command) => command.includes(`'${base}' '${head}' -- '.'`)));
   assert.ok(commands.every((command) => !/merge-base|rev-parse HEAD|ls-files/.test(command)));
 });
+
+test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error once and never retries unconfirmed execution', async () => {
+  const { NodeLinkFailure } = await import('@farmslot/protocol');
+  const { NodeExecUnconfirmedError } = await import('../fleet/node-rpc.js');
+  const base = 'a'.repeat(40);
+  const head = 'b'.repeat(40);
+  let diffAttempts = 0;
+  const result = await captureCurrentReviewSnapshot(
+    makeVars(),
+    {
+      baseRef: 'origin/main',
+      committedBaseSha: base,
+      committedHeadSha: head,
+    },
+    {
+      resolveContext: async () => ({ baseRef: 'origin/main', pathspecs: ['.'] }),
+      exec: async (_vars, command) => {
+        if (command.includes('--abbrev-ref'))
+          return { exitCode: 0, stdout: 'feat/test', stderr: '' };
+        if (command.includes('--numstat')) return { exitCode: 0, stdout: '1\t0\tx\n', stderr: '' };
+        diffAttempts++;
+        if (diffAttempts === 1) {
+          throw new NodeLinkFailure(
+            'RESULT_EXPIRED',
+            'Output window is incomplete; reconcile the known outcome without replay.',
+          );
+        }
+        return { exitCode: 0, stdout: 'diff --git a/x b/x\n', stderr: '' };
+      },
+    },
+  );
+  assert.equal(diffAttempts, 2);
+  assert.equal(result.snapshot.source, 'local-git');
+  assert.equal(result.snapshot.baseSha, base);
+  assert.equal(result.snapshot.headSha, head);
+
+  let unconfirmedAttempts = 0;
+  const unconfirmed = await captureCurrentReviewSnapshot(
+    makeVars(),
+    {
+      baseRef: 'origin/main',
+      committedBaseSha: base,
+      committedHeadSha: head,
+    },
+    {
+      resolveContext: async () => ({ baseRef: 'origin/main', pathspecs: ['.'] }),
+      exec: async (_vars, command) => {
+        if (command.includes('--abbrev-ref'))
+          return { exitCode: 0, stdout: 'feat/test', stderr: '' };
+        if (command.includes('--numstat')) return { exitCode: 0, stdout: '1\t0\tx\n', stderr: '' };
+        unconfirmedAttempts++;
+        throw new NodeExecUnconfirmedError('mini', 'cmd-1', 'timeout');
+      },
+    },
+  );
+  assert.equal(unconfirmedAttempts, 1, 'unconfirmed node-link execution must never be replayed');
+  assert.equal(unconfirmed.snapshot.source, 'unavailable');
+  assert.equal(unconfirmed.snapshot.missingReason, 'slot-exec-error');
+
+  // On an unpinned capture, retrying a late diff glitch must reuse the already-resolved
+  // base/head SHAs and never re-run resolveContext (git fetch) or git rev-parse HEAD.
+  // merge-base must also target the captured head SHA rather than live HEAD.
+  let resolveContextCalls = 0;
+  let headCalls = 0;
+  let mergeBaseCalls = 0;
+  const mergeBaseCommands: string[] = [];
+  let unpinnedDiffAttempts = 0;
+  const unpinned = await captureCurrentReviewSnapshot(
+    makeVars(),
+    { mode: 'cold' },
+    {
+      resolveContext: async () => {
+        resolveContextCalls++;
+        return { baseRef: 'origin/main', pathspecs: ['.'] };
+      },
+      exec: async (_vars, command) => {
+        if (command === 'git rev-parse HEAD') {
+          headCalls++;
+          return { exitCode: 0, stdout: head, stderr: '' };
+        }
+        if (command.startsWith('git merge-base')) {
+          mergeBaseCalls++;
+          mergeBaseCommands.push(command);
+          if (mergeBaseCalls === 1) {
+            throw new NodeLinkFailure(
+              'RESULT_EXPIRED',
+              'Output window is incomplete; reconcile the known outcome without replay.',
+            );
+          }
+          return { exitCode: 0, stdout: base, stderr: '' };
+        }
+        if (command.includes('--abbrev-ref')) {
+          return { exitCode: 0, stdout: 'feat/test', stderr: '' };
+        }
+        if (command.includes('--numstat')) {
+          return { exitCode: 0, stdout: '1\t0\tx\n', stderr: '' };
+        }
+        if (command.startsWith(GIT_DIFF_COMMAND)) {
+          unpinnedDiffAttempts++;
+          if (unpinnedDiffAttempts === 1) {
+            throw new NodeLinkFailure(
+              'RESULT_EXPIRED',
+              'Output window is incomplete; reconcile the known outcome without replay.',
+            );
+          }
+          return { exitCode: 0, stdout: 'diff --git a/x b/x\n', stderr: '' };
+        }
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    },
+  );
+  assert.equal(resolveContextCalls, 1, 'late diff retry must not re-run resolveContext / fetch');
+  assert.equal(headCalls, 1, 'late diff retry must not re-read mutable HEAD');
+  assert.equal(mergeBaseCalls, 2, 'failed merge-base retries once against the captured head');
+  assert.ok(
+    mergeBaseCommands.every(
+      (command) => command.includes(`'${head}'`) && !command.includes(' HEAD '),
+    ),
+    `merge-base must use captured head SHA, got: ${mergeBaseCommands.join('; ')}`,
+  );
+  assert.equal(unpinnedDiffAttempts, 2, 'only the failed read-only diff command is retried');
+  assert.equal(unpinned.snapshot.source, 'local-git');
+  assert.equal(unpinned.snapshot.baseSha, base);
+  assert.equal(unpinned.snapshot.headSha, head);
+
+  // Preserved structured errorCause lets the review classifier distinguish transient
+  // node-link failures from permanent refusals like POLICY_REFUSED.
+  const { isRecoverableReviewInfrastructureError, ReviewSnapshotUnavailableError } =
+    await import('./terminal-result.js');
+  const policyRefused = await captureCurrentReviewSnapshot(
+    makeVars(),
+    { baseRef: 'origin/main', committedBaseSha: base, committedHeadSha: head },
+    {
+      resolveContext: async () => ({ baseRef: 'origin/main', pathspecs: ['.'] }),
+      exec: async () => {
+        throw new NodeLinkFailure('POLICY_REFUSED', 'Denied by node policy');
+      },
+    },
+  );
+  assert.equal(policyRefused.snapshot.source, 'unavailable');
+  assert.equal(policyRefused.snapshot.missingReason, 'slot-exec-error');
+  assert.ok(policyRefused.errorCause instanceof NodeLinkFailure);
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new ReviewSnapshotUnavailableError(
+        policyRefused.snapshot.missingReason,
+        policyRefused.snapshot.error,
+        policyRefused.errorCause,
+      ),
+    ),
+    false,
+    'POLICY_REFUSED during snapshot capture must not hold the slot',
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new ReviewSnapshotUnavailableError(
+        unconfirmed.snapshot.missingReason,
+        unconfirmed.snapshot.error,
+        unconfirmed.errorCause,
+      ),
+    ),
+    true,
+    'unconfirmed node-link exec during snapshot capture must hold the slot for replay',
+  );
+
+  // readPersistedReviewSnapshot tags unconfirmed read closeouts as read-only
+  // ReviewSnapshotUnavailableError without retrying the unconfirmed command.
+  const { readPersistedReviewSnapshot } = await import('./snapshots.js');
+  let persistedReadCalls = 0;
+  let persistedReadError: unknown;
+  await assert.rejects(
+    readPersistedReviewSnapshot(makeVars(), 'tasks/review', 1, null, async () => {
+      persistedReadCalls += 1;
+      throw new NodeExecUnconfirmedError('node-1', 'cmd-persisted-read', 'disconnected');
+    }),
+    (error: unknown) => {
+      persistedReadError = error;
+      return (
+        error instanceof ReviewSnapshotUnavailableError &&
+        error.missingReason === 'slot-exec-error' &&
+        error.cause instanceof NodeExecUnconfirmedError
+      );
+    },
+  );
+  assert.equal(persistedReadCalls, 1, 'unconfirmed persisted snapshot read must not retry');
+  assert.equal(
+    isRecoverableReviewInfrastructureError(persistedReadError),
+    true,
+    'unconfirmed persisted snapshot read must classify as recoverable read-only snapshot error',
+  );
+
+  // Legacy RPC timeout during readPersistedReviewSnapshot also wraps into recoverable
+  // ReviewSnapshotUnavailableError instead of escaping as an ambiguous transport failure.
+  const { NodeRpcTimeoutError } = await import('../fleet/node-rpc.js');
+  let persistedTimeoutError: unknown;
+  await assert.rejects(
+    readPersistedReviewSnapshot(makeVars(), 'tasks/review', 1, null, async () => {
+      throw new NodeRpcTimeoutError('node-1', 10_000, ' during cat');
+    }),
+    (error: unknown) => {
+      persistedTimeoutError = error;
+      return (
+        error instanceof ReviewSnapshotUnavailableError &&
+        error.missingReason === 'slot-exec-error' &&
+        error.cause instanceof NodeRpcTimeoutError
+      );
+    },
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(persistedTimeoutError),
+    true,
+    'readPersistedReviewSnapshot NodeRpcTimeoutError must classify as recoverable read-only error',
+  );
+
+  // NodeLinkFailure OUTCOME_UNKNOWN on read-only persisted snapshot read also wraps into
+  // ReviewSnapshotUnavailableError so read-only snapshot recovery holds instead of failing.
+  let persistedOutcomeUnknownError: unknown;
+  await assert.rejects(
+    readPersistedReviewSnapshot(makeVars(), 'tasks/review', 1, null, async () => {
+      throw new NodeLinkFailure('OUTCOME_UNKNOWN', 'Outcome unknown during cat');
+    }),
+    (error: unknown) => {
+      persistedOutcomeUnknownError = error;
+      return (
+        error instanceof ReviewSnapshotUnavailableError &&
+        error.missingReason === 'slot-exec-error' &&
+        error.cause instanceof NodeLinkFailure &&
+        error.cause.code === 'OUTCOME_UNKNOWN'
+      );
+    },
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(persistedOutcomeUnknownError),
+    true,
+    'readPersistedReviewSnapshot OUTCOME_UNKNOWN must classify as recoverable read-only error',
+  );
+});

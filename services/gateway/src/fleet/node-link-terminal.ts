@@ -5,7 +5,7 @@ import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { getNode } from './machine-registry.js';
 import { createNodeLinkCommandId, inspectNodeLinkPrograms, invokeNodeLink } from './node-link.js';
-import { sendNodeRequest } from './node-rpc.js';
+import { NodeTransportUnavailableError, sendNodeRequest } from './node-rpc.js';
 
 export interface LinkedPtyOptions {
   nodeId: string;
@@ -31,7 +31,14 @@ export interface LinkedPty {
 /** Node owns the PTY; tmux owns the worker. Input stays on the numbered node writer. */
 export async function openLinkedPty(options: LinkedPtyOptions): Promise<LinkedPty> {
   const node = getNode(options.nodeId);
-  if (!node?.nodePrincipal)
+  if (!node || !node.observationAuthority?.())
+    throw new NodeTransportUnavailableError(
+      options.nodeId,
+      !node ? 'not-connected' : 'disconnected',
+      'Configured node link is offline.',
+      { admitted: false },
+    );
+  if (!node.nodePrincipal)
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node execution identity is unavailable.');
   if (!node.terminalInputSequence)
     throw new NodeLinkFailure(

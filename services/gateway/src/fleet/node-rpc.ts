@@ -152,24 +152,37 @@ export type NodeTransportUnavailableReason =
   | 'timeout'
   | 'connection-replaced';
 
+export interface NodeTransportUnavailableOptions extends ErrorOptions {
+  /** Set to false only when the transport proves no command was dispatched to the node. */
+  admitted?: false;
+  /** Set to true when earlier chunks settled and the failing chunk was definitively refused before dispatch. */
+  writerStopped?: true;
+}
+
 /** Transport evidence only; arbitrary remote command errors never instantiate this error. */
 export class NodeTransportUnavailableError extends Error {
   readonly code = 'NODE_TRANSPORT_UNAVAILABLE';
+  readonly admitted?: false;
+  readonly writerStopped?: true;
   constructor(
     readonly machine: string,
     readonly reason: NodeTransportUnavailableReason,
     message: string,
-    options?: ErrorOptions,
+    options?: NodeTransportUnavailableOptions,
   ) {
     super(message, options);
     this.name = 'NodeTransportUnavailableError';
+    if (options?.admitted === false) this.admitted = false;
+    if (options?.writerStopped === true) this.writerStopped = true;
   }
 }
 
 /** The authenticated daemon rejected admission before executing the request. */
 class NodeRequestNotAcceptedError extends NodeTransportUnavailableError {
   constructor(machine: string) {
-    super(machine, 'not-connected', `Node ${machine} is stopping; request was not accepted`);
+    super(machine, 'not-connected', `Node ${machine} is stopping; request was not accepted`, {
+      admitted: false,
+    });
     this.name = 'NodeRequestNotAcceptedError';
   }
 }
@@ -567,6 +580,7 @@ async function waitForNodeUnmeasured(
     machine,
     'not-connected',
     `No node connected for machine ${machine} after ${timeoutMs}ms`,
+    { admitted: false },
   );
 }
 
@@ -652,8 +666,18 @@ async function nodeExecRequest(
   request: NodeExecParams,
   opts?: NodeExecOpts,
 ): Promise<ExecResult> {
+  let priorAttemptAmbiguous = false;
+  const stripAdmittedIfAmbiguous = (err: unknown): unknown =>
+    priorAttemptAmbiguous && err instanceof NodeTransportUnavailableError && err.admitted === false
+      ? new NodeTransportUnavailableError(err.machine, err.reason, err.message, { cause: err })
+      : err;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const node = await waitForNode(machine, 15_000, opts?.signal);
+    let node: ConnectedNode;
+    try {
+      node = await waitForNode(machine, 15_000, opts?.signal);
+    } catch (err) {
+      throw stripAdmittedIfAmbiguous(err);
+    }
     assertNodeReconnectCurrent();
     if (opts?.signal?.aborted) throw new Error('Remote execution cancelled before send.');
     if (opts?.signal && !node.execCancellation) {
@@ -700,8 +724,9 @@ async function nodeExecRequest(
       )) as ExecResult;
     } catch (err) {
       // An explicit admission rejection is not a lost reply, even for noRetry commands.
-      if (attempt === 0 && err instanceof NodeRequestNotAcceptedError && reconnectWait.getStore())
+      if (attempt === 0 && err instanceof NodeRequestNotAcceptedError && reconnectWait.getStore()) {
         continue;
+      }
       const msg = (err as Error).message;
       if (
         attempt === 0 &&
@@ -709,11 +734,12 @@ async function nodeExecRequest(
         !opts?.signal &&
         (msg.includes('not open') || err instanceof NodeRpcTimeoutError)
       ) {
+        priorAttemptAmbiguous = true;
         console.log(`[node-rpc] exec retry for ${machine}: ${msg}`);
         await new Promise((r) => setTimeout(r, 3000)); // wait for reconnect
         continue;
       }
-      throw err;
+      throw stripAdmittedIfAmbiguous(err);
     }
   }
   throw new Error(`nodeExec failed after retries for ${machine}`);

@@ -156,6 +156,10 @@ import {
   reviewAttemptFromResult,
 } from './snapshots.js';
 import { expandReviewFixTemplate, getReviewConfig, resolveWorkerTaskDir } from './templates.js';
+import {
+  isRecoverableReviewInfrastructureError,
+  isReviewerCapacityError,
+} from './terminal-result.js';
 import { UncommittedReviewFixError } from './uncommitted-fix-error.js';
 import {
   ensureTmuxTargetReadyForRelaunch,
@@ -394,6 +398,8 @@ export async function executeReview(
   const run = getRun(runId);
   if (!run) throw new Error('Run not found');
   const result = await withNativeReviewOperation(run, async () => {
+    const { reconcileUnconfirmedReviewStops } = await import('./reconcile-unconfirmed-stops.js');
+    await reconcileUnconfirmedReviewStops(runId);
     const cached = await readEvalJudgeReceipt(getRun(runId) ?? run);
     if (cached) {
       if (cached.contextId) {
@@ -539,6 +545,7 @@ async function executeOwnedReview(
     isPipelineRepairVisualReviewInput(repairInput) &&
     repairInput.repairId === options.reservedFixPass.repairId;
   const refunded = !options.reservedFixPass || ownsRepair ? failed : undefined;
+  let reviewError: unknown;
   try {
     const recoveredFixResult = refunded
       ? null
@@ -780,13 +787,25 @@ async function executeOwnedReview(
       model,
       effort: effortRecordedByReview(retryResult, effort),
     };
+  } catch (err) {
+    reviewError = err;
+    throw err;
   } finally {
     // Completed reviewer sessions can be explicitly continued from the human gate, but
     // only after a valid review generation. A failed launch, timeout, or invalid
     // terminal artifact must not leave a claimable reviewer session behind. Other lineages of
-    // this run keep theirs.
+    // this run keep theirs. When a same-run warm re-review fails with a recoverable
+    // infrastructure/capacity error before claiming the retained session, preserve the
+    // untouched non-busy session so replay can continue the validated baseline.
     if (!shouldRetainCompletedReviewer(hasReusableReviewResult)) {
-      invalidateWarmReviewerSessions(runId, reviewRunner, reviewId ?? undefined);
+      const preserveUntouchedRetained =
+        isRecoverableReviewInfrastructureError(reviewError) || isReviewerCapacityError(reviewError);
+      invalidateWarmReviewerSessions(
+        runId,
+        reviewRunner,
+        reviewId ?? undefined,
+        preserveUntouchedRetained ? { busyOnly: true } : undefined,
+      );
     }
   }
 }

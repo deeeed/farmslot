@@ -1,9 +1,14 @@
+import { randomUUID } from 'node:crypto';
+
+import { WebSocket } from 'ws';
+
 import { GIT_DIFF_COMMAND } from '@farmslot/agent-runtime/scripts/git-diff.cjs';
 import {
   agentRoleWindow,
   DEFAULT_BRANCH,
   isRecord,
   isReviewerWindowName,
+  NodeLinkFailure,
   type ReviewAttempt,
   reviewDiffHash,
   type ReviewDiffSnapshot,
@@ -15,13 +20,22 @@ import {
 import { resolveReviewMode, reviewArtifactDir } from '@farmslot/review-dispatch';
 
 import { getProjectField, loadProjectVars, loadSlotVars } from '../core/config.js';
-import { execOnSlot, type ExecResult } from '../core/exec.js';
+import { execOnSlot, type ExecResult, isLocal } from '../core/exec.js';
+import { readSlotRow, SLOT_PHASE_RELEASING, SLOT_RELEASING_SINCE } from '../core/state.js';
 import {
   shellQuote,
   TMUX_FIELD_SEPARATOR,
   tmuxFieldFormat,
   tmuxShellSnippet,
 } from '../core/tmux.js';
+import { getNode } from '../fleet/machine-registry.js';
+import { usesNodeLink } from '../fleet/node-link-policy.js';
+import { writeSnapshotFileThroughNodeLink } from '../fleet/node-link-slot-write.js';
+import {
+  NodeExecUnconfirmedError,
+  NodeTransportUnavailableError,
+  sendNodeRequest,
+} from '../fleet/node-rpc.js';
 import {
   writeLargeTextFileOnSlot,
   writeTextFileOnSlot,
@@ -41,6 +55,18 @@ import {
 
 import { interdiffCommand, type InterdiffInput, parseInterdiffReceipt } from './interdiff.js';
 import type { ReviewAgentResult } from './review-agent.js';
+import {
+  clearSnapshotWriteFence,
+  reconcileSnapshotWriteFenceUnlocked,
+  recordSnapshotWriteFence,
+  snapshotWriteFenceKey,
+  trackLegacySnapshotCloseout,
+  withSlotSnapshotWriteFenceLock,
+} from './snapshot-write-fence.js';
+import {
+  isRecoverableReviewInfrastructureError,
+  ReviewSnapshotUnavailableError,
+} from './terminal-result.js';
 
 const REVIEW_WINDOW = agentRoleWindow('review') ?? 'review';
 const REVIEW_DIFF_MAX_BUFFER = 5 * 1024 * 1024;
@@ -117,17 +143,57 @@ export function parseReviewSnapshotArtifact(raw: string): ReviewDiffSnapshot | n
   }
 }
 
+/**
+ * Run a read-only git/worktree probe with the same single transient retry and structured
+ * `ReviewSnapshotUnavailableError('slot-exec-error')` classification used by diff snapshot
+ * reads, without broadening retry eligibility for mutating slot commands.
+ */
+export async function execReadOnlyReviewProbe(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  command: string,
+  options?: Parameters<typeof execOnSlot>[2],
+  exec: typeof execOnSlot = execOnSlot,
+): Promise<ExecResult> {
+  try {
+    return await withRetryableSnapshotExec(exec)(vars, command, options);
+  } catch (error) {
+    if (error instanceof NodeTransportUnavailableError || error instanceof NodeLinkFailure) {
+      throw new ReviewSnapshotUnavailableError(
+        'slot-exec-error',
+        error.message || 'Read-only review preflight probe failed due to slot transport error',
+        error,
+      );
+    }
+    throw error;
+  }
+}
+
 export async function readPersistedReviewSnapshot(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   taskDir: string,
   loopNumber: number,
   artifactScope?: string | null,
+  exec: typeof execOnSlot = execOnSlot,
 ): Promise<{ snapshot: ReviewDiffSnapshot; artifactPaths: string[] } | null> {
   const artifactDir = reviewArtifactDir(loopNumber, artifactScope);
   const statRel = `${artifactDir}/review-diff-stat.json`;
-  const result = await execOnSlot(vars, `cat ${shellQuote(`${taskDir}/${statRel}`)} 2>/dev/null`, {
-    timeout: 10_000,
-  });
+  let result: ExecResult;
+  try {
+    result = await withRetryableSnapshotExec(exec)(
+      vars,
+      `cat ${shellQuote(`${taskDir}/${statRel}`)} 2>/dev/null`,
+      { timeout: 10_000 },
+    );
+  } catch (error) {
+    if (error instanceof NodeTransportUnavailableError || error instanceof NodeLinkFailure) {
+      throw new ReviewSnapshotUnavailableError(
+        'slot-exec-error',
+        error.message || 'Persisted review snapshot read failed due to slot transport error',
+        error,
+      );
+    }
+    throw error;
+  }
   if (result.exitCode !== 0) return null;
   const snapshot = parseReviewSnapshotArtifact(result.stdout);
   if (!snapshot) return null;
@@ -179,13 +245,14 @@ async function resolveReviewContext(
       `[review] base refresh failed for ${vars.slotId}/${remoteBaseRef}: ${(err as Error).message}`,
     );
   }
-  const remoteAvailable = await execOnSlot(
+  const execReadOnce = withRetryableSnapshotExec(execOnSlot);
+  const remoteAvailable = await execReadOnce(
     vars,
     `git rev-parse --verify ${shellQuote(remoteBaseRef)} 2>/dev/null`,
     { timeout: 10_000 },
   );
   if (remoteAvailable.exitCode === 0) return { baseRef: remoteBaseRef, pathspecs };
-  const localAvailable = await execOnSlot(
+  const localAvailable = await execReadOnce(
     vars,
     `git rev-parse --verify ${shellQuote(branch)} 2>/dev/null`,
     { timeout: 10_000 },
@@ -217,12 +284,58 @@ interface ReviewSnapshotDependencies {
   exec: typeof execOnSlot;
 }
 
+const RETRYABLE_SNAPSHOT_NODE_LINK_CODES = new Set([
+  'RESULT_EXPIRED',
+  'STREAM_BACKPRESSURE',
+  'STREAM_GAP',
+  'SOURCE_REPLACED',
+  'STALE_SOCKET',
+  'CAPACITY',
+  'BACKPRESSURE',
+  'NODE_LINK_NOT_READY',
+]);
+
+/**
+ * Only retry read-only snapshot commands whose node-link outcome is already known
+ * settled or refused before admission — never replay an unconfirmed execution
+ * (`NodeExecUnconfirmedError`) with a fresh command ID.
+ */
+export function isRetryableSnapshotExecError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  if (error instanceof NodeExecUnconfirmedError) return false;
+  if (error instanceof NodeLinkFailure) {
+    return RETRYABLE_SNAPSHOT_NODE_LINK_CODES.has(error.code);
+  }
+  return false;
+}
+
+/**
+ * Retry only the failed read-only exec command against already-resolved SHAs so a
+ * transient node-link drop never re-runs git fetch or silently shifts HEAD/base.
+ */
+function withRetryableSnapshotExec(exec: typeof execOnSlot): typeof execOnSlot {
+  return async (slotVars, command, options) => {
+    try {
+      return await exec(slotVars, command, options);
+    } catch (err) {
+      if (!isRetryableSnapshotExecError(err)) throw err;
+      return exec(slotVars, command, options);
+    }
+  };
+}
+
 export async function captureCurrentReviewSnapshot(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   range?: ReviewSnapshotRange,
   deps: ReviewSnapshotDependencies = { resolveContext: resolveReviewContext, exec: execOnSlot },
-): Promise<{ snapshot: ReviewDiffSnapshot; diffText?: string; interdiffText?: string }> {
+): Promise<{
+  snapshot: ReviewDiffSnapshot;
+  diffText?: string;
+  interdiffText?: string;
+  errorCause?: unknown;
+}> {
   if (range?.frozenContribution) return range.frozenContribution;
+  const execReadOnce = withRetryableSnapshotExec(deps.exec);
   try {
     const pinned = range?.committedBaseSha && range?.committedHeadSha;
     const immutableRange = range?.mode !== undefined || !!pinned;
@@ -233,7 +346,7 @@ export async function captureCurrentReviewSnapshot(
       : await deps.resolveContext(vars, range?.baseRef);
     const headResult = pinned
       ? { exitCode: 0, stdout: range!.committedHeadSha!, stderr: '' }
-      : await deps.exec(vars, 'git rev-parse HEAD', { timeout: 10_000 });
+      : await execReadOnce(vars, 'git rev-parse HEAD', { timeout: 10_000 });
     if (headResult.exitCode !== 0) {
       return {
         snapshot: unavailableReviewSnapshot(
@@ -242,11 +355,14 @@ export async function captureCurrentReviewSnapshot(
         ),
       };
     }
+    const headSha = headResult.stdout.trim();
+    if (!/^[0-9a-f]{7,40}$/i.test(headSha))
+      throw new Error('Review range requires valid immutable commit SHAs');
     const baseResult = pinned
       ? { exitCode: 0, stdout: range!.committedBaseSha!, stderr: '' }
-      : await deps.exec(
+      : await execReadOnce(
           vars,
-          `git merge-base ${shellQuote(baseRef)} HEAD 2>/dev/null || git rev-parse --verify ${shellQuote(baseRef)} 2>/dev/null`,
+          `git merge-base ${shellQuote(baseRef)} ${shellQuote(headSha)} 2>/dev/null || git rev-parse --verify ${shellQuote(baseRef)} 2>/dev/null`,
           { timeout: 10_000 },
         );
     if (baseResult.exitCode !== 0) {
@@ -257,24 +373,23 @@ export async function captureCurrentReviewSnapshot(
         ),
       };
     }
-    const branchResult = await deps.exec(
+    const branchResult = await execReadOnce(
       vars,
       'git rev-parse --abbrev-ref HEAD 2>/dev/null || true',
       { timeout: 10_000 },
     );
-    const headSha = headResult.stdout.trim();
     let baseSha =
       range?.mode === 'warm'
         ? range.lastReviewedHeadSha
         : (baseResult.stdout.trim().split('\n').at(-1)?.trim() ?? '');
-    if (!baseSha || !/^[0-9a-f]{7,40}$/i.test(baseSha) || !/^[0-9a-f]{7,40}$/i.test(headSha))
+    if (!baseSha || !/^[0-9a-f]{7,40}$/i.test(baseSha))
       throw new Error('Review range requires valid immutable commit SHAs');
     let interdiff = range?.interdiff;
     let interdiffText = range?.interdiffText;
     if (range?.mode === 'warm') {
       const delta = await reviewDeltaSinceReviewedHead(
         (command) =>
-          deps.exec(vars, command, { timeout: 30000, maxBuffer: REVIEW_DIFF_MAX_BUFFER }),
+          execReadOnce(vars, command, { timeout: 30000, maxBuffer: REVIEW_DIFF_MAX_BUFFER }),
         {
           lastReviewedHeadSha: baseSha,
           priorBaseSha: range?.priorBaseSha,
@@ -289,14 +404,14 @@ export async function captureCurrentReviewSnapshot(
     // Every snapshot covers the complete committed PR diff, so a package and the
     // COLD/WARM reviews of its HEAD fingerprint the same change.
     const capturedRange = `${shellQuote(baseSha)} ${shellQuote(headSha)} -- ${shellQuote('.')}`;
-    const committedNumstat = await deps.exec(
+    const committedNumstat = await execReadOnce(
       vars,
       `${GIT_DIFF_COMMAND} --numstat ${capturedRange}`,
       { timeout: 10_000 },
     );
     const uncommittedNumstat = immutableRange
       ? { exitCode: 0, stdout: '', stderr: '' }
-      : await deps.exec(vars, runSourceDiffNumstatCommand(headSha, pathspecs), {
+      : await execReadOnce(vars, runSourceDiffNumstatCommand(headSha, pathspecs), {
           timeout: 10_000,
         });
     for (const numstat of [committedNumstat, uncommittedNumstat])
@@ -313,7 +428,7 @@ export async function captureCurrentReviewSnapshot(
         /maxBuffer exceeded/i.test(result.stderr) ? 'diff-artifact-too-large' : 'git-diff-failed',
         result.stderr || result.stdout,
       );
-    const committed = await deps.exec(vars, `${GIT_DIFF_COMMAND} ${capturedRange}`, {
+    const committed = await execReadOnce(vars, `${GIT_DIFF_COMMAND} ${capturedRange}`, {
       timeout: 30_000,
       maxBuffer: REVIEW_DIFF_MAX_BUFFER,
     });
@@ -322,7 +437,7 @@ export async function captureCurrentReviewSnapshot(
     // review certified, so a dirty worktree never matches a review of HEAD.
     const uncommitted = immutableRange
       ? { exitCode: 0, stdout: '', stderr: '' }
-      : await deps.exec(vars, cappedRunSourceDiffCommand(headSha, pathspecs), {
+      : await execReadOnce(vars, cappedRunSourceDiffCommand(headSha, pathspecs), {
           timeout: 30_000,
           maxBuffer: REVIEW_DIFF_MAX_BUFFER,
         });
@@ -330,7 +445,7 @@ export async function captureCurrentReviewSnapshot(
     const diff = { stdout: committed.stdout + uncommitted.stdout };
     const untrackedManifest = immutableRange
       ? { exitCode: 0, stdout: '', stderr: '' }
-      : await deps.exec(vars, runSourceDiffUntrackedManifestCommand(pathspecs), {
+      : await execReadOnce(vars, runSourceDiffUntrackedManifestCommand(pathspecs), {
           timeout: 10_000,
         });
     if (untrackedManifest.exitCode !== 0) {
@@ -365,8 +480,39 @@ export async function captureCurrentReviewSnapshot(
   } catch (err) {
     return {
       snapshot: unavailableReviewSnapshot('slot-exec-error', (err as Error).message),
+      errorCause: err,
     };
   }
+}
+
+function isUnconfirmedSnapshotWriteError(err: unknown): boolean {
+  if (err instanceof NodeExecUnconfirmedError) return true;
+  if (
+    err instanceof NodeTransportUnavailableError &&
+    err.admitted !== false &&
+    err.writerStopped !== true
+  ) {
+    return true;
+  }
+  return (
+    err instanceof NodeLinkFailure &&
+    (err.code === 'OUTCOME_UNKNOWN' ||
+      err.code === 'RESULT_EXPIRED' ||
+      err.code === 'STREAM_BACKPRESSURE')
+  );
+}
+
+function slotOwnerKey(row: Readonly<Record<string, unknown>> | null): string {
+  return JSON.stringify([
+    row?.slot_epoch ?? null,
+    row?.current_run_id ?? null,
+    row?.handoff_run_id ?? null,
+    row?.cleanup_run_id ?? null,
+  ]);
+}
+
+function isSlotReleasing(row: Readonly<Record<string, unknown>> | null): boolean {
+  return row?.phase === SLOT_PHASE_RELEASING || Boolean(row?.[SLOT_RELEASING_SINCE]);
 }
 
 export async function captureReviewSnapshot(
@@ -375,46 +521,285 @@ export async function captureReviewSnapshot(
   loopNumber: number,
   artifactScope?: string | null,
   range?: ReviewSnapshotRange,
-): Promise<{ snapshot: ReviewDiffSnapshot; artifactPaths: string[] }> {
+): Promise<{ snapshot: ReviewDiffSnapshot; artifactPaths: string[]; errorCause?: unknown }> {
   const artifactDir = reviewArtifactDir(loopNumber, artifactScope);
   const diffRel = `${artifactDir}/review.diff`;
   const statRel = `${artifactDir}/review-diff-stat.json`;
-  try {
-    const captured = await captureCurrentReviewSnapshot(vars, range);
-    const snapshot: ReviewDiffSnapshot = {
-      ...captured.snapshot,
-      ...(captured.diffText !== undefined ? { diffPath: diffRel } : {}),
+  const fenceKey = snapshotWriteFenceKey(vars.remoteRepo, taskDir, artifactDir);
+  // Capture the slot owner/epoch BEFORE reading so a release + reassignment during the
+  // read can never write stale artifacts under a successor's lease.
+  const initialSlotRow = await readSlotRow(vars.slotId);
+  if (isSlotReleasing(initialSlotRow)) {
+    const releaseErr = new NodeLinkFailure(
+      'STALE_AUTHORITY',
+      'Slot is releasing; refusing snapshot capture.',
+      { admitted: false },
+    );
+    return {
+      snapshot: unavailableReviewSnapshot('slot-exec-error', releaseErr.message),
+      artifactPaths: [],
+      errorCause: releaseErr,
     };
-    if (captured.diffText !== undefined) {
-      await writeLargeTextFileOnSlot(vars, `${taskDir}/${diffRel}`, captured.diffText);
-    }
-    if (captured.interdiffText !== undefined)
-      await writeLargeTextFileOnSlot(
-        vars,
-        `${taskDir}/${artifactDir}/review-range-diff.txt`,
-        captured.interdiffText,
-      );
-    await writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2));
+  }
+  const initialOwnerKey = slotOwnerKey(initialSlotRow);
+  // Require any prior ambiguous write into this artifact directory to settle before
+  // probing or overwriting review artifacts on replay.
+  await withSlotSnapshotWriteFenceLock(vars.slotId, () =>
+    reconcileSnapshotWriteFenceUnlocked(vars.slotId, fenceKey),
+  );
+  const captured = await captureCurrentReviewSnapshot(vars, range);
+  const snapshot: ReviewDiffSnapshot = {
+    ...captured.snapshot,
+    ...(captured.diffText !== undefined ? { diffPath: diffRel } : {}),
+  };
+  // If captureCurrentReviewSnapshot already failed with a recoverable read-side
+  // infrastructure error (including an unconfirmed read closeout on a read-only
+  // git probe), return that error directly instead of writing review-diff-stat.json
+  // back to the failing node and masking the read error as slot-write-unconfirmed.
+  if (
+    captured.snapshot.source === 'unavailable' &&
+    captured.errorCause !== undefined &&
+    isRecoverableReviewInfrastructureError(
+      new ReviewSnapshotUnavailableError(
+        captured.snapshot.missingReason,
+        captured.snapshot.error,
+        captured.errorCause,
+      ),
+    )
+  ) {
     return {
       snapshot,
-      artifactPaths: [
-        ...(captured.diffText !== undefined ? [diffRel] : []),
-        statRel,
-        ...(captured.interdiffText !== undefined ? [`${artifactDir}/review-range-diff.txt`] : []),
-      ],
+      artifactPaths: [],
+      errorCause: captured.errorCause,
     };
-  } catch (err) {
-    const snapshot = unavailableReviewSnapshot('slot-exec-error', (err as Error).message);
-    try {
-      await writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2));
-      return { snapshot, artifactPaths: [statRel] };
-    } catch (writeErr) {
-      debugReviewLog(
-        `[review] failed to persist unavailable review snapshot: ${(writeErr as Error).message}`,
-      );
-      return { snapshot, artifactPaths: [] };
-    }
   }
+  const usesDurableNodeLink = usesNodeLink(vars.machine);
+  const remoteWrite = usesDurableNodeLink || !isLocal(vars.host, vars.machine);
+  return withSlotSnapshotWriteFenceLock(vars.slotId, async () => {
+    await reconcileSnapshotWriteFenceUnlocked(vars.slotId, fenceKey);
+    const slotRow = await readSlotRow(vars.slotId);
+    if (isSlotReleasing(slotRow) || slotOwnerKey(slotRow) !== initialOwnerKey) {
+      const releaseErr = new NodeLinkFailure(
+        'STALE_AUTHORITY',
+        'Slot ownership changed or slot is releasing; refusing snapshot write.',
+        { admitted: false },
+      );
+      return {
+        snapshot: unavailableReviewSnapshot('slot-exec-error', releaseErr.message),
+        artifactPaths: [],
+        errorCause: releaseErr,
+      };
+    }
+    let activeNodeLinkCommandId: string | undefined;
+    let fenceActive = false;
+    let activeLegacyWrite:
+      | {
+          nodePid?: number;
+          writeKind: 'fs' | 'exec';
+          writeId?: string;
+        }
+      | undefined;
+    const nodeLinkFenceContext = {
+      slotId: vars.slotId,
+      artifactDir,
+      key: fenceKey,
+      expectedSlotRow: initialSlotRow,
+      onCommandId: (commandId: string) => {
+        activeNodeLinkCommandId = commandId;
+        fenceActive = true;
+      },
+    };
+    const writeSnapshotArtifact = async (
+      relativePath: string,
+      content: string,
+      large: boolean,
+    ): Promise<void> => {
+      if (usesDurableNodeLink) {
+        await writeSnapshotFileThroughNodeLink(vars, relativePath, content, nodeLinkFenceContext);
+        activeNodeLinkCommandId = undefined;
+        return;
+      }
+      if (large) {
+        if (remoteWrite) {
+          const boundNode = getNode(vars.machine);
+          if (!boundNode || boundNode.ws.readyState !== WebSocket.OPEN) {
+            throw new NodeTransportUnavailableError(
+              vars.machine,
+              !boundNode ? 'not-connected' : 'disconnected',
+              'Configured node link is offline.',
+              { admitted: false },
+            );
+          }
+          const boundPid = boundNode.pid;
+          activeLegacyWrite = {
+            nodePid: boundPid,
+            writeKind: 'fs',
+          };
+          // Persist the pinned legacy daemon write intent BEFORE dispatching so a gateway
+          // crash mid-transfer still fences the slot until that exact daemon exits.
+          await recordSnapshotWriteFence({
+            slotId: vars.slotId,
+            machine: vars.machine,
+            artifactDir,
+            key: fenceKey,
+            transport: 'legacy-unconfirmed',
+            createdAt: new Date().toISOString(),
+            error: `${relativePath} write in flight`,
+            nodePid: boundPid,
+            writeKind: 'fs',
+            remoteRepo: vars.remoteRepo,
+          });
+          fenceActive = true;
+          await writeLargeTextFileOnSlot(vars, relativePath, content, {
+            nodeRequest: (method, params, opts) =>
+              sendNodeRequest(boundNode, method, params, {
+                ...opts,
+                requireSameConnection: true,
+              }),
+          });
+          activeLegacyWrite = undefined;
+          return;
+        }
+        await writeLargeTextFileOnSlot(vars, relativePath, content);
+        return;
+      }
+      if (remoteWrite) {
+        const writeId = randomUUID();
+        activeLegacyWrite = {
+          writeKind: 'exec',
+          writeId,
+        };
+        // Persist the tagged legacy exec intent BEFORE dispatching so a gateway crash
+        // mid-write still fences the slot until ps confirms the writer exited.
+        await recordSnapshotWriteFence({
+          slotId: vars.slotId,
+          machine: vars.machine,
+          artifactDir,
+          key: fenceKey,
+          transport: 'legacy-unconfirmed',
+          createdAt: new Date().toISOString(),
+          error: `${relativePath} write in flight`,
+          writeKind: 'exec',
+          writeId,
+          remoteRepo: vars.remoteRepo,
+        });
+        fenceActive = true;
+        await writeTextFileOnSlot(vars, relativePath, content, {
+          noRetry: true,
+          writeId,
+        });
+        activeLegacyWrite = undefined;
+        return;
+      }
+      await writeTextFileOnSlot(vars, relativePath, content);
+    };
+    try {
+      if (captured.diffText !== undefined) {
+        await writeSnapshotArtifact(`${taskDir}/${diffRel}`, captured.diffText, true);
+      }
+      if (captured.interdiffText !== undefined) {
+        await writeSnapshotArtifact(
+          `${taskDir}/${artifactDir}/review-range-diff.txt`,
+          captured.interdiffText,
+          true,
+        );
+      }
+      await writeSnapshotArtifact(
+        `${taskDir}/${statRel}`,
+        JSON.stringify(snapshot, null, 2),
+        false,
+      );
+      if (fenceActive) {
+        await clearSnapshotWriteFence(vars.slotId, fenceKey);
+      }
+      return {
+        snapshot,
+        artifactPaths: [
+          ...(captured.diffText !== undefined ? [diffRel] : []),
+          statRel,
+          ...(captured.interdiffText !== undefined ? [`${artifactDir}/review-range-diff.txt`] : []),
+        ],
+        ...(captured.errorCause !== undefined ? { errorCause: captured.errorCause } : {}),
+      };
+    } catch (err) {
+      // An explicit structured non-admission refusal from the pre-command phase proves no
+      // remote writer is active on the artifact paths (earlier files already completed
+      // cleanly, and multi-chunk partial writes strip admitted:false and mark writerStopped).
+      // Any other write error must not rewrite statRel or allow unsafe replay.
+      const confirmedUnadmittedWrite =
+        (err instanceof NodeLinkFailure && err.details?.admitted === false) ||
+        (err instanceof NodeTransportUnavailableError &&
+          !(err instanceof NodeExecUnconfirmedError) &&
+          err.admitted === false);
+      if (confirmedUnadmittedWrite) {
+        if (fenceActive) {
+          await clearSnapshotWriteFence(vars.slotId, fenceKey);
+        }
+        return {
+          snapshot: unavailableReviewSnapshot('slot-exec-error', err.message),
+          artifactPaths: [],
+          errorCause: err,
+        };
+      }
+      const errMessage = err instanceof Error ? err.message : String(err);
+      if (!isUnconfirmedSnapshotWriteError(err)) {
+        // The remote handler already replied and exited (for example EISDIR, non-zero exit,
+        // or a chunk refusal with writerStopped: true); clear any in-flight fence so replay
+        // or explicit release is not permanently wedged.
+        if (fenceActive) {
+          await clearSnapshotWriteFence(vars.slotId, fenceKey);
+        }
+        return {
+          snapshot: unavailableReviewSnapshot('slot-write-unconfirmed', errMessage),
+          artifactPaths: [],
+        };
+      }
+      if (activeNodeLinkCommandId) {
+        await recordSnapshotWriteFence({
+          slotId: vars.slotId,
+          machine: vars.machine,
+          artifactDir,
+          key: fenceKey,
+          commandId: activeNodeLinkCommandId,
+          transport: 'node-link',
+          createdAt: new Date().toISOString(),
+          error: errMessage,
+        });
+      } else {
+        const createdAt = new Date().toISOString();
+        await recordSnapshotWriteFence({
+          slotId: vars.slotId,
+          machine:
+            err instanceof NodeExecUnconfirmedError || err instanceof NodeTransportUnavailableError
+              ? err.machine
+              : vars.machine,
+          artifactDir,
+          key: fenceKey,
+          ...(err instanceof NodeExecUnconfirmedError ? { commandId: err.requestId } : {}),
+          transport: 'legacy-unconfirmed',
+          createdAt,
+          error: errMessage,
+          ...(activeLegacyWrite
+            ? {
+                ...(activeLegacyWrite.nodePid !== undefined
+                  ? { nodePid: activeLegacyWrite.nodePid }
+                  : {}),
+                writeKind: activeLegacyWrite.writeKind,
+                ...(activeLegacyWrite.writeId ? { writeId: activeLegacyWrite.writeId } : {}),
+                remoteRepo: vars.remoteRepo,
+              }
+            : {}),
+        });
+        if (err instanceof NodeExecUnconfirmedError && err.closeout) {
+          trackLegacySnapshotCloseout(vars.slotId, fenceKey, createdAt, err.closeout);
+        }
+      }
+      return {
+        snapshot: unavailableReviewSnapshot('slot-write-unconfirmed', errMessage),
+        artifactPaths: [],
+      };
+    }
+  });
 }
 
 /** A lineage's change since its last reviewed head (ADR-063 Amendment 5). */
@@ -488,20 +873,33 @@ export async function captureReviewDeltaSnapshot(
   comparedRanges: string[];
   rangeDiffPath?: string;
   deltaUnavailable?: string;
+  errorCause?: unknown;
 }> {
+  const execReadOnce = withRetryableSnapshotExec(execOnSlot);
   const exec = (command: string) =>
-    execOnSlot(vars, command, { timeout: 30_000, maxBuffer: REVIEW_DIFF_MAX_BUFFER });
-  const head = await exec('git rev-parse HEAD');
-  const headSha = head.stdout.trim();
-  if (head.exitCode !== 0 || !/^[0-9a-f]{7,40}$/i.test(headSha))
-    throw new Error(`Review head is unavailable: ${head.stderr || head.stdout}`);
-  const { baseRef } = await resolveReviewContext(vars, range.baseRef);
-  const delta = await reviewDeltaSinceReviewedHead(exec, {
-    lastReviewedHeadSha: range.lastReviewedHeadSha,
-    priorBaseSha: range.priorBaseSha,
-    headSha,
-    baseRef,
-  });
+    execReadOnce(vars, command, { timeout: 30_000, maxBuffer: REVIEW_DIFF_MAX_BUFFER });
+  let head: ExecResult;
+  let baseRef: string;
+  let delta: ReviewDelta;
+  let headSha: string;
+  try {
+    head = await exec('git rev-parse HEAD');
+    headSha = head.stdout.trim();
+    if (head.exitCode !== 0 || !/^[0-9a-f]{7,40}$/i.test(headSha))
+      throw new Error(`Review head is unavailable: ${head.stderr || head.stdout}`);
+    ({ baseRef } = await resolveReviewContext(vars, range.baseRef));
+    delta = await reviewDeltaSinceReviewedHead(exec, {
+      lastReviewedHeadSha: range.lastReviewedHeadSha,
+      priorBaseSha: range.priorBaseSha,
+      headSha,
+      baseRef,
+    });
+  } catch (err) {
+    if (err instanceof NodeTransportUnavailableError || err instanceof NodeLinkFailure) {
+      throw new ReviewSnapshotUnavailableError('slot-exec-error', err.message, err);
+    }
+    throw err;
+  }
   const deltaUnavailable =
     delta.interdiff?.qualification === 'missing-objects' ? delta.interdiff.reason : undefined;
   const current = delta.comparedRanges.at(-1)!;

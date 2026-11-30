@@ -129,6 +129,15 @@ async function routePinnedWorkerInput(
         'NATIVE_SESSION_ERROR',
         'Worker input target is closed, transferred or stale',
       );
+    if (
+      binding.stopUnconfirmedAt &&
+      method !== Methods.NATIVE_SESSION_CLOSE &&
+      method !== Methods.NATIVE_SESSION_INTERRUPT
+    )
+      throw new GatewayMethodError(
+        'NATIVE_SESSION_ERROR',
+        'Worker stop is still unconfirmed; reconcile stop before sending new input',
+      );
     if (method === Methods.NATIVE_SESSION_SEND && !binding.acceptedAt)
       throw new GatewayMethodError(
         'NATIVE_SESSION_ERROR',

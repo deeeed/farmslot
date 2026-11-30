@@ -85,6 +85,7 @@ export interface PublicationReviewRecoveryResult {
   recoveredIds: string[];
   repairedIds?: string[];
   relaunchIds?: string[];
+  reconciledStopIds?: string[];
   terminalErrors: Array<{ contextId: string; message: string }>;
 }
 
@@ -102,6 +103,9 @@ export function publicationReviewRecoveryNeedsReplay(
     result.recoveredIds.length > 0 ||
     (result.repairedIds?.length ?? 0) > 0 ||
     (result.relaunchIds?.length ?? 0) > 0 ||
+    ((result.reconciledStopIds?.length ?? 0) > 0 &&
+      (!run ||
+        !run.decisions.some((decision) => isGateDecision(decision) && !decision.resolvedAt))) ||
     pendingReviewContinuation(reviews) !== undefined ||
     (run !== undefined && gateWaitsOnNoReviewer(run))
   );
@@ -661,10 +665,47 @@ export async function recoverInflightPublicationReviews(
     if (!run) return { recoveredIds: [], terminalErrors: [] };
     reviews = run.engineState?.publishGate?.reviews ?? [];
   }
-  const candidates = (run.agentContexts ?? []).filter((ctx) =>
-    reviewerContextNeedsRecovery(ctx, reviews, { includeFailed: true, includeBlocked: true }),
+  // Reconcile any review contexts with persisted stop intent BEFORE ingesting or resuming them
+  // so startup recovery never sends more input to a reviewer that was being stopped.
+  const hasStopUnconfirmed = (run.agentContexts ?? []).some(
+    (ctx) =>
+      ctx.role === 'review' &&
+      Boolean(ctx.nativeSession?.stopUnconfirmedAt) &&
+      !ctx.nativeSession?.releasedAt,
   );
-  if (candidates.length === 0) return { recoveredIds: [], terminalErrors: [] };
+  let reconciledStopIds: string[] = [];
+  if (hasStopUnconfirmed) {
+    try {
+      const { reconcileUnconfirmedReviewStops } =
+        await import('../review/reconcile-unconfirmed-stops.js');
+      reconciledStopIds = await reconcileUnconfirmedReviewStops(runId);
+    } catch (stopErr) {
+      console.warn(
+        `[run-engine] run ${runId.slice(0, 8)} — skipping recovery of reviewer with unconfirmed stop: ${(stopErr as Error).message}`,
+      );
+    }
+    run = getRun(runId);
+    if (!run) {
+      return {
+        recoveredIds: [],
+        terminalErrors: [],
+        ...(reconciledStopIds.length > 0 ? { reconciledStopIds } : {}),
+      };
+    }
+    reviews = run.engineState?.publishGate?.reviews ?? [];
+  }
+  const candidates = (run.agentContexts ?? []).filter(
+    (ctx) =>
+      !ctx.nativeSession?.stopUnconfirmedAt &&
+      reviewerContextNeedsRecovery(ctx, reviews, { includeFailed: true, includeBlocked: true }),
+  );
+  if (candidates.length === 0) {
+    return {
+      recoveredIds: [],
+      terminalErrors: [],
+      ...(reconciledStopIds.length > 0 ? { reconciledStopIds } : {}),
+    };
+  }
   const vars = await (options.readers?.slot ?? loadSlotVars)(slotId);
 
   const reviewConfig = await (options.readers?.config ?? getReviewConfig)(run.project);
@@ -723,7 +764,13 @@ export async function recoverInflightPublicationReviews(
       );
     }
   }
-  return { recoveredIds, repairedIds, relaunchIds, terminalErrors };
+  return {
+    recoveredIds,
+    repairedIds,
+    relaunchIds,
+    ...(reconciledStopIds.length > 0 ? { reconciledStopIds } : {}),
+    terminalErrors,
+  };
 }
 
 /** A review launch reaches its reviewer, or fails with a reason, within this bound. */

@@ -267,12 +267,14 @@ export function invalidateWarmReviewerSessions(
   runId: string,
   runner?: string,
   reviewId?: string,
+  options?: { busyOnly?: boolean },
 ): number {
   let count = 0;
   for (const [key, session] of warmSessions) {
     if (
       session.runId !== runId ||
       session.forensicOnly ||
+      (options?.busyOnly && !session.busy) ||
       (runner && runner !== session.runner) ||
       (reviewId && reviewId !== session.reviewId)
     )

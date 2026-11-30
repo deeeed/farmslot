@@ -94,6 +94,36 @@ async function writeIntent(file: string, value: NodeLinkIntent): Promise<void> {
   }
 }
 
+function normalizeNodeLinkRpcError(error: unknown, defaultDetails?: { admitted: false }): unknown {
+  if (error instanceof NodeLinkFailure) {
+    return error.details?.admitted !== false && defaultDetails
+      ? new NodeLinkFailure(error.code, error.message, { ...error.details, ...defaultDetails })
+      : error;
+  }
+  if (error instanceof NodeExecUnconfirmedError || !(error instanceof Error)) {
+    return error;
+  }
+  if (error instanceof NodeTransportUnavailableError) {
+    return defaultDetails?.admitted === false && error.admitted !== false
+      ? new NodeTransportUnavailableError(error.machine, error.reason, error.message, {
+          cause: error,
+          admitted: false,
+        })
+      : error;
+  }
+  const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+  if (!code) return error;
+  const rawDetails = 'details' in error ? error.details : undefined;
+  const details =
+    rawDetails &&
+    typeof rawDetails === 'object' &&
+    'admitted' in rawDetails &&
+    rawDetails.admitted === false
+      ? ({ admitted: false } as const)
+      : defaultDetails;
+  return new NodeLinkFailure(code, error.message, details);
+}
+
 /** New mutation callers supply the key and domain fence; transport never invents a replay key. */
 async function invokeUnqueued(
   request: NodeLinkOperationRequest,
@@ -111,17 +141,23 @@ async function invokeUnqueued(
       'Node-link pilot is disabled for this machine.',
     );
   await invocation.assertCurrent();
+  let intentSent = Boolean(preloadedIntent?.sent);
   const node = getNode(invocation.target.nodeId);
+  if (!node || !node.observationAuthority?.())
+    throw new NodeTransportUnavailableError(
+      invocation.target.nodeId,
+      !node ? 'not-connected' : 'disconnected',
+      'Configured node link is offline.',
+      !intentSent ? { admitted: false } : undefined,
+    );
   if (
-    !node ||
     node.nodeLink?.commands !== 1 ||
     !node.nodeLink.operations?.includes(operation) ||
-    !node.nodePrincipal ||
-    !node.observationAuthority?.()
+    !node.nodePrincipal
   )
     throw new NodeLinkFailure(
       'UNSUPPORTED_OPERATION',
-      'Configured node link is offline or lacks this operation.',
+      'Configured node link lacks this operation.',
     );
   if (
     node.nodePrincipal.principalId !== invocation.authority.executor.principalId ||
@@ -130,6 +166,7 @@ async function invokeUnqueued(
     throw new NodeLinkFailure(
       'STALE_AUTHORITY',
       'Invocation executor differs from its enrolled node.',
+      !intentSent ? { admitted: false } : undefined,
     );
   const assertCurrent = async () => {
     assertCleanupCurrent();
@@ -140,16 +177,56 @@ async function invokeUnqueued(
         node.machine,
         'connection-replaced',
         'Node connection changed before admission.',
+        !intentSent ? { admitted: false } : undefined,
       );
   };
   const call = async (method: string, params: unknown): Promise<unknown> => {
     await assertCurrent();
-    return await sendNodeRequest(node, method, params, {
-      timeout: invocation.timeoutMs ?? 60_000,
-      requireSameConnection: true,
-    });
+    const preAdmission =
+      !intentSent && (method === 'node.link.status' || method === 'node.link.authorize');
+    try {
+      return await sendNodeRequest(node, method, params, {
+        timeout: invocation.timeoutMs ?? 60_000,
+        requireSameConnection: true,
+      });
+    } catch (error) {
+      if (intentSent) {
+        if (error instanceof NodeTransportUnavailableError) {
+          throw new NodeExecUnconfirmedError(
+            node.machine,
+            invocation.commandId,
+            error.reason,
+            node.ws,
+            undefined,
+            error,
+          );
+        }
+        const normalized = normalizeNodeLinkRpcError(error);
+        if (normalized instanceof NodeLinkFailure && normalized.details?.admitted === false) {
+          throw new NodeExecUnconfirmedError(
+            node.machine,
+            invocation.commandId,
+            'disconnected',
+            node.ws,
+            undefined,
+            normalized,
+          );
+        }
+        throw normalized;
+      }
+      if (
+        !preAdmission &&
+        error instanceof NodeTransportUnavailableError &&
+        error.admitted === false
+      ) {
+        throw new NodeTransportUnavailableError(error.machine, error.reason, error.message, {
+          cause: error,
+        });
+      }
+      throw normalizeNodeLinkRpcError(error, preAdmission ? { admitted: false } : undefined);
+    }
   };
-  await ready(node, call, assertCurrent);
+  await ready(node, call, assertCurrent, !intentSent);
   const file = path.join(
     farmslotHome(),
     'node-link-intents',
@@ -182,6 +259,7 @@ async function invokeUnqueued(
       throw new NodeLinkFailure(
         'CAPACITY',
         'Gateway intent capacity reached; uncertain outcomes are retained.',
+        { admitted: false },
       );
     const expiresAt =
       nodeLinkCommandDeadline(invocation.commandId) ??
@@ -190,6 +268,7 @@ async function invokeUnqueued(
       throw new NodeLinkFailure(
         'COMMAND_EXPIRED',
         'Expired command keys cannot be renewed after retention.',
+        { admitted: false },
       );
     const command: NodeLinkCommand = {
       commandId: invocation.commandId,
@@ -235,6 +314,7 @@ async function invokeUnqueued(
   if (!isNodeLinkReceipt(receipt) || !receipt.closeoutConfirmed) {
     if (intent.sent) receipt = await call('node.link.receipt', intent.command);
     else {
+      intentSent = true;
       intent.sent = true;
       await writeIntent(file, intent);
       let dispatched = false;
@@ -305,15 +385,22 @@ async function invokeUnqueued(
           },
           onSent: () => invocation.onDispatch?.(node),
         });
+        // Prevent unhandled rejections if the other branch of Promise.race settles first
+        // and retireBoundNodeRequest or late cancellation rejects the losing promise.
+        void response.catch(() => undefined);
+        void cancellation.catch(() => undefined);
         receipt = await Promise.race([response, cancellation]);
       } catch (error) {
         const refused =
-          error instanceof Error &&
-          'details' in error &&
-          error.details &&
-          typeof error.details === 'object' &&
-          'admitted' in error.details &&
-          error.details.admitted === false;
+          (error instanceof Error &&
+            'details' in error &&
+            error.details &&
+            typeof error.details === 'object' &&
+            'admitted' in error.details &&
+            error.details.admitted === false) ||
+          (error instanceof NodeTransportUnavailableError &&
+            !(error instanceof NodeExecUnconfirmedError) &&
+            error.admitted === false);
         if (!dispatched || refused) {
           // A definitive refusal may retry this same key. Ambiguous delivery never can.
           intent.sent = false;
@@ -328,7 +415,7 @@ async function invokeUnqueued(
             intent.observationReleasePending = true;
           }
           await writeIntent(file, intent);
-          throw error;
+          throw normalizeNodeLinkRpcError(error, !dispatched ? { admitted: false } : undefined);
         }
         throw unconfirmed(error);
       } finally {
@@ -387,6 +474,7 @@ async function invokeUnqueued(
     intent.observationReleasePending = true;
   }
   await writeIntent(file, intent);
+  if (receipt.state === 'failed' && receipt.error?.code === 'OUTCOME_UNKNOWN') return receipt;
   if (pending?.deliveryError) throw pending.deliveryError;
   const result = receipt.result;
   if (
@@ -484,7 +572,11 @@ async function pruneSettledIntents(
 }
 
 /** A deliberate new domain attempt must settle its predecessor before choosing another key. */
-export async function reconcileNodeLinkIntent(nodeId: string, commandId: string): Promise<void> {
+export async function reconcileNodeLinkIntent(
+  nodeId: string,
+  commandId: string,
+  options?: { confirmAbsentViaRelease?: boolean; allowReleasedFileOutcomeUnknown?: boolean },
+): Promise<void> {
   const file = path.join(
     farmslotHome(),
     'node-link-intents',
@@ -503,6 +595,10 @@ export async function reconcileNodeLinkIntent(nodeId: string, commandId: string)
     throw error;
   }
   if (!intent.sent || intent.receipt?.closeoutConfirmed) return;
+  const isInProcessFileOp =
+    intent.command.operation === 'file.write-files' ||
+    intent.command.operation === 'file.write-range' ||
+    intent.command.operation === 'file.mkdir';
   if (intent.receipt?.state === 'failed' && intent.receipt.error?.code === 'OUTCOME_UNKNOWN') {
     if (intent.observationReleasePending) {
       const node = getNode(nodeId);
@@ -528,6 +624,16 @@ export async function reconcileNodeLinkIntent(nodeId: string, commandId: string)
         }
       }
     }
+    // In-process node-link file writes cannot outlive the daemon that crashed. Once the
+    // restarted node has accepted node.link.release (revoking the grant so the command
+    // cannot re-run), overwrite-safe callers (such as review snapshot fences) can proceed.
+    if (
+      options?.allowReleasedFileOutcomeUnknown === true &&
+      isInProcessFileOp &&
+      !intent.observationReleasePending
+    ) {
+      return;
+    }
     throw new NodeLinkFailure('OUTCOME_UNKNOWN', intent.receipt.error.message);
   }
   const node = getNode(nodeId);
@@ -540,10 +646,61 @@ export async function reconcileNodeLinkIntent(nodeId: string, commandId: string)
     throw new NodeExecUnconfirmedError(nodeId, commandId, 'not-connected', node?.ws);
   // Receipt lookup validates the enrolled executor and command digest without an
   // execution grant; avoid renewing an execution grant while polling an unsettled command.
-  const receipt = await sendNodeRequest(node, 'node.link.receipt', intent.command, {
-    timeout: 5000,
-    requireSameConnection: true,
-  });
+  // A transport refusal (including NODE_SHUTTING_DOWN / admitted: false) describes the
+  // refused lookup, NOT the already-sent original command — convert it to unconfirmed.
+  let receipt: unknown;
+  try {
+    receipt = await sendNodeRequest(node, 'node.link.receipt', intent.command, {
+      timeout: 5000,
+      requireSameConnection: true,
+    });
+  } catch (error) {
+    if (error instanceof NodeTransportUnavailableError) {
+      throw new NodeExecUnconfirmedError(
+        nodeId,
+        commandId,
+        error.reason,
+        node.ws,
+        undefined,
+        error,
+      );
+    }
+    const normalized = normalizeNodeLinkRpcError(error);
+    if (
+      options?.confirmAbsentViaRelease === true &&
+      normalized instanceof NodeLinkFailure &&
+      normalized.code === 'RECEIPT_UNKNOWN'
+    ) {
+      // The enrolled node retains all active/unsettled receipts on disk and never evicts them.
+      // Calling `node.link.release` atomically checks that no unsettled receipt exists and
+      // revokes the execution grant so this command can never execute later (for example after
+      // a gateway crash between persisting `intent.sent = true` and transmitting the command).
+      await sendNodeRequest(node, 'node.link.release', intent.command, {
+        timeout: 5000,
+        requireSameConnection: true,
+      });
+      intent.sent = false;
+      await writeIntent(file, intent);
+      return;
+    }
+    if (
+      normalized instanceof NodeLinkFailure &&
+      (normalized.details?.admitted === false ||
+        normalized.code === 'NODE_LINK_NOT_READY' ||
+        normalized.code === 'CAPACITY' ||
+        normalized.code === 'BACKPRESSURE')
+    ) {
+      throw new NodeExecUnconfirmedError(
+        nodeId,
+        commandId,
+        'disconnected',
+        node.ws,
+        undefined,
+        normalized,
+      );
+    }
+    throw normalized;
+  }
   if (
     isNodeLinkReceipt(receipt) &&
     receipt.commandId === commandId &&
@@ -566,6 +723,13 @@ export async function reconcileNodeLinkIntent(nodeId: string, commandId: string)
         !(error instanceof Error && 'code' in error && error.code === 'STALE_AUTHORITY')
       )
         throw error;
+    }
+    if (
+      options?.allowReleasedFileOutcomeUnknown === true &&
+      isInProcessFileOp &&
+      !intent.observationReleasePending
+    ) {
+      return;
     }
     throw new NodeLinkFailure('OUTCOME_UNKNOWN', receipt.error.message);
   }
@@ -725,11 +889,14 @@ async function acquireNodeLinkSlot(
       throw new NodeLinkFailure(
         'COMMAND_EXPIRED',
         'Command expired while waiting for node-link admission.',
+        { admitted: false },
       );
     }
     if (state.queuedBytes + bytes > laneQueuedBytesLimit(lane)) {
       cleanupConcurrencyState(nodeId, state);
-      throw new NodeLinkFailure('CAPACITY', 'Gateway node-link queue byte limit reached.');
+      throw new NodeLinkFailure('CAPACITY', 'Gateway node-link queue byte limit reached.', {
+        admitted: false,
+      });
     }
     state.queuedBytes += bytes;
     const queue = lane === 'control' ? state.controlWaiters : state.normalWaiters;
@@ -776,6 +943,7 @@ async function acquireNodeLinkSlot(
               new NodeLinkFailure(
                 'COMMAND_EXPIRED',
                 'Command expired while waiting for node-link admission.',
+                { admitted: false },
               ),
             );
           },
@@ -935,6 +1103,7 @@ async function ready(
   node: ConnectedNode,
   call: (method: string, params: unknown) => Promise<unknown>,
   assertCurrent: () => Promise<void>,
+  neverSent = true,
 ): Promise<void> {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
@@ -946,6 +1115,7 @@ async function ready(
   throw new NodeLinkFailure(
     'NODE_LINK_NOT_READY',
     `Node ${node.machine} did not finish feature registration.`,
+    neverSent ? { admitted: false } : undefined,
   );
 }
 
@@ -1121,9 +1291,18 @@ function applyNodeLinkStream(socket: WebSocket, value: unknown): boolean {
       );
       return { ok: true } as const;
     } catch (error) {
-      candidate.deliveryError = error;
-      candidate.controller.abort(error);
-      return { ok: false, error } as const;
+      const ackError =
+        error instanceof NodeTransportUnavailableError && error.admitted === false
+          ? new NodeTransportUnavailableError(
+              error.machine,
+              'disconnected',
+              `Stream acknowledgment failed after command admission: ${error.message}`,
+              { cause: error },
+            )
+          : error;
+      candidate.deliveryError = ackError;
+      candidate.controller.abort(ackError);
+      return { ok: false, error: ackError } as const;
     }
   });
   return true;

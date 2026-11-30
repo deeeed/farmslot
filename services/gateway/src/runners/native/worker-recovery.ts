@@ -177,6 +177,8 @@ async function resumeNativeWorkerExclusive(
     );
   if (binding.handoffFrom && !binding.handoffCompletedAt)
     throw new Error('Reconcile the native task transfer before resuming monitoring');
+  if (binding.stopUnconfirmedAt)
+    throw new Error('Cannot resume native worker while stop intent is still unconfirmed');
   const sessionTarget = { sessionId: binding.sessionId, executionNodeId: binding.executionNodeId };
   const read = async () =>
     (await routeNativeExecution(binding!.ownerPrincipalId, Methods.NATIVE_SESSION_READ, {

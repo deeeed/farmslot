@@ -464,6 +464,8 @@ async function releasePreflight(
     const blocker = await slotTeardownBlocker(ownerRun, { inspectReleaseFence: true });
     if (blocker) return { skipped: `Interrupted release remains fenced: ${blocker}` };
   }
+  const { reconcileSlotSnapshotWriteFences } = await import('../../review/snapshot-write-fence.js');
+  await reconcileSlotSnapshotWriteFences(params.slotId);
   const defaultBranch = getProjectField(projectJson, 'default_branch') || DEFAULT_BRANCH;
   return {
     vars,
@@ -608,112 +610,116 @@ async function slotReleaseImpl(
   let releaseRefusal: string | null = null;
   let claimSkip = `Slot ${params.slotId} could not be claimed for release`;
   let priorFence: Record<string, unknown> = {};
-  const mark = options?.workspaceRecovery
-    ? { applied: true, epoch: options.workspaceRecovery.epoch }
-    : await markSlotStatusIf(
-        params.slotId,
-        (slot: Readonly<Record<string, unknown>>) => {
-          // A pending handoff reservation means an incoming run's delivery is in
-          // flight on this worker — no teardown (bound or not) may start under it.
-          if (typeof slot.handoff_run_id === 'string' && slot.handoff_run_id) {
-            claimSkip = `Slot ${params.slotId} has a pending handoff to run ${slot.handoff_run_id}`;
-            return false;
-          }
-          // A slot already mid-release belongs to that teardown — a bound release
-          // joining at the same epoch would run a second destructive pass and keep
-          // going after the first publishes `ready`, clobbering whatever claims
-          // the slot next. Applies to bound AND unbound entries.
-          if (interrupted) {
-            const currentOwner =
-              getRun(interrupted.owner) ?? getCachedRunWithArchived(interrupted.owner);
-            if (
-              terminalTeardownCount(params.slotId) !== 1 ||
-              !interruptedFenceMatches(slot, interrupted) ||
-              !currentOwner ||
-              !isTerminalRunStatus(currentOwner.status)
-            ) {
-              claimSkip = 'Interrupted release ownership or fence changed; inspect again';
-              return false;
-            }
-          }
-          if (slot.phase === SLOT_PHASE_RELEASING && !interrupted) {
-            claimSkip = `Slot ${params.slotId} is already being released`;
-            return false;
-          }
+  const { reconcileSlotSnapshotWriteFencesUnlocked, withSlotSnapshotWriteFenceLock } =
+    await import('../../review/snapshot-write-fence.js');
+  const mark = await withSlotSnapshotWriteFenceLock(params.slotId, async () => {
+    await reconcileSlotSnapshotWriteFencesUnlocked(params.slotId);
+    if (options?.workspaceRecovery) {
+      return { applied: true, epoch: options.workspaceRecovery.epoch };
+    }
+    return markSlotStatusIf(
+      params.slotId,
+      (slot: Readonly<Record<string, unknown>>) => {
+        // A pending handoff reservation means an incoming run's delivery is in
+        // flight on this worker — no teardown (bound or not) may start under it.
+        if (typeof slot.handoff_run_id === 'string' && slot.handoff_run_id) {
+          claimSkip = `Slot ${params.slotId} has a pending handoff to run ${slot.handoff_run_id}`;
+          return false;
+        }
+        // A slot already mid-release belongs to that teardown — a bound release
+        // joining at the same epoch would run a second destructive pass and keep
+        // going after the first publishes `ready`, clobbering whatever claims
+        // the slot next. Applies to bound AND unbound entries.
+        if (interrupted) {
+          const currentOwner =
+            getRun(interrupted.owner) ?? getCachedRunWithArchived(interrupted.owner);
           if (
-            options?.expectedSlotEpoch !== undefined &&
-            (Number(slot.slot_epoch) || 0) !== options.expectedSlotEpoch
+            terminalTeardownCount(params.slotId) !== 1 ||
+            !interruptedFenceMatches(slot, interrupted) ||
+            !currentOwner ||
+            !isTerminalRunStatus(currentOwner.status)
           ) {
-            claimSkip = `Slot ${params.slotId} moved past epoch ${options.expectedSlotEpoch}`;
+            claimSkip = 'Interrupted release ownership or fence changed; inspect again';
             return false;
           }
-          const owner = ((slot.current_run_id as string | null | undefined) ?? null) as
-            | string
-            | null;
-          if (
-            params.expectedRunId &&
-            !ownsRunSlotCleanup(slot, params.expectedRunId) &&
-            !(owner === null && !slot.cleanup_run_id && blindMarker === params.expectedRunId)
-          ) {
-            claimSkip = `Slot ${params.slotId} is held by ${owner ? `run ${owner}` : 'no run'}, not run ${params.expectedRunId}`;
-            return false;
-          }
-          releaseRefusal = releaseOwnerRefusal(
-            owner,
-            owner === boundOwner && ownerTerminal,
-            params,
-            options,
+        }
+        if (slot.phase === SLOT_PHASE_RELEASING && !interrupted) {
+          claimSkip = `Slot ${params.slotId} is already being released`;
+          return false;
+        }
+        if (
+          options?.expectedSlotEpoch !== undefined &&
+          (Number(slot.slot_epoch) || 0) !== options.expectedSlotEpoch
+        ) {
+          claimSkip = `Slot ${params.slotId} moved past epoch ${options.expectedSlotEpoch}`;
+          return false;
+        }
+        const owner = ((slot.current_run_id as string | null | undefined) ?? null) as string | null;
+        if (
+          params.expectedRunId &&
+          !ownsRunSlotCleanup(slot, params.expectedRunId) &&
+          !(owner === null && !slot.cleanup_run_id && blindMarker === params.expectedRunId)
+        ) {
+          claimSkip = `Slot ${params.slotId} is held by ${owner ? `run ${owner}` : 'no run'}, not run ${params.expectedRunId}`;
+          return false;
+        }
+        releaseRefusal = releaseOwnerRefusal(
+          owner,
+          owner === boundOwner && ownerTerminal,
+          params,
+          options,
+        );
+        if (releaseRefusal) return false;
+        releasedOwner = owner;
+        priorFence = {
+          lifecycle: slot.lifecycle,
+          phase: slot.phase,
+          [SLOT_RELEASING_SINCE]: slot[SLOT_RELEASING_SINCE] ?? null,
+          [SLOT_RELEASE_GATEWAY_INSTANCE]: slot[SLOT_RELEASE_GATEWAY_INSTANCE] ?? null,
+          cleanup_release_token: slot.cleanup_release_token ?? null,
+        };
+        const epoch = Number(slot.slot_epoch) || 0;
+        const priorCleanupOwner = slot.cleanup_run_id ?? null;
+        const priorStopUnconfirmed = Boolean(slot[SLOT_CLEANUP_STOP_UNCONFIRMED]);
+        // Register before the marker commit: its await can finish after the deadline.
+        registerFailureRecovery?.(async (confirmed, reason) => {
+          // This attempt cannot confirm a previous attempt's command closeout.
+          const stopConfirmed = confirmed && !priorStopUnconfirmed;
+          await updateSlotStatusIf(
+            params.slotId,
+            (current) =>
+              ownsRetryFence(current) &&
+              (Number(current.slot_epoch) || 0) === epoch &&
+              current.phase === SLOT_PHASE_RELEASING &&
+              current[SLOT_RELEASING_SINCE] === releaseFence[SLOT_RELEASING_SINCE] &&
+              !current.workspace_recovery &&
+              !current.handoff_run_id &&
+              ((current.current_run_id ?? null) === owner || current.current_run_id == null) &&
+              ((current.cleanup_run_id ?? null) === priorCleanupOwner ||
+                current.cleanup_run_id == null),
+            {
+              lifecycle: 'held',
+              phase: 'occupied',
+              current_run_id: stopConfirmed ? (params.expectedRunId ?? owner) : null,
+              ...(!stopConfirmed
+                ? {
+                    cleanup_run_id: params.expectedRunId ?? owner ?? priorCleanupOwner,
+                    [SLOT_CLEANUP_STOP_UNCONFIRMED]: true,
+                  }
+                : {}),
+              held_reason: stopConfirmed
+                ? `${reason}; retry release or replay the run.`
+                : `${reason}. Cleanup stop is unconfirmed; inspect the slot and retry release.`,
+              [SLOT_RELEASING_SINCE]: null,
+            },
           );
-          if (releaseRefusal) return false;
-          releasedOwner = owner;
-          priorFence = {
-            lifecycle: slot.lifecycle,
-            phase: slot.phase,
-            [SLOT_RELEASING_SINCE]: slot[SLOT_RELEASING_SINCE] ?? null,
-            [SLOT_RELEASE_GATEWAY_INSTANCE]: slot[SLOT_RELEASE_GATEWAY_INSTANCE] ?? null,
-            cleanup_release_token: slot.cleanup_release_token ?? null,
-          };
-          const epoch = Number(slot.slot_epoch) || 0;
-          const priorCleanupOwner = slot.cleanup_run_id ?? null;
-          const priorStopUnconfirmed = Boolean(slot[SLOT_CLEANUP_STOP_UNCONFIRMED]);
-          // Register before the marker commit: its await can finish after the deadline.
-          registerFailureRecovery?.(async (confirmed, reason) => {
-            // This attempt cannot confirm a previous attempt's command closeout.
-            const stopConfirmed = confirmed && !priorStopUnconfirmed;
-            await updateSlotStatusIf(
-              params.slotId,
-              (current) =>
-                ownsRetryFence(current) &&
-                (Number(current.slot_epoch) || 0) === epoch &&
-                current.phase === SLOT_PHASE_RELEASING &&
-                current[SLOT_RELEASING_SINCE] === releaseFence[SLOT_RELEASING_SINCE] &&
-                !current.workspace_recovery &&
-                !current.handoff_run_id &&
-                ((current.current_run_id ?? null) === owner || current.current_run_id == null) &&
-                ((current.cleanup_run_id ?? null) === priorCleanupOwner ||
-                  current.cleanup_run_id == null),
-              {
-                lifecycle: 'held',
-                phase: 'occupied',
-                current_run_id: stopConfirmed ? (params.expectedRunId ?? owner) : null,
-                ...(!stopConfirmed
-                  ? {
-                      cleanup_run_id: params.expectedRunId ?? owner ?? priorCleanupOwner,
-                      [SLOT_CLEANUP_STOP_UNCONFIRMED]: true,
-                    }
-                  : {}),
-                held_reason: stopConfirmed
-                  ? `${reason}; retry release or replay the run.`
-                  : `${reason}. Cleanup stop is unconfirmed; inspect the slot and retry release.`,
-                [SLOT_RELEASING_SINCE]: null,
-              },
-            );
-          });
-          // Unbound release may take only an unowned or terminal workspace.
-          return true;
-        },
-        releaseFence,
-      );
+        });
+        // Unbound release may take only an unowned or terminal workspace.
+        return true;
+      },
+      releaseFence,
+    );
+  });
   if (!mark.applied) {
     if (releaseRefusal) throw new Error(releaseRefusal);
     step('claim', `${claimSkip}; leaving it alone`);
