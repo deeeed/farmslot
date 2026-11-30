@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { platform } from 'node:os';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -198,7 +199,45 @@ export async function exec(
       closeout.terminate();
     };
 
-    let pendingDeliveries = 0;
+    const decoders = {
+      stdout: new StringDecoder('utf8'),
+      stderr: new StringDecoder('utf8'),
+    };
+    const pendingByStream = { stdout: 0, stderr: 0 };
+    const deliverText = (stream: 'stdout' | 'stderr', text: string) => {
+      if (!text) return;
+      if (stream === 'stdout') stdout += text;
+      else stderr += text;
+      try {
+        const delivery = outputAbort.signal.aborted
+          ? undefined
+          : onOutput?.(stream, text, outputAbort.signal);
+        if (delivery) {
+          const readable = stream === 'stdout' ? proc.stdout : proc.stderr;
+          readable.pause();
+          pendingByStream[stream]++;
+          void delivery.then(
+            () => {
+              pendingByStream[stream]--;
+              if (pendingByStream[stream] === 0) readable.resume();
+              tryResolve();
+            },
+            (error: unknown) => {
+              if (!outputAbort.signal.aborted && !resolved) {
+                stderr += `\noutput delivery failed: ${error instanceof Error ? error.message : String(error)}`;
+                terminateWithEscalation();
+              }
+              pendingByStream[stream]--;
+              if (pendingByStream[stream] === 0) readable.resume();
+              tryResolve();
+            },
+          );
+        }
+      } catch (error) {
+        stderr += `\noutput delivery failed: ${error instanceof Error ? error.message : String(error)}`;
+        terminateWithEscalation();
+      }
+    };
     const appendOutput = (stream: 'stdout' | 'stderr', chunk: Buffer) => {
       const nextOutputBytes = outputBytes + chunk.byteLength;
       let keptChunk = chunk;
@@ -215,38 +254,7 @@ export async function exec(
         outputBytes = nextOutputBytes;
       }
       if (keptChunk.byteLength === 0) return;
-      const text = keptChunk.toString();
-      if (stream === 'stdout') stdout += text;
-      else stderr += text;
-      try {
-        const delivery = outputAbort.signal.aborted
-          ? undefined
-          : onOutput?.(stream, text, outputAbort.signal);
-        if (delivery) {
-          const readable = stream === 'stdout' ? proc.stdout : proc.stderr;
-          readable.pause();
-          pendingDeliveries++;
-          void delivery.then(
-            () => {
-              pendingDeliveries--;
-              readable.resume();
-              tryResolve();
-            },
-            (error: unknown) => {
-              if (!outputAbort.signal.aborted && !resolved) {
-                stderr += `\noutput delivery failed: ${error instanceof Error ? error.message : String(error)}`;
-                terminateWithEscalation();
-              }
-              pendingDeliveries--;
-              readable.resume();
-              tryResolve();
-            },
-          );
-        }
-      } catch (error) {
-        stderr += `\noutput delivery failed: ${error instanceof Error ? error.message : String(error)}`;
-        terminateWithEscalation();
-      }
+      deliverText(stream, decoders[stream].write(keptChunk));
     };
 
     let stdoutEnded = false;
@@ -256,7 +264,14 @@ export async function exec(
     let exitCode = 1;
 
     const tryResolve = () => {
-      if (resolved || !processClosed || !stdoutEnded || !stderrEnded || pendingDeliveries > 0)
+      if (
+        resolved ||
+        !processClosed ||
+        !stdoutEnded ||
+        !stderrEnded ||
+        pendingByStream.stdout > 0 ||
+        pendingByStream.stderr > 0
+      )
         return;
       resolved = true;
       if (timeoutTimer) clearTimeout(timeoutTimer);
@@ -270,6 +285,8 @@ export async function exec(
     };
 
     const markStreamClosed = (stream: 'stdout' | 'stderr') => {
+      const flushed = decoders[stream].end();
+      if (flushed) deliverText(stream, flushed);
       if (stream === 'stdout') stdoutEnded = true;
       else stderrEnded = true;
       tryResolve();
