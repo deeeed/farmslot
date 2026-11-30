@@ -9,6 +9,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 
 import {
   type NodeLinkAuthority,
+  nodeLinkCapabilities,
   type NodeLinkCommand,
   nodeLinkCommandDeadline,
   NodeLinkFailure,
@@ -252,7 +253,7 @@ async function linkedNode(
     true,
     {
       node: { protocolVersion: PROTOCOL_VERSION },
-      nodeLink: agent.capabilities,
+      nodeLink: nodeLinkCapabilities(agent.capabilities),
       nodePrincipal: principal,
     },
   );
@@ -1872,4 +1873,129 @@ test('active control permits do not starve normal invocations while total node g
 
   releaseHolders();
   await Promise.all(controlHolders);
+});
+
+test('receipt lookup for an already-sent normal command bypasses a saturated admission queue without re-authorizing', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-receipt-bypass-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-receipt-bypass';
+  const { principal, agent } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createNodeLinkCommandId, NODE_LINK_GATEWAY_CONCURRENCY } = await import('./node-link.js');
+  const priorId = createNodeLinkCommandId(10_000);
+  const priorReq = {
+    operation: 'file.write' as const,
+    input: { root, relPath: 'prior-settled.txt', content: 'settled', expectedHash: null },
+  };
+  const priorInv = {
+    commandId: priorId,
+    target: { nodeId: machine, resourceId: 'prior-slot' },
+    authority: {
+      requester: { principalId: 'operator', generation: 1 },
+      executor: principal,
+      grantId: 'prior-grant',
+      approvalId: 'prior-approval',
+      approval: 'framework' as const,
+    },
+    root,
+    assertCurrent: () => undefined,
+  };
+  // First execution settles the command on node and persists its intent on disk.
+  const first = await invokeNodeLink(priorReq, priorInv);
+  assert.equal(first.state, 'completed');
+
+  // Remove the local receipt field while keeping sent=true to simulate a lost-reply retry
+  // that must query node.link.receipt on the node.
+  const { createHash } = await import('node:crypto');
+  const intentPath = path.join(
+    root,
+    'node-link-intents',
+    encodeURIComponent(machine),
+    `${createHash('sha256').update(priorId).digest('hex')}.json`,
+  );
+  const storedIntent = JSON.parse(await readFile(intentPath, 'utf8')) as Record<string, unknown>;
+  delete storedIntent.receipt;
+  await writeFile(intentPath, JSON.stringify(storedIntent));
+
+  let releaseHolders!: () => void;
+  const holdPromise = new Promise<void>((resolve) => {
+    releaseHolders = resolve;
+  });
+  t.after(() => releaseHolders());
+  let heldCount = 0;
+  let allHeld!: () => void;
+  const allHeldPromise = new Promise<void>((resolve) => {
+    allHeld = resolve;
+  });
+  const origExecute = NodeLinkCommands.prototype.execute;
+  t.mock.method(
+    NodeLinkCommands.prototype,
+    'execute',
+    async function (this: NodeLinkCommands, command: NodeLinkCommand) {
+      const relPath =
+        command.input && typeof command.input === 'object' && 'relPath' in command.input
+          ? (command.input as { relPath?: unknown }).relPath
+          : undefined;
+      if (typeof relPath === 'string' && relPath.startsWith('sat-')) {
+        heldCount += 1;
+        if (heldCount === NODE_LINK_GATEWAY_CONCURRENCY) allHeld();
+        await holdPromise;
+      }
+      return origExecute.call(this, command);
+    },
+  );
+
+  // Saturate all 24 normal permits.
+  const holders = Array.from({ length: NODE_LINK_GATEWAY_CONCURRENCY }, (_, i) =>
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: `sat-${i}.txt`, content: 's', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(10_000),
+        target: { nodeId: machine, resourceId: `sat-slot-${i}` },
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: `sat-grant-${i}`,
+          approvalId: `sat-approval-${i}`,
+          approval: 'framework',
+        },
+        root,
+        assertCurrent: () => undefined,
+      },
+    ),
+  );
+  await allHeldPromise;
+
+  let retryAuthorizeCalls = 0;
+  const origHandle = agent.handle.bind(agent);
+  t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (
+      method === 'node.link.authorize' &&
+      value &&
+      typeof value === 'object' &&
+      'authority' in value &&
+      (value.authority as { grantId?: string })?.grantId === 'prior-grant'
+    ) {
+      retryAuthorizeCalls += 1;
+    }
+    return origHandle(method, value);
+  });
+
+  // Retrying the already-sent command must complete immediately via node.link.receipt
+  // without waiting for saturated normal permits or re-authorizing a grant.
+  const retried = await invokeNodeLink(priorReq, priorInv);
+  assert.equal(retried.state, 'completed');
+  assert.equal(retried.closeoutConfirmed, true);
+  assert.equal(retryAuthorizeCalls, 0);
+
+  releaseHolders();
+  await Promise.all(holders);
 });

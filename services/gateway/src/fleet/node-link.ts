@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -221,12 +221,16 @@ async function invokeUnqueued(
     };
     await writeIntent(file, intent);
   }
-  // The invocation's admission deadline is fixed. Renewing query authority cannot extend it.
-  const grant = {
-    ...intent.grant,
-    expiresAt: Math.max(intent.grant.expiresAt, Date.now() + 60_000),
-  };
-  await call('node.link.authorize', grant);
+  // Only fresh execution needs an execution grant; already-sent or settled intents
+  // query receipts and closeout authority without consuming a node grant slot.
+  if (!intent.sent && (!isNodeLinkReceipt(intent.receipt) || !intent.receipt.closeoutConfirmed)) {
+    // The invocation's admission deadline is fixed. Renewing query authority cannot extend it.
+    const grant = {
+      ...intent.grant,
+      expiresAt: Math.max(intent.grant.expiresAt, Date.now() + 60_000),
+    };
+    await call('node.link.authorize', grant);
+  }
   const heldInvocation = pendingInvocations.get(invocationKey(invocation));
   if (heldInvocation) {
     heldInvocation.command = intent.command;
@@ -813,6 +817,15 @@ async function acquireNodeLinkSlot(
   };
 }
 
+function hasSentOrSettledIntent(intentFile: string): boolean {
+  try {
+    const value: unknown = JSON.parse(readFileSync(intentFile, 'utf8'));
+    return isIntent(value) && (value.sent || value.receipt?.closeoutConfirmed === true);
+  } catch {
+    return false;
+  }
+}
+
 export async function invokeNodeLink(
   request: NodeLinkOperationRequest,
   invocation: NodeLinkInvocation,
@@ -847,6 +860,7 @@ export async function invokeNodeLink(
     encodeURIComponent(invocation.target.nodeId),
     `${sha256(invocation.commandId)}.json`,
   );
+  const receiptOnlyRetry = hasSentOrSettledIntent(intentFile);
   // Already-recorded intents may be reconciling a settled receipt past their admission deadline.
   const admissionDeadline = existsSync(intentFile)
     ? undefined
@@ -870,13 +884,15 @@ export async function invokeNodeLink(
     delivery: Promise.resolve(),
     queuedDeliveryBytes: 0,
     result: Promise.resolve().then(async () => {
-      const releaseSlot = await acquireNodeLinkSlot(
-        held.target.nodeId,
-        lane,
-        requestBytes,
-        admissionDeadline,
-        signal,
-      );
+      const releaseSlot = receiptOnlyRetry
+        ? undefined
+        : await acquireNodeLinkSlot(
+            held.target.nodeId,
+            lane,
+            requestBytes,
+            admissionDeadline,
+            signal,
+          );
       try {
         return await invokeUnqueued(
           held.request,
@@ -889,7 +905,7 @@ export async function invokeNodeLink(
           lane,
         );
       } finally {
-        releaseSlot();
+        releaseSlot?.();
       }
     }),
   };
