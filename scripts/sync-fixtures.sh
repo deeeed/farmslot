@@ -177,6 +177,10 @@ if [ -n "${SLOT_ID}" ]; then
   # remote copy + skip-worktree marking below stay shell edges. The plan streams
   # [PLAN]/[SKIP]/[WARN] lines; [OK] is printed here, after each copy lands, so a
   # failed scp/update-index never leaves a log claiming a file was installed.
+  # The gateway's slot check reads this record to judge domain-dependent fixtures under the
+  # domain this sync applied. Dropped first so a failed sync never leaves an older domain behind.
+  FIXTURE_SYNC_DOMAIN_FILE="${PROJECT_DIR}/.farm-cache/fixture-sync/${SLOT_ID}.domain"
+  rm -f "$FIXTURE_SYNC_DOMAIN_FILE"
   FIXTURE_STAGE=$(mktemp -d)
   FIXTURE_MANIFEST=$(mktemp)
   "$FARMSLOT_CLI" internal fixture-plan "$SLOT_ID" \
@@ -265,6 +269,11 @@ if [ -n "${SLOT_ID}" ]; then
     rm -rf "$STAGED_DIR"
     echo "  [OK] ${DIR_DST}/ (directory)"
   done
+  fi
+
+  if [ -n "${DOMAIN:-}" ]; then
+    mkdir -p "$(dirname "$FIXTURE_SYNC_DOMAIN_FILE")"
+    printf '%s\n' "$DOMAIN" > "$FIXTURE_SYNC_DOMAIN_FILE"
   fi
 
   echo ""

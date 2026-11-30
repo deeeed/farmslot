@@ -397,6 +397,16 @@ export async function slotReopen(
   return withSlotSources(params.slotId, () => slotReopenWithSources(params, emit));
 }
 
+/** Whether some expansion of a raw fixture destination can equal `target`: placeholders match anything. */
+function mayExpandTo(rawDst: string, target: string): boolean {
+  const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const pattern = rawDst
+    .split(/\{\{[^{}]*\}\}/u)
+    .map(literal)
+    .join('[\\s\\S]*');
+  return new RegExp(`^${pattern}$`, 'u').test(target);
+}
+
 async function slotReopenWithSources(
   params: SlotReopenParams,
   emit: EventEmitter,
@@ -421,12 +431,13 @@ async function slotReopenWithSources(
   }
   // Explicit overrides and undeclared launchers keep their retained-script contract.
   const launcherDst = `${runtimeDir}/reopen-browser.sh`;
-  // Only launcher entries are expanded: an unrelated template needing a binding this slot
-  // lacks (a metro_port, say) must not block reopen.
+  // Only templates that could expand to the launcher are expanded: one with a variable name
+  // ({{runtime_dir}}/{{launcher_name}}) is a candidate, while an unrelated template needing a
+  // binding this slot lacks (a metro_port, say) is never expanded and cannot block reopen.
   const launchers =
     params.repo === undefined && params.runtimeDir === undefined
-      ? (projectVars.projectJson.fixtures?.templates ?? []).filter(
-          (entry) => path.posix.basename(entry.dst) === 'reopen-browser.sh',
+      ? (projectVars.projectJson.fixtures?.templates ?? []).filter((entry) =>
+          mayExpandTo(entry.dst, launcherDst),
         )
       : [];
   // The node-support bundle fixture sync rendered with; one node read, only for a declared launcher.

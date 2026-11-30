@@ -11,7 +11,7 @@ import { computeFixturePlan } from '@farmslot/slot-config';
 
 import type { ProjectVars, RawProjectJson, SlotVars } from '../../core/config.js';
 
-import { checkFixtureSteps } from './check.js';
+import { appliedFixtureDomainPath, checkFixtureSteps } from './check.js';
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'check-fixture-overrides-'));
 after(() => rm(root, { recursive: true, force: true }));
@@ -31,6 +31,19 @@ await writeFile(
   path.join(home, '.farmslot-dev', 'slot-fixtures', 'notes.md'),
   'local {{wallet_label}}\n',
 );
+// An isolated farm root: check reads the domain sync recorded under its .farm-cache.
+const farmRoot = path.join(root, 'farm');
+for (const directory of ['scripts', 'services/gateway'])
+  await mkdir(path.join(farmRoot, directory), { recursive: true });
+await writeFile(path.join(farmRoot, 'CLAUDE.md'), '# Isolated check fixture farm\n');
+await writeFile(path.join(farmRoot, 'scripts/dev.sh'), 'exit 1\n');
+await writeFile(path.join(farmRoot, 'services/gateway/package.json'), '{}');
+const previousRoot = process.env.FARMSLOT_ROOT;
+process.env.FARMSLOT_ROOT = farmRoot;
+after(() => {
+  if (previousRoot === undefined) delete process.env.FARMSLOT_ROOT;
+  else process.env.FARMSLOT_ROOT = previousRoot;
+});
 const previousHome = process.env.HOME;
 process.env.HOME = home;
 after(() => {
@@ -235,6 +248,58 @@ test('drift on a domain-dependent destination names the domain check judged it i
     name: 'fixture:.agent/perps-wallet.json',
     status: 'warn',
     detail:
-      '.agent/perps-wallet.json missing on worker (checked for domain perps; a prepare with another domain installs elsewhere)',
+      ".agent/perps-wallet.json missing on worker (checked for domain perps, the slot's default; no other sync domain is recorded)",
   });
+});
+
+test('a slot synced under a non-default domain checks clean against that sync', async (t) => {
+  const overlayJson: RawProjectJson = {
+    name: 'pack',
+    vars: { wallet_label: 'shared' },
+    fixtures: {
+      templates: [
+        { dst: '{{runtime_dir}}/{{domain}}-wallet.json' },
+        { src: 'runtime/notes.md', dst: '{{runtime_dir}}/{{domain}}-notes.md' },
+      ],
+    },
+  };
+  const overlayProject: ProjectVars = { ...projectVars, projectJson: overlayJson };
+  // The slot default is perps; overrides are keyed by the expanded spot path and by the raw one.
+  const vars = slotVars({
+    domain: 'perps',
+    fixtureOverrides: {
+      '.agent/spot-wallet.json': 'runtime/wallets/slot-2.json',
+      '{{runtime_dir}}/{{domain}}-notes.md': '~/.farmslot-dev/slot-fixtures/notes.md',
+    },
+  });
+  // What `sync-fixtures.sh --slot mme-2 --domain spot` installs and then records.
+  const plan = await computeFixturePlan({
+    slotVars: vars,
+    projectVars: overlayProject,
+    extraVars: { domain: 'spot' },
+  });
+  for (const file of plan.files) await writeFile(path.join(repo, file.dst), file.content);
+  const record = appliedFixtureDomainPath('mme-2');
+  await mkdir(path.dirname(record), { recursive: true });
+  await writeFile(record, 'spot\n');
+  t.after(() => rm(record, { force: true }));
+  const steps = (await checkFixtureSteps(vars, overlayProject, overlayJson)).filter((step) =>
+    step.name.startsWith('fixture'),
+  );
+  assert.deepEqual(
+    steps.map(({ name, status }) => ({ name, status })),
+    [
+      { name: 'fixture:.agent/spot-wallet.json', status: 'pass' },
+      { name: 'fixture:.agent/spot-notes.md', status: 'pass' },
+    ],
+  );
+  // Without the record, check judges the slot default and says so.
+  await rm(record);
+  const [unmatched] = (await checkFixtureSteps(vars, overlayProject, overlayJson)).filter(
+    (step) => step.name === 'fixture:overrides',
+  );
+  assert.equal(
+    unmatched.detail,
+    "Slot mme-2 fixture_overrides name no fixture destination: .agent/spot-wallet.json (checked for domain perps, the slot's default; no other sync domain is recorded)",
+  );
 });

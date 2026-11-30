@@ -217,3 +217,26 @@ test('an unrelated template needing a binding this slot lacks does not block reo
   assert.equal(result.exitCode, 0, result.stderr);
   assert.ok(result.stdout.includes(`arg=${vars.slotId}\n`));
 });
+
+test('a launcher declared under a variable name is found while an unrelated template is never expanded', async (t) => {
+  const packJson = project.projectJson;
+  project.projectJson = {
+    fixtures: {
+      templates: [
+        { src: 'metro.env', dst: '{{runtime_dir}}/metro-{{metro_port}}.env' },
+        { src: 'reopen.sh', dst: '{{runtime_dir}}/{{launcher_name}}' },
+      ],
+    },
+  };
+  vars.templateVars = { launcher_name: 'reopen-browser.sh' };
+  vars.fixtureOverrides = { 'runtime/reopen-browser.sh': 'named-reopen.sh' };
+  t.after(() => {
+    project.projectJson = packJson;
+    delete vars.templateVars;
+    delete vars.fixtureOverrides;
+  });
+  await writeFile(path.join(fixtures, 'named-reopen.sh'), 'echo "named launcher {{slot_id}}"\n');
+  const result = await slotReopen({ slotId: vars.slotId }, () => {});
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout.trim(), `named launcher ${vars.slotId}`);
+});

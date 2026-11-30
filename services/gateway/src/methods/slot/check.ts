@@ -20,6 +20,7 @@ import {
   expandHook,
   expandPlatformField,
   expandTemplate,
+  farmslotRoot,
   getProjectField,
   isLocal,
   loadProjectVars,
@@ -435,13 +436,37 @@ function isInvalidFixtureOverride(error: unknown): error is Error {
   return error instanceof Error && 'code' in error && error.code === 'INVALID_FIXTURE_OVERRIDE';
 }
 
+/** Where sync-fixtures.sh records the `--domain` overlay of its last successful run for a slot. */
+export function appliedFixtureDomainPath(slotId: string): string {
+  return path.join(farmslotRoot(), '.farm-cache', 'fixture-sync', `${slotId}.domain`);
+}
+
+/**
+ * The domain the slot's fixtures were last synced with. The script deletes the record before
+ * each sync and writes it only after an explicit `--domain` sync succeeds, so no record means
+ * the sync rendered the slot's own default domain.
+ */
+async function appliedFixtureDomain(slotId: string): Promise<string | undefined> {
+  try {
+    return (await readFile(appliedFixtureDomainPath(slotId), 'utf8')).trim() || undefined;
+  } catch (error) {
+    // No record is the normal state of a slot synced without --domain, or never synced.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
 export async function checkFixtureSteps(
-  vars: SlotVars,
+  slotVars: SlotVars,
   projectVars: ProjectVars | undefined,
   projectJson: RawProjectJson,
   timeoutMs?: number,
 ): Promise<CheckStep[]> {
   const steps: CheckStep[] = [];
+  // Judge the fixtures in the context sync installed them in: a prepare under another domain
+  // wrote domain-dependent destinations and content for that domain, not the slot default.
+  const syncedDomain = await appliedFixtureDomain(slotVars.slotId);
+  const vars: SlotVars = syncedDomain ? { ...slotVars, domain: syncedDomain } : slotVars;
   // A slot override on a pack without fixtures still has to fail as unmatched, as sync does.
   const hasOverrides = Object.keys(vars.fixtureOverrides ?? {}).length > 0;
   if (!projectVars || (!projectJson.fixtures && !hasOverrides)) {
@@ -472,11 +497,16 @@ export async function checkFixtureSteps(
     if (tpl.src || override) checked.push({ tpl, dst: expanded, override });
   }
   const unmatched = unmatchedFixtureOverrides(vars, destinations);
+  // Drift and unmatched keys on a domain-dependent path say which domain judged them.
+  const domainContext = (paths: string) =>
+    /\{\{domain\}\}/iu.test(paths)
+      ? ` (checked for ${vars.domain ? `domain ${vars.domain}` : 'no domain'}, ${syncedDomain ? 'the domain of the last fixture sync' : "the slot's default; no other sync domain is recorded"})`
+      : '';
   if (unmatched.length > 0) {
     steps.push({
       name: 'fixture:overrides',
       status: 'fail',
-      detail: `Slot ${vars.slotId} fixture_overrides name no fixture destination: ${unmatched.join(', ')}`,
+      detail: `Slot ${vars.slotId} fixture_overrides name no fixture destination: ${unmatched.join(', ')}${domainContext(templates.map((tpl) => tpl.dst).join('\n'))}`,
     });
     mismatches++;
   }
@@ -559,11 +589,7 @@ export async function checkFixtureSteps(
               getProjectField(projectJson, 'repo_url'),
             ));
     }
-    // Check knows only the slot's default domain; a prepare that synced another one wrote
-    // domain-dependent fixtures elsewhere, so say which context this drift was judged in.
-    const context = /\{\{domain\}\}/iu.test(`${tpl.dst}\n${override ? '' : (tpl.src ?? '')}`)
-      ? ` (checked for ${vars.domain ? `domain ${vars.domain}` : 'no domain'}; a prepare with another domain installs elsewhere)`
-      : '';
+    const context = domainContext(`${tpl.dst}\n${override ? '' : (tpl.src ?? '')}`);
     if (!remoteHash) {
       steps.push({
         name: `fixture:${dst}`,
