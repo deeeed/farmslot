@@ -104,6 +104,7 @@ mock.module('expo-secure-store', {
 });
 mock.module('react-native', {
   namedExports: {
+    Platform: { OS: 'ios' },
     Alert: {
       alert: (title: string, _message: string, actions: AlertButton[]) => {
         assert.equal(title, 'Pair with this gateway?');

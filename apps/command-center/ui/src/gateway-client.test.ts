@@ -2012,3 +2012,118 @@ test('hosted connect link with an explicit token never activates a legacy stored
   assert.equal((authConnect.params as { token?: string }).token, hostedToken);
   assert.equal((authConnect.params as { password?: string }).password, undefined);
 });
+
+test('browser password sign-in refuses non-loopback http:// page origins even when gateway uses wss://', async (t) => {
+  const fake = installFakeGateway(t);
+  const previousLocation = globalThis.location;
+  const previousSecureContext = Object.getOwnPropertyDescriptor(globalThis, 'isSecureContext');
+  t.after(() => {
+    Object.defineProperty(globalThis, 'location', {
+      configurable: true,
+      value: previousLocation,
+    });
+    if (previousSecureContext) {
+      Object.defineProperty(globalThis, 'isSecureContext', previousSecureContext);
+    } else {
+      Reflect.deleteProperty(globalThis, 'isSecureContext');
+    }
+  });
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: new URL('http://192.168.1.50:5174/#doctor'),
+  });
+  Object.defineProperty(globalThis, 'isSecureContext', {
+    configurable: true,
+    value: false,
+  });
+
+  const { GatewayClient, gateway, isPasswordProtectedBrowserOrigin } =
+    await import('./gateway-client.js');
+  assert.equal(isPasswordProtectedBrowserOrigin(), false);
+  assert.equal(isPasswordProtectedBrowserOrigin(new URL('http://localhost:5174/'), true), true);
+  assert.equal(isPasswordProtectedBrowserOrigin(new URL('https://farmslot.io/cc'), true), true);
+
+  const client = new GatewayClient('wss://gateway.example/ws');
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+  const authBlocked = new Promise<void>((resolve) =>
+    client.onConnectionChange((state) => {
+      if (state === 'auth_required') resolve();
+    }),
+  );
+  await client.signIn('my long password');
+  client.connect();
+  await authBlocked;
+
+  assert.equal(client.authError?.code, 'AUTH_TRANSPORT_INSECURE');
+  assert.equal(
+    fake.requests.some((frame) => frame.method === 'auth.session.exchange'),
+    false,
+    'password must never be exchanged from an insecure non-loopback http:// page',
+  );
+});
+
+test('explicit password sign-in does not silently restore a fallback candidate saved session after failover', async (t) => {
+  const fake = installFakeGateway(t);
+  const primaryUrl = 'wss://primary.example/ws';
+  const fallbackUrl = 'wss://fallback.example/ws';
+  const fallbackSessionId = '7'.repeat(32);
+  const now = Date.now();
+  // Seed a valid saved person device session on the fallback candidate URL.
+  fake.store.set(
+    `farmslot.gateway.person-session:${JSON.stringify([fallbackUrl])}`,
+    JSON.stringify({
+      refreshToken: `fsr_${fallbackSessionId}_${'r'.repeat(43)}`,
+      session: {
+        id: fallbackSessionId,
+        principalId: 'fallback-user',
+        principalGeneration: 0,
+        deviceName: 'Command Center browser',
+        deviceKind: 'command-center',
+        createdAt: new Date(now).toISOString(),
+        lastRefreshedAt: new Date(now).toISOString(),
+        refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+        revokedAt: null,
+      },
+    }),
+  );
+  fake.store.set('farmslot.gateway.candidates', JSON.stringify([primaryUrl, fallbackUrl]));
+  fake.store.set('farmslot.gateway.url', primaryUrl);
+
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient();
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.equal(client.gatewayUrl, primaryUrl);
+  await client.signIn('my primary password');
+  client.connect();
+  // Primary drops before opening; failover advances to fallbackUrl which has a saved session.
+  fake.restart();
+  await flush();
+  assert.equal(client.gatewayUrl, fallbackUrl);
+
+  t.mock.timers.tick(2000);
+  await flush();
+  await flush();
+  await flush();
+
+  assert.equal(client.connectionState, 'auth_required');
+  assert.equal(client.authError?.code, 'AUTH_REQUIRED');
+  assert.equal(
+    fake.requests.some((frame) => frame.method === 'auth.session.refresh'),
+    false,
+    'explicit sign-in failover must not silently restore the fallback account session',
+  );
+  assert.equal(
+    fake.requests.some((frame) => frame.method === 'auth.session.exchange'),
+    false,
+    'explicit password bound to primaryUrl must never be sent to fallbackUrl',
+  );
+});

@@ -25,6 +25,8 @@ import {
   Methods,
   parseGatewaySignInMethods,
   parsePersonSessionToken,
+  PASSWORD_TRANSPORT_INSECURE,
+  passwordProtectedHost,
   PersonSessionClient,
   PersonSessionCommittedError,
   PersonSessionEndedError,
@@ -161,6 +163,27 @@ export function gatewayStatusMessage(client: {
   return client.insecureContentBlocked
     ? gatewayInsecureBlockedMessage()
     : gatewayWaitingMessage(client.gatewayUrl);
+}
+
+/**
+ * Whether the active Command Center page origin itself is protected against active/passive
+ * tampering before accepting a person password: Electron desktop, HTTPS, or loopback HTTP
+ * (and never when the browser marks `window.isSecureContext === false`).
+ */
+export function isPasswordProtectedBrowserOrigin(
+  loc: Pick<Location, 'protocol' | 'hostname'> | undefined = typeof location !== 'undefined'
+    ? location
+    : undefined,
+  secureContext: boolean | undefined = (globalThis as { isSecureContext?: boolean })
+    .isSecureContext,
+): boolean {
+  if (isDesktopClient()) return true;
+  if (secureContext === false) return false;
+  if (!loc) return false;
+  const protocol = loc.protocol.toLowerCase();
+  if (protocol === 'https:') return true;
+  if (protocol === 'http:') return passwordProtectedHost(loc.hostname);
+  return false;
 }
 
 const DEFAULT_TIMEOUT = 15_000;
@@ -947,6 +970,17 @@ export class GatewayClient {
       this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
       this.person = this.createPersonClient();
     }
+    // Check explicit pending submission target BEFORE restoring any saved session on this endpoint:
+    // if failover moved to a fallback candidate that happens to hold a saved session for another
+    // account/gateway, fail the explicit sign-in rather than silently connecting to that fallback.
+    if (this.pendingSignIn && this.url !== this.pendingSignIn.targetUrl) {
+      this.lastAuthPresentedProof = true;
+      this.pendingSignIn = undefined;
+      throw new GatewayRequestError(
+        'Gateway endpoint changed during sign-in. Submit your credentials again.',
+        'AUTH_REQUIRED',
+      );
+    }
     await this.person.restore();
     if (this.ws !== socket || this.disposed) return;
     if (this.person.session) {
@@ -979,6 +1013,12 @@ export class GatewayClient {
         throw new GatewayRequestError(
           'Gateway endpoint changed during sign-in. Submit your credentials again.',
           'AUTH_REQUIRED',
+        );
+      }
+      if ('password' in reading && !isPasswordProtectedBrowserOrigin()) {
+        throw new GatewayRequestError(
+          'Open Command Center over HTTPS or localhost before signing in with a password.',
+          PASSWORD_TRANSPORT_INSECURE,
         );
       }
       const device = {

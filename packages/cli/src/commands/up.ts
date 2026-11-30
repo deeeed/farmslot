@@ -312,10 +312,13 @@ export async function ensureLocalCredential(
   try {
     promptOut = selectPromptOutputStream({ json: options.json });
   } catch {
+    const portFlag = port !== DEFAULT_GATEWAY_PORT ? ` --port ${port}` : '';
+    const nodeFlag = options.skipLocalNode ? ' --no-node' : '';
+    const fallbackCmd = `farmslot auth password${portFlag}${nodeFlag} --password-stdin`;
     throw new Error(
       options.json
-        ? 'Sign-in setup with --json requires a TTY on stderr, or stop every gateway and run `farmslot auth password --password-stdin`.'
-        : 'Sign-in setup requires a terminal, or stop every gateway and run `farmslot auth password --password-stdin`.',
+        ? `Sign-in setup with --json requires a TTY on stderr, or stop every gateway and run \`${fallbackCmd}\`.`
+        : `Sign-in setup requires a terminal, or stop every gateway and run \`${fallbackCmd}\`.`,
     );
   }
   promptOut.write('Set the password you will use to sign in to Command Center and Companion.\n');
@@ -660,9 +663,13 @@ async function signInLocalCli(
   const credentialId = reserveCredentialId(readCredentialStoreOffline(process.env));
   marker.issued.push({ id: credentialId, kind: 'cli' });
   writeSetupMarker(marker);
-  const issued = writer.issueCredential(marker.principalId, 'local-cli', 'issued', undefined, {
-    credentialId,
-  });
+  const issued = writer.issueCredential(
+    marker.principalId,
+    'local-cli',
+    'issued',
+    marker.ownerGeneration,
+    { credentialId },
+  );
   // The offline first-owner bootstrap uses the same locked issuer as the gateway.
   // Persist its device authority before boot so a failed daemon start cannot lose the only login.
   const grant = await writer.exchangePersonCredential(issued.secret, {

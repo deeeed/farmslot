@@ -28,6 +28,31 @@ const WebSocket = createRequire(path.join(source, 'package.json'))('ws');
 const CDP = `http://127.0.0.1:${process.env.FARMSLOT_GATE_REVIEW_CDP_PORT ?? 19222}`;
 const UI = `http://127.0.0.1:${process.env.FARMSLOT_GATE_REVIEW_UI_PORT ?? 5208}/`;
 const DESKTOP = process.env.FARMSLOT_GATE_REVIEW_DESKTOP === '1';
+
+async function resolveDesktopOrigin() {
+  if (!DESKTOP) return undefined;
+  if (process.env.FARMSLOT_DESKTOP_ORIGIN) return process.env.FARMSLOT_DESKTOP_ORIGIN;
+  if (typeof config.desktopOrigin === 'string' && config.desktopOrigin) return config.desktopOrigin;
+  const candidates = [
+    config.desktopUserData,
+    process.env.FARMSLOT_DESKTOP_USER_DATA,
+    path.join(root, 'desktop-profile'),
+  ].filter((dir) => typeof dir === 'string' && dir.length > 0);
+  for (const dir of candidates) {
+    try {
+      const port = JSON.parse(await readFile(path.join(dir, 'ui-port.json'), 'utf8'));
+      if (Number.isInteger(port) && port >= 1024 && port <= 65535) {
+        return `http://127.0.0.1:${port}`;
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
+  throw new Error(
+    'Desktop gate-review proof requires FARMSLOT_DESKTOP_ORIGIN, config.desktopOrigin, or <desktop-profile>/ui-port.json.',
+  );
+}
+const DESKTOP_ORIGIN = await resolveDesktopOrigin();
 const PROBE = path.join(source, 'apps/command-center/scripts/probes/offline-gate-review.js');
 const probeSource = await readFile(PROBE, 'utf8');
 const gate = fixture.gate;
@@ -39,16 +64,18 @@ const runIds = new Set(slotRun.values());
 // Needles for the ignored file: its secret line and its path as a diff side or a read entry.
 const IGNORED = [fixture.secret, 'b/.env', '"path":".env"'];
 
-const cdp = async (args, env = process.env) =>
-  JSON.parse(
+const cdp = async (args, env = process.env) => {
+  const effectiveEnv = DESKTOP_ORIGIN ? { ...env, FARMSLOT_DESKTOP_ORIGIN: DESKTOP_ORIGIN } : env;
+  return JSON.parse(
     (
       await execute(
         process.execPath,
         [path.join(source, 'apps/command-center/scripts/cdp.mjs'), ...args],
-        { cwd: source, timeout: 120000, maxBuffer: 16 * 1024 * 1024, env },
+        { cwd: source, timeout: 120000, maxBuffer: 16 * 1024 * 1024, env: effectiveEnv },
       )
     ).stdout,
   );
+};
 let probeSerial = 0;
 async function inspect(target, params) {
   const file = path.join(artifacts, `.probe-${++probeSerial % 4}.js`);

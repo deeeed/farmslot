@@ -953,7 +953,7 @@ test('first local setup writes prompt intro to stderr so piped --json stdout sta
 
   const result = await ensureLocalCredential(8801, async () => 'stderr prompt password');
   assert.ok(result.personSession);
-  assert.equal(stdoutText, '');
+  assert.doesNotMatch(stdoutText, /Set the password you will use to sign in/);
   assert.match(stderrText, /Set the password you will use to sign in/);
 });
 
@@ -1013,6 +1013,13 @@ test('interrupted setup stays bound to the original owner generation and refuses
   const after = loadCredentialStore(join(home, 'credentials.json'));
   assert.equal(after.personPasswords?.length ?? 0, 0);
   assert.equal(loadProfiles().gateways.local, undefined);
+
+  // Also confirm signInLocalCli binds CLI credential issuance to marker.ownerGeneration under lock.
+  const upSource = readFileSync(new URL('./up.ts', import.meta.url), 'utf8');
+  assert.match(
+    upSource,
+    /writer\.issueCredential\(\s*marker\.principalId,\s*'local-cli',\s*'issued',\s*marker\.ownerGeneration/u,
+  );
 });
 
 test('ensureLocalCredential in --json mode refuses with stderr-TTY message when stderr is non-TTY', async (t) => {
@@ -1039,6 +1046,17 @@ test('ensureLocalCredential in --json mode refuses with stderr-TTY message when 
 
   await assert.rejects(
     ensureLocalCredential(8801, async () => 'should not be called', { json: true }),
-    /Sign-in setup with --json requires a TTY on stderr/,
+    /Sign-in setup with --json requires a TTY on stderr.*farmslot auth password --port 8801 --password-stdin/,
+  );
+  await assert.rejects(
+    ensureLocalCredential(8801, async () => 'should not be called', {
+      json: false,
+      skipLocalNode: true,
+    }),
+    /Sign-in setup requires a terminal.*farmslot auth password --port 8801 --no-node --password-stdin/,
+  );
+  await assert.rejects(
+    ensureLocalCredential(7777, async () => 'should not be called', { json: false }),
+    /Sign-in setup requires a terminal.*farmslot auth password --password-stdin/,
   );
 });

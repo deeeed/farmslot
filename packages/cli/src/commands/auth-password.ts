@@ -18,6 +18,7 @@ interface AuthPasswordOptions {
   clear?: boolean;
   passwordStdin?: boolean;
   port?: string;
+  node?: boolean;
 }
 
 /** `farmslot auth password` always edits the local credential store and must reject remote target flags. */
@@ -44,6 +45,7 @@ export function registerAuthPasswordCommand(auth: Command): void {
       'local gateway port for the first sign-in profile',
       String(DEFAULT_GATEWAY_PORT),
     )
+    .option('--no-node', 'skip provisioning a local node credential during first setup')
     .action(async (opts: AuthPasswordOptions, cmd: Command) => {
       const globals = cmd.optsWithGlobals() as { json?: boolean; gateway?: string; url?: string };
       const output = new OutputContext(globals.json ?? false);
@@ -66,7 +68,10 @@ export function registerAuthPasswordCommand(auth: Command): void {
         }
         if (!activated || pending) {
           const password = await readNewPassword({ ...opts, json: Boolean(globals.json) });
-          const result = await bootstrapLocalOwner(port(opts.port), principalId, password);
+          const nodeFlagExplicit = cmd.getOptionValueSource('node') === 'cli';
+          const result = await bootstrapLocalOwner(port(opts.port), principalId, password, {
+            ...(nodeFlagExplicit ? { skipLocalNode: opts.node === false } : {}),
+          });
           report(output, {
             principalId,
             password: 'set',

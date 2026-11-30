@@ -111,13 +111,36 @@ export async function resolveLoginGatewayUrl(
   return env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
 }
 
+const PAIRING_CODE_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
+
+/**
+ * Ensures password-mode sign-in inputs cannot silently authenticate through the unified sign-in
+ * field's token (`fs_...`) or pairing-code (32-char base64url) branches.
+ */
+export function assertPasswordProofInput(secret) {
+  if (typeof secret !== 'string' || !secret.trim()) {
+    throw new Error('Password input cannot be empty.');
+  }
+  const trimmed = secret.trim();
+  if (trimmed.startsWith('fs_')) {
+    throw new Error(
+      'Password mode refuses fs_ token credentials; supply a person password instead.',
+    );
+  }
+  if (PAIRING_CODE_PATTERN.test(trimmed)) {
+    throw new Error(
+      'Password mode refuses pairing-code-shaped inputs; supply a person password instead.',
+    );
+  }
+}
+
 export function resolveLoginCredential(parsed, gatewayCredential, options = {}) {
   const readStdin = options.readStdin ?? (() => readFileSync(0, 'utf8'));
   const readFile = options.readFile ?? ((filePath) => readFileSync(resolve(filePath), 'utf8'));
   if (parsed.passwordStdin || parsed.passwordFile) {
     const raw = parsed.passwordStdin ? readStdin() : readFile(parsed.passwordFile);
     const secret = raw.replace(/\r?\n$/u, '');
-    if (!secret) throw new Error('Password input cannot be empty.');
+    assertPasswordProofInput(secret);
     return { secret, mode: 'password' };
   }
   if (gatewayCredential?.token) {

@@ -34,6 +34,7 @@ mock.module('react', {
 });
 mock.module('react-native', {
   namedExports: {
+    Platform: { OS: 'ios' },
     Alert: { alert: () => undefined },
     AppState: {
       currentState: 'active',

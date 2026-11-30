@@ -178,6 +178,16 @@ test('password fixture reader supports plain text and JSON fixtures while reject
   writeFileSync(emptyFixture, '\n', 'utf8');
   assert.throws(() => readPasswordFixture(emptyFixture), /empty password/);
 
+  // Token and pairing-code shapes must be rejected in password proof fixtures so the unified
+  // sign-in field cannot bypass password verification.
+  const tokenFixture = join(dir, 'token.txt');
+  writeFileSync(tokenFixture, `fs_${'a'.repeat(32)}_secret\n`, 'utf8');
+  assert.throws(() => readPasswordFixture(tokenFixture), /token credential/i);
+
+  const pairingFixture = join(dir, 'pairing.json');
+  writeFileSync(pairingFixture, JSON.stringify({ password: 'Ab-_'.repeat(8) }), 'utf8');
+  assert.throws(() => readPasswordFixture(pairingFixture), /pairing-code-shaped/i);
+
   // Fixture paths with spaces and quotes are read verbatim from recipe-invocation.json without shell splitting.
   const spacedDir = join(dir, "dir with spaces and 'quotes'");
   mkdirSync(spacedDir, { recursive: true });

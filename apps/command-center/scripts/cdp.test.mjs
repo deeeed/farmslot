@@ -559,6 +559,23 @@ test('cdp login resolves password from stdin or fixture file without requiring a
     /Password input cannot be empty/,
   );
 
+  // Token (`fs_...`) and 32-char pairing-code inputs are refused in password mode so a password
+  // proof cannot silently authenticate via the unified sign-in field's token or pairing branch.
+  assert.throws(
+    () =>
+      resolveLoginCredential(parseLoginArgs(['doctor', '--password-stdin']), null, {
+        readStdin: () => `fs_${'a'.repeat(32)}_secret\n`,
+      }),
+    /Password mode refuses fs_ token credentials/,
+  );
+  assert.throws(
+    () =>
+      resolveLoginCredential(parseLoginArgs(['doctor', '--password-stdin']), null, {
+        readStdin: () => `${'Ab-_'.repeat(8)}\n`,
+      }),
+    /Password mode refuses pairing-code-shaped inputs/,
+  );
+
   // Token profile remains the default when no password flag is provided.
   assert.deepEqual(resolveLoginCredential(parseLoginArgs(['doctor']), { token: 'fs_tok_123' }), {
     secret: 'fs_tok_123',

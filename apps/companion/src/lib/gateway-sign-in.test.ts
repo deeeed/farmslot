@@ -6,6 +6,7 @@ import type { GatewayAuthConnectResult, PersonDeviceSession } from '@farmslot/pr
 import type { GatewayProfile } from './gateway-profiles';
 
 const secrets = new Map<string, string>();
+mock.module('react-native', { namedExports: { Platform: { OS: 'ios' } } });
 mock.module('expo-constants', { defaultExport: { expoConfig: { extra: {} } } });
 mock.module('expo-secure-store', {
   namedExports: {
@@ -486,6 +487,33 @@ test('sign-in field: Android password sign-in requires the compiled native redir
     platformOs: 'android',
     nativeWebSocketRedirectsDisabled: false,
   });
+
+  // If importing react-native fails or Platform.OS is missing, fail closed rather than treating
+  // an unknown runtime as non-Android.
+  const failedImportRuntime = await signIn.resolveCompanionNativeRuntime(async () => {
+    throw new Error('Cannot find module react-native');
+  });
+  assert.deepEqual(failedImportRuntime, {
+    platformOs: 'unknown',
+    nativeWebSocketRedirectsDisabled: false,
+  });
+  await assert.rejects(
+    signIn.exchangeCompanionSignIn(
+      'wss://gateway.example/ws',
+      { password: 'my long password' },
+      failedImportRuntime,
+    ),
+    (error: unknown) => (error as { code?: string }).code === 'AUTH_TRANSPORT_INSECURE',
+  );
+  await assert.rejects(
+    signIn.exchangeCompanionSignIn(
+      'wss://gateway.example/ws',
+      { password: 'my long password' },
+      {},
+    ),
+    (error: unknown) => (error as { code?: string }).code === 'AUTH_TRANSPORT_INSECURE',
+  );
+  assert.equal(sockets.length, 2);
 });
 
 test('sign-in field: Companion revokes a just-minted grant when follow-up auth.connect verification fails', async (t) => {

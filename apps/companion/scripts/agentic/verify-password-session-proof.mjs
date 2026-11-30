@@ -107,6 +107,29 @@ export function resolveFixturePathFromInvocation(
   return fixturePath;
 }
 
+const PAIRING_CODE_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
+
+/**
+ * Ensures password fixtures match the unified sign-in form's password branch and cannot
+ * accidentally authenticate via an `fs_` token or a 32-char base64url pairing code.
+ */
+export function assertPasswordFixtureSecret(password, sourceLabel = 'Password fixture') {
+  if (typeof password !== 'string' || !password.trim()) {
+    throw new Error(`${sourceLabel} contains an empty password.`);
+  }
+  const trimmed = password.trim();
+  if (trimmed.startsWith('fs_')) {
+    throw new Error(
+      `${sourceLabel} contains a token credential (fs_...); password proof requires a person password.`,
+    );
+  }
+  if (PAIRING_CODE_PATTERN.test(trimmed)) {
+    throw new Error(
+      `${sourceLabel} contains a pairing-code-shaped secret; password proof requires a person password.`,
+    );
+  }
+}
+
 export function readPasswordFixture(fixturePath) {
   const raw = readFileSync(resolve(fixturePath), 'utf8');
   const trimmed = raw.trim();
@@ -116,9 +139,7 @@ export function readPasswordFixture(fixturePath) {
       throw new Error(`Password fixture ${fixturePath} must provide a non-empty password string.`);
     }
     const password = parsed.password.replace(/\r?\n$/u, '');
-    if (!password) {
-      throw new Error(`Password fixture ${fixturePath} contains an empty password.`);
-    }
+    assertPasswordFixtureSecret(password, `Password fixture ${fixturePath}`);
     const principalId =
       typeof parsed.principalId === 'string' && parsed.principalId.trim()
         ? parsed.principalId.trim()
@@ -126,9 +147,7 @@ export function readPasswordFixture(fixturePath) {
     return { password, ...(principalId ? { principalId } : {}) };
   }
   const password = raw.replace(/\r?\n$/u, '');
-  if (!password) {
-    throw new Error(`Password fixture ${fixturePath} contains an empty password.`);
-  }
+  assertPasswordFixtureSecret(password, `Password fixture ${fixturePath}`);
   return { password };
 }
 

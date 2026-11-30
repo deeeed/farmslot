@@ -1,3 +1,5 @@
+import * as reactNative from 'react-native';
+
 import {
   exchangeSignInSecret,
   type GatewayAuthConnectResult,
@@ -119,17 +121,32 @@ export interface CompanionNativeRuntime {
   nativeWebSocketRedirectsDisabled?: boolean;
 }
 
-/** Fails closed on Android binaries built without native OkHttp WebSocket redirect protection. */
+const VERIFIED_NON_ANDROID_PLATFORMS = new Set(['ios', 'web', 'macos', 'windows']);
+
+/**
+ * Fails closed on Android binaries built without native OkHttp WebSocket redirect protection,
+ * AND whenever the Companion runtime platform cannot be verified (never silently treating an
+ * unknown or failed `react-native` lookup as non-Android).
+ */
 export function assertAndroidPasswordSignInSupported(runtime: CompanionNativeRuntime): void {
-  if (runtime.platformOs !== 'android') return;
-  if (runtime.nativeWebSocketRedirectsDisabled !== true) {
-    throw Object.assign(
-      new Error(
-        'Update or rebuild the Farmslot Android app before signing in with a password. Use a pairing code or token on this build.',
-      ),
-      { code: PASSWORD_TRANSPORT_INSECURE },
-    );
+  if (runtime.platformOs && VERIFIED_NON_ANDROID_PLATFORMS.has(runtime.platformOs)) return;
+  if (runtime.platformOs === 'android') {
+    if (runtime.nativeWebSocketRedirectsDisabled !== true) {
+      throw Object.assign(
+        new Error(
+          'Update or rebuild the Farmslot Android app before signing in with a password. Use a pairing code or token on this build.',
+        ),
+        { code: PASSWORD_TRANSPORT_INSECURE },
+      );
+    }
+    return;
   }
+  throw Object.assign(
+    new Error(
+      'Unable to verify native WebSocket redirect protection on this runtime. Use a pairing code or token.',
+    ),
+    { code: PASSWORD_TRANSPORT_INSECURE },
+  );
 }
 
 export interface CompanionReactNativeRuntimeModule {
@@ -144,22 +161,21 @@ export interface CompanionReactNativeRuntimeModule {
 
 /**
  * Resolves the native runtime capability for Android OkHttp redirect protection.
- * Once Android is identified, any failure reading `NativeModules.FarmslotWebSocketSecurity` or
- * calling `getConstants()` fails closed by retaining `platformOs: 'android'` with
- * `nativeWebSocketRedirectsDisabled: false`.
+ * Fails closed whenever `react-native` cannot be imported, `Platform.OS` is missing, or reading
+ * `NativeModules.FarmslotWebSocketSecurity` / `getConstants()` throws.
  */
 export async function resolveCompanionNativeRuntime(
-  loadReactNative: () => Promise<CompanionReactNativeRuntimeModule> = () =>
-    import('react-native') as unknown as Promise<CompanionReactNativeRuntimeModule>,
+  loadReactNative: () => Promise<CompanionReactNativeRuntimeModule> = async () =>
+    reactNative as unknown as CompanionReactNativeRuntimeModule,
 ): Promise<CompanionNativeRuntime> {
   let rn: CompanionReactNativeRuntimeModule;
   try {
     rn = await loadReactNative();
   } catch {
-    // Pure Node unit tests without react-native do not run on Android.
-    return {};
+    return { platformOs: 'unknown', nativeWebSocketRedirectsDisabled: false };
   }
-  const platformOs = rn.Platform?.OS;
+  const platformOs = typeof rn.Platform?.OS === 'string' && rn.Platform.OS ? rn.Platform.OS : null;
+  if (!platformOs) return { platformOs: 'unknown', nativeWebSocketRedirectsDisabled: false };
   if (platformOs !== 'android') return { platformOs };
   try {
     const securityModule = rn.NativeModules?.FarmslotWebSocketSecurity;

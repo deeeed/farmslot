@@ -35,6 +35,7 @@ mock.module('expo-network', {
 });
 mock.module('react-native', {
   namedExports: {
+    Platform: { OS: 'ios' },
     AppState: {
       currentState: 'active',
       addEventListener: () => ({ remove: () => undefined }),
