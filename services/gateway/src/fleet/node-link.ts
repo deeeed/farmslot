@@ -99,6 +99,7 @@ async function writeIntent(file: string, value: NodeLinkIntent): Promise<void> {
 async function invokeUnqueued(
   request: NodeLinkOperationRequest,
   invocation: NodeLinkInvocation,
+  lane: NodeLinkLane,
 ): Promise<NodeLinkReceipt> {
   const { operation, input } = request;
   if (Buffer.byteLength(JSON.stringify(request)) > NODE_LINK_LIMITS.frameBytes - 16 * 1024)
@@ -201,6 +202,9 @@ async function invokeUnqueued(
       authority: invocation.authority,
       target: invocation.target,
       expiresAt,
+      ...(lane === 'control' && node.nodeLink.priority === 1
+        ? { priority: 'control' as const }
+        : {}),
     };
     intent = {
       command,
@@ -224,7 +228,12 @@ async function invokeUnqueued(
   };
   await call('node.link.authorize', grant);
   const heldInvocation = pendingInvocations.get(invocationKey(invocation));
-  if (heldInvocation) heldInvocation.command = intent.command;
+  if (heldInvocation) {
+    heldInvocation.command = intent.command;
+    if (operation === 'process.run' || operation === 'task.runtime') {
+      registerActiveStream(node.ws, invocation.commandId, heldInvocation);
+    }
+  }
   let receipt: unknown = intent.receipt;
   if (!isNodeLinkReceipt(receipt) || !receipt.closeoutConfirmed) {
     if (intent.sent) receipt = await call('node.link.receipt', intent.command);
@@ -591,6 +600,7 @@ interface PendingInvocation {
   cursor?: NodeLinkCursor;
   acknowledgments: Promise<{ ok: true } | { ok: false; error: unknown }>;
   command?: NodeLinkCommand;
+  streamSocket?: WebSocket;
   deliveryError?: unknown;
   controller: AbortController;
   assertCurrent: NodeLinkInvocation['assertCurrent'];
@@ -602,8 +612,29 @@ interface PendingInvocation {
   onReset?: NodeLinkInvocation['onReset'];
 }
 const pendingInvocations = new Map<string, PendingInvocation>();
+const activeStreamsBySocket = new WeakMap<WebSocket, Map<string, PendingInvocation>>();
 const invocationKey = (invocation: Pick<NodeLinkInvocation, 'target' | 'commandId'>) =>
   JSON.stringify([farmslotHome(), invocation.target.nodeId, invocation.commandId]);
+
+function registerActiveStream(socket: WebSocket, commandId: string, held: PendingInvocation): void {
+  let byCommand = activeStreamsBySocket.get(socket);
+  if (!byCommand) {
+    byCommand = new Map();
+    activeStreamsBySocket.set(socket, byCommand);
+  }
+  byCommand.set(commandId, held);
+  held.streamSocket = socket;
+}
+
+function unregisterActiveStream(held: PendingInvocation, commandId: string): void {
+  if (!held.streamSocket) return;
+  const byCommand = activeStreamsBySocket.get(held.streamSocket);
+  if (byCommand?.get(commandId) === held) {
+    byCommand.delete(commandId);
+    if (byCommand.size === 0) activeStreamsBySocket.delete(held.streamSocket);
+  }
+  held.streamSocket = undefined;
+}
 
 /**
  * Per-node gateway concurrency cap for normal `invokeNodeLink` operations.
@@ -634,16 +665,13 @@ interface NodeLinkWaiter {
 }
 
 interface NodeLinkConcurrencyState {
-  active: number;
+  activeNormal: number;
+  activeControl: number;
   queuedBytes: number;
   controlWaiters: NodeLinkWaiter[];
   normalWaiters: NodeLinkWaiter[];
 }
 const nodeConcurrency = new Map<string, NodeLinkConcurrencyState>();
-
-function laneLimit(lane: NodeLinkLane): number {
-  return lane === 'control' ? NODE_LINK_LIMITS.inFlight : NODE_LINK_GATEWAY_CONCURRENCY;
-}
 
 function laneQueuedBytesLimit(lane: NodeLinkLane): number {
   return lane === 'control' ? NODE_LINK_LIMITS.queuedBytes : NODE_LINK_NORMAL_QUEUED_BYTES;
@@ -651,7 +679,8 @@ function laneQueuedBytesLimit(lane: NodeLinkLane): number {
 
 function cleanupConcurrencyState(nodeId: string, state: NodeLinkConcurrencyState): void {
   if (
-    state.active === 0 &&
+    state.activeNormal === 0 &&
+    state.activeControl === 0 &&
     state.controlWaiters.length === 0 &&
     state.normalWaiters.length === 0 &&
     nodeConcurrency.get(nodeId) === state
@@ -670,12 +699,25 @@ async function acquireNodeLinkSlot(
   signal?.throwIfAborted();
   let state = nodeConcurrency.get(nodeId);
   if (!state) {
-    state = { active: 0, queuedBytes: 0, controlWaiters: [], normalWaiters: [] };
+    state = {
+      activeNormal: 0,
+      activeControl: 0,
+      queuedBytes: 0,
+      controlWaiters: [],
+      normalWaiters: [],
+    };
     nodeConcurrency.set(nodeId, state);
   }
-  const limit = laneLimit(lane);
-  if (state.active < limit && (lane === 'control' || state.controlWaiters.length === 0)) {
-    state.active += 1;
+  const totalActive = state.activeNormal + state.activeControl;
+  const canAcquireNow =
+    lane === 'control'
+      ? totalActive < NODE_LINK_LIMITS.inFlight
+      : state.activeNormal < NODE_LINK_GATEWAY_CONCURRENCY &&
+        totalActive < NODE_LINK_LIMITS.inFlight &&
+        state.controlWaiters.length === 0;
+  if (canAcquireNow) {
+    if (lane === 'control') state.activeControl += 1;
+    else state.activeNormal += 1;
   } else {
     if (deadlineMs !== undefined && deadlineMs <= Date.now()) {
       cleanupConcurrencyState(nodeId, state);
@@ -706,7 +748,7 @@ async function acquireNodeLinkSlot(
       const waiter: NodeLinkWaiter = {
         lane,
         bytes,
-        // Permit is transferred directly by the releaser (active stays incremented).
+        // Permit is transferred directly by the releaser (active lane count already incremented).
         wake: () => {
           if (settled) return;
           settled = true;
@@ -746,21 +788,27 @@ async function acquireNodeLinkSlot(
   return () => {
     if (released) return;
     released = true;
-    // Transfer the permit directly before waking the next eligible waiter so no
-    // concurrent caller can slip in and exceed the concurrency ceiling.
-    const nextControl = state!.controlWaiters.shift();
-    if (nextControl) {
-      nextControl.wake();
+    if (lane === 'control') state!.activeControl -= 1;
+    else state!.activeNormal -= 1;
+    // Transfer capacity synchronously before waking the next eligible waiter so no
+    // concurrent caller can slip in and exceed either lane's concurrency ceiling.
+    if (
+      state!.controlWaiters.length > 0 &&
+      state!.activeNormal + state!.activeControl < NODE_LINK_LIMITS.inFlight
+    ) {
+      state!.activeControl += 1;
+      state!.controlWaiters.shift()!.wake();
       return;
     }
-    if (state!.active <= NODE_LINK_GATEWAY_CONCURRENCY) {
-      const nextNormal = state!.normalWaiters.shift();
-      if (nextNormal) {
-        nextNormal.wake();
-        return;
-      }
+    if (
+      state!.normalWaiters.length > 0 &&
+      state!.activeNormal < NODE_LINK_GATEWAY_CONCURRENCY &&
+      state!.activeNormal + state!.activeControl < NODE_LINK_LIMITS.inFlight
+    ) {
+      state!.activeNormal += 1;
+      state!.normalWaiters.shift()!.wake();
+      return;
     }
-    state!.active -= 1;
     cleanupConcurrencyState(nodeId, state!);
   };
 }
@@ -830,12 +878,16 @@ export async function invokeNodeLink(
         signal,
       );
       try {
-        return await invokeUnqueued(held.request, {
-          ...invocation,
-          target: held.target,
-          authority: held.authority,
-          signal,
-        });
+        return await invokeUnqueued(
+          held.request,
+          {
+            ...invocation,
+            target: held.target,
+            authority: held.authority,
+            signal,
+          },
+          lane,
+        );
       } finally {
         releaseSlot();
       }
@@ -845,6 +897,7 @@ export async function invokeNodeLink(
   try {
     return structuredClone(await held.result);
   } finally {
+    unregisterActiveStream(held, invocation.commandId);
     if (pendingInvocations.get(key) === held) pendingInvocations.delete(key);
   }
 }
@@ -907,15 +960,10 @@ function streamCandidate(socket: WebSocket, value: unknown): PendingInvocation |
   const commandId =
     data && typeof data === 'object' && 'commandId' in data ? data.commandId : payload.commandId;
   if (typeof commandId !== 'string') return undefined;
-  return [...pendingInvocations.values()].find((held) => {
-    const node = getNode(held.target.nodeId);
-    return (
-      node?.ws === socket &&
-      node.observationAuthority?.() &&
-      (held.request.operation === 'process.run' || held.request.operation === 'task.runtime') &&
-      pendingInvocations.get(invocationKey({ commandId, target: held.target })) === held
-    );
-  });
+  const held = activeStreamsBySocket.get(socket)?.get(commandId);
+  if (!held) return undefined;
+  const node = getNode(held.target.nodeId);
+  return node?.ws === socket && node.observationAuthority?.() ? held : undefined;
 }
 
 /** Only the currently enrolled socket can publish into its pending authorized operation. */

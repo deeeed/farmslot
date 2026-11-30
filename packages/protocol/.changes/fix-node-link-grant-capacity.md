@@ -1,0 +1,1 @@
+- Add optional `NodeLinkCommand.priority` and `NodeLinkCapabilities.priority` so cleanup and control commands preserve priority across node admission.

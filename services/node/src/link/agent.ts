@@ -47,6 +47,7 @@ interface ProcessStream {
   omitted: number;
   state?: NodeLinkReceipt['state'];
   settledAt?: number;
+  grantRevision?: number;
   grantReleased?: boolean;
   waiters: Array<{ offset: number; resolve(): void; reject(error: unknown): void }>;
 }
@@ -73,6 +74,7 @@ export class NodeLinkAgent {
   readonly capabilities = {
     commands: 1 as const,
     streams: 1 as const,
+    priority: 1 as const,
     operations: NODE_LINK_OPERATIONS,
   };
   private readonly executor: NodeLinkExecutor;
@@ -104,7 +106,7 @@ export class NodeLinkAgent {
     await (this.recovery ??= this.executor.commands.recoverInterrupted());
     if (method === 'node.link.status') return { ready: true, capabilities: this.capabilities };
     if (method === 'node.link.authorize') {
-      this.pruneStreams();
+      this.pruneStreams(true);
       return this.executor.bind(value);
     }
     if (method === 'node.link.terminal.resize') {
@@ -125,9 +127,10 @@ export class NodeLinkAgent {
     if (!isNodeLinkCommand(value) && method !== 'node.link.resume' && method !== 'node.link.ack')
       throw new NodeLinkFailure('INVALID_PARAMS', 'Invalid node link command.');
     if (method === 'node.link.command') {
-      this.pruneStreams();
+      this.pruneStreams(false);
       const command = parseNodeLinkOperation(value);
       this.executor.authorize(command);
+      const boundGrantRevision = this.executor.grantRevisionFor(command);
       const previous = this.pending.get(command.commandId);
       if (previous) {
         if (!isDeepStrictEqual(previous.command, command))
@@ -138,13 +141,15 @@ export class NodeLinkAgent {
         return previous.result;
       }
       const bytes = Buffer.byteLength(JSON.stringify(command));
+      const priority =
+        command.priority ?? (command.operation.startsWith('file.write') ? 'bulk' : 'interactive');
       const pending: PendingCommand = {
         command,
         cancelled: false,
         started: false,
         result: Promise.resolve<NodeLinkReceipt | undefined>(undefined).then(() =>
           this.queue.run(
-            command.operation.startsWith('file.write') ? 'bulk' : 'interactive',
+            priority,
             bytes,
             command.expiresAt,
             () => {
@@ -166,7 +171,7 @@ export class NodeLinkAgent {
         receipt = await pending.result;
       } catch (error) {
         if (error instanceof NodeLinkFailure && error.details?.admitted === false)
-          this.executor.release(command);
+          this.executor.release(command, boundGrantRevision);
         throw error;
       } finally {
         if (this.pending.get(command.commandId) === pending) this.pending.delete(command.commandId);
@@ -175,7 +180,11 @@ export class NodeLinkAgent {
       const stream = this.streams.get(command.commandId);
       if (stream) {
         stream.state = receipt.state;
-        if (receipt.closeoutConfirmed) stream.settledAt = Date.now();
+        if (receipt.closeoutConfirmed) {
+          stream.settledAt = Date.now();
+          stream.grantRevision = boundGrantRevision;
+          stream.grantReleased = false;
+        }
         this.drain(stream);
       }
       return receipt;
@@ -262,18 +271,17 @@ export class NodeLinkAgent {
     this.streams.clear();
   }
 
-  private pruneStreams(): void {
+  private pruneStreams(reclaimGrants: boolean): void {
     for (const [id, stream] of this.streams) {
       if (!stream.settledAt || stream.waiters.length) continue;
       const expired = Date.now() - stream.settledAt >= 60_000;
       const streamsFull = this.streams.size >= NODE_LINK_LIMITS.inFlight;
-      const grantsFull = this.executor.grantCount() >= NODE_LINK_LIMITS.inFlight;
+      const grantsFull = reclaimGrants && this.executor.grantCount() >= NODE_LINK_LIMITS.inFlight;
       if (!expired && !streamsFull && !grantsFull) continue;
-      // Free the execution grant at most once when settled under pressure; keep the stream
-      // record intact until its final ACK arrives unless stream table capacity/TTL forces
-      // eviction, and never revoke a grant freshly rebound for a later retry.
-      if (!stream.grantReleased) {
-        this.executor.release(stream.command);
+      // Free only the original grant binding once settled under pressure; never revoke a
+      // newer grant refreshed by a later authorize, and keep unacked streams until ACK/eviction.
+      if (!stream.grantReleased && stream.grantRevision !== undefined) {
+        this.executor.release(stream.command, stream.grantRevision);
         stream.grantReleased = true;
       }
       if (expired || streamsFull || stream.acknowledged >= stream.sent.offset) {

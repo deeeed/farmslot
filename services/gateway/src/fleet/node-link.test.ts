@@ -7,9 +7,16 @@ import { after, test, type TestContext } from 'node:test';
 
 import { WebSocket, WebSocketServer } from 'ws';
 
-import { type NodeLinkAuthority, NodeLinkFailure, PROTOCOL_VERSION } from '@farmslot/protocol';
+import {
+  type NodeLinkAuthority,
+  type NodeLinkCommand,
+  nodeLinkCommandDeadline,
+  NodeLinkFailure,
+  PROTOCOL_VERSION,
+} from '@farmslot/protocol';
 
 import { NodeLinkAgent } from '../../../node/src/link/agent.js';
+import { NodeLinkCommands } from '../../../node/src/link/commands.js';
 
 const suiteRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-rpc-suite-')));
 const previousPool = process.env.FARMSLOT_POOL_DIR;
@@ -1319,7 +1326,7 @@ test('cleanup control lane bypasses saturated normal permits and expired waiters
   const previousHome = process.env.FARMSLOT_HOME;
   process.env.FARMSLOT_HOME = root;
   const machine = 'node-link-control-lane';
-  const { principal, agent } = await linkedNode(t, root, machine);
+  const { principal } = await linkedNode(t, root, machine);
   t.after(async () => {
     if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
     else process.env.FARMSLOT_HOME = previousHome;
@@ -1331,29 +1338,33 @@ test('cleanup control lane bypasses saturated normal permits and expired waiters
   const holdPromise = new Promise<void>((resolve) => {
     releaseHolders = resolve;
   });
+  t.after(() => releaseHolders());
   let heldCount = 0;
   let allHeld!: () => void;
   const allHeldPromise = new Promise<void>((resolve) => {
     allHeld = resolve;
   });
-  const origHandle = agent.handle.bind(agent);
-  t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
-    if (
-      method === 'node.link.command' &&
-      value &&
-      typeof value === 'object' &&
-      'input' in value &&
-      typeof (value.input as { relPath?: unknown })?.relPath === 'string' &&
-      (value.input as { relPath: string }).relPath.startsWith('hold-')
-    ) {
-      heldCount += 1;
-      if (heldCount === NODE_LINK_GATEWAY_CONCURRENCY) allHeld();
-      await holdPromise;
-    }
-    return origHandle(method, value);
-  });
+  // Pause inside the real NodeLinkCommands executor (after NodeLinkQueue admission) so the
+  // node's bulk lane is genuinely saturated at 24 active writes while cleanup runs.
+  const origExecute = NodeLinkCommands.prototype.execute;
+  t.mock.method(
+    NodeLinkCommands.prototype,
+    'execute',
+    async function (this: NodeLinkCommands, command: NodeLinkCommand) {
+      const relPath =
+        command.input && typeof command.input === 'object' && 'relPath' in command.input
+          ? (command.input as { relPath?: unknown }).relPath
+          : undefined;
+      if (typeof relPath === 'string' && relPath.startsWith('hold-')) {
+        heldCount += 1;
+        if (heldCount === NODE_LINK_GATEWAY_CONCURRENCY) allHeld();
+        await holdPromise;
+      }
+      return origExecute.call(this, command);
+    },
+  );
 
-  // Saturate all 24 normal permits.
+  // Saturate all 24 normal (and node bulk) permits.
   const holders = Array.from({ length: NODE_LINK_GATEWAY_CONCURRENCY }, (_, i) =>
     invokeNodeLink(
       {
@@ -1693,6 +1704,7 @@ test('reconcileNodeLinkIntent preserves OUTCOME_UNKNOWN and retries pending rele
   const { createHash } = await import('node:crypto');
   const { createNodeLinkCommandId, reconcileNodeLinkIntent } = await import('./node-link.js');
   const commandId = createNodeLinkCommandId(10_000);
+  const expiresAt = nodeLinkCommandDeadline(commandId)!;
   const authority = {
     requester: { principalId: 'operator', generation: 1 },
     executor: principal,
@@ -1707,7 +1719,7 @@ test('reconcileNodeLinkIntent preserves OUTCOME_UNKNOWN and retries pending rele
     input: { root, relPath: 'unknown.txt', content: 'x', expectedHash: null },
     target,
     authority,
-    expiresAt: Date.now() + 10_000,
+    expiresAt,
   };
   const intentDir = path.join(root, 'node-link-intents', encodeURIComponent(machine));
   await mkdir(intentDir, { recursive: true });
@@ -1766,4 +1778,98 @@ test('reconcileNodeLinkIntent preserves OUTCOME_UNKNOWN and retries pending rele
   };
   assert.equal(persistedAfterSecond.observationReleasePending, false);
   assert.equal(releaseCalls, 2);
+});
+
+test('active control permits do not starve normal invocations while total node grants remain below inFlight', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-control-separate-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-control-separate';
+  const { principal } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createNodeLinkCommandId, NODE_LINK_GATEWAY_CONCURRENCY } = await import('./node-link.js');
+  const { withCleanupSignal } = await import('../core/cleanup-scope.js');
+  let releaseHolders!: () => void;
+  const holdPromise = new Promise<void>((resolve) => {
+    releaseHolders = resolve;
+  });
+  t.after(() => releaseHolders());
+  let heldCount = 0;
+  let allHeld!: () => void;
+  const allHeldPromise = new Promise<void>((resolve) => {
+    allHeld = resolve;
+  });
+  const origExecute = NodeLinkCommands.prototype.execute;
+  t.mock.method(
+    NodeLinkCommands.prototype,
+    'execute',
+    async function (this: NodeLinkCommands, command: NodeLinkCommand) {
+      const relPath =
+        command.input && typeof command.input === 'object' && 'relPath' in command.input
+          ? (command.input as { relPath?: unknown }).relPath
+          : undefined;
+      if (typeof relPath === 'string' && relPath.startsWith('ctrl-hold-')) {
+        heldCount += 1;
+        if (heldCount === NODE_LINK_GATEWAY_CONCURRENCY) allHeld();
+        await holdPromise;
+      }
+      return origExecute.call(this, command);
+    },
+  );
+
+  // Occupy 24 control-lane permits (simulating 24 long-lived terminal attachments).
+  const controlHolders = Array.from({ length: NODE_LINK_GATEWAY_CONCURRENCY }, (_, i) =>
+    withCleanupSignal(new AbortController().signal, () =>
+      invokeNodeLink(
+        {
+          operation: 'file.write',
+          input: { root, relPath: `ctrl-hold-${i}.txt`, content: 'c', expectedHash: null },
+        },
+        {
+          commandId: createNodeLinkCommandId(10_000),
+          target: { nodeId: machine, resourceId: `ctrl-slot-${i}` },
+          authority: {
+            requester: { principalId: 'operator', generation: 1 },
+            executor: principal,
+            grantId: `ctrl-grant-${i}`,
+            approvalId: `ctrl-approval-${i}`,
+            approval: 'framework',
+          },
+          root,
+          assertCurrent: () => undefined,
+        },
+      ),
+    ),
+  );
+  await allHeldPromise;
+
+  // Normal work must still execute immediately in the remaining 8 grants.
+  const normalReceipt = await invokeNodeLink(
+    {
+      operation: 'file.write',
+      input: { root, relPath: 'normal-alongside-control.txt', content: 'ok', expectedHash: null },
+    },
+    {
+      commandId: createNodeLinkCommandId(5_000),
+      target: { nodeId: machine, resourceId: 'normal-slot' },
+      authority: {
+        requester: { principalId: 'operator', generation: 1 },
+        executor: principal,
+        grantId: 'normal-grant',
+        approvalId: 'normal-approval',
+        approval: 'framework',
+      },
+      root,
+      assertCurrent: () => undefined,
+    },
+  );
+  assert.equal(normalReceipt.state, 'completed');
+  assert.equal(await readFile(path.join(root, 'normal-alongside-control.txt'), 'utf8'), 'ok');
+
+  releaseHolders();
+  await Promise.all(controlHolders);
 });

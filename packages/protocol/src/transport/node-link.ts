@@ -10,10 +10,13 @@ export const NODE_LINK_LIMITS = {
   streamBytes: 256 * 1024,
 } as const;
 
+export type NodeLinkPriority = 'control' | 'interactive' | 'bulk';
+
 export interface NodeLinkCapabilities {
   commands?: 1;
   operations?: import('./node-link-operations.js').NodeLinkOperation[];
   streams?: 1;
+  priority?: 1;
 }
 
 export interface NodeLinkPrincipal {
@@ -50,6 +53,7 @@ export interface NodeLinkCommand<Input = unknown> {
   authority: NodeLinkAuthority;
   expiresAt: number;
   input: Input;
+  priority?: NodeLinkPriority;
 }
 
 export type NodeLinkCommandState =
@@ -181,8 +185,14 @@ export function isNodeLinkCommand(value: unknown): value is NodeLinkCommand {
     (!value.commandId.startsWith('nl1:') ||
       nodeLinkCommandDeadline(value.commandId) === value.expiresAt) &&
     Object.hasOwn(value, 'input') &&
+    (value.priority === undefined ||
+      value.priority === 'control' ||
+      value.priority === 'interactive' ||
+      value.priority === 'bulk') &&
     Object.keys(value).every((key) =>
-      ['commandId', 'operation', 'target', 'authority', 'expiresAt', 'input'].includes(key),
+      ['commandId', 'operation', 'target', 'authority', 'expiresAt', 'input', 'priority'].includes(
+        key,
+      ),
     )
   );
 }
