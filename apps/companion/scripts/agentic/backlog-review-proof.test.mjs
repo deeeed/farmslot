@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   assertExpectedGatewayUrlField,
+  assertNoFatalConnectionProbeError,
   assertWrongUrlRefusalError,
   assertWrongUrlRefusalSnapshot,
   extractSimulatorUdidFromUri,
@@ -10,6 +11,7 @@ import {
   isFreshConnectedSnapshot,
   isLoopbackMetroOrigin,
   isRecoverableCdpError,
+  isRecoverableConnectionProofRpcError,
   normalizeGatewayOriginCompat,
   runCdpEval,
   sanitizeDiagnosticText,
@@ -456,5 +458,35 @@ test('isFreshConnectedSnapshot requires a newly created persisted profile, newer
   assert.equal(
     isFreshConnectedSnapshot({ ...base, activeProfileId: 'profile-old' }, expectation),
     false,
+  );
+});
+
+test('assertNoFatalConnectionProbeError fails fast on storage parse errors and permanent RPC refusals', () => {
+  assert.doesNotThrow(() =>
+    assertNoFatalConnectionProbeError({ rpcError: null, storageError: null }),
+  );
+  assert.equal(isRecoverableConnectionProofRpcError('Gateway client not connected'), true);
+  assert.equal(isRecoverableConnectionProofRpcError('Request timed out after 5000ms'), true);
+  assert.doesNotThrow(() =>
+    assertNoFatalConnectionProbeError({ rpcError: 'Gateway client not connected' }),
+  );
+  assert.throws(
+    () =>
+      assertNoFatalConnectionProbeError({
+        storageError: 'SyntaxError: Unexpected token x in JSON at position 0',
+      }),
+    /Companion profile storage read failed while connected/,
+  );
+  assert.throws(
+    () =>
+      assertNoFatalConnectionProbeError({
+        rpcError: 'Unauthorized: invalid token for ws://alice:secret@127.0.0.1:18791/ws?token=xyz',
+      }),
+    (error) => {
+      assert.match(error.message, /Companion fixture backlog\.list RPC failed permanently/);
+      assert(!error.message.includes('secret'));
+      assert(!error.message.includes('token=xyz'));
+      return true;
+    },
   );
 });

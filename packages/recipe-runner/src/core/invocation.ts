@@ -74,24 +74,30 @@ export function redactRecipeParams(
   return { params: visit(params, schema, '') as Record<string, unknown>, redactedPaths };
 }
 
-function sanitizeRedactedPointer(pointer: string, schema: unknown): string {
+function sanitizeRedactedPointer(pointer: string, schema: unknown, value: unknown): string {
   const segments = pointer.split('/').filter(Boolean);
-  let current: unknown = schema;
+  let currentSchema: unknown = schema;
+  let currentValue: unknown = value;
   const safeSegments: string[] = [];
   for (const segment of segments) {
-    if (
-      isRecord(current) &&
-      isRecord(current.properties) &&
-      Object.hasOwn(current.properties, segment)
+    if (Array.isArray(currentValue) && /^\d+$/u.test(segment)) {
+      safeSegments.push(segment);
+      const index = Number(segment);
+      currentValue = currentValue[index];
+      currentSchema = isRecord(currentSchema) ? currentSchema.items : undefined;
+    } else if (
+      isRecord(currentValue) &&
+      isRecord(currentSchema) &&
+      isRecord(currentSchema.properties) &&
+      Object.hasOwn(currentSchema.properties, segment)
     ) {
       safeSegments.push(segment);
-      current = current.properties[segment];
-    } else if (isRecord(current) && 'items' in current && /^\d+$/u.test(segment)) {
-      safeSegments.push(segment);
-      current = current.items;
+      currentValue = currentValue[segment];
+      currentSchema = currentSchema.properties[segment];
     } else {
       safeSegments.push('<redacted-key>');
-      current = undefined;
+      currentValue = isRecord(currentValue) ? currentValue[segment] : undefined;
+      currentSchema = undefined;
     }
   }
   return safeSegments.length > 0 ? `/${safeSegments.join('/')}` : '/';
@@ -107,7 +113,7 @@ export function validateRecipeRedactedParamValues(
 ): RecipeValidationFinding[] {
   const { redactedPaths } = redactRecipeParams(params, schema);
   return redactedPaths.map((pointer) => {
-    const safePointer = sanitizeRedactedPointer(pointer, schema);
+    const safePointer = sanitizeRedactedPointer(pointer, schema, params);
     const safePath = safePointer === '/' ? 'params' : `params${safePointer.replaceAll('/', '.')}`;
     return {
       severity: 'error',

@@ -262,6 +262,26 @@ export function assertWrongUrlRefusalSnapshot(screen, { expectedWrongUrl, token 
   );
 }
 
+export function isRecoverableConnectionProofRpcError(message) {
+  if (typeof message !== 'string' || !message.trim()) return false;
+  return /\b(?:not connected|disconnected|socket closed|connection closed|timed out|timeout|reconnecting|connecting|ECONNRESET|ECONNREFUSED|ETIMEDOUT|aborted)\b/iu.test(
+    message,
+  );
+}
+
+export function assertNoFatalConnectionProbeError(parsed) {
+  if (parsed?.storageError) {
+    throw new Error(
+      `Companion profile storage read failed while connected: ${sanitizeDiagnosticText(String(parsed.storageError))}`,
+    );
+  }
+  if (parsed?.rpcError && !isRecoverableConnectionProofRpcError(String(parsed.rpcError))) {
+    throw new Error(
+      `Companion fixture backlog.list RPC failed permanently while connected: ${sanitizeDiagnosticText(String(parsed.rpcError))}`,
+    );
+  }
+}
+
 export function isFreshConnectedSnapshot(
   snapshot,
   {
@@ -925,6 +945,7 @@ async function runPhase(phase) {
       'const clientGatewayOrigin = sanitizeOrigin(client?.gatewayUrl ?? null);',
       'let fixtureItemFound = false;',
       'let profilePersisted = false;',
+      'let storageError = null;',
       'let rpcError = null;',
       `const expectedOrigin = ${JSON.stringify(expectedOrigin)};`,
       `const priorProfileId = ${JSON.stringify(baseline.priorProfileId)};`,
@@ -958,13 +979,19 @@ async function runPhase(phase) {
       '      savedProfiles.some((p) => p?.id === activeProfileId && sanitizeOrigin(p?.url) === expectedOrigin) &&',
       '      savedActiveId === activeProfileId &&',
       '      sanitizeOrigin(savedGatewayUrl) === expectedOrigin;',
-      "    const res = await client.request('backlog.list', {}, 5000);",
-      '    fixtureItemFound = Array.isArray(res?.items) && res.items.some((item) => item?.id === expectedSeededId);',
       '  } catch (err) {',
-      '    rpcError = String(err?.message ?? err);',
+      '    storageError = String(err?.message ?? err);',
+      '  }',
+      '  if (!storageError) {',
+      '    try {',
+      "      const res = await client.request('backlog.list', {}, 5000);",
+      '      fixtureItemFound = Array.isArray(res?.items) && res.items.some((item) => item?.id === expectedSeededId);',
+      '    } catch (err) {',
+      '      rpcError = String(err?.message ?? err);',
+      '    }',
       '  }',
       '}',
-      'return { status, connectionState, connectionGeneration, gatewayOrigin, clientGatewayOrigin, activeProfileId, simulatorUdid, profilePersisted, fixtureItemFound, rpcError };',
+      'return { status, connectionState, connectionGeneration, gatewayOrigin, clientGatewayOrigin, activeProfileId, simulatorUdid, profilePersisted, fixtureItemFound, storageError, rpcError };',
     ].join('\n');
     const deadline = Date.now() + 30_000;
     let lastSnapshot = null;
@@ -982,6 +1009,7 @@ async function runPhase(phase) {
       }
       if (raw !== null) {
         const parsed = JSON.parse(raw);
+        assertNoFatalConnectionProbeError(parsed);
         lastSnapshot = {
           status: parsed?.status ?? null,
           connectionState: parsed?.connectionState ?? null,
