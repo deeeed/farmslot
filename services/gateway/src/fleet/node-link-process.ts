@@ -81,7 +81,7 @@ async function executeThroughNodeLink(
         : undefined;
   const principal = currentSessionOriginator();
   const timeoutMs = options.timeout ?? 10 * 60_000;
-  const commandId = createNodeLinkCommandId(timeoutMs);
+  const commandId = options.commandId ?? createNodeLinkCommandId(timeoutMs);
   const signal = cleanupSignal(options.signal);
   const receipt = await trackCleanupCommand(
     invokeNodeLink(request, {

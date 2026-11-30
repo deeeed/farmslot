@@ -45,21 +45,39 @@ export async function markNativeWorkerStopUnconfirmed(
   }
 }
 
+export interface ExpectedNativeStopIntent {
+  sessionId: string;
+  leaseId: string;
+  stopUnconfirmedAt: string;
+  generation?: string;
+}
+
 /**
  * Clear the persisted `stopUnconfirmedAt` marker after BOTH host cancellation AND any
- * required round settlement have succeeded.
+ * required round settlement have succeeded. When `expectedIntent` is supplied, the update
+ * is strictly conditional on the exact lease, generation, and stop marker so a racing
+ * caller cannot clear or fail a newly resumed reviewer generation.
  */
 export async function clearNativeWorkerStopUnconfirmed(
   runId: string,
   context: Pick<AgentContext, 'id' | 'role' | 'nativeSession'>,
-): Promise<void> {
+  options: {
+    expectedIntent?: ExpectedNativeStopIntent;
+    markFailedIfNonTerminal?: boolean;
+  } = {},
+): Promise<boolean> {
   const run = getRun(runId);
-  if (!run) return;
+  if (!run) return false;
   const selected = run.agentContexts?.find((item) => item.id === context.id);
   const resolved = resolveNativeContext(run, selected);
   const current = resolved?.owner ?? selected;
-  const binding = current?.nativeSession;
-  if (!current || !binding?.stopUnconfirmedAt) return;
+  const expectedSessionId = options.expectedIntent?.sessionId ?? context.nativeSession?.sessionId;
+  const expectedLeaseId = options.expectedIntent?.leaseId ?? context.nativeSession?.leaseId;
+  const expectedStopAt =
+    options.expectedIntent?.stopUnconfirmedAt ?? context.nativeSession?.stopUnconfirmedAt;
+  const expectedGeneration = options.expectedIntent?.generation;
+  if (!current || !expectedSessionId || !expectedLeaseId || !expectedStopAt) return false;
+  let cleared = false;
   await upsertAgentContext(
     runId,
     current.role,
@@ -68,20 +86,33 @@ export async function clearNativeWorkerStopUnconfirmed(
       mirrorIf: (slot) => slot.current_run_id === runId,
       resolvePatch: (latest) => {
         if (
-          latest?.nativeSession?.sessionId !== binding.sessionId ||
-          latest.nativeSession.leaseId !== binding.leaseId ||
-          !latest.nativeSession.stopUnconfirmedAt
+          latest?.nativeSession?.sessionId !== expectedSessionId ||
+          latest.nativeSession.leaseId !== expectedLeaseId ||
+          latest.nativeSession.stopUnconfirmedAt !== expectedStopAt ||
+          (expectedGeneration !== undefined &&
+            latest.nativeSession.generation !== expectedGeneration)
         ) {
           return null;
         }
+        cleared = true;
         const nextSession = { ...latest.nativeSession };
         delete nextSession.stopUnconfirmedAt;
-        return { nativeSession: nextSession };
+        const shouldMarkFailed =
+          options.markFailedIfNonTerminal === true &&
+          latest.status !== 'complete' &&
+          latest.status !== 'failed' &&
+          latest.status !== 'blocked';
+        return {
+          ...(shouldMarkFailed ? { status: 'failed' as const } : {}),
+          nativeSession: nextSession,
+        };
       },
     },
   );
+  if (!cleared) return false;
   const updated = getRun(runId);
   if (updated) {
     await persistRunNow(updated, 'native worker stop confirmed', true);
   }
+  return true;
 }

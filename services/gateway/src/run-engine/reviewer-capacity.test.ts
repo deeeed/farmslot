@@ -179,7 +179,7 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
   for (const recoverable of [
     new ReviewSnapshotUnavailableError('slot-exec-error', resultExpired.message, resultExpired),
     new ReviewSnapshotUnavailableError('slot-exec-error', outcomeUnknown.message, outcomeUnknown),
-    new NodeLinkFailure('CAPACITY', 'Node grant capacity exhausted.'),
+    new NodeLinkFailure('CAPACITY', 'Node grant capacity exhausted.', { admitted: false }),
     new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected', {
       admitted: false,
     }),

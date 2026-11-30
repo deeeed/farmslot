@@ -61,7 +61,10 @@ import { assertNativeRunnerAuthReady, classifyRunnerAuthRequiredError } from './
 import { waitForNativeHostReady } from './host-wait.js';
 import { routeNativeExecution } from './node.js';
 import { nativeReviewerOwner } from './review-owner.js';
-import { clearNativeWorkerStopUnconfirmed } from './stop-unconfirmed.js';
+import {
+  clearNativeWorkerStopUnconfirmed,
+  type ExpectedNativeStopIntent,
+} from './stop-unconfirmed.js';
 import { clearSettledWorkerError } from './worker-control.js';
 import { NativeSlotOwnershipError, NativeWorkerOperationUncertainError } from './worker-error.js';
 import { prepareNativeWorkerLaunch } from './worker-launch.js';
@@ -167,30 +170,84 @@ async function finishNativeHandoffSource(
     },
   );
   await persistRunNow(ownedRun(sourceRun.id), 'native task lease released');
-  if (
-    sourceRun.transport === 'native' &&
-    sourceRun.id !== destinationRunId &&
-    !isTerminalRunStatus(sourceRun.status)
-  ) {
-    const { runCancel, runCancelTransitionLocked } =
-      await import('../../methods/run/lifecycle-control.js');
-    const params = { runId: sourceRun.id, reason: `Worker handed to run ${destinationRunId}` };
-    const { withRunTransitionWhileMachineHeld } =
-      await import('../../run-lifecycle/transition-coordinator.js');
-    const result = machineTransitionHeld
-      ? await withRunTransitionWhileMachineHeld(sourceRun.id, () =>
-          runCancelTransitionLocked(params),
-        )
-      : await runCancel(params);
-    if (result.effects?.some((effect) => effect.status === 'failed'))
-      throw new Error('Retained source run did not finish its cancellation effects');
+  if (sourceRun.transport === 'native' && sourceRun.id !== destinationRunId) {
+    if (!isTerminalRunStatus(sourceRun.status)) {
+      const { runCancel, runCancelTransitionLocked } =
+        await import('../../methods/run/lifecycle-control.js');
+      const params = { runId: sourceRun.id, reason: `Worker handed to run ${destinationRunId}` };
+      const { withRunTransitionWhileMachineHeld } =
+        await import('../../run-lifecycle/transition-coordinator.js');
+      const result = machineTransitionHeld
+        ? await withRunTransitionWhileMachineHeld(sourceRun.id, () =>
+            runCancelTransitionLocked(params),
+          )
+        : await runCancel(params);
+      if (result.effects?.some((effect) => effect.status === 'failed'))
+        throw new Error('Retained source run did not finish its cancellation effects');
+    }
+    // Even if an earlier `runCancel` already marked the source run terminal before one of
+    // its native worker cleanup effects failed, require every remaining source worker on the
+    // source run to confirm stop before acknowledging `handoffSourceReleasedAt`.
+    const freshSourceRun = ownedRun(sourceRun.id);
+    if (
+      freshSourceRun.agentContexts?.some(
+        (ctx) =>
+          ctx.id !== from.contextId &&
+          ctx.role === 'review' &&
+          Boolean(ctx.nativeSession?.stopUnconfirmedAt) &&
+          !ctx.nativeSession?.releasedAt,
+      )
+    ) {
+      const { reconcileUnconfirmedReviewStops } =
+        await import('../../review/reconcile-unconfirmed-stops.js');
+      await reconcileUnconfirmedReviewStops(sourceRun.id, { machineTransitionHeld });
+    }
+    const postReviewSourceRun = ownedRun(sourceRun.id);
+    const remainingSourceWorkers = [
+      ...(postReviewSourceRun.agentContexts ?? []).filter(
+        (ctx) =>
+          ctx.id !== from.contextId &&
+          ctx.nativeSession &&
+          !ctx.nativeSession.releasedAt &&
+          (nativeWorkerBindingIsHeld(ctx.nativeSession) ||
+            Boolean(ctx.nativeSession.stopUnconfirmedAt)),
+      ),
+    ].reverse();
+    for (const remaining of remainingSourceWorkers) {
+      await cancelNativeWorkerContext(sourceRun.id, remaining, { machineTransitionHeld });
+    }
   }
+}
+
+function bindingMatchesStopIntent(
+  session: NativeWorkerSessionBinding | undefined,
+  expectedStopIntent: ExpectedNativeStopIntent | undefined,
+): boolean {
+  if (!expectedStopIntent) return true;
+  if (!session) return false;
+  if (
+    session.sessionId !== expectedStopIntent.sessionId ||
+    session.leaseId !== expectedStopIntent.leaseId ||
+    session.stopUnconfirmedAt !== expectedStopIntent.stopUnconfirmedAt
+  ) {
+    return false;
+  }
+  if (expectedStopIntent.generation !== undefined) {
+    const matchesCurrent = session.generation === expectedStopIntent.generation;
+    const matchesRecoveryFrom = session.recovery?.fromGeneration === expectedStopIntent.generation;
+    if (!matchesCurrent && !matchesRecoveryFrom) return false;
+  }
+  return true;
 }
 
 export async function cancelNativeWorkerContext(
   runId: string,
   context: AgentContext,
-  options: { machineTransitionHeld?: boolean; keepStopUnconfirmedMarker?: boolean } = {},
+  options: {
+    machineTransitionHeld?: boolean;
+    keepStopUnconfirmedMarker?: boolean;
+    expectedStopIntent?: ExpectedNativeStopIntent;
+  } = {},
 ): Promise<void> {
   const run = ownedRun(runId);
   const selected = run.agentContexts?.find((item) => item.id === context.id);
@@ -201,6 +258,7 @@ export async function cancelNativeWorkerContext(
   if (current) context = current;
   const initialBinding = current?.nativeSession;
   if (!initialBinding || initialBinding.releasedAt) return;
+  if (!bindingMatchesStopIntent(initialBinding, options.expectedStopIntent)) return;
   const finishAndAcknowledgeSourceHandoff = async (targetBinding: NativeWorkerSessionBinding) => {
     if (
       !targetBinding.handoffFrom ||
@@ -294,6 +352,20 @@ export async function cancelNativeWorkerContext(
     // A recovery can establish at most one successor generation before its
     // operation fence reaches the host. Reconcile that race once, then fail closed.
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (options.expectedStopIntent) {
+        const latestSession = getRun(runId)?.agentContexts?.find(
+          (item) => item.id === context.id,
+        )?.nativeSession;
+        if (
+          !latestSession ||
+          latestSession.sessionId !== options.expectedStopIntent.sessionId ||
+          latestSession.leaseId !== options.expectedStopIntent.leaseId ||
+          latestSession.stopUnconfirmedAt !== options.expectedStopIntent.stopUnconfirmedAt ||
+          latestSession.generation !== binding.generation
+        ) {
+          return;
+        }
+      }
       const before = binding;
       const result = (await routeNativeExecution(before.ownerPrincipalId, NATIVE_WORKER_CANCEL, {
         ...target(before),
@@ -333,6 +405,17 @@ export async function cancelNativeWorkerContext(
     {
       mirrorIf: (slot) => slot.current_run_id === runId,
       resolvePatch: (latest) => {
+        if (
+          options.expectedStopIntent &&
+          (!latest?.nativeSession ||
+            latest.nativeSession.sessionId !== options.expectedStopIntent.sessionId ||
+            latest.nativeSession.leaseId !== options.expectedStopIntent.leaseId ||
+            latest.nativeSession.stopUnconfirmedAt !==
+              options.expectedStopIntent.stopUnconfirmedAt ||
+            latest.nativeSession.generation !== binding.generation)
+        ) {
+          return null;
+        }
         if (
           !latest?.nativeSession ||
           latest.nativeSession.sessionId !== binding.sessionId ||

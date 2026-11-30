@@ -1675,7 +1675,11 @@ async function replayRunStep(
       (prepareIdx >= 0 && targetIdx <= prepareIdx));
   if (
     nativeFreshRestart &&
-    existing.agentContexts?.some((context) => context.nativeSession?.recovery)
+    existing.agentContexts?.some(
+      (context) =>
+        context.nativeSession?.recovery &&
+        !(context.role === 'review' && Boolean(context.nativeSession.stopUnconfirmedAt)),
+    )
   )
     throw new Error('Reconcile the pending native recovery before restarting its task');
   const step = existing.steps.find((s) => s.name === replayStepName);
@@ -2146,11 +2150,20 @@ async function replayRunStep(
           !ctx.nativeSession?.releasedAt,
       ),
     ].reverse();
+    // Require any unresolved review snapshot write fence on this slot to settle before
+    // replaying into the same artifact directory or releasing the slot.
+    if (
+      existing.slotId &&
+      (reselectsSlot || (reviewStepIdx >= 0 && targetIdx >= 0 && targetIdx <= reviewStepIdx))
+    ) {
+      const { reconcileSlotSnapshotWriteFences } =
+        await import('../../review/snapshot-write-fence.js');
+      await reconcileSlotSnapshotWriteFences(existing.slotId);
+    }
     if (reviewStepHasUncertainStop || durableUnconfirmedReviewContexts.length > 0) {
       const { cancelNativeWorkerContext } = await import('../../runners/native/worker.js');
       const { clearNativeWorkerStopUnconfirmed } =
         await import('../../runners/native/stop-unconfirmed.js');
-      const { markAgentContextStatus } = await import('../../agents/contexts.js');
       const { reviewContextRoundId, settleReviewRoundNoVerdict } =
         await import('../../review/review-round-budget.js');
       const reviewStepOutputs = reviewStepHasUncertainStop
@@ -2187,6 +2200,14 @@ async function replayRunStep(
         },
       );
       for (const reviewCtx of reviewContexts) {
+        const expectedStopIntent = reviewCtx.nativeSession?.stopUnconfirmedAt
+          ? {
+              sessionId: reviewCtx.nativeSession.sessionId,
+              leaseId: reviewCtx.nativeSession.leaseId,
+              generation: reviewCtx.nativeSession.generation,
+              stopUnconfirmedAt: reviewCtx.nativeSession.stopUnconfirmedAt,
+            }
+          : undefined;
         if (
           reviewCtx.nativeSession &&
           !reviewCtx.nativeSession.releasedAt &&
@@ -2200,8 +2221,21 @@ async function replayRunStep(
           await cancelNativeWorkerContext(params.runId, reviewCtx, {
             machineTransitionHeld,
             keepStopUnconfirmedMarker: true,
+            ...(expectedStopIntent ? { expectedStopIntent } : {}),
           });
           assertNativeReplayCurrent();
+        }
+        const postCancelSession = getRun(params.runId)?.agentContexts?.find(
+          (entry) => entry.id === reviewCtx.id,
+        )?.nativeSession;
+        if (
+          expectedStopIntent &&
+          (!postCancelSession ||
+            postCancelSession.sessionId !== expectedStopIntent.sessionId ||
+            postCancelSession.leaseId !== expectedStopIntent.leaseId ||
+            postCancelSession.stopUnconfirmedAt !== expectedStopIntent.stopUnconfirmedAt)
+        ) {
+          continue;
         }
         // Settle any still-pending round receipt even if closedAt was already persisted
         // before a crash between cancelNativeWorkerContext and settleReviewRoundNoVerdict.
@@ -2216,20 +2250,24 @@ async function replayRunStep(
             'reviewer process stop confirmed on replay',
           );
         }
-        if (reviewCtx.nativeSession?.stopUnconfirmedAt) {
-          const latestReviewCtx =
-            getRun(params.runId)?.agentContexts?.find((entry) => entry.id === reviewCtx.id) ??
-            reviewCtx;
-          if (
-            latestReviewCtx.status !== 'complete' &&
-            latestReviewCtx.status !== 'failed' &&
-            latestReviewCtx.status !== 'blocked'
-          ) {
-            await markAgentContextStatus(params.runId, 'review', 'failed', { id: reviewCtx.id });
-          }
-          await clearNativeWorkerStopUnconfirmed(params.runId, reviewCtx);
+        if (expectedStopIntent && postCancelSession) {
+          await clearNativeWorkerStopUnconfirmed(params.runId, reviewCtx, {
+            expectedIntent: {
+              sessionId: expectedStopIntent.sessionId,
+              leaseId: expectedStopIntent.leaseId,
+              generation: postCancelSession.generation,
+              stopUnconfirmedAt: expectedStopIntent.stopUnconfirmedAt,
+            },
+            markFailedIfNonTerminal: true,
+          });
         }
       }
+    }
+    if (
+      nativeFreshRestart &&
+      getRun(params.runId)?.agentContexts?.some((context) => context.nativeSession?.recovery)
+    ) {
+      throw new Error('Reconcile the pending native recovery before restarting its task');
     }
 
     // Release the claim whatever the run's status: once the run stops naming

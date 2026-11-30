@@ -376,6 +376,31 @@ test('unconfirmed snapshot stat write does not overwrite statRel again and does 
   );
   assert.equal(failed.engineState?.publishGate?.reviewRecovery, undefined);
 
+  // The unconfirmed write must persist a durable fence that blocks BOTH reusing the
+  // same artifact path in captureReviewSnapshot AND slot release / replay on the slot.
+  const { clearSnapshotWriteFence, reconcileSlotSnapshotWriteFences, snapshotWriteFenceKey } =
+    await import('../review/snapshot-write-fence.js');
+  const vars = await loadSlotVars(slotId);
+  const taskDir = path.dirname(taskFile);
+  const loop1FenceKey = snapshotWriteFenceKey(
+    vars.remoteRepo,
+    taskDir,
+    'artifacts/pipeline-review-loop-1',
+  );
+  await assert.rejects(
+    captureReviewSnapshot(vars, taskDir, 1, null, { mode: 'cold' }),
+    (error: unknown) =>
+      error instanceof NodeExecUnconfirmedError && error.requestId === 'cmd-write-1',
+    'reusing the fenced artifact directory must fail closed until the prior write settles',
+  );
+  await assert.rejects(
+    reconcileSlotSnapshotWriteFences(slotId),
+    (error: unknown) =>
+      error instanceof NodeExecUnconfirmedError && error.requestId === 'cmd-write-1',
+    'slot release/replay fence must block while the ambiguous snapshot write is unsettled',
+  );
+  await clearSnapshotWriteFence(slotId, loop1FenceKey);
+
   // A legacy transport not-connected error during stat write cannot prove an earlier
   // retry never dispatched, so it fails fast instead of allowing unsafe replay.
   // Only an explicit structured non-admission refusal ({ admitted: false }) holds.
@@ -437,6 +462,9 @@ test('unconfirmed snapshot stat write does not overwrite statRel again and does 
       await startRun(writeRun.id);
     } finally {
       injectedStatWriteError = null;
+      if (expectedStatus === 'failed') {
+        await clearSnapshotWriteFence(slotId, loop1FenceKey);
+      }
     }
     const resultRun = store.getRun(writeRun.id)!;
     assert.equal(statWriteCalls, 1);
@@ -1735,4 +1763,350 @@ test('persisted stopUnconfirmedAt blocks later-step replay, enforces stop confir
     true,
     'reconciling the last gate reviewer stop must trigger gate replay when no decision is pending',
   );
+});
+
+test('overlapping stop reconciliation, partial handoff source cleanup, and marked recovery freshDispatch replay stay safe', async () => {
+  const { cancelNativeWorkerContext } = await import('../runners/native/worker.js');
+  const { clearNativeWorkerStopUnconfirmed } =
+    await import('../runners/native/stop-unconfirmed.js');
+  const { runReplayStep } = await import('../methods/run/replay-step.js');
+  const reviewIndex = FLOW_STEPS.dev.indexOf(S.REVIEW);
+  const taskFile = path.join(root, 'task/TASK.md');
+
+  // 1. Overlapping stop reconciliation bound to (sessionId, leaseId, generation, stopUnconfirmedAt):
+  //    a slower caller whose stop intent was already reconciled and resumed must neither cancel
+  //    the resumed generation nor overwrite its working status to failed.
+  const raceRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-911',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const oldStopAt = '2026-11-30T12:00:00.000Z';
+  const staleCtxSnapshot = {
+    id: 'review:race-stop',
+    role: 'review' as const,
+    label: 'Review',
+    status: 'idle' as const,
+    runId: raceRun.id,
+    slotId: 'snapshot-slot',
+    runner: 'codex',
+    reviewLoopNumber: 1,
+    reviewId: 'rev-race-1',
+    startedAt: oldStopAt,
+    nativeSession: {
+      sessionId: 'sess-race',
+      leaseId: 'lease-race',
+      commandId: 'cmd-race',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      generation: 'gen-1',
+      launchRequestedAt: oldStopAt,
+      stopUnconfirmedAt: oldStopAt,
+    },
+  };
+  // Simulate the faster reconciler having already cleared stopUnconfirmedAt and resumed to gen-2.
+  store.updateRun(raceRun.id, {
+    status: 'reviewing',
+    slotId: 'snapshot-slot',
+    taskFile,
+    agentContexts: [
+      {
+        ...staleCtxSnapshot,
+        status: 'working',
+        nativeSession: {
+          sessionId: 'sess-race',
+          leaseId: 'lease-race',
+          commandId: 'cmd-race-2',
+          executionNodeId: 'mini',
+          ownerPrincipalId: 'owner-1',
+          generation: 'gen-2',
+          launchRequestedAt: oldStopAt,
+        },
+      },
+    ],
+  });
+  const staleIntent = {
+    sessionId: 'sess-race',
+    leaseId: 'lease-race',
+    generation: 'gen-1',
+    stopUnconfirmedAt: oldStopAt,
+  };
+  const priorCancelCount = cancelReviewerCalls.length;
+  await cancelNativeWorkerContext(raceRun.id, staleCtxSnapshot, {
+    keepStopUnconfirmedMarker: true,
+    expectedStopIntent: staleIntent,
+  });
+  assert.equal(
+    cancelReviewerCalls.length,
+    priorCancelCount,
+    'stale stop reconciler must not send host cancel to a newly resumed generation',
+  );
+  const clearedStale = await clearNativeWorkerStopUnconfirmed(raceRun.id, staleCtxSnapshot, {
+    expectedIntent: staleIntent,
+    markFailedIfNonTerminal: true,
+  });
+  assert.equal(clearedStale, false);
+  const afterStaleRace = store
+    .getRun(raceRun.id)
+    ?.agentContexts?.find((c) => c.id === staleCtxSnapshot.id);
+  assert.equal(afterStaleRace?.status, 'working');
+  assert.equal(afterStaleRace?.nativeSession?.generation, 'gen-2');
+
+  // 2. Retried handoff destination cancellation must still cancel remaining held source workers
+  //    even when an earlier runCancel already marked the source run terminal (`cancelled`).
+  const sourceRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-912-SRC',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const destRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-912-DST',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const handoffAt = '2026-11-30T12:05:00.000Z';
+  const sourceHandedCtx = {
+    id: 'dev:src-handed',
+    role: 'dev' as const,
+    label: 'Dev',
+    status: 'idle' as const,
+    runId: sourceRun.id,
+    slotId: 'snapshot-slot',
+    runner: 'codex',
+    startedAt: handoffAt,
+    nativeSession: {
+      sessionId: 'sess-src-handed',
+      leaseId: 'lease-src-handed',
+      commandId: 'cmd-src-handed',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      generation: 'gen-src-1',
+      launchRequestedAt: handoffAt,
+    },
+  };
+  const sourceAliveCtx = {
+    id: 'review:src-still-alive',
+    role: 'review' as const,
+    label: 'Review',
+    status: 'working' as const,
+    runId: sourceRun.id,
+    slotId: 'snapshot-slot',
+    runner: 'codex',
+    reviewLoopNumber: 1,
+    reviewId: 'rev-src-alive',
+    startedAt: handoffAt,
+    nativeSession: {
+      sessionId: 'sess-src-alive',
+      leaseId: 'lease-src-alive',
+      commandId: 'cmd-src-alive',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      generation: 'gen-src-alive',
+      launchRequestedAt: handoffAt,
+    },
+  };
+  store.updateRun(sourceRun.id, {
+    status: 'cancelled',
+    slotId: 'snapshot-slot',
+    taskFile,
+    agentContexts: [sourceHandedCtx, sourceAliveCtx],
+  });
+  const destCtx = {
+    id: 'dev:dst-handoff',
+    role: 'dev' as const,
+    label: 'Dev',
+    status: 'idle' as const,
+    runId: destRun.id,
+    slotId: 'snapshot-slot',
+    runner: 'codex',
+    startedAt: handoffAt,
+    nativeSession: {
+      sessionId: 'sess-src-handed',
+      leaseId: 'lease-dst-1',
+      commandId: 'cmd-dst-1',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      generation: 'gen-dst-1',
+      launchRequestedAt: handoffAt,
+      closedAt: handoffAt,
+      handoffFrom: {
+        runId: sourceRun.id,
+        contextId: sourceHandedCtx.id,
+        leaseId: 'lease-src-handed',
+      },
+    },
+  };
+  store.updateRun(destRun.id, {
+    status: 'cancelled',
+    slotId: 'snapshot-slot',
+    taskFile,
+    agentContexts: [destCtx],
+  });
+  cancelReviewerError = new Error('source host offline');
+  try {
+    await assert.rejects(
+      cancelNativeWorkerContext(destRun.id, destCtx),
+      /source host offline/,
+      'retry must fail while another source native worker has not confirmed stop',
+    );
+  } finally {
+    cancelReviewerError = null;
+  }
+  assert.equal(
+    store.getRun(destRun.id)?.agentContexts?.[0]?.nativeSession?.handoffSourceReleasedAt,
+    undefined,
+    'handoffSourceReleasedAt must stay unset while source worker cleanup failed',
+  );
+  await cancelNativeWorkerContext(destRun.id, destCtx);
+  const settledSourceAlive = store
+    .getRun(sourceRun.id)
+    ?.agentContexts?.find((c) => c.id === sourceAliveCtx.id);
+  assert.ok(
+    settledSourceAlive?.nativeSession?.closedAt,
+    'retried handoff release must cancel remaining held source workers',
+  );
+  assert.ok(
+    store.getRun(destRun.id)?.agentContexts?.[0]?.nativeSession?.handoffSourceReleasedAt,
+    'handoffSourceReleasedAt is recorded once all source workers confirm stop',
+  );
+
+  // 3. freshDispatch replay must reconcile a reviewer that has BOTH pending recovery AND
+  //    stopUnconfirmedAt instead of rejecting early at the pending-recovery guard, while
+  //    continuing to reject unmarked pending recovery contexts.
+  const unmarkedRecoveryRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-913',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const dispatchIdx = FLOW_STEPS.dev.indexOf(S.DISPATCH);
+  store.updateRun(unmarkedRecoveryRun.id, {
+    status: 'failed',
+    slotId: 'snapshot-slot',
+    taskFile,
+    steps: FLOW_STEPS.dev.map((name, idx) => ({
+      name,
+      status: idx < dispatchIdx ? 'done' : idx === dispatchIdx ? 'failed' : 'pending',
+    })),
+    agentContexts: [
+      {
+        id: 'dev:unmarked-recovery',
+        role: 'dev',
+        label: 'Dev',
+        status: 'working',
+        runId: unmarkedRecoveryRun.id,
+        slotId: 'snapshot-slot',
+        runner: 'codex',
+        startedAt: handoffAt,
+        nativeSession: {
+          sessionId: 'sess-unmarked-rec',
+          leaseId: 'lease-unmarked-rec',
+          commandId: 'cmd-unmarked-rec',
+          executionNodeId: 'mini',
+          ownerPrincipalId: 'owner-1',
+          generation: 'gen-rec-1',
+          launchRequestedAt: handoffAt,
+          recovery: {
+            fromGeneration: 'gen-rec-1',
+            commandId: 'cmd-resume-1',
+            requestedAt: handoffAt,
+          },
+        },
+      },
+    ],
+  });
+  await assert.rejects(
+    runReplayStep(
+      { runId: unmarkedRecoveryRun.id, stepName: S.DISPATCH, freshDispatch: true },
+      () => {},
+    ),
+    /Reconcile the pending native recovery before restarting its task/,
+  );
+
+  const markedRecoveryRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-914',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const markedCtx = {
+    id: 'review:marked-recovery-stop',
+    role: 'review' as const,
+    label: 'Review',
+    status: 'working' as const,
+    runId: markedRecoveryRun.id,
+    slotId: 'snapshot-slot',
+    runner: 'codex',
+    reviewLoopNumber: 1,
+    reviewId: 'rev-marked-rec-1',
+    startedAt: handoffAt,
+    nativeSession: {
+      sessionId: 'sess-marked-rec',
+      leaseId: 'lease-marked-rec',
+      commandId: 'cmd-marked-rec',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      generation: 'gen-mrec-1',
+      launchRequestedAt: handoffAt,
+      stopUnconfirmedAt: handoffAt,
+      recovery: {
+        fromGeneration: 'gen-mrec-1',
+        commandId: 'cmd-mrec-resume-1',
+        requestedAt: handoffAt,
+      },
+    },
+  };
+  store.updateRun(markedRecoveryRun.id, {
+    status: 'review-failed',
+    slotId: 'snapshot-slot',
+    taskFile,
+    steps: FLOW_STEPS.dev.map((name, idx) => ({
+      name,
+      status: idx < reviewIndex ? 'done' : idx === reviewIndex ? 'failed' : 'pending',
+    })),
+    agentContexts: [markedCtx],
+  });
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'review-failed',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: markedRecoveryRun.id,
+  });
+  // Fail cancel once to prove we reached stop reconciliation (NOT the early pending-recovery guard).
+  cancelReviewerError = new Error('stop reconciliation reached');
+  try {
+    await assert.rejects(
+      runReplayStep(
+        { runId: markedRecoveryRun.id, stepName: S.DISPATCH, freshDispatch: true },
+        () => {},
+      ),
+      /stop reconciliation reached/,
+      'freshDispatch replay must reach stop reconciliation for marked reviewer recovery',
+    );
+  } finally {
+    cancelReviewerError = null;
+  }
 });

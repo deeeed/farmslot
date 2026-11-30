@@ -396,6 +396,8 @@ export interface ExecOnSlotOptions extends ExecOptions {
   onDispatch?: (node: ConnectedNode | undefined) => void;
   /** Read-only probes may deliver a bundle without selecting it for the slot. */
   selectNodeSupport?: boolean;
+  /** Optional caller-supplied durable node-link command identity for write fencing. */
+  commandId?: string;
 }
 
 // ─── execOnSlot ───

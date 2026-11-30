@@ -16,13 +16,15 @@ import {
 import { resolveReviewMode, reviewArtifactDir } from '@farmslot/review-dispatch';
 
 import { getProjectField, loadProjectVars, loadSlotVars } from '../core/config.js';
-import { execOnSlot, type ExecResult } from '../core/exec.js';
+import { execOnSlot, type ExecResult, isLocal } from '../core/exec.js';
 import {
   shellQuote,
   TMUX_FIELD_SEPARATOR,
   tmuxFieldFormat,
   tmuxShellSnippet,
 } from '../core/tmux.js';
+import { createNodeLinkCommandId } from '../fleet/node-link.js';
+import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import {
   writeLargeTextFileOnSlot,
@@ -43,6 +45,12 @@ import {
 
 import { interdiffCommand, type InterdiffInput, parseInterdiffReceipt } from './interdiff.js';
 import type { ReviewAgentResult } from './review-agent.js';
+import {
+  clearSnapshotWriteFence,
+  reconcileSnapshotWriteFence,
+  recordSnapshotWriteFence,
+  snapshotWriteFenceKey,
+} from './snapshot-write-fence.js';
 import {
   isRecoverableReviewInfrastructureError,
   ReviewSnapshotUnavailableError,
@@ -475,6 +483,10 @@ export async function captureReviewSnapshot(
   const artifactDir = reviewArtifactDir(loopNumber, artifactScope);
   const diffRel = `${artifactDir}/review.diff`;
   const statRel = `${artifactDir}/review-diff-stat.json`;
+  const fenceKey = snapshotWriteFenceKey(vars.remoteRepo, taskDir, artifactDir);
+  // Require any prior ambiguous write into this artifact directory to settle before
+  // probing or overwriting review artifacts on replay.
+  await reconcileSnapshotWriteFence(vars.slotId, fenceKey);
   const captured = await captureCurrentReviewSnapshot(vars, range);
   const snapshot: ReviewDiffSnapshot = {
     ...captured.snapshot,
@@ -501,6 +513,10 @@ export async function captureReviewSnapshot(
       errorCause: captured.errorCause,
     };
   }
+  const remoteWrite = !isLocal(vars.host, vars.machine);
+  const usesDurableNodeLink = remoteWrite && usesNodeLink(vars.machine);
+  let statWriteCommandId: string | undefined;
+  let statWriteFenced = false;
   try {
     if (captured.diffText !== undefined) {
       await writeLargeTextFileOnSlot(vars, `${taskDir}/${diffRel}`, captured.diffText);
@@ -511,7 +527,30 @@ export async function captureReviewSnapshot(
         `${taskDir}/${artifactDir}/review-range-diff.txt`,
         captured.interdiffText,
       );
-    await writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2));
+    if (usesDurableNodeLink) {
+      statWriteCommandId = createNodeLinkCommandId();
+      // Persist the write command identity BEFORE invoking node-link so a gateway crash
+      // mid-write still requires receipt closeout before reusing the artifact path or slot.
+      await recordSnapshotWriteFence({
+        slotId: vars.slotId,
+        machine: vars.machine,
+        artifactDir,
+        key: fenceKey,
+        commandId: statWriteCommandId,
+        transport: 'node-link',
+        createdAt: new Date().toISOString(),
+        error: 'review-diff-stat.json write awaiting closeout confirmation',
+      });
+      statWriteFenced = true;
+    }
+    await (statWriteCommandId
+      ? writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2), {
+          commandId: statWriteCommandId,
+        })
+      : writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2)));
+    if (statWriteFenced) {
+      await clearSnapshotWriteFence(vars.slotId, fenceKey);
+    }
     return {
       snapshot,
       artifactPaths: [
@@ -532,14 +571,48 @@ export async function captureReviewSnapshot(
         !(err instanceof NodeExecUnconfirmedError) &&
         err.admitted === false);
     if (confirmedUnadmittedWrite) {
+      if (statWriteFenced) {
+        await clearSnapshotWriteFence(vars.slotId, fenceKey);
+      }
       return {
         snapshot: unavailableReviewSnapshot('slot-exec-error', err.message),
         artifactPaths: [],
         errorCause: err,
       };
     }
+    const errMessage = err instanceof Error ? err.message : String(err);
+    if (statWriteFenced && statWriteCommandId) {
+      await recordSnapshotWriteFence({
+        slotId: vars.slotId,
+        machine: vars.machine,
+        artifactDir,
+        key: fenceKey,
+        commandId: statWriteCommandId,
+        transport: 'node-link',
+        createdAt: new Date().toISOString(),
+        error: errMessage,
+      });
+    } else if (
+      remoteWrite ||
+      err instanceof NodeExecUnconfirmedError ||
+      err instanceof NodeTransportUnavailableError
+    ) {
+      await recordSnapshotWriteFence({
+        slotId: vars.slotId,
+        machine:
+          err instanceof NodeExecUnconfirmedError || err instanceof NodeTransportUnavailableError
+            ? err.machine
+            : vars.machine,
+        artifactDir,
+        key: fenceKey,
+        ...(err instanceof NodeExecUnconfirmedError ? { commandId: err.requestId } : {}),
+        transport: 'legacy-unconfirmed',
+        createdAt: new Date().toISOString(),
+        error: errMessage,
+      });
+    }
     return {
-      snapshot: unavailableReviewSnapshot('slot-write-unconfirmed', (err as Error).message),
+      snapshot: unavailableReviewSnapshot('slot-write-unconfirmed', errMessage),
       artifactPaths: [],
     };
   }

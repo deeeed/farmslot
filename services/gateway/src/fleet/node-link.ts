@@ -96,8 +96,8 @@ async function writeIntent(file: string, value: NodeLinkIntent): Promise<void> {
 
 function normalizeNodeLinkRpcError(error: unknown, defaultDetails?: { admitted: false }): unknown {
   if (error instanceof NodeLinkFailure) {
-    return !error.details && defaultDetails
-      ? new NodeLinkFailure(error.code, error.message, defaultDetails)
+    return error.details?.admitted !== false && defaultDetails
+      ? new NodeLinkFailure(error.code, error.message, { ...error.details, ...defaultDetails })
       : error;
   }
   if (error instanceof NodeExecUnconfirmedError || !(error instanceof Error)) {
@@ -415,7 +415,7 @@ async function invokeUnqueued(
             intent.observationReleasePending = true;
           }
           await writeIntent(file, intent);
-          throw normalizeNodeLinkRpcError(error);
+          throw normalizeNodeLinkRpcError(error, !dispatched ? { admitted: false } : undefined);
         }
         throw unconfirmed(error);
       } finally {

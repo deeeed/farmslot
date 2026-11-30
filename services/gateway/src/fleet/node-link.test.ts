@@ -2568,3 +2568,184 @@ test('stream node.link.ack NODE_SHUTTING_DOWN strips admitted: false from comman
     ackShutdownMock.mock.restore();
   }
 });
+
+test('pre-dispatch socket close after authorize preserves admitted: false and node-link snapshot write fence settles on receipt closeout', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-predispatch-fence-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createHash } = await import('node:crypto');
+  const { createNodeLinkCommandId } = await import('./node-link.js');
+  const {
+    recordSnapshotWriteFence,
+    reconcileSlotSnapshotWriteFences,
+    reconcileSnapshotWriteFence,
+    snapshotWriteFenceKey,
+  } = await import('../review/snapshot-write-fence.js');
+
+  // 1. Socket closes right after node.link.authorize succeeds and BEFORE sendNodeRequest
+  //    allocates a request ID (`!dispatched`). Intent must persist `sent: false` AND the
+  //    rethrown transport error must preserve `admitted: false`.
+  const preDispatchMachine = 'node-link-pre-dispatch-close';
+  const preDispatchNode = await linkedNode(t, root, preDispatchMachine);
+  const preDispatchOrigin = preDispatchNode.agent.handle.bind(preDispatchNode.agent);
+  const preDispatchMock = t.mock.method(
+    preDispatchNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      const result = await preDispatchOrigin(method, value);
+      if (method === 'node.link.authorize') {
+        preDispatchNode.gatewaySocket.close();
+      }
+      return result;
+    },
+  );
+  const preDispatchCmdId = createNodeLinkCommandId(60_000);
+  try {
+    await assert.rejects(
+      invokeNodeLink(
+        {
+          operation: 'file.write',
+          input: { root, relPath: 'never-sent.txt', content: Buffer.from('x').toString('base64') },
+        },
+        {
+          commandId: preDispatchCmdId,
+          target: { nodeId: preDispatchMachine, resourceId: 'workspace' },
+          root,
+          authority: {
+            requester: { principalId: 'operator', generation: 1 },
+            executor: preDispatchNode.principal,
+            grantId: 'pre-dispatch-close',
+            approvalId: 'pre-dispatch-close',
+            approval: 'framework',
+          },
+          assertCurrent: () => undefined,
+        },
+      ),
+      (err: unknown) =>
+        err instanceof NodeTransportUnavailableError &&
+        !(err instanceof NodeExecUnconfirmedError) &&
+        err.admitted === false,
+      'pre-dispatch close must preserve admitted: false once intent.sent = false is persisted',
+    );
+    const intentPath = path.join(
+      root,
+      'node-link-intents',
+      encodeURIComponent(preDispatchMachine),
+      `${createHash('sha256').update(preDispatchCmdId).digest('hex')}.json`,
+    );
+    const savedIntent = JSON.parse(await readFile(intentPath, 'utf8')) as { sent: boolean };
+    assert.equal(savedIntent.sent, false);
+  } finally {
+    preDispatchMock.mock.restore();
+  }
+
+  // 2. Durable node-link snapshot write fence blocks artifact reuse & slot release while
+  //    the write intent is unsettled, then clears automatically once receipt confirms closeout.
+  const fenceMachine = 'node-link-snapshot-fence';
+  const fenceNode = await linkedNode(t, root, fenceMachine);
+  const fenceCmdId = createNodeLinkCommandId(60_000);
+  const fenceExpiresAt = Date.now() + 60_000;
+  const fenceTarget = { nodeId: fenceMachine, resourceId: 'slot-fence' };
+  const fenceAuthority = {
+    requester: { principalId: 'operator', generation: 1 } as const,
+    executor: fenceNode.principal,
+    grantId: 'snapshot-fence-grant',
+    approvalId: 'snapshot-fence-approval',
+    approval: 'framework' as const,
+  };
+  const fenceInput = {
+    argv: ['/bin/zsh', '-f', '-c', 'true'],
+    cwd: root,
+    timeoutMs: 15_000,
+    maxOutputBytes: 4096,
+    environment: 'login' as const,
+  };
+  const fenceIntentDir = path.join(root, 'node-link-intents', encodeURIComponent(fenceMachine));
+  await mkdir(fenceIntentDir, { recursive: true });
+  await writeFile(
+    path.join(fenceIntentDir, `${createHash('sha256').update(fenceCmdId).digest('hex')}.json`),
+    JSON.stringify({
+      command: {
+        commandId: fenceCmdId,
+        operation: 'process.run',
+        input: fenceInput,
+        target: fenceTarget,
+        authority: fenceAuthority,
+        expiresAt: fenceExpiresAt,
+      },
+      grant: {
+        target: fenceTarget,
+        authority: fenceAuthority,
+        expiresAt: fenceExpiresAt,
+        operations: ['process.run'],
+        root,
+      },
+      sent: true,
+    }),
+  );
+  const fenceKey = snapshotWriteFenceKey(root, 'task', 'artifacts/pipeline-review-loop-1');
+  await recordSnapshotWriteFence({
+    slotId: 'slot-fence',
+    machine: fenceMachine,
+    artifactDir: 'artifacts/pipeline-review-loop-1',
+    key: fenceKey,
+    commandId: fenceCmdId,
+    transport: 'node-link',
+    createdAt: new Date().toISOString(),
+    error: 'reply lost during review-diff-stat.json write',
+  });
+  let closeoutSettled = false;
+  const fenceOrigin = fenceNode.agent.handle.bind(fenceNode.agent);
+  const fenceMock = t.mock.method(
+    fenceNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      if (method === 'node.link.receipt') {
+        return {
+          commandId: fenceCmdId,
+          digest: 'a'.repeat(64),
+          operation: 'process.run',
+          target: fenceTarget,
+          authority: fenceAuthority,
+          expiresAt: fenceExpiresAt,
+          admittedAt: Date.now(),
+          state: closeoutSettled ? 'completed' : 'running',
+          closeoutConfirmed: closeoutSettled,
+          ...(closeoutSettled
+            ? {
+                settledAt: Date.now(),
+                result: { exitCode: 0, stdout: '', stderr: '' },
+              }
+            : {}),
+        };
+      }
+      if (method === 'node.link.release') {
+        return { released: true };
+      }
+      return fenceOrigin(method, value);
+    },
+  );
+  try {
+    await assert.rejects(
+      reconcileSnapshotWriteFence('slot-fence', fenceKey),
+      (err: unknown) => err instanceof NodeExecUnconfirmedError && err.requestId === fenceCmdId,
+      'unsettled node-link snapshot write must block artifact path reuse',
+    );
+    await assert.rejects(
+      reconcileSlotSnapshotWriteFences('slot-fence'),
+      (err: unknown) => err instanceof NodeExecUnconfirmedError && err.requestId === fenceCmdId,
+      'unsettled node-link snapshot write must block slot release',
+    );
+    closeoutSettled = true;
+    await reconcileSnapshotWriteFence('slot-fence', fenceKey);
+    // Fence file was cleared after confirmed closeout, so subsequent slot checks pass cleanly.
+    await reconcileSlotSnapshotWriteFences('slot-fence');
+  } finally {
+    fenceMock.mock.restore();
+  }
+});

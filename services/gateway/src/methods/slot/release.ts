@@ -464,6 +464,8 @@ async function releasePreflight(
     const blocker = await slotTeardownBlocker(ownerRun, { inspectReleaseFence: true });
     if (blocker) return { skipped: `Interrupted release remains fenced: ${blocker}` };
   }
+  const { reconcileSlotSnapshotWriteFences } = await import('../../review/snapshot-write-fence.js');
+  await reconcileSlotSnapshotWriteFences(params.slotId);
   const defaultBranch = getProjectField(projectJson, 'default_branch') || DEFAULT_BRANCH;
   return {
     vars,

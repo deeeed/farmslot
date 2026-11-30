@@ -9,6 +9,7 @@ export async function writeTextFileOnSlot(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   relativePath: string,
   content: string,
+  options?: { commandId?: string },
 ): Promise<void> {
   const targetPath = `${vars.remoteRepo}/${relativePath}`;
   const parentDir = path.dirname(targetPath);
@@ -32,7 +33,9 @@ export async function writeTextFileOnSlot(
     `target.write_bytes(base64.b64decode(${JSON.stringify(payload)}))`,
     'PY',
   ].join('\n');
-  const result = await execOnSlot(vars, remoteScript);
+  const result = options?.commandId
+    ? await execOnSlot(vars, remoteScript, { commandId: options.commandId, noRetry: true })
+    : await execOnSlot(vars, remoteScript);
   if (result.exitCode !== 0) {
     throw new Error(
       `Cannot write ${targetPath}: remote command exited ${result.exitCode}. ${result.stderr || result.stdout}`,

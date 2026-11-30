@@ -1,8 +1,10 @@
 import { PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES } from '@farmslot/protocol';
 
-import { markAgentContextStatus } from '../agents/contexts.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { clearNativeWorkerStopUnconfirmed } from '../runners/native/stop-unconfirmed.js';
+import {
+  clearNativeWorkerStopUnconfirmed,
+  type ExpectedNativeStopIntent,
+} from '../runners/native/stop-unconfirmed.js';
 import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 import { getRun } from '../runs/store.js';
 
@@ -37,10 +39,19 @@ export async function reconcileUnconfirmedReviewStops(
   const { cancelNativeWorkerContext } = await import('../runners/native/worker.js');
   const reconciledIds: string[] = [];
   for (const ctx of unconfirmedStops) {
+    const originalSession = ctx.nativeSession;
+    if (!originalSession?.stopUnconfirmedAt) continue;
+    const expectedStopIntent: ExpectedNativeStopIntent = {
+      sessionId: originalSession.sessionId,
+      leaseId: originalSession.leaseId,
+      generation: originalSession.generation,
+      stopUnconfirmedAt: originalSession.stopUnconfirmedAt,
+    };
     try {
       await cancelNativeWorkerContext(runId, ctx, {
         machineTransitionHeld: options.machineTransitionHeld,
         keepStopUnconfirmedMarker: true,
+        expectedStopIntent,
       });
     } catch (stopError) {
       const detail = stopError instanceof Error ? stopError.message : String(stopError);
@@ -48,9 +59,27 @@ export async function reconcileUnconfirmedReviewStops(
         'stop',
         `Cannot start another review while prior reviewer ${ctx.id} stop is unconfirmed: ${detail}`,
         stopError,
-        { contextId: ctx.id, leaseId: ctx.nativeSession?.leaseId },
+        { contextId: ctx.id, leaseId: originalSession.leaseId },
       );
     }
+    const postCancelSession = getRun(runId)?.agentContexts?.find(
+      (entry) => entry.id === ctx.id,
+    )?.nativeSession;
+    if (
+      !postCancelSession ||
+      postCancelSession.sessionId !== expectedStopIntent.sessionId ||
+      postCancelSession.leaseId !== expectedStopIntent.leaseId ||
+      postCancelSession.stopUnconfirmedAt !== expectedStopIntent.stopUnconfirmedAt
+    ) {
+      // Another concurrent reconciler already settled and cleared this exact stop intent.
+      continue;
+    }
+    const settledIntent: ExpectedNativeStopIntent = {
+      sessionId: expectedStopIntent.sessionId,
+      leaseId: expectedStopIntent.leaseId,
+      generation: postCancelSession.generation,
+      stopUnconfirmedAt: expectedStopIntent.stopUnconfirmedAt,
+    };
     const roundId = reviewContextRoundId(ctx);
     if (roundId && getRun(runId)?.reviewRoundSettlements?.[roundId]?.kind === 'pending') {
       await settleReviewRoundNoVerdict(
@@ -59,16 +88,13 @@ export async function reconcileUnconfirmedReviewStops(
         'unconfirmed reviewer stop reconciled before review launch',
       );
     }
-    const latestCtx = getRun(runId)?.agentContexts?.find((entry) => entry.id === ctx.id) ?? ctx;
-    if (
-      latestCtx.status !== 'complete' &&
-      latestCtx.status !== 'failed' &&
-      latestCtx.status !== 'blocked'
-    ) {
-      await markAgentContextStatus(runId, 'review', 'failed', { id: ctx.id });
+    const cleared = await clearNativeWorkerStopUnconfirmed(runId, ctx, {
+      expectedIntent: settledIntent,
+      markFailedIfNonTerminal: true,
+    });
+    if (cleared) {
+      reconciledIds.push(ctx.id);
     }
-    await clearNativeWorkerStopUnconfirmed(runId, ctx);
-    reconciledIds.push(ctx.id);
   }
   return reconciledIds;
 }
