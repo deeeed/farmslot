@@ -3,7 +3,7 @@
 #
 #   1. clean `farmslot init --non-interactive` with a pack that declares requires
 #   2. `farmslot project add <pack> --adopt <checkout>` into a home with no state.json; a dirty
-#      checkout is refused untouched
+#      checkout and a detached HEAD commit on no remote are refused untouched
 #   3. re-add keeps operator-filled files; `farmslot doctor --json` reports the readiness
 #   4. interactive `farmslot init` in a real TTY (expect): pack prompt, adopt prompt, summary
 #   5. a home whose pool dir already holds this host's pool reuses it; uninstall refuses the home
@@ -148,6 +148,19 @@ grep -q 'uncommitted or untracked path(s), e.g. notes.txt' "$SCRATCH/refused.log
   die "the refused checkout was modified"
 rm "$SCRATCH/teammate/product/notes.txt"
 pass "project add refused a checkout with uncommitted work and left it untouched"
+# A commit reachable only from a detached HEAD is on no branch, and a slot reset would drop it.
+TEAMMATE="$SCRATCH/teammate/product"
+git -C "$TEAMMATE" checkout -q --detach
+git -C "$TEAMMATE" -c user.email=t@example.com -c user.name=T commit -q --allow-empty -m wip
+DETACHED="$(git -C "$TEAMMATE" rev-parse HEAD)"
+if farmslot project add "$PACK" --adopt "$TEAMMATE" --no-setup >"$SCRATCH/refused-detached.log" 2>&1; then
+  die "project add adopted a detached HEAD commit that is on no remote"
+fi
+grep -q 'the commit checked out at HEAD is on no remote' "$SCRATCH/refused-detached.log" ||
+  die "detached adoption refused for another reason: $(tail -3 "$SCRATCH/refused-detached.log")"
+[ "$(git -C "$TEAMMATE" rev-parse HEAD)" = "$DETACHED" ] || die "the refused detached checkout moved"
+git -C "$TEAMMATE" checkout -q main
+pass "project add refused a detached HEAD commit on no remote and left it checked out"
 ok "project add --adopt" "$SCRATCH/adopt.json" \
   project add "$PACK" --adopt "$SCRATCH/teammate/product" --no-setup --json
 check "$SCRATCH/adopt.json" 'j.failures.length===0 && j.action==="add" && j.doctor.ok' \
