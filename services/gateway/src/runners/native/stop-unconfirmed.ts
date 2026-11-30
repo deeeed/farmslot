@@ -89,6 +89,8 @@ export async function clearNativeWorkerStopUnconfirmed(
   const expectedLeaseId = options.expectedIntent?.leaseId ?? context.nativeSession?.leaseId;
   const expectedStopAt =
     options.expectedIntent?.stopUnconfirmedAt ?? context.nativeSession?.stopUnconfirmedAt;
+  const checkGeneration =
+    options.expectedIntent !== undefined && 'generation' in options.expectedIntent;
   const expectedGeneration = options.expectedIntent?.generation;
   if (!current || !expectedSessionId || !expectedLeaseId || !expectedStopAt) return false;
   let cleared = false;
@@ -103,8 +105,7 @@ export async function clearNativeWorkerStopUnconfirmed(
           latest?.nativeSession?.sessionId !== expectedSessionId ||
           latest.nativeSession.leaseId !== expectedLeaseId ||
           latest.nativeSession.stopUnconfirmedAt !== expectedStopAt ||
-          (expectedGeneration !== undefined &&
-            latest.nativeSession.generation !== expectedGeneration)
+          (checkGeneration && latest.nativeSession.generation !== expectedGeneration)
         ) {
           return null;
         }

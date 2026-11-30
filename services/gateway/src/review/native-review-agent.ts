@@ -1347,6 +1347,11 @@ async function runNativeReviewAttempt(
             ...(persistedIntent ? { expectedStopIntent: persistedIntent } : {}),
           });
         });
+        const stopWasConfirmed = cancelResult === undefined ? true : cancelResult.confirmed;
+        if (persistedIntent && !stopWasConfirmed) {
+          throw new Error('reviewer stop confirmation did not settle the persisted stop intent');
+        }
+        stopConfirmed = true;
         const confirmedGeneration =
           cancelResult === undefined
             ? (
@@ -1354,20 +1359,13 @@ async function runNativeReviewAttempt(
                   | import('../runners/native/stop-unconfirmed.js').ExpectedNativeStopIntent
                   | null
               )?.generation
-            : cancelResult.confirmed
-              ? cancelResult.generation
-              : undefined;
-        if (persistedIntent && !confirmedGeneration) {
-          throw new Error('reviewer stop confirmation did not settle the persisted stop intent');
-        }
-        stopConfirmed = true;
-        settledStopIntent =
-          persistedIntent && confirmedGeneration
-            ? {
-                ...(persistedIntent as import('../runners/native/stop-unconfirmed.js').ExpectedNativeStopIntent),
-                generation: confirmedGeneration,
-              }
-            : persistedIntent;
+            : cancelResult.generation;
+        settledStopIntent = persistedIntent
+          ? {
+              ...(persistedIntent as import('../runners/native/stop-unconfirmed.js').ExpectedNativeStopIntent),
+              generation: confirmedGeneration,
+            }
+          : null;
       } catch (stopError) {
         stopped = false;
         primaryFailure = new AggregateError(

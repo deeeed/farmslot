@@ -66,13 +66,10 @@ export async function reconcileUnconfirmedReviewStops(
     const postCancelSession = getRun(runId)?.agentContexts?.find(
       (entry) => entry.id === ctx.id,
     )?.nativeSession;
+    const stopWasConfirmed = cancelResult === undefined ? true : cancelResult.confirmed;
     const confirmedGeneration =
-      cancelResult === undefined
-        ? postCancelSession?.generation
-        : cancelResult.confirmed
-          ? cancelResult.generation
-          : undefined;
-    if (!confirmedGeneration) {
+      cancelResult === undefined ? postCancelSession?.generation : cancelResult.generation;
+    if (!stopWasConfirmed) {
       if (
         postCancelSession &&
         postCancelSession.sessionId === expectedStopIntent.sessionId &&

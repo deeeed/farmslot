@@ -508,6 +508,7 @@ export async function slotWriteFiles(
       if (priorSent && error instanceof NodeTransportUnavailableError && error.admitted === false) {
         throw new NodeTransportUnavailableError(error.machine, error.reason, error.message, {
           cause: error,
+          writerStopped: true,
         });
       }
       throw error;
@@ -1017,6 +1018,7 @@ export async function slotWriteFileBuffer(
         if (offset > 0 && err instanceof NodeTransportUnavailableError && err.admitted === false) {
           throw new NodeTransportUnavailableError(err.machine, err.reason, err.message, {
             cause: err,
+            writerStopped: true,
           });
         }
         throw err;

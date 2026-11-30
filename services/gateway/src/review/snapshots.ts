@@ -23,8 +23,8 @@ import {
   tmuxFieldFormat,
   tmuxShellSnippet,
 } from '../core/tmux.js';
-import { createNodeLinkCommandId } from '../fleet/node-link.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
+import { writeSnapshotFileThroughNodeLink } from '../fleet/node-link-slot-write.js';
 import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import {
   writeLargeTextFileOnSlot,
@@ -476,7 +476,13 @@ export async function captureCurrentReviewSnapshot(
 
 function isUnconfirmedSnapshotWriteError(err: unknown): boolean {
   if (err instanceof NodeExecUnconfirmedError) return true;
-  if (err instanceof NodeTransportUnavailableError && err.admitted !== false) return true;
+  if (
+    err instanceof NodeTransportUnavailableError &&
+    err.admitted !== false &&
+    err.writerStopped !== true
+  ) {
+    return true;
+  }
   return (
     err instanceof NodeLinkFailure &&
     (err.code === 'OUTCOME_UNKNOWN' ||
@@ -531,70 +537,51 @@ export async function captureReviewSnapshot(
   const usesDurableNodeLink = remoteWrite && usesNodeLink(vars.machine);
   return withSlotSnapshotWriteFenceLock(vars.slotId, async () => {
     await reconcileSnapshotWriteFenceUnlocked(vars.slotId, fenceKey);
-    let statWriteCommandId: string | undefined;
+    let activeNodeLinkCommandId: string | undefined;
     let fenceActive = false;
-    let statFenceActive = false;
-    try {
-      if (
-        remoteWrite &&
-        (captured.diffText !== undefined || captured.interdiffText !== undefined)
-      ) {
-        // Persist a durable write fence BEFORE dispatching remote review.diff or
-        // review-range-diff.txt writes so a gateway crash mid-transfer still blocks reuse/release.
-        await recordSnapshotWriteFence({
-          slotId: vars.slotId,
-          machine: vars.machine,
-          artifactDir,
-          key: fenceKey,
-          transport: 'legacy-unconfirmed',
-          createdAt: new Date().toISOString(),
-          error: 'review diff artifact write in flight',
-        });
+    const nodeLinkFenceContext = {
+      slotId: vars.slotId,
+      artifactDir,
+      key: fenceKey,
+      onCommandId: (commandId: string) => {
+        activeNodeLinkCommandId = commandId;
         fenceActive = true;
+      },
+    };
+    const writeSnapshotArtifact = async (
+      relativePath: string,
+      content: string,
+      large: boolean,
+    ): Promise<void> => {
+      if (usesDurableNodeLink) {
+        await writeSnapshotFileThroughNodeLink(vars, relativePath, content, nodeLinkFenceContext);
+        activeNodeLinkCommandId = undefined;
+        return;
       }
+      if (large) {
+        await writeLargeTextFileOnSlot(vars, relativePath, content);
+      } else {
+        await (remoteWrite
+          ? writeTextFileOnSlot(vars, relativePath, content, { noRetry: true })
+          : writeTextFileOnSlot(vars, relativePath, content));
+      }
+    };
+    try {
       if (captured.diffText !== undefined) {
-        await writeLargeTextFileOnSlot(vars, `${taskDir}/${diffRel}`, captured.diffText);
+        await writeSnapshotArtifact(`${taskDir}/${diffRel}`, captured.diffText, true);
       }
-      if (captured.interdiffText !== undefined)
-        await writeLargeTextFileOnSlot(
-          vars,
+      if (captured.interdiffText !== undefined) {
+        await writeSnapshotArtifact(
           `${taskDir}/${artifactDir}/review-range-diff.txt`,
           captured.interdiffText,
+          true,
         );
-      if (usesDurableNodeLink) {
-        statWriteCommandId = createNodeLinkCommandId();
-        // Persist the write command identity BEFORE invoking node-link so a gateway crash
-        // mid-write still requires receipt closeout before reusing the artifact path or slot.
-        await recordSnapshotWriteFence({
-          slotId: vars.slotId,
-          machine: vars.machine,
-          artifactDir,
-          key: fenceKey,
-          commandId: statWriteCommandId,
-          transport: 'node-link',
-          createdAt: new Date().toISOString(),
-          error: 'review-diff-stat.json write awaiting closeout confirmation',
-        });
-        fenceActive = true;
-        statFenceActive = true;
-      } else if (remoteWrite && !fenceActive) {
-        await recordSnapshotWriteFence({
-          slotId: vars.slotId,
-          machine: vars.machine,
-          artifactDir,
-          key: fenceKey,
-          transport: 'legacy-unconfirmed',
-          createdAt: new Date().toISOString(),
-          error: 'review-diff-stat.json write in flight',
-        });
-        fenceActive = true;
       }
-      await (remoteWrite
-        ? writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2), {
-            noRetry: true,
-            ...(statWriteCommandId ? { commandId: statWriteCommandId } : {}),
-          })
-        : writeTextFileOnSlot(vars, `${taskDir}/${statRel}`, JSON.stringify(snapshot, null, 2)));
+      await writeSnapshotArtifact(
+        `${taskDir}/${statRel}`,
+        JSON.stringify(snapshot, null, 2),
+        false,
+      );
       if (fenceActive) {
         await clearSnapshotWriteFence(vars.slotId, fenceKey);
       }
@@ -608,10 +595,10 @@ export async function captureReviewSnapshot(
         ...(captured.errorCause !== undefined ? { errorCause: captured.errorCause } : {}),
       };
     } catch (err) {
-      // Only an explicit structured non-admission refusal from the node-link pre-command
-      // phase proves no remote writer was dispatched to the artifact paths. Any other
-      // write error (including legacy transport errors after possible retry or unconfirmed
-      // closeout) must not rewrite statRel or allow unsafe replay against the same path.
+      // An explicit structured non-admission refusal from the pre-command phase proves no
+      // remote writer is active on the artifact paths (earlier files already completed
+      // cleanly, and multi-chunk partial writes strip admitted:false and mark writerStopped).
+      // Any other write error must not rewrite statRel or allow unsafe replay.
       const confirmedUnadmittedWrite =
         (err instanceof NodeLinkFailure && err.details?.admitted === false) ||
         (err instanceof NodeTransportUnavailableError &&
@@ -629,8 +616,9 @@ export async function captureReviewSnapshot(
       }
       const errMessage = err instanceof Error ? err.message : String(err);
       if (!isUnconfirmedSnapshotWriteError(err)) {
-        // The remote handler already replied and exited (for example EISDIR or non-zero exit);
-        // clear the in-flight fence so replay or explicit release is not permanently wedged.
+        // The remote handler already replied and exited (for example EISDIR, non-zero exit,
+        // or a chunk refusal with writerStopped: true); clear any in-flight fence so replay
+        // or explicit release is not permanently wedged.
         if (fenceActive) {
           await clearSnapshotWriteFence(vars.slotId, fenceKey);
         }
@@ -639,13 +627,13 @@ export async function captureReviewSnapshot(
           artifactPaths: [],
         };
       }
-      if (statFenceActive && statWriteCommandId) {
+      if (activeNodeLinkCommandId) {
         await recordSnapshotWriteFence({
           slotId: vars.slotId,
           machine: vars.machine,
           artifactDir,
           key: fenceKey,
-          commandId: statWriteCommandId,
+          commandId: activeNodeLinkCommandId,
           transport: 'node-link',
           createdAt: new Date().toISOString(),
           error: errMessage,

@@ -33,6 +33,8 @@ export async function reclaimCancelledSlot(
       getRun(requestingRunId)?.status === 'cancelled'
     )
       return false;
+    const { reconcileSlotSnapshotWriteFences } = await import('../review/snapshot-write-fence.js');
+    await reconcileSlotSnapshotWriteFences(slotId);
     const { defaultCancelCollaborators } = await import('./cancel-transition.js');
     const cleanup = defaultCancelCollaborators({ keepForReplay: false });
     // Persist refusal before making the slot available, so a crash cannot let an

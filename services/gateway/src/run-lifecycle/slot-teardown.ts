@@ -955,6 +955,12 @@ export async function releaseRunSlotOwnership(
       if (!row || !current(row)) throw new Error('Slot ownership changed during ancillary cleanup');
     };
     await assertOwned();
+    if (!keepForReplay) {
+      const { reconcileSlotSnapshotWriteFences } =
+        await import('../review/snapshot-write-fence.js');
+      await reconcileSlotSnapshotWriteFences(run.slotId);
+      await assertOwned();
+    }
     const { terminalAttachmentCleanupForRun } = await import('../methods/terminal-attachment.js');
     await terminalAttachmentCleanupForRun(run, assertOwned);
     const { killSlotScreenSessions } = await import('../runtime/screen-session.js');

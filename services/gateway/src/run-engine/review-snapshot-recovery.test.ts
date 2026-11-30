@@ -2191,4 +2191,186 @@ test('overlapping stop reconciliation, partial handoff source cleanup, and marke
     store.getRun(markClearRun.id)?.agentContexts?.[0]?.nativeSession?.stopUnconfirmedAt,
     undefined,
   );
+
+  // 5. Pre-launch reviewer binding without a generation confirms stop cleanly and clears
+  //    stopUnconfirmedAt, while { generation: undefined } still refuses to clear a newer generation.
+  const preLaunchRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-916',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const preLaunchCtx = {
+    id: 'review:pre-launch-no-gen',
+    role: 'review' as const,
+    label: 'Review',
+    status: 'working' as const,
+    runId: preLaunchRun.id,
+    slotId: 'snapshot-slot',
+    runner: 'codex',
+    reviewLoopNumber: 1,
+    reviewId: 'rev-pre-launch-1',
+    startedAt: handoffAt,
+    nativeSession: {
+      sessionId: 'sess-pre-launch',
+      leaseId: 'lease-pre-launch',
+      commandId: 'cmd-pre-launch',
+      executionNodeId: 'mini',
+      ownerPrincipalId: 'owner-1',
+      launchRequestedAt: handoffAt,
+      stopUnconfirmedAt: handoffAt,
+    },
+  };
+  store.updateRun(preLaunchRun.id, {
+    status: 'review-failed',
+    slotId: 'snapshot-slot',
+    taskFile,
+    agentContexts: [preLaunchCtx],
+  });
+  const { reconcileUnconfirmedReviewStops } =
+    await import('../review/reconcile-unconfirmed-stops.js');
+  const preLaunchReconciled = await reconcileUnconfirmedReviewStops(preLaunchRun.id);
+  assert.deepEqual(preLaunchReconciled, [preLaunchCtx.id]);
+  assert.equal(
+    store.getRun(preLaunchRun.id)?.agentContexts?.[0]?.nativeSession?.stopUnconfirmedAt,
+    undefined,
+    'confirmed stop of a pre-launch binding without generation must clear stopUnconfirmedAt',
+  );
+  // Now simulate a newer generation having replaced the pre-launch binding and verify
+  // an explicit `{ generation: undefined }` intent does not clear the newer generation.
+  store.updateRun(preLaunchRun.id, {
+    agentContexts: [
+      {
+        ...preLaunchCtx,
+        nativeSession: {
+          ...preLaunchCtx.nativeSession,
+          generation: 'gen-newer',
+          stopUnconfirmedAt: handoffAt,
+        },
+      },
+    ],
+  });
+  const mismatchedClear = await clearNativeWorkerStopUnconfirmed(preLaunchRun.id, preLaunchCtx, {
+    expectedIntent: {
+      sessionId: 'sess-pre-launch',
+      leaseId: 'lease-pre-launch',
+      generation: undefined,
+      stopUnconfirmedAt: handoffAt,
+    },
+  });
+  assert.equal(mismatchedClear, false);
+  assert.equal(
+    store.getRun(preLaunchRun.id)?.agentContexts?.[0]?.nativeSession?.stopUnconfirmedAt,
+    handoffAt,
+    'explicit undefined generation intent must not clear a newer generation marker',
+  );
+
+  // 6. reclaimCancelledSlot must refuse while a snapshot write fence exists on the slot
+  //    WITHOUT persisting slotReclaimed, and succeed once the fence clears.
+  const { reclaimCancelledSlot } = await import('../run-lifecycle/cancelled-slot-reclaim.js');
+  const {
+    recordSnapshotWriteFence,
+    clearSnapshotWriteFence,
+    snapshotWriteFenceKey,
+    reconcileSlotSnapshotWriteFences,
+  } = await import('../review/snapshot-write-fence.js');
+  const cancelledHolder = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-917',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  const successorRun = store.createRun(
+    {
+      project: 'proj',
+      ticketOrPr: 'PROJ-918',
+      flowType: 'dev',
+      mode: 'autonomous',
+      transport: 'native',
+    },
+    { deferBackgroundPersist: true, nativeOwnerPrincipalId: 'owner-1' },
+  );
+  store.updateRun(cancelledHolder.id, {
+    status: 'cancelled',
+    slotId,
+    taskFile,
+  });
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'cancelled',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: cancelledHolder.id,
+  });
+  const reclaimFenceKey = snapshotWriteFenceKey(root, 'task', 'artifacts/pipeline-review-loop-99');
+  await recordSnapshotWriteFence({
+    slotId,
+    machine: 'mini',
+    artifactDir: 'artifacts/pipeline-review-loop-99',
+    key: reclaimFenceKey,
+    transport: 'legacy-unconfirmed',
+    createdAt: new Date().toISOString(),
+    error: 'snapshot write still in flight',
+  });
+  try {
+    await assert.rejects(
+      reclaimCancelledSlot(slotId, successorRun.id),
+      (err: unknown) => err instanceof NodeExecUnconfirmedError,
+      'reclaimCancelledSlot must block while a snapshot write fence is active',
+    );
+    assert.equal(
+      store.getRun(cancelledHolder.id)?.slotReclaimed,
+      undefined,
+      'blocked reclaimCancelledSlot must not persist slotReclaimed',
+    );
+  } finally {
+    await clearSnapshotWriteFence(slotId, reclaimFenceKey);
+  }
+  await reconcileSlotSnapshotWriteFences(slotId);
+
+  // 7. A chunked slotWriteFiles refusal after an earlier chunk succeeded sets writerStopped: true
+  //    (without admitted: false) so callers treat it as failed without leaving a permanent fence.
+  const { slotWriteFiles } = await import('../core/slot-io.js');
+  const partialMachine = 'partial-chunk-machine';
+  let chunkCalls = 0;
+  const halfChunk = Buffer.alloc(450 * 1024, 'a').toString('base64');
+  await assert.rejects(
+    slotWriteFiles(
+      {
+        host: 'remote-host',
+        machine: partialMachine,
+        sshTarget: '',
+        nodeRequest: async (method: string) => {
+          if (method === 'fs.writeFiles') {
+            chunkCalls += 1;
+            if (chunkCalls === 1) return { written: 1 };
+            throw new NodeTransportUnavailableError(
+              partialMachine,
+              'disconnected',
+              'node disconnected before second batch',
+              { admitted: false },
+            );
+          }
+          return { exitCode: 0, stdout: '', stderr: '' };
+        },
+      },
+      root,
+      [
+        { path: 'a.txt', content: halfChunk },
+        { path: 'b.txt', content: halfChunk },
+      ],
+    ),
+    (err: unknown) =>
+      err instanceof NodeTransportUnavailableError &&
+      err.admitted === undefined &&
+      err.writerStopped === true,
+    'second-batch pre-dispatch refusal must strip admitted:false and mark writerStopped:true',
+  );
 });

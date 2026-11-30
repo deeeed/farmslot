@@ -2749,3 +2749,129 @@ test('pre-dispatch socket close after authorize preserves admitted: false and no
     fenceMock.mock.restore();
   }
 });
+
+test('writeSnapshotFileThroughNodeLink persists durable node-link fences for small and chunked writes and marks partial chunk refusal writerStopped', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-snapshot-write-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  const previousRoot = process.env.FARMSLOT_ROOT;
+  process.env.FARMSLOT_HOME = root;
+  process.env.FARMSLOT_ROOT = root;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    if (previousRoot === undefined) delete process.env.FARMSLOT_ROOT;
+    else process.env.FARMSLOT_ROOT = previousRoot;
+    await rm(root, { recursive: true, force: true });
+  });
+  const machine = 'node-link-snapshot-writer';
+  const writerNode = await linkedNode(t, root, machine);
+  const { writeSnapshotFileThroughNodeLink } = await import('./node-link-slot-write.js');
+  const { clearSnapshotWriteFence, reconcileSlotSnapshotWriteFences, snapshotWriteFenceKey } =
+    await import('../review/snapshot-write-fence.js');
+  const { NODE_LINK_LIMITS } = await import('@farmslot/protocol');
+  const { NodeTransportUnavailableError } = await import('./node-rpc.js');
+
+  const vars = {
+    slotId: 'slot-nl-snap',
+    host: 'remote-host',
+    machine,
+    remoteRepo: root,
+  } as unknown as Parameters<typeof writeSnapshotFileThroughNodeLink>[0];
+  const fenceKey = snapshotWriteFenceKey(root, 'task', 'artifacts/pipeline-review-loop-1');
+  const seenCommandIds: string[] = [];
+
+  // 1. Small write uses file.write-files and pre-records a durable node-link commandId.
+  await writeSnapshotFileThroughNodeLink(
+    vars,
+    'task/artifacts/pipeline-review-loop-1/review-diff-stat.json',
+    '{"ok":true}\n',
+    {
+      slotId: 'slot-nl-snap',
+      artifactDir: 'artifacts/pipeline-review-loop-1',
+      key: fenceKey,
+      onCommandId: (id) => seenCommandIds.push(id),
+    },
+  );
+  assert.equal(seenCommandIds.length, 1);
+  assert.equal(
+    await readFile(
+      path.join(root, 'task/artifacts/pipeline-review-loop-1/review-diff-stat.json'),
+      'utf8',
+    ),
+    '{"ok":true}\n',
+  );
+  // Because the fence is a durable node-link commandId that already completed on the node,
+  // reconciling recovers cleanly even if the gateway crashed right before clearSnapshotWriteFence.
+  await reconcileSlotSnapshotWriteFences('slot-nl-snap');
+
+  // 2. Large diff (> chunkBytes) uses file.mkdir + file.write-range chunks with durable fences.
+  const largeDiff = 'x'.repeat(NODE_LINK_LIMITS.chunkBytes + 2048);
+  const chunkCmdIds: string[] = [];
+  await writeSnapshotFileThroughNodeLink(
+    vars,
+    'task/artifacts/pipeline-review-loop-1/review.diff',
+    largeDiff,
+    {
+      slotId: 'slot-nl-snap',
+      artifactDir: 'artifacts/pipeline-review-loop-1',
+      key: fenceKey,
+      onCommandId: (id) => chunkCmdIds.push(id),
+    },
+  );
+  assert.ok(
+    chunkCmdIds.length >= 3,
+    'large diff should record durable commandIds for mkdir and chunks',
+  );
+  assert.equal(
+    (await readFile(path.join(root, 'task/artifacts/pipeline-review-loop-1/review.diff'), 'utf8'))
+      .length,
+    largeDiff.length,
+  );
+  await clearSnapshotWriteFence('slot-nl-snap', fenceKey);
+
+  // 3. If a second chunk fails pre-admission after an earlier chunk mutated, writerStopped is set
+  //    and admitted:false is stripped.
+  const writerOrigin = writerNode.agent.handle.bind(writerNode.agent);
+  let rangeAuthorizeCalls = 0;
+  const writerMock = t.mock.method(
+    writerNode.agent,
+    'handle',
+    async (method: string, value: unknown) => {
+      if (
+        method === 'node.link.authorize' &&
+        Array.isArray((value as { operations?: unknown[] })?.operations) &&
+        (value as { operations?: string[] }).operations?.includes('file.write-range')
+      ) {
+        rangeAuthorizeCalls += 1;
+        if (rangeAuthorizeCalls === 2) {
+          const err = new Error('Node is shutting down') as NodeJS.ErrnoException;
+          err.code = 'NODE_SHUTTING_DOWN';
+          throw err;
+        }
+      }
+      return writerOrigin(method, value);
+    },
+  );
+  try {
+    await assert.rejects(
+      writeSnapshotFileThroughNodeLink(
+        vars,
+        'task/artifacts/pipeline-review-loop-1/partial.diff',
+        largeDiff,
+        {
+          slotId: 'slot-nl-snap',
+          artifactDir: 'artifacts/pipeline-review-loop-1',
+          key: fenceKey,
+        },
+      ),
+      (err: unknown) =>
+        err instanceof NodeTransportUnavailableError &&
+        err.admitted === undefined &&
+        err.writerStopped === true,
+      'later-chunk pre-dispatch refusal must set writerStopped:true and strip admitted:false',
+    );
+  } finally {
+    writerMock.mock.restore();
+    await clearSnapshotWriteFence('slot-nl-snap', fenceKey);
+  }
+});

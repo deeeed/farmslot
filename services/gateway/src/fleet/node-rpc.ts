@@ -155,12 +155,15 @@ export type NodeTransportUnavailableReason =
 export interface NodeTransportUnavailableOptions extends ErrorOptions {
   /** Set to false only when the transport proves no command was dispatched to the node. */
   admitted?: false;
+  /** Set to true when earlier chunks settled and the failing chunk was definitively refused before dispatch. */
+  writerStopped?: true;
 }
 
 /** Transport evidence only; arbitrary remote command errors never instantiate this error. */
 export class NodeTransportUnavailableError extends Error {
   readonly code = 'NODE_TRANSPORT_UNAVAILABLE';
   readonly admitted?: false;
+  readonly writerStopped?: true;
   constructor(
     readonly machine: string,
     readonly reason: NodeTransportUnavailableReason,
@@ -170,6 +173,7 @@ export class NodeTransportUnavailableError extends Error {
     super(message, options);
     this.name = 'NodeTransportUnavailableError';
     if (options?.admitted === false) this.admitted = false;
+    if (options?.writerStopped === true) this.writerStopped = true;
   }
 }
 

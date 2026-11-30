@@ -2229,14 +2229,11 @@ async function replayRunStep(
         const postCancelSession = getRun(params.runId)?.agentContexts?.find(
           (entry) => entry.id === reviewCtx.id,
         )?.nativeSession;
+        const stopWasConfirmed = cancelResult === undefined ? true : cancelResult.confirmed;
         const confirmedGeneration =
-          cancelResult === undefined
-            ? postCancelSession?.generation
-            : cancelResult.confirmed
-              ? cancelResult.generation
-              : undefined;
+          cancelResult === undefined ? postCancelSession?.generation : cancelResult.generation;
         if (expectedStopIntent) {
-          if (!confirmedGeneration) {
+          if (!stopWasConfirmed) {
             if (
               postCancelSession &&
               postCancelSession.sessionId === expectedStopIntent.sessionId &&
@@ -2272,7 +2269,7 @@ async function replayRunStep(
             'reviewer process stop confirmed on replay',
           );
         }
-        if (expectedStopIntent && confirmedGeneration) {
+        if (expectedStopIntent && stopWasConfirmed) {
           await clearNativeWorkerStopUnconfirmed(params.runId, reviewCtx, {
             expectedIntent: {
               sessionId: expectedStopIntent.sessionId,
