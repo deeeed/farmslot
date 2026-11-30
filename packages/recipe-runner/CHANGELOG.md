@@ -6,6 +6,10 @@ All notable changes to `@farmslot/recipe-runner` (published as `@farmslot/recipe
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.52.8 - 2026-11-30
+
+- Recipe parameters accept "3" or 3 interchangeably, through `@farmslot/protocol` 0.92.6.
+
 ## 0.52.7 - 2026-11-29
 
 - Record the target checkout at the start of each run as `sourceCommit`, `sourceDirty` (tracked changes) and `sourceRoot` (the project root, relative to the attempt) in `recipe-invocation.json` and `summary.json`, with at most one Git process per run. Non-Git targets keep the previous shape.

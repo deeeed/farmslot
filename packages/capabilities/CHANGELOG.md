@@ -6,6 +6,10 @@ All notable changes to `@farmslot/capabilities` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.7.12 - 2026-11-30
+
+- Ship compiled `dist/` output (`build` script, `main`/`exports` point at `dist/`), so the compiled gateway and node load it with plain `node`.
+
 ## 0.7.11 - 2026-11-25
 
 - Republished in the 25 Nov cohort release with the other @farmslot packages, so an install resolves one copy of each.

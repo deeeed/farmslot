@@ -1,1 +1,0 @@
-- Fail fast on remote node WebSocket disconnect during `executeResourceControl`, watch control, and sidecar writes (`requireSameConnection: true`) so a remote node restart releases `withSlotResourceShutdown` immediately instead of hanging until `bootTimeoutMs`.

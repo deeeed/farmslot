@@ -1,11 +1,7 @@
 {
-  "version": "0.36.13",
-  "date": "2026-11-28",
+  "version": "0.36.14",
+  "date": "2026-11-30",
   "items": [
-    "Antigravity (`antigravity` / `agy`) to Command Center runner pickers and node model catalogs, auto-selecting Conversation transport and disabling Terminal transport for native-only runners",
-    "Stream retained run recordings and support seeking with short-lived playback URLs",
-    "Distinguish runner configuration refreshes from blocked settings in the native account picker and show the gateway’s reason",
-    "Keep the native message composer available after an approval mode change is confirmed, even while chat history catches up",
-    "Preparing a slot for a run from the load-run modal, the prepare popover, run detail or slot history sends the run's flow type and domain, so that prepare follows the run's context"
+    "The pool config page shows each slot's fixture overrides with an Override badge and edits `fixture_overrides` and `vars` in place"
   ]
 }

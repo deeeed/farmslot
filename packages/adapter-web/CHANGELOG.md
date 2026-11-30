@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-web` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.19.37 - 2026-11-30
+
+- Without a named account, the web-dapp launch keeps the browser's current account, else the fixture's first one, instead of assuming `dev1`.
+
 ## 0.19.36 - 2026-11-26
 
 - Recover Web DApp launches when the saved browser has lost its app tab or shows an error page, using the existing profile and network protections.
