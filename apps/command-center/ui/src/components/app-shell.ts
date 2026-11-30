@@ -257,6 +257,9 @@ export class FarmApp extends LitElement {
   get gatewayUrl(): string {
     return gateway.gatewayUrl;
   }
+  get personSessionId(): string | null {
+    return gateway.personSession?.id ?? null;
+  }
   @state() private hydrated = false;
   @state() private githubQuota: GitHubRateLimitPayload | null = null;
   @state() private updateStatus: GatewayUpdateStatus | null = null;

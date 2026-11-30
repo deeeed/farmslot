@@ -8,6 +8,8 @@ import {
   assertPasswordSessionCreated,
   assertPasswordSessionIdentity,
   assertPasswordSessionIdentityMatch,
+  containsDecodedSecret,
+  inspectCompanionStorageForPassword,
   readPasswordFixture,
   waitForPasswordSessionSnapshot,
 } from './verify-password-session-proof.mjs';
@@ -254,4 +256,97 @@ test('password-sign-in recipe uses only non-secret fixture reference params and 
   assert.match(probeSource, /expo-secure-store/);
   assert.match(probeSource, /passwordPersisted/);
   assert.match(probeSource, /storageRedactionVerified/);
+  assert.match(probeSource, /containsDecodedSecret/);
+  assert.match(probeSource, /isStrictPersonSessionRecord/);
+});
+
+test('decoded storage inspection catches JSON-escaped quotes/backslashes and unexpected SecureStore keys', () => {
+  const trickyPassword = 'my "quoted" \\ password';
+  const activeProfile = {
+    id: 'p1',
+    name: 'Local',
+    url: 'ws://127.0.0.1:7890/ws',
+    authMode: 'token',
+  };
+  const cleanProfilesJson = JSON.stringify([activeProfile]);
+  const cleanSecretJson = JSON.stringify({
+    format: 'farmslot.profile-login.v1',
+    kind: 'person',
+    gatewayUrl: 'ws://127.0.0.1:7890/ws',
+    auth: {
+      refreshToken: `fsr_${'a'.repeat(32)}_${'r'.repeat(43)}`,
+      session: { id: 'a'.repeat(32), principalId: 'owner' },
+    },
+  });
+
+  // Clean person-session record passes.
+  assert.deepEqual(
+    inspectCompanionStorageForPassword(
+      cleanProfilesJson,
+      cleanSecretJson,
+      activeProfile,
+      trickyPassword,
+    ),
+    { passwordPersisted: false, storageRedactionVerified: true },
+  );
+
+  // Escaped password inside JSON string (would be missed by raw string .includes()) MUST be caught!
+  const escapedInProfiles = JSON.stringify([{ ...activeProfile, leakedNote: trickyPassword }]);
+  assert.equal(
+    escapedInProfiles.includes(trickyPassword),
+    false,
+    'raw JSON escapes quotes/backslashes',
+  );
+  assert.equal(containsDecodedSecret(escapedInProfiles, trickyPassword), true);
+  assert.deepEqual(
+    inspectCompanionStorageForPassword(
+      escapedInProfiles,
+      cleanSecretJson,
+      activeProfile,
+      trickyPassword,
+    ),
+    { passwordPersisted: true, storageRedactionVerified: false },
+  );
+
+  // Escaped password inside SecureStore record MUST be caught.
+  const escapedInSecret = JSON.stringify({
+    format: 'farmslot.profile-login.v1',
+    kind: 'person',
+    gatewayUrl: 'ws://127.0.0.1:7890/ws',
+    auth: {
+      refreshToken: `fsr_${'a'.repeat(32)}_${'r'.repeat(43)}`,
+      session: { id: 'a'.repeat(32), deviceName: trickyPassword },
+    },
+  });
+  assert.equal(escapedInSecret.includes(trickyPassword), false);
+  assert.deepEqual(
+    inspectCompanionStorageForPassword(
+      cleanProfilesJson,
+      escapedInSecret,
+      activeProfile,
+      trickyPassword,
+    ),
+    { passwordPersisted: true, storageRedactionVerified: false },
+  );
+
+  // Unexpected extra key (e.g. `password` or `accessToken`) on SecureStore record fails shape check.
+  const extraKeySecret = JSON.stringify({
+    format: 'farmslot.profile-login.v1',
+    kind: 'person',
+    gatewayUrl: 'ws://127.0.0.1:7890/ws',
+    password: 'other',
+    auth: {
+      refreshToken: `fsr_${'a'.repeat(32)}_${'r'.repeat(43)}`,
+      session: { id: 'a'.repeat(32) },
+    },
+  });
+  assert.deepEqual(
+    inspectCompanionStorageForPassword(
+      cleanProfilesJson,
+      extraKeySecret,
+      activeProfile,
+      trickyPassword,
+    ),
+    { passwordPersisted: false, storageRedactionVerified: false },
+  );
 });

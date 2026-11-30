@@ -5,12 +5,107 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  assertCommandCenterOriginMatches,
+  assertPasswordSignInCompleted,
+  assertPostOnboardingSignInState,
   assertTabGatewayUrlMatches,
   parseLoginArgs,
   resolveLoginCredential,
   resolveLoginGatewayUrl,
   waitAcrossNavigation,
 } from './cdp.mjs';
+
+test('cdp login verifies the Command Center origin before reading or submitting credentials', () => {
+  // Configured UI origin is allowed.
+  assert.doesNotThrow(() =>
+    assertCommandCenterOriginMatches(
+      'http://localhost:5174/#doctor',
+      'http://localhost:5174',
+      'ws://127.0.0.1:7777/ws',
+    ),
+  );
+  // Same-origin gateway-served Command Center is allowed.
+  assert.doesNotThrow(() =>
+    assertCommandCenterOriginMatches(
+      'https://gw.example/#doctor',
+      'http://localhost:5174',
+      'wss://gw.example/ws',
+    ),
+  );
+  // Desktop loopback origin is allowed only when Electron bridge is present.
+  assert.doesNotThrow(() =>
+    assertCommandCenterOriginMatches(
+      'http://127.0.0.1:49152/settings',
+      'http://localhost:5174',
+      'wss://gw.example/ws',
+      { isDesktop: true },
+    ),
+  );
+  // Unrelated web origins, file:// pages, and non-matching localhost ports are refused.
+  assert.throws(
+    () =>
+      assertCommandCenterOriginMatches(
+        'https://evil.example/#doctor',
+        'http://localhost:5174',
+        'wss://gw.example/ws',
+      ),
+    /does not match expected Command Center origin/,
+  );
+  assert.throws(
+    () =>
+      assertCommandCenterOriginMatches(
+        'file:///tmp/fake.html#doctor',
+        'http://localhost:5174',
+        'ws://127.0.0.1:7777/ws',
+      ),
+    /not an allowed Command Center origin/,
+  );
+  assert.throws(
+    () =>
+      assertCommandCenterOriginMatches(
+        'http://127.0.0.1:49152/#doctor',
+        'http://localhost:5174',
+        'wss://gw.example/ws',
+        { isDesktop: false },
+      ),
+    /does not match expected Command Center origin/,
+  );
+});
+
+test('cdp password login refuses onboarding auto-connect without submission and requires a new device session', () => {
+  assert.doesNotThrow(() => assertPostOnboardingSignInState({ status: 'needs_auth' }, 'password'));
+  assert.throws(
+    () => assertPostOnboardingSignInState({ status: 'connected' }, 'password'),
+    /without prompting for password sign-in/,
+  );
+  assert.throws(() => assertPostOnboardingSignInState(null, 'password'), /Timed out/);
+
+  assert.doesNotThrow(() =>
+    assertPasswordSignInCompleted(null, { authenticated: true, sessionId: 'a'.repeat(32) }),
+  );
+  assert.doesNotThrow(() =>
+    assertPasswordSignInCompleted('a'.repeat(32), {
+      authenticated: true,
+      sessionId: 'b'.repeat(32),
+    }),
+  );
+  assert.throws(
+    () => assertPasswordSignInCompleted(null, { authenticated: false, sessionId: null }),
+    /did not reach an authenticated connection/,
+  );
+  assert.throws(
+    () => assertPasswordSignInCompleted(null, { authenticated: true, sessionId: null }),
+    /did not produce an active device session/,
+  );
+  assert.throws(
+    () =>
+      assertPasswordSignInCompleted('a'.repeat(32), {
+        authenticated: true,
+        sessionId: 'a'.repeat(32),
+      }),
+    /did not create a new device session/,
+  );
+});
 
 test('cdp login verifies the pinned tab gateway URL including routing queries before entering any credential', () => {
   assert.doesNotThrow(() =>

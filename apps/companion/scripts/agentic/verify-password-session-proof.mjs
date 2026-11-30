@@ -13,6 +13,83 @@ function normalizeLoopbackUrl(value) {
   return `${parsed.protocol}//${parsed.host}${path}`;
 }
 
+export function containsDecodedSecret(value, secret, depth = 0) {
+  if (!secret || depth > 4 || value === null || value === undefined) return false;
+  if (typeof value === 'string') {
+    if (value.includes(secret)) return true;
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
+      (trimmed.startsWith('"') && trimmed.endsWith('"'))
+    ) {
+      try {
+        return containsDecodedSecret(JSON.parse(trimmed), secret, depth + 1);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => containsDecodedSecret(entry, secret, depth + 1));
+  }
+  if (typeof value === 'object') {
+    return Object.entries(value).some(
+      ([key, entry]) => key.includes(secret) || containsDecodedSecret(entry, secret, depth + 1),
+    );
+  }
+  return false;
+}
+
+export function inspectCompanionStorageForPassword(
+  rawProfiles,
+  rawSecretRecord,
+  activeProfile,
+  expectedPassword,
+) {
+  let parsedSecret = null;
+  if (typeof rawSecretRecord === 'string') {
+    try {
+      parsedSecret = JSON.parse(rawSecretRecord);
+    } catch {
+      parsedSecret = null;
+    }
+  }
+  const passwordPersisted =
+    containsDecodedSecret(rawProfiles, expectedPassword) ||
+    containsDecodedSecret(rawSecretRecord, expectedPassword);
+  const allowedTopKeys = new Set(['format', 'kind', 'gatewayUrl', 'auth']);
+  const allowedAuthKeys = new Set(['refreshToken', 'session']);
+  const secureStoreIsPersonSessionOnly = Boolean(
+    parsedSecret &&
+    typeof parsedSecret === 'object' &&
+    !Array.isArray(parsedSecret) &&
+    Object.keys(parsedSecret).every((key) => allowedTopKeys.has(key)) &&
+    parsedSecret.format === 'farmslot.profile-login.v1' &&
+    parsedSecret.kind === 'person' &&
+    typeof parsedSecret.gatewayUrl === 'string' &&
+    parsedSecret.auth &&
+    typeof parsedSecret.auth === 'object' &&
+    !Array.isArray(parsedSecret.auth) &&
+    Object.keys(parsedSecret.auth).every((key) => allowedAuthKeys.has(key)) &&
+    typeof parsedSecret.auth.refreshToken === 'string' &&
+    Boolean(parsedSecret.auth.session && typeof parsedSecret.auth.session === 'object'),
+  );
+  const profileHasNoPasswordSecret = Boolean(
+    activeProfile && activeProfile.authMode !== 'password' && !activeProfile.presetSecret,
+  );
+  const storageRedactionVerified = Boolean(
+    expectedPassword &&
+    !passwordPersisted &&
+    typeof rawProfiles === 'string' &&
+    typeof rawSecretRecord === 'string' &&
+    secureStoreIsPersonSessionOnly &&
+    profileHasNoPasswordSecret,
+  );
+  return { passwordPersisted, storageRedactionVerified };
+}
+
 export function readPasswordFixture(fixturePath) {
   const raw = readFileSync(resolve(fixturePath), 'utf8');
   const trimmed = raw.trim();

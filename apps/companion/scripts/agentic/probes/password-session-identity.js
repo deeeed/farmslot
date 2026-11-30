@@ -21,8 +21,61 @@ if (!activeOnGateway) {
   throw new Error(`Device session ${connection.personSession.id} is not active on the gateway`);
 }
 
-// Read-only persistence check: verify neither saved profile metadata nor the SecureStore login
-// record persists the raw fixture password or password auth mode. Never emit raw secrets.
+function containsDecodedSecret(value, secret, depth = 0) {
+  if (!secret || depth > 4 || value === null || value === undefined) return false;
+  if (typeof value === 'string') {
+    if (value.includes(secret)) return true;
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
+      (trimmed.startsWith('"') && trimmed.endsWith('"'))
+    ) {
+      try {
+        return containsDecodedSecret(JSON.parse(trimmed), secret, depth + 1);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => containsDecodedSecret(entry, secret, depth + 1));
+  }
+  if (typeof value === 'object') {
+    return Object.entries(value).some(
+      ([key, entry]) => key.includes(secret) || containsDecodedSecret(entry, secret, depth + 1),
+    );
+  }
+  return false;
+}
+
+function isStrictPersonSessionRecord(parsedSecret) {
+  if (!parsedSecret || typeof parsedSecret !== 'object' || Array.isArray(parsedSecret)) {
+    return false;
+  }
+  const allowedTopKeys = new Set(['format', 'kind', 'gatewayUrl', 'auth']);
+  if (Object.keys(parsedSecret).some((key) => !allowedTopKeys.has(key))) return false;
+  if (
+    parsedSecret.format !== 'farmslot.profile-login.v1' ||
+    parsedSecret.kind !== 'person' ||
+    typeof parsedSecret.gatewayUrl !== 'string' ||
+    !parsedSecret.auth ||
+    typeof parsedSecret.auth !== 'object' ||
+    Array.isArray(parsedSecret.auth)
+  ) {
+    return false;
+  }
+  const allowedAuthKeys = new Set(['refreshToken', 'session']);
+  if (Object.keys(parsedSecret.auth).some((key) => !allowedAuthKeys.has(key))) return false;
+  return (
+    typeof parsedSecret.auth.refreshToken === 'string' &&
+    Boolean(parsedSecret.auth.session && typeof parsedSecret.auth.session === 'object')
+  );
+}
+
+// Read-only persistence check: decode stored JSON values so escaped quotes/backslashes cannot
+// hide the raw password, and verify strict person-session-only shape. Never emit raw secrets.
 const asyncStorageModule = modules.find(
   (m) =>
     m.verboseName?.includes('async-storage') &&
@@ -57,22 +110,10 @@ if (typeof rawSecretRecord === 'string') {
   }
 }
 
-const rawPasswordInProfiles = Boolean(
-  expectedPassword && typeof rawProfiles === 'string' && rawProfiles.includes(expectedPassword),
-);
-const rawPasswordInSecureStore = Boolean(
-  expectedPassword &&
-  typeof rawSecretRecord === 'string' &&
-  rawSecretRecord.includes(expectedPassword),
-);
+const rawPasswordInProfiles = containsDecodedSecret(rawProfiles, expectedPassword);
+const rawPasswordInSecureStore = containsDecodedSecret(rawSecretRecord, expectedPassword);
 const passwordPersisted = rawPasswordInProfiles || rawPasswordInSecureStore;
-const secureStoreIsPersonSessionOnly = Boolean(
-  parsedSecret &&
-  typeof parsedSecret === 'object' &&
-  parsedSecret.format === 'farmslot.profile-login.v1' &&
-  parsedSecret.kind === 'person' &&
-  !('password' in parsedSecret),
-);
+const secureStoreIsPersonSessionOnly = isStrictPersonSessionRecord(parsedSecret);
 const profileHasNoPasswordSecret = Boolean(
   activeProfile && activeProfile.authMode !== 'password' && !activeProfile.presetSecret,
 );

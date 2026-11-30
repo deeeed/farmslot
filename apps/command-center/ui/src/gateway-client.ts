@@ -418,10 +418,11 @@ export class GatewayClient {
 
   private createPersonClient(): PersonSessionClient {
     const boundUrl = this.url;
+    const storage = this.personStorage;
     return new PersonSessionClient({
-      storage: this.personStorage,
+      storage,
       request: (method, params) => {
-        if (this.url !== boundUrl) {
+        if (this.url !== boundUrl || storage !== this.personStorage) {
           return Promise.reject(
             new GatewayRequestError(
               'Gateway endpoint changed during device session request.',
@@ -434,18 +435,18 @@ export class GatewayClient {
       onAccess: async (grant) => {
         const socket = this.ws;
         const targetUrl = this.url;
-        const uncommitted = this.personStorage.hasPending();
+        const uncommitted = storage.hasPending();
         let verifiedOnSocket = false;
         let committed = false;
         try {
-          if (targetUrl !== boundUrl) {
+          if (targetUrl !== boundUrl || storage !== this.personStorage) {
             throw new Error('Gateway endpoint changed during sign-in.');
           }
           const result = await this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
             clientKind: 'ui',
             token: grant.accessToken,
           });
-          if (!socket || socket !== this.ws || this.disposed)
+          if (!socket || socket !== this.ws || storage !== this.personStorage || this.disposed)
             throw new Error('Gateway connection changed during sign-in.');
           if (
             result.principal?.subjectKind !== 'person' ||
@@ -456,7 +457,7 @@ export class GatewayClient {
               'AUTH_FAILED',
             );
           verifiedOnSocket = true;
-          await this.personStorage.commit();
+          await storage.commit();
           committed = true;
           // Bind reconnects to the verified endpoint that issued this device session so
           // candidate rotation can never send its refresh token to an unverified URL.
@@ -466,7 +467,7 @@ export class GatewayClient {
             this.url = targetUrl;
             this.persistConnection();
           }
-          if (socket !== this.ws || this.disposed)
+          if (socket !== this.ws || storage !== this.personStorage || this.disposed)
             throw new PersonSessionCommittedError('Gateway connection changed during sign-in.');
           replaceStoredGatewayAuthForHttp({});
           this.auth = { token: grant.accessToken };
@@ -474,7 +475,7 @@ export class GatewayClient {
           syncBrowserHttpAuthCookie({}, this.url);
           this.acceptAuthentication(result);
         } catch (error) {
-          this.personStorage.discardPending();
+          storage.discardPending();
           if (uncommitted && !committed && !this.disposed) {
             try {
               if (
@@ -675,7 +676,8 @@ export class GatewayClient {
 
   async setAuthCredentials(auth: GatewayAuthCredentials, rememberMe?: boolean): Promise<void> {
     await this.person.restore();
-    if (this.person.session) throw new Error('Sign out this device before switching accounts.');
+    if (this.person.session && (await this.personStorage.load()) !== null)
+      throw new Error('Sign out this device before switching accounts.');
     await saveDesktopCredentials(auth, rememberMe, true);
     await this.person.dispose();
     retireLegacyMultiUrlPersonSession(this.urls);
@@ -910,11 +912,12 @@ export class GatewayClient {
   }
 
   private async runStagedExchange<T>(operation: () => Promise<T>): Promise<T> {
-    this.personStorage.beginValidation();
+    const storage = this.personStorage;
+    storage.beginValidation();
     try {
       return await operation();
     } catch (error) {
-      this.personStorage.discardPending();
+      storage.discardPending();
       throw error;
     }
   }

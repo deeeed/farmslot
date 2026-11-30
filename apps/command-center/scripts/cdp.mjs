@@ -764,20 +764,124 @@ export function assertTabGatewayUrlMatches(actualGatewayUrl, expectedGatewayUrl)
   }
 }
 
-async function verifyPinnedTabGatewayUrl(tabTarget, expectedGatewayUrl) {
-  const targetGatewayUrl = await evalInTab(
+export function assertCommandCenterOriginMatches(
+  tabUrl,
+  expectedUiUrl,
+  expectedGatewayUrl,
+  options = {},
+) {
+  if (!tabUrl || typeof tabUrl !== 'string') {
+    throw new Error('Pinned tab has no verifiable origin URL.');
+  }
+  let actual;
+  try {
+    actual = new URL(tabUrl);
+  } catch {
+    throw new Error(`Pinned tab URL (${tabUrl}) is not a valid Command Center origin.`);
+  }
+  if (actual.protocol !== 'http:' && actual.protocol !== 'https:') {
+    throw new Error(
+      `Pinned tab origin (${actual.origin}) is not an allowed Command Center origin.`,
+    );
+  }
+  const allowedOrigins = new Set();
+  if (expectedUiUrl) {
+    try {
+      allowedOrigins.add(new URL(expectedUiUrl).origin);
+    } catch {
+      /* ignore malformed UI URL */
+    }
+  }
+  if (expectedGatewayUrl) {
+    try {
+      const gw = new URL(expectedGatewayUrl);
+      const httpProtocol =
+        gw.protocol === 'wss:' ? 'https:' : gw.protocol === 'ws:' ? 'http:' : null;
+      if (httpProtocol) allowedOrigins.add(`${httpProtocol}//${gw.host}`);
+    } catch {
+      /* ignore malformed gateway URL */
+    }
+  }
+  const isDesktopLoopback =
+    options.isDesktop === true &&
+    actual.protocol === 'http:' &&
+    (actual.hostname === '127.0.0.1' || actual.hostname === 'localhost');
+  if (!allowedOrigins.has(actual.origin) && !isDesktopLoopback) {
+    const allowedList = [...allowedOrigins].join(', ') || 'none';
+    throw new Error(
+      `Pinned tab origin (${actual.origin}) does not match expected Command Center origin (${allowedList}).`,
+    );
+  }
+}
+
+export function assertPostOnboardingSignInState(postOnboarding, mode) {
+  if (!postOnboarding) {
+    throw new Error('Timed out waiting for reloaded Command Center sign-in form after onboarding');
+  }
+  if (postOnboarding.status !== 'needs_auth') {
+    throw new Error(
+      `Onboarding reloaded directly into '${postOnboarding.status}' without prompting for ${mode} sign-in; refusing to report authentication without submitting credentials.`,
+    );
+  }
+}
+
+export function assertPasswordSignInCompleted(beforeSessionId, afterState) {
+  if (!afterState || afterState.authenticated !== true) {
+    throw new Error('Password sign-in did not reach an authenticated connection.');
+  }
+  if (typeof afterState.sessionId !== 'string' || !afterState.sessionId) {
+    throw new Error('Password sign-in did not produce an active device session.');
+  }
+  if (beforeSessionId && afterState.sessionId === beforeSessionId) {
+    throw new Error(
+      `Password sign-in did not create a new device session (still ${beforeSessionId}).`,
+    );
+  }
+}
+
+async function verifyPinnedTabGatewayUrl(tabTarget, expectedGatewayUrl, expectedForm = 'browser') {
+  const tab = await findTab(tabTarget);
+  if (!tab?.url) {
+    throw new Error(`Pinned CDP tab ${tabTarget} is no longer available.`);
+  }
+  const info = await evalInTab(
     tabTarget,
     `const inputUrl = document.querySelector('#gateway-url')?.value?.trim();
-     if (inputUrl) return inputUrl;
+     let desktopUrl = '';
      if (window.farmslotDesktop?.loadConnection) {
        const connection = await window.farmslotDesktop.loadConnection();
-       if (connection?.url) return connection.url;
+       if (connection?.url) desktopUrl = connection.url;
      }
-     const appUrl = document.querySelector('farm-app')?.gatewayUrl;
-     if (typeof appUrl === 'string' && appUrl.trim()) return appUrl.trim();
-     return localStorage.getItem('farmslot.gateway.url') ?? '';`,
+     const app = document.querySelector('farm-app');
+     const appUrl = typeof app?.gatewayUrl === 'string' ? app.gatewayUrl.trim() : '';
+     const storedUrl = localStorage.getItem('farmslot.gateway.url') ?? '';
+     return {
+       pageOrigin: location.origin,
+       isDesktop: Boolean(window.farmslotDesktop),
+       hasFarmApp: Boolean(app),
+       hasConnectionForm: Boolean(document.querySelector('#connection-form')),
+       sessionId: typeof app?.personSessionId === 'string' ? app.personSessionId : null,
+       gatewayUrl: inputUrl || desktopUrl || appUrl || storedUrl,
+     };`,
   );
-  assertTabGatewayUrlMatches(targetGatewayUrl, expectedGatewayUrl);
+  assertCommandCenterOriginMatches(tab.url, UI_URL, expectedGatewayUrl, {
+    isDesktop: info?.isDesktop === true,
+  });
+  const tabOrigin = new URL(tab.url).origin;
+  if (!info || info.pageOrigin !== tabOrigin) {
+    throw new Error(
+      `Pinned tab page origin (${info?.pageOrigin ?? 'unknown'}) changed from target origin (${tabOrigin}).`,
+    );
+  }
+  if (expectedForm === 'desktop') {
+    if (!info.hasConnectionForm || !info.isDesktop) {
+      throw new Error('Pinned tab is not the Farmslot Desktop connection settings view.');
+    }
+  } else if (!info.hasFarmApp) {
+    throw new Error('Pinned tab does not host the Command Center <farm-app> root.');
+  }
+  assertTabGatewayUrlMatches(info.gatewayUrl, expectedGatewayUrl);
+  return info;
 }
 
 async function submitUnifiedSignInForm(tabTarget, secret, username) {
@@ -812,17 +916,26 @@ async function loginInTab(hash, username, credential) {
   const initialTab = await findTab(hash);
   if (!initialTab) die(`no tab matching "${hash}" on :${CDP_PORT}`, 2);
   const tabTarget = `@${initialTab.id}`;
-  const form = await evalInTab(
+  const formInfo = await evalInTab(
     tabTarget,
     `const deadline=Date.now()+5000;
      while(!document.querySelector('.auth-card,#connection-form,.onboarding-connect') && Date.now()<deadline)
        await new Promise(resolve=>setTimeout(resolve,50));
-     if(document.querySelector('.onboarding-connect')) return 'onboarding';
-     return document.querySelector('#connection-form') ? 'desktop' : 'browser';`,
+     const form = document.querySelector('.onboarding-connect')
+       ? 'onboarding'
+       : document.querySelector('#connection-form')
+         ? 'desktop'
+         : 'browser';
+     return { form, isDesktop: Boolean(window.farmslotDesktop) };`,
   );
+  assertCommandCenterOriginMatches(initialTab.url, UI_URL, GATEWAY_URL, {
+    isDesktop: formInfo?.isDesktop === true,
+  });
+  const form = formInfo?.form ?? 'browser';
+  let beforeSessionId = null;
   if (form === 'onboarding') {
     // Enter only the gateway URL during onboarding so no credential ever appears in a URL
-    // fragment; then stay pinned to the same CDP target across reload, verify its gateway URL, and sign in.
+    // fragment; then stay pinned to the same CDP target across reload, verify its origin + gateway URL, and sign in.
     await inputInTab(tabTarget, '.onboarding-connect input', GATEWAY_URL);
     await clickInTab(tabTarget, '.onboarding-connect button[type=submit]');
     const postOnboarding = await waitAcrossNavigation(async () => {
@@ -835,15 +948,12 @@ async function loginInTab(hash, username, credential) {
       );
       return state ?? false;
     });
-    if (!postOnboarding) {
-      die('Timed out waiting for reloaded Command Center sign-in form after onboarding', 2);
-    }
-    if (postOnboarding.status === 'needs_auth') {
-      await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL);
-      await submitUnifiedSignInForm(tabTarget, secret, username);
-    }
+    assertPostOnboardingSignInState(postOnboarding, mode);
+    const verified = await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL, 'browser');
+    beforeSessionId = verified.sessionId;
+    await submitUnifiedSignInForm(tabTarget, secret, username);
   } else if (form === 'desktop') {
-    await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL);
+    await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL, 'desktop');
     if (mode === 'password') {
       await inputInTab(tabTarget, '#auth-mode', 'none', true);
       await clickInTab(tabTarget, '#connection-form button[type=submit]');
@@ -858,7 +968,8 @@ async function loginInTab(hash, username, credential) {
       if (!desktopSignInReady) {
         die('Timed out waiting for Command Center sign-in form after desktop handoff', 2);
       }
-      await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL);
+      const verified = await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL, 'browser');
+      beforeSessionId = verified.sessionId;
       await submitUnifiedSignInForm(tabTarget, secret, username);
     } else {
       await inputInTab(tabTarget, '#auth-mode', 'token', true);
@@ -866,20 +977,29 @@ async function loginInTab(hash, username, credential) {
       await clickInTab(tabTarget, '#connection-form button[type=submit]');
     }
   } else {
-    await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL);
+    const verified = await verifyPinnedTabGatewayUrl(tabTarget, GATEWAY_URL, 'browser');
+    beforeSessionId = verified.sessionId;
     await submitUnifiedSignInForm(tabTarget, secret, username);
   }
-  const authenticated = Boolean(
-    await waitAcrossNavigation(
-      () =>
-        evalInTab(
-          tabTarget,
-          `return document.querySelector('farm-app')?.connection==='connected';`,
-        ),
-      { timeoutMs: 5000 },
-    ),
+  const afterState = await waitAcrossNavigation(
+    () =>
+      evalInTab(
+        tabTarget,
+        `const app = document.querySelector('farm-app');
+         if (app?.connection !== 'connected') return false;
+         const sessionId = typeof app?.personSessionId === 'string' ? app.personSessionId : null;
+         if (${JSON.stringify(mode === 'password')} && (!sessionId || sessionId === ${JSON.stringify(beforeSessionId)})) {
+           return false;
+         }
+         return { authenticated: true, sessionId };`,
+      ),
+    { timeoutMs: 5000 },
   );
-  return { authenticated };
+  if (mode === 'password') {
+    assertPasswordSignInCompleted(beforeSessionId, afterState);
+    return { authenticated: true, sessionId: afterState.sessionId };
+  }
+  return { authenticated: Boolean(afterState?.authenticated) };
 }
 
 async function gatewayRpc(method, paramsJson, observed = false) {

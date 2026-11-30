@@ -1873,3 +1873,99 @@ test('failed connect-link pairing sets presentedSignInProof while a fresh creden
     'Pairing code expired.',
   );
 });
+
+test('delayed cleanup of a failed exchange never discards a newer sign-in attempt on replacement storage', async (t) => {
+  const fake = installFakeGateway(t);
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const url = 'ws://localhost:1234/ws';
+  const session1Id = '1'.repeat(32);
+  const session2Id = '2'.repeat(32);
+  const now = Date.now();
+  const makeGrant = (id: string) => ({
+    accessToken: `fsa_${id}_${'a'.repeat(43)}`,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+    refreshToken: `fsr_${id}_${'r'.repeat(43)}`,
+    session: {
+      id,
+      principalId: 'owner',
+      principalGeneration: 0,
+      deviceName: 'Command Center browser',
+      deviceKind: 'command-center',
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+    },
+  });
+  let exchangeCount = 0;
+  let heldRevoke: { socket: (typeof fake.sockets)[number]; id: string } | undefined;
+  let heldSecondAuth: { socket: (typeof fake.sockets)[number]; id: string } | undefined;
+  fake.authPayload = {
+    ok: true,
+    authMode: 'token',
+    capabilities: {},
+    principal: { id: 'owner', subjectKind: 'person', displayName: 'Owner', roles: [] },
+  };
+  fake.holdAuth = true;
+  fake.responseForRequest = (request) => {
+    if (request.method === 'auth.session.exchange') {
+      exchangeCount += 1;
+      return { payload: makeGrant(exchangeCount === 1 ? session1Id : session2Id) };
+    }
+    if (request.method === 'auth.session.revoke') {
+      heldRevoke = { socket: fake.sockets.at(-1)!, id: request.id };
+      return undefined;
+    }
+    return undefined;
+  };
+
+  const client = new GatewayClient(url);
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+
+  // Sign-in #1 exchanges session1Id and pauses before auth.connect completes.
+  await client.signIn('first password attempt');
+  client.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  // Socket drops -> revokeUncommittedBrowserGrant opens cleanup socket and waits on auth.session.revoke.
+  fake.holdAuth = false;
+  fake.restart();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(heldRevoke, 'sign-in #1 cleanup revoke must be in flight');
+
+  // While sign-in #1 cleanup is still waiting, the user submits sign-in #2 (replacement storage).
+  fake.holdAuth = true;
+  await client.signIn('second password attempt');
+  client.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const secondSocket = fake.sockets.at(-1)!;
+  const secondAuthReq = secondSocket.sent.find((frame) => frame.method === 'auth.connect');
+  assert.ok(secondAuthReq, 'sign-in #2 must have staged its grant and sent auth.connect');
+  heldSecondAuth = { socket: secondSocket, id: secondAuthReq.id };
+
+  // Now fail sign-in #1's delayed cleanup socket so sign-in #1's catch handlers run while sign-in #2 is staged.
+  heldRevoke.socket.failure(heldRevoke.id, {
+    code: 'INTERNAL_ERROR',
+    message: 'cleanup revoke failed',
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  // Complete sign-in #2's auth.connect: its staged grant MUST still commit and persist to localStorage.
+  const connected = new Promise<void>((resolve) =>
+    client.onConnectionChange((state) => {
+      if (state === 'connected') resolve();
+    }),
+  );
+  heldSecondAuth.socket.response(heldSecondAuth.id, fake.authPayload);
+  await connected;
+
+  assert.equal(client.personSession?.id, session2Id);
+  const storedRaw = fake.store.get(`farmslot.gateway.person-session:${JSON.stringify([url])}`);
+  assert.ok(storedRaw, 'sign-in #2 committed session must be persisted in localStorage');
+  assert.equal(JSON.parse(storedRaw).session.id, session2Id);
+});

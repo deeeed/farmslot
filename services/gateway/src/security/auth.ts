@@ -43,6 +43,8 @@ export interface GatewayAuthRuntime {
   writer: CredentialStoreWriter;
   resolver: PrincipalResolver;
   onAuthenticationPoll?: () => void;
+  /** Maximum concurrent password scrypt verifications admitted gateway-wide across all clients. */
+  maxConcurrentPasswordVerifications?: number;
 }
 
 export interface GatewayAuthResult {

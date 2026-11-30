@@ -174,6 +174,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     android: {
       package: appIdentifier,
       googleServicesFile: env.GOOGLE_SERVICES_FILE || undefined,
+      // Native Android WebSocket redirect protection (withNoWebSocketRedirects) requires a fresh
+      // Android binary; keep top-level runtimeVersion at APP_VERSION so existing iOS binaries keep OTA.
+      runtimeVersion: `${APP_VERSION}-native.1`,
       permissions: ['android.permission.CAMERA'],
       adaptiveIcon: {
         foregroundImage: variantInfo.icon,
@@ -236,9 +239,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       checkAutomatically: 'ON_LOAD',
       fallbackToCacheTimeout: 0,
     },
-    // Native Android WebSocket redirect protection (withNoWebSocketRedirects) requires a fresh
-    // native binary; suffixing runtimeVersion keeps EAS OTA updates off older 0.12.0 binaries.
-    runtimeVersion: `${APP_VERSION}-native.1`,
+    runtimeVersion: APP_VERSION,
     extra: {
       eas: {
         projectId: env.EAS_PROJECT_ID,

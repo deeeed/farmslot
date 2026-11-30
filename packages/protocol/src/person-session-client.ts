@@ -154,13 +154,33 @@ export class PersonSessionClient {
   }
 
   async accessToken(forceRefresh = false): Promise<string> {
-    if (this.exchangeTask) return this.exchangeTask;
+    if (this.exchangeTask) {
+      try {
+        return await this.exchangeTask;
+      } catch (error) {
+        if (!(error instanceof PersonSessionCommittedError)) throw error;
+        // The exchange already committed its session before its initiating socket was replaced;
+        // fall through to refresh on the replacement socket immediately.
+      }
+    }
     await this.restore();
-    if (this.exchangeTask) return this.exchangeTask;
+    if (this.exchangeTask) {
+      try {
+        return await this.exchangeTask;
+      } catch (error) {
+        if (!(error instanceof PersonSessionCommittedError)) throw error;
+      }
+    }
     this.assertCurrent(this.generation);
     if (!forceRefresh && this.grant && this.now() < this.accessDeadline - 30_000)
       return this.grant.accessToken;
-    if (this.refreshTask) return this.refreshTask;
+    if (this.refreshTask) {
+      try {
+        return await this.refreshTask;
+      } catch (error) {
+        if (!(error instanceof PersonSessionCommittedError)) throw error;
+      }
+    }
     if (!this.saved) throw new PersonSessionEndedError();
     const generation = this.generation;
     const expected = this.saved;

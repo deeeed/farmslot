@@ -1471,3 +1471,111 @@ test('PRINCIPAL_REQUIRED username prompts do not consume the password rate-limit
     rpcCode('AUTH_RATE_LIMITED'),
   );
 });
+
+test('gateway bounds concurrent password verifications across clients and skips scrypt when no password is configured', async (t) => {
+  const { createGatewayAuthRuntime } = await import('./auth.js');
+  const { routePersonSessionMethod } = await import('./person-sessions.js');
+  const dir = mkdtempSync(join(tmpdir(), 'farmslot-pw-concurrency-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const runtime = createGatewayAuthRuntime({ FARMSLOT_HOME: dir });
+  const owner = runtime.writer.createPrincipal({ type: 'person', displayName: 'Owner' }, [
+    { role: 'admin', scope: { kind: 'global' } },
+  ]);
+  const device = { deviceName: 'Test Browser', deviceKind: 'command-center' as const };
+
+  // 1) When NO password is configured on the gateway, exchangePersonPassword is never queued.
+  let writerCalls = 0;
+  const originalExchange = runtime.writer.exchangePersonPassword.bind(runtime.writer);
+  runtime.writer.exchangePersonPassword = async (req) => {
+    writerCalls += 1;
+    return originalExchange(req);
+  };
+  await assert.rejects(
+    () =>
+      routePersonSessionMethod(
+        Methods.AUTH_SESSION_EXCHANGE,
+        { password: 'no password configured', ...device },
+        runtime,
+        { authenticated: false },
+        '203.0.113.10',
+        true,
+      ),
+    (error: unknown) =>
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'AUTH_FAILED',
+  );
+  assert.equal(writerCalls, 0, 'no scrypt work may be queued when passwordEnabled is false');
+
+  // 2) With a password configured, concurrent verifications across different IPs are globally capped.
+  runtime.writer.setPersonPassword(owner.id, 'global concurrency password');
+  runtime.maxConcurrentPasswordVerifications = 2;
+
+  const resolvers: Array<() => void> = [];
+  let inFlight = 0;
+  let peakInFlight = 0;
+  runtime.writer.exchangePersonPassword = async (req) => {
+    inFlight += 1;
+    peakInFlight = Math.max(peakInFlight, inFlight);
+    await new Promise<void>((resolve) => resolvers.push(resolve));
+    try {
+      return await originalExchange(req);
+    } finally {
+      inFlight -= 1;
+    }
+  };
+
+  // Launch 2 concurrent password attempts from distinct IPs: both occupy the 2 global slots.
+  const first = routePersonSessionMethod(
+    Methods.AUTH_SESSION_EXCHANGE,
+    { password: 'global concurrency password', ...device },
+    runtime,
+    { authenticated: false },
+    '203.0.113.11',
+    true,
+  );
+  const second = routePersonSessionMethod(
+    Methods.AUTH_SESSION_EXCHANGE,
+    { password: 'global concurrency password', ...device },
+    runtime,
+    { authenticated: false },
+    '203.0.113.12',
+    true,
+  );
+  // 3rd concurrent attempt from a 3rd distinct IP is shed immediately with AUTH_RATE_LIMITED.
+  await assert.rejects(
+    () =>
+      routePersonSessionMethod(
+        Methods.AUTH_SESSION_EXCHANGE,
+        { password: 'global concurrency password', ...device },
+        runtime,
+        { authenticated: false },
+        '203.0.113.13',
+        true,
+      ),
+    (error: unknown) =>
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'AUTH_RATE_LIMITED',
+  );
+  assert.equal(peakInFlight, 2);
+  // The shed client IP must not have had its failure bucket permanently poisoned.
+  assert.equal(runtime.limiter.check('password:203.0.113.13'), null);
+
+  // Release the 2 in-flight verifications and confirm the 3rd IP can now authenticate normally.
+  while (resolvers.length > 0) resolvers.shift()!();
+  await Promise.all([first, second]);
+
+  runtime.writer.exchangePersonPassword = originalExchange;
+  const grant = await routePersonSessionMethod(
+    Methods.AUTH_SESSION_EXCHANGE,
+    { password: 'global concurrency password', ...device },
+    runtime,
+    { authenticated: false },
+    '203.0.113.13',
+    true,
+  );
+  assert.ok(grant && typeof grant === 'object' && 'accessToken' in grant);
+});

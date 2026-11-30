@@ -1,5 +1,6 @@
 import {
   CredentialStoreRefusalError,
+  gatewaySignInMethods,
   type PersonSessionAuthority,
 } from '@farmslot/credential-store';
 import {
@@ -13,6 +14,27 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { pairingExchangePersonSession } from '../fleet/pairing.js';
 
 import { authRateLimitApplies, type GatewayAuthRuntime, type GatewayAuthSession } from './auth.js';
+
+const DEFAULT_MAX_CONCURRENT_PASSWORD_VERIFICATIONS = 2;
+const activePasswordVerifications = new WeakMap<GatewayAuthRuntime, number>();
+
+function tryAcquirePasswordVerificationSlot(runtime: GatewayAuthRuntime): (() => void) | null {
+  const limit = Math.max(
+    1,
+    runtime.maxConcurrentPasswordVerifications ?? DEFAULT_MAX_CONCURRENT_PASSWORD_VERIFICATIONS,
+  );
+  const current = activePasswordVerifications.get(runtime) ?? 0;
+  if (current >= limit) return null;
+  activePasswordVerifications.set(runtime, current + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const active = activePasswordVerifications.get(runtime) ?? 0;
+    if (active <= 1) activePasswordVerifications.delete(runtime);
+    else activePasswordVerifications.set(runtime, active - 1);
+  };
+}
 
 export const personSessionMethods = new Set<string>([
   Methods.AUTH_SESSION_EXCHANGE,
@@ -64,13 +86,31 @@ export async function routePersonSessionMethod(
           throw invalid();
         if ('password' in value && !passwordTransportProtected)
           throw new GatewayMethodError(PASSWORD_TRANSPORT_INSECURE, passwordTransportMessage());
-        if ('password' in value)
-          result = await runtime.writer.exchangePersonPassword({
-            password: password(value.password),
-            ...('principalId' in value ? { principalId: text(value.principalId) } : {}),
-            device,
-          });
-        else
+        if ('password' in value) {
+          // Reject before taking a global scrypt slot when no password is configured on this gateway.
+          if (!gatewaySignInMethods(runtime.store.snapshot()).passwordEnabled) {
+            throw new GatewayMethodError('AUTH_FAILED', 'Person sign-in failed.');
+          }
+          const releaseSlot = tryAcquirePasswordVerificationSlot(runtime);
+          if (!releaseSlot) {
+            // Refund this IP's admission when shedding global concurrency load so legitimate clients
+            // are not locked out by distributed password traffic.
+            if (limited) runtime.limiter.release(bucketKey);
+            throw new GatewayMethodError(
+              'AUTH_RATE_LIMITED',
+              'Too many sign-in attempts. Try again shortly.',
+            );
+          }
+          try {
+            result = await runtime.writer.exchangePersonPassword({
+              password: password(value.password),
+              ...('principalId' in value ? { principalId: text(value.principalId) } : {}),
+              device,
+            });
+          } finally {
+            releaseSlot();
+          }
+        } else
           result =
             'credential' in value
               ? await runtime.writer.exchangePersonCredential(text(value.credential), device)

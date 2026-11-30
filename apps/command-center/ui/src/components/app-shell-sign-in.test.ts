@@ -72,9 +72,14 @@ test('cdp login helper targets the unified .auth-secret input without clicking r
   assert.match(cdpSource, /--password-stdin/);
   assert.match(cdpSource, /--password-file/);
   assert.match(cdpSource, /!loginArgs\.passwordStdin && !loginArgs\.passwordFile/);
-  // Every login path (onboarding, desktop, direct browser) must verify the pinned tab's gateway URL before submitting.
-  const verifyCalls = loginFn.match(/await verifyPinnedTabGatewayUrl\(tabTarget, GATEWAY_URL\)/gu);
+  // Every login path (onboarding, desktop, direct browser) must verify the pinned tab's origin & gateway URL before submitting.
+  const verifyCalls = loginFn.match(
+    /await verifyPinnedTabGatewayUrl\(tabTarget,\s*GATEWAY_URL(?:,\s*'(?:browser|desktop)')?\)/gu,
+  );
   assert.equal(verifyCalls?.length, 4);
+  assert.match(cdpSource, /assertCommandCenterOriginMatches/);
+  assert.match(cdpSource, /assertPostOnboardingSignInState/);
+  assert.match(cdpSource, /assertPasswordSignInCompleted/);
 
   // Keep .auth-input exclusive to the credential field so no caller ever fills the username box.
   const shellSource = readFileSync(new URL('./app-shell.ts', import.meta.url), 'utf8');

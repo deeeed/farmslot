@@ -32,6 +32,7 @@ import {
   assertPersonPassword,
   clearPersonPassword,
   commitVerifiedPersonPassword,
+  gatewaySignInMethods,
   personPasswordCandidate,
   type PersonPasswordExchange,
   primeDecoyPasswordSecret,
@@ -382,8 +383,15 @@ export class CredentialStoreWriter {
   }
 
   async exchangePersonPassword(request: PersonPasswordExchange): Promise<PersonSessionGrant> {
+    const initialSnapshot = this.runtime.snapshot();
+    // When no person on this gateway has a password configured, refuse immediately before
+    // queuing any scrypt work on the shared libuv threadpool (auth.connect already advertises
+    // passwordEnabled: false).
+    if (!gatewaySignInMethods(initialSnapshot).passwordEnabled) {
+      throw new CredentialStoreRefusalError('Person sign-in failed.', 'AUTH_FAILED');
+    }
     // A sign-in that needs a username is refused before any derivation.
-    let candidate = personPasswordCandidate(this.runtime.snapshot(), request.principalId);
+    let candidate = personPasswordCandidate(initialSnapshot, request.principalId);
     let secrets: SecretWork | undefined;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const stored = candidate?.secret ?? (await primeDecoyPasswordSecret());
