@@ -532,4 +532,55 @@ test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error 
   assert.equal(unconfirmedAttempts, 1, 'unconfirmed node-link execution must never be replayed');
   assert.equal(unconfirmed.snapshot.source, 'unavailable');
   assert.equal(unconfirmed.snapshot.missingReason, 'slot-exec-error');
+
+  // On an unpinned capture, retrying a late diff glitch must reuse the already-resolved
+  // base/head SHAs and never re-run resolveContext (git fetch) or git rev-parse HEAD.
+  let resolveContextCalls = 0;
+  let headCalls = 0;
+  let mergeBaseCalls = 0;
+  let unpinnedDiffAttempts = 0;
+  const unpinned = await captureCurrentReviewSnapshot(
+    makeVars(),
+    { mode: 'cold' },
+    {
+      resolveContext: async () => {
+        resolveContextCalls++;
+        return { baseRef: 'origin/main', pathspecs: ['.'] };
+      },
+      exec: async (_vars, command) => {
+        if (command === 'git rev-parse HEAD') {
+          headCalls++;
+          return { exitCode: 0, stdout: head, stderr: '' };
+        }
+        if (command.startsWith('git merge-base')) {
+          mergeBaseCalls++;
+          return { exitCode: 0, stdout: base, stderr: '' };
+        }
+        if (command.includes('--abbrev-ref')) {
+          return { exitCode: 0, stdout: 'feat/test', stderr: '' };
+        }
+        if (command.includes('--numstat')) {
+          return { exitCode: 0, stdout: '1\t0\tx\n', stderr: '' };
+        }
+        if (command.startsWith(GIT_DIFF_COMMAND)) {
+          unpinnedDiffAttempts++;
+          if (unpinnedDiffAttempts === 1) {
+            throw new NodeLinkFailure(
+              'RESULT_EXPIRED',
+              'Output window is incomplete; reconcile the known outcome without replay.',
+            );
+          }
+          return { exitCode: 0, stdout: 'diff --git a/x b/x\n', stderr: '' };
+        }
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    },
+  );
+  assert.equal(resolveContextCalls, 1, 'late diff retry must not re-run resolveContext / fetch');
+  assert.equal(headCalls, 1, 'late diff retry must not re-read mutable HEAD');
+  assert.equal(mergeBaseCalls, 1, 'late diff retry must not recompute merge-base');
+  assert.equal(unpinnedDiffAttempts, 2, 'only the failed read-only diff command is retried');
+  assert.equal(unpinned.snapshot.source, 'local-git');
+  assert.equal(unpinned.snapshot.baseSha, base);
+  assert.equal(unpinned.snapshot.headSha, head);
 });

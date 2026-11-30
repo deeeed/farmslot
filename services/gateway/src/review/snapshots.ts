@@ -248,37 +248,17 @@ export async function captureCurrentReviewSnapshot(
   range?: ReviewSnapshotRange,
   deps: ReviewSnapshotDependencies = { resolveContext: resolveReviewContext, exec: execOnSlot },
 ): Promise<{ snapshot: ReviewDiffSnapshot; diffText?: string; interdiffText?: string }> {
-  const first = await captureCurrentReviewSnapshotOnce(vars, range, deps);
-  if (
-    first.snapshot.source === 'unavailable' &&
-    first.snapshot.missingReason === 'slot-exec-error' &&
-    isRetryableSnapshotExecError(first.caughtError)
-  ) {
-    const second = await captureCurrentReviewSnapshotOnce(vars, range, deps);
-    return {
-      snapshot: second.snapshot,
-      ...(second.diffText !== undefined ? { diffText: second.diffText } : {}),
-      ...(second.interdiffText !== undefined ? { interdiffText: second.interdiffText } : {}),
-    };
-  }
-  return {
-    snapshot: first.snapshot,
-    ...(first.diffText !== undefined ? { diffText: first.diffText } : {}),
-    ...(first.interdiffText !== undefined ? { interdiffText: first.interdiffText } : {}),
-  };
-}
-
-async function captureCurrentReviewSnapshotOnce(
-  vars: Awaited<ReturnType<typeof loadSlotVars>>,
-  range?: ReviewSnapshotRange,
-  deps: ReviewSnapshotDependencies = { resolveContext: resolveReviewContext, exec: execOnSlot },
-): Promise<{
-  snapshot: ReviewDiffSnapshot;
-  diffText?: string;
-  interdiffText?: string;
-  caughtError?: unknown;
-}> {
   if (range?.frozenContribution) return range.frozenContribution;
+  // Retry only the failed read-only exec command against already-resolved SHAs so a
+  // late diff glitch never re-runs git fetch or silently shifts HEAD/base mid-capture.
+  const execReadOnce: typeof execOnSlot = async (slotVars, command, options) => {
+    try {
+      return await deps.exec(slotVars, command, options);
+    } catch (err) {
+      if (!isRetryableSnapshotExecError(err)) throw err;
+      return deps.exec(slotVars, command, options);
+    }
+  };
   try {
     const pinned = range?.committedBaseSha && range?.committedHeadSha;
     const immutableRange = range?.mode !== undefined || !!pinned;
@@ -289,7 +269,7 @@ async function captureCurrentReviewSnapshotOnce(
       : await deps.resolveContext(vars, range?.baseRef);
     const headResult = pinned
       ? { exitCode: 0, stdout: range!.committedHeadSha!, stderr: '' }
-      : await deps.exec(vars, 'git rev-parse HEAD', { timeout: 10_000 });
+      : await execReadOnce(vars, 'git rev-parse HEAD', { timeout: 10_000 });
     if (headResult.exitCode !== 0) {
       return {
         snapshot: unavailableReviewSnapshot(
@@ -300,7 +280,7 @@ async function captureCurrentReviewSnapshotOnce(
     }
     const baseResult = pinned
       ? { exitCode: 0, stdout: range!.committedBaseSha!, stderr: '' }
-      : await deps.exec(
+      : await execReadOnce(
           vars,
           `git merge-base ${shellQuote(baseRef)} HEAD 2>/dev/null || git rev-parse --verify ${shellQuote(baseRef)} 2>/dev/null`,
           { timeout: 10_000 },
@@ -313,7 +293,7 @@ async function captureCurrentReviewSnapshotOnce(
         ),
       };
     }
-    const branchResult = await deps.exec(
+    const branchResult = await execReadOnce(
       vars,
       'git rev-parse --abbrev-ref HEAD 2>/dev/null || true',
       { timeout: 10_000 },
@@ -330,7 +310,7 @@ async function captureCurrentReviewSnapshotOnce(
     if (range?.mode === 'warm') {
       const delta = await reviewDeltaSinceReviewedHead(
         (command) =>
-          deps.exec(vars, command, { timeout: 30000, maxBuffer: REVIEW_DIFF_MAX_BUFFER }),
+          execReadOnce(vars, command, { timeout: 30000, maxBuffer: REVIEW_DIFF_MAX_BUFFER }),
         {
           lastReviewedHeadSha: baseSha,
           priorBaseSha: range?.priorBaseSha,
@@ -345,14 +325,14 @@ async function captureCurrentReviewSnapshotOnce(
     // Every snapshot covers the complete committed PR diff, so a package and the
     // COLD/WARM reviews of its HEAD fingerprint the same change.
     const capturedRange = `${shellQuote(baseSha)} ${shellQuote(headSha)} -- ${shellQuote('.')}`;
-    const committedNumstat = await deps.exec(
+    const committedNumstat = await execReadOnce(
       vars,
       `${GIT_DIFF_COMMAND} --numstat ${capturedRange}`,
       { timeout: 10_000 },
     );
     const uncommittedNumstat = immutableRange
       ? { exitCode: 0, stdout: '', stderr: '' }
-      : await deps.exec(vars, runSourceDiffNumstatCommand(headSha, pathspecs), {
+      : await execReadOnce(vars, runSourceDiffNumstatCommand(headSha, pathspecs), {
           timeout: 10_000,
         });
     for (const numstat of [committedNumstat, uncommittedNumstat])
@@ -369,7 +349,7 @@ async function captureCurrentReviewSnapshotOnce(
         /maxBuffer exceeded/i.test(result.stderr) ? 'diff-artifact-too-large' : 'git-diff-failed',
         result.stderr || result.stdout,
       );
-    const committed = await deps.exec(vars, `${GIT_DIFF_COMMAND} ${capturedRange}`, {
+    const committed = await execReadOnce(vars, `${GIT_DIFF_COMMAND} ${capturedRange}`, {
       timeout: 30_000,
       maxBuffer: REVIEW_DIFF_MAX_BUFFER,
     });
@@ -378,7 +358,7 @@ async function captureCurrentReviewSnapshotOnce(
     // review certified, so a dirty worktree never matches a review of HEAD.
     const uncommitted = immutableRange
       ? { exitCode: 0, stdout: '', stderr: '' }
-      : await deps.exec(vars, cappedRunSourceDiffCommand(headSha, pathspecs), {
+      : await execReadOnce(vars, cappedRunSourceDiffCommand(headSha, pathspecs), {
           timeout: 30_000,
           maxBuffer: REVIEW_DIFF_MAX_BUFFER,
         });
@@ -386,7 +366,7 @@ async function captureCurrentReviewSnapshotOnce(
     const diff = { stdout: committed.stdout + uncommitted.stdout };
     const untrackedManifest = immutableRange
       ? { exitCode: 0, stdout: '', stderr: '' }
-      : await deps.exec(vars, runSourceDiffUntrackedManifestCommand(pathspecs), {
+      : await execReadOnce(vars, runSourceDiffUntrackedManifestCommand(pathspecs), {
           timeout: 10_000,
         });
     if (untrackedManifest.exitCode !== 0) {
@@ -421,7 +401,6 @@ async function captureCurrentReviewSnapshotOnce(
   } catch (err) {
     return {
       snapshot: unavailableReviewSnapshot('slot-exec-error', (err as Error).message),
-      caughtError: err,
     };
   }
 }

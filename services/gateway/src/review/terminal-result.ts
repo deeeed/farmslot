@@ -78,11 +78,32 @@ export async function nativeReviewerFailure(
 }
 
 /** The launch or delivery outcome is unknown, so the reviewer may still be running. */
-export function isUncertainReviewerOperation(error: unknown): boolean {
-  return (
+export function findUncertainReviewerOperation(
+  error: unknown,
+  seen: Set<unknown> = new Set(),
+): NativeWorkerOperationUncertainError | PromptDeliveryUncertainError | undefined {
+  if (!error || typeof error !== 'object' || seen.has(error)) return undefined;
+  seen.add(error);
+  if (
     error instanceof NativeWorkerOperationUncertainError ||
     error instanceof PromptDeliveryUncertainError
-  );
+  )
+    return error;
+  if (error instanceof AggregateError) {
+    for (const entry of error.errors) {
+      const found = findUncertainReviewerOperation(entry, seen);
+      if (found) return found;
+    }
+  }
+  if ('cause' in error && error.cause !== undefined) {
+    return findUncertainReviewerOperation(error.cause, seen);
+  }
+  return undefined;
+}
+
+/** The launch or delivery outcome is unknown, so the reviewer may still be running. */
+export function isUncertainReviewerOperation(error: unknown): boolean {
+  return findUncertainReviewerOperation(error) !== undefined;
 }
 
 export function isTerminalReviewArtifactError(
@@ -110,6 +131,8 @@ const RECOVERABLE_REVIEW_NODE_LINK_CODES = new Set([
   'COMMAND_EXPIRED',
 ]);
 
+const RECOVERABLE_SNAPSHOT_MISSING_REASONS = new Set(['slot-exec-error']);
+
 /**
  * A transient infrastructure or snapshot-capture error during review has no verdict
  * and did not invalidate the worker's committed branch; hold the run for replay instead
@@ -120,21 +143,29 @@ export function isRecoverableReviewInfrastructureError(
   seen: Set<unknown> = new Set(),
 ): boolean {
   if (!error || typeof error !== 'object' || seen.has(error)) return false;
-  // Structured delivery/launch uncertainty must route through the reconciling handler
-  // (preserving nativeWorkerOperationUncertain / promptDeliveryUncertain) rather than
-  // this generic review-failed hold, even when its cause is a transport error.
-  if (isUncertainReviewerOperation(error)) return false;
+  // Structured delivery/launch uncertainty (even when combined with cleanup errors in an
+  // AggregateError) must route through the reconciling handler rather than review-failed.
+  if (findUncertainReviewerOperation(error)) return false;
+  return matchesRecoverableReviewInfrastructureError(error, seen);
+}
+
+function matchesRecoverableReviewInfrastructureError(error: unknown, seen: Set<unknown>): boolean {
+  if (!error || typeof error !== 'object' || seen.has(error)) return false;
   seen.add(error);
-  if (error instanceof ReviewSnapshotUnavailableError) return true;
+  if (error instanceof ReviewSnapshotUnavailableError) {
+    return Boolean(
+      error.missingReason && RECOVERABLE_SNAPSHOT_MISSING_REASONS.has(error.missingReason),
+    );
+  }
   if (error instanceof NodeLinkFailure && RECOVERABLE_REVIEW_NODE_LINK_CODES.has(error.code))
     return true;
   if (error instanceof NodeTransportUnavailableError || error instanceof NodeExecUnconfirmedError)
     return true;
   if (error instanceof AggregateError) {
-    return error.errors.some((entry) => isRecoverableReviewInfrastructureError(entry, seen));
+    return error.errors.some((entry) => matchesRecoverableReviewInfrastructureError(entry, seen));
   }
   if ('cause' in error && error.cause !== undefined) {
-    return isRecoverableReviewInfrastructureError(error.cause, seen);
+    return matchesRecoverableReviewInfrastructureError(error.cause, seen);
   }
   return false;
 }

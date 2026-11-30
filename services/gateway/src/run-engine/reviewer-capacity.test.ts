@@ -30,11 +30,24 @@ const {
 const { NodeTransportUnavailableError } = await import('../fleet/node-rpc.js');
 let run: Run;
 let failure: Error;
-let duringReview: () => void = () => {};
+let duringReview: (context?: {
+  stepPartialIO?: Map<
+    string,
+    { inputs?: Record<string, unknown>; outputs?: Record<string, unknown> }
+  >;
+}) => void = () => {};
 let reviewCalls = 0;
-const stopForCapacity = async () => {
+const stopForCapacity = async (
+  _runId: string,
+  context?: {
+    stepPartialIO?: Map<
+      string,
+      { inputs?: Record<string, unknown>; outputs?: Record<string, unknown> }
+    >;
+  },
+) => {
   reviewCalls++;
-  duringReview();
+  duringReview(context);
   throw failure;
 };
 mock.module('./post-dispatch-steps.js', {
@@ -185,25 +198,65 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
     false,
   );
   assert.equal(
+    isRecoverableReviewInfrastructureError(
+      new ReviewSnapshotUnavailableError('diff-artifact-too-large', 'maxBuffer exceeded'),
+    ),
+    false,
+    'permanent snapshot failures must not hold the slot for operator replay',
+  );
+  assert.equal(
     isRecoverableReviewInfrastructureError(new Error('Invalid reviewer artifact')),
     false,
   );
 
-  // Structured reviewer launch/delivery uncertainty wrapping a transport error must keep
-  // routing to the reconciling handler (preserving nativeWorkerOperationUncertain), not review-failed.
-  const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
-  const uncertain = new NativeWorkerOperationUncertainError(
-    'launch',
-    'lost reply',
-    new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'),
-  );
-  assert.equal(isRecoverableReviewInfrastructureError(uncertain), false);
+  // stepPartialIO inputs/outputs stashed during review must be persisted and cleared on hold.
   setup();
-  failure = uncertain;
-  await startRun(run.id);
-  assert.equal(run.status, 'reconciling');
-  assert.equal(
-    run.steps.find((step) => step.name === S.REVIEW)?.outputs?.nativeWorkerOperationUncertain,
-    'launch',
+  let capturedPartialIO: Map<string, unknown> | undefined;
+  duringReview = (context) => {
+    capturedPartialIO = context?.stepPartialIO;
+    context?.stepPartialIO?.set(run.id, {
+      inputs: { reviewSelection: { profile: 'codex-static' } },
+      outputs: { round: 3 },
+    });
+  };
+  failure = new ReviewSnapshotUnavailableError(
+    'slot-exec-error',
+    'Output window is incomplete; reconcile the known outcome without replay.',
   );
+  await startRun(run.id);
+  assert.equal(run.status, 'review-failed');
+  assert.deepEqual(run.steps.find((step) => step.name === S.REVIEW)?.inputs, {
+    reviewSelection: { profile: 'codex-static' },
+  });
+  assert.deepEqual(run.steps.find((step) => step.name === S.REVIEW)?.outputs, { round: 3 });
+  assert.equal(capturedPartialIO?.has(run.id), false, 'stepPartialIO must be cleared on hold');
+
+  // Structured reviewer launch/delivery uncertainty (direct or wrapped in AggregateError
+  // alongside cleanup transport failures) must keep routing to the reconciling handler
+  // (preserving nativeWorkerOperationUncertain), not review-failed.
+  const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
+  for (const uncertain of [
+    new NativeWorkerOperationUncertainError(
+      'launch',
+      'lost reply',
+      new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'),
+    ),
+    new AggregateError(
+      [
+        new NativeWorkerOperationUncertainError('launch', 'lost reply', new Error('timed out')),
+        new NodeTransportUnavailableError('mini', 'disconnected', 'cleanup failed'),
+      ],
+      'launch uncertain + cleanup transport failure',
+    ),
+  ]) {
+    assert.equal(isRecoverableReviewInfrastructureError(uncertain), false);
+    setup();
+    failure = uncertain;
+    await startRun(run.id);
+    assert.equal(run.status, 'reconciling');
+    assert.equal(
+      run.steps.find((step) => step.name === S.REVIEW)?.outputs?.nativeWorkerOperationUncertain,
+      'launch',
+    );
+  }
 });
