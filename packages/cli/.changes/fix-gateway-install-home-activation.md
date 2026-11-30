@@ -1,0 +1,1 @@
+- Resolve `FARMSLOT_HOME` to an absolute path and inspect that home's credential store during `farmslot gateway install` so activated non-default homes bind `0.0.0.0` cleanly.

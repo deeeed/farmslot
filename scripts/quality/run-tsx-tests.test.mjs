@@ -1483,6 +1483,10 @@ test('records its tmux environment', async () => {
     FARMSLOT_TMUX_SANDBOX: process.env.FARMSLOT_TMUX_SANDBOX ?? null,
     TMPDIR: process.env.TMPDIR ?? null,
     FARM: Object.fromEntries(${JSON.stringify(OPERATOR_FARM_ENV)}.map((key) => [key, process.env[key] ?? null])),
+    EXPLICIT_FARM: {
+      FARMSLOT_DEMO_POOL: process.env.FARMSLOT_DEMO_POOL ?? null,
+      FARMSLOT_RUN_ARCHIVE_ROOT: process.env.FARMSLOT_RUN_ARCHIVE_ROOT ?? null,
+    },
   }));
   ${testBody}
 });
@@ -1519,9 +1523,16 @@ test('test processes get the private tmux sandbox environment and no $TMUX, and 
 test('test files run without the operator farm paths unless a run opts in', (t) => {
   const { fixture, report, env, args } = sandboxFixture('');
   t.after(() => rmSync(fixture, { recursive: true, force: true }));
-  const operator = Object.fromEntries(
-    OPERATOR_FARM_ENV.map((key) => [key, path.join(fixture, 'operator', key)]),
-  );
+  const explicitOperator = {
+    FARMSLOT_DEMO_POOL: '1',
+    FARMSLOT_RUN_ARCHIVE_ROOT: path.join(fixture, 'operator', 'run-archive'),
+  };
+  const operator = {
+    ...Object.fromEntries(
+      OPERATOR_FARM_ENV.map((key) => [key, path.join(fixture, 'operator', key)]),
+    ),
+    ...explicitOperator,
+  };
   const seen = (extra) => {
     // The parent may run with the opt-in exported: only `extra` decides it here.
     const { [INHERIT_FARM_ENV]: _inherited, ...base } = env;
@@ -1530,11 +1541,18 @@ test('test files run without the operator farm paths unless a run opts in', (t) 
       env: { ...base, ...operator, ...extra },
     });
     assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
-    return JSON.parse(readFileSync(report, 'utf8')).FARM;
+    return JSON.parse(readFileSync(report, 'utf8'));
   };
 
-  assert.deepEqual(seen({}), Object.fromEntries(OPERATOR_FARM_ENV.map((key) => [key, null])));
-  assert.deepEqual(seen({ [INHERIT_FARM_ENV]: '1' }), operator);
+  const isolated = seen({});
+  assert.deepEqual(isolated.FARM, Object.fromEntries(OPERATOR_FARM_ENV.map((key) => [key, null])));
+  assert.deepEqual(isolated.EXPLICIT_FARM, {
+    FARMSLOT_DEMO_POOL: null,
+    FARMSLOT_RUN_ARCHIVE_ROOT: null,
+  });
+  const inherited = seen({ [INHERIT_FARM_ENV]: '1' });
+  assert.deepEqual(inherited.FARM, operator);
+  assert.deepEqual(inherited.EXPLICIT_FARM, explicitOperator);
 });
 
 test(
