@@ -6,6 +6,14 @@ All notable changes to `@farmslot/gateway` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.39.17 - 2026-11-30
+
+- Build to `dist/` (`build`, `start:dist`; `main`/`exports` point at `dist/`): `node services/gateway/dist/index.js` runs the gateway with no TSX or watcher, serving WebSocket RPC and the built Command Center on one port. Runtime assets (`task-pins.cjs`, eval `.py` scripts) and forked children are emitted beside the modules, and the build records the same receipt as an atomic build.
+- `slot check` hashes overridden fixtures against the slot's own file and vars, under the domain the last fixture sync applied (warning when that sync stopped mid-copy), and reports a missing override; `config.slot.update` saves `fixtureOverrides` and `vars`, and pool writes refuse invalid ones. Task templates render slot vars over project vars.
+- fix(gateway): queue concurrent `invokeNodeLink` operations per node below `NODE_LINK_LIMITS.inFlight - reservedControl` so bursts on machines with >32 slots never exhaust node grant capacity or starve cleanup, and release grants on failed reconciliation.
+- fix(gateway): bound `node-support` uploads (`NODE_SUPPORT_UPLOAD_CHUNK_BYTES = FILE_TRANSFER_CHUNK_MAX_BYTES`) and remote `slotWriteFiles`/`slotWriteFile` wire frames under `NODE_LINK_LIMITS.frameBytes` (1 MiB) so `node-link` sockets never disconnect with `Max payload size exceeded`.
+- Fail fast on remote node WebSocket disconnect during `executeResourceControl`, watch control, and sidecar writes (`requireSameConnection: true`) so a remote node restart releases `withSlotResourceShutdown` immediately instead of hanging until `bootTimeoutMs`.
+
 ## 0.39.16 - 2026-11-29
 
 - Update Farmslot Farm review-template fixtures and deflake clean-run worker debrief broadcast assertions.
