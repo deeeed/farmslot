@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { resolve } from 'node:path';
 
 import type { Command } from 'commander';
 
-import { CredentialStoreRuntime } from '@farmslot/credential-store';
+import { credentialStorePath } from '@farmslot/credential-store';
 import type { NodesListResult } from '@farmslot/protocol';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
@@ -314,8 +315,24 @@ function installPort(service: GatewayService, opts: ServiceOptions): number {
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
+/**
+ * Read-only check for whether the credential store at `home` is activated.
+ * Never acquires credentials.lock or triggers schema migration before install is accepted.
+ */
 export function isGatewayHomeActivated(home: string): boolean {
-  return new CredentialStoreRuntime({ ...process.env, FARMSLOT_HOME: resolve(home) }).isActivated();
+  const storePath = credentialStorePath({ ...process.env, FARMSLOT_HOME: resolve(home) });
+  if (!existsSync(storePath)) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(storePath, 'utf8'));
+  } catch {
+    throw new GatewayServiceError(`Unable to read credential store ${storePath}: not valid JSON`);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new GatewayServiceError(`Unable to read credential store ${storePath}: invalid format`);
+  }
+  const activatedAt = (parsed as { activatedAt?: unknown }).activatedAt;
+  return typeof activatedAt === 'string' && activatedAt.trim().length > 0;
 }
 
 export function resolveInstallHost(
@@ -385,7 +402,7 @@ export function registerServiceSubcommands(
       ),
   ).action(
     action('installed', (service, opts) => {
-      const tls = resolveGatewayTls();
+      const tls = resolveGatewayTls({ ...process.env, FARMSLOT_HOME: service.home });
       const activated = isGatewayHomeActivated(service.home);
       const bindHost = resolveInstallHost(service, opts, activated);
       return service.install({
@@ -397,8 +414,8 @@ export function registerServiceSubcommands(
         nodeBinary: process.execPath,
         env: tls
           ? {
-              FARMSLOT_GATEWAY_TLS_CERT: tls.certPath,
-              FARMSLOT_GATEWAY_TLS_KEY: tls.keyPath,
+              FARMSLOT_GATEWAY_TLS_CERT: resolve(tls.certPath),
+              FARMSLOT_GATEWAY_TLS_KEY: resolve(tls.keyPath),
               FARMSLOT_GATEWAY_TLS_PORT: String(tls.port),
             }
           : {},

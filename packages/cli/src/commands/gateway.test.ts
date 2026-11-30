@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { Command } from 'commander';
 
-import { gatewayPlistPath, parseGatewayPlist } from '../gateway-service.js';
+import { gatewayPlistPath, parseGatewayPlist, plistString } from '../gateway-service.js';
 import { fakeLaunchd } from '../gateway-service.test-support.js';
 import { fixtureCheckout } from '../prod-runtime.test-support.js';
 
@@ -35,18 +35,17 @@ test('isGatewayHomeActivated inspects the target FARMSLOT_HOME rather than defau
     rmSync(activatedHome, { recursive: true, force: true });
     rmSync(unactivatedHome, { recursive: true, force: true });
   });
-  writeFileSync(
-    path.join(activatedHome, 'credentials.json'),
-    JSON.stringify({
-      schemaVersion: 2,
-      activatedAt: '2026-08-08T03:02:51.230Z',
-      principals: [],
-      credentials: [],
-      personSessions: [],
-      personAccessTokens: [],
-    }),
-  );
+  const v1Store = JSON.stringify({
+    schemaVersion: 1,
+    activatedAt: '2026-08-08T03:02:51.230Z',
+    principals: [],
+    credentials: [],
+  });
+  const storeFile = path.join(activatedHome, 'credentials.json');
+  writeFileSync(storeFile, v1Store);
   assert.equal(isGatewayHomeActivated(activatedHome), true);
+  // Read-only activation check must not rewrite or migrate schema-v1 stores before install succeeds.
+  assert.equal(readFileSync(storeFile, 'utf8'), v1Store);
   assert.equal(isGatewayHomeActivated(unactivatedHome), false);
 });
 
@@ -105,12 +104,25 @@ test('gateway install resolves relative FARMSLOT_HOME and binds 0.0.0.0 when act
   process.env.HOME = emptyUserHome;
   process.chdir(sandbox);
   process.env.FARMSLOT_HOME = './dev-home';
+  const certsDir = path.join(activatedHome, 'certs');
+  mkdirSync(certsDir, { recursive: true });
+  writeFileSync(path.join(certsDir, 'farmslot-local.pem'), 'cert');
+  writeFileSync(path.join(certsDir, 'farmslot-local-key.pem'), 'key');
   await runInstall(['--instance', 'dev', '--port', '7801']);
-  const devPlist = parseGatewayPlist(readFileSync(gatewayPlistPath(launchd.host, 'dev'), 'utf8'));
+  const devPlistRaw = readFileSync(gatewayPlistPath(launchd.host, 'dev'), 'utf8');
+  const devPlist = parseGatewayPlist(devPlistRaw);
   assert.ok(devPlist);
   assert.equal(devPlist.home, path.resolve(activatedHome));
   assert.equal(devPlist.host, '0.0.0.0');
   assert.equal(devPlist.port, 7801);
+  assert.equal(
+    plistString(devPlistRaw, 'FARMSLOT_GATEWAY_TLS_CERT'),
+    path.resolve(certsDir, 'farmslot-local.pem'),
+  );
+  assert.equal(
+    plistString(devPlistRaw, 'FARMSLOT_GATEWAY_TLS_KEY'),
+    path.resolve(certsDir, 'farmslot-local-key.pem'),
+  );
 
   process.env.FARMSLOT_HOME = unactivatedHome;
   const prodLaunchd = fakeLaunchd(t);
