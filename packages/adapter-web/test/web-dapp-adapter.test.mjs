@@ -30,6 +30,7 @@ import {
   resolveBrowser,
   resolveSigner,
   SPAWN,
+  webDappLaunchAccount,
   webDappPolicy,
   webDappReadiness,
 } from '../src/web-dapp/index.mjs';
@@ -192,6 +193,26 @@ describe('wallet fixture accounts', () => {
       fixtureAccount(dir, 'dev4', env),
       /no account named "dev4"\. Available: dev1, dev2, dev3\./,
     );
+  });
+
+  it('ignores a dead browser record and passes no account to the public launch by default', async () => {
+    const { dir, env } = await fixtureEnv([
+      { name: 'alice', type: 'mnemonic', value: MNEMONIC, count: 2 },
+    ]);
+    const runtime = path.join(dir, 'temp/recipe/runtime/web-dapp');
+    await mkdir(runtime, { recursive: true });
+    // A record left by a browser that is no longer running (pid 2^22 + 1 is never ours).
+    await writeFile(
+      path.join(runtime, 'browser.json'),
+      JSON.stringify({ browserPid: 4194305, account: { name: 'alice2', address: ADDRESSES[1] } }),
+    );
+    assert.deepEqual(
+      await resolveAccountAddress({ node: {}, context: { projectRoot: dir } }, env),
+      { name: 'alice1', address: ADDRESSES[0] },
+    );
+    assert.equal(webDappLaunchAccount({}, {}), '');
+    assert.equal(webDappLaunchAccount({}, { TERMINAL_ACCOUNT: 'alice2' }), 'alice2');
+    assert.equal(webDappLaunchAccount({ account: 'bob' }, { TERMINAL_ACCOUNT: 'alice2' }), 'bob');
   });
 
   it("adds the host's named derivations of a fixture secret and checks their address", async () => {

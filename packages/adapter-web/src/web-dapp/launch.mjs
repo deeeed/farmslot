@@ -543,7 +543,7 @@ export async function launchWebDappBrowser(
   const recorded = args['fresh-profile'] ? null : readStateFile(stateFile);
   const current =
     recorded && ownsProcess('browser', recorded.browserPid, runtime)
-      ? recorded.account?.name
+      ? recorded.account?.address
       : undefined;
   const selected = walletAccount(fixture, args.account || current, target, env);
   const account = {

@@ -212,6 +212,12 @@ function portFromEnv(...names) {
   return undefined;
 }
 
+/** The account the public launch passes: explicit, else TERMINAL_ACCOUNT, else none (current or first fixture account). */
+export function webDappLaunchAccount(options = {}, env = process.env) {
+  const explicit = typeof options.account === 'string' ? options.account : undefined;
+  return explicit ?? env.TERMINAL_ACCOUNT ?? '';
+}
+
 export function webDappAppPort() {
   return portFromEnv('TERMINAL_APP_PORT', 'RECIPE_WATCHER_PORT', 'WATCHER_PORT');
 }
@@ -497,7 +503,7 @@ export function createWebDappAdapter(factoryOptions = {}) {
         '--signer',
         str(options, 'signer') ?? process.env.TERMINAL_SIGNER ?? defaultSigner(signerModule),
         '--account',
-        str(options, 'account') ?? process.env.TERMINAL_ACCOUNT ?? '',
+        webDappLaunchAccount(options),
         '--json',
       ];
       if (signerModule) args.push('--signer-module', signerModule);

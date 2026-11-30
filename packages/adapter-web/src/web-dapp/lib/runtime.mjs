@@ -324,8 +324,18 @@ export async function resolveAccountAddress(input, env = process.env) {
     return { name: null, address: raw.trim() };
   }
   const projectRoot = input.context?.projectRoot;
-  const browserState = projectRoot ? await readBrowserState(projectRoot) : null;
-  const name = accountName(input, browserState);
-  const account = await fixtureAccount(projectRoot, name, env);
-  return { name, address: account.address };
+  const recorded = projectRoot ? await readBrowserState(projectRoot) : null;
+  // Only a running browser's record names the current account (lazy import: processes.mjs imports this module).
+  const { ownsProcess } = await import('./processes.mjs');
+  const browserState =
+    recorded && ownsProcess('browser', recorded.browserPid, webDappRuntimeDir(projectRoot))
+      ? recorded
+      : null;
+  const explicit = String(input.node?.account_name ?? input.node?.account ?? '').trim();
+  if (!explicit && browserState?.account?.address) {
+    return { name: browserState.account.name ?? null, address: browserState.account.address };
+  }
+  const { fixture } = await loadWalletFixture(projectRoot, env);
+  const selected = walletAccount(fixture, accountName(input, browserState), projectRoot, env);
+  return { name: selected.name, address: selected.address };
 }
