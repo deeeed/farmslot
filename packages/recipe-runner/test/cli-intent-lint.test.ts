@@ -115,4 +115,43 @@ test('recipe CLI validate rejects redacted parameter names before execution and 
     deferRuntimeParams: true,
   });
   assert.equal(goodResult.status, 'valid');
+
+  // Known parameter values (defaults or supplied inputs) that redact at runtime must also fail
+  // authoring lint, including negative api_key_index defaults and undeclared keys in open objects.
+  const badDefaultFile = path.join(root, 'bad-default.recipe.json');
+  await writeFile(
+    badDefaultFile,
+    JSON.stringify({
+      $schema: RECIPE_PROTOCOL_SCHEMA_URL,
+      paramsSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          api_key_index: { type: 'integer', default: -1 },
+          extra: {
+            type: 'object',
+            additionalProperties: true,
+            default: { nested_token: 'value' },
+          },
+        },
+      },
+      workflow: {
+        entry: 'read',
+        nodes: {
+          read: { action: 'demo.read', intent: 'Check defaults', next: 'done' },
+          done: { action: 'end', status: 'pass' },
+        },
+      },
+    }),
+  );
+  const badDefaultResult = await validateRecipeCliInput({
+    recipePath: badDefaultFile,
+    deferRuntimeParams: true,
+  });
+  assert.equal(badDefaultResult.status, 'invalid');
+  const redactedValuePaths = badDefaultResult.findings
+    .filter((finding) => finding.code === 'recipe.redacted_param_value')
+    .map((finding) => finding.path)
+    .sort();
+  assert.deepEqual(redactedValuePaths, ['params.api_key_index', 'params.extra.nested_token']);
 });

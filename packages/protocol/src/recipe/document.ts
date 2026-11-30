@@ -39,6 +39,11 @@ const RECIPE_FIELDS = new Set([
 export interface RecipeDocumentValidationOptions {
   /** Authoring lint only; retained v1 artifacts and execution remain compatible. */
   lintIntent?: boolean;
+  /**
+   * Authoring lint for the root recorded recipe only: rejects parameter names that
+   * recipe invocation redaction would turn into `<redacted>` and fail artifact validation.
+   */
+  lintRedactedParams?: boolean;
   externalRecipeIds?: ReadonlySet<string>;
   skipRecipeCallResolution?: boolean;
   adapter?: string;
@@ -336,7 +341,7 @@ export function validateRecipeDocument(
   if (hasOwn(recipe, 'paramsSchema')) {
     ctx.findings.push(
       ...validateRecipeParamsSchema(recipe.paramsSchema, {
-        rejectRedactedParamKeys: options?.lintIntent === true,
+        rejectRedactedParamKeys: options?.lintRedactedParams === true,
       }).findings,
     );
   }

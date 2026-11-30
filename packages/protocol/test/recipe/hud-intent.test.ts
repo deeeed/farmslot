@@ -274,9 +274,17 @@ test('authoring lint rejects redacted parameter names while allowing fixture ref
   assert.equal(
     validateRecipeDocument(withSecrets).summary.errors,
     0,
-    'runtime/artifact validation without lintIntent stays backwards compatible',
+    'runtime/artifact validation without lintRedactedParams stays backwards compatible',
   );
-  const linted = validateRecipeDocument(withSecrets, { lintIntent: true });
+  assert.equal(
+    validateRecipeDocument(withSecrets, { lintIntent: true }).summary.errors,
+    0,
+    'lintIntent alone (used on child dependencies) does not fail on child parameter names',
+  );
+  const linted = validateRecipeDocument(withSecrets, {
+    lintIntent: true,
+    lintRedactedParams: true,
+  });
   const redactedPaths = linted.findings
     .filter((finding) => finding.code === 'recipe.redacted_param_name')
     .map((finding) => finding.path)
