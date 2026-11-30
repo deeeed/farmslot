@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -375,7 +376,10 @@ for (const [name, filename, content, mode] of [
 ]) {
   test(`dev stack refuses ${name} without printing values`, (t) => {
     const f = fixture(t);
-    writeFileSync(path.join(f.env.FARMSLOT_HOME, filename), content, { mode });
+    const targetPath = path.join(f.env.FARMSLOT_HOME, filename);
+    writeFileSync(targetPath, content, { mode });
+    // Enforce exact permissions even when worker shells run with umask 077.
+    chmodSync(targetPath, mode);
     assert.throws(
       () => f.run(),
       (error) => {

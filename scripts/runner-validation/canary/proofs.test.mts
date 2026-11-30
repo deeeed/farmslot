@@ -47,10 +47,14 @@ test('a stopped proof takes the detached processes it started with it', async (t
       '-e',
       `const { spawn } = require('node:child_process');
        const child = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
-       console.log(child.pid);
+       process.stdout.write(String(child.pid) + '\\n');
        setInterval(() => {}, 1000);`,
     ],
-    { detached: true, stdio: ['ignore', 'pipe', 'ignore'] },
+    {
+      detached: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+    },
   );
   let grandchild: number | undefined;
   t.after(() => {
