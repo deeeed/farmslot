@@ -6,11 +6,19 @@ import type { GatewayAuthConnectResult, PersonDeviceSession } from '@farmslot/pr
 import type { GatewayProfile } from './gateway-profiles';
 
 const secrets = new Map<string, string>();
+let failNextSecureGetError: Error | null = null;
 mock.module('react-native', { namedExports: { Platform: { OS: 'ios' } } });
 mock.module('expo-constants', { defaultExport: { expoConfig: { extra: {} } } });
 mock.module('expo-secure-store', {
   namedExports: {
-    getItemAsync: async (key: string) => secrets.get(key) ?? null,
+    getItemAsync: async (key: string) => {
+      if (failNextSecureGetError) {
+        const error = failNextSecureGetError;
+        failNextSecureGetError = null;
+        throw error;
+      }
+      return secrets.get(key) ?? null;
+    },
     setItemAsync: async (key: string, value: string) => {
       secrets.set(key, value);
     },
@@ -19,7 +27,10 @@ mock.module('expo-secure-store', {
     },
   },
 });
-test.beforeEach(() => secrets.clear());
+test.beforeEach(() => {
+  secrets.clear();
+  failNextSecureGetError = null;
+});
 
 let profiles: typeof import('./gateway-profiles');
 let signIn: typeof import('./gateway-sign-in');
@@ -549,5 +560,59 @@ test('sign-in field: Companion revokes a just-minted grant when follow-up auth.c
       ['auth.connect', { clientKind: 'companion', token: grant.accessToken }],
       ['auth.session.revoke', { sessionId: session.id }],
     ],
+  );
+});
+
+test('sign-in rollback propagates SecureStore read failures instead of silently treating rollback as a no-op', async () => {
+  const profile: GatewayProfile = {
+    id: 'rollback-read-error',
+    name: 'Rollback Profile',
+    url: 'wss://gateway.example/ws',
+    kind: 'remote',
+    authMode: 'token',
+    secretStorageKey: profiles.profileSecretStorageKey('rollback-read-error'),
+  };
+  const previousStored = JSON.stringify({
+    format: 1,
+    kind: 'service',
+    gatewayUrl: profile.url,
+    credential: 'fs_old_service_token',
+  });
+  const newStored = JSON.stringify({
+    format: 1,
+    kind: 'person',
+    gatewayUrl: profile.url,
+    auth: { refreshToken: grant.refreshToken, session },
+  });
+  secrets.set(profile.secretStorageKey!, newStored);
+
+  let discarded = false;
+  await assert.rejects(
+    signIn.keepCompanionSignIn(
+      {
+        authMode: 'token',
+        personSession: { refreshToken: grant.refreshToken, session },
+        verification: verified,
+        discard: async () => {
+          discarded = true;
+        },
+      },
+      async ({ onReplace }) => {
+        onReplace(previousStored);
+        failNextSecureGetError = new Error('Keychain locked during rollback read');
+        throw new Error('AsyncStorage write failed');
+      },
+      { profile },
+    ),
+    (error: unknown) =>
+      error instanceof AggregateError &&
+      error.message.includes('AsyncStorage write failed') &&
+      error.message.includes('Keychain locked during rollback read'),
+  );
+  assert.equal(discarded, true);
+  assert.equal(
+    secrets.get(profile.secretStorageKey!),
+    newStored,
+    'test confirms SecureStore still held the new session when read failed, so surfacing the error is critical',
   );
 });

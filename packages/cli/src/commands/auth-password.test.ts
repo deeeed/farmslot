@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { Command } from 'commander';
+
+import { CredentialStoreRuntime, CredentialStoreWriter } from '@farmslot/credential-store';
 
 import { saveProfiles } from '../gateway-profiles.js';
 
@@ -182,4 +184,120 @@ test('login resolves --gateway or rejects --url and conflicting targets before r
   );
   assert.equal(exitCode, 1);
   assert.match(stderr, /Conflicting profile targets/i);
+});
+
+test('auth password --clear without --principal refuses to clear a replacement owner matched by a stale setup marker', async (t) => {
+  const previousHome = process.env.FARMSLOT_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'auth-password-stale-clear-'));
+  const origExit = process.exit;
+  const origStderrWrite = process.stderr.write.bind(process.stderr);
+  const origStdoutWrite = process.stdout.write.bind(process.stdout);
+  let stderr = '';
+  let stdout = '';
+  t.after(() => {
+    process.exit = origExit;
+    process.stderr.write = origStderrWrite;
+    process.stdout.write = origStdoutWrite;
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr += String(chunk);
+    return true;
+  }) as typeof process.stderr.write;
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    stdout += String(chunk);
+    return true;
+  }) as typeof process.stdout.write;
+
+  const runtime = new CredentialStoreRuntime();
+  const writer = new CredentialStoreWriter(runtime, true);
+  // Create a surviving backup admin so alice can be retired and reused at a new generation.
+  writer.createPrincipal(
+    { type: 'service', displayName: 'backup-admin' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'backup-admin',
+  );
+  writer.issueCredential('backup-admin', 'backup');
+  const originalAlice = writer.createPrincipal(
+    { type: 'person', displayName: 'Alice' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'alice',
+  );
+  // Leave a stale auth-setup.json marker pointing to original generation-0 alice.
+  writeFileSync(
+    join(home, 'auth-setup.json'),
+    JSON.stringify({
+      version: 1,
+      port: 7777,
+      principalId: 'alice',
+      ownerGeneration: originalAlice.generation ?? 0,
+      issued: [],
+    }),
+    { mode: 0o600 },
+  );
+  // Retire original alice and create a replacement person reusing the 'alice' ID at generation 1.
+  writer.retirePrincipals(['alice']);
+  const replacementAlice = writer.createPrincipal(
+    { type: 'person', displayName: 'Alice Replacement' },
+    [{ role: 'admin', scope: { kind: 'global' } }],
+    'alice',
+    { reuseRetiredId: true },
+  );
+  assert.notEqual(replacementAlice.generation ?? 0, originalAlice.generation ?? 0);
+  writer.setPersonPassword('alice', 'replacement owner secret', replacementAlice.generation ?? 0);
+
+  const makeProgram = () => {
+    const program = new Command();
+    program.option('--json', 'JSON output');
+    program.option('--gateway <name>', 'gateway profile');
+    program.option('--url <url>', 'gateway URL');
+    const auth = program.command('auth');
+    registerAuthPasswordCommand(auth);
+    return program;
+  };
+  let exitCode: number | undefined;
+  process.exit = ((code?: number) => {
+    exitCode = code;
+    throw new Error(`EXIT:${code}`);
+  }) as typeof process.exit;
+
+  // Without --principal, stale setup marker must NOT clear replacement alice's password.
+  await assert.rejects(
+    () => makeProgram().parseAsync(['node', 'farmslot', 'auth', 'password', '--clear']),
+    /EXIT:1/,
+  );
+  assert.equal(exitCode, 1);
+  assert.match(stderr, /changed identity/i);
+  assert.equal(
+    new CredentialStoreRuntime()
+      .snapshot()
+      .personPasswords?.some((entry) => entry.principalId === 'alice'),
+    true,
+    'replacement owner password must remain intact after stale-marker refusal',
+  );
+
+  // Explicit --principal targets the current replacement alice cleanly and clears her password.
+  stderr = '';
+  stdout = '';
+  exitCode = undefined;
+  await makeProgram().parseAsync([
+    'node',
+    'farmslot',
+    'auth',
+    'password',
+    '--clear',
+    '--principal',
+    'alice',
+  ]);
+  assert.equal(exitCode, undefined);
+  assert.match(stdout, /password sign-in removed for 'alice'/);
+  assert.equal(
+    new CredentialStoreRuntime()
+      .snapshot()
+      .personPasswords?.some((entry) => entry.principalId === 'alice'),
+    false,
+  );
 });

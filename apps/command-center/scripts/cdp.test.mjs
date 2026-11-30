@@ -12,6 +12,7 @@ import {
   parseLoginArgs,
   resolveLoginCredential,
   resolveLoginGatewayUrl,
+  resolveTokenLoginGatewayTarget,
   runInVerifiedDocumentSession,
   waitAcrossNavigation,
   withCdpConnection,
@@ -761,6 +762,7 @@ test('cdp login parses --username with --password-stdin and --password-file whil
     hash: 'doctor',
     username: undefined,
     gatewayUrl: undefined,
+    allowProxyGateway: false,
     passwordStdin: false,
     passwordFile: undefined,
   });
@@ -769,6 +771,7 @@ test('cdp login parses --username with --password-stdin and --password-file whil
     hash: 'doctor',
     username: 'alice',
     gatewayUrl: undefined,
+    allowProxyGateway: false,
     passwordStdin: true,
     passwordFile: undefined,
   });
@@ -777,18 +780,31 @@ test('cdp login parses --username with --password-stdin and --password-file whil
     hash: 'doctor',
     username: 'bob',
     gatewayUrl: undefined,
+    allowProxyGateway: false,
     passwordStdin: false,
     passwordFile: '/tmp/pw',
   });
 
-  assert.deepEqual(parseLoginArgs(['@tab-1', '--gateway', 'ws://127.0.0.1:7915/ws']), {
-    hash: '@tab-1',
-    username: undefined,
-    gatewayUrl: 'ws://127.0.0.1:7915/ws',
-    passwordStdin: false,
-    passwordFile: undefined,
-  });
+  assert.deepEqual(
+    parseLoginArgs(['@tab-1', '--gateway', 'ws://127.0.0.1:7915/ws', '--allow-proxy-gateway']),
+    {
+      hash: '@tab-1',
+      username: undefined,
+      gatewayUrl: 'ws://127.0.0.1:7915/ws',
+      allowProxyGateway: true,
+      passwordStdin: false,
+      passwordFile: undefined,
+    },
+  );
 
+  assert.throws(
+    () => parseLoginArgs(['@tab-1', '--allow-proxy-gateway']),
+    /--allow-proxy-gateway requires --gateway/,
+  );
+  assert.throws(
+    () => parseLoginArgs(['@tab-1', '--gateway', 'wss://evil.example/ws', '--allow-proxy-gateway']),
+    /only permitted for loopback proxy URLs/,
+  );
   assert.throws(
     () => parseLoginArgs(['@tab-1', '--gateway', 'http://127.0.0.1:7915/']),
     /Invalid --gateway URL protocol/,
@@ -805,6 +821,62 @@ test('cdp login parses --username with --password-stdin and --password-file whil
     /either --password-stdin or --password-file/,
   );
   assert.throws(() => parseLoginArgs([]), /usage: cdp\.mjs login/);
+});
+
+test('cdp token login keeps profile tokens bound to their gateway unless loopback --allow-proxy-gateway is explicit', async () => {
+  const profileTarget = {
+    url: 'ws://127.0.0.1:7913/ws',
+    credential: { token: 'fs_local_profile_token' },
+  };
+  const checkedRequests = [];
+  const loadTarget = async (requestedUrl, profileName) => {
+    checkedRequests.push({ requestedUrl, profileName });
+    if (requestedUrl && requestedUrl !== profileTarget.url) {
+      throw new Error('Selected profile does not match the requested gateway URL');
+    }
+    return profileTarget;
+  };
+
+  // Mismatched --gateway without --allow-proxy-gateway must fail before returning any credential.
+  await assert.rejects(
+    () =>
+      resolveTokenLoginGatewayTarget(
+        parseLoginArgs(['@tab-1', '--gateway', 'wss://other.example/ws']),
+        { FARMSLOT_GATEWAY_PROFILE: 'proof' },
+        loadTarget,
+      ),
+    /does not match the requested gateway URL/,
+  );
+  assert.deepEqual(checkedRequests.at(-1), {
+    requestedUrl: 'wss://other.example/ws',
+    profileName: 'proof',
+  });
+
+  // Loopback --gateway + --allow-proxy-gateway with a loopback profile returns the proxy URL
+  // while keeping the profile's credential.
+  const proxied = await resolveTokenLoginGatewayTarget(
+    parseLoginArgs(['@tab-1', '--gateway', 'ws://127.0.0.1:7915/ws', '--allow-proxy-gateway']),
+    { FARMSLOT_GATEWAY_PROFILE: 'proof' },
+    loadTarget,
+  );
+  assert.deepEqual(proxied, {
+    url: 'ws://127.0.0.1:7915/ws',
+    credential: { token: 'fs_local_profile_token' },
+  });
+
+  // Remote profiles cannot be redirected through --allow-proxy-gateway.
+  await assert.rejects(
+    () =>
+      resolveTokenLoginGatewayTarget(
+        parseLoginArgs(['@tab-1', '--gateway', 'ws://127.0.0.1:7915/ws', '--allow-proxy-gateway']),
+        { FARMSLOT_GATEWAY_PROFILE: 'remote' },
+        async () => ({
+          url: 'wss://prod.example/ws',
+          credential: { token: 'fs_prod_token' },
+        }),
+      ),
+    /Refusing to redirect non-loopback profile gateway/,
+  );
 });
 
 test('cdp login resolves password from stdin or fixture file without requiring a token profile', (t) => {

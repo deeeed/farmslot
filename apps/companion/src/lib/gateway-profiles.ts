@@ -97,10 +97,7 @@ type StoredProfileLogin =
   | { kind: 'person'; gatewayUrl: string; auth: PersonSessionAuth | null };
 const profileWrites = new Map<string, Promise<void>>();
 
-async function storedLogin(profile: GatewayProfile): Promise<StoredProfileLogin> {
-  const raw = await SecureStore.getItemAsync(
-    profile.secretStorageKey ?? profileSecretStorageKey(profile.id),
-  );
+function parseStoredLogin(profile: GatewayProfile, raw: string | null): StoredProfileLogin {
   if (!raw) return { kind: 'legacy', raw: null };
   let value: unknown;
   try {
@@ -133,6 +130,13 @@ async function storedLogin(profile: GatewayProfile): Promise<StoredProfileLogin>
   if (value.auth !== null && !auth)
     throw new Error('Invalid saved login. Create a new profile to sign in.');
   return { kind: 'person', gatewayUrl: profile.url, auth };
+}
+
+async function storedLogin(profile: GatewayProfile): Promise<StoredProfileLogin> {
+  const raw = await SecureStore.getItemAsync(
+    profile.secretStorageKey ?? profileSecretStorageKey(profile.id),
+  );
+  return parseStoredLogin(profile, raw);
 }
 
 function sameLogin(left: StoredProfileLogin, right: StoredProfileLogin): boolean {
@@ -197,11 +201,20 @@ export async function restoreGatewayProfileLogin(
 ): Promise<void> {
   const key = profile.secretStorageKey ?? profileSecretStorageKey(profile.id);
   await serializeProfileWrite(key, async () => {
-    const current = await storedLogin(profile).catch(() => null);
+    // Let SecureStore read failures propagate so callers surface an incomplete rollback instead of
+    // silently revoking a session while leaving it stored in place of the previous login.
+    const raw = await SecureStore.getItemAsync(key);
+    let current: StoredProfileLogin;
+    try {
+      current = parseStoredLogin(profile, raw);
+    } catch {
+      // Another gateway URL or format already replaced this slot; leave it untouched.
+      return;
+    }
     const owned =
-      current?.kind === 'person'
+      current.kind === 'person'
         ? Boolean(owner.personSessionId) && current.auth?.session.id === owner.personSessionId
-        : current?.kind === 'service' && Boolean(owner.credential?.trim())
+        : current.kind === 'service' && Boolean(owner.credential?.trim())
           ? current.credential === owner.credential?.trim()
           : false;
     if (!owned) return;

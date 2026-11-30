@@ -136,7 +136,17 @@ try {
     'Actual triage login state',
   );
   if (login.auth)
-    assert((await cdp('login', tab, '--gateway', `ws://127.0.0.1:${proxy.port}/ws`)).authenticated);
+    assert(
+      (
+        await cdp(
+          'login',
+          tab,
+          '--gateway',
+          `ws://127.0.0.1:${proxy.port}/ws`,
+          '--allow-proxy-gateway',
+        )
+      ).authenticated,
+    );
   await until(
     inspect,
     (view) => view.mounted && view.runId === setup.runId,

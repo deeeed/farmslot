@@ -62,7 +62,19 @@ export function registerAuthPasswordCommand(auth: Command): void {
         if (opts.clear) {
           if (!activated)
             throw new Error('Sign-in is not set up yet; there is no password to clear.');
-          const cleared = new CredentialStoreWriter(runtime).clearPersonPassword(principalId);
+          const targetPerson = runtime
+            .snapshot()
+            .principals.find((p) => p.id === principalId && p.subject.type === 'person');
+          const expectedGeneration =
+            !opts.principal && pending
+              ? (pending.ownerGeneration ?? 0)
+              : targetPerson
+                ? (targetPerson.generation ?? 0)
+                : undefined;
+          const cleared = new CredentialStoreWriter(runtime).clearPersonPassword(
+            principalId,
+            expectedGeneration,
+          );
           report(output, { principalId, password: cleared ? 'cleared' : 'none', activated: false });
           return;
         }

@@ -103,7 +103,10 @@ try {
     'Actual private analytics sign-in',
   );
   if (login.auth)
-    assert((await cdp('login', tab, '--gateway', 'ws://127.0.0.1:7915/ws')).authenticated);
+    assert(
+      (await cdp('login', tab, '--gateway', 'ws://127.0.0.1:7915/ws', '--allow-proxy-gateway'))
+        .authenticated,
+    );
   evidence.warm = await until(inspect, (v) => v.ready && v.data, 'Current analytics');
   assert.equal(evidence.warm.query.params.project, setup.project);
   assert(

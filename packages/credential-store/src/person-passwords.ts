@@ -165,8 +165,17 @@ export function setPersonPassword(
 export function clearPersonPassword(
   store: CredentialStore,
   principalId: string,
+  expectedPrincipalGeneration?: number,
 ): PersonSessionMutation<boolean> {
-  requiredPerson(store, principalId);
+  const principal = requiredPerson(store, principalId);
+  if (
+    expectedPrincipalGeneration !== undefined &&
+    (principal.generation ?? 0) !== expectedPrincipalGeneration
+  ) {
+    throw new CredentialStoreRefusalError(
+      `Principal '${principalId}' changed identity while clearing its password. Run the command again with --principal for the current account.`,
+    );
+  }
   const remaining = (store.personPasswords ?? []).filter(
     (entry) => entry.principalId !== principalId,
   );

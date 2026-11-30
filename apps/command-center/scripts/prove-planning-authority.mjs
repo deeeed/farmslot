@@ -58,7 +58,12 @@ const cdpFile = path.join(root, 'apps/command-center/scripts/cdp.mjs');
 const cdp = async (args, profile = originalProfile) => {
   const effectiveArgs =
     args[0] === 'login' && (heldReply || domainKind) && !args.includes('--gateway')
-      ? [...args, '--gateway', `ws://127.0.0.1:${lateProxy?.port ?? 7915}/ws`]
+      ? [
+          ...args,
+          '--gateway',
+          `ws://127.0.0.1:${lateProxy?.port ?? 7915}/ws`,
+          '--allow-proxy-gateway',
+        ]
       : args;
   return JSON.parse(
     (

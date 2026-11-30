@@ -483,8 +483,10 @@ export class CredentialStoreWriter {
     );
   }
 
-  clearPersonPassword(principalId: string): boolean {
-    return this.mutate((store) => clearPersonPassword(store, principalId));
+  clearPersonPassword(principalId: string, expectedPrincipalGeneration?: number): boolean {
+    return this.mutate((store) =>
+      clearPersonPassword(store, principalId, expectedPrincipalGeneration),
+    );
   }
 
   async exchangePersonPassword(request: PersonPasswordExchange): Promise<PersonSessionGrant> {

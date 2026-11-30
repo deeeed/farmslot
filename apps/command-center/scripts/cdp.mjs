@@ -62,13 +62,14 @@ let GATEWAY_URL = process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
 let GATEWAY_CREDENTIAL = null;
 
 const LOGIN_USAGE =
-  'usage: cdp.mjs login <hash> [--username <principal-id>] [--gateway <ws-url>] [--password-stdin | --password-file <path>]';
+  'usage: cdp.mjs login <hash> [--username <principal-id>] [--gateway <ws-url> [--allow-proxy-gateway]] [--password-stdin | --password-file <path>]';
 
 export function parseLoginArgs(args) {
   const [hash, ...flags] = args;
   if (!hash || (hash.startsWith('--') && hash !== '-')) throw new Error(LOGIN_USAGE);
   let username;
   let gatewayUrl;
+  let allowProxyGateway = false;
   let passwordStdin = false;
   let passwordFile;
   for (let i = 0; i < flags.length; i += 1) {
@@ -92,6 +93,8 @@ export function parseLoginArgs(args) {
         );
       }
       gatewayUrl = value;
+    } else if (flag === '--allow-proxy-gateway') {
+      allowProxyGateway = true;
     } else if (flag === '--password-stdin') {
       passwordStdin = true;
     } else if (flag === '--password-file') {
@@ -105,7 +108,54 @@ export function parseLoginArgs(args) {
   if (passwordStdin && passwordFile) {
     throw new Error('Use either --password-stdin or --password-file, not both.');
   }
-  return { hash, username, gatewayUrl, passwordStdin, passwordFile };
+  if (allowProxyGateway) {
+    if (!gatewayUrl) {
+      throw new Error('--allow-proxy-gateway requires --gateway <ws-url>.');
+    }
+    if (!isLoopbackHost(new URL(gatewayUrl).hostname)) {
+      throw new Error(
+        '--allow-proxy-gateway is only permitted for loopback proxy URLs (localhost / 127.0.0.1 / [::1]).',
+      );
+    }
+  }
+  return { hash, username, gatewayUrl, allowProxyGateway, passwordStdin, passwordFile };
+}
+
+/**
+ * Resolves the gateway URL and credential for token-profile `cdp.mjs login`.
+ * Keeps profile tokens bound to their configured gateway URL unless the caller explicitly opts
+ * into a loopback observation proxy (`--gateway <loopback-ws-url> --allow-proxy-gateway`) for a
+ * loopback automation profile.
+ */
+export async function resolveTokenLoginGatewayTarget(
+  parsed,
+  env = process.env,
+  loadTarget = automationGatewayTarget,
+) {
+  const profileName = env.FARMSLOT_GATEWAY_PROFILE;
+  if (parsed.gatewayUrl && parsed.allowProxyGateway) {
+    if (!isLoopbackHost(new URL(parsed.gatewayUrl).hostname)) {
+      throw new Error(
+        '--allow-proxy-gateway is only permitted for loopback proxy URLs (localhost / 127.0.0.1 / [::1]).',
+      );
+    }
+    const target = await loadTarget(undefined, profileName);
+    if (target?.url && !isLoopbackHost(new URL(target.url).hostname)) {
+      throw new Error(
+        `Refusing to redirect non-loopback profile gateway (${target.url}) through --allow-proxy-gateway.`,
+      );
+    }
+    return {
+      url: parsed.gatewayUrl,
+      credential: target?.credential ?? null,
+    };
+  }
+  const requestedUrl = parsed.gatewayUrl ?? env.FARMSLOT_GATEWAY;
+  const target = await loadTarget(requestedUrl, profileName);
+  return {
+    url: target?.url ?? requestedUrl ?? 'ws://localhost:7777',
+    credential: target?.credential ?? null,
+  };
 }
 
 export async function resolveLoginGatewayUrl(
@@ -1509,17 +1559,21 @@ if (isMain) {
         die(err.message, 1);
       }
     }
-    const needsTokenTarget =
-      cmd === 'gateway' || (cmd === 'login' && !loginArgs.passwordStdin && !loginArgs.passwordFile);
-    const gatewayTarget = needsTokenTarget ? await automationGatewayTarget() : null;
-    GATEWAY_URL =
-      cmd === 'login' && (loginArgs.passwordStdin || loginArgs.passwordFile)
-        ? await resolveLoginGatewayUrl(loginArgs)
-        : (loginArgs?.gatewayUrl ??
-          gatewayTarget?.url ??
-          process.env.FARMSLOT_GATEWAY ??
-          'ws://localhost:7777');
-    GATEWAY_CREDENTIAL = gatewayTarget?.credential ?? null;
+    if (cmd === 'login' && (loginArgs.passwordStdin || loginArgs.passwordFile)) {
+      GATEWAY_URL = await resolveLoginGatewayUrl(loginArgs);
+      GATEWAY_CREDENTIAL = null;
+    } else if (cmd === 'login') {
+      const resolvedTarget = await resolveTokenLoginGatewayTarget(loginArgs);
+      GATEWAY_URL = resolvedTarget.url;
+      GATEWAY_CREDENTIAL = resolvedTarget.credential;
+    } else if (cmd === 'gateway') {
+      const gatewayTarget = await automationGatewayTarget();
+      GATEWAY_URL = gatewayTarget?.url ?? process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
+      GATEWAY_CREDENTIAL = gatewayTarget?.credential ?? null;
+    } else {
+      GATEWAY_URL = process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
+      GATEWAY_CREDENTIAL = null;
+    }
 
     if (cmd === 'tabs') {
       console.log(JSON.stringify(await listTabs(), null, 2));
