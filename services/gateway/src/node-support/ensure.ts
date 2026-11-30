@@ -13,6 +13,7 @@ import { existsSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 
+import { FILE_TRANSFER_CHUNK_MAX_BYTES } from '@farmslot/protocol';
 import {
   packMachineNames,
   validatePackBytesPortability,
@@ -94,10 +95,12 @@ export interface NodeSupportDeliveryProgress {
 
 /**
  * Bundle contents per `fs.writeFiles` request. Sent in pieces so a delivery
- * can say how much is left; each piece lands in the private incoming
- * directory, which is only published once every piece arrived and verified.
+ * can say how much is left and every base64 JSON frame fits inside
+ * `NODE_LINK_LIMITS.frameBytes` (1 MiB) on node-link sockets; each piece lands
+ * in the private incoming directory, which is only published once every piece
+ * arrived and verified.
  */
-export const NODE_SUPPORT_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
+export const NODE_SUPPORT_UPLOAD_CHUNK_BYTES = FILE_TRANSFER_CHUNK_MAX_BYTES;
 
 /** Slot I/O the sync runs through; injectable so tests can pin the protocol. */
 export interface NodeSupportIo {
