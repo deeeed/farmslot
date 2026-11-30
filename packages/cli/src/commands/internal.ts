@@ -4,7 +4,7 @@
 // implementation (@farmslot/slot-config, shared with the gateway) and works
 // even when the gateway is down (teardown-slot.sh contract).
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { chmod, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Command } from 'commander';
@@ -23,9 +23,12 @@ import {
   expandPlatformField,
   expandRecycleCmd,
   expandTemplate,
+  fixtureSyncPaths,
   getProjectField,
   loadProjectVars,
   loadSlotVars,
+  readFixtureSyncRecordFile,
+  renderFixtureDirectory,
   renderFixtureTemplate,
   resolveProjectTaskDirName,
   resolveSlot,
@@ -419,6 +422,10 @@ export function registerInternalCommand(program: Command): void {
     .option('--flow-type <type>', 'Compose selection value (the FLOW_TYPE variant key)')
     .option('--app <path>', 'APP compose selection value')
     .option('--domain <name>', 'Domain overlay for {{domain}} and overlay path selection')
+    .option(
+      '--use-recorded-domain',
+      'When --domain is omitted, fall back to the domain recorded by the last fixture sync',
+    )
     .option('--node-support-dir <path>', 'Selected node-support bundle for {{node_support_dir}}')
     .requiredOption('--stage <dir>', 'Existing directory to write rendered fixture files into')
     .requiredOption('--manifest <file>', 'File to write the dst→staged-file manifest into')
@@ -429,6 +436,7 @@ export function registerInternalCommand(program: Command): void {
           flowType?: string;
           app?: string;
           domain?: string;
+          useRecordedDomain?: boolean;
           nodeSupportDir?: string;
           stage: string;
           manifest: string;
@@ -438,6 +446,29 @@ export function registerInternalCommand(program: Command): void {
         try {
           const vars = await loadSlotVars(slotId);
           const projectVars = await loadProjectVars(vars.projectName);
+          let effectiveDomain = opts.domain;
+          let effectiveNodeSupportDir = opts.nodeSupportDir;
+          if (opts.useRecordedDomain) {
+            const syncRecord = await readFixtureSyncRecordFile(slotId);
+            if (syncRecord.kind === 'applying') {
+              throw new Error(
+                `Fixture sync for ${slotId} is incomplete (state=applying). Next: farmslot slot fixtures ${slotId}`,
+              );
+            }
+            if (syncRecord.kind === 'corrupt') {
+              throw new Error(
+                `Fixture sync record for ${slotId} is unreadable (${syncRecord.file}). Next: farmslot slot fixtures ${slotId}`,
+              );
+            }
+            if (syncRecord.kind === 'applied') {
+              if (!effectiveDomain && syncRecord.record.domain) {
+                effectiveDomain = syncRecord.record.domain;
+              }
+              if (!effectiveNodeSupportDir && syncRecord.record.nodeSupportDir) {
+                effectiveNodeSupportDir = syncRecord.record.nodeSupportDir;
+              }
+            }
+          }
           // Compose selection vars — env-seeded with flag overlay, so a project's
           // `compose.var` may name any exported variable (bash `${!COMPOSE_VAR}`
           // parity). See buildFixtureSelectionVars.
@@ -445,15 +476,15 @@ export function registerInternalCommand(program: Command): void {
             env: process.env,
             flowType: opts.flowType,
             app: opts.app,
-            domain: opts.domain,
+            domain: effectiveDomain,
             slotMode: vars.slotMode,
           });
           // DOMAIN and the selected node-support bundle flow into template
           // expansion as extra vars; FLOW_TYPE/APP are compose-selection keys,
           // not {{placeholders}}.
           const extraVars = {
-            ...(opts.domain ? { domain: opts.domain } : {}),
-            ...(opts.nodeSupportDir ? { node_support_dir: opts.nodeSupportDir } : {}),
+            ...(effectiveDomain ? { domain: effectiveDomain } : {}),
+            ...(effectiveNodeSupportDir ? { node_support_dir: effectiveNodeSupportDir } : {}),
           };
           const plan = await computeFixturePlan({
             slotVars: vars,
@@ -464,7 +495,13 @@ export function registerInternalCommand(program: Command): void {
           const manifestLines: string[] = [];
           for (let i = 0; i < plan.files.length; i++) {
             const staged = path.join(opts.stage, `fixture-${i}`);
-            await writeFile(staged, plan.files[i].content);
+            const mode = plan.files[i].mode;
+            await writeFile(
+              staged,
+              plan.files[i].content,
+              mode !== undefined ? { mode } : undefined,
+            );
+            if (mode !== undefined) await chmod(staged, mode);
             manifestLines.push(`${plan.files[i].dst}\t${staged}`);
           }
           await writeFile(
@@ -474,6 +511,49 @@ export function registerInternalCommand(program: Command): void {
           // Raw plumbing output — the operator-visible log sync-fixtures.sh streams.
           const out = plan.logs.map((l) => `  [${l.level}] ${l.message}`).join('\n');
           if (out) process.stdout.write(`${out}\n`);
+        } catch (err) {
+          rawFail(err);
+        }
+      },
+    );
+
+  internal
+    .command('fixture-sync-paths <slotId>')
+    .description(
+      'Print instance-scoped fixture sync state paths as "<dir>\\t<record>\\t<lock>" for a slot',
+    )
+    .action((slotId: string) => {
+      try {
+        const { dir, record, lock } = fixtureSyncPaths(slotId);
+        process.stdout.write(`${dir}\t${record}\t${lock}\n`);
+      } catch (err) {
+        rawFail(err);
+      }
+    });
+
+  internal
+    .command('render-fixture-dir <slotId> <dir>')
+    .description(
+      'Render placeholders (including per-slot vars, domain, and node_support_dir) in a staged fixture directory',
+    )
+    .option('--domain <name>', 'Domain overlay for {{domain}}')
+    .option('--farmslot-dir <path>', 'Farmslot workspace root for {{farmslot_dir}}')
+    .option('--node-support-dir <path>', 'Selected node-support bundle for {{node_support_dir}}')
+    .action(
+      async (
+        slotId: string,
+        dir: string,
+        opts: { domain?: string; farmslotDir?: string; nodeSupportDir?: string },
+      ) => {
+        try {
+          const vars = await loadSlotVars(slotId);
+          const projectVars = await loadProjectVars(vars.projectName);
+          const extraVars = {
+            ...(opts.domain ? { domain: opts.domain } : {}),
+            ...(opts.farmslotDir ? { farmslot_dir: opts.farmslotDir } : {}),
+            ...(opts.nodeSupportDir ? { node_support_dir: opts.nodeSupportDir } : {}),
+          };
+          await renderFixtureDirectory(dir, vars, projectVars, extraVars);
         } catch (err) {
           rawFail(err);
         }

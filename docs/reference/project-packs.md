@@ -161,6 +161,55 @@ Private fixture sources may deliberately be untracked and supplied from a
 committed sample using the pack's setup instructions. Provision them before
 prepare; the sample file does not satisfy a different declared source path.
 
+## Per-slot fixture overrides and vars
+
+The pack sets the default fixture; a slot can override it. Parallel slots that
+must not share one account, such as trading wallets, each name their own file in
+`pool/<machine>.json`:
+
+```json
+{
+  "id": "macpro-mme-2",
+  "repo": "~/dev/mme-2",
+  "session": "mme-2",
+  "fixture_overrides": {
+    "{{runtime_dir}}/wallet-fixture.json": "~/.farmslot-dev/slot-fixtures/hl-trader-2.json"
+  },
+  "vars": { "wallet_label": "hl-trader-2" }
+}
+```
+
+- A `fixture_overrides` key is a `fixtures.templates[].dst`, in raw
+  (`{{runtime_dir}}/wallet-fixture.json`) or expanded (`.agent/wallet-fixture.json`)
+  form. The value is a path under the pack's `fixtures/` directory, or an absolute
+  or `~/` path on the gateway host. Keep credentials in the local form so they
+  never enter a pack repository.
+- The override replaces the template's `src` or `compose` source whole. It is
+  rendered like any template, so `{{var}}` placeholders still apply.
+  `sync-fixtures.sh` logs `[OVERRIDE] <dst> <- <file name>` and never prints the
+  content.
+- A missing override file fails sync and `slot check`
+  (`Slot <id> fixture override missing: <path>`); the shared default is never
+  used in its place. A key that matches no template destination fails too.
+  Paths with `..` segments, `~user` paths and control characters are refused.
+- `vars` render as `{{name}}` (or `{{NAME}}`) in fixtures, hooks and task
+  templates. A slot var wins over a project var of the same name. Names Farmslot
+  derives, such as `slot_id`, `repo`, `session`, `run_id`, ports and directories,
+  are refused, as are values with control characters or `{{...}}`.
+- `farmslot slot check <id>` hashes the installed file against the resolved
+  override and slot vars, so a synced overridden slot reports no drift.
+  `sync-fixtures.sh` records what it installed in
+  `$FARMSLOT_HOME/state/fixture-sync/<encoded-slot>.json` on the gateway host:
+  `applying` once copies start, `applied` with its `--domain` (and optional
+  `nodeSupportDir`) when they all land. A plan or local staging step that fails
+  before copying keeps the previous record. Check renders under the recorded
+  domain, with the same precedence as sync, and warns on an `applying` record.
+  One sync per slot runs at a time per farm instance; a second is refused while
+  the first lives.
+- Command Center's pool page lists each slot's overrides with an **Override**
+  badge and edits `fixture_overrides` and `vars` through `config.slot.update`,
+  which replaces only those two fields.
+
 ## Hooks
 
 All hooks run with cwd = the pack directory and env:

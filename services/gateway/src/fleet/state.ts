@@ -1388,6 +1388,8 @@ export async function loadPoolConfigs(directory = poolDirectory()): Promise<Pool
             session: s.session,
             ...(typeof s.app === 'string' && s.app ? { app: s.app } : {}),
             resources: s.resources,
+            ...(s.fixture_overrides ? { fixtureOverrides: s.fixture_overrides } : {}),
+            ...(s.vars ? { vars: s.vars } : {}),
           })),
         });
         rememberPoolFile(pool, file);
