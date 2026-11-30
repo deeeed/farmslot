@@ -413,9 +413,9 @@ function resolveAgentDeviceTransport():
   if (!platform || !device || !app) return undefined;
   const slot = process.env.FARMSLOT_SLOT_ID ?? path.basename(process.env.RUNTIME_DIR ?? 'local');
   const deviceKey = device.replace(/[^a-zA-Z0-9._-]/gu, '-');
-  const session =
-    process.env.FARMSLOT_AGENT_DEVICE_SESSION?.trim() ||
-    `farmslot-${slot}-${process.pid}`.replace(/[^a-zA-Z0-9._-]/gu, '-');
+  // Keep the runner-generated session name authoritative so existing Companion proofs
+  // looking up `farmslot-<slot>-<pid>` never diverge from the active runner session.
+  const session = `farmslot-${slot}-${process.pid}`.replace(/[^a-zA-Z0-9._-]/gu, '-');
   const stateDir =
     process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
     path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey);

@@ -323,22 +323,39 @@ export function isFreshConnectedSnapshot(
 export function resolveSlotMetroOrigin(env = process.env, { explicitTargetId } = {}) {
   const explicitOrigin = env.FARMSLOT_METRO_ORIGIN?.trim().replace(/\/$/u, '');
   const metroPort = env.METRO_PORT?.trim();
+  const parsePureOrigin = (raw, message) => {
+    let parsed;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      throw new Error(message);
+    }
+    const isOriginOnly =
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      !parsed.username &&
+      !parsed.password &&
+      (parsed.pathname === '' || parsed.pathname === '/') &&
+      !parsed.search &&
+      !parsed.hash;
+    assert(isOriginOnly, message);
+    return parsed;
+  };
   if (explicitTargetId && explicitOrigin) {
-    return explicitOrigin;
+    const parsed = parsePureOrigin(
+      explicitOrigin,
+      'FARMSLOT_METRO_ORIGIN must be a bare http(s) origin without credentials, path, query, or fragment.',
+    );
+    return parsed.origin;
   }
   assert(
     /^[1-9]\d*$/u.test(metroPort ?? ''),
     'METRO_PORT must come from the Farmslot slot/worktree port configuration.',
   );
   if (explicitOrigin) {
-    let parsed;
-    try {
-      parsed = new URL(explicitOrigin);
-    } catch {
-      throw new Error(
-        `FARMSLOT_METRO_ORIGIN is not a valid URL; bind it to the slot's loopback METRO_PORT (${metroPort}) or set FARMSLOT_CDP_TARGET_ID.`,
-      );
-    }
+    const parsed = parsePureOrigin(
+      explicitOrigin,
+      `FARMSLOT_METRO_ORIGIN must be a bare loopback http origin matching METRO_PORT (${metroPort}) without credentials, path, query, or fragment.`,
+    );
     const effectivePort = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
     assert(
       parsed.protocol === 'http:' &&
@@ -402,7 +419,45 @@ export function isLoopbackMetroOrigin(origin) {
   }
 }
 
-export function runCdpEval(cdpEval, targetId, expr, remainingMs, execFile = execFileSync) {
+export function evaluateBaselineProbe(
+  parsedBaseline,
+  expectedSimulatorUdid,
+  candidateId = 'unknown',
+) {
+  if (expectedSimulatorUdid) {
+    const observedUdid =
+      typeof parsedBaseline?.simulatorUdid === 'string'
+        ? parsedBaseline.simulatorUdid.toUpperCase()
+        : null;
+    if (
+      parsedBaseline?.matched === false ||
+      (observedUdid !== null && observedUdid !== expectedSimulatorUdid)
+    ) {
+      throw new Error(
+        `Metro CDP target ${candidateId} belongs to simulator ${observedUdid ?? '<none>'}, expected leased simulator ${expectedSimulatorUdid}. Use a slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
+      );
+    }
+    if (observedUdid === null) {
+      return {
+        ready: false,
+        reason: 'Companion simulator container URI is not ready yet (simulatorUdid: null)',
+      };
+    }
+  }
+  if (parsedBaseline?.initialized === true) {
+    return { ready: true, reason: null };
+  }
+  return { ready: false, reason: 'Companion connection store is not initialized yet' };
+}
+
+export function runCdpEval(
+  cdpEval,
+  targetId,
+  expr,
+  remainingMs,
+  execFile = execFileSync,
+  { metroOrigin } = {},
+) {
   try {
     return execFile(process.execPath, [cdpEval, expr], {
       cwd: path.join(root, 'apps/companion'),
@@ -411,6 +466,7 @@ export function runCdpEval(cdpEval, targetId, expr, remainingMs, execFile = exec
       timeout: Math.max(1000, remainingMs),
       env: {
         ...process.env,
+        ...(metroOrigin ? { FARMSLOT_METRO_ORIGIN: metroOrigin } : {}),
         FARMSLOT_CDP_TARGET_ID: targetId,
       },
     }).trim();
@@ -782,7 +838,16 @@ async function runPhase(phase) {
         if (evalRemainingMs <= 0) break;
         let rawBaseline = null;
         try {
-          rawBaseline = runCdpEval(cdpEval, candidate.id, baselineExpr, evalRemainingMs);
+          rawBaseline = runCdpEval(
+            cdpEval,
+            candidate.id,
+            baselineExpr,
+            evalRemainingMs,
+            execFileSync,
+            {
+              metroOrigin: listOrigin,
+            },
+          );
         } catch (error) {
           if (!isRecoverableCdpError(error)) throw error;
           lastBaselineError = sanitizeDiagnosticText(
@@ -791,22 +856,13 @@ async function runPhase(phase) {
         }
         if (rawBaseline !== null) {
           const parsedBaseline = JSON.parse(rawBaseline);
-          if (expectedSimulatorUdid) {
-            const observedUdid =
-              typeof parsedBaseline?.simulatorUdid === 'string'
-                ? parsedBaseline.simulatorUdid.toUpperCase()
-                : null;
-            if (parsedBaseline?.matched === false || observedUdid !== expectedSimulatorUdid) {
-              throw new Error(
-                `Metro CDP target ${candidate.id} belongs to simulator ${observedUdid ?? '<none>'}, expected leased simulator ${expectedSimulatorUdid}. Use a slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
-              );
-            }
-          }
-          if (parsedBaseline?.initialized === true) {
+          const probe = evaluateBaselineProbe(parsedBaseline, expectedSimulatorUdid, candidate.id);
+          if (probe.ready) {
             cdpTargetId = candidate.id;
             baselineSnapshot = parsedBaseline;
             break;
           }
+          if (probe.reason) lastBaselineError = probe.reason;
         }
       }
       const sleepMs = Math.min(500, Math.max(0, baselineDeadline - Date.now()));
@@ -989,6 +1045,9 @@ async function runPhase(phase) {
       '}',
       'return { status, connectionState, connectionGeneration, gatewayOrigin, clientGatewayOrigin, activeProfileId, simulatorUdid, profilePersisted, fixtureItemFound, storageError, rpcError };',
     ].join('\n');
+    const verifyMetroOrigin = resolveSlotMetroOrigin(process.env, {
+      explicitTargetId: process.env.FARMSLOT_CDP_TARGET_ID?.trim() || undefined,
+    });
     const deadline = Date.now() + 30_000;
     let lastSnapshot = null;
     let connectedSnapshot = null;
@@ -998,7 +1057,9 @@ async function runPhase(phase) {
       if (remainingMs <= 0) break;
       let raw = null;
       try {
-        raw = runCdpEval(cdpEval, baseline.cdpTargetId, expr, remainingMs);
+        raw = runCdpEval(cdpEval, baseline.cdpTargetId, expr, remainingMs, execFileSync, {
+          metroOrigin: verifyMetroOrigin,
+        });
       } catch (error) {
         if (!isRecoverableCdpError(error)) throw error;
         lastVerifyError = sanitizeDiagnosticText(error.stderr || error.message || String(error));

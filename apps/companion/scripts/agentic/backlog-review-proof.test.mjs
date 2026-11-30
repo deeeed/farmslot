@@ -6,6 +6,7 @@ import {
   assertNoFatalConnectionProbeError,
   assertWrongUrlRefusalError,
   assertWrongUrlRefusalSnapshot,
+  evaluateBaselineProbe,
   extractSimulatorUdidFromUri,
   GATEWAY_URL_MISMATCH_REFUSAL_CODE,
   isFreshConnectedSnapshot,
@@ -531,5 +532,98 @@ test('assertNoFatalConnectionProbeError fails fast on storage parse errors and p
       assert(!error.message.includes('token=xyz'));
       return true;
     },
+  );
+});
+
+test('resolveSlotMetroOrigin rejects path/query/credential overrides and runCdpEval forwards validated metroOrigin', () => {
+  assert.throws(
+    () =>
+      resolveSlotMetroOrigin({
+        METRO_PORT: '8081',
+        FARMSLOT_METRO_ORIGIN: 'http://127.0.0.1:8081/prefix',
+      }),
+    /bare loopback http origin/,
+  );
+  assert.throws(
+    () =>
+      resolveSlotMetroOrigin({
+        METRO_PORT: '8081',
+        FARMSLOT_METRO_ORIGIN: 'http://127.0.0.1:8081?debug=1',
+      }),
+    /bare loopback http origin/,
+  );
+  assert.throws(
+    () =>
+      resolveSlotMetroOrigin(
+        {
+          METRO_PORT: '8081',
+          FARMSLOT_METRO_ORIGIN: 'http://10.0.0.5:8081/subpath',
+        },
+        { explicitTargetId: 'target-1' },
+      ),
+    /bare http\(s\) origin/,
+  );
+  assert.equal(
+    resolveSlotMetroOrigin(
+      {
+        METRO_PORT: '8081',
+        FARMSLOT_METRO_ORIGIN: 'http://10.0.0.5:8081/',
+      },
+      { explicitTargetId: 'target-1' },
+    ),
+    'http://10.0.0.5:8081',
+  );
+  let observedEnv = null;
+  const output = runCdpEval(
+    'cdp-eval.mjs',
+    'target-1',
+    '1+1',
+    5000,
+    (_cmd, _args, options) => {
+      observedEnv = options.env;
+      return '2\n';
+    },
+    { metroOrigin: 'http://127.0.0.1:8081' },
+  );
+  assert.equal(output, '2');
+  assert.equal(observedEnv.FARMSLOT_METRO_ORIGIN, 'http://127.0.0.1:8081');
+  assert.equal(observedEnv.FARMSLOT_CDP_TARGET_ID, 'target-1');
+});
+
+test('evaluateBaselineProbe retries when simulatorUdid is not ready yet and fails fast on mismatch', () => {
+  const expected = '11111111-2222-3333-4444-555555555555';
+  const missingUdid = evaluateBaselineProbe(
+    { initialized: true, simulatorUdid: null, matched: true },
+    expected,
+    'target-1',
+  );
+  assert.equal(missingUdid.ready, false);
+  assert.match(missingUdid.reason, /not ready yet/);
+
+  assert.throws(
+    () =>
+      evaluateBaselineProbe(
+        {
+          initialized: true,
+          simulatorUdid: 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE',
+          matched: true,
+        },
+        expected,
+        'target-1',
+      ),
+    /belongs to simulator AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/,
+  );
+  assert.throws(
+    () =>
+      evaluateBaselineProbe(
+        { initialized: true, simulatorUdid: null, matched: false },
+        expected,
+        'target-1',
+      ),
+    /belongs to simulator <none>/,
+  );
+  assert.deepEqual(
+    evaluateBaselineProbe({ initialized: true, simulatorUdid: expected, matched: true }, expected),
+    { ready: true, reason: null },
   );
 });

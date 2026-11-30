@@ -104,7 +104,7 @@ test('runExpoRecipeDocument exports FARMSLOT_AGENT_DEVICE_SESSION to command nod
   process.env.IOS_SIMULATOR = '11111111-2222-3333-4444-555555555555';
   process.env.FARMSLOT_RECIPE_APP_ID = 'net.siteed.farmslot.development';
   process.env.FARMSLOT_SLOT_ID = 'slot-test';
-  delete process.env.FARMSLOT_AGENT_DEVICE_SESSION;
+  process.env.FARMSLOT_AGENT_DEVICE_SESSION = 'foreign-caller-override';
   delete process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
   try {
     await mkdir(appRoot);
@@ -140,7 +140,7 @@ test('runExpoRecipeDocument exports FARMSLOT_AGENT_DEVICE_SESSION to command nod
       artifactsDir: path.join(root, 'artifacts'),
     });
     assert.equal(result.status, 'pass');
-    assert.equal(process.env.FARMSLOT_AGENT_DEVICE_SESSION, undefined);
+    assert.equal(process.env.FARMSLOT_AGENT_DEVICE_SESSION, 'foreign-caller-override');
     assert.equal(process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR, undefined);
   } finally {
     for (const [key, value] of Object.entries(savedEnv)) {
