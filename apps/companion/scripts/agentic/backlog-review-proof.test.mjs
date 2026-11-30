@@ -13,6 +13,7 @@ import {
   isRecoverableCdpError,
   isRecoverableConnectionProofRpcError,
   normalizeGatewayOriginCompat,
+  resolveSlotMetroOrigin,
   runCdpEval,
   sanitizeDiagnosticText,
   sanitizeGatewayOrigin,
@@ -102,10 +103,37 @@ test('runCdpEval pipes stderr and redacts credentialed URLs on fatal and transie
   );
 });
 
-test('isLoopbackMetroOrigin accepts loopback only and selectLeasedCdpCandidates enumerates same-name simulators', () => {
+test('isLoopbackMetroOrigin and resolveSlotMetroOrigin bind CDP listing to the slot METRO_PORT', () => {
   assert.equal(isLoopbackMetroOrigin('http://127.0.0.1:8081'), true);
   assert.equal(isLoopbackMetroOrigin('http://localhost:8081'), true);
   assert.equal(isLoopbackMetroOrigin('http://192.168.1.50:8081'), false);
+  assert.equal(resolveSlotMetroOrigin({ METRO_PORT: '8084' }), 'http://127.0.0.1:8084');
+  assert.equal(
+    resolveSlotMetroOrigin({
+      METRO_PORT: '8084',
+      FARMSLOT_METRO_ORIGIN: 'http://localhost:8084/',
+    }),
+    'http://localhost:8084',
+  );
+  assert.throws(
+    () =>
+      resolveSlotMetroOrigin({
+        METRO_PORT: '8084',
+        FARMSLOT_METRO_ORIGIN: 'http://127.0.0.1:8081',
+      }),
+    /does not match the slot's loopback METRO_PORT \(8084\)/,
+  );
+  assert.throws(
+    () => resolveSlotMetroOrigin({ FARMSLOT_METRO_ORIGIN: 'http://127.0.0.1:8081' }),
+    /METRO_PORT must come from/,
+  );
+  assert.equal(
+    resolveSlotMetroOrigin(
+      { FARMSLOT_METRO_ORIGIN: 'http://127.0.0.1:8081/' },
+      { explicitTargetId: 'sim-explicit-2' },
+    ),
+    'http://127.0.0.1:8081',
+  );
   const candidates = selectLeasedCdpCandidates(
     [
       {

@@ -181,6 +181,7 @@ export async function runExpoRecipeDocument(
       ...(platform ? { adapter: platform } : {}),
       env: {
         FARMSLOT_RECIPE_ARTIFACTS_DIR: artifactsDir,
+        ...(transport.env ?? {}),
       },
       recordVideo: options.recordVideo,
       ...(options.recordingReason ? { recordingReason: options.recordingReason } : {}),
@@ -356,7 +357,10 @@ export function resolveExpoVideoRecorder(env: Record<string, string | undefined>
   return createCaptureHelperVideoRecorder();
 }
 
-type CloseableUiTransport = UiActionTransport & { close?(): Promise<void> };
+type CloseableUiTransport = UiActionTransport & {
+  close?(): Promise<void>;
+  env?: Record<string, string>;
+};
 
 function createExpoUiTransport(options: ExpoRecipeRunOptions): CloseableUiTransport {
   if (options.dryRun === true) {
@@ -382,6 +386,7 @@ function createExpoUiTransport(options: ExpoRecipeRunOptions): CloseableUiTransp
     };
   }
   return {
+    env: native.env,
     execute(action, node, context) {
       return isNativeUiAction(action)
         ? native.execute(action, node, context)
@@ -396,7 +401,9 @@ function createExpoUiTransport(options: ExpoRecipeRunOptions): CloseableUiTransp
   };
 }
 
-function resolveAgentDeviceTransport(): AgentDeviceUiTransport | undefined {
+function resolveAgentDeviceTransport():
+  | (AgentDeviceUiTransport & { env: Record<string, string> })
+  | undefined {
   const platform = normalizeNativePlatform(process.env.PLATFORM);
   const device =
     platform === 'ios'
@@ -412,10 +419,6 @@ function resolveAgentDeviceTransport(): AgentDeviceUiTransport | undefined {
   const stateDir =
     process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
     path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey);
-  const previousSession = process.env.FARMSLOT_AGENT_DEVICE_SESSION;
-  const previousStateDir = process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
-  process.env.FARMSLOT_AGENT_DEVICE_SESSION = session;
-  process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR = stateDir;
   const transport = createAgentDeviceUiTransport({
     platform,
     device,
@@ -425,15 +428,9 @@ function resolveAgentDeviceTransport(): AgentDeviceUiTransport | undefined {
   });
   return {
     ...transport,
-    async close() {
-      try {
-        await transport.close();
-      } finally {
-        if (previousSession === undefined) delete process.env.FARMSLOT_AGENT_DEVICE_SESSION;
-        else process.env.FARMSLOT_AGENT_DEVICE_SESSION = previousSession;
-        if (previousStateDir === undefined) delete process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
-        else process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR = previousStateDir;
-      }
+    env: {
+      FARMSLOT_AGENT_DEVICE_SESSION: session,
+      FARMSLOT_AGENT_DEVICE_STATE_DIR: stateDir,
     },
   };
 }

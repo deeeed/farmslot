@@ -320,15 +320,34 @@ export function isFreshConnectedSnapshot(
   );
 }
 
-function metroListOrigin() {
-  if (process.env.FARMSLOT_METRO_ORIGIN?.trim()) {
-    return process.env.FARMSLOT_METRO_ORIGIN.trim().replace(/\/$/u, '');
+export function resolveSlotMetroOrigin(env = process.env, { explicitTargetId } = {}) {
+  const explicitOrigin = env.FARMSLOT_METRO_ORIGIN?.trim().replace(/\/$/u, '');
+  const metroPort = env.METRO_PORT?.trim();
+  if (explicitTargetId && explicitOrigin) {
+    return explicitOrigin;
   }
-  const metroPort = process.env.METRO_PORT;
   assert(
     /^[1-9]\d*$/u.test(metroPort ?? ''),
     'METRO_PORT must come from the Farmslot slot/worktree port configuration.',
   );
+  if (explicitOrigin) {
+    let parsed;
+    try {
+      parsed = new URL(explicitOrigin);
+    } catch {
+      throw new Error(
+        `FARMSLOT_METRO_ORIGIN is not a valid URL; bind it to the slot's loopback METRO_PORT (${metroPort}) or set FARMSLOT_CDP_TARGET_ID.`,
+      );
+    }
+    const effectivePort = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+    assert(
+      parsed.protocol === 'http:' &&
+        isLoopbackMetroOrigin(explicitOrigin) &&
+        effectivePort === metroPort,
+      `Refusing FARMSLOT_METRO_ORIGIN ${sanitizeGatewayOrigin(explicitOrigin) ?? '<invalid-url>'}: it does not match the slot's loopback METRO_PORT (${metroPort}). Use the slot-configured Metro or set FARMSLOT_CDP_TARGET_ID.`,
+    );
+    return `http://${parsed.hostname}:${metroPort}`;
+  }
   return `http://127.0.0.1:${metroPort}`;
 }
 
@@ -348,7 +367,7 @@ function resolveSimulatorName(udid) {
 }
 
 async function listLeasedCdpCandidates(opts, remainingMs) {
-  const origin = metroListOrigin();
+  const origin = resolveSlotMetroOrigin(process.env, { explicitTargetId: opts?.explicitTargetId });
   let response;
   try {
     response = await fetch(`${origin}/json/list`, {
