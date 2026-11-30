@@ -127,6 +127,7 @@ class BulkResolveRetrosTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FARMSLOT_CLI": "/usr/local/bin/farmslot"}, clear=False):
             os.environ.pop("FARMSLOT_GATEWAY", None)
             os.environ.pop("FARMSLOT_GATEWAY_PROFILE", None)
+            os.environ.pop("GW_URL", None)
             os.environ.pop("FARMSLOT_BULK_RESOLVE_TRANSPORT", None)
             ok, detail = MODULE.resolve_one("run-1", "dec-1", dry_run=True)
             self.assertTrue(ok)
@@ -220,7 +221,7 @@ class BulkResolveRetrosTest(unittest.TestCase):
                 self.assertEqual(target["args"], ["--gateway", "primary"])
                 self.assertEqual(target["pinned_url"], "ws://macpro.local:7801/ws")
 
-        # Worker/sandbox GW_URL takes precedence over the operator's active profile.
+        # Worker/sandbox GW_URL delegates to the CLI without --url so stored-profile enforcement holds.
         with mock.patch.dict(
             os.environ,
             {"FARMSLOT_CLI": "/usr/local/bin/farmslot", "GW_URL": "ws://127.0.0.1:7899/ws"},
@@ -229,9 +230,38 @@ class BulkResolveRetrosTest(unittest.TestCase):
             os.environ.pop("FARMSLOT_GATEWAY_PROFILE", None)
             os.environ.pop("FARMSLOT_GATEWAY", None)
             os.environ.pop("FARMSLOT_BULK_RESOLVE_TRANSPORT", None)
-            target, err = MODULE._resolve_transport_target(pin=True)
-            self.assertIsNone(err)
-            self.assertEqual(target["args"], ["--url", "ws://127.0.0.1:7899/ws"])
+            with mock.patch.object(
+                MODULE,
+                "_probe_cli_status",
+                return_value=(True, "default CLI target", {"url": "ws://127.0.0.1:7899/ws", "reachable": True}),
+            ):
+                target, err = MODULE._resolve_transport_target(pin=True)
+                self.assertIsNone(err)
+                self.assertEqual(target["args"], [])
+
+        # Query-routing URL returned by CLI preflight is preserved verbatim for routing while redacted in labels.
+        with mock.patch.dict(os.environ, {"FARMSLOT_CLI": "/usr/local/bin/farmslot"}, clear=False):
+            os.environ.pop("FARMSLOT_GATEWAY_PROFILE", None)
+            os.environ.pop("FARMSLOT_GATEWAY", None)
+            os.environ.pop("GW_URL", None)
+            os.environ.pop("FARMSLOT_BULK_RESOLVE_TRANSPORT", None)
+            with (
+                mock.patch.object(
+                    MODULE,
+                    "_probe_cli_status",
+                    return_value=(
+                        True,
+                        "default CLI target",
+                        {"url": "wss://user:pass@proxy.example.com/ws?farm=staging", "reachable": True},
+                    ),
+                ),
+                mock.patch.object(MODULE, "_list_cli_profiles", return_value=({"active": None, "gateways": []}, None)),
+            ):
+                target, err = MODULE._resolve_transport_target(pin=True)
+                self.assertIsNone(err)
+                self.assertEqual(target["args"], ["--url", "wss://proxy.example.com/ws?farm=staging"])
+                self.assertNotIn("pass", target["label"])
+                self.assertNotIn("user:", target["label"])
 
         # Mid-batch profile URL change is rejected before calling RPC.
         pinned_target = {

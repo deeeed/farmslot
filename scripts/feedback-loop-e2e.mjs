@@ -698,9 +698,9 @@ async function main() {
     check(
       unauth.code === 2 &&
         /gateway preflight failed/i.test(unauth.stderr) &&
-        /auth|token|unauthorized|credential|nodes\.list failed/i.test(unauth.stderr) &&
+        /auth|token|unauthorized|credential|login|permission|forbidden/i.test(unauth.stderr) &&
         !/localhost:7777/.test(unauth.stderr),
-      'unauthenticated closeout fails preflight with exit 2 and auth error against authenticated gateway',
+      'unauthenticated closeout fails preflight with exit 2 and auth denial against authenticated gateway',
       { code: unauth.code, stderr: unauth.stderr },
     );
     check(

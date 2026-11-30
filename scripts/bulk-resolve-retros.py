@@ -165,6 +165,24 @@ def _list_cli_profiles(cli_cmd: list[str]) -> tuple[dict | None, str | None]:
     return parsed, None
 
 
+def _strip_userinfo(raw: str) -> str:
+    """Drop userinfo and fragment from a URL while preserving scheme, authority, path, and query."""
+    text = raw.strip()
+    if not text:
+        return ""
+    parts = urllib.parse.urlsplit(text)
+    if not parts.netloc:
+        parts = urllib.parse.urlsplit(f"ws://{text}")
+    ws_scheme = "wss" if parts.scheme.lower() in ("wss", "https") else "ws"
+    host = (parts.hostname or "localhost").lower()
+    if ":" in host:
+        host = f"[{host}]"
+    port = f":{parts.port}" if parts.port else ""
+    path = parts.path if parts.path not in ("", "/") else ""
+    query = f"?{parts.query}" if parts.query else ""
+    return f"{ws_scheme}://{host}{port}{path}{query}"
+
+
 def _redact_url(raw: str) -> str:
     """Strip userinfo, query, and fragment before interpolating a URL into diagnostics."""
     text = raw.strip()
@@ -238,29 +256,27 @@ def _resolve_transport_target(*, pin: bool) -> tuple[dict | None, str | None]:
             "label": ws_url,
         }, None
 
-    # Honor worker/sandbox GW_URL routing (matching packages/cli/src/gateway-profiles.ts)
-    # before falling back to the active profile.
-    gw_url = os.environ.get("GW_URL", "").strip()
-    if gw_url:
-        ws_url, _ = _normalize_gateway_url(gw_url)
-        return {
-            "transport": "cli",
-            "cli_cmd": cli_cmd,
-            "args": ["--url", ws_url],
-            "profile": None,
-            "pinned_url": _comparable_gateway_url(ws_url),
-            "url": ws_url,
-            "label": ws_url,
-        }, None
-
     if pin:
-        # Let the CLI itself resolve its target (honoring .env.ports / active profile / default),
-        # then pin that exact target (profile + URL, or URL) for the entire batch.
+        # Let the CLI itself resolve its target (honoring GW_URL's stored-profile check,
+        # .env.ports, active profile, or default), then pin that exact target for the batch.
         ok_status, status_detail, status_data = _probe_cli_status(cli_cmd, [], "default CLI target")
         if not ok_status:
             return None, status_detail
-        resolved_raw = str((status_data or {}).get("url") or "")
+        resolved_raw = str((status_data or {}).get("url") or "").strip()
         safe_resolved = _redact_url(resolved_raw)
+        # When GW_URL is inherited, keep delegating to the CLI without --url so its
+        # stored-profile requirement for worker URLs stays enforced on every RPC.
+        if os.environ.get("GW_URL", "").strip():
+            return {
+                "transport": "cli",
+                "cli_cmd": cli_cmd,
+                "args": [],
+                "profile": None,
+                "pinned_url": _comparable_gateway_url(resolved_raw) if resolved_raw else None,
+                "url": safe_resolved or None,
+                "label": safe_resolved or "GW_URL target",
+                "preflight_verified": True,
+            }, None
         data, err = _list_cli_profiles(cli_cmd)
         if err:
             return None, err
@@ -281,15 +297,17 @@ def _resolve_transport_target(*, pin: bool) -> tuple[dict | None, str | None]:
                     "label": f"profile '{active_name}' ({safe_active})",
                     "preflight_verified": True,
                 }, None
-        pinned_ws = safe_resolved or "ws://localhost:7777"
+        # Preserve the exact WebSocket URL that passed preflight (including any query routing),
+        # dropping only userinfo from argv and using the redacted form for diagnostics.
+        pinned_ws = _strip_userinfo(resolved_raw) if resolved_raw else "ws://localhost:7777"
         return {
             "transport": "cli",
             "cli_cmd": cli_cmd,
             "args": ["--url", pinned_ws],
             "profile": None,
             "pinned_url": _comparable_gateway_url(pinned_ws),
-            "url": pinned_ws,
-            "label": pinned_ws,
+            "url": safe_resolved or pinned_ws,
+            "label": safe_resolved or pinned_ws,
             "preflight_verified": True,
         }, None
 
