@@ -14,35 +14,48 @@ export const BUILD_INPUTS = [
   'packages/*/src/**/*',
   'packages/*/tsconfig*.json',
   'apps/command-center/tsconfig*.json',
+  'scripts/build-dist-atomic.mjs',
+  'scripts/finish-dist-build.mjs',
   'scripts/lib/**/*',
   'scripts/quality/ci-build*.mjs',
 ];
 
+const FINISH_STEP = /^node \.\.\/\.\.\/scripts\/finish-dist-build\.mjs( --assets)?$/;
+
 export function buildProjects(root) {
-  const projects = [...loadWorkspacePackages(root)]
-    .filter(([dir, pkg]) => dir.startsWith('packages/') && pkg.scripts?.build)
-    .map(([dir, pkg]) => {
-      const parts = pkg.scripts.build.split('&&').map((part) => part.trim());
-      const compilers = parts.filter((part) => /^tsc --project \S+$/.test(part));
-      if (
-        compilers.length !== 1 ||
-        parts.some(
-          (part) =>
-            !/^tsc --project \S+$/.test(part) &&
-            part !== 'rm -rf dist' &&
-            !/^yarn workspace \S+ build$/.test(part),
-        )
+  const raw = [...loadWorkspacePackages(root)].filter(
+    ([dir, pkg]) => dir.startsWith('packages/') && pkg.scripts?.build,
+  );
+  const buildableNames = new Set(raw.map(([, pkg]) => pkg.name));
+  const projects = raw.map(([dir, pkg]) => {
+    const parts = pkg.scripts.build.split('&&').map((part) => part.trim());
+    const finishMatch = FINISH_STEP.exec(parts.at(-1) ?? '');
+    if (finishMatch) parts.pop();
+    const compilers = parts.filter((part) => /^tsc --project \S+$/.test(part));
+    if (
+      compilers.length !== 1 ||
+      parts.some(
+        (part) =>
+          !/^tsc --project \S+$/.test(part) &&
+          part !== 'rm -rf dist' &&
+          !/^yarn workspace \S+ build$/.test(part),
       )
-        throw new Error(`CI needs an explicit build owner for ${pkg.name}: ${pkg.scripts.build}`);
-      return {
-        name: pkg.name,
-        dir,
-        config: compilers[0].split(' ').at(-1),
-        dependencies: parts
-          .filter((part) => part.startsWith('yarn workspace '))
-          .map((part) => part.split(' ')[2]),
-      };
-    });
+    )
+      throw new Error(`CI needs an explicit build owner for ${pkg.name}: ${pkg.scripts.build}`);
+    const chainedDeps = parts
+      .filter((part) => part.startsWith('yarn workspace '))
+      .map((part) => part.split(' ')[2]);
+    const pkgDeps = Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies }).filter((dep) =>
+      buildableNames.has(dep),
+    );
+    return {
+      name: pkg.name,
+      dir,
+      config: compilers[0].split(' ').at(-1),
+      dependencies: [...new Set([...chainedDeps, ...pkgDeps])].sort(),
+      ...(finishMatch ? { finish: true, assets: Boolean(finishMatch[1]) } : {}),
+    };
+  });
   const ordered = [],
     visiting = new Set(),
     built = new Set();
