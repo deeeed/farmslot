@@ -8,13 +8,19 @@
 // own process for the label holds the port and answers /health on that bind. Every launchctl
 // and process probe goes through ServiceHost, so tests drive the lifecycle on any platform.
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
+  closeSync,
   existsSync,
+  fstatSync,
+  linkSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
+  type Stats,
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
@@ -288,11 +294,11 @@ export class GatewayService {
     // One installer per label at a time, from the rollback check through replacement and
     // cleanup: a second one would read the first one's replacement as "previous".
     const claim = `${this.plist}.install-claim`;
-    claimExclusively(claim, this.label);
+    const owner = acquireInstallClaim(claim, this.label);
     try {
       return await this.replace(config);
     } finally {
-      rmSync(claim, { force: true });
+      releaseInstallClaim(claim, owner);
     }
   }
 
@@ -457,26 +463,184 @@ export class GatewayService {
   }
 }
 
-/**
- * Create `claim` exclusively (O_EXCL), recording this process. A claim whose process is gone (a
- * crashed installer) is taken over; one held by a live process refuses.
- */
-function claimExclusively(claim: string, label: string): void {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+export interface InstallClaimOwner {
+  pid: number;
+  token: string;
+}
+
+export interface InstallClaimOptions {
+  pid?: number;
+  alive?: (pid: number) => boolean;
+  now?: () => number;
+  beforeReclaimRename?: () => void;
+  beforeReleaseRename?: () => void;
+}
+
+type ObservedClaimOwner =
+  | { kind: 'json'; pid: number; token: string }
+  | { kind: 'pid'; pid: number };
+
+const CLAIM_OWNER_GRACE_MS = 5_000;
+
+function isErrnoCode(error: unknown, code: string): boolean {
+  return error instanceof Error && 'code' in error && error.code === code;
+}
+
+function parseClaimOwner(raw: string): ObservedClaimOwner | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('{')) {
     try {
-      writeFileSync(claim, `${process.pid}\n`, { flag: 'wx', mode: 0o600 });
-      return;
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+      const parsed = JSON.parse(trimmed) as { pid?: unknown; token?: unknown };
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        typeof parsed.pid === 'number' &&
+        Number.isInteger(parsed.pid) &&
+        parsed.pid > 0 &&
+        typeof parsed.token === 'string' &&
+        parsed.token.length > 0
+      ) {
+        return { kind: 'json', pid: parsed.pid, token: parsed.token };
+      }
+    } catch {
+      return null;
     }
-    const owner = Number(readFileSync(claim, 'utf8').trim());
-    if (Number.isInteger(owner) && owner > 0 && alive(owner))
-      throw new GatewayServiceError(
-        `another install of ${label} is in progress (pid ${owner}); wait for it to finish`,
-      );
-    rmSync(claim, { force: true });
+    return null;
   }
-  throw new GatewayServiceError(`could not claim ${claim}; another install of ${label} raced it`);
+  if (/^\d+$/.test(trimmed)) {
+    const pid = Number(trimmed);
+    if (Number.isInteger(pid) && pid > 0) return { kind: 'pid', pid };
+  }
+  return null;
+}
+
+function statAndReadClaim(file: string): { stat: Stats; owner: ObservedClaimOwner | null } | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    const stat = fstatSync(fd);
+    const owner = parseClaimOwner(readFileSync(fd, 'utf8'));
+    return { stat, owner };
+  } catch (error) {
+    if (isErrnoCode(error, 'ENOENT')) return null;
+    throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function sameObservedOwner(a: ObservedClaimOwner | null, b: ObservedClaimOwner | null): boolean {
+  if (a === null || b === null) return a === null && b === null;
+  if (a.kind !== b.kind || a.pid !== b.pid) return false;
+  return a.kind === 'pid' || (b.kind === 'json' && a.token === b.token);
+}
+
+function restoreMovedClaim(movedPath: string, claim: string): void {
+  try {
+    linkSync(movedPath, claim);
+  } catch (error) {
+    if (!isErrnoCode(error, 'EEXIST')) throw error;
+  } finally {
+    rmSync(movedPath, { force: true });
+  }
+}
+
+/**
+ * Publish `claim` atomically with a complete `{ pid, token }` owner record via hard link so no
+ * concurrent installer ever observes an empty claim file. A claim held by a dead process (or a
+ * stale unreadable file past the grace window) is moved aside and verified by inode + owner before
+ * deletion; if a contender replaced it meanwhile, the moved claim is restored intact.
+ */
+export function acquireInstallClaim(
+  claim: string,
+  label: string,
+  options: InstallClaimOptions = {},
+): InstallClaimOwner {
+  const pid = options.pid ?? process.pid;
+  const isAlive = options.alive ?? alive;
+  const now = options.now ?? Date.now;
+  const owner: InstallClaimOwner = { pid, token: `${pid}-${randomUUID()}` };
+  const staged = `${claim}.stage-${owner.token}`;
+  writeFileSync(staged, `${JSON.stringify(owner)}\n`, { mode: 0o600 });
+  chmodSync(staged, 0o600);
+  try {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        linkSync(staged, claim);
+        return owner;
+      } catch (error) {
+        if (!isErrnoCode(error, 'EEXIST')) throw error;
+      }
+      const observed = statAndReadClaim(claim);
+      if (!observed) continue;
+      if (observed.owner && isAlive(observed.owner.pid))
+        throw new GatewayServiceError(
+          `another install of ${label} is in progress (pid ${observed.owner.pid}); wait for it to finish`,
+        );
+      if (!observed.owner && now() - observed.stat.mtimeMs < CLAIM_OWNER_GRACE_MS)
+        throw new GatewayServiceError(
+          `another install of ${label} is starting; wait for it to finish`,
+        );
+      options.beforeReclaimRename?.();
+      const reclaimed = `${claim}.reclaim-${owner.token}-${attempt}`;
+      try {
+        renameSync(claim, reclaimed);
+      } catch (error) {
+        if (isErrnoCode(error, 'ENOENT')) continue;
+        throw error;
+      }
+      const moved = statAndReadClaim(reclaimed);
+      const sameDeadClaim =
+        moved !== null &&
+        moved.stat.dev === observed.stat.dev &&
+        moved.stat.ino === observed.stat.ino &&
+        sameObservedOwner(moved.owner, observed.owner) &&
+        (moved.owner
+          ? !isAlive(moved.owner.pid)
+          : now() - moved.stat.mtimeMs >= CLAIM_OWNER_GRACE_MS);
+      if (!sameDeadClaim) {
+        restoreMovedClaim(reclaimed, claim);
+        if (moved?.owner && isAlive(moved.owner.pid))
+          throw new GatewayServiceError(
+            `another install of ${label} is in progress (pid ${moved.owner.pid}); wait for it to finish`,
+          );
+        continue;
+      }
+      rmSync(reclaimed, { force: true });
+    }
+    throw new GatewayServiceError(`could not claim ${claim}; another install of ${label} raced it`);
+  } finally {
+    rmSync(staged, { force: true });
+  }
+}
+
+/**
+ * Release `claim` only when it still belongs to `owner.token`. If another installer owns `claim`
+ * at release time, restore it intact rather than deleting it.
+ */
+export function releaseInstallClaim(
+  claim: string,
+  owner: InstallClaimOwner,
+  options: Pick<InstallClaimOptions, 'beforeReleaseRename'> = {},
+): void {
+  const current = statAndReadClaim(claim);
+  if (!current?.owner || current.owner.kind !== 'json' || current.owner.token !== owner.token)
+    return;
+  options.beforeReleaseRename?.();
+  const released = `${claim}.release-${owner.token}`;
+  try {
+    renameSync(claim, released);
+  } catch (error) {
+    if (isErrnoCode(error, 'ENOENT')) return;
+    throw error;
+  }
+  const moved = statAndReadClaim(released);
+  if (moved?.owner && moved.owner.kind === 'json' && moved.owner.token === owner.token) {
+    rmSync(released, { force: true });
+    return;
+  }
+  restoreMovedClaim(released, claim);
 }
 
 function healthOnce(address: string, port: number): Promise<boolean> {

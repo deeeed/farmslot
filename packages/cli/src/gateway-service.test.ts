@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  acquireInstallClaim,
   GatewayService,
   type GatewayServiceConfig,
   GatewayServiceError,
   parseGatewayPlist,
   parseLsofListeners,
+  releaseInstallClaim,
   renderGatewayPlist,
 } from './gateway-service.js';
 import { type FakeLaunchd, fakeLaunchd } from './gateway-service.test-support.js';
@@ -220,6 +222,88 @@ test('a claim left by an installer that died is taken over', async (t) => {
   writeFileSync(`${service.plist}.install-claim`, '4194399\n');
   assert.equal((await service.install(config(checkout.root, home))).pid, 4242);
   assert.equal(existsSync(`${service.plist}.install-claim`), false);
+});
+
+test('install claim publishes a complete owner atomically and preserves a competing reclaimer winner', (t) => {
+  const { launchd, service } = setup(t);
+  const claim = `${service.plist}.install-claim`;
+  const livePids = new Set<number>([5150]);
+  const isAlive = (pid: number) => livePids.has(pid);
+
+  // Seed a dead installer claim; contender B observes it dead, then contender A acquires
+  // the claim before B's reclaim rename runs. B must restore A's claim intact and refuse.
+  writeFileSync(claim, `${JSON.stringify({ pid: 4194399, token: 'dead-token' })}\n`, {
+    mode: 0o600,
+  });
+  let winner: ReturnType<typeof acquireInstallClaim> | undefined;
+  assert.throws(
+    () =>
+      acquireInstallClaim(claim, service.label, {
+        pid: 5151,
+        alive: isAlive,
+        beforeReclaimRename: () => {
+          winner = acquireInstallClaim(claim, service.label, {
+            pid: 5150,
+            alive: isAlive,
+          });
+        },
+      }),
+    /another install of com\.farmslot\.gateway is in progress \(pid 5150\)/,
+  );
+  assert.ok(winner);
+  assert.deepEqual(JSON.parse(readFileSync(claim, 'utf8')), winner);
+  assert.equal(statSync(claim).mode & 0o777, 0o600);
+  // No leftover staged or reclaim files in LaunchAgents.
+  assert.equal(existsSync(`${claim}.stage-${winner.token}`), false);
+  assert.equal(launchd.host.launchAgentsDir.length > 0, true);
+  releaseInstallClaim(claim, winner);
+  assert.equal(existsSync(claim), false);
+});
+
+test('install claim release verifies owner token and never removes another installer claim', (t) => {
+  const { service } = setup(t);
+  const claim = `${service.plist}.install-claim`;
+  const livePids = new Set<number>([5150, 5151]);
+  const isAlive = (pid: number) => livePids.has(pid);
+
+  const first = acquireInstallClaim(claim, service.label, { pid: 5150, alive: isAlive });
+  // Simulate a replacement arriving right before first's release rename executes.
+  const second = { pid: 5151, token: '5151-replacement' };
+  releaseInstallClaim(claim, first, {
+    beforeReleaseRename: () => {
+      writeFileSync(claim, `${JSON.stringify(second)}\n`, { mode: 0o600 });
+    },
+  });
+  assert.deepEqual(JSON.parse(readFileSync(claim, 'utf8')), second);
+  // Releasing with the stale owner again is a no-op; releasing with the real owner cleans up.
+  releaseInstallClaim(claim, first);
+  assert.deepEqual(JSON.parse(readFileSync(claim, 'utf8')), second);
+  releaseInstallClaim(claim, second);
+  assert.equal(existsSync(claim), false);
+});
+
+test('fresh unreadable install claim is refused during grace window and reclaimed once stale', (t) => {
+  const { service } = setup(t);
+  const claim = `${service.plist}.install-claim`;
+  writeFileSync(claim, '');
+  const mtime = statSync(claim).mtimeMs;
+  assert.throws(
+    () =>
+      acquireInstallClaim(claim, service.label, {
+        pid: 5150,
+        alive: () => false,
+        now: () => mtime + 1_000,
+      }),
+    /another install of com\.farmslot\.gateway is starting/,
+  );
+  const owner = acquireInstallClaim(claim, service.label, {
+    pid: 5150,
+    alive: () => false,
+    now: () => mtime + 10_000,
+  });
+  assert.deepEqual(JSON.parse(readFileSync(claim, 'utf8')), owner);
+  releaseInstallClaim(claim, owner);
+  assert.equal(existsSync(claim), false);
 });
 
 test('lsof listener output is read per process and address', () => {
