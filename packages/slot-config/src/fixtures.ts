@@ -10,11 +10,13 @@
 // rsync stay in sync-fixtures.sh: those are side-effect edges, not decision
 // logic.
 
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { readdir, readFile, readlink, realpath, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { fixtureOverrideSourceKind } from '@farmslot/protocol';
+import { fixtureOverrideSourceKind, isValidDomainName } from '@farmslot/protocol';
+import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
 import type { ProjectVars, SlotVars } from './config.js';
 import { expandFixturePath, expandTemplate, fixtureTemplateVars } from './hooks.js';
@@ -93,7 +95,14 @@ export async function fixtureOverrideFor(
   expandedDst: string,
   fixturesDir: string,
 ): Promise<ResolvedFixtureOverride | undefined> {
-  const source = slotVars.fixtureOverrides?.[expandedDst] ?? slotVars.fixtureOverrides?.[rawDst];
+  const overrides = slotVars.fixtureOverrides;
+  const source = overrides
+    ? Object.prototype.hasOwnProperty.call(overrides, expandedDst)
+      ? overrides[expandedDst]
+      : Object.prototype.hasOwnProperty.call(overrides, rawDst)
+        ? overrides[rawDst]
+        : undefined
+    : undefined;
   if (source === undefined) return undefined;
   const resolved = resolveFixtureOverridePath(source, fixturesDir);
   const exists = await fixtureExists(resolved);
@@ -332,4 +341,124 @@ export async function computeFixturePlan(opts: FixturePlanOptions): Promise<Fixt
   }
 
   return { files, logs };
+}
+
+/**
+ * Collision-free filename encoding for slot IDs: preserves `[A-Za-z0-9_-]` and
+ * percent-encodes every other UTF-8 byte (including `/`, `.`, and `%`) so slots with
+ * slashes or dot segments never escape or collide inside the fixture-sync state dir.
+ */
+export function encodeFixtureSyncSlotKey(slotId: string): string {
+  return Array.from(Buffer.from(slotId, 'utf8'), (byte) => {
+    const ch = String.fromCharCode(byte);
+    return /[A-Za-z0-9_-]/.test(ch) ? ch : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+  }).join('');
+}
+
+/**
+ * Instance-scoped fixture sync record and lock paths under `FARMSLOT_HOME/state/fixture-sync`.
+ * Shared by sync-fixtures.sh, preflight-slot.sh, slot check, and slot reopen so two
+ * farm instances sharing one checkout never block or overwrite each other's state.
+ */
+export function fixtureSyncPaths(
+  slotId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { dir: string; record: string; lock: string } {
+  const dir = path.join(farmslotHome(env), 'state', 'fixture-sync');
+  const key = encodeFixtureSyncSlotKey(slotId);
+  return {
+    dir,
+    record: path.join(dir, `${key}.json`),
+    lock: path.join(dir, `${key}.lock`),
+  };
+}
+
+/** Whether the pid (and recorded start time, if present) in a fixture-sync lock symlink is still alive. */
+export async function isFixtureSyncHolderAlive(lock: string): Promise<boolean> {
+  let holder: string;
+  try {
+    holder = await readlink(lock);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  const sep = holder.indexOf('|');
+  const pidText = sep >= 0 ? holder.slice(0, sep) : holder;
+  const recordedStart = sep >= 0 ? holder.slice(sep + 1).trim() : '';
+  const pid = Number(pidText);
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') return false;
+  }
+  if (!recordedStart) return true;
+  const probe = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
+  if (probe.status !== 0) return false;
+  return probe.stdout.trim() === recordedStart;
+}
+
+/**
+ * Read the `--domain` last applied to a slot by sync-fixtures.sh, or undefined when
+ * no valid non-null domain is recorded. Used by reopen and preflight so `{{domain}}`
+ * stays consistent with `slot check`.
+ */
+export async function readAppliedFixtureDomain(
+  slotId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string | undefined> {
+  const { record } = fixtureSyncPaths(slotId, env);
+  let text: string;
+  try {
+    text = await readFile(record, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (
+      (parsed.state === 'applied' || parsed.state === 'applying') &&
+      typeof parsed.domain === 'string' &&
+      isValidDomainName(parsed.domain)
+    ) {
+      return parsed.domain;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+const RENDERED_FIXTURE_DIR_EXTENSIONS = new Set(['.md', '.js', '.json', '.ts', '.sh']);
+
+/**
+ * Render placeholders (including per-slot `vars`, `domain`, and `node_support_dir`) in-place
+ * across all `.md`/`.js`/`.json`/`.ts`/`.sh` files of a staged fixture directory, skipping
+ * `test-artifacts/` subtrees. Uses the same renderer as template fixtures.
+ */
+export async function renderFixtureDirectory(
+  dirPath: string,
+  slotVars: SlotVars,
+  projectVars: ProjectVars,
+  extraVars?: Record<string, string>,
+): Promise<void> {
+  const bindings = fixtureTemplateVars(slotVars, projectVars, extraVars);
+  const walk = async (current: string): Promise<void> => {
+    const entries = await readdir(current, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === 'test-artifacts') continue;
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath);
+      } else if (entry.isFile() && RENDERED_FIXTURE_DIR_EXTENSIONS.has(path.extname(entry.name))) {
+        const raw = await readFile(fullPath, 'utf8');
+        const rendered = expandTemplate(raw, slotVars, projectVars, bindings);
+        if (rendered !== raw) {
+          await writeFile(fullPath, rendered, 'utf8');
+        }
+      }
+    }
+  };
+  await walk(dirPath);
 }

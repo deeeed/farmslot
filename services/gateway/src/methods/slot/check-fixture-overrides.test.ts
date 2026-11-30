@@ -353,6 +353,26 @@ test('a sync overlapping between record read and fixture hashing returns an inco
   ]);
 });
 
+test('an unreadable override reports a fixture failure without aborting checkFixtureSteps', async (t) => {
+  const secretDir = await mkdtemp(path.join(os.tmpdir(), 'override-unreadable-'));
+  const unreadableFile = path.join(secretDir, 'wallet.json');
+  await writeFile(unreadableFile, '{"wallet":"secret"}\n', { mode: 0o000 });
+  t.after(async () => {
+    await import('node:fs/promises').then(({ chmod }) =>
+      chmod(unreadableFile, 0o600).catch(() => {}),
+    );
+    await rm(secretDir, { recursive: true, force: true });
+  });
+  const brokenSlot = slotVars({
+    fixtureOverrides: { '.agent/wallet-fixture.json': unreadableFile },
+  });
+  const steps = await checkFixtureSteps(brokenSlot, projectVars, projectJson);
+  const failed = steps.find((step) => step.name === 'fixture:.agent/wallet-fixture.json');
+  assert.ok(failed, `expected fixture failure step, got ${JSON.stringify(steps)}`);
+  assert.equal(failed.status, 'fail');
+  assert.match(failed.detail, /unreadable|EACCES|permission denied/i);
+});
+
 test('sync-fixtures.sh flock serializes competing stale-lock reclaimers without clobbering the winner', async (t) => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
   const scriptText = await readFile(path.join(repoRoot, 'scripts/sync-fixtures.sh'), 'utf8');
@@ -362,52 +382,98 @@ test('sync-fixtures.sh flock serializes competing stale-lock reclaimers without 
   const lockDir = await mkdtemp(path.join(os.tmpdir(), 'sync-fixtures-lock-race-'));
   t.after(() => rm(lockDir, { recursive: true, force: true }));
   const lockPath = path.join(lockDir, 'slot-1.lock');
-  // Seed a stale lock pointing to a dead PID.
-  await symlink('4194399', lockPath);
+  const readyFile = path.join(lockDir, 'ready');
+  const releaseFile = path.join(lockDir, 'release');
+  // Seed a stale lock pointing to this live PID with a mismatched lstart (simulates PID reuse).
+  await symlink(`${process.pid}|Mon Jan  1 00:00:00 1990`, lockPath);
 
-  const runner = `
+  const holderScript = `
 set -euo pipefail
 FIXTURE_SYNC_LOCK="$1"
+READY_FILE="$2"
+RELEASE_FILE="$3"
 ${match[0]}
 if holder="$(fixture_sync_lock_op acquire)"; then
-  echo "ACQUIRED:$$"
-  sleep 0.4
+  printf '%s' "$$" > "$READY_FILE"
+  for _ in $(seq 1 100); do
+    [ -f "$RELEASE_FILE" ] && break
+    sleep 0.05
+  done
   fixture_sync_lock_op release
+  echo "ACQUIRED:$$"
   exit 0
 else
   echo "BUSY:$holder"
   exit 1
 fi
 `;
-  const runContender = () =>
-    new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
-      const child = spawn('bash', ['-c', runner, '_', lockPath], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (d) => (stdout += String(d)));
-      child.stderr.on('data', (d) => (stderr += String(d)));
+  const contenderScript = `
+set -euo pipefail
+FIXTURE_SYNC_LOCK="$1"
+${match[0]}
+if holder="$(fixture_sync_lock_op acquire)"; then
+  fixture_sync_lock_op release
+  echo "ACQUIRED:$$"
+  exit 0
+else
+  echo "BUSY:$holder"
+  exit 1
+fi
+`;
+  const runChild = (script: string, args: string[]) => {
+    const child = spawn('bash', ['-c', script, '_', ...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => (stdout += String(d)));
+    child.stderr.on('data', (d) => (stderr += String(d)));
+    const done = new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
       child.on('close', (code) =>
         resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }),
       );
     });
+    return { child, done };
+  };
 
-  const [a, b] = await Promise.all([runContender(), runContender()]);
-  const winners = [a, b].filter((r) => r.code === 0);
-  const losers = [a, b].filter((r) => r.code !== 0);
-  assert.equal(
-    winners.length,
-    1,
-    `expected 1 winner, got a=${JSON.stringify(a)} b=${JSON.stringify(b)}`,
-  );
-  assert.equal(
-    losers.length,
-    1,
-    `expected 1 loser, got a=${JSON.stringify(a)} b=${JSON.stringify(b)}`,
-  );
-  const winnerPid = winners[0].stdout.replace(/^ACQUIRED:/, '');
-  assert.equal(losers[0].stdout, `BUSY:${winnerPid}`);
-  // After the winner exits and releases, the lock symlink is cleaned up.
+  const holder = runChild(holderScript, [lockPath, readyFile, releaseFile]);
+  t.after(() => {
+    try {
+      holder.child.kill('SIGKILL');
+    } catch {
+      /* already exited */
+    }
+  });
+  // Wait deterministically until the holder has reclaimed the stale/reused-PID lock.
+  let winnerPid = '';
+  for (let i = 0; i < 100; i++) {
+    try {
+      winnerPid = (await readFile(readyFile, 'utf8')).trim();
+      if (winnerPid) break;
+    } catch {
+      /* not ready yet */
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.ok(winnerPid, 'holder failed to reclaim stale reused-PID lock');
+
+  // While holder is alive and holding the lock, contender must fail with BUSY:<winnerPid>.
+  const contender = runChild(contenderScript, [lockPath]);
+  t.after(() => {
+    try {
+      contender.child.kill('SIGKILL');
+    } catch {
+      /* already exited */
+    }
+  });
+  const loserResult = await contender.done;
+  assert.equal(loserResult.code, 1);
+  assert.equal(loserResult.stdout, `BUSY:${winnerPid}`);
+
+  // Release holder and confirm clean exit + symlink cleanup.
+  await writeFile(releaseFile, 'go\n');
+  const winnerResult = await holder.done;
+  assert.equal(winnerResult.code, 0);
+  assert.equal(winnerResult.stdout, `ACQUIRED:${winnerPid}`);
   await assert.rejects(readlink(lockPath), { code: 'ENOENT' });
 });

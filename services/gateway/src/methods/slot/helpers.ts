@@ -30,6 +30,7 @@ import {
   fixtureOverrideFor,
   fixtureOverrideMissingMessage,
   isMissingTemplateBinding,
+  readAppliedFixtureDomain,
   runSessionUsage,
 } from '@farmslot/slot-config';
 
@@ -440,8 +441,15 @@ async function slotReopenWithSources(
           mayExpandTo(entry.dst, launcherDst),
         )
       : [];
-  // The node-support bundle fixture sync rendered with; one node read, only for a declared launcher.
-  const bindings = launchers.length ? await fixtureCheckVars(vars, projectVars) : undefined;
+  // The node-support bundle and last-applied --domain fixture sync rendered with; one node read,
+  // only for a declared launcher.
+  const appliedDomain = launchers.length ? await readAppliedFixtureDomain(vars.slotId) : undefined;
+  const bindings = launchers.length
+    ? {
+        ...(await fixtureCheckVars(vars, projectVars)),
+        ...(appliedDomain ? { domain: appliedDomain } : {}),
+      }
+    : undefined;
   // Each candidate expands on its own: one needing a binding this slot lacks ({{metro_port}})
   // cannot be the launcher sync installed here, so it is passed over instead of failing reopen.
   const declared = launchers

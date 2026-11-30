@@ -177,20 +177,25 @@ if [ -n "${SLOT_ID}" ]; then
   # remote copy + skip-worktree marking below stay shell edges. The plan streams
   # [PLAN]/[SKIP]/[WARN] lines; [OK] is printed here, after each copy lands, so a
   # failed scp/update-index never leaves a log claiming a file was installed.
-  # The gateway's slot check reads <slot>.json to judge fixtures in the context this sync
-  # installed them in. One sync per slot at a time on this host, so a record always describes
-  # the bytes of the sync that wrote it. The lock is a symlink naming its holder's pid: taking
-  # it is atomic and no file descriptor leaks into ssh masters that outlive this script.
-  FIXTURE_SYNC_DIR="${PROJECT_DIR}/.farm-cache/fixture-sync"
-  FIXTURE_SYNC_RECORD="${FIXTURE_SYNC_DIR}/${SLOT_ID}.json"
-  FIXTURE_SYNC_LOCK="${FIXTURE_SYNC_DIR}/${SLOT_ID}.lock"
+  # The gateway's slot check, reopen, and preflight read the instance-scoped record to judge
+  # fixtures in the context this sync installed them in. One sync per slot at a time per farm
+  # instance, so a record always describes the bytes of the sync that wrote it. The lock is a
+  # symlink naming "<pid>|<lstart>" and updated under an fcntl.flock meta lock so stale locks
+  # (including recycled PIDs) are reclaimed atomically with zero leaked FDs into ssh masters.
+  IFS=$'\t' read -r FIXTURE_SYNC_DIR FIXTURE_SYNC_RECORD FIXTURE_SYNC_LOCK < <("$FARMSLOT_CLI" internal fixture-sync-paths "$SLOT_ID")
   FIXTURE_SYNC_GEN="$$-$(date +%s)-${RANDOM}"
   mkdir -p "$FIXTURE_SYNC_DIR"
   fixture_sync_lock_op() {
     python3 -I -c '
-import errno, fcntl, os, sys
+import errno, fcntl, os, subprocess, sys
 op, lock_path, pid_str = sys.argv[1], sys.argv[2], sys.argv[3]
 meta_path = lock_path + ".meta"
+def proc_lstart(pid):
+    try:
+        res = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False)
+        return res.stdout.strip() if res.returncode == 0 else ""
+    except OSError:
+        return ""
 def alive(pid):
     if pid <= 0:
         return False
@@ -199,25 +204,37 @@ def alive(pid):
         return True
     except OSError as e:
         return e.errno != errno.ESRCH
+def holder_matches(holder):
+    if not holder:
+        return False
+    pid_part, sep, recorded_start = holder.partition("|")
+    if not pid_part.isdigit():
+        return False
+    pid = int(pid_part)
+    if not alive(pid):
+        return False
+    if sep and recorded_start:
+        return proc_lstart(pid) == recorded_start
+    return True
 fd = os.open(meta_path, os.O_CREAT | os.O_RDWR, 0o600)
 try:
     fcntl.flock(fd, fcntl.LOCK_EX)
+    my_start = proc_lstart(int(pid_str))
+    my_token = f"{pid_str}|{my_start}" if my_start else pid_str
     if op == "acquire":
         try:
             holder = os.readlink(lock_path)
-        except FileNotFoundError:
-            holder = ""
         except OSError:
             holder = ""
-        if holder.isdigit() and alive(int(holder)):
-            print(holder)
+        if holder_matches(holder):
+            print(holder.partition("|")[0])
             sys.exit(1)
         staged = f"{lock_path}.stage-{pid_str}"
         try:
             os.unlink(staged)
         except FileNotFoundError:
             pass
-        os.symlink(pid_str, staged)
+        os.symlink(my_token, staged)
         try:
             os.replace(staged, lock_path)
         except Exception:
@@ -228,7 +245,8 @@ try:
             raise
     elif op == "release":
         try:
-            if os.readlink(lock_path) == pid_str:
+            current = os.readlink(lock_path)
+            if current == my_token or current == pid_str:
                 os.unlink(lock_path)
         except FileNotFoundError:
             pass
@@ -268,17 +286,10 @@ finally:
   # A failed plan stops above and leaves the previous record, which still describes the
   # installed bytes. From here copies change them: "applying" until every one has landed.
   write_fixture_sync_record applying
-  while IFS=$'\t' read -r TPL_DST STAGED_FILE; do
-    [ -z "$TPL_DST" ] && continue
-    copy_to_slot "$STAGED_FILE" "${REMOTE_REPO}/${TPL_DST}"
-    mark_forced_patch_if_tracked "$TPL_DST"
-    # set -e aborts before this on any copy/mark failure, so [OK] only prints
-    # once the file is actually installed.
-    echo "  [OK] ${TPL_DST}"
-  done < "$FIXTURE_MANIFEST"
-  rm -rf "$FIXTURE_STAGE" "$FIXTURE_MANIFEST"
 
-  # Apply directories (rsync)
+  # Apply directories BEFORE template/override files so an explicit template fixture or
+  # slot fixture_override always takes final precedence and can never be clobbered by a
+  # later directory rsync.
   DIR_COUNT=$(echo "$PROJECT_JSON" | python3 -c "import json,sys; print(len(json.load(sys.stdin).get('fixtures',{}).get('directories',[])))")
   if [ "$DIR_COUNT" -gt 0 ]; then
   for i in $(seq 0 $((DIR_COUNT - 1))); do
@@ -291,6 +302,7 @@ finally:
       # The shared fixture planner admitted this required source before copies
       # began. If it disappeared meanwhile, refuse instead of claiming success.
       echo "  [FAIL] Required fixture directory ${DIR_SRC} disappeared after planning" >&2
+      rm -rf "$FIXTURE_STAGE" "$FIXTURE_MANIFEST"
       exit 1
     fi
 
@@ -306,33 +318,14 @@ finally:
 
     REMOTE_DST="${REMOTE_REPO}/${DIR_DST}"
 
-    # Stage locally first, then sync the rendered directory. This avoids fragile
-    # remote heredoc quoting and keeps placeholder substitution identical for
-    # local and remote slots.
+    # Stage locally first, then render via the shared slot-config renderer so directory
+    # fixtures expand per-slot vars, domain, and node_support_dir identically to templates.
     STAGED_DIR=$(mktemp -d)
     eval rsync -a ${EXCLUDE_ARGS} "'${LOCAL_DIR}/'" "'${STAGED_DIR}/'"
-
-    find "$STAGED_DIR" -not -path '*/test-artifacts/*' -type f \( -name '*.md' -o -name '*.js' -o -name '*.json' -o -name '*.ts' -o -name '*.sh' \) -exec \
-      sed -i.bak \
-        -e "s|{{farmslot_dir}}|${FARMSLOT_DIR}|g" \
-        -e "s|{{FARMSLOT_DIR}}|${FARMSLOT_DIR}|g" \
-        -e "s|{{slot_id}}|${SLOT_ID}|g" \
-        -e "s|{{platform}}|${PLATFORM}|g" \
-        -e "s|{{port}}|${PORT:-}|g" \
-        -e "s|{{cdp_port}}|${CDP_PORT:-}|g" \
-        -e "s|{{simulator}}|${SIMULATOR:-}|g" \
-        -e "s|{{runtime_dir}}|${RUNTIME_DIR:-.agent}|g" \
-        -e "s|{{RUNTIME_DIR}}|${RUNTIME_DIR:-.agent}|g" \
-        -e "s|{{artifact_dir}}|${ARTIFACT_DIR:-.task}|g" \
-        -e "s|{{ARTIFACT_DIR}}|${ARTIFACT_DIR:-.task}|g" \
-        -e "s|{{recipe_dir}}|${RECIPE_DIR:-${RUNTIME_DIR:-.agent}/recipes}|g" \
-        -e "s|{{RECIPE_DIR}}|${RECIPE_DIR:-${RUNTIME_DIR:-.agent}/recipes}|g" \
-        -e "s|{{domain}}|${DOMAIN:-}|g" \
-        -e "s|{{DOMAIN}}|${DOMAIN:-}|g" \
-        -e "s|{{node_support_dir}}|${NODE_SUPPORT_DIR:-$FARMSLOT_DIR}|g" \
-        -e "s|{{NODE_SUPPORT_DIR}}|${NODE_SUPPORT_DIR:-$FARMSLOT_DIR}|g" \
-        {} +
-    find "$STAGED_DIR" -name '*.bak' -delete
+    "$FARMSLOT_CLI" internal render-fixture-dir "$SLOT_ID" "$STAGED_DIR" \
+      ${DOMAIN:+--domain "$DOMAIN"} \
+      --farmslot-dir "$FARMSLOT_DIR" \
+      --node-support-dir "${NODE_SUPPORT_DIR:-$FARMSLOT_DIR}"
 
     if [ "$is_local_slot" = true ]; then
       mkdir -p "$REMOTE_DST"
@@ -345,6 +338,17 @@ finally:
     echo "  [OK] ${DIR_DST}/ (directory)"
   done
   fi
+
+  # Apply planned templates and slot overrides last so explicit overrides always win.
+  while IFS=$'\t' read -r TPL_DST STAGED_FILE; do
+    [ -z "$TPL_DST" ] && continue
+    copy_to_slot "$STAGED_FILE" "${REMOTE_REPO}/${TPL_DST}"
+    mark_forced_patch_if_tracked "$TPL_DST"
+    # set -e aborts before this on any copy/mark failure, so [OK] only prints
+    # once the file is actually installed.
+    echo "  [OK] ${TPL_DST}"
+  done < "$FIXTURE_MANIFEST"
+  rm -rf "$FIXTURE_STAGE" "$FIXTURE_MANIFEST"
 
   write_fixture_sync_record applied
 

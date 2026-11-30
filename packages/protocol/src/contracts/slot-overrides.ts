@@ -18,13 +18,16 @@ const PLACEHOLDER_RE = /\{\{[^{}]*\}\}/u;
  * session, ports or run identity.
  */
 export const RESERVED_SLOT_VAR_NAMES: ReadonlySet<string> = new Set([
+  'ac_cmd',
   'acceptance_criteria',
   'adb_serial',
   'affected_area',
   'app',
+  'artifact_check_cmd',
   'artifact_dir',
   'avd',
   'branch',
+  'branch_update_script',
   'cdp_port',
   'comments',
   'default_branch',
@@ -34,6 +37,7 @@ export const RESERVED_SLOT_VAR_NAMES: ReadonlySet<string> = new Set([
   'farmslot_dir',
   'headless',
   'ios_simulator',
+  'mark_cmd',
   'metro_port',
   'mode',
   'node_support_dir',
@@ -43,6 +47,7 @@ export const RESERVED_SLOT_VAR_NAMES: ReadonlySet<string> = new Set([
   'primary_repo',
   'publication_base',
   'recipe_dir',
+  'recipe_quality_feedback_cmd',
   'repo',
   'run_id',
   'runtime_dir',
@@ -117,6 +122,7 @@ export function slotTemplateVarsProblems(raw: unknown): string[] {
   const entries = plainObjectEntries(raw, 'vars');
   if (typeof entries === 'string') return [entries];
   const problems: string[] = [];
+  const seenLower = new Map<string, string>();
   for (const [name, value] of entries) {
     const label = `vars.${name}`;
     if (!SLOT_VAR_NAME_RE.test(name))
@@ -125,6 +131,17 @@ export function slotTemplateVarsProblems(raw: unknown): string[] {
       );
     else if (isReservedSlotVarName(name))
       problems.push(`${label} is reserved by Farmslot and cannot be set per slot`);
+    else {
+      const lower = name.toLowerCase();
+      const previous = seenLower.get(lower);
+      if (previous !== undefined) {
+        problems.push(
+          `${label} collides with vars.${previous} (both bind {{${name.toUpperCase()}}})`,
+        );
+      } else {
+        seenLower.set(lower, name);
+      }
+    }
     if (typeof value !== 'string') {
       problems.push(`${label} must be a string`);
       continue;

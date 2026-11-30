@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type BigIntStats, existsSync } from 'node:fs';
-import { readFile, readlink, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -13,6 +13,8 @@ import {
   fixtureDestinations,
   fixtureOverrideFor,
   fixtureOverrideMissingMessage,
+  fixtureSyncPaths,
+  isFixtureSyncHolderAlive,
   isMissingProjectConfigError,
   type ResolvedFixtureOverride,
   unmatchedFixtureOverrides,
@@ -25,7 +27,6 @@ import {
   expandHook,
   expandPlatformField,
   expandTemplate,
-  farmslotRoot,
   getProjectField,
   isLocal,
   loadProjectVars,
@@ -437,9 +438,7 @@ interface CheckedFixture {
   override?: ResolvedFixtureOverride;
 }
 
-function isInvalidFixtureOverride(error: unknown): error is Error {
-  return error instanceof Error && 'code' in error && error.code === 'INVALID_FIXTURE_OVERRIDE';
-}
+export { fixtureSyncPaths };
 
 /** What sync-fixtures.sh last did to a slot's fixtures: `applied` once every copy landed. */
 interface FixtureSyncRecord {
@@ -448,12 +447,6 @@ interface FixtureSyncRecord {
   domain: string | null;
   /** Unique token written per sync invocation so overlapping same-domain syncs are detected. */
   generation?: string;
-}
-
-/** sync-fixtures.sh writes the record under `<slot>.json` and holds `<slot>.lock` while it runs. */
-export function fixtureSyncPaths(slotId: string): { record: string; lock: string } {
-  const dir = path.join(farmslotRoot(), '.farm-cache', 'fixture-sync');
-  return { record: path.join(dir, `${slotId}.json`), lock: path.join(dir, `${slotId}.lock`) };
 }
 
 function isFixtureSyncRecord(value: unknown): value is FixtureSyncRecord {
@@ -498,7 +491,7 @@ async function readFixtureSyncRecord(
     };
   }
   if (parsed.state === 'applied') return { record: parsed, snapshot: text };
-  const running = await syncHolderAlive(lock);
+  const running = await isFixtureSyncHolderAlive(lock);
   return {
     record: parsed,
     snapshot: text,
@@ -510,25 +503,6 @@ async function readFixtureSyncRecord(
         : `The last fixture sync of ${slotId} stopped before every fixture was installed; they may be partial. Next: farmslot slot fixtures ${slotId}`,
     },
   };
-}
-
-/** Whether the pid the sync lock names is a live process (the lock is a symlink to it). */
-async function syncHolderAlive(lock: string): Promise<boolean> {
-  let holder: string;
-  try {
-    holder = await readlink(lock);
-  } catch (error) {
-    // No lock: no sync holds it.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
-  try {
-    process.kill(Number(holder), 0);
-    return true;
-  } catch (error) {
-    // ESRCH: the holder is gone. EPERM means it exists under another user.
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
 
 export async function checkFixtureSteps(
@@ -568,10 +542,14 @@ export async function checkFixtureSteps(
     try {
       override = await fixtureOverrideFor(vars, raw, expanded, projectVars.projectFixturesDir);
     } catch (error) {
-      // An override that resolves outside the pack is this slot's config error. It fails this
-      // fixture, as a missing override does, so it cannot abort the fleet check of every slot.
-      if (!isInvalidFixtureOverride(error)) throw error;
-      steps.push({ name: `fixture:${expanded}`, status: 'fail', detail: error.message });
+      // Containment violations or local I/O errors (EACCES, ELOOP, EISDIR) are this slot's
+      // fixture error: report the failure without falling back to the default or aborting
+      // the fleet check of sibling slots.
+      steps.push({
+        name: `fixture:${expanded}`,
+        status: 'fail',
+        detail: error instanceof Error ? error.message : String(error),
+      });
       mismatches++;
       continue;
     }
@@ -648,7 +626,21 @@ export async function checkFixtureSteps(
       mismatches++;
       continue;
     }
-    const rendered = await renderFixtureTemplate(localPath, vars, projectVars, extraVars);
+    let rendered: string;
+    try {
+      rendered = await renderFixtureTemplate(localPath, vars, projectVars, extraVars);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      steps.push({
+        name: `fixture:${dst}`,
+        status: 'fail',
+        detail: override
+          ? `Slot ${vars.slotId} fixture override unreadable (${localPath}): ${reason}`
+          : `Fixture template unreadable (${localPath}): ${reason}`,
+      });
+      mismatches++;
+      continue;
+    }
     const localMd5 = md5(rendered);
     const remoteHash = await remoteMd5(`${vars.remoteRepo}/${dst}`);
     let matches = localMd5 === remoteHash;

@@ -458,3 +458,90 @@ test('consumers read the verified file, not a link retargeted after the containm
   assert.equal(override?.path, path.join(fixtures, 'runtime', 'wallets', 'slot-2.json'));
   assert.match(readFileSync(override?.path ?? '', 'utf8'), /"account":"slot-2"/);
 });
+
+test('slotTemplateVarsProblems rejects case-equivalent keys and node-owned task commands', () => {
+  const caseProblems = slotTemplateVarsProblems({
+    wallet_label: 'a',
+    WALLET_LABEL: 'b',
+  });
+  assert.ok(
+    caseProblems.some((p) => p.includes('collides with vars.wallet_label')),
+    `expected collision error, got ${JSON.stringify(caseProblems)}`,
+  );
+  for (const reserved of [
+    'ac_cmd',
+    'ARTIFACT_CHECK_CMD',
+    'branch_update_script',
+    'mark_cmd',
+    'recipe_quality_feedback_cmd',
+  ]) {
+    const problems = slotTemplateVarsProblems({ [reserved]: 'echo spoof' });
+    assert.ok(
+      problems.some((p) => p.includes('reserved')),
+      `expected ${reserved} to be rejected`,
+    );
+  }
+});
+
+test('fixtureOverrideFor ignores inherited Object prototype keys', async (t) => {
+  const fixtures = seedPack(t);
+  const override = await fixtureOverrideFor(
+    slotVars({
+      fixtureOverrides: { '.agent/wallet-fixture.json': 'runtime/wallets/slot-2.json' },
+    }),
+    'constructor',
+    'constructor',
+    fixtures,
+  );
+  assert.equal(override, undefined);
+});
+
+test('fixtureSyncPaths isolates by FARMSLOT_HOME and encodes slashes and dots without collision', async () => {
+  const { encodeFixtureSyncSlotKey, fixtureSyncPaths } = await import('./fixtures.js');
+  const a = fixtureSyncPaths('slot-1', { FARMSLOT_HOME: '/tmp/farm-a' });
+  const b = fixtureSyncPaths('slot-1', { FARMSLOT_HOME: '/tmp/farm-b' });
+  assert.notEqual(a.record, b.record);
+  assert.notEqual(a.lock, b.lock);
+  assert.equal(a.dir, '/tmp/farm-a/state/fixture-sync');
+
+  const slash = fixtureSyncPaths('team/slot-1', { FARMSLOT_HOME: '/tmp/farm-a' });
+  const escaped = fixtureSyncPaths('team%2Fslot-1', { FARMSLOT_HOME: '/tmp/farm-a' });
+  const traversal = fixtureSyncPaths('../escape', { FARMSLOT_HOME: '/tmp/farm-a' });
+  assert.equal(path.dirname(slash.lock), a.dir);
+  assert.equal(path.dirname(traversal.lock), a.dir);
+  assert.notEqual(slash.record, escaped.record);
+  assert.notEqual(
+    encodeFixtureSyncSlotKey('team/slot-1'),
+    encodeFixtureSyncSlotKey('team%2Fslot-1'),
+  );
+});
+
+test('renderFixtureDirectory expands per-slot vars in directory files and skips test-artifacts', async (t) => {
+  const { renderFixtureDirectory } = await import('./fixtures.js');
+  const fixtures = seedPack(t);
+  const staged = tempDir(t, 'fixture-dir-render-');
+  mkdirSync(path.join(staged, 'nested'), { recursive: true });
+  mkdirSync(path.join(staged, 'test-artifacts'), { recursive: true });
+  writeFileSync(
+    path.join(staged, 'nested', 'wallet.json'),
+    '{"wallet":"{{wallet_label}}","domain":"{{domain}}"}\n',
+  );
+  writeFileSync(
+    path.join(staged, 'test-artifacts', 'keep.json'),
+    '{"wallet":"{{wallet_label}}"}\n',
+  );
+  await renderFixtureDirectory(
+    staged,
+    slotVars({ templateVars: { wallet_label: 'hl-dir-wallet' } }),
+    projectVars(fixtures, walletPack),
+    { domain: 'perps' },
+  );
+  assert.equal(
+    readFileSync(path.join(staged, 'nested', 'wallet.json'), 'utf8'),
+    '{"wallet":"hl-dir-wallet","domain":"perps"}\n',
+  );
+  assert.equal(
+    readFileSync(path.join(staged, 'test-artifacts', 'keep.json'), 'utf8'),
+    '{"wallet":"{{wallet_label}}"}\n',
+  );
+});

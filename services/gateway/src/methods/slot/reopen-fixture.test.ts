@@ -265,3 +265,24 @@ test('a pack with no template that could be the launcher makes no node-support r
   // Remote slots pay one exec per read: reopen must not spend it on a pack with no launcher.
   assert.equal(supportReads, before);
 });
+
+test('reopen uses the applied --domain from the fixture sync record when rendering {{domain}}', async (t) => {
+  const { fixtureSyncPaths } = await import('@farmslot/slot-config');
+  const prevHome = process.env.FARMSLOT_HOME;
+  const fakeHome = await mkdtemp(path.join(os.tmpdir(), 'reopen-sync-domain-'));
+  process.env.FARMSLOT_HOME = fakeHome;
+  vars.fixtureOverrides = { 'runtime/reopen-browser.sh': 'domain-reopen.sh' };
+  t.after(async () => {
+    delete vars.fixtureOverrides;
+    if (prevHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = prevHome;
+    await rm(fakeHome, { recursive: true, force: true });
+  });
+  await writeFile(path.join(fixtures, 'domain-reopen.sh'), 'echo "domain={{domain}}"\n');
+  const syncPaths = fixtureSyncPaths(vars.slotId);
+  await mkdir(syncPaths.dir, { recursive: true });
+  await writeFile(syncPaths.record, '{"state":"applied","domain":"spot","generation":"gen-1"}\n');
+  const result = await slotReopen({ slotId: vars.slotId }, () => {});
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'domain=spot');
+});

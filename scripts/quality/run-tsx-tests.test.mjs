@@ -371,6 +371,7 @@ const GATEWAY_SERIAL_INVENTORY = [
   'src/run-lifecycle/interrupted-cancel-resume.test.ts', // real status file + run store
   'src/security/principal-core.test.ts', //           fixed credential-store fixtures
   'src/tasks/writer-golden.test.ts', //               shared .sandbox task directories
+  'src/tasks/writer-slot-vars.test.ts', //            shared .sandbox task directories
   'src/tasks/writer-split.test.ts', //                shared .sandbox task directories
   'src/tasks/writer.test.ts', //                      fixed-name file in templates/worker/
 ];

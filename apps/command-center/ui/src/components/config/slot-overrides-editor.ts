@@ -1,27 +1,14 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import {
-  type ConfigSlotUpdateParams,
-  Methods,
-  type SlotFixtureOverrides,
-  slotFixtureOverridesProblems,
-  type SlotTemplateVars,
-  slotTemplateVarsProblems,
-} from '@farmslot/protocol';
+import { Methods, type SlotFixtureOverrides, type SlotTemplateVars } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 
-const basename = (value: string) => value.split('/').pop() || value;
+import { canonicalSlotOverrideMap, planSlotOverridesSave } from './slot-overrides-save.js';
 
-/** Parses one JSON-object textarea; the protocol check names what the gateway would refuse. */
-function parseMap(text: string, problemsOf: (raw: unknown) => string[]): Record<string, string> {
-  const raw: unknown = text.trim() ? JSON.parse(text) : {};
-  const problems = problemsOf(raw);
-  if (problems.length > 0) throw new Error(problems.join('; '));
-  return raw as Record<string, string>;
-}
+const basename = (value: string) => value.split('/').pop() || value;
 
 /** A slot's fixture overrides and vars: badge + list, with an inline editor saved through config.slot.update. */
 @customElement('slot-overrides-editor')
@@ -36,6 +23,9 @@ export class SlotOverridesEditor extends LitElement {
   @state() private _varsText = '';
   @state() private _error = '';
   @state() private _saving = false;
+  private _initialOverridesCanonical = '{}';
+  private _initialVarsCanonical = '{}';
+  private _acknowledgedConflictKey = '';
 
   static styles = css`
     :host {
@@ -97,26 +87,47 @@ export class SlotOverridesEditor extends LitElement {
   private startEditing() {
     this._overridesText = JSON.stringify(this.fixtureOverrides ?? {}, null, 2);
     this._varsText = JSON.stringify(this.vars ?? {}, null, 2);
+    this._initialOverridesCanonical = canonicalSlotOverrideMap(this.fixtureOverrides);
+    this._initialVarsCanonical = canonicalSlotOverrideMap(this.vars);
+    this._acknowledgedConflictKey = '';
     this._error = '';
     this._editing = true;
   }
 
   private async save() {
     if (this._saving) return;
-    let update: ConfigSlotUpdateParams['update'];
+    let plan: ReturnType<typeof planSlotOverridesSave>;
     try {
-      update = {
-        fixtureOverrides: parseMap(this._overridesText, slotFixtureOverridesProblems),
-        vars: parseMap(this._varsText, slotTemplateVarsProblems),
-      };
+      plan = planSlotOverridesSave({
+        overridesText: this._overridesText,
+        varsText: this._varsText,
+        initialOverridesCanonical: this._initialOverridesCanonical,
+        initialVarsCanonical: this._initialVarsCanonical,
+        liveOverrides: this.fixtureOverrides,
+        liveVars: this.vars,
+        acknowledgedConflictKey: this._acknowledgedConflictKey,
+      });
     } catch (error) {
       this._error = (error as Error).message;
+      return;
+    }
+    if (plan.kind === 'noop') {
+      this._editing = false;
+      this._error = '';
+      return;
+    }
+    if (plan.kind === 'conflict') {
+      this._acknowledgedConflictKey = plan.conflictKey;
+      this._error = plan.message;
       return;
     }
     this._saving = true;
     this._error = '';
     try {
-      await gateway.request(Methods.CONFIG_SLOT_UPDATE, { slotId: this.slotId, update });
+      await gateway.request(Methods.CONFIG_SLOT_UPDATE, {
+        slotId: this.slotId,
+        update: plan.update,
+      });
       this._editing = false;
     } catch (error) {
       this._error = (error as Error).message;
