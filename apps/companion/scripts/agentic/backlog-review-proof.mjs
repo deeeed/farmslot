@@ -264,7 +264,7 @@ export function assertWrongUrlRefusalSnapshot(screen, { expectedWrongUrl, token 
 
 export function isRecoverableConnectionProofRpcError(message) {
   if (typeof message !== 'string' || !message.trim()) return false;
-  return /\b(?:not connected|disconnected|socket closed|connection closed|timed out|timeout|reconnecting|connecting|ECONNRESET|ECONNREFUSED|ETIMEDOUT|aborted)\b/iu.test(
+  return /\b(?:not connected|disconnected|unreachable|socket closed|connection closed|timed out|timeout|reconnecting|connecting|ECONNRESET|ECONNREFUSED|ETIMEDOUT|aborted)\b/iu.test(
     message,
   );
 }
@@ -693,22 +693,25 @@ async function runPhase(phase) {
       expectedDeviceName,
       explicitTargetId,
       explicitAndroidDevice,
-      matchAllBundleTargetsForUdid: Boolean(!explicitTargetId && expectedSimulatorUdid),
     };
     const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
     const baselineExpr = [
       'const modules = Array.from(__r.getModules().values());',
-      "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
-      'const s = store?.getState();',
-      'const client = s?.client ?? null;',
-      'const connectionGeneration = Number.isSafeInteger(client?.connectionGeneration) ? client.connectionGeneration : null;',
       "const fsLegacy = modules.find((m) => m.verboseName?.includes('expo-file-system/build/legacy'))?.publicModule?.exports;",
       'const expoFs = globalThis.expo?.modules?.FileSystem ?? globalThis.expo?.modules?.ExponentFileSystem;',
       'const containerUri = expoFs?.documentDirectory ?? expoFs?.cacheDirectory ?? fsLegacy?.documentDirectory ?? fsLegacy?.cacheDirectory ?? null;',
       'const udidMatch = typeof containerUri === "string" ? containerUri.match(/\\/CoreSimulator\\/Devices\\/([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})\\//i) : null;',
       'const simulatorUdid = udidMatch ? udidMatch[1].toUpperCase() : null;',
+      `const expectedSimUdid = ${JSON.stringify(expectedSimulatorUdid)};`,
+      'if (expectedSimUdid && simulatorUdid !== expectedSimUdid) {',
+      '  return { matched: false, simulatorUdid };',
+      '}',
+      "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
+      'const s = store?.getState();',
+      'const client = s?.client ?? null;',
+      'const connectionGeneration = Number.isSafeInteger(client?.connectionGeneration) ? client.connectionGeneration : null;',
       'const priorProfileIds = Array.isArray(s?.profiles) ? s.profiles.map((p) => p?.id).filter((id) => typeof id === "string") : null;',
-      'return { initialized: Boolean(s && !s.initializing && client && connectionGeneration !== null && Array.isArray(priorProfileIds)), activeProfileId: typeof s?.activeProfileId === "string" ? s.activeProfileId : null, priorProfileIds, connectionGeneration, simulatorUdid };',
+      'return { matched: true, initialized: Boolean(s && !s.initializing && client && connectionGeneration !== null && Array.isArray(priorProfileIds)), activeProfileId: typeof s?.activeProfileId === "string" ? s.activeProfileId : null, priorProfileIds, connectionGeneration, simulatorUdid };',
     ].join('\n');
     const baselineDeadline = Date.now() + 15_000;
     let baselineSnapshot = null;
@@ -733,27 +736,33 @@ async function runPhase(phase) {
         if (!lastBaselineError) {
           lastBaselineError = `No Metro CDP target matched ${expectedDeviceName ?? explicitTargetId} (${bundleId})`;
         }
-      } else if (!explicitTargetId && !expectedSimulatorUdid) {
-        if (!isLoopbackMetroOrigin(listOrigin)) {
-          throw new Error(
-            `Refusing to select CDP target on non-isolated Metro origin ${sanitizeGatewayOrigin(listOrigin) ?? '<invalid-url>'} without simulator UDID binding; set FARMSLOT_CDP_TARGET_ID.`,
+      } else {
+        // Require a slot-isolated loopback Metro with a single bundle target (or an explicit
+        // FARMSLOT_CDP_TARGET_ID) BEFORE attaching, so we never attach to or inspect an unleased
+        // simulator on a shared Metro instance.
+        if (!explicitTargetId) {
+          if (!isLoopbackMetroOrigin(listOrigin)) {
+            throw new Error(
+              `Refusing to attach to CDP on non-isolated Metro origin ${sanitizeGatewayOrigin(listOrigin) ?? '<invalid-url>'}; use a slot-isolated loopback Metro or set FARMSLOT_CDP_TARGET_ID.`,
+            );
+          }
+          const allBundleDevices = new Set(
+            allTargets
+              .filter((entry) => entry?.appId === bundleId && entry?.webSocketDebuggerUrl)
+              .map(cdpLogicalDeviceKey),
           );
+          if (allBundleDevices.size > 1 || candidates.length > 1) {
+            throw new Error(
+              `Ambiguous Metro CDP targets for ${expectedDeviceName ?? expectedSimulatorUdid} (${bundleId}): found ${Math.max(allBundleDevices.size, candidates.length)} devices on Metro. Use a slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
+            );
+          }
         }
-        const allBundleDevices = new Set(
-          allTargets
-            .filter((entry) => entry?.appId === bundleId && entry?.webSocketDebuggerUrl)
-            .map(cdpLogicalDeviceKey),
-        );
-        if (allBundleDevices.size > 1 || candidates.length > 1) {
-          throw new Error(
-            `Ambiguous Metro CDP targets for ${expectedDeviceName} (${bundleId}): found ${Math.max(allBundleDevices.size, candidates.length)} devices on Metro without UDID binding. Disconnect extra clients or set FARMSLOT_CDP_TARGET_ID.`,
-          );
-        }
+        const candidate = candidates[0];
         const evalRemainingMs = baselineDeadline - Date.now();
         if (evalRemainingMs <= 0) break;
         let rawBaseline = null;
         try {
-          rawBaseline = runCdpEval(cdpEval, candidates[0].id, baselineExpr, evalRemainingMs);
+          rawBaseline = runCdpEval(cdpEval, candidate.id, baselineExpr, evalRemainingMs);
         } catch (error) {
           if (!isRecoverableCdpError(error)) throw error;
           lastBaselineError = sanitizeDiagnosticText(
@@ -762,55 +771,22 @@ async function runPhase(phase) {
         }
         if (rawBaseline !== null) {
           const parsedBaseline = JSON.parse(rawBaseline);
-          if (parsedBaseline?.initialized === true) {
-            cdpTargetId = candidates[0].id;
-            baselineSnapshot = parsedBaseline;
-            break;
-          }
-        }
-      } else {
-        const matchedLeased = [];
-        for (let idx = 0; idx < candidates.length; idx += 1) {
-          const candidate = candidates[idx];
-          const remainingCandidates = candidates.length - idx;
-          const evalRemainingMs = baselineDeadline - Date.now();
-          if (evalRemainingMs <= 0) break;
-          const probeBudgetMs = Math.min(
-            3000,
-            Math.max(1000, Math.floor(evalRemainingMs / remainingCandidates)),
-          );
-          let rawBaseline = null;
-          try {
-            rawBaseline = runCdpEval(cdpEval, candidate.id, baselineExpr, probeBudgetMs);
-          } catch (error) {
-            if (!isRecoverableCdpError(error)) throw error;
-            lastBaselineError = sanitizeDiagnosticText(
-              error.stderr || error.message || String(error),
-            );
-            continue;
-          }
-          const parsedBaseline = JSON.parse(rawBaseline);
           if (expectedSimulatorUdid) {
             const observedUdid =
               typeof parsedBaseline?.simulatorUdid === 'string'
                 ? parsedBaseline.simulatorUdid.toUpperCase()
                 : null;
-            if (observedUdid !== expectedSimulatorUdid) {
-              lastBaselineError = `Ignoring Metro CDP target ${candidate.id} (observed simulator UDID ${observedUdid ?? '<none>'}, expected ${expectedSimulatorUdid})`;
-              continue;
+            if (parsedBaseline?.matched === false || observedUdid !== expectedSimulatorUdid) {
+              throw new Error(
+                `Metro CDP target ${candidate.id} belongs to simulator ${observedUdid ?? '<none>'}, expected leased simulator ${expectedSimulatorUdid}. Use a slot-isolated Metro or set FARMSLOT_CDP_TARGET_ID.`,
+              );
             }
           }
-          matchedLeased.push({ targetId: candidate.id, snapshot: parsedBaseline });
-        }
-        if (matchedLeased.length > 1) {
-          throw new Error(
-            `Ambiguous Metro CDP targets matched leased simulator ${expectedSimulatorUdid ?? explicitTargetId} (${matchedLeased.length} targets). Set FARMSLOT_CDP_TARGET_ID.`,
-          );
-        }
-        if (matchedLeased.length === 1 && matchedLeased[0].snapshot?.initialized === true) {
-          cdpTargetId = matchedLeased[0].targetId;
-          baselineSnapshot = matchedLeased[0].snapshot;
-          break;
+          if (parsedBaseline?.initialized === true) {
+            cdpTargetId = candidate.id;
+            baselineSnapshot = parsedBaseline;
+            break;
+          }
         }
       }
       const sleepMs = Math.min(500, Math.max(0, baselineDeadline - Date.now()));
