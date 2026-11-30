@@ -501,7 +501,16 @@ export function registerProject(
   const keepFarmDirs = keepsFarmDirs(dest);
   const keptLearnings =
     keepFarmDirs && lstatSync(join(dest, LEARNINGS_DIR), { throwIfNoEntry: false }) !== undefined;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  // The preserved files are deleted with the rest of the tree below. Keep a copy on disk until
+  // they are restored, so an interrupted sync leaves the operator's bytes in the backups.
+  const staging = join(ws.farmslotDir, PACK_SYNC_BACKUPS, name, `${stamp}-preserved`);
   if (keepFarmDirs) {
+    for (const file of preserved) {
+      const to = join(staging, file.rel);
+      mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+      writeFileSync(to, file.content, { mode: 0o600 });
+    }
     // Anything else the replace would overwrite or delete (a local edit, or a file the pack does
     // not ship) is copied aside first, so a pack sync never loses it outright.
     const lost = filesPackReplaces(
@@ -512,7 +521,6 @@ export function registerProject(
       new Set(preserved.map((file) => file.rel)),
     );
     if (lost.length > 0) {
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const backup = join(ws.farmslotDir, PACK_SYNC_BACKUPS, name, stamp);
       for (const rel of lost) {
         const from = join(dest, rel);
@@ -558,6 +566,7 @@ export function registerProject(
     writeFileSync(target, file.content);
     chmodSync(target, file.mode);
   }
+  rmSync(staging, { recursive: true, force: true });
   if (preserved.length > 0) {
     progress.info(`preserved ${preserved.length} operator file(s) in projects/${name}`);
   }
@@ -721,7 +730,8 @@ function gitLines(dir: string, args: string[]): string[] {
  * An adopted checkout becomes a slot repo: prepare and recycle check out, reset and clean it.
  * Take it over only when nothing in it can be lost and nothing else uses it: a primary worktree
  * with no linked worktrees, no uncommitted or untracked files, no stashes, no local commits
- * missing from every remote, and no other slot pointing at it.
+ * (on a branch or a detached HEAD) missing from every remote, no skip-worktree or
+ * assume-unchanged paths, and no other slot pointing at it.
  */
 export function assertTakeoverSafe(
   dir: string,
@@ -755,6 +765,23 @@ export function assertTakeoverSafe(
       gitLines(dir, ['rev-list', '--max-count=1', branch, '--not', '--remotes']).length > 0,
   );
   if (unpushed.length > 0) refuse(`local commits on ${unpushed.join(', ')} are on no remote`);
+  // A detached HEAD's commits sit on no branch, so the branch walk above cannot see them.
+  const head = spawnSync('git', ['-C', dir, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+  if (
+    head.status === 0 &&
+    gitLines(dir, ['rev-list', '--max-count=1', 'HEAD', '--not', '--remotes']).length > 0
+  ) {
+    refuse('the commit checked out at HEAD is on no remote');
+  }
+  // Prepare clears these index flags before its hard reset, so edits they hide would be lost.
+  const hidden = gitLines(dir, ['ls-files', '-v']).filter(
+    (line) => line[0] === 'S' || line[0] !== line[0].toUpperCase(),
+  );
+  if (hidden.length > 0) {
+    refuse(
+      `${hidden.length} path(s) are marked skip-worktree or assume-unchanged, e.g. ${hidden[0].slice(2)}`,
+    );
+  }
   const other = pool.slots.find(
     (slot) =>
       slot.id !== slotId &&

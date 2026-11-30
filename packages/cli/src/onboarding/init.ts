@@ -4,6 +4,7 @@
 // requires readiness) → 4. Command Center URL. Prompts, child CLI calls and the browser are
 // injected so the wizard runs the same code interactively and in tests.
 import { existsSync, mkdirSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
@@ -21,7 +22,6 @@ import { checkPrereqs, commandPath, type PrereqResult } from './prereqs.js';
 import {
   homeWorkspace,
   initWorkspaceState,
-  readState,
   resolveWorkspace,
   withWorkspaceLock,
   type Workspace,
@@ -63,7 +63,13 @@ export interface InitIO {
     args: string[],
     env: Record<string, string>,
   ): { status: number; output: string };
-  sleep(ms: number): Promise<void>;
+  /**
+   * Resolve true once `machine`'s node is connected to the gateway at `url`: already listed, or
+   * announced by node.connected before `timeoutMs` elapses on one wall clock.
+   */
+  waitForNode(url: string, machine: string, timeoutMs: number): Promise<boolean>;
+  /** This machine as deploy-node.sh names a local target (`hostname -s`). */
+  localMachine: string;
   /** Whether the gateway home's credential store is activated (no solo-mode node admission). */
   homeActivated(home: string): boolean;
   platform: NodeJS.Platform;
@@ -167,14 +173,20 @@ function installServices(options: InitOptions, io: InitIO): InitCheck {
   return { name, status: 'green', detail: `com.farmslot.gateway serving on port ${options.port}` };
 }
 
-const NODE_CONNECT_ATTEMPTS = 15;
-const NODE_CONNECT_INTERVAL_MS = 2_000;
+const NODE_CONNECT_TIMEOUT_MS = 30_000;
+
+/** The name deploy-node.sh compares with `hostname -s` to treat a target as this machine. */
+export function localDeployMachine(): string {
+  return hostname().split('.')[0];
+}
 
 /**
  * Deploy the local node as its launchd service (deploy-node.sh, the same command `farmslot
- * update` prints) against the gateway init just installed, then wait for it in nodes.list.
+ * update` prints) against the gateway init just installed, then wait for it to connect.
  * A fresh home's gateway is in solo mode (unactivated store, loopback bind) and admits the node
  * without a token; an activated home needs a node credential the operator issues.
+ * deploy-node.sh treats only this host's own name as local, and the node registers under it,
+ * so the target is the physical machine, not the pool's key (install.sh can name it host-onboard).
  */
 async function installLocalNode(
   options: InitOptions,
@@ -183,8 +195,7 @@ async function installLocalNode(
   home: string,
 ): Promise<InitCheck> {
   const name = 'local node';
-  const machine = readState(ws)?.machine;
-  if (!machine) return { name, status: 'red', detail: `no machine in ${ws.statePath}` };
+  const machine = io.localMachine;
   const script = join(ws.farmslotDir, 'scripts', 'deploy-node.sh');
   const deploy = `GATEWAY_PORT=${options.port} bash ${script} ${machine} 127.0.0.1 --home ${home}`;
   if (io.homeActivated(home)) {
@@ -206,33 +217,16 @@ async function installLocalNode(
       fix: `${deploy} --no-node-token`,
     };
   }
-  for (let attempt = 1; attempt <= NODE_CONNECT_ATTEMPTS; attempt++) {
-    const status = io.runCli([
-      '--url',
-      `ws://localhost:${options.port}`,
-      '--json',
-      'node',
-      'status',
-    ]);
-    if (status.status === 0 && connectedMachines(status.output).includes(machine)) {
-      return { name, status: 'green', detail: `node ${machine} connected to port ${options.port}` };
-    }
-    if (attempt < NODE_CONNECT_ATTEMPTS) await io.sleep(NODE_CONNECT_INTERVAL_MS);
+  const url = `ws://localhost:${options.port}`;
+  if (await io.waitForNode(url, machine, NODE_CONNECT_TIMEOUT_MS)) {
+    return { name, status: 'green', detail: `node ${machine} connected to port ${options.port}` };
   }
   return {
     name,
     status: 'red',
-    detail: `node ${machine} deployed but not connected after ${(NODE_CONNECT_ATTEMPTS * NODE_CONNECT_INTERVAL_MS) / 1000} s`,
-    fix: `farmslot --url ws://localhost:${options.port} node status`,
+    detail: `node ${machine} deployed but not connected after ${NODE_CONNECT_TIMEOUT_MS / 1000} s`,
+    fix: `farmslot --url ${url} node status`,
   };
-}
-
-/** Machines in a `node status --json` (nodes.list) result. */
-function connectedMachines(output: string): string[] {
-  const parsed = JSON.parse(output) as { nodes?: Array<{ machine?: unknown }> };
-  return (parsed.nodes ?? []).flatMap((node) =>
-    typeof node.machine === 'string' ? [node.machine] : [],
-  );
 }
 
 export class InitUsageError extends Error {}

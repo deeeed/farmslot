@@ -5,7 +5,8 @@
 //   <workspace>/repos/      — product repo clones (one per slot)
 //   <workspace>/runs/       — run archives
 //   <workspace>/state.json  — onboarding state (source, packs, migrations)
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -191,41 +192,124 @@ export function writeState(ws: Workspace, state: WorkspaceState): void {
 
 export class WorkspaceLockedError extends Error {}
 
+const LOCK_FILE = '.onboarding.lock';
+
 /**
- * Run `operation` holding the workspace's onboarding lock, so concurrent `project add` / `init`
- * runs cannot interleave their state.json and pool read-modify-write cycles. A lock held by a
- * live process refuses; one left by a dead process is reclaimed.
+ * Run `operation` holding the onboarding locks of the workspace and of the pool dir it writes,
+ * so concurrent `project add` / `init` / `update` runs cannot interleave their state.json and
+ * pool read-modify-write cycles, including runs from separate homes that share one pool. A lock
+ * held by a live process refuses; one left by a dead process is reclaimed.
  */
 export function withWorkspaceLock<T>(ws: Workspace, operation: () => T): T {
-  mkdirSync(ws.root, { recursive: true });
-  const lock = join(ws.root, '.onboarding.lock');
-  for (let attempt = 0; ; attempt++) {
-    try {
-      writeFileSync(lock, `${process.pid}\n`, { flag: 'wx' });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt > 1) throw error;
-      let holder: number;
-      try {
-        holder = Number(readFileSync(lock, 'utf-8').trim());
-      } catch (readError) {
-        // Released between our create and our read: try to take it again.
-        if ((readError as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        throw readError;
-      }
-      if (Number.isInteger(holder) && holder > 0 && processAlive(holder)) {
-        throw new WorkspaceLockedError(
-          `another onboarding command (pid ${holder}) is changing ${ws.root}; retry when it finishes`,
-        );
-      }
-      // The holder exited without releasing: the lock protects nothing any more.
-      rmSync(lock, { force: true });
-    }
-  }
+  const release = acquireWorkspaceLocks(ws);
   try {
     return operation();
   } finally {
+    release();
+  }
+}
+
+/** {@link withWorkspaceLock} for an operation that settles later. */
+export async function withWorkspaceLockAsync<T>(
+  ws: Workspace,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const release = acquireWorkspaceLocks(ws);
+  try {
+    return await operation();
+  } finally {
+    release();
+  }
+}
+
+function acquireWorkspaceLocks(ws: Workspace): () => void {
+  mkdirSync(ws.root, { recursive: true });
+  const releaseRoot = acquireLock(join(ws.root, LOCK_FILE), ws.root);
+  try {
+    const state = readState(ws);
+    const poolDir = state
+      ? workspacePoolDir(ws, state)
+      : ws.homeBacked
+        ? homePoolDir()
+        : join(ws.farmslotDir, 'pool');
+    if (resolve(poolDir) === resolve(ws.root)) return releaseRoot;
+    mkdirSync(poolDir, { recursive: true });
+    const releasePool = acquireLock(join(poolDir, LOCK_FILE), poolDir);
+    return () => {
+      releasePool();
+      releaseRoot();
+    };
+  } catch (error) {
+    releaseRoot();
+    throw error;
+  }
+}
+
+/**
+ * Take `lock`, returning its release. The file appears with its owner already written (a link to
+ * a complete staged file), so a reader never sees an empty lock. Release removes only the file
+ * this call created.
+ */
+function acquireLock(lock: string, guarded: string): () => void {
+  const token = `${process.pid} ${randomUUID()}\n`;
+  const staged = `${lock}.${randomUUID()}`;
+  writeFileSync(staged, token, { flag: 'wx', mode: 0o600 });
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        linkSync(staged, lock);
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt > 1) throw error;
+        reapDeadLock(lock, guarded);
+      }
+    }
+  } finally {
+    rmSync(staged, { force: true });
+  }
+  return () => {
+    // Nothing reaps a live owner's lock, so a different file here was replaced by hand: leave it.
+    if (readIfPresent(lock) === token) rmSync(lock, { force: true });
+  };
+}
+
+/**
+ * Remove `lock` when its holder has exited, or refuse when it is alive. Reapers take a guard dir
+ * first: with no other reaper running and a dead holder unable to release, the file read here is
+ * still the one removed, so a lock a contender has just taken is never deleted.
+ */
+function reapDeadLock(lock: string, guarded: string): void {
+  const guard = `${lock}.reap`;
+  try {
+    mkdirSync(guard);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    throw new WorkspaceLockedError(
+      `another onboarding command is reclaiming the lock on ${guarded}; retry, or remove ${guard} if no farmslot command is running`,
+    );
+  }
+  try {
+    const content = readIfPresent(lock);
+    // Released since our attempt: the caller takes it again.
+    if (content === undefined) return;
+    const holder = Number(content.split(/\s/)[0]);
+    if (Number.isInteger(holder) && holder > 0 && processAlive(holder)) {
+      throw new WorkspaceLockedError(
+        `another onboarding command (pid ${holder}) is changing ${guarded}; retry when it finishes`,
+      );
+    }
     rmSync(lock, { force: true });
+  } finally {
+    rmSync(guard, { recursive: true, force: true });
+  }
+}
+
+function readIfPresent(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
   }
 }
 

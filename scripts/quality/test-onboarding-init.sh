@@ -21,18 +21,26 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 GATEWAY_PID=""
+# Only a directory this run created is removed on exit, never one named by the caller's env.
+OWN_SCRATCH=""
 cleanup() {
   if [ -n "$GATEWAY_PID" ]; then
     kill "$GATEWAY_PID" 2>/dev/null || true # it may already have exited
     wait "$GATEWAY_PID" 2>/dev/null || true
   fi
-  if [ -n "${OWN_SCRATCH:-}" ]; then rm -rf "$OWN_SCRATCH"; fi
+  if [ -n "$OWN_SCRATCH" ]; then rm -rf "$OWN_SCRATCH"; fi
 }
 trap cleanup EXIT
 if [ $# -gt 0 ]; then
   mkdir -p "$1"
   SCRATCH="$(mktemp -d "$(cd "$1" && pwd -P)/onboarding-XXXXXX")"
-  printf '%s\n' "$SCRATCH" >"$1/latest"
+  # Replace the pointer itself: rm drops a link without touching its target, and noclobber
+  # creates the file exclusively, so the write never follows a link into another file.
+  rm -f "$1/latest"
+  (
+    set -C
+    printf '%s\n' "$SCRATCH" >"$1/latest"
+  )
 else
   SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/fs-onboarding-init-XXXXXX")"
   OWN_SCRATCH="$SCRATCH"

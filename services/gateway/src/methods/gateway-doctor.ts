@@ -18,7 +18,6 @@ import {
   declaredProjectNames,
   evaluateProjectDirsReadiness,
   nodeRequiresProbe,
-  projectPackRoot,
   projectsDirectory,
   type ReadinessProject,
   type ReadinessReport,
@@ -31,7 +30,7 @@ import { getGatewayListenSnapshot, remotePairingBlockedHint } from '../core/list
 import { gatewayStorageVolumeErrors, storageVolumeError } from '../core/storage-volume.js';
 import { shellQuote } from '../core/tmux.js';
 import { getAllNodes } from '../fleet/machine-registry.js';
-import { loadPoolConfigs, loadProjectConfigs } from '../fleet/state.js';
+import { loadPoolConfigs, loadProjectConfigs, observedProjectPackRoot } from '../fleet/state.js';
 import { backgroundHost, type BackgroundHostStatus } from '../host-services/background/client.js';
 import { readLocalCommand } from '../host-services/read-command.js';
 import type { RunBundleSpoolStatus } from '../run-completion/retained-artifacts.js';
@@ -267,22 +266,26 @@ function gatewayRequiresProbe(): RequiresProbe {
   };
 }
 
-/** The projects the gateway loads: declared source names or the projects dir, at their pack roots. */
+/**
+ * The projects the gateway loads: declared source names or the projects dir. A source-bound pack
+ * is read at the root the gateway's own config load last resolved, so a readiness read starts no
+ * lock, materialization or tree verification of its own.
+ */
 async function gatewayReadinessProjects(projectsDir: string): Promise<ReadinessProject[]> {
-  const names = declaredProjectNames() ?? (await readdir(projectsDir).catch(missingDirAsEmpty));
+  const declared = declaredProjectNames();
+  const names = declared ?? (await readdir(projectsDir).catch(missingDirAsEmpty));
   const selection: ReadinessProject[] = [];
   for (const name of [...names].sort()) {
-    try {
-      const dir = await projectPackRoot(name, path.join(projectsDir, name));
-      if (existsSync(path.join(dir, 'project.json'))) selection.push({ name, dir });
-    } catch (error) {
-      // An unresolvable source binding is reported red for that project, as the evaluator does
-      // for an unreadable project.json.
+    const dir = declared ? observedProjectPackRoot(name) : path.join(projectsDir, name);
+    if (dir === undefined) {
+      // Reported red for that project, as the evaluator does for an unreadable project.json.
       selection.push({
         name,
         dir: path.join(projectsDir, name),
-        error: error instanceof Error ? error.message : String(error),
+        error: `the gateway has not loaded ${name}'s source yet; retry once its sources are materialized`,
       });
+    } else if (existsSync(path.join(dir, 'project.json'))) {
+      selection.push({ name, dir });
     }
   }
   return selection;

@@ -33,6 +33,7 @@ import { hashPackDir, projectName, validatePackDir } from './pack.js';
 import { readPool, writePool } from './pool-config.js';
 import {
   readState,
+  withWorkspaceLockAsync,
   type Workspace,
   workspacePoolDir,
   workspacePoolFile,
@@ -286,10 +287,19 @@ export async function refreshProdRuntime(
   return result;
 }
 
-export async function farmslotUpdate(
+export function farmslotUpdate(
   ws: Workspace,
   progress: UpdateProgress,
   host: ServiceHost = systemServiceHost(),
+): Promise<UpdateResult> {
+  // Update rewrites state.json and the pool, like `project add` and `init`.
+  return withWorkspaceLockAsync(ws, () => updateLocked(ws, progress, host));
+}
+
+async function updateLocked(
+  ws: Workspace,
+  progress: UpdateProgress,
+  host: ServiceHost,
 ): Promise<UpdateResult> {
   const state = readState(ws);
   if (!state) {
@@ -297,49 +307,60 @@ export async function farmslotUpdate(
   }
   const clone = ws.farmslotDir;
 
-  // 1. Hard-update the clone. Back up local edits — the clone is a tool, not a workspace.
-  const dirty = git(['status', '--porcelain'], clone);
-  if (dirty) {
-    progress.info(
-      'clone has local changes — backing them up with git stash (recover: git stash pop)',
-    );
-    git(['stash', 'push', '--include-untracked', '-m', 'farmslot-update backup'], clone);
-  }
-  git(['fetch', 'origin', '--quiet'], clone);
-  let branch: string;
-  if (state.source.mode === 'local') {
-    branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], state.source.path);
-    if (branch === 'HEAD') {
-      throw new AddError(
-        `source checkout ${state.source.path} is on a detached HEAD — check out a branch there, then re-run farmslot update`,
-      );
-    }
-  } else {
-    // Track the remote's current default branch, not a hardcoded name.
-    git(['remote', 'set-head', 'origin', '--auto'], clone);
-    branch = git(['rev-parse', '--abbrev-ref', 'origin/HEAD'], clone).replace(/^origin\//, '');
-  }
-  const hasBranch =
-    spawnSync('git', ['rev-parse', '--verify', branch], { cwd: clone }).status === 0;
-  git(
-    hasBranch
-      ? ['checkout', '--quiet', branch]
-      : ['checkout', '--quiet', '-b', branch, `origin/${branch}`],
-    clone,
-  );
-  git(['reset', '--hard', '--quiet', `origin/${branch}`], clone);
-  const commit = git(['rev-parse', '--short', 'HEAD'], clone);
-  progress.step('farmslot clone updated', `${branch} @ ${commit}`);
-
   const stdio: 'inherit' | [number, number, number] = progress.childOutputToStderr
     ? [0, 2, 2]
     : 'inherit';
 
-  // 2. Reinstall dependencies + rebuild the CLI's workspace deps atomically when available
-  //    so a running compiled gateway never sees shared dist/ (e.g. @farmslot/run-bundle) missing.
-  sh('yarn', ['install'], clone, {}, stdio);
-  buildCliDependencies(clone, stdio);
-  progress.step('dependencies installed and CLI workspace dependencies built');
+  let branch: string;
+  let commit: string;
+  if (ws.homeBacked) {
+    // A FARMSLOT_HOME workspace runs from the operator's own checkout: resetting it to origin
+    // would drop local commits and edits, so its Git history and dependencies stay theirs.
+    progress.info(
+      `checkout ${clone} not updated: it is your own checkout, not an installer clone — update it with git`,
+    );
+    branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], clone);
+    commit = git(['rev-parse', '--short', 'HEAD'], clone);
+  } else {
+    // 1. Hard-update the clone. Back up local edits — the clone is a tool, not a workspace.
+    const dirty = git(['status', '--porcelain'], clone);
+    if (dirty) {
+      progress.info(
+        'clone has local changes — backing them up with git stash (recover: git stash pop)',
+      );
+      git(['stash', 'push', '--include-untracked', '-m', 'farmslot-update backup'], clone);
+    }
+    git(['fetch', 'origin', '--quiet'], clone);
+    if (state.source.mode === 'local') {
+      branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], state.source.path);
+      if (branch === 'HEAD') {
+        throw new AddError(
+          `source checkout ${state.source.path} is on a detached HEAD — check out a branch there, then re-run farmslot update`,
+        );
+      }
+    } else {
+      // Track the remote's current default branch, not a hardcoded name.
+      git(['remote', 'set-head', 'origin', '--auto'], clone);
+      branch = git(['rev-parse', '--abbrev-ref', 'origin/HEAD'], clone).replace(/^origin\//, '');
+    }
+    const hasBranch =
+      spawnSync('git', ['rev-parse', '--verify', branch], { cwd: clone }).status === 0;
+    git(
+      hasBranch
+        ? ['checkout', '--quiet', branch]
+        : ['checkout', '--quiet', '-b', branch, `origin/${branch}`],
+      clone,
+    );
+    git(['reset', '--hard', '--quiet', `origin/${branch}`], clone);
+    commit = git(['rev-parse', '--short', 'HEAD'], clone);
+    progress.step('farmslot clone updated', `${branch} @ ${commit}`);
+
+    // 2. Reinstall dependencies + rebuild the CLI's workspace deps atomically when available
+    //    so a running compiled gateway never sees shared dist/ (e.g. @farmslot/run-bundle) missing.
+    sh('yarn', ['install'], clone, {}, stdio);
+    buildCliDependencies(clone, stdio);
+    progress.step('dependencies installed and CLI workspace dependencies built');
+  }
 
   // 3. Pool schema migrations (versioned, preserve user edits).
   const steps = await loadMigrations(join(clone, 'migrations', 'pool'));

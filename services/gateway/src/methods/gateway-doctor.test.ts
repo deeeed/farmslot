@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import type { GatewayDoctorParams } from '@farmslot/protocol';
+import { configureProjectSources } from '@farmslot/slot-config';
 
 import { gatewayDoctor, readinessSection, runBundleSpoolCheck } from './gateway-doctor.js';
 
@@ -171,4 +172,23 @@ test('the default readiness section reads the gateway project selection and its 
     ],
   );
   assert.match(section.checks[3].detail, /unknown: the node environment is not readable here/);
+});
+
+test('readiness of a source-bound pack starts no source work of its own', async () => {
+  let sourceReads = 0;
+  // Declared after the legacy test: configured sources stay set for the rest of this file.
+  configureProjectSources(
+    async () => {
+      sourceReads++;
+      throw new Error('readiness must not lock or materialize sources');
+    },
+    () => ['bound'],
+  );
+  const section = await readinessSection();
+  assert.equal(sourceReads, 0);
+  assert.deepEqual(
+    section.checks.map((check) => [check.label, check.ok]),
+    [['bound: requires requires', false]],
+  );
+  assert.match(section.checks[0].detail, /has not loaded bound's source yet/);
 });

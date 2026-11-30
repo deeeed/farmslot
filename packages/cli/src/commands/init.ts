@@ -2,9 +2,18 @@ import { spawn, spawnSync } from 'node:child_process';
 
 import type { Command } from 'commander';
 
+import { Events, type NodesListResult } from '@farmslot/protocol';
+
 import { bold, dim, green, red, yellow } from '../colors.js';
-import { DEFAULT_GATEWAY_PORT } from '../gateway-profiles.js';
-import { type InitOptions, type InitPrompts, InitUsageError, runInit } from '../onboarding/init.js';
+import { GatewayClient, type GatewayConnection } from '../gateway-client.js';
+import { DEFAULT_GATEWAY_PORT, resolveGatewayTarget } from '../gateway-profiles.js';
+import {
+  type InitOptions,
+  type InitPrompts,
+  InitUsageError,
+  localDeployMachine,
+  runInit,
+} from '../onboarding/init.js';
 import { OutputContext } from '../output.js';
 
 import { isGatewayHomeActivated } from './gateway.js';
@@ -55,6 +64,55 @@ function runProgram(
   const result = spawnSync(command, args, { encoding: 'utf-8', env: { ...process.env, ...env } });
   if (result.error) return { status: 1, output: result.error.message };
   return { status: result.status ?? 1, output: `${result.stdout}${result.stderr}` };
+}
+
+/**
+ * Subscribe first, then read nodes.list: a node already connected is in the snapshot, and one
+ * connecting meanwhile still fires node.connected. One deadline bounds the reconnect, the call
+ * and the wait, instead of a fresh RPC timeout per poll.
+ */
+async function waitForNode(url: string, machine: string, timeoutMs: number): Promise<boolean> {
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const target = resolveGatewayTarget({ url });
+  const client = new GatewayClient({
+    url: target.url,
+    timeout: timeoutMs,
+    credential: target.credential,
+    // The gateway service was just (re)started and may not accept connections yet.
+    reconnectWindowMs: timeoutMs,
+  });
+  let connection: GatewayConnection;
+  try {
+    connection = await client.connect(deadline);
+  } catch (error) {
+    // The deadline elapsed while the gateway was still starting: the node is not connected.
+    if (deadline.aborted) return false;
+    throw error;
+  }
+  try {
+    return await new Promise<boolean>((settle, fail) => {
+      const stops: Array<() => void> = [];
+      const finish = (connected: boolean) => {
+        for (const stop of stops) stop();
+        settle(connected);
+      };
+      stops.push(
+        connection.onEvent((frame) => {
+          const payload = frame.payload as { machine?: unknown } | undefined;
+          if (frame.event === Events.NODE_CONNECTED && payload?.machine === machine) finish(true);
+        }),
+        connection.onClose(() => fail(new Error(`gateway ${url} closed the connection`))),
+      );
+      const onDeadline = () => finish(false);
+      deadline.addEventListener('abort', onDeadline, { once: true });
+      stops.push(() => deadline.removeEventListener('abort', onDeadline));
+      connection.call<NodesListResult>('nodes.list', {}, { timeoutMs }).then((list) => {
+        if (list.nodes.some((node) => node.machine === machine)) finish(true);
+      }, fail);
+    });
+  } finally {
+    connection.close();
+  }
 }
 
 function openUrl(url: string): void {
@@ -113,7 +171,8 @@ export function registerInitCommand(program: Command): void {
           prompts: interactive ? await clackPrompts() : undefined,
           runCli: runSelf,
           run: runProgram,
-          sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+          waitForNode,
+          localMachine: localDeployMachine(),
           homeActivated: isGatewayHomeActivated,
           platform: process.platform,
           openUrl,

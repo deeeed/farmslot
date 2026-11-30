@@ -105,9 +105,9 @@ test('the onboarding lock refuses a live holder, reclaims a dead one and is rele
 
   // A pid far above any live process: the holder is gone.
   writeFileSync(lock, '99999999\n');
-  assert.equal(
+  assert.match(
     withWorkspaceLock(lockWs, () => readFileSync(lock, 'utf-8')),
-    `${process.pid}\n`,
+    new RegExp(`^${process.pid} [0-9a-f-]{36}\\n$`),
   );
   assert.throws(() => readFileSync(lock), /ENOENT/);
   assert.throws(() =>
@@ -116,4 +116,25 @@ test('the onboarding lock refuses a live holder, reclaims a dead one and is rele
     }),
   );
   assert.throws(() => readFileSync(lock), /ENOENT/);
+
+  // While another reaper holds the guard, a dead lock is left alone: only one reaper decides.
+  writeFileSync(lock, '99999999\n');
+  mkdirSync(`${lock}.reap`);
+  assert.throws(() => withWorkspaceLock(lockWs, () => 'ran'), /reclaiming the lock/);
+  assert.equal(readFileSync(lock, 'utf-8'), '99999999\n');
+  rmSync(`${lock}.reap`, { recursive: true });
+  rmSync(lock);
+
+  // Release removes only the file this run created, never one that replaced it.
+  withWorkspaceLock(lockWs, () => writeFileSync(lock, 'someone else\n'));
+  assert.equal(readFileSync(lock, 'utf-8'), 'someone else\n');
+  rmSync(lock);
+
+  // Workspaces in separate homes that write one pool dir exclude each other there.
+  const other = workspaceAt(join(root, 'other-home'), lockWs.farmslotDir);
+  withWorkspaceLock(lockWs, () =>
+    assert.throws(() => withWorkspaceLock(other, () => 'ran'), WorkspaceLockedError),
+  );
+  assert.throws(() => readFileSync(join(other.root, '.onboarding.lock')), /ENOENT/);
+  assert.throws(() => readFileSync(join(lockWs.farmslotDir, 'pool', '.onboarding.lock')), /ENOENT/);
 });

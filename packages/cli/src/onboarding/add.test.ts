@@ -238,6 +238,23 @@ test('registerProject re-add preserves operator secrets, refreshes pack files', 
   assert.equal(readFileSync(join(destFix, '.js.env.sample'), 'utf-8'), 'KEY=\nNEW=\n');
   // Pack-deleted file is NOT resurrected (it was tracked, not gitignored).
   assert.equal(existsSync(join(destFix, 'legacy-hook.sh')), false);
+  const backups = join(ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm');
+  const synced = readdirSync(backups);
+  assert.ok(
+    synced.every((entry) => !entry.endsWith('-preserved')),
+    synced.join(', '),
+  );
+
+  // A sync interrupted after the tree is deleted still has the operator's bytes on disk.
+  const unreadable = join(projSrc, 'fixtures', 'unreadable.sh');
+  writeFileSync(unreadable, 'echo\n', { mode: 0o000 });
+  assert.throws(() => registerProject(proj, packDir, ws, state, 'p', noop), /EACCES/);
+  const [staged, ...more] = readdirSync(backups).filter((entry) => !synced.includes(entry));
+  assert.deepEqual(more, []);
+  assert.match(staged, /-preserved$/);
+  const kept = join(backups, staged, 'fixtures', '.js.env');
+  assert.equal(readFileSync(kept, 'utf-8'), 'KEY=filled-by-operator\n');
+  assert.equal(statSync(kept).mode & 0o777, 0o600);
 });
 
 test('a pack re-sync keeps the gateway run task root', (t) => {
@@ -716,7 +733,9 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
     );
   const repo = join(root, 'repo.git');
   git('init', '-q', '-b', 'main', join(root, 'src'));
-  git('-C', join(root, 'src'), 'commit', '-q', '--allow-empty', '-m', 'init');
+  writeFileSync(join(root, 'src', 'tracked.txt'), 'base\n');
+  git('-C', join(root, 'src'), 'add', 'tracked.txt');
+  git('-C', join(root, 'src'), 'commit', '-q', '-m', 'init');
   git('clone', '-q', '--bare', join(root, 'src'), repo);
   const teammate = join(root, 'teammate');
   git('clone', '-q', repo, teammate);
@@ -768,7 +787,21 @@ test('projectAdd bootstraps state, adopts a checkout, clones the rest by referen
   rmSync(join(teammate, 'notes.txt'));
   git('-C', teammate, 'commit', '-q', '--allow-empty', '-m', 'local only');
   assert.throws(add, /local commits on main are on no remote/);
-  git('-C', teammate, 'reset', '-q', '--hard', 'origin/main');
+  git('-C', teammate, 'checkout', '-q', '--detach');
+  git('-C', teammate, 'branch', '-q', '-f', 'main', 'origin/main');
+  assert.throws(add, /the commit checked out at HEAD is on no remote/);
+  git('-C', teammate, 'checkout', '-q', 'main');
+  git('-C', teammate, 'update-index', '--skip-worktree', 'tracked.txt');
+  writeFileSync(join(teammate, 'tracked.txt'), 'hidden edit\n');
+  assert.throws(
+    add,
+    /1 path\(s\) are marked skip-worktree or assume-unchanged, e\.g\. tracked\.txt/,
+  );
+  git('-C', teammate, 'update-index', '--no-skip-worktree', 'tracked.txt');
+  git('-C', teammate, 'update-index', '--assume-unchanged', 'tracked.txt');
+  assert.throws(add, /1 path\(s\) are marked skip-worktree or assume-unchanged/);
+  git('-C', teammate, 'update-index', '--no-assume-unchanged', 'tracked.txt');
+  git('-C', teammate, 'checkout', '-q', '--', 'tracked.txt');
   git('-C', teammate, 'worktree', 'add', '-q', join(root, 'teammate-wt'), '-b', 'wt');
   assert.throws(add, /1 linked worktree\(s\) use this repository/);
   git('-C', teammate, 'worktree', 'remove', join(root, 'teammate-wt'));

@@ -1445,6 +1445,15 @@ interface CachedProjectConfig {
 const projectConfigCache = new Map<string, CachedProjectConfig>();
 
 /**
+ * The pack root the last config load resolved for `project`, without source work: readers that
+ * only need its files reuse what timers already materialized. Undefined until it loaded once.
+ */
+export function observedProjectPackRoot(project: string): string | undefined {
+  const cached = projectConfigCache.get(project);
+  return cached && path.dirname(cached.configPath);
+}
+
+/**
  * Every project's config. The configs are frozen and shared: each is normalized again only when
  * readJsonFile hands back another version of its project.json or runtime settings. The array is
  * new on each call.

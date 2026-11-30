@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -191,4 +201,22 @@ test('writeJsonAtomic replaces the document whole and leaves no temporary file',
   writeJsonAtomic(file, { new: true });
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf-8')), { new: true });
   assert.deepEqual(readdirSync(dir), ['state.json']);
+
+  // A restrictive mode survives the replace, and a new file starts private.
+  chmodSync(file, 0o600);
+  writeJsonAtomic(file, { again: true });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  chmodSync(file, 0o640);
+  writeJsonAtomic(file, { again: true });
+  assert.equal(statSync(file).mode & 0o777, 0o640);
+  writeJsonAtomic(join(dir, 'new.json'), {});
+  assert.equal(statSync(join(dir, 'new.json')).mode & 0o777, 0o600);
+
+  // A linked file is written at its target and the link stays.
+  const link = join(dir, 'link.json');
+  symlinkSync(file, link);
+  writeJsonAtomic(link, { linked: true });
+  assert.equal(readlinkSync(link), file);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf-8')), { linked: true });
+  assert.equal(statSync(file).mode & 0o777, 0o640);
 });
