@@ -148,7 +148,11 @@ if (exec 3<>"/dev/tcp/127.0.0.1/$GATEWAY_PORT") 2>/dev/null; then
   exit 1
 fi
 if [ -z "${GATEWAY_HOST:-}" ]; then
-  dev_activated="$(cd "$FARMSLOT_ROOT" && node --import tsx --input-type=module -e 'import { CredentialStoreRuntime } from "./packages/credential-store/src/index.ts"; process.stdout.write(new CredentialStoreRuntime().isActivated() ? "yes" : "no")')"
+  dev_cred_entry="@farmslot/credential-store"
+  if [ -f "$FARMSLOT_ROOT/packages/credential-store/src/index.ts" ] && [ ! -f "$FARMSLOT_ROOT/packages/credential-store/dist/index.js" ]; then
+    dev_cred_entry="./packages/credential-store/src/index.ts"
+  fi
+  dev_activated="$(cd "$FARMSLOT_ROOT" && DEV_CRED_ENTRY="$dev_cred_entry" node --import tsx --input-type=module -e 'const { CredentialStoreRuntime } = await import(process.env.DEV_CRED_ENTRY); process.stdout.write(new CredentialStoreRuntime().isActivated() ? "yes" : "no")')"
   if [ "$dev_activated" = yes ]; then
     export GATEWAY_HOST=0.0.0.0
   else
