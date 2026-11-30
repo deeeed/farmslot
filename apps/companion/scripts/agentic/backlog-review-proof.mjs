@@ -7,7 +7,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { testGatewayIdentity } from '../../../../scripts/lib/test-gateway-identity.mjs';
 
@@ -18,7 +18,210 @@ const proofDir = path.join(root, 'temp/companion-backlog-review-proof');
 const statePath = path.join(proofDir, 'state.json');
 const seededId = 'saved-review-sequence-item';
 const createdTitle = 'Companion static review round';
-const phase = process.argv[2];
+
+export function sanitizeGatewayOrigin(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== 'ws:' &&
+      parsed.protocol !== 'wss:' &&
+      parsed.protocol !== 'http:' &&
+      parsed.protocol !== 'https:'
+    ) {
+      return '<invalid-url>';
+    }
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return '<invalid-url>';
+  }
+}
+
+export function sanitizeDiagnosticText(text) {
+  if (typeof text !== 'string') return '';
+  return text
+    .replace(
+      /\b(wss?|https?):\/\/[^\s"'`<>)}\]]+/giu,
+      (raw) => sanitizeGatewayOrigin(raw) ?? '<redacted-url>',
+    )
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, 300);
+}
+
+export function assertExpectedGatewayUrlField(actualUrl, expectedUrl) {
+  const normalizedActual = typeof actualUrl === 'string' ? actualUrl.trim() : '';
+  const actualOrigin = sanitizeGatewayOrigin(normalizedActual);
+  const expectedOrigin = sanitizeGatewayOrigin(expectedUrl) ?? expectedUrl;
+  const hasExtraComponents =
+    normalizedActual !== expectedUrl && actualOrigin !== null && actualOrigin === expectedOrigin;
+  assert.ok(
+    normalizedActual === expectedUrl,
+    `Refusing to fill fixture token: gateway URL field did not match ${expectedOrigin} (observed origin: ${actualOrigin ?? '<empty>'}${hasExtraComponents ? ', with extra credentials/path/query' : ''}).`,
+  );
+}
+
+function cdpLogicalDeviceKey(entry) {
+  if (
+    typeof entry?.reactNative?.logicalDeviceId === 'string' &&
+    entry.reactNative.logicalDeviceId
+  ) {
+    return entry.reactNative.logicalDeviceId;
+  }
+  const id = typeof entry?.id === 'string' ? entry.id : '';
+  const lastDash = id.lastIndexOf('-');
+  return lastDash > 0 ? id.slice(0, lastDash) : id;
+}
+
+function cdpPageNumber(entry) {
+  const id = typeof entry?.id === 'string' ? entry.id : '';
+  const tail = id.split('-').pop() ?? '0';
+  const parsed = Number.parseInt(tail, 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function selectLeasedCdpTarget(
+  targets,
+  { bundleId, platform, expectedDeviceName, explicitTargetId, explicitAndroidDevice },
+) {
+  if (!Array.isArray(targets)) {
+    throw new Error('Metro /json/list did not return a JSON array of targets.');
+  }
+  const usable = targets.filter(
+    (entry) =>
+      entry &&
+      typeof entry.id === 'string' &&
+      entry.id.length > 0 &&
+      typeof entry.webSocketDebuggerUrl === 'string' &&
+      entry.webSocketDebuggerUrl.length > 0,
+  );
+  if (explicitTargetId) {
+    return usable.find((entry) => entry.id === explicitTargetId) ?? null;
+  }
+  const candidates = usable.filter((entry) => {
+    if (bundleId && entry.appId !== bundleId) return false;
+    const deviceName = typeof entry.deviceName === 'string' ? entry.deviceName.trim() : '';
+    if (platform === 'android') {
+      if (explicitAndroidDevice) return deviceName === explicitAndroidDevice;
+      return deviceName === expectedDeviceName || deviceName.startsWith(`${expectedDeviceName} - `);
+    }
+    return deviceName === expectedDeviceName;
+  });
+  if (candidates.length === 0) return null;
+  const distinctDevices = new Set(candidates.map(cdpLogicalDeviceKey));
+  if (distinctDevices.size > 1) {
+    throw new Error(
+      `Ambiguous Metro CDP targets for ${expectedDeviceName} (${bundleId}): matched ${distinctDevices.size} devices. Disconnect extra clients or set FARMSLOT_CDP_TARGET_ID.`,
+    );
+  }
+  const runtimeCandidates = candidates.filter(
+    (entry) =>
+      /react|hermes/iu.test(entry.title ?? '') ||
+      /bridgeless|hermes/iu.test(entry.description ?? ''),
+  );
+  const pool = runtimeCandidates.length > 0 ? runtimeCandidates : candidates;
+  return [...pool].sort((a, b) => cdpPageNumber(b) - cdpPageNumber(a))[0];
+}
+
+export function isRecoverableCdpError(error) {
+  if (!error || typeof error !== 'object') return false;
+  if (error instanceof SyntaxError) return false;
+  if (error.cdpTransient === true) return true;
+  if (error.status === 2) return true;
+  if (error.code === 'ETIMEDOUT' || error.killed === true) return true;
+  const details = `${error.stderr ?? ''}\n${error.message ?? ''}`;
+  return /No React Native CDP target|Metro CDP closed|Metro CDP list failed|Metro CDP .* timed out|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|Execution context was destroyed|Property '__r' doesn't exist|__r is not defined|Cannot read propert/iu.test(
+    details,
+  );
+}
+
+export function isFreshConnectedSnapshot(
+  snapshot,
+  { expectedOrigin, priorProfileId, priorConnectionGeneration },
+) {
+  if (!snapshot || typeof snapshot !== 'object') return false;
+  const profileChanged =
+    typeof snapshot.activeProfileId === 'string' &&
+    snapshot.activeProfileId.length > 0 &&
+    snapshot.activeProfileId !== priorProfileId;
+  const generationAdvanced =
+    Number.isSafeInteger(snapshot.connectionGeneration) &&
+    Number.isSafeInteger(priorConnectionGeneration) &&
+    snapshot.connectionGeneration > priorConnectionGeneration;
+  return (
+    snapshot.status === 'connected' &&
+    snapshot.connectionState === 'connected' &&
+    snapshot.gatewayOrigin === expectedOrigin &&
+    snapshot.clientGatewayOrigin === expectedOrigin &&
+    profileChanged &&
+    generationAdvanced &&
+    snapshot.fixtureItemFound === true
+  );
+}
+
+function metroListOrigin() {
+  if (process.env.FARMSLOT_METRO_ORIGIN?.trim()) {
+    return process.env.FARMSLOT_METRO_ORIGIN.trim().replace(/\/$/u, '');
+  }
+  const metroPort = process.env.METRO_PORT;
+  assert(
+    /^[1-9]\d*$/u.test(metroPort ?? ''),
+    'METRO_PORT must come from the Farmslot slot/worktree port configuration.',
+  );
+  return `http://127.0.0.1:${metroPort}`;
+}
+
+function resolveSimulatorName(udid) {
+  if (!udid) return null;
+  const raw = execFileSync('xcrun', ['simctl', 'list', 'devices', '-j'], {
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  const parsed = JSON.parse(raw);
+  for (const list of Object.values(parsed.devices ?? {})) {
+    if (!Array.isArray(list)) continue;
+    const found = list.find((item) => item?.udid === udid);
+    if (typeof found?.name === 'string' && found.name.trim()) return found.name.trim();
+  }
+  return null;
+}
+
+async function resolveLeasedCdpTarget(opts, remainingMs) {
+  const origin = metroListOrigin();
+  let response;
+  try {
+    response = await fetch(`${origin}/json/list`, {
+      signal: AbortSignal.timeout(Math.max(1000, remainingMs)),
+    });
+  } catch (error) {
+    const wrapped = new Error(
+      `Metro /json/list unreachable: ${sanitizeDiagnosticText(error?.message ?? String(error))}`,
+    );
+    wrapped.cdpTransient = true;
+    throw wrapped;
+  }
+  if (!response.ok) {
+    const err = new Error(`Metro /json/list failed with HTTP ${response.status}`);
+    if (response.status >= 500 || response.status === 429) err.cdpTransient = true;
+    throw err;
+  }
+  const targets = await response.json();
+  return selectLeasedCdpTarget(targets, opts);
+}
+
+function runCdpEval(cdpEval, targetId, expr, remainingMs) {
+  return execFileSync(process.execPath, [cdpEval, expr], {
+    cwd: path.join(root, 'apps/companion'),
+    encoding: 'utf8',
+    timeout: Math.max(1000, remainingMs),
+    env: {
+      ...process.env,
+      FARMSLOT_CDP_TARGET_ID: targetId,
+    },
+  }).trim();
+}
 
 const readState = () => JSON.parse(fs.readFileSync(statePath, 'utf8'));
 const writeJson = (file, value) => {
@@ -52,359 +255,461 @@ const openUrl = (route) => {
   ]);
 };
 
-if (phase === 'setup') {
-  assert(!fs.existsSync(statePath), `Run cleanup first; ${statePath} exists`);
-  const fixture = path.join(proofDir, 'farm');
-  const port = Number(process.env.COMPANION_PROOF_GATEWAY_PORT ?? 18791);
-  execFileSync('git', ['clone', '--shared', '--no-checkout', root, fixture], { stdio: 'pipe' });
-  for (const name of ['scripts', 'services', 'packages'])
-    fs.symlinkSync(path.join(root, name), path.join(fixture, name));
-  fs.writeFileSync(path.join(fixture, 'CLAUDE.md'), '# Companion backlog proof fixture\n');
-  const token = testGatewayIdentity(path.join(fixture, 'home'), `ws://127.0.0.1:${port}`);
-  const project = path.join(fixture, 'projects/companion-proof');
-  for (const flow of ['dev', 'fix-bug']) {
-    fs.mkdirSync(path.join(project, 'shared', flow), { recursive: true });
-    fs.writeFileSync(
-      path.join(project, 'shared', flow, 'shared.md'),
-      `---\nplatforms: [cli]\n---\n\n# ${flow}\n\n- [ ] Perform the task.\n`,
+async function runPhase(phase) {
+  if (phase === 'setup') {
+    assert(!fs.existsSync(statePath), `Run cleanup first; ${statePath} exists`);
+    const fixture = path.join(proofDir, 'farm');
+    const port = Number(process.env.COMPANION_PROOF_GATEWAY_PORT ?? 18791);
+    execFileSync('git', ['clone', '--shared', '--no-checkout', root, fixture], { stdio: 'pipe' });
+    for (const name of ['scripts', 'services', 'packages'])
+      fs.symlinkSync(path.join(root, name), path.join(fixture, name));
+    fs.writeFileSync(path.join(fixture, 'CLAUDE.md'), '# Companion backlog proof fixture\n');
+    const token = testGatewayIdentity(path.join(fixture, 'home'), `ws://127.0.0.1:${port}`);
+    const project = path.join(fixture, 'projects/companion-proof');
+    for (const flow of ['dev', 'fix-bug']) {
+      fs.mkdirSync(path.join(project, 'shared', flow), { recursive: true });
+      fs.writeFileSync(
+        path.join(project, 'shared', flow, 'shared.md'),
+        `---\nplatforms: [cli]\n---\n\n# ${flow}\n\n- [ ] Perform the task.\n`,
+      );
+    }
+    writeJson(path.join(project, 'project.json'), {
+      name: 'companion-proof',
+      default_branch: 'main',
+      paths: { runtime_dir: '.agent', artifact_dir: '.task' },
+      execution_templates: {
+        sources: [{ id: 'workspace:shared', kind: 'workspace', root: { projectPath: 'shared' } }],
+      },
+    });
+    fs.mkdirSync(path.join(fixture, 'pool'));
+    const seededAt = new Date().toISOString();
+    writeJson(path.join(fixture, '.backlog.json'), [
+      {
+        id: seededId,
+        project: 'companion-proof',
+        title: 'Saved review sequence',
+        sourceKind: 'manual',
+        sourceRef: 'MANUAL-901',
+        flowType: 'fix-bug',
+        status: 'ready',
+        priority: 10,
+        reviewSequence: [{ runner: 'codex', model: 'gpt-6.1-sol', effort: 'high', mode: 'cold' }],
+        reviewSequenceContext: {
+          reviewLineages: [
+            {
+              repository: 'validation/companion-proof',
+              prNumber: 901,
+              reviewId: 'proof-review-901',
+            },
+          ],
+        },
+        createdAt: seededAt,
+        updatedAt: seededAt,
+      },
+    ]);
+    const log = fs.openSync(path.join(proofDir, 'gateway.log'), 'a', 0o600);
+    const gateway = spawn('yarn', ['workspace', '@farmslot/gateway', 'start'], {
+      cwd: root,
+      detached: true,
+      stdio: ['ignore', log, log],
+      env: {
+        ...process.env,
+        FARMSLOT_ROOT: fixture,
+        FARMSLOT_HOME: path.join(fixture, 'home'),
+        FARMSLOT_PROJECTS_DIR: path.join(fixture, 'projects'),
+        FARMSLOT_POOL_DIR: path.join(fixture, 'pool'),
+        FARMSLOT_RUNS_DIR: path.join(fixture, 'runs'),
+        FARMSLOT_DISPATCH_QUEUE_FILE: path.join(fixture, 'queue.json'),
+        FARMSLOT_BACKLOG_FILE: path.join(fixture, '.backlog.json'),
+        GATEWAY_HOST: '127.0.0.1',
+        GATEWAY_PORT: String(port),
+        FARMSLOT_GATEWAY_PROFILE: 'proof',
+        FARMSLOT_DISABLE_ORCHESTRATION: '1',
+        FARMSLOT_DISABLE_RUN_ENGINE_START: '1',
+      },
+    });
+    gateway.unref();
+    writeJson(statePath, { fixture, port, token, pid: gateway.pid });
+    const deadline = Date.now() + 60000;
+    let seeded;
+    while (!seeded && Date.now() < deadline) {
+      try {
+        seeded = (await backlogItems()).find((item) => item.id === seededId);
+      } catch (error) {
+        // The owned gateway is still booting; any other failure repeats until the deadline.
+        if (Date.now() + 1000 >= deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    }
+    assert.equal(seeded?.reviewSequence?.[0]?.mode, 'cold');
+    fs.writeFileSync(path.join(proofDir, 'token'), token, { mode: 0o600 });
+    evidence('backlog-before', { seeded });
+    console.log(JSON.stringify({ gateway: `ws://127.0.0.1:${port}`, seededId }));
+  } else if (phase === 'relaunch' || phase === 'relaunch-connect') {
+    // Start from a fresh app process so screens from an earlier step or attempt (an open manual
+    // form, a still-mounted create sheet sharing test ids) cannot receive the next step's input.
+    // The recipe waits for the tab bar before deep-linking. Relaunching reuses the installed dev client.
+    if (phase === 'relaunch-connect') {
+      fs.rmSync(path.join(proofDir, 'connect-baseline.json'), { force: true });
+    }
+    assert(process.env.IOS_SIMULATOR, 'Set IOS_SIMULATOR to the leased simulator');
+    const bundleId = process.env.BUNDLE_ID ?? 'net.siteed.farmslot.development';
+    execFileSync('xcrun', ['simctl', 'terminate', process.env.IOS_SIMULATOR, bundleId]);
+    await openSimulatorDevClient(process.env.IOS_SIMULATOR, {
+      waitForBridge: phase !== 'relaunch-connect',
+    });
+  } else if (phase === 'open-connection') {
+    openUrl('/connection');
+  } else if (phase === 'fill-token') {
+    const state = readState();
+    const portFlagIdx = process.argv.indexOf('--port');
+    const requestedPort = portFlagIdx >= 0 ? Number(process.argv[portFlagIdx + 1]) : NaN;
+    assert.equal(
+      requestedPort,
+      state.port,
+      `Refusing to submit fixture token to port ${String(requestedPort)}; fixture gateway is bound to port ${state.port}.`,
     );
-  }
-  writeJson(path.join(project, 'project.json'), {
-    name: 'companion-proof',
-    default_branch: 'main',
-    paths: { runtime_dir: '.agent', artifact_dir: '.task' },
-    execution_templates: {
-      sources: [{ id: 'workspace:shared', kind: 'workspace', root: { projectPath: 'shared' } }],
-    },
-  });
-  fs.mkdirSync(path.join(fixture, 'pool'));
-  const seededAt = new Date().toISOString();
-  writeJson(path.join(fixture, '.backlog.json'), [
-    {
-      id: seededId,
-      project: 'companion-proof',
-      title: 'Saved review sequence',
-      sourceKind: 'manual',
-      sourceRef: 'MANUAL-901',
-      flowType: 'fix-bug',
-      status: 'ready',
-      priority: 10,
-      reviewSequence: [{ runner: 'codex', model: 'gpt-6.1-sol', effort: 'high', mode: 'cold' }],
-      reviewSequenceContext: {
+    const tokenPath = path.join(proofDir, 'token');
+    assert(fs.existsSync(tokenPath), `Missing ${tokenPath}; run setup first`);
+    const token = fs.readFileSync(tokenPath, 'utf8').trim();
+    assert(token.length > 0, `Empty token in ${tokenPath}`);
+    const deviceId =
+      process.env.IOS_SIMULATOR || process.env.ADB_SERIAL || process.env.ANDROID_SERIAL;
+    const platform = process.env.PLATFORM || (process.env.IOS_SIMULATOR ? 'ios' : 'android');
+    assert(deviceId, 'fill-token requires IOS_SIMULATOR (or ADB_SERIAL/ANDROID_SERIAL).');
+    const deviceKey = deviceId.replace(/[^a-zA-Z0-9._-]/gu, '-');
+    const stateDir =
+      process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
+      path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey);
+    const slot = process.env.FARMSLOT_SLOT_ID ?? path.basename(process.env.RUNTIME_DIR ?? 'local');
+    const expectedPrefix = `farmslot-${slot}-`.replace(/[^a-zA-Z0-9._-]/gu, '-');
+    const explicitSession = process.env.FARMSLOT_AGENT_DEVICE_SESSION?.trim();
+    const { createAgentDeviceClient } = await import('agent-device');
+    const device = createAgentDeviceClient({ stateDir });
+    const allSessions = await device.sessions.list();
+    const matching = allSessions.filter((session) => {
+      const deviceMatches =
+        session.device?.id === deviceId ||
+        session.device?.ios?.udid === deviceId ||
+        session.device?.name === deviceId;
+      if (!deviceMatches) return false;
+      if (explicitSession) return session.name === explicitSession;
+      return session.name.startsWith(expectedPrefix);
+    });
+    assert.equal(
+      matching.length,
+      1,
+      `Expected one runner-owned agent-device session matching ${deviceId} (${explicitSession ?? `${expectedPrefix}*`}) in ${stateDir}, found ${matching.length}.`,
+    );
+    const resolvedUdid =
+      matching[0].device?.ios?.udid ??
+      (/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/iu.test(deviceId)
+        ? deviceId
+        : undefined);
+    const bundleId = process.env.BUNDLE_ID ?? 'net.siteed.farmslot.development';
+    const explicitTargetId = process.env.FARMSLOT_CDP_TARGET_ID?.trim() || undefined;
+    const explicitAndroidDevice = process.env.ANDROID_DEVICE?.trim() || undefined;
+    const expectedDeviceName =
+      (platform === 'android'
+        ? (explicitAndroidDevice ??
+          process.env.ANDROID_TARGET_DEVICE_NAME?.trim() ??
+          matching[0].device?.name?.trim())
+        : matching[0].device?.name?.trim() || resolveSimulatorName(resolvedUdid)) || undefined;
+    assert(
+      explicitTargetId || expectedDeviceName,
+      `Could not resolve leased ${platform} device name for ${deviceId}; set FARMSLOT_CDP_TARGET_ID or ANDROID_DEVICE.`,
+    );
+    const targetOptions = {
+      bundleId,
+      platform,
+      expectedDeviceName,
+      explicitTargetId,
+      explicitAndroidDevice,
+    };
+    const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
+    const baselineExpr = [
+      'const modules = Array.from(__r.getModules().values());',
+      "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
+      'const s = store?.getState();',
+      'const client = s?.client ?? null;',
+      'const connectionGeneration = Number.isSafeInteger(client?.connectionGeneration) ? client.connectionGeneration : null;',
+      'return { initialized: Boolean(s && !s.initializing && client && connectionGeneration !== null), activeProfileId: typeof s?.activeProfileId === "string" ? s.activeProfileId : null, connectionGeneration };',
+    ].join('\n');
+    const baselineDeadline = Date.now() + 15_000;
+    let baselineSnapshot = null;
+    let cdpTargetId = null;
+    let lastBaselineError = null;
+    while (Date.now() < baselineDeadline) {
+      const remainingMs = baselineDeadline - Date.now();
+      if (remainingMs <= 0) break;
+      let rawBaseline = null;
+      try {
+        const target = await resolveLeasedCdpTarget(targetOptions, remainingMs);
+        if (!target) {
+          lastBaselineError = `No Metro CDP target matched ${expectedDeviceName ?? explicitTargetId} (${bundleId})`;
+        } else {
+          const evalRemainingMs = baselineDeadline - Date.now();
+          if (evalRemainingMs <= 0) break;
+          cdpTargetId = target.id;
+          rawBaseline = runCdpEval(cdpEval, cdpTargetId, baselineExpr, evalRemainingMs);
+        }
+      } catch (error) {
+        if (!isRecoverableCdpError(error)) throw error;
+        lastBaselineError = sanitizeDiagnosticText(error.stderr || error.message || String(error));
+      }
+      if (rawBaseline !== null) {
+        const parsedBaseline = JSON.parse(rawBaseline);
+        if (parsedBaseline?.initialized === true) {
+          baselineSnapshot = parsedBaseline;
+          break;
+        }
+      }
+      const sleepMs = Math.min(500, Math.max(0, baselineDeadline - Date.now()));
+      if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
+    }
+    assert(
+      baselineSnapshot?.initialized === true && cdpTargetId,
+      `Could not read initialized Companion connection baseline before filling token; refusing to proceed${lastBaselineError ? ` (last transient error: ${lastBaselineError})` : ''}.`,
+    );
+    const priorProfileId =
+      typeof baselineSnapshot.activeProfileId === 'string'
+        ? baselineSnapshot.activeProfileId
+        : null;
+    const priorConnectionGeneration = baselineSnapshot.connectionGeneration;
+    writeJson(path.join(proofDir, 'connect-baseline.json'), {
+      initialized: true,
+      priorProfileId,
+      priorConnectionGeneration,
+      cdpTargetId,
+      expectedPort: state.port,
+      capturedAt: new Date().toISOString(),
+    });
+    const selection = {
+      session: matching[0].name,
+      platform,
+      target: 'mobile',
+      ...(platform === 'ios' && resolvedUdid ? { udid: resolvedUdid } : {}),
+    };
+    const expectedUrl = `ws://127.0.0.1:${state.port}`;
+    const screen = await device.capture.snapshot({ ...selection, raw: true, depth: 40 });
+    const urlNode = screen.nodes?.find(
+      (node) => node.identifier === 'companion-native-profile-url',
+    );
+    const actualUrl = String(urlNode?.value ?? urlNode?.label ?? '').trim();
+    assertExpectedGatewayUrlField(actualUrl, expectedUrl);
+    await device.interactions.fill({
+      ...selection,
+      selector: 'id="companion-native-profile-secret"',
+      text: token,
+      verify: false,
+    });
+    console.log(
+      JSON.stringify({
+        filled: true,
+        session: matching[0].name,
+        testId: 'companion-native-profile-secret',
+      }),
+    );
+  } else if (phase === 'verify-connected') {
+    const state = readState();
+    const baselinePath = path.join(proofDir, 'connect-baseline.json');
+    assert(
+      fs.existsSync(baselinePath),
+      `Missing ${baselinePath}; fill-token must capture a fresh connection baseline before verify-connected.`,
+    );
+    const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
+    assert.equal(
+      baseline.initialized,
+      true,
+      'Connection baseline was not initialized before Save; refusing stale verification.',
+    );
+    assert.equal(
+      baseline.expectedPort,
+      state.port,
+      `Connection baseline port (${String(baseline.expectedPort)}) does not match fixture gateway port (${state.port}).`,
+    );
+    assert(
+      typeof baseline.cdpTargetId === 'string' && baseline.cdpTargetId.length > 0,
+      'Connection baseline is missing cdpTargetId; refusing unbound CDP verification.',
+    );
+    assert(
+      Number.isSafeInteger(baseline.priorConnectionGeneration),
+      'Connection baseline is missing priorConnectionGeneration; refusing stale connection verification.',
+    );
+    const expectedOrigin = sanitizeGatewayOrigin(`ws://127.0.0.1:${state.port}`);
+    const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
+    const expr = [
+      'const modules = Array.from(__r.getModules().values());',
+      "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
+      'const s = store?.getState();',
+      'const client = s?.client ?? null;',
+      'const sanitizeOrigin = (raw) => {',
+      "  if (typeof raw !== 'string') return null;",
+      '  const trimmed = raw.trim();',
+      '  if (!trimmed) return null;',
+      '  const match = trimmed.match(/^(wss?|https?):\\/\\/(?:[^/?#@]*@)?(\\[[0-9a-fA-F:]+\\](?::\\d+)?|[^/?#@:]+(?::\\d+)?)(?:[/?#]|$)/i);',
+      "  return match ? `${match[1].toLowerCase()}://${match[2].toLowerCase()}` : '<invalid-url>';",
+      '};',
+      'const status = s?.status ?? null;',
+      'const connectionState = client?.connectionState ?? null;',
+      'const connectionGeneration = Number.isSafeInteger(client?.connectionGeneration) ? client.connectionGeneration : null;',
+      "const activeProfileId = typeof s?.activeProfileId === 'string' ? s.activeProfileId : null;",
+      'const gatewayOrigin = sanitizeOrigin(s?.gatewayUrl ?? null);',
+      'const clientGatewayOrigin = sanitizeOrigin(client?.gatewayUrl ?? null);',
+      'let fixtureItemFound = false;',
+      'let rpcError = null;',
+      `const expectedOrigin = ${JSON.stringify(expectedOrigin)};`,
+      `const priorProfileId = ${JSON.stringify(baseline.priorProfileId)};`,
+      `const priorGeneration = ${JSON.stringify(baseline.priorConnectionGeneration)};`,
+      `const expectedSeededId = ${JSON.stringify(seededId)};`,
+      'if (',
+      "  status === 'connected' &&",
+      "  connectionState === 'connected' &&",
+      '  gatewayOrigin === expectedOrigin &&',
+      '  clientGatewayOrigin === expectedOrigin &&',
+      '  activeProfileId &&',
+      '  activeProfileId !== priorProfileId &&',
+      '  connectionGeneration !== null &&',
+      '  connectionGeneration > priorGeneration &&',
+      "  typeof client?.request === 'function'",
+      ') {',
+      '  try {',
+      "    const res = await client.request('backlog.list', {}, 5000);",
+      '    fixtureItemFound = Array.isArray(res?.items) && res.items.some((item) => item?.id === expectedSeededId);',
+      '  } catch (err) {',
+      '    rpcError = String(err?.message ?? err);',
+      '  }',
+      '}',
+      'return { status, connectionState, connectionGeneration, gatewayOrigin, clientGatewayOrigin, activeProfileId, fixtureItemFound, rpcError };',
+    ].join('\n');
+    const deadline = Date.now() + 30_000;
+    let lastSnapshot = null;
+    let connectedSnapshot = null;
+    let lastVerifyError = null;
+    while (Date.now() < deadline) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) break;
+      let raw = null;
+      try {
+        raw = runCdpEval(cdpEval, baseline.cdpTargetId, expr, remainingMs);
+      } catch (error) {
+        if (!isRecoverableCdpError(error)) throw error;
+        lastVerifyError = sanitizeDiagnosticText(error.stderr || error.message || String(error));
+      }
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        lastSnapshot = {
+          status: parsed?.status ?? null,
+          connectionState: parsed?.connectionState ?? null,
+          connectionGeneration: parsed?.connectionGeneration ?? null,
+          gatewayOrigin: sanitizeGatewayOrigin(parsed?.gatewayOrigin ?? null),
+          clientGatewayOrigin: sanitizeGatewayOrigin(parsed?.clientGatewayOrigin ?? null),
+          activeProfileId:
+            typeof parsed?.activeProfileId === 'string' ? parsed.activeProfileId : null,
+          fixtureItemFound: parsed?.fixtureItemFound === true,
+          ...(parsed?.rpcError
+            ? { rpcError: sanitizeDiagnosticText(String(parsed.rpcError)) }
+            : {}),
+        };
+        if (
+          isFreshConnectedSnapshot(lastSnapshot, {
+            expectedOrigin,
+            priorProfileId: baseline.priorProfileId,
+            priorConnectionGeneration: baseline.priorConnectionGeneration,
+          })
+        ) {
+          connectedSnapshot = lastSnapshot;
+          break;
+        }
+      }
+      const sleepMs = Math.min(1000, Math.max(0, deadline - Date.now()));
+      if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
+    }
+    assert(
+      connectedSnapshot,
+      `Companion did not connect a newly saved profile to fixture gateway ${expectedOrigin} within 30s (priorProfileId=${String(baseline.priorProfileId)}, priorConnectionGeneration=${String(baseline.priorConnectionGeneration)}, last=${JSON.stringify(lastSnapshot)}${lastVerifyError ? `, lastTransientError=${JSON.stringify(lastVerifyError)}` : ''})`,
+    );
+    evidence('backlog-connected', {
+      ...connectedSnapshot,
+      priorProfileId: baseline.priorProfileId,
+      priorConnectionGeneration: baseline.priorConnectionGeneration,
+      cdpTargetId: baseline.cdpTargetId,
+    });
+    console.log(
+      JSON.stringify({
+        connected: true,
+        gatewayOrigin: connectedSnapshot.gatewayOrigin,
+        activeProfileId: connectedSnapshot.activeProfileId,
+        connectionGeneration: connectedSnapshot.connectionGeneration,
+        fixtureItemFound: connectedSnapshot.fixtureItemFound,
+      }),
+    );
+  } else if (phase === 'open-create') {
+    openUrl('/backlog/create');
+  } else if (phase === 'verify-refusal') {
+    const items = await backlogItems();
+    assert.equal(
+      items.some((item) => item.title === createdTitle),
+      false,
+      'saving an unavailable WARM row must not create a COLD fallback item',
+    );
+    evidence('backlog-warm-refused', { created: false });
+  } else if (phase === 'verify-create') {
+    const created = (await backlogItems())
+      .filter((item) => item.title === createdTitle)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    evidence('backlog-created', created ?? null);
+    assert(created, 'Companion create must persist the backlog item');
+    assert.deepEqual(
+      created.reviewSequence,
+      [
+        { runner: 'codex', model: 'gpt-6.1-sol', effort: 'high', mode: 'cold' },
+        { runner: 'codex', model: 'gpt-6.1-sol', effort: 'high', mode: 'cold' },
+      ],
+      'Companion preserves ordered model and effort choices after explicit COLD recovery',
+    );
+    assert.equal(created.reviewSequenceContext, undefined, 'COLD rows carry no retained lineage');
+  } else if (phase === 'open-edit') {
+    openUrl(`/backlog/edit/${seededId}`);
+  } else if (phase === 'verify-edit') {
+    // Saving closes the edit screen, so the persisted item is the signal; the save is async.
+    let repaired;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      repaired = (await backlogItems()).find((item) => item.id === seededId);
+      if (repaired?.reviewSequence?.[0]?.mode === 'warm') break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    evidence('backlog-after-edit', repaired ?? null);
+    assert.deepEqual(
+      repaired?.reviewSequence,
+      [{ runner: 'codex', model: 'gpt-6.1-sol', effort: 'high', mode: 'warm' }],
+      'editing preserves the runner, model and effort while changing mode',
+    );
+    assert.deepEqual(
+      repaired.reviewSequenceContext,
+      {
         reviewLineages: [
           { repository: 'validation/companion-proof', prNumber: 901, reviewId: 'proof-review-901' },
         ],
       },
-      createdAt: seededAt,
-      updatedAt: seededAt,
-    },
-  ]);
-  const log = fs.openSync(path.join(proofDir, 'gateway.log'), 'a', 0o600);
-  const gateway = spawn('yarn', ['workspace', '@farmslot/gateway', 'start'], {
-    cwd: root,
-    detached: true,
-    stdio: ['ignore', log, log],
-    env: {
-      ...process.env,
-      FARMSLOT_ROOT: fixture,
-      FARMSLOT_HOME: path.join(fixture, 'home'),
-      FARMSLOT_PROJECTS_DIR: path.join(fixture, 'projects'),
-      FARMSLOT_POOL_DIR: path.join(fixture, 'pool'),
-      FARMSLOT_RUNS_DIR: path.join(fixture, 'runs'),
-      FARMSLOT_DISPATCH_QUEUE_FILE: path.join(fixture, 'queue.json'),
-      FARMSLOT_BACKLOG_FILE: path.join(fixture, '.backlog.json'),
-      GATEWAY_HOST: '127.0.0.1',
-      GATEWAY_PORT: String(port),
-      FARMSLOT_GATEWAY_PROFILE: 'proof',
-      FARMSLOT_DISABLE_ORCHESTRATION: '1',
-      FARMSLOT_DISABLE_RUN_ENGINE_START: '1',
-    },
-  });
-  gateway.unref();
-  writeJson(statePath, { fixture, port, token, pid: gateway.pid });
-  const deadline = Date.now() + 60000;
-  let seeded;
-  while (!seeded && Date.now() < deadline) {
-    try {
-      seeded = (await backlogItems()).find((item) => item.id === seededId);
-    } catch (error) {
-      // The owned gateway is still booting; any other failure repeats until the deadline.
-      if (Date.now() + 1000 >= deadline) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-  }
-  assert.equal(seeded?.reviewSequence?.[0]?.mode, 'cold');
-  fs.writeFileSync(path.join(proofDir, 'token'), token, { mode: 0o600 });
-  evidence('backlog-before', { seeded });
-  console.log(JSON.stringify({ gateway: `ws://127.0.0.1:${port}`, seededId }));
-} else if (phase === 'relaunch' || phase === 'relaunch-connect') {
-  // Start from a fresh app process so screens from an earlier step or attempt (an open manual
-  // form, a still-mounted create sheet sharing test ids) cannot receive the next step's input.
-  // The recipe waits for the tab bar before deep-linking. Relaunching reuses the installed dev client.
-  if (phase === 'relaunch-connect') {
-    fs.rmSync(path.join(proofDir, 'connect-baseline.json'), { force: true });
-  }
-  assert(process.env.IOS_SIMULATOR, 'Set IOS_SIMULATOR to the leased simulator');
-  const bundleId = process.env.BUNDLE_ID ?? 'net.siteed.farmslot.development';
-  execFileSync('xcrun', ['simctl', 'terminate', process.env.IOS_SIMULATOR, bundleId]);
-  await openSimulatorDevClient(process.env.IOS_SIMULATOR, {
-    waitForBridge: phase !== 'relaunch-connect',
-  });
-} else if (phase === 'open-connection') {
-  openUrl('/connection');
-} else if (phase === 'fill-token') {
-  const state = readState();
-  const portFlagIdx = process.argv.indexOf('--port');
-  const requestedPort = portFlagIdx >= 0 ? Number(process.argv[portFlagIdx + 1]) : NaN;
-  assert.equal(
-    requestedPort,
-    state.port,
-    `Refusing to submit fixture token to port ${String(requestedPort)}; fixture gateway is bound to port ${state.port}.`,
-  );
-  const tokenPath = path.join(proofDir, 'token');
-  assert(fs.existsSync(tokenPath), `Missing ${tokenPath}; run setup first`);
-  const token = fs.readFileSync(tokenPath, 'utf8').trim();
-  assert(token.length > 0, `Empty token in ${tokenPath}`);
-  const deviceId =
-    process.env.IOS_SIMULATOR || process.env.ADB_SERIAL || process.env.ANDROID_SERIAL;
-  const platform = process.env.PLATFORM || (process.env.IOS_SIMULATOR ? 'ios' : 'android');
-  assert(deviceId, 'fill-token requires IOS_SIMULATOR (or ADB_SERIAL/ANDROID_SERIAL).');
-  const deviceKey = deviceId.replace(/[^a-zA-Z0-9._-]/gu, '-');
-  const stateDir =
-    process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR ??
-    path.join(os.tmpdir(), 'farmslot-agent-device', deviceKey);
-  const slot = process.env.FARMSLOT_SLOT_ID ?? path.basename(process.env.RUNTIME_DIR ?? 'local');
-  const expectedPrefix = `farmslot-${slot}-`.replace(/[^a-zA-Z0-9._-]/gu, '-');
-  const explicitSession = process.env.FARMSLOT_AGENT_DEVICE_SESSION?.trim();
-  const { createAgentDeviceClient } = await import('agent-device');
-  const device = createAgentDeviceClient({ stateDir });
-  const allSessions = await device.sessions.list();
-  const matching = allSessions.filter((session) => {
-    const deviceMatches =
-      session.device?.id === deviceId ||
-      session.device?.ios?.udid === deviceId ||
-      session.device?.name === deviceId;
-    if (!deviceMatches) return false;
-    if (explicitSession) return session.name === explicitSession;
-    return session.name.startsWith(expectedPrefix);
-  });
-  assert.equal(
-    matching.length,
-    1,
-    `Expected one runner-owned agent-device session matching ${deviceId} (${explicitSession ?? `${expectedPrefix}*`}) in ${stateDir}, found ${matching.length}.`,
-  );
-  const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
-  const baselineExpr = [
-    'const modules = Array.from(__r.getModules().values());',
-    "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
-    'const s = store?.getState();',
-    'return { initialized: Boolean(s && !s.initializing), activeProfileId: s?.activeProfileId ?? null, gatewayUrl: s?.gatewayUrl ?? null };',
-  ].join('\n');
-  const baselineDeadline = Date.now() + 15_000;
-  let baselineSnapshot = null;
-  while (Date.now() < baselineDeadline) {
-    const remainingMs = baselineDeadline - Date.now();
-    if (remainingMs <= 0) break;
-    try {
-      const rawBaseline = execFileSync(process.execPath, [cdpEval, baselineExpr], {
-        cwd: path.join(root, 'apps/companion'),
-        encoding: 'utf8',
-        timeout: Math.max(1000, remainingMs),
-      }).trim();
-      const parsedBaseline = JSON.parse(rawBaseline);
-      if (parsedBaseline?.initialized === true) {
-        baselineSnapshot = parsedBaseline;
-        break;
+      'the saved WARM row preserves its configured lineage context',
+    );
+  } else if (phase === 'cleanup') {
+    if (fs.existsSync(statePath)) {
+      const { pid } = readState();
+      try {
+        process.kill(-pid, 'SIGTERM');
+      } catch (error) {
+        // The owned process group already exited.
+        if (error.code !== 'ESRCH') throw error;
       }
-    } catch {
-      // Wait for Metro inspector and connection store initialization to finish.
     }
-    const sleepMs = Math.min(500, Math.max(0, baselineDeadline - Date.now()));
-    if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
+    fs.rmSync(proofDir, { recursive: true, force: true });
+  } else {
+    throw new Error(`Unknown phase ${phase}`);
   }
-  assert(
-    baselineSnapshot?.initialized === true,
-    'Could not read initialized Companion connection baseline before filling token; refusing to proceed.',
-  );
-  const priorProfileId =
-    typeof baselineSnapshot.activeProfileId === 'string' ? baselineSnapshot.activeProfileId : null;
-  writeJson(path.join(proofDir, 'connect-baseline.json'), {
-    initialized: true,
-    priorProfileId,
-    expectedPort: state.port,
-    capturedAt: new Date().toISOString(),
-  });
-  const resolvedUdid =
-    matching[0].device?.ios?.udid ??
-    (/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/iu.test(deviceId)
-      ? deviceId
-      : undefined);
-  const selection = {
-    session: matching[0].name,
-    platform,
-    target: 'mobile',
-    ...(platform === 'ios' && resolvedUdid ? { udid: resolvedUdid } : {}),
-  };
-  const expectedUrl = `ws://127.0.0.1:${state.port}`;
-  const screen = await device.capture.snapshot({ ...selection, raw: true, depth: 40 });
-  const urlNode = screen.nodes?.find((node) => node.identifier === 'companion-native-profile-url');
-  const actualUrl = String(urlNode?.value ?? urlNode?.label ?? '').trim();
-  assert.equal(
-    actualUrl,
-    expectedUrl,
-    `Refusing to fill fixture token: gateway URL field is ${JSON.stringify(actualUrl)}, expected ${JSON.stringify(expectedUrl)}.`,
-  );
-  await device.interactions.fill({
-    ...selection,
-    selector: 'id="companion-native-profile-secret"',
-    text: token,
-    verify: false,
-  });
-  console.log(
-    JSON.stringify({
-      filled: true,
-      session: matching[0].name,
-      testId: 'companion-native-profile-secret',
-    }),
-  );
-} else if (phase === 'verify-connected') {
-  const state = readState();
-  const baselinePath = path.join(proofDir, 'connect-baseline.json');
-  assert(
-    fs.existsSync(baselinePath),
-    `Missing ${baselinePath}; fill-token must capture a fresh connection baseline before verify-connected.`,
-  );
-  const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
-  assert.equal(
-    baseline.initialized,
-    true,
-    'Connection baseline was not initialized before Save; refusing stale verification.',
-  );
-  assert.equal(
-    baseline.expectedPort,
-    state.port,
-    `Connection baseline port (${String(baseline.expectedPort)}) does not match fixture gateway port (${state.port}).`,
-  );
-  const expectedOrigin = new URL(`ws://127.0.0.1:${state.port}`).origin;
-  const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
-  const expr = [
-    'const modules = Array.from(__r.getModules().values());',
-    "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
-    'const s = store?.getState();',
-    'return { status: s?.status ?? null, connectionState: s?.client?.connectionState ?? null, gatewayUrl: s?.gatewayUrl ?? null, activeProfileId: s?.activeProfileId ?? null };',
-  ].join('\n');
-  const deadline = Date.now() + 30_000;
-  let lastSnapshot = null;
-  let connectedSnapshot = null;
-  while (Date.now() < deadline) {
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) break;
-    try {
-      const raw = execFileSync(process.execPath, [cdpEval, expr], {
-        cwd: path.join(root, 'apps/companion'),
-        encoding: 'utf8',
-        timeout: Math.max(1000, remainingMs),
-      }).trim();
-      lastSnapshot = JSON.parse(raw);
-      const liveOrigin =
-        typeof lastSnapshot?.gatewayUrl === 'string'
-          ? new URL(lastSnapshot.gatewayUrl).origin
-          : null;
-      const profileChanged =
-        typeof lastSnapshot?.activeProfileId === 'string' &&
-        lastSnapshot.activeProfileId.length > 0 &&
-        lastSnapshot.activeProfileId !== baseline.priorProfileId;
-      if (
-        lastSnapshot?.status === 'connected' &&
-        lastSnapshot?.connectionState === 'connected' &&
-        liveOrigin === expectedOrigin &&
-        profileChanged
-      ) {
-        connectedSnapshot = lastSnapshot;
-        break;
-      }
-    } catch {
-      // Wait for Metro/app reconnection to settle.
-    }
-    const sleepMs = Math.min(1000, Math.max(0, deadline - Date.now()));
-    if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
-  }
-  assert(
-    connectedSnapshot,
-    `Companion did not connect a newly saved profile to fixture gateway ${expectedOrigin} within 30s (priorProfileId=${String(baseline.priorProfileId)}, last=${JSON.stringify(lastSnapshot)})`,
-  );
-  evidence('backlog-connected', {
-    ...connectedSnapshot,
-    priorProfileId: baseline.priorProfileId,
-  });
-  console.log(
-    JSON.stringify({
-      connected: true,
-      gatewayUrl: connectedSnapshot.gatewayUrl,
-      activeProfileId: connectedSnapshot.activeProfileId,
-    }),
-  );
-} else if (phase === 'open-create') {
-  openUrl('/backlog/create');
-} else if (phase === 'verify-refusal') {
-  const items = await backlogItems();
-  assert.equal(
-    items.some((item) => item.title === createdTitle),
-    false,
-    'saving an unavailable WARM row must not create a COLD fallback item',
-  );
-  evidence('backlog-warm-refused', { created: false });
-} else if (phase === 'verify-create') {
-  const created = (await backlogItems())
-    .filter((item) => item.title === createdTitle)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  evidence('backlog-created', created ?? null);
-  assert(created, 'Companion create must persist the backlog item');
-  assert.deepEqual(
-    created.reviewSequence,
-    [
-      { runner: 'codex', model: 'gpt-6.1-sol', effort: 'high', mode: 'cold' },
-      { runner: 'codex', model: 'gpt-6.1-sol', effort: 'high', mode: 'cold' },
-    ],
-    'Companion preserves ordered model and effort choices after explicit COLD recovery',
-  );
-  assert.equal(created.reviewSequenceContext, undefined, 'COLD rows carry no retained lineage');
-} else if (phase === 'open-edit') {
-  openUrl(`/backlog/edit/${seededId}`);
-} else if (phase === 'verify-edit') {
-  // Saving closes the edit screen, so the persisted item is the signal; the save is async.
-  let repaired;
-  for (let attempt = 0; attempt < 20; attempt++) {
-    repaired = (await backlogItems()).find((item) => item.id === seededId);
-    if (repaired?.reviewSequence?.[0]?.mode === 'warm') break;
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  }
-  evidence('backlog-after-edit', repaired ?? null);
-  assert.deepEqual(
-    repaired?.reviewSequence,
-    [{ runner: 'codex', model: 'gpt-6.1-sol', effort: 'high', mode: 'warm' }],
-    'editing preserves the runner, model and effort while changing mode',
-  );
-  assert.deepEqual(
-    repaired.reviewSequenceContext,
-    {
-      reviewLineages: [
-        { repository: 'validation/companion-proof', prNumber: 901, reviewId: 'proof-review-901' },
-      ],
-    },
-    'the saved WARM row preserves its configured lineage context',
-  );
-} else if (phase === 'cleanup') {
-  if (fs.existsSync(statePath)) {
-    const { pid } = readState();
-    try {
-      process.kill(-pid, 'SIGTERM');
-    } catch (error) {
-      // The owned process group already exited.
-      if (error.code !== 'ESRCH') throw error;
-    }
-  }
-  fs.rmSync(proofDir, { recursive: true, force: true });
-} else {
-  throw new Error(`Unknown phase ${phase}`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await runPhase(process.argv[2]);
 }
