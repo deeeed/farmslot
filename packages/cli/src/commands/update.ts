@@ -1,45 +1,11 @@
 import type { Command } from 'commander';
 
-import type { FleetStatusResult } from '@farmslot/protocol';
-
 import { bold, dim, green, red } from '../colors.js';
-import { GatewayClient, GatewayConnectionError, GatewayRpcError } from '../gateway-client.js';
-import { loadProfiles, storedProfileCredential } from '../gateway-profiles.js';
 import { systemServiceHost } from '../gateway-service.js';
 import { runDoctor } from '../onboarding/doctor.js';
 import { farmslotUpdate } from '../onboarding/update.js';
 import { resolveWorkspace } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
-
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
-
-/**
- * Slots of `machine` holding a run on the local gateway serving `port`, from its fleet snapshot
- * (bounded by the fleet's slots), read with a stored profile for that gateway. Null when no
- * profile reaches it, the gateway does not answer, or its snapshot is stale: the node redeploy
- * then waits.
- */
-async function localBusySlots(port: number, machine: string): Promise<number | null> {
-  const profiles = loadProfiles();
-  for (const [name, profile] of Object.entries(profiles.gateways)) {
-    if (!URL.canParse(profile.url)) continue;
-    const url = new URL(profile.url);
-    if (!LOOPBACK.has(url.hostname) || Number(url.port) !== port) continue;
-    const credential = storedProfileCredential(name, profile);
-    if (!credential) continue;
-    const client = new GatewayClient({ url: profile.url, timeout: 10_000, credential });
-    try {
-      const { fleet } = await client.call<FleetStatusResult>('fleet.status', {});
-      if (fleet.stale) return null;
-      return fleet.slots.filter((slot) => slot.machine === machine && slot.currentRunId).length;
-    } catch (error) {
-      // Unreachable or refused: the slots are unknown, which defers the redeploy.
-      if (error instanceof GatewayConnectionError || error instanceof GatewayRpcError) return null;
-      throw error;
-    }
-  }
-  return null;
-}
 
 export function registerUpdateCommand(program: Command): void {
   program
@@ -69,7 +35,6 @@ export function registerUpdateCommand(program: Command): void {
             childOutputToStderr: output.json,
           },
           systemServiceHost(),
-          localBusySlots,
         );
 
         // Every onboarding command ends with doctor.

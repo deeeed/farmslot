@@ -284,6 +284,19 @@ export class GatewayService {
    */
   async install(config: GatewayServiceConfig): Promise<GatewayServiceStatus> {
     this.assertLaunchd();
+    mkdirSync(dirname(this.plist), { recursive: true });
+    // One installer per label at a time, from the rollback check through replacement and
+    // cleanup: a second one would read the first one's replacement as "previous".
+    const claim = `${this.plist}.install-claim`;
+    claimExclusively(claim, this.label);
+    try {
+      return await this.replace(config);
+    } finally {
+      rmSync(claim, { force: true });
+    }
+  }
+
+  private async replace(config: GatewayServiceConfig): Promise<GatewayServiceStatus> {
     const build = serviceBuildState(config.root, 'gateway');
     if (build !== 'current')
       throw new GatewayServiceError(
@@ -312,7 +325,6 @@ export class GatewayService {
         `port :${config.port} is held by pid ${foreign.join(', ')}, which ${this.label} does not run; ${previous ? 'the installed service is unchanged' : 'nothing was installed'}. Stop that process (farmslot down) or pick another --port`,
       );
     mkdirSync(dirname(gatewayLogPath(config.home)), { recursive: true, mode: 0o700 });
-    mkdirSync(dirname(this.plist), { recursive: true });
     const staged = `${this.plist}.tmp-${process.pid}`;
     writeFileSync(staged, renderGatewayPlist(config), { mode: 0o600 });
     chmodSync(staged, 0o600);
@@ -443,6 +455,28 @@ export class GatewayService {
       args: ['-n', String(lines), ...(follow ? ['-F'] : []), this.logPath()],
     };
   }
+}
+
+/**
+ * Create `claim` exclusively (O_EXCL), recording this process. A claim whose process is gone (a
+ * crashed installer) is taken over; one held by a live process refuses.
+ */
+function claimExclusively(claim: string, label: string): void {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      writeFileSync(claim, `${process.pid}\n`, { flag: 'wx', mode: 0o600 });
+      return;
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+    }
+    const owner = Number(readFileSync(claim, 'utf8').trim());
+    if (Number.isInteger(owner) && owner > 0 && alive(owner))
+      throw new GatewayServiceError(
+        `another install of ${label} is in progress (pid ${owner}); wait for it to finish`,
+      );
+    rmSync(claim, { force: true });
+  }
+  throw new GatewayServiceError(`could not claim ${claim}; another install of ${label} raced it`);
 }
 
 function healthOnce(address: string, port: number): Promise<boolean> {

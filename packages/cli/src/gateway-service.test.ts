@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -184,6 +184,42 @@ test('a replacement that cannot be stopped keeps the previous definition and the
     /an earlier replacement of com\.farmslot\.gateway did not finish; its previous definition is kept at .*\.previous/,
   );
   assert.equal(readFileSync(`${service.plist}.previous`, 'utf8'), before);
+});
+
+test('an install overlapping another of the same label is refused and cannot touch its rollback file', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
+  await service.install(config(checkout.root, home, 7777));
+  const good = readFileSync(service.plist, 'utf8');
+  // The first replacement is in flight: it waits inside its health probe.
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const healthy = launchd.host.healthy;
+  launchd.host.healthy = async (address, port) => {
+    await gate;
+    return healthy(address, port);
+  };
+  const first = service.install(config(checkout.root, home, 7777, '127.0.0.1'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(readFileSync(`${service.plist}.previous`, 'utf8'), good);
+  await assert.rejects(
+    new GatewayService(launchd.host, 'prod', home).install(config(checkout.root, home, 7777)),
+    new RegExp(
+      `another install of com\\.farmslot\\.gateway is in progress \\(pid ${process.pid}\\)`,
+    ),
+  );
+  assert.equal(readFileSync(`${service.plist}.previous`, 'utf8'), good, 'rollback file untouched');
+  release();
+  await first;
+  assert.equal(existsSync(`${service.plist}.install-claim`), false);
+  assert.equal(existsSync(`${service.plist}.previous`), false);
+});
+
+test('a claim left by an installer that died is taken over', async (t) => {
+  const { checkout, home, service } = setup(t);
+  // A pid that is not running (pids stay below 2^22 on macOS and Linux).
+  writeFileSync(`${service.plist}.install-claim`, '4194399\n');
+  assert.equal((await service.install(config(checkout.root, home))).pid, 4242);
+  assert.equal(existsSync(`${service.plist}.install-claim`), false);
 });
 
 test('lsof listener output is read per process and address', () => {

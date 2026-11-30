@@ -67,14 +67,14 @@ the previous definition put back, started again only if it was running. If the f
 cannot be stopped, the error says so and the previous definition stays at `<plist>.previous`. Until an operator restores or removes that file, `install` refuses to run again.
 
 `farmslot update` restarts a gateway service only when its plist runs the updated checkout with
-the same Farmslot home. A node service runs a deployed copy. `update` redeploys it with
-`scripts/deploy-node.sh --home <its home>` only when its installed `GATEWAY_URL` is a loopback
-`ws://` endpoint of a gateway it restarted and deploy-node's own `--dry-run` would write back
-exactly its label and URL. While a slot of its machine holds a run, or the slots cannot be read,
-the redeploy is deferred and `update` prints the command to run later; a definition deploy-node
-would rewrite (a `wss://` URL, another label) is reported and left alone. Uninstalling a
-workspace unloads the gateway services installed from it, and removes nothing when one cannot be
-unloaded.
+the same Farmslot home. A node service runs a deployed copy, and redeploying stops it while its
+slots may still admit runs, so `update` never redeploys it. For a node that dials one of those
+gateways on a loopback `ws://` endpoint, `update` prints the exact
+`scripts/deploy-node.sh --home <its home>` command to run when the machine has no runs, after
+deploy-node's own `--dry-run` confirms that command writes back its label and URL; a definition
+deploy-node would rewrite (a `wss://` URL, another label) is reported as unsupported. Uninstalling
+a workspace unloads the gateway services installed from it, and removes nothing when one cannot
+be unloaded. One `install` per label runs at a time (`<plist>.install-claim`).
 
 ## Without the service
 

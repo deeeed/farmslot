@@ -136,11 +136,6 @@ export interface ProdRuntimeDeps {
   home: string;
   /** This machine's name, as deploy-node.sh takes it for a local deploy (`hostname -s`). */
   machine: string;
-  /**
-   * Slots of `machine` holding a run on the gateway serving `port`, or null when that cannot be
-   * read. Bounded by the machine's slots, not by run history.
-   */
-  busySlots: (port: number, machine: string) => Promise<number | null>;
 }
 
 const samePath = (a: string, b: string): boolean => {
@@ -152,10 +147,11 @@ const samePath = (a: string, b: string): boolean => {
  * Rebuild the compiled gateway/node and the Command Center UI from the updated clone, then put
  * this checkout's running services onto them. A gateway service is restarted (it recovers active
  * runs on boot) only when its installed definition runs this clone with this Farmslot home. A
- * node service runs a deployed copy; it is redeployed by deploy-node.sh only when its installed
- * gateway URL is a loopback ws:// endpoint of one of those gateways, deploy-node's own dry run
- * would write back exactly its label and URL, and no slot of its machine holds a run. Anything
- * else is reported (unsupported, or deferred while runs hold slots) and left untouched.
+ * node service runs a deployed copy, and redeploying it stops it while its slots may admit runs,
+ * so update never runs that. For a node whose installed gateway URL is a loopback ws:// endpoint
+ * of one of those gateways it reports the exact deploy-node.sh command, after deploy-node's own
+ * dry run confirms that command writes back its label and URL; any other definition is reported
+ * as unsupported. Nodes of other gateways are left alone.
  */
 export async function refreshProdRuntime(
   clone: string,
@@ -240,16 +236,9 @@ export async function refreshProdRuntime(
       '--home',
       shSingleQuote(nodeHome),
     ].join(' ');
-    const busy = await deps.busySlots(port, machine);
-    if (busy !== 0) {
-      note(
-        `redeploy deferred: ${busy === null ? `the slots of ${machine} on :${port} could not be read` : `${busy} slot(s) of ${machine} hold a run`}; apply it when they settle with: ${command}`,
-      );
-      continue;
-    }
-    deps.run('bash', args, clone, env);
-    result.restarted.push(label);
-    progress.step(`${label} redeployed`, url);
+    // Redeploying stops the node, and a slot of its machine can admit a run at any moment
+    // until then; nothing here can hold admission across deploy-node.sh, so the operator applies it.
+    note(`redeploy deferred: run it when ${machine} has no runs: ${command}`);
   }
   return result;
 }
@@ -258,7 +247,6 @@ export async function farmslotUpdate(
   ws: Workspace,
   progress: UpdateProgress,
   host: ServiceHost = systemServiceHost(),
-  busySlots: ProdRuntimeDeps['busySlots'] = async () => null,
 ): Promise<UpdateResult> {
   const state = readState(ws);
   if (!state) {
@@ -429,7 +417,6 @@ export async function farmslotUpdate(
       host,
       home: farmslotHome(),
       machine: hostname().split('.')[0],
-      busySlots,
     },
     progress,
   );

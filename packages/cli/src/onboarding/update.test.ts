@@ -206,7 +206,7 @@ const legacyLabel = (home: string) =>
 const lifecycle = (launchd: FakeLaunchd) =>
   launchd.calls.filter((call) => ['bootout', 'bootstrap', 'kickstart'].includes(call[0]));
 
-test("update rebuilds the compiled gateway, node and UI, restarts this checkout's gateway and redeploys its idle node", async (t) => {
+test("update rebuilds the compiled gateway, node and UI, restarts this checkout's gateway and reports its node redeploy", async (t) => {
   const launchd = fakeLaunchd(t);
   const { checkout, home } = await installedCheckout(t, launchd, 'prod', 7795);
   nodeService(launchd, 'com.farmslot.node', 'ws://127.0.0.1:7795');
@@ -225,7 +225,6 @@ test("update rebuilds the compiled gateway, node and UI, restarts this checkout'
       host: launchd.host,
       home,
       machine: 'mini',
-      busySlots: async (port, machine) => (port === 7795 && machine === 'mini' ? 0 : null),
     },
     { step: (label) => steps.push(label), info: () => {} },
   );
@@ -248,7 +247,8 @@ test("update rebuilds the compiled gateway, node and UI, restarts this checkout'
     ['bootout', 'gui/501/com.farmslot.gateway'],
     ['bootstrap', 'gui/501', path.join(launchd.host.launchAgentsDir, 'com.farmslot.gateway.plist')],
   ]);
-  // The deployment owner first confirms it writes back exactly this definition, then deploys it.
+  // The deployment owner confirms its command writes back exactly this definition; update never
+  // runs it (stopping the node could interrupt a run admitted meanwhile) and reports it instead.
   const deploy = [
     path.join(checkout.root, 'scripts', 'deploy-node.sh'),
     'mini',
@@ -259,13 +259,14 @@ test("update rebuilds the compiled gateway, node and UI, restarts this checkout'
   assert.deepEqual(dry, [
     { cmd: 'bash', args: [...deploy, '--dry-run'], env: { GATEWAY_PORT: '7795' } },
   ]);
-  assert.deepEqual(ran[2], { cmd: 'bash', args: deploy, env: { GATEWAY_PORT: '7795' } });
+  assert.equal(ran.length, 2, 'only the builds ran');
   assert.deepEqual(result, {
-    restarted: ['com.farmslot.gateway', 'com.farmslot.node'],
-    pending: [],
+    restarted: ['com.farmslot.gateway'],
+    pending: [
+      "com.farmslot.node redeploy deferred: run it when mini has no runs: GATEWAY_PORT=7795 bash scripts/deploy-node.sh 'mini' '127.0.0.1' --home '/Users/me/.farmslot'",
+    ],
   });
   assert.ok(steps.includes('com.farmslot.gateway restarted'));
-  assert.ok(steps.includes('com.farmslot.node redeployed'));
 });
 
 test('update restarts only the gateway service installed from the updated checkout and home', async (t) => {
@@ -280,7 +281,6 @@ test('update restarts only the gateway service installed from the updated checko
     capture: dryRun(legacyLabel),
     host: launchd.host,
     machine: 'mini',
-    busySlots: async () => 0,
   };
   const result = await refreshProdRuntime(
     a.checkout.root,
@@ -312,7 +312,6 @@ test('update never redeploys a node dialing the same port on another host', asyn
   const { checkout, home } = await installedCheckout(t, launchd, 'prod', 7777);
   nodeService(launchd, 'com.farmslot.node', 'ws://other-host:7777');
   const ran: Ran = [];
-  const asked: number[] = [];
   const result = await refreshProdRuntime(
     checkout.root,
     {
@@ -321,19 +320,14 @@ test('update never redeploys a node dialing the same port on another host', asyn
       host: launchd.host,
       home,
       machine: 'mini',
-      busySlots: async (port) => {
-        asked.push(port);
-        return 0;
-      },
     },
     quietProgress,
   );
   assert.deepEqual(result, { restarted: ['com.farmslot.gateway'], pending: [] });
   assert.ok(!ran.some((call) => call.cmd === 'bash'));
-  assert.deepEqual(asked, [], "this machine's slots never authorize another host's node");
 });
 
-test('update redeploys a Layout 2 node under its own label and home', async (t) => {
+test('update reports a Layout 2 node under its own label and home', async (t) => {
   const launchd = fakeLaunchd(t);
   const { checkout, home } = await installedCheckout(t, launchd, 'prod', 7795);
   const label = 'com.farmslot.node.home-0123456789ab';
@@ -347,12 +341,15 @@ test('update redeploys a Layout 2 node under its own label and home', async (t) 
       host: launchd.host,
       home,
       machine: 'mini',
-      busySlots: async () => 0,
     },
     quietProgress,
   );
-  assert.deepEqual(result.restarted, ['com.farmslot.gateway', label]);
-  assert.deepEqual(ran.at(-1)?.args.slice(-2), ['--home', '/Volumes/farm/home']);
+  assert.deepEqual(result.restarted, ['com.farmslot.gateway']);
+  assert.ok(!ran.some((call) => call.cmd === 'bash'), 'never redeployed');
+  assert.match(
+    result.pending[0],
+    /^com\.farmslot\.node\.home-0123456789ab redeploy deferred: .* --home '\/Volumes\/farm\/home'$/,
+  );
 });
 
 test('update reports a node definition deploy-node.sh would not write back exactly', async (t) => {
@@ -369,7 +366,6 @@ test('update reports a node definition deploy-node.sh would not write back exact
       host: launchd.host,
       home,
       machine: 'mini',
-      busySlots: async () => 0,
     },
     quietProgress,
   );
@@ -377,35 +373,6 @@ test('update reports a node definition deploy-node.sh would not write back exact
   assert.deepEqual(result.pending, [
     'com.farmslot.node not redeployed: deploy-node.sh would write com.farmslot.node dialing ws://127.0.0.1:7795, not its installed com.farmslot.node dialing wss://127.0.0.1:7795',
   ]);
-});
-
-test("update defers the node redeploy while its machine's slots hold runs or cannot be read", async (t) => {
-  const launchd = fakeLaunchd(t);
-  const { checkout, home } = await installedCheckout(t, launchd, 'prod', 7795);
-  nodeService(launchd, 'com.farmslot.node', 'ws://127.0.0.1:7795');
-  for (const [busy, reason] of [
-    [2, '2 slot(s) of mini hold a run'],
-    [null, 'the slots of mini on :7795 could not be read'],
-  ] as const) {
-    const ran: Ran = [];
-    const result = await refreshProdRuntime(
-      checkout.root,
-      {
-        run: (cmd, args) => ran.push({ cmd, args }),
-        capture: dryRun(legacyLabel),
-        host: launchd.host,
-        home,
-        machine: 'mini',
-        busySlots: async () => busy,
-      },
-      quietProgress,
-    );
-    assert.ok(!ran.some((call) => call.cmd === 'bash'), 'no redeploy');
-    assert.deepEqual(result.restarted, ['com.farmslot.gateway']);
-    assert.deepEqual(result.pending, [
-      `com.farmslot.node redeploy deferred: ${reason}; apply it when they settle with: GATEWAY_PORT=7795 bash scripts/deploy-node.sh 'mini' '127.0.0.1' --home '/Users/me/.farmslot'`,
-    ]);
-  }
 });
 
 test('the printed redeploy command keeps a home with spaces and quotes as one argument', async (t) => {
@@ -421,11 +388,10 @@ test('the printed redeploy command keeps a home with spaces and quotes as one ar
       host: launchd.host,
       home,
       machine: 'mini',
-      busySlots: async () => 1,
     },
     quietProgress,
   );
-  const command = result.pending[0].split('apply it when they settle with: ')[1];
+  const command = result.pending[0].split(' has no runs: ')[1];
   // The shell reads back exactly the arguments the automated deploy passes.
   const argv = execFileSync(
     'bash',
@@ -450,7 +416,6 @@ test('update leaves a stopped or absent gateway service alone', async (t) => {
     capture: dryRun(legacyLabel),
     home: path.join(checkout.root, 'home'),
     machine: 'mini',
-    busySlots: async () => 0,
   };
   const result = await refreshProdRuntime(
     checkout.root,
