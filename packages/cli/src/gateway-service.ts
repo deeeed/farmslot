@@ -44,6 +44,8 @@ export interface ServiceHost {
   listeners(port: number): Listener[];
   /** Whether a process with this pid exists. */
   alive(pid: number): boolean;
+  /** Optional process start identity (e.g. `ps -o lstart=`) to detect PID reuse across retries. */
+  processStartTime?(pid: number): string | null;
   /** Milliseconds, for lifecycle deadlines. */
   now(): number;
   sleep(ms: number): Promise<void>;
@@ -234,27 +236,41 @@ export class GatewayService {
     return this.definition()?.log ?? gatewayLogPath(this.home);
   }
 
+  /** Probe launchd for this job; distinguishes missing service (113) from real probe failures. */
+  private probeJob(): { loaded: boolean; pid: number | null } {
+    const printed = this.host.launchctl(['print', this.target]);
+    if (printed.status === 0) {
+      const match = /^\s*pid = (\d+)/m.exec(printed.stdout);
+      return { loaded: true, pid: match ? Number(match[1]) : null };
+    }
+    if (
+      printed.status === 113 ||
+      /could not find service/i.test(`${printed.stderr}\n${printed.stdout}`)
+    )
+      return { loaded: false, pid: null };
+    throw new GatewayServiceError(
+      `launchctl print ${this.target} failed (exit ${printed.status}): ${(printed.stderr || printed.stdout).trim()}`,
+    );
+  }
+
   /** The job's pid from `launchctl print`, or null when it is not loaded or not running. */
   pid(): number | null {
-    const printed = this.host.launchctl(['print', this.target]);
-    if (printed.status !== 0) return null;
-    const match = /^\s*pid = (\d+)/m.exec(printed.stdout);
-    return match ? Number(match[1]) : null;
+    return this.probeJob().pid;
   }
 
   loaded(): boolean {
-    return this.host.launchctl(['print', this.target]).status === 0;
+    return this.probeJob().loaded;
   }
 
   status(): GatewayServiceStatus {
-    const loaded = this.host.platform === 'darwin' && this.loaded();
+    const probed = this.host.platform === 'darwin' ? this.probeJob() : { loaded: false, pid: null };
     return {
       label: this.label,
       plist: this.plist,
       log: this.logPath(),
       installed: existsSync(this.plist),
-      loaded,
-      pid: loaded ? this.pid() : null,
+      loaded: probed.loaded,
+      pid: probed.pid,
     };
   }
 
@@ -283,18 +299,22 @@ export class GatewayService {
    * failed replacement cannot be stopped, the previous definition stays at `<plist>.previous`,
    * and every later install refuses until an operator restores or removes it.
    */
-  async install(config: GatewayServiceConfig): Promise<GatewayServiceStatus> {
+  private async withLabelClaim<T>(fn: () => Promise<T>): Promise<T> {
     this.assertLaunchd();
     mkdirSync(dirname(this.plist), { recursive: true });
-    // One installer per label at a time, from the rollback check through replacement and
-    // cleanup: a second one would read the first one's replacement as "previous".
+    // One mutating lifecycle operation per label at a time, so concurrent install/uninstall/stop
+    // cannot interleave plist replacement, rollback, or teardown.
     const claim = `${this.plist}.install-claim`;
     const owner = acquireInstallClaim(claim, this.label);
     try {
-      return await this.replace(config);
+      return await fn();
     } finally {
       releaseInstallClaim(claim, owner);
     }
+  }
+
+  async install(config: GatewayServiceConfig): Promise<GatewayServiceStatus> {
+    return this.withLabelClaim(() => this.replace(config));
   }
 
   private async replace(config: GatewayServiceConfig): Promise<GatewayServiceStatus> {
@@ -331,7 +351,7 @@ export class GatewayService {
     chmodSync(staged, 0o600);
     if (previous !== null) writeFileSync(kept, previous, { mode: 0o600 });
     try {
-      await this.stop();
+      await this.stopUnlocked();
     } catch (error) {
       // Nothing was replaced: the previous definition is still the installed one.
       rmSync(staged, { force: true });
@@ -340,12 +360,12 @@ export class GatewayService {
     }
     renameSync(staged, this.plist);
     try {
-      const status = await this.start();
+      const status = await this.startUnlocked();
       rmSync(kept, { force: true });
       return status;
     } catch (error) {
       try {
-        await this.stop();
+        await this.stopUnlocked();
       } catch (cleanupError) {
         throw new GatewayServiceError(
           `${message(error)}; stopping the failed replacement also failed: ${message(cleanupError)}${previous === null ? '' : `; the previous definition is kept at ${kept}`}`,
@@ -361,7 +381,7 @@ export class GatewayService {
           `${message(error)}; the previous definition is restored, stopped as it was`,
         );
       try {
-        await this.start();
+        await this.startUnlocked();
       } catch (restoreError) {
         throw new GatewayServiceError(
           `${message(error)}; the previous definition is restored but did not start: ${message(restoreError)}`,
@@ -375,6 +395,10 @@ export class GatewayService {
 
   /** Start the installed job and wait until it serves (see notServing). */
   async start(timeoutMs = 30_000): Promise<GatewayServiceStatus> {
+    return this.withLabelClaim(() => this.startUnlocked(timeoutMs));
+  }
+
+  private async startUnlocked(timeoutMs = 30_000): Promise<GatewayServiceStatus> {
     this.assertLaunchd();
     const installed = this.definition();
     if (!installed)
@@ -418,12 +442,33 @@ export class GatewayService {
     return `${this.plist}.stopping-pid`;
   }
 
+  private writeStoppingPid(pid: number): void {
+    mkdirSync(dirname(this.stoppingPidPath), { recursive: true });
+    const startedAt = this.host.processStartTime?.(pid) ?? null;
+    const staged = `${this.stoppingPidPath}.tmp-${process.pid}-${randomUUID()}`;
+    writeFileSync(staged, `${JSON.stringify({ pid, startedAt })}\n`, { mode: 0o600 });
+    chmodSync(staged, 0o600);
+    renameSync(staged, this.stoppingPidPath);
+  }
+
   private lingeringPid(): number | null {
     if (!existsSync(this.stoppingPidPath)) return null;
     try {
-      const parsed = JSON.parse(readFileSync(this.stoppingPidPath, 'utf8')) as { pid?: unknown };
+      const parsed = JSON.parse(readFileSync(this.stoppingPidPath, 'utf8')) as {
+        pid?: unknown;
+        startedAt?: unknown;
+      };
       if (typeof parsed.pid === 'number' && Number.isInteger(parsed.pid) && parsed.pid > 0) {
-        if (this.host.alive(parsed.pid)) return parsed.pid;
+        if (this.host.alive(parsed.pid)) {
+          if (typeof parsed.startedAt === 'string' && this.host.processStartTime) {
+            const currentStart = this.host.processStartTime(parsed.pid);
+            if (currentStart !== null && currentStart !== parsed.startedAt) {
+              rmSync(this.stoppingPidPath, { force: true });
+              return null;
+            }
+          }
+          return parsed.pid;
+        }
       }
     } catch {
       // Unreadable stale marker; remove below.
@@ -434,16 +479,21 @@ export class GatewayService {
 
   /**
    * Boot the job out and wait until launchd unloaded it and its process is gone (with it every
-   * listener it held, on any address). A refused bootout and a process that outlives the unload
-   * fail with what launchctl or the process table said. If the process outlives the deadline,
-   * its pid is recorded at `<plist>.stopping-pid` so subsequent `stop`/`uninstall`/`start` calls
-   * keep waiting until it actually exits.
+   * listener it held, on any address). The process identity is recorded atomically at
+   * `<plist>.stopping-pid` before `bootout` so even an interrupted stop or unload timeout keeps
+   * subsequent `stop`/`uninstall`/`start` calls waiting until the process actually exits.
    */
   async stop(timeoutMs = 20_000): Promise<GatewayServiceStatus> {
+    return this.withLabelClaim(() => this.stopUnlocked(timeoutMs));
+  }
+
+  private async stopUnlocked(timeoutMs = 20_000): Promise<GatewayServiceStatus> {
     this.assertLaunchd();
     let pid = this.lingeringPid();
-    if (this.loaded()) {
-      pid = this.pid() ?? pid;
+    const probed = this.probeJob();
+    if (probed.loaded) {
+      pid = probed.pid ?? pid;
+      if (pid !== null) this.writeStoppingPid(pid);
       const out = this.host.launchctl(['bootout', this.target]);
       if (out.status !== 0 && this.loaded())
         throw new GatewayServiceError(
@@ -455,11 +505,6 @@ export class GatewayService {
     const deadline = this.host.now() + timeoutMs;
     while (this.loaded() || (pid !== null && this.host.alive(pid))) {
       if (this.host.now() >= deadline) {
-        if (!this.loaded() && pid !== null && this.host.alive(pid)) {
-          mkdirSync(dirname(this.stoppingPidPath), { recursive: true });
-          writeFileSync(this.stoppingPidPath, `${JSON.stringify({ pid })}\n`, { mode: 0o600 });
-          chmodSync(this.stoppingPidPath, 0o600);
-        }
         throw new GatewayServiceError(
           this.loaded()
             ? `${this.label} is still loaded after launchctl bootout`
@@ -473,16 +518,19 @@ export class GatewayService {
   }
 
   async restart(): Promise<GatewayServiceStatus> {
-    await this.stop();
-    return this.start();
+    return this.withLabelClaim(async () => {
+      await this.stopUnlocked();
+      return this.startUnlocked();
+    });
   }
 
   /** Stop the job and remove its definition; the log stays. */
   async uninstall(): Promise<GatewayServiceStatus> {
-    this.assertLaunchd();
-    await this.stop();
-    rmSync(this.plist, { force: true });
-    return this.status();
+    return this.withLabelClaim(async () => {
+      await this.stopUnlocked();
+      rmSync(this.plist, { force: true });
+      return this.status();
+    });
   }
 
   /** The `tail` invocation that prints (or follows) the installed job's log. */
@@ -715,6 +763,13 @@ function alive(pid: number): boolean {
   }
 }
 
+function processStartTime(pid: number): string | null {
+  const result = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
+  if (result.error || result.status !== 0) return null;
+  const started = result.stdout.trim();
+  return started || null;
+}
+
 export function systemServiceHost(): ServiceHost {
   return {
     platform: process.platform,
@@ -729,6 +784,7 @@ export function systemServiceHost(): ServiceHost {
     healthy: healthOnce,
     listeners,
     alive,
+    processStartTime,
     now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   };

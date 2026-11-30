@@ -333,9 +333,12 @@ async function unloadWorkspaceGatewayServices(
       owned.push(service);
       continue;
     }
-    if (homeDisposition !== 'keep' && canonicalPath(installed.home) === canonicalHome) {
+    if (
+      homeDisposition !== 'keep' &&
+      (canonicalPath(installed.home) === canonicalHome || isInsideDir(installed.home, homeDir))
+    ) {
       throw new Error(
-        `refusing to ${homeDisposition} ${homeDir}: ${service.label} from ${installed.root} still uses it; uninstall or reconfigure that service first`,
+        `refusing to ${homeDisposition} ${homeDir}: ${service.label} from ${installed.root} still uses ${installed.home}; uninstall or reconfigure that service first`,
       );
     }
   }

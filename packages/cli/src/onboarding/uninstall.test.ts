@@ -412,10 +412,32 @@ test('uninstall refuses to delete or back up a home still used by a gateway in a
     dryRun: false,
   });
   const result = await executeUninstallPlan(plan, { step: (s) => steps.push(s) }, launchd.host);
-  assert.ok(steps.some((s) => /refusing to delete .* still uses it/.test(s)));
+  assert.ok(steps.some((s) => /refusing to delete .* still uses /.test(s)));
   assert.equal(existsSync(homeDir), true);
   assert.equal(existsSync(join(root, 'farmslot')), true);
   assert.equal(result.leftovers.length > 0, true);
+
+  // Also refuse when the external gateway's home is nested beneath the home being deleted.
+  const nestedHome = join(homeDir, 'nested-profile');
+  mkdirSync(nestedHome, { recursive: true });
+  await new GatewayService(launchd.host, 'dev', nestedHome).install({
+    instance: 'dev',
+    root: other,
+    home: nestedHome,
+    port: 7778,
+    host: '127.0.0.1',
+    nodeBinary: process.execPath,
+  });
+  await service.uninstall();
+  const nestedSteps: string[] = [];
+  const nestedResult = await executeUninstallPlan(
+    plan,
+    { step: (s) => nestedSteps.push(s) },
+    launchd.host,
+  );
+  assert.ok(nestedSteps.some((s) => /refusing to delete .* still uses /.test(s)));
+  assert.equal(existsSync(homeDir), true);
+  assert.equal(nestedResult.leftovers.length > 0, true);
 });
 
 /** A workspace whose gateway kept one run record and one task folder inside the clone. */

@@ -598,6 +598,7 @@ async function startLocalNode(port: number, token: string, output: OutputContext
     stdio: ['ignore', logFd, logFd],
     env: {
       ...process.env,
+      TSX_TSCONFIG_PATH: join(repoRoot(), 'services', 'node', 'tsconfig.json'),
       GATEWAY_URL: `ws://127.0.0.1:${port}`,
       MACHINE_NAME: machine,
       FARMSLOT_NODE_TOKEN: token,

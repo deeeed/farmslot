@@ -211,6 +211,14 @@ test('an install overlapping another of the same label is refused and cannot tou
     ),
   );
   assert.equal(readFileSync(`${service.plist}.previous`, 'utf8'), good, 'rollback file untouched');
+  // Uninstall must also refuse while an install holds the per-label claim.
+  await assert.rejects(
+    new GatewayService(launchd.host, 'prod', home).uninstall(),
+    new RegExp(
+      `another install of com\\.farmslot\\.gateway is in progress \\(pid ${process.pid}\\)`,
+    ),
+  );
+  assert.equal(existsSync(service.plist), true);
   release();
   await first;
   assert.equal(existsSync(`${service.plist}.install-claim`), false);
@@ -375,6 +383,40 @@ test('stop reports a refused bootout apart from a process that outlives the unlo
   assert.equal(existsSync(service.plist), true);
   // Once the process exits, stop succeeds and clears the stopping-pid marker.
   launchd.lingering.delete(4242);
+  await service.stop(0);
+  assert.equal(existsSync(`${service.plist}.stopping-pid`), false);
+});
+
+test('launchctl print probe errors propagate instead of reporting unloaded', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
+  await service.install(config(checkout.root, home));
+  const realLaunchctl = launchd.host.launchctl;
+  launchd.host.launchctl = (args) =>
+    args[0] === 'print'
+      ? { status: 1, stdout: '', stderr: 'Operation not permitted' }
+      : realLaunchctl(args);
+  assert.throws(
+    () => service.loaded(),
+    /launchctl print gui\/501\/com\.farmslot\.gateway failed \(exit 1\): Operation not permitted/,
+  );
+  await assert.rejects(
+    service.stop(0),
+    /launchctl print gui\/501\/com\.farmslot\.gateway failed \(exit 1\): Operation not permitted/,
+  );
+});
+
+test('stopping-pid marker ignores a reused PID with a different start time', async (t) => {
+  const { checkout, launchd, home, service } = setup(t);
+  await service.install(config(checkout.root, home));
+  let startStamp = 'Mon Nov 30 15:00:00 2026';
+  launchd.host.processStartTime = () => startStamp;
+  launchd.lingerOnBootout = true;
+  await assert.rejects(
+    service.stop(0),
+    /com\.farmslot\.gateway was unloaded but its process 4242 is still running/,
+  );
+  // PID 4242 is now held by an unrelated newer process with a different start timestamp.
+  startStamp = 'Mon Nov 30 15:05:00 2026';
   await service.stop(0);
   assert.equal(existsSync(`${service.plist}.stopping-pid`), false);
 });
