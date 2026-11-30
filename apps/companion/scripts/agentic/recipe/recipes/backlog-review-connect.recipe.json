@@ -1,16 +1,13 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "Connect the Companion to the backlog review proof gateway",
-  "description": "One-time setup for backlog-review-rounds. Run `node scripts/agentic/backlog-review-proof.mjs setup` first and pass its port and the token from temp/companion-backlog-review-proof/token. Adds a manual gateway profile through the connection screen; the saved profile persists in the app.",
+  "description": "One-time setup for backlog-review-rounds. Run `node scripts/agentic/backlog-review-proof.mjs setup` first and pass its port; the recipe reads the fixture token from temp/companion-backlog-review-proof/token at execution time. Adds a manual gateway profile through the connection screen; the saved profile persists in the app.",
   "paramsSchema": {
     "type": "object",
-    "required": ["gateway_port", "token"],
+    "required": ["gateway_port"],
     "properties": {
       "gateway_port": {
         "type": "integer"
-      },
-      "token": {
-        "type": "string"
       }
     },
     "additionalProperties": false
@@ -97,10 +94,9 @@
         "next": "profile-secret"
       },
       "profile-secret": {
-        "action": "ui.set_input",
-        "test_id": "companion-native-profile-secret",
-        "value": "{{params.token}}",
-        "intent": "Enter the fixture gateway token.",
+        "action": "command",
+        "cmd": "node scripts/agentic/backlog-review-proof.mjs fill-token",
+        "intent": "Read the fixture token from disk and fill the gateway credential field.",
         "next": "reveal-save"
       },
       "reveal-save": {

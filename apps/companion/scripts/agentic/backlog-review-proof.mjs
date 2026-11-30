@@ -148,6 +148,39 @@ if (phase === 'setup') {
   });
 } else if (phase === 'open-connection') {
   openUrl('/connection');
+} else if (phase === 'fill-token') {
+  const tokenPath = path.join(proofDir, 'token');
+  assert(fs.existsSync(tokenPath), `Missing ${tokenPath}; run setup first`);
+  const token = fs.readFileSync(tokenPath, 'utf8').trim();
+  assert(token.length > 0, `Empty token in ${tokenPath}`);
+  const stateDir = process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
+  const deviceId =
+    process.env.IOS_SIMULATOR || process.env.ADB_SERIAL || process.env.ANDROID_SERIAL;
+  const platform = process.env.PLATFORM || (process.env.IOS_SIMULATOR ? 'ios' : 'android');
+  assert(
+    stateDir && deviceId,
+    'fill-token requires FARMSLOT_AGENT_DEVICE_STATE_DIR and IOS_SIMULATOR (or ADB_SERIAL/ANDROID_SERIAL).',
+  );
+  const { createAgentDeviceClient } = await import('agent-device');
+  const device = createAgentDeviceClient({ stateDir });
+  const sessions = (await device.sessions.list()).filter(
+    (session) => session.device?.id === deviceId || session.device?.ios?.udid === deviceId,
+  );
+  assert.equal(
+    sessions.length,
+    1,
+    `Expected one active agent-device session for ${deviceId}, found ${sessions.length}.`,
+  );
+  await device.interactions.fill({
+    session: sessions[0].name,
+    platform,
+    target: 'mobile',
+    ...(platform === 'ios' ? { udid: deviceId } : {}),
+    selector: 'id="companion-native-profile-secret"',
+    text: token,
+    verify: false,
+  });
+  console.log(JSON.stringify({ filled: true, testId: 'companion-native-profile-secret' }));
 } else if (phase === 'open-create') {
   openUrl('/backlog/create');
 } else if (phase === 'verify-refusal') {
