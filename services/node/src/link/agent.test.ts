@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -275,4 +276,101 @@ test('refreshing a settled stream grant below capacity is not revoked when later
       'state' in retryReceipt &&
       retryReceipt.state === 'completed',
   );
+});
+
+test('large streamed process output (> 256 KB) stays byte-exact in order under delayed ACK backpressure', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-stream-order-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // Build a > 400 KB payload containing distinct line indices and multi-byte UTF-8 characters
+  // so any out-of-order slice interleaving or split UTF-8 byte sequence breaks the SHA-256 check.
+  const lines: string[] = [];
+  for (let i = 0; i < 9_000; i++) {
+    lines.push(`line-${String(i).padStart(5, '0')}: — café ✓ payload-padding-${i % 97}\n`);
+  }
+  const payloadText = lines.join('');
+  assert(Buffer.byteLength(payloadText) > 350_000, 'fixture must exceed 256 KB streamBytes limit');
+  const fixtureFile = path.join(root, 'large-diff.txt');
+  await writeFile(fixtureFile, payloadText, 'utf8');
+
+  const receivedChunks: string[] = [];
+  let ackChain: Promise<unknown> = Promise.resolve();
+  let cmd!: NodeLinkCommand;
+  const agent = new NodeLinkAgent(
+    path.join(root, 'receipts'),
+    'fixture',
+    principal,
+    () => true,
+    (event) => {
+      const payload = event.payload as
+        | {
+            kind: 'frame';
+            frame: {
+              streamId: string;
+              incarnation: string;
+              offset: number;
+              payload: { text: string; stream?: string };
+            };
+          }
+        | { kind: 'reset' };
+      if (payload.kind !== 'frame') return true;
+      if (payload.frame.payload.stream === 'stdout') {
+        receivedChunks.push(payload.frame.payload.text);
+      }
+      const cursor = {
+        streamId: payload.frame.streamId,
+        incarnation: payload.frame.incarnation,
+        offset: payload.frame.offset,
+      };
+      // Delay ACKs to force NODE_LINK_LIMITS.streamBytes backpressure mid-stream.
+      ackChain = ackChain.then(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 4));
+        await agent.handle('node.link.ack', { command: cmd, cursor });
+      });
+      return true;
+    },
+  );
+  t.after(() => agent.retire());
+
+  const proc = {
+    argv: [
+      globalThis.process.execPath,
+      '-e',
+      `const fs = require('node:fs'); fs.createReadStream(${JSON.stringify(fixtureFile)}).pipe(process.stdout);`,
+    ],
+    cwd: root,
+    timeoutMs: 15_000,
+    maxOutputBytes: 4 * 1024 * 1024,
+  };
+  const policy: NodeLinkGrant = {
+    ...grant(root, 'large-stream-order'),
+    operations: ['process.run'],
+    process: proc,
+  };
+  cmd = {
+    commandId: 'large-stream-order-cmd',
+    operation: 'process.run',
+    target: policy.target,
+    authority: policy.authority,
+    expiresAt: policy.expiresAt,
+    input: proc,
+  };
+  await agent.handle('node.link.authorize', policy);
+  const receipt = (await agent.handle('node.link.command', cmd)) as {
+    state: string;
+    result: { kind: string; exitCode: number; stdout: { bytes: number; sha256: string } };
+  };
+  await ackChain;
+
+  assert.equal(receipt.state, 'completed');
+  assert.equal(receipt.result.kind, 'streamed-process-result');
+  assert.equal(receipt.result.exitCode, 0);
+  const reassembled = receivedChunks.join('');
+  assert.equal(Buffer.byteLength(reassembled), receipt.result.stdout.bytes);
+  assert.equal(
+    createHash('sha256').update(reassembled).digest('hex'),
+    receipt.result.stdout.sha256,
+    'streamed chunks must reassemble in exact byte order without interleaving',
+  );
+  assert.equal(reassembled, payloadText);
 });

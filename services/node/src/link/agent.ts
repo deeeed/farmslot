@@ -46,6 +46,7 @@ interface ProcessStream {
   credit: Map<number, number>;
   tail: string;
   omitted: number;
+  outputQueue: Promise<void>;
   state?: NodeLinkReceipt['state'];
   settledAt?: number;
   grantRevision?: number;
@@ -347,18 +348,33 @@ export class NodeLinkAgent {
       credit: new Map(),
       tail: '',
       omitted: 0,
+      outputQueue: Promise.resolve(),
       waiters: [],
     };
     this.streams.set(command.commandId, source);
     return source;
   }
 
-  private async output(
+  private output(
     command: NodeLinkCommand,
     update: NodeLinkProcessUpdate,
     signal: AbortSignal,
   ): Promise<void> {
     const source = this.source(command);
+    // Serialize stream appends per command so backpressure waits on one chunk can never
+    // let a subsequent stdout/stderr chunk interleave its 8 KB slices out of order.
+    const run = source.outputQueue.then(() => this.appendOutput(source, command, update, signal));
+    source.outputQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async appendOutput(
+    source: ProcessStream,
+    command: NodeLinkCommand,
+    update: NodeLinkProcessUpdate,
+    signal: AbortSignal,
+  ): Promise<void> {
+    signal.throwIfAborted();
     if (update.kind === 'started') {
       source.journal.append({ ...update, commandId: command.commandId });
       this.drain(source);

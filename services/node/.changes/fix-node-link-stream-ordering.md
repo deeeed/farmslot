@@ -1,0 +1,1 @@
+- Serialize `node-link` process output streaming per command and decode stdout/stderr with per-stream UTF-8 `StringDecoder` + independent backpressure counters so large outputs (> 256 KB) never scramble frames out of order or trigger false `RESULT_EXPIRED` failures.
