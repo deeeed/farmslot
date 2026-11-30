@@ -10,7 +10,6 @@ import {
   assertPostOnboardingSignInState,
   assertTabGatewayUrlMatches,
   parseLoginArgs,
-  resolveDefaultWsPath,
   resolveLoginCredential,
   resolveLoginGatewayUrl,
   resolveTokenLoginGatewayTarget,
@@ -211,9 +210,6 @@ test('cdp login verifies the pinned tab gateway URL including exact paths and ro
       'wss://gw.example/ws?route=alpha',
     ),
   );
-  assert.equal(resolveDefaultWsPath('ws://127.0.0.1:7777'), 'ws://127.0.0.1:7777/ws');
-  assert.equal(resolveDefaultWsPath('wss://proxy.example/'), 'wss://proxy.example/');
-  assert.equal(resolveDefaultWsPath('wss://proxy.example/ws'), 'wss://proxy.example/ws');
 
   // Distinct paths (`/` vs `/ws` and `/farm/ws` vs `/farm/ws/`) can route to different gateways
   // behind a reverse proxy and must NEVER match.
@@ -223,6 +219,10 @@ test('cdp login verifies the pinned tab gateway URL including exact paths and ro
   );
   assert.throws(
     () => assertTabGatewayUrlMatches('wss://proxy.example/', 'wss://proxy.example/ws'),
+    /pinned tab gateway URL .* does not match/,
+  );
+  assert.throws(
+    () => assertTabGatewayUrlMatches('wss://proxy.example/ws', 'wss://proxy.example'),
     /pinned tab gateway URL .* does not match/,
   );
   assert.throws(
@@ -1050,4 +1050,59 @@ test('automationGatewayUrl and automationGatewayTarget bind credentials to the f
       /Selected profile does not match the requested gateway URL/,
     );
   }
+
+  // A profile stored at root (`wss://proxy.example` or `wss://proxy.example/`) must stay on root
+  // (never rewritten to `/ws`), and `--allow-proxy-gateway` must resolve the named profile even
+  // when `process.env.FARMSLOT_GATEWAY` already points to the observation proxy URL.
+  writeFileSync(
+    join(home, 'gateways.json'),
+    JSON.stringify({
+      gateways: {
+        root: {
+          url: 'wss://proxy.example',
+          authMode: 'token',
+          secret: 'fs_root_token',
+        },
+        proof: {
+          url: 'ws://127.0.0.1:7913/ws',
+          authMode: 'token',
+          secret: 'fs_proof_token',
+        },
+      },
+    }),
+    'utf8',
+  );
+  const previousGateway = process.env.FARMSLOT_GATEWAY;
+  t.after(() => {
+    if (previousGateway === undefined) delete process.env.FARMSLOT_GATEWAY;
+    else process.env.FARMSLOT_GATEWAY = previousGateway;
+  });
+  delete process.env.FARMSLOT_GATEWAY;
+  assert.equal(
+    await resolveLoginGatewayUrl(
+      parseLoginArgs(['doctor', '--password-stdin']),
+      { FARMSLOT_GATEWAY_PROFILE: 'root' },
+      automationGatewayUrl,
+    ),
+    'wss://proxy.example',
+  );
+  assert.deepEqual(
+    await resolveTokenLoginGatewayTarget(
+      parseLoginArgs(['doctor']),
+      { FARMSLOT_GATEWAY_PROFILE: 'root' },
+      automationGatewayTarget,
+    ),
+    { url: 'wss://proxy.example', credential: { token: 'fs_root_token' } },
+  );
+
+  process.env.FARMSLOT_GATEWAY = 'ws://127.0.0.1:7915/ws';
+  const proxiedFromEnv = await resolveTokenLoginGatewayTarget(
+    parseLoginArgs(['@tab-1', '--gateway', 'ws://127.0.0.1:7915/ws', '--allow-proxy-gateway']),
+    { FARMSLOT_GATEWAY_PROFILE: 'proof', FARMSLOT_GATEWAY: 'ws://127.0.0.1:7915/ws' },
+    automationGatewayTarget,
+  );
+  assert.deepEqual(proxiedFromEnv, {
+    url: 'ws://127.0.0.1:7915/ws',
+    credential: { token: 'fs_proof_token' },
+  });
 });

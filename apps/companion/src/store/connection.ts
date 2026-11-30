@@ -176,37 +176,44 @@ export async function recoverPendingProfileSaves(): Promise<GatewayProfile[]> {
     const pending = await readPendingProfileSavesUnlocked();
     const pendingIds = Object.keys(pending);
     if (pendingIds.length === 0) return storedProfiles;
-    const recovered: GatewayProfile[] = [];
+    const nextProfiles = [...storedProfiles];
+    let changed = false;
     for (const profileId of pendingIds) {
-      if (storedProfiles.some((candidate) => candidate.id === profileId)) continue;
       const entry = pending[profileId];
       const storedSession = await readGatewayProfilePersonSession(entry.profile);
+      let hasVerifiedCredential = false;
       if (entry.loginKind === 'person') {
-        if (
+        hasVerifiedCredential = Boolean(
           storedSession &&
-          (entry.sessionId === null || storedSession.session.id === entry.sessionId)
-        ) {
-          recovered.push(entry.profile);
-        }
+          (entry.sessionId === null || storedSession.session.id === entry.sessionId),
+        );
       } else {
         const storedSecret = storedSession ? null : await readGatewayProfileSecret(entry.profile);
-        if (storedSession || storedSecret) {
-          recovered.push(entry.profile);
+        hasVerifiedCredential = Boolean(storedSession || storedSecret);
+      }
+      if (!hasVerifiedCredential) continue;
+      const existingIndex = nextProfiles.findIndex((candidate) => candidate.id === profileId);
+      if (existingIndex >= 0) {
+        const current = nextProfiles[existingIndex];
+        const merged = { ...current, ...entry.profile };
+        if (JSON.stringify(current) !== JSON.stringify(merged)) {
+          nextProfiles[existingIndex] = merged;
+          changed = true;
         }
+      } else {
+        nextProfiles.push(entry.profile);
+        changed = true;
       }
     }
-    const nextProfiles =
-      recovered.length > 0
-        ? mergeGatewayProfiles([...storedProfiles, ...recovered])
-        : storedProfiles;
-    if (recovered.length > 0) {
+    const finalProfiles = changed ? mergeGatewayProfiles(nextProfiles) : storedProfiles;
+    if (changed) {
       await AsyncStorage.setItem(
         GATEWAY_PROFILES_KEY,
-        JSON.stringify(sanitizeGatewayProfilesForStorage(nextProfiles)),
+        JSON.stringify(sanitizeGatewayProfilesForStorage(finalProfiles)),
       );
     }
     await AsyncStorage.removeItem(PENDING_PROFILE_SAVES_KEY);
-    return nextProfiles;
+    return finalProfiles;
   });
 }
 const ACTIVE_GATEWAY_PROFILE_KEY = '@farmslot:activeGatewayProfileId';

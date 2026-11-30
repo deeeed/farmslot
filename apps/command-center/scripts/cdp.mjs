@@ -139,7 +139,7 @@ export async function resolveTokenLoginGatewayTarget(
         '--allow-proxy-gateway is only permitted for loopback proxy URLs (localhost / 127.0.0.1 / [::1]).',
       );
     }
-    const target = await loadTarget(undefined, profileName);
+    const target = await loadTarget(null, profileName);
     if (target?.url && !isLoopbackHost(new URL(target.url).hostname)) {
       throw new Error(
         `Refusing to redirect non-loopback profile gateway (${target.url}) through --allow-proxy-gateway.`,
@@ -153,7 +153,7 @@ export async function resolveTokenLoginGatewayTarget(
   const requestedUrl = parsed.gatewayUrl ?? env.FARMSLOT_GATEWAY;
   const target = await loadTarget(requestedUrl, profileName);
   return {
-    url: target?.url ?? requestedUrl ?? 'ws://localhost:7777',
+    url: target?.url ?? requestedUrl ?? 'ws://localhost:7777/ws',
     credential: target?.credential ?? null,
   };
 }
@@ -175,7 +175,7 @@ export async function resolveLoginGatewayUrl(
       'Password login requires FARMSLOT_GATEWAY or FARMSLOT_GATEWAY_PROFILE so credentials are never sent to a default localhost target.',
     );
   }
-  return explicitGateway ?? 'ws://localhost:7777';
+  return explicitGateway ?? 'ws://localhost:7777/ws';
 }
 
 const PAIRING_CODE_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
@@ -832,20 +832,6 @@ async function inputInTab(hash, selector, value, select) {
   } finally {
     close();
   }
-}
-
-export function resolveDefaultWsPath(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return rawUrl;
-  const trimmed = rawUrl.trim();
-  // Only append the default /ws path when the configured URL omitted the path completely
-  // (e.g. `ws://127.0.0.1:7801`). An explicit `/` (e.g. `wss://proxy.example/`) is preserved
-  // verbatim so reverse proxies routing `/` and `/ws` to different gateways stay distinct.
-  if (/^wss?:\/\/[^/?#]+(?=[?#]|$)/iu.test(trimmed)) {
-    const parsed = new URL(trimmed);
-    parsed.pathname = '/ws';
-    return parsed.toString();
-  }
-  return trimmed;
 }
 
 function normalizeWsUrlForComparison(value) {
@@ -1580,20 +1566,18 @@ if (isMain) {
       }
     }
     if (cmd === 'login' && (loginArgs.passwordStdin || loginArgs.passwordFile)) {
-      GATEWAY_URL = resolveDefaultWsPath(await resolveLoginGatewayUrl(loginArgs));
+      GATEWAY_URL = await resolveLoginGatewayUrl(loginArgs);
       GATEWAY_CREDENTIAL = null;
     } else if (cmd === 'login') {
       const resolvedTarget = await resolveTokenLoginGatewayTarget(loginArgs);
-      GATEWAY_URL = resolveDefaultWsPath(resolvedTarget.url);
+      GATEWAY_URL = resolvedTarget.url;
       GATEWAY_CREDENTIAL = resolvedTarget.credential;
     } else if (cmd === 'gateway') {
       const gatewayTarget = await automationGatewayTarget();
-      GATEWAY_URL = resolveDefaultWsPath(
-        gatewayTarget?.url ?? process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777/ws',
-      );
+      GATEWAY_URL = gatewayTarget?.url ?? process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777/ws';
       GATEWAY_CREDENTIAL = gatewayTarget?.credential ?? null;
     } else {
-      GATEWAY_URL = resolveDefaultWsPath(process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777/ws');
+      GATEWAY_URL = process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777/ws';
       GATEWAY_CREDENTIAL = null;
     }
 

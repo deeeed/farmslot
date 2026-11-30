@@ -652,4 +652,95 @@ test('recoverPendingProfileSaves recovers interrupted password profile saves acr
   assert.ok(asyncStore.get('@farmslot:gatewayProfiles')?.includes(tokenProfile.id));
   assert.equal(await profilesLib.readGatewayProfileSecret(tokenProfile), serviceToken);
   assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
+
+  // (f) Interrupted upgrade of an EXISTING profile (`authMode: 'none'` -> `'token'` with service
+  // token or person session): recovery must replay the updated metadata onto the existing profile
+  // when SecureStore holds the verified credential, and preserve `authMode: 'none'` if crashed
+  // before SecureStore write.
+  const existingNoneProfile: GatewayProfile = {
+    id: 'existing-upgrade-gw',
+    name: 'Existing Gateway',
+    url: 'wss://upgrade.example/ws',
+    kind: 'remote',
+    authMode: 'none',
+  };
+  const upgradedProfile: GatewayProfile = {
+    ...existingNoneProfile,
+    authMode: 'token',
+    secretStorageKey: profilesLib.profileSecretStorageKey(existingNoneProfile.id),
+  };
+
+  // Crash before SecureStore write: existing `none` profile stays untouched.
+  asyncStore.clear();
+  secureStore.clear();
+  asyncStore.set('@farmslot:gatewayProfiles', JSON.stringify([existingNoneProfile]));
+  asyncStore.set(
+    PENDING_PROFILE_SAVES_KEY,
+    JSON.stringify({
+      [upgradedProfile.id]: { profile: upgradedProfile, loginKind: 'token', sessionId: null },
+    }),
+  );
+  const afterPreUpgradeCrash = await recoverPendingProfileSaves();
+  assert.equal(afterPreUpgradeCrash.find((p) => p.id === existingNoneProfile.id)?.authMode, 'none');
+  assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
+
+  // Crash after SecureStore write (service token): existing profile is updated to `authMode: 'token'`.
+  const upgradeTokenLogin = await profilesLib.prepareGatewayProfileLogin(
+    upgradedProfile,
+    'fs_upgraded_service_token',
+  );
+  await upgradeTokenLogin.commitVerifiedCredential({
+    ...verifiedPerson,
+    principal: {
+      id: 'svc-upgrade',
+      generation: 0,
+      displayName: 'Service',
+      subjectKind: 'service',
+      roles: [],
+    },
+  });
+  asyncStore.set(
+    PENDING_PROFILE_SAVES_KEY,
+    JSON.stringify({
+      [upgradedProfile.id]: { profile: upgradedProfile, loginKind: 'token', sessionId: null },
+    }),
+  );
+  const afterTokenUpgradeCrash = await recoverPendingProfileSaves();
+  const recoveredUpgradedToken = afterTokenUpgradeCrash.filter(
+    (p) => p.id === existingNoneProfile.id,
+  );
+  assert.equal(recoveredUpgradedToken.length, 1);
+  assert.equal(recoveredUpgradedToken[0]?.authMode, 'token');
+  assert.equal(recoveredUpgradedToken[0]?.secretStorageKey, upgradedProfile.secretStorageKey);
+  assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
+
+  // Crash after SecureStore write (person session): existing `none` profile is updated to `token`.
+  asyncStore.clear();
+  secureStore.clear();
+  asyncStore.set('@farmslot:gatewayProfiles', JSON.stringify([existingNoneProfile]));
+  const upgradePersonLogin = await profilesLib.prepareGatewayProfileLogin(
+    upgradedProfile,
+    undefined,
+    personSession,
+  );
+  await upgradePersonLogin.credentials.sessionStorage.save(personSession);
+  await upgradePersonLogin.commitVerifiedCredential(verifiedPerson);
+  asyncStore.set(
+    PENDING_PROFILE_SAVES_KEY,
+    JSON.stringify({
+      [upgradedProfile.id]: {
+        profile: upgradedProfile,
+        loginKind: 'person',
+        sessionId: personSession.session.id,
+      },
+    }),
+  );
+  const afterPersonUpgradeCrash = await recoverPendingProfileSaves();
+  const recoveredUpgradedPerson = afterPersonUpgradeCrash.filter(
+    (p) => p.id === existingNoneProfile.id,
+  );
+  assert.equal(recoveredUpgradedPerson.length, 1);
+  assert.equal(recoveredUpgradedPerson[0]?.authMode, 'token');
+  assert.equal(recoveredUpgradedPerson[0]?.secretStorageKey, upgradedProfile.secretStorageKey);
+  assert.equal(asyncStore.has(PENDING_PROFILE_SAVES_KEY), false);
 });

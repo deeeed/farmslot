@@ -48,6 +48,11 @@ export async function automationGatewayUrl(
   return url;
 }
 
+/**
+ * Loads the named profile's gateway target and token credential.
+ * Pass `requestedUrl = null` to load the named profile directly without inheriting
+ * `process.env.FARMSLOT_GATEWAY` (used by explicit loopback proxy overrides).
+ */
 export async function automationGatewayTarget(
   requestedUrl = process.env.FARMSLOT_GATEWAY,
   name = process.env.FARMSLOT_GATEWAY_PROFILE,

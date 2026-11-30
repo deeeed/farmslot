@@ -88,36 +88,46 @@ test('login resolves --gateway or rejects --url and conflicting targets before r
     /Conflicting profile targets/i,
   );
 
-  // GW_URL takes precedence over the active profile (matching CLI routing order) and fails before
-  // reading any password when no stored profile matches GW_URL.
+  // GW_URL takes precedence over the active profile (matching CLI routing order), requires an
+  // exact path + query match (no trailing-slash collapse or `/` <-> `/ws` aliasing), and fails
+  // before reading any password when no stored profile matches GW_URL.
   const routedProfiles = {
     active: 'active-gw',
     gateways: {
       'active-gw': { url: 'wss://active.example/ws' },
-      'env-gw': { url: 'wss://env.example/ws' },
+      'env-gw': { url: 'wss://env.example/farm' },
+      'root-gw': { url: 'wss://root.example' },
     },
   };
   assert.equal(
-    resolveLoginProfileName(undefined, {}, routedProfiles, { GW_URL: 'wss://env.example/ws' }),
+    resolveLoginProfileName(undefined, {}, routedProfiles, { GW_URL: 'wss://env.example/farm' }),
     'env-gw',
   );
   assert.equal(
-    resolveLoginProfileName('active-gw', {}, routedProfiles, { GW_URL: 'wss://env.example/ws' }),
+    resolveLoginProfileName(undefined, {}, routedProfiles, { GW_URL: 'wss://root.example/' }),
+    'root-gw',
+  );
+  assert.equal(
+    resolveLoginProfileName('active-gw', {}, routedProfiles, { GW_URL: 'wss://env.example/farm' }),
     'active-gw',
   );
   assert.equal(
     resolveLoginProfileName(undefined, { gateway: 'active-gw' }, routedProfiles, {
-      GW_URL: 'wss://env.example/ws',
+      GW_URL: 'wss://env.example/farm',
     }),
     'active-gw',
   );
-  assert.throws(
-    () =>
-      resolveLoginProfileName(undefined, {}, routedProfiles, {
-        GW_URL: 'wss://unknown.example/ws',
-      }),
-    /No stored gateway profile matches GW_URL/i,
-  );
+  for (const mismatch of [
+    'wss://unknown.example/ws',
+    'wss://env.example/farm/',
+    'wss://env.example/farm?route=beta',
+    'wss://root.example/ws',
+  ]) {
+    assert.throws(
+      () => resolveLoginProfileName(undefined, {}, routedProfiles, { GW_URL: mismatch }),
+      /No stored gateway profile matches GW_URL/i,
+    );
+  }
 
   const previousHome = process.env.FARMSLOT_HOME;
   const home = mkdtempSync(join(tmpdir(), 'login-target-flags-'));

@@ -6,7 +6,12 @@ import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-import { waitForSimulatorRecipeBridge } from './simulator-dev-client.mjs';
+import {
+  openAndroidDevClient,
+  openAndroidUrl,
+  openSimulatorDevClient,
+  waitForSimulatorRecipeBridge,
+} from './simulator-dev-client.mjs';
 
 function normalizeLoopbackUrl(value) {
   const parsed = new URL(value);
@@ -458,10 +463,67 @@ export async function fillCredentialsFromFixture({
   return { filled: true, testId: secretTestId, usernameFilled: Boolean(principalId) };
 }
 
+export function resolveCompanionPlatform(env = process.env) {
+  const explicit = env.PLATFORM?.trim().toLowerCase();
+  if (explicit === 'android' || explicit === 'ios') return explicit;
+  if ((env.ADB_SERIAL || env.ANDROID_SERIAL) && !env.IOS_SIMULATOR) return 'android';
+  return 'ios';
+}
+
+export async function relaunchCompanionApp(options = {}) {
+  const env = options.env ?? process.env;
+  const runCommand = options.runCommand ?? execFileSync;
+  const openIos = options.openIos ?? openSimulatorDevClient;
+  const openAndroid = options.openAndroid ?? openAndroidDevClient;
+  const platform = resolveCompanionPlatform(env);
+  const bundleId = env.BUNDLE_ID ?? env.FARMSLOT_RECIPE_APP_ID ?? 'net.siteed.farmslot.development';
+  if (platform === 'android') {
+    const serial = env.ADB_SERIAL ?? env.ANDROID_SERIAL;
+    if (!serial) {
+      throw new Error('Android relaunch requires ADB_SERIAL or ANDROID_SERIAL.');
+    }
+    runCommand('adb', ['-s', serial, 'shell', 'am', 'force-stop', bundleId]);
+    await openAndroid(serial, bundleId, { waitForBridge: false });
+    return { platform, serial, bundleId };
+  }
+  const simulator = env.IOS_SIMULATOR;
+  if (!simulator) {
+    throw new Error('iOS relaunch requires IOS_SIMULATOR.');
+  }
+  runCommand('xcrun', ['simctl', 'terminate', simulator, bundleId]);
+  await openIos(simulator, { waitForBridge: false });
+  return { platform, simulator, bundleId };
+}
+
+export function openCompanionRoute(route = '/connection', options = {}) {
+  const env = options.env ?? process.env;
+  const runCommand = options.runCommand ?? execFileSync;
+  const openAndroid = options.openAndroid ?? openAndroidUrl;
+  const platform = resolveCompanionPlatform(env);
+  const bundleId = env.BUNDLE_ID ?? env.FARMSLOT_RECIPE_APP_ID ?? 'net.siteed.farmslot.development';
+  const scheme = env.APP_SCHEME ?? 'farmslot-development';
+  const normalizedRoute = route.startsWith('/') ? route : `/${route}`;
+  const url = `${scheme}://${normalizedRoute}`;
+  if (platform === 'android') {
+    const serial = env.ADB_SERIAL ?? env.ANDROID_SERIAL;
+    if (!serial) {
+      throw new Error('Android deep link requires ADB_SERIAL or ANDROID_SERIAL.');
+    }
+    openAndroid(serial, bundleId, url);
+    return { platform, serial, bundleId, url };
+  }
+  const simulator = env.IOS_SIMULATOR;
+  if (!simulator) {
+    throw new Error('iOS deep link requires IOS_SIMULATOR.');
+  }
+  runCommand('xcrun', ['simctl', 'openurl', simulator, url]);
+  return { platform, simulator, bundleId, url };
+}
+
 async function fillSecretFromFixture(fixturePath, testId = 'companion-native-profile-secret') {
   const { createAgentDeviceClient } = await import('agent-device');
   const stateDir = process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
-  const platform = process.env.PLATFORM || 'ios';
+  const platform = resolveCompanionPlatform(process.env);
   const deviceId =
     platform === 'ios'
       ? process.env.IOS_SIMULATOR
@@ -520,6 +582,9 @@ function parseCliArgs(argv) {
   if (stateInArtifacts && !statePath) {
     statePath = resolveProofStatePath(undefined);
   }
+  if (mode === 'relaunch' || mode === 'open-connection') {
+    return { mode };
+  }
   if (mode === 'baseline' && statePath) {
     return { mode, statePath, timeoutMs };
   }
@@ -530,17 +595,24 @@ function parseCliArgs(argv) {
     return { mode, port, statePath, principal, fixturePath, timeoutMs };
   }
   throw new Error(
-    'Usage: node scripts/agentic/verify-password-session-proof.mjs <baseline|fill-secret|capture|verify> [--port <port>] [--fixture <file> | --fixture-from-invocation] [--state <file> | --state-in-artifacts] [--principal <id>] [--timeout-ms <ms>]',
+    'Usage: node scripts/agentic/verify-password-session-proof.mjs <relaunch|open-connection|baseline|fill-secret|capture|verify> [--port <port>] [--fixture <file> | --fixture-from-invocation] [--state <file> | --state-in-artifacts] [--principal <id>] [--timeout-ms <ms>]',
   );
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const args = parseCliArgs(process.argv.slice(2));
-  if (args.mode === 'baseline') {
+  const platform = resolveCompanionPlatform(process.env);
+  if (args.mode === 'relaunch') {
+    const relaunched = await relaunchCompanionApp();
+    console.log(JSON.stringify({ relaunched }));
+  } else if (args.mode === 'open-connection') {
+    const opened = openCompanionRoute('/connection');
+    console.log(JSON.stringify({ opened }));
+  } else if (args.mode === 'baseline') {
     if (process.env.METRO_PORT) {
       await waitForSimulatorRecipeBridge({
-        platform: process.env.PLATFORM || 'ios',
+        platform,
         simulator: process.env.IOS_SIMULATOR,
       });
     }
@@ -575,7 +647,7 @@ if (isMain) {
     } else {
       if (process.env.METRO_PORT) {
         await waitForSimulatorRecipeBridge({
-          platform: process.env.PLATFORM || 'ios',
+          platform,
           simulator: process.env.IOS_SIMULATOR,
         });
       }

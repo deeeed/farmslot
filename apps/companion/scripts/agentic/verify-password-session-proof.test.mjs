@@ -14,8 +14,11 @@ import {
   createPasswordFingerprint,
   fillCredentialsFromFixture,
   inspectCompanionStorageForPassword,
+  openCompanionRoute,
   readPasswordFixture,
   readRequiredBaselineState,
+  relaunchCompanionApp,
+  resolveCompanionPlatform,
   resolveFixturePathFromInvocation,
   resolveProofStatePath,
   waitForPasswordSessionSnapshot,
@@ -318,8 +321,25 @@ test('password-sign-in recipe uses only non-secret fixture reference params and 
   assert.match(recipe.workflow.nodes['record-prior-session'].cmd, /--state-in-artifacts/);
   assert.match(recipe.workflow.nodes['capture-session-identity'].cmd, /--state-in-artifacts/);
   assert.match(recipe.workflow.nodes['reconnected-after-relaunch'].cmd, /--state-in-artifacts/);
+  assert.match(
+    recipe.workflow.nodes['connect-relaunch'].cmd,
+    /verify-password-session-proof\.mjs relaunch/,
+  );
+  assert.match(
+    recipe.workflow.nodes['open-connection'].cmd,
+    /verify-password-session-proof\.mjs open-connection/,
+  );
+  assert.match(
+    recipe.workflow.nodes['relaunch-after-password'].cmd,
+    /verify-password-session-proof\.mjs relaunch/,
+  );
   for (const [nodeId, node] of Object.entries(recipe.workflow.nodes)) {
     if (node.action === 'command') {
+      assert.equal(
+        String(node.cmd).includes('backlog-review-proof.mjs'),
+        false,
+        `Node '${nodeId}' must use platform-aware relaunch/open-connection instead of iOS-only backlog-review-proof.mjs`,
+      );
       assert.equal(
         String(node.cmd).includes('temp/password-sign-in-proof.json'),
         false,
@@ -754,4 +774,69 @@ test('fillCredentialsFromFixture fills password only for single-owner fixtures a
       ['id="companion-native-profile-secret"', 'alice secret password'],
     ],
   );
+});
+
+test('relaunchCompanionApp and openCompanionRoute support both Android (adb) and iOS (xcrun simctl)', async () => {
+  assert.equal(resolveCompanionPlatform({ PLATFORM: 'android' }), 'android');
+  assert.equal(resolveCompanionPlatform({ ADB_SERIAL: 'emulator-5554' }), 'android');
+  assert.equal(resolveCompanionPlatform({ IOS_SIMULATOR: 'SIM-1' }), 'ios');
+
+  // Android relaunch + deep link
+  const androidCalls = [];
+  const androidRelaunch = await relaunchCompanionApp({
+    env: { PLATFORM: 'android', ADB_SERIAL: 'emulator-5554', BUNDLE_ID: 'net.siteed.farmslot.dev' },
+    runCommand: (cmd, args) => androidCalls.push(['exec', cmd, args]),
+    openAndroid: async (serial, bundleId, opts) =>
+      androidCalls.push(['openAndroid', serial, bundleId, opts]),
+  });
+  assert.deepEqual(androidRelaunch, {
+    platform: 'android',
+    serial: 'emulator-5554',
+    bundleId: 'net.siteed.farmslot.dev',
+  });
+  assert.deepEqual(androidCalls, [
+    [
+      'exec',
+      'adb',
+      ['-s', 'emulator-5554', 'shell', 'am', 'force-stop', 'net.siteed.farmslot.dev'],
+    ],
+    ['openAndroid', 'emulator-5554', 'net.siteed.farmslot.dev', { waitForBridge: false }],
+  ]);
+
+  const androidOpenCalls = [];
+  const androidOpened = openCompanionRoute('/connection', {
+    env: { ANDROID_SERIAL: 'pixel-9', FARMSLOT_RECIPE_APP_ID: 'net.siteed.farmslot.development' },
+    openAndroid: (serial, bundleId, url) => androidOpenCalls.push([serial, bundleId, url]),
+  });
+  assert.equal(androidOpened.platform, 'android');
+  assert.deepEqual(androidOpenCalls, [
+    ['pixel-9', 'net.siteed.farmslot.development', 'farmslot-development:///connection'],
+  ]);
+
+  // iOS relaunch + deep link
+  const iosCalls = [];
+  const iosRelaunch = await relaunchCompanionApp({
+    env: { PLATFORM: 'ios', IOS_SIMULATOR: 'SIM-UDID' },
+    runCommand: (cmd, args) => iosCalls.push(['exec', cmd, args]),
+    openIos: async (sim, opts) => iosCalls.push(['openIos', sim, opts]),
+  });
+  assert.deepEqual(iosRelaunch, {
+    platform: 'ios',
+    simulator: 'SIM-UDID',
+    bundleId: 'net.siteed.farmslot.development',
+  });
+  assert.deepEqual(iosCalls, [
+    ['exec', 'xcrun', ['simctl', 'terminate', 'SIM-UDID', 'net.siteed.farmslot.development']],
+    ['openIos', 'SIM-UDID', { waitForBridge: false }],
+  ]);
+
+  const iosOpenCalls = [];
+  const iosOpened = openCompanionRoute('/connection', {
+    env: { IOS_SIMULATOR: 'SIM-UDID' },
+    runCommand: (cmd, args) => iosOpenCalls.push([cmd, args]),
+  });
+  assert.equal(iosOpened.platform, 'ios');
+  assert.deepEqual(iosOpenCalls, [
+    ['xcrun', ['simctl', 'openurl', 'SIM-UDID', 'farmslot-development:///connection']],
+  ]);
 });
