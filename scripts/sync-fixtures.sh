@@ -184,24 +184,65 @@ if [ -n "${SLOT_ID}" ]; then
   FIXTURE_SYNC_DIR="${PROJECT_DIR}/.farm-cache/fixture-sync"
   FIXTURE_SYNC_RECORD="${FIXTURE_SYNC_DIR}/${SLOT_ID}.json"
   FIXTURE_SYNC_LOCK="${FIXTURE_SYNC_DIR}/${SLOT_ID}.lock"
+  FIXTURE_SYNC_GEN="$$-$(date +%s)-${RANDOM}"
   mkdir -p "$FIXTURE_SYNC_DIR"
+  fixture_sync_lock_op() {
+    python3 -I -c '
+import errno, fcntl, os, sys
+op, lock_path, pid_str = sys.argv[1], sys.argv[2], sys.argv[3]
+meta_path = lock_path + ".meta"
+def alive(pid):
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError as e:
+        return e.errno != errno.ESRCH
+fd = os.open(meta_path, os.O_CREAT | os.O_RDWR, 0o600)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    if op == "acquire":
+        try:
+            holder = os.readlink(lock_path)
+        except FileNotFoundError:
+            holder = ""
+        except OSError:
+            holder = ""
+        if holder.isdigit() and alive(int(holder)):
+            print(holder)
+            sys.exit(1)
+        staged = f"{lock_path}.stage-{pid_str}"
+        try:
+            os.unlink(staged)
+        except FileNotFoundError:
+            pass
+        os.symlink(pid_str, staged)
+        try:
+            os.replace(staged, lock_path)
+        except Exception:
+            try:
+                os.unlink(staged)
+            except FileNotFoundError:
+                pass
+            raise
+    elif op == "release":
+        try:
+            if os.readlink(lock_path) == pid_str:
+                os.unlink(lock_path)
+        except FileNotFoundError:
+            pass
+finally:
+    os.close(fd)
+' "$1" "$FIXTURE_SYNC_LOCK" "$$"
+  }
   release_fixture_sync_lock() {
-    if [ "$(readlink "$FIXTURE_SYNC_LOCK" 2>/dev/null)" = "$$" ]; then rm -f "$FIXTURE_SYNC_LOCK"; fi
+    fixture_sync_lock_op release 2>/dev/null || true
     if [ -n "${SSH_CTL_DIR:-}" ]; then rm -rf "$SSH_CTL_DIR"; fi
   }
-  if ! ln -s "$$" "$FIXTURE_SYNC_LOCK" 2>/dev/null; then
-    # Empty when the holder released between our ln and this read: then it is free to take.
-    holder="$(readlink "$FIXTURE_SYNC_LOCK" 2>/dev/null || true)"
-    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
-      echo "[FAIL] Another fixture sync for slot ${SLOT_ID} is running (pid ${holder}). Next: rerun after it finishes." >&2
-      exit 1
-    fi
-    # The holder exited without releasing (killed mid-sync), so the lock is stale.
-    rm -f "$FIXTURE_SYNC_LOCK"
-    if ! ln -s "$$" "$FIXTURE_SYNC_LOCK"; then
-      echo "[FAIL] Another fixture sync for slot ${SLOT_ID} took the lock first. Next: rerun after it finishes." >&2
-      exit 1
-    fi
+  if ! holder="$(fixture_sync_lock_op acquire)"; then
+    echo "[FAIL] Another fixture sync for slot ${SLOT_ID} is running (pid ${holder}). Next: rerun after it finishes." >&2
+    exit 1
   fi
   trap release_fixture_sync_lock EXIT
   # Atomic replace, so a reader never sees a half-written record.
@@ -209,7 +250,7 @@ if [ -n "${SLOT_ID}" ]; then
     local domain_json=null
     # --domain is a validated lowercase slug, safe to embed without escaping.
     if [ -n "${DOMAIN:-}" ]; then domain_json="\"${DOMAIN}\""; fi
-    printf '{"state":"%s","domain":%s}\n' "$1" "$domain_json" > "${FIXTURE_SYNC_RECORD}.$$"
+    printf '{"state":"%s","domain":%s,"generation":"%s"}\n' "$1" "$domain_json" "$FIXTURE_SYNC_GEN" > "${FIXTURE_SYNC_RECORD}.$$"
     mv -f "${FIXTURE_SYNC_RECORD}.$$" "$FIXTURE_SYNC_RECORD"
   }
   FIXTURE_STAGE=$(mktemp -d)

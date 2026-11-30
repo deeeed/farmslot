@@ -2,10 +2,12 @@
 // slot-config lookup: a synced overridden slot hashes clean, a changed slot var or a missing
 // override file is reported, and the pack default never stands in for the override.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { computeFixturePlan } from '@farmslot/slot-config';
 
@@ -327,4 +329,85 @@ test('a sync that stopped mid-copy is reported, and a corrupt record fails', asy
     corrupt.detail,
     /^Unreadable fixture sync record .*mme-2\.json; checked for the slot's default domain/,
   );
+});
+
+test('a sync overlapping between record read and fixture hashing returns an inconclusive warning', async (t) => {
+  await syncSpot(t, '{"state":"applied","domain":"spot","generation":"gen-1"}\n');
+  const steps = await checkFixtureSteps(domainSlot, domainProject, domainPack, undefined, {
+    beforeRemoteHash: async () => {
+      // Simulate a concurrent perps sync mutating installed bytes and advancing the record.
+      await writeFile(path.join(repo, '.agent/spot-wallet.json'), '{"mutated":"by-perps"}\n');
+      await writeFile(
+        fixtureSyncPaths('mme-2').record,
+        '{"state":"applied","domain":"perps","generation":"gen-2"}\n',
+      );
+    },
+  });
+  assert.deepEqual(steps, [
+    {
+      name: 'fixture:sync-record',
+      status: 'warn',
+      detail:
+        'A fixture sync of mme-2 overlapped this check; fixture comparison is inconclusive. Next: rerun slot check after sync finishes.',
+    },
+  ]);
+});
+
+test('sync-fixtures.sh flock serializes competing stale-lock reclaimers without clobbering the winner', async (t) => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
+  const scriptText = await readFile(path.join(repoRoot, 'scripts/sync-fixtures.sh'), 'utf8');
+  const match = scriptText.match(/fixture_sync_lock_op\(\) \{[\s\S]*?\n {2}\}/);
+  assert.ok(match, 'expected fixture_sync_lock_op helper in scripts/sync-fixtures.sh');
+
+  const lockDir = await mkdtemp(path.join(os.tmpdir(), 'sync-fixtures-lock-race-'));
+  t.after(() => rm(lockDir, { recursive: true, force: true }));
+  const lockPath = path.join(lockDir, 'slot-1.lock');
+  // Seed a stale lock pointing to a dead PID.
+  await symlink('4194399', lockPath);
+
+  const runner = `
+set -euo pipefail
+FIXTURE_SYNC_LOCK="$1"
+${match[0]}
+if holder="$(fixture_sync_lock_op acquire)"; then
+  echo "ACQUIRED:$$"
+  sleep 0.4
+  fixture_sync_lock_op release
+  exit 0
+else
+  echo "BUSY:$holder"
+  exit 1
+fi
+`;
+  const runContender = () =>
+    new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn('bash', ['-c', runner, '_', lockPath], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (d) => (stdout += String(d)));
+      child.stderr.on('data', (d) => (stderr += String(d)));
+      child.on('close', (code) =>
+        resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }),
+      );
+    });
+
+  const [a, b] = await Promise.all([runContender(), runContender()]);
+  const winners = [a, b].filter((r) => r.code === 0);
+  const losers = [a, b].filter((r) => r.code !== 0);
+  assert.equal(
+    winners.length,
+    1,
+    `expected 1 winner, got a=${JSON.stringify(a)} b=${JSON.stringify(b)}`,
+  );
+  assert.equal(
+    losers.length,
+    1,
+    `expected 1 loser, got a=${JSON.stringify(a)} b=${JSON.stringify(b)}`,
+  );
+  const winnerPid = winners[0].stdout.replace(/^ACQUIRED:/, '');
+  assert.equal(losers[0].stdout, `BUSY:${winnerPid}`);
+  // After the winner exits and releases, the lock symlink is cleaned up.
+  await assert.rejects(readlink(lockPath), { code: 'ENOENT' });
 });

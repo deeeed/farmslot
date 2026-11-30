@@ -446,6 +446,8 @@ interface FixtureSyncRecord {
   state: 'applying' | 'applied';
   /** The sync's `--domain`; null when it ran without one (the slot default). */
   domain: string | null;
+  /** Unique token written per sync invocation so overlapping same-domain syncs are detected. */
+  generation?: string;
 }
 
 /** sync-fixtures.sh writes the record under `<slot>.json` and holds `<slot>.lock` while it runs. */
@@ -456,24 +458,25 @@ export function fixtureSyncPaths(slotId: string): { record: string; lock: string
 
 function isFixtureSyncRecord(value: unknown): value is FixtureSyncRecord {
   if (typeof value !== 'object' || value === null) return false;
-  const { state, domain } = value as Record<string, unknown>;
+  const { state, domain, generation } = value as Record<string, unknown>;
   return (
     (state === 'applying' || state === 'applied') &&
-    (domain === null || (typeof domain === 'string' && isValidDomainName(domain)))
+    (domain === null || (typeof domain === 'string' && isValidDomainName(domain))) &&
+    (generation === undefined || (typeof generation === 'string' && generation.length > 0))
   );
 }
 
 /** The record, or the step that reports why it can't be trusted. No record: never synced here. */
 async function readFixtureSyncRecord(
   slotId: string,
-): Promise<{ record?: FixtureSyncRecord; step?: CheckStep }> {
+): Promise<{ record?: FixtureSyncRecord; step?: CheckStep; snapshot: string | null }> {
   const { record: file, lock } = fixtureSyncPaths(slotId);
   let text: string;
   try {
     text = await readFile(file, 'utf8');
   } catch (error) {
     // A slot not synced on this gateway host since the record existed has none.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { snapshot: null };
     throw error;
   }
   let parsed: unknown;
@@ -486,6 +489,7 @@ async function readFixtureSyncRecord(
   }
   if (!isFixtureSyncRecord(parsed)) {
     return {
+      snapshot: text,
       step: {
         name: 'fixture:sync-record',
         status: 'fail',
@@ -493,10 +497,11 @@ async function readFixtureSyncRecord(
       },
     };
   }
-  if (parsed.state === 'applied') return { record: parsed };
+  if (parsed.state === 'applied') return { record: parsed, snapshot: text };
   const running = await syncHolderAlive(lock);
   return {
     record: parsed,
+    snapshot: text,
     step: {
       name: 'fixture:sync-record',
       status: 'warn',
@@ -531,6 +536,7 @@ export async function checkFixtureSteps(
   projectVars: ProjectVars | undefined,
   projectJson: RawProjectJson,
   timeoutMs?: number,
+  options?: { beforeRemoteHash?: () => Promise<void> | void },
 ): Promise<CheckStep[]> {
   const steps: CheckStep[] = [];
   // A slot override on a pack without fixtures still has to fail as unmatched, as sync does.
@@ -589,6 +595,7 @@ export async function checkFixtureSteps(
   }
   // One remote command for every hash and directory test this check needs: per-item calls cost a
   // process (an ssh for remote slots) each, and macOS pays two per file (md5sum, then md5).
+  await options?.beforeRemoteHash?.();
   const facts = await remoteFixtureFacts(
     vars,
     [
@@ -762,6 +769,20 @@ export async function checkFixtureSteps(
       });
       mismatches++;
     }
+  }
+
+  // Confirm the sync generation did not change while hashing remote fixtures: if a sync
+  // overlapped (before, during, or after hashing), discard stale drift comparisons and
+  // report an explicit inconclusive result.
+  const syncAfter = await readFixtureSyncRecord(vars.slotId);
+  if (syncAfter.snapshot !== sync.snapshot) {
+    return [
+      {
+        name: 'fixture:sync-record',
+        status: 'warn',
+        detail: `A fixture sync of ${vars.slotId} overlapped this check; fixture comparison is inconclusive. Next: rerun slot check after sync finishes.`,
+      },
+    ];
   }
 
   if (mismatches > 0) {
