@@ -587,6 +587,19 @@ test('replaying review after an unconfirmed reviewer stop requires stop confirma
   // While native cancellation still fails at the transport boundary, real cancelNativeWorkerContext
   // throws, keeping the binding open, the slot owned, the round unsettled, and the stop marker set.
   cancelReviewerCalls = [];
+  await assert.rejects(
+    runReplayStep({ runId: run.id, stepName: S.COMPLETE }, () => {}, {
+      startEngine: async () =>
+        assert.fail('must not advance past review while reviewer stop is unconfirmed'),
+    }),
+    /reviewer process stop is still unconfirmed/,
+  );
+  assert.equal(
+    store.getRun(run.id)?.steps.find((step) => step.name === S.REVIEW)?.status,
+    'failed',
+    'refused later-step replay must not normalize failed review step to done',
+  );
+
   cancelReviewerError = new NodeTransportUnavailableError('mini', 'timeout', 'stop timed out');
   try {
     await assert.rejects(

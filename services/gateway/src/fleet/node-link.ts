@@ -355,12 +355,15 @@ async function invokeUnqueued(
         receipt = await Promise.race([response, cancellation]);
       } catch (error) {
         const refused =
-          error instanceof Error &&
-          'details' in error &&
-          error.details &&
-          typeof error.details === 'object' &&
-          'admitted' in error.details &&
-          error.details.admitted === false;
+          (error instanceof Error &&
+            'details' in error &&
+            error.details &&
+            typeof error.details === 'object' &&
+            'admitted' in error.details &&
+            error.details.admitted === false) ||
+          (error instanceof NodeTransportUnavailableError &&
+            !(error instanceof NodeExecUnconfirmedError) &&
+            error.admitted === false);
         if (!dispatched || refused) {
           // A definitive refusal may retry this same key. Ambiguous delivery never can.
           intent.sent = false;

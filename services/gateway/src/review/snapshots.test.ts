@@ -664,4 +664,27 @@ test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error 
     true,
     'unconfirmed persisted snapshot read must classify as recoverable read-only snapshot error',
   );
+
+  // Legacy RPC timeout during readPersistedReviewSnapshot also wraps into recoverable
+  // ReviewSnapshotUnavailableError instead of escaping as an ambiguous transport failure.
+  const { NodeRpcTimeoutError } = await import('../fleet/node-rpc.js');
+  let persistedTimeoutError: unknown;
+  await assert.rejects(
+    readPersistedReviewSnapshot(makeVars(), 'tasks/review', 1, null, async () => {
+      throw new NodeRpcTimeoutError('node-1', 10_000, ' during cat');
+    }),
+    (error: unknown) => {
+      persistedTimeoutError = error;
+      return (
+        error instanceof ReviewSnapshotUnavailableError &&
+        error.missingReason === 'slot-exec-error' &&
+        error.cause instanceof NodeRpcTimeoutError
+      );
+    },
+  );
+  assert.equal(
+    isRecoverableReviewInfrastructureError(persistedTimeoutError),
+    true,
+    'readPersistedReviewSnapshot NodeRpcTimeoutError must classify as recoverable read-only error',
+  );
 });

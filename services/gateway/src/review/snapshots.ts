@@ -140,10 +140,10 @@ export async function readPersistedReviewSnapshot(
       { timeout: 10_000 },
     );
   } catch (error) {
-    if (error instanceof NodeExecUnconfirmedError) {
+    if (error instanceof NodeTransportUnavailableError) {
       throw new ReviewSnapshotUnavailableError(
         'slot-exec-error',
-        error.message || 'Persisted review snapshot read closeout was unconfirmed',
+        error.message || 'Persisted review snapshot read failed due to transport error',
         error,
       );
     }
@@ -613,7 +613,7 @@ export async function captureReviewDeltaSnapshot(
       baseRef,
     });
   } catch (err) {
-    if (err instanceof NodeExecUnconfirmedError) {
+    if (err instanceof NodeTransportUnavailableError) {
       throw new ReviewSnapshotUnavailableError('slot-exec-error', err.message, err);
     }
     throw err;

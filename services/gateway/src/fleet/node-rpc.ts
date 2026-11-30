@@ -662,22 +662,17 @@ async function nodeExecRequest(
   request: NodeExecParams,
   opts?: NodeExecOpts,
 ): Promise<ExecResult> {
-  let dispatchedPriorAttempt = false;
+  let priorAttemptAmbiguous = false;
+  const stripAdmittedIfAmbiguous = (err: unknown): unknown =>
+    priorAttemptAmbiguous && err instanceof NodeTransportUnavailableError && err.admitted === false
+      ? new NodeTransportUnavailableError(err.machine, err.reason, err.message, { cause: err })
+      : err;
   for (let attempt = 0; attempt < 2; attempt++) {
     let node: ConnectedNode;
     try {
       node = await waitForNode(machine, 15_000, opts?.signal);
     } catch (err) {
-      if (
-        dispatchedPriorAttempt &&
-        err instanceof NodeTransportUnavailableError &&
-        err.admitted === false
-      ) {
-        throw new NodeTransportUnavailableError(err.machine, err.reason, err.message, {
-          cause: err,
-        });
-      }
-      throw err;
+      throw stripAdmittedIfAmbiguous(err);
     }
     assertNodeReconnectCurrent();
     if (opts?.signal?.aborted) throw new Error('Remote execution cancelled before send.');
@@ -685,7 +680,6 @@ async function nodeExecRequest(
       throw new Error(`Node ${machine} needs an update before it can run cancellable commands.`);
     }
     try {
-      dispatchedPriorAttempt = true;
       return (await measureManagedOperation(
         'exec',
         executionKind(
@@ -727,7 +721,6 @@ async function nodeExecRequest(
     } catch (err) {
       // An explicit admission rejection is not a lost reply, even for noRetry commands.
       if (attempt === 0 && err instanceof NodeRequestNotAcceptedError && reconnectWait.getStore()) {
-        dispatchedPriorAttempt = false;
         continue;
       }
       const msg = (err as Error).message;
@@ -737,11 +730,12 @@ async function nodeExecRequest(
         !opts?.signal &&
         (msg.includes('not open') || err instanceof NodeRpcTimeoutError)
       ) {
+        priorAttemptAmbiguous = true;
         console.log(`[node-rpc] exec retry for ${machine}: ${msg}`);
         await new Promise((r) => setTimeout(r, 3000)); // wait for reconnect
         continue;
       }
-      throw err;
+      throw stripAdmittedIfAmbiguous(err);
     }
   }
   throw new Error(`nodeExec failed after retries for ${machine}`);

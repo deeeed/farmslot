@@ -1768,6 +1768,15 @@ async function replayRunStep(
     replayStepName,
     Boolean(adoptedTaskSignal),
   );
+  const unconfirmedReviewStopIdx = replaySnapshot.steps.findIndex(
+    (candidate) =>
+      candidate.name === PS.REVIEW && candidate.outputs?.nativeWorkerOperationUncertain === 'stop',
+  );
+  if (unconfirmedReviewStopIdx >= 0 && targetIdx > unconfirmedReviewStopIdx) {
+    throw new Error(
+      `Cannot replay ${replayStepName}: reviewer process stop is still unconfirmed; replay ${PS.REVIEW} or earlier to confirm stop first`,
+    );
+  }
   normalizeReplayPrerequisites(
     params.runId,
     replaySnapshot,

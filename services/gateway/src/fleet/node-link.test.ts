@@ -215,7 +215,14 @@ async function linkedNode(
           id: frame.id,
           ok: false,
           error: {
-            code: error instanceof NodeLinkFailure ? error.code : 'EXECUTION_FAILED',
+            code:
+              error instanceof NodeLinkFailure
+                ? error.code
+                : error instanceof Error &&
+                    'code' in error &&
+                    (error as { code?: unknown }).code === 'NODE_SHUTTING_DOWN'
+                  ? 'NODE_SHUTTING_DOWN'
+                  : 'EXECUTION_FAILED',
             message: error instanceof Error ? error.message : String(error),
           },
         }),
@@ -2356,4 +2363,58 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
       err.code === 'COMMAND_EXPIRED' &&
       err.details?.admitted === false,
   );
+
+  // 6. NODE_SHUTTING_DOWN on node.link.command (where handleNodeResponse sets admitted: false
+  // directly on NodeRequestNotAcceptedError rather than details.admitted) must preserve
+  // admitted: false and mark the intent unsent instead of turning into NodeExecUnconfirmedError.
+  const shutdownCommandId = createNodeLinkCommandId();
+  const shutdownMock = t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (method === 'node.link.command') {
+      const err = new Error('Node is shutting down') as NodeJS.ErrnoException;
+      err.code = 'NODE_SHUTTING_DOWN';
+      throw err;
+    }
+    return originalHandle(method, value);
+  });
+  try {
+    await assert.rejects(
+      invokeNodeLink(
+        {
+          operation: 'file.write',
+          input: { root, relPath: 'shutdown-refusal.txt', content: 'no', expectedHash: null },
+        },
+        {
+          commandId: shutdownCommandId,
+          target: { nodeId: machine, resourceId: 'workspace' },
+          root,
+          authority: {
+            requester: { principalId: 'operator', generation: 1 },
+            executor: principal,
+            grantId: 'shutdown-refusal',
+            approvalId: 'shutdown-refusal',
+            approval: 'framework',
+          },
+          assertCurrent: () => undefined,
+        },
+      ),
+      (err: unknown) =>
+        err instanceof NodeTransportUnavailableError &&
+        err.admitted === false &&
+        err.name === 'NodeRequestNotAcceptedError',
+    );
+  } finally {
+    shutdownMock.mock.restore();
+  }
+  const savedShutdownIntent = JSON.parse(
+    await readFile(
+      path.join(
+        root,
+        'node-link-intents',
+        machine,
+        `${createHash('sha256').update(shutdownCommandId).digest('hex')}.json`,
+      ),
+      'utf8',
+    ),
+  ) as { sent?: boolean };
+  assert.equal(savedShutdownIntent.sent, false, 'NODE_SHUTTING_DOWN must reset intent.sent');
 });
