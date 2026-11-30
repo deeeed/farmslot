@@ -255,6 +255,61 @@ test('registerProject re-add preserves operator secrets, refreshes pack files', 
   const kept = join(backups, staged, 'fixtures', '.js.env');
   assert.equal(readFileSync(kept, 'utf-8'), 'KEY=filled-by-operator\n');
   assert.equal(statSync(kept).mode & 0o777, 0o600);
+
+  // The retry replays that stage before reading the tree, even over a default left at the path,
+  // and drops the stage once the sync completes.
+  writeFileSync(secret, 'KEY=\n');
+  rmSync(unreadable);
+  const infos: string[] = [];
+  registerProject(proj, packDir, ws, state, 'p', { step: () => {}, info: (m) => infos.push(m) });
+  assert.equal(readFileSync(secret, 'utf-8'), 'KEY=filled-by-operator\n');
+  assert.equal(statSync(secret).mode & 0o777, 0o600);
+  assert.ok(infos.some((m) => m.startsWith('restored 1 operator file(s) in projects/app-farm')));
+  assert.deepEqual(
+    readdirSync(backups).filter((entry) => entry.endsWith('-preserved')),
+    [],
+  );
+});
+
+test('a pack that now ships a link over a preserved file is refused before any change', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-reg-link-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws: Workspace = workspaceAt(join(root, 'ws'));
+  const packDir = join(root, 'pack');
+  const proj: PackProject = { dir: 'projects/app-farm', platform: 'cli', slots: 1 };
+  const noop = { step: () => {}, info: () => {} };
+  const projSrc = join(packDir, 'projects', 'app-farm');
+  gitPack(packDir, '');
+  mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
+  writeFileSync(
+    join(projSrc, 'project.json'),
+    JSON.stringify({
+      name: 'app-farm',
+      repo_url: 'https://example.invalid/app.git',
+      requires: { files: [{ path: 'fixtures/settings.json' }] },
+    }),
+  );
+  writeFileSync(join(projSrc, 'fixtures', 'settings.json'), '{"pack":true}\n');
+  const state: WorkspaceState = {
+    ...stateWith({ p: { source: packDir, hash: '', projects: ['app-farm'], slots: [] } }),
+    source: { mode: 'local', path: packDir },
+  };
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  const settings = join(ws.projectsDir, 'app-farm', 'fixtures', 'settings.json');
+  writeFileSync(settings, '{"operator":true}\n');
+
+  // The update turns fixtures into a link to a file the operator's bytes must never reach.
+  const elsewhere = join(root, 'elsewhere');
+  mkdirSync(elsewhere);
+  writeFileSync(join(elsewhere, 'settings.json'), 'other\n');
+  rmSync(join(projSrc, 'fixtures'), { recursive: true });
+  symlinkSync(elsewhere, join(projSrc, 'fixtures'));
+  assert.throws(
+    () => registerProject(proj, packDir, ws, state, 'p', noop),
+    /ships a link at fixtures where projects\/app-farm keeps the operator file fixtures\/settings\.json/,
+  );
+  assert.equal(readFileSync(settings, 'utf-8'), '{"operator":true}\n');
+  assert.equal(readFileSync(join(elsewhere, 'settings.json'), 'utf-8'), 'other\n');
 });
 
 test('a pack re-sync keeps the gateway run task root', (t) => {

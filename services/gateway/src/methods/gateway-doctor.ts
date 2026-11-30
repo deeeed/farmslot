@@ -276,17 +276,21 @@ async function gatewayReadinessProjects(projectsDir: string): Promise<ReadinessP
   const names = declared ?? (await readdir(projectsDir).catch(missingDirAsEmpty));
   const selection: ReadinessProject[] = [];
   for (const name of [...names].sort()) {
-    const dir = declared ? observedProjectPackRoot(name) : path.join(projectsDir, name);
-    if (dir === undefined) {
-      // Reported red for that project, as the evaluator does for an unreadable project.json.
-      selection.push({
-        name,
-        dir: path.join(projectsDir, name),
-        error: `the gateway has not loaded ${name}'s source yet; retry once its sources are materialized`,
-      });
-    } else if (existsSync(path.join(dir, 'project.json'))) {
-      selection.push({ name, dir });
+    if (!declared) {
+      // A legacy entry without project.json is not a project (a README, a bare dir).
+      const dir = path.join(projectsDir, name);
+      if (existsSync(path.join(dir, 'project.json'))) selection.push({ name, dir });
+      continue;
     }
+    // A declared pack is always reported: red when its current source has no loaded config.
+    const dir = observedProjectPackRoot(name);
+    const error =
+      dir === undefined
+        ? `the gateway has no loaded config for ${name}'s current source; retry once it loads, or check the gateway log`
+        : existsSync(path.join(dir, 'project.json'))
+          ? undefined
+          : `${name}'s loaded source no longer has project.json at ${dir}`;
+    selection.push({ name, dir: dir ?? path.join(projectsDir, name), ...(error ? { error } : {}) });
   }
   return selection;
 }

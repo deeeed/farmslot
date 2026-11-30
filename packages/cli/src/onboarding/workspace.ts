@@ -6,7 +6,15 @@
 //   <workspace>/runs/       — run archives
 //   <workspace>/state.json  — onboarding state (source, packs, migrations)
 import { randomUUID } from 'node:crypto';
-import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -232,9 +240,14 @@ function acquireWorkspaceLocks(ws: Workspace): () => void {
       : ws.homeBacked
         ? homePoolDir()
         : join(ws.farmslotDir, 'pool');
-    if (resolve(poolDir) === resolve(ws.root)) return releaseRoot;
     mkdirSync(poolDir, { recursive: true });
-    const releasePool = acquireLock(join(poolDir, LOCK_FILE), poolDir);
+    // Lock where writeJsonAtomic actually writes: a linked pool file is replaced at its target,
+    // so a home naming that target directly must meet the same lock.
+    const poolFile = state ? join(poolDir, basename(state.pool_file)) : undefined;
+    const lockDir =
+      poolFile && existsSync(poolFile) ? dirname(realpathSync(poolFile)) : realpathSync(poolDir);
+    if (lockDir === realpathSync(ws.root)) return releaseRoot;
+    const releasePool = acquireLock(join(lockDir, LOCK_FILE), lockDir);
     return () => {
       releasePool();
       releaseRoot();
@@ -268,27 +281,52 @@ function acquireLock(lock: string, guarded: string): () => void {
     rmSync(staged, { force: true });
   }
   return () => {
-    // Nothing reaps a live owner's lock, so a different file here was replaced by hand: leave it.
-    if (readIfPresent(lock) === token) rmSync(lock, { force: true });
+    // Under the reap guard, so a reaper never sees this owner's file vanish and a successor's
+    // appear between its read and its unlink. A different file here was replaced by hand: leave it.
+    withReapGuard(lock, guarded, GUARD_WAIT_MS, () => {
+      if (readIfPresent(lock) === token) rmSync(lock, { force: true });
+    });
   };
 }
 
+/** How long to wait for the reap guard, whose holder keeps it for one read and one unlink. */
+const GUARD_WAIT_MS = 1_000;
+
 /**
- * Remove `lock` when its holder has exited, or refuse when it is alive. Reapers take a guard dir
- * first: with no other reaper running and a dead holder unable to release, the file read here is
- * still the one removed, so a lock a contender has just taken is never deleted.
+ * Run `operation` holding `<lock>.reap`, the guard both reapers and releasing owners take, so the
+ * lock file can change under it only by a new acquisition, which its presence prevents.
  */
-function reapDeadLock(lock: string, guarded: string): void {
+function withReapGuard<T>(lock: string, guarded: string, waitMs: number, operation: () => T): T {
   const guard = `${lock}.reap`;
-  try {
-    mkdirSync(guard);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    throw new WorkspaceLockedError(
-      `another onboarding command is reclaiming the lock on ${guarded}; retry, or remove ${guard} if no farmslot command is running`,
-    );
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      mkdirSync(guard);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (Date.now() >= deadline) {
+        throw new WorkspaceLockedError(
+          `another onboarding command is reclaiming the lock on ${guarded}; retry, or remove ${guard} if no farmslot command is running`,
+        );
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
   }
   try {
+    return operation();
+  } finally {
+    rmSync(guard, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Remove `lock` when its holder has exited, or refuse when it is alive. Under the reap guard no
+ * owner releases and no other reaper runs, and a new owner cannot link while the file exists, so
+ * the file read here is the one removed.
+ */
+function reapDeadLock(lock: string, guarded: string): void {
+  withReapGuard(lock, guarded, GUARD_WAIT_MS, () => {
     const content = readIfPresent(lock);
     // Released since our attempt: the caller takes it again.
     if (content === undefined) return;
@@ -299,9 +337,7 @@ function reapDeadLock(lock: string, guarded: string): void {
       );
     }
     rmSync(lock, { force: true });
-  } finally {
-    rmSync(guard, { recursive: true, force: true });
-  }
+  });
 }
 
 function readIfPresent(file: string): string | undefined {

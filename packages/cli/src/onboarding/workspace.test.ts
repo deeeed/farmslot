@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -9,6 +9,7 @@ import {
   onboardingWorkspace,
   resolveWorkspace,
   withWorkspaceLock,
+  type Workspace,
   workspaceAt,
   WorkspaceLockedError,
   workspacePoolDir,
@@ -137,4 +138,50 @@ test('the onboarding lock refuses a live holder, reclaims a dead one and is rele
   );
   assert.throws(() => readFileSync(join(other.root, '.onboarding.lock')), /ENOENT/);
   assert.throws(() => readFileSync(join(lockWs.farmslotDir, 'pool', '.onboarding.lock')), /ENOENT/);
+
+  // Release takes the reaper's guard too: while a reaper holds it, the owner's file stays put.
+  assert.throws(
+    () => withWorkspaceLock(lockWs, () => mkdirSync(`${lock}.reap`)),
+    /reclaiming the lock/,
+  );
+  assert.match(readFileSync(lock, 'utf-8'), new RegExp(`^${process.pid} `));
+  rmSync(`${lock}.reap`, { recursive: true });
+  rmSync(lock);
+});
+
+test('a linked pool file is locked where it is written', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-ws-lock-link-'));
+  const saved = process.env.FARMSLOT_POOL_DIR;
+  delete process.env.FARMSLOT_POOL_DIR;
+  t.after(() => {
+    if (saved !== undefined) process.env.FARMSLOT_POOL_DIR = saved;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const shared = join(root, 'shared-pool');
+  mkdirSync(shared);
+  writeFileSync(join(shared, 'm.json'), '{}');
+  const linkedDir = join(root, 'linked-pool');
+  mkdirSync(linkedDir);
+  symlinkSync(join(shared, 'm.json'), join(linkedDir, 'm.json'));
+  const home = (name: string, poolFile: string): Workspace => {
+    const ws = { ...workspaceAt(join(root, name), join(root, name, 'checkout')), homeBacked: true };
+    mkdirSync(ws.root, { recursive: true });
+    writeFileSync(
+      ws.statePath,
+      JSON.stringify({
+        schema_version: 1,
+        source: { mode: 'local', path: root },
+        machine: 'm',
+        pool_file: poolFile,
+        packs: {},
+        pool_migrations: { applied: [] },
+      }),
+    );
+    return ws;
+  };
+  const viaLink = home('home-a', join(linkedDir, 'm.json'));
+  const direct = home('home-b', join(shared, 'm.json'));
+  withWorkspaceLock(viaLink, () =>
+    assert.throws(() => withWorkspaceLock(direct, () => 'ran'), WorkspaceLockedError),
+  );
 });

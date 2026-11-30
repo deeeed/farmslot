@@ -1446,7 +1446,8 @@ const projectConfigCache = new Map<string, CachedProjectConfig>();
 
 /**
  * The pack root the last config load resolved for `project`, without source work: readers that
- * only need its files reuse what timers already materialized. Undefined until it loaded once.
+ * only need its files reuse what timers already materialized. Undefined until it loaded, and
+ * again once a load of its current source fails.
  */
 export function observedProjectPackRoot(project: string): string | undefined {
   const cached = projectConfigCache.get(project);
@@ -1662,6 +1663,9 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
         projectConfigCache.set(dir, { configPath, document, settings, config });
         projects.push(config);
       } catch (error) {
+        // Its last successful load no longer describes the current source: readers of the
+        // observation (observedProjectPackRoot) must not grade an older pack.
+        projectConfigCache.delete(dir);
         // Still skipped — one bad project must not take the fleet down — but no
         // longer silently: a project.json that fails to parse would otherwise
         // drop its entire config, including its host_pressure_admission block,

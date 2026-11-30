@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import type { GatewayDoctorParams } from '@farmslot/protocol';
-import { configureProjectSources } from '@farmslot/slot-config';
+import type { GatewayDoctorParams, SourceLock, SourceMaterialization } from '@farmslot/protocol';
+import { configureProjectSources, type ProjectSourceContext } from '@farmslot/slot-config';
+import { sourceLockDigest } from '@farmslot/slot-config/sources';
+
+import { loadProjectConfigs } from '../fleet/state.js';
 
 import { gatewayDoctor, readinessSection, runBundleSpoolCheck } from './gateway-doctor.js';
 
@@ -174,21 +177,92 @@ test('the default readiness section reads the gateway project selection and its 
   assert.match(section.checks[3].detail, /unknown: the node environment is not readable here/);
 });
 
-test('readiness of a source-bound pack starts no source work of its own', async () => {
+/** A verified materialization binding project `bound` to `<root>/bound`. */
+function boundSources(root: string): ProjectSourceContext {
+  const content: Omit<SourceLock, 'digest'> = {
+    schemaVersion: 1,
+    context: { project: 'bound' },
+    generation: 1,
+    declarationRevision: 1,
+    pinRevision: 0,
+    resolvedAt: '2026-12-01T00:00:00.000Z',
+    packBindings: { bound: { sourceId: 'pack', entry: 'bound' } },
+    entries: [
+      {
+        sourceId: 'pack',
+        kind: 'pack',
+        repo: 'https://example.test/owner/bound',
+        declaredRef: 'main',
+        effectiveRef: 'main',
+        commit: 'a'.repeat(40),
+        objectFormat: 'sha1',
+        treeDigest: 'b'.repeat(64),
+        resolutionGeneration: 1,
+        scope: 'farm',
+        dependencies: [],
+      },
+    ],
+  };
+  const lock = { ...content, digest: sourceLockDigest(content) };
+  const materialization: SourceMaterialization = {
+    lock,
+    roots: { pack: root },
+    receiptPath: `/receipts/${lock.digest}.json`,
+    receipt: {
+      schemaVersion: 1,
+      id: 'receipt',
+      nodeId: 'gateway',
+      lockDigest: lock.digest,
+      verifiedAt: content.resolvedAt,
+      sources: [],
+    },
+  };
+  return { project: 'bound', pack: lock.packBindings.bound, materialization };
+}
+
+test('source-bound readiness grades the observed current source and starts no source work', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'fs-gw-bound-'));
+  const previous = process.env.FARMSLOT_PROJECTS_DIR;
+  process.env.FARMSLOT_PROJECTS_DIR = path.join(root, 'projects');
+  t.after(() => {
+    if (previous === undefined) delete process.env.FARMSLOT_PROJECTS_DIR;
+    else process.env.FARMSLOT_PROJECTS_DIR = previous;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const projectJson = path.join(root, 'bound', 'project.json');
+  mkdirSync(path.dirname(projectJson), { recursive: true });
+  const config = JSON.stringify({ name: 'bound', requires: { tools: [{ command: 'git' }] } });
+  writeFileSync(projectJson, config);
   let sourceReads = 0;
-  // Declared after the legacy test: configured sources stay set for the rest of this file.
+  let sourceFails = false;
+  // Declared after the legacy tests: configured sources stay set for the rest of this file.
   configureProjectSources(
     async () => {
       sourceReads++;
-      throw new Error('readiness must not lock or materialize sources');
+      if (sourceFails) throw new Error('source transition failed');
+      return boundSources(realpathSync(root));
     },
     () => ['bound'],
   );
-  const section = await readinessSection();
+  const rows = async () =>
+    (await readinessSection()).checks.map((check) => [check.label, check.ok, check.detail]);
+
+  // Never loaded: reported, not dropped.
+  assert.match(String((await rows())[0][2]), /no loaded config for bound's current source/);
   assert.equal(sourceReads, 0);
-  assert.deepEqual(
-    section.checks.map((check) => [check.label, check.ok]),
-    [['bound: requires requires', false]],
-  );
-  assert.match(section.checks[0].detail, /has not loaded bound's source yet/);
+
+  await loadProjectConfigs();
+  const reads = sourceReads;
+  assert.deepEqual((await rows()).map((row) => row.slice(0, 2)), [['bound: tool git', true]]);
+  assert.equal(sourceReads, reads, 'readiness reused the observation');
+
+  // The observed root lost project.json: red, never readiness:none.
+  rmSync(projectJson);
+  assert.match(String((await rows())[0][2]), /no longer has project\.json/);
+
+  // A failed load of the current source drops the older observation.
+  writeFileSync(projectJson, config);
+  sourceFails = true;
+  await loadProjectConfigs();
+  assert.match(String((await rows())[0][2]), /no loaded config for bound's current source/);
 });

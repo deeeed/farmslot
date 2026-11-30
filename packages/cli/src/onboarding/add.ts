@@ -474,6 +474,67 @@ export function repairRegisteredProjectLinks(
   return repaired;
 }
 
+const PRESERVED_STAGE = '-preserved';
+
+/**
+ * Why writing `rel` under `root` would leave `root`: a component that is a link, or a parent that
+ * is not a directory. Undefined when the write stays inside.
+ */
+function pathCollision(root: string, rel: string): string | undefined {
+  const parts = rel.split(sep);
+  for (let i = 1; i <= parts.length; i++) {
+    const sub = parts.slice(0, i).join(sep);
+    const stat = lstatIfPresent(join(root, sub));
+    if (!stat) return undefined;
+    if (stat.isSymbolicLink()) return `a link at ${sub}`;
+    if (i < parts.length && !stat.isDirectory()) return `a file at ${sub}`;
+    if (i === parts.length && !stat.isFile()) return `a directory at ${sub}`;
+  }
+  return undefined;
+}
+
+/** Copy every file of each `*-preserved` stage into `dest`, oldest first; returns the stages. */
+function replayInterruptedStages(
+  backups: string,
+  dest: string,
+  name: string,
+  progress: AddProgress,
+): string[] {
+  const stages = existsSync(backups)
+    ? readdirSync(backups)
+        .filter((entry) => entry.endsWith(PRESERVED_STAGE))
+        .sort()
+        .map((entry) => join(backups, entry))
+    : [];
+  for (const stage of stages) {
+    const files: string[] = [];
+    const walk = (rel: string): void => {
+      for (const entry of readdirSync(join(stage, rel))) {
+        const childRel = rel ? join(rel, entry) : entry;
+        if (lstatSync(join(stage, childRel)).isDirectory()) walk(childRel);
+        else files.push(childRel);
+      }
+    };
+    walk('');
+    for (const rel of files) {
+      const collision = pathCollision(dest, rel);
+      if (collision) {
+        throw new AddError(
+          `an interrupted sync left operator files of projects/${name} in ${stage}, but projects/${name} now has ${collision}; copy them back by hand, remove ${stage}, then re-add`,
+        );
+      }
+      const target = join(dest, rel);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, readFileSync(join(stage, rel)));
+      chmodSync(target, statSync(join(stage, rel)).mode & 0o7777);
+    }
+    progress.info(
+      `restored ${files.length} operator file(s) in projects/${name} from an interrupted sync (${stage})`,
+    );
+  }
+  return stages;
+}
+
 export function registerProject(
   proj: PackProject,
   packDir: string,
@@ -484,6 +545,10 @@ export function registerProject(
 ): RegisteredProject {
   const { name, src, dest } = projectPaths(proj, packDir, ws);
   assertProjectOwnership(name, packName, state, dest);
+  const backups = join(ws.farmslotDir, PACK_SYNC_BACKUPS, name);
+  // A sync interrupted after deleting the tree left the installed copy at pack defaults and the
+  // operator's files only in its stage: put them back before anything below reads the tree.
+  const interrupted = replayInterruptedStages(backups, dest, name, progress);
   // Snapshot operator-added files (filled fixture secrets etc.) — the pack
   // ships only .sample templates, so the real files exist only here and would
   // be lost by the full-replace. Capture content + mode (secrets are 0600).
@@ -492,6 +557,15 @@ export function registerProject(
     content: readFileSync(join(dest, rel)),
     mode: statSync(join(dest, rel)).mode,
   }));
+  // Restoring writes through the new pack copy: a link there would send the bytes elsewhere.
+  for (const { rel } of preserved) {
+    const collision = pathCollision(src, rel);
+    if (collision) {
+      throw new AddError(
+        `pack ${packName} now ships ${collision} where projects/${name} keeps the operator file ${rel}; move that file aside, then re-add`,
+      );
+    }
+  }
   // Full replace: packs own their project dirs — files deleted from the pack
   // must disappear here too, not survive as stale hooks/fixtures. Farm-owned
   // dirs are not pack content: the run task root holds every run's retained
@@ -504,12 +578,13 @@ export function registerProject(
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   // The preserved files are deleted with the rest of the tree below. Keep a copy on disk until
   // they are restored, so an interrupted sync leaves the operator's bytes in the backups.
-  const staging = join(ws.farmslotDir, PACK_SYNC_BACKUPS, name, `${stamp}-preserved`);
+  const staging = join(backups, `${stamp}${PRESERVED_STAGE}`);
   if (keepFarmDirs) {
     for (const file of preserved) {
       const to = join(staging, file.rel);
       mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
       writeFileSync(to, file.content, { mode: 0o600 });
+      chmodSync(to, file.mode & 0o7777);
     }
     // Anything else the replace would overwrite or delete (a local edit, or a file the pack does
     // not ship) is copied aside first, so a pack sync never loses it outright.
@@ -566,7 +641,7 @@ export function registerProject(
     writeFileSync(target, file.content);
     chmodSync(target, file.mode);
   }
-  rmSync(staging, { recursive: true, force: true });
+  for (const stage of [staging, ...interrupted]) rmSync(stage, { recursive: true, force: true });
   if (preserved.length > 0) {
     progress.info(`preserved ${preserved.length} operator file(s) in projects/${name}`);
   }
