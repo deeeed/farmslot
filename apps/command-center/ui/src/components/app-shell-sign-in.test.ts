@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { readSignInSecret } from '@farmslot/protocol';
 
-import { showSignInUsername, visibleSignInError } from './app-shell-sign-in.js';
+import { nextSignInSecret, showSignInUsername, visibleSignInError } from './app-shell-sign-in.js';
 
 const missing = { code: 'AUTH_FAILED', message: 'Gateway authentication failed: token_missing.' };
 
@@ -89,4 +89,24 @@ test('cdp login helper targets the unified .auth-secret input without clicking r
   assert.match(shellSource, /class="auth-username"/);
   assert.match(shellSource, /class="auth-input auth-secret"/);
   assert.match(shellSource, /presentedCredential:\s*gateway\.presentedSignInProof/);
+  assert.match(shellSource, /this\.authSecret\s*=\s*nextSignInSecret\(/);
+});
+
+test('sign-in field: clears the typed password when authentication succeeds while keeping it for retries', () => {
+  const password = 'correct horse battery staple';
+  // Entering connected clears the in-memory password so it never lingers or reappears later.
+  assert.equal(nextSignInSecret(password, 'connecting', 'connected', undefined), '');
+  assert.equal(nextSignInSecret(password, 'auth_required', 'connected', undefined), '');
+  // Failed attempts and username retries preserve the typed secret.
+  assert.equal(nextSignInSecret(password, 'connecting', 'auth_required', 'AUTH_FAILED'), password);
+  assert.equal(
+    nextSignInSecret(password, 'connecting', 'auth_required', 'PRINCIPAL_REQUIRED'),
+    password,
+  );
+  assert.equal(
+    nextSignInSecret(password, 'auth_required', 'auth_required', 'AUTH_SESSION_ENDED'),
+    password,
+  );
+  // Session-ended transitions clear any stale input.
+  assert.equal(nextSignInSecret(password, 'connected', 'auth_required', 'AUTH_SESSION_ENDED'), '');
 });

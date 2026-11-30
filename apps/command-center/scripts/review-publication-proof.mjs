@@ -20,6 +20,7 @@ const env = {
   FARMSLOT_CDP_PORT: process.env.FARMSLOT_CDP_PORT ?? '19223',
   FARMSLOT_HOME: path.join(fixture.root, 'client'),
   FARMSLOT_GATEWAY_PROFILE: 'publication-proof',
+  FARMSLOT_UI_URL: `http://127.0.0.1:${fixture.uiPort}`,
 };
 const cdp = async (...args) => {
   const result = await execute(

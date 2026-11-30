@@ -728,22 +728,28 @@ async function ensureLocalNodeSecret(
   );
   if (nodes.length > 1)
     throw new Error('Consolidate node principals for this machine before starting its local node');
-  const node =
-    nodes[0] ??
-    writer.createPrincipal({ type: 'node', displayName: `node-${machine}`, machine }, []);
-  const others = store.credentials.filter(
-    (record) => record.principalId === node.id && record.revokedAt === null,
-  );
-  if (others.length > 0)
-    throw new Error(
-      `Node '${node.id}' already has an active credential that this setup did not issue. Install it as ${secretPath}, or revoke it with \`farmslot credential revoke <id> --offline\`, then rerun.`,
+  const existingNode = nodes[0];
+  if (existingNode) {
+    const others = store.credentials.filter(
+      (record) => record.principalId === existingNode.id && record.revokedAt === null,
     );
+    if (others.length > 0)
+      throw new Error(
+        `Node '${existingNode.id}' already has an active credential that this setup did not issue. Install it as ${secretPath}, or revoke it with \`farmslot credential revoke <id> --offline\`, then rerun.`,
+      );
+  }
   // Journal the planned node credential ID BEFORE committing issuance so a crash between
-  // issueCredential and writing node.secret never treats setup's own credential as foreign.
+  // issuance and writing node.secret never treats setup's own credential as foreign.
   const credentialId = reserveCredentialId(store);
   marker.issued.push({ id: credentialId, kind: 'node' });
   writeSetupMarker(marker);
-  const issued = writer.issueCredential(node.id, machine, 'issued', undefined, { credentialId });
+  const issued = writer.issueExclusiveLocalNodeCredential(machine, {
+    credentialId,
+    displayName: machine,
+    ...(existingNode
+      ? { expectedPrincipal: { id: existingNode.id, generation: existingNode.generation ?? 0 } }
+      : {}),
+  });
   const staging = `${secretPath}.${process.pid}.tmp`;
   try {
     writeFileSync(staging, `${issued.secret}\n`, { flag: 'wx', mode: 0o600 });

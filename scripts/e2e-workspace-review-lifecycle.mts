@@ -678,6 +678,7 @@ async function openReviewUi(route: string) {
           ...process.env,
           FARMSLOT_HOME: path.join(fixture, 'home'),
           FARMSLOT_GATEWAY_PROFILE: 'proof',
+          FARMSLOT_UI_URL: `http://127.0.0.1:${uiPort}`,
         },
         timeout: 30000,
       },

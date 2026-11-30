@@ -207,6 +207,111 @@ export class CredentialStoreWriter {
     );
   }
 
+  /**
+   * Atomically revalidates the local machine's node principal under the store write lock and
+   * issues its sole active credential. Refuses when multiple node principals exist for the
+   * machine, when the selected node's generation or machine binding changed, or when another
+   * active credential already exists on that node principal.
+   */
+  issueExclusiveLocalNodeCredential(
+    machine: string,
+    options: {
+      credentialId?: string;
+      displayName?: string;
+      expectedPrincipal?: { id: string; generation: number };
+    } = {},
+  ): CredentialIssue {
+    const rawSecret = generateCredentialSecret();
+    return this.mutate((store) => {
+      const matchingNodes = store.principals.filter(
+        (entry) => entry.subject.type === 'node' && entry.subject.machine === machine,
+      );
+      if (matchingNodes.length > 1) {
+        throw new CredentialStoreRefusalError(
+          'Consolidate node principals for this machine before starting its local node',
+        );
+      }
+      let principal: Principal;
+      let nextPrincipals = store.principals;
+      if (options.expectedPrincipal) {
+        principal = requiredPrincipal(store, options.expectedPrincipal.id);
+        if (principal.subject.type !== 'node' || principal.subject.machine !== machine) {
+          throw new CredentialStoreRefusalError(
+            `Principal '${principal.id}' is not a node principal for machine '${machine}'`,
+          );
+        }
+        if ((principal.generation ?? 0) !== options.expectedPrincipal.generation) {
+          throw new CredentialStoreRefusalError('Credential grant belongs to a previous identity');
+        }
+        if (matchingNodes.length !== 1 || matchingNodes[0].id !== principal.id) {
+          throw new CredentialStoreRefusalError(
+            'Consolidate node principals for this machine before starting its local node',
+          );
+        }
+      } else if (matchingNodes.length === 1) {
+        principal = matchingNodes[0];
+      } else {
+        const displayName = `node-${machine}`;
+        principal = {
+          id: uniquePrincipalId(store, displayName),
+          subject: { type: 'node', displayName, machine },
+          roles: [],
+        };
+        nextPrincipals = [...store.principals, principal];
+      }
+      if (principal.roles.length > 0) {
+        throw new CredentialStoreRefusalError(
+          `Node principal '${principal.id}' cannot hold role bindings`,
+        );
+      }
+      const activeCredentials = store.credentials.filter(
+        (record) => record.principalId === principal.id && record.revokedAt === null,
+      );
+      if (activeCredentials.length > 0) {
+        throw new CredentialStoreRefusalError(
+          `Node '${principal.id}' already has an active credential`,
+        );
+      }
+      const now = new Date().toISOString();
+      const activationLatched = store.activatedAt === null;
+      const issued = buildCredential(
+        store,
+        principal.id,
+        options.displayName ?? machine,
+        'issued',
+        rawSecret,
+        now,
+        options.credentialId,
+      );
+      let next: CredentialStore = {
+        ...store,
+        activatedAt: store.activatedAt ?? now,
+        principals: nextPrincipals,
+        credentials: [...store.credentials, issued.record],
+      };
+      let adminGrant: IssuedCredential | undefined;
+      if (!this.offline && activationLatched && activeAdminCredentialCount(next) === 0) {
+        const owner = buildOwnerPrincipal(next);
+        const ownerSecret = generateCredentialSecret();
+        adminGrant = buildCredential(next, owner.id, 'owner', 'issued', ownerSecret, now);
+        next = {
+          ...next,
+          principals: [...next.principals, owner],
+          credentials: [...next.credentials, adminGrant.record],
+        };
+      }
+      return {
+        next,
+        result: {
+          record: issued.record,
+          secret: issued.secret,
+          ...(adminGrant ? { adminGrant } : {}),
+          activationLatched,
+        },
+      };
+    });
+  }
+
   provisionPairedServicePrincipal(
     displayName: string,
     roles: RoleBinding[],

@@ -474,10 +474,12 @@ test('setup journals planned CLI and node credential IDs in auth-setup.json befo
   });
   process.env.FARMSLOT_HOME = home;
   const originalIssue = CredentialStoreWriter.prototype.issueCredential;
+  const originalIssueNode = CredentialStoreWriter.prototype.issueExclusiveLocalNodeCredential;
   const markerSeenBeforeCommit: Array<{ kind: 'cli' | 'node'; id: string; present: boolean }> = [];
   let crashNodeOnce = true;
   t.after(() => {
     CredentialStoreWriter.prototype.issueCredential = originalIssue;
+    CredentialStoreWriter.prototype.issueExclusiveLocalNodeCredential = originalIssueNode;
   });
   CredentialStoreWriter.prototype.issueCredential = function (
     principalId,
@@ -496,7 +498,7 @@ test('setup journals planned CLI and node credential IDs in auth-setup.json befo
         plannedId && marker?.issued.some((entry) => entry.id === plannedId && entry.kind === kind),
       ),
     });
-    const issued = originalIssue.call(
+    return originalIssue.call(
       this,
       principalId,
       displayName,
@@ -504,7 +506,20 @@ test('setup journals planned CLI and node credential IDs in auth-setup.json befo
       expectedPrincipalGeneration,
       options,
     );
-    if (kind === 'node' && crashNodeOnce) {
+  };
+  CredentialStoreWriter.prototype.issueExclusiveLocalNodeCredential = function (machine, options) {
+    const marker = readSetupMarker();
+    const plannedId = options?.credentialId;
+    markerSeenBeforeCommit.push({
+      kind: 'node',
+      id: plannedId ?? '',
+      present: Boolean(
+        plannedId &&
+        marker?.issued.some((entry) => entry.id === plannedId && entry.kind === 'node'),
+      ),
+    });
+    const issued = originalIssueNode.call(this, machine, options);
+    if (crashNodeOnce) {
       crashNodeOnce = false;
       throw new Error('simulated crash immediately after node credential issuance');
     }

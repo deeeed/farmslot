@@ -32,3 +32,24 @@ export function showSignInUsername(
     requested || methods?.passwordRequiresUsername === true || errorCode === 'PRINCIPAL_REQUIRED'
   );
 }
+
+/**
+ * Clears the in-memory sign-in input once authentication succeeds or a device session ends,
+ * while preserving the typed secret across failed sign-in attempts and username retries.
+ */
+export function nextSignInSecret(
+  currentSecret: string,
+  previousConnection: string,
+  nextConnection: string,
+  authErrorCode: string | undefined,
+): string {
+  if (nextConnection === 'connected' && previousConnection !== 'connected') return '';
+  if (
+    nextConnection === 'auth_required' &&
+    previousConnection !== 'auth_required' &&
+    authErrorCode === 'AUTH_SESSION_ENDED'
+  ) {
+    return '';
+  }
+  return currentSecret;
+}

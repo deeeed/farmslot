@@ -65,7 +65,9 @@ const runIds = new Set(slotRun.values());
 const IGNORED = [fixture.secret, 'b/.env', '"path":".env"'];
 
 const cdp = async (args, env = process.env) => {
-  const effectiveEnv = DESKTOP_ORIGIN ? { ...env, FARMSLOT_DESKTOP_ORIGIN: DESKTOP_ORIGIN } : env;
+  const effectiveEnv = DESKTOP_ORIGIN
+    ? { ...env, FARMSLOT_DESKTOP_ORIGIN: DESKTOP_ORIGIN }
+    : { ...env, FARMSLOT_UI_URL: env.FARMSLOT_UI_URL ?? new URL(UI).origin };
   return JSON.parse(
     (
       await execute(

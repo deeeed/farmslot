@@ -292,6 +292,7 @@ export function createPrPlan({
         '--test',
         'apps/command-center/scripts/agentic/run-recipe.test.mjs',
         'apps/command-center/scripts/agentic/recording-target.test.mjs',
+        'apps/command-center/scripts/cdp.test.mjs',
       ]),
     );
   }

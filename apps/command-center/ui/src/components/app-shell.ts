@@ -151,7 +151,7 @@ import {
   type PairingAuthorityKind,
   type PairingAuthorityRole,
 } from './app-shell-pairing-model.js';
-import { showSignInUsername, visibleSignInError } from './app-shell-sign-in.js';
+import { nextSignInSecret, showSignInUsername, visibleSignInError } from './app-shell-sign-in.js';
 import { renderAppShellAuthStyles, renderAppShellStyles } from './app-shell-styles.js';
 
 type Route =
@@ -1040,17 +1040,19 @@ export class FarmApp extends LitElement {
     }
     this.summary = s.fleet?.summary ?? null;
     this.fleetSlots = s.fleet?.slots ?? [];
+    this.authSecret = nextSignInSecret(
+      this.authSecret,
+      this.connection,
+      s.connection,
+      gateway.authError?.code,
+    );
     // The Setup page exists to establish a connection — once one is live,
     // showing it again only confuses; move the operator to the fleet.
     if (s.connection === 'connected' && this.connection !== 'connected') {
+      this.authSaveError = '';
+      this.authAttempted = false;
       if (this.route === 'onboarding') this.navigate('fleet');
     }
-    if (
-      s.connection === 'auth_required' &&
-      this.connection !== 'auth_required' &&
-      gateway.authError?.code === 'AUTH_SESSION_ENDED'
-    )
-      this.authSecret = '';
     this.connection = s.connection;
     this.hydrated = isFullyHydrated(s.hydrated);
     this.githubQuota = s.githubQuota;

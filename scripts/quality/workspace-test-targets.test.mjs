@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { assertWorkspaceTestScripts, selectWorkspaceTests } from './workspace-test-targets.mjs';
+import {
+  assertWorkspaceTestScripts,
+  selectWorkspaceTests,
+  workspaceSuiteFiles,
+} from './workspace-test-targets.mjs';
 
 const workspace = (name, dir, dependencies = [], quality = 'yarn test') => ({
   name,
@@ -103,4 +107,9 @@ test('nested UI workspace changes and app dependency changes select the parent q
     new Set([...jobs, 'command-center']),
   );
   assert.ok(result.targets.includes('command_center'));
+});
+
+test('command-center script suites include cdp.test.mjs in the default suite inventory', () => {
+  const files = workspaceSuiteFiles([], process.cwd());
+  assert.ok(files.has('apps/command-center/scripts/cdp.test.mjs'));
 });

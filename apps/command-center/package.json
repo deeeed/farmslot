@@ -33,11 +33,12 @@
     "lint": "cd ../.. && node scripts/quality/check-eslint-ratchet.mjs --strict-stale",
     "lint:fix": "cd ../.. && node scripts/quality/check-eslint-ratchet.mjs --fix --strict-stale",
     "lint:type-escapes": "node scripts/check-type-escape-ratchet.mjs --strict-stale",
-    "quality": "yarn format:check && yarn lint && yarn lint:type-escapes && yarn test:protocol && yarn test:recipe-runner && yarn test:gateway-root && yarn test:ui && yarn typecheck",
+    "quality": "yarn format:check && yarn lint && yarn lint:type-escapes && yarn test:protocol && yarn test:recipe-runner && yarn test:gateway-root && yarn test:ui && yarn test:scripts && yarn typecheck",
     "hooks:install": "node scripts/install-git-hooks.mjs",
     "precommit:quality": "cd ../.. && node scripts/quality/precommit-quality.mjs",
     "prepush:quality": "cd ../.. && node scripts/quality/prepush-quality.mjs",
     "test:recipe-operational-gates": "node scripts/test-recipe-operational-gates.mjs",
+    "test:scripts": "node --test scripts/cdp.test.mjs scripts/agentic/run-recipe.test.mjs scripts/agentic/recording-target.test.mjs",
     "test:ui": "node ../../scripts/quality/run-tsx-tests.mjs --cwd . --tsconfig ui/tsconfig.json ui/src"
   },
   "devDependencies": {
