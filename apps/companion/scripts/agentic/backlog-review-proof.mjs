@@ -66,14 +66,18 @@ export function extractSimulatorUdidFromUri(uri) {
 
 export function sanitizeDiagnosticText(text) {
   if (typeof text !== 'string') return '';
-  return text
-    .replace(/\b(?:wss?|https?):\/\/[^\s"`<>]+/giu, (raw) => {
-      const origin = normalizeGatewayOriginCompat(raw.replace(/['"`.,;:!?)]+$/u, ''));
-      return origin && origin !== '<invalid-url>' ? origin : '<redacted-url>';
-    })
-    .replace(/\s+/gu, ' ')
-    .trim()
-    .slice(0, 300);
+  const collapsed = text.replace(/\s+/gu, ' ').trim();
+  if (!collapsed) return '';
+  if (/\b(?:wss?|https?):\/\//iu.test(collapsed)) {
+    const match = collapsed.match(/\b(?:wss?|https?):\/\/[^\s<>]+/iu);
+    const origin = match
+      ? normalizeGatewayOriginCompat(match[0].replace(/['"`.,;:!?)]+$/u, ''))
+      : null;
+    return origin && origin !== '<invalid-url>'
+      ? `CDP diagnostic referencing ${origin} (raw output redacted)`
+      : 'CDP diagnostic containing URL (raw output redacted)';
+  }
+  return collapsed.slice(0, 300);
 }
 
 export function assertExpectedGatewayUrlField(actualUrl, expectedUrl) {
@@ -197,7 +201,7 @@ export function isRecoverableCdpError(error) {
   if (error.status === 2) return true;
   if (error.code === 'ETIMEDOUT' || error.killed === true) return true;
   const details = `${error.stderr ?? ''}\n${error.message ?? ''}`;
-  return /No React Native CDP target|Metro CDP closed|Metro CDP list failed|Metro CDP .* timed out|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|Execution context was destroyed|Property '__r' doesn't exist|__r is not defined|Cannot read propert/iu.test(
+  return /No React Native CDP target|Metro CDP closed|Metro CDP list failed: HTTP (?:429|5\d\d)\b|Metro CDP .* timed out|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|Execution context was destroyed|Property '__r' doesn't exist|__r is not defined|Cannot read propert/iu.test(
     details,
   );
 }
@@ -242,7 +246,13 @@ export function assertWrongUrlRefusalSnapshot(screen, { expectedWrongUrl, token 
 
 export function isFreshConnectedSnapshot(
   snapshot,
-  { expectedOrigin, priorProfileId, priorProfileIds, priorConnectionGeneration },
+  {
+    expectedOrigin,
+    priorProfileId,
+    priorProfileIds,
+    priorConnectionGeneration,
+    expectedSimulatorUdid,
+  },
 ) {
   if (!snapshot || typeof snapshot !== 'object') return false;
   const knownPriorIds = Array.isArray(priorProfileIds) ? priorProfileIds : [];
@@ -256,6 +266,10 @@ export function isFreshConnectedSnapshot(
     Number.isSafeInteger(snapshot.connectionGeneration) &&
     Number.isSafeInteger(priorConnectionGeneration) &&
     snapshot.connectionGeneration > priorConnectionGeneration;
+  const simulatorMatches =
+    !expectedSimulatorUdid ||
+    (typeof snapshot.simulatorUdid === 'string' &&
+      snapshot.simulatorUdid.toUpperCase() === expectedSimulatorUdid.toUpperCase());
   return (
     snapshot.status === 'connected' &&
     snapshot.connectionState === 'connected' &&
@@ -263,6 +277,7 @@ export function isFreshConnectedSnapshot(
     snapshot.clientGatewayOrigin === expectedOrigin &&
     profileCreated &&
     generationAdvanced &&
+    simulatorMatches &&
     snapshot.fixtureItemFound === true
   );
 }
@@ -485,7 +500,9 @@ async function runPhase(phase) {
     // form, a still-mounted create sheet sharing test ids) cannot receive the next step's input.
     // The recipe waits for the tab bar before deep-linking. Relaunching reuses the installed dev client.
     if (phase === 'relaunch-connect') {
-      fs.rmSync(path.join(proofDir, 'connect-baseline.json'), { force: true });
+      const attemptDir =
+        process.env.RECIPE_ARTIFACTS_DIR ?? process.env.FARMSLOT_RECIPE_ARTIFACTS_DIR ?? proofDir;
+      fs.rmSync(path.join(attemptDir, 'connect-baseline.json'), { force: true });
     }
     assert(process.env.IOS_SIMULATOR, 'Set IOS_SIMULATOR to the leased simulator');
     const bundleId = process.env.BUNDLE_ID ?? 'net.siteed.farmslot.development';
@@ -774,7 +791,9 @@ async function runPhase(phase) {
       ? baselineSnapshot.priorProfileIds.filter((id) => typeof id === 'string')
       : [];
     const priorConnectionGeneration = baselineSnapshot.connectionGeneration;
-    writeJson(path.join(proofDir, 'connect-baseline.json'), {
+    const attemptDir =
+      process.env.RECIPE_ARTIFACTS_DIR ?? process.env.FARMSLOT_RECIPE_ARTIFACTS_DIR ?? proofDir;
+    writeJson(path.join(attemptDir, 'connect-baseline.json'), {
       initialized: true,
       priorProfileId,
       priorProfileIds,
@@ -816,7 +835,9 @@ async function runPhase(phase) {
     );
   } else if (phase === 'verify-connected') {
     const state = readState();
-    const baselinePath = path.join(proofDir, 'connect-baseline.json');
+    const attemptDir =
+      process.env.RECIPE_ARTIFACTS_DIR ?? process.env.FARMSLOT_RECIPE_ARTIFACTS_DIR ?? proofDir;
+    const baselinePath = path.join(attemptDir, 'connect-baseline.json');
     assert(
       fs.existsSync(baselinePath),
       `Missing ${baselinePath}; fill-token must capture a fresh connection baseline before verify-connected.`,
@@ -844,12 +865,38 @@ async function runPhase(phase) {
       Array.isArray(baseline.priorProfileIds),
       'Connection baseline is missing priorProfileIds; refusing verification without prior profile list.',
     );
+    const leasedSimulatorUdid =
+      process.env.IOS_SIMULATOR &&
+      /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/iu.test(
+        process.env.IOS_SIMULATOR,
+      )
+        ? process.env.IOS_SIMULATOR.toUpperCase()
+        : null;
+    if (leasedSimulatorUdid) {
+      assert.equal(
+        typeof baseline.expectedSimulatorUdid === 'string'
+          ? baseline.expectedSimulatorUdid.toUpperCase()
+          : null,
+        leasedSimulatorUdid,
+        'Connection baseline simulator UDID does not match leased IOS_SIMULATOR; refusing cross-simulator verification.',
+      );
+    }
+    const expectedSimulatorUdid =
+      leasedSimulatorUdid ??
+      (typeof baseline.expectedSimulatorUdid === 'string'
+        ? baseline.expectedSimulatorUdid.toUpperCase()
+        : null);
     const expectedOrigin = normalizeGatewayOriginCompat(`ws://127.0.0.1:${state.port}`);
     const cdpEval = path.join(root, 'apps/companion/scripts/agentic/cdp-eval.mjs');
     const expr = [
       'const modules = Array.from(__r.getModules().values());',
       "const store = modules.find((m) => m.verboseName?.endsWith('/store/connection.ts'))?.publicModule?.exports?.useConnectionStore;",
       "const asyncStorage = modules.find((m) => m.verboseName?.includes('@react-native-async-storage/async-storage'))?.publicModule?.exports?.default;",
+      "const fsLegacy = modules.find((m) => m.verboseName?.includes('expo-file-system/build/legacy'))?.publicModule?.exports;",
+      'const expoFs = globalThis.expo?.modules?.FileSystem ?? globalThis.expo?.modules?.ExponentFileSystem;',
+      'const containerUri = expoFs?.documentDirectory ?? expoFs?.cacheDirectory ?? fsLegacy?.documentDirectory ?? fsLegacy?.cacheDirectory ?? null;',
+      'const udidMatch = typeof containerUri === "string" ? containerUri.match(/\\/CoreSimulator\\/Devices\\/([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})\\//i) : null;',
+      'const simulatorUdid = udidMatch ? udidMatch[1].toUpperCase() : null;',
       'const s = store?.getState();',
       'const client = s?.client ?? null;',
       `const sanitizeOrigin = ${normalizeGatewayOriginCompat.toString()};`,
@@ -866,9 +913,12 @@ async function runPhase(phase) {
       `const priorProfileId = ${JSON.stringify(baseline.priorProfileId)};`,
       `const priorProfileIds = ${JSON.stringify(baseline.priorProfileIds)};`,
       `const priorGeneration = ${JSON.stringify(baseline.priorConnectionGeneration)};`,
+      `const expectedSimUdid = ${JSON.stringify(expectedSimulatorUdid)};`,
       `const expectedSeededId = ${JSON.stringify(seededId)};`,
       'const inStoreProfiles = Array.isArray(s?.profiles) && s.profiles.some((p) => p?.id === activeProfileId);',
+      'const simulatorMatches = !expectedSimUdid || simulatorUdid === expectedSimUdid;',
       'if (',
+      '  simulatorMatches &&',
       "  status === 'connected' &&",
       "  connectionState === 'connected' &&",
       '  gatewayOrigin === expectedOrigin &&',
@@ -897,7 +947,7 @@ async function runPhase(phase) {
       '    rpcError = String(err?.message ?? err);',
       '  }',
       '}',
-      'return { status, connectionState, connectionGeneration, gatewayOrigin, clientGatewayOrigin, activeProfileId, profilePersisted, fixtureItemFound, rpcError };',
+      'return { status, connectionState, connectionGeneration, gatewayOrigin, clientGatewayOrigin, activeProfileId, simulatorUdid, profilePersisted, fixtureItemFound, rpcError };',
     ].join('\n');
     const deadline = Date.now() + 30_000;
     let lastSnapshot = null;
@@ -923,6 +973,7 @@ async function runPhase(phase) {
           clientGatewayOrigin: normalizeGatewayOriginCompat(parsed?.clientGatewayOrigin ?? null),
           activeProfileId:
             typeof parsed?.activeProfileId === 'string' ? parsed.activeProfileId : null,
+          simulatorUdid: typeof parsed?.simulatorUdid === 'string' ? parsed.simulatorUdid : null,
           profilePersisted: parsed?.profilePersisted === true,
           fixtureItemFound: parsed?.fixtureItemFound === true,
           ...(parsed?.rpcError
@@ -935,6 +986,7 @@ async function runPhase(phase) {
             priorProfileId: baseline.priorProfileId,
             priorProfileIds: baseline.priorProfileIds,
             priorConnectionGeneration: baseline.priorConnectionGeneration,
+            expectedSimulatorUdid,
           })
         ) {
           connectedSnapshot = lastSnapshot;

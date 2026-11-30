@@ -175,13 +175,13 @@ test('sanitizeDiagnosticText redacts credentialed URLs including IPv6 and parent
   assert.match(sanitized, /wss:\/\/gateway\.example\.com:7801/);
 
   const ipv6AndParens = sanitizeDiagnosticText(
-    "Handshake failed ('ws://o'reilly:p'ass(1)@[::1]:18791/ws?token=fs_secret_999&mode=test').",
+    'Handshake failed ("ws://o\'reilly:p"ass(1)@[::1]:18791/ws?token=fs_secret_999&mode=test").',
   );
   assert(!ipv6AndParens.includes("o'reilly"));
-  assert(!ipv6AndParens.includes("p'ass(1)"));
+  assert(!ipv6AndParens.includes('ass(1)'));
   assert(!ipv6AndParens.includes('fs_secret_999'));
   assert(!ipv6AndParens.includes('mode=test'));
-  assert.match(ipv6AndParens, /ws:\/\/\[::1\]:18791/);
+  assert.match(ipv6AndParens, /raw output redacted/);
 });
 
 test('selectLeasedCdpTarget binds to leased simulator and rejects ambiguous devices', () => {
@@ -292,6 +292,10 @@ test('isRecoverableCdpError retries only known transient CDP errors and surfaces
     true,
   );
   assert.equal(isRecoverableCdpError(new Error('Metro CDP closed (1006): ')), true);
+  assert.equal(isRecoverableCdpError(new Error('Metro CDP list failed: HTTP 404')), false);
+  assert.equal(isRecoverableCdpError(new Error('Metro CDP list failed: HTTP 401')), false);
+  assert.equal(isRecoverableCdpError(new Error('Metro CDP list failed: HTTP 503')), true);
+  assert.equal(isRecoverableCdpError(new Error('Metro CDP list failed: HTTP 429')), true);
   assert.equal(
     isRecoverableCdpError(Object.assign(new Error('Metro unreachable'), { cdpTransient: true })),
     true,
