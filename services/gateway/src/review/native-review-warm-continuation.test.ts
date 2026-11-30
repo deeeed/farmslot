@@ -51,6 +51,7 @@ let stoppedEmptyReviewer = false;
 let refuseRecovery = false;
 let refuseStop = false;
 let preflightReads: number | undefined;
+let deltaSnapshotError: Error | undefined;
 let artifactContract = false;
 const resumed: string[] = [];
 let expectedFixCheck: Error | undefined;
@@ -339,6 +340,7 @@ mock.module('./snapshots.js', {
       range: { lastReviewedHeadSha: string; baseRef?: string },
     ) => {
       deltaCaptures.push(range.lastReviewedHeadSha);
+      if (deltaSnapshotError) throw deltaSnapshotError;
       const interdiff: ReviewInterdiffReceipt | undefined = rebaseQualification
         ? {
             version: 1,
@@ -406,7 +408,7 @@ mock.module('./templates.js', {
 });
 
 const { runNativeReviewAgent } = await import('./native-review-agent.js');
-const { executeReview }: typeof import('./orchestrator.js') = await import(
+const { executeReview, reviewSessionForReplay }: typeof import('./orchestrator.js') = await import(
   new URL('./orchestrator.js?refunded-native-review', import.meta.url).href
 );
 const { claimWarmReviewerSession, resetWarmReviewerSessionsForTest } =
@@ -430,6 +432,7 @@ async function prePublishRun(t: TestContext, ticketOrPr = 'WARM-PREPUBLISH') {
   refuseRecovery = false;
   refuseStop = false;
   preflightReads = undefined;
+  deltaSnapshotError = undefined;
   artifactContract = false;
   expectedFixCheck = undefined;
   resumed.length = 0;
@@ -1303,4 +1306,101 @@ test('WARM retained reviewer skips ambient auth preflight even when ambient logi
     callsAfterCold,
     'WARM retained continuation must not preflight ambient login',
   );
+});
+
+test('uncertain handoff requires a confirmed stop before refunding or launching cold fallback', async (t) => {
+  const { isUncertainReviewerOperation } = await import('./terminal-result.js');
+
+  // 1. When stop is NOT confirmed, keep the original lease in reconciliation without refund or cold fallback.
+  const runBlocked = await prePublishRun(t, published);
+  await review(runBlocked.id);
+  const admittedBefore = getRun(runBlocked.id)!.reviewRoundAdmissions?.length ?? 0;
+  resumeFailure = 'handoff';
+  refuseStop = true;
+  await assert.rejects(
+    reReview(runBlocked.id),
+    (error: unknown) =>
+      error instanceof AggregateError &&
+      isUncertainReviewerOperation(error) &&
+      error.errors.some(
+        (entry) =>
+          entry instanceof NativeWorkerOperationUncertainError && entry.operation === 'stop',
+      ),
+  );
+  assert.equal(
+    dispatches.length,
+    3,
+    'reconciliation runs once, then stops without launching a cold fallback',
+  );
+  assert.equal(
+    Object.values(getRun(runBlocked.id)!.reviewRoundSettlements ?? {}).filter(
+      isReviewRoundNoVerdictSettlement,
+    ).length,
+    0,
+    'unconfirmed stop must not refund the round',
+  );
+  assert.equal(getRun(runBlocked.id)!.reviewRoundAdmissions?.length, admittedBefore + 1);
+  const unstopped = reviewers(runBlocked.id).at(-1)!;
+  assert.equal(
+    unstopped.status,
+    'waiting',
+    'unstopped handoff context stays waiting for reconcile',
+  );
+  assert.equal(unstopped.nativeSession?.closedAt, undefined);
+
+  // 2. When stop IS confirmed, the failed handoff closes its binding before cold fallback runs.
+  const runConfirmed = await prePublishRun(t, published);
+  await review(runConfirmed.id);
+  resumeFailure = 'handoff';
+  refuseStop = false;
+  const fallbackResult = await reReview(runConfirmed.id);
+  assert.equal(fallbackResult.mode, 'cold');
+  const failedHandoff = reviewers(runConfirmed.id)[1]!;
+  assert.equal(failedHandoff.status, 'failed');
+  assert.ok(
+    failedHandoff.nativeSession?.closedAt,
+    'handoff attempt must have confirmed stop (closedAt) before cold fallback launches',
+  );
+});
+
+test('transient snapshot failure before claiming retained warm session preserves validated baseline for replay', async (t) => {
+  const { NodeTransportUnavailableError } = await import('../fleet/node-rpc.js');
+  const { ReviewSnapshotUnavailableError } = await import('./terminal-result.js');
+
+  const run = await prePublishRun(t, published);
+  const first = await review(run.id);
+  deltaSnapshotError = new ReviewSnapshotUnavailableError(
+    'slot-exec-error',
+    'Node disconnected during delta snapshot',
+    new NodeTransportUnavailableError('node-1', 'disconnected', 'Node disconnected'),
+  );
+  await assert.rejects(
+    executeReview(run.id, vars.slotId, {
+      reviewRunner: 'claude',
+      model: 'opus',
+      mode: 'warm',
+      reviewId: 'lineage-a',
+      publicationReview: true,
+      validationDepth: 'static-code',
+      rereview: { lastReviewedHeadSha: head, priorIssues },
+    }),
+    ReviewSnapshotUnavailableError,
+  );
+  // The validated baseline session was never claimed, so normal replay can still resolve it.
+  const replaySession = reviewSessionForReplay(getRun(run.id)!, undefined, 'lineage-a');
+  assert.equal(replaySession?.runnerSessionId, first.reviewerSessionId);
+
+  deltaSnapshotError = undefined;
+  const resumedResult = await executeReview(run.id, vars.slotId, {
+    reviewRunner: 'claude',
+    model: 'opus',
+    mode: 'warm',
+    reviewId: 'lineage-a',
+    publicationReview: true,
+    validationDepth: 'static-code',
+    rereview: { lastReviewedHeadSha: head, priorIssues },
+  });
+  assert.equal(resumedResult.mode, 'warm');
+  assert.equal(resumedResult.reviewerSessionId, first.reviewerSessionId);
+  assert.equal(resumedResult.session?.continuity, 'resumed');
 });

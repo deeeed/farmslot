@@ -2236,4 +2236,116 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
     },
   );
   assert.equal(isRecoverableReviewInfrastructureError(processOfflineError), true);
+
+  // 4. Pre-dispatch node.link.status refusal stamps details.admitted = false when the
+  // intent was never sent, whereas an already-sent intent polling status does not.
+  const statusMock = t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (method === 'node.link.status') {
+      throw new NodeLinkFailure('CAPACITY', 'Node status overloaded.');
+    }
+    return originalHandle(method, value);
+  });
+  await assert.rejects(
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'status-refusal.txt', content: 'no', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(),
+        target: { nodeId: machine, resourceId: 'workspace' },
+        root,
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'status-refusal',
+          approvalId: 'status-refusal',
+          approval: 'framework',
+        },
+        assertCurrent: () => undefined,
+      },
+    ),
+    (err: unknown) =>
+      err instanceof NodeLinkFailure && err.code === 'CAPACITY' && err.details?.admitted === false,
+  );
+
+  // An already-sent retained intent failing during node.link.status must NOT claim admitted: false.
+  const { createHash } = await import('node:crypto');
+  const sentExpiresAt = Date.now() + 60_000;
+  const sentCommandId = `nl1:${sentExpiresAt}:already-sent`;
+  const sentDir = path.join(root, 'node-link-intents', machine);
+  await mkdir(sentDir, { recursive: true });
+  const sentAuthority = {
+    requester: { principalId: 'operator', generation: 1 },
+    executor: principal,
+    grantId: 'already-sent',
+    approvalId: 'already-sent',
+    approval: 'framework' as const,
+  };
+  const sentTarget = { nodeId: machine, resourceId: 'workspace' };
+  const sentInput = { root, relPath: 'already-sent.txt', content: 'yes', expectedHash: null };
+  await writeFile(
+    path.join(sentDir, `${createHash('sha256').update(sentCommandId).digest('hex')}.json`),
+    JSON.stringify({
+      command: {
+        commandId: sentCommandId,
+        operation: 'file.write',
+        input: sentInput,
+        target: sentTarget,
+        authority: sentAuthority,
+        expiresAt: sentExpiresAt,
+      },
+      grant: {
+        target: sentTarget,
+        authority: sentAuthority,
+        expiresAt: sentExpiresAt,
+        operations: ['file.write'],
+        root,
+      },
+      sent: true,
+    }),
+  );
+  await assert.rejects(
+    invokeNodeLink(
+      { operation: 'file.write', input: sentInput },
+      {
+        commandId: sentCommandId,
+        target: sentTarget,
+        root,
+        authority: sentAuthority,
+        assertCurrent: () => undefined,
+      },
+    ),
+    (err: unknown) =>
+      err instanceof NodeLinkFailure && err.code === 'CAPACITY' && err.details?.admitted !== false,
+  );
+
+  // 5. Gateway-side pre-dispatch expiration also marks admitted: false.
+  statusMock.mock.restore();
+  const expiredCommandId = `nl1:${Date.now() - 10_000}:pre-expired`;
+  await assert.rejects(
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'pre-expired.txt', content: 'no', expectedHash: null },
+      },
+      {
+        commandId: expiredCommandId,
+        target: { nodeId: machine, resourceId: 'workspace' },
+        root,
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'pre-expired',
+          approvalId: 'pre-expired',
+          approval: 'framework',
+        },
+        assertCurrent: () => undefined,
+      },
+    ),
+    (err: unknown) =>
+      err instanceof NodeLinkFailure &&
+      err.code === 'COMMAND_EXPIRED' &&
+      err.details?.admitted === false,
+  );
 });

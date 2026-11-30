@@ -144,6 +144,8 @@ import {
 } from './snapshots.js';
 import { expandReviewTemplate } from './templates.js';
 import {
+  isRecoverableReviewInfrastructureError,
+  isReviewerCapacityError,
   isTerminalReviewArtifactError,
   isUncertainReviewerOperation,
   nativeReviewerFailure,
@@ -174,6 +176,12 @@ type NativeReviewInput = {
 /** The retained reviewer's resume never started; the attempt continues as the fallback. */
 class NativeReviewResumeFailure extends Error {
   override name = 'NativeReviewResumeFailure';
+  /**
+   * Authorized only once any created native session binding is confirmed stopped
+   * (or no native binding was created). Prevents starting a cold fallback while
+   * an uncertain warm launch/handoff lease may still be active.
+   */
+  fallbackAuthorized = false;
   constructor(
     readonly refusal: WarmReviewRefusal,
     readonly roundId: string,
@@ -226,6 +234,7 @@ async function runOwnedNativeReviewAgent(input: NativeReviewInput): Promise<Revi
   } catch (error) {
     if (
       !(error instanceof NativeReviewResumeFailure) ||
+      !error.fallbackAuthorized ||
       getRun(input.runId)?.agentContexts?.some(
         (context) =>
           context.id === error.contextId &&
@@ -330,6 +339,7 @@ async function runNativeReviewAttempt(
     ...identity,
   };
   let retained = null as ReturnType<typeof claimWarmReviewerSession>;
+  let claimedRetained = false;
   let warmRunId: string | undefined;
   let warm: NonNullable<typeof original.agentContexts>[number] | undefined;
   let fallback = resumeFailure?.refusal;
@@ -533,7 +543,10 @@ async function runNativeReviewAttempt(
         admit();
       }
       await admitReviewRound(runId, roundId);
-      if (retained) retained = claimWarmReviewerSession(scope, { consume: true });
+      if (retained) {
+        retained = claimWarmReviewerSession(scope, { consume: true });
+        claimedRetained = Boolean(retained);
+      }
       launchEffort = resolveNativeReviewLaunchEffort({
         requestedEffort: input.effort?.trim() || null,
         runner,
@@ -1281,45 +1294,26 @@ async function runNativeReviewAttempt(
             return readNativeWorkerSnapshot(runId, 'review', contextId);
           });
     primaryFailure = failure;
-    invalidateWarmReviewerSessions(runId, runner, lineage);
-    const run = getRun(runId);
-    if (
-      context &&
-      run &&
-      nativeReviewOperationIsCurrent() &&
-      !isTerminalRunStatus(run.status) &&
-      (run.engineState?.generation ?? 0) === generation
-    ) {
-      try {
-        await withNativeReviewMutation(() =>
-          markAgentContextStatus(
-            runId,
-            'review',
-            context?.nativeCommandId && isUncertainReviewerOperation(failure)
-              ? 'waiting'
-              : isTerminalReviewArtifactError(failure)
-                ? 'blocked'
-                : 'failed',
-            { id: contextId },
-          ),
-        );
-      } catch (recordError) {
-        primaryFailure = new AggregateError(
-          [failure, recordError],
-          `${String(failure)}; reviewer status recording also failed: ${String(recordError)}`,
-          { cause: failure },
-        );
-      }
+    const preserveUntouchedRetained =
+      !claimedRetained &&
+      !recovering &&
+      !context?.nativeSession &&
+      (isRecoverableReviewInfrastructureError(failure) || isReviewerCapacityError(failure));
+    if (!preserveUntouchedRetained) {
+      invalidateWarmReviewerSessions(runId, runner, lineage);
     }
+    const run = getRun(runId);
+    const currentRunActive =
+      nativeReviewOperationIsCurrent() &&
+      Boolean(run) &&
+      !isTerminalRunStatus(run!.status) &&
+      (run!.engineState?.generation ?? 0) === generation;
     let stopped = true;
     let stopConfirmed = false;
     if (
-      !isUncertainReviewerOperation(failure) &&
+      (!isUncertainReviewerOperation(failure) || failure instanceof NativeReviewResumeFailure) &&
       context?.nativeSession &&
-      nativeReviewOperationIsCurrent() &&
-      run &&
-      !isTerminalRunStatus(run.status) &&
-      (run.engineState?.generation ?? 0) === generation
+      currentRunActive
     ) {
       try {
         await withNativeReviewMutation(async () => {
@@ -1339,6 +1333,32 @@ async function runNativeReviewAttempt(
             ),
           ],
           `${failure instanceof Error ? failure.message : String(failure)}; reviewer process cleanup is unconfirmed`,
+          { cause: primaryFailure },
+        );
+      }
+    }
+    if (
+      failure instanceof NativeReviewResumeFailure &&
+      currentRunActive &&
+      (stopConfirmed || !context?.nativeSession)
+    ) {
+      failure.fallbackAuthorized = true;
+    }
+    if (context && currentRunActive) {
+      try {
+        const latestStatus =
+          (context.nativeCommandId || !stopped) && isUncertainReviewerOperation(primaryFailure)
+            ? 'waiting'
+            : isTerminalReviewArtifactError(failure)
+              ? 'blocked'
+              : 'failed';
+        await withNativeReviewMutation(() =>
+          markAgentContextStatus(runId, 'review', latestStatus, { id: contextId }),
+        );
+      } catch (recordError) {
+        primaryFailure = new AggregateError(
+          [primaryFailure, recordError],
+          `${String(primaryFailure)}; reviewer status recording also failed: ${String(recordError)}`,
           { cause: primaryFailure },
         );
       }

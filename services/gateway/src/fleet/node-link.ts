@@ -153,6 +153,7 @@ async function invokeUnqueued(
       'UNSUPPORTED_OPERATION',
       'Configured node link lacks this operation.',
     );
+  const neverSent = !preloadedIntent?.sent;
   if (
     node.nodePrincipal.principalId !== invocation.authority.executor.principalId ||
     node.nodePrincipal.generation !== invocation.authority.executor.generation
@@ -160,6 +161,7 @@ async function invokeUnqueued(
     throw new NodeLinkFailure(
       'STALE_AUTHORITY',
       'Invocation executor differs from its enrolled node.',
+      neverSent ? { admitted: false } : undefined,
     );
   const assertCurrent = async () => {
     assertCleanupCurrent();
@@ -174,7 +176,8 @@ async function invokeUnqueued(
   };
   const call = async (method: string, params: unknown): Promise<unknown> => {
     await assertCurrent();
-    const preAdmission = method === 'node.link.ready' || method === 'node.link.authorize';
+    const preAdmission =
+      neverSent && (method === 'node.link.status' || method === 'node.link.authorize');
     try {
       return await sendNodeRequest(node, method, params, {
         timeout: invocation.timeoutMs ?? 60_000,
@@ -184,7 +187,7 @@ async function invokeUnqueued(
       throw normalizeNodeLinkRpcError(error, preAdmission ? { admitted: false } : undefined);
     }
   };
-  await ready(node, call, assertCurrent);
+  await ready(node, call, assertCurrent, neverSent);
   const file = path.join(
     farmslotHome(),
     'node-link-intents',
@@ -217,6 +220,7 @@ async function invokeUnqueued(
       throw new NodeLinkFailure(
         'CAPACITY',
         'Gateway intent capacity reached; uncertain outcomes are retained.',
+        { admitted: false },
       );
     const expiresAt =
       nodeLinkCommandDeadline(invocation.commandId) ??
@@ -225,6 +229,7 @@ async function invokeUnqueued(
       throw new NodeLinkFailure(
         'COMMAND_EXPIRED',
         'Expired command keys cannot be renewed after retention.',
+        { admitted: false },
       );
     const command: NodeLinkCommand = {
       commandId: invocation.commandId,
@@ -760,11 +765,14 @@ async function acquireNodeLinkSlot(
       throw new NodeLinkFailure(
         'COMMAND_EXPIRED',
         'Command expired while waiting for node-link admission.',
+        { admitted: false },
       );
     }
     if (state.queuedBytes + bytes > laneQueuedBytesLimit(lane)) {
       cleanupConcurrencyState(nodeId, state);
-      throw new NodeLinkFailure('CAPACITY', 'Gateway node-link queue byte limit reached.');
+      throw new NodeLinkFailure('CAPACITY', 'Gateway node-link queue byte limit reached.', {
+        admitted: false,
+      });
     }
     state.queuedBytes += bytes;
     const queue = lane === 'control' ? state.controlWaiters : state.normalWaiters;
@@ -811,6 +819,7 @@ async function acquireNodeLinkSlot(
               new NodeLinkFailure(
                 'COMMAND_EXPIRED',
                 'Command expired while waiting for node-link admission.',
+                { admitted: false },
               ),
             );
           },
@@ -970,6 +979,7 @@ async function ready(
   node: ConnectedNode,
   call: (method: string, params: unknown) => Promise<unknown>,
   assertCurrent: () => Promise<void>,
+  neverSent = true,
 ): Promise<void> {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
@@ -981,6 +991,7 @@ async function ready(
   throw new NodeLinkFailure(
     'NODE_LINK_NOT_READY',
     `Node ${node.machine} did not finish feature registration.`,
+    neverSent ? { admitted: false } : undefined,
   );
 }
 

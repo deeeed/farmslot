@@ -638,4 +638,30 @@ test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error 
     true,
     'unconfirmed node-link exec during snapshot capture must hold the slot for replay',
   );
+
+  // readPersistedReviewSnapshot tags unconfirmed read closeouts as read-only
+  // ReviewSnapshotUnavailableError without retrying the unconfirmed command.
+  const { readPersistedReviewSnapshot } = await import('./snapshots.js');
+  let persistedReadCalls = 0;
+  let persistedReadError: unknown;
+  await assert.rejects(
+    readPersistedReviewSnapshot(makeVars(), 'tasks/review', 1, null, async () => {
+      persistedReadCalls += 1;
+      throw new NodeExecUnconfirmedError('node-1', 'cmd-persisted-read', 'disconnected');
+    }),
+    (error: unknown) => {
+      persistedReadError = error;
+      return (
+        error instanceof ReviewSnapshotUnavailableError &&
+        error.missingReason === 'slot-exec-error' &&
+        error.cause instanceof NodeExecUnconfirmedError
+      );
+    },
+  );
+  assert.equal(persistedReadCalls, 1, 'unconfirmed persisted snapshot read must not retry');
+  assert.equal(
+    isRecoverableReviewInfrastructureError(persistedReadError),
+    true,
+    'unconfirmed persisted snapshot read must classify as recoverable read-only snapshot error',
+  );
 });

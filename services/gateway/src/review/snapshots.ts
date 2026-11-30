@@ -128,14 +128,27 @@ export async function readPersistedReviewSnapshot(
   taskDir: string,
   loopNumber: number,
   artifactScope?: string | null,
+  exec: typeof execOnSlot = execOnSlot,
 ): Promise<{ snapshot: ReviewDiffSnapshot; artifactPaths: string[] } | null> {
   const artifactDir = reviewArtifactDir(loopNumber, artifactScope);
   const statRel = `${artifactDir}/review-diff-stat.json`;
-  const result = await withRetryableSnapshotExec(execOnSlot)(
-    vars,
-    `cat ${shellQuote(`${taskDir}/${statRel}`)} 2>/dev/null`,
-    { timeout: 10_000 },
-  );
+  let result: ExecResult;
+  try {
+    result = await withRetryableSnapshotExec(exec)(
+      vars,
+      `cat ${shellQuote(`${taskDir}/${statRel}`)} 2>/dev/null`,
+      { timeout: 10_000 },
+    );
+  } catch (error) {
+    if (error instanceof NodeExecUnconfirmedError) {
+      throw new ReviewSnapshotUnavailableError(
+        'slot-exec-error',
+        error.message || 'Persisted review snapshot read closeout was unconfirmed',
+        error,
+      );
+    }
+    throw error;
+  }
   if (result.exitCode !== 0) return null;
   const snapshot = parseReviewSnapshotArtifact(result.stdout);
   if (!snapshot) return null;

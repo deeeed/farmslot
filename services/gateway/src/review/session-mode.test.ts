@@ -175,12 +175,17 @@ test('a pre-publish run registers its validated reviewer and a WARM re-review co
 test('a failed review retires only its own lineage', () => {
   registerWarmReviewerSession(session);
   registerWarmReviewerSession({ ...session, reviewId: 'review-b', runnerSessionId: 'session-b' });
+  assert.equal(invalidateWarmReviewerSessions('run-a', 'codex', 'review-a', { busyOnly: true }), 0);
+  assert.equal(claimWarmReviewerSession(scope)?.runnerSessionId, session.runnerSessionId);
   assert.equal(invalidateWarmReviewerSessions('run-a', 'codex', 'review-a'), 1);
   assert.equal(claimWarmReviewerSession(scope), null);
   assert.equal(
     claimWarmReviewerSession({ ...scope, reviewId: 'review-b' })?.runnerSessionId,
     'session-b',
   );
+  claimWarmReviewerSession({ ...scope, reviewId: 'review-b' }, { consume: true });
+  assert.equal(invalidateWarmReviewerSessions('run-a', 'codex', 'review-b', { busyOnly: true }), 1);
+  assert.equal(claimWarmReviewerSession({ ...scope, reviewId: 'review-b' }), null);
 });
 
 test("a lineage's latest row is found by its lineage id, under any row id", () => {
