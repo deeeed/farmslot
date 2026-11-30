@@ -113,6 +113,37 @@ class BulkResolveRetrosTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(calls, [])
 
+    def test_resolve_one_prefers_authenticated_farmslot_cli_and_supports_cdp_fallback(self):
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"FARMSLOT_CLI": "/usr/local/bin/farmslot"}, clear=False):
+            os.environ.pop("FARMSLOT_GATEWAY", None)
+            os.environ.pop("FARMSLOT_BULK_RESOLVE_TRANSPORT", None)
+            ok, detail = MODULE.resolve_one("run-1", "dec-1", dry_run=True)
+            self.assertTrue(ok)
+            self.assertIn("/usr/local/bin/farmslot --json rpc run.resolveDecision", detail)
+            self.assertNotIn("--url", detail)
+
+        with mock.patch.dict(
+            os.environ,
+            {"FARMSLOT_CLI": "/usr/local/bin/farmslot", "FARMSLOT_GATEWAY": "ws://macpro.local:7801/ws"},
+            clear=False,
+        ):
+            os.environ.pop("FARMSLOT_BULK_RESOLVE_TRANSPORT", None)
+            ok, detail = MODULE.resolve_one("run-1", "dec-1", dry_run=True)
+            self.assertTrue(ok)
+            self.assertIn("--url ws://macpro.local:7801/ws rpc run.resolveDecision", detail)
+
+        with mock.patch.dict(
+            os.environ,
+            {"FARMSLOT_BULK_RESOLVE_TRANSPORT": "cdp", "FARMSLOT_GATEWAY": "ws://localhost:7801"},
+            clear=False,
+        ):
+            ok, detail = MODULE.resolve_one("run-1", "dec-1", dry_run=True)
+            self.assertTrue(ok)
+            self.assertIn("cdp.mjs gateway run.resolveDecision", detail)
+
 
 if __name__ == "__main__":
     unittest.main()

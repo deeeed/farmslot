@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Bulk-resolve pending retros after their learnings have been consolidated.
 
-Calls the gateway over WS via `apps/command-center/scripts/cdp.mjs gateway run.resolveDecision`,
-using actionId='dismiss' (closest existing action; improvement-engine only fires on 'accept').
+Prefers the authenticated `farmslot` CLI (`farmslot --json rpc run.resolveDecision`),
+honoring the active gateway profile (or `--url $FARMSLOT_GATEWAY` when explicitly set),
+with `apps/command-center/scripts/cdp.mjs` kept as fallback (`FARMSLOT_BULK_RESOLVE_TRANSPORT=cdp`
+or when no CLI binary is available). Uses actionId='dismiss' (closest existing action;
+improvement-engine only fires on 'accept').
 
 Inputs (any one):
   --run-ids id1 id2 ...        Explicit list of run IDs.
@@ -24,6 +27,7 @@ import json
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -36,16 +40,36 @@ REPO = Path(os.environ.get("FARMSLOT_ROOT", Path(__file__).resolve().parent.pare
 RUNS_DIR = Path(os.environ.get("FARMSLOT_RUNS_DIR", REPO / ".runs")).expanduser().resolve()
 DIGEST_DIR = Path(os.environ.get("FARMSLOT_RETRO_DIGEST_DIR", REPO / ".omc" / "retro-digest")).expanduser().resolve()
 CDP_BIN = REPO / "apps" / "command-center" / "scripts" / "cdp.mjs"
+LOCAL_CLI_BIN = REPO / "packages" / "cli" / "bin" / "farmslot.mjs"
+
+
+def _explicit_gateway() -> str:
+    return os.environ.get("FARMSLOT_GATEWAY", "").strip()
+
+
+def _resolve_cli_cmd() -> list[str] | None:
+    """Locate the farmslot CLI binary unless cdp transport was explicitly requested."""
+    transport = os.environ.get("FARMSLOT_BULK_RESOLVE_TRANSPORT", "").strip().lower()
+    if transport == "cdp":
+        return None
+    override = os.environ.get("FARMSLOT_CLI", "").strip()
+    if override:
+        return [override]
+    found = shutil.which("farmslot")
+    if found:
+        return [found]
+    if LOCAL_CLI_BIN.exists():
+        return ["node", str(LOCAL_CLI_BIN)]
+    return None
 
 
 def _gateway_endpoints() -> tuple[str, str]:
     """Normalize FARMSLOT_GATEWAY ONCE into (ws url, health url) so the
-    reachability gate and the cdp.mjs RPC target the same instance — a value
+    reachability gate and RPC target the same instance — a value
     normalized only for the probe would let health pass while every RPC
-    fails on the raw form. Userinfo is dropped (cdp.mjs authenticates via
-    FARMSLOT_GATEWAY_TOKEN/PASSWORD, and credentials must not leak into
+    fails on the raw form. Userinfo is dropped (credentials must not leak into
     error output); wss maps to https for the probe; IPv6 hosts re-bracket."""
-    raw = os.environ.get("FARMSLOT_GATEWAY", "").strip() or "ws://localhost:7777"
+    raw = _explicit_gateway() or "ws://localhost:7777"
     parts = urllib.parse.urlsplit(raw)
     if not parts.netloc:
         # Bare host:port without a scheme — reparse so netloc populates.
@@ -66,9 +90,31 @@ def _gateway_endpoints() -> tuple[str, str]:
 GATEWAY_WS, GATEWAY_HEALTH = _gateway_endpoints()
 
 
+def _cli_base_args(cli_cmd: list[str]) -> list[str]:
+    args = [*cli_cmd, "--json"]
+    if _explicit_gateway():
+        ws_url, _ = _gateway_endpoints()
+        args.extend(["--url", ws_url])
+    return args
+
+
 def gateway_alive() -> bool:
+    cli_cmd = _resolve_cli_cmd()
+    if cli_cmd is not None and not _explicit_gateway():
+        try:
+            r = subprocess.run(
+                [*_cli_base_args(cli_cmd), "gateway", "status"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                env=os.environ.copy(),
+            )
+            return r.returncode == 0
+        except Exception:
+            return False
+    _, health_url = _gateway_endpoints()
     try:
-        with urllib.request.urlopen(GATEWAY_HEALTH, timeout=2) as r:
+        with urllib.request.urlopen(health_url, timeout=2) as r:
             return r.status == 200
     except Exception:
         return False
@@ -150,17 +196,24 @@ def all_pending_run_ids():
 
 def resolve_one(run_id: str, decision_id: str, dry_run: bool) -> tuple[bool, str]:
     payload = json.dumps({"runId": run_id, "decisionId": decision_id, "actionId": "dismiss"})
-    cmd = ["node", str(CDP_BIN), "gateway", "run.resolveDecision", payload]
+    cli_cmd = _resolve_cli_cmd()
+    if cli_cmd is not None:
+        cmd = [*_cli_base_args(cli_cmd), "rpc", "run.resolveDecision", payload]
+        env = os.environ.copy()
+    else:
+        ws_url, _ = _gateway_endpoints()
+        cmd = ["node", str(CDP_BIN), "gateway", "run.resolveDecision", payload]
+        # The SAME normalized target the health gate probed — never the raw env.
+        env = {**os.environ, "FARMSLOT_GATEWAY": ws_url}
     if dry_run:
         return True, f"DRY: {' '.join(cmd)}"
     try:
-        # The SAME normalized target the health gate probed — never the raw env.
-        env = {**os.environ, "FARMSLOT_GATEWAY": GATEWAY_WS}
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10, env=env)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=15, env=env)
     except subprocess.TimeoutExpired:
         return False, "timeout"
     if r.returncode != 0:
-        return False, f"rc={r.returncode} stderr={r.stderr.strip()[:300]}"
+        err = (r.stderr.strip() or r.stdout.strip())[:300]
+        return False, f"rc={r.returncode} stderr={err}"
     return True, r.stdout.strip()[:200] or "ok"
 
 
