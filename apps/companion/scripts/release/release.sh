@@ -126,9 +126,14 @@ if [[ "${CUT_RELEASE}" -eq 1 ]]; then
   echo "[release]   yarn release:cut --group companion --from-proposal .release-cut/proposal.json --execute"
 fi
 
+CAPTURE_BUILD=0
+if [[ "${PLAY_RELEASE}" -eq 1 || ( "${SUBMIT}" -eq 1 && "${SKIP_BUILD}" -eq 0 ) ]]; then
+  CAPTURE_BUILD=1
+fi
+
 cd "${APP_DIR}"
 RELEASE_TMP="<private-release-state>"
-if [[ "${PLAY_RELEASE}" -eq 1 && "${EXECUTE}" -eq 1 ]]; then
+if [[ "${CAPTURE_BUILD}" -eq 1 && "${EXECUTE}" -eq 1 ]]; then
   RELEASE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/companion-release.XXXXXX")"
   trap 'rm -rf "$RELEASE_TMP"' EXIT
 fi
@@ -148,7 +153,7 @@ for target_platform in "${platforms[@]}"; do
     if [[ "${VARIANT}" == "development" && "${LOCAL_BUILD}" -eq 1 ]]; then
       build_args+=(--local)
     fi
-    if [[ "${PLAY_RELEASE}" -eq 1 ]]; then
+    if [[ "${CAPTURE_BUILD}" -eq 1 ]]; then
       capture_cmd "$BUILD_JSON" "${build_args[@]}" --wait --json
     else
       run_cmd "${build_args[@]}"
@@ -173,6 +178,12 @@ if [[ "${SUBMIT}" -eq 1 ]]; then
       build_id="<built-production-android-id>"
       if [[ "${EXECUTE}" -eq 1 ]]; then
         build_id="$(node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(s.buildId)' "$PLAY_STATE")"
+      fi
+      submit_source=(--id "$build_id" --wait)
+    elif [[ "${CAPTURE_BUILD}" -eq 1 ]]; then
+      build_id="<built-${VARIANT}-${target_platform}-id>"
+      if [[ "${EXECUTE}" -eq 1 ]]; then
+        build_id="$(node -e 'const builds=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const expected=process.argv[2].toUpperCase();const b=Array.isArray(builds)&&builds.length===1?builds[0]:null;if(!b?.id||b.status!=="FINISHED"||b.platform!==expected){console.error(`[release] Expected one finished ${expected} build in ${process.argv[1]}`);process.exit(1);}process.stdout.write(b.id);' "$BUILD_JSON" "$target_platform")"
       fi
       submit_source=(--id "$build_id" --wait)
     else
