@@ -6,6 +6,10 @@ All notable changes to `@farmslot/recipe-cli` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.35.38 - 2026-11-30
+
+- Depend on `@farmslot/adapter-sdk` 0.31.5, so consumers resolve one copy of `@farmslot/protocol` and `@farmslot/recipe-runner`.
+
 ## 0.35.37 - 2026-11-30
 
 - Recipe parameters accept "3" or 3 interchangeably, through `@farmslot/protocol` 0.92.6.

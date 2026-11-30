@@ -6,6 +6,10 @@ All notable changes to `@farmslot/handoff` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.4.16 - 2026-11-30
+
+- Depend on `@farmslot/protocol` 0.92.6, so consumers resolve one copy of each.
+
 ## 0.4.15 - 2026-11-29
 
 - Extract the default Level 2 debrief prompt to `templates/debrief-default.md`, support fail-closed `.md` debrief prompt overrides in collection/validation/CLI, and allow clean-run debrief workflow candidates.

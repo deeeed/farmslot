@@ -4,6 +4,10 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.51.7 - 2026-11-30
+
+- Depend on `@farmslot/adapter-sdk` 0.31.5, so consumers resolve one copy of `@farmslot/protocol` and `@farmslot/recipe-runner`.
+
 ## 0.51.6 - 2026-11-30
 
 - Export `./task-init`, which the compiled gateway imports at runtime.
