@@ -31,6 +31,7 @@ import {
   resolveSigner,
   SPAWN,
   webDappLaunchAccount,
+  webDappLaunchArgv,
   webDappPolicy,
   webDappReadiness,
   webDappRuntimeDir,
@@ -212,6 +213,26 @@ describe('wallet fixture accounts', () => {
       { name: 'alice1', address: ADDRESSES[0] },
     );
     assert.equal(webDappLaunchAccount({}, {}), '');
+    // The argv the public launch runs names no account unless one is given.
+    const argv = webDappLaunchArgv(
+      { target: dir, cdpPort: '9541', appPort: '9341', options: {} },
+      {},
+    );
+    assert.equal(argv[argv.indexOf('--account') + 1], '');
+    assert.ok(!argv.includes('dev1'));
+    const named = webDappLaunchArgv(
+      { target: dir, cdpPort: '9541', appPort: '9341', options: { account: 'alice2' } },
+      {},
+    );
+    assert.equal(named[named.indexOf('--account') + 1], 'alice2');
+    // A fixture label shaped like an address is refused, so selectors never confuse the two.
+    const { dir: odd, env: oddEnv } = await fixtureEnv([
+      { name: ADDRESSES[1], type: 'mnemonic', value: MNEMONIC },
+    ]);
+    await assert.rejects(
+      resolveAccountAddress({ node: {}, context: { projectRoot: odd } }, oddEnv),
+      /looks like an address/u,
+    );
     assert.equal(webDappLaunchAccount({}, { TERMINAL_ACCOUNT: 'alice2' }), 'alice2');
     assert.equal(webDappLaunchAccount({ account: 'bob' }, { TERMINAL_ACCOUNT: 'alice2' }), 'bob');
   });

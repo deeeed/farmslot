@@ -223,6 +223,33 @@ export function webDappLaunchAccount(options = {}, env = process.env) {
   return explicit ?? env.TERMINAL_ACCOUNT ?? '';
 }
 
+/**
+ * The launcher argv the public launch runs (before optional flags).
+ * @param {{ target: string, cdpPort: string, appPort: string, options?: Record<string, unknown>, signerModule?: string }} launch
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string[]}
+ */
+export function webDappLaunchArgv(
+  { target, cdpPort, appPort, options = {}, signerModule },
+  env = process.env,
+) {
+  const signer = typeof options.signer === 'string' ? options.signer : undefined;
+  return [
+    webDappLeafPath('launch'),
+    '--target',
+    target,
+    '--cdp-port',
+    cdpPort,
+    '--app-port',
+    appPort,
+    '--signer',
+    signer ?? env.TERMINAL_SIGNER ?? defaultSigner(signerModule),
+    '--account',
+    webDappLaunchAccount(options, env),
+    '--json',
+  ];
+}
+
 export function webDappAppPort() {
   return portFromEnv('TERMINAL_APP_PORT', 'RECIPE_WATCHER_PORT', 'WATCHER_PORT');
 }
@@ -497,20 +524,7 @@ export function createWebDappAdapter(factoryOptions = {}) {
           `${cli} launch --adapter ${adapterId} --cdp-port <port> --watcher-port <app port>`,
         );
       }
-      const args = [
-        webDappLeafPath('launch'),
-        '--target',
-        target,
-        '--cdp-port',
-        cdpPort,
-        '--app-port',
-        appPort,
-        '--signer',
-        str(options, 'signer') ?? process.env.TERMINAL_SIGNER ?? defaultSigner(signerModule),
-        '--account',
-        webDappLaunchAccount(options),
-        '--json',
-      ];
+      const args = webDappLaunchArgv({ target, cdpPort, appPort, options, signerModule });
       if (signerModule) args.push('--signer-module', signerModule);
       if (flag(options, 'freshProfile')) args.push('--fresh-profile');
       if (flag(options, 'headless')) args.push('--headless');

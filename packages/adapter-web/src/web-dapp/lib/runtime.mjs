@@ -248,8 +248,15 @@ export function walletAccounts(fixture, projectRoot, env = process.env) {
     const count = entry.type === 'mnemonic' ? mnemonicCount(entry) : 1;
     for (let index = 0; index < count; index += 1) {
       const account = viemAccountFromEntry(entry, projectRoot, index);
+      const name = derivedName(entry, index, count);
+      // An address-shaped label would be read as an address by every selector.
+      if (/^0x[0-9a-fA-F]{40}$/u.test(name)) {
+        throw new Error(
+          `wallet fixture account name ${name} looks like an address; give it a label.`,
+        );
+      }
       accounts.push({
-        name: derivedName(entry, index, count),
+        name,
         address: account.address,
         secret: entry.name,
         index,
