@@ -253,7 +253,10 @@ test('source-bound readiness grades the observed current source and starts no so
 
   await loadProjectConfigs();
   const reads = sourceReads;
-  assert.deepEqual((await rows()).map((row) => row.slice(0, 2)), [['bound: tool git', true]]);
+  assert.deepEqual(
+    (await rows()).map((row) => row.slice(0, 2)),
+    [['bound: tool git', true]],
+  );
   assert.equal(sourceReads, reads, 'readiness reused the observation');
 
   // The observed root lost project.json: red, never readiness:none.

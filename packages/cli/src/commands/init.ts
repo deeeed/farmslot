@@ -71,7 +71,11 @@ function runProgram(
  * connecting meanwhile still fires node.connected. One deadline bounds the reconnect, the call
  * and the wait, instead of a fresh RPC timeout per poll.
  */
-export async function waitForNode(url: string, machine: string, timeoutMs: number): Promise<boolean> {
+export async function waitForNode(
+  url: string,
+  machine: string,
+  timeoutMs: number,
+): Promise<boolean> {
   const deadline = AbortSignal.timeout(timeoutMs);
   const target = resolveGatewayTarget({ url });
   const client = new GatewayClient({
