@@ -103,8 +103,12 @@ export async function routePersonSessionMethod(
     }
     return result;
   } catch (error) {
-    if (error instanceof CredentialStoreRefusalError)
+    if (error instanceof CredentialStoreRefusalError) {
+      if (limited && isPasswordAttempt && error.diagnostic === 'PRINCIPAL_REQUIRED') {
+        runtime.limiter.release(bucketKey);
+      }
       throw new GatewayMethodError(error.diagnostic ?? 'AUTH_FAILED', error.message);
+    }
     throw error;
   }
 }

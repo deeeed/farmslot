@@ -7,7 +7,7 @@
 //   node scripts/cdp.mjs eval <hash> --file <p> --out <f>  Also write the result JSON to a file (evidence).
 //   node scripts/cdp.mjs focus <hash>                 Front the tab + grant clipboard (probes that click copy buttons).
 //   node scripts/cdp.mjs goto <hash|url> [--new]      Navigate a reused Command Center tab.
-//   node scripts/cdp.mjs login <hash> [--username <u>] Fill the auth form from an explicit test profile.
+//   node scripts/cdp.mjs login <hash> [--username <u>] [--password-stdin | --password-file <path>] Fill the auth form from an explicit token profile or password input.
 //   node scripts/cdp.mjs screenshot <hash> <path> [--appearance dark|light] [--width N --height N]
 //   node scripts/cdp.mjs viewport <hash> <width> <height> Resize the browser content area.
 //   node scripts/cdp.mjs fill <hash> <selector> <text> Type into a control with real CDP input.
@@ -53,10 +53,56 @@ const CDP_PORT = process.env.FARMSLOT_CDP_PORT ?? '9323';
 // resolution pick a different socket than the one that was checked.
 const CDP_HOST = process.env.FARMSLOT_CDP_HOST ?? '127.0.0.1';
 const UI_URL = process.env.FARMSLOT_UI_URL ?? defaultUiUrl();
-const [, , cmd, ...rest] = process.argv;
-const gatewayTarget = cmd === 'gateway' || cmd === 'login' ? await automationGatewayTarget() : null;
-const GATEWAY_URL = gatewayTarget?.url ?? process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
-const GATEWAY_CREDENTIAL = gatewayTarget?.credential ?? null;
+let GATEWAY_URL = process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
+let GATEWAY_CREDENTIAL = null;
+
+const LOGIN_USAGE =
+  'usage: cdp.mjs login <hash> [--username <principal-id>] [--password-stdin | --password-file <path>]';
+
+export function parseLoginArgs(args) {
+  const [hash, ...flags] = args;
+  if (!hash || (hash.startsWith('--') && hash !== '-')) throw new Error(LOGIN_USAGE);
+  let username;
+  let passwordStdin = false;
+  let passwordFile;
+  for (let i = 0; i < flags.length; i += 1) {
+    const flag = flags[i];
+    if (flag === '--username') {
+      const value = flags[++i];
+      if (!value || value.startsWith('--')) throw new Error(LOGIN_USAGE);
+      username = value;
+    } else if (flag === '--password-stdin') {
+      passwordStdin = true;
+    } else if (flag === '--password-file') {
+      const value = flags[++i];
+      if (!value || value.startsWith('--')) throw new Error(LOGIN_USAGE);
+      passwordFile = value;
+    } else {
+      throw new Error(LOGIN_USAGE);
+    }
+  }
+  if (passwordStdin && passwordFile) {
+    throw new Error('Use either --password-stdin or --password-file, not both.');
+  }
+  return { hash, username, passwordStdin, passwordFile };
+}
+
+export function resolveLoginCredential(parsed, gatewayCredential, options = {}) {
+  const readStdin = options.readStdin ?? (() => readFileSync(0, 'utf8'));
+  const readFile = options.readFile ?? ((filePath) => readFileSync(resolve(filePath), 'utf8'));
+  if (parsed.passwordStdin || parsed.passwordFile) {
+    const raw = parsed.passwordStdin ? readStdin() : readFile(parsed.passwordFile);
+    const secret = raw.replace(/\r?\n$/u, '');
+    if (!secret) throw new Error('Password input cannot be empty.');
+    return { secret, mode: 'password' };
+  }
+  if (gatewayCredential?.token) {
+    return { secret: gatewayCredential.token, mode: 'token' };
+  }
+  throw new Error(
+    'login requires an explicit FARMSLOT_GATEWAY_PROFILE, --password-stdin, or --password-file <path>',
+  );
+}
 
 function defaultUiUrl() {
   const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -662,10 +708,14 @@ async function submitUnifiedSignInForm(tabTarget, secret, username) {
   await clickInTab(tabTarget, '.auth-card button[type=submit]');
 }
 
-async function loginInTab(hash, username) {
-  const secret = GATEWAY_CREDENTIAL?.token ?? GATEWAY_CREDENTIAL?.password;
-  const mode = GATEWAY_CREDENTIAL?.token ? 'token' : 'password';
-  if (!secret) die('login requires an explicit FARMSLOT_GATEWAY_PROFILE', 2);
+async function loginInTab(hash, username, credential) {
+  const secret = credential?.secret ?? GATEWAY_CREDENTIAL?.token;
+  const mode = credential?.mode ?? (GATEWAY_CREDENTIAL?.token ? 'token' : 'password');
+  if (!secret)
+    die(
+      'login requires an explicit FARMSLOT_GATEWAY_PROFILE, --password-stdin, or --password-file <path>',
+      2,
+    );
   // Pin the original CDP target ID before any navigation/reload so sign-in can never retarget
   // to another open Command Center tab sharing the same #doctor hash.
   const initialTab = await findTab(hash);
@@ -799,178 +849,190 @@ async function gatewayRpc(method, paramsJson, observed = false) {
   });
 }
 
-try {
-  if (cmd === 'tabs') {
-    console.log(JSON.stringify(await listTabs(), null, 2));
-  } else if (cmd === 'goto') {
-    const [target, flag] = rest;
-    if (!target) die('usage: cdp.mjs goto <hash|url> [--new]');
-    const result = await navigateTab(target, flag === '--new');
-    console.log(JSON.stringify(result, null, 2));
-  } else if (cmd === 'eval') {
-    const [hash, flag, ...tail] = rest;
-    if (!hash) die('usage: cdp.mjs eval <hash|-|<route#hash>> <expr | --file path> [--out file]');
-    let expr;
-    let outPath;
-    const outAt = tail.indexOf('--out');
-    if (outAt !== -1) {
-      outPath = tail[outAt + 1];
-      if (!outPath) die('--out needs a file path');
-      tail.splice(outAt, 2);
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const [, , cmd, ...rest] = process.argv;
+  try {
+    let loginArgs = null;
+    if (cmd === 'login') {
+      try {
+        loginArgs = parseLoginArgs(rest);
+      } catch (err) {
+        die(err.message, 1);
+      }
     }
-    if (flag === '--file') expr = readFileSync(tail[0], 'utf8');
-    else expr = [flag, ...tail].join(' ');
-    if (!expr) die('missing expression');
-    const value = await evalInTab(hash, expr);
-    const rendered = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-    console.log(rendered);
-    // `--out` persists a probe result as committed evidence alongside the
-    // scenario reports, so a browser-only proof does not live in scrollback.
-    if (outPath) {
-      writeFileSync(outPath, `${rendered}\n`);
-      console.error(`[cdp] wrote ${outPath}`);
-    }
-  } else if (cmd === 'close') {
-    const [hash] = rest;
-    if (!hash || hash === '-') die('usage: cdp.mjs close <hash>');
-    const tab = await findTab(hash);
-    if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
-    const response = await fetch(
-      `http://${CDP_HOST}:${CDP_PORT}/json/close/${encodeURIComponent(tab.id)}`,
-    );
-    if (!response.ok) die(`CDP could not close tab (status ${response.status})`, 2);
-    console.log(JSON.stringify({ closed: tab.id }));
-  } else if (cmd === 'focus') {
-    const [hash] = rest;
-    if (!hash) die('usage: cdp.mjs focus <hash|-|route>');
-    console.log(JSON.stringify(await focusTab(hash), null, 2));
-  } else if (cmd === 'key') {
-    const [hash, key] = rest;
-    if (!hash || !key) die('usage: cdp.mjs key <hash> <1-9|Enter|Escape|Tab>');
-    console.log(JSON.stringify(await keyInTab(hash, key)));
-  } else if (cmd === 'login') {
-    const [hash, maybeFlag, maybeUsername] = rest;
-    if (!hash) die('usage: cdp.mjs login <hash> [--username <principal-id>]');
-    let username;
-    if (maybeFlag === '--username') {
-      if (!maybeUsername) die('usage: cdp.mjs login <hash> [--username <principal-id>]');
-      username = maybeUsername;
-    } else if (maybeFlag !== undefined) {
-      die('usage: cdp.mjs login <hash> [--username <principal-id>]');
-    }
-    const result = await loginInTab(hash, username);
-    console.log(JSON.stringify(result, null, 2));
-  } else if (cmd === 'click') {
-    const [hash, selector, dialogFlag, expectedDialog] = rest;
-    if (!hash || !selector) die('usage: cdp.mjs click <hash> <selector>');
-    const dialogChoice =
-      dialogFlag === '--accept-dialog'
-        ? 'accept'
-        : dialogFlag === '--dismiss-dialog'
-          ? 'dismiss'
-          : undefined;
-    const observe = dialogFlag === '--observe-file';
-    const allowDisabled = dialogFlag === '--allow-disabled';
-    if (
-      dialogFlag &&
-      !allowDisabled &&
-      ((!dialogChoice && !observe) || expectedDialog === undefined)
-    )
-      die('click dialog option requires an exact expected message');
-    const observationSource = observe ? readFileSync(resolve(expectedDialog), 'utf8') : undefined;
-    console.log(
-      JSON.stringify(
-        await clickInTab(
-          hash,
-          selector,
-          dialogChoice,
-          expectedDialog,
-          observationSource,
-          allowDisabled,
-        ),
-        null,
-        2,
-      ),
-    );
-  } else if (cmd === 'fill' || cmd === 'select') {
-    const [hash, selector, value] = rest;
-    if (!hash || !selector || value === undefined)
-      die(`usage: cdp.mjs ${cmd} <hash> <selector> <value>`);
-    const input = cmd === 'fill' && value === '--stdin' ? readFileSync(0, 'utf8') : value;
-    console.log(JSON.stringify(await inputInTab(hash, selector, input, cmd === 'select'), null, 2));
-  } else if (cmd === 'reload') {
-    const [hash] = rest;
-    if (!hash) die('usage: cdp.mjs reload <hash>');
-    console.log(JSON.stringify(await reloadTab(hash), null, 2));
-  } else if (cmd === 'viewport') {
-    const [hash, width, height] = rest;
-    if (!hash || width === undefined || height === undefined)
-      die('usage: cdp.mjs viewport <hash> <width> <height>');
-    console.log(JSON.stringify(await viewportTab(hash, Number(width), Number(height)), null, 2));
-  } else if (cmd === 'screenshot') {
-    const [hash, outputPath, ...flags] = rest;
-    if (!hash || !outputPath)
-      die(
-        'usage: cdp.mjs screenshot <hash|-|route> <output.png> [--appearance dark|light] [--width N --height N]',
+    const needsTokenTarget =
+      cmd === 'gateway' || (cmd === 'login' && !loginArgs.passwordStdin && !loginArgs.passwordFile);
+    const gatewayTarget = needsTokenTarget ? await automationGatewayTarget() : null;
+    GATEWAY_URL = gatewayTarget?.url ?? process.env.FARMSLOT_GATEWAY ?? 'ws://localhost:7777';
+    GATEWAY_CREDENTIAL = gatewayTarget?.credential ?? null;
+
+    if (cmd === 'tabs') {
+      console.log(JSON.stringify(await listTabs(), null, 2));
+    } else if (cmd === 'goto') {
+      const [target, flag] = rest;
+      if (!target) die('usage: cdp.mjs goto <hash|url> [--new]');
+      const result = await navigateTab(target, flag === '--new');
+      console.log(JSON.stringify(result, null, 2));
+    } else if (cmd === 'eval') {
+      const [hash, flag, ...tail] = rest;
+      if (!hash) die('usage: cdp.mjs eval <hash|-|<route#hash>> <expr | --file path> [--out file]');
+      let expr;
+      let outPath;
+      const outAt = tail.indexOf('--out');
+      if (outAt !== -1) {
+        outPath = tail[outAt + 1];
+        if (!outPath) die('--out needs a file path');
+        tail.splice(outAt, 2);
+      }
+      if (flag === '--file') expr = readFileSync(tail[0], 'utf8');
+      else expr = [flag, ...tail].join(' ');
+      if (!expr) die('missing expression');
+      const value = await evalInTab(hash, expr);
+      const rendered = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+      console.log(rendered);
+      // `--out` persists a probe result as committed evidence alongside the
+      // scenario reports, so a browser-only proof does not live in scrollback.
+      if (outPath) {
+        writeFileSync(outPath, `${rendered}\n`);
+        console.error(`[cdp] wrote ${outPath}`);
+      }
+    } else if (cmd === 'close') {
+      const [hash] = rest;
+      if (!hash || hash === '-') die('usage: cdp.mjs close <hash>');
+      const tab = await findTab(hash);
+      if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
+      const response = await fetch(
+        `http://${CDP_HOST}:${CDP_PORT}/json/close/${encodeURIComponent(tab.id)}`,
       );
-    const options = {};
-    for (let i = 0; i < flags.length; i += 2) {
-      const flag = flags[i];
-      const value = flags[i + 1];
-      if (!['--appearance', '--width', '--height'].includes(flag) || !value)
-        die('Invalid screenshot option');
-      options[flag.slice(2)] = flag === '--appearance' ? value : Number(value);
+      if (!response.ok) die(`CDP could not close tab (status ${response.status})`, 2);
+      console.log(JSON.stringify({ closed: tab.id }));
+    } else if (cmd === 'focus') {
+      const [hash] = rest;
+      if (!hash) die('usage: cdp.mjs focus <hash|-|route>');
+      console.log(JSON.stringify(await focusTab(hash), null, 2));
+    } else if (cmd === 'key') {
+      const [hash, key] = rest;
+      if (!hash || !key) die('usage: cdp.mjs key <hash> <1-9|Enter|Escape|Tab>');
+      console.log(JSON.stringify(await keyInTab(hash, key)));
+    } else if (cmd === 'login') {
+      const credential = resolveLoginCredential(loginArgs, GATEWAY_CREDENTIAL);
+      const result = await loginInTab(loginArgs.hash, loginArgs.username, credential);
+      console.log(JSON.stringify(result, null, 2));
+    } else if (cmd === 'click') {
+      const [hash, selector, dialogFlag, expectedDialog] = rest;
+      if (!hash || !selector) die('usage: cdp.mjs click <hash> <selector>');
+      const dialogChoice =
+        dialogFlag === '--accept-dialog'
+          ? 'accept'
+          : dialogFlag === '--dismiss-dialog'
+            ? 'dismiss'
+            : undefined;
+      const observe = dialogFlag === '--observe-file';
+      const allowDisabled = dialogFlag === '--allow-disabled';
+      if (
+        dialogFlag &&
+        !allowDisabled &&
+        ((!dialogChoice && !observe) || expectedDialog === undefined)
+      )
+        die('click dialog option requires an exact expected message');
+      const observationSource = observe ? readFileSync(resolve(expectedDialog), 'utf8') : undefined;
+      console.log(
+        JSON.stringify(
+          await clickInTab(
+            hash,
+            selector,
+            dialogChoice,
+            expectedDialog,
+            observationSource,
+            allowDisabled,
+          ),
+          null,
+          2,
+        ),
+      );
+    } else if (cmd === 'fill' || cmd === 'select') {
+      const [hash, selector, value] = rest;
+      if (!hash || !selector || value === undefined)
+        die(`usage: cdp.mjs ${cmd} <hash> <selector> <value>`);
+      const input = cmd === 'fill' && value === '--stdin' ? readFileSync(0, 'utf8') : value;
+      console.log(
+        JSON.stringify(await inputInTab(hash, selector, input, cmd === 'select'), null, 2),
+      );
+    } else if (cmd === 'reload') {
+      const [hash] = rest;
+      if (!hash) die('usage: cdp.mjs reload <hash>');
+      console.log(JSON.stringify(await reloadTab(hash), null, 2));
+    } else if (cmd === 'viewport') {
+      const [hash, width, height] = rest;
+      if (!hash || width === undefined || height === undefined)
+        die('usage: cdp.mjs viewport <hash> <width> <height>');
+      console.log(JSON.stringify(await viewportTab(hash, Number(width), Number(height)), null, 2));
+    } else if (cmd === 'screenshot') {
+      const [hash, outputPath, ...flags] = rest;
+      if (!hash || !outputPath)
+        die(
+          'usage: cdp.mjs screenshot <hash|-|route> <output.png> [--appearance dark|light] [--width N --height N]',
+        );
+      const options = {};
+      for (let i = 0; i < flags.length; i += 2) {
+        const flag = flags[i];
+        const value = flags[i + 1];
+        if (!['--appearance', '--width', '--height'].includes(flag) || !value)
+          die('Invalid screenshot option');
+        options[flag.slice(2)] = flag === '--appearance' ? value : Number(value);
+      }
+      const result = await screenshotTab(hash, outputPath, options);
+      console.log(JSON.stringify(result, null, 2));
+    } else if (cmd === 'idle-reads') {
+      const [hash, duration, methodsJson] = rest;
+      if (!hash || !duration || !methodsJson)
+        die('usage: cdp.mjs idle-reads <hash> <ms> <methodsJson>');
+      const tab = await findTab(hash);
+      if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
+      console.log(
+        JSON.stringify(
+          await observeIdleGatewayReads({
+            connect,
+            tab,
+            durationMs: Number(duration),
+            methods: JSON.parse(methodsJson),
+          }),
+          null,
+          2,
+        ),
+      );
+    } else if (cmd === 'baseline') {
+      const [hash, phase, route, matchJson] = rest;
+      if (!hash || !phase)
+        die('usage: cdp.mjs baseline <hash> <cold|reconnect|diff|gate> [gate-route]');
+      const tab = await findTab(hash);
+      if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
+      console.log(
+        JSON.stringify(
+          await measureOfflineClientStore({
+            connect,
+            tab,
+            phase,
+            route,
+            gatewayUrl: process.env.FARMSLOT_GATEWAY,
+            match: matchJson ? JSON.parse(matchJson) : undefined,
+          }),
+          null,
+          2,
+        ),
+      );
+    } else if (cmd === 'gateway') {
+      const [method, paramsJson] = rest.filter((arg) => arg !== '--observed');
+      if (!method) die('usage: cdp.mjs gateway <method> [paramsJson]');
+      const result = await gatewayRpc(method, paramsJson, rest.includes('--observed'));
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      die(
+        'usage: cdp.mjs <tabs | goto | eval | close | reload | focus | login | click | fill | select | viewport | screenshot | gateway> ...',
+      );
     }
-    const result = await screenshotTab(hash, outputPath, options);
-    console.log(JSON.stringify(result, null, 2));
-  } else if (cmd === 'idle-reads') {
-    const [hash, duration, methodsJson] = rest;
-    if (!hash || !duration || !methodsJson)
-      die('usage: cdp.mjs idle-reads <hash> <ms> <methodsJson>');
-    const tab = await findTab(hash);
-    if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
-    console.log(
-      JSON.stringify(
-        await observeIdleGatewayReads({
-          connect,
-          tab,
-          durationMs: Number(duration),
-          methods: JSON.parse(methodsJson),
-        }),
-        null,
-        2,
-      ),
-    );
-  } else if (cmd === 'baseline') {
-    const [hash, phase, route, matchJson] = rest;
-    if (!hash || !phase)
-      die('usage: cdp.mjs baseline <hash> <cold|reconnect|diff|gate> [gate-route]');
-    const tab = await findTab(hash);
-    if (!tab) die(`no CDP tab matching hash=${hash}`, 2);
-    console.log(
-      JSON.stringify(
-        await measureOfflineClientStore({
-          connect,
-          tab,
-          phase,
-          route,
-          gatewayUrl: process.env.FARMSLOT_GATEWAY,
-          match: matchJson ? JSON.parse(matchJson) : undefined,
-        }),
-        null,
-        2,
-      ),
-    );
-  } else if (cmd === 'gateway') {
-    const [method, paramsJson] = rest.filter((arg) => arg !== '--observed');
-    if (!method) die('usage: cdp.mjs gateway <method> [paramsJson]');
-    const result = await gatewayRpc(method, paramsJson, rest.includes('--observed'));
-    console.log(JSON.stringify(result, null, 2));
-  } else {
-    die(
-      'usage: cdp.mjs <tabs | goto | eval | close | reload | focus | login | click | fill | select | viewport | screenshot | gateway> ...',
-    );
+  } catch (err) {
+    die(`cdp.mjs: ${err.message}`, 2);
   }
-} catch (err) {
-  die(`cdp.mjs: ${err.message}`, 2);
 }

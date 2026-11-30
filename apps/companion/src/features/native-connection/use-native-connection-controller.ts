@@ -145,9 +145,10 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
           };
           await keepCompanionSignIn(
             auth,
-            ({ onReplace }) =>
+            ({ onReplace, onCommitted }) =>
               connection.saveProfile(profile, auth.secret, auth.personSession, auth.verification, {
                 onReplace,
+                onCommitted,
               }),
             { profile },
           );

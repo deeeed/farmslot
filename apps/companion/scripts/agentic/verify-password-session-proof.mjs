@@ -1,13 +1,41 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+
+import { waitForSimulatorRecipeBridge } from './simulator-dev-client.mjs';
 
 function normalizeLoopbackUrl(value) {
   const parsed = new URL(value);
   const path = parsed.pathname.replace(/\/+$/, '') || '/ws';
   return `${parsed.protocol}//${parsed.host}${path}`;
+}
+
+export function readPasswordFixture(fixturePath) {
+  const raw = readFileSync(resolve(fixturePath), 'utf8');
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{')) {
+    const parsed = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.password !== 'string') {
+      throw new Error(`Password fixture ${fixturePath} must provide a non-empty password string.`);
+    }
+    const password = parsed.password.replace(/\r?\n$/u, '');
+    if (!password) {
+      throw new Error(`Password fixture ${fixturePath} contains an empty password.`);
+    }
+    const principalId =
+      typeof parsed.principalId === 'string' && parsed.principalId.trim()
+        ? parsed.principalId.trim()
+        : undefined;
+    return { password, ...(principalId ? { principalId } : {}) };
+  }
+  const password = raw.replace(/\r?\n$/u, '');
+  if (!password) {
+    throw new Error(`Password fixture ${fixturePath} contains an empty password.`);
+  }
+  return { password };
 }
 
 export function assertPasswordSessionIdentity(snapshot, expectedPort, expectedPrincipal) {
@@ -42,8 +70,31 @@ export function assertPasswordSessionIdentity(snapshot, expectedPort, expectedPr
   };
 }
 
+export function assertPasswordSessionCreated(
+  snapshot,
+  expectedPort,
+  expectedPrincipal,
+  priorSessionId,
+) {
+  const verified = assertPasswordSessionIdentity(snapshot, expectedPort, expectedPrincipal);
+  if (priorSessionId && verified.sessionId === priorSessionId) {
+    throw new Error(
+      `Password sign-in did not create a new device session (still ${priorSessionId}).`,
+    );
+  }
+  return {
+    ...verified,
+    priorSessionId: priorSessionId ?? null,
+  };
+}
+
 export function assertPasswordSessionIdentityMatch(before, after, expectedPort, expectedPrincipal) {
-  const verifiedBefore = assertPasswordSessionIdentity(before, expectedPort, expectedPrincipal);
+  const verifiedBefore = assertPasswordSessionCreated(
+    before,
+    expectedPort,
+    expectedPrincipal,
+    before?.priorSessionId ?? null,
+  );
   const verifiedAfter = assertPasswordSessionIdentity(after, expectedPort, expectedPrincipal);
   if (verifiedAfter.gatewayUrl !== verifiedBefore.gatewayUrl) {
     throw new Error(
@@ -63,18 +114,71 @@ export function assertPasswordSessionIdentityMatch(before, after, expectedPort, 
   return verifiedAfter;
 }
 
-function readLiveSnapshot() {
+export async function waitForPasswordSessionSnapshot(readSnapshot, verifySnapshot, options = {}) {
+  const timeoutMs = options.timeoutMs ?? 45_000;
+  const intervalMs = options.intervalMs ?? 500;
+  const now = options.now ?? (() => Date.now());
+  const sleep = options.sleep ?? ((ms) => delay(ms));
+  const deadline = now() + timeoutMs;
+  let lastError;
+  for (;;) {
+    try {
+      const snapshot = await readSnapshot();
+      return verifySnapshot(snapshot);
+    } catch (error) {
+      lastError = error;
+    }
+    if (now() >= deadline) {
+      const detail = lastError instanceof Error ? lastError.message : String(lastError);
+      throw new Error(`Timed out after ${timeoutMs}ms waiting for password session: ${detail}`);
+    }
+    await sleep(intervalMs);
+  }
+}
+
+function readProbeSnapshot(probeFile) {
   const scriptDir = dirname(fileURLToPath(import.meta.url));
   const stdout = execFileSync(
     process.execPath,
-    [
-      resolve(scriptDir, 'cdp-eval.mjs'),
-      '--file',
-      resolve(scriptDir, 'probes/password-session-identity.js'),
-    ],
+    [resolve(scriptDir, 'cdp-eval.mjs'), '--file', resolve(scriptDir, 'probes', probeFile)],
     { encoding: 'utf8' },
   ).trim();
   return JSON.parse(stdout);
+}
+
+async function fillSecretFromFixture(fixturePath, testId = 'companion-native-profile-secret') {
+  const { password } = readPasswordFixture(fixturePath);
+  const { createAgentDeviceClient } = await import('agent-device');
+  const stateDir = process.env.FARMSLOT_AGENT_DEVICE_STATE_DIR;
+  const platform = process.env.PLATFORM || 'ios';
+  const deviceId =
+    platform === 'ios'
+      ? process.env.IOS_SIMULATOR
+      : (process.env.ADB_SERIAL ?? process.env.ANDROID_SERIAL);
+  if (!stateDir || !deviceId) {
+    throw new Error(
+      'fill-secret requires FARMSLOT_AGENT_DEVICE_STATE_DIR and IOS_SIMULATOR (or ADB_SERIAL/ANDROID_SERIAL).',
+    );
+  }
+  const device = createAgentDeviceClient({ stateDir });
+  const sessions = (await device.sessions.list()).filter(
+    (session) => session.device?.id === deviceId || session.device?.ios?.udid === deviceId,
+  );
+  if (sessions.length !== 1) {
+    throw new Error(
+      `Expected one active agent-device session for ${deviceId}, found ${sessions.length}.`,
+    );
+  }
+  await device.interactions.fill({
+    session: sessions[0].name,
+    platform,
+    target: 'mobile',
+    ...(platform === 'ios' ? { udid: deviceId } : {}),
+    selector: `id="${testId}"`,
+    text: password,
+    verify: false,
+  });
+  return { filled: true, testId };
 }
 
 function parseCliArgs(argv) {
@@ -82,31 +186,76 @@ function parseCliArgs(argv) {
   let port;
   let statePath;
   let principal;
+  let fixturePath;
+  let testId;
+  let timeoutMs;
   for (let i = 1; i < argv.length; i += 1) {
     if (argv[i] === '--port') port = Number(argv[++i]);
     else if (argv[i] === '--state') statePath = argv[++i];
     else if (argv[i] === '--principal') principal = argv[++i];
+    else if (argv[i] === '--fixture') fixturePath = argv[++i];
+    else if (argv[i] === '--test-id') testId = argv[++i];
+    else if (argv[i] === '--timeout-ms') timeoutMs = Number(argv[++i]);
   }
-  if (!['capture', 'verify'].includes(mode) || !Number.isInteger(port) || port <= 0 || !statePath) {
-    throw new Error(
-      'Usage: node scripts/agentic/verify-password-session-proof.mjs <capture|verify> --port <port> --state <file> [--principal <id>]',
-    );
+  if (mode === 'baseline' && statePath) {
+    return { mode, statePath };
   }
-  return { mode, port, statePath, principal };
+  if (mode === 'fill-secret' && fixturePath) {
+    return { mode, fixturePath, testId };
+  }
+  if (['capture', 'verify'].includes(mode) && Number.isInteger(port) && port > 0 && statePath) {
+    return { mode, port, statePath, principal, fixturePath, timeoutMs };
+  }
+  throw new Error(
+    'Usage: node scripts/agentic/verify-password-session-proof.mjs <baseline|fill-secret|capture|verify> [--port <port>] [--fixture <file>] [--state <file>] [--principal <id>] [--timeout-ms <ms>]',
+  );
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const { mode, port, statePath, principal } = parseCliArgs(process.argv.slice(2));
-  const live = readLiveSnapshot();
-  if (mode === 'capture') {
-    const captured = assertPasswordSessionIdentity(live, port, principal);
-    mkdirSync(dirname(statePath), { recursive: true });
-    writeFileSync(statePath, `${JSON.stringify(captured, null, 2)}\n`, 'utf8');
-    console.log(JSON.stringify({ captured }));
+  const args = parseCliArgs(process.argv.slice(2));
+  if (args.mode === 'baseline') {
+    const baseline = readProbeSnapshot('password-session-prior.js');
+    mkdirSync(dirname(args.statePath), { recursive: true });
+    writeFileSync(args.statePath, `${JSON.stringify(baseline, null, 2)}\n`, 'utf8');
+    console.log(JSON.stringify({ baseline }));
+  } else if (args.mode === 'fill-secret') {
+    const filled = await fillSecretFromFixture(args.fixturePath, args.testId);
+    console.log(JSON.stringify(filled));
   } else {
-    const before = JSON.parse(readFileSync(statePath, 'utf8'));
-    const verified = assertPasswordSessionIdentityMatch(before, live, port, principal);
-    console.log(JSON.stringify({ verified }));
+    const expectedPrincipal =
+      args.principal ??
+      (args.fixturePath ? readPasswordFixture(args.fixturePath).principalId : undefined);
+    if (args.mode === 'capture') {
+      const prior = existsSync(args.statePath)
+        ? JSON.parse(readFileSync(args.statePath, 'utf8'))
+        : null;
+      const priorSessionId =
+        typeof prior?.priorSessionId === 'string' && prior.priorSessionId
+          ? prior.priorSessionId
+          : null;
+      const captured = await waitForPasswordSessionSnapshot(
+        () => readProbeSnapshot('password-session-identity.js'),
+        (live) => assertPasswordSessionCreated(live, args.port, expectedPrincipal, priorSessionId),
+        { timeoutMs: args.timeoutMs ?? 30_000 },
+      );
+      mkdirSync(dirname(args.statePath), { recursive: true });
+      writeFileSync(args.statePath, `${JSON.stringify(captured, null, 2)}\n`, 'utf8');
+      console.log(JSON.stringify({ captured }));
+    } else {
+      if (process.env.METRO_PORT) {
+        await waitForSimulatorRecipeBridge({
+          platform: process.env.PLATFORM || 'ios',
+          simulator: process.env.IOS_SIMULATOR,
+        });
+      }
+      const before = JSON.parse(readFileSync(args.statePath, 'utf8'));
+      const verified = await waitForPasswordSessionSnapshot(
+        () => readProbeSnapshot('password-session-identity.js'),
+        (live) => assertPasswordSessionIdentityMatch(before, live, args.port, expectedPrincipal),
+        { timeoutMs: args.timeoutMs ?? 45_000 },
+      );
+      console.log(JSON.stringify({ verified }));
+    }
   }
 }

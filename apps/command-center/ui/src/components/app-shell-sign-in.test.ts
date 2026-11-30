@@ -69,6 +69,9 @@ test('cdp login helper targets the unified .auth-secret input without clicking r
   assert.match(loginFn, /farmslot\.gateway\.url/);
   assert.match(loginFn, /\.auth-secret/);
   assert.match(loginFn, /\.auth-username/);
+  assert.match(cdpSource, /--password-stdin/);
+  assert.match(cdpSource, /--password-file/);
+  assert.match(cdpSource, /!loginArgs\.passwordStdin && !loginArgs\.passwordFile/);
 
   // Keep .auth-input exclusive to the credential field so no caller ever fills the username box.
   const shellSource = readFileSync(new URL('./app-shell.ts', import.meta.url), 'utf8');

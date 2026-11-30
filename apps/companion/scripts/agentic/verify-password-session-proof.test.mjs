@@ -1,36 +1,65 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  assertPasswordSessionCreated,
   assertPasswordSessionIdentity,
   assertPasswordSessionIdentityMatch,
+  readPasswordFixture,
+  waitForPasswordSessionSnapshot,
 } from './verify-password-session-proof.mjs';
 
-test('password session proof verifies exact gateway URL, principal, and device sessionId across relaunch', () => {
-  const before = assertPasswordSessionIdentity(
+test('password session proof verifies a newly created device session and exact identity across relaunch', () => {
+  const priorSessionId = '9'.repeat(32);
+  const newSessionId = 'a'.repeat(32);
+
+  // Reusing a pre-existing session from an earlier run must fail.
+  assert.throws(
+    () =>
+      assertPasswordSessionCreated(
+        {
+          gatewayUrl: 'ws://127.0.0.1:7890',
+          principalId: 'owner',
+          sessionId: priorSessionId,
+          activeOnGateway: true,
+        },
+        7890,
+        'owner',
+        priorSessionId,
+      ),
+    /did not create a new device session/,
+  );
+
+  const before = assertPasswordSessionCreated(
     {
       gatewayUrl: 'ws://127.0.0.1:7890',
       principalId: 'owner',
-      sessionId: 'a'.repeat(32),
+      sessionId: newSessionId,
       activeOnGateway: true,
     },
     7890,
     'owner',
+    priorSessionId,
   );
+  assert.equal(before.priorSessionId, priorSessionId);
+
   const matched = assertPasswordSessionIdentityMatch(
     before,
     {
       gatewayUrl: 'ws://127.0.0.1:7890/ws',
       principalId: 'owner',
-      sessionId: 'a'.repeat(32),
+      sessionId: newSessionId,
       activeOnGateway: true,
     },
     7890,
     'owner',
   );
-  assert.equal(matched.sessionId, 'a'.repeat(32));
+  assert.equal(matched.sessionId, newSessionId);
 
-  // Fallback to a different profile URL, principal, or pre-existing device session must fail.
+  // Fallback to a different profile URL, principal, or device session must fail.
   assert.throws(
     () =>
       assertPasswordSessionIdentityMatch(
@@ -38,7 +67,7 @@ test('password session proof verifies exact gateway URL, principal, and device s
         {
           gatewayUrl: 'ws://127.0.0.1:7777/ws',
           principalId: 'owner',
-          sessionId: 'a'.repeat(32),
+          sessionId: newSessionId,
           activeOnGateway: true,
         },
         7890,
@@ -52,7 +81,7 @@ test('password session proof verifies exact gateway URL, principal, and device s
         {
           gatewayUrl: 'ws://127.0.0.1:7890/ws',
           principalId: 'other-user',
-          sessionId: 'a'.repeat(32),
+          sessionId: newSessionId,
           activeOnGateway: true,
         },
         7890,
@@ -73,4 +102,99 @@ test('password session proof verifies exact gateway URL, principal, and device s
       ),
     /Device sessionId changed across relaunch/,
   );
+});
+
+test('password fixture reader supports plain text and JSON fixtures while rejecting empty secrets', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'password-fixture-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const textFixture = join(dir, 'plain.txt');
+  writeFileSync(textFixture, 'correct horse battery \n', 'utf8');
+  assert.deepEqual(readPasswordFixture(textFixture), { password: 'correct horse battery ' });
+
+  const jsonFixture = join(dir, 'fixture.json');
+  writeFileSync(
+    jsonFixture,
+    JSON.stringify({ password: 'json password', principalId: 'alice' }),
+    'utf8',
+  );
+  assert.deepEqual(readPasswordFixture(jsonFixture), {
+    password: 'json password',
+    principalId: 'alice',
+  });
+
+  const emptyFixture = join(dir, 'empty.txt');
+  writeFileSync(emptyFixture, '\n', 'utf8');
+  assert.throws(() => readPasswordFixture(emptyFixture), /empty password/);
+});
+
+test('relaunch verification polls until the app reconnects and fails cleanly on timeout', async () => {
+  let attempts = 0;
+  let clock = 0;
+  const result = await waitForPasswordSessionSnapshot(
+    async () => {
+      attempts += 1;
+      if (attempts < 3) {
+        throw new Error('Companion is not connected with an active person device session');
+      }
+      return {
+        gatewayUrl: 'ws://127.0.0.1:7890/ws',
+        principalId: 'owner',
+        sessionId: 'c'.repeat(32),
+        activeOnGateway: true,
+      };
+    },
+    (snapshot) => assertPasswordSessionIdentity(snapshot, 7890, 'owner'),
+    {
+      timeoutMs: 2_000,
+      intervalMs: 250,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    },
+  );
+  assert.equal(attempts, 3);
+  assert.equal(result.sessionId, 'c'.repeat(32));
+
+  clock = 0;
+  await assert.rejects(
+    () =>
+      waitForPasswordSessionSnapshot(
+        async () => {
+          throw new Error('Bridge not ready');
+        },
+        (snapshot) => assertPasswordSessionIdentity(snapshot, 7890, 'owner'),
+        {
+          timeoutMs: 500,
+          intervalMs: 250,
+          now: () => clock,
+          sleep: async (ms) => {
+            clock += ms;
+          },
+        },
+      ),
+    /Timed out after 500ms waiting for password session: Bridge not ready/,
+  );
+});
+
+test('password-sign-in recipe uses only non-secret fixture reference params (never redacted)', () => {
+  const recipe = JSON.parse(
+    readFileSync(new URL('./recipe/recipes/password-sign-in.recipe.json', import.meta.url), 'utf8'),
+  );
+  const sensitiveKey =
+    /(?:api[-_]?key|auth|credential|mnemonic|pass(?:word)?|private[-_]?key|secret|seed|srp|token|vault)/iu;
+  const paramKeys = Object.keys(recipe.paramsSchema?.properties ?? {});
+  assert.ok(paramKeys.includes('gateway_port'));
+  assert.ok(paramKeys.includes('fixture_path'));
+  for (const key of paramKeys) {
+    assert.equal(
+      sensitiveKey.test(key),
+      false,
+      `Recipe parameter '${key}' would be redacted in recipe-invocation.json`,
+    );
+  }
+  assert.equal(recipe.workflow.nodes['profile-password'].action, 'command');
+  assert.ok(recipe.workflow.nodes['record-prior-session']);
+  assert.ok(recipe.workflow.nodes['relaunch-app-ready']);
 });

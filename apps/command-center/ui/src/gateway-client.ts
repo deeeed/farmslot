@@ -398,6 +398,7 @@ export class GatewayClient {
   private auth: GatewayAuthCredentials;
   private source: BrowserGatewayConnection['source'];
   private disposed = false;
+  private personUrl: string;
   private personStorage: CommandCenterPersonSessionStorage;
   private person: PersonSessionClient;
   private explicitSignIn: boolean;
@@ -413,15 +414,29 @@ export class GatewayClient {
   }
 
   private createPersonClient(): PersonSessionClient {
+    const boundUrl = this.url;
     return new PersonSessionClient({
       storage: this.personStorage,
-      request: (method, params) => this.rawRequest(method, params),
+      request: (method, params) => {
+        if (this.url !== boundUrl) {
+          return Promise.reject(
+            new GatewayRequestError(
+              'Gateway endpoint changed during device session request.',
+              'AUTH_REQUIRED',
+            ),
+          );
+        }
+        return this.rawRequest(method, params);
+      },
       onAccess: async (grant) => {
         const socket = this.ws;
         const targetUrl = this.url;
         const uncommitted = this.personStorage.hasPending();
         let verifiedOnSocket = false;
         try {
+          if (targetUrl !== boundUrl) {
+            throw new Error('Gateway endpoint changed during sign-in.');
+          }
           const result = await this.rawRequest<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
             clientKind: 'ui',
             token: grant.accessToken,
@@ -437,6 +452,14 @@ export class GatewayClient {
           await this.personStorage.commit();
           if (socket !== this.ws || this.disposed)
             throw new Error('Gateway connection changed during sign-in.');
+          // Bind reconnects to the verified endpoint that issued this device session so
+          // candidate rotation can never send its refresh token to an unverified URL.
+          if (this.urls.length > 1 || this.urls[0] !== targetUrl) {
+            this.urls = [targetUrl];
+            this.urlIndex = 0;
+            this.url = targetUrl;
+            this.persistConnection();
+          }
           replaceStoredGatewayAuthForHttp({});
           this.auth = { token: grant.accessToken };
           setGatewayMemoryAuth(this.auth, this.url, this.person);
@@ -507,7 +530,8 @@ export class GatewayClient {
     }
     this.pairingCode = resolved.code;
     if (this.pairingCode) localStorage.removeItem(GATEWAY_SIGNED_OUT_STORAGE_KEY);
-    this.personStorage = new CommandCenterPersonSessionStorage(this.urls);
+    this.personUrl = this.url;
+    this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
     if (this.explicitSignIn) this.personStorage.beginValidation();
     this.person = this.createPersonClient();
     // Desktop settings return a newly saved credential after sign-out.
@@ -626,7 +650,8 @@ export class GatewayClient {
     if (this.person.session) throw new Error('Sign out this device before switching accounts.');
     await saveDesktopCredentials(auth, rememberMe, true);
     await this.person.dispose();
-    this.personStorage = new CommandCenterPersonSessionStorage(this.urls);
+    this.personUrl = this.url;
+    this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
     this.personStorage.beginValidation();
     this.person = this.createPersonClient();
     this.rememberMe = rememberMe;
@@ -855,6 +880,17 @@ export class GatewayClient {
   }
 
   private async authenticate(socket: WebSocket): Promise<void> {
+    if (this.personUrl !== this.url) {
+      await this.person.dispose();
+      if (this.ws !== socket || this.disposed) return;
+      if (this.auth.token && parsePersonSessionToken(this.auth.token, 'fsa')) {
+        this.auth = {};
+      }
+      clearGatewayMemoryAuth();
+      this.personUrl = this.url;
+      this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
+      this.person = this.createPersonClient();
+    }
     await this.person.restore();
     if (this.ws !== socket || this.disposed) return;
     if (this.person.session) {
@@ -1254,10 +1290,26 @@ export class GatewayClient {
     }
   }
 
+  private rebindPersonSessionForCurrentUrl(): void {
+    const previous = this.person;
+    void previous.dispose();
+    if (this.auth.token && parsePersonSessionToken(this.auth.token, 'fsa')) {
+      this.auth = {};
+    }
+    clearGatewayMemoryAuth();
+    this.personUrl = this.url;
+    this.personStorage = new CommandCenterPersonSessionStorage([this.url]);
+    this.person = this.createPersonClient();
+  }
+
   private advanceGatewayCandidate(): void {
     if (this.urls.length <= 1) return;
+    const previousUrl = this.url;
     this.urlIndex = (this.urlIndex + 1) % this.urls.length;
     this.url = this.urls[this.urlIndex];
+    if (this.url !== previousUrl) {
+      this.rebindPersonSessionForCurrentUrl();
+    }
     this.persistConnection();
   }
 

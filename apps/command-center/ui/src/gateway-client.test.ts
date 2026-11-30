@@ -1357,3 +1357,108 @@ test('closing the socket after password exchange before auth.connect revokes the
   assert.equal(client.personSession ?? null, null);
   assert.equal(client.connectionState, 'auth_required');
 });
+
+test('password-issued device sessions stay bound to their issuing URL and never refresh against unverified fallback candidates', async (t) => {
+  const fake = installFakeGateway(t);
+  const verifiedUrl = 'wss://gw.example/ws';
+  const staleLanUrl = 'ws://192.168.1.50:7777/ws';
+  fake.store.set('farmslot.gateway.url', verifiedUrl);
+  fake.store.set('farmslot.gateway.candidates', JSON.stringify([verifiedUrl, staleLanUrl]));
+  fake.store.set('farmslot.gateway.source', 'stored');
+
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const sessionId = 'e'.repeat(32);
+  const accessToken = `fsa_${sessionId}_${'a'.repeat(43)}`;
+  const refreshToken = `fsr_${sessionId}_${'r'.repeat(43)}`;
+  const now = Date.now();
+  const grantPayload = {
+    accessToken,
+    accessExpiresAt: new Date(now + 3600_000).toISOString(),
+    refreshToken,
+    session: {
+      id: sessionId,
+      principalId: 'owner',
+      principalGeneration: 0,
+      deviceName: 'Command Center browser',
+      deviceKind: 'command-center',
+      createdAt: new Date(now).toISOString(),
+      lastRefreshedAt: new Date(now).toISOString(),
+      refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+      revokedAt: null,
+    },
+  };
+  fake.authPayload = {
+    ok: true,
+    authMode: 'token',
+    capabilities: {},
+    principal: { id: 'owner', subjectKind: 'person', displayName: 'Owner', roles: [] },
+  };
+  fake.responseForRequest = (request) => {
+    if (request.method === 'auth.session.exchange' || request.method === 'auth.session.refresh') {
+      return { payload: grantPayload };
+    }
+    return undefined;
+  };
+
+  const client = new GatewayClient();
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+
+  await client.signIn('bound endpoint password');
+  const connected = new Promise<void>((resolve) =>
+    client.onConnectionChange((state) => {
+      if (state === 'connected') resolve();
+    }),
+  );
+  client.connect();
+  await connected;
+
+  // The saved device session must be stored ONLY under the single verified URL, never the candidate set.
+  assert.ok(fake.store.get(`farmslot.gateway.person-session:${JSON.stringify([verifiedUrl])}`));
+  assert.equal(
+    fake.store.get(
+      `farmslot.gateway.person-session:${JSON.stringify([verifiedUrl, staleLanUrl].sort())}`,
+    ),
+    undefined,
+  );
+  assert.equal(
+    fake.store.get(`farmslot.gateway.person-session:${JSON.stringify([staleLanUrl])}`),
+    undefined,
+  );
+
+  // Drop the verified socket and reconnect: client stays pinned to verifiedUrl and never touches staleLanUrl.
+  fake.restart();
+  client.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(
+    fake.sockets.some((socket) => socket.url === staleLanUrl),
+    false,
+    'reconnect after password sign-in must not rotate to an unverified LAN candidate',
+  );
+
+  // Even if another client instance starts with the stale LAN candidate first alongside verifiedUrl,
+  // it must NOT send the verifiedUrl refresh token to staleLanUrl.
+  fake.store.set('farmslot.gateway.url', staleLanUrl);
+  fake.store.set('farmslot.gateway.candidates', JSON.stringify([staleLanUrl, verifiedUrl]));
+  fake.store.set('farmslot.gateway.source', 'stored');
+  const fallbackClient = new GatewayClient();
+  t.after(() => fallbackClient.disconnect());
+  const beforeSockets = fake.sockets.length;
+  fallbackClient.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const lanSockets = fake.sockets
+    .slice(beforeSockets)
+    .filter((socket) => socket.url === staleLanUrl);
+  assert.ok(lanSockets.length > 0);
+  for (const socket of lanSockets) {
+    assert.equal(
+      socket.sent.some((frame) => frame.method === 'auth.session.refresh'),
+      false,
+      'fallback candidate must never receive a password-issued refresh token from another endpoint',
+    );
+  }
+});

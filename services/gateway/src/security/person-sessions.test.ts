@@ -1427,3 +1427,47 @@ test('real client password sign-in over a protected connection persists only a d
   assert.equal(devices[0]!.id, sessionId);
   assert.equal(devices[0]!.deviceKind, 'companion');
 });
+
+test('PRINCIPAL_REQUIRED username prompts do not consume the password rate-limit budget while wrong passwords still do', async (t) => {
+  const f = await rpcFixture(t);
+  const second = f.writer.createPrincipal({ type: 'person', displayName: 'Second' }, [
+    { role: 'operator', scope: { kind: 'global' } },
+  ]);
+  f.writer.setPersonPassword(f.person.id, 'first owner password');
+  f.writer.setPersonPassword(second.id, 'second user password');
+
+  // Exceed the default rate-limit window (8 attempts) with username-less prompts:
+  // none of them check a password, so all must return PRINCIPAL_REQUIRED and never AUTH_RATE_LIMITED.
+  for (let i = 0; i < 12; i += 1) {
+    await assert.rejects(
+      () =>
+        f.client().call(Methods.AUTH_SESSION_EXCHANGE, {
+          password: 'first owner password',
+          ...f.device,
+        }),
+      rpcCode('PRINCIPAL_REQUIRED'),
+    );
+  }
+
+  // Actual wrong password attempts with a principal still count and exhaust the IP rate limit.
+  for (let i = 0; i < 8; i += 1) {
+    await assert.rejects(
+      () =>
+        f.client().call(Methods.AUTH_SESSION_EXCHANGE, {
+          principalId: f.person.id,
+          password: `wrong password attempt ${i}`,
+          ...f.device,
+        }),
+      rpcCode('AUTH_FAILED'),
+    );
+  }
+  await assert.rejects(
+    () =>
+      f.client().call(Methods.AUTH_SESSION_EXCHANGE, {
+        principalId: f.person.id,
+        password: 'first owner password',
+        ...f.device,
+      }),
+    rpcCode('AUTH_RATE_LIMITED'),
+  );
+});

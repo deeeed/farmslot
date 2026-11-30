@@ -9,6 +9,7 @@ import type { TestContext } from 'node:test';
 import type { RequestFrame } from '@farmslot/protocol';
 
 export interface FakeGatewaySocket {
+  readonly url: string;
   readyState: number;
   readonly sent: Array<{ id: string; method: string }>;
   response(id: string, payload: unknown, resourceState?: unknown): void;
@@ -84,7 +85,7 @@ export function installFakeGateway(t: TestContext, principalId = 'operator'): Fa
     static CONNECTING = 0;
     readyState = 0;
     readonly sent: Array<{ id: string; method: string }> = [];
-    constructor() {
+    constructor(readonly url = '') {
       super();
       sockets.push(this);
       queueMicrotask(() => {

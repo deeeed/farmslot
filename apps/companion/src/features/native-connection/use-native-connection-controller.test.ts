@@ -262,3 +262,138 @@ test('blank manual save verifies unauthenticated gateway access before saving or
   assert.equal(setActiveProfileCalls, 1);
   assert.equal(lastError, '');
 });
+
+test('manual setup forwards onCommitted so post-write readback failure preserves the committed session', async (t) => {
+  const originalWs = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+  const sessionId = 'd'.repeat(32);
+  const accessToken = `fsa_${sessionId}_${'a'.repeat(43)}`;
+  const refreshToken = `fsr_${sessionId}_${'r'.repeat(43)}`;
+  const now = Date.now();
+  const revokedSessionIds: string[] = [];
+
+  class PasswordSignInSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = 1;
+    onopen?: () => void;
+    onerror?: () => void;
+    onclose?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    constructor(readonly url: string) {
+      setImmediate(() => this.onopen?.());
+    }
+    send(raw: string) {
+      const frame = JSON.parse(raw) as {
+        id: string;
+        method: string;
+        params?: { sessionId?: string };
+      };
+      setImmediate(() => {
+        if (frame.method === 'auth.session.exchange') {
+          this.onmessage?.({
+            data: JSON.stringify({
+              type: 'res',
+              id: frame.id,
+              ok: true,
+              payload: {
+                accessToken,
+                accessExpiresAt: new Date(now + 3600_000).toISOString(),
+                refreshToken,
+                session: {
+                  id: sessionId,
+                  principalId: 'owner',
+                  principalGeneration: 0,
+                  deviceName: 'Mobile Companion',
+                  deviceKind: 'companion',
+                  createdAt: new Date(now).toISOString(),
+                  lastRefreshedAt: new Date(now).toISOString(),
+                  refreshExpiresAt: new Date(now + 86_400_000).toISOString(),
+                  revokedAt: null,
+                },
+              },
+            }),
+          });
+        } else if (frame.method === 'auth.connect') {
+          this.onmessage?.({
+            data: JSON.stringify({
+              type: 'res',
+              id: frame.id,
+              ok: true,
+              payload: {
+                ok: true,
+                clientKind: 'companion',
+                authMode: 'token',
+                authenticatedAt: now,
+                principal: {
+                  id: 'owner',
+                  subjectKind: 'person',
+                  displayName: 'Owner',
+                  roles: [{ role: 'admin', scope: { kind: 'global' } }],
+                },
+                capabilities: { httpBearerAuth: true, voiceInstructionFormatting: true },
+              },
+            }),
+          });
+        } else if (frame.method === 'auth.session.revoke') {
+          if (frame.params?.sessionId) revokedSessionIds.push(frame.params.sessionId);
+          this.onmessage?.({
+            data: JSON.stringify({
+              type: 'res',
+              id: frame.id,
+              ok: true,
+              payload: { session: { id: sessionId, revokedAt: new Date().toISOString() } },
+            }),
+          });
+        }
+      });
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+
+  Object.defineProperty(globalThis, 'WebSocket', {
+    configurable: true,
+    value: PasswordSignInSocket,
+  });
+  t.after(() => {
+    if (originalWs) Object.defineProperty(globalThis, 'WebSocket', originalWs);
+    else Reflect.deleteProperty(globalThis, 'WebSocket');
+  });
+
+  refs.length = 0;
+  stateValues.length = 0;
+  lastError = '';
+  saveProfileCalls = 0;
+  setActiveProfileCalls = 0;
+  let receivedOnCommitted = false;
+  saveProfileImpl = async (...args: unknown[]) => {
+    saveProfileCalls += 1;
+    const options = args[4] as { onReplace?: () => void; onCommitted?: () => void } | undefined;
+    if (typeof options?.onCommitted === 'function') {
+      receivedOnCommitted = true;
+      options.onCommitted();
+    }
+    throw new Error('post-write readback failed');
+  };
+  setActiveProfileImpl = async () => {
+    setActiveProfileCalls += 1;
+  };
+  connection.profiles = [profile];
+  connection.gatewayUrl = 'ws://127.0.0.1:7788/ws';
+
+  let controller = renderConnection();
+  controller.actions.setSecret('correct horse battery');
+  controller = renderConnection();
+  await controller.actions.save();
+
+  assert.equal(saveProfileCalls, 1);
+  assert.equal(receivedOnCommitted, true, 'manual setup must forward onCommitted to saveProfile');
+  assert.equal(setActiveProfileCalls, 0);
+  assert.equal(lastError, 'post-write readback failed');
+  assert.deepEqual(
+    revokedSessionIds,
+    [],
+    'committed device session must not be revoked when post-write readback fails',
+  );
+});
