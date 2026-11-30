@@ -4,6 +4,7 @@ import https from 'node:https';
 
 import type { Command } from 'commander';
 
+import { CredentialStoreRuntime } from '@farmslot/credential-store';
 import type { NodesListResult } from '@farmslot/protocol';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
@@ -310,6 +311,23 @@ function installPort(service: GatewayService, opts: ServiceOptions): number {
   return port;
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+export function resolveInstallHost(
+  service: GatewayService,
+  opts: ServiceOptions,
+  activated: boolean,
+): string {
+  const host =
+    opts.host?.trim() || service.definition()?.host || (activated ? '0.0.0.0' : '127.0.0.1');
+  if (!activated && !LOOPBACK_HOSTS.has(host)) {
+    throw new GatewayServiceError(
+      `refusing to bind ${service.label} to ${host} before the credential store at ${service.home} is activated; use --host 127.0.0.1 or issue an admin credential first (farmslot credential bootstrap)`,
+    );
+  }
+  return host;
+}
+
 function writeServiceStatus(output: OutputContext, verb: string, status: GatewayServiceStatus) {
   if (output.json) {
     output.writeJson({ action: verb, ...status });
@@ -353,16 +371,21 @@ export function registerServiceSubcommands(
       .command('install')
       .description('Install and start the compiled gateway as a launchd service (macOS)')
       .option('--port <port>', 'gateway port (default: the installed service port, else 7777)')
-      .option('--host <host>', 'listen address', '0.0.0.0'),
+      .option(
+        '--host <host>',
+        'listen address (default: installed host, 0.0.0.0 when activated, else 127.0.0.1)',
+      ),
   ).action(
     action('installed', (service, opts) => {
       const tls = resolveGatewayTls();
+      const activated = new CredentialStoreRuntime({ homeDir: service.home }).isActivated();
+      const host = resolveInstallHost(service, opts, activated);
       return service.install({
         instance: service.instance,
         root: repoRoot(),
         home: service.home,
         port: installPort(service, opts),
-        host: String(opts.host),
+        host,
         nodeBinary: process.execPath,
         env: tls
           ? {

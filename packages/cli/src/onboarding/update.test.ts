@@ -263,7 +263,7 @@ test("update rebuilds the compiled gateway, node and UI, restarts this checkout'
   assert.deepEqual(result, {
     restarted: ['com.farmslot.gateway'],
     pending: [
-      "com.farmslot.node redeploy deferred: run it when mini has no runs: GATEWAY_PORT=7795 bash scripts/deploy-node.sh 'mini' '127.0.0.1' --home '/Users/me/.farmslot'",
+      `com.farmslot.node redeploy deferred: run it when mini has no runs: GATEWAY_PORT=7795 bash '${path.join(checkout.root, 'scripts', 'deploy-node.sh')}' 'mini' '127.0.0.1' --home '/Users/me/.farmslot'`,
     ],
   });
   assert.ok(steps.includes('com.farmslot.gateway restarted'));
@@ -401,7 +401,7 @@ test('the printed redeploy command keeps a home with spaces and quotes as one ar
     },
   );
   assert.deepEqual(argv.trimEnd().split('\n'), [
-    'scripts/deploy-node.sh',
+    path.join(checkout.root, 'scripts', 'deploy-node.sh'),
     'mini',
     '127.0.0.1',
     '--home',

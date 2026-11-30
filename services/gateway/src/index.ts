@@ -275,6 +275,10 @@ async function main(): Promise<void> {
   assertHostPressureAdmissionEnvValid();
   assertDispatchPressureAdmissionEnvValid();
   assertPressureAdmissionConfigValid();
+  // Preserve an explicit FARMSLOT_HOME from the process launcher (e.g. launchd plist
+  // or sandbox env) so the checkout's .env cannot redirect credential/run state away
+  // from the home where acquireGatewaySingletonLock() already took its lock.
+  const pinnedFarmslotHome = process.env.FARMSLOT_HOME?.trim() || undefined;
   const releaseGatewaySingletonLock = acquireGatewaySingletonLock();
   let releaseGatewayPresence = (): void => {};
   let stopCredentialFreshnessPolling = (): void => {};
@@ -340,7 +344,17 @@ async function main(): Promise<void> {
         if (!trimmed || trimmed.startsWith('#')) continue;
         const eqIdx = trimmed.indexOf('=');
         if (eqIdx < 0) continue;
-        process.env[trimmed.slice(0, eqIdx).trim()] = trimmed.slice(eqIdx + 1).trim();
+        const key = trimmed.slice(0, eqIdx).trim();
+        const value = trimmed.slice(eqIdx + 1).trim();
+        if (key === 'FARMSLOT_HOME' && pinnedFarmslotHome) {
+          if (value && value !== pinnedFarmslotHome) {
+            console.warn(
+              `[env] ignoring FARMSLOT_HOME=${value} from ${envPath}; keeping pinned FARMSLOT_HOME=${pinnedFarmslotHome}`,
+            );
+          }
+          continue;
+        }
+        process.env[key] = value;
       }
       console.log(`[env] loaded ${envPath}`);
     } catch (err) {

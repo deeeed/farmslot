@@ -318,14 +318,28 @@ function pidBelongsToWorkspace(pid: number, workspaceRoot: string): boolean {
 async function unloadWorkspaceGatewayServices(
   workspaceRoot: string,
   homeDir: string,
+  homeDisposition: UninstallPlan['home'],
   host: ServiceHost,
   hooks: UninstallHooks,
 ): Promise<void> {
   if (host.platform !== 'darwin') return;
+  const canonicalHome = canonicalPath(homeDir);
+  const owned: GatewayService[] = [];
   for (const instance of ['prod', 'dev'] as const) {
     const service = new GatewayService(host, instance, homeDir);
     const installed = service.definition();
-    if (!installed || !isInsideDir(installed.root, workspaceRoot)) continue;
+    if (!installed) continue;
+    if (isInsideDir(installed.root, workspaceRoot)) {
+      owned.push(service);
+      continue;
+    }
+    if (homeDisposition !== 'keep' && canonicalPath(installed.home) === canonicalHome) {
+      throw new Error(
+        `refusing to ${homeDisposition} ${homeDir}: ${service.label} from ${installed.root} still uses it; uninstall or reconfigure that service first`,
+      );
+    }
+  }
+  for (const service of owned) {
     await service.uninstall();
     hooks.step(`unloaded ${service.label}`);
   }
@@ -563,7 +577,13 @@ export async function executeUninstallPlan(
   //    one whose installed checkout is in this workspace, before the pidfile stops and sweep.
   //    One that cannot be unloaded holds the whole workspace: nothing is moved or removed.
   try {
-    await unloadWorkspaceGatewayServices(plan.workspaceRoot, plan.homeDir, serviceHost, hooks);
+    await unloadWorkspaceGatewayServices(
+      plan.workspaceRoot,
+      plan.homeDir,
+      plan.home,
+      serviceHost,
+      hooks,
+    );
   } catch (err) {
     const error = `its gateway service could not be unloaded: ${errMessage(err)}`;
     hooks.step(`${error}; nothing was removed`);

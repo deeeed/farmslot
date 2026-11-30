@@ -144,6 +144,44 @@ const samePath = (a: string, b: string): boolean => {
 };
 
 /**
+ * Build the CLI's workspace dependencies. Uses `scripts/build-dist-atomic.mjs` when the updated
+ * clone ships it so shared `dist/` outputs stay live for a running compiled gateway; falls back
+ * to `yarn workspaces foreach` on older checkouts.
+ */
+function buildCliDependencies(clone: string, stdio: 'inherit' | [number, number, number]): void {
+  const atomicBuilder = join(clone, 'scripts', 'build-dist-atomic.mjs');
+  const cliManifestPath = join(clone, 'packages', 'cli', 'package.json');
+  if (existsSync(atomicBuilder) && existsSync(cliManifestPath)) {
+    const cliManifest = JSON.parse(readFileSync(cliManifestPath, 'utf8')) as {
+      dependencies?: Record<string, string>;
+    };
+    const buildable = new Set<string>();
+    for (const group of ['packages', 'services']) {
+      const groupDir = join(clone, group);
+      if (!existsSync(groupDir)) continue;
+      for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const pkgPath = join(groupDir, entry.name, 'package.json');
+        if (!existsSync(pkgPath)) continue;
+        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
+          name?: string;
+          scripts?: Record<string, string>;
+        };
+        if (pkg.name && pkg.scripts?.build) buildable.add(pkg.name);
+      }
+    }
+    const targets = Object.keys(cliManifest.dependencies ?? {})
+      .filter((dep) => buildable.has(dep))
+      .sort();
+    if (targets.length > 0) {
+      sh('node', [atomicBuilder, clone, ...targets], clone, {}, stdio);
+      return;
+    }
+  }
+  sh('yarn', [...CLI_DEPENDENCY_BUILD_ARGS], clone, {}, stdio);
+}
+
+/**
  * Rebuild the compiled gateway/node and the Command Center UI from the updated clone, then put
  * this checkout's running services onto them. A gateway service is restarted (it recovers active
  * runs on boot) only when its installed definition runs this clone with this Farmslot home. A
@@ -231,7 +269,7 @@ export async function refreshProdRuntime(
       continue;
     }
     const command = [
-      `GATEWAY_PORT=${port} bash scripts/deploy-node.sh`,
+      `GATEWAY_PORT=${port} bash ${shSingleQuote(join(clone, 'scripts', 'deploy-node.sh'))}`,
       ...[machine, endpoint.hostname].map(shSingleQuote),
       '--home',
       shSingleQuote(nodeHome),
@@ -292,9 +330,10 @@ export async function farmslotUpdate(
     ? [0, 2, 2]
     : 'inherit';
 
-  // 2. Reinstall dependencies + rebuild the CLI's workspace deps.
+  // 2. Reinstall dependencies + rebuild the CLI's workspace deps atomically when available
+  //    so a running compiled gateway never sees shared dist/ (e.g. @farmslot/run-bundle) missing.
   sh('yarn', ['install'], clone, {}, stdio);
-  sh('yarn', [...CLI_DEPENDENCY_BUILD_ARGS], clone, {}, stdio);
+  buildCliDependencies(clone, stdio);
   progress.step('dependencies installed and CLI workspace dependencies built');
 
   // 3. Pool schema migrations (versioned, preserve user edits).

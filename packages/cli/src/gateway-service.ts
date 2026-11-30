@@ -11,16 +11,11 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
-  closeSync,
   existsSync,
-  fstatSync,
-  linkSync,
   mkdirSync,
-  openSync,
   readFileSync,
   renameSync,
   rmSync,
-  type Stats,
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
@@ -386,6 +381,11 @@ export class GatewayService {
       throw new GatewayServiceError(
         `${this.label} is not installed; run: farmslot gateway install`,
       );
+    const lingering = this.lingeringPid();
+    if (lingering !== null)
+      throw new GatewayServiceError(
+        `${this.label} previous process ${lingering} is still running after unload; wait for it to exit or run: farmslot gateway stop`,
+      );
     if (this.loaded()) {
       // Loaded but stopped (or crash-looping): kickstart without -k starts it only if needed.
       const kicked = this.host.launchctl(['kickstart', this.target]);
@@ -414,30 +414,61 @@ export class GatewayService {
     return this.status();
   }
 
+  private get stoppingPidPath(): string {
+    return `${this.plist}.stopping-pid`;
+  }
+
+  private lingeringPid(): number | null {
+    if (!existsSync(this.stoppingPidPath)) return null;
+    try {
+      const parsed = JSON.parse(readFileSync(this.stoppingPidPath, 'utf8')) as { pid?: unknown };
+      if (typeof parsed.pid === 'number' && Number.isInteger(parsed.pid) && parsed.pid > 0) {
+        if (this.host.alive(parsed.pid)) return parsed.pid;
+      }
+    } catch {
+      // Unreadable stale marker; remove below.
+    }
+    rmSync(this.stoppingPidPath, { force: true });
+    return null;
+  }
+
   /**
    * Boot the job out and wait until launchd unloaded it and its process is gone (with it every
    * listener it held, on any address). A refused bootout and a process that outlives the unload
-   * fail with what launchctl or the process table said.
+   * fail with what launchctl or the process table said. If the process outlives the deadline,
+   * its pid is recorded at `<plist>.stopping-pid` so subsequent `stop`/`uninstall`/`start` calls
+   * keep waiting until it actually exits.
    */
   async stop(timeoutMs = 20_000): Promise<GatewayServiceStatus> {
     this.assertLaunchd();
-    if (!this.loaded()) return this.status();
-    const pid = this.pid();
-    const out = this.host.launchctl(['bootout', this.target]);
-    if (out.status !== 0 && this.loaded())
-      throw new GatewayServiceError(
-        `launchctl bootout ${this.target} failed (exit ${out.status}): ${(out.stderr || out.stdout).trim()}`,
-      );
+    let pid = this.lingeringPid();
+    if (this.loaded()) {
+      pid = this.pid() ?? pid;
+      const out = this.host.launchctl(['bootout', this.target]);
+      if (out.status !== 0 && this.loaded())
+        throw new GatewayServiceError(
+          `launchctl bootout ${this.target} failed (exit ${out.status}): ${(out.stderr || out.stdout).trim()}`,
+        );
+    } else if (pid === null) {
+      return this.status();
+    }
     const deadline = this.host.now() + timeoutMs;
     while (this.loaded() || (pid !== null && this.host.alive(pid))) {
-      if (this.host.now() >= deadline)
+      if (this.host.now() >= deadline) {
+        if (!this.loaded() && pid !== null && this.host.alive(pid)) {
+          mkdirSync(dirname(this.stoppingPidPath), { recursive: true });
+          writeFileSync(this.stoppingPidPath, `${JSON.stringify({ pid })}\n`, { mode: 0o600 });
+          chmodSync(this.stoppingPidPath, 0o600);
+        }
         throw new GatewayServiceError(
           this.loaded()
             ? `${this.label} is still loaded after launchctl bootout`
             : `${this.label} was unloaded but its process ${pid} is still running`,
         );
+      }
       await this.host.sleep(250);
     }
+    rmSync(this.stoppingPidPath, { force: true });
     return this.status();
   }
 
@@ -470,87 +501,127 @@ export interface InstallClaimOwner {
 
 export interface InstallClaimOptions {
   pid?: number;
-  alive?: (pid: number) => boolean;
-  now?: () => number;
-  beforeReclaimRename?: () => void;
-  beforeReleaseRename?: () => void;
+  /** Test override: treat exactly these PIDs as alive instead of probing the OS process table. */
+  livePids?: number[];
+  /** Test override: wall clock in milliseconds for the unreadable-claim grace window. */
+  nowMs?: number;
 }
-
-type ObservedClaimOwner =
-  | { kind: 'json'; pid: number; token: string }
-  | { kind: 'pid'; pid: number };
 
 const CLAIM_OWNER_GRACE_MS = 5_000;
 
-function isErrnoCode(error: unknown, code: string): boolean {
-  return error instanceof Error && 'code' in error && error.code === code;
-}
+// Serialize install-claim acquire, stale-reclaim and release inside a kernel fcntl.flock(LOCK_EX)
+// on `<claim>.lock` (never unlinked, automatically released by the kernel on crash). Inside the
+// lock a live claim is never moved or overwritten, and replacement publishes a complete
+// `{ pid, token }` record atomically via staged write + os.replace.
+const CLAIM_FLOCK_SCRIPT = `import errno, fcntl, json, os, sys, time
+req = json.loads(sys.argv[1])
+op = req["op"]
+claim = req["claim"]
+lock_path = claim + ".lock"
+grace_ms = req.get("graceMs", 5000)
+live_pids = set(req["livePids"]) if req.get("livePids") is not None else None
+now_ms = req["nowMs"] if req.get("nowMs") is not None else time.time() * 1000.0
 
-function parseClaimOwner(raw: string): ObservedClaimOwner | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(trimmed) as { pid?: unknown; token?: unknown };
-      if (
-        parsed &&
-        typeof parsed === 'object' &&
-        typeof parsed.pid === 'number' &&
-        Number.isInteger(parsed.pid) &&
-        parsed.pid > 0 &&
-        typeof parsed.token === 'string' &&
-        parsed.token.length > 0
-      ) {
-        return { kind: 'json', pid: parsed.pid, token: parsed.token };
-      }
-    } catch {
-      return null;
-    }
-    return null;
-  }
-  if (/^\d+$/.test(trimmed)) {
-    const pid = Number(trimmed);
-    if (Number.isInteger(pid) && pid > 0) return { kind: 'pid', pid };
-  }
-  return null;
-}
+def is_alive(pid):
+    if live_pids is not None:
+        return pid in live_pids
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError as e:
+        return e.errno != errno.ESRCH
 
-function statAndReadClaim(file: string): { stat: Stats; owner: ObservedClaimOwner | null } | null {
-  let fd: number | undefined;
-  try {
-    fd = openSync(file, 'r');
-    const stat = fstatSync(fd);
-    const owner = parseClaimOwner(readFileSync(fd, 'utf8'));
-    return { stat, owner };
-  } catch (error) {
-    if (isErrnoCode(error, 'ENOENT')) return null;
-    throw error;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
+def parse_owner(raw):
+    s = raw.strip()
+    if not s:
+        return None
+    if s.startswith("{"):
+        try:
+            d = json.loads(s)
+            if isinstance(d, dict) and isinstance(d.get("pid"), int) and d["pid"] > 0 and isinstance(d.get("token"), str) and d["token"]:
+                return ("json", d["pid"], d["token"])
+        except Exception:
+            return None
+        return None
+    if s.isdigit():
+        pid = int(s)
+        if pid > 0:
+            return ("pid", pid, None)
+    return None
 
-function sameObservedOwner(a: ObservedClaimOwner | null, b: ObservedClaimOwner | null): boolean {
-  if (a === null || b === null) return a === null && b === null;
-  if (a.kind !== b.kind || a.pid !== b.pid) return false;
-  return a.kind === 'pid' || (b.kind === 'json' && a.token === b.token);
-}
+def read_claim():
+    try:
+        st = os.stat(claim)
+        with open(claim, "r", encoding="utf-8") as f:
+            raw = f.read()
+        return st, parse_owner(raw)
+    except FileNotFoundError:
+        return None, None
 
-function restoreMovedClaim(movedPath: string, claim: string): void {
-  try {
-    linkSync(movedPath, claim);
-  } catch (error) {
-    if (!isErrnoCode(error, 'EEXIST')) throw error;
-  } finally {
-    rmSync(movedPath, { force: true });
-  }
+lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+try:
+    os.fchmod(lock_fd, 0o600)
+    fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    if op == "acquire":
+        st, owner = read_claim()
+        if st is not None:
+            if owner is not None and is_alive(owner[1]):
+                print(json.dumps({"status": "busy", "pid": owner[1]}))
+                sys.exit(0)
+            if owner is None and (now_ms - st.st_mtime * 1000.0) < grace_ms:
+                print(json.dumps({"status": "starting"}))
+                sys.exit(0)
+        new_owner = {"pid": req["pid"], "token": req["token"]}
+        staged = claim + ".stage-" + req["token"]
+        sfd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            os.fchmod(sfd, 0o600)
+            os.write(sfd, (json.dumps(new_owner) + "\\n").encode("utf-8"))
+            os.fsync(sfd)
+        finally:
+            os.close(sfd)
+        try:
+            os.replace(staged, claim)
+        except Exception:
+            try:
+                os.unlink(staged)
+            except FileNotFoundError:
+                pass
+            raise
+        print(json.dumps({"status": "acquired"}))
+    elif op == "release":
+        st, owner = read_claim()
+        if owner is not None and owner[0] == "json" and owner[2] == req["token"]:
+            try:
+                os.unlink(claim)
+            except FileNotFoundError:
+                pass
+            print(json.dumps({"status": "released"}))
+        else:
+            print(json.dumps({"status": "kept"}))
+finally:
+    os.close(lock_fd)
+`;
+
+function runClaimFlock(request: Record<string, unknown>): { status: string; pid?: number } {
+  const result = spawnSync('python3', ['-I', '-c', CLAIM_FLOCK_SCRIPT, JSON.stringify(request)], {
+    encoding: 'utf8',
+  });
+  if (result.error)
+    throw new GatewayServiceError(`install claim helper failed to start: ${result.error.message}`);
+  if (result.status !== 0)
+    throw new GatewayServiceError(
+      `install claim helper failed (exit ${result.status}): ${(result.stderr || result.stdout).trim()}`,
+    );
+  return JSON.parse(result.stdout.trim()) as { status: string; pid?: number };
 }
 
 /**
- * Publish `claim` atomically with a complete `{ pid, token }` owner record via hard link so no
- * concurrent installer ever observes an empty claim file. A claim held by a dead process (or a
- * stale unreadable file past the grace window) is moved aside and verified by inode + owner before
- * deletion; if a contender replaced it meanwhile, the moved claim is restored intact.
+ * Publish `claim` atomically with a complete `{ pid, token }` owner record under a kernel flock on
+ * `<claim>.lock`. A live claim is never moved or touched; dead-owner and stale unreadable claims
+ * are atomically replaced inside the lock.
  */
 export function acquireInstallClaim(
   claim: string,
@@ -558,89 +629,33 @@ export function acquireInstallClaim(
   options: InstallClaimOptions = {},
 ): InstallClaimOwner {
   const pid = options.pid ?? process.pid;
-  const isAlive = options.alive ?? alive;
-  const now = options.now ?? Date.now;
   const owner: InstallClaimOwner = { pid, token: `${pid}-${randomUUID()}` };
-  const staged = `${claim}.stage-${owner.token}`;
-  writeFileSync(staged, `${JSON.stringify(owner)}\n`, { mode: 0o600 });
-  chmodSync(staged, 0o600);
-  try {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        linkSync(staged, claim);
-        return owner;
-      } catch (error) {
-        if (!isErrnoCode(error, 'EEXIST')) throw error;
-      }
-      const observed = statAndReadClaim(claim);
-      if (!observed) continue;
-      if (observed.owner && isAlive(observed.owner.pid))
-        throw new GatewayServiceError(
-          `another install of ${label} is in progress (pid ${observed.owner.pid}); wait for it to finish`,
-        );
-      if (!observed.owner && now() - observed.stat.mtimeMs < CLAIM_OWNER_GRACE_MS)
-        throw new GatewayServiceError(
-          `another install of ${label} is starting; wait for it to finish`,
-        );
-      options.beforeReclaimRename?.();
-      const reclaimed = `${claim}.reclaim-${owner.token}-${attempt}`;
-      try {
-        renameSync(claim, reclaimed);
-      } catch (error) {
-        if (isErrnoCode(error, 'ENOENT')) continue;
-        throw error;
-      }
-      const moved = statAndReadClaim(reclaimed);
-      const sameDeadClaim =
-        moved !== null &&
-        moved.stat.dev === observed.stat.dev &&
-        moved.stat.ino === observed.stat.ino &&
-        sameObservedOwner(moved.owner, observed.owner) &&
-        (moved.owner
-          ? !isAlive(moved.owner.pid)
-          : now() - moved.stat.mtimeMs >= CLAIM_OWNER_GRACE_MS);
-      if (!sameDeadClaim) {
-        restoreMovedClaim(reclaimed, claim);
-        if (moved?.owner && isAlive(moved.owner.pid))
-          throw new GatewayServiceError(
-            `another install of ${label} is in progress (pid ${moved.owner.pid}); wait for it to finish`,
-          );
-        continue;
-      }
-      rmSync(reclaimed, { force: true });
-    }
-    throw new GatewayServiceError(`could not claim ${claim}; another install of ${label} raced it`);
-  } finally {
-    rmSync(staged, { force: true });
-  }
+  const reply = runClaimFlock({
+    op: 'acquire',
+    claim,
+    pid: owner.pid,
+    token: owner.token,
+    graceMs: CLAIM_OWNER_GRACE_MS,
+    ...(options.livePids !== undefined ? { livePids: options.livePids } : {}),
+    ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
+  });
+  if (reply.status === 'busy')
+    throw new GatewayServiceError(
+      `another install of ${label} is in progress (pid ${reply.pid}); wait for it to finish`,
+    );
+  if (reply.status === 'starting')
+    throw new GatewayServiceError(`another install of ${label} is starting; wait for it to finish`);
+  if (reply.status !== 'acquired')
+    throw new GatewayServiceError(`could not claim ${claim}: unexpected reply ${reply.status}`);
+  return owner;
 }
 
 /**
- * Release `claim` only when it still belongs to `owner.token`. If another installer owns `claim`
- * at release time, restore it intact rather than deleting it.
+ * Release `claim` under the same kernel flock, only when its recorded token still matches
+ * `owner.token`.
  */
-export function releaseInstallClaim(
-  claim: string,
-  owner: InstallClaimOwner,
-  options: Pick<InstallClaimOptions, 'beforeReleaseRename'> = {},
-): void {
-  const current = statAndReadClaim(claim);
-  if (!current?.owner || current.owner.kind !== 'json' || current.owner.token !== owner.token)
-    return;
-  options.beforeReleaseRename?.();
-  const released = `${claim}.release-${owner.token}`;
-  try {
-    renameSync(claim, released);
-  } catch (error) {
-    if (isErrnoCode(error, 'ENOENT')) return;
-    throw error;
-  }
-  const moved = statAndReadClaim(released);
-  if (moved?.owner && moved.owner.kind === 'json' && moved.owner.token === owner.token) {
-    rmSync(released, { force: true });
-    return;
-  }
-  restoreMovedClaim(released, claim);
+export function releaseInstallClaim(claim: string, owner: InstallClaimOwner): void {
+  runClaimFlock({ op: 'release', claim, token: owner.token });
 }
 
 function healthOnce(address: string, port: number): Promise<boolean> {

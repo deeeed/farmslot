@@ -173,8 +173,11 @@ export function inputHash(repoRoot, name, byName, memo = new Map(), visiting = n
   }
   // The finish step decides which assets reach dist/, and this module copies them.
   if (parseBuild(entry.pkg.scripts?.build)?.finish)
-    for (const tool of [FINISH_SCRIPT, 'build-dist-atomic.mjs'])
-      hash.update(`scripts/${tool}\0`).update(fs.readFileSync(path.join(SCRIPT_DIR, tool)));
+    for (const tool of [FINISH_SCRIPT, 'build-dist-atomic.mjs']) {
+      const targetTool = path.join(repoRoot, 'scripts', tool);
+      const helperPath = fs.existsSync(targetTool) ? targetTool : path.join(SCRIPT_DIR, tool);
+      hash.update(`scripts/${tool}\0`).update(fs.readFileSync(helperPath));
+    }
   for (const dep of upstream(entry, byName))
     hash.update(`${dep}\0${inputHash(repoRoot, dep, byName, memo, visiting)}\0`);
   visiting.delete(name);

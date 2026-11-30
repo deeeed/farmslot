@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { resolveInstallHost } from './commands/gateway.js';
 import {
   acquireInstallClaim,
   GatewayService,
@@ -224,38 +225,26 @@ test('a claim left by an installer that died is taken over', async (t) => {
   assert.equal(existsSync(`${service.plist}.install-claim`), false);
 });
 
-test('install claim publishes a complete owner atomically and preserves a competing reclaimer winner', (t) => {
-  const { launchd, service } = setup(t);
+test('install claim serializes competing dead-owner reclaim under flock without moving a live claim', (t) => {
+  const { service } = setup(t);
   const claim = `${service.plist}.install-claim`;
-  const livePids = new Set<number>([5150]);
-  const isAlive = (pid: number) => livePids.has(pid);
+  const livePids = [5150, 5151];
 
-  // Seed a dead installer claim; contender B observes it dead, then contender A acquires
-  // the claim before B's reclaim rename runs. B must restore A's claim intact and refuse.
+  // Seed a dead installer claim; first reclaimer atomically replaces it under flock, and a
+  // second reclaimer sees the live owner inside the same lock without moving or clobbering it.
   writeFileSync(claim, `${JSON.stringify({ pid: 4194399, token: 'dead-token' })}\n`, {
     mode: 0o600,
   });
-  let winner: ReturnType<typeof acquireInstallClaim> | undefined;
+  const winner = acquireInstallClaim(claim, service.label, { pid: 5150, livePids });
+  const winnerIno = statSync(claim).ino;
   assert.throws(
-    () =>
-      acquireInstallClaim(claim, service.label, {
-        pid: 5151,
-        alive: isAlive,
-        beforeReclaimRename: () => {
-          winner = acquireInstallClaim(claim, service.label, {
-            pid: 5150,
-            alive: isAlive,
-          });
-        },
-      }),
+    () => acquireInstallClaim(claim, service.label, { pid: 5151, livePids }),
     /another install of com\.farmslot\.gateway is in progress \(pid 5150\)/,
   );
-  assert.ok(winner);
+  assert.equal(statSync(claim).ino, winnerIno, 'live claim inode was never moved');
   assert.deepEqual(JSON.parse(readFileSync(claim, 'utf8')), winner);
   assert.equal(statSync(claim).mode & 0o777, 0o600);
-  // No leftover staged or reclaim files in LaunchAgents.
   assert.equal(existsSync(`${claim}.stage-${winner.token}`), false);
-  assert.equal(launchd.host.launchAgentsDir.length > 0, true);
   releaseInstallClaim(claim, winner);
   assert.equal(existsSync(claim), false);
 });
@@ -263,19 +252,12 @@ test('install claim publishes a complete owner atomically and preserves a compet
 test('install claim release verifies owner token and never removes another installer claim', (t) => {
   const { service } = setup(t);
   const claim = `${service.plist}.install-claim`;
-  const livePids = new Set<number>([5150, 5151]);
-  const isAlive = (pid: number) => livePids.has(pid);
+  const livePids = [5150, 5151];
 
-  const first = acquireInstallClaim(claim, service.label, { pid: 5150, alive: isAlive });
-  // Simulate a replacement arriving right before first's release rename executes.
+  const first = acquireInstallClaim(claim, service.label, { pid: 5150, livePids });
+  // Simulate another installer owning the claim file when first runs release.
   const second = { pid: 5151, token: '5151-replacement' };
-  releaseInstallClaim(claim, first, {
-    beforeReleaseRename: () => {
-      writeFileSync(claim, `${JSON.stringify(second)}\n`, { mode: 0o600 });
-    },
-  });
-  assert.deepEqual(JSON.parse(readFileSync(claim, 'utf8')), second);
-  // Releasing with the stale owner again is a no-op; releasing with the real owner cleans up.
+  writeFileSync(claim, `${JSON.stringify(second)}\n`, { mode: 0o600 });
   releaseInstallClaim(claim, first);
   assert.deepEqual(JSON.parse(readFileSync(claim, 'utf8')), second);
   releaseInstallClaim(claim, second);
@@ -291,19 +273,30 @@ test('fresh unreadable install claim is refused during grace window and reclaime
     () =>
       acquireInstallClaim(claim, service.label, {
         pid: 5150,
-        alive: () => false,
-        now: () => mtime + 1_000,
+        livePids: [],
+        nowMs: mtime + 1_000,
       }),
     /another install of com\.farmslot\.gateway is starting/,
   );
   const owner = acquireInstallClaim(claim, service.label, {
     pid: 5150,
-    alive: () => false,
-    now: () => mtime + 10_000,
+    livePids: [],
+    nowMs: mtime + 10_000,
   });
   assert.deepEqual(JSON.parse(readFileSync(claim, 'utf8')), owner);
   releaseInstallClaim(claim, owner);
   assert.equal(existsSync(claim), false);
+});
+
+test('gateway install defaults to loopback when unactivated and rejects non-loopback bind', (t) => {
+  const { service } = setup(t);
+  assert.equal(resolveInstallHost(service, {}, false), '127.0.0.1');
+  assert.equal(resolveInstallHost(service, {}, true), '0.0.0.0');
+  assert.throws(
+    () => resolveInstallHost(service, { host: '0.0.0.0' }, false),
+    /refusing to bind com\.farmslot\.gateway to 0\.0\.0\.0 before the credential store/,
+  );
+  assert.equal(resolveInstallHost(service, { host: '127.0.0.1' }, false), '127.0.0.1');
 });
 
 test('lsof listener output is read per process and address', () => {
@@ -373,6 +366,17 @@ test('stop reports a refused bootout apart from a process that outlives the unlo
     service.stop(0),
     /com\.farmslot\.gateway was unloaded but its process 4242 is still running/,
   );
+  // A retry keeps waiting on the lingering process (never succeeds early or lets uninstall delete the plist).
+  await assert.rejects(
+    service.stop(0),
+    /com\.farmslot\.gateway was unloaded but its process 4242 is still running/,
+  );
+  await assert.rejects(service.start(0), /previous process 4242 is still running after unload/);
+  assert.equal(existsSync(service.plist), true);
+  // Once the process exits, stop succeeds and clears the stopping-pid marker.
+  launchd.lingering.delete(4242);
+  await service.stop(0);
+  assert.equal(existsSync(`${service.plist}.stopping-pid`), false);
 });
 
 test('restart reloads the job; bootstrap is retried before it fails', async (t) => {
