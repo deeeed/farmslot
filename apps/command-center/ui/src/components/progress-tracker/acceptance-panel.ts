@@ -15,10 +15,12 @@ import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 
 import {
   createEvidenceReviewModel,
+  type EvidenceReviewArtifact,
   type EvidenceReviewClaim,
   type EvidenceReviewClaimOffers,
   type EvidenceReviewJudgmentRow,
   type EvidenceReviewModel,
+  formatEvidenceReviewVideoTime,
   runEvidenceView,
 } from '@farmslot/adapter-sdk/evidence';
 import type {
@@ -40,6 +42,7 @@ import '../shared/proof-step-details.js';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { viewDetails } from '../../utils/view-state.js';
+import { gatewayMediaSrc } from '../shared/gateway-media-src.js';
 import { reasonSheetStyles, renderReasonSheet } from '../shared/reason-sheet.js';
 
 import {
@@ -417,14 +420,78 @@ export function runAcceptanceCriterionEvidence(
   }));
 }
 
+const MAX_INLINE_PROOF_THUMBNAILS = 2;
+
+function isRenderableImageUrl(url: string): boolean {
+  return Boolean(url) && !url.startsWith('#');
+}
+
+function claimPrimaryOccurrence(
+  row: AcceptanceEvidenceRow,
+  model: EvidenceReviewModel,
+): EvidenceReviewClaim['occurrences'][number] | undefined {
+  if (model.errors.length || !row.view.occurrences.length) return undefined;
+  return (
+    row.view.occurrences.find((occ) => occ.ok && occ.artifacts.length > 0) ??
+    row.view.occurrences.find((occ) => occ.ok) ??
+    row.view.occurrences[0]
+  );
+}
+
+function claimInlineScreenshots(
+  row: AcceptanceEvidenceRow,
+  model: EvidenceReviewModel,
+): EvidenceReviewArtifact[] {
+  const focusPath = model.claimFocusPath(row.view.id);
+  const display = model.claimDisplay(row.view.id);
+  const candidates: EvidenceReviewArtifact[] = focusPath
+    ? [
+        ...display.selected.filter((file) => file.mediaType === 'image'),
+        ...display.raw.filter((file) => file.mediaType === 'image'),
+        ...row.view.evidence.filter((file) => file.mediaType === 'image'),
+      ]
+    : [];
+  if (!model.errors.length && model.currentOccurrences.length) {
+    for (const occ of row.view.occurrences) {
+      for (const file of occ.artifacts) {
+        if (file.mediaType === 'image') candidates.push(file);
+      }
+    }
+  }
+  const seen = new Set<string>();
+  return candidates.filter((file) => {
+    if (seen.has(file.artifactPath)) return false;
+    seen.add(file.artifactPath);
+    return true;
+  });
+}
+
+function openClaimFile(
+  row: AcceptanceEvidenceRow,
+  model: EvidenceReviewModel,
+  artifactPath: string,
+  openEvidence: (open: AcceptanceEvidenceOpen) => void,
+): void {
+  if (!model.selectClaim(row.view.id, artifactPath)) model.selectClaim(row.view.id);
+  const existingIndex = row.evidence.indexOf(artifactPath);
+  const evidence = existingIndex >= 0 ? row.evidence : [artifactPath, ...row.evidence];
+  openEvidence({
+    criterion: row.view,
+    evidence,
+    index: existingIndex >= 0 ? existingIndex : 0,
+    evidenceModel: model,
+  });
+}
+
 function renderRowDetails(
-  { view, evidence }: AcceptanceEvidenceRow,
+  row: AcceptanceEvidenceRow,
   model: EvidenceReviewModel,
   evidenceHref?: (evidencePath: string) => string,
   openEvidence?: (open: AcceptanceEvidenceOpen) => void,
   markUntestable?: (id: string, reason: string) => void,
   editor?: AcceptanceClaimOverrideEditor,
 ): TemplateResult {
+  const { view } = row;
   const criterion = view.status;
   // A registered criterion with no verdict yet is a row, not an absence: the panel
   // must show what still has to be judged, and must not imply a verdict.
@@ -444,13 +511,7 @@ function renderRowDetails(
               @click=${(event: MouseEvent) => {
                 if (!openEvidence || !isPlainClick(event)) return;
                 event.preventDefault();
-                model.selectClaim(view.id, evidencePath);
-                openEvidence({
-                  criterion: view,
-                  evidence,
-                  index: evidence.indexOf(evidencePath),
-                  evidenceModel: model,
-                });
+                openClaimFile(row, model, evidencePath, openEvidence);
               }}
               >${evidenceLabel(evidencePath)}</a
             >`
@@ -467,15 +528,8 @@ function renderRowDetails(
             class="ac-evidence"
             data-testid="acceptance-clip"
             @click=${() => {
-              const selected = model?.selectClaim(view.id);
-              const path = selected?.clips[0]?.videoPath;
-              if (path)
-                openEvidence({
-                  criterion: view,
-                  evidence,
-                  index: evidence.indexOf(model?.artifactPath(path) ?? path),
-                  evidenceModel: model,
-                });
+              const clipPath = model.artifactPath(display.clip!.videoPath);
+              openClaimFile(row, model, clipPath, openEvidence);
             }}
           >
             Play proof
@@ -681,23 +735,127 @@ export function renderAcceptancePanel(
           ...options.judgments,
           canFocus: options.judgments?.focusClaim
             ? undefined
-            : (id) => Boolean(model.claimFocusPath(id)),
+            : (id) => {
+                if (model.claimFocusPath(id)) return true;
+                if (!options.openOccurrence) return false;
+                const row = rows.find(({ view }) => view.id === id);
+                return Boolean(row && claimPrimaryOccurrence(row, model));
+              },
           focusClaim:
             options.judgments?.focusClaim ??
-            (options.openEvidence
+            (options.openEvidence || options.openOccurrence
               ? (id) => {
                   const row = rows.find(({ view }) => view.id === id);
-                  if (!row || !model.claimFocusPath(id)) return;
-                  model.selectClaim(id);
-                  const selected = model.claimDisplay(id).selected[0]?.artifactPath;
-                  options.openEvidence?.({
-                    criterion: row.view,
-                    evidence: row.evidence,
-                    index: selected ? Math.max(0, row.evidence.indexOf(selected)) : 0,
-                    evidenceModel: model,
-                  });
+                  if (!row) return;
+                  const focusPath = model.claimFocusPath(id);
+                  if (focusPath && options.openEvidence) {
+                    openClaimFile(row, model, focusPath, options.openEvidence);
+                    return;
+                  }
+                  const occurrence = claimPrimaryOccurrence(row, model);
+                  if (occurrence && options.openOccurrence) {
+                    options.openOccurrence(occurrence.traceIndex);
+                  }
                 }
               : undefined),
+          focusLabel: (id) => {
+            const row = rows.find(({ view }) => view.id === id);
+            if (!row) return undefined;
+            const display = model.claimDisplay(id);
+            const clip = !model.errors.length ? display.clip : null;
+            const clipPath = clip ? model.artifactPath(clip.videoPath) : undefined;
+            const focusPath = model.claimFocusPath(id);
+            if (
+              clip &&
+              (options.judgments?.focusClaim ||
+                !focusPath ||
+                (options.openEvidence && focusPath === clipPath) ||
+                (!options.openEvidence && !options.openOccurrence && focusPath === clipPath))
+            ) {
+              const time = formatEvidenceReviewVideoTime(clip.startMs / 1000, false);
+              return html`<span class="ac-proof-play" aria-hidden="true">▶</span
+                >${`Watch proof · ${time}`}`;
+            }
+            if (
+              !options.judgments?.focusClaim &&
+              (!focusPath || !options.openEvidence) &&
+              options.openOccurrence &&
+              claimPrimaryOccurrence(row, model)
+            ) {
+              const count = row.view.occurrences.length;
+              return count === 1 ? 'View proof step' : `View ${count} proof steps`;
+            }
+            return undefined;
+          },
+          inlineProof: (id) => {
+            const row = rows.find(({ view }) => view.id === id);
+            if (!row) return nothing;
+            const display = model.claimDisplay(id);
+            const clip = !model.errors.length ? display.clip : null;
+            const clipPath = clip ? model.artifactPath(clip.videoPath) : undefined;
+            const focusPath = model.claimFocusPath(id);
+            const showExtraClipButton = Boolean(
+              !options.judgments?.focusClaim &&
+              clip &&
+              clipPath &&
+              focusPath &&
+              focusPath !== clipPath &&
+              options.openEvidence,
+            );
+            const screenshots = options.evidenceHref
+              ? claimInlineScreenshots(row, model).filter((shot) =>
+                  isRenderableImageUrl(options.evidenceHref!(shot.artifactPath)),
+                )
+              : [];
+            if (!screenshots.length && !showExtraClipButton) return nothing;
+            const visibleShots = screenshots.slice(0, MAX_INLINE_PROOF_THUMBNAILS);
+            const extraCount = screenshots.length - visibleShots.length;
+            return html`
+              ${visibleShots.map((shot) => {
+                const url = options.evidenceHref!(shot.artifactPath);
+                const label = evidenceLabel(shot.artifactPath);
+                const thumb = html`<img
+                    class="ac-proof-thumb-img"
+                    src=${gatewayMediaSrc(url)}
+                    alt=${`${row.view.id} proof: ${label}`}
+                    loading="lazy"
+                  /><span class="ac-proof-thumb-label">${label}</span>`;
+                return options.openEvidence
+                  ? html`<button
+                      type="button"
+                      class="ac-proof-thumb"
+                      data-testid="acceptance-proof-thumb"
+                      data-artifact-path=${shot.artifactPath}
+                      title=${`Open screenshot proof: ${shot.artifactPath}`}
+                      @click=${() =>
+                        openClaimFile(row, model, shot.artifactPath, options.openEvidence!)}
+                    >
+                      ${thumb}
+                    </button>`
+                  : html`<span
+                      class="ac-proof-thumb ac-proof-thumb-static"
+                      data-testid="acceptance-proof-thumb"
+                      data-artifact-path=${shot.artifactPath}
+                      title=${shot.artifactPath}
+                      >${thumb}</span
+                    >`;
+              })}
+              ${extraCount > 0
+                ? html`<span class="ac-proof-more">+${extraCount} more</span>`
+                : nothing}
+              ${showExtraClipButton && clip && clipPath
+                ? html`<button
+                    type="button"
+                    class="ac-proof-clip-btn"
+                    data-testid="acceptance-proof-clip"
+                    @click=${() => openClaimFile(row, model, clipPath, options.openEvidence!)}
+                  >
+                    <span class="ac-proof-play" aria-hidden="true">▶</span
+                    >${`Watch proof · ${formatEvidenceReviewVideoTime(clip.startMs / 1000, false)}`}
+                  </button>`
+                : nothing}
+            `;
+          },
           details: (id) => {
             const row = rows.find(({ view }) => view.id === id);
             const offers: EvidenceReviewClaimOffers = {
