@@ -2663,10 +2663,13 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
           .authMode=${gateway.authCredentialKind}
           @connection-details=${() => this.openPairingPanel()}
         >
+          <file-transfer-progress-banner
+            slot="transfers"
+            mode="header"
+          ></file-transfer-progress-banner>
         </fleet-summary-bar>
         <global-filter-bar .slots=${this.fleetSlots}> </global-filter-bar>
         ${this.renderMainContent()}
-        <file-transfer-progress-banner></file-transfer-progress-banner>
       </div>
 
       ${this.renderPairingPanel()} ${this.renderVersionDetailsModal()} ${this.renderWhatsNewModal()}

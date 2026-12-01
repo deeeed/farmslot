@@ -1,0 +1,1 @@
+- feat: replace jumping bottom-right file-transfer bar with a zero-layout-shift top-bar pill and anchored popover (`file-transfer-progress-banner` inside `fleet-summary-bar`), suppressing fleeting tiny writes while surfacing large, sustained, or failed transfers and preserving inline run-detail cards
