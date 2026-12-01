@@ -1,7 +1,7 @@
 import os from 'node:os';
 
-function normalizeLocalName(value: string): string {
-  return value
+function normalizeLocalName(value: string | undefined): string {
+  return (value ?? '')
     .trim()
     .toLowerCase()
     .replace(/\.local$/, '');
@@ -11,12 +11,12 @@ const localHostname = os.hostname().trim().toLowerCase();
 
 /** Pure locality check against an explicit OS hostname (exported for tests). */
 export function isLocalForHostname(
-  host: string,
-  machine: string,
-  currentHostname: string,
+  host: string | undefined,
+  machine: string | undefined,
+  currentHostname: string | undefined,
 ): boolean {
-  const normalizedHost = host.trim().toLowerCase();
-  const normalizedMachine = machine.trim().toLowerCase();
+  const normalizedHost = (host ?? '').trim().toLowerCase();
+  const normalizedMachine = (machine ?? '').trim().toLowerCase();
   const currentShort = normalizeLocalName(currentHostname);
   return (
     normalizedHost === 'localhost' ||
@@ -29,7 +29,7 @@ export function isLocalForHostname(
 }
 
 /** Mirrors bash is_local() for an execution host or machine. */
-export function isLocal(host: string, machine: string): boolean {
+export function isLocal(host: string | undefined, machine: string | undefined): boolean {
   return isLocalForHostname(host, machine, localHostname);
 }
 
@@ -48,10 +48,10 @@ export function executionNodeMatchesSlotForHostname(
   const local = isLocalForHostname(vars.host, vars.machine, currentHostname);
   if (!local) return executionNodeId === vars.machine;
   if (executionNodeId === 'local') return true;
-  const currentFull = currentHostname.trim().toLowerCase();
+  const currentFull = (currentHostname ?? '').trim().toLowerCase();
   const currentShort = normalizeLocalName(currentFull);
-  const normalizedHost = vars.host.trim().toLowerCase();
-  const normalizedMachine = vars.machine.trim().toLowerCase();
+  const normalizedHost = (vars.host ?? '').trim().toLowerCase();
+  const normalizedMachine = (vars.machine ?? '').trim().toLowerCase();
   const isLegacyDotLocalBinding =
     currentFull.endsWith('.local') &&
     currentShort.length > 0 &&
