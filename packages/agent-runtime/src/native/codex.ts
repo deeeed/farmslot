@@ -254,6 +254,27 @@ export const codexNativeAdapter: NativeAdapter = {
               text: wireString(params.delta),
             });
             break;
+          case 'item/reasoning/summaryTextDelta':
+          case 'item/reasoning/textDelta': {
+            const text = wireString(params.delta);
+            if (text)
+              publish({
+                type: 'thinking.delta',
+                nativeId: wireString(params.itemId),
+                text,
+              });
+            break;
+          }
+          case 'item/commandExecution/outputDelta': {
+            const chunk = wireString(params.delta);
+            if (chunk)
+              publish({
+                type: 'tool.output.delta',
+                nativeId: wireString(params.itemId),
+                chunk,
+              });
+            break;
+          }
           case 'item/started':
           case 'item/completed': {
             const item = wireObject(params.item);

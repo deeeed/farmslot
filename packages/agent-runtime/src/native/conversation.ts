@@ -8,6 +8,7 @@ import type {
   NativeSessionEvent,
   NativeSessionReadResult,
 } from '@farmslot/protocol';
+import { applyToolOutputDelta, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
 const MAX_FRAME = 1024 * 1024;
@@ -115,14 +116,21 @@ export class NativeConversationJournal {
         this.recentBytes -= encodedBytes(this.recent.shift()!);
       const last = this.projection.at(-1);
       const sameSegment =
-        event.type === 'text.delta' &&
-        last?.event.type === 'text.delta' &&
+        (event.type === 'text.delta' || event.type === 'thinking.delta') &&
+        last?.event.type === event.type &&
         event.commandId === last.event.commandId &&
         event.generation === last.event.generation;
       if (sameSegment) {
         // Account for only this delta. Stringifying the cumulative prefix on every token
         // makes a long response quadratic even when its transport contains only deltas.
-        const added = encodedBytes(event.text ?? '') - 2;
+        const nextDuration = event.durationMs ?? last.event.durationMs;
+        const durationDelta =
+          event.durationMs === undefined
+            ? 0
+            : last.event.durationMs === undefined
+              ? encodedBytes({ durationMs: event.durationMs }) - 1
+              : String(event.durationMs).length - String(last.event.durationMs).length;
+        const added = encodedBytes(event.text ?? '') - 2 + durationDelta;
         if (last.omission || last.bytes + added >= MAX_PROJECTION) {
           last.omission ??= {
             anchorSequence: last.event.sequence,
@@ -132,10 +140,42 @@ export class NativeConversationJournal {
           last.omission.through = event.sequence;
           last.lastSequence = event.sequence;
         } else {
-          last.event = { ...last.event, text: (last.event.text ?? '') + (event.text ?? '') };
+          last.event = {
+            ...last.event,
+            text: (last.event.text ?? '') + (event.text ?? ''),
+            ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
+          };
           last.lastSequence = event.sequence;
           last.bytes += added;
           this.projectionBytes += added;
+        }
+      } else if (event.type === 'tool.output.delta') {
+        if (event.nativeId && event.chunk) {
+          for (let idx = this.projection.length - 1; idx >= 0; idx--) {
+            const candidate = this.projection[idx];
+            if (
+              candidate.event.nativeId !== event.nativeId ||
+              candidate.event.commandId !== event.commandId ||
+              candidate.event.generation !== event.generation
+            )
+              continue;
+            if (candidate.event.type === 'tool.completed') break;
+            if (candidate.event.type !== 'tool.started') continue;
+            const updatedTool = applyToolOutputDelta(
+              candidate.event.tool,
+              event.chunk,
+              MAX_TOOL_OUTPUT_DELTA_BYTES,
+            );
+            if (updatedTool) {
+              const updated: NativeSessionEvent = { ...candidate.event, tool: updatedTool };
+              const nextBytes = encodedBytes(updated);
+              this.projectionBytes += nextBytes - candidate.bytes;
+              candidate.event = updated;
+              candidate.bytes = nextBytes;
+              if (idx === this.projection.length - 1) candidate.lastSequence = event.sequence;
+            }
+            break;
+          }
         }
       } else {
         const bytes = encodedBytes(event);
@@ -219,7 +259,8 @@ export class NativeConversationJournal {
       historyBefore: this.historyBefore,
       truncated: this.historyBefore > (page.scope?.startAfter ?? 0) || omissions.length > 0,
       ...(omissions.length ? { omissions } : {}),
-      ...(active?.event.type === 'text.delta' && active.omission
+      ...((active?.event.type === 'text.delta' || active?.event.type === 'thinking.delta') &&
+      active.omission
         ? { activePrefixAfter: active.omission.after }
         : {}),
     };

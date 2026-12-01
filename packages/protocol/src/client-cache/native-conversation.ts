@@ -22,9 +22,15 @@ import type {
 import type { ResourceChangedPayload } from '../transport/events.js';
 
 import { canonicalResourceJson } from './keys.js';
-import { storedNativeHistoryMatches } from './native-history.js';
+import {
+  applyToolOutputDelta,
+  MAX_TOOL_OUTPUT_DELTA_BYTES,
+  storedNativeHistoryMatches,
+} from './native-history.js';
 import { resourceQuery } from './registry.js';
 import type { GatewayResourceCache, ResourceCacheConnection, ResourceQueryState } from './types.js';
+
+export { MAX_TOOL_OUTPUT_DELTA_BYTES };
 
 export interface NativeConversationSnapshot extends NativeConversationReset {
   /** Absent only on a migrated offline history. A live reset supplies the real host cursor. */
@@ -172,12 +178,19 @@ export function reduceNativeConversation(
     cursor = event.sequence;
     const last = events.at(-1);
     if (
-      event.type === 'text.delta' &&
-      last?.type === 'text.delta' &&
+      (event.type === 'text.delta' || event.type === 'thinking.delta') &&
+      last?.type === event.type &&
       event.commandId === last.commandId &&
       event.generation === last.generation
     ) {
-      const added = bytes(event.text ?? '') - 2;
+      const nextDuration = event.durationMs ?? last.durationMs;
+      const durationDelta =
+        event.durationMs === undefined
+          ? 0
+          : last.durationMs === undefined
+            ? bytes({ durationMs: event.durationMs }) - 1
+            : String(event.durationMs).length - String(last.durationMs).length;
+      const added = bytes(event.text ?? '') - 2 + durationDelta;
       const omitted = omissions.find((item) => item.anchorSequence === last.sequence);
       if (omitted) omitted.through = event.sequence;
       else if (retainedBytes + added > MAX_PROJECTION_BYTES) {
@@ -187,8 +200,37 @@ export function reduceNativeConversation(
           through: event.sequence,
         });
       } else {
-        events[events.length - 1] = { ...last, text: (last.text ?? '') + (event.text ?? '') };
+        events[events.length - 1] = {
+          ...last,
+          text: (last.text ?? '') + (event.text ?? ''),
+          ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
+        };
         retainedBytes += added;
+      }
+    } else if (event.type === 'tool.output.delta') {
+      if (event.nativeId && event.chunk) {
+        for (let idx = events.length - 1; idx >= 0; idx--) {
+          const candidate = events[idx];
+          if (
+            candidate.nativeId !== event.nativeId ||
+            candidate.commandId !== event.commandId ||
+            candidate.generation !== event.generation
+          )
+            continue;
+          if (candidate.type === 'tool.completed') break;
+          if (candidate.type !== 'tool.started') continue;
+          const updatedTool = applyToolOutputDelta(
+            candidate.tool,
+            event.chunk,
+            MAX_TOOL_OUTPUT_DELTA_BYTES,
+          );
+          if (updatedTool) {
+            const updated = { ...candidate, tool: updatedTool };
+            retainedBytes += bytes(updated) - bytes(candidate);
+            events[idx] = updated;
+          }
+          break;
+        }
       }
     } else {
       events.push(event);

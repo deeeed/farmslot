@@ -55,6 +55,39 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   send({type:'auto_retry_end',success:true,attempt:1});
   return settle();
  }
+ if(text==='streaming-rich'){
+  send({type:'turn_start'});
+  send({type:'message_update',assistantMessageEvent:{type:'thinking_delta',contentIndex:0,delta:'Inspecting '}});
+  send({type:'message_update',assistantMessageEvent:{type:'thinking_delta',contentIndex:0,delta:'codebase'}});
+  send({type:'message_update',assistantMessageEvent:{type:'text_delta',contentIndex:1,delta:'Running checks'}});
+  send({type:'tool_execution_start',toolCallId:'b1',toolName:'bash',args:{command:'yarn test'}});
+  send({type:'tool_execution_update',toolCallId:'b1',toolName:'bash',args:{command:'yarn test'},partialResult:{content:[{type:'text',text:'line 1\\n'}]}});
+  send({type:'tool_execution_update',toolCallId:'b1',toolName:'bash',args:{command:'yarn test'},partialResult:{content:[{type:'text',text:'line 1\\nline 2\\n'}]}});
+  send({type:'tool_execution_end',toolCallId:'b1',toolName:'bash',result:{content:[{type:'text',text:'line 1\\nline 2\\n'}]},isError:false});
+  send({type:'tool_execution_start',toolCallId:'e1',toolName:'edit',args:{path:'src/app.ts',edits:[{oldText:'const a = 1;',newText:'const a = 2;'}]}});
+  send({type:'tool_execution_end',toolCallId:'e1',toolName:'edit',result:{content:[{type:'text',text:'ok'}]},isError:false});
+  send({type:'tool_execution_start',toolCallId:'e2',toolName:'edit',args:{path:'src/legacy.ts',oldText:'old',newText:'new'}});
+  send({type:'tool_execution_end',toolCallId:'e2',toolName:'edit',result:{content:[{type:'text',text:'ok'}]},isError:false});
+  send({type:'tool_execution_start',toolCallId:'w1',toolName:'write',args:{path:'src/new.ts',content:'export const x = 1;\\n'}});
+  send({type:'tool_execution_end',toolCallId:'w1',toolName:'write',result:{content:[{type:'text',text:'ok'}]},isError:false});
+  send({type:'tool_execution_start',toolCallId:'w2',toolName:'write',args:{path:'existing.ts',content:'after\\n'}});
+  send({type:'tool_execution_end',toolCallId:'w2',toolName:'write',result:{content:[{type:'text',text:'ok'}]},isError:false});
+  send({type:'tool_execution_start',toolCallId:'e-fail',toolName:'edit',args:{path:'src/app.ts',edits:[{oldText:'missing',newText:'nope'}]}});
+  send({type:'tool_execution_end',toolCallId:'e-fail',toolName:'edit',result:{content:[{type:'text',text:'match failed'}]},isError:true});
+  send({type:'tool_execution_start',toolCallId:'w-fail',toolName:'write',args:{path:'src/denied.ts',content:'nope'}});
+  send({type:'tool_execution_end',toolCallId:'w-fail',toolName:'write',result:{content:[{type:'text',text:'EACCES'}]},isError:true});
+  return setTimeout(()=>{
+   send({type:'message_end',message:{role:'assistant',content:[{type:'text',text:'Done'}],stopReason:'stop',usage:{input:1200,output:240,cacheRead:300,cost:{total:0.005}}}});
+   settle();
+  },25);
+ }
+ if(text==='ambient-local-provider'){
+  send({type:'turn_start'});
+  return setTimeout(()=>{
+   send({type:'message_end',message:{role:'assistant',provider:'localsparks',content:[{type:'text',text:'ok'}],stopReason:'stop',usage:{input:100,output:50}}});
+   settle();
+  },20);
+ }
  send({type:'message_update',assistantMessageEvent:{type:'text_delta',contentIndex:0,delta:'ANSWER'}});
  send({type:'tool_execution_start',toolCallId:'t1',toolName:'bash',args:{command:'npm test'}});
  send({type:'tool_execution_end',toolCallId:'t1',toolName:'bash',result:{content:[{type:'text',text:'ok'}]},isError:false});
@@ -355,6 +388,111 @@ test('read-only Pi ignores project-local startup configuration', async () => {
   );
   try {
     assert(JSON.parse(readFileSync(join(f.cwd, 'argv'), 'utf8')).includes('--no-approve'));
+  } finally {
+    await session.close();
+    f.cleanup();
+  }
+});
+
+test('Pi streams thinking.delta, incremental tool.output.delta, applied edit/write diffs, and turn.usage telemetry', async () => {
+  for (const [model, expectedLocal] of [
+    ['localsparks/deepseek-v4.1-flash-s1234', true],
+    ['omlx/qwen3.6-35b-a3b', true],
+    ['litellm/flash', false],
+  ] as const) {
+    const f = setup();
+    writeFileSync(join(f.cwd, 'existing.ts'), 'before\n');
+    const events: NativeEventInput[] = [];
+    const session = await piNativeAdapter.start({ ...f, model }, (event) => events.push(event));
+    try {
+      await session.send('streaming-rich', 'c-rich');
+      await until(() => events.some((e) => e.type === 'turn.completed'));
+      const turnEvents = events.filter((e) => e.commandId === 'c-rich');
+
+      assert.deepEqual(
+        turnEvents.filter((e) => e.type === 'thinking.delta').map((e) => e.text),
+        ['Inspecting ', 'codebase'],
+      );
+      assert.deepEqual(
+        turnEvents
+          .filter((e) => e.type === 'tool.output.delta')
+          .map((e) => ({ nativeId: e.nativeId, chunk: e.chunk })),
+        [
+          { nativeId: 'b1', chunk: 'line 1\n' },
+          { nativeId: 'b1', chunk: 'line 2\n' },
+        ],
+      );
+
+      // Unconfirmed tool.started events never attach applied tool.diffs.
+      for (const id of ['e1', 'e2', 'w1', 'w2', 'e-fail', 'w-fail']) {
+        const started = turnEvents.find((e) => e.type === 'tool.started' && e.nativeId === id);
+        assert.equal(started?.tool?.diffs, undefined, `unconfirmed ${id} must not emit diffs`);
+      }
+
+      // Applied non-error edit/write completions attach accurate diffs.
+      const completedEdit = turnEvents.find(
+        (e) => e.type === 'tool.completed' && e.nativeId === 'e1',
+      );
+      assert.deepEqual(completedEdit?.tool?.diffs, [
+        { path: 'src/app.ts', oldText: 'const a = 1;', newText: 'const a = 2;' },
+      ]);
+      const completedLegacyEdit = turnEvents.find(
+        (e) => e.type === 'tool.completed' && e.nativeId === 'e2',
+      );
+      assert.deepEqual(completedLegacyEdit?.tool?.diffs, [
+        { path: 'src/legacy.ts', oldText: 'old', newText: 'new' },
+      ]);
+      const completedNewWrite = turnEvents.find(
+        (e) => e.type === 'tool.completed' && e.nativeId === 'w1',
+      );
+      assert.deepEqual(completedNewWrite?.tool?.diffs, [
+        { path: 'src/new.ts', oldText: null, newText: 'export const x = 1;\n' },
+      ]);
+      const completedOverwrite = turnEvents.find(
+        (e) => e.type === 'tool.completed' && e.nativeId === 'w2',
+      );
+      assert.deepEqual(completedOverwrite?.tool?.diffs, [
+        { path: 'existing.ts', oldText: 'before\n', newText: 'after\n' },
+      ]);
+
+      // Failed edit and write calls emit no applied diffs.
+      for (const id of ['e-fail', 'w-fail']) {
+        const failed = turnEvents.find((e) => e.type === 'tool.completed' && e.nativeId === id);
+        assert.equal(failed?.tool?.status, 'failed');
+        assert.equal(failed?.tool?.diffs, undefined, `failed ${id} must not emit diffs`);
+      }
+
+      const usageEvent = turnEvents.find((e) => e.type === 'turn.usage');
+      assert.ok(usageEvent?.usage);
+      assert.equal(usageEvent.usage.inputTokens, 1200);
+      assert.equal(usageEvent.usage.outputTokens, 240);
+      assert.equal(usageEvent.usage.cacheReadTokens, 300);
+      assert.equal(usageEvent.usage.costUsd, 0.005);
+      assert.equal(usageEvent.usage.local, expectedLocal);
+      assert.ok(typeof usageEvent.usage.elapsedMs === 'number' && usageEvent.usage.elapsedMs > 0);
+      assert.ok(
+        typeof usageEvent.usage.tokensPerSecond === 'number' &&
+          usageEvent.usage.tokensPerSecond > 0,
+      );
+    } finally {
+      await session.close();
+      f.cleanup();
+    }
+  }
+});
+
+test('Pi identifies local usage from assistant message provider even when options.model is unset', async () => {
+  const f = setup();
+  const events: NativeEventInput[] = [];
+  const session = await piNativeAdapter.start(f, (event) => events.push(event));
+  try {
+    await session.send('ambient-local-provider', 'c-ambient');
+    await until(() => events.some((e) => e.type === 'turn.completed'));
+    const usageEvent = events.find((e) => e.commandId === 'c-ambient' && e.type === 'turn.usage');
+    assert.ok(usageEvent?.usage);
+    assert.equal(usageEvent.usage.local, true);
+    assert.equal(usageEvent.usage.inputTokens, 100);
+    assert.equal(usageEvent.usage.outputTokens, 50);
   } finally {
     await session.close();
     f.cleanup();

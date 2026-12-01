@@ -3,10 +3,11 @@ import test from 'node:test';
 
 import { createGatewayResourceCache } from '../src/client-cache/cache.js';
 import { ResourceCacheConformanceTransport } from '../src/client-cache/conformance.js';
-import { nativeConversationStorageId } from '../src/client-cache/native-conversation.js';
 import {
   createNativeConversationCache,
+  MAX_TOOL_OUTPUT_DELTA_BYTES,
   type NativeConversationState,
+  nativeConversationStorageId,
   reduceNativeConversation,
 } from '../src/client-cache/native-conversation.js';
 import {
@@ -1054,3 +1055,204 @@ test(
     await cache.dispose('network');
   },
 );
+
+test('reduceNativeConversation coalesces thinking.delta, bounds tool.output.delta to 32 KB, and retains turn.usage', () => {
+  const customDelta = (
+    sequence: number,
+    event: Partial<Extract<NativeSessionDeltaPayload, { kind: 'delta' }>['page']['events'][number]>,
+  ): Extract<NativeSessionDeltaPayload, { kind: 'delta' }> => ({
+    subscriptionId: 'subscription',
+    kind: 'delta',
+    cursor: { ...cursor, sequence },
+    page: {
+      cursor: sequence,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence,
+          at: '2026-11-07T00:00:00Z',
+          commandId: 'command',
+          type: 'text.delta',
+          ...event,
+        },
+      ],
+    },
+  });
+
+  let snapshot = reduceNativeConversation(undefined, initial);
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(1, { type: 'thinking.delta', text: 'First ' }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(2, { type: 'thinking.delta', text: 'thought', durationMs: 1400 }),
+  );
+  assert.equal(snapshot.events.length, 1);
+  assert.equal(snapshot.events[0].type, 'thinking.delta');
+  assert.equal(snapshot.events[0].text, 'First thought');
+  assert.equal(snapshot.events[0].durationMs, 1400);
+
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(3, {
+      type: 'tool.started',
+      nativeId: 'tool-1',
+      tool: { name: 'bash', kind: 'command', command: 'npm test', status: 'in_progress' },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(4, {
+      type: 'tool.output.delta',
+      nativeId: 'tool-1',
+      chunk: 'prefix-' + 'a'.repeat(MAX_TOOL_OUTPUT_DELTA_BYTES),
+      stream: 'stdout',
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(5, {
+      type: 'tool.output.delta',
+      nativeId: 'tool-1',
+      chunk: '😀tail-end',
+      stream: 'stdout',
+    }),
+  );
+  // tool.output.delta folds onto the in_progress tool.started entry without adding rows.
+  assert.equal(snapshot.events.length, 2);
+  const liveOutput = snapshot.events[1].tool?.output;
+  assert.equal(typeof liveOutput, 'string');
+  assert.ok((liveOutput as string).endsWith('😀tail-end'));
+  assert.ok(!(liveOutput as string).includes('prefix-'));
+  assert.ok(
+    new TextEncoder().encode(liveOutput as string).byteLength <= MAX_TOOL_OUTPUT_DELTA_BYTES,
+  );
+
+  // Late tool.output.delta after tool.completed is ignored.
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(6, {
+      type: 'tool.completed',
+      nativeId: 'tool-1',
+      tool: {
+        name: 'bash',
+        kind: 'command',
+        command: 'npm test',
+        output: 'done',
+        status: 'completed',
+      },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(7, {
+      type: 'tool.output.delta',
+      nativeId: 'tool-1',
+      chunk: 'stale-late-chunk',
+    }),
+  );
+  assert.equal(snapshot.events[2].tool?.output, 'done');
+
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(8, {
+      type: 'turn.usage',
+      usage: {
+        inputTokens: 1200,
+        outputTokens: 300,
+        cacheReadTokens: 400,
+        costUsd: 0.0042,
+        tokensPerSecond: 48.5,
+        elapsedMs: 6185,
+        local: true,
+      },
+    }),
+  );
+  const usageEvent = snapshot.events.find((e) => e.type === 'turn.usage');
+  assert.deepEqual(usageEvent?.usage, {
+    inputTokens: 1200,
+    outputTokens: 300,
+    cacheReadTokens: 400,
+    costUsd: 0.0042,
+    tokensPerSecond: 48.5,
+    elapsedMs: 6185,
+    local: true,
+  });
+});
+
+test('reduceNativeConversation preserves structured initial tool output when tool.output.delta arrives', () => {
+  const customDelta = (
+    sequence: number,
+    event: Partial<Extract<NativeSessionDeltaPayload, { kind: 'delta' }>['page']['events'][number]>,
+  ): Extract<NativeSessionDeltaPayload, { kind: 'delta' }> => ({
+    subscriptionId: 'subscription',
+    kind: 'delta',
+    cursor: { ...cursor, sequence },
+    page: {
+      cursor: sequence,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence,
+          at: '2026-11-07T00:00:00Z',
+          commandId: 'command',
+          type: 'text.delta',
+          ...event,
+        },
+      ],
+    },
+  });
+
+  let snapshot = reduceNativeConversation(undefined, initial);
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(1, {
+      type: 'tool.started',
+      nativeId: 'acp-1',
+      tool: {
+        name: 'Run build',
+        kind: 'command',
+        command: 'yarn build',
+        status: 'in_progress',
+        output: { stdout: 'init\n', stderr: '' },
+      },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(2, {
+      type: 'tool.output.delta',
+      nativeId: 'acp-1',
+      chunk: 'step 2\n',
+      stream: 'stdout',
+    }),
+  );
+  assert.equal(snapshot.events[0].tool?.output, 'init\nstep 2\n');
+
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(3, {
+      type: 'tool.started',
+      nativeId: 'acp-2',
+      tool: {
+        name: 'Run lint',
+        kind: 'command',
+        command: 'yarn lint',
+        status: 'in_progress',
+        output: [{ type: 'text', text: 'checking\n' }],
+      },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(4, {
+      type: 'tool.output.delta',
+      nativeId: 'acp-2',
+      chunk: 'done\n',
+    }),
+  );
+  assert.equal(snapshot.events[1].tool?.output, 'checking\ndone\n');
+});

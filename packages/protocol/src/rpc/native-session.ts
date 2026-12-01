@@ -306,12 +306,15 @@ export const NativeSessionEventTypes = {
   COMMAND_ACCEPTED: 'command.accepted',
   TURN_STARTED: 'turn.started',
   TEXT_DELTA: 'text.delta',
+  THINKING_DELTA: 'thinking.delta',
   TOOL_STARTED: 'tool.started',
+  TOOL_OUTPUT_DELTA: 'tool.output.delta',
   TOOL_COMPLETED: 'tool.completed',
   APPROVAL_REQUESTED: 'approval.requested',
   APPROVAL_RESOLVED: 'approval.resolved',
   QUESTION_REQUESTED: 'question.requested',
   PLAN_UPDATED: 'plan.updated',
+  TURN_USAGE: 'turn.usage',
   TURN_COMPLETED: 'turn.completed',
   TURN_CHANGES: 'turn.changes',
   SESSION_CLOSED: 'session.closed',
@@ -418,6 +421,15 @@ export interface NativeTurnUsage {
   context?: { used: number; size: number };
   /** The last cumulative session cost the runner reported (ACP `usage_update.cost`). */
   cost?: { amount: number; currency: string };
+  /** Flat per-turn telemetry fields reported by streaming runners (`turn.usage`). */
+  inputTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
+  cacheReadTokens?: number;
+  costUsd?: number;
+  tokensPerSecond?: number;
+  elapsedMs?: number;
+  local?: boolean;
 }
 
 export interface NativeSessionEvent {
@@ -430,6 +442,12 @@ export interface NativeSessionEvent {
   turnId?: string;
   nativeId?: string;
   text?: string;
+  /** Optional elapsed reasoning duration in ms on `thinking.delta`. */
+  durationMs?: number;
+  /** Incremental live output chunk on `tool.output.delta`. */
+  chunk?: string;
+  /** Output stream label on `tool.output.delta`. */
+  stream?: 'stdout' | 'stderr';
   tool?: NativeSessionTool;
   responseState?: 'unknown';
   request?: {
@@ -457,7 +475,7 @@ export interface NativeSessionEvent {
   status?: 'completed' | 'failed' | 'interrupted';
   /** Only a schema-bound completed provider turn may supply this value. */
   structuredResult?: NativeStructuredResult;
-  /** On `turn.completed`: what the runner reported the turn used. */
+  /** On `turn.usage` and `turn.completed`: what the runner reported the turn used. */
   usage?: NativeTurnUsage;
   /** Runner-specific diagnostics; clients render normalized fields above. */
   data?: Record<string, unknown>;

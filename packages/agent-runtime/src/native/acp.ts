@@ -98,6 +98,52 @@ function isAcpObject(value: unknown): value is AcpObject {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** Extract plain text from non-stream ACP tool_call_update content or rawOutput. */
+function acpToolOutputText(output: unknown): string | undefined {
+  if (typeof output === 'string') return output;
+  if (!Array.isArray(output)) return undefined;
+  const texts: string[] = [];
+  for (const item of output) {
+    if (!isAcpObject(item)) continue;
+    const nested = isAcpObject(item.content) ? item.content : undefined;
+    const text =
+      typeof item.text === 'string'
+        ? item.text
+        : typeof nested?.text === 'string'
+          ? nested.text
+          : undefined;
+    if (text !== undefined) texts.push(text);
+  }
+  return texts.length ? texts.join('\n') : undefined;
+}
+
+interface AcpToolPartialState {
+  text?: string;
+  stdout?: string;
+  stderr?: string;
+}
+
+function acpIncrementalDelta(previous: string, next: string): string {
+  if (!next || next === previous) return '';
+  if (!previous) return next;
+  if (next.startsWith(previous)) return next.slice(previous.length);
+  return next;
+}
+
+function seedAcpToolPartialState(output: unknown): AcpToolPartialState | undefined {
+  if (
+    isAcpObject(output) &&
+    (typeof output.stdout === 'string' || typeof output.stderr === 'string')
+  ) {
+    return {
+      ...(typeof output.stdout === 'string' ? { stdout: output.stdout } : {}),
+      ...(typeof output.stderr === 'string' ? { stderr: output.stderr } : {}),
+    };
+  }
+  const text = acpToolOutputText(output);
+  return text !== undefined ? { text } : undefined;
+}
+
 /** ACP `Usage` from a `session/prompt` result, at `usage` or `_meta.usage`. */
 function acpTurnTokens(response: AcpObject): NativeTurnTokens | undefined {
   return (
@@ -187,6 +233,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       let protocolFailure: string | undefined;
       const requests = new Map<string, { id: string | number; request: AcpPendingRequest }>();
       const tools = new Map<string, NonNullable<NativeEventInput['tool']>>();
+      const toolPartialState = new Map<string, AcpToolPartialState>();
       const publish = (event: NativeEventInput) =>
         emit({ commandId: command?.id, turnId: command?.turnId, ...event });
       const accept = (started = true) => {
@@ -286,6 +333,10 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             const content = acpObject(update.content);
             if (kind === 'agent_message_chunk' && content.type === 'text')
               publish({ type: 'text.delta', text: acpString(content.text) });
+            else if (kind === 'agent_thought_chunk' && content.type === 'text') {
+              const text = acpString(content.text);
+              if (text) publish({ type: 'thinking.delta', text });
+            }
           }
           if (kind === 'plan') {
             accept();
@@ -337,15 +388,51 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                 : {}),
               ...(typeof update.status === 'string' ? { status: update.status } : {}),
             };
-            if (!previous) publish({ type: 'tool.started', nativeId: id, tool, data: details });
+            if (!previous) {
+              publish({ type: 'tool.started', nativeId: id, tool, data: details });
+              if (output !== undefined) {
+                const seeded = seedAcpToolPartialState(output);
+                if (seeded) toolPartialState.set(id, seeded);
+              }
+            }
             tools.set(id, tool);
             if (
               (tool.status === 'completed' || tool.status === 'failed') &&
               (previous?.status !== tool.status || diffs !== undefined)
             ) {
+              toolPartialState.delete(id);
               publish({ type: 'tool.completed', nativeId: id, tool, data: details });
               // Terminal status can precede the provider hook's corrected file diff.
               // Repeated completion is an upsert under the same native tool identity.
+            } else if (
+              previous &&
+              kind === 'tool_call_update' &&
+              tool.status !== 'completed' &&
+              tool.status !== 'failed' &&
+              output !== undefined
+            ) {
+              const state = toolPartialState.get(id) ?? {};
+              if (
+                isAcpObject(output) &&
+                (typeof output.stdout === 'string' || typeof output.stderr === 'string')
+              ) {
+                for (const stream of ['stdout', 'stderr'] as const) {
+                  const value = output[stream];
+                  if (typeof value !== 'string') continue;
+                  const chunk = acpIncrementalDelta(state[stream] ?? '', value);
+                  state[stream] = value;
+                  if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk, stream });
+                }
+                toolPartialState.set(id, state);
+              } else {
+                const partial = acpToolOutputText(output);
+                if (partial !== undefined) {
+                  const chunk = acpIncrementalDelta(state.text ?? '', partial);
+                  state.text = partial;
+                  toolPartialState.set(id, state);
+                  if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk });
+                }
+              }
             }
           }
         },
@@ -530,6 +617,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                 command = undefined;
                 requests.clear();
                 tools.clear();
+                toolPartialState.clear();
               },
               (error) => {
                 if (closed || closing) return;
@@ -541,6 +629,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                 command = undefined;
                 requests.clear();
                 tools.clear();
+                toolPartialState.clear();
               },
             )
             .catch((error) => {

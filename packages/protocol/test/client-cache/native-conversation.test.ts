@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import {
   appendNativePage,
+  appendToolOutputTail,
+  MAX_TOOL_OUTPUT_DELTA_BYTES,
   NATIVE_FOLLOW_LATEST,
   nativeCommandLockSettled,
   nativeCommandText,
@@ -26,11 +28,16 @@ import {
   nativePlanStepMark,
   nativeSendLabel,
   nativeSteerAvailable,
+  nativeThinkingBlock,
+  nativeThinkingDisclosureKey,
+  nativeThinkingState,
   nativeTimeline,
   type NativeTimelineRow,
   nativeTimelineRows,
   nativeToolLabel,
+  nativeToolOutputTail,
   nativeTurnChangesText,
+  nativeTurnUsageLabel,
   nativeWatchTools,
   nativeWork,
   nativeWorkLabel,
@@ -1017,4 +1024,242 @@ test('a streamed delta keeps every unchanged entry and row the same object', () 
   assert.equal(thirdRows[0], secondRows[0]);
   assert.notEqual(thirdRows[1], secondRows[1]);
   assert.equal(thirdRows[3], secondRows[3]);
+});
+
+test('thinking.delta is gated off by default in nativeTimeline, opts in with includeThinking, and is retained', () => {
+  const prompt = event(1, 'command.submitted', 'Explain the bug.');
+  const started = event(2, 'turn.started');
+  const t1: NativeSessionEvent = { ...event(3, 'thinking.delta', 'Checking imports\n') };
+  const t2: NativeSessionEvent = {
+    ...event(4, 'thinking.delta', 'Tracing state'),
+    durationMs: 2400,
+  };
+  // Default nativeTimeline hides raw thinking rows so un-updated surfaces never render them as Status.
+  const defaultEntries = nativeTimeline([prompt, started, t1, t2]);
+  assert.deepEqual(
+    defaultEntries.map((entry) => entry.kind),
+    ['user'],
+  );
+  assert.deepEqual(
+    nativeTimeline([prompt, started, t1, t2], defaultEntries).map((entry) => entry.kind),
+    ['user'],
+  );
+  // Live thinking state remains accessible even with default timeline.
+  assert.deepEqual(nativeThinkingState([prompt, started, t1, t2]), {
+    text: 'Checking imports\nTracing state',
+    preview: 'Checking imports',
+    lines: 2,
+    streaming: true,
+    durationMs: 2400,
+    label: 'Thinking…',
+  });
+
+  // Opt-in includeThinking coalesces consecutive deltas and preserves unchanged entry identity.
+  const first = nativeTimeline([prompt, t1], { includeThinking: true });
+  const second = nativeTimeline([prompt, t1, t2], first, { includeThinking: true });
+  assert.equal(second.length, 2);
+  assert.equal(second[0], first[0], 'unchanged user entry keeps identity');
+  assert.notEqual(second[1], first[1]);
+  assert.equal(second[1].kind, 'thinking');
+  assert.equal(second[1].text, 'Checking imports\nTracing state');
+  assert.equal(nativeThinkingDisclosureKey(second[1].key), 'thinking:3');
+
+  const liveBlock = nativeThinkingBlock(second[1], false);
+  assert.deepEqual(liveBlock, {
+    text: 'Checking imports\nTracing state',
+    preview: 'Checking imports',
+    lines: 2,
+    streaming: true,
+    durationMs: 2400,
+    label: 'Thinking…',
+  });
+  const endedBlock = nativeThinkingBlock(second[1], true);
+  assert.equal(endedBlock?.label, 'Thought for 2s');
+  assert.equal(endedBlock?.streaming, false);
+  assert.equal(nativeThinkingBlock(second[0]), undefined);
+
+  const doneRows = nativeTimelineRows(
+    nativeTimeline([prompt, t1, t2, event(5, 'turn.completed')], { includeThinking: true }),
+  );
+  const thinkingRow = doneRows.find((r) => r.kind === 'entry' && r.entry.kind === 'thinking');
+  assert.equal(thinkingRow?.kind === 'entry' && thinkingRow.ended, true);
+
+  // retainNativeMessages still coalesces and retains thinking events.
+  const retained = retainNativeMessages([prompt, t1, t2]);
+  assert.equal(
+    retained.find((item) => item.type === 'thinking.delta')?.text,
+    'Checking imports\nTracing state',
+  );
+});
+
+test('tool.output.delta streams bounded 32 KB live tails onto in_progress tools (including structured initial output)', () => {
+  const started: NativeSessionEvent = {
+    ...event(1, 'tool.started'),
+    nativeId: 'bash-1',
+    tool: { name: 'bash', kind: 'command', command: 'yarn test', status: 'in_progress' },
+  };
+  const chunk1: NativeSessionEvent = {
+    ...event(2, 'tool.output.delta'),
+    nativeId: 'bash-1',
+    chunk: '\x1b[32mPASS\x1b[0m a.test.ts\n',
+    stream: 'stdout',
+  };
+  const chunk2: NativeSessionEvent = {
+    ...event(3, 'tool.output.delta'),
+    nativeId: 'bash-1',
+    chunk: 'PASS b.test.ts\n',
+    stream: 'stdout',
+  };
+  const timeline = nativeTimeline([started, chunk1, chunk2]);
+  assert.equal(timeline.length, 1);
+  assert.equal(timeline[0].kind, 'tool');
+  const tail = nativeToolOutputTail(timeline[0].event.tool, { streaming: true, maxLines: 1 });
+  assert.deepEqual(tail, {
+    lines: ['… 1 earlier line', 'PASS b.test.ts'],
+    text: '… 1 earlier line\nPASS b.test.ts',
+    hiddenLines: 1,
+    streaming: true,
+    truncated: true,
+  });
+
+  // Structured initial tool output ({ stdout, stderr } or content blocks) still accepts live deltas.
+  const structuredStart: NativeSessionEvent = {
+    ...event(10, 'tool.started'),
+    nativeId: 'acp-cmd',
+    tool: {
+      name: 'Run build',
+      kind: 'command',
+      command: 'yarn build',
+      status: 'in_progress',
+      output: { stdout: 'compile\n', stderr: '' },
+    },
+  };
+  const structuredChunk: NativeSessionEvent = {
+    ...event(11, 'tool.output.delta'),
+    nativeId: 'acp-cmd',
+    chunk: 'bundle\n',
+    stream: 'stdout',
+  };
+  const structuredTimeline = nativeTimeline([structuredStart, structuredChunk]);
+  assert.equal(structuredTimeline[0].event.tool?.output, 'compile\nbundle\n');
+  assert.equal(nativeToolOutputTail(structuredTimeline[0].event.tool)?.text, 'compile\nbundle');
+
+  // 32 KB bounding never splits UTF-8 code points.
+  const huge = appendToolOutputTail('head-', '😀'.repeat(10_000), MAX_TOOL_OUTPUT_DELTA_BYTES);
+  assert.ok(new TextEncoder().encode(huge).byteLength <= MAX_TOOL_OUTPUT_DELTA_BYTES);
+  assert.ok(!huge.includes('\uFFFD'));
+  assert.ok(huge.startsWith('😀'));
+
+  // Completed tool overwrites live tail with authoritative output.
+  const completed: NativeSessionEvent = {
+    ...event(4, 'tool.completed'),
+    nativeId: 'bash-1',
+    tool: {
+      name: 'bash',
+      kind: 'command',
+      command: 'yarn test',
+      output: 'all green\n',
+      status: 'completed',
+    },
+  };
+  const after = nativeTimeline([started, chunk1, chunk2, completed]);
+  assert.equal(nativeToolOutputTail(after[0].event.tool)?.text, 'all green');
+  assert.equal(nativeToolOutputTail(after[0].event.tool)?.streaming, false);
+});
+
+test('turn.usage sums elapsed times for merged token rates and never double-counts across history pages', () => {
+  const prompt = event(1, 'command.submitted', 'Run diagnostics');
+  const toolStart: NativeSessionEvent = {
+    ...event(2, 'tool.started'),
+    nativeId: 't1',
+    tool: { name: 'bash', kind: 'command', command: 'uptime', status: 'in_progress' },
+  };
+  const toolEnd: NativeSessionEvent = {
+    ...event(3, 'tool.completed'),
+    nativeId: 't1',
+    tool: { name: 'bash', kind: 'command', command: 'uptime', output: 'ok', status: 'completed' },
+  };
+  const answer = event(4, 'text.delta', 'All systems healthy.');
+  const usage1: NativeSessionEvent = {
+    ...event(5, 'turn.usage'),
+    usage: {
+      inputTokens: 1000,
+      outputTokens: 100,
+      cacheReadTokens: 200,
+      costUsd: 0.001,
+      tokensPerSecond: 50,
+      elapsedMs: 2000,
+      local: true,
+    },
+  };
+  const usage2: NativeSessionEvent = {
+    ...event(6, 'turn.usage'),
+    usage: {
+      inputTokens: 500,
+      outputTokens: 100,
+      cacheReadTokens: 100,
+      costUsd: 0.002,
+      tokensPerSecond: 50,
+      elapsedMs: 2000,
+      local: true,
+    },
+  };
+
+  // Mid-turn (before turn.completed): usage is visible on the active assistant entry and row.
+  const activeTimeline = nativeTimeline([prompt, toolStart, toolEnd, answer, usage1]);
+  const activeAssistant = activeTimeline.find((e) => e.kind === 'assistant');
+  assert.equal(activeAssistant?.usage?.tokensPerSecond, 50);
+  assert.equal(activeAssistant?.usage?.local, true);
+  const activeRows = nativeTimelineRows(activeTimeline);
+  assert.equal(
+    activeRows.find((r) => r.kind === 'entry' && r.entry.kind === 'assistant')?.usage?.outputTokens,
+    100,
+  );
+
+  // Simulate a history page break AFTER usage1 and BEFORE usage2 + turn.completed.
+  const page1Retained = retainNativeMessages([prompt, toolStart, toolEnd, answer, usage1]);
+  assert.equal(
+    page1Retained.find((e) => e.type === 'text.delta')?.usage,
+    undefined,
+    'assistant text.delta must never persist usage directly',
+  );
+  assert.equal(
+    page1Retained.filter((e) => e.type === 'turn.usage').length,
+    1,
+    'open turn retains one authoritative turn.usage record',
+  );
+  assert.deepEqual(retainNativeMessages(page1Retained), page1Retained);
+
+  // Page 2 delivers usage2 + turn.completed: two 100-token 2000ms calls combine to 4000ms and 50 tok/s.
+  const completed = { ...event(7, 'turn.completed'), status: 'completed' as const };
+  const page2Retained = retainNativeMessages([...page1Retained, usage2, completed]);
+  assert.equal(
+    page2Retained.filter((e) => e.type === 'turn.usage').length,
+    0,
+    'completed turn absorbs open turn.usage into turn.completed once',
+  );
+
+  // Replaying/compacting again never doubles token or cost totals.
+  const page3Retained = retainNativeMessages(page2Retained);
+  assert.deepEqual(page3Retained, page2Retained);
+
+  const finishedTimeline = nativeTimeline(page3Retained);
+  const statusEntry = finishedTimeline.find((e) => e.kind === 'status');
+  assert.deepEqual(statusEntry?.usage, {
+    inputTokens: 1500,
+    outputTokens: 200,
+    cacheReadTokens: 300,
+    costUsd: 0.003,
+    tokensPerSecond: 50,
+    elapsedMs: 4000,
+    local: true,
+  });
+  assert.equal(
+    nativeTurnUsageLabel(statusEntry?.usage),
+    '1.5k in · 200 out · 50 tok/s · $0.0030 · local',
+  );
+
+  const finishedRows = nativeTimelineRows(finishedTimeline);
+  const workRow = finishedRows.find((r) => r.kind === 'work');
+  assert.deepEqual(workRow?.usage, statusEntry?.usage);
 });

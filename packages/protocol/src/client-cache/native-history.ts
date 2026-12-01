@@ -12,6 +12,7 @@ import type {
   NativeSessionTool,
   NativeToolKind,
   NativeTurnChanges,
+  NativeTurnUsage,
   NativeWorkerControlTarget,
 } from '../rpc/native-session.js';
 import { Methods } from '../rpc/registry.js';
@@ -22,11 +23,160 @@ import { type ResourceQuery, resourceQuery, type ResourceReadMethod } from './re
 import { terminalLinesFromText } from './terminal-text.js';
 import type { ResourceQueryState, ResourceReadResult } from './types.js';
 
+/** Maximum live output tail retained per in-progress tool from `tool.output.delta` chunks. */
+export const MAX_TOOL_OUTPUT_DELTA_BYTES = 32 * 1024;
+
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder('utf-8', { fatal: false });
+
+/** Append a streaming tool output chunk while bounding the retained tail to `maxBytes` UTF-8 bytes. */
+export function appendToolOutputTail(
+  current: string,
+  chunk: string,
+  maxBytes = MAX_TOOL_OUTPUT_DELTA_BYTES,
+): string {
+  if (!chunk) return current;
+  const combined = current + chunk;
+  const encoded = utf8Encoder.encode(combined);
+  if (encoded.byteLength <= maxBytes) return combined;
+  let start = encoded.byteLength - maxBytes;
+  // Advance past UTF-8 continuation bytes (10xxxxxx) so multi-byte code points never split.
+  while (start < encoded.byteLength && (encoded[start] & 0xc0) === 0x80) start++;
+  return utf8Decoder.decode(encoded.subarray(start));
+}
+
+/** Extract existing text from string or structured tool output (`{ stdout, stderr }`, text blocks) without stripping trailing newlines. */
+function initialToolOutputText(output: unknown): string | undefined {
+  if (typeof output === 'string') return output;
+  if (output && typeof output === 'object' && !Array.isArray(output)) {
+    const { stdout, stderr } = output as Record<string, unknown>;
+    const streams = [stdout, stderr].filter(
+      (stream): stream is string => typeof stream === 'string' && stream.length > 0,
+    );
+    if (!streams.length) return undefined;
+    if (streams.length === 1) return streams[0];
+    return streams[0].endsWith('\n')
+      ? `${streams[0]}${streams[1]}`
+      : `${streams[0]}\n${streams[1]}`;
+  }
+  if (!Array.isArray(output)) return undefined;
+  const texts = output.flatMap((block: unknown) => {
+    const value = block && typeof block === 'object' ? (block as Record<string, unknown>) : {};
+    const content =
+      value.content && typeof value.content === 'object'
+        ? (value.content as Record<string, unknown>)
+        : {};
+    const text = typeof value.text === 'string' ? value.text : content.text;
+    return typeof text === 'string' ? [text] : [];
+  });
+  return texts.length ? texts.join('\n') : undefined;
+}
+
+/**
+ * Apply one `tool.output.delta` chunk onto an in-progress tool, preserving any structured initial
+ * text output (`{ stdout, stderr }` or text blocks) and bounding the live tail to `maxBytes`.
+ */
+export function applyToolOutputDelta(
+  tool: NativeSessionTool | undefined,
+  chunk: string,
+  maxBytes = MAX_TOOL_OUTPUT_DELTA_BYTES,
+): NativeSessionTool | undefined {
+  if (!chunk) return undefined;
+  const base = tool?.output === undefined ? '' : (initialToolOutputText(tool.output) ?? '');
+  const nextOutput = appendToolOutputTail(base, chunk, maxBytes);
+  return {
+    ...(tool ?? { name: 'Tool' }),
+    output: nextOutput,
+  };
+}
+
+function addCount(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return a + b;
+}
+
+/** Merge two per-turn usage reports from the same turn (e.g. multi-step Pi `turn.usage` + `turn.completed`). */
+export function mergeNativeTurnUsage(
+  previous: NativeTurnUsage | undefined,
+  next: NativeTurnUsage | undefined,
+): NativeTurnUsage | undefined {
+  if (!previous) return next;
+  if (!next) return previous;
+  const inputTokens = addCount(previous.inputTokens, next.inputTokens);
+  const outputTokens = addCount(previous.outputTokens, next.outputTokens);
+  const reasoningTokens = addCount(previous.reasoningTokens, next.reasoningTokens);
+  const cacheReadTokens = addCount(previous.cacheReadTokens, next.cacheReadTokens);
+  const costUsd = addCount(previous.costUsd, next.costUsd);
+  const elapsedMs = addCount(previous.elapsedMs, next.elapsedMs);
+  const local =
+    previous.local === true || next.local === true ? true : (next.local ?? previous.local);
+  const tokensPerSecond =
+    outputTokens !== undefined && outputTokens > 0 && elapsedMs !== undefined && elapsedMs > 0
+      ? Math.round((outputTokens / (elapsedMs / 1000)) * 10) / 10
+      : (next.tokensPerSecond ?? previous.tokensPerSecond);
+  const tokens =
+    previous.tokens && next.tokens
+      ? {
+          inputTokens: previous.tokens.inputTokens + next.tokens.inputTokens,
+          outputTokens: previous.tokens.outputTokens + next.tokens.outputTokens,
+          totalTokens: previous.tokens.totalTokens + next.tokens.totalTokens,
+          ...(addCount(previous.tokens.cachedReadTokens, next.tokens.cachedReadTokens) !== undefined
+            ? {
+                cachedReadTokens: addCount(
+                  previous.tokens.cachedReadTokens,
+                  next.tokens.cachedReadTokens,
+                ),
+              }
+            : {}),
+          ...(addCount(previous.tokens.cachedWriteTokens, next.tokens.cachedWriteTokens) !==
+          undefined
+            ? {
+                cachedWriteTokens: addCount(
+                  previous.tokens.cachedWriteTokens,
+                  next.tokens.cachedWriteTokens,
+                ),
+              }
+            : {}),
+          ...(addCount(previous.tokens.thoughtTokens, next.tokens.thoughtTokens) !== undefined
+            ? { thoughtTokens: addCount(previous.tokens.thoughtTokens, next.tokens.thoughtTokens) }
+            : {}),
+        }
+      : (next.tokens ?? previous.tokens);
+  const context = next.context ?? previous.context;
+  const cost = next.cost ?? previous.cost;
+  return {
+    ...(tokens ? { tokens } : {}),
+    ...(context ? { context } : {}),
+    ...(cost ? { cost } : {}),
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+    ...(costUsd !== undefined ? { costUsd } : {}),
+    ...(tokensPerSecond !== undefined ? { tokensPerSecond } : {}),
+    ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+    ...(local !== undefined ? { local } : {}),
+  };
+}
+
+function sameTurnUsage(a: NativeTurnUsage | undefined, b: NativeTurnUsage | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 export interface NativeTimelineEntry {
   key: number;
-  kind: 'user' | 'assistant' | 'tool' | 'resolution' | 'plan' | 'status' | 'changes';
+  kind: 'user' | 'assistant' | 'thinking' | 'tool' | 'resolution' | 'plan' | 'status' | 'changes';
   event: NativeSessionEvent;
   text: string;
+  usage?: NativeTurnUsage;
+}
+
+export interface NativeTimelineOptions {
+  /** Include coalesced `thinking` entries. Off by default until a surface renders collapsible thinking blocks. */
+  includeThinking?: boolean;
 }
 
 /** The events each entry was built from, compared by identity to reuse an unchanged entry. */
@@ -40,7 +190,24 @@ const entrySources = new WeakMap<NativeTimelineEntry, NativeSessionEvent[]>();
 export function nativeTimeline(
   events: NativeSessionEvent[],
   previous?: readonly NativeTimelineEntry[],
+  options?: NativeTimelineOptions,
+): NativeTimelineEntry[];
+export function nativeTimeline(
+  events: NativeSessionEvent[],
+  options?: NativeTimelineOptions,
+): NativeTimelineEntry[];
+export function nativeTimeline(
+  events: NativeSessionEvent[],
+  previousOrOptions?: readonly NativeTimelineEntry[] | NativeTimelineOptions,
+  maybeOptions?: NativeTimelineOptions,
 ): NativeTimelineEntry[] {
+  const previous: readonly NativeTimelineEntry[] | undefined = Array.isArray(previousOrOptions)
+    ? previousOrOptions
+    : undefined;
+  const options: NativeTimelineOptions | undefined = Array.isArray(previousOrOptions)
+    ? maybeOptions
+    : (previousOrOptions as NativeTimelineOptions | undefined);
+  const includeThinking = options?.includeThinking === true;
   const entries: NativeTimelineEntry[] = [];
   const sources = new Map<NativeTimelineEntry, NativeSessionEvent[]>();
   const add = (entry: NativeTimelineEntry, ...from: NativeSessionEvent[]) => {
@@ -52,6 +219,11 @@ export function nativeTimeline(
   const tools = new Map<string, NativeTimelineEntry>();
   const plans = new Map<string, NativeTimelineEntry>();
   const prompts = new Map<string, NativeSessionEvent>();
+  const turnUsage = new Map<string, { usage: NativeTurnUsage; events: NativeSessionEvent[] }>();
+  const lastAssistantByTurn = new Map<string, NativeTimelineEntry>();
+  const lastStatusByTurn = new Map<string, NativeTimelineEntry>();
+  const turnKeyOf = (event: NativeSessionEvent) =>
+    JSON.stringify([event.generation, event.commandId]);
   for (const event of events) {
     if (nativePrompt(event) && !prompts.has(event.commandId)) prompts.set(event.commandId, event);
   }
@@ -63,6 +235,7 @@ export function nativeTimeline(
         add({ key: prompt.sequence, kind: 'user', event: prompt, text: prompt.text! }, prompt);
       }
     }
+    const turnKey = turnKeyOf(event);
     if (event.type === 'text.delta') {
       const last = entries.at(-1);
       if (
@@ -72,7 +245,45 @@ export function nativeTimeline(
       ) {
         last.text += event.text ?? '';
         sources.get(last)!.push(event);
-      } else add({ key: event.sequence, kind: 'assistant', event, text: event.text ?? '' }, event);
+        lastAssistantByTurn.set(turnKey, last);
+      } else {
+        const entry = add(
+          { key: event.sequence, kind: 'assistant', event, text: event.text ?? '' },
+          event,
+        );
+        lastAssistantByTurn.set(turnKey, entry);
+      }
+    } else if (event.type === 'thinking.delta') {
+      if (!includeThinking) continue;
+      const last = entries.at(-1);
+      if (
+        last?.kind === 'thinking' &&
+        last.event.commandId === event.commandId &&
+        last.event.generation === event.generation
+      ) {
+        last.text += event.text ?? '';
+        if (event.durationMs !== undefined) {
+          last.event = { ...last.event, durationMs: event.durationMs };
+        }
+        sources.get(last)!.push(event);
+      } else {
+        add({ key: event.sequence, kind: 'thinking', event, text: event.text ?? '' }, event);
+      }
+    } else if (event.type === 'tool.output.delta') {
+      const identity =
+        event.nativeId && JSON.stringify([event.generation, event.commandId, event.nativeId]);
+      const running = identity ? tools.get(identity) : undefined;
+      if (running && running.event.type === 'tool.started') {
+        const updatedTool = applyToolOutputDelta(
+          running.event.tool,
+          event.chunk ?? '',
+          MAX_TOOL_OUTPUT_DELTA_BYTES,
+        );
+        if (updatedTool) {
+          running.event = { ...running.event, tool: updatedTool };
+          sources.get(running)!.push(event);
+        }
+      }
     } else if (event.type === 'tool.started' || event.type === 'tool.completed') {
       const identity =
         event.nativeId && JSON.stringify([event.generation, event.commandId, event.nativeId]);
@@ -89,6 +300,11 @@ export function nativeTimeline(
             ...started.tool,
             ...completed.tool,
             name: started.tool?.name ?? completed.tool?.name ?? 'Tool',
+            ...(completed.tool?.output !== undefined
+              ? { output: completed.tool.output }
+              : started.tool?.output !== undefined
+                ? { output: started.tool.output }
+                : {}),
           },
         };
         // A runner can name the command or files only after the call started (Cursor does).
@@ -103,6 +319,16 @@ export function nativeTimeline(
         };
         add(entry, event);
         if (identity) tools.set(identity, entry);
+      }
+    } else if (event.type === 'turn.usage' && event.usage) {
+      const existing = turnUsage.get(turnKey);
+      const merged = mergeNativeTurnUsage(existing?.usage, event.usage)!;
+      const recorded = { usage: merged, events: [...(existing?.events ?? []), event] };
+      turnUsage.set(turnKey, recorded);
+      const completedEntry = lastStatusByTurn.get(turnKey);
+      if (completedEntry) {
+        completedEntry.usage = mergeNativeTurnUsage(completedEntry.usage, event.usage);
+        sources.get(completedEntry)!.push(event);
       }
     } else if (event.type === 'plan.updated' && event.plan) {
       // Each update is the whole plan of its kind in that turn: it replaces the entry in place,
@@ -147,7 +373,10 @@ export function nativeTimeline(
         event,
       );
     } else if (['turn.completed', 'session.closed', 'error'].includes(event.type)) {
-      add(
+      const terminal = event.type === 'turn.completed' || event.type === 'session.closed';
+      const recorded = terminal ? turnUsage.get(turnKey) : undefined;
+      const usage = terminal ? mergeNativeTurnUsage(recorded?.usage, event.usage) : undefined;
+      const entry = add(
         {
           key: event.sequence,
           kind: 'status',
@@ -159,9 +388,23 @@ export function nativeTimeline(
               : event.type === 'error'
                 ? 'Runner error'
                 : `Turn ${event.status ?? 'completed'}`),
+          ...(usage ? { usage } : {}),
         },
         event,
+        ...(recorded?.events ?? []),
       );
+      if (terminal) lastStatusByTurn.set(turnKey, entry);
+    }
+  }
+  // Attach usage reported for a turn still in progress onto its latest assistant entry.
+  for (const [turnKey, recorded] of turnUsage) {
+    if (lastStatusByTurn.has(turnKey)) continue;
+    const assistant = lastAssistantByTurn.get(turnKey);
+    if (!assistant) continue;
+    assistant.usage = recorded.usage;
+    const existingSources = sources.get(assistant)!;
+    for (const usageEvent of recorded.events) {
+      if (!existingSources.includes(usageEvent)) existingSources.push(usageEvent);
     }
   }
   const before = new Map(previous?.map((entry) => [entry.key, entry]));
@@ -174,6 +417,7 @@ export function nativeTimeline(
       keptFrom &&
       kept.kind === entry.kind &&
       kept.text === entry.text &&
+      sameTurnUsage(kept.usage, entry.usage) &&
       keptFrom.length === from.length &&
       keptFrom.every((event, index) => event === from[index])
     )
@@ -338,7 +582,7 @@ export function nativeObservationQuery<T>(
 
 /** Merge fragments before bounding logical timeline entries. Never slice the raw event tail. */
 export function retainNativeMessages(events: NativeSessionEvent[]): NativeSessionEvent[] {
-  const timeline = nativeTimeline(events);
+  const timeline = nativeTimeline(events, { includeThinking: true });
   let messages = 0;
   let start = timeline.length;
   while (start > 0 && messages < NATIVE_HISTORY_MESSAGES) {
@@ -351,10 +595,42 @@ export function retainNativeMessages(events: NativeSessionEvent[]): NativeSessio
     .reverse()
     .filter((entry) => entry.kind !== 'status' || ++statuses <= NATIVE_HISTORY_MESSAGES)
     .reverse();
-  const kept = retained.map((entry) => ({
-    ...entry.event,
-    ...(entry.kind === 'assistant' || entry.kind === 'user' ? { text: entry.text } : {}),
-  }));
+  const kept: NativeSessionEvent[] = retained.map((entry) => {
+    const base = {
+      ...entry.event,
+      ...(entry.kind === 'assistant' || entry.kind === 'user' || entry.kind === 'thinking'
+        ? { text: entry.text }
+        : {}),
+    };
+    if (entry.kind === 'status' && entry.usage) {
+      return { ...base, usage: entry.usage };
+    }
+    if (entry.kind === 'assistant' && 'usage' in base) {
+      const { usage: _dropped, ...withoutUsage } = base;
+      return withoutUsage;
+    }
+    return base;
+  });
+  // Keep one merged `turn.usage` event for any turn that has not yet reached `turn.completed` or
+  // `session.closed`, so multi-page drains never double-count usage across page boundaries.
+  const closedTurns = new Set<string>();
+  const openUsage = new Map<string, NativeSessionEvent>();
+  for (const event of events) {
+    const turnKey = JSON.stringify([event.generation, event.commandId]);
+    if (event.type === 'turn.completed' || event.type === 'session.closed') {
+      closedTurns.add(turnKey);
+      openUsage.delete(turnKey);
+    } else if (event.type === 'turn.usage' && event.usage && !closedTurns.has(turnKey)) {
+      const previous = openUsage.get(turnKey);
+      openUsage.set(turnKey, {
+        ...event,
+        usage: mergeNativeTurnUsage(previous?.usage, event.usage),
+      });
+    }
+  }
+  for (const usageEvent of openUsage.values()) {
+    if (!kept.some((item) => item.sequence === usageEvent.sequence)) kept.push(usageEvent);
+  }
   // A running turn's start is not a timeline entry, but its working time is counted from it.
   // Appended: the timeline skips it and nativeWork compares sequences, so its place does not
   // matter, and sorting would move tool cards that finished out of order.
@@ -1010,12 +1286,19 @@ function nativeOutputText(output: unknown): string | undefined {
 
 export type NativeTimelineRow =
   /**
-   * `fold`: the summary row that hides this tool while folded. `ended`: a plan whose turn has
-   * ended, shown folded to its progress.
+   * `fold`: the summary row that hides this tool while folded. `ended`: a plan or thinking block
+   * whose turn has ended. `usage`: per-turn telemetry attached to the turn's terminal or active row.
    */
-  | { kind: 'entry'; key: number; entry: NativeTimelineEntry; fold?: number; ended?: true }
+  | {
+      kind: 'entry';
+      key: number;
+      entry: NativeTimelineEntry;
+      fold?: number;
+      ended?: true;
+      usage?: NativeTurnUsage;
+    }
   /** Keyed by the entry that ended its turn; `tools` are the keys it hides. */
-  | { kind: 'work'; key: number; label: string; tools: number[] };
+  | { kind: 'work'; key: number; label: string; tools: number[]; usage?: NativeTurnUsage };
 
 /**
  * The timeline with a summary row for each finished turn's tool calls, "Worked for 4m 12s ·
@@ -1043,10 +1326,16 @@ function sameRow(a: NativeTimelineRow, b: NativeTimelineRow): boolean {
       a.kind === 'work' &&
       b.kind === 'work' &&
       a.label === b.label &&
+      sameTurnUsage(a.usage, b.usage) &&
       a.tools.length === b.tools.length &&
       a.tools.every((key, index) => key === b.tools[index])
     );
-  return a.entry === b.entry && a.fold === b.fold && a.ended === b.ended;
+  return (
+    a.entry === b.entry &&
+    a.fold === b.fold &&
+    a.ended === b.ended &&
+    sameTurnUsage(a.usage, b.usage)
+  );
 }
 
 function timelineRows(entries: NativeTimelineEntry[]): NativeTimelineRow[] {
@@ -1066,7 +1355,7 @@ function timelineRows(entries: NativeTimelineEntry[]): NativeTimelineRow[] {
         key: item.key,
         entry: item,
         ...(tools.length && item.kind === 'tool' ? { fold: entry.key } : {}),
-        ...(item.kind === 'plan' ? { ended: true as const } : {}),
+        ...(item.kind === 'plan' || item.kind === 'thinking' ? { ended: true as const } : {}),
       });
     if (tools.length) {
       const prompt =
@@ -1090,12 +1379,24 @@ function timelineRows(entries: NativeTimelineEntry[]): NativeTimelineRow[] {
         key: entry.key,
         label: `${outcome} ${elapsed} · ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}`,
         tools: tools.map((tool) => tool.key),
+        ...(entry.usage ? { usage: entry.usage } : {}),
       });
     }
-    rows.push({ kind: 'entry', key: entry.key, entry });
+    rows.push({
+      kind: 'entry',
+      key: entry.key,
+      entry,
+      ...(entry.usage ? { usage: entry.usage } : {}),
+    });
     turn = [];
   }
-  for (const item of turn) rows.push({ kind: 'entry', key: item.key, entry: item });
+  for (const item of turn)
+    rows.push({
+      kind: 'entry',
+      key: item.key,
+      entry: item,
+      ...(item.usage ? { usage: item.usage } : {}),
+    });
   return rows;
 }
 
@@ -1133,4 +1434,137 @@ export function nativeFoldWatched(
 /** Tool disclosure is a display choice shared by the web and mobile view-state owners. */
 export function nativeToolDisclosureKey(sequence: number): string {
   return `tool:${sequence}`;
+}
+
+/** Thinking disclosure key shared by Command Center and Companion. */
+export function nativeThinkingDisclosureKey(sequence: number): string {
+  return `thinking:${sequence}`;
+}
+
+export interface NativeThinkingBlock {
+  text: string;
+  preview: string;
+  lines: number;
+  streaming: boolean;
+  durationMs?: number;
+  label: string;
+}
+
+const NATIVE_THINKING_PREVIEW_CHARS = 120;
+
+/**
+ * Collapsible thinking block metadata for a `thinking` timeline entry so Command Center and
+ * Companion render consistent headers, previews, and expanded reasoning without duplicating logic.
+ */
+export function nativeThinkingBlock(
+  entry: NativeTimelineEntry,
+  ended = false,
+): NativeThinkingBlock | undefined {
+  if (entry.kind !== 'thinking') return undefined;
+  const text = entry.text.replace(/\n+$/, '');
+  const lines = text ? text.split('\n').length : 0;
+  const firstLine =
+    text
+      .split('\n')
+      .map((line) => line.trim())
+      .find(Boolean) ?? '';
+  const preview = nativeClip(firstLine, NATIVE_THINKING_PREVIEW_CHARS);
+  const durationMs = entry.event.durationMs;
+  const streaming = !ended;
+  const label = streaming
+    ? 'Thinking…'
+    : durationMs !== undefined
+      ? durationMs < 1000
+        ? 'Thought for <1s'
+        : `Thought for ${nativeElapsed(durationMs)}`
+      : 'Thought';
+  return {
+    text,
+    preview,
+    lines,
+    streaming,
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    label,
+  };
+}
+
+/**
+ * Latest thinking block for the open turn (if any), usable even when `nativeTimeline` keeps
+ * `includeThinking` off by default.
+ */
+export function nativeThinkingState(events: NativeSessionEvent[]): NativeThinkingBlock | undefined {
+  const openTurn = nativeOpenTurn(events);
+  if (!openTurn) return undefined;
+  const thinkingEntries = nativeTimeline(
+    events.filter((event) => event.sequence >= openTurn.sequence),
+    { includeThinking: true },
+  ).filter((entry) => entry.kind === 'thinking');
+  const latest = thinkingEntries.at(-1);
+  return latest ? nativeThinkingBlock(latest, false) : undefined;
+}
+
+export interface NativeToolOutputTail {
+  lines: string[];
+  text: string;
+  hiddenLines: number;
+  streaming: boolean;
+  truncated: boolean;
+}
+
+/**
+ * Live or completed tool output tail (ANSI-stripped, bounded to `maxLines`) for rendering
+ * streaming command/tool output across web and mobile without duplicating output parsing.
+ */
+export function nativeToolOutputTail(
+  tool: NativeSessionTool | undefined,
+  options?: { streaming?: boolean; maxLines?: number },
+): NativeToolOutputTail | undefined {
+  if (!tool || tool.output === undefined) return undefined;
+  const raw = nativeOutputText(tool.output);
+  if (raw === undefined) return undefined;
+  const cleaned = raw.replace(/[\r\n]+$/, '');
+  const allLines = terminalLinesFromText(cleaned);
+  if (!allLines.join('')) return undefined;
+  const maxLines = Math.max(1, options?.maxLines ?? NATIVE_TOOL_OUTPUT_LINES);
+  const hiddenLines = Math.max(0, allLines.length - maxLines);
+  const lines = nativeTailLines(allLines, maxLines);
+  const byteTruncated =
+    typeof tool.output === 'string' &&
+    utf8Encoder.encode(tool.output).byteLength >= MAX_TOOL_OUTPUT_DELTA_BYTES;
+  return {
+    lines,
+    text: lines.join('\n'),
+    hiddenLines,
+    streaming: options?.streaming ?? tool.status === 'in_progress',
+    truncated: hiddenLines > 0 || byteTruncated,
+  };
+}
+
+function formatTokenCount(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k`;
+  return String(Math.round(count));
+}
+
+/** Compact per-turn telemetry label (tokens, speed, cost, local badge), or undefined when empty. */
+export function nativeTurnUsageLabel(usage: NativeTurnUsage | undefined): string | undefined {
+  if (!usage) return undefined;
+  const parts: string[] = [];
+  const input = usage.inputTokens ?? usage.tokens?.inputTokens;
+  const output = usage.outputTokens ?? usage.tokens?.outputTokens;
+  if (input !== undefined) parts.push(`${formatTokenCount(input)} in`);
+  if (output !== undefined) parts.push(`${formatTokenCount(output)} out`);
+  if (usage.tokensPerSecond !== undefined && usage.tokensPerSecond > 0) {
+    const rate =
+      usage.tokensPerSecond >= 10
+        ? String(Math.round(usage.tokensPerSecond))
+        : usage.tokensPerSecond.toFixed(1);
+    parts.push(`${rate} tok/s`);
+  }
+  const costUsd = usage.costUsd ?? (usage.cost?.currency === 'USD' ? usage.cost.amount : undefined);
+  if (costUsd !== undefined && costUsd > 0) {
+    parts.push(`$${costUsd < 0.01 ? costUsd.toFixed(4) : costUsd.toFixed(2)}`);
+  }
+  if (usage.local) parts.push('local');
+  return parts.length ? parts.join(' · ') : undefined;
 }
