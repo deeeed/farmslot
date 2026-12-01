@@ -122,6 +122,7 @@ import {
   startScreenRelaunchWatcher,
 } from './runtime/screen-session.js';
 import { INPUT_SEQUENCE_INSTANCE } from './runtime/terminal-input-sequence.js';
+import { clearTerminalScrolledScope } from './runtime/terminal-scroll.js';
 import { unsubscribeAll } from './runtime/tmux-stream.js';
 // Method handlers
 import {
@@ -563,6 +564,12 @@ export function initServerGlobals(): void {
   // Broadcast PTY exit events to all clients
   onPtyExit((slotId, exitCode) => {
     const terminal = parseTerminalKey(slotId);
+    if (slotId.startsWith('workspace:')) {
+      clearTerminalScrolledScope(slotId);
+    } else if (terminal.slotId) {
+      clearTerminalScrolledScope(`slot:${terminal.slotId}`);
+    }
+    clearTerminalScrolledScope(`worker:${slotId}`);
     let sent = false;
     for (const [ws, state] of clients) {
       const identity = state.terminalIdentities.get(slotId);

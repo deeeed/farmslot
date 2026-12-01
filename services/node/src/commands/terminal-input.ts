@@ -250,10 +250,11 @@ export function createTerminalInputWriter(run: RunTmux, now: () => number = Date
 
   function remember(target: string, paneId: string, seq: TerminalInputSequence): void {
     const streams = typed.get(paneId) ?? new Map<string, number>();
+    const highestPaneSeq = Math.max(streams.get(seq.stream) ?? -1, seq.n);
     typed.delete(paneId);
     typed.set(paneId, streams);
     streams.delete(seq.stream);
-    streams.set(seq.stream, seq.n);
+    streams.set(seq.stream, highestPaneSeq);
     if (streams.size > MAX_STREAMS_PER_PANE) streams.delete(streams.keys().next().value!);
     if (typed.size > MAX_PANES) typed.delete(typed.keys().next().value!);
 
@@ -262,7 +263,7 @@ export function createTerminalInputWriter(run: RunTmux, now: () => number = Date
     streamBindings.delete(key);
     streamBindings.set(key, {
       paneId: previous?.paneId ?? paneId,
-      lastSeq: Math.max(previous?.lastSeq ?? -1, seq.n),
+      lastSeq: Math.max(previous?.lastSeq ?? -1, highestPaneSeq),
     });
     if (streamBindings.size > MAX_STREAM_BINDINGS) {
       streamBindings.delete(streamBindings.keys().next().value!);
@@ -286,8 +287,9 @@ export function createTerminalInputWriter(run: RunTmux, now: () => number = Date
     if (binding && binding.paneId !== paneId) {
       throw new Error(`Terminal target pane changed from ${binding.paneId} to ${paneId}`);
     }
-    if ((typed.get(paneId)?.get(seq.stream) ?? -1) >= seq.n) {
-      remember(pane, paneId, seq);
+    const cachedSeq = typed.get(paneId)?.get(seq.stream);
+    if (cachedSeq !== undefined && cachedSeq >= seq.n) {
+      remember(pane, paneId, { stream: seq.stream, n: cachedSeq });
       return false;
     }
     const option = terminalInputRecordOption(seq.stream);

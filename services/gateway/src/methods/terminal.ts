@@ -63,11 +63,16 @@ import {
   clearTerminalScrolledScope,
   consumeTerminalScrolled,
   hasScrolledPanes,
+  invalidateCleanAliasesForScrollScope,
+  isAliasCleanForScrollScope,
   isUnknownNodeMethodError,
+  markAliasCleanForScrollScope,
   markTerminalScrolled,
-  parseResolvedPaneId,
+  parseResolvedPaneState,
   parseTerminalScrollRequest,
   parseTmuxScrollShellResult,
+  reconcileScrolledPanes,
+  remoteSshShellArgv,
   runScrollInOrder,
   type TerminalScrollOutcome,
   tmuxExitCopyModeShellCommand,
@@ -522,14 +527,18 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
     return {
       ...landing,
       write: async (dispatched, seq) => {
-        if (!hasPty(key)) throw new Error('Open the worktree terminal before typing');
-        // Exit copy-mode BEFORE writeWorkspaceTerminalInput reserves any follow-up admission,
-        // so a failed cancellation never leaves a stranded reservation.
-        if (hasScrolledPanes(scrollScope)) {
-          await exitWorkspaceCopyModeIfActive(run, session);
-          clearTerminalScrolledScope(scrollScope);
-        }
-        await writeWorkspaceTerminalInput(run, params.data, () => landing.write(dispatched, seq));
+        // Serialize with workspace scrolling so an in-flight scroll cannot interleave
+        // copy-mode cancel/clear or leave a newer scroll marker cleared.
+        await runScrollInOrder(key, async () => {
+          if (!hasPty(key)) throw new Error('Open the worktree terminal before typing');
+          // Exit copy-mode BEFORE writeWorkspaceTerminalInput reserves any follow-up admission,
+          // so a failed cancellation never leaves a stranded reservation.
+          if (hasScrolledPanes(scrollScope)) {
+            await exitWorkspaceCopyModeIfActive(run, session);
+            clearTerminalScrolledScope(scrollScope);
+          }
+          await writeWorkspaceTerminalInput(run, params.data, () => landing.write(dispatched, seq));
+        });
       },
     };
   }
@@ -562,35 +571,50 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
   if (ptyKey) {
     return {
       write: async () => {
-        if (hasScrolledPanes(scrollScope)) {
-          const paneId = /^%\d+$/u.test(resolved.target)
-            ? resolved.target
-            : parseResolvedPaneId(
-                await execSlotPtyShell(
-                  params.slotId,
-                  tmuxResolvePaneIdShellCommand(resolved.target),
-                ),
-                resolved.target,
-              );
-          const matchedPane = consumeTerminalScrolled(scrollScope, paneId);
-          const matchedAlias =
-            !matchedPane && paneId !== resolved.target
-              ? consumeTerminalScrolled(scrollScope, resolved.target)
-              : false;
-          if (matchedPane || matchedAlias) {
-            try {
-              const exitResult = await execSlotPtyShell(
-                params.slotId,
-                tmuxExitCopyModeShellCommand(paneId),
-              );
-              assertTmuxExitCopyModeResult(exitResult, paneId);
-            } catch (error) {
-              markTerminalScrolled(scrollScope, matchedPane ? paneId : resolved.target);
-              throw error;
+        await runScrollInOrder(scrollScope, async () => {
+          if (hasScrolledPanes(scrollScope)) {
+            const isStablePaneId = /^%\d+$/u.test(resolved.target);
+            if (!isStablePaneId && (params.data.includes('\x02') || params.data.includes('\x01'))) {
+              invalidateCleanAliasesForScrollScope(scrollScope);
+            }
+            if (isStablePaneId || !isAliasCleanForScrollScope(scrollScope, resolved.target)) {
+              let paneId = resolved.target;
+              if (!isStablePaneId) {
+                const resolvedState = parseResolvedPaneState(
+                  await execSlotPtyShell(
+                    params.slotId,
+                    tmuxResolvePaneIdShellCommand(resolved.target),
+                  ),
+                  resolved.target,
+                );
+                paneId = resolvedState.paneId;
+                if (resolvedState.inModePaneIds) {
+                  reconcileScrolledPanes(scrollScope, resolvedState.inModePaneIds);
+                }
+              }
+              const matchedPane = consumeTerminalScrolled(scrollScope, paneId);
+              const matchedAlias =
+                !matchedPane && paneId !== resolved.target
+                  ? consumeTerminalScrolled(scrollScope, resolved.target)
+                  : false;
+              if (matchedPane || matchedAlias) {
+                try {
+                  const exitResult = await execSlotPtyShell(
+                    params.slotId,
+                    tmuxExitCopyModeShellCommand(paneId),
+                  );
+                  assertTmuxExitCopyModeResult(exitResult, paneId);
+                } catch (error) {
+                  markTerminalScrolled(scrollScope, matchedPane ? paneId : resolved.target);
+                  throw error;
+                }
+              } else if (!isStablePaneId && hasScrolledPanes(scrollScope)) {
+                markAliasCleanForScrollScope(scrollScope, resolved.target);
+              }
             }
           }
-        }
-        writePty(ptyKey, params.data);
+          writePty(ptyKey, params.data);
+        });
       },
       record,
     };
@@ -618,9 +642,11 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
       const wasScrolled = hasScrolledPanes(scrollScope);
       let consumedPane: string | null = null;
       if (wasScrolled) {
-        const paneId = /^%\d+$/u.test(resolved.target)
-          ? resolved.target
-          : parseResolvedPaneId(
+        const isStablePaneId = /^%\d+$/u.test(resolved.target);
+        if (isStablePaneId || !isAliasCleanForScrollScope(scrollScope, resolved.target)) {
+          let paneId = resolved.target;
+          if (!isStablePaneId) {
+            const resolvedState = parseResolvedPaneState(
               await execOnSlot(
                 await loadSlotVars(params.slotId),
                 tmuxResolvePaneIdShellCommand(resolved.target),
@@ -628,12 +654,20 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
               ),
               resolved.target,
             );
-        if (consumeTerminalScrolled(scrollScope, paneId)) consumedPane = paneId;
-        else if (
-          paneId !== resolved.target &&
-          consumeTerminalScrolled(scrollScope, resolved.target)
-        )
-          consumedPane = resolved.target;
+            paneId = resolvedState.paneId;
+            if (resolvedState.inModePaneIds) {
+              reconcileScrolledPanes(scrollScope, resolvedState.inModePaneIds);
+            }
+          }
+          if (consumeTerminalScrolled(scrollScope, paneId)) consumedPane = paneId;
+          else if (
+            paneId !== resolved.target &&
+            consumeTerminalScrolled(scrollScope, resolved.target)
+          )
+            consumedPane = resolved.target;
+          else if (!isStablePaneId && hasScrolledPanes(scrollScope))
+            markAliasCleanForScrollScope(scrollScope, resolved.target);
+        }
       }
       if (!seq) {
         if (consumedPane) {
@@ -691,9 +725,7 @@ function workspaceScrollScope(runId: string): string {
 async function execSlotPtyShell(slotId: string, command: string) {
   const { sshTarget } = await getSlotLocality(slotId);
   return sshTarget
-    ? execFileArgv(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', sshTarget, command], {
-        timeout: 5_000,
-      })
+    ? execFileArgv(remoteSshShellArgv(sshTarget, command), { timeout: 5_000 })
     : execLocal(command, { timeout: 5_000 });
 }
 
@@ -783,10 +815,12 @@ export async function terminalReinit(
 ): Promise<{ reinitialized: boolean }> {
   if (isWorkspaceTerminal(params)) {
     const { run } = await resolveWorkspaceTerminal(params);
+    clearTerminalScrolledScope(workspaceScrollScope(run.id));
     await workspaceTerminalOperation(run, 'ensure');
     return { reinitialized: true };
   }
   const resolved = await resolveAgentOrBareTarget(params.slotId, params);
+  clearTerminalScrolledScope(slotScrollScope(params.slotId));
   const session = resolved.session;
   const repoDir = await resolveRepoDir(params.slotId);
   const { sshTarget, machine } = await getSlotLocality(params.slotId);

@@ -10,10 +10,22 @@ import { shellQuote, tmuxShellScript } from '../core/tmux.js';
 
 export type TerminalScrollOutcome = TerminalScrollResult & { paneId?: string };
 
+export interface ResolvedPaneState {
+  paneId: string;
+  /** Present when `list-panes -a` succeeded; contains every `%N` pane currently in copy-mode. */
+  inModePaneIds?: Set<string>;
+}
+
+interface ScrolledScopeState {
+  panes: Set<string>;
+  version: number;
+  cleanAliases: Map<string, number>;
+}
+
 const UNKNOWN_NODE_METHOD_RE = /unknown (?:method|command)/i;
 const PANE_ID_RE = /^%\d+$/u;
 const scrollChains = new Map<string, Promise<unknown>>();
-const scrolledPanesByScope = new Map<string, Set<string>>();
+const scrolledPanesByScope = new Map<string, ScrolledScopeState>();
 
 /**
  * Tracks panes scrolled into copy-mode per scope (e.g. `slot:<slotId>`, `workspace:<runId>`,
@@ -21,19 +33,21 @@ const scrolledPanesByScope = new Map<string, Set<string>>();
  * pay zero probe overhead on direct PTY input while scrolled panes match across target aliases.
  */
 export function markTerminalScrolled(scope: string, paneId: string): void {
-  let panes = scrolledPanesByScope.get(scope);
-  if (!panes) {
-    panes = new Set<string>();
-    scrolledPanesByScope.set(scope, panes);
+  let state = scrolledPanesByScope.get(scope);
+  if (!state) {
+    state = { panes: new Set<string>(), version: 0, cleanAliases: new Map<string, number>() };
+    scrolledPanesByScope.set(scope, state);
   }
-  panes.add(paneId);
+  state.panes.add(paneId);
+  state.version += 1;
+  state.cleanAliases.clear();
 }
 
 export function clearTerminalScrolled(scope: string, paneId: string): void {
-  const panes = scrolledPanesByScope.get(scope);
-  if (!panes) return;
-  panes.delete(paneId);
-  if (panes.size === 0) scrolledPanesByScope.delete(scope);
+  const state = scrolledPanesByScope.get(scope);
+  if (!state) return;
+  state.panes.delete(paneId);
+  if (state.panes.size === 0) scrolledPanesByScope.delete(scope);
 }
 
 export function clearTerminalScrolledScope(scope: string): void {
@@ -41,16 +55,61 @@ export function clearTerminalScrolledScope(scope: string): void {
 }
 
 export function hasScrolledPanes(scope: string): boolean {
-  const panes = scrolledPanesByScope.get(scope);
-  return panes !== undefined && panes.size > 0;
+  const state = scrolledPanesByScope.get(scope);
+  return state !== undefined && state.panes.size > 0;
 }
 
 export function consumeTerminalScrolled(scope: string, paneId: string): boolean {
-  const panes = scrolledPanesByScope.get(scope);
-  if (!panes) return false;
-  const removed = panes.delete(paneId);
-  if (panes.size === 0) scrolledPanesByScope.delete(scope);
+  const state = scrolledPanesByScope.get(scope);
+  if (!state) return false;
+  const removed = state.panes.delete(paneId);
+  if (state.panes.size === 0) scrolledPanesByScope.delete(scope);
   return removed;
+}
+
+/** True when `alias` was already verified to resolve to a non-scrolled pane at the current scroll version. */
+export function isAliasCleanForScrollScope(scope: string, alias: string): boolean {
+  const state = scrolledPanesByScope.get(scope);
+  if (!state) return true;
+  return state.cleanAliases.get(alias) === state.version;
+}
+
+export function markAliasCleanForScrollScope(scope: string, alias: string): void {
+  const state = scrolledPanesByScope.get(scope);
+  if (!state) return;
+  state.cleanAliases.set(alias, state.version);
+}
+
+export function invalidateCleanAliasesForScrollScope(scope: string): void {
+  scrolledPanesByScope.get(scope)?.cleanAliases.clear();
+}
+
+/** Drops any tracked `%N` pane IDs that are no longer live in copy-mode on the host. */
+export function reconcileScrolledPanes(
+  scope: string,
+  liveInModePaneIds: ReadonlySet<string>,
+): void {
+  const state = scrolledPanesByScope.get(scope);
+  if (!state) return;
+  for (const key of state.panes) {
+    if (PANE_ID_RE.test(key) && !liveInModePaneIds.has(key)) {
+      state.panes.delete(key);
+    }
+  }
+  if (state.panes.size === 0) scrolledPanesByScope.delete(scope);
+}
+
+/** Argv for running a POSIX/zsh copy-mode helper on a remote host via SSH login zsh. */
+export function remoteSshShellArgv(sshTarget: string, command: string): string[] {
+  return [
+    'ssh',
+    '-o',
+    'BatchMode=yes',
+    '-o',
+    'ConnectTimeout=5',
+    sshTarget,
+    `zsh -lc ${shellQuote(command)}`,
+  ];
 }
 
 /** Validates terminal scroll params and throws `INVALID_PARAMS` on malformed inputs. */
@@ -128,23 +187,51 @@ export function tmuxScrollShellCommand(
   ]);
 }
 
-/** Resolves a tmux target alias to its stable `%N` pane ID on local/SSH hosts. */
+/** Resolves a tmux target alias to its stable `%N` pane ID and active in-mode panes on local/SSH hosts. */
 export function tmuxResolvePaneIdShellCommand(target: string): string {
   const quotedTarget = shellQuote(target);
   return tmuxShellScript([
     `pane_id="$("$TMUX_BIN" display-message -p -t ${quotedTarget} '#{pane_id}')" || exit $?`,
-    'printf "%s\\n" "$pane_id"',
+    'if raw_panes="$("$TMUX_BIN" list-panes -a -F \'#{pane_id} #{pane_in_mode}\' 2>/dev/null)"; then',
+    '  in_mode=""',
+    '  while IFS=" " read -r pid pmode; do',
+    '    if [ "$pmode" = "1" ]; then in_mode="${in_mode}${in_mode:+ }${pid}"; fi',
+    '  done <<EOF',
+    '$raw_panes',
+    'EOF',
+    '  printf "%s\\t%s\\n" "$pane_id" "$in_mode"',
+    'else',
+    '  printf "%s\\n" "$pane_id"',
+    'fi',
   ]);
 }
 
-export function parseResolvedPaneId(result: ExecResult, fallbackTarget: string): string {
+export function parseResolvedPaneState(
+  result: ExecResult,
+  fallbackTarget: string,
+): ResolvedPaneState {
   if (result.exitCode !== 0) {
     throw new Error(
       `tmux resolve pane for ${fallbackTarget} failed: ${result.stderr?.trim() || result.stdout?.trim() || `exit ${result.exitCode}`}`,
     );
   }
-  const trimmed = result.stdout.trim();
-  return PANE_ID_RE.test(trimmed) ? trimmed : fallbackTarget;
+  const line = result.stdout.replace(/[\r\n]+$/u, '');
+  const tabIndex = line.indexOf('\t');
+  const rawPaneId = (tabIndex === -1 ? line : line.slice(0, tabIndex)).trim();
+  const paneId = PANE_ID_RE.test(rawPaneId) ? rawPaneId : fallbackTarget;
+  if (tabIndex === -1) return { paneId };
+  const inModePaneIds = new Set<string>();
+  for (const token of line
+    .slice(tabIndex + 1)
+    .trim()
+    .split(/\s+/u)) {
+    if (PANE_ID_RE.test(token)) inModePaneIds.add(token);
+  }
+  return { paneId, inModePaneIds };
+}
+
+export function parseResolvedPaneId(result: ExecResult, fallbackTarget: string): string {
+  return parseResolvedPaneState(result, fallbackTarget).paneId;
 }
 
 /**

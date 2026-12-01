@@ -44,6 +44,7 @@ import {
   markTerminalScrolled,
   parseTerminalScrollRequest,
   parseTmuxScrollShellResult,
+  remoteSshShellArgv,
   runScrollInOrder,
   type TerminalScrollOutcome,
   tmuxExitCopyModeShellCommand,
@@ -138,26 +139,19 @@ async function workerInputLanding(
     // The worker pane keeps its own record of typed input, on the worker's machine.
     return {
       write: async () => {
-        if (hasScrolledPanes(scrollScope)) {
-          const command = tmuxExitCopyModeShellCommand(worker.target);
-          const exitResult = ptyOptions.sshTarget
-            ? await execFileArgv(
-                [
-                  'ssh',
-                  '-o',
-                  'BatchMode=yes',
-                  '-o',
-                  'ConnectTimeout=5',
-                  ptyOptions.sshTarget,
-                  command,
-                ],
-                { timeout: 5_000 },
-              )
-            : await execLocal(command, { timeout: 5_000 });
-          assertTmuxExitCopyModeResult(exitResult, worker.target);
-          clearTerminalScrolledScope(scrollScope);
-        }
-        writePty(key, data);
+        await runScrollInOrder(scrollScope, async () => {
+          if (hasScrolledPanes(scrollScope)) {
+            const command = tmuxExitCopyModeShellCommand(worker.target);
+            const exitResult = ptyOptions.sshTarget
+              ? await execFileArgv(remoteSshShellArgv(ptyOptions.sshTarget, command), {
+                  timeout: 5_000,
+                })
+              : await execLocal(command, { timeout: 5_000 });
+            assertTmuxExitCopyModeResult(exitResult, worker.target);
+            clearTerminalScrolledScope(scrollScope);
+          }
+          writePty(key, data);
+        });
       },
       record: machinePaneInputRecord(worker.target, worker.nodeId, local),
     };
@@ -206,10 +200,7 @@ async function execWorkerScrollFallback(
   const ptyOptions = await resolveWorkerPtyOptions(worker);
   const command = tmuxScrollShellCommand(worker.target, direction, lines);
   const result = ptyOptions.sshTarget
-    ? await execFileArgv(
-        ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', ptyOptions.sshTarget, command],
-        { timeout: 5_000 },
-      )
+    ? await execFileArgv(remoteSshShellArgv(ptyOptions.sshTarget, command), { timeout: 5_000 })
     : await execLocal(command, { timeout: 5_000 });
   return parseTmuxScrollShellResult(result, worker.target);
 }

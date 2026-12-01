@@ -23,6 +23,14 @@ const execFileAsync = promisify(execFile);
 
 const execCalls: Array<{ kind: 'local' | 'argv' | 'slot'; command: string; argv?: string[] }> = [];
 let nextExecResult: ExecResult = { stdout: 'scrolled\n', stderr: '', exitCode: 0 };
+let customExecHandler:
+  | ((call: {
+      kind: 'local' | 'argv' | 'slot';
+      command: string;
+      argv?: string[];
+    }) => Promise<ExecResult>)
+  | null = null;
+const admitCalls: Array<{ runId: string; commandId: string }> = [];
 let connectedNode: symbol | undefined = Symbol('node');
 let nodeLinkEnabled = false;
 let workerControlAllowedError: Error | null = null;
@@ -68,16 +76,19 @@ mock.module('../core/exec.js', {
     ...execModule,
     isLocal: () => poolLocal,
     execLocal: async (command: string) => {
-      execCalls.push({ kind: 'local', command });
-      return nextExecResult;
+      const call = { kind: 'local' as const, command };
+      execCalls.push(call);
+      return customExecHandler ? customExecHandler(call) : nextExecResult;
     },
     execFileArgv: async (argv: string[]) => {
-      execCalls.push({ kind: 'argv', command: argv.at(-1) ?? '', argv });
-      return nextExecResult;
+      const call = { kind: 'argv' as const, command: argv.at(-1) ?? '', argv };
+      execCalls.push(call);
+      return customExecHandler ? customExecHandler(call) : nextExecResult;
     },
     execOnSlot: async (_vars: unknown, command: string) => {
-      execCalls.push({ kind: 'slot', command });
-      return nextExecResult;
+      const call = { kind: 'slot' as const, command };
+      execCalls.push(call);
+      return customExecHandler ? customExecHandler(call) : nextExecResult;
     },
   },
 });
@@ -221,6 +232,38 @@ mock.module('../review-workspaces/pool.js', {
   },
 });
 
+const reviewTmuxModule = await import('../runners/review-tmux.js');
+mock.module('../runners/review-startup.js', {
+  namedExports: {
+    reviewWorkspaceRunnerVars: async (run: Run) => ({
+      slotId: `review-${run.id}`,
+      machine: run.reviewWorkspace?.machine ?? pool.machine,
+      host: pool.host,
+      sshUser: pool.sshUser,
+      remoteRepo: run.reviewWorkspace?.checkoutPath ?? '/tmp/ws',
+      session: reviewTmuxModule.reviewTmuxSession(run),
+      osType: 'linux',
+    }),
+  },
+});
+
+mock.module('../review-workspaces/admission.js', {
+  namedExports: {
+    admitReviewWorkspaceFollowup: async (runId: string, commandId: string) => {
+      admitCalls.push({ runId, commandId });
+    },
+    settleReviewWorkspaceFollowups: async () => {},
+  },
+});
+
+const runnerRegistryModule = await import('../runners/registry.js');
+mock.module('../runners/registry.js', {
+  namedExports: {
+    ...runnerRegistryModule,
+    captureRunnerPromptAcceptanceBaseline: async () => '2026-12-01T00:00:00Z',
+  },
+});
+
 const tmuxWorkersModule = await import('./tmux-workers.js');
 mock.module('./tmux-workers.js', {
   namedExports: {
@@ -235,9 +278,17 @@ mock.module('./tmux-workers.js', {
 const { terminalInput, terminalScroll } = await import('./terminal.js');
 const { terminalWorkerScroll } = await import('./terminal-worker.js');
 
+function unwrapZshCommand(command: string): string {
+  const match = /^zsh -lc '([\s\S]*)'$/u.exec(command);
+  assert.ok(match, `expected zsh -lc wrapper, got: ${command}`);
+  return match[1]!.replaceAll("'\\''", "'");
+}
+
 function makeWorkspaceRun(overrides: {
   id: string;
   executionNodeId: string;
+  transport?: Run['transport'];
+  retained?: boolean;
   transferredTo?: ReviewWorkspaceBinding['transferredTo'];
   nativeOwnerPrincipalId?: string;
 }): Run {
@@ -247,7 +298,7 @@ function makeWorkspaceRun(overrides: {
     project: 'fixture',
     flowType: 'review-pr',
   });
-  run.transport = 'native';
+  run.transport = overrides.transport ?? 'native';
   run.nativeOwnerPrincipalId = overrides.nativeOwnerPrincipalId ?? 'principal-owner-1';
   run.reviewWorkspace = {
     workspaceId: `ws_${overrides.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
@@ -256,13 +307,39 @@ function makeWorkspaceRun(overrides: {
     checkoutPath: '/tmp/ws',
     taskPath: '/tmp/task',
     artifactPath: '/tmp/artifacts',
+    ...(overrides.retained ? { retainedAt: '2026-12-01T00:00:00Z' } : {}),
     ...(overrides.transferredTo ? { transferredTo: overrides.transferredTo } : {}),
   };
+  if (overrides.retained) {
+    run.reviewResult = {
+      recommendation: 'APPROVE',
+      reviewMd: 'Saved review',
+      lineComments: [],
+      artifactManifest: [],
+    };
+    const session = reviewTmuxModule.reviewTmuxSession(run);
+    run.agentContexts = [
+      {
+        id: 'review',
+        role: 'review',
+        label: 'Review',
+        status: 'idle',
+        slotId: null,
+        runId: run.id,
+        runner: 'codex',
+        runnerSessionId: 'session-1',
+        runnerSessionPath: '/tmp/session-1.jsonl',
+        target: { session, target: session },
+      },
+    ];
+  }
   return run;
 }
 
 function resetFixtures() {
   execCalls.length = 0;
+  admitCalls.length = 0;
+  customExecHandler = null;
   nodeScrollCalls.length = 0;
   nativeRequestCalls.length = 0;
   nativeExecCalls.length = 0;
@@ -308,7 +385,7 @@ test('terminalWorkerScroll falls back to safe pinned-pane local/SSH copy-mode sc
   assert.equal(execCalls.length, 1);
   assert.equal(execCalls[0]?.kind, 'argv');
   assert.equal(execCalls[0]?.argv?.[0], 'ssh');
-  const upScript = execCalls[0]?.command ?? '';
+  const upScript = unwrapZshCommand(execCalls[0]?.command ?? '');
   assert.match(upScript, /display-message -p -t 's:0\.0' '#\{pane_id\}'/);
   assert.match(upScript, /display-message -p -t "\$pane_id" '#\{pane_in_mode\}'/);
   assert.match(upScript, /copy-mode -e -t "\$pane_id"/);
@@ -569,12 +646,13 @@ test('direct slot PTY matches scrolled state by stable pane_id and cancels copy-
 
   await terminalInput({ slotId: 'slot-1', data: 'ls\r' });
 
-  // Must cancel copy-mode directly over SSH (not execOnSlot / node daemon), targeting %77, then writePty.
+  // Must cancel copy-mode directly over SSH under zsh -lc (not execOnSlot / node daemon), targeting %77, then writePty.
   assert.equal(execCalls.length, 1);
   assert.equal(execCalls[0]?.kind, 'argv');
   assert.equal(execCalls[0]?.argv?.[0], 'ssh');
-  assert.match(execCalls[0]?.command ?? '', /display-message -p -t '%77' '#\{pane_id\}'/);
-  assert.match(execCalls[0]?.command ?? '', /send-keys -t "\$pane_id" -X cancel/);
+  const cancelScript = unwrapZshCommand(execCalls[0]?.command ?? '');
+  assert.match(cancelScript, /display-message -p -t '%77' '#\{pane_id\}'/);
+  assert.match(cancelScript, /send-keys -t "\$pane_id" -X cancel/);
   assert.deepEqual(ptyWrites, [{ key: 'slot-1', data: 'ls\r' }]);
 
   // Subsequent keystroke pays zero extra probes because scrolled state was cleared.
@@ -582,30 +660,106 @@ test('direct slot PTY matches scrolled state by stable pane_id and cancels copy-
   await terminalInput({ slotId: 'slot-1', data: 'pwd\r' });
   assert.equal(execCalls.length, 0);
   assert.equal(ptyWrites.length, 2);
+
+  // Stale or unrelated pane markers must NOT cause repeated SSH probes on the slot input hot path.
+  // Case A: scrolled pane %81 is still in copy-mode, user types on alias 'slot-1' (pane %82).
+  connectedNode = Symbol('node');
+  nodeScrollPaneId = '%81';
+  assert.deepEqual(await terminalScroll({ slotId: 'slot-1', direction: 'up', lines: 3 }), {
+    scrolled: true,
+  });
+  connectedNode = undefined;
+  resolvedSlotTarget = null; // bare alias 'slot-1'
+  execCalls.length = 0;
+  nextExecResult = { stdout: '%82\t%81\n', stderr: '', exitCode: 0 };
+  await terminalInput({ slotId: 'slot-1', data: 'a' });
+  assert.equal(execCalls.length, 1, 'first alias keystroke probes once');
+  await terminalInput({ slotId: 'slot-1', data: 'b' });
+  await terminalInput({ slotId: 'slot-1', data: 'c' });
+  assert.equal(execCalls.length, 1, 'subsequent plain keystrokes on clean alias skip SSH probes');
+
+  // Case B: scrolled pane %81 exits copy-mode / dies; after a prefix byte re-probes, %81 is pruned.
+  nextExecResult = { stdout: '%82\t\n', stderr: '', exitCode: 0 };
+  await terminalInput({ slotId: 'slot-1', data: '\x02n' });
+  assert.equal(execCalls.length, 2, 'prefix byte triggers fresh probe and prunes stale %81');
+  await terminalInput({ slotId: 'slot-1', data: '\x02p' });
+  assert.equal(execCalls.length, 2, 'after pruning stale %81, even prefix bytes pay zero probes');
 });
 
-test('review workspace PTY input cancels copy-mode before reserving/forwarding and aborts on cancel failure', async () => {
+test('review workspace PTY input serializes with scroll, cancels copy-mode before reserving followup, and aborts on cancel failure', async () => {
   resetFixtures();
   poolLocal = true;
-  const run = makeWorkspaceRun({ id: 'run-pty-cancel', executionNodeId: 'local' });
+  const run = makeWorkspaceRun({
+    id: 'run-pty-cancel',
+    executionNodeId: 'local',
+    transport: 'tmux',
+    retained: true,
+  });
   fixtureRuns.set('run-pty-cancel', run);
   ptyKeys.add('workspace:run-pty-cancel');
 
-  // Scroll up puts the review workspace into copy-mode.
+  // Scroll up puts the retained tmux-transport review workspace into copy-mode.
   assert.deepEqual(await terminalScroll({ runId: 'run-pty-cancel', direction: 'up', lines: 4 }), {
     scrolled: true,
   });
 
-  // If copy-mode exit fails, terminalInput must reject BEFORE writePty (and before follow-up reservation).
+  // If copy-mode exit fails, terminalInput must reject BEFORE admitting a follow-up or writing to PTY.
   nextExecResult = { stdout: '', stderr: 'tmux cancel failed', exitCode: 1 };
   await assert.rejects(
     terminalInput({ slotId: '', runId: 'run-pty-cancel', data: 'hello\r' }),
     /tmux exit copy-mode .* failed: tmux cancel failed/,
   );
+  assert.equal(
+    admitCalls.length,
+    0,
+    'failed copy-mode cancel must not reserve follow-up admission',
+  );
   assert.equal(ptyWrites.length, 0);
 
-  // Once copy-mode exit succeeds, the retry cancels cleanly and writes to the PTY.
-  nextExecResult = { stdout: '', stderr: '', exitCode: 0 };
-  await terminalInput({ slotId: '', runId: 'run-pty-cancel', data: 'hello\r' });
+  // Serialize concurrent scroll behind in-flight input so earlier input cannot clear a newer scroll marker.
+  let releaseCancel: (() => void) | null = null;
+  let cancelStarted: (() => void) | null = null;
+  const cancelStartedPromise = new Promise<void>((resolve) => {
+    cancelStarted = resolve;
+  });
+  const order: string[] = [];
+  customExecHandler = async (call) => {
+    if (call.command.includes('-X cancel')) {
+      order.push('cancel-start');
+      cancelStarted?.();
+      await new Promise<void>((resolve) => {
+        releaseCancel = resolve;
+      });
+      order.push('cancel-done');
+      return { stdout: '', stderr: '', exitCode: 0 };
+    }
+    if (call.command.includes('scroll-up')) {
+      order.push('scroll-up');
+      return { stdout: 'scrolled\t%10\n', stderr: '', exitCode: 0 };
+    }
+    return { stdout: '', stderr: '', exitCode: 0 };
+  };
+
+  const inputPromise = terminalInput({ slotId: '', runId: 'run-pty-cancel', data: 'hello\r' });
+  await cancelStartedPromise;
+  // Issue a new scroll while input is awaiting copy-mode cancel: it must wait for input to finish.
+  const scrollPromise = terminalScroll({ runId: 'run-pty-cancel', direction: 'up', lines: 3 });
+  await Promise.resolve();
+  assert.deepEqual(order, ['cancel-start']);
+  releaseCancel!();
+  await Promise.all([inputPromise, scrollPromise]);
+
+  assert.deepEqual(order, ['cancel-start', 'cancel-done', 'scroll-up']);
+  assert.equal(admitCalls.length, 1, 'retained tmux review workspace must admit follow-up once');
   assert.deepEqual(ptyWrites, [{ key: 'workspace:run-pty-cancel', data: 'hello\r' }]);
+
+  // The newer scroll that ran after input must STILL be tracked (next input cancels copy-mode again).
+  customExecHandler = null;
+  execCalls.length = 0;
+  nextExecResult = { stdout: '', stderr: '', exitCode: 0 };
+  await terminalInput({ slotId: '', runId: 'run-pty-cancel', data: 'x' });
+  assert.ok(
+    execCalls.some((c) => c.command.includes('-X cancel')),
+    'newer serialized scroll marker must not have been cleared by the earlier input',
+  );
 });

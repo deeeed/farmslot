@@ -258,6 +258,38 @@ test('createTerminalInputWriter resolves pane_id, checks receipt BEFORE copy-mod
   );
 });
 
+test('createTerminalInputWriter preserves highest delivered sequence on pane-cache replay', async () => {
+  const calls: string[][] = [];
+  let activePane = '%42';
+  const run = async (args: string[]): Promise<string> => {
+    calls.push([...args]);
+    if (args[0] === 'display-message' && args.at(-1) === '#{pane_id}') return `${activePane}\n`;
+    if (args[0] === 'display-message' && args.at(-1) === '#{pane_in_mode}') return '0\n';
+    if (args[0] === 'show-options') return '';
+    return '';
+  };
+  const sendOnce = createTerminalInputWriter(run, () => 2_000);
+
+  // Deliver seq=5 directly on %42 (populates pane cache typed['%42']['s1'] = 5).
+  assert.equal(await sendOnce('%42', 'five\r', false, { stream: 's1', n: 5 }, true), true);
+
+  // Replay older seq=2 through alias 'slot-1' (hits pane cache, binds 'slot-1\0s1' to %42 with lastSeq=5).
+  assert.equal(await sendOnce('slot-1', 'two\r', false, { stream: 's1', n: 2 }, true), false);
+
+  // Even after the bare session switches active pane %42 -> %43, replaying seq=4 must still
+  // return duplicate (proving lastSeq was preserved at 5, not lowered to 2) without touching %43.
+  activePane = '%43';
+  const callsBeforeSeq4 = calls.length;
+  assert.equal(await sendOnce('slot-1', 'four\r', false, { stream: 's1', n: 4 }, true), false);
+  assert.equal(calls.length, callsBeforeSeq4);
+
+  // And seq=6 must reject because the stream remains pinned to %42.
+  await assert.rejects(
+    sendOnce('slot-1', 'six\r', false, { stream: 's1', n: 6 }, true),
+    /Terminal target pane changed from %42 to %43/,
+  );
+});
+
 // Real tmux only on the test runner's private server (scripts/quality/run-tsx-tests.mjs).
 const tmuxSandbox =
   !process.env.TMUX &&
