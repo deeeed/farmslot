@@ -513,14 +513,35 @@ test('setUiRoot generation guard and superseded sync abort prevent stale gateway
   let currentGen = 1;
   const staleSwitch = uiServer.setUiRoot(oldBundleDir, { isCurrent: () => currentGen === 1 });
   currentGen = 2;
-  await uiServer.setUiRoot(null);
-  await staleSwitch;
+  assert.equal(await uiServer.setUiRoot(null), true);
+  assert.equal(await staleSwitch, false);
   assert.equal(uiServer.getUiRoot(), uiServer.bakedUiRoot);
   const ccBody = await (await fetch(`${uiServer.origin}/cc/`)).text();
   assert.match(ccBody, /Baked/);
 
-  // Superseded syncUiBundle must NOT overwrite active.json or prune a newer gateway's cache
+  // Read fallback on a deleted active bundle must not bump uiRootEpoch or cancel a concurrent setUiRoot
+  const vanishedDir = join(dir, 'vanished-bundle');
+  const freshDir = join(dir, 'fresh-bundle');
+  await mkdir(vanishedDir, { recursive: true });
+  await mkdir(freshDir, { recursive: true });
+  await writeFile(join(vanishedDir, 'index.html'), '<h1>Vanished</h1>');
+  await writeFile(join(freshDir, 'index.html'), '<h1>Fresh</h1>');
+  assert.equal(await uiServer.setUiRoot(vanishedDir), true);
+  await rm(vanishedDir, { recursive: true, force: true });
+  const [fallbackRes, promoted] = await Promise.all([
+    fetch(`${uiServer.origin}/cc/`),
+    uiServer.setUiRoot(freshDir),
+  ]);
+  assert.equal(fallbackRes.status, 200);
+  assert.equal(promoted, true);
+  assert.match(await (await fetch(`${uiServer.origin}/cc/`)).text(), /Fresh/);
+
+  // Fresh sibling .staging-* directory owned by a concurrent sync must survive pruneOldCacheVersions
   const cacheDir = join(userDataDir, 'ui-cache');
+  const liveSiblingStaging = join(cacheDir, '.staging-live-sibling');
+  await mkdir(liveSiblingStaging, { recursive: true });
+  await writeFile(join(liveSiblingStaging, 'partial.tmp'), 'in-flight');
+
   const newerHash = 'c'.repeat(64);
   const newerDir = join(cacheDir, newerHash);
   await mkdir(newerDir, { recursive: true });
@@ -567,4 +588,21 @@ test('setUiRoot generation guard and superseded sync abort prevent stale gateway
   assert.equal(activeAfter.hash, newerHash);
   assert.equal(activeAfter.gatewayOrigin, 'https://gateway-b.example');
   assert.equal(await readFile(join(newerDir, 'index.html'), 'utf8'), '<h1>Gateway B</h1>');
+
+  // Now allow a real sync and verify liveSiblingStaging is NOT deleted by pruning
+  allowCommit = true;
+  const committed = await syncUiBundle({
+    connection: { url: oldGateway.wsUrl },
+    userDataDir,
+    shouldCommit: () => true,
+  });
+  assert.equal(committed.status, 'updated');
+  assert.equal(await readFile(join(liveSiblingStaging, 'partial.tmp'), 'utf8'), 'in-flight');
+
+  // Verify pending sign-in in main.mjs resets without reloading the renderer mid-exchange
+  const mainSource = await readFile(new URL('../src/main.mjs', import.meta.url), 'utf8');
+  assert.match(
+    mainSource,
+    /if\s*\(\s*candidate\.pending\s*\)\s*\{[\s\S]*?resetUiToBaked\(\{\s*reload:\s*false\s*\}\)/u,
+  );
 });

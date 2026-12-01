@@ -331,6 +331,7 @@ export function createAppUpdater({
   allowedReleaseHosts,
   allowedReleasePathPrefix,
   allowLoopbackHttp = false,
+  targetArch = process.arch,
 } = {}) {
   let state = {
     status: disabled ? 'disabled' : 'idle',
@@ -354,6 +355,7 @@ export function createAppUpdater({
       allowedReleaseHosts,
       allowedReleasePathPrefix,
       allowLoopbackHttp,
+      targetArch,
     })
       .then((result) => {
         state = {

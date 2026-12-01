@@ -284,7 +284,7 @@ async function openVerifiedReleaseUrl() {
   await shell.openExternal(safeUrl);
 }
 
-async function resetUiToBaked() {
+async function resetUiToBaked({ reload = false } = {}) {
   connectionGeneration += 1;
   uiSyncAbortController?.abort();
   uiSyncAbortController = null;
@@ -307,7 +307,7 @@ async function resetUiToBaked() {
   };
   updateTray();
   updateApplicationMenu();
-  if (wasServingSynced && window && !window.isDestroyed() && !developmentUrl()) {
+  if (reload && wasServingSynced && window && !window.isDestroyed() && !developmentUrl()) {
     const currentUrl = window.webContents.getURL();
     if (isUiPage(currentUrl, server.origin, null)) {
       window.webContents.reloadIgnoringCache();
@@ -351,8 +351,8 @@ async function applyPendingUiUpdate() {
   const generation = connectionGeneration;
   const isCurrent = () => generation === connectionGeneration;
 
-  await server.setUiRoot(targetUiRoot, { isCurrent });
-  if (!isCurrent()) return false;
+  const applied = await server.setUiRoot(targetUiRoot, { isCurrent });
+  if (!applied || !isCurrent()) return false;
   try {
     if (window && !window.isDestroyed() && connection && !developmentUrl()) {
       const currentUrl = window.webContents.getURL();
@@ -419,8 +419,8 @@ async function checkUiUpdate({ applyImmediately = false, notify = true } = {}) {
       const checkedAt = new Date().toISOString();
       if (result.status === 'updated') {
         if (applyImmediately || !window || window.isDestroyed()) {
-          await server.setUiRoot(result.uiRoot, { isCurrent });
-          if (!isCurrent()) return publicUiSyncState();
+          const applied = await server.setUiRoot(result.uiRoot, { isCurrent });
+          if (!applied || !isCurrent()) return publicUiSyncState();
           uiSyncState = {
             ...uiSyncState,
             source: 'synced',
@@ -958,12 +958,11 @@ if (!app.requestSingleInstanceLock()) {
           throw new Error('Sign out this device before switching accounts.');
         const previousUrl = connection?.url ?? null;
         connection = candidate.pending ? candidate : await store.save(candidate);
-        if (
-          candidate.pending ||
-          candidate.personSession === null ||
-          previousUrl !== connection.url
-        ) {
-          await resetUiToBaked();
+        if (candidate.pending) {
+          // Keep the renderer alive so an in-progress password/pairing sign-in exchange can complete.
+          await resetUiToBaked({ reload: false });
+        } else if (candidate.personSession === null || previousUrl !== connection.url) {
+          await resetUiToBaked({ reload: true });
         } else {
           updateTray();
         }

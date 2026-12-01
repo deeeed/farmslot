@@ -174,7 +174,8 @@ read_installed_build_info() {
     return 1
   fi
   read -r sha dirty arch <<<"${meta}"
-  if [[ -z "${arch}" && -d "${app_path}/Contents/MacOS" ]] && command -v lipo >/dev/null 2>&1; then
+  # Prefer Mach-O executable arch via lipo as source of truth when the binary is present.
+  if [[ -d "${app_path}/Contents/MacOS" ]] && command -v lipo >/dev/null 2>&1; then
     local bin lipo_archs
     bin="$(find "${app_path}/Contents/MacOS" -maxdepth 1 -type f -perm -111 | head -n 1 || true)"
     if [[ -n "${bin}" ]]; then
@@ -183,6 +184,8 @@ read_installed_build_info() {
         arch="arm64"
       elif [[ "${lipo_archs}" == *"x86_64"* && "${lipo_archs}" != *"arm64"* ]]; then
         arch="x64"
+      elif [[ "${lipo_archs}" == *"arm64"* && "${lipo_archs}" == *"x86_64"* ]]; then
+        arch="${ARCH}"
       fi
     fi
   fi

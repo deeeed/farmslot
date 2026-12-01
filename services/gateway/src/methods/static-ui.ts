@@ -215,8 +215,9 @@ async function loadCachedManifest(
     if (latestSignature !== signature) {
       const rebuildError = new Error(
         'UI bundle changed during manifest generation',
-      ) as NodeJS.ErrnoException;
+      ) as NodeJS.ErrnoException & { failedSignature?: string };
       rebuildError.code = 'EAGAIN';
+      rebuildError.failedSignature = signature;
       throw rebuildError;
     }
 
@@ -405,7 +406,14 @@ export async function serveUiBundleRoute(
     return true;
   } catch (error) {
     if (isRetryableFsError(error)) {
-      manifestCache.delete(uiDistDir);
+      const failedSignature =
+        error && typeof error === 'object' && 'failedSignature' in error
+          ? (error as { failedSignature?: string }).failedSignature
+          : undefined;
+      const currentCached = manifestCache.get(uiDistDir);
+      if (currentCached && (!failedSignature || currentCached.signature === failedSignature)) {
+        manifestCache.delete(uiDistDir);
+      }
       sendJson(res, 503, { error: 'UI bundle is rebuilding; retry shortly' }, headOnly, {
         'Retry-After': '2',
       });

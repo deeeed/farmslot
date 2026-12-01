@@ -7,12 +7,12 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { stageRuntimeDeps } from '../scripts/stage-deps.mjs';
-import { writeBuildInfo } from '../scripts/write-build-info.mjs';
+import { collectBuildInfo, writeBuildInfo } from '../scripts/write-build-info.mjs';
 import { formatBuildLabel, readBuildInfo } from '../src/build-info.mjs';
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-test('writeBuildInfo and readBuildInfo round-trip metadata and format labels', async (t) => {
+test('writeBuildInfo and readBuildInfo round-trip metadata, only stamp arch when explicit, and format labels', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'farmslot-build-info-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(join(dir, 'ui-dist'), { recursive: true });
@@ -20,11 +20,16 @@ test('writeBuildInfo and readBuildInfo round-trip metadata and format labels', a
 
   const written = writeBuildInfo(dir);
   assert.equal(written.version, '0.4.2');
+  assert.equal('arch' in written, false);
   assert.ok(Number.isFinite(Date.parse(written.builtAt)));
+
+  const withArch = collectBuildInfo(dir, new Date('2026-12-01T00:00:00Z'), 'arm64');
+  assert.equal(withArch.arch, 'arm64');
 
   const loaded = readBuildInfo(dir, '0.0.0');
   assert.equal(loaded.version, '0.4.2');
   assert.equal(loaded.builtAt, written.builtAt);
+  assert.equal(loaded.arch, null);
   assert.equal(
     formatBuildLabel({
       version: '0.4.2',

@@ -127,9 +127,31 @@ test('checkForAppUpdate advertises only releases shipping a desktop macOS artifa
   assert.equal(filtered.latestVersion, '0.3.0');
   assert.equal(filtered.releaseUrl, 'https://github.com/deeeed/farmslot/releases/tag/v0.3.0');
 
+  // Same check for x64 picks the Intel-only v0.5.0 release
+  const x64Match = await checkForAppUpdate({
+    currentVersion: '0.2.0',
+    targetArch: 'x64',
+    fetchImpl: async () =>
+      jsonResponse(200, [
+        {
+          tag_name: 'v0.5.0',
+          html_url: 'https://github.com/deeeed/farmslot/releases/tag/v0.5.0',
+          assets: [{ name: 'Farmslot-0.5.0-x64.dmg' }],
+        },
+        {
+          tag_name: 'v0.6.0',
+          html_url: 'https://github.com/deeeed/farmslot/releases/tag/v0.6.0',
+          assets: [{ name: 'Farmslot-0.6.0-arm64.dmg' }],
+        },
+      ]),
+  });
+  assert.equal(x64Match.status, 'update-available');
+  assert.equal(x64Match.latestVersion, '0.5.0');
+
   // Repository releases without any desktop asset report up-to-date
   const noDesktopReleases = await checkForAppUpdate({
     currentVersion: '0.2.0',
+    targetArch: 'arm64',
     fetchImpl: async () =>
       jsonResponse(200, [
         {
@@ -144,6 +166,7 @@ test('checkForAppUpdate advertises only releases shipping a desktop macOS artifa
   // Same version with desktop asset is up-to-date
   const same = await checkForAppUpdate({
     currentVersion: '0.3.0',
+    targetArch: 'arm64',
     fetchImpl: async () =>
       jsonResponse(200, {
         tag_name: 'v0.3.0',
@@ -156,6 +179,7 @@ test('checkForAppUpdate advertises only releases shipping a desktop macOS artifa
   // Untrusted release URL rejected
   const untrustedUrl = await checkForAppUpdate({
     currentVersion: '0.2.0',
+    targetArch: 'arm64',
     fetchImpl: async () =>
       jsonResponse(200, {
         tag_name: 'v0.9.0',
@@ -169,6 +193,7 @@ test('checkForAppUpdate advertises only releases shipping a desktop macOS artifa
   // Oversized feed payload rejected
   const oversized = await checkForAppUpdate({
     currentVersion: '0.2.0',
+    targetArch: 'arm64',
     maxFeedBytes: 16,
     fetchImpl: async () =>
       jsonResponse(200, {
@@ -183,6 +208,7 @@ test('checkForAppUpdate advertises only releases shipping a desktop macOS artifa
   // Offline error handled cleanly
   const offline = await checkForAppUpdate({
     currentVersion: '0.2.0',
+    targetArch: 'arm64',
     fetchImpl: async () => {
       throw new Error('network unreachable');
     },
@@ -193,6 +219,7 @@ test('checkForAppUpdate advertises only releases shipping a desktop macOS artifa
   // 404 is treated as up-to-date
   const notFound = await checkForAppUpdate({
     currentVersion: '0.2.0',
+    targetArch: 'arm64',
     fetchImpl: async () => jsonResponse(404, { message: 'Not Found' }),
   });
   assert.equal(notFound.status, 'up-to-date');
@@ -200,6 +227,7 @@ test('checkForAppUpdate advertises only releases shipping a desktop macOS artifa
   // Disabled skips fetch
   const disabled = await checkForAppUpdate({
     currentVersion: '0.2.0',
+    targetArch: 'arm64',
     disabled: true,
     fetchImpl: async () => {
       throw new Error('should not fetch when disabled');
@@ -225,6 +253,7 @@ test('checkForAppUpdate keeps timeout deadline active while reading stalled resp
 
   const stalled = await checkForAppUpdate({
     currentVersion: '0.2.0',
+    targetArch: 'arm64',
     feedUrl: `http://127.0.0.1:${port}/releases`,
     allowLoopbackHttp: true,
     timeoutMs: 120,
@@ -236,6 +265,7 @@ test('createAppUpdater notifies listeners and tracks latest state', async () => 
   const states = [];
   const updater = createAppUpdater({
     currentVersion: '0.2.0',
+    targetArch: 'arm64',
     disabled: false,
     onStateChange: (next) => states.push(next),
     fetchImpl: async () => ({

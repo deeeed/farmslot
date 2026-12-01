@@ -366,15 +366,32 @@ export async function resolveCachedUiRoot({
   }
 }
 
-async function pruneOldCacheVersions(cacheDir, keepHashes, maxVersions = MAX_CACHED_VERSIONS) {
+const STALE_STAGING_AGE_MS = 60 * 60 * 1000;
+
+async function pruneOldCacheVersions(
+  cacheDir,
+  keepHashes,
+  maxVersions = MAX_CACHED_VERSIONS,
+  staleStagingAgeMs = STALE_STAGING_AGE_MS,
+) {
   const pinned = new Set(
     [...keepHashes].filter((hash) => typeof hash === 'string' && SHA256_RE.test(hash)),
   );
+  const now = Date.now();
   const entries = await readdir(cacheDir, { withFileTypes: true });
   const versionDirs = [];
   for (const entry of entries) {
     if (entry.name.startsWith('.staging-')) {
-      await rm(join(cacheDir, entry.name), { recursive: true, force: true });
+      // Never delete active sibling .staging-* directories owned by concurrent syncs.
+      const stagingPath = join(cacheDir, entry.name);
+      try {
+        const info = await stat(stagingPath);
+        if (now - info.mtimeMs > staleStagingAgeMs) {
+          await rm(stagingPath, { recursive: true, force: true });
+        }
+      } catch {
+        // Staging directory already cleaned up by its owner.
+      }
       continue;
     }
     if (!entry.isDirectory() || !SHA256_RE.test(entry.name)) continue;
@@ -649,10 +666,17 @@ export async function syncUiBundle({
         syncedAt: new Date().toISOString(),
         gatewayOrigin: origin,
       };
+      if (isSuperseded()) {
+        return { status: 'aborted' };
+      }
       const activePath = join(cacheRootReal, 'active.json');
       const activeTmp = `${activePath}.tmp.${randomBytes(4).toString('hex')}`;
       await mkdir(dirname(activePath), { recursive: true, mode: 0o700 });
       await writeFile(activeTmp, `${JSON.stringify(activeRecord, null, 2)}\n`, { mode: 0o600 });
+      if (isSuperseded()) {
+        await rm(activeTmp, { force: true }).catch(() => {});
+        return { status: 'aborted' };
+      }
       await rename(activeTmp, activePath);
 
       const keepHashes = [manifest.hash];
