@@ -164,7 +164,12 @@ import {
   resolveRefreshedPairingSelection,
 } from './app-shell-pairing-model.js';
 import { nextSignInSecret, showSignInUsername, visibleSignInError } from './app-shell-sign-in.js';
-import { renderAppShellAuthStyles, renderAppShellStyles } from './app-shell-styles.js';
+import {
+  renderAppShellAuthStyles,
+  renderAppShellNoAccessStyles,
+  renderAppShellOnboardingStyles,
+  renderAppShellStyles,
+} from './app-shell-styles.js';
 
 type Route = ShellRoute;
 
@@ -1945,61 +1950,76 @@ export class FarmApp extends LitElement {
     }
   }
 
-  private renderOnboardingScreen() {
-    if (isDesktopClient()) return html`<a href="/settings">Open connection settings</a>`;
-    return html`
-      <section class="onboarding-shell">
-        <div class="onboarding-hero">
-          <div class="onboarding-kicker">First connection</div>
-          <h1>Connect Command Center to a Farmslot gateway</h1>
-          <p>
-            No saved gateway connection was found in this browser. Start a local gateway, paste a
-            generated connect URL, or continue manually if you already know where your gateway runs.
-          </p>
-        </div>
-
-        <div class="onboarding-grid">
-          <article class="onboarding-card">
-            <h2>1. Install Farmslot</h2>
-            <p>Use the one-line installer on the machine that should run the gateway.</p>
-            <pre>
-curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | bash</pre
-            >
-          </article>
-
-          <article class="onboarding-card">
-            <h2>2. Start the gateway</h2>
-            <p>From your checkout or workspace, start the local Command Center gateway.</p>
-            <pre>farmslot up</pre>
-            <p>For a repo checkout, the developer shortcut is:</p>
-            <pre>bash scripts/dev.sh</pre>
-          </article>
-
-          <article class="onboarding-card onboarding-card-wide">
-            <h2>3. Connect this browser</h2>
-            <p>Paste the connect URL from <code>farmslot up</code>, or paste a gateway URL.</p>
-            <form
-              class="onboarding-connect"
-              @submit=${(event: Event) => this.applyOnboardingConnection(event)}
-            >
-              <input
-                placeholder="https://farmslot.io/#connect=... or ws://localhost:7777"
-                .value=${this.onboardingConnectInput}
-                @input=${(event: InputEvent) => {
-                  this.onboardingConnectInput = (event.target as HTMLInputElement).value;
-                  this.onboardingError = '';
-                }}
-              />
-              <button type="submit">Connect</button>
-            </form>
-            ${this.onboardingError
-              ? html`<div class="onboarding-error">${this.onboardingError}</div>`
-              : nothing}
+  private renderOnboardingScreen(embedded = false) {
+    if (isDesktopClient()) {
+      return html`
+        ${renderAppShellOnboardingStyles(embedded)}
+        <section class="onboarding-shell">
+          <div class="onboarding-inner">
             <div class="onboarding-actions">
-              <a href="#doctor">Open doctor</a>
-              <a href="#fleet">Continue to fleet</a>
+              <a href="/settings">Open connection settings</a>
             </div>
-          </article>
+          </div>
+        </section>
+      `;
+    }
+    return html`
+      ${renderAppShellOnboardingStyles(embedded)}
+      <section class="onboarding-shell">
+        <div class="onboarding-inner">
+          <div class="onboarding-hero">
+            <div class="onboarding-kicker">First connection</div>
+            <h1>Connect Command Center to a Farmslot gateway</h1>
+            <p>
+              No saved gateway connection was found in this browser. Start a local gateway, paste a
+              generated connect URL, or continue manually if you already know where your gateway
+              runs.
+            </p>
+          </div>
+
+          <div class="onboarding-grid">
+            <article class="onboarding-card">
+              <h2>1. Install Farmslot</h2>
+              <p>Use the one-line installer on the machine that should run the gateway.</p>
+              <pre>
+curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | bash</pre
+              >
+            </article>
+
+            <article class="onboarding-card">
+              <h2>2. Start the gateway</h2>
+              <p>From your checkout or workspace, start the local Command Center gateway.</p>
+              <pre>farmslot up</pre>
+              <p>For a repo checkout, the developer shortcut is:</p>
+              <pre>bash scripts/dev.sh</pre>
+            </article>
+
+            <article class="onboarding-card onboarding-card-wide">
+              <h2>3. Connect this browser</h2>
+              <p>Paste the connect URL from <code>farmslot up</code>, or paste a gateway URL.</p>
+              <form
+                class="onboarding-connect"
+                @submit=${(event: Event) => this.applyOnboardingConnection(event)}
+              >
+                <input
+                  placeholder="https://farmslot.io/cc#connect=... or ws://localhost:7777"
+                  .value=${this.onboardingConnectInput}
+                  @input=${(event: InputEvent) => {
+                    this.onboardingConnectInput = (event.target as HTMLInputElement).value;
+                    this.onboardingError = '';
+                  }}
+                />
+                <button type="submit">Connect</button>
+              </form>
+              ${this.onboardingError
+                ? html`<div class="onboarding-error">${this.onboardingError}</div>`
+                : nothing}
+              <div class="onboarding-actions">
+                <a href="#doctor">Open doctor</a>
+                <a href="#fleet">Continue to fleet</a>
+              </div>
+            </article>
+          </div>
         </div>
       </section>
     `;
@@ -2102,7 +2122,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
   private renderContent() {
     switch (this.route) {
       case 'onboarding':
-        return this.renderOnboardingScreen();
+        return this.renderOnboardingScreen(true);
       case 'copilot':
         return html`<chat-panel open .globalFilters=${this.globalFilters}></chat-panel>`;
       case 'native':
@@ -2599,10 +2619,17 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
         : this.renderOnboardingScreen();
     }
     if (access === 'none') {
-      return html`<p>
-          This account has no workspace access. Ask your farm administrator to enroll it.
-        </p>
-        ${this.renderAuthScreen()} ${this.renderAccountControl()}`;
+      return html`
+        ${renderAppShellNoAccessStyles()}
+        <section class="no-access-shell">
+          <div class="no-access-inner">
+            <p class="no-access-copy">
+              This account has no workspace access. Ask your farm administrator to enroll it.
+            </p>
+            ${this.renderAuthScreen()} ${this.renderAccountControl()}
+          </div>
+        </section>
+      `;
     }
     if (access === 'native') return this.renderNativeWorkspace();
     const activeRunCount = activeSidebarRuns(

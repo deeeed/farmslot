@@ -1,0 +1,1 @@
+- Fix the unstyled first-connection onboarding screen and no-workspace-access fallback by rendering standalone onboarding and no-access styles directly inside those views, centering the onboarding container, and making `.onboarding-shell` scroll properly inside the fixed viewport.
