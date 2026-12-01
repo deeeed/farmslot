@@ -125,7 +125,15 @@ export function commandCenterUrlFromGatewayUrl(gatewayUrl: string): string | nul
   const portSuffix = parsed.port && parsed.port !== '443' ? `:${parsed.port}` : '';
   const trimmedPath = parsed.pathname.replace(/\/+$/u, '');
   const basePath = trimmedPath.endsWith('/ws') ? trimmedPath.slice(0, -'/ws'.length) : trimmedPath;
-  return `https://${parsed.hostname}${portSuffix}${basePath}/`;
+  const baseUrl = `https://${parsed.hostname}${portSuffix}${basePath}/`;
+  const wsPath = trimmedPath || '/ws';
+  if (wsPath === '/ws') return baseUrl;
+  const canonicalWsUrl = `wss://${parsed.hostname}${portSuffix}${wsPath}`;
+  const connect = Buffer.from(
+    JSON.stringify({ v: 1, gatewayUrl: canonicalWsUrl }),
+    'utf8',
+  ).toString('base64url');
+  return `${baseUrl}#connect=${connect}`;
 }
 
 export function pairingAuthority(opts: PairOptions): PairingAuthority {

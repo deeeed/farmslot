@@ -22,12 +22,13 @@ import { loadCredentialStore } from '../security/credential-store.js';
 
 import {
   normalizePublicGatewayUrl,
+  pairingCandidates,
   pairingCreate,
   pairingExchange,
   parseTailscaleServeHttpsUrls,
   reachablePairingCandidates,
   runTailscaleCommand,
-  type TailscaleSpawn,
+  type TailscaleExec,
 } from './pairing.js';
 
 test('parseTailscaleDnsNameFromStatus extracts MagicDNS without trailing dot', () => {
@@ -345,6 +346,46 @@ test('parseTailscaleServeHttpsUrls matches localhost, [::1], and https proxy tar
   ]);
 });
 
+test('parseTailscaleServeHttpsUrls resolves most-specific /ws handler over / fallback', () => {
+  const stdout = JSON.stringify({
+    TCP: {
+      '7843': { HTTPS: true },
+      '7844': { HTTPS: true },
+      '7845': { HTTPS: true },
+      '7846': { HTTPS: true },
+    },
+    Web: {
+      'override-other.tail73dab7.ts.net:7843': {
+        Handlers: {
+          '/': { Proxy: 'http://127.0.0.1:7801' },
+          '/ws': { Proxy: 'http://127.0.0.1:9999' },
+        },
+      },
+      'override-slash.tail73dab7.ts.net:7844': {
+        Handlers: {
+          '/': { Proxy: 'http://127.0.0.1:7801' },
+          '/ws/': { Proxy: 'http://127.0.0.1:9999' },
+        },
+      },
+      'override-non-proxy.tail73dab7.ts.net:7845': {
+        Handlers: {
+          '/': { Proxy: 'http://127.0.0.1:7801' },
+          '/ws': { Text: 'disabled' },
+        },
+      },
+      'ws-targets-gateway.tail73dab7.ts.net:7846': {
+        Handlers: {
+          '/': { Proxy: 'http://127.0.0.1:3000' },
+          '/ws': { Proxy: 'http://127.0.0.1:7801/ws' },
+        },
+      },
+    },
+  });
+  assert.deepEqual(parseTailscaleServeHttpsUrls(stdout, 7801), [
+    'wss://ws-targets-gateway.tail73dab7.ts.net:7846/ws',
+  ]);
+});
+
 test('parseTailscaleServeHttpsUrls safely returns empty array on malformed JSON or missing sections', () => {
   assert.deepEqual(parseTailscaleServeHttpsUrls('not json', 7801), []);
   assert.deepEqual(parseTailscaleServeHttpsUrls('', 7801), []);
@@ -415,7 +456,6 @@ test('reachablePairingCandidates orders secure wss:// first, deduplicates FARMSL
         'wss://macpro.tail73dab7.ts.net:7843/ws',
         'wss://macpro.tail73dab7.ts.net/ws',
       ],
-      directTls: false,
     },
   );
   assert.deepEqual(candidates, [
@@ -423,11 +463,13 @@ test('reachablePairingCandidates orders secure wss:// first, deduplicates FARMSL
       gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
       profileName: 'macpro (Tailscale HTTPS)',
       kind: 'tailnet',
+      viaProxy: true,
     },
     {
       gatewayUrl: 'wss://macpro.tail73dab7.ts.net/ws',
       profileName: 'macpro (Tailscale HTTPS)',
       kind: 'tailnet',
+      viaProxy: true,
     },
     {
       gatewayUrl: 'ws://macpro.tail73dab7.ts.net:7801/ws',
@@ -447,7 +489,7 @@ test('reachablePairingCandidates orders secure wss:// first, deduplicates FARMSL
   ]);
 });
 
-test('reachablePairingCandidates places custom FARMSLOT_PUBLIC_URL before Tailscale Serve and ignores insecure values', () => {
+test('reachablePairingCandidates marks non-Tailscale FARMSLOT_PUBLIC_URL as kind public and ignores insecure values', () => {
   const withCustom = reachablePairingCandidates(
     7801,
     { en0: [ipv4('192.168.1.12')] },
@@ -456,19 +498,20 @@ test('reachablePairingCandidates places custom FARMSLOT_PUBLIC_URL before Tailsc
     {
       publicUrl: 'https://farm.example.com/gw/',
       tailscaleServeUrls: ['wss://macpro.tail73dab7.ts.net:7843/ws'],
-      directTls: false,
     },
   );
   assert.deepEqual(withCustom, [
     {
       gatewayUrl: 'wss://farm.example.com/gw/ws',
       profileName: 'macpro (HTTPS)',
-      kind: 'tailnet',
+      kind: 'public',
+      viaProxy: true,
     },
     {
       gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
       profileName: 'macpro (Tailscale HTTPS)',
       kind: 'tailnet',
+      viaProxy: true,
     },
     {
       gatewayUrl: 'ws://192.168.1.12:7801/ws',
@@ -485,7 +528,6 @@ test('reachablePairingCandidates places custom FARMSLOT_PUBLIC_URL before Tailsc
     {
       publicUrl: 'http://farm.example.com:7801',
       tailscaleServeUrls: [],
-      directTls: false,
     },
   );
   assert.deepEqual(withInsecure, [
@@ -497,9 +539,9 @@ test('reachablePairingCandidates places custom FARMSLOT_PUBLIC_URL before Tailsc
   ]);
 });
 
-test('reachablePairingCandidates emits wss:// for direct candidates when gateway serves direct TLS on port', () => {
+test('reachablePairingCandidates emits direct TLS wss:// candidates and preserves plaintext ws:// fallbacks', () => {
   const candidates = reachablePairingCandidates(
-    7778,
+    7801,
     {
       en0: [ipv4('192.168.1.12')],
       utun1: [ipv4('100.101.102.103')],
@@ -509,74 +551,144 @@ test('reachablePairingCandidates emits wss:// for direct candidates when gateway
     {
       publicUrl: null,
       tailscaleServeUrls: [],
-      directTls: true,
+      directTlsPort: 7778,
     },
   );
-  assert.deepEqual(
-    candidates.map((c) => c.gatewayUrl),
-    [
-      'wss://macpro.tail73dab7.ts.net:7778/ws',
-      'wss://100.101.102.103:7778/ws',
-      'wss://192.168.1.12:7778/ws',
-    ],
-  );
+  assert.deepEqual(candidates, [
+    {
+      gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7778/ws',
+      profileName: 'macpro (Tailscale TLS)',
+      kind: 'tailnet',
+    },
+    {
+      gatewayUrl: 'wss://100.101.102.103:7778/ws',
+      profileName: 'macpro (Tailscale TLS)',
+      kind: 'tailnet',
+    },
+    {
+      gatewayUrl: 'wss://192.168.1.12:7778/ws',
+      profileName: 'macpro (LAN TLS)',
+      kind: 'lan',
+    },
+    {
+      gatewayUrl: 'ws://macpro.tail73dab7.ts.net:7801/ws',
+      profileName: 'macpro (Tailscale)',
+      kind: 'tailnet',
+    },
+    {
+      gatewayUrl: 'ws://100.101.102.103:7801/ws',
+      profileName: 'macpro (Tailscale)',
+      kind: 'tailnet',
+    },
+    {
+      gatewayUrl: 'ws://192.168.1.12:7801/ws',
+      profileName: 'macpro (LAN)',
+      kind: 'lan',
+    },
+  ]);
 });
 
-test('runTailscaleCommand falls back to macOS app bundle binary on ENOENT', () => {
+test('runTailscaleCommand falls back to macOS app bundle binary on ENOENT asynchronously', async () => {
   const calls: string[] = [];
-  const fakeSpawn: TailscaleSpawn = (command) => {
+  const fakeExec: TailscaleExec = async (command) => {
     calls.push(command);
     if (command === 'tailscale') {
-      const error = Object.assign(new Error('spawn tailscale ENOENT'), { code: 'ENOENT' });
-      return { error, status: null, stdout: '' };
+      throw Object.assign(new Error('spawn tailscale ENOENT'), { code: 'ENOENT' });
     }
-    return { error: undefined, status: 0, stdout: '{"ok":true}' };
+    return { stdout: '{"ok":true}' };
   };
 
-  assert.equal(runTailscaleCommand(['status', '--json'], fakeSpawn, 'darwin'), '{"ok":true}');
+  assert.equal(await runTailscaleCommand(['status', '--json'], fakeExec, 'darwin'), '{"ok":true}');
   assert.deepEqual(calls, ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale']);
 
   calls.length = 0;
-  assert.equal(runTailscaleCommand(['status', '--json'], fakeSpawn, 'linux'), null);
+  assert.equal(await runTailscaleCommand(['status', '--json'], fakeExec, 'linux'), null);
   assert.deepEqual(calls, ['tailscale']);
 });
 
-test('reachablePairingCandidates reads FARMSLOT_PUBLIC_URL and direct TLS config from env by default', () => {
-  const prevPublicUrl = process.env.FARMSLOT_PUBLIC_URL;
-  const prevCert = process.env.FARMSLOT_GATEWAY_TLS_CERT;
-  const prevKey = process.env.FARMSLOT_GATEWAY_TLS_KEY;
-  const prevTlsPort = process.env.FARMSLOT_GATEWAY_TLS_PORT;
-  process.env.FARMSLOT_PUBLIC_URL = 'https://macpro.tail73dab7.ts.net:7843/';
-  process.env.FARMSLOT_GATEWAY_TLS_CERT = '/tmp/cert.pem';
-  process.env.FARMSLOT_GATEWAY_TLS_KEY = '/tmp/key.pem';
-  process.env.FARMSLOT_GATEWAY_TLS_PORT = '7778';
-  try {
-    const candidates = reachablePairingCandidates(
-      7778,
-      { en0: [ipv4('192.168.1.12')] },
-      null,
-      'macpro',
-    );
-    assert.deepEqual(candidates, [
-      {
-        gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
-        profileName: 'macpro (Tailscale HTTPS)',
-        kind: 'tailnet',
+test('pairingCandidates matches Serve routes against bound listener port even when params.port is the proxy port', async () => {
+  const execTailscale: TailscaleExec = async (_command, args) => {
+    if (args[0] === 'status') {
+      return { stdout: JSON.stringify({ Self: { DNSName: 'macpro.tail73dab7.ts.net.' } }) };
+    }
+    return {
+      stdout: JSON.stringify({
+        TCP: { '7843': { HTTPS: true } },
+        Web: {
+          'macpro.tail73dab7.ts.net:7843': {
+            Handlers: { '/': { Proxy: 'http://127.0.0.1:7801' } },
+          },
+        },
+      }),
+    };
+  };
+
+  const result = await pairingCandidates(
+    { port: 7843 },
+    {
+      listenSnapshot: {
+        host: '127.0.0.1',
+        port: 7801,
+        remotePairingAllowed: false,
       },
-      {
-        gatewayUrl: 'wss://192.168.1.12:7778/ws',
-        profileName: 'macpro (LAN)',
-        kind: 'lan',
+      interfaces: { en0: [ipv4('192.168.1.12')] },
+      host: 'macpro',
+      env: {
+        // Configured TLS env must not advertise direct TLS when tlsPort is not bound.
+        FARMSLOT_GATEWAY_TLS_CERT: '/tmp/cert.pem',
+        FARMSLOT_GATEWAY_TLS_KEY: '/tmp/key.pem',
+        FARMSLOT_GATEWAY_TLS_PORT: '7778',
       },
-    ]);
-  } finally {
-    if (prevPublicUrl === undefined) delete process.env.FARMSLOT_PUBLIC_URL;
-    else process.env.FARMSLOT_PUBLIC_URL = prevPublicUrl;
-    if (prevCert === undefined) delete process.env.FARMSLOT_GATEWAY_TLS_CERT;
-    else process.env.FARMSLOT_GATEWAY_TLS_CERT = prevCert;
-    if (prevKey === undefined) delete process.env.FARMSLOT_GATEWAY_TLS_KEY;
-    else process.env.FARMSLOT_GATEWAY_TLS_KEY = prevKey;
-    if (prevTlsPort === undefined) delete process.env.FARMSLOT_GATEWAY_TLS_PORT;
-    else process.env.FARMSLOT_GATEWAY_TLS_PORT = prevTlsPort;
-  }
+      execTailscale,
+    },
+  );
+  assert.deepEqual(result.candidates, [
+    {
+      gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
+      profileName: 'macpro (Tailscale HTTPS)',
+      kind: 'tailnet',
+      viaProxy: true,
+    },
+    {
+      gatewayUrl: 'ws://macpro.tail73dab7.ts.net:7801/ws',
+      profileName: 'macpro (Tailscale)',
+      kind: 'tailnet',
+    },
+    {
+      gatewayUrl: 'ws://192.168.1.12:7801/ws',
+      profileName: 'macpro (LAN)',
+      kind: 'lan',
+    },
+  ]);
+});
+
+test('pairingCandidates includes bound direct TLS port and preserves plaintext fallback', async () => {
+  const execTailscale: TailscaleExec = async () => ({ stdout: '{}' });
+  const result = await pairingCandidates(
+    { port: 7801 },
+    {
+      listenSnapshot: {
+        host: '0.0.0.0',
+        port: 7801,
+        remotePairingAllowed: true,
+        tlsPort: 7778,
+      },
+      interfaces: { en0: [ipv4('192.168.1.12')] },
+      host: 'macpro',
+      env: {},
+      execTailscale,
+    },
+  );
+  assert.deepEqual(result.candidates, [
+    {
+      gatewayUrl: 'wss://192.168.1.12:7778/ws',
+      profileName: 'macpro (LAN TLS)',
+      kind: 'lan',
+    },
+    {
+      gatewayUrl: 'ws://192.168.1.12:7801/ws',
+      profileName: 'macpro (LAN)',
+      kind: 'lan',
+    },
+  ]);
 });

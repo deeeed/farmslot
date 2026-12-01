@@ -1,0 +1,1 @@
+- Rank `wss://` pairing exchange URLs ahead of plaintext `ws://` URLs (preferring Tailscale within each transport) so Companion redeems pairing codes over TLS whenever available.

@@ -1,1 +1,1 @@
-- Discover Tailscale Serve HTTPS routes (with macOS app-bundle binary fallback), `FARMSLOT_PUBLIC_URL`, and direct gateway TLS in `pairing.candidates`, ordering secure `wss://` candidates ahead of `ws://` fallbacks.
+- Asynchronously discover Tailscale Serve HTTPS routes (resolving the most-specific `/ws` handler against the active bound listener port, with macOS app-bundle binary fallback), `FARMSLOT_PUBLIC_URL` (`kind: 'public'` for non-Tailscale hosts), and active bound direct TLS listeners while retaining plaintext `ws://` fallbacks.

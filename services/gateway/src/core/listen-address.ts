@@ -4,6 +4,7 @@ export interface GatewayListenSnapshot {
   host: string;
   port: number;
   remotePairingAllowed: boolean;
+  tlsPort?: number;
 }
 
 const TRUST_PROXY_HEADERS_ENV = 'FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS';
@@ -80,6 +81,16 @@ export function setGatewayListenAddress(host: string | undefined, port: number):
     port,
     remotePairingAllowed: isRemoteGatewayListenAllowed(normalizedHost),
   };
+}
+
+export function setGatewayTlsListenPort(port: number | undefined): void {
+  if (!listenSnapshot) return;
+  if (port === undefined) {
+    const { tlsPort: _removed, ...rest } = listenSnapshot;
+    listenSnapshot = rest;
+    return;
+  }
+  listenSnapshot = { ...listenSnapshot, tlsPort: port };
 }
 
 export function getGatewayListenSnapshot(): GatewayListenSnapshot | null {

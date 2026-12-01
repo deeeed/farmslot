@@ -1,1 +1,1 @@
-- Preserve secure-first `wss://` candidate ranking and avoid false loopback-listen blocks for `wss://` pairing targets in Command Center.
+- Preserve secure-first `wss://` candidate ranking in Command Center and exempt only proxied `wss://` targets (`viaProxy` / `public`) from loopback-listen blocks while keeping direct TLS remote-listen checks enforced.

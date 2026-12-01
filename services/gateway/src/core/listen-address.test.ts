@@ -7,6 +7,7 @@ import {
   normalizeListenHost,
   remotePairingBlockedHint,
   setGatewayListenAddress,
+  setGatewayTlsListenPort,
 } from './listen-address.js';
 
 test('normalizeListenHost defaults to all interfaces', () => {
@@ -30,6 +31,10 @@ test('setGatewayListenAddress records remote pairing availability', () => {
   });
   setGatewayListenAddress(undefined, 7777);
   assert.equal(getGatewayListenSnapshot()?.remotePairingAllowed, true);
+  setGatewayTlsListenPort(7778);
+  assert.equal(getGatewayListenSnapshot()?.tlsPort, 7778);
+  setGatewayTlsListenPort(undefined);
+  assert.equal(getGatewayListenSnapshot()?.tlsPort, undefined);
 });
 
 test('remotePairingBlockedHint names the bind host and restart guidance', () => {

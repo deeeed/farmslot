@@ -177,7 +177,9 @@ export interface PairingCandidatesParams {
 export interface PairingCandidate {
   gatewayUrl: string;
   profileName: string;
-  kind: 'lan' | 'tailnet';
+  kind: 'lan' | 'tailnet' | 'public';
+  /** True when routed through a reverse proxy (e.g. Tailscale Serve or FARMSLOT_PUBLIC_URL) so a loopback gateway remains reachable. */
+  viaProxy?: boolean;
 }
 
 export interface PairingCandidatesResult {

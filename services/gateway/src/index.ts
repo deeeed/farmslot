@@ -64,7 +64,11 @@ import { initCopilotRuntime } from './copilot-runtime/controller.js';
 import { beginGatewayShutdown, isGatewayShuttingDown } from './core/gateway-shutdown.js';
 import { loadGatewayTlsMaterial } from './core/gateway-tls.js';
 import { isGatewayTestProcess } from './core/isolated-test-path.js';
-import { getGatewayListenSnapshot, setGatewayListenAddress } from './core/listen-address.js';
+import {
+  getGatewayListenSnapshot,
+  setGatewayListenAddress,
+  setGatewayTlsListenPort,
+} from './core/listen-address.js';
 import { loadEvalSuiteCaps } from './evals/suite-cap-store.js';
 import {
   getMachineHealth,
@@ -1038,6 +1042,7 @@ async function main(): Promise<void> {
           resolveTls();
         });
       });
+      setGatewayTlsListenPort(tls.port);
       console.log(`Gateway TLS listening on wss://${host ?? '0.0.0.0'}:${tls.port}`);
       console.log(`Health check (TLS): https://localhost:${tls.port}/health`);
     } else {

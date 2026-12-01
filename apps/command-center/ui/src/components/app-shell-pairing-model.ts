@@ -26,18 +26,20 @@ export function pairingAuthorityFromSelection(
 export function pairingTargetNeedsRemoteListen(target: {
   gatewayUrl: string;
   kind?: PairingCandidate['kind'];
+  viaProxy?: boolean;
 }): boolean {
+  if (target.viaProxy || target.kind === 'public') return false;
+  if (target.kind === 'lan' || target.kind === 'tailnet') return true;
   try {
     const url = new URL(target.gatewayUrl);
     if (url.protocol === 'wss:') return false;
-    if (target.kind === 'lan' || target.kind === 'tailnet') return true;
     const host = url.hostname.toLowerCase();
     if (host === 'localhost' || host === '::1' || host === '[::1]' || host.startsWith('127.')) {
       return false;
     }
     return url.protocol === 'ws:';
   } catch {
-    return target.kind === 'lan' || target.kind === 'tailnet';
+    return false;
   }
 }
 
@@ -61,8 +63,10 @@ export function pairingCandidatePort(url: string): number | undefined {
 }
 
 export function pairingCandidateRank(
-  candidate: Pick<PairingCandidate, 'gatewayUrl' | 'kind'>,
+  candidate: Pick<PairingCandidate, 'gatewayUrl' | 'kind' | 'viaProxy'>,
 ): number {
-  if (candidate.gatewayUrl.startsWith('wss://')) return 0;
-  return candidate.kind === 'lan' ? 1 : 2;
+  if (candidate.gatewayUrl.startsWith('wss://')) {
+    return candidate.viaProxy || candidate.kind === 'public' ? 0 : 1;
+  }
+  return candidate.kind === 'lan' ? 2 : 3;
 }

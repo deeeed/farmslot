@@ -1,0 +1,1 @@
+- Extend `PairingCandidate` with `kind: 'public'` and optional `viaProxy` metadata to distinguish proxied HTTPS/Tailscale Serve pairing URLs from direct TLS and Tailscale candidates.

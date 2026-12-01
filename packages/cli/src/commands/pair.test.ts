@@ -66,7 +66,7 @@ test('pairing CLI has no implicit authority default', () => {
   });
 });
 
-test('commandCenterUrlFromGatewayUrl converts wss:// gateway URLs and preserves base path', () => {
+test('commandCenterUrlFromGatewayUrl converts wss:// gateway URLs and preserves prefixed WS path via #connect=', () => {
   assert.equal(
     commandCenterUrlFromGatewayUrl('wss://macpro.tail73dab7.ts.net:7843/ws'),
     'https://macpro.tail73dab7.ts.net:7843/',
@@ -75,14 +75,29 @@ test('commandCenterUrlFromGatewayUrl converts wss:// gateway URLs and preserves 
     commandCenterUrlFromGatewayUrl('wss://macpro.tail73dab7.ts.net/ws'),
     'https://macpro.tail73dab7.ts.net/',
   );
-  assert.equal(
-    commandCenterUrlFromGatewayUrl('wss://farm.example.com/farmslot/ws'),
-    'https://farm.example.com/farmslot/',
+
+  const prefixed = commandCenterUrlFromGatewayUrl('wss://farm.example.com/farmslot/ws');
+  assert.ok(prefixed);
+  assert.ok(prefixed.startsWith('https://farm.example.com/farmslot/#connect='));
+  const prefixedPayload = JSON.parse(
+    Buffer.from(prefixed.split('#connect=')[1]!, 'base64url').toString('utf8'),
   );
-  assert.equal(
-    commandCenterUrlFromGatewayUrl('wss://farm.example.com:8443/prefix/sub/ws/'),
-    'https://farm.example.com:8443/prefix/sub/',
+  assert.deepEqual(prefixedPayload, {
+    v: 1,
+    gatewayUrl: 'wss://farm.example.com/farmslot/ws',
+  });
+
+  const nested = commandCenterUrlFromGatewayUrl('wss://farm.example.com:8443/prefix/sub/ws/');
+  assert.ok(nested);
+  assert.ok(nested.startsWith('https://farm.example.com:8443/prefix/sub/#connect='));
+  const nestedPayload = JSON.parse(
+    Buffer.from(nested.split('#connect=')[1]!, 'base64url').toString('utf8'),
   );
+  assert.deepEqual(nestedPayload, {
+    v: 1,
+    gatewayUrl: 'wss://farm.example.com:8443/prefix/sub/ws',
+  });
+
   assert.equal(commandCenterUrlFromGatewayUrl('ws://192.168.1.12:7801/ws'), null);
   assert.equal(commandCenterUrlFromGatewayUrl('not-a-url'), null);
 });

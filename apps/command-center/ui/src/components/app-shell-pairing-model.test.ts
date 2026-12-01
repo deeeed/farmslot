@@ -41,30 +41,61 @@ test('pairing authority validates and preserves a new service principal choice',
   );
 });
 
-test('pairingCandidateRank keeps secure wss:// candidates ahead of ws:// LAN and tailnet', () => {
+test('pairingCandidateRank keeps proxied wss:// first, then direct TLS wss://, then ws:// LAN and tailnet', () => {
   const candidates = [
     { gatewayUrl: 'ws://macpro.tail73dab7.ts.net:7801/ws', kind: 'tailnet' as const },
     { gatewayUrl: 'ws://192.168.1.12:7801/ws', kind: 'lan' as const },
-    { gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws', kind: 'tailnet' as const },
+    { gatewayUrl: 'wss://192.168.1.12:7778/ws', kind: 'lan' as const },
+    {
+      gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
+      kind: 'tailnet' as const,
+      viaProxy: true,
+    },
+    { gatewayUrl: 'wss://farm.example.com/ws', kind: 'public' as const, viaProxy: true },
   ];
   const sorted = [...candidates].sort((a, b) => pairingCandidateRank(a) - pairingCandidateRank(b));
   assert.deepEqual(
     sorted.map((c) => c.gatewayUrl),
     [
       'wss://macpro.tail73dab7.ts.net:7843/ws',
+      'wss://farm.example.com/ws',
+      'wss://192.168.1.12:7778/ws',
       'ws://192.168.1.12:7801/ws',
       'ws://macpro.tail73dab7.ts.net:7801/ws',
     ],
   );
 });
 
-test('pairingTargetNeedsRemoteListen allows wss:// Tailscale Serve targets on loopback gateways', () => {
+test('pairingTargetNeedsRemoteListen exempts proxied wss:// targets but still enforces remote listen for direct TLS', () => {
   assert.equal(
     pairingTargetNeedsRemoteListen({
       gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
       kind: 'tailnet',
+      viaProxy: true,
     }),
     false,
+  );
+  assert.equal(
+    pairingTargetNeedsRemoteListen({
+      gatewayUrl: 'wss://farm.example.com/ws',
+      kind: 'public',
+      viaProxy: true,
+    }),
+    false,
+  );
+  assert.equal(
+    pairingTargetNeedsRemoteListen({
+      gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7778/ws',
+      kind: 'tailnet',
+    }),
+    true,
+  );
+  assert.equal(
+    pairingTargetNeedsRemoteListen({
+      gatewayUrl: 'wss://192.168.1.12:7778/ws',
+      kind: 'lan',
+    }),
+    true,
   );
   assert.equal(
     pairingTargetNeedsRemoteListen({
@@ -79,6 +110,12 @@ test('pairingTargetNeedsRemoteListen allows wss:// Tailscale Serve targets on lo
       kind: 'lan',
     }),
     true,
+  );
+  assert.equal(
+    pairingTargetNeedsRemoteListen({
+      gatewayUrl: 'wss://custom.example.com/ws',
+    }),
+    false,
   );
 });
 

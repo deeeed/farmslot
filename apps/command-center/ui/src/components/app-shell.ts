@@ -183,7 +183,7 @@ const ALPHA_ROUTES = new Set<Route>(
 const UPDATE_DISMISS_KEY = 'farmslot:update-banner-dismissed-sha';
 const WHATS_NEW_SEEN_VERSION_KEY = 'farmslot:whats-new-seen-version';
 const ALPHA_COPY = 'Alpha surface — early, under-tested, and subject to change.';
-type PairingTarget = Pick<PairingCandidate, 'gatewayUrl' | 'kind' | 'profileName'>;
+type PairingTarget = Pick<PairingCandidate, 'gatewayUrl' | 'kind' | 'profileName' | 'viaProxy'>;
 
 const DEFAULT_PAIRING_PROFILE_NAME = 'Farmslot Remote';
 const COMPANION_BUILD_LABELS: Record<CompanionAppScheme, string> = {
@@ -1381,6 +1381,7 @@ export class FarmApp extends LitElement {
           gatewayUrl: candidate.gatewayUrl,
           kind: candidate.kind,
           profileName: candidate.profileName,
+          ...(candidate.viaProxy ? { viaProxy: true } : {}),
         }));
       const defaultTarget = this.pairingDetectedTargets[0];
       this.pairingSelectedTargetUrls = defaultTarget ? [defaultTarget.gatewayUrl] : [];
