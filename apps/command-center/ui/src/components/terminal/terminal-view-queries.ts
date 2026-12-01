@@ -57,15 +57,16 @@ const MAX_OSC_DYNAMIC_COLOR_CODE = 12;
 const MAX_CARRY_BYTES = 4096;
 
 // Matches complete 7-bit (\x1b[, \x1b]) and 8-bit C1 (\x9b, \x9d) DECSET and OSC 4/10/11/12
-// sequences (terminated by BEL \x07, 7-bit ST \x1b\\, or C1 ST \x9c) in exact stream order.
+// sequences (terminated by BEL \x07, 7-bit ST \x1b\\, or C1 ST \x9c; stopping at CAN \x18 / SUB \x1a)
+// in exact stream order.
 const STREAM_FILTER_RE = new RegExp(
-  '(\\x1b\\[|\\x9b)\\?([0-9;:]*)h|(\\x1b\\]|\\x9d)(4|1[012]);([^\\x07\\x1b\\x9c]*)(\\x07|\\x1b\\\\|\\x9c)',
+  '(\\x1b\\[|\\x9b)\\?([0-9;:]*)h|(\\x1b\\]|\\x9d)(4|1[012]);([^\\x07\\x18\\x1a\\x1b\\x9c]*)(\\x07|\\x1b\\\\|\\x9c)',
   'g',
 );
 
 // Trailing incomplete prefix of 7-bit or C1 DECSET / OSC 4/10/11/12 split across stream chunks.
 const TRAILING_PARTIAL_SEQ_RE = new RegExp(
-  '(?:\\x1b(?:\\[(?:\\?[0-9;:]*)?|\\](?:(?:4|1[012]?)(?:;[^\\x07\\x1b\\x9c]*\\x1b?)?)?)?|\\x9b(?:\\?[0-9;:]*)?|\\x9d(?:(?:4|1[012]?)(?:;[^\\x07\\x1b\\x9c]*\\x1b?)?)?)$',
+  '(?:\\x1b(?:\\[(?:\\?[0-9;:]*)?|\\](?:(?:4|1[012]?)(?:;[^\\x07\\x18\\x1a\\x1b\\x9c]*\\x1b?)?)?)?|\\x9b(?:\\?[0-9;:]*)?|\\x9d(?:(?:4|1[012]?)(?:;[^\\x07\\x18\\x1a\\x1b\\x9c]*\\x1b?)?)?)$',
 );
 
 // Strips C0/DEL control bytes other than TAB (\x09), LF (\x0a), and CR (\x0d) from clipboard text

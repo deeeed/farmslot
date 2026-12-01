@@ -74,13 +74,34 @@ function sanitizeBracketedPasteBody(body: string): string {
   return body.replace(UNSAFE_PASTE_CONTROL_RE, '');
 }
 
+const COALESCED_PASTE_BOUNDARY = `${BRACKETED_PASTE_END}${BRACKETED_PASTE_START}`;
+
+function trailingBracketedPasteEndPrefixLength(text: string): number {
+  const maxPrefix = Math.min(text.length, BRACKETED_PASTE_END.length - 1);
+  for (let len = maxPrefix; len > 0; len--) {
+    if (text.endsWith(BRACKETED_PASTE_END.slice(0, len))) return len;
+  }
+  return 0;
+}
+
+function findBracketedPasteEnd(text: string, bodyStart: number): number {
+  // Split only at an exact adjacent `\x1b[201~\x1b[200~` coalesced-paste boundary (0 bytes
+  // between pastes, so clipboard text like `a\x1b[201~cmd\x03\x1b[200~b` can never smuggle raw
+  // control bytes outside bracketed paste). Otherwise consume through the final `\x1b[201~`.
+  const boundary = text.indexOf(COALESCED_PASTE_BOUNDARY, bodyStart);
+  if (boundary !== -1) return boundary;
+  const lastEnd = text.lastIndexOf(BRACKETED_PASTE_END);
+  return lastEnd >= bodyStart ? lastEnd : -1;
+}
+
 /**
  * Prepares a raw terminal input batch for a single atomic pane write:
  * - Non-paste keystrokes (including `\r`, `\x03`, `\x15`, `\x7f`, `\x1b[A`, etc.) pass untouched.
  * - Inside every `\x1b[200~...\x1b[201~` bracketed clipboard paste (and any unclosed trailing
- *   `\x1b[200~...` fragment), C0/DEL/ESC bytes other than `\t`, `\r`, `\n` are stripped so
- *   clipboard text can never act as live control keys or escape sequences even under `-S`, while
- *   keeping the outer bracketed-paste framing and multiple coalesced pastes intact in one write.
+ *   `\x1b[200~...` fragment, preserving any split trailing prefix of `\x1b[201~`), C0/DEL/ESC
+ *   bytes other than `\t`, `\r`, `\n` are stripped so clipboard text can never act as live
+ *   control keys or escape sequences even under `-S`, while keeping the outer bracketed-paste
+ *   framing and multiple coalesced pastes intact in one write.
  */
 function prepareLiteralTerminalPayload(text: string): string {
   if (!text.includes(BRACKETED_PASTE_START)) return text;
@@ -96,9 +117,13 @@ function prepareLiteralTerminalPayload(text: string): string {
       result += text.slice(cursor, start);
     }
     const bodyStart = start + BRACKETED_PASTE_START.length;
-    const end = text.indexOf(BRACKETED_PASTE_END, bodyStart);
+    const end = findBracketedPasteEnd(text, bodyStart);
     if (end === -1) {
-      result += BRACKETED_PASTE_START + sanitizeBracketedPasteBody(text.slice(bodyStart));
+      const remainder = text.slice(bodyStart);
+      const prefixLen = trailingBracketedPasteEndPrefixLength(remainder);
+      const body = prefixLen > 0 ? remainder.slice(0, -prefixLen) : remainder;
+      const tailPrefix = prefixLen > 0 ? remainder.slice(-prefixLen) : '';
+      result += BRACKETED_PASTE_START + sanitizeBracketedPasteBody(body) + tailPrefix;
       break;
     }
     result +=

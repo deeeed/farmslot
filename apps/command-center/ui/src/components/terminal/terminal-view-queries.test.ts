@@ -101,8 +101,11 @@ test('createTerminalOutputFilter rewrites mixed DECSET and OSC 4/10/11/12 in exa
   );
   assert.equal(output.filter('\x1b]10;?\x07\x1b]11;?\x1b\\'), '');
 
-  // C1 terminators (\x9c ST) and C1 introducers (\x9b CSI, \x9d OSC) are handled without stalling prompts.
+  // C1 terminators (\x9c ST), C1 introducers (\x9b CSI, \x9d OSC), and CAN/SUB aborts (\x18/\x1a)
+  // never stall subsequent prompt text.
   assert.equal(output.filter('\x1b]10;?\x9c$ '), '$ ');
+  assert.equal(output.filter('\x9d10;?\x18$ '), '\x9d10;?\x18$ ');
+  assert.equal(output.filter('\x1b]10;?\x1a$ '), '\x1b]10;?\x1a$ ');
   assert.equal(
     output.filter('\x9d10;rgb:aa/bb/cc;?;rgb:11/22/33;rgb:99/99/99\x9c$ '),
     '\x9d10;rgb:aa/bb/cc\x9c\x9d12;rgb:11/22/33\x9c$ ',
