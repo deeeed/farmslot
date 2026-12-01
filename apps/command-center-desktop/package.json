@@ -8,7 +8,7 @@
   "type": "module",
   "main": "src/main.mjs",
   "scripts": {
-    "build": "yarn workspace @farmslot/protocol build && FARMSLOT_CC_BASE=/cc/ yarn workspace @farmslot/command-center-ui build --outDir ../../command-center-desktop/ui-dist",
+    "build": "yarn workspace @farmslot/protocol build && FARMSLOT_CC_BASE=/cc/ yarn workspace @farmslot/command-center-ui build --outDir ../../command-center-desktop/ui-dist && node scripts/write-build-info.mjs",
     "start": "yarn workspace @farmslot/protocol build && electron .",
     "test": "yarn workspace @farmslot/protocol build && node --test test/*.test.mjs",
     "package:mac": "yarn build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --arm64 --config.mac.identity=null",
@@ -27,12 +27,26 @@
     "directories": {
       "output": "release"
     },
+    "beforeBuild": "./build/before-build.cjs",
     "files": [
       "src/**",
       "settings/**",
       "ui-dist/**",
       "package.json",
-      "build/*.png"
+      "build/*.png",
+      {
+        "from": "staged-deps",
+        "to": "node_modules",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "ui-dist/build-info.json",
+        "to": "build-info.json"
+      }
     ],
     "mac": {
       "category": "public.app-category.developer-tools",

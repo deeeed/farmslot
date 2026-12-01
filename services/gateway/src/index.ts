@@ -140,7 +140,7 @@ import {
 } from './methods/runtime-capabilities.js';
 import { initRuntimePosture } from './methods/runtime-posture.js';
 import { reconcileStalePrepareLocks } from './methods/slot.js';
-import { serveStaticUi } from './methods/static-ui.js';
+import { serveStaticUi, serveUiBundleRoute } from './methods/static-ui.js';
 import { startMonitor } from './observability/fleet-monitor.js';
 import { measureGatewayHttpRequest, recordGatewayHttpRoute } from './observability/performance.js';
 import { servePerformanceMetrics } from './observability/performance-http.js';
@@ -883,6 +883,11 @@ async function main(): Promise<void> {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Internal error' }));
       });
+      return;
+    }
+    // Serve read-only UI bundle manifest and verified static assets for Desktop sync.
+    if (serveUiBundleRoute(req, res)) {
+      recordGatewayHttpRoute('http.ui');
       return;
     }
     // Fall through: serve the built Command Center UI bundle for GET, else 404.

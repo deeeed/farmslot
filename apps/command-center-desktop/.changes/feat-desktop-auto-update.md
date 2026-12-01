@@ -1,0 +1,1 @@
+- Stamp build metadata (`build-info.json`), sync SHA-256-verified Command Center UI bundles from the connected gateway while preserving the local `/cc/` origin, add GitHub Release update checks and `scripts/deploy-desktop.sh`, and stage only desktop runtime dependencies during macOS packaging to avoid monorepo traversal errors.

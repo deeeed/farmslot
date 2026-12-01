@@ -20,6 +20,10 @@ contextBridge.exposeInMainWorld('farmslotDesktop', {
   loadPreferences: () => ipcRenderer.invoke('desktop:load-preferences'),
   saveShortcut: (shortcut) => ipcRenderer.invoke('desktop:save-shortcut', shortcut),
   updateAttention: (state) => ipcRenderer.invoke('desktop:update-attention', state),
+  checkUiUpdate: () => ipcRenderer.invoke('desktop:check-ui-update'),
+  applyUiUpdate: () => ipcRenderer.invoke('desktop:apply-ui-update'),
+  checkAppUpdate: () => ipcRenderer.invoke('desktop:check-app-update'),
+  openReleaseUrl: () => ipcRenderer.invoke('desktop:open-release-url'),
   onResume: (listener) => {
     const handler = () => listener();
     ipcRenderer.on('desktop:resume', handler);

@@ -1,0 +1,371 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { startUiServer } from '../src/server.mjs';
+import {
+  computeManifestHash,
+  gatewayHttpOrigin,
+  resolveCachedUiRoot,
+  syncUiBundle,
+  UI_BUNDLE_FILES_PREFIX,
+  UI_BUNDLE_MANIFEST_PATH,
+  validateUiManifest,
+} from '../src/ui-sync.mjs';
+
+function sha256(content) {
+  return createHash('sha256').update(content).digest('hex');
+}
+
+function makeManifest(
+  fileMap,
+  { commitSha = 'a'.repeat(40), builtAt = '2026-12-01T12:00:00.000Z' } = {},
+) {
+  const files = Object.entries(fileMap)
+    .map(([path, content]) => ({
+      path,
+      sha256: sha256(content),
+      size: Buffer.byteLength(content),
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return {
+    hash: computeManifestHash(files),
+    commitSha,
+    builtAt,
+    files,
+  };
+}
+
+async function startMockGateway(handler) {
+  const server = createServer(handler);
+  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+  const { port } = server.address();
+  return {
+    wsUrl: `ws://127.0.0.1:${port}/ws`,
+    origin: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise((resolveClose, reject) => {
+        server.close((error) => (error ? reject(error) : resolveClose()));
+        server.closeAllConnections();
+      }),
+  };
+}
+
+test('gatewayHttpOrigin enforces trusted origins and TLS for remote gateways', () => {
+  assert.equal(gatewayHttpOrigin({ url: 'ws://127.0.0.1:7777/ws' }), 'http://127.0.0.1:7777');
+  assert.equal(gatewayHttpOrigin({ url: 'ws://localhost:7777/ws' }), 'http://localhost:7777');
+  assert.equal(
+    gatewayHttpOrigin({ url: 'wss://farm.example:8443/ws' }),
+    'https://farm.example:8443',
+  );
+  assert.throws(() => gatewayHttpOrigin({ url: 'ws://remote.example:7777/ws' }), /plaintext HTTP/);
+  assert.throws(() => gatewayHttpOrigin({ url: 'https://farm.example/ws' }), /ws:\/\/ or wss:\/\//);
+  assert.throws(() => gatewayHttpOrigin({ url: 'wss://user:pass@farm.example/ws' }));
+});
+
+test('validateUiManifest rejects path traversal, hash mismatch, missing index.html, and oversized bundles', () => {
+  const valid = makeManifest({ 'index.html': '<h1>ok</h1>', 'assets/app.js': 'export default 1;' });
+  assert.equal(validateUiManifest(valid).hash, valid.hash);
+
+  // Path traversal & unsafe paths
+  for (const badPath of [
+    '../escape.js',
+    'assets/../../etc/passwd',
+    '/abs.js',
+    'a\\b.js',
+    'a\0b.js',
+    './index.html',
+  ]) {
+    const bad = makeManifest({ 'index.html': '<h1>ok</h1>', [badPath]: 'x' });
+    assert.throws(() => validateUiManifest(bad), /Path traversal|Unsafe bundle|Invalid/, badPath);
+  }
+
+  // Missing index.html
+  assert.throws(
+    () => validateUiManifest(makeManifest({ 'assets/app.js': 'x' })),
+    /missing index\.html/,
+  );
+
+  // Tampered bundle hash
+  assert.throws(() => validateUiManifest({ ...valid, hash: '0'.repeat(64) }), /does not match/);
+
+  // Oversized file and bundle limits
+  assert.throws(() => validateUiManifest(valid, { maxFileBytes: 4 }), /oversized/);
+  assert.throws(() => validateUiManifest(valid, { maxBundleBytes: 10 }), /maximum total size/);
+  assert.throws(() => validateUiManifest(valid, { maxFiles: 1 }), /maximum file count/);
+});
+
+test('syncUiBundle verifies SHA-256, promotes atomically, prunes old cache versions, and serves via server.mjs', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-ui-sync-'));
+  const userDataDir = join(dir, 'userData');
+  const bakedUiDir = join(dir, 'baked-ui');
+  const settingsDir = join(dir, 'settings');
+  await mkdir(join(bakedUiDir, 'assets'), { recursive: true });
+  await mkdir(settingsDir, { recursive: true });
+  await writeFile(join(bakedUiDir, 'index.html'), '<h1>Baked v1</h1>');
+  await writeFile(join(bakedUiDir, 'assets', 'baked.js'), 'console.log("baked");');
+  await writeFile(join(settingsDir, 'index.html'), '<h1>Settings</h1>');
+
+  let currentFiles = {
+    'index.html': '<!doctype html><script src="/assets/v2.js"></script><h1>Synced v2</h1>',
+    'assets/v2.js': 'export const version = 2;',
+  };
+  let currentManifest = makeManifest(currentFiles, {
+    commitSha: '1111111111111111111111111111111111111111',
+    builtAt: '2026-12-01T12:00:00.000Z',
+  });
+
+  const gateway = await startMockGateway((req, res) => {
+    if (req.url === UI_BUNDLE_MANIFEST_PATH) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(currentManifest));
+      return;
+    }
+    if (req.url?.startsWith(UI_BUNDLE_FILES_PREFIX)) {
+      const rel = decodeURIComponent(req.url.slice(UI_BUNDLE_FILES_PREFIX.length));
+      if (Object.hasOwn(currentFiles, rel)) {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+        res.end(currentFiles[rel]);
+        return;
+      }
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const uiServer = await startUiServer(bakedUiDir, settingsDir, userDataDir);
+  t.after(async () => {
+    await uiServer.close();
+    await gateway.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const bakedBuildInfo = {
+    version: '0.2.0',
+    commitSha: '0000000000000000000000000000000000000000',
+    builtAt: '2026-12-01T10:00:00.000Z',
+    dirty: false,
+  };
+
+  // Initial sync pulls v2
+  const first = await syncUiBundle({
+    connection: { url: gateway.wsUrl },
+    userDataDir,
+    bakedBuildInfo,
+  });
+  assert.equal(first.status, 'updated');
+  assert.equal(first.hash, currentManifest.hash);
+
+  // Switch active UI root dynamically while preserving exact 127.0.0.1:<port>/cc/ origin
+  const originalOrigin = uiServer.origin;
+  await uiServer.setUiRoot(first.uiRoot);
+  assert.equal(uiServer.origin, originalOrigin);
+
+  const ccRes = await fetch(`${uiServer.origin}/cc/`);
+  assert.equal(ccRes.status, 200);
+  assert.match(await ccRes.text(), /Synced v2/);
+
+  // Assets built with base '/' resolve cleanly at /assets/* as well as /cc/assets/*
+  const rootAssetRes = await fetch(`${uiServer.origin}/assets/v2.js`);
+  assert.equal(rootAssetRes.status, 200);
+  assert.equal(await rootAssetRes.text(), 'export const version = 2;');
+  const ccAssetRes = await fetch(`${uiServer.origin}/cc/assets/v2.js`);
+  assert.equal(ccAssetRes.status, 200);
+  assert.equal(await ccAssetRes.text(), 'export const version = 2;');
+
+  // Re-syncing same hash is a fast no-op
+  const noop = await syncUiBundle({
+    connection: { url: gateway.wsUrl },
+    userDataDir,
+    bakedBuildInfo,
+    currentActiveHash: first.hash,
+    currentActiveDir: first.uiRoot,
+  });
+  assert.equal(noop.status, 'up-to-date');
+
+  // Sync v3 and v4 -> cache retains at most 2 versions
+  const v3Files = {
+    'index.html': '<h1>Synced v3</h1>',
+    'assets/v3.js': 'export const version = 3;',
+  };
+  currentFiles = v3Files;
+  currentManifest = makeManifest(v3Files, {
+    commitSha: '2222222222222222222222222222222222222222',
+    builtAt: '2026-12-01T13:00:00.000Z',
+  });
+  const second = await syncUiBundle({
+    connection: { url: gateway.wsUrl },
+    userDataDir,
+    bakedBuildInfo,
+    currentActiveHash: first.hash,
+    currentActiveDir: first.uiRoot,
+  });
+  assert.equal(second.status, 'updated');
+
+  const v4Files = {
+    'index.html': '<h1>Synced v4</h1>',
+    'assets/v4.js': 'export const version = 4;',
+  };
+  currentFiles = v4Files;
+  currentManifest = makeManifest(v4Files, {
+    commitSha: '3333333333333333333333333333333333333333',
+    builtAt: '2026-12-01T14:00:00.000Z',
+  });
+  const third = await syncUiBundle({
+    connection: { url: gateway.wsUrl },
+    userDataDir,
+    bakedBuildInfo,
+    currentActiveHash: second.hash,
+    currentActiveDir: second.uiRoot,
+  });
+  assert.equal(third.status, 'updated');
+
+  const cacheEntries = (await readdir(join(userDataDir, 'ui-cache'))).filter((name) =>
+    /^[0-9a-f]{64}$/.test(name),
+  );
+  assert.equal(cacheEntries.length, 2);
+  assert.ok(cacheEntries.includes(third.hash));
+
+  // If the active cached directory is deleted at runtime, server.mjs automatically falls back to baked ui-dist/
+  await uiServer.setUiRoot(third.uiRoot);
+  await rm(third.uiRoot, { recursive: true, force: true });
+  const fallbackRes = await fetch(`${uiServer.origin}/cc/`);
+  assert.equal(fallbackRes.status, 200);
+  assert.match(await fallbackRes.text(), /Baked v1/);
+});
+
+test('syncUiBundle rejects SHA-256 mismatch and redirects without corrupting active cache', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-ui-tamper-'));
+  const userDataDir = join(dir, 'userData');
+  const files = { 'index.html': '<h1>legit</h1>', 'assets/app.js': 'console.log("ok");' };
+  const manifest = makeManifest(files);
+
+  let mode = 'tamper';
+  const gateway = await startMockGateway((req, res) => {
+    if (req.url === UI_BUNDLE_MANIFEST_PATH) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(manifest));
+      return;
+    }
+    if (mode === 'redirect') {
+      res.writeHead(302, { Location: 'https://evil.example/payload.js' });
+      res.end();
+      return;
+    }
+    if (req.url === `${UI_BUNDLE_FILES_PREFIX}index.html`) {
+      res.writeHead(200);
+      res.end('<h1>legit</h1>');
+      return;
+    }
+    res.writeHead(200);
+    res.end('console.log("NO");'); // Same length, different SHA-256!
+  });
+  t.after(async () => {
+    await gateway.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const tampered = await syncUiBundle({ connection: { url: gateway.wsUrl }, userDataDir });
+  assert.equal(tampered.status, 'error');
+  assert.match(tampered.error, /SHA-256 mismatch/);
+
+  mode = 'redirect';
+  const redirected = await syncUiBundle({ connection: { url: gateway.wsUrl }, userDataDir });
+  assert.equal(redirected.status, 'error');
+  assert.match(redirected.error, /Refused redirect/);
+
+  // No active.json or staging dirs left behind
+  const cacheEntries = await readdir(join(userDataDir, 'ui-cache'));
+  assert.deepEqual(cacheEntries, []);
+});
+
+test('syncUiBundle degrades gracefully on 404 (older gateway) and offline errors', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-ui-404-'));
+  const userDataDir = join(dir, 'userData');
+  const gateway = await startMockGateway((_req, res) => {
+    res.writeHead(404);
+    res.end('Not found');
+  });
+  t.after(async () => {
+    await gateway.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const unsupported = await syncUiBundle({ connection: { url: gateway.wsUrl }, userDataDir });
+  assert.equal(unsupported.status, 'unsupported');
+
+  const offline = await syncUiBundle({
+    connection: { url: 'ws://127.0.0.1:1/ws' },
+    userDataDir,
+    fetchImpl: async () => {
+      throw new Error('connect ECONNREFUSED');
+    },
+  });
+  assert.equal(offline.status, 'offline');
+});
+
+test('resolveCachedUiRoot falls back to baked ui-dist when baked is newer, cache missing, or symlinked', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-ui-resolve-'));
+  const userDataDir = join(dir, 'userData');
+  const bakedUiDir = join(dir, 'baked');
+  const cacheDir = join(userDataDir, 'ui-cache');
+  const hash = 'a'.repeat(64);
+  const versionDir = join(cacheDir, hash);
+  await mkdir(bakedUiDir, { recursive: true });
+  await mkdir(versionDir, { recursive: true });
+  await writeFile(join(bakedUiDir, 'index.html'), '<h1>baked</h1>');
+  await writeFile(join(versionDir, 'index.html'), '<h1>cached</h1>');
+  await writeFile(
+    join(cacheDir, 'active.json'),
+    JSON.stringify({
+      hash,
+      commitSha: 'b'.repeat(40),
+      builtAt: '2026-12-01T12:00:00.000Z',
+      syncedAt: '2026-12-01T12:05:00.000Z',
+    }),
+  );
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  // Cache newer than baked -> uses cache
+  const useCached = await resolveCachedUiRoot({
+    userDataDir,
+    bakedUiDir,
+    bakedBuildInfo: { builtAt: '2026-12-01T10:00:00.000Z' },
+  });
+  assert.equal(useCached.source, 'synced');
+  assert.equal(useCached.active?.hash, hash);
+
+  // Fresh .app install (baked newer than cache) -> falls back to baked
+  const bakedNewer = await resolveCachedUiRoot({
+    userDataDir,
+    bakedUiDir,
+    bakedBuildInfo: { builtAt: '2026-12-01T15:00:00.000Z' },
+  });
+  assert.equal(bakedNewer.source, 'baked');
+  assert.equal(bakedNewer.reason, 'baked-newer');
+
+  // Symlinked index.html in cache -> rejected and falls back to baked
+  await rm(join(versionDir, 'index.html'));
+  await symlink(join(bakedUiDir, 'index.html'), join(versionDir, 'index.html'));
+  const symlinked = await resolveCachedUiRoot({
+    userDataDir,
+    bakedUiDir,
+    bakedBuildInfo: { builtAt: '2026-12-01T10:00:00.000Z' },
+  });
+  assert.equal(symlinked.source, 'baked');
+  assert.equal(symlinked.reason, 'missing-cache');
+
+  // Corrupt active.json -> falls back to baked
+  await writeFile(join(cacheDir, 'active.json'), '{not-json');
+  const corrupt = await resolveCachedUiRoot({
+    userDataDir,
+    bakedUiDir,
+    bakedBuildInfo: null,
+  });
+  assert.equal(corrupt.source, 'baked');
+  assert.equal(await readFile(join(corrupt.uiRoot, 'index.html'), 'utf8'), '<h1>baked</h1>');
+});

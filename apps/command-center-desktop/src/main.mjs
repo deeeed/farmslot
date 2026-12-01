@@ -11,6 +11,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  Notification,
   powerMonitor,
   safeStorage,
   screen,
@@ -19,6 +20,8 @@ import {
   Tray,
 } from 'electron';
 
+import { createAppUpdater, validateReleaseUrl } from './app-updater.mjs';
+import { formatBuildLabel, readBuildInfo, shortCommitSha } from './build-info.mjs';
 import { createConnectionStore, validateConnection } from './connection.mjs';
 import { routeFromDeepLink } from './deep-links.mjs';
 import {
@@ -42,10 +45,12 @@ import {
 } from './security.mjs';
 import { startUiServer } from './server.mjs';
 import { uiUrl, validateDevelopmentSource } from './ui-source.mjs';
+import { DEFAULT_SYNC_INTERVAL_MS, resolveCachedUiRoot, syncUiBundle } from './ui-sync.mjs';
 import { viewLinkFromRoute } from './view-links.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const metadata = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const buildInfo = readBuildInfo(root, metadata.version);
 const profile = desktopProfile(
   app.isPackaged ? metadata.desktopProfile : process.env.FARMSLOT_DESKTOP_PROFILE,
 );
@@ -84,6 +89,50 @@ let desktopReady = false;
 let pendingRoute = null;
 let openingDeepLink = false;
 let developmentRecovery = null;
+let uiSyncTimer = null;
+let uiSyncInFlight = null;
+let uiSyncState = {
+  source: 'baked',
+  activeHash: null,
+  activeCommitSha: buildInfo.commitSha,
+  builtAt: buildInfo.builtAt,
+  pendingHash: null,
+  pendingUiRoot: null,
+  pendingCommitSha: null,
+  lastCheckedAt: null,
+  lastStatus: 'baked',
+  lastError: null,
+};
+let appUpdater = null;
+
+function publicUiSyncState() {
+  return {
+    source: uiSyncState.source,
+    activeHash: uiSyncState.activeHash,
+    activeCommitSha: uiSyncState.activeCommitSha,
+    builtAt: uiSyncState.builtAt,
+    pendingHash: uiSyncState.pendingHash,
+    pendingCommitSha: uiSyncState.pendingCommitSha,
+    updateReady: Boolean(uiSyncState.pendingUiRoot),
+    lastCheckedAt: uiSyncState.lastCheckedAt,
+    lastStatus: uiSyncState.lastStatus,
+    lastError: uiSyncState.lastError,
+  };
+}
+
+function appUpdateState() {
+  return (
+    appUpdater?.getState() ?? {
+      status: 'idle',
+      currentVersion: buildInfo.version,
+      latestVersion: null,
+      releaseUrl: null,
+      releaseName: null,
+      checkedAt: null,
+      error: null,
+    }
+  );
+}
 
 function developmentUrl() {
   return profile.development && preferences.development.enabled
@@ -226,15 +275,188 @@ function setShortcut(value, persist = true) {
   shortcutError = '';
 }
 
+async function openVerifiedReleaseUrl() {
+  const state = appUpdateState();
+  if (state.status !== 'update-available' || !state.releaseUrl) return;
+  const safeUrl = validateReleaseUrl(state.releaseUrl);
+  await shell.openExternal(safeUrl);
+}
+
+async function applyPendingUiUpdate() {
+  if (!server || !uiSyncState.pendingUiRoot) return false;
+  await server.setUiRoot(uiSyncState.pendingUiRoot);
+  uiSyncState = {
+    ...uiSyncState,
+    source: 'synced',
+    activeHash: uiSyncState.pendingHash,
+    activeCommitSha: uiSyncState.pendingCommitSha ?? uiSyncState.activeCommitSha,
+    pendingHash: null,
+    pendingUiRoot: null,
+    pendingCommitSha: null,
+    lastStatus: 'applied',
+    lastError: null,
+  };
+  updateTray();
+  updateApplicationMenu();
+  if (window && !window.isDestroyed() && connection && !developmentUrl()) {
+    const currentUrl = window.webContents.getURL();
+    if (isUiPage(currentUrl, server.origin, null)) {
+      await loadUi(new URL(currentUrl).hash || preferences.route);
+    } else {
+      await loadUi(preferences.route);
+    }
+  }
+  return true;
+}
+
+async function checkUiUpdate({ applyImmediately = false, notify = true } = {}) {
+  if (!server || !connection) {
+    return publicUiSyncState();
+  }
+  if (uiSyncInFlight) return uiSyncInFlight;
+  uiSyncInFlight = syncUiBundle({
+    connection,
+    userDataDir: app.getPath('userData'),
+    bakedBuildInfo: buildInfo,
+    currentActiveHash: uiSyncState.pendingHash ?? uiSyncState.activeHash,
+    currentActiveDir: server.getUiRoot(),
+  })
+    .then(async (result) => {
+      const checkedAt = new Date().toISOString();
+      if (result.status === 'updated') {
+        if (applyImmediately || !window || window.isDestroyed()) {
+          await server.setUiRoot(result.uiRoot);
+          uiSyncState = {
+            ...uiSyncState,
+            source: 'synced',
+            activeHash: result.hash,
+            activeCommitSha: result.manifest?.commitSha ?? uiSyncState.activeCommitSha,
+            builtAt: result.manifest?.builtAt ?? uiSyncState.builtAt,
+            pendingHash: null,
+            pendingUiRoot: null,
+            pendingCommitSha: null,
+            lastCheckedAt: checkedAt,
+            lastStatus: 'updated',
+            lastError: null,
+          };
+        } else {
+          const isNewPending = uiSyncState.pendingHash !== result.hash;
+          uiSyncState = {
+            ...uiSyncState,
+            pendingHash: result.hash,
+            pendingUiRoot: result.uiRoot,
+            pendingCommitSha: result.manifest?.commitSha ?? null,
+            lastCheckedAt: checkedAt,
+            lastStatus: 'update-ready',
+            lastError: null,
+          };
+          if (notify && isNewPending && Notification.isSupported()) {
+            const note = new Notification({
+              title: `${profile.name} UI update ready`,
+              body: 'Click to reload Command Center with the latest UI from your gateway.',
+            });
+            note.on('click', () => {
+              applyPendingUiUpdate().catch((error) =>
+                reportError('Could not reload updated UI', error),
+              );
+            });
+            note.show();
+          }
+        }
+      } else {
+        uiSyncState = {
+          ...uiSyncState,
+          lastCheckedAt: checkedAt,
+          lastStatus: result.status,
+          lastError: result.error ?? null,
+        };
+      }
+      updateTray();
+      updateApplicationMenu();
+      return publicUiSyncState();
+    })
+    .finally(() => {
+      uiSyncInFlight = null;
+    });
+  return uiSyncInFlight;
+}
+
+async function checkAllUpdatesManual() {
+  const [uiResult, appResult] = await Promise.all([
+    checkUiUpdate({ notify: false }),
+    appUpdater ? appUpdater.checkNow() : Promise.resolve(appUpdateState()),
+  ]);
+  updateTray();
+  updateApplicationMenu();
+  if (uiResult.updateReady) {
+    const parent = window && !window.isDestroyed() ? window : null;
+    const options = {
+      type: 'info',
+      title: `${profile.name} UI update ready`,
+      message: 'A newer Command Center UI was synced from your gateway.',
+      buttons: ['Later', 'Reload Now'],
+      defaultId: 1,
+      cancelId: 0,
+      noLink: true,
+    };
+    const { response } = parent
+      ? await dialog.showMessageBox(parent, options)
+      : await dialog.showMessageBox(options);
+    if (response === 1) await applyPendingUiUpdate();
+    return;
+  }
+  if (appResult.status === 'update-available' && appResult.releaseUrl) {
+    const parent = window && !window.isDestroyed() ? window : null;
+    const options = {
+      type: 'info',
+      title: `Update available: v${appResult.latestVersion}`,
+      message: `${profile.name} v${appResult.latestVersion} is available (current: v${appResult.currentVersion}).`,
+      detail: 'Open the GitHub release page to download the update.',
+      buttons: ['Later', 'Open Release Page'],
+      defaultId: 1,
+      cancelId: 0,
+      noLink: true,
+    };
+    const { response } = parent
+      ? await dialog.showMessageBox(parent, options)
+      : await dialog.showMessageBox(options);
+    if (response === 1) await openVerifiedReleaseUrl();
+  }
+}
+
 function updateTray() {
   app.dock?.setBadge(attentionBadge(attention));
   if (!tray) return;
   const label = attentionLabel(attention);
-  tray.setToolTip(`${profile.name}: ${label}`);
+  const buildLabel = formatBuildLabel(buildInfo);
+  tray.setToolTip(`${profile.name} ${buildLabel}: ${label}`);
   tray.setTitle(attentionBadge(attention));
+
+  const updateItems = [];
+  if (uiSyncState.pendingUiRoot) {
+    updateItems.push({
+      label: 'UI update ready — Reload',
+      click: () =>
+        applyPendingUiUpdate().catch((error) => reportError('Could not reload updated UI', error)),
+    });
+  }
+  const release = appUpdateState();
+  if (release.status === 'update-available' && release.latestVersion) {
+    updateItems.push({
+      label: `Update available: v${release.latestVersion}`,
+      click: () =>
+        openVerifiedReleaseUrl().catch((error) =>
+          reportError('Could not open release page', error),
+        ),
+    });
+  }
+
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label, enabled: false },
+      { label: `Build ${buildLabel}`, enabled: false },
+      ...(updateItems.length > 0 ? [{ type: 'separator' }, ...updateItems] : []),
+      { type: 'separator' },
       {
         label: `Show ${profile.name}`,
         click: () => showWindow().catch((error) => reportError('Could not open Farmslot', error)),
@@ -246,12 +468,108 @@ function updateTray() {
           showWindow('#decisions').catch((error) => reportError('Could not open decisions', error)),
       },
       {
+        label: 'Check for UI update',
+        enabled: Boolean(connection) && !developmentUrl(),
+        click: () =>
+          checkUiUpdate({ notify: true }).catch((error) =>
+            reportError('Could not check for UI update', error),
+          ),
+      },
+      {
+        label: 'Check for Updates…',
+        click: () =>
+          checkAllUpdatesManual().catch((error) =>
+            reportError('Could not check for updates', error),
+          ),
+      },
+      {
         label: 'Connection Settings…',
         click: () =>
           loadPage('/settings').catch((error) => reportError('Could not open settings', error)),
       },
       { type: 'separator' },
       { role: 'quit' },
+    ]),
+  );
+}
+
+function updateApplicationMenu() {
+  const release = appUpdateState();
+  const updateMenuItems = [];
+  if (uiSyncState.pendingUiRoot) {
+    updateMenuItems.push({
+      label: 'UI update ready — Reload',
+      click: () =>
+        applyPendingUiUpdate().catch((error) => reportError('Could not reload updated UI', error)),
+    });
+  }
+  if (release.status === 'update-available' && release.latestVersion) {
+    updateMenuItems.push({
+      label: `Update available: v${release.latestVersion}`,
+      click: () =>
+        openVerifiedReleaseUrl().catch((error) =>
+          reportError('Could not open release page', error),
+        ),
+    });
+  }
+  updateMenuItems.push({
+    label: 'Check for Updates…',
+    click: () =>
+      checkAllUpdatesManual().catch((error) => reportError('Could not check for updates', error)),
+  });
+
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: profile.name,
+        submenu: [
+          { role: 'about' },
+          ...updateMenuItems,
+          { type: 'separator' },
+          {
+            label: 'Connection Settings…',
+            accelerator: 'CmdOrCtrl+,',
+            click: () => {
+              loadPage('/settings').catch((error) => reportError('Could not open settings', error));
+            },
+          },
+          {
+            id: 'copy-desktop-link',
+            label: 'Copy Link to Current View',
+            enabled: Boolean(currentViewLink()),
+            click: () => {
+              const link = currentViewLink();
+              if (link)
+                clipboard
+                  .writeText(link)
+                  .catch((error) => reportError('Could not copy link', error));
+            },
+          },
+          { type: 'separator' },
+          { role: 'services' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit' },
+        ],
+      },
+      { role: 'editMenu' },
+      {
+        label: 'View',
+        submenu: [
+          { role: 'reload' },
+          { role: 'toggleDevTools' },
+          { type: 'separator' },
+          { role: 'resetZoom' },
+          { role: 'zoomIn' },
+          { role: 'zoomOut' },
+          { type: 'separator' },
+          { role: 'togglefullscreen' },
+        ],
+      },
+      { role: 'windowMenu' },
     ]),
   );
 }
@@ -299,6 +617,26 @@ async function openLink(url) {
       await shell.openExternal(url);
       break;
   }
+}
+
+async function cleanupAndExit(code = 0) {
+  quitting = true;
+  clearInterval(uiSyncTimer);
+  uiSyncTimer = null;
+  appUpdater?.stop();
+  try {
+    saveWindowBounds();
+  } catch (error) {
+    reportError('Could not save window position', error);
+  }
+  app.dock?.setBadge('');
+  globalShortcut.unregisterAll();
+  tray?.destroy();
+  tray = null;
+  if (server) {
+    await server.close();
+  }
+  app.exit(code);
 }
 
 async function createWindow() {
@@ -435,6 +773,12 @@ if (!app.requestSingleInstanceLock()) {
   app
     .whenReady()
     .then(async () => {
+      app.setAboutPanelOptions({
+        applicationName: profile.name,
+        applicationVersion: buildInfo.version,
+        version: `${shortCommitSha(buildInfo.commitSha)}${buildInfo.dirty ? '-dirty' : ''}`,
+        credits: buildInfo.builtAt ? `Built ${buildInfo.builtAt}` : undefined,
+      });
       // Isolated validation profiles must not replace the installed URL handler.
       if (
         app.isPackaged &&
@@ -451,11 +795,29 @@ if (!app.requestSingleInstanceLock()) {
       // Keep preferences persistent, but never write credential-bearing resource URLs to HTTP cache.
       clientSession = session.fromPartition('persist:command-center', { cache: false });
       await clientSession.clearCache();
-      server = await startUiServer(
-        join(root, 'ui-dist'),
-        join(root, 'settings'),
-        app.getPath('userData'),
-      );
+      const bakedUiDir = join(root, 'ui-dist');
+      server = await startUiServer(bakedUiDir, join(root, 'settings'), app.getPath('userData'));
+      const initialUi = await resolveCachedUiRoot({
+        userDataDir: app.getPath('userData'),
+        bakedUiDir,
+        bakedBuildInfo: buildInfo,
+      });
+      if (initialUi.source === 'synced' && initialUi.active) {
+        try {
+          await server.setUiRoot(initialUi.uiRoot);
+          uiSyncState = {
+            ...uiSyncState,
+            source: 'synced',
+            activeHash: initialUi.active.hash,
+            activeCommitSha: initialUi.active.commitSha ?? buildInfo.commitSha,
+            builtAt: initialUi.active.builtAt ?? buildInfo.builtAt,
+            lastStatus: 'cached',
+          };
+        } catch {
+          // Corrupt cached directory falls back automatically to baked ui-dist/.
+          await server.setUiRoot(null);
+        }
+      }
       preferencesStore = createPreferencesStore(app.getPath('userData'), profile.development);
       try {
         preferences = preferencesStore.load();
@@ -467,6 +829,13 @@ if (!app.requestSingleInstanceLock()) {
       } catch (error) {
         shortcutError = error instanceof Error ? error.message : String(error);
       }
+      appUpdater = createAppUpdater({
+        currentVersion: buildInfo.version,
+        onStateChange: () => {
+          updateTray();
+          updateApplicationMenu();
+        },
+      });
       app.dock?.setIcon(join(root, 'build', profile.icon));
       createTray();
       store = createConnectionStore(app.getPath('userData'), safeStorage);
@@ -486,6 +855,10 @@ if (!app.requestSingleInstanceLock()) {
         if (candidate.pending && connection?.personSession)
           throw new Error('Sign out this device before switching accounts.');
         connection = candidate.pending ? candidate : await store.save(candidate);
+        updateTray();
+        if (!developmentUrl()) {
+          void checkUiUpdate({ notify: true });
+        }
       });
       ipcMain.handle('desktop:load-preferences', (event) => {
         assertTrustedSender(event, window, server.origin, developmentUrl());
@@ -497,6 +870,9 @@ if (!app.requestSingleInstanceLock()) {
           profile: profile.name,
           supportsDevelopment: profile.development,
           uiUrl: uiUrl(server.origin, developmentUrl()),
+          buildInfo,
+          uiSync: publicUiSyncState(),
+          appUpdate: appUpdateState(),
         };
       });
       ipcMain.handle('desktop:save-development', (event, value) => {
@@ -505,6 +881,7 @@ if (!app.requestSingleInstanceLock()) {
         if (new URL(event.senderFrame.url).pathname !== '/settings')
           throw new Error('Change Development UI from Connection Settings.');
         savePreferences({ development: validateDevelopmentSource(value) });
+        updateTray();
       });
       ipcMain.handle('desktop:open-ui', (event) => {
         assertTrustedSender(event, window, server.origin, developmentUrl());
@@ -533,6 +910,22 @@ if (!app.requestSingleInstanceLock()) {
           throw new Error('Status must come from Command Center.');
         attention = validateAttention(value);
         updateTray();
+      });
+      ipcMain.handle('desktop:check-ui-update', async (event) => {
+        assertTrustedSender(event, window, server.origin, developmentUrl());
+        return checkUiUpdate({ notify: false });
+      });
+      ipcMain.handle('desktop:apply-ui-update', async (event) => {
+        assertTrustedSender(event, window, server.origin, developmentUrl());
+        return applyPendingUiUpdate();
+      });
+      ipcMain.handle('desktop:check-app-update', async (event) => {
+        assertTrustedSender(event, window, server.origin, developmentUrl());
+        return appUpdater ? appUpdater.checkNow() : appUpdateState();
+      });
+      ipcMain.handle('desktop:open-release-url', async (event) => {
+        assertTrustedSender(event, window, server.origin, developmentUrl());
+        await openVerifiedReleaseUrl();
       });
       clientSession.webRequest.onHeadersReceived((details, callback) => {
         if (
@@ -570,69 +963,29 @@ if (!app.requestSingleInstanceLock()) {
         });
         // Electron's native Save dialog lets the user choose the destination.
       });
-      Menu.setApplicationMenu(
-        Menu.buildFromTemplate([
-          {
-            label: profile.name,
-            submenu: [
-              { role: 'about' },
-              { type: 'separator' },
-              {
-                label: 'Connection Settings…',
-                accelerator: 'CmdOrCtrl+,',
-                click: () => {
-                  loadPage('/settings').catch((error) =>
-                    reportError('Could not open settings', error),
-                  );
-                },
-              },
-              {
-                id: 'copy-desktop-link',
-                label: 'Copy Link to Current View',
-                enabled: false,
-                click: () => {
-                  const link = currentViewLink();
-                  if (link)
-                    clipboard
-                      .writeText(link)
-                      .catch((error) => reportError('Could not copy link', error));
-                },
-              },
-              { type: 'separator' },
-              { role: 'services' },
-              { type: 'separator' },
-              { role: 'hide' },
-              { role: 'hideOthers' },
-              { role: 'unhide' },
-              { type: 'separator' },
-              { role: 'quit' },
-            ],
-          },
-          { role: 'editMenu' },
-          {
-            label: 'View',
-            submenu: [
-              { role: 'reload' },
-              { role: 'toggleDevTools' },
-              { type: 'separator' },
-              { role: 'resetZoom' },
-              { role: 'zoomIn' },
-              { role: 'zoomOut' },
-              { type: 'separator' },
-              { role: 'togglefullscreen' },
-            ],
-          },
-          { role: 'windowMenu' },
-        ]),
-      );
+      updateApplicationMenu();
       powerMonitor.on('resume', () => {
         if (window && isAppPage(window.webContents.getURL(), server.origin, developmentUrl())) {
           window.webContents.send('desktop:resume');
+        }
+        if (connection && !developmentUrl()) {
+          void checkUiUpdate({ notify: true });
         }
       });
       await createWindow();
       desktopReady = true;
       await flushDeepLink();
+      if (connection && !developmentUrl()) {
+        void checkUiUpdate({ notify: true });
+      }
+      uiSyncTimer = setInterval(() => {
+        if (connection && !developmentUrl() && !quitting) {
+          void checkUiUpdate({ notify: true });
+        }
+      }, DEFAULT_SYNC_INTERVAL_MS);
+      uiSyncTimer.unref?.();
+      appUpdater.start();
+      void appUpdater.checkNow();
       app.on('activate', () => {
         if (quitting) return;
         if (!window) createWindow().catch((error) => reportError('Could not open Farmslot', error));
@@ -644,6 +997,12 @@ if (!app.requestSingleInstanceLock()) {
       app.exit(1);
     });
 }
+
+// Allow deployment tooling (`deploy-desktop.sh --relaunch`) to stop the app cleanly without a modal dialog.
+process.on('SIGTERM', () => {
+  if (quitting) return;
+  cleanupAndExit(0).catch(() => app.exit(1));
+});
 
 // Closing a window keeps the client available in the Dock. An intentional quit
 // must be confirmed before tearing down its window, tray or saved connection.
@@ -674,21 +1033,10 @@ app.on('before-quit', (event) => {
   )
     .then(async ({ response }) => {
       if (response !== 1) return;
-      quitting = true;
-      try {
-        saveWindowBounds();
-      } catch (error) {
-        reportError('Could not save window position', error);
-      }
-      app.dock?.setBadge('');
-      globalShortcut.unregisterAll();
-      tray?.destroy();
-      tray = null;
-      await server.close();
       // Re-entering app.quit() from a cancelled native quit can close every
       // window without exiting Electron. Confirmation and cleanup are complete;
       // exit once so no background instance can block a subsequent Dock launch.
-      app.exit(0);
+      await cleanupAndExit(0);
     })
     .catch((error) => {
       reportError(quitting ? 'Could not stop Farmslot' : 'Could not confirm quit', error);
