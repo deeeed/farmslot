@@ -47,6 +47,7 @@ import {
 
 import { NativeProfilePicker } from './components/NativeProfilePicker';
 import { NativeRequestCard } from './components/NativeRequestCard';
+import { NativeRunProgressStrip } from './components/NativeRunProgressStrip';
 import { NativeSessionSetup } from './components/NativeSessionSetup';
 import { NativeSessionState } from './components/NativeSessionState';
 import { NativePendingMessageCard, NativeTimelineCard } from './components/NativeTimelineCard';
@@ -397,6 +398,7 @@ export function NativeConversationScreen({
           </Text>
         ) : null}
       </View>
+      {selected && vm.runProgress ? <NativeRunProgressStrip progress={vm.runProgress} /> : null}
       <View style={styles.timeline}>
         {!selected ? (
           <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">

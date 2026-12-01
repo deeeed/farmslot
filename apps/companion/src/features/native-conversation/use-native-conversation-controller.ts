@@ -11,6 +11,7 @@ import {
   type NativeSessionSendParams,
   type NativeSessionTargetParams,
   type RunGetResult,
+  type TaskProgressResult,
 } from '@farmslot/protocol';
 import {
   nativeCommandLockSettled,
@@ -47,6 +48,10 @@ import {
   createNativeConversationStorage,
   nativeConversationStorageKey,
 } from '../../lib/native-conversation-storage';
+import {
+  buildCompanionNativeRunProgress,
+  companionRunProgressTarget,
+} from '../../lib/native-run-progress';
 import { projectNativeTimeline } from '../../lib/native-streaming-ui';
 import {
   nativeWorkerForAction,
@@ -145,14 +150,37 @@ export function useNativeConversationController(params: NativeConversationParams
     }),
     [params.runId, params.contextId, params.sessionId, params.leaseId, params.generation, node],
   );
+  const linkedRunId = params.runId?.trim() || undefined;
   const runQuery = useMemo(
     () =>
-      params.runId
-        ? resourceQuery<RunGetResult>(Methods.RUN_GET, { runId: params.runId })
+      linkedRunId && access === 'farm'
+        ? resourceQuery<RunGetResult>(Methods.RUN_GET, { runId: linkedRunId })
         : undefined,
-    [params.runId],
+    [linkedRunId, access],
   );
   const runObservation = useResourceQuery(runQuery);
+  const linkedRun = runQuery ? runObservation.data?.run : undefined;
+  const progressTarget = useMemo(() => companionRunProgressTarget(linkedRun), [linkedRun]);
+  const progressRunId = progressTarget?.runId;
+  const progressSlotId = progressTarget?.slotId;
+  const progressQuery = useMemo(
+    () =>
+      progressRunId && access === 'farm'
+        ? resourceQuery<TaskProgressResult>(Methods.TASK_PROGRESS, {
+            slotId: progressSlotId ?? '',
+            runId: progressRunId,
+          })
+        : undefined,
+    [progressRunId, progressSlotId, access],
+  );
+  const progressObservation = useResourceQuery(progressQuery);
+  const runProgress = useMemo(
+    () =>
+      linkedRun
+        ? buildCompanionNativeRunProgress(linkedRun, progressObservation.data?.structured ?? null)
+        : null,
+    [linkedRun, progressObservation.data?.structured],
+  );
   const worker = useMemo(
     () =>
       runObservation.data && runQuery
@@ -718,6 +746,7 @@ export function useNativeConversationController(params: NativeConversationParams
       historyNotice: nativeConversationOmissionNotice(snapshot),
       inventoryObservation,
       runObservation: params.runId ? runObservation : undefined,
+      runProgress,
     },
     actions: {
       creation: {
@@ -793,10 +822,11 @@ export function useNativeConversationController(params: NativeConversationParams
       },
       refresh: () => refreshRef.current(),
       retryRun: async () => {
-        if (!runQuery) return;
+        if (!runQuery && !progressQuery) return;
         const cache = getResourceCache();
         try {
-          if (cache?.read(runQuery).error) await cache.retry(runQuery);
+          if (runQuery && cache?.read(runQuery).error) await cache.retry(runQuery);
+          if (progressQuery && cache?.read(progressQuery).error) await cache.retry(progressQuery);
           if (alive.current) await refreshRef.current();
         } catch (cause) {
           if (alive.current && currentStorageKey.current === storageKey) setError(message(cause));

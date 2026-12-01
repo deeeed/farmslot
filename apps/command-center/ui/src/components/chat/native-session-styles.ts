@@ -589,4 +589,149 @@ export const nativeSessionStyles = css`
     font-size: ${unsafeCSS(fonts.sizeXs)};
     letter-spacing: 0.01em;
   }
+  /* Inline run checklist & step progress strip */
+  .run-progress-strip {
+    flex-shrink: 0;
+    padding: 6px 10px;
+    border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: rgba(255, 255, 255, 0.02);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .run-progress-toggle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 28px;
+    padding: 2px 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: ${unsafeCSS(colors.textPrimary)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    text-align: left;
+  }
+  .run-progress-toggle:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .run-progress-chevron {
+    flex-shrink: 0;
+    color: ${unsafeCSS(colors.textMuted)};
+    width: 10px;
+  }
+  .run-badge {
+    font-weight: 700;
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  .run-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    color: ${unsafeCSS(colors.statusWarn)};
+    font-weight: 600;
+    text-transform: lowercase;
+  }
+  .run-status-pill[data-status='done'] {
+    color: ${unsafeCSS(colors.statusOk)};
+    border-color: rgba(34, 197, 94, 0.35);
+  }
+  .run-status-pill[data-status='failed'] {
+    color: ${unsafeCSS(colors.statusFail)};
+    border-color: rgba(239, 68, 68, 0.4);
+  }
+  .run-status-pill[data-status='cancelled'] {
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+  .run-active-step {
+    color: ${unsafeCSS(colors.textMuted)};
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .run-checklist-badge {
+    margin-left: auto;
+    color: ${unsafeCSS(colors.accent)};
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  .run-progress-details {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid ${unsafeCSS(colors.bgCardHover)};
+  }
+  .run-step-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .run-step-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+  .run-step-pill[data-step-status='done'] {
+    color: ${unsafeCSS(colors.statusOk)};
+  }
+  .run-step-pill[data-step-status='running'] {
+    color: ${unsafeCSS(colors.accent)};
+    border-color: ${unsafeCSS(colors.accent)};
+    font-weight: 600;
+  }
+  .run-step-pill[data-step-status='failed'] {
+    color: ${unsafeCSS(colors.statusFail)};
+    border-color: rgba(239, 68, 68, 0.45);
+  }
+  .run-checklist-items {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 180px;
+    overflow: auto;
+  }
+  .run-checklist-item {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  .run-checklist-item[data-item-status='done'],
+  .run-checklist-item[data-item-status='skipped'] {
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+  .run-checklist-item[data-item-status='running'] {
+    color: ${unsafeCSS(colors.accent)};
+    font-weight: 600;
+  }
+  .run-checklist-mark {
+    flex-shrink: 0;
+    width: 12px;
+  }
+  .run-checklist-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .run-checklist-subtask {
+    color: ${unsafeCSS(colors.textMuted)};
+    font-weight: 400;
+  }
 `;

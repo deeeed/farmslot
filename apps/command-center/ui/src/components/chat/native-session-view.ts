@@ -24,6 +24,10 @@ import {
   type NativeSessionTurnDiffResult,
   type NativeTurnUsage,
   type NativeWorkerHistoryScope,
+  type RunGetResult,
+  type RunListRow,
+  type TaskProgressResult,
+  type TaskProgressStructured,
   viewListField,
   viewToggleMapField,
 } from '@farmslot/protocol';
@@ -95,6 +99,7 @@ import { GatewayRequestTimeoutError } from '../../gateway-request-timeout.js';
 import {
   getResourceCache,
   getResourceNativeOwnerId,
+  getResourceWorkspaceAccess,
   getResourceWorkspaceKey,
   subscribeResourceCache,
 } from '../../resource-cache.js';
@@ -112,6 +117,12 @@ import { heldDataIsSaved, isSupersededRead } from '../shared/resource-query-cont
 import type { ChatOpenFileDetail } from './chat-message.js';
 import { draftWithContext, takeNativeChatContext } from './native-chat-context.js';
 import type { NativeProfileSelection } from './native-profiles.js';
+import {
+  buildNativeRunStripModel,
+  renderNativeRunProgressStrip,
+  resolveNativeWorkerRunId,
+  runProgressQueryTarget,
+} from './native-run-progress-model.js';
 import { renderNativeSessionHeader } from './native-session-header.js';
 import {
   observeNativeConversationResource,
@@ -373,6 +384,18 @@ export class NativeSessionView extends LitElement {
   private historyStop?: () => void;
   private inventoryStops: Array<() => void> = [];
   private ownerStop?: () => void;
+  private runStop?: () => void;
+  private runProgressStop?: () => void;
+  private observedRunId?: string;
+  private observedProgressKey?: string;
+  private observedRunCache?: ReturnType<typeof getResourceCache>;
+  private observedRunWorkspaceKey?: string;
+  private observedProgressQuery?: ResourceQuery<TaskProgressResult>;
+  @state() private linkedRun?: RunListRow;
+  @state() private linkedRunProgress?: TaskProgressStructured | null;
+  @state() private linkedRunProgressStale = false;
+  @state() private linkedRunProgressError = '';
+  @state() private runStripExpanded = false;
   private historyQuery?: ResourceQuery<NativeSessionReadResult>;
   private historyTarget?: NativeSessionTargetParams;
   @state() private historyObservation: NativeConversationState = {
@@ -597,6 +620,9 @@ export class NativeSessionView extends LitElement {
           );
           this.executionPicker.setModel(row.id, runner?.defaultModel ?? null);
         }
+      }
+      if ((changed.has('worker') || changed.has('fixedTarget')) && this.isConnected) {
+        this.syncRunProgressObservation();
       }
       if (!changed.has('worker') || !this.isConnected) return;
       const previous = changed.get('worker') as NativeWorkerViewTarget | undefined;
@@ -1266,10 +1292,114 @@ ${JSON.stringify(
     );
   };
 
+  private stopRunProgressObservation() {
+    this.runStop?.();
+    this.runStop = undefined;
+    this.runProgressStop?.();
+    this.runProgressStop = undefined;
+    this.observedRunId = undefined;
+    this.observedProgressKey = undefined;
+    this.observedRunCache = undefined;
+    this.observedRunWorkspaceKey = undefined;
+    this.observedProgressQuery = undefined;
+    this.linkedRun = undefined;
+    this.linkedRunProgress = undefined;
+    this.linkedRunProgressStale = false;
+    this.linkedRunProgressError = '';
+    this.runStripExpanded = false;
+  }
+
+  private syncTaskProgressObservation() {
+    const target = runProgressQueryTarget(this.linkedRun);
+    const cache = this.observedRunCache;
+    const workspaceKey = this.observedRunWorkspaceKey;
+    const progressKey = target
+      ? `${workspaceKey ?? ''}:${target.runId}:${target.slotId}`
+      : undefined;
+    if (progressKey === this.observedProgressKey) return;
+    this.runProgressStop?.();
+    this.runProgressStop = undefined;
+    this.observedProgressKey = progressKey;
+    if (!target || !cache) {
+      this.observedProgressQuery = undefined;
+      this.linkedRunProgress = undefined;
+      this.linkedRunProgressStale = false;
+      this.linkedRunProgressError = '';
+      return;
+    }
+    const query = resourceQuery<TaskProgressResult>(Methods.TASK_PROGRESS, target);
+    this.observedProgressQuery = query;
+    this.runProgressStop = cache.observe(query, (state) => {
+      if (this.observedProgressKey !== progressKey || this.observedRunCache !== cache) return;
+      this.linkedRunProgress = state.data?.structured ?? null;
+      this.linkedRunProgressStale = heldDataIsSaved(state, this.connected);
+      this.linkedRunProgressError = isSupersededRead(state.error)
+        ? ''
+        : (state.error?.message ?? '');
+    });
+  }
+
+  private syncRunProgressObservation() {
+    const runId = resolveNativeWorkerRunId(this.worker, { fixedTarget: this.fixedTarget });
+    const appState = getState();
+    const workspaceAccess =
+      appState.workspaceAccess && appState.workspaceAccess !== 'none'
+        ? appState.workspaceAccess
+        : getResourceWorkspaceAccess();
+    const farmAccess = !this.fixture && workspaceAccess === 'farm';
+    if (!runId || !farmAccess) {
+      this.stopRunProgressObservation();
+      return;
+    }
+    const cache = getResourceCache();
+    const workspaceKey = getResourceWorkspaceKey();
+    if (
+      runId !== this.observedRunId ||
+      cache !== this.observedRunCache ||
+      workspaceKey !== this.observedRunWorkspaceKey
+    ) {
+      const changedRun = runId !== this.observedRunId;
+      this.runStop?.();
+      this.runStop = undefined;
+      this.runProgressStop?.();
+      this.runProgressStop = undefined;
+      this.observedProgressKey = undefined;
+      this.observedProgressQuery = undefined;
+      this.linkedRunProgress = undefined;
+      this.linkedRunProgressStale = false;
+      this.linkedRunProgressError = '';
+      if (changedRun) this.runStripExpanded = false;
+      this.observedRunId = runId;
+      this.observedRunCache = cache;
+      this.observedRunWorkspaceKey = workspaceKey;
+      this.linkedRun = appState.runs?.find((row) => row.id === runId);
+      if (cache) {
+        const query = resourceQuery<RunGetResult>(Methods.RUN_GET, { runId });
+        this.runStop = cache.observe(query, (state) => {
+          if (
+            this.observedRunId !== runId ||
+            this.observedRunCache !== cache ||
+            this.observedRunWorkspaceKey !== workspaceKey
+          )
+            return;
+          this.linkedRun = state.data?.run ?? getState().runs?.find((row) => row.id === runId);
+          this.syncTaskProgressObservation();
+        });
+      }
+    } else if (!this.linkedRun) {
+      const standIn = appState.runs?.find((row) => row.id === runId);
+      if (standIn) this.linkedRun = standIn;
+    }
+    this.syncTaskProgressObservation();
+  }
+
   connectedCallback() {
     super.connectedCallback();
     this.addEventListener('chat-open-file', this.openFile);
-    this.globalStop = subscribe(() => this.requestUpdate());
+    this.globalStop = subscribe(() => {
+      this.syncRunProgressObservation();
+      this.requestUpdate();
+    });
     const params = hashParams();
     if (this.initialExecutionNodeId) this.executionNodeId = this.initialExecutionNodeId;
     if (params.has('cwd')) {
@@ -1311,6 +1441,7 @@ ${JSON.stringify(
     this.unsubscribe?.();
     this.historyStop?.();
     this.ownerStop?.();
+    this.stopRunProgressObservation();
     this.inventoryStops.forEach((stop) => stop());
     this.inventoryStops = [];
   }
@@ -1367,6 +1498,7 @@ ${JSON.stringify(
       this.loadLocal();
     }
     if (this.fixedTarget) {
+      this.stopRunProgressObservation();
       if (this.selectedId !== this.initialSessionId)
         this.select(this.initialSessionId, this.initialExecutionNodeId || 'local');
       if (!this.selectedId) this.creating = true;
@@ -1374,9 +1506,11 @@ ${JSON.stringify(
       return;
     }
     if (this.worker) {
+      this.syncRunProgressObservation();
       this.select(this.worker.binding.sessionId, this.worker.binding.executionNodeId);
       return;
     }
+    this.syncRunProgressObservation();
     if (
       this.initialSessionId &&
       this.initialExecutionNodeId &&
@@ -2464,6 +2598,27 @@ ${JSON.stringify(
           this.workspace = !this.workspace;
         },
       })}
+      ${this.linkedRun
+        ? renderNativeRunProgressStrip({
+            run: this.linkedRun,
+            model: buildNativeRunStripModel(this.linkedRun, this.linkedRunProgress),
+            progress: this.linkedRunProgress,
+            stale: this.linkedRunProgressStale,
+            progressError: this.linkedRunProgressError || undefined,
+            expanded: this.runStripExpanded,
+            onToggle: () => {
+              this.runStripExpanded = !this.runStripExpanded;
+            },
+            onRetryProgress: this.observedProgressQuery
+              ? () => {
+                  const cache = getResourceCache();
+                  if (cache && this.observedProgressQuery) {
+                    void cache.retry(this.observedProgressQuery);
+                  }
+                }
+              : undefined,
+          })
+        : nothing}
       <div class="error launch-error" role=${this.error ? 'alert' : 'status'} aria-live="polite">
         ${this.error || nothing}
       </div>
