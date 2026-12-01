@@ -41,9 +41,14 @@ import type {
 export { screenshotForSlot } from './screen-screenshot.js';
 export type { ScreenCaptureConfig, StartProbeParams, StartRecordingParams };
 
+interface PendingStartToken {
+  cancelled: boolean;
+}
+
 const androidCaptures = new Map<string, AndroidCapture>();
 let machineCapture: MachineCapture | null = null;
-let retiringCaptureExit: Promise<void> | null = null;
+const retiringCaptures = new Set<MachineCapture>();
+const pendingStarts = new Map<string, PendingStartToken>();
 let captureGeneration = 0;
 const MACOS_CAPTURE_WAIT_TIMEOUT_MS = 60_000;
 const CAPTURE_HELPER_KILL_GRACE_MS = 2_000;
@@ -55,6 +60,7 @@ interface ScreenCaptureTestHooks {
   ensureLiveBrowserPid?: typeof ensureLiveBrowserPid;
   captureHelperPath?: () => string;
   killGraceMs?: number;
+  postKillGraceMs?: number;
   waitTimeoutMs?: number;
 }
 
@@ -86,6 +92,10 @@ function resolveLiveBrowserPid(config: ScreenCaptureConfig): Promise<number> {
 
 function captureKillGraceMs(): number {
   return testHooks.killGraceMs ?? CAPTURE_HELPER_KILL_GRACE_MS;
+}
+
+function capturePostKillGraceMs(): number {
+  return testHooks.postKillGraceMs ?? POST_SIGKILL_EXIT_GRACE_MS;
 }
 
 function captureWaitTimeoutMs(): number {
@@ -374,71 +384,150 @@ function clearKillTimer(mc: MachineCapture): void {
   mc.killTimer = null;
 }
 
-function assertCaptureGeneration(generation: number): void {
+function assertStartActive(generation: number, token: PendingStartToken, sinkKey: string): void {
   if (generation !== captureGeneration) {
     throw new Error('capture cancelled during teardown');
   }
+  if (token.cancelled) {
+    throw new Error(`capture cancelled for ${sinkKey}`);
+  }
+}
+
+function cancelPendingStart(key: string): void {
+  const pending = pendingStarts.get(key);
+  if (!pending) return;
+  pending.cancelled = true;
+  pendingStarts.delete(key);
+}
+
+function cancelPendingStartsByPrefix(prefix: string): void {
+  for (const [key, token] of pendingStarts) {
+    if (key.startsWith(prefix)) {
+      token.cancelled = true;
+      pendingStarts.delete(key);
+    }
+  }
+}
+
+function cancelAllPendingStarts(): void {
+  for (const token of pendingStarts.values()) {
+    token.cancelled = true;
+  }
+  pendingStarts.clear();
+}
+
+function isProcConfirmedExited(proc: CaptureChildProcess): boolean {
+  return proc.exitCode !== null || proc.signalCode !== null;
 }
 
 function markMachineCaptureExited(mc: MachineCapture): void {
   mc.exited = true;
+  mc.retireError = null;
   clearKillTimer(mc);
+  retiringCaptures.delete(mc);
   mc.resolveExit();
 }
 
-function trackRetiringCapture(mc: MachineCapture): void {
-  if (mc.exited || mc.proc.exitCode !== null || mc.proc.signalCode !== null) {
+function failMachineCaptureRetirement(mc: MachineCapture, error: Error): void {
+  if (mc.exited || isProcConfirmedExited(mc.proc)) {
     markMachineCaptureExited(mc);
     return;
   }
-  const previous = retiringCaptureExit;
-  const tracked = (previous ? previous.then(() => mc.exitPromise) : mc.exitPromise).finally(() => {
-    if (retiringCaptureExit === tracked) {
-      retiringCaptureExit = null;
+  clearKillTimer(mc);
+  retiringCaptures.add(mc);
+  if (!mc.retireError) {
+    mc.retireError = error;
+    mc.rejectExit(error);
+  }
+}
+
+function trackRetiringCapture(mc: MachineCapture): void {
+  if (mc.exited || isProcConfirmedExited(mc.proc)) {
+    markMachineCaptureExited(mc);
+    return;
+  }
+  retiringCaptures.add(mc);
+}
+
+async function waitForRetiringCaptures(): Promise<void> {
+  const retiring = Array.from(retiringCaptures);
+  if (retiring.length === 0) return;
+  for (const mc of retiring) {
+    if (mc.retireError) {
+      throw mc.retireError;
     }
-  });
-  retiringCaptureExit = tracked;
+  }
+  await Promise.all(retiring.map((mc) => mc.exitPromise));
 }
 
 function killMachineCaptureProc(mc: MachineCapture): void {
-  if (mc.exited || mc.proc.exitCode !== null || mc.proc.signalCode !== null) {
+  if (mc.exited || isProcConfirmedExited(mc.proc)) {
     markMachineCaptureExited(mc);
     return;
   }
   let termSent = false;
+  let termErr: Error | null = null;
   try {
     termSent = mc.proc.kill('SIGTERM') !== false;
-  } catch {
+  } catch (err) {
     termSent = false;
+    termErr = err instanceof Error ? err : new Error(String(err));
   }
   if (!termSent) {
-    markMachineCaptureExited(mc);
+    if (isProcConfirmedExited(mc.proc)) {
+      markMachineCaptureExited(mc);
+      return;
+    }
+    failMachineCaptureRetirement(
+      mc,
+      new Error(
+        `failed to signal retiring capture-helper pid=${mc.proc.pid ?? 0}${termErr ? `: ${termErr.message}` : ''}`,
+      ),
+    );
     return;
   }
   if (!mc.killTimer) {
     mc.killTimer = setTimeout(() => {
       mc.killTimer = null;
-      if (mc.exited || mc.proc.exitCode !== null || mc.proc.signalCode !== null) {
+      if (mc.exited || isProcConfirmedExited(mc.proc)) {
         markMachineCaptureExited(mc);
         return;
       }
       log('sigkill', 'machine', `pid=${mc.proc.pid ?? 0} ignored SIGTERM`);
       let killSent = false;
+      let killErr: Error | null = null;
       try {
         killSent = mc.proc.kill('SIGKILL') !== false;
-      } catch {
+      } catch (err) {
         killSent = false;
+        killErr = err instanceof Error ? err : new Error(String(err));
       }
       if (!killSent) {
-        markMachineCaptureExited(mc);
+        if (isProcConfirmedExited(mc.proc)) {
+          markMachineCaptureExited(mc);
+          return;
+        }
+        failMachineCaptureRetirement(
+          mc,
+          new Error(
+            `failed to SIGKILL retiring capture-helper pid=${mc.proc.pid ?? 0}${killErr ? `: ${killErr.message}` : ''}`,
+          ),
+        );
         return;
       }
       mc.killTimer = setTimeout(() => {
         mc.killTimer = null;
-        if (!mc.exited) {
+        if (mc.exited || isProcConfirmedExited(mc.proc)) {
           markMachineCaptureExited(mc);
+          return;
         }
-      }, POST_SIGKILL_EXIT_GRACE_MS);
+        failMachineCaptureRetirement(
+          mc,
+          new Error(
+            `retiring capture-helper pid=${mc.proc.pid ?? 0} did not confirm exit after SIGKILL`,
+          ),
+        );
+      }, capturePostKillGraceMs());
       mc.killTimer.unref?.();
     }, captureKillGraceMs());
     mc.killTimer.unref?.();
@@ -535,34 +624,14 @@ function disposeMachineCapture(
   }
 }
 
-async function ensureMachineCapture(
-  maxFps: number,
-  maxSize: number,
-  generation: number,
-): Promise<MachineCapture> {
-  while (true) {
-    assertCaptureGeneration(generation);
-    if (machineCapture) {
-      if (machineCapture.disposed || machineCapture.exited) {
-        machineCapture = null;
-      } else if (isCaptureCompatible(machineCapture, maxFps, maxSize)) {
-        return machineCapture;
-      } else if (isMachineCaptureIdle(machineCapture)) {
-        terminateMachineCapture(machineCapture, 'replacing idle capture with incompatible config');
-      } else {
-        throw new Error(
-          `shared capture already running at ${machineCapture.maxFps}fps/${machineCapture.maxSize}px; cannot satisfy ${maxFps}fps/${maxSize}px without a separate owner`,
-        );
-      }
+function ensureMachineCaptureSync(maxFps: number, maxSize: number): MachineCapture {
+  if (machineCapture && !machineCapture.disposed && !machineCapture.exited) {
+    if (isCaptureCompatible(machineCapture, maxFps, maxSize)) {
+      return machineCapture;
     }
-
-    if (retiringCaptureExit) {
-      await retiringCaptureExit;
-      continue;
-    }
-
-    assertCaptureGeneration(generation);
-    break;
+    throw new Error(
+      `shared capture already running at ${machineCapture.maxFps}fps/${machineCapture.maxSize}px; cannot satisfy ${maxFps}fps/${maxSize}px without a separate owner`,
+    );
   }
 
   log('spawn', 'machine', `fps=${maxFps} size=${maxSize}`);
@@ -574,9 +643,12 @@ async function ensureMachineCapture(
   );
 
   let resolveExit = () => {};
-  const exitPromise = new Promise<void>((resolve) => {
+  let rejectExit = (_err: Error) => {};
+  const exitPromise = new Promise<void>((resolve, reject) => {
     resolveExit = resolve;
+    rejectExit = reject;
   });
+  exitPromise.catch(() => {});
 
   const mc: MachineCapture = {
     proc,
@@ -593,6 +665,8 @@ async function ensureMachineCapture(
     exited: false,
     exitPromise,
     resolveExit,
+    rejectExit,
+    retireError: null,
     killTimer: null,
   };
 
@@ -620,12 +694,21 @@ async function ensureMachineCapture(
   });
 
   proc.on('error', (err) => {
-    markMachineCaptureExited(mc);
+    if (mc.proc.pid == null || isProcConfirmedExited(mc.proc)) {
+      markMachineCaptureExited(mc);
+      if (machineCapture === mc) {
+        log('error', 'machine', err.message);
+        machineCapture = null;
+      }
+      disposeMachineCapture(mc, err);
+      return;
+    }
+    log('error', 'machine', err.message);
     if (machineCapture === mc) {
-      log('error', 'machine', err.message);
       machineCapture = null;
     }
     disposeMachineCapture(mc, err);
+    failMachineCaptureRetirement(mc, err);
   });
 
   machineCapture = mc;
@@ -677,69 +760,128 @@ function waitForInFlightAdd(
   });
 }
 
+function registerSinkOnMachineCapture(
+  mc: MachineCapture,
+  config: ScreenCaptureConfig,
+  selector: TargetSelector,
+  sink: CaptureSink,
+  maxFps: number,
+  maxSize: number,
+): Promise<{ sessionId: string; helperPid: number; targetKey: string }> {
+  const existing = findMacSession(mc, selector);
+  if (existing) {
+    if (!isCaptureCompatible(existing, maxFps, maxSize)) {
+      throw new Error(
+        `existing shared session ${existing.sessionId} is ${existing.maxFps}fps/${existing.maxSize}px; requested ${maxFps}fps/${maxSize}px`,
+      );
+    }
+    attachSinkToSession(mc, existing, sink);
+    return Promise.resolve({
+      sessionId: existing.sessionId,
+      helperPid: mc.proc.pid ?? 0,
+      targetKey: existing.targetKey,
+    });
+  }
+
+  const inFlight = findInFlightAdd(mc, selector);
+  if (inFlight) {
+    log('dedupe-add', sink.key, `waiting for target=${selector.rawCommand}`);
+    return waitForInFlightAdd(mc, inFlight, selector, sink);
+  }
+
+  return new Promise<{ sessionId: string; helperPid: number; targetKey: string }>(
+    (resolve, reject) => {
+      mc.addQueue.push({
+        config,
+        targetKey: selector.rawCommand,
+        selector,
+        firstSink: sink,
+        key: sink.key,
+        slotId: config.slotId,
+        resolve: (session) => {
+          attachSinkToSession(mc, session, sink);
+          resolve({
+            sessionId: session.sessionId,
+            helperPid: mc.proc.pid ?? 0,
+            targetKey: session.targetKey,
+          });
+        },
+        reject,
+        waiters: [],
+      });
+      drainAddQueue(mc);
+    },
+  );
+}
+
 async function addMacOsSink(
   config: ScreenCaptureConfig,
   sink: CaptureSink,
 ): Promise<{ sessionId: string; helperPid: number; targetKey: string }> {
   const generation = captureGeneration;
-  const { slotId, maxFps = 15, maxSize = 720 } = config;
-  if ((config.platform === 'chrome-extension' || config.platform === 'web') && !config.targetPid) {
-    const livePid = await resolveLiveBrowserPid(config);
-    assertCaptureGeneration(generation);
-    if (livePid !== config.browserPid) {
-      config = { ...config, browserPid: livePid };
-    }
-  }
-  const selector = selectorForConfig(config);
-  const mc = await ensureMachineCapture(maxFps, maxSize, generation);
+  cancelPendingStart(sink.key);
+  const startToken: PendingStartToken = { cancelled: false };
+  pendingStarts.set(sink.key, startToken);
+
+  const { maxFps = 15, maxSize = 720 } = config;
+  let mc: MachineCapture | null = null;
   try {
-    const existing = findMacSession(mc, selector);
-    if (existing) {
-      if (!isCaptureCompatible(existing, maxFps, maxSize)) {
-        throw new Error(
-          `existing shared session ${existing.sessionId} is ${existing.maxFps}fps/${existing.maxSize}px; requested ${maxFps}fps/${maxSize}px`,
-        );
+    if (
+      (config.platform === 'chrome-extension' || config.platform === 'web') &&
+      !config.targetPid
+    ) {
+      const livePid = await resolveLiveBrowserPid(config);
+      assertStartActive(generation, startToken, sink.key);
+      if (livePid !== config.browserPid) {
+        config = { ...config, browserPid: livePid };
       }
-      attachSinkToSession(mc, existing, sink);
-      return {
-        sessionId: existing.sessionId,
-        helperPid: mc.proc.pid ?? 0,
-        targetKey: existing.targetKey,
-      };
+    }
+    const selector = selectorForConfig(config);
+
+    while (true) {
+      assertStartActive(generation, startToken, sink.key);
+      if (machineCapture) {
+        if (machineCapture.disposed || machineCapture.exited) {
+          machineCapture = null;
+        } else if (isCaptureCompatible(machineCapture, maxFps, maxSize)) {
+          break;
+        } else if (isMachineCaptureIdle(machineCapture)) {
+          terminateMachineCapture(
+            machineCapture,
+            'replacing idle capture with incompatible config',
+          );
+        } else {
+          throw new Error(
+            `shared capture already running at ${machineCapture.maxFps}fps/${machineCapture.maxSize}px; cannot satisfy ${maxFps}fps/${maxSize}px without a separate owner`,
+          );
+        }
+      }
+
+      if (retiringCaptures.size > 0) {
+        await waitForRetiringCaptures();
+        continue;
+      }
+
+      break;
     }
 
-    const inFlight = findInFlightAdd(mc, selector);
-    if (inFlight) {
-      log('dedupe-add', sink.key, `waiting for target=${selector.rawCommand}`);
-      return await waitForInFlightAdd(mc, inFlight, selector, sink);
+    assertStartActive(generation, startToken, sink.key);
+    if (pendingStarts.get(sink.key) === startToken) {
+      pendingStarts.delete(sink.key);
     }
 
-    return await new Promise<{ sessionId: string; helperPid: number; targetKey: string }>(
-      (resolve, reject) => {
-        mc.addQueue.push({
-          config,
-          targetKey: selector.rawCommand,
-          selector,
-          firstSink: sink,
-          key: sink.key,
-          slotId,
-          resolve: (session) => {
-            attachSinkToSession(mc, session, sink);
-            resolve({
-              sessionId: session.sessionId,
-              helperPid: mc.proc.pid ?? 0,
-              targetKey: session.targetKey,
-            });
-          },
-          reject,
-          waiters: [],
-        });
-        drainAddQueue(mc);
-      },
-    );
+    // Owner selection/spawn and sink/add registration happen synchronously in the same turn.
+    mc = ensureMachineCaptureSync(maxFps, maxSize);
+    return await registerSinkOnMachineCapture(mc, config, selector, sink, maxFps, maxSize);
   } catch (err) {
-    stopMachineCaptureIfIdle(mc, 'add failed, no sessions left');
+    if (mc) {
+      stopMachineCaptureIfIdle(mc, 'add failed, no sessions left');
+    }
     throw err;
+  } finally {
+    if (pendingStarts.get(sink.key) === startToken) {
+      pendingStarts.delete(sink.key);
+    }
   }
 }
 
@@ -761,6 +903,7 @@ function drainAddQueue(mc: MachineCapture): void {
 }
 
 function removeMacOsSink(key: string): void {
+  cancelPendingStart(key);
   if (!machineCapture) return;
   detachSinkByKey(machineCapture, key);
 }
@@ -866,8 +1009,9 @@ export function stopCapture(configOrSlotId: ScreenCaptureConfig | string): void 
   }
 
   // Check macOS (shared capture-helper)
-  if (!machineCapture) return;
   if (typeof configOrSlotId === 'string') {
+    cancelPendingStartsByPrefix(key);
+    if (!machineCapture) return;
     for (const existingKey of Array.from(machineCapture.sinkToTarget.keys())) {
       if (existingKey.startsWith(key)) removeMacOsSink(existingKey);
     }
@@ -1014,6 +1158,7 @@ export function getMacOsCaptureOwnerStatus(): {
 
 export function stopAllCaptures(): void {
   captureGeneration += 1;
+  cancelAllPendingStarts();
 
   // Android
   for (const [, cap] of androidCaptures) {

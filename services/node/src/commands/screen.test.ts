@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -19,7 +20,7 @@ import {
 import type { CaptureChildProcess } from './screen-types.js';
 
 class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
-  readonly pid: number;
+  pid: number | undefined;
   readonly stdin = new PassThrough();
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
@@ -28,11 +29,13 @@ class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
   ignoreSigterm = false;
+  ignoreSigkill = false;
+  failSigterm = false;
   autoExitOnSigterm = true;
 
   private stdinBuf = '';
 
-  constructor(pid: number) {
+  constructor(pid: number | undefined) {
     super();
     this.pid = pid;
     this.stdin.on('data', (chunk: Buffer) => {
@@ -48,8 +51,13 @@ class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
   kill(signal?: NodeJS.Signals | number): boolean {
     this.signals.push(signal);
     if (this.exitCode !== null || this.signalCode !== null) return false;
+    if (signal === 'SIGTERM' && this.failSigterm) {
+      return false;
+    }
     if (signal === 'SIGKILL') {
-      setImmediate(() => this.finish(null, 'SIGKILL'));
+      if (!this.ignoreSigkill) {
+        setImmediate(() => this.finish(null, 'SIGKILL'));
+      }
       return true;
     }
     if (signal === 'SIGTERM' && !this.ignoreSigterm && this.autoExitOnSigterm) {
@@ -99,17 +107,12 @@ async function waitForCommands(proc: FakeCaptureHelper, count: number): Promise<
   throw new Error(`timed out waiting for ${count} commands (got ${proc.commands.length})`);
 }
 
-function readPidIfPresent(pidFile: string): number | null {
-  if (!existsSync(pidFile)) return null;
-  const parsed = Number(readFileSync(pidFile, 'utf8').trim());
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
 function setupFakeHelper(
   t: test.TestContext,
   options?: {
     ensureLiveBrowserPid?: (config: Parameters<typeof startCapture>[0]) => Promise<number>;
     killGraceMs?: number;
+    postKillGraceMs?: number;
     waitTimeoutMs?: number;
     configureProc?: (proc: FakeCaptureHelper, spawnIndex: number) => void;
   },
@@ -120,6 +123,7 @@ function setupFakeHelper(
   setScreenCaptureHooksForTests({
     captureHelperPath: () => '/fake/capture-helper',
     killGraceMs: options?.killGraceMs ?? 50,
+    postKillGraceMs: options?.postKillGraceMs ?? 50,
     waitTimeoutMs: options?.waitTimeoutMs ?? 500,
     ...(options?.ensureLiveBrowserPid
       ? { ensureLiveBrowserPid: options.ensureLiveBrowserPid }
@@ -418,6 +422,199 @@ test('replacement capture waits for retiring capture-helper to exit before spawn
   assert.equal(getMacOsCaptureOwnerStatus().sessions[0]?.sinks.length, 2);
 });
 
+test('concurrent starts with different FPS/size waiting on retiring helper register atomically without killing replacement', async (t) => {
+  const { procs } = setupFakeHelper(t, {
+    killGraceMs: 2_000,
+    configureProc: (proc, idx) => {
+      if (idx === 0) proc.autoExitOnSigterm = false;
+    },
+  });
+
+  const first = startCapture(
+    { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
+    () => {},
+  );
+  const proc1 = await waitForProc(procs, 0);
+  await waitForCommands(proc1, 1);
+  proc1.emitStderrJson({ type: 'add_failed', error: 'not ready' });
+  await assert.rejects(first, /not ready/);
+
+  // Two callers with incompatible configs wait on the same retiring helper.
+  const start15 = startCapture(
+    {
+      slotId: 'mm-15',
+      platform: 'ios',
+      windowAppName: 'Simulator',
+      iosWindowName: 'mm-15',
+      maxFps: 15,
+      maxSize: 720,
+    },
+    () => {},
+  );
+  const start30 = startCapture(
+    {
+      slotId: 'mm-30',
+      platform: 'ios',
+      windowAppName: 'Simulator',
+      iosWindowName: 'mm-30',
+      maxFps: 30,
+      maxSize: 1080,
+    },
+    () => {},
+  );
+
+  await sleep(20);
+  assert.equal(procs.length, 1);
+
+  proc1.finish(0, 'SIGTERM');
+
+  // The second waiter must reject as incompatible WITHOUT killing the newly spawned 15fps helper.
+  await assert.rejects(start30, /shared capture already running at 15fps\/720px/);
+  const proc2 = await waitForProc(procs, 1);
+  await waitForCommands(proc2, 1);
+  assert.equal(procs.length, 2);
+  assert.deepEqual(proc2.signals, []);
+  assert.deepEqual(proc2.commands, ['+match Simulator\tmm-15']);
+
+  proc2.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await start15;
+  assert.equal(getMacOsCaptureOwnerStatus().helperPid, proc2.pid);
+  assert.equal(getMacOsCaptureOwnerStatus().sessionCount, 1);
+});
+
+test('unconfirmed retirement or failed signal blocks replacement spawns until exit is confirmed', async (t) => {
+  const { procs } = setupFakeHelper(t, {
+    killGraceMs: 30,
+    postKillGraceMs: 30,
+    configureProc: (proc, idx) => {
+      if (idx === 0) {
+        proc.ignoreSigterm = true;
+        proc.ignoreSigkill = true;
+      } else if (idx === 1) {
+        proc.failSigterm = true;
+      }
+    },
+  });
+
+  // Case 1: helper ignores SIGTERM and never emits exit after SIGKILL.
+  const first = startCapture(
+    { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
+    () => {},
+  );
+  const proc1 = await waitForProc(procs, 0);
+  await waitForCommands(proc1, 1);
+  proc1.emitStderrJson({ type: 'add_failed', error: 'no window' });
+  await assert.rejects(first, /no window/);
+
+  const waiting = startCapture(
+    { slotId: 'mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
+    () => {},
+  );
+  await assert.rejects(waiting, /did not confirm exit after SIGKILL/);
+  assert.equal(procs.length, 1, 'must not spawn while prior helper exit is unconfirmed');
+
+  // Subsequent start also fails explicitly until proc1 actually exits.
+  await assert.rejects(
+    startCapture(
+      { slotId: 'mm-3', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-3' },
+      () => {},
+    ),
+    /did not confirm exit after SIGKILL/,
+  );
+  assert.equal(procs.length, 1);
+
+  // Once proc1 actually exits, spawning resumes.
+  proc1.finish(null, 'SIGKILL');
+
+  // Case 2: signaling fails on a live process -> waiting starts fail explicitly without spawning.
+  const second = startCapture(
+    { slotId: 'mm-4', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-4' },
+    () => {},
+  );
+  const proc2 = await waitForProc(procs, 1);
+  await waitForCommands(proc2, 1);
+  proc2.emitStderrJson({ type: 'add_failed', error: 'no window' });
+  await assert.rejects(second, /no window/);
+
+  await assert.rejects(
+    startCapture(
+      { slotId: 'mm-5', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-5' },
+      () => {},
+    ),
+    /failed to signal retiring capture-helper/,
+  );
+  assert.equal(procs.length, 2);
+
+  proc2.finish(null, 'SIGKILL');
+
+  // Case 3: child 'error' on a live process (pid defined) does NOT mark exit confirmed.
+  const third = startCapture(
+    { slotId: 'mm-6', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-6' },
+    () => {},
+  );
+  const proc3 = await waitForProc(procs, 2);
+  await waitForCommands(proc3, 1);
+  proc3.emit('error', new Error('kill EPERM'));
+  await assert.rejects(third, /kill EPERM/);
+
+  await assert.rejects(
+    startCapture(
+      { slotId: 'mm-7', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-7' },
+      () => {},
+    ),
+    /kill EPERM/,
+  );
+  assert.equal(procs.length, 3, 'live errored helper must block replacement until exit fires');
+
+  proc3.finish(1, null);
+});
+
+test('stopping a subscriber cancels its pending start during PID lookup or retirement wait', async (t) => {
+  let resolvePid = (_pid: number) => {};
+  const pidPromise = new Promise<number>((resolve) => {
+    resolvePid = resolve;
+  });
+
+  const { procs } = setupFakeHelper(t, {
+    ensureLiveBrowserPid: async () => pidPromise,
+    killGraceMs: 2_000,
+    configureProc: (proc, idx) => {
+      if (idx === 0) proc.autoExitOnSigterm = false;
+    },
+  });
+
+  // Cancel during browser PID lookup via stopCapture(slotId).
+  const webStart = startCapture(
+    { slotId: 'web-stop', platform: 'web', browserPid: 11_111 },
+    () => {},
+  );
+  stopCapture('web-stop');
+  resolvePid(77_888);
+  await assert.rejects(webStart, /capture cancelled for web-stop:web/);
+  assert.equal(procs.length, 0);
+
+  // Cancel probe awaiting a retiring helper via stopMacOsProbe.
+  const first = startCapture(
+    { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
+    () => {},
+  );
+  const proc1 = await waitForProc(procs, 0);
+  await waitForCommands(proc1, 1);
+  proc1.emitStderrJson({ type: 'add_failed', error: 'no window' });
+  await assert.rejects(first, /no window/);
+
+  const probeStart = startMacOsProbe({
+    probeId: 'probe-stop',
+    appName: 'Simulator',
+    windowName: 'mm-1',
+  });
+  stopMacOsProbe('probe-stop');
+  proc1.finish(0, 'SIGTERM');
+
+  await assert.rejects(probeStart, /capture cancelled for probe:probe-stop/);
+  assert.equal(procs.length, 1, 'stopped probe must not spawn a replacement capture-helper');
+});
+
 test('stdin error retires capture-helper and rejects pending, queued, and dedupe callers', async (t) => {
   const { procs } = setupFakeHelper(t, { waitTimeoutMs: 60_000 });
 
@@ -450,7 +647,13 @@ test('stdin error retires capture-helper and rejects pending, queued, and dedupe
 });
 
 test('dedupe-add for queued target fails fast on add_failed and spawn error cleans up owner', async (t) => {
-  const { procs } = setupFakeHelper(t, { waitTimeoutMs: 60_000 });
+  const { procs } = setupFakeHelper(t, {
+    waitTimeoutMs: 60_000,
+    configureProc: (proc, idx) => {
+      // Simulate real Node spawn ENOENT where child.pid is undefined.
+      if (idx === 1) proc.pid = undefined;
+    },
+  });
 
   // Target A is pendingAdd; Target B is in addQueue; probe B dedupes against queued Target B.
   const addA = startCapture(
@@ -581,7 +784,12 @@ test('dedupe-add attaches both sinks when in-flight add succeeds and keeps helpe
 });
 
 test('late exit of errored capture-helper cannot clobber newly spawned machineCapture', async (t) => {
-  const { procs } = setupFakeHelper(t);
+  const { procs } = setupFakeHelper(t, {
+    configureProc: (proc, idx) => {
+      // Spawn failure leaves no OS process (pid undefined); late exit must still not clobber proc2.
+      if (idx === 0) proc.pid = undefined;
+    },
+  });
 
   const first = startCapture(
     { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
@@ -589,8 +797,8 @@ test('late exit of errored capture-helper cannot clobber newly spawned machineCa
   );
   const proc1 = await waitForProc(procs, 0);
   await waitForCommands(proc1, 1);
-  proc1.emit('error', new Error('helper broken pipe'));
-  await assert.rejects(first, /helper broken pipe/);
+  proc1.emit('error', new Error('spawn ENOENT'));
+  await assert.rejects(first, /spawn ENOENT/);
   assert.equal(getMacOsCaptureOwnerStatus().helperPid, null);
 
   // Replacement helper spawns and becomes active.
@@ -700,15 +908,12 @@ test('compatibility mismatch refuses while active or pending, and stopAllCapture
 
 test('real child process that traps SIGTERM is force-killed with SIGKILL on add_failed', async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'farmslot-fake-helper-'));
-  const pidFile = path.join(dir, 'helper.pid');
   const helperBin = path.join(dir, 'capture-helper');
-  let trackedPid: number | null = null;
+  const spawnedChildren: ChildProcess[] = [];
   writeFileSync(
     helperBin,
     [
       `#!${process.execPath}`,
-      "const fs = require('node:fs');",
-      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
       "process.on('SIGTERM', () => {});",
       "process.stdin.setEncoding('utf8');",
       "process.stdin.on('data', () => {",
@@ -722,17 +927,23 @@ test('real child process that traps SIGTERM is force-killed with SIGKILL on add_
   setScreenCaptureHooksForTests({
     captureHelperPath: () => helperBin,
     killGraceMs: 120,
+    spawn: (command, args, options) => {
+      const child = spawn(command, args, options);
+      spawnedChildren.push(child);
+      return child;
+    },
   });
 
   t.after(() => {
     stopAllCaptures();
     setScreenCaptureHooksForTests();
-    const pid = trackedPid ?? readPidIfPresent(pidFile);
-    if (pid) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        /* already exited */
+    for (const child of spawnedChildren) {
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          /* already exited */
+        }
       }
     }
     rmSync(dir, { recursive: true, force: true });
@@ -746,21 +957,19 @@ test('real child process that traps SIGTERM is force-killed with SIGKILL on add_
     /no window matching mm-1 in Simulator/,
   );
 
-  const helperPid = readPidIfPresent(pidFile);
-  assert.ok(helperPid !== null);
-  trackedPid = helperPid;
-
-  // Wait for SIGKILL grace period + OS reap.
-  let alive = true;
-  for (let i = 0; i < 30; i += 1) {
-    try {
-      process.kill(helperPid, 0);
-    } catch {
-      alive = false;
-      break;
+  const child = spawnedChildren[0];
+  assert.ok(child);
+  await new Promise<void>((resolve, reject) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
     }
-    await sleep(30);
-  }
-  assert.equal(alive, false, `helper pid ${helperPid} should have been killed by SIGKILL`);
+    const timer = setTimeout(() => reject(new Error('child did not exit after SIGKILL')), 2_000);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  assert.equal(child.signalCode, 'SIGKILL');
   assert.equal(getMacOsCaptureOwnerStatus().helperPid, null);
 });

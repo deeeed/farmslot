@@ -142,6 +142,8 @@ export interface MachineCapture {
   exited: boolean;
   exitPromise: Promise<void>;
   resolveExit: () => void;
+  rejectExit: (err: Error) => void;
+  retireError: Error | null;
   killTimer: ReturnType<typeof setTimeout> | null;
 }
 
