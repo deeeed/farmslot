@@ -37,6 +37,7 @@ mock.module('../../resource-cache.js', {
     getEditorDraftScopeId: () => draftScope,
     getResourceCache: () => liveResourceCache ?? { retry: () => hashRead() },
     getResourceNativeOwnerId: () => resourceWorkspaceKey,
+    getResourceWorkspaceAccess: () => 'farm',
     getResourceWorkspaceKey: () => resourceWorkspaceKey,
     subscribeResourceCache: () => () => undefined,
   },
@@ -569,15 +570,17 @@ test(
 );
 
 test(
-  'expected read absence unblocks browsing while keeping live-slot mutations strictly blocked',
+  'expected read absence unblocks browsing while keeping live-slot mutations strictly blocked, and unrelated ENOENT reads do not block mutations',
   { timeout: 5000 },
   async (t) => {
     const { WorkspaceReads } = await import('../workspace/workspace-reads.js');
+    const { SlotViewState } = await import('./slot-view-state.js');
     const { toggleSlotViewManualMode } = await import('./slot-view-control-effects.js');
     const { runConfiguredSlotViewAction } = await import('./slot-view-slot-action-effects.js');
     gateway.connectionState = 'connected';
     gateway.connectionEpoch = 1;
     requests.length = 0;
+    let mode: 'absent' | 'ready' = 'absent';
     const transport: ResourceCacheTransport = {
       getConnection: () => ({
         id: 1,
@@ -599,19 +602,43 @@ test(
       resynchronize() {},
       onConnectionChange: () => () => {},
       onResourceChanged: () => () => {},
-      request: () =>
-        Promise.reject(
-          Object.assign(new Error('Run no longer owns this slot workspace'), {
+      request: async <T>(method: string, params: unknown) => {
+        if (method === 'fs.read') {
+          throw Object.assign(new Error('ENOENT: no such file'), { code: 'NOT_FOUND' });
+        }
+        if (mode === 'absent') {
+          throw Object.assign(new Error('Run no longer owns this slot workspace'), {
             code: 'RESOURCE_OBSERVATION_UNAVAILABLE',
-          }),
-        ),
+          });
+        }
+        const query = resourceQuery(
+          method as 'fs.list' | 'git.status',
+          params,
+          'slot-owner-mutations',
+        );
+        const data =
+          method === 'fs.list'
+            ? { entries: [{ name: 'README.md', path: 'README.md', type: 'file' }] }
+            : { branch: 'main', headSha: 'abc123', ahead: 0, behind: 0, changes: [] };
+        return {
+          data,
+          resourceState: {
+            epoch: 'slot-mutations',
+            dependencies: query.dependencies.map((key) => ({ key, revision: 1 })),
+          },
+        } as ResourceReadResult<T>;
+      },
     };
     const ownedCache = createGatewayResourceCache({ transport });
     liveResourceCache = ownedCache;
     resourceWorkspaceKey = 'slot-owner-mutations';
     const host = new FakeControllerHost();
-    const view = Object.assign(makeView(), {
+    const view = Object.create(SlotViewState.prototype) as View;
+    Object.assign(view, { requestUpdate: () => undefined });
+    Object.assign(view, {
       slotId: 'macwork-coredev-1',
+      fileEntries: [],
+      _recoveryEpoch: 1,
       _linkedRun: { id: 'completed-run-3', slotId: 'macwork-coredev-1' },
       _showIgnored: true,
       _wsLoading: false,
@@ -632,6 +659,11 @@ test(
       _runningSlotActionIds: [] as string[],
       _liveEntries: [],
       _liveGitData: null,
+      _liveFileContents: new Map(),
+      _liveFileHashes: new Map(),
+      _liveDiffContents: new Map(),
+      _openFiles: [],
+      _activeFile: '',
       _pinnedFolder: '',
       _loadFileIndex: () => {},
       _restoreFileFromUrl: async () => {},
@@ -651,16 +683,6 @@ test(
       _workspaceReads: reads,
       _teardownLive: () => teardownSlotViewLive(view),
     });
-    Object.defineProperty(view, '_isRecoveryBlocked', {
-      get() {
-        return view._isLive && !view._workspaceReads.hasData && view._recoveryPhase !== 'live';
-      },
-    });
-    Object.defineProperty(view, '_isMutationBlocked', {
-      get() {
-        return view._isRecoveryBlocked || (view._isLive && !view._workspaceReads.ready);
-      },
-    });
     host.connect();
     t.after(async () => {
       host.disconnect();
@@ -672,10 +694,25 @@ test(
     await initSlotViewLive(view, 1);
 
     assert.equal(view._isRecoveryBlocked, false);
+    assert.equal(view._coreWorkspaceReadsReady, false);
     assert.equal(view._isMutationBlocked, true);
     await toggleSlotViewManualMode(view, true);
     runConfiguredSlotViewAction(view, 'stop-browser');
-    assert.equal(requests.length, 0, 'No slot mutation RPC may fire while reads are not ready');
+    assert.equal(requests.length, 0, 'No slot mutation RPC may fire while core reads are absent');
+
+    // Once core reads (FS_LIST + GIT_STATUS) recover, an unrelated ENOENT FS_READ must not block slot controls.
+    mode = 'ready';
+    await view._workspaceReads.retry();
+    assert.equal(view._coreWorkspaceReadsReady, true);
+    assert.equal(view._isMutationBlocked, false);
+
+    await assert.rejects(
+      view._workspaceReads.read('fs.read', { slotId: view.slotId, path: 'deleted.ts' }, () => {}),
+      /ENOENT/,
+    );
+    assert.equal(view._workspaceReads.ready, false);
+    assert.equal(view._coreWorkspaceReadsReady, true);
+    assert.equal(view._isMutationBlocked, false);
   },
 );
 
@@ -747,4 +784,44 @@ test('URL file restoration preserves ?file= selection on expected read absence a
   assert.equal(fileView._liveFileContents.size, 0);
   applyFile({ content: 'export const ok = true;\n', hash: 'h-deep' });
   assert.equal(fileView._liveFileContents.get('src/deep.ts'), 'export const ok = true;\n');
+
+  // 3) Deep-linked branch diff that recovers empty falls back to GIT_SHOW source and flips tab to file
+  const emptyBranchView = makeView();
+  emptyBranchView._linkedRun = null;
+  let applyEmptyBranchDiff!: (value: { diff: string }) => void;
+  const emptyKey = branchDiffKey('c'.repeat(40), 'd'.repeat(40), 'src/added.ts');
+  Object.assign(emptyBranchView, {
+    _openBranchDiffFile: (_path: string, cacheKey: string) => {
+      emptyBranchView._openFiles = [
+        { path: cacheKey, type: 'diff', pinned: false, diffBase: 'c'.repeat(40) },
+      ];
+      emptyBranchView._activeFile = cacheKey;
+    },
+    _openFile: (path: string, type: 'file' | 'diff', pin?: boolean) =>
+      openSlotViewFile(emptyBranchView, path, type, pin),
+    _pinFile: () => {},
+  });
+  Object.assign(emptyBranchView._workspaceReads, {
+    owns: () => true,
+    read: async (
+      method: string,
+      _params: unknown,
+      apply: (value: { diff?: string; content?: string }) => void,
+    ) => {
+      if (method === 'git.diff') {
+        applyEmptyBranchDiff = apply as typeof applyEmptyBranchDiff;
+        throw new WorkspaceReadUnavailableError('The local file watches are still arming.');
+      }
+      const value = { content: 'added file content\n' };
+      apply(value);
+      return value;
+    },
+  });
+  await openSlotViewFileFromUrl(emptyBranchView, emptyKey);
+  assert.equal(emptyBranchView._openFiles[0]?.type, 'diff');
+  applyEmptyBranchDiff({ diff: '' });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(emptyBranchView._liveFileContents.get(emptyKey), 'added file content\n');
+  assert.equal(emptyBranchView._openFiles[0]?.type, 'file');
+  assert.equal(emptyBranchView._activeFile, emptyKey);
 });

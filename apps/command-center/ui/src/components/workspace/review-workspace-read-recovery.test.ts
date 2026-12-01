@@ -86,17 +86,21 @@ function makeReviewWorkspace(options: {
   const view = Object.create(ReviewWorkspace.prototype) as InstanceType<typeof ReviewWorkspace>;
   const decision: RunDecision = {
     id: 'dec-1',
-    kind: 'review',
-    status: 'pending',
+    type: 'review_posting',
+    title: 'Review changes',
+    description: 'Review diff before posting.',
+    actions: [{ id: 'post', label: 'Post review', style: 'primary' }],
     createdAt: '2026-12-01T00:00:00Z',
     payload: {
       kind: 'review',
-      summary: 'Review',
+      prNumber: null,
+      repo: null,
       recommendation: 'comment',
+      reviewMd: 'Looks good.',
       lineComments: [],
       ...options.payload,
     },
-  } as unknown as RunDecision;
+  };
   Object.assign(view, { requestUpdate: () => undefined });
   Object.assign(view, {
     slotId: 'slot-1',
@@ -114,6 +118,7 @@ function makeReviewWorkspace(options: {
     _fileDiff: '',
     _diffLoading: false,
     _fileDiffLoading: false,
+    _selectedFileDiffError: '',
     _diffError: '',
     _branchMismatch: false,
     _branchStatusPending: false,
@@ -319,4 +324,90 @@ test('review workspace surfaces late real failures after expected absence and ru
   });
   await flush();
   assert.equal(view._selectedFile, 'src/b.ts', 'Later updates keep the user-selected file');
+});
+
+test('review workspace clears recovery error when GIT_STATUS recovers to a branch mismatch', async () => {
+  let applyStatus!: (next: GitStatusResult) => void;
+  let statusError = '';
+  const view = makeReviewWorkspace({
+    branch: 'feat/expected',
+    slotBranch: '',
+    errorFor: (method) => (method === Methods.GIT_STATUS ? statusError : ''),
+    read: async (method, _params, apply) => {
+      if (method === Methods.GIT_STATUS) {
+        applyStatus = apply as typeof applyStatus;
+        throw new WorkspaceReadUnavailableError('The local file watches are still arming.');
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  });
+
+  await Reflect.get(view, '_loadBranchDiff').call(view, 1);
+  statusError = 'EACCES: transient status error';
+  Reflect.get(view, '_onWorkspaceReadsChanged').call(view);
+  assert.equal(view._recoveryPhase, 'error');
+
+  statusError = '';
+  applyStatus({ branch: 'main', headSha: 'abc', ahead: 0, behind: 0, changes: [] });
+  assert.equal(view._branchMismatch, true);
+  assert.equal(view._recoveryPhase, 'live');
+  assert.equal(view._recoveryMessage, '');
+});
+
+test('leaving an unavailable finding retires GIT_SHOW and shows late GIT_DIFF errors in the selected file pane', async () => {
+  const released: string[] = [];
+  const comment: ReviewLineComment = {
+    path: 'src/a.ts',
+    line: 2,
+    body: 'Check this line',
+    severity: 'major',
+  };
+  let lateShowError = '';
+  let lateDiffError = '';
+  const view = makeReviewWorkspace({
+    released,
+    payload: {
+      lineComments: [comment],
+      reviewSnapshot: {
+        baseSha: '1'.repeat(40),
+        headSha: '2'.repeat(40),
+        capturedAt: '2026-12-01T00:00:00Z',
+        source: 'local-git',
+      },
+    },
+    errorFor: (method) => {
+      if (method === Methods.GIT_SHOW) return lateShowError;
+      if (method === Methods.GIT_DIFF) return lateDiffError;
+      return '';
+    },
+    read: async (method) => {
+      if (method === Methods.GIT_SHOW || method === Methods.GIT_DIFF) {
+        throw new WorkspaceReadUnavailableError('The local file watches are still arming.');
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  });
+  view._recoveryPhase = 'live';
+  view._diffFiles = [{ path: 'src/b.ts', status: 'M', additions: 1, deletions: 0 }];
+
+  // Open finding -> GIT_SHOW stays subscribed.
+  await Reflect.get(view, '_navigateToComment').call(view, comment, 0, false);
+  assert.equal(view._commentFileUnavailable, true);
+  released.length = 0;
+
+  // Leave finding for a file tab -> GIT_SHOW is retired and late GIT_SHOW error cannot overwrite diff.
+  await Reflect.get(view, '_selectFile').call(view, 'src/b.ts', false);
+  assert.ok(released.includes(Methods.GIT_SHOW));
+  lateShowError = 'stale finding failure';
+  Reflect.get(view, '_onWorkspaceReadsChanged').call(view);
+  assert.equal(view._commentFileError, '');
+
+  // Late GIT_DIFF error surfaces directly in the selected file diff pane with a Retry diff button.
+  lateShowError = '';
+  lateDiffError = 'EACCES: cannot diff src/b.ts';
+  Reflect.get(view, '_onWorkspaceReadsChanged').call(view);
+  assert.equal(view._selectedFileDiffError, 'EACCES: cannot diff src/b.ts');
+  const text = litText(Reflect.get(view, '_renderCodePanel').call(view));
+  assert.match(text, /EACCES: cannot diff src\/b\.ts/);
+  assert.match(text, /Retry diff/);
 });

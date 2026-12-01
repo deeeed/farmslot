@@ -382,9 +382,23 @@ export abstract class SlotViewState extends LitElement {
     return this._isLive && !this._workspaceReads.hasData && this._recoveryPhase !== 'live';
   }
 
-  /** Live-slot mutations require current workspace reads even when browsing is unblocked. */
+  /** Core slot workspace reads (`fs.list` on `.` and `git.status`) are current and ready. */
+  get _coreWorkspaceReadsReady(): boolean {
+    if (!this.slotId) return false;
+    const fsReady =
+      this._workspaceReads.stateOf(Methods.FS_LIST, {
+        slotId: this.slotId,
+        path: '.',
+        includeIgnored: this._showIgnored,
+      })?.status === 'ready';
+    const gitReady =
+      this._workspaceReads.stateOf(Methods.GIT_STATUS, { slotId: this.slotId })?.status === 'ready';
+    return fsReady && gitReady;
+  }
+
+  /** Live-slot mutations require current core workspace reads even when browsing is unblocked. */
   get _isMutationBlocked(): boolean {
-    return this._isRecoveryBlocked || (this._isLive && !this._workspaceReads.ready);
+    return this._isRecoveryBlocked || (this._isLive && !this._coreWorkspaceReadsReady);
   }
 
   get _runActionsBlocked(): boolean {

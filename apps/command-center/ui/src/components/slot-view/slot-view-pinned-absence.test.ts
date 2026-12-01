@@ -123,3 +123,53 @@ test('an expected read absence during task-folder probing stays neutral and pins
     'Sibling unavailable probes are dropped once one candidate recovers',
   );
 });
+
+test('synchronous probe callbacks do not double-load and a late-settling probe retires when an earlier probe already won', async (t) => {
+  installFakeGateway(t);
+  const { WorkspaceReads, WorkspaceReadUnavailableError } =
+    await import('../workspace/workspace-reads.js');
+  const { autoPinSlotViewTaskFolder } = await import('./slot-view-pinned-effects.js');
+  const view = fixture(new WorkspaceReads(new FakeControllerHost()));
+  let applyFirst!: (value: { entries: unknown[] }) => void;
+  let resolveSecond!: (value: { entries: unknown[] }) => void;
+  let calls = 0;
+  t.mock.method(
+    view._workspaceReads,
+    'read',
+    (_method: string, params: { path: string }, apply: (value: { entries: unknown[] }) => void) => {
+      calls++;
+      if (calls === 1) {
+        applyFirst = apply;
+        return Promise.reject(
+          new WorkspaceReadUnavailableError('The local file watches are still arming.'),
+        );
+      }
+      return new Promise((resolve) => {
+        resolveSecond = (value) => {
+          apply(value);
+          resolve(value);
+        };
+      });
+    },
+  );
+  const drop = t.mock.method(view._workspaceReads, 'drop');
+  let loaded = 0;
+  view._loadPinnedEntries = async () => {
+    loaded++;
+  };
+  const probing = autoPinSlotViewTaskFolder(view);
+  while (!resolveSecond) await new Promise<void>((resolve) => setImmediate(resolve));
+
+  // Candidate 1 recovers while candidate 2 is still awaiting.
+  applyFirst({ entries: [{ name: 'TASK.md', path: 'projects/proof/tasks/test/TASK.md' }] });
+  const winner = view._pinnedFolder;
+  assert.ok(winner);
+  assert.equal(loaded, 1);
+
+  // Candidate 2 then resolves; it must drop itself and leave the winner untouched.
+  resolveSecond({ entries: [{ name: 'OTHER.md', path: 'other/OTHER.md' }] });
+  await probing;
+  assert.equal(view._pinnedFolder, winner);
+  assert.equal(loaded, 1);
+  assert.equal(drop.mock.callCount(), 1);
+});

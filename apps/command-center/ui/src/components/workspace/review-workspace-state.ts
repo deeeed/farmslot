@@ -70,6 +70,7 @@ export abstract class ReviewWorkspaceState extends LitElement {
   @state() _selectedFile = '';
   @state() _fileDiff = '';
   @state() _fileDiffLoading = false;
+  @state() _selectedFileDiffError = '';
   @state() _selectedCommentIdx = -1;
   @state() _commentFileContent = '';
   @state() _commentFileLoading = false;

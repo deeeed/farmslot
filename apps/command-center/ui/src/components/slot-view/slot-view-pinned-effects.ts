@@ -58,20 +58,26 @@ export async function autoPinSlotViewTaskFolder(view: AutoPinTaskFolderView) {
     ...slotViewPinnedFolderCandidates(taskRelPath),
   ];
   const unavailableCandidates: string[] = [];
-  const dropOtherProbes = (winner: string) => {
+  let winner = '';
+  const dropProbe = (path: string) => {
+    view._workspaceReads.drop(Methods.FS_LIST, {
+      slotId: view.slotId,
+      path,
+      includeIgnored: true,
+    });
+  };
+  const dropOtherProbes = (winningPath: string) => {
     for (const path of unavailableCandidates) {
-      if (path !== winner) {
-        view._workspaceReads.drop(Methods.FS_LIST, {
-          slotId: view.slotId,
-          path,
-          includeIgnored: true,
-        });
-      }
+      if (path !== winningPath) dropProbe(path);
     }
   };
   const applyMatch = (candidate: string, entries: FsListResult['entries']): boolean => {
     if (entries.length === 0) return false;
-    if (view._pinnedFolder === candidate && view._autoPinProbedFor === taskRelPath) return true;
+    if (winner || view._pinnedFolder) {
+      if (winner !== candidate && view._pinnedFolder !== candidate) dropProbe(candidate);
+      return true;
+    }
+    winner = candidate;
     view._pinnedFolder = candidate;
     view._autoPinProbedFor = taskRelPath;
     dropOtherProbes(candidate);
@@ -80,10 +86,11 @@ export async function autoPinSlotViewTaskFolder(view: AutoPinTaskFolderView) {
     return true;
   };
   for (const candidate of candidates) {
-    if (view._pinnedFolder === candidate) {
-      view._autoPinProbedFor = taskRelPath;
+    if (winner || view._pinnedFolder) {
+      if (view._pinnedFolder === candidate) view._autoPinProbedFor = taskRelPath;
       return;
     }
+    let settled = false;
     try {
       const result = await view._workspaceReads.read<FsListResult>(
         Methods.FS_LIST,
@@ -93,13 +100,24 @@ export async function autoPinSlotViewTaskFolder(view: AutoPinTaskFolderView) {
           includeIgnored: true,
         },
         (next) => {
-          if (version !== view._workspaceReads.version || view._pinnedFolder) return;
+          if (!settled || version !== view._workspaceReads.version) return;
+          if (winner || view._pinnedFolder) {
+            if (winner !== candidate && view._pinnedFolder !== candidate) dropProbe(candidate);
+            return;
+          }
           applyMatch(candidate, next.entries);
         },
       );
+      settled = true;
       if (version !== view._workspaceReads.version) return;
+      if (winner || view._pinnedFolder) {
+        if (winner !== candidate && view._pinnedFolder !== candidate) dropProbe(candidate);
+        return;
+      }
       if (applyMatch(candidate, result.entries)) return;
+      dropProbe(candidate);
     } catch (error) {
+      settled = true;
       // A replacement workspace owns its own probes and error state.
       if (version !== view._workspaceReads.version || error instanceof WorkspaceReadCancelledError)
         return;
@@ -108,11 +126,7 @@ export async function autoPinSlotViewTaskFolder(view: AutoPinTaskFolderView) {
         unavailableCandidates.push(candidate);
         continue;
       }
-      view._workspaceReads.drop(Methods.FS_LIST, {
-        slotId: view.slotId,
-        path: candidate,
-        includeIgnored: true,
-      });
+      dropProbe(candidate);
       if (!(error instanceof Error && /ENOENT|not found|no such file/i.test(error.message))) {
         view._wsError = error instanceof Error ? error.message : String(error);
         return;

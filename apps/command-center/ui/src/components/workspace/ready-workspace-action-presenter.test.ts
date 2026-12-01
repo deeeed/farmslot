@@ -686,4 +686,13 @@ test('expected read absence during ready branch diff stays neutral, selects firs
   applyBranch({ files: [codeFile, testFile] });
   await flush();
   assert.equal(view._selectedFile, testFile.path);
+
+  // A background Diff-tab failure while another tab is active records _diffError without pausing the Ready gate.
+  view._activeTab = 'evidence';
+  view._diffError = '';
+  view._recoveryPhase = 'live';
+  lateBranchError = 'EACCES: background diff error';
+  Reflect.get(view, '_onWorkspaceReadsChanged').call(view);
+  assert.equal(view._recoveryPhase, 'live');
+  assert.match(view._diffError, /EACCES/);
 });

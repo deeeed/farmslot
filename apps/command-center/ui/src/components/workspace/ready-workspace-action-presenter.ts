@@ -196,9 +196,11 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
           this._diffError =
             'Live slot diff is unavailable. Review the immutable package snapshot and artifacts above; retry diff after the slot is reachable.';
         }
-      } else {
+      } else if (this._activeTab === 'diff') {
         this._recoveryPhase = 'error';
         this._recoveryMessage = 'Ready workspace failed to recover — retry when ready.';
+      } else {
+        this._diffError = branchError;
       }
     }
     const fileError = this._reads?.errorFor?.(Methods.GIT_DIFF);

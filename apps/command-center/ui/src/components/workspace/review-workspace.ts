@@ -157,11 +157,23 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
       }
     }
     const fileError = this._reads?.errorFor?.(Methods.GIT_DIFF);
-    if (fileError && !this._fileDiffLoading && !this._fileDiff && this._heldDiff === undefined) {
-      this._diffError = fileError;
+    if (
+      fileError &&
+      this._selectedFile &&
+      this._selectedCommentIdx < 0 &&
+      !this._fileDiffLoading &&
+      !this._fileDiff &&
+      this._heldDiff === undefined
+    ) {
+      this._selectedFileDiffError = fileError;
     }
     const showError = this._reads?.errorFor?.(Methods.GIT_SHOW);
-    if (showError && !this._commentFileLoading && !this._commentFileContent) {
+    if (
+      showError &&
+      this._selectedCommentIdx >= 0 &&
+      !this._commentFileLoading &&
+      !this._commentFileContent
+    ) {
       this._commentFileUnavailable = false;
       this._commentFileError = showError;
     }
@@ -192,6 +204,7 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
     this._diffFiles = [];
     this._fileDiff = '';
     this._fileDiffLoading = false;
+    this._selectedFileDiffError = '';
     this._diffLoading = false;
     this._commentFileContent = '';
     this._commentFileError = '';
@@ -349,6 +362,8 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
         this._sourceLoadEpoch++;
         this._selectedCommentIdx = -1;
         this._commentFileLoading = false;
+        this._commentFileUnavailable = false;
+        this._reads.releaseMethods([Methods.GIT_SHOW]);
         this._commentFileError =
           'This finding is unavailable in the current saved review. Open a finding from its recorded review.';
         return;
@@ -541,10 +556,13 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
         this._sourceLoadEpoch++;
         this._commentFileContent = '';
         this._commentFileError = '';
+        this._commentFileUnavailable = false;
         this._commentFileLoading = false;
         this._fileDiff = '';
         this._fileDiffLoading = false;
+        this._selectedFileDiffError = '';
         this._selectedCommentIdx = -1;
+        this._reads.releaseMethods([Methods.GIT_SHOW, Methods.GIT_DIFF]);
         this._lightboxOpen = false;
         this._artifactLightboxItems = null;
         this._normalizeActiveTab();
@@ -636,6 +654,7 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
     this._branchStatusPending = false;
     this._diffLoading = true;
     this._diffError = '';
+    this._selectedFileDiffError = '';
     this._branchMismatch = false;
     const t0 = performance.now();
     let waitingForBranchStatus = false;
@@ -775,9 +794,13 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
       this._branchStatusPending = false;
       if (branch !== this.branch && !branch.endsWith(this.branch)) {
         this._branchMismatch = true;
+        this._recoveryPhase = 'live';
+        this._recoveryMessage = '';
         return;
       }
       this._branchMismatch = false;
+      this._recoveryPhase = 'live';
+      this._recoveryMessage = '';
       void this._loadBranchDiff(undefined, { knownSlotBranch: branch });
       return;
     }
@@ -824,9 +847,12 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
       // pane shows the all-hidden state instead of a diff the tabs no longer list.
       this._selectedFile = '';
       this._fileDiff = '';
+      this._selectedFileDiffError = '';
       this._selectedCommentIdx = -1;
       this._commentFileContent = '';
       this._commentFileError = '';
+      this._commentFileUnavailable = false;
+      this._reads.releaseMethods([Methods.GIT_SHOW, Methods.GIT_DIFF]);
       this._sourceLoadEpoch++;
       this._revealLine = 0;
       this._syncSourceToHash();
@@ -842,10 +868,13 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
     this._commentFileContent = '';
     this._commentFileLoading = false;
     this._commentFileError = '';
+    this._commentFileUnavailable = false;
+    this._reads.releaseMethods([Methods.GIT_SHOW]);
     this._revealLine = 0;
     if (syncHash) this._syncSourceToHash();
     this._fileDiffLoading = true;
     this._fileDiff = '';
+    this._selectedFileDiffError = '';
     const current = () => captured.current() && epoch === this._sourceLoadEpoch;
     if (this._heldDiff !== undefined) {
       this._fileDiff = heldFileDiff(this._heldDiff, path) ?? '';
@@ -867,6 +896,7 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
             (next) => {
               if (current()) {
                 this._diffError = '';
+                this._selectedFileDiffError = '';
                 this._fileDiff = next.diff;
               }
             },
@@ -881,7 +911,7 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
       if (!current()) return;
       this._fileDiff = section ?? '';
       if (section === undefined && !(err instanceof WorkspaceReadUnavailableError))
-        this._diffError = err instanceof Error ? err.message : String(err);
+        this._selectedFileDiffError = err instanceof Error ? err.message : String(err);
     } finally {
       if (captured.ownsView() && epoch === this._sourceLoadEpoch) this._fileDiffLoading = false;
     }
@@ -1486,6 +1516,7 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
     this._commentFileContent = '';
     this._commentFileError = '';
     this._commentFileUnavailable = false;
+    this._selectedFileDiffError = '';
     this._commentFileLoading = true;
     this._fileDiffLoading = false;
     this._reads.releaseMethods([Methods.GIT_SHOW]);
@@ -1642,6 +1673,17 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
     // Default: show diff
     if (this._fileDiffLoading) {
       return html`<div class="rw-diff-loading">Loading diff...</div>`;
+    }
+    if (this._selectedFileDiffError && this._selectedFile) {
+      return html`<div class="rw-source-context" role="alert">
+        ${this._selectedFileDiffError}
+        <button
+          class="rw-panel-toggle"
+          @click=${() => void this._selectFile(this._selectedFile, false)}
+        >
+          Retry diff
+        </button>
+      </div>`;
     }
     if (!this._fileDiff) {
       return html`<div class="rw-diff-empty">
