@@ -679,3 +679,94 @@ test('real ACP -32000 and Claude 429 adapter error payloads flow end-to-end into
   assert.equal(claudeClassified.httpStatusCode, 429);
   assert.equal(isRecoverableReviewStartupError(claudeClassified), true);
 });
+
+test('transient willRetry: true error metadata does not bleed into a subsequent non-retryable terminal failure', async () => {
+  current.agentContexts![0]!.nativeSession!.generation = 'created-generation';
+  response.session.state = 'idle';
+  response.session.processPid = 123;
+  response.session.processStopped = false;
+  delete response.session.error;
+
+  response.events = [
+    {
+      sessionId: 'reserved',
+      generation: 'created-generation',
+      commandId: 'command',
+      sequence: 1,
+      at: '2026-10-27T17:22:00.000Z',
+      type: 'turn.started',
+    },
+    {
+      sessionId: 'reserved',
+      generation: 'created-generation',
+      commandId: 'command',
+      sequence: 2,
+      at: '2026-10-27T17:22:01.000Z',
+      type: 'error',
+      text: 'Transient upstream 502; retrying',
+      data: {
+        error: { codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 502 } } },
+        willRetry: true,
+      },
+    },
+    {
+      sessionId: 'reserved',
+      generation: 'created-generation',
+      commandId: 'command',
+      sequence: 3,
+      at: '2026-10-27T17:22:05.000Z',
+      type: 'turn.completed',
+      status: 'failed',
+      data: {
+        status: 'failed',
+        error: { message: 'Context window exceeded' },
+      },
+    },
+  ];
+
+  const summary = await readNativeWorkerCommandFailureSummary(current.id, 'review', 'reviewer');
+  assert.equal(summary.turnStarted, true);
+  assert.equal(summary.failure?.message, 'Context window exceeded');
+  assert.equal(classifyNativeReviewerProviderFailure(summary.failure, response), undefined);
+  const classified = classifyNativeReviewerCommandFailure(summary.failure, response, {
+    startup: false,
+  });
+  assert.equal(classified instanceof ReviewerProviderFailureError, false);
+  assert.equal(isRecoverableReviewStartupError(classified), false);
+});
+
+test('readNativeWorkerCommandFailureSummary honors startCursor and maxPages for bounded turn-start probes', async () => {
+  current.agentContexts![0]!.nativeSession!.generation = 'created-generation';
+  response.session.state = 'closed';
+  response.session.processStopped = true;
+  delete response.session.error;
+
+  const cursorsSeen: Array<number | undefined> = [];
+  let pageNum = 0;
+  const customRead = async (
+    _runId: string,
+    _role?: string,
+    _contextId?: string,
+    history?: { after?: number; limit?: number },
+  ): Promise<NativeSessionReadResult> => {
+    cursorsSeen.push(history?.after);
+    pageNum += 1;
+    return {
+      ...structuredClone(response),
+      events: [],
+      cursor: (history?.after ?? 0) + 500,
+      hasMore: pageNum < 5,
+    };
+  };
+
+  const summary = await readNativeWorkerCommandFailureSummary(
+    current.id,
+    'review',
+    'reviewer',
+    customRead,
+    { startCursor: 1000, maxPages: 2, stopOnTurnStart: true },
+  );
+  assert.deepEqual(cursorsSeen, [1000, 1500]);
+  assert.equal(summary.turnStarted, false);
+  assert.equal(summary.truncated, true);
+});

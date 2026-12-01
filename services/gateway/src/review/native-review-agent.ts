@@ -1043,13 +1043,32 @@ async function runNativeReviewAttempt(
       ) {
         let failure: Error | undefined;
         let turnStartIndeterminate = false;
-        if (command?.outcome === 'failed' || (!turnStarted && snapshot.hasMore)) {
+        if (command?.outcome === 'failed') {
           try {
             const summary = await readNativeWorkerCommandFailureSummary(runId, 'review', contextId);
-            if (command?.outcome === 'failed') {
-              failure = summary.failure;
-            }
+            failure = summary.failure;
             turnStarted = turnStarted || summary.turnStarted;
+          } catch {
+            // Never let a diagnostic history-page read error replace the reviewer failure.
+            turnStartIndeterminate = !turnStarted;
+          }
+        } else if (!turnStarted && snapshot.hasMore) {
+          try {
+            const summary = await readNativeWorkerCommandFailureSummary(
+              runId,
+              'review',
+              contextId,
+              undefined,
+              {
+                startCursor: snapshot.cursor,
+                maxPages: 2,
+                stopOnTurnStart: true,
+              },
+            );
+            turnStarted = turnStarted || summary.turnStarted;
+            if (!turnStarted && summary.truncated) {
+              turnStartIndeterminate = true;
+            }
           } catch {
             // Never let a diagnostic history-page read error replace the reviewer failure.
             turnStartIndeterminate = !turnStarted;
