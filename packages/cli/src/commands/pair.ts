@@ -13,7 +13,10 @@ import * as QRCode from 'qrcode';
 
 import {
   buildGatewayPairingQrPayload,
+  MAX_PAIRING_PROFILES,
   type PairingAuthority,
+  type PairingCandidate,
+  type PairingCandidatesParams,
   type PairingCandidatesResult,
   type PairingCreateResult,
 } from '@farmslot/protocol';
@@ -21,13 +24,15 @@ import {
 import { bold, cyan, dim, green } from '../colors.js';
 import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
-import { DEFAULT_GATEWAY_PORT } from '../gateway-profiles.js';
 import { withProgress } from '../progress.js';
+
+const HOSTED_COMMAND_CENTER_BASE = 'https://farmslot.io/cc';
 
 export interface PairOptions {
   principal?: string;
   newService?: string;
   role?: Array<'admin' | 'operator'>;
+  plaintext?: boolean;
 }
 
 export function registerPairCommand(program: Command): void {
@@ -37,6 +42,10 @@ export function registerPairCommand(program: Command): void {
     .option('--principal <principal-id>', 'pair as an existing principal')
     .option('--new-service <display-name>', 'create a service principal when the code is redeemed')
     .option('--role <role...>', 'required role bindings for --new-service')
+    .option(
+      '--plaintext',
+      'generate a plaintext ws://-only QR invitation (for LAN devices without local TLS CA trust)',
+    )
     .action(async (opts: PairOptions, cmd: Command) => {
       const { client, output, target } = resolveContext(cmd);
       const emit = createEmitter(output, cmd);
@@ -47,24 +56,31 @@ export function registerPairCommand(program: Command): void {
         emit.fail(error);
         return;
       }
-      const port = new URL(target.url).port || String(DEFAULT_GATEWAY_PORT);
+      const candidateParams = pairingCandidatesParamsForTarget(target.url);
       const { candidates: addresses } = await withProgress(
         'Finding pairing addresses',
-        () => client.call<PairingCandidatesResult>('pairing.candidates', { port: Number(port) }),
+        () => client.call<PairingCandidatesResult>('pairing.candidates', candidateParams),
         !emit.machine,
       );
-      if (addresses.length === 0) {
+      const qrCandidates = selectQrPairingCandidates(addresses, { plaintext: opts.plaintext });
+      if (qrCandidates.length === 0) {
         emit.fail(
-          Object.assign(new Error('No reachable LAN or Tailscale address found.'), {
-            code: 'NO_PAIRING_ADDRESS',
-            userAction:
-              'Connect to a network, or install and sign in to Tailscale for away-from-LAN pairing, then re-run `farmslot pair`.',
-          }),
+          opts.plaintext
+            ? Object.assign(new Error('No reachable plaintext ws:// address found.'), {
+                code: 'NO_PAIRING_ADDRESS',
+                userAction:
+                  'Re-run without --plaintext to use the available secure wss:// address, or bind the gateway on a reachable LAN/Tailscale interface.',
+              })
+            : Object.assign(new Error('No reachable LAN or Tailscale address found.'), {
+                code: 'NO_PAIRING_ADDRESS',
+                userAction:
+                  'Connect to a network, or install and sign in to Tailscale for away-from-LAN pairing, then re-run `farmslot pair`.',
+              }),
         );
         return;
       }
 
-      const primaryAddress = addresses[0]!;
+      const primaryAddress = qrCandidates[0]!;
       const pairing = await withProgress(
         'Creating pairing code',
         () =>
@@ -75,7 +91,7 @@ export function registerPairCommand(program: Command): void {
           }),
         !emit.machine,
       );
-      const payload = buildGatewayPairingQrPayload(pairing, addresses);
+      const payload = buildGatewayPairingQrPayload(pairing, qrCandidates);
       const profiles = payload.profiles;
 
       const qr = await QRCode.toString(JSON.stringify(payload), { type: 'terminal', small: true });
@@ -92,8 +108,17 @@ export function registerPairCommand(program: Command): void {
       for (const profile of profiles) {
         output.write(`  ${green('•')} ${profile.profileName}  ${cyan(profile.url)}\n`);
       }
+      const commandCenterUrl = commandCenterUrlForCandidates(qrCandidates);
+      if (commandCenterUrl) {
+        output.write(`\n  ${bold('Command Center')}  ${cyan(commandCenterUrl)}\n`);
+      }
+      if (!opts.plaintext && qrCandidates.some((candidate) => candidate.directTls)) {
+        output.write(
+          `${dim('  Direct TLS requires trusting this Mac’s local CA on your phone; re-run with `farmslot pair --plaintext` for LAN-only ws://.')}\n`,
+        );
+      }
       const hasTailscale = profiles.some(
-        (profile) => profile.profileName?.includes('(Tailscale)') ?? false,
+        (profile) => profile.profileName?.includes('(Tailscale') ?? false,
       );
       if (hasTailscale) {
         output.write(
@@ -106,6 +131,90 @@ export function registerPairCommand(program: Command): void {
       }
       output.write(`${dim(`  codes expire ${profiles[0]?.expiresAt ?? 'unknown'}`)}\n`);
     });
+}
+
+export function pairingCandidatesParamsForTarget(targetUrl: string): PairingCandidatesParams {
+  try {
+    const parsed = new URL(targetUrl);
+    if (parsed.protocol === 'ws:' && parsed.port) {
+      const port = Number(parsed.port);
+      if (Number.isInteger(port) && port > 0 && port <= 65535) {
+        return { port };
+      }
+    }
+  } catch {
+    // Ignore malformed target URLs; gateway defaults to its own bound listener port.
+  }
+  return {};
+}
+
+/**
+ * Keep QR invitations strictly single-transport and within Companion's 16-profile cap:
+ * by default, whenever any secure `wss://` candidate exists, exclude plaintext `ws://`
+ * fallbacks so a TLS-issued pairing credential is never probed over plaintext; with
+ * `--plaintext`, emit strictly `ws://` candidates.
+ */
+export function selectQrPairingCandidates(
+  candidates: readonly PairingCandidate[],
+  options: { plaintext?: boolean } = {},
+): PairingCandidate[] {
+  if (options.plaintext) {
+    return candidates
+      .filter((candidate) => candidate.gatewayUrl.startsWith('ws://'))
+      .slice(0, MAX_PAIRING_PROFILES);
+  }
+  const secure = candidates.filter((candidate) => candidate.gatewayUrl.startsWith('wss://'));
+  const chosen = secure.length > 0 ? secure : candidates;
+  return chosen.slice(0, MAX_PAIRING_PROFILES);
+}
+
+export function commandCenterUrlForCandidates(
+  candidates: readonly Pick<PairingCandidate, 'gatewayUrl' | 'servesUi'>[],
+): string | null {
+  const secure = candidates.filter((candidate) => candidate.gatewayUrl.startsWith('wss://'));
+  if (secure.length === 0) return null;
+  const sameOriginUi = secure.find((candidate) => candidate.servesUi !== false);
+  if (sameOriginUi) {
+    return commandCenterUrlFromGatewayUrl(sameOriginUi.gatewayUrl);
+  }
+  return hostedCommandCenterUrlFromGatewayUrl(secure[0]!.gatewayUrl);
+}
+
+export function commandCenterUrlFromGatewayUrl(gatewayUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(gatewayUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'wss:' || !parsed.hostname) return null;
+  const portSuffix = parsed.port && parsed.port !== '443' ? `:${parsed.port}` : '';
+  const trimmedPath = parsed.pathname.replace(/\/+$/u, '');
+  const basePath = trimmedPath.endsWith('/ws') ? trimmedPath.slice(0, -'/ws'.length) : trimmedPath;
+  const baseUrl = `https://${parsed.hostname}${portSuffix}${basePath}/`;
+  const wsPath = trimmedPath || '/ws';
+  if (wsPath === '/ws') return baseUrl;
+  const canonicalWsUrl = `wss://${parsed.hostname}${portSuffix}${wsPath}`;
+  return `${baseUrl}#connect=${encodeConnectPayload(canonicalWsUrl)}`;
+}
+
+function hostedCommandCenterUrlFromGatewayUrl(gatewayUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(gatewayUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'wss:' || !parsed.hostname) return null;
+  const portSuffix = parsed.port && parsed.port !== '443' ? `:${parsed.port}` : '';
+  const trimmedPath = parsed.pathname.replace(/\/+$/u, '');
+  const wsPath = trimmedPath || '/ws';
+  const canonicalWsUrl = `wss://${parsed.hostname}${portSuffix}${wsPath}`;
+  return `${HOSTED_COMMAND_CENTER_BASE}#connect=${encodeConnectPayload(canonicalWsUrl)}`;
+}
+
+function encodeConnectPayload(gatewayUrl: string): string {
+  return Buffer.from(JSON.stringify({ v: 1, gatewayUrl }), 'utf8').toString('base64url');
 }
 
 export function pairingAuthority(opts: PairOptions): PairingAuthority {

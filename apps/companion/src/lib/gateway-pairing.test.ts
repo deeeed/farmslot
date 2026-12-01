@@ -145,16 +145,18 @@ test('multi-profile pairing rejects mixed device codes before exchange', async (
   assert.equal(exchangeCalled, false);
 });
 
-test('sortPairingExchangeUrls tries Tailscale before LAN for QR exchange', () => {
+test('sortPairingExchangeUrls ranks wss:// ahead of ws:// and prefers Tailscale within each transport', () => {
   assert.deepEqual(
     sortPairingExchangeUrls([
       'ws://192.168.0.18:7777/ws',
       'ws://macwork.tail73dab7.ts.net:7777/ws',
       'wss://farmslot.siteed.net/ws',
+      'wss://macwork.tail73dab7.ts.net:7843/ws',
     ]),
     [
-      'ws://macwork.tail73dab7.ts.net:7777/ws',
+      'wss://macwork.tail73dab7.ts.net:7843/ws',
       'wss://farmslot.siteed.net/ws',
+      'ws://macwork.tail73dab7.ts.net:7777/ws',
       'ws://192.168.0.18:7777/ws',
     ],
   );

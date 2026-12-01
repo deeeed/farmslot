@@ -8,7 +8,13 @@ import test from 'node:test';
 
 import { DEFAULT_GATEWAY_TLS_PORT } from '@farmslot/protocol';
 
-import { loadGatewayTlsMaterial, parseGatewayTlsConfig } from './gateway-tls.js';
+import {
+  certSanCoversHost,
+  extractCertSanEntries,
+  loadGatewayTlsMaterial,
+  parseGatewayTlsConfig,
+  parseSubjectAltName,
+} from './gateway-tls.js';
 
 const opensslAvailable = spawnSync('openssl', ['version'], { stdio: 'ignore' }).status === 0;
 
@@ -105,6 +111,64 @@ test(
       });
       assert.ok((server.address() as { port: number }).port > 0);
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test('parseSubjectAltName and certSanCoversHost match exact DNS, single-label wildcards, and IPs', () => {
+  const san = parseSubjectAltName(
+    'DNS:localhost, DNS:*.tail73dab7.ts.net, IP Address:127.0.0.1, IP Address:192.168.1.12',
+  );
+  assert.equal(certSanCoversHost(san, 'localhost'), true);
+  assert.equal(certSanCoversHost(san, 'macpro.tail73dab7.ts.net'), true);
+  assert.equal(certSanCoversHost(san, 'deep.sub.tail73dab7.ts.net'), false);
+  assert.equal(certSanCoversHost(san, '192.168.1.12'), true);
+  assert.equal(certSanCoversHost(san, '100.101.102.103'), false);
+  assert.equal(certSanCoversHost(san, 'other.example.com'), false);
+  assert.deepEqual(extractCertSanEntries('not a pem'), { dnsNames: [], ipAddresses: [] });
+});
+
+test(
+  'extractCertSanEntries parses DNS and IP SANs from a real X.509 certificate',
+  { skip: !opensslAvailable },
+  () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'fs-tls-san-'));
+    try {
+      const certPath = path.join(dir, 'cert.pem');
+      const keyPath = path.join(dir, 'key.pem');
+      const gen = spawnSync(
+        'openssl',
+        [
+          'req',
+          '-x509',
+          '-newkey',
+          'rsa:2048',
+          '-nodes',
+          '-keyout',
+          keyPath,
+          '-out',
+          certPath,
+          '-days',
+          '1',
+          '-subj',
+          '/CN=macpro.local',
+          '-addext',
+          'subjectAltName=DNS:localhost,DNS:macpro.local,IP:127.0.0.1,IP:192.168.1.12',
+        ],
+        { stdio: 'ignore' },
+      );
+      assert.equal(gen.status, 0);
+      const material = loadGatewayTlsMaterial({
+        FARMSLOT_GATEWAY_TLS_CERT: certPath,
+        FARMSLOT_GATEWAY_TLS_KEY: keyPath,
+      });
+      assert.ok(material);
+      const san = extractCertSanEntries(material.cert);
+      assert.equal(certSanCoversHost(san, '192.168.1.12'), true);
+      assert.equal(certSanCoversHost(san, 'macpro.local'), true);
+      assert.equal(certSanCoversHost(san, 'macpro.tail73dab7.ts.net'), false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -170,6 +170,9 @@ export function buildGatewayPairingLink(
   return `${scheme}://pair?payload=${encoded}`;
 }
 
+/** Maximum profiles Companion accepts in a single gateway pairing QR invitation. */
+export const MAX_PAIRING_PROFILES = 16;
+
 export interface PairingCandidatesParams {
   port?: number;
 }
@@ -177,7 +180,13 @@ export interface PairingCandidatesParams {
 export interface PairingCandidate {
   gatewayUrl: string;
   profileName: string;
-  kind: 'lan' | 'tailnet';
+  kind: 'lan' | 'tailnet' | 'public';
+  /** True when routed through a reverse proxy (e.g. Tailscale Serve or FARMSLOT_PUBLIC_URL) so a loopback gateway remains reachable. */
+  viaProxy?: boolean;
+  /** True when connecting directly to the gateway's own TLS listener (requires non-loopback bind). */
+  directTls?: boolean;
+  /** False when a reverse proxy mounts only `/ws` to Farmslot and `/` serves another app. */
+  servesUi?: boolean;
 }
 
 export interface PairingCandidatesResult {

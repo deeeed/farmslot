@@ -1,0 +1,1 @@
+- Asynchronously discover Tailscale Serve HTTPS routes (strictly matching upstream scheme and most-specific `/ws` handler against the bound listener port, with macOS app-bundle binary fallback and `servesUi` detection), `FARMSLOT_PUBLIC_URL`, and bound direct TLS listeners filtered by bound interface and certificate SANs while preserving forwarded plaintext port hints.

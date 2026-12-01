@@ -5,7 +5,8 @@ export function sortPairingExchangeUrls(urls: string[]): string[] {
 }
 
 function pairingExchangeUrlRank(url: string): number {
-  if (isTailnetGatewayUrl(url)) return 0;
-  if (url.startsWith('wss://')) return 1;
-  return 2;
+  const isSecure = url.startsWith('wss://');
+  const isTailnet = isTailnetGatewayUrl(url);
+  if (isSecure) return isTailnet ? 0 : 1;
+  return isTailnet ? 2 : 3;
 }
