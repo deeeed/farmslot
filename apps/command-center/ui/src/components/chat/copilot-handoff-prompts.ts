@@ -70,6 +70,8 @@ export interface CopilotPanelHost {
 const SECRET_KEY_NAMES =
   'api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|private[_-]?key|session[_-]?id|token|secret|password|passwd|authorization|credential|cookie';
 
+const SECRET_KEY_PATTERN = `(?:[A-Za-z0-9_.-]*[-_.])?(?:${SECRET_KEY_NAMES})\\b`;
+
 const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> = [
   {
     pattern: /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
@@ -94,7 +96,7 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
   {
     // Quoted keys (JSON/object literals): redact quoted strings or JSON primitive values.
     pattern: new RegExp(
-      `(["']\\b(?:${SECRET_KEY_NAMES})\\b["']\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|[^\\s"',}\\]]+)`,
+      `(["']\\b${SECRET_KEY_PATTERN}["']\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|[^\\s"',}\\]]+)`,
       'gi',
     ),
     replacement: '$1[REDACTED]',
@@ -103,7 +105,7 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
     // Unquoted keys (plain key=value / key: value): redact quoted strings or full non-whitespace
     // values while stopping only before delimiters that introduce another recognized credential key.
     pattern: new RegExp(
-      `(\\b(?:${SECRET_KEY_NAMES})\\b\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?:(?![,;&]\\s*["']?\\b(?:${SECRET_KEY_NAMES})\\b["']?\\s*[:=])[^\\s"'])+)`,
+      `(\\b${SECRET_KEY_PATTERN}\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?:(?![,;&]\\s*["']?\\b${SECRET_KEY_PATTERN}["']?\\s*[:=])[^\\s"'])+)`,
       'gi',
     ),
     replacement: '$1[REDACTED]',

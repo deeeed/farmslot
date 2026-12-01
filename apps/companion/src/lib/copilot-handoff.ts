@@ -79,7 +79,7 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
   {
     // Quoted keys (JSON/object literals): redact quoted strings or JSON primitive values.
     pattern: new RegExp(
-      `(["']\\b(?:${SECRET_KEY_NAMES})\\b["']\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|[^\\s"',}\\]]+)`,
+      `(["']\\b(?:[A-Za-z0-9_.-]*[-_.])?(?:${SECRET_KEY_NAMES})\\b["']\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|[^\\s"',}\\]]+)`,
       'gi',
     ),
     replacement: '$1[REDACTED]',
@@ -88,7 +88,7 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
     // Unquoted keys (plain key=value / key: value): redact quoted strings or full non-whitespace
     // values while stopping only before delimiters that introduce another recognized credential key.
     pattern: new RegExp(
-      `(\\b(?:${SECRET_KEY_NAMES})\\b\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?:(?![,;&]\\s*["']?\\b(?:${SECRET_KEY_NAMES})\\b["']?\\s*[:=])[^\\s"'])+)`,
+      `(\\b(?:[A-Za-z0-9_.-]*[-_.])?(?:${SECRET_KEY_NAMES})\\b\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?:(?![,;&]\\s*["']?\\b(?:[A-Za-z0-9_.-]*[-_.])?(?:${SECRET_KEY_NAMES})\\b["']?\\s*[:=])[^\\s"'])+)`,
       'gi',
     ),
     replacement: '$1[REDACTED]',

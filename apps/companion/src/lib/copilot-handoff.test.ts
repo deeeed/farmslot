@@ -117,15 +117,22 @@ test('sanitizeCompanionDraftText redacts quoted JSON credentials, adjacent assig
     "password=abc;token='adjacent-secret-2'",
     'token=adjA&secret=adjB',
     'password=abc&api_key="adjacent-secret-3"',
+    'password=abc,db-password="adjacent-secret-4"',
+    "password=abc;service_api_key='adjacent-secret-5'",
+    '{"db-password": "raw-db-secret", "author": "bob"}',
     'Bearer abcdef12345678',
   ].join(' ');
   const sanitized = sanitizeCompanionDraftText(raw);
   assert.doesNotMatch(sanitized, /raw-secret/);
+  assert.doesNotMatch(sanitized, /raw-db-secret/);
   assert.doesNotMatch(sanitized, /p4ss/);
   assert.doesNotMatch(sanitized, /abc,def|def\]123|123/);
   assert.doesNotMatch(sanitized, /alpha|backup|bravo/);
   assert.doesNotMatch(sanitized, /part1|part2|part3/);
-  assert.doesNotMatch(sanitized, /adjacent-secret-1|adjacent-secret-2|adjacent-secret-3/);
+  assert.doesNotMatch(
+    sanitized,
+    /adjacent-secret-1|adjacent-secret-2|adjacent-secret-3|adjacent-secret-4|adjacent-secret-5/,
+  );
   assert.doesNotMatch(sanitized, /adjA|adjB/);
   assert.doesNotMatch(sanitized, /abcdef12345678/);
   assert.match(sanitized, /"author": "alice"/);

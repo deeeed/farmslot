@@ -103,6 +103,9 @@ test('sanitizeCopilotPromptText redacts tokens, quoted JSON credentials, adjacen
     "password=abc;token='adjacent-secret-2'",
     'token=adjA&secret=adjB',
     'password=abc&api_key="adjacent-secret-3"',
+    'password=abc,db-password="adjacent-secret-4"',
+    "password=abc;service_api_key='adjacent-secret-5'",
+    '{"db-password": "raw-db-secret", "author": "bob"}',
     'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789',
   ].join('\n');
 
@@ -113,11 +116,15 @@ test('sanitizeCopilotPromptText redacts tokens, quoted JSON credentials, adjacen
   assert.doesNotMatch(sanitized, /my_secret_key_value/);
   assert.doesNotMatch(sanitized, /another-secret/);
   assert.doesNotMatch(sanitized, /raw-secret/);
+  assert.doesNotMatch(sanitized, /raw-db-secret/);
   assert.doesNotMatch(sanitized, /p4ss/);
   assert.doesNotMatch(sanitized, /abc,def|def\]123|123/);
   assert.doesNotMatch(sanitized, /alpha|backup|bravo/);
   assert.doesNotMatch(sanitized, /part1|part2|part3/);
-  assert.doesNotMatch(sanitized, /adjacent-secret-1|adjacent-secret-2|adjacent-secret-3/);
+  assert.doesNotMatch(
+    sanitized,
+    /adjacent-secret-1|adjacent-secret-2|adjacent-secret-3|adjacent-secret-4|adjacent-secret-5/,
+  );
   assert.doesNotMatch(sanitized, /adjA|adjB/);
   assert.doesNotMatch(sanitized, /eyJhbGciOiJIUzI1NiJ9/);
   assert.match(sanitized, /"author": "alice"/);
