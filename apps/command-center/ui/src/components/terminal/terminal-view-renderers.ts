@@ -343,6 +343,7 @@ export function renderTerminalChrome(ctx: TerminalChromeContext) {
             ${!ctx.slotId
               ? html`<a
                   class="slot-link"
+                  data-testid="open-in-sessions"
                   href=${`#terminal?run=${encodeURIComponent(ctx.runId)}`}
                   @click=${(event: Event) => event.stopPropagation()}
                   title="Open in Sessions"

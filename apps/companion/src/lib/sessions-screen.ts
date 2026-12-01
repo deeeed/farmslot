@@ -1,6 +1,7 @@
 import type {
   CopilotRuntimeSession,
   NativeSessionInfo,
+  SlotStatus,
   TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
 
@@ -31,14 +32,24 @@ export type SessionListItem =
   | { type: 'watch-entry'; entry: TmuxWorkerWatchEntry }
   | TmuxWorkerListItem;
 
+export function shouldObserveNativeSessions(
+  focused: boolean,
+  transportFilter: SessionTransportFilter,
+): boolean {
+  return focused && transportFilter !== 'tmux';
+}
+
 export function isCopilotSessionActive(
-  runtime: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null | undefined,
+  runtime: Pick<CopilotRuntimeSession, 'status'> | null | undefined,
 ): boolean {
   if (!runtime) return false;
-  return (
-    ['starting', 'running', 'reconnecting'].includes(runtime.status) ||
-    Boolean(runtime.nativeSession)
-  );
+  return ['starting', 'running', 'reconnecting'].includes(runtime.status);
+}
+
+export function resolveLocalGatewayMachine(
+  slots: readonly Pick<SlotStatus, 'machine' | 'health'>[] | undefined,
+): string | undefined {
+  return slots?.find((slot) => slot.health.ssh === 'LOCAL')?.machine;
 }
 
 export function buildCopilotCardModel(
@@ -75,6 +86,7 @@ export function filterStandaloneNativeSessions(
   sessions: readonly NativeSessionInfo[],
   filters: GlobalFilters,
   copilot?: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null,
+  localGatewayMachine?: string,
 ): NativeSessionInfo[] {
   const normalized = normalizeFilters(filters);
   const copilotTarget = isCopilotSessionActive(copilot) ? copilot?.nativeSession : undefined;
@@ -89,11 +101,12 @@ export function filterStandaloneNativeSessions(
       ) {
         return false;
       }
-      if (
-        normalized.machines.length > 0 &&
-        !normalized.machines.includes(session.executionNodeId)
-      ) {
-        return false;
+      if (normalized.machines.length > 0) {
+        const matchesNode = normalized.machines.includes(session.executionNodeId);
+        const matchesLocalGateway =
+          session.executionNodeId === 'local' &&
+          Boolean(localGatewayMachine && normalized.machines.includes(localGatewayMachine));
+        if (!matchesNode && !matchesLocalGateway) return false;
       }
       return true;
     })

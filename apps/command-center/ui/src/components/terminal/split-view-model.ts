@@ -254,19 +254,23 @@ export function isSessionTransportFilter(value: string | null): value is Session
 }
 
 export function isCopilotSessionActive(
-  session: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null | undefined,
+  session: Pick<CopilotRuntimeSession, 'status'> | null | undefined,
 ): boolean {
   if (!session) return false;
-  return (
-    ['starting', 'running', 'reconnecting'].includes(session.status) ||
-    Boolean(session.nativeSession)
-  );
+  return ['starting', 'running', 'reconnecting'].includes(session.status);
+}
+
+export function resolveLocalGatewayMachine(
+  slots: readonly Pick<SlotStatus, 'machine' | 'health'>[] | undefined,
+): string | undefined {
+  return slots?.find((slot) => slot.health.ssh === 'LOCAL')?.machine;
 }
 
 export function filterStandaloneNativeSessions(
   sessions: readonly NativeSessionInfo[],
   filters: GlobalFilters,
   copilot?: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null,
+  localGatewayMachine?: string,
 ): NativeSessionInfo[] {
   const copilotTarget = isCopilotSessionActive(copilot) ? copilot?.nativeSession : undefined;
   const copilotNode = copilotTarget?.executionNodeId ?? 'local';
@@ -280,8 +284,12 @@ export function filterStandaloneNativeSessions(
       ) {
         return false;
       }
-      if (filters.machines.length > 0 && !filters.machines.includes(session.executionNodeId)) {
-        return false;
+      if (filters.machines.length > 0) {
+        const matchesNode = filters.machines.includes(session.executionNodeId);
+        const matchesLocalGateway =
+          session.executionNodeId === 'local' &&
+          Boolean(localGatewayMachine && filters.machines.includes(localGatewayMachine));
+        if (!matchesNode && !matchesLocalGateway) return false;
       }
       return true;
     })

@@ -4,6 +4,7 @@ import test from 'node:test';
 import type {
   CopilotRuntimeSession,
   NativeSessionInfo,
+  SlotStatus,
   TmuxWorkerNodeResult,
   TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
@@ -12,11 +13,14 @@ import {
   buildCopilotCardModel,
   buildSessionListItems,
   filterStandaloneNativeSessions,
+  isCopilotSessionActive,
   nativeSessionRouteParams,
   nativeSessionStateTone,
   nativeSessionTitle,
+  resolveLocalGatewayMachine,
   sessionsEmptyText,
   sessionTransportCounts,
+  shouldObserveNativeSessions,
 } from './sessions-screen';
 import { buildTmuxWorkerRows } from './tmux-workers';
 
@@ -60,32 +64,57 @@ test('buildCopilotCardModel formats pinned Co-Pilot status, runner/model, and ro
   assert.equal(running.active, true);
   assert.equal(running.pathname, '/(tabs)/copilot');
 
-  const stopped = buildCopilotCardModel(
-    makeCopilotRuntime({ status: 'stopped', nativeSession: undefined, effort: undefined }),
+  const stoppedWithRetainedNative = buildCopilotCardModel(
+    makeCopilotRuntime({ status: 'stopped', effort: undefined }),
     true,
     false,
   );
-  assert.equal(stopped.statusLabel, 'stopped');
-  assert.equal(stopped.statusTone, 'muted');
-  assert.equal(stopped.modelLine, 'claude · opus');
-  assert.equal(stopped.active, false);
+  assert.equal(stoppedWithRetainedNative.statusLabel, 'stopped');
+  assert.equal(stoppedWithRetainedNative.statusTone, 'muted');
+  assert.equal(stoppedWithRetainedNative.modelLine, 'claude · opus');
+  assert.equal(stoppedWithRetainedNative.active, false);
+  assert.equal(isCopilotSessionActive(makeCopilotRuntime({ status: 'stopped' })), false);
+  assert.deepEqual(
+    sessionTransportCounts({
+      copilotActive: stoppedWithRetainedNative.active,
+      nativeCount: 1,
+      tmuxCount: 2,
+    }),
+    { all: 3, native: 1, tmux: 2 },
+  );
 
   const offline = buildCopilotCardModel(null, false, false);
   assert.equal(offline.statusLabel, 'offline');
   assert.equal(offline.statusLine, '');
   assert.equal(offline.modelLine, '');
+
+  assert.equal(shouldObserveNativeSessions(true, 'all'), true);
+  assert.equal(shouldObserveNativeSessions(true, 'native'), true);
+  assert.equal(shouldObserveNativeSessions(true, 'tmux'), false);
+  assert.equal(shouldObserveNativeSessions(false, 'all'), false);
 });
 
-test('filterStandaloneNativeSessions excludes workers and pinned Co-Pilot and applies machine filters', () => {
+test('filterStandaloneNativeSessions excludes workers and pinned Co-Pilot and applies machine filters including gateway-local', () => {
   const runtime = makeCopilotRuntime();
+  const localGatewayMachine = resolveLocalGatewayMachine([
+    { machine: 'mini', health: { ssh: 'OK' } } as Pick<SlotStatus, 'machine' | 'health'>,
+    { machine: 'macwork', health: { ssh: 'LOCAL' } } as Pick<SlotStatus, 'machine' | 'health'>,
+  ]);
+  assert.equal(localGatewayMachine, 'macwork');
+
   const sessions = [
     makeNativeSession('s1', { executionNodeId: 'mini', runner: 'codex', model: 'gpt-5' }),
     makeNativeSession('copilot-native', { executionNodeId: 'local' }),
     makeNativeSession('worker-managed', { workerManaged: true }),
-    makeNativeSession('s2', { executionNodeId: 'macwork', observedModel: 'claude-opus-4' }),
+    makeNativeSession('s2', { executionNodeId: 'local', observedModel: 'claude-opus-4' }),
   ];
 
-  const all = filterStandaloneNativeSessions(sessions, { projects: [], machines: [] }, runtime);
+  const all = filterStandaloneNativeSessions(
+    sessions,
+    { projects: [], machines: [] },
+    runtime,
+    localGatewayMachine,
+  );
   assert.deepEqual(
     all.map((session) => session.id),
     ['s2', 's1'],
@@ -99,14 +128,26 @@ test('filterStandaloneNativeSessions excludes workers and pinned Co-Pilot and ap
   assert.equal(nativeSessionStateTone('waiting'), 'warn');
   assert.equal(nativeSessionStateTone('closed'), 'muted');
 
-  const filtered = filterStandaloneNativeSessions(
+  const filteredMini = filterStandaloneNativeSessions(
     sessions,
     { projects: [], machines: ['mini'] },
     runtime,
+    localGatewayMachine,
   );
   assert.deepEqual(
-    filtered.map((session) => session.id),
+    filteredMini.map((session) => session.id),
     ['s1'],
+  );
+
+  const filteredGatewayHost = filterStandaloneNativeSessions(
+    sessions,
+    { projects: [], machines: ['macwork'] },
+    runtime,
+    localGatewayMachine,
+  );
+  assert.deepEqual(
+    filteredGatewayHost.map((session) => session.id),
+    ['s2'],
   );
 });
 

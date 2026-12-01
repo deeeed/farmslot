@@ -30,6 +30,7 @@ import {
   parseWorkerRefs,
   parseWorkerRouteParam,
   reconcileTerminalWatchlist,
+  resolveLocalGatewayMachine,
   selectActiveRunSlotIds,
   selectPinnedSlotIds,
   selectWatchlistTerminalRefs,
@@ -537,13 +538,26 @@ test('unified Sessions helpers filter standalone native sessions, deduplicate ac
     status: 'running',
     nativeSession: { sessionId: 'copilot-sess', executionNodeId: 'local' },
   } as Pick<CopilotRuntimeSession, 'status' | 'nativeSession'>;
-  const copilotStopped = {
+  const copilotStoppedWithRetainedSession = {
     status: 'stopped',
+    nativeSession: { sessionId: 'copilot-sess', executionNodeId: 'local' },
   } as Pick<CopilotRuntimeSession, 'status' | 'nativeSession'>;
 
   assert.equal(isCopilotSessionActive(copilotActive), true);
-  assert.equal(isCopilotSessionActive(copilotStopped), false);
+  assert.equal(isCopilotSessionActive({ status: 'starting' }), true);
+  assert.equal(isCopilotSessionActive({ status: 'reconnecting' }), true);
+  assert.equal(isCopilotSessionActive(copilotStoppedWithRetainedSession), false);
+  assert.equal(isCopilotSessionActive({ status: 'failed' }), false);
   assert.equal(isCopilotSessionActive(null), false);
+
+  const localGatewayMachine = resolveLocalGatewayMachine([
+    makeSlot('mini-1', {
+      machine: 'mini',
+      health: { ssh: 'OK', device: 'sim:OK', devserver: 'OK', cdp: 'OK', fixtures: 'OK' },
+    }),
+    makeSlot('macwork-1', { machine: 'macwork' }),
+  ]);
+  assert.equal(localGatewayMachine, 'macwork');
 
   const makeNative = (id: string, overrides: Partial<NativeSessionInfo> = {}): NativeSessionInfo =>
     ({
@@ -567,6 +581,7 @@ test('unified Sessions helpers filter standalone native sessions, deduplicate ac
     sessions,
     { projects: [], machines: [] },
     copilotActive,
+    localGatewayMachine,
   );
   assert.deepEqual(
     all.map((s) => s.id),
@@ -577,10 +592,33 @@ test('unified Sessions helpers filter standalone native sessions, deduplicate ac
     sessions,
     { projects: [], machines: ['mini'] },
     copilotActive,
+    localGatewayMachine,
   );
   assert.deepEqual(
     miniOnly.map((s) => s.id),
     ['older'],
+  );
+
+  const gatewayHostOnly = filterStandaloneNativeSessions(
+    sessions,
+    { projects: [], machines: ['macwork'] },
+    copilotActive,
+    localGatewayMachine,
+  );
+  assert.deepEqual(
+    gatewayHostOnly.map((s) => s.id),
+    ['newest'],
+  );
+
+  const whenCopilotStopped = filterStandaloneNativeSessions(
+    sessions,
+    { projects: [], machines: ['macwork'] },
+    copilotStoppedWithRetainedSession,
+    localGatewayMachine,
+  );
+  assert.deepEqual(
+    whenCopilotStopped.map((s) => s.id),
+    ['newest', 'copilot-sess'],
   );
 
   assert.equal(nativeSessionTitle(all[0]!), 'claude · claude-sonnet-4');

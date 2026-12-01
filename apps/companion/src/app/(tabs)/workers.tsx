@@ -35,10 +35,12 @@ import {
   nativeSessionRouteParams,
   nativeSessionStateTone,
   nativeSessionTitle,
+  resolveLocalGatewayMachine,
   type SessionListItem,
   sessionsEmptyText,
   sessionTransportCounts,
   type SessionTransportFilter,
+  shouldObserveNativeSessions,
   type WorkerPaneFilter,
 } from '../../lib/sessions-screen';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
@@ -58,6 +60,7 @@ import {
 } from '../../lib/tmux-workers';
 import { useConnectionStore } from '../../store/connection';
 import { useFilterStore } from '../../store/filters';
+import { useFleetStore } from '../../store/fleet';
 
 const TERMINAL_WATCHLIST_STORAGE_KEY = 'farmslot:terminal-watchlist:v1';
 
@@ -107,10 +110,14 @@ function WorkersScreen() {
   const status = useConnectionStore((s) => s.status);
   const principalId = useConnectionStore((s) => s.principalId);
   const filters = useFilterStore((s) => s.filters);
+  const localGatewayMachine = useFleetStore((s) => resolveLocalGatewayMachine(s.fleet?.slots));
+  const [transportFilter, setTransportFilter] = useState<SessionTransportFilter>('all');
+  const [workerFilter, setWorkerFilter] = useState<WorkerPaneFilter>('adhoc');
   const query = useMemo(
     () => resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, {}),
     [],
   );
+  const observeNative = shouldObserveNativeSessions(focused, transportFilter);
   const nativeOwner = useMemo(() => {
     void principalId;
     return getResourceNativeOwnerId();
@@ -127,8 +134,8 @@ function WorkersScreen() {
     [nativeOwner],
   );
   const live = useResourceQuery(focused ? query : undefined);
-  const liveNative = useResourceQuery(focused ? nativeQuery : undefined);
-  const liveCopilot = useCopilotController(focused);
+  const liveNative = useResourceQuery(observeNative ? nativeQuery : undefined);
+  const liveCopilot = useCopilotController(observeNative);
   // Blur drops the subscription, not the rows: the hidden tab keeps its last list, so coming back
   // does not rebuild every row while the reread is in flight. The ref only ever holds a snapshot
   // this render already read, so writing it here is safe.
@@ -136,11 +143,11 @@ function WorkersScreen() {
   if (focused) lastFocused.current = live;
   const observation = focused ? live : lastFocused.current;
   const lastFocusedNative = useRef(liveNative);
-  if (focused) lastFocusedNative.current = liveNative;
-  const nativeObservation = focused ? liveNative : lastFocusedNative.current;
+  if (observeNative) lastFocusedNative.current = liveNative;
+  const nativeObservation = observeNative ? liveNative : lastFocusedNative.current;
   const lastFocusedCopilot = useRef(liveCopilot.viewModel);
-  if (focused) lastFocusedCopilot.current = liveCopilot.viewModel;
-  const copilotVm = focused ? liveCopilot.viewModel : lastFocusedCopilot.current;
+  if (observeNative) lastFocusedCopilot.current = liveCopilot.viewModel;
+  const copilotVm = observeNative ? liveCopilot.viewModel : lastFocusedCopilot.current;
   const nodes = observation.data?.nodes ?? [];
   const [error, setError] = useState<string | null>(null);
   const refreshing = observation.status === 'loading';
@@ -148,8 +155,6 @@ function WorkersScreen() {
   const [watchItems, setWatchItems] = useState<TmuxWorkerWatchItem[]>([]);
   const [watchItemsLoaded, setWatchItemsLoaded] = useState(false);
   const watchItemsRef = useRef<TmuxWorkerWatchItem[]>([]);
-  const [transportFilter, setTransportFilter] = useState<SessionTransportFilter>('all');
-  const [workerFilter, setWorkerFilter] = useState<WorkerPaneFilter>('adhoc');
 
   const saveWatchItems = useCallback((next: TmuxWorkerWatchItem[]) => {
     void AsyncStorage.setItem(TERMINAL_WATCHLIST_STORAGE_KEY, JSON.stringify(next)).catch((err) => {
@@ -258,8 +263,9 @@ function WorkersScreen() {
         nativeObservation.data?.sessions ?? [],
         filters,
         copilotVm.runtime,
+        localGatewayMachine,
       ),
-    [copilotVm.runtime, filters, nativeObservation.data?.sessions],
+    [copilotVm.runtime, filters, localGatewayMachine, nativeObservation.data?.sessions],
   );
   const transportCounts = useMemo(
     () =>
@@ -704,9 +710,13 @@ function WorkersScreen() {
               ]}
             >
               {transport === 'all'
-                ? `All ${transportCounts.all}`
+                ? transportFilter !== 'tmux'
+                  ? `All ${transportCounts.all}`
+                  : 'All'
                 : transport === 'native'
-                  ? `Native ${transportCounts.native}`
+                  ? transportFilter !== 'tmux'
+                    ? `Native ${transportCounts.native}`
+                    : 'Native'
                   : `Tmux ${transportCounts.tmux}`}
             </Text>
           </Pressable>

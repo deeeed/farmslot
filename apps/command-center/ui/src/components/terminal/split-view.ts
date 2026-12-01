@@ -66,6 +66,7 @@ import {
   parseWorkerRefs,
   parseWorkerRouteParam,
   reconcileTerminalWatchlist,
+  resolveLocalGatewayMachine,
   RUN_PANES_KEY,
   selectActiveRunSlotIds,
   selectPinnedSlotIds,
@@ -113,6 +114,7 @@ export class TerminalSplitView extends LitElement {
   @state() private _transportFilter: SessionTransportFilter = 'all';
   @state() private _nativeSessions: NativeSessionInfo[] = [];
   @state() private _copilotSession: CopilotRuntimeSession | null = null;
+  @state() private _localGatewayMachine?: string;
 
   private _unsubState?: () => void;
   private _unsubResourceCache?: () => void;
@@ -587,15 +589,16 @@ export class TerminalSplitView extends LitElement {
     this.workerQuery.setQuery(
       resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, { includeDisconnected: true }),
     );
-    this.copilotQuery.setQuery(resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}));
-    this._bindNativeSessionsQuery();
-    this._unsubResourceCache = subscribeResourceCache(() => this._bindNativeSessionsQuery());
+    this._syncNativeAndCopilotQueries();
+    this._unsubResourceCache = subscribeResourceCache(() => this._syncNativeAndCopilotQueries());
     const initial = getState();
     this._globalFilters = initial.globalFilters;
+    this._localGatewayMachine = resolveLocalGatewayMachine(initial.fleet?.slots);
     this._syncRuns(initial);
     this._hydrating = isHydrating(initial, 'fleet');
     this._unsubState = subscribe((s: AppState) => {
       this._globalFilters = s.globalFilters;
+      this._localGatewayMachine = resolveLocalGatewayMachine(s.fleet?.slots);
       this._syncRuns(s);
       this._hydrating = isHydrating(s, 'fleet');
       this._availableSlots = this._applyFilters(s.fleet?.slots ?? []).map((slot) => slot.slot);
@@ -612,7 +615,13 @@ export class TerminalSplitView extends LitElement {
     this._unsubResourceCache?.();
   }
 
-  private _bindNativeSessionsQuery() {
+  private _syncNativeAndCopilotQueries() {
+    if (this._transportFilter === 'tmux') {
+      this.copilotQuery.setQuery(undefined);
+      this.nativeSessionsQuery.setQuery(undefined);
+      return;
+    }
+    this.copilotQuery.setQuery(resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}));
     const owner = getResourceNativeOwnerId();
     this.nativeSessionsQuery.setQuery(
       owner
@@ -1004,6 +1013,7 @@ export class TerminalSplitView extends LitElement {
   private _setTransportFilter(filter: SessionTransportFilter) {
     this._transportFilter = filter;
     localStorage.setItem(SESSION_TRANSPORT_FILTER_KEY, filter);
+    this._syncNativeAndCopilotQueries();
   }
 
   private _openWorker(ref: TmuxWorkerRef) {
@@ -1093,6 +1103,7 @@ export class TerminalSplitView extends LitElement {
       this._nativeSessions,
       this._globalFilters,
       this._copilotSession,
+      this._localGatewayMachine,
     );
     const matchingNative = standaloneNative.filter((session) =>
       this._matchesSearch(nativeSessionSearchText(session)),
@@ -1153,9 +1164,13 @@ export class TerminalSplitView extends LitElement {
                 @click=${() => this._setTransportFilter(transport)}
               >
                 ${transport === 'all'
-                  ? `All ${nativeCount + tmuxCount}`
+                  ? showNative
+                    ? `All ${nativeCount + tmuxCount}`
+                    : 'All'
                   : transport === 'native'
-                    ? `Native ${nativeCount}`
+                    ? showNative
+                      ? `Native ${nativeCount}`
+                      : 'Native'
                     : `Tmux ${tmuxCount}`}
               </button>
             `,
