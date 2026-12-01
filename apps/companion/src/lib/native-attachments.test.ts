@@ -150,21 +150,26 @@ describe('Companion native-attachments', () => {
     const calls: NativeSessionAttachmentUploadParams[] = [];
     const progress: number[] = [];
     const ref = await uploadCompanionAttachment(
-      async <T>(method: string, params?: Record<string, unknown>): Promise<T> => {
-        assert.equal(method, Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD);
-        const p = params as unknown as NativeSessionAttachmentUploadParams;
-        calls.push(p);
-        const res: NativeSessionAttachmentUploadResult = {
-          attachmentId: p.attachmentId,
-          complete: p.chunkIndex === p.chunkCount - 1,
-          receivedBytes: Math.min(p.byteLength, (p.chunkIndex + 1) * NATIVE_ATTACHMENT_CHUNK_BYTES),
-          byteLength: p.byteLength,
-          filename: p.filename,
-          mimeType: 'audio/wav',
-          kind: 'audio',
-          ...(p.chunkIndex === p.chunkCount - 1 ? { sha256: 'deadbeef' } : {}),
-        };
-        return res as T;
+      {
+        request: async <T>(method: string, params?: Record<string, unknown>): Promise<T> => {
+          assert.equal(method, Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD);
+          const p = params as unknown as NativeSessionAttachmentUploadParams;
+          calls.push(p);
+          const res: NativeSessionAttachmentUploadResult = {
+            attachmentId: p.attachmentId,
+            complete: p.chunkIndex === p.chunkCount - 1,
+            receivedBytes: Math.min(
+              p.byteLength,
+              (p.chunkIndex + 1) * NATIVE_ATTACHMENT_CHUNK_BYTES,
+            ),
+            byteLength: p.byteLength,
+            filename: p.filename,
+            mimeType: 'audio/wav',
+            kind: 'audio',
+            ...(p.chunkIndex === p.chunkCount - 1 ? { sha256: 'deadbeef' } : {}),
+          };
+          return res as T;
+        },
       },
       { sessionId: 'sess-mobile', executionNodeId: 'local' },
       created.attachment,

@@ -591,16 +591,11 @@ export function useNativeConversationController(params: NativeConversationParams
       const keyAtStart = currentStorageKey.current;
       updateAttachment(attachmentId, { status: 'uploading', progress: 0, error: undefined });
       try {
-        const ref = await uploadCompanionAttachment(
-          (method, payload, timeoutMs) => client.request(method, payload, timeoutMs),
-          target,
-          current,
-          (progress) => {
-            if (currentStorageKey.current === keyAtStart) {
-              updateAttachment(attachmentId, { progress });
-            }
-          },
-        );
+        const ref = await uploadCompanionAttachment(client, target, current, (progress) => {
+          if (currentStorageKey.current === keyAtStart) {
+            updateAttachment(attachmentId, { progress });
+          }
+        });
         if (currentStorageKey.current === keyAtStart) {
           // Drop raw base64 bytes from React state once staged on the execution node.
           updateAttachment(attachmentId, { status: 'uploaded', progress: 1, ref, base64: '' });

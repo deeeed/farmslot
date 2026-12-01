@@ -223,14 +223,16 @@ export async function readAndDeleteRecordedAudio(
   }
 }
 
-export type CompanionRpcRequest = <T = unknown>(
-  method: string,
-  params?: Record<string, unknown>,
-  timeoutMs?: number,
-) => Promise<T>;
+export interface CompanionRpcClient {
+  request<T = unknown>(
+    method: string,
+    params?: Record<string, unknown>,
+    timeoutMs?: number,
+  ): Promise<T>;
+}
 
 export async function uploadCompanionAttachment(
-  request: CompanionRpcRequest,
+  client: CompanionRpcClient,
   target: NativeSessionTargetParams,
   draft: CompanionDraftAttachment,
   onProgress?: (progress: number) => void,
@@ -244,7 +246,7 @@ export async function uploadCompanionAttachment(
     const start = chunkIndex * NATIVE_ATTACHMENT_CHUNK_BYTES;
     const end = Math.min(byteLength, start + NATIVE_ATTACHMENT_CHUNK_BYTES);
     const chunkBase64 = bytesToBase64(bytes.subarray(start, end));
-    lastResult = await request<NativeSessionAttachmentUploadResult>(
+    lastResult = await client.request<NativeSessionAttachmentUploadResult>(
       Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD,
       {
         ...target,
