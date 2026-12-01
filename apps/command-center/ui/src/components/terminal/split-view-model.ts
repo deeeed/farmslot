@@ -1,4 +1,6 @@
 import type {
+  CopilotRuntimeSession,
+  NativeSessionInfo,
   RunListRow,
   RunStatus,
   SlotStatus,
@@ -44,12 +46,14 @@ export const WORKER_WATCHLIST_KEY = 'farmslot:terminal-watchlist:v1';
 export const WORKER_PANES_KEY = 'farmslot:split-view:worker-panes';
 export const RUN_PANES_KEY = 'farmslot:split-view:run-panes';
 export const WORKER_FILTER_KEY = 'farmslot:terminal-worker-filter';
+export const SESSION_TRANSPORT_FILTER_KEY = 'farmslot:sessions-transport-filter';
 
 export type TerminalPane =
   | { type: 'worker'; ref: TmuxWorkerRef }
   | { type: 'run'; runId: string }
   | { type: 'slot'; slotId: string; index: number };
 export type WorkerPaneFilter = 'adhoc' | 'all' | 'farmslot';
+export type SessionTransportFilter = 'all' | 'native' | 'tmux';
 
 interface WorkerTerminalInventory {
   ready: boolean;
@@ -243,6 +247,85 @@ export function watchEntryDescription(entry: TmuxWorkerWatchEntry): string {
 
 export function isWorkerPaneFilter(value: string | null): value is WorkerPaneFilter {
   return value === 'adhoc' || value === 'all' || value === 'farmslot';
+}
+
+export function isSessionTransportFilter(value: string | null): value is SessionTransportFilter {
+  return value === 'all' || value === 'native' || value === 'tmux';
+}
+
+export function isCopilotSessionActive(
+  session: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null | undefined,
+): boolean {
+  if (!session) return false;
+  return (
+    ['starting', 'running', 'reconnecting'].includes(session.status) ||
+    Boolean(session.nativeSession)
+  );
+}
+
+export function filterStandaloneNativeSessions(
+  sessions: readonly NativeSessionInfo[],
+  filters: GlobalFilters,
+  copilot?: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null,
+): NativeSessionInfo[] {
+  const copilotTarget = isCopilotSessionActive(copilot) ? copilot?.nativeSession : undefined;
+  const copilotNode = copilotTarget?.executionNodeId ?? 'local';
+  return sessions
+    .filter((session) => {
+      if (session.workerManaged) return false;
+      if (
+        copilotTarget &&
+        session.id === copilotTarget.sessionId &&
+        session.executionNodeId === copilotNode
+      ) {
+        return false;
+      }
+      if (filters.machines.length > 0 && !filters.machines.includes(session.executionNodeId)) {
+        return false;
+      }
+      return true;
+    })
+    .slice()
+    .reverse();
+}
+
+export function nativeSessionHref(
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>,
+): string {
+  return `#native?sessionId=${encodeURIComponent(session.id)}&executionNodeId=${encodeURIComponent(session.executionNodeId)}`;
+}
+
+export function nativeSessionTitle(
+  session: Pick<NativeSessionInfo, 'runner' | 'model' | 'observedModel'>,
+): string {
+  const model = session.observedModel || session.model;
+  return model ? `${session.runner} · ${model}` : session.runner;
+}
+
+export function nativeSessionSearchText(
+  session: Pick<
+    NativeSessionInfo,
+    'id' | 'runner' | 'model' | 'observedModel' | 'executionNodeId' | 'cwd' | 'state'
+  >,
+): string {
+  return [
+    'native',
+    session.runner,
+    session.observedModel,
+    session.model,
+    session.executionNodeId,
+    session.state,
+    session.cwd,
+    session.id,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(' ');
+}
+
+export function sessionsEmptyMessage(transport: SessionTransportFilter): string {
+  if (transport === 'native') return 'No native sessions match these filters.';
+  if (transport === 'tmux') return 'No tmux sessions match these filters.';
+  return 'No native or tmux sessions match these filters.';
 }
 
 export function isFarmslotWorker(worker: TmuxWorkerSummary): boolean {

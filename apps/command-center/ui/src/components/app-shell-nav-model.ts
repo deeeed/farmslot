@@ -21,6 +21,86 @@ export {
 
 import { activeRunsForGlobalFilters } from './runs/run-list-model.js';
 
+export type ShellRoute =
+  | 'onboarding'
+  | 'native'
+  | 'copilot'
+  | 'fleet'
+  | 'terminal'
+  | 'devices'
+  | 'dispatch'
+  | 'roadmap'
+  | 'backlog'
+  | 'work-graphs'
+  | 'prs'
+  | 'decisions'
+  | 'runs'
+  | 'run'
+  | 'family'
+  | 'run-compare'
+  | 'evals'
+  | 'finetune'
+  | 'intelligence'
+  | 'analytics'
+  | 'config'
+  | 'doctor'
+  | 'slot'
+  | 'dev';
+
+export interface ShellNavItem {
+  route: ShellRoute;
+  icon: string;
+  label: string;
+  shortcut?: string;
+  maturity?: 'alpha';
+}
+
+export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
+  { route: 'onboarding', icon: '*', label: 'Setup' },
+  { route: 'copilot', icon: '✦', label: 'Co-Pilot', shortcut: '⌘K' },
+  { route: 'fleet', icon: '#', label: 'Fleet' },
+  { route: 'terminal', icon: '>', label: 'Sessions' },
+  { route: 'devices', icon: '=', label: 'Devices' },
+  { route: 'dispatch', icon: '!', label: 'Dispatch' },
+  { route: 'roadmap', icon: 'r', label: 'Roadmap', maturity: 'alpha' },
+  { route: 'backlog', icon: '+', label: 'Backlog', maturity: 'alpha' },
+  { route: 'work-graphs', icon: 'g', label: 'Graphs', maturity: 'alpha' },
+  { route: 'prs', icon: '&', label: 'PRs' },
+  { route: 'decisions', icon: '?', label: 'Decisions' },
+  { route: 'runs', icon: '@', label: 'Runs' },
+  { route: 'intelligence', icon: 'i', label: 'Intelligence', maturity: 'alpha' },
+  { route: 'analytics', icon: '^', label: 'Analytics', maturity: 'alpha' },
+  { route: 'evals', icon: '$', label: 'Evals', maturity: 'alpha' },
+  { route: 'finetune', icon: '%', label: 'Finetune', maturity: 'alpha' },
+  { route: 'config', icon: '~', label: 'Config' },
+  { route: 'doctor', icon: '+', label: 'Doctor' },
+];
+
+export function navItemTitle(item: Pick<ShellNavItem, 'label' | 'shortcut'>): string {
+  return item.shortcut ? `${item.label} (${item.shortcut})` : item.label;
+}
+
+/** Alias `#sessions` and `#sessions/<slot>` onto the canonical `'terminal'` route id. */
+export function normalizeShellHashPath(hashPath: string): string {
+  if (hashPath === 'sessions') return 'terminal';
+  if (hashPath.startsWith('sessions/')) return `terminal/${hashPath.slice('sessions/'.length)}`;
+  return hashPath;
+}
+
+export interface GlobalShortcutEvent {
+  key: string;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+}
+
+/** Global Co-Pilot keyboard shortcut (`Cmd/Ctrl+K`). */
+export function isCopilotShortcutKey(event: GlobalShortcutEvent): boolean {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false;
+  return event.key.toLowerCase() === 'k';
+}
+
 export const SIDEBAR_WIDTH_PREF_KEY = 'farmslot:sidebar-expanded-width';
 
 /** Routes whose view owns its own scroll regions and needs a height-bounded flex content box. */

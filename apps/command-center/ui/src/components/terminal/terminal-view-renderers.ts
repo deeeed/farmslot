@@ -345,8 +345,8 @@ export function renderTerminalChrome(ctx: TerminalChromeContext) {
                   class="slot-link"
                   href=${`#terminal?run=${encodeURIComponent(ctx.runId)}`}
                   @click=${(event: Event) => event.stopPropagation()}
-                  title="Open in Terminals"
-                  >Terminals</a
+                  title="Open in Sessions"
+                  >Sessions</a
                 >`
               : ''}
           `

@@ -1,0 +1,185 @@
+import type {
+  CopilotRuntimeSession,
+  NativeSessionInfo,
+  TmuxWorkerWatchEntry,
+} from '@farmslot/protocol';
+
+import { copilotStatusLine } from '../features/copilot/copilot-status';
+import { type GlobalFilters, normalizeFilters } from '../store/filters';
+
+import type { TmuxWorkerListItem } from './tmux-workers';
+
+export type SessionTransportFilter = 'all' | 'native' | 'tmux';
+export type WorkerPaneFilter = 'adhoc' | 'all' | 'farmslot';
+export type SessionStatusTone = 'ok' | 'warn' | 'muted';
+
+export interface CopilotCardModel {
+  title: string;
+  statusLine: string;
+  modelLine: string;
+  statusLabel: string;
+  statusTone: SessionStatusTone;
+  active: boolean;
+  pathname: '/(tabs)/copilot';
+}
+
+export type SessionListItem =
+  | { type: 'copilot-pinned'; card: CopilotCardModel }
+  | { type: 'native-header'; count: number }
+  | { type: 'native-session'; session: NativeSessionInfo }
+  | { type: 'watch-header'; count: number }
+  | { type: 'watch-entry'; entry: TmuxWorkerWatchEntry }
+  | TmuxWorkerListItem;
+
+export function isCopilotSessionActive(
+  runtime: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null | undefined,
+): boolean {
+  if (!runtime) return false;
+  return (
+    ['starting', 'running', 'reconnecting'].includes(runtime.status) ||
+    Boolean(runtime.nativeSession)
+  );
+}
+
+export function buildCopilotCardModel(
+  runtime: CopilotRuntimeSession | null,
+  connected: boolean,
+  loading: boolean,
+): CopilotCardModel {
+  const active = isCopilotSessionActive(runtime);
+  const statusLabel =
+    runtime?.status ?? (connected ? (loading ? 'checking' : 'unavailable') : 'offline');
+  const statusTone: SessionStatusTone =
+    runtime?.status === 'running' || runtime?.status === 'starting'
+      ? 'ok'
+      : runtime?.status === 'reconnecting' ||
+          runtime?.status === 'stopping' ||
+          runtime?.status === 'ambiguous'
+        ? 'warn'
+        : 'muted';
+  const modelLine = runtime
+    ? [runtime.runner, runtime.model, runtime.effort].filter(Boolean).join(' · ')
+    : '';
+  return {
+    title: 'Co-Pilot',
+    statusLine: copilotStatusLine(runtime, connected, loading),
+    modelLine,
+    statusLabel,
+    statusTone,
+    active,
+    pathname: '/(tabs)/copilot',
+  };
+}
+
+export function filterStandaloneNativeSessions(
+  sessions: readonly NativeSessionInfo[],
+  filters: GlobalFilters,
+  copilot?: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null,
+): NativeSessionInfo[] {
+  const normalized = normalizeFilters(filters);
+  const copilotTarget = isCopilotSessionActive(copilot) ? copilot?.nativeSession : undefined;
+  const copilotNode = copilotTarget?.executionNodeId ?? 'local';
+  return sessions
+    .filter((session) => {
+      if (session.workerManaged) return false;
+      if (
+        copilotTarget &&
+        session.id === copilotTarget.sessionId &&
+        session.executionNodeId === copilotNode
+      ) {
+        return false;
+      }
+      if (
+        normalized.machines.length > 0 &&
+        !normalized.machines.includes(session.executionNodeId)
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .slice()
+    .reverse();
+}
+
+export function nativeSessionTitle(
+  session: Pick<NativeSessionInfo, 'runner' | 'model' | 'observedModel'>,
+): string {
+  return `${session.runner} · ${session.observedModel ?? session.model ?? 'Default model'}`;
+}
+
+export function nativeSessionStateTone(state: NativeSessionInfo['state']): SessionStatusTone {
+  if (state === 'running' || state === 'idle') return 'ok';
+  if (state === 'waiting' || state === 'starting') return 'warn';
+  return 'muted';
+}
+
+export function nativeSessionRouteParams(
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>,
+): { sessionId: string; executionNodeId: string } {
+  return {
+    sessionId: session.id,
+    executionNodeId: session.executionNodeId,
+  };
+}
+
+export function sessionTransportCounts(params: {
+  copilotActive: boolean;
+  nativeCount: number;
+  tmuxCount: number;
+}): Record<SessionTransportFilter, number> {
+  const native = params.nativeCount + (params.copilotActive ? 1 : 0);
+  return {
+    all: native + params.tmuxCount,
+    native,
+    tmux: params.tmuxCount,
+  };
+}
+
+export function buildSessionListItems(params: {
+  transportFilter: SessionTransportFilter;
+  copilotCard: CopilotCardModel;
+  nativeSessions: readonly NativeSessionInfo[];
+  watchEntries: readonly TmuxWorkerWatchEntry[];
+  workerRows: readonly TmuxWorkerListItem[];
+}): SessionListItem[] {
+  const items: SessionListItem[] = [];
+  if (params.transportFilter !== 'tmux') {
+    items.push({ type: 'copilot-pinned', card: params.copilotCard });
+    if (params.nativeSessions.length > 0 || params.transportFilter === 'native') {
+      items.push({ type: 'native-header', count: params.nativeSessions.length });
+      for (const session of params.nativeSessions) {
+        items.push({ type: 'native-session', session });
+      }
+    }
+  }
+  if (params.transportFilter !== 'native') {
+    if (params.watchEntries.length > 0) {
+      items.push({ type: 'watch-header', count: params.watchEntries.length });
+      for (const entry of params.watchEntries) {
+        items.push({ type: 'watch-entry', entry });
+      }
+    }
+    items.push(...params.workerRows);
+  }
+  return items;
+}
+
+export function sessionsEmptyText(params: {
+  connected: boolean;
+  transportFilter: SessionTransportFilter;
+  workerFilter: WorkerPaneFilter;
+  totalNodeCount: number;
+  filteredNodeCount: number;
+}): string {
+  if (!params.connected) return '';
+  if (params.transportFilter === 'native') {
+    return 'No standalone native sessions reported.';
+  }
+  if (params.totalNodeCount > 0 && params.filteredNodeCount === 0) {
+    return 'No tmux sessions match the current filters.';
+  }
+  if (params.workerFilter === 'adhoc') {
+    return 'No non-Farmslot tmux panes reported by registered nodes.';
+  }
+  return 'No tmux panes reported by registered nodes.';
+}

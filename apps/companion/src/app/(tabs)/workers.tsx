@@ -9,6 +9,8 @@ import {
   flattenTmuxWorkers,
   isTmuxWorkerWatched,
   Methods,
+  type NativeSessionInfo,
+  type NativeSessionListResult,
   reconcileTmuxWorkerWatchlist,
   removeTmuxWorkerWatchItem,
   type TmuxWorkerListResult,
@@ -18,18 +20,31 @@ import {
   type TmuxWorkerWatchItem,
   upsertTmuxWorkerWatchItem,
 } from '@farmslot/protocol';
-import { resourceQuery } from '@farmslot/protocol/client-cache';
+import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { withViewState } from '../../components/view-state';
+import { useCopilotController } from '../../features/copilot/use-copilot-controller';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { useShownMarker } from '../../hooks/useShownMarker';
-import { getResourceCache } from '../../lib/resource-cache';
+import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
+import {
+  buildCopilotCardModel,
+  buildSessionListItems,
+  filterStandaloneNativeSessions,
+  nativeSessionRouteParams,
+  nativeSessionStateTone,
+  nativeSessionTitle,
+  type SessionListItem,
+  sessionsEmptyText,
+  sessionTransportCounts,
+  type SessionTransportFilter,
+  type WorkerPaneFilter,
+} from '../../lib/sessions-screen';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
 import {
   buildTmuxWorkerRows,
   filterTmuxWorkerNodes,
-  type TmuxWorkerListItem,
   tmuxWorkerNodeSummaryLabel,
   tmuxWorkerRefLabel,
   tmuxWorkerRouteParams,
@@ -45,13 +60,6 @@ import { useConnectionStore } from '../../store/connection';
 import { useFilterStore } from '../../store/filters';
 
 const TERMINAL_WATCHLIST_STORAGE_KEY = 'farmslot:terminal-watchlist:v1';
-
-type WorkerPaneFilter = 'adhoc' | 'all' | 'farmslot';
-
-type TerminalListItem =
-  | { type: 'watch-header'; count: number }
-  | { type: 'watch-entry'; entry: TmuxWorkerWatchEntry }
-  | TmuxWorkerListItem;
 
 function parseWatchItems(raw: string | null): TmuxWorkerWatchItem[] {
   if (!raw) return [];
@@ -97,18 +105,42 @@ function WorkersScreen() {
   const router = useRouter();
   const focused = useIsFocused();
   const status = useConnectionStore((s) => s.status);
+  const principalId = useConnectionStore((s) => s.principalId);
   const filters = useFilterStore((s) => s.filters);
   const query = useMemo(
     () => resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, {}),
     [],
   );
+  const nativeOwner = useMemo(() => {
+    void principalId;
+    return getResourceNativeOwnerId();
+  }, [principalId]);
+  const nativeQuery = useMemo(
+    () =>
+      nativeOwner
+        ? nativeObservationQuery<NativeSessionListResult>(
+            Methods.NATIVE_SESSION_LIST,
+            {},
+            nativeOwner,
+          )
+        : undefined,
+    [nativeOwner],
+  );
   const live = useResourceQuery(focused ? query : undefined);
+  const liveNative = useResourceQuery(focused ? nativeQuery : undefined);
+  const liveCopilot = useCopilotController(focused);
   // Blur drops the subscription, not the rows: the hidden tab keeps its last list, so coming back
   // does not rebuild every row while the reread is in flight. The ref only ever holds a snapshot
   // this render already read, so writing it here is safe.
   const lastFocused = useRef(live);
   if (focused) lastFocused.current = live;
   const observation = focused ? live : lastFocused.current;
+  const lastFocusedNative = useRef(liveNative);
+  if (focused) lastFocusedNative.current = liveNative;
+  const nativeObservation = focused ? liveNative : lastFocusedNative.current;
+  const lastFocusedCopilot = useRef(liveCopilot.viewModel);
+  if (focused) lastFocusedCopilot.current = liveCopilot.viewModel;
+  const copilotVm = focused ? liveCopilot.viewModel : lastFocusedCopilot.current;
   const nodes = observation.data?.nodes ?? [];
   const [error, setError] = useState<string | null>(null);
   const refreshing = observation.status === 'loading';
@@ -116,6 +148,7 @@ function WorkersScreen() {
   const [watchItems, setWatchItems] = useState<TmuxWorkerWatchItem[]>([]);
   const [watchItemsLoaded, setWatchItemsLoaded] = useState(false);
   const watchItemsRef = useRef<TmuxWorkerWatchItem[]>([]);
+  const [transportFilter, setTransportFilter] = useState<SessionTransportFilter>('all');
   const [workerFilter, setWorkerFilter] = useState<WorkerPaneFilter>('adhoc');
 
   const saveWatchItems = useCallback((next: TmuxWorkerWatchItem[]) => {
@@ -215,17 +248,60 @@ function WorkersScreen() {
       ),
     [machineFilteredWorkers, watchItems, workerFilter],
   );
+  const copilotCard = useMemo(
+    () => buildCopilotCardModel(copilotVm.runtime, copilotVm.connected, copilotVm.loading),
+    [copilotVm.connected, copilotVm.loading, copilotVm.runtime],
+  );
+  const nativeSessions = useMemo(
+    () =>
+      filterStandaloneNativeSessions(
+        nativeObservation.data?.sessions ?? [],
+        filters,
+        copilotVm.runtime,
+      ),
+    [copilotVm.runtime, filters, nativeObservation.data?.sessions],
+  );
+  const transportCounts = useMemo(
+    () =>
+      sessionTransportCounts({
+        copilotActive: copilotCard.active,
+        nativeCount: nativeSessions.length,
+        tmuxCount: workerFilterCounts.all,
+      }),
+    [copilotCard.active, nativeSessions.length, workerFilterCounts.all],
+  );
+  const workerRows = useMemo(
+    () => buildTmuxWorkerRows(filteredNodes, expandedSessions),
+    [expandedSessions, filteredNodes],
+  );
   const items = useMemo(
-    (): TerminalListItem[] => [
-      ...(watchEntries.length > 0
-        ? [
-            { type: 'watch-header' as const, count: watchEntries.length },
-            ...watchEntries.map((entry) => ({ type: 'watch-entry' as const, entry })),
-          ]
-        : []),
-      ...buildTmuxWorkerRows(filteredNodes, expandedSessions),
-    ],
-    [filteredNodes, expandedSessions, watchEntries],
+    (): SessionListItem[] =>
+      buildSessionListItems({
+        transportFilter,
+        copilotCard,
+        nativeSessions,
+        watchEntries,
+        workerRows,
+      }),
+    [copilotCard, nativeSessions, transportFilter, watchEntries, workerRows],
+  );
+
+  const openCopilot = useCallback(() => {
+    router.push(copilotCard.pathname);
+  }, [copilotCard.pathname, router]);
+
+  const openNativeSessions = useCallback(() => {
+    router.push('/native');
+  }, [router]);
+
+  const openNativeSession = useCallback(
+    (session: NativeSessionInfo) => {
+      router.push({
+        pathname: '/native',
+        params: nativeSessionRouteParams(session),
+      });
+    },
+    [router],
   );
 
   const openWorkerRef = useCallback(
@@ -265,7 +341,129 @@ function WorkersScreen() {
   );
 
   const renderItem = useCallback(
-    ({ item }: { item: TerminalListItem }) => {
+    ({ item }: { item: SessionListItem }) => {
+      if (item.type === 'copilot-pinned') {
+        const { card } = item;
+        return (
+          <Pressable
+            testID="sessions-copilot-card"
+            style={[styles.copilotCard, card.active && styles.copilotCardActive]}
+            onPress={openCopilot}
+          >
+            <View style={styles.workerTopRow}>
+              <Text style={styles.workerTitle} numberOfLines={1}>
+                ✦ {card.title}
+              </Text>
+              <View style={styles.pinnedBadge}>
+                <Text style={styles.pinnedBadgeText}>pinned</Text>
+              </View>
+              <View
+                style={[
+                  styles.statusBadge,
+                  card.statusTone === 'ok'
+                    ? styles.statusBadgeOk
+                    : card.statusTone === 'warn'
+                      ? styles.statusBadgeWarn
+                      : styles.statusBadgeMuted,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    card.statusTone === 'ok'
+                      ? styles.statusTextOk
+                      : card.statusTone === 'warn'
+                        ? styles.statusTextWarn
+                        : styles.statusTextMuted,
+                  ]}
+                >
+                  {card.statusLabel}
+                </Text>
+              </View>
+            </View>
+            {card.modelLine ? (
+              <Text style={styles.workerRef} numberOfLines={1}>
+                {card.modelLine}
+              </Text>
+            ) : null}
+            {card.statusLine ? (
+              <Text style={styles.workerStatus} numberOfLines={1}>
+                {card.statusLine}
+              </Text>
+            ) : null}
+          </Pressable>
+        );
+      }
+      if (item.type === 'native-header') {
+        return (
+          <View style={styles.watchHeader}>
+            <View>
+              <Text style={styles.watchTitle}>Native sessions</Text>
+              <Text style={styles.watchHint}>
+                {item.count === 0
+                  ? 'No active standalone native conversations.'
+                  : 'Tap a conversation to continue.'}
+              </Text>
+            </View>
+            <Pressable
+              testID="sessions-new-native"
+              style={styles.refreshButton}
+              onPress={openNativeSessions}
+            >
+              <Text style={styles.refreshText}>+ New</Text>
+            </Pressable>
+          </View>
+        );
+      }
+      if (item.type === 'native-session') {
+        const { session } = item;
+        const stateTone = nativeSessionStateTone(session.state);
+        return (
+          <Pressable
+            testID={`sessions-native-${session.id}`}
+            style={[styles.workerCard, stateTone === 'ok' && styles.workerCardActive]}
+            onPress={() => openNativeSession(session)}
+          >
+            <View style={styles.workerTopRow}>
+              <Text style={styles.workerTitle} numberOfLines={1}>
+                {nativeSessionTitle(session)}
+              </Text>
+              <View style={styles.nativeBadge}>
+                <Text style={styles.nativeBadgeText}>native</Text>
+              </View>
+              <View
+                style={[
+                  styles.statusBadge,
+                  stateTone === 'ok'
+                    ? styles.statusBadgeOk
+                    : stateTone === 'warn'
+                      ? styles.statusBadgeWarn
+                      : styles.statusBadgeMuted,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    stateTone === 'ok'
+                      ? styles.statusTextOk
+                      : stateTone === 'warn'
+                        ? styles.statusTextWarn
+                        : styles.statusTextMuted,
+                  ]}
+                >
+                  {session.state}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.workerRef} numberOfLines={1}>
+              {session.executionNodeId} · {session.id}
+            </Text>
+            <Text style={styles.workerSubtitle} numberOfLines={2}>
+              {session.cwd}
+            </Text>
+          </Pressable>
+        );
+      }
       if (item.type === 'watch-header') {
         return (
           <View style={styles.watchHeader}>
@@ -449,17 +647,26 @@ function WorkersScreen() {
         </Pressable>
       );
     },
-    [openWorker, openWorkerRef, removeWatchedEntry, toggleSession, toggleWatchedWorker, watchItems],
+    [
+      openCopilot,
+      openNativeSession,
+      openNativeSessions,
+      openWorker,
+      openWorkerRef,
+      removeWatchedEntry,
+      toggleSession,
+      toggleWatchedWorker,
+      watchItems,
+    ],
   );
 
-  const empty =
-    status === 'connected'
-      ? nodes.length > 0 && filteredNodes.length === 0
-        ? 'No tmux terminals match the current filters.'
-        : workerFilter === 'adhoc'
-          ? 'No non-Farmslot tmux panes reported by registered nodes.'
-          : 'No tmux panes reported by registered nodes.'
-      : '';
+  const empty = sessionsEmptyText({
+    connected: status === 'connected',
+    transportFilter,
+    workerFilter,
+    totalNodeCount: nodes.length,
+    filteredNodeCount: filteredNodes.length,
+  });
 
   return (
     <View
@@ -468,7 +675,7 @@ function WorkersScreen() {
       style={[styles.container, { paddingBottom: insets.bottom + spacing.sm }]}
     >
       <View style={styles.summaryRow}>
-        <Text style={styles.summaryTitle}>Terminals</Text>
+        <Text style={styles.summaryTitle}>Sessions</Text>
         {observation.status !== 'ready' && status === 'connected' ? (
           <Pressable
             style={styles.refreshButton}
@@ -480,32 +687,70 @@ function WorkersScreen() {
         ) : null}
       </View>
       <View style={styles.filterRow}>
-        {(['adhoc', 'farmslot', 'all'] as WorkerPaneFilter[]).map((filter) => (
+        {(['all', 'native', 'tmux'] as SessionTransportFilter[]).map((transport) => (
           <Pressable
-            key={filter}
-            style={[styles.filterButton, workerFilter === filter && styles.filterButtonActive]}
-            onPress={() => setWorkerFilter(filter)}
+            key={transport}
+            testID={`sessions-filter-${transport}`}
+            style={[
+              styles.filterButton,
+              transportFilter === transport && styles.filterButtonActive,
+            ]}
+            onPress={() => setTransportFilter(transport)}
           >
             <Text
               style={[
                 styles.filterButtonText,
-                workerFilter === filter && styles.filterButtonTextActive,
+                transportFilter === transport && styles.filterButtonTextActive,
               ]}
             >
-              {filter === 'adhoc'
-                ? `Non-Farmslot ${workerFilterCounts.adhoc}`
-                : filter === 'farmslot'
-                  ? `Farmslot ${workerFilterCounts.farmslot}`
-                  : `All ${workerFilterCounts.all}`}
+              {transport === 'all'
+                ? `All ${transportCounts.all}`
+                : transport === 'native'
+                  ? `Native ${transportCounts.native}`
+                  : `Tmux ${transportCounts.tmux}`}
             </Text>
           </Pressable>
         ))}
       </View>
-      <ResourceReadStatus observation={observation} label="workers" />
+      {transportFilter !== 'native' ? (
+        <View style={styles.filterRow}>
+          {(['adhoc', 'farmslot', 'all'] as WorkerPaneFilter[]).map((filter) => (
+            <Pressable
+              key={filter}
+              style={[styles.filterButton, workerFilter === filter && styles.filterButtonActive]}
+              onPress={() => setWorkerFilter(filter)}
+            >
+              <Text
+                style={[
+                  styles.filterButtonText,
+                  workerFilter === filter && styles.filterButtonTextActive,
+                ]}
+              >
+                {filter === 'adhoc'
+                  ? `Non-Farmslot ${workerFilterCounts.adhoc}`
+                  : filter === 'farmslot'
+                    ? `Farmslot ${workerFilterCounts.farmslot}`
+                    : `All tmux ${workerFilterCounts.all}`}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {transportFilter !== 'native' ? (
+        <ResourceReadStatus observation={observation} label="workers" />
+      ) : null}
+      {transportFilter !== 'tmux' && nativeQuery ? (
+        <ResourceReadStatus observation={nativeObservation} label="native sessions" />
+      ) : null}
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
       <FlashList
         data={items}
         keyExtractor={(item, index) => {
+          if (item.type === 'copilot-pinned') return 'copilot-pinned';
+          if (item.type === 'native-header') return 'native-header';
+          if (item.type === 'native-session') {
+            return `native:${item.session.executionNodeId}:${item.session.id}`;
+          }
           if (item.type === 'watch-header') return 'watch-header';
           if (item.type === 'watch-entry') return `watch:${item.entry.id}`;
           if (item.type === 'header') return `node:${item.node.nodeId}`;
@@ -519,7 +764,7 @@ function WorkersScreen() {
             testID="companion-screen-terminals-end"
             accessible
             collapsable={false}
-            accessibilityLabel="End of Terminals"
+            accessibilityLabel="End of Sessions"
             style={styles.captureEndMarker}
           />
         }
@@ -600,6 +845,46 @@ const styles = StyleSheet.create({
   watchCardStale: {
     borderColor: colors.bgCard,
     opacity: 0.78,
+  },
+  copilotCard: {
+    backgroundColor: colors.bgCard,
+    borderColor: colors.accent + '66',
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    marginBottom: spacing.sm,
+    marginTop: spacing.xs,
+    padding: spacing.md,
+  },
+  copilotCardActive: {
+    borderColor: colors.accent,
+  },
+  pinnedBadge: {
+    backgroundColor: colors.accent + '18',
+    borderColor: colors.accent + '66',
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+  },
+  pinnedBadgeText: {
+    color: colors.accent,
+    fontFamily: fonts.mono,
+    fontSize: 9,
+    textTransform: 'uppercase',
+  },
+  nativeBadge: {
+    backgroundColor: colors.statusOk + '14',
+    borderColor: colors.statusOk + '55',
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+  },
+  nativeBadgeText: {
+    color: colors.statusOk,
+    fontFamily: fonts.mono,
+    fontSize: 9,
+    textTransform: 'uppercase',
   },
   watchButton: {
     alignItems: 'center',

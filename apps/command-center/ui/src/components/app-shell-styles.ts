@@ -180,6 +180,13 @@ export function renderAppShellStyles(
         font-weight: 500;
         overflow: hidden;
       }
+      farm-app .fa-nav-shortcut {
+        margin-left: auto;
+        font-size: 10px;
+        font-weight: 600;
+        opacity: 0.65;
+        letter-spacing: 0.02em;
+      }
       farm-app .fa-nav-toggle {
         width: ${sidebarExpanded ? 'auto' : '36px'};
         height: 28px;

@@ -45,7 +45,12 @@ mock.module('./use-workspace-render-access', {
   namedExports: { useWorkspaceRenderAccess: () => access },
 });
 
-type ScreenOptions = { href?: string | null; tabBarItemStyle?: { display?: string } };
+type ScreenOptions = {
+  title?: string;
+  href?: string | null;
+  tabBarButtonTestID?: string;
+  tabBarItemStyle?: { display?: string };
+};
 type ScreenElement = ReactElement<{ name: string; options: ScreenOptions }>;
 type ParentElement = ReactElement<{ children?: ReactNode }>;
 
@@ -86,6 +91,9 @@ test('with farm access, link-only screens stay reachable and out of the tab bar'
     .filter(([, options]) => options.href !== null && options.tabBarItemStyle?.display !== 'none')
     .map(([name]) => name);
   assert.deepEqual(tabBar, ['runs', 'workers', 'advanced', 'settings']);
+  assert.equal(declared.get('workers')?.title, 'Sessions');
+  assert.equal(declared.get('workers')?.tabBarButtonTestID, 'companion-tab-terminals');
+  assert.equal(declared.get('copilot')?.title, 'Co-Pilot');
 });
 
 test('without farm access, every farm screen stays hidden so the redirect applies', async () => {

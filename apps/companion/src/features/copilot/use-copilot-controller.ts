@@ -12,11 +12,11 @@ import { useHeldConnection } from '../../store/held-connection';
 
 const runtimeQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
 
-export function useCopilotController() {
+export function useCopilotController(enabled = true) {
   // Connected, or within a short reconnect: the saved status renders and acts silently.
   const connected = useHeldConnection();
   const renderAccess = useWorkspaceRenderAccess();
-  const state = useResourceQuery(renderAccess === 'farm' ? runtimeQuery : undefined);
+  const state = useResourceQuery(enabled && renderAccess === 'farm' ? runtimeQuery : undefined);
   const refresh = useCallback(async () => {
     if (!state.error || useConnectionStore.getState().status !== 'connected') return;
     if (useConnectionStore.getState().workspaceAccess !== 'farm') return;

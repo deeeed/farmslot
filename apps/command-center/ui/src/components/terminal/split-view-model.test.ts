@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type {
+  CopilotRuntimeSession,
+  NativeSessionInfo,
   Run,
   RunStatus,
   SlotStatus,
@@ -13,11 +15,17 @@ import {
   encodeWorkerRouteParam,
   encodeWorkerTerminalRef,
   filterSlotsByGlobalFilters,
+  filterStandaloneNativeSessions,
   isActiveRunTerminalSlot,
+  isCopilotSessionActive,
   isFarmslotWatchEntry,
   isFarmslotWorker,
+  isSessionTransportFilter,
   isWorkerPaneFilter,
   meaningfulPaneTitle,
+  nativeSessionHref,
+  nativeSessionSearchText,
+  nativeSessionTitle,
   parseWatchItems,
   parseWorkerRefs,
   parseWorkerRouteParam,
@@ -26,6 +34,7 @@ import {
   selectPinnedSlotIds,
   selectWatchlistTerminalRefs,
   selectWorkspaceRuns,
+  sessionsEmptyMessage,
   shouldRenderWorkerTerminal,
   slotHasActiveRunTerminal,
   tmuxRefTitle,
@@ -516,4 +525,68 @@ test('active terminal selection includes held worktrees and excludes cleaned wor
   );
   assert.deepEqual(selectWorkspaceRuns([reviewing], { projects: ['other'], machines: [] }), []);
   assert.deepEqual(selectWorkspaceRuns([reviewing], { projects: [], machines: ['other'] }), []);
+});
+
+test('unified Sessions helpers filter standalone native sessions, deduplicate active Co-Pilot, and format links', () => {
+  assert.equal(isSessionTransportFilter('all'), true);
+  assert.equal(isSessionTransportFilter('native'), true);
+  assert.equal(isSessionTransportFilter('tmux'), true);
+  assert.equal(isSessionTransportFilter('other'), false);
+
+  const copilotActive = {
+    status: 'running',
+    nativeSession: { sessionId: 'copilot-sess', executionNodeId: 'local' },
+  } as Pick<CopilotRuntimeSession, 'status' | 'nativeSession'>;
+  const copilotStopped = {
+    status: 'stopped',
+  } as Pick<CopilotRuntimeSession, 'status' | 'nativeSession'>;
+
+  assert.equal(isCopilotSessionActive(copilotActive), true);
+  assert.equal(isCopilotSessionActive(copilotStopped), false);
+  assert.equal(isCopilotSessionActive(null), false);
+
+  const makeNative = (id: string, overrides: Partial<NativeSessionInfo> = {}): NativeSessionInfo =>
+    ({
+      id,
+      executionNodeId: 'local',
+      runner: 'claude',
+      model: 'opus',
+      cwd: '/repo/farmslot',
+      state: 'idle',
+      ...overrides,
+    }) as NativeSessionInfo;
+
+  const sessions = [
+    makeNative('older', { executionNodeId: 'mini', runner: 'codex', model: 'gpt-5' }),
+    makeNative('copilot-sess', { executionNodeId: 'local' }),
+    makeNative('worker-1', { workerManaged: true }),
+    makeNative('newest', { executionNodeId: 'local', observedModel: 'claude-sonnet-4' }),
+  ];
+
+  const all = filterStandaloneNativeSessions(
+    sessions,
+    { projects: [], machines: [] },
+    copilotActive,
+  );
+  assert.deepEqual(
+    all.map((s) => s.id),
+    ['newest', 'older'],
+  );
+
+  const miniOnly = filterStandaloneNativeSessions(
+    sessions,
+    { projects: [], machines: ['mini'] },
+    copilotActive,
+  );
+  assert.deepEqual(
+    miniOnly.map((s) => s.id),
+    ['older'],
+  );
+
+  assert.equal(nativeSessionTitle(all[0]!), 'claude · claude-sonnet-4');
+  assert.equal(nativeSessionHref(all[1]!), '#native?sessionId=older&executionNodeId=mini');
+  assert.match(nativeSessionSearchText(all[1]!), /native codex gpt-5 mini idle/);
+  assert.equal(sessionsEmptyMessage('native'), 'No native sessions match these filters.');
+  assert.equal(sessionsEmptyMessage('tmux'), 'No tmux sessions match these filters.');
+  assert.equal(sessionsEmptyMessage('all'), 'No native or tmux sessions match these filters.');
 });

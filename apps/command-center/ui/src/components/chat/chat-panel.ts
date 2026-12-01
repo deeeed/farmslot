@@ -385,7 +385,7 @@ export class ChatPanel extends LitElement {
             : (runtime?.status ?? 'Connecting')}</span
         >
         <a href="#runs">Runs</a><a href="#fleet">Fleet</a><a href="#native">Launch an agent</a
-        ><a href="#terminal">Terminals</a>
+        ><a href="#terminal">Sessions</a>
         ${this.targetChoice === 'copilot'
           ? html`<button
               data-testid="copilot-settings"
@@ -427,7 +427,7 @@ export class ChatPanel extends LitElement {
         gateway.authenticatedConnection &&
         !this.nativeCopilotSupported
           ? html`Native Co-Pilot is waiting for the gateway update. Use
-              <a href="#terminal">Terminals</a> for existing sessions.`
+              <a href="#terminal">Sessions</a> for existing sessions.`
           : this.error ||
             (this.targetChoice === 'copilot' ? readFailureText(this.runtimeQuery) : '') ||
             (runtime && ['failed', 'ambiguous', 'reconnecting'].includes(runtime.status)

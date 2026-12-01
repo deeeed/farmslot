@@ -86,7 +86,7 @@ export default function TabLayout() {
           <Tabs.Screen
             name="workers"
             options={{
-              title: 'Terminals',
+              title: 'Sessions',
               href: farmTabs ? undefined : null,
               tabBarButtonTestID: 'companion-tab-terminals',
               tabBarIcon: ({ color, size }) => (
