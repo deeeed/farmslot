@@ -54,6 +54,8 @@ export async function prepareNativeWorkerLaunch(input: {
   prepareAccount: boolean;
   accountLabel?: string;
   profile?: NativeProfileReference;
+  /** Recorded execution route for an existing or retained worker binding. */
+  executionNodeId?: string;
   stateDirectory?: string;
   recordAccount?: (label: string | undefined) => Promise<void>;
   /** A bound run's pinned recipe libraries (pinnedTaskLibraries). */
@@ -62,7 +64,7 @@ export async function prepareNativeWorkerLaunch(input: {
   const { vars } = input;
   const runner = normalizeRunner(input.runner);
   if (input.profile) {
-    assertNativeProfileSlot(input.profile, vars);
+    assertNativeProfileSlot(input.profile, vars, input.executionNodeId);
     if (input.profile.runner !== runner)
       throw new Error('Selected native profile belongs to another runner');
     if (input.accountLabel)

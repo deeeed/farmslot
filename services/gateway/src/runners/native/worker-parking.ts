@@ -200,6 +200,7 @@ export async function rehomeNativeParkHandle(
     safetyTier: owner.binding.safetyTier!,
     accountLabel: owner.binding.accountLabel,
     profile: owner.binding.profile,
+    executionNodeId: handle.executionNodeId,
     stateDirectory: handle.stateDirectory,
     prepareAccount: false,
     domain: resolveEffectiveDomain(run.domain, vars.domain),

@@ -789,6 +789,7 @@ export async function dispatchNativeWorker(input: {
     prepareAccount: !binding.launchDigest,
     accountLabel: binding.accountLabel ?? input.accountLabel,
     profile: binding.profile,
+    executionNodeId: binding.executionNodeId,
     stateDirectory: binding.stateDirectory,
     effort: binding.launchDigest ? (binding.effort ?? 'auto') : input.effort,
     recordAccount: async (accountLabel) => {

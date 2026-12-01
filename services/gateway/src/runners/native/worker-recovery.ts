@@ -448,6 +448,7 @@ async function resumeNativeWorkerExclusive(
           safetyTier: binding.safetyTier!,
           accountLabel: binding.accountLabel,
           profile: binding.profile,
+          executionNodeId: binding.executionNodeId,
           stateDirectory: binding.stateDirectory,
           prepareAccount: false,
           domain: resolveEffectiveDomain(run.domain, vars.domain),

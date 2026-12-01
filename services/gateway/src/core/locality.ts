@@ -57,7 +57,9 @@ export function executionNodeMatchesSlotForHostname(
     currentShort.length > 0 &&
     normalizedHost !== 'localhost' &&
     normalizedHost !== '127.0.0.1' &&
-    (normalizedMachine === currentShort || normalizedMachine === currentFull);
+    (normalizedHost === currentFull ||
+      normalizedMachine === currentShort ||
+      normalizedMachine === currentFull);
   return isLegacyDotLocalBinding && executionNodeId === vars.machine;
 }
 

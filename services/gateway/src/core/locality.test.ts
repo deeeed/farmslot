@@ -32,6 +32,21 @@ test('executionNodeMatchesSlotForHostname accepts pre-upgrade .local bindings on
   assert.equal(executionNodeMatchesSlotForHostname(localSlot, 'macpro', 'macpro.local'), true);
   assert.equal(executionNodeMatchesSlotForHostname(localSlot, 'mini', 'macpro.local'), false);
 
+  // A local pool with an alias machine ID whose host matches `macpro.local` preserves its saved route.
+  const aliasedLocalSlot = { host: 'macpro.local', machine: 'build-farm' };
+  assert.equal(
+    executionNodeMatchesSlotForHostname(aliasedLocalSlot, 'build-farm', 'macpro.local'),
+    true,
+  );
+  assert.equal(
+    executionNodeMatchesSlotForHostname(aliasedLocalSlot, 'local', 'macpro.local'),
+    true,
+  );
+  assert.equal(
+    executionNodeMatchesSlotForHostname(aliasedLocalSlot, 'other-node', 'macpro.local'),
+    false,
+  );
+
   // Moving a remote machine to localhost must NOT reuse its old remote node binding.
   const movedToLoopback = { host: 'localhost', machine: 'worker-a' };
   assert.equal(
@@ -51,8 +66,15 @@ test('executionNodeMatchesSlotForHostname accepts pre-upgrade .local bindings on
   assert.equal(executionNodeMatchesSlotForHostname(remoteSlot, 'macpro', 'macpro.local'), false);
 });
 
-test('farmslotDirForSlot keeps bare SSH host aliases non-local when machine differs', () => {
-  const localShort = os.hostname().replace(/\.local$/, '');
+test('farmslotDirForSlot keeps bare SSH host aliases non-local when machine differs', (t) => {
+  const localShort = os
+    .hostname()
+    .replace(/\.local$/, '')
+    .toLowerCase();
+  if (localShort === 'localhost' || localShort === '127.0.0.1') {
+    t.skip('host OS hostname is loopback');
+    return;
+  }
   const remoteDir = farmslotDirForSlot({
     host: localShort,
     machine: 'distinct-remote-worker',
