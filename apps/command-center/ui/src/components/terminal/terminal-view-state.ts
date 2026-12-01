@@ -20,6 +20,7 @@ import {
 } from './terminal-view-model.js';
 import { createTerminalOutputFilter, type TerminalOutputFilter } from './terminal-view-queries.js';
 import type { TerminalMode, TmuxWindowSummary } from './terminal-view-renderers.js';
+import type { TerminalWheelScrollController } from './terminal-view-scroll.js';
 
 let terminalInstanceSeq = 0;
 
@@ -90,6 +91,8 @@ export abstract class TerminalViewState extends LitElement {
   protected _outputFilter: TerminalOutputFilter = createTerminalOutputFilter(
     () => this._paneDirectedInput,
   );
+  protected _wheelScrollController?: TerminalWheelScrollController;
+  protected _wheelCaptureBound = false;
   protected _subscribeSeq = 0;
   protected _ptySizeCommitSeq = 0;
   protected _ptySizeCommitPromise?: Promise<void>;

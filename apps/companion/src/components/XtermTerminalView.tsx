@@ -9,13 +9,17 @@ import React, {
 import { StyleSheet, View } from 'react-native';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
+import { clampTerminalScrollLines, type TerminalScrollDirection } from '@farmslot/protocol';
+
 import {
   SILENCE_TERMINAL_QUERIES_JS,
   STRIP_CLIENT_TERMINAL_REPORTS_JS,
 } from '../lib/terminal-queries';
+import { type TerminalRemoteScrollEvent } from '../lib/terminal-scroll';
 import { colors, fonts } from '../lib/theme';
 
 export type TerminalSize = { cols: number; rows: number };
+export type { TerminalRemoteScrollEvent };
 
 export type XtermTerminalViewHandle = {
   reset: (text: string) => void;
@@ -30,6 +34,7 @@ type XtermTerminalViewProps = {
   directInput?: boolean;
   initialText: string;
   onInput: (data: string) => void;
+  onRemoteScroll?: (event: TerminalRemoteScrollEvent) => void;
   onResize: (size: TerminalSize) => void;
   readOnlyReason?: string | null;
 };
@@ -38,12 +43,13 @@ type WebTerminalMessage =
   | { type: 'inspection'; id: number; text: string }
   | { type: 'ready' }
   | { type: 'input'; data: string }
+  | { type: 'remoteScroll'; direction: TerminalScrollDirection; lines: number }
   | { type: 'resize'; cols: number; rows: number }
   | { type: 'error'; message: string };
 
 export const XtermTerminalView = forwardRef<XtermTerminalViewHandle, XtermTerminalViewProps>(
   function XtermTerminalView(
-    { directInput = false, initialText, onInput, onResize, readOnlyReason = null },
+    { directInput = false, initialText, onInput, onRemoteScroll, onResize, readOnlyReason = null },
     ref,
   ) {
     const webViewRef = useRef<WebView<object>>(null);
@@ -152,6 +158,21 @@ export const XtermTerminalView = forwardRef<XtermTerminalViewHandle, XtermTermin
           if (!readOnlyReason) onInput(message.data);
           return;
         }
+        if (message.type === 'remoteScroll') {
+          if (
+            !readOnlyReason &&
+            (message.direction === 'up' || message.direction === 'down') &&
+            typeof message.lines === 'number' &&
+            Number.isFinite(message.lines) &&
+            message.lines >= 1
+          ) {
+            onRemoteScroll?.({
+              direction: message.direction,
+              lines: clampTerminalScrollLines(message.lines),
+            });
+          }
+          return;
+        }
         if (message.type === 'resize') {
           onResize({ cols: message.cols, rows: message.rows });
           return;
@@ -160,7 +181,7 @@ export const XtermTerminalView = forwardRef<XtermTerminalViewHandle, XtermTermin
           sendMessage('status', message.message);
         }
       },
-      [flushPendingMessages, onInput, onResize, readOnlyReason, sendMessage],
+      [flushPendingMessages, onInput, onRemoteScroll, onResize, readOnlyReason, sendMessage],
     );
 
     return (
@@ -319,10 +340,14 @@ function terminalHtml(): string {
       var touchScrollY = null;
       var touchScrollDistance = 0;
       var touchScrollRemainderRows = 0;
+      var remoteScrollPendingRows = 0;
+      var remoteScrollTimer = null;
       var lastTouchEndAt = 0;
       var TOUCH_SCROLL_MOVE_THRESHOLD = 4;
       var TOUCH_SCROLL_LINE_MULTIPLIER = 1.35;
       var TOUCH_FOCUS_SUPPRESS_MS = 800;
+      var REMOTE_SCROLL_BATCH_MS = 80;
+      var REMOTE_SCROLL_MAX_LINES = 25;
 
       function post(message) {
         window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(message));
@@ -425,13 +450,39 @@ function terminalHtml(): string {
         return true;
       }
 
+      function flushRemoteScroll() {
+        if (remoteScrollTimer) {
+          clearTimeout(remoteScrollTimer);
+          remoteScrollTimer = null;
+        }
+        if (remoteScrollPendingRows === 0) return;
+        var direction = remoteScrollPendingRows < 0 ? 'up' : 'down';
+        var lines = Math.min(REMOTE_SCROLL_MAX_LINES, Math.abs(remoteScrollPendingRows));
+        remoteScrollPendingRows = 0;
+        post({ type: 'remoteScroll', direction: direction, lines: lines });
+      }
+
+      function queueRemoteScroll(rows) {
+        if (rows === 0) return false;
+        remoteScrollPendingRows = Math.max(
+          -REMOTE_SCROLL_MAX_LINES,
+          Math.min(REMOTE_SCROLL_MAX_LINES, remoteScrollPendingRows + rows),
+        );
+        if (remoteScrollPendingRows === 0) return true;
+        if (!remoteScrollTimer) {
+          remoteScrollTimer = setTimeout(flushRemoteScroll, REMOTE_SCROLL_BATCH_MS);
+        }
+        return true;
+      }
+
       function scrollTerminalByPixels(pixelDelta) {
         var rows = rowsFromPixelDelta(pixelDelta);
         if (rows === 0) return false;
         if (canScrollXtermRows(rows)) return scrollTerminalByRows(rows);
         // Never inject raw SGR wheel sequences into pane-directed input: runners without SGR
         // mouse parsing (such as Antigravity agy) print SGR wheel codes verbatim into the prompt.
-        return false;
+        // Forward native tmux copy-mode scroll intent instead.
+        return queueRemoteScroll(rows);
       }
 
       function suppressTouchDefault(event) {
@@ -456,8 +507,7 @@ function terminalHtml(): string {
         if (Math.abs(deltaY) < 1) return;
         touchScrollDistance += Math.abs(deltaY);
         if (touchScrollDistance < TOUCH_SCROLL_MOVE_THRESHOLD) return;
-        if (scrollTerminalByPixels(deltaY)) return;
-        term.scrollLines(deltaY > 0 ? 1 : -1);
+        scrollTerminalByPixels(deltaY);
       }
 
       function handleTerminalTouchEnd(event) {
@@ -465,12 +515,14 @@ function terminalHtml(): string {
           suppressTouchDefault(event);
           lastTouchEndAt = Date.now();
         }
+        flushRemoteScroll();
         resetTouchScroll();
       }
 
       function handleTerminalTouchCancel(event) {
         suppressTouchDefault(event);
         lastTouchEndAt = Date.now();
+        flushRemoteScroll();
         resetTouchScroll();
       }
 

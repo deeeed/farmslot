@@ -609,6 +609,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `terminal.send`               | na      |             |     | Web terminal PTY surface (Command Center).                                                |
 | `terminal.snapshot`           | na      |             |     | Web terminal PTY surface (Command Center).                                                |
 | `terminal.input`              | na      |             |     | Web terminal PTY surface (Command Center).                                                |
+| `terminal.scroll`             | na      |             |     | Web terminal PTY surface (Command Center and Companion).                                  |
 | `terminal.resize`             | na      |             |     | Web terminal PTY surface (Command Center).                                                |
 | `terminal.reinit`             | na      |             |     | Web terminal PTY surface (Command Center).                                                |
 | `terminal.attachment.upload`  | na      |             |     | Web terminal image paste/drag-drop (Command Center); carries browser-held image bytes.    |
@@ -617,6 +618,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `terminal.worker.subscribe`   | na      |             |     | Web terminal PTY surface (Command Center).                                                |
 | `terminal.worker.unsubscribe` | na      |             |     | Web terminal PTY surface (Command Center).                                                |
 | `terminal.worker.input`       | na      |             |     | Web terminal PTY surface (Command Center).                                                |
+| `terminal.worker.scroll`      | na      |             |     | Web terminal PTY surface (Command Center and Companion).                                  |
 | `terminal.worker.resize`      | na      |             |     | Web terminal PTY surface (Command Center).                                                |
 | `terminal.worker.snapshot`    | na      |             |     | Web terminal PTY surface (Command Center).                                                |
 

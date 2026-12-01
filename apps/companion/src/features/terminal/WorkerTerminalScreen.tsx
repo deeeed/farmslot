@@ -58,6 +58,12 @@ import {
 } from '../../lib/terminal-input-queue';
 import { useTerminalOrientationControls } from '../../lib/terminal-orientation';
 import {
+  createTerminalRemoteScrollQueue,
+  sendTerminalScrollRequest,
+  type TerminalRemoteScrollEvent,
+  type TerminalRemoteScrollQueue,
+} from '../../lib/terminal-scroll';
+import {
   appendTerminalTailText,
   terminalTailLinesFromText,
   trimTrailingTerminalBlankLines,
@@ -635,6 +641,34 @@ export function TerminalPane({
     if (workerReady && pendingSize.current) resize(pendingSize.current);
   }, [workerReady, resize]);
 
+  const remoteScrollQueueRef = useRef<TerminalRemoteScrollQueue | null>(null);
+  useEffect(() => {
+    if (!client || status !== 'connected' || (!worker && !slotTarget)) {
+      remoteScrollQueueRef.current?.dispose();
+      remoteScrollQueueRef.current = null;
+      return;
+    }
+    const queue = createTerminalRemoteScrollQueue(async (event) => {
+      if (worker) {
+        try {
+          requireWorkerInventory();
+        } catch {
+          return;
+        }
+      }
+      await sendTerminalScrollRequest(client, { worker, slotTarget }, event);
+    });
+    remoteScrollQueueRef.current = queue;
+    return () => {
+      queue.dispose();
+      if (remoteScrollQueueRef.current === queue) remoteScrollQueueRef.current = null;
+    };
+  }, [client, requireWorkerInventory, slotTarget, status, worker]);
+
+  const handleRemoteScroll = useCallback((event: TerminalRemoteScrollEvent) => {
+    remoteScrollQueueRef.current?.enqueue(event);
+  }, []);
+
   const promptOpenMicrophoneSettings = useCallback((message: string) => {
     Alert.alert('Microphone required', message, [
       { text: 'Cancel', style: 'cancel' },
@@ -970,6 +1004,7 @@ export function TerminalPane({
             initialText={lines.join('\r\n')}
             mode={terminalViewMode}
             onInput={sendInput}
+            onRemoteScroll={handleRemoteScroll}
             onResize={resize}
             rawHistoryText={terminalTailTextRef.current}
             readOnlyReason={readOnlyReason}

@@ -358,12 +358,14 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `terminal.input`                        | admin                |                                                                                    |
 | `terminal.reinit`                       | admin                |                                                                                    |
 | `terminal.resize`                       | admin                |                                                                                    |
+| `terminal.scroll`                       | admin                |                                                                                    |
 | `terminal.send`                         | admin                |                                                                                    |
 | `terminal.snapshot`                     | admin                |                                                                                    |
 | `terminal.subscribe`                    | admin                |                                                                                    |
 | `terminal.unsubscribe`                  | admin                |                                                                                    |
 | `terminal.worker.input`                 | admin                |                                                                                    |
 | `terminal.worker.resize`                | admin                |                                                                                    |
+| `terminal.worker.scroll`                | admin                |                                                                                    |
 | `terminal.worker.snapshot`              | admin                |                                                                                    |
 | `terminal.worker.subscribe`             | admin                |                                                                                    |
 | `terminal.worker.unsubscribe`           | admin                |                                                                                    |

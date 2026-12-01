@@ -7,6 +7,7 @@ import { handleNodeResponse } from '../fleet/node-rpc.js';
 import {
   terminalWorkerInput,
   terminalWorkerResize,
+  terminalWorkerScroll,
   terminalWorkerSnapshot,
   terminalWorkerSubscribe,
   terminalWorkerUnsubscribeKey,
@@ -236,6 +237,42 @@ test('worker terminal input strips DA/OSC/focus/mouse reports and skips tmux.sen
     assert.deepEqual(
       node.sent.map((frame) => (frame.params as { text: string }).text),
       ['\x15\x7f\x03\x1b[A\x1b[Zhi\r', '\x1b', '\x1b[200~\x1b[?1;2c\x1b[201~'],
+    );
+  } finally {
+    unregisterByWs(node.ws as never);
+  }
+});
+
+test('worker terminal scroll routes to node tmux.scroll and validates params', async () => {
+  const node = fakeNode({ 'tmux.scroll': { scrolled: true } });
+  const worker = { nodeId: node.nodeId, session: 's', window: '0', pane: '0', target: '%49' };
+
+  try {
+    assert.deepEqual(await terminalWorkerScroll({ worker, direction: 'up', lines: 5 }), {
+      scrolled: true,
+    });
+    assert.deepEqual(await terminalWorkerScroll({ worker, direction: 'down', lines: 3 }), {
+      scrolled: true,
+    });
+    assert.deepEqual(
+      node.sent.map((frame) => ({ method: frame.method, params: frame.params })),
+      [
+        { method: 'tmux.scroll', params: { session: '%49', direction: 'up', lines: 5 } },
+        { method: 'tmux.scroll', params: { session: '%49', direction: 'down', lines: 3 } },
+      ],
+    );
+
+    await assert.rejects(
+      terminalWorkerScroll({ worker, direction: 'left' as 'up', lines: 3 }),
+      (error: unknown) => (error as { code?: string }).code === 'INVALID_PARAMS',
+    );
+    await assert.rejects(
+      terminalWorkerScroll({ worker, direction: 'up', lines: 0 }),
+      (error: unknown) => (error as { code?: string }).code === 'INVALID_PARAMS',
+    );
+    await assert.rejects(
+      terminalWorkerScroll({ worker, direction: 'up', lines: 51 }),
+      (error: unknown) => (error as { code?: string }).code === 'INVALID_PARAMS',
     );
   } finally {
     unregisterByWs(node.ws as never);

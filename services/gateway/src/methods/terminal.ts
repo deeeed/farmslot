@@ -5,11 +5,14 @@ import {
   type AgentRole,
   contextIdFor,
   isTerminalRunStatus,
+  type SlotAgentTargetParams,
   stripClientTerminalReports,
   type TerminalData,
   type TerminalInputParams,
   type TerminalReinitParams,
   type TerminalResizeParams,
+  type TerminalScrollParams,
+  type TerminalScrollResult,
   type TerminalSendParams,
   type TerminalSnapshotParams,
   type TerminalSnapshotResult,
@@ -54,14 +57,23 @@ import {
   tmuxPaneInputRecord,
   writeSequencedInput,
 } from '../runtime/terminal-input-sequence.js';
+import {
+  isUnknownNodeMethodError,
+  parseTerminalScrollRequest,
+  parseTmuxScrollShellResult,
+  runScrollInOrder,
+  tmuxScrollShellCommand,
+} from '../runtime/terminal-scroll.js';
 import { sendKeys, snapshot, subscribe, unsubscribe } from '../runtime/tmux-stream.js';
 import {
+  scrollWorkerTerminal,
   sendWorkerTerminalInput,
   workerNodeTypesInputOnce,
 } from '../runtime/worker-terminal-stream.js';
 import {
   isWorkspaceTerminal,
   resolveWorkspaceTerminal,
+  scrollWorkspaceTerminalFallback,
   workspacePaneInputRecord,
   workspaceTerminalKey,
   workspaceTerminalOperation,
@@ -574,6 +586,65 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
 }
 
 const NOT_RECORDED = 'typed but not recorded on the pane';
+
+/** Scrolls a slot or review-workspace tmux pane natively via copy-mode without injecting keys. */
+export async function terminalScroll(params: TerminalScrollParams): Promise<TerminalScrollResult> {
+  const { direction, lines } = parseTerminalScrollRequest(params ?? {});
+  const targetParams: SlotAgentTargetParams = {
+    ...(params ?? {}),
+    slotId: params?.slotId ?? '',
+  };
+  if (!isWorkspaceTerminal(targetParams) && !targetParams.slotId) {
+    throw new GatewayMethodError('INVALID_PARAMS', 'slotId or runId is required');
+  }
+  const key = isWorkspaceTerminal(targetParams)
+    ? workspaceTerminalKey(targetParams.runId!)
+    : `slot:${targetParams.slotId}`;
+  return runScrollInOrder(key, async () => {
+    if (isWorkspaceTerminal(targetParams)) {
+      const { run, session } = await resolveWorkspaceTerminal(targetParams);
+      const machine = run.reviewWorkspace!.machine;
+      if (getNode(machine)) {
+        try {
+          return await scrollWorkerTerminal(
+            { nodeId: machine, session, target: session },
+            direction,
+            lines,
+          );
+        } catch (error) {
+          if (!isUnknownNodeMethodError(error)) throw error;
+        }
+      }
+      return scrollWorkspaceTerminalFallback(run, session, direction, lines);
+    }
+    const resolved = await resolveAgentOrBareTarget(targetParams.slotId, targetParams);
+    await assertInteractiveTargetReady(
+      targetParams.slotId,
+      resolved.target,
+      resolved.session,
+      resolved.role,
+      targetParams,
+    );
+    const machine = await resolveMachine(targetParams.slotId);
+    if (machine && getNode(machine)) {
+      try {
+        return await scrollWorkerTerminal(
+          { nodeId: machine, session: resolved.session, target: resolved.target },
+          direction,
+          lines,
+        );
+      } catch (error) {
+        if (!isUnknownNodeMethodError(error)) throw error;
+      }
+    }
+    const result = await execOnSlot(
+      await loadSlotVars(targetParams.slotId),
+      tmuxScrollShellCommand(resolved.target, direction, lines),
+      { timeout: 5_000, noRetry: true },
+    );
+    return parseTmuxScrollShellResult(result, resolved.target);
+  });
+}
 
 /** Resizes the viewer's PTY and returns its key, or undefined when no PTY is attached. */
 export async function terminalResize(params: TerminalResizeParams): Promise<string | undefined> {

@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-import type { Run, SlotAgentTargetParams } from '@farmslot/protocol';
+import type {
+  Run,
+  SlotAgentTargetParams,
+  TerminalScrollDirection,
+  TerminalScrollResult,
+} from '@farmslot/protocol';
 
 import { execFileArgv, isLocal } from '../core/exec.js';
 import { withSlotCommandExecutor } from '../core/exec-scope.js';
@@ -21,6 +26,7 @@ import { getRun } from '../runs/store.js';
 import { assertNativeRunOwner } from '../security/native-worker-owner.js';
 
 import { type PaneInputRecord, tmuxPaneInputRecord } from './terminal-input-sequence.js';
+import { parseTmuxScrollShellResult, tmuxScrollShellCommand } from './terminal-scroll.js';
 
 export function isWorkspaceTerminal(
   params: Pick<SlotAgentTargetParams, 'slotId' | 'runId'>,
@@ -89,6 +95,28 @@ else if(input.action==='send'){
  if(input.enter)checked(tmux(['send-keys','-t',target,'Enter']));
 }
 `;
+
+/** Runs the safe copy-mode scroll fallback for a review workspace terminal. */
+export async function scrollWorkspaceTerminalFallback(
+  run: Run,
+  session: string,
+  direction: TerminalScrollDirection,
+  lines: number,
+): Promise<TerminalScrollResult> {
+  assertNativeRunOwner(run);
+  const workspace = run.reviewWorkspace!;
+  const command = tmuxScrollShellCommand(session, direction, lines);
+  const result =
+    workspace.executionNodeId === 'local'
+      ? await execFileArgv(['bash', '-c', command], { timeout: 5_000 })
+      : await execNativeNodeArgv(
+          run.nativeOwnerPrincipalId!,
+          workspace.machine,
+          ['bash', '-c', command],
+          5_000,
+        );
+  return parseTmuxScrollShellResult(result, session);
+}
 
 /** The review shell pane's input record, read and written through the run owner's node. */
 export function workspacePaneInputRecord(run: Run, session: string): PaneInputRecord {

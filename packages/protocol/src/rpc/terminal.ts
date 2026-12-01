@@ -50,6 +50,58 @@ export interface TerminalInputParams extends SlotAgentTargetParams {
   seq?: TerminalInputSequence;
 }
 
+export type TerminalScrollDirection = 'up' | 'down';
+
+export const TERMINAL_SCROLL_MIN_LINES = 1;
+export const TERMINAL_SCROLL_MAX_LINES = 50;
+
+export interface TerminalScrollParams extends Omit<SlotAgentTargetParams, 'slotId'> {
+  /** Empty or omitted with runId selects that run’s allocated review-worktree shell. */
+  slotId?: string;
+  direction: TerminalScrollDirection;
+  lines: number;
+}
+
+export interface TerminalWorkerScrollParams {
+  worker: TmuxWorkerRef;
+  direction: TerminalScrollDirection;
+  lines: number;
+}
+
+export interface TerminalScrollResult {
+  scrolled: boolean;
+}
+
+/** Clamps a positive scroll line count into the protocol-bounded range (`1..50`). */
+export function clampTerminalScrollLines(lines: number): number {
+  if (!Number.isFinite(lines)) return TERMINAL_SCROLL_MIN_LINES;
+  return Math.min(
+    TERMINAL_SCROLL_MAX_LINES,
+    Math.max(TERMINAL_SCROLL_MIN_LINES, Math.round(lines)),
+  );
+}
+
+/** Validates native tmux scroll direction (`'up' | 'down'`) and bounded integer `lines` (`1..50`). */
+export function validateTerminalScrollParams(
+  direction: unknown,
+  lines: unknown,
+): { direction: TerminalScrollDirection; lines: number } {
+  if (direction !== 'up' && direction !== 'down') {
+    throw new Error("direction must be 'up' or 'down'");
+  }
+  if (
+    typeof lines !== 'number' ||
+    !Number.isSafeInteger(lines) ||
+    lines < TERMINAL_SCROLL_MIN_LINES ||
+    lines > TERMINAL_SCROLL_MAX_LINES
+  ) {
+    throw new Error(
+      `lines must be an integer between ${TERMINAL_SCROLL_MIN_LINES} and ${TERMINAL_SCROLL_MAX_LINES}`,
+    );
+  }
+  return { direction, lines };
+}
+
 export interface TerminalResizeParams extends SlotAgentTargetParams {
   cols: number;
   rows: number;

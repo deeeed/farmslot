@@ -129,6 +129,14 @@ export function tmuxShellSnippet(snippet: string): string {
   ].join('\n');
 }
 
+export function tmuxShellScript(lines: string[]): string {
+  return [
+    TMUX_BIN_LOOKUP,
+    '[ -n "$TMUX_BIN" ] || { echo "tmux not found" >&2; exit 127; }',
+    ...lines,
+  ].join('\n');
+}
+
 /** Names must match exactly: dev must never resolve to devserver-log. */
 export function exactTmuxWindowTarget(session: string, window: string): string {
   return `=${session}:=${window}`;

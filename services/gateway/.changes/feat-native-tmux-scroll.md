@@ -1,0 +1,1 @@
+- Wired `terminal.scroll` and `terminal.worker.scroll` RPC methods with full worker/slot/workspace authority checks, `1..50` line validation, per-pane serialization, connected-node `tmux.scroll` forwarding, and safe local/SSH copy-mode fallback (`#{pane_in_mode}` + `copy-mode -e` + `send-keys -X -N`) for older nodes or direct local/SSH sessions.
