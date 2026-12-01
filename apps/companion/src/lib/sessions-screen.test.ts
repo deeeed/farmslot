@@ -12,6 +12,7 @@ import type {
 import {
   buildCopilotCardModel,
   buildSessionListItems,
+  buildSessionReadObservations,
   filterStandaloneNativeSessions,
   isCopilotSessionActive,
   isLiveNativeSession,
@@ -275,5 +276,50 @@ test('buildSessionListItems switches cleanly between All, Native, and Tmux with 
       filteredNodeCount: 0,
     }),
     'No standalone native sessions reported.',
+  );
+});
+
+test('buildSessionReadObservations merges active session observations into one list per transport filter', () => {
+  const workersObservation = { status: 'ready' as const };
+  const nativeObservation = { status: 'ready' as const };
+
+  assert.deepEqual(
+    buildSessionReadObservations({
+      transportFilter: 'all',
+      workersObservation,
+      nativeObservation,
+      hasNativeQuery: true,
+    }).map((item) => item.label),
+    ['workers', 'native sessions'],
+  );
+
+  assert.deepEqual(
+    buildSessionReadObservations({
+      transportFilter: 'all',
+      workersObservation,
+      nativeObservation,
+      hasNativeQuery: false,
+    }).map((item) => item.label),
+    ['workers'],
+  );
+
+  assert.deepEqual(
+    buildSessionReadObservations({
+      transportFilter: 'native',
+      workersObservation,
+      nativeObservation,
+      hasNativeQuery: true,
+    }).map((item) => item.label),
+    ['native sessions'],
+  );
+
+  assert.deepEqual(
+    buildSessionReadObservations({
+      transportFilter: 'tmux',
+      workersObservation,
+      nativeObservation,
+      hasNativeQuery: true,
+    }).map((item) => item.label),
+    ['workers'],
   );
 });

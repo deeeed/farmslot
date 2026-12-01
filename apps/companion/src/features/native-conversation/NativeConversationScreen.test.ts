@@ -85,7 +85,7 @@ const profileActions: ScreenProps['actions']['resume']['profiles'] = {
 };
 
 async function renderConversation(
-  state: 'closed' | 'idle',
+  state: 'closed' | 'idle' | 'running' | 'waiting',
   overrides?: Partial<ScreenProps['viewModel']>,
 ) {
   const { NativeConversationScreen } = await import('./NativeConversationScreen');
@@ -324,4 +324,49 @@ test('a failed task.progress read surfaces checklist error and Retry inside Nati
   assert.match(beforeTranscript, /Checklist unavailable: Gateway timed out reading TASK\.md/);
   assert.match(beforeTranscript, /companion-native-run-progress-retry/);
   assert.match(beforeTranscript, />Retry</);
+});
+
+test('compact native header omits empty history notice and renders contextual composer buttons by turn state', async () => {
+  const idleMarkup = await renderConversation('idle', {
+    steerable: true,
+    canSend: false,
+    canStop: false,
+  });
+  assert.doesNotMatch(idleMarkup, /companion-native-history-notice/);
+  assert.match(idleMarkup, /companion-native-header/);
+  assert.match(idleMarkup, /companion-native-identity/);
+  assert.match(idleMarkup, /companion-native-send/);
+  assert.doesNotMatch(idleMarkup, /companion-native-steer|companion-native-stop/);
+
+  const runningEmptyMarkup = await renderConversation('running', {
+    draft: '',
+    steerable: true,
+    canSend: false,
+    canSteer: false,
+    canStop: true,
+  });
+  assert.match(runningEmptyMarkup, /companion-native-stop/);
+  assert.match(runningEmptyMarkup, />Stop</);
+  assert.doesNotMatch(runningEmptyMarkup, /companion-native-send|companion-native-steer/);
+
+  const runningDraftMarkup = await renderConversation('running', {
+    draft: 'Also check edge cases',
+    steerable: true,
+    canSend: true,
+    canSteer: true,
+    canStop: true,
+  });
+  assert.match(runningDraftMarkup, /companion-native-steer/);
+  assert.match(runningDraftMarkup, />Steer</);
+  // Queue stays reachable as a secondary action alongside Steer (ADR-057).
+  assert.match(runningDraftMarkup, /companion-native-send/);
+  assert.match(runningDraftMarkup, />Queue</);
+  assert.match(runningDraftMarkup, /companion-native-stop/);
+  assert.doesNotMatch(runningDraftMarkup, />Stop</);
+
+  const withHistoryNotice = await renderConversation('idle', {
+    historyNotice: 'Older output saved on host',
+  });
+  assert.match(withHistoryNotice, /companion-native-history-notice/);
+  assert.match(withHistoryNotice, /companion-native-history-open/);
 });

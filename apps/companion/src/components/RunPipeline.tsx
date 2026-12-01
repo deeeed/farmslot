@@ -10,7 +10,6 @@ import {
 } from 'react-native';
 
 import {
-  deriveRunLifecycleView,
   type Run,
   runElapsedTimeView,
   type RunListRow,
@@ -21,25 +20,19 @@ import {
 } from '@farmslot/protocol';
 import {
   ciWatchStatusView,
-  recoveredReviewFailureColor,
   runActivityStepStatus,
   runActivityView,
   runRecoveredReviewFailures,
 } from '@farmslot/review-dispatch';
 
 import { useRunChecklistProgress } from '../hooks/useRunChecklistProgress';
+import {
+  companionPipelineStepColor,
+  resolveRunPipelineSummaryDisplay,
+} from '../lib/run-status-display';
 import { colors, fonts, spacing } from '../lib/theme';
 
 import { RunChecklistProgress } from './RunChecklistProgress';
-
-function stepColor(status: RunStepDisplayStatus): string {
-  if (status === 'done') return colors.statusOk;
-  if (status === 'running') return '#3b82f6';
-  if (status === 'failed') return colors.statusFail;
-  if (status === 'blocked') return colors.statusWarn;
-  if (status === 'skipped') return colors.textMuted;
-  return colors.textMuted;
-}
 
 function shortName(name: string): string {
   return name
@@ -107,18 +100,18 @@ export const RunPipelineLiveContext = createContext(true);
 
 /** The mini pipeline's derived state, recomputed only when the run changes. */
 interface RunPipelineMiniView {
+  run: RunListRow;
   activity: ReturnType<typeof runActivityView>;
   isCancelled: boolean;
   reasons: Map<string, string>;
   visible: RunStep[];
   statuses: RunStepDisplayStatus[];
   active: RunStep | undefined;
+  activeStatus: RunStepDisplayStatus | undefined;
   remaining: number;
   allDone: boolean;
-  hasFailed: boolean;
   blocked: RunStep | undefined;
   detail: string | undefined;
-  lifecycleLabel: string | undefined;
 }
 
 function runPipelineMiniView(run: RunListRow): RunPipelineMiniView {
@@ -134,64 +127,56 @@ function runPipelineMiniView(run: RunListRow): RunPipelineMiniView {
   const nextIdx = statuses.indexOf('pending');
   const labelIdx = runningIdx >= 0 ? runningIdx : nextIdx >= 0 ? nextIdx : visible.length - 1;
   const active = visible[labelIdx];
+  const activeStatus = statuses[labelIdx];
   const remaining = active
     ? statuses.slice(labelIdx + 1).filter((status) => status === 'pending').length
     : 0;
   const allDone = visible.every((s, i) => statuses[i] === 'done' || reasons.has(s.name));
-  const hasFailed = visible.some((s, i) => statuses[i] === 'failed' && !reasons.has(s.name));
   const blockedIdx = statuses.indexOf('blocked');
   const blocked = blockedIdx >= 0 ? visible[blockedIdx] : undefined;
   const shown = blocked ?? active;
   return {
+    run,
     activity,
     isCancelled,
     reasons,
     visible,
     statuses,
     active,
+    activeStatus,
     remaining,
     allDone,
-    hasFailed,
     blocked,
     detail: shown ? runStepDisplayDetail(run, shown) : active?.detail,
-    lifecycleLabel: isCancelled || activity ? undefined : deriveRunLifecycleView(run).activityLabel,
   };
 }
 
 /** Only the label re-renders on the clock, for the running step's duration. */
-function RunPipelineMiniSummary({ view, held }: { view: RunPipelineMiniView; held: boolean }) {
-  const { activity, isCancelled, active, remaining, allDone, hasFailed, blocked, detail } = view;
+function RunPipelineMiniSummary({ view }: { view: RunPipelineMiniView }) {
+  const { run, activity, isCancelled, active, activeStatus, remaining, allDone, blocked, detail } =
+    view;
   const live = useContext(RunPipelineLiveContext);
   usePipelineClock(Boolean(activity) && live);
   const duration = active ? stepDuration(active) : null;
-  const label = isCancelled
-    ? 'cancelled'
-    : ((activity ? `${activity.label}${duration ? ` · ${duration}` : ''}` : undefined) ??
-      view.lifecycleLabel ??
-      (allDone
-        ? 'done'
-        : hasFailed
-          ? 'failed'
-          : active
-            ? `${shortName(active.name)}${duration ? ` · ${duration}` : ''}${remaining > 0 ? ` · +${remaining}` : ''}`
-            : ''));
+  const activeStepLabel =
+    active && activeStatus !== 'failed'
+      ? `${shortName(active.name)}${duration ? ` · ${duration}` : ''}${remaining > 0 ? ` · +${remaining}` : ''}`
+      : undefined;
+  const summary = resolveRunPipelineSummaryDisplay({
+    run,
+    activityLabel: activity?.label,
+    activeDuration: duration,
+    allDone,
+    blocked: Boolean(blocked),
+    activeStepLabel,
+  });
   return (
     <View style={miniStyles.summary}>
-      <Text
-        style={[
-          miniStyles.label,
-          allDone && { color: colors.statusOk },
-          // A held run's failed step is what it waits on a person for, not a failure.
-          hasFailed && !held && { color: colors.statusFail },
-          blocked && { color: colors.statusWarn },
-          isCancelled && { color: colors.statusFail },
-        ]}
-        numberOfLines={1}
-      >
-        {label}
+      <Text style={[miniStyles.label, { color: summary.color }]} numberOfLines={1}>
+        {summary.label}
       </Text>
       {/* A blocked run's label already carries its reason. */}
-      {!activity && !allDone && !isCancelled && detail && !label.includes(detail) ? (
+      {!activity && !allDone && !isCancelled && detail && !summary.label.includes(detail) ? (
         <Text style={miniStyles.detail} numberOfLines={2}>
           {detail}
         </Text>
@@ -236,7 +221,7 @@ export function RunPipelineMini({ run }: { run: RunListRow }) {
                 key={`${step.name}-${i}`}
                 style={[
                   miniStyles.segment,
-                  { backgroundColor: reason ? recoveredReviewFailureColor : stepColor(vis) },
+                  { backgroundColor: companionPipelineStepColor(run.status, vis, reason) },
                   vis === 'pending' && miniStyles.segmentPending,
                   vis === 'done' && miniStyles.segmentDone,
                   vis === 'skipped' && miniStyles.segmentPending,
@@ -245,7 +230,7 @@ export function RunPipelineMini({ run }: { run: RunListRow }) {
             );
           })}
         </View>
-        <RunPipelineMiniSummary view={view} held={run.status === 'needs-decision'} />
+        <RunPipelineMiniSummary view={view} />
       </View>
       <RunPipelineMiniChecklist run={run} />
       <RunCIWatchStatus run={run} />
@@ -279,7 +264,7 @@ export function RunPipelineFull({
       >
         {visible.map((step, i) => {
           const vis = eff(step);
-          const color = stepColor(vis);
+          const color = companionPipelineStepColor(run.status, vis);
           const prevDone = i > 0 && eff(visible[i - 1]) === 'done';
           const ownerName = step.name === activity?.nodeId ? activity.ownerStepName : step.name;
           return (

@@ -30,6 +30,7 @@ import {
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { useViewChoice } from '../../components/view-state';
+import { resolveNativeComposerState } from '../../lib/native-composer';
 import {
   nativeAwayFromEnd,
   type NativeTranscriptItem,
@@ -44,6 +45,8 @@ import {
   resolveTurnUsageByEntryKey,
   resolveWorkFoldLabels,
 } from '../../lib/native-streaming-ui';
+import type { LabelledReadObservation } from '../../lib/resource-read-status';
+import { colors } from '../../lib/theme';
 
 import { NativeProfilePicker } from './components/NativeProfilePicker';
 import { NativeRequestCard } from './components/NativeRequestCard';
@@ -60,9 +63,11 @@ export function NativeConversationScreen({
   viewModel: vm,
   actions,
   selected,
+  embedded = false,
   onSelect,
 }: Screen & {
   selected: boolean;
+  embedded?: boolean;
   onSelect: (session: NativeSessionInfo) => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -275,6 +280,44 @@ export function NativeConversationScreen({
   );
   const jumpLabel = selected ? nativeFollowLabel(follow) : undefined;
   const [showUnavailable, setShowUnavailable] = useState(false);
+  const readObservations = useMemo<LabelledReadObservation[]>(() => {
+    const reads: LabelledReadObservation[] = [];
+    if (selected) {
+      reads.push({ observation: vm.historyObservation, label: 'conversation history' });
+    }
+    if (vm.runObservation) {
+      reads.push({ observation: vm.runObservation, label: 'conversation run' });
+    }
+    return reads;
+  }, [selected, vm.historyObservation, vm.runObservation]);
+  const composer = useMemo(
+    () =>
+      resolveNativeComposerState({
+        sessionState: vm.session?.state,
+        draft: vm.draft,
+        canSend: vm.canSend,
+        canSteer: vm.canSteer,
+        canStop: vm.canStop,
+        steerable: vm.steerable,
+        interruptible: Boolean(vm.session?.capabilities.interrupt),
+        sendLabel: vm.sendLabel,
+      }),
+    [
+      vm.session?.state,
+      vm.session?.capabilities.interrupt,
+      vm.draft,
+      vm.canSend,
+      vm.canSteer,
+      vm.canStop,
+      vm.steerable,
+      vm.sendLabel,
+    ],
+  );
+  const sessionSummary = !vm.connected
+    ? 'Offline'
+    : vm.session
+      ? `${vm.session.runner} · ${vm.session.model ?? 'Default model'}`
+      : 'Conversation';
   const readOnlyNotice =
     !vm.writable && vm.connected ? (
       <Text testID="companion-native-read-only" style={styles.muted}>
@@ -284,9 +327,9 @@ export function NativeConversationScreen({
   return (
     <KeyboardAvoidingView
       testID="companion-screen-native"
-      style={[styles.container, { paddingBottom: insets.bottom }]}
+      style={[styles.container, { paddingBottom: embedded ? 0 : insets.bottom }]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={100}
+      keyboardVerticalOffset={embedded ? 90 : 100}
     >
       <Modal
         transparent
@@ -331,73 +374,104 @@ export function NativeConversationScreen({
           </View>
         </View>
       </Modal>
-      <View style={styles.historyNotice}>
-        <Text numberOfLines={1} style={[styles.muted, { flex: 1 }]}>
-          {vm.historyNotice}
-        </Text>
-        {vm.historyNotice ? (
+      {vm.historyNotice ? (
+        <View testID="companion-native-history-notice" style={styles.historyNotice}>
+          <Text numberOfLines={1} style={[styles.muted, { flex: 1 }]}>
+            {vm.historyNotice}
+          </Text>
           <Pressable
             testID="companion-native-history-open"
             accessibilityRole="button"
-            style={styles.button}
+            style={styles.compactAction}
             onPress={() => void actions.readSaved()}
           >
-            <Text style={styles.buttonText}>Saved output</Text>
+            <Text style={styles.compactActionText}>Saved output</Text>
           </Pressable>
-        ) : null}
-      </View>
-      <View style={styles.content}>
-        <Text style={styles.heading}>{vm.workerLabel ?? 'Native conversations'}</Text>
-        <View style={styles.row}>
-          <Text style={styles.muted}>
-            {!vm.connected
-              ? 'Offline'
-              : vm.session
-                ? `${vm.session.runner} · ${vm.session.model ?? 'Default model'}`
-                : 'Start a conversation or continue an existing one.'}
-          </Text>
-          {vm.connected && (vm.historyObservation.error || vm.inventoryObservation.error) ? (
-            <Pressable
-              testID="companion-native-refresh"
-              accessibilityRole="button"
-              style={styles.button}
-              onPress={() => void actions.refresh()}
+        </View>
+      ) : null}
+      {selected ? (
+        <View testID="companion-native-header" style={styles.compactHeader}>
+          <View style={styles.compactHeaderTop}>
+            <Text numberOfLines={1} style={styles.compactTitle}>
+              {vm.workerLabel ?? sessionSummary}
+            </Text>
+            <View style={styles.compactHeaderMeta}>
+              {/* Kept while disconnected, with the last state and no clock, so the conversation never moves. */}
+              {vm.session ? (
+                <NativeSessionState
+                  state={vm.session.state}
+                  work={vm.connected ? vm.work : undefined}
+                />
+              ) : null}
+              {vm.connected && (vm.historyObservation.error || vm.inventoryObservation.error) ? (
+                <Pressable
+                  testID="companion-native-refresh"
+                  accessibilityRole="button"
+                  style={styles.compactAction}
+                  onPress={() => void actions.refresh()}
+                >
+                  <Text style={styles.compactActionText}>Retry</Text>
+                </Pressable>
+              ) : null}
+              {vm.connected && vm.runObservation?.error ? (
+                <Pressable
+                  testID="companion-native-run-retry"
+                  accessibilityRole="button"
+                  style={styles.compactAction}
+                  onPress={() => void actions.retryRun()}
+                >
+                  <Text style={styles.compactActionText}>Retry run</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+          {vm.session ? (
+            <Text
+              selectable
+              numberOfLines={1}
+              ellipsizeMode="middle"
+              testID="companion-native-identity"
+              style={styles.identityLine}
             >
-              <Text style={styles.buttonText}>Retry</Text>
-            </Pressable>
+              {vm.workerLabel
+                ? `${sessionSummary} · ${vm.session.executionNodeId} · ${vm.session.id}`
+                : `${vm.session.executionNodeId} · ${vm.session.id}`}
+            </Text>
+          ) : null}
+          {vm.error ? (
+            <Text testID="companion-native-error" style={styles.error}>
+              {vm.error}
+            </Text>
           ) : null}
         </View>
-        {/* Kept while disconnected, with the last state and no clock, so the conversation never moves. */}
-        {vm.session ? (
-          <NativeSessionState state={vm.session.state} work={vm.connected ? vm.work : undefined} />
-        ) : null}
-        {selected ? (
-          <ResourceReadStatus observation={vm.historyObservation} label="conversation history" />
-        ) : null}
-        {vm.runObservation ? (
-          <ResourceReadStatus observation={vm.runObservation} label="conversation run" />
-        ) : null}
-        {vm.connected && vm.runObservation?.error ? (
-          <Pressable
-            testID="companion-native-run-retry"
-            accessibilityRole="button"
-            style={styles.button}
-            onPress={() => void actions.retryRun()}
-          >
-            <Text style={styles.buttonText}>Retry run</Text>
-          </Pressable>
-        ) : null}
-        {vm.session ? (
-          <Text selectable testID="companion-native-identity" style={styles.muted}>
-            {vm.session.executionNodeId} · {vm.session.id}
+      ) : (
+        <View style={styles.launcherHeader}>
+          <View style={styles.compactHeaderTop}>
+            <Text style={styles.heading}>Native conversations</Text>
+            {vm.connected && vm.inventoryObservation.error ? (
+              <Pressable
+                testID="companion-native-refresh"
+                accessibilityRole="button"
+                style={styles.compactAction}
+                onPress={() => void actions.refresh()}
+              >
+                <Text style={styles.compactActionText}>Retry</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          <Text style={styles.muted}>
+            {!vm.connected ? 'Offline' : 'Start a conversation or continue an existing one.'}
           </Text>
-        ) : null}
-        {vm.error ? (
-          <Text testID="companion-native-error" style={styles.error}>
-            {vm.error}
-          </Text>
-        ) : null}
-      </View>
+          {vm.error ? (
+            <Text testID="companion-native-error" style={styles.error}>
+              {vm.error}
+            </Text>
+          ) : null}
+        </View>
+      )}
+      {readObservations.length > 0 ? (
+        <ResourceReadStatus observations={readObservations} collapseWhenIdle />
+      ) : null}
       {selected && vm.runProgress ? (
         <NativeRunProgressStrip
           progress={vm.runProgress}
@@ -564,21 +638,9 @@ export function NativeConversationScreen({
       ) : selected ? (
         <View style={styles.composer}>
           {readOnlyNotice}
-          <TextInput
-            testID="companion-native-draft"
-            accessibilityLabel="Message to agent"
-            multiline
-            placeholder="Message to agent"
-            placeholderTextColor="#888"
-            style={styles.input}
-            editable={vm.writable && !vm.busy && !vm.pending}
-            value={vm.draft}
-            onChangeText={actions.setDraft}
-            onBlur={() => void actions.saveDraft()}
-          />
           {vm.pending ? (
-            <View style={styles.row}>
-              <Text testID="companion-native-delivery" style={styles.muted}>
+            <View style={styles.pendingRow}>
+              <Text testID="companion-native-delivery" style={[styles.muted, { flex: 1 }]}>
                 {nativeDeliveryLabel(vm.receipt)}
               </Text>
               {vm.canRetry ? (
@@ -586,48 +648,96 @@ export function NativeConversationScreen({
                   testID="companion-native-retry"
                   accessibilityRole="button"
                   disabled={!vm.writable || vm.busy}
-                  style={styles.button}
+                  style={styles.compactAction}
                   onPress={() => void actions.retry()}
                 >
-                  <Text style={styles.buttonText}>Retry same message</Text>
+                  <Text style={styles.compactActionText}>Retry</Text>
                 </Pressable>
               ) : null}
             </View>
           ) : null}
-          <View style={styles.row}>
-            <Pressable
-              testID="companion-native-send"
-              accessibilityRole="button"
-              disabled={!vm.canSend}
-              style={[styles.button, !vm.canSend && styles.disabled]}
-              onPress={() => void actions.send()}
-            >
-              <Text style={styles.buttonText}>{vm.sendLabel}</Text>
-            </Pressable>
-            {vm.steerable ? (
-              <Pressable
-                testID="companion-native-steer"
-                accessibilityRole="button"
-                accessibilityHint="Adds this message to the running turn"
-                disabled={!vm.canSteer}
-                style={[styles.button, !vm.canSteer && styles.disabled]}
-                onPress={() => void actions.send('steer')}
-              >
-                <Text style={styles.buttonText}>Steer</Text>
-              </Pressable>
-            ) : null}
-            <Pressable
-              testID="companion-native-stop"
-              accessibilityRole="button"
-              disabled={!vm.canStop}
-              style={[styles.button, !vm.canStop && styles.disabled]}
-              onPress={() => void actions.stop()}
-            >
-              <Text style={styles.buttonText}>Stop turn</Text>
-            </Pressable>
-            {vm.session && !vm.session.capabilities.interrupt ? (
-              <Text style={styles.muted}>Interruption unavailable for this session.</Text>
-            ) : null}
+          {composer.showInterruptUnavailableNote ? (
+            <Text testID="companion-native-interrupt-unavailable" style={styles.composerNote}>
+              Interruption unavailable for this session.
+            </Text>
+          ) : null}
+          <View style={styles.composerRow}>
+            <TextInput
+              testID="companion-native-draft"
+              accessibilityLabel="Message to agent"
+              multiline
+              scrollEnabled
+              textAlignVertical="top"
+              placeholder={composer.placeholder}
+              placeholderTextColor={colors.textMuted}
+              style={styles.input}
+              editable={vm.writable && !vm.busy && !vm.pending}
+              value={vm.draft}
+              onChangeText={actions.setDraft}
+              onBlur={() => void actions.saveDraft()}
+            />
+            <View style={styles.composerActions}>
+              {composer.secondaryAction ? (
+                <Pressable
+                  testID={composer.secondaryAction.testID}
+                  accessibilityRole="button"
+                  accessibilityLabel={composer.secondaryAction.accessibilityLabel}
+                  disabled={composer.secondaryAction.disabled}
+                  style={[
+                    styles.composerSecondaryButton,
+                    composer.secondaryAction.disabled && styles.disabled,
+                  ]}
+                  onPress={() => void actions.send(composer.secondaryAction?.delivery)}
+                >
+                  <Text style={styles.composerSecondaryButtonText}>
+                    {composer.secondaryAction.label}
+                  </Text>
+                </Pressable>
+              ) : null}
+              {composer.primaryAction ? (
+                <Pressable
+                  testID={composer.primaryAction.testID}
+                  accessibilityRole="button"
+                  accessibilityLabel={composer.primaryAction.accessibilityLabel}
+                  accessibilityHint={composer.primaryAction.accessibilityHint}
+                  disabled={composer.primaryAction.disabled}
+                  style={[
+                    styles.composerPrimaryButton,
+                    composer.primaryAction.kind === 'steer' && styles.composerSteerButton,
+                    composer.primaryAction.disabled && styles.disabled,
+                  ]}
+                  onPress={() => void actions.send(composer.primaryAction?.delivery)}
+                >
+                  <Text
+                    style={[
+                      styles.composerPrimaryButtonText,
+                      composer.primaryAction.kind === 'steer' && styles.composerSteerButtonText,
+                    ]}
+                  >
+                    {composer.primaryAction.label}
+                  </Text>
+                </Pressable>
+              ) : null}
+              {composer.stopAction ? (
+                <Pressable
+                  testID={composer.stopAction.testID}
+                  accessibilityRole="button"
+                  accessibilityLabel={composer.stopAction.accessibilityLabel}
+                  disabled={composer.stopAction.disabled}
+                  style={[
+                    styles.composerStopButton,
+                    composer.stopAction.compactIconOnly && styles.composerStopButtonIconOnly,
+                    composer.stopAction.disabled && styles.disabled,
+                  ]}
+                  onPress={() => void actions.stop()}
+                >
+                  <View style={styles.stopSquare} />
+                  {!composer.stopAction.compactIconOnly ? (
+                    <Text style={styles.composerStopButtonText}>Stop</Text>
+                  ) : null}
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         </View>
       ) : null}

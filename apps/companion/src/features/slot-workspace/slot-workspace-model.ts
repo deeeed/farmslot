@@ -2,6 +2,11 @@ import type { SlotRunHistoryEntry } from '@farmslot/protocol';
 
 import type { VisualArtifactPair } from '../../lib/artifact-url';
 import type { DecisionPresentation } from '../../lib/decision-presentation';
+import {
+  RUN_STATUS_ACTIVE_INDIGO,
+  RUN_STATUS_GATE_VIOLET,
+  RUN_STATUS_IN_PROGRESS_BLUE,
+} from '../../lib/run-status-display';
 import { colors } from '../../lib/theme';
 import { workspaceRouteContextParams } from '../../lib/workspace-navigation';
 
@@ -9,13 +14,22 @@ export const RUN_STATUS_COLORS: Record<string, string> = {
   done: colors.statusOk,
   failed: colors.statusFail,
   cancelled: colors.statusWarn,
-  monitoring: colors.lifecycleWorking,
-  preparing: colors.lifecycleDispatching,
-  dispatching: colors.lifecycleDispatching,
-  'writing-task': colors.accent,
-  grading: colors.accent,
-  'slot-finding': colors.accent,
+  'review-failed': colors.statusWarn,
+  reconciling: colors.statusWarn,
+  'needs-decision': colors.statusWarn,
+  blocked: colors.statusWarn,
   paused: colors.statusWarn,
+  monitoring: RUN_STATUS_ACTIVE_INDIGO,
+  reviewing: RUN_STATUS_ACTIVE_INDIGO,
+  fixing: RUN_STATUS_ACTIVE_INDIGO,
+  preparing: RUN_STATUS_IN_PROGRESS_BLUE,
+  dispatching: RUN_STATUS_IN_PROGRESS_BLUE,
+  'writing-task': RUN_STATUS_IN_PROGRESS_BLUE,
+  grading: RUN_STATUS_IN_PROGRESS_BLUE,
+  'slot-finding': RUN_STATUS_IN_PROGRESS_BLUE,
+  completing: RUN_STATUS_GATE_VIOLET,
+  'ci-watching': RUN_STATUS_GATE_VIOLET,
+  'human-gating': RUN_STATUS_GATE_VIOLET,
 };
 
 export const TONE_COLORS: Record<DecisionPresentation['tone'], string> = {

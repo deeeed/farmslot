@@ -27,7 +27,12 @@ export function NativeSessionState({
     return () => clearInterval(timer);
   }, [ticking]);
   return (
-    <Text testID="companion-native-session-state" style={styles.muted} numberOfLines={1}>
+    <Text
+      testID="companion-native-session-state"
+      style={styles.sessionStateText}
+      numberOfLines={1}
+      ellipsizeMode="tail"
+    >
       {working ? nativeWorkLabel(working, now) : state}
     </Text>
   );

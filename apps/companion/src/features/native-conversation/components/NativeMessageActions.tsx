@@ -1,12 +1,20 @@
-import { memo, useMemo } from 'react';
-import { Alert, Linking, Pressable, type StyleProp, Text, type TextStyle } from 'react-native';
+import { memo, type ReactNode, useMemo } from 'react';
+import {
+  Alert,
+  Linking,
+  Pressable,
+  type StyleProp,
+  Text,
+  type TextStyle,
+  View,
+} from 'react-native';
 
 import { nativeMessageCopyLabel, textLinkParts } from '@farmslot/protocol/client-cache';
 
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import { useCopyText } from '../use-copy-text';
 
-/** Copies one message's exact text; shows Copied, or Copy failed, after the copy. */
+/** Compact copy action for explicitly expanded tool/plan disclosures. */
 export function NativeCopyButton({
   id,
   text,
@@ -25,11 +33,64 @@ export function NativeCopyButton({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      style={styles.messageToggle}
+      hitSlop={8}
+      style={styles.inlineAction}
       onPress={() => void copy()}
     >
-      <Text style={styles.buttonText}>{nativeMessageCopyLabel(copied, action)}</Text>
+      <Text style={styles.inlineActionText}>{nativeMessageCopyLabel(copied, action)}</Text>
     </Pressable>
+  );
+}
+
+/**
+ * Compact chat message container that supports long-press copy and a VoiceOver
+ * "Copy message" accessibility action without burning a Copy button row or
+ * swallowing focus on nested controls (Show all, Edit, diff disclosures).
+ */
+export function NativeCopyableCard({
+  id,
+  text,
+  roleLabel,
+  testID,
+  isUser = false,
+  footer,
+  children,
+}: {
+  id: string;
+  text: string;
+  roleLabel: string;
+  testID?: string;
+  isUser?: boolean;
+  /** Interactive controls kept as direct siblings outside the long-press body wrapper. */
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  const { copied, copy } = useCopyText(id, text);
+  return (
+    <View testID={testID} style={[styles.card, isUser && styles.user]}>
+      <Pressable
+        accessibilityLabel={`${roleLabel} message`}
+        accessibilityHint="Long press to copy message"
+        accessibilityActions={[{ name: 'copy', label: 'Copy message' }]}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === 'copy') void copy();
+        }}
+        delayLongPress={400}
+        onLongPress={() => void copy()}
+        style={styles.cardHeaderRow}
+      >
+        <Text style={styles.cardRole}>{roleLabel}</Text>
+        {copied !== undefined ? (
+          <Text testID="companion-native-copy-feedback" style={styles.copyFeedback}>
+            {copied ? 'Copied' : 'Copy failed'}
+          </Text>
+        ) : null}
+      </Pressable>
+      <Pressable accessible={false} delayLongPress={400} onLongPress={() => void copy()}>
+        {children}
+      </Pressable>
+      {footer}
+    </View>
   );
 }
 

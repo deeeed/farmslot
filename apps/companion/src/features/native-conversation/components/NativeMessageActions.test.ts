@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import test, { mock } from 'node:test';
+
+import React, { type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+interface PrimitiveProps {
+  children?: ReactNode;
+  testID?: string;
+  accessible?: boolean;
+  accessibilityActions?: Array<{ name: string; label?: string }>;
+}
+
+mock.module('react-native', {
+  namedExports: {
+    Alert: { alert: () => {} },
+    Linking: { openURL: async () => true },
+    Pressable: ({ children, testID, accessible, accessibilityActions }: PrimitiveProps) =>
+      React.createElement(
+        'div',
+        {
+          'data-testid': testID,
+          'data-pressable': '1',
+          'data-accessible': accessible === undefined ? 'default' : String(accessible),
+          'data-a11y-actions': accessibilityActions?.map((action) => action.name).join(','),
+        },
+        children,
+      ),
+    StyleSheet: { create: (styles: unknown) => styles },
+    Text: ({ children, testID }: PrimitiveProps) =>
+      React.createElement('span', { 'data-testid': testID }, children),
+    View: ({ children, testID }: PrimitiveProps) =>
+      React.createElement('div', { 'data-testid': testID }, children),
+  },
+});
+
+mock.module('../use-copy-text', {
+  namedExports: {
+    useCopyText: () => ({ copied: undefined, copy: async () => {} }),
+  },
+});
+
+test('NativeCopyableCard exposes copy accessibility action on header without trapping nested controls in an accessible Pressable', async () => {
+  const { NativeCopyableCard } = await import('./NativeMessageActions');
+
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeCopyableCard, {
+      id: 'msg-1',
+      text: 'Hello world',
+      roleLabel: 'You',
+      testID: 'companion-native-entry-1',
+      isUser: true,
+      footer: React.createElement('button', { 'data-testid': 'nested-edit' }, 'Edit'),
+      children: React.createElement(
+        React.Fragment,
+        null,
+        React.createElement('span', {}, 'Hello world'),
+        React.createElement('button', { 'data-testid': 'nested-show-all' }, 'Show all'),
+      ),
+    }),
+  );
+
+  // Outer card is a View (not a Pressable), so nested footer controls remain siblings.
+  assert.match(markup, /^<div data-testid="companion-native-entry-1">/);
+  // Header exposes the named 'copy' accessibility action for VoiceOver.
+  assert.match(markup, /data-a11y-actions="copy"[^>]*><span>You<\/span>/);
+  // Body long-press wrapper sets accessible={false} so nested Show all / links remain focusable.
+  assert.match(markup, /data-pressable="1" data-accessible="false"><span>Hello world<\/span>/);
+  assert.match(markup, /data-testid="nested-show-all"/);
+  assert.match(markup, /data-testid="nested-edit"/);
+});

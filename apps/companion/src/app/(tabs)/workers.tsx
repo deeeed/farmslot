@@ -31,6 +31,7 @@ import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-c
 import {
   buildCopilotCardModel,
   buildSessionListItems,
+  buildSessionReadObservations,
   nativeSessionRouteParams,
   nativeSessionStateTone,
   nativeSessionTitle,
@@ -710,12 +711,19 @@ function WorkersScreen() {
     filteredNodeCount: filteredNodes.length,
   });
 
+  const readObservations = useMemo(
+    () =>
+      buildSessionReadObservations({
+        transportFilter,
+        workersObservation: observation,
+        nativeObservation,
+        hasNativeQuery: Boolean(nativeQuery),
+      }),
+    [nativeObservation, nativeQuery, observation, transportFilter],
+  );
+
   return (
-    <View
-      testID="companion-screen-terminals"
-      collapsable={false}
-      style={[styles.container, { paddingBottom: insets.bottom + spacing.sm }]}
-    >
+    <View testID="companion-screen-terminals" collapsable={false} style={styles.container}>
       <View style={styles.summaryRow}>
         <Text style={styles.summaryTitle}>Sessions</Text>
         {observation.status !== 'ready' && status === 'connected' ? (
@@ -782,11 +790,8 @@ function WorkersScreen() {
           ))}
         </View>
       ) : null}
-      {transportFilter !== 'native' ? (
-        <ResourceReadStatus observation={observation} label="workers" />
-      ) : null}
-      {transportFilter !== 'tmux' && nativeQuery ? (
-        <ResourceReadStatus observation={nativeObservation} label="native sessions" />
+      {readObservations.length > 0 ? (
+        <ResourceReadStatus observations={readObservations} collapseWhenIdle />
       ) : null}
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
       <FlashList
@@ -814,7 +819,10 @@ function WorkersScreen() {
             style={styles.captureEndMarker}
           />
         }
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
+        ]}
       />
     </View>
   );
@@ -828,9 +836,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.xs,
   },
-  summaryTitle: { color: colors.textPrimary, fontWeight: '600', fontSize: 18 },
+  summaryTitle: { color: colors.textPrimary, fontWeight: '600', fontSize: 17 },
   refreshButton: {
     backgroundColor: colors.bgCard,
     borderRadius: radii.lg,
@@ -841,7 +850,7 @@ const styles = StyleSheet.create({
   filterRow: {
     flexDirection: 'row',
     gap: spacing.xs,
-    paddingBottom: spacing.sm,
+    paddingBottom: spacing.xs,
     paddingHorizontal: spacing.md,
   },
   filterButton: {

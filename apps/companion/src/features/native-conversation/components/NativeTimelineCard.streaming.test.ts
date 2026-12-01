@@ -48,7 +48,31 @@ mock.module('../../native-files/NativeTurnChanges', {
 });
 mock.module('./NativeMessageActions', {
   namedExports: {
-    NativeCopyButton: () => null,
+    NativeCopyableCard: ({
+      roleLabel,
+      testID,
+      footer,
+      children,
+    }: {
+      roleLabel: string;
+      testID?: string;
+      footer?: ReactNode;
+      children?: ReactNode;
+    }) =>
+      React.createElement(
+        'div',
+        { 'data-testid': testID },
+        React.createElement('span', {}, roleLabel),
+        children,
+        footer,
+      ),
+    NativeCopyButton: ({
+      action = 'Copy',
+      testID = 'companion-native-copy',
+    }: {
+      action?: string;
+      testID?: string;
+    }) => React.createElement('button', { 'data-testid': testID }, action),
     NativeLinkedText: ({ text }: { text: string }) => React.createElement('span', {}, text),
   },
 });
@@ -224,4 +248,6 @@ test('NativeTimelineCard renders turn telemetry pill below assistant answers', a
   );
   assert.match(markup, /companion-native-turn-telemetry/);
   assert.match(markup, /1\.2k in · 420 out · 68 tok\/s · local/);
+  // Compact chat bubbles omit the prominent Copy button row (copy is via long-press).
+  assert.doesNotMatch(markup, /companion-native-copy/);
 });
