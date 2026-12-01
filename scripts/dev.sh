@@ -138,14 +138,34 @@ export GATEWAY_PORT VITE_PORT
 # the operator gateway) must not leak the parent stack's address in.
 export GATEWAY_URL="ws://127.0.0.1:$GATEWAY_PORT"
 
-# Fail hard if another gateway already owns the configured port (e.g. a
-# `farmslot up` prod stack): the gateway would fail to bind and the
-# co-launched node would register onto the OTHER gateway under this
-# machine's identity, flapping its node registration.
-if (exec 3<>"/dev/tcp/127.0.0.1/$GATEWAY_PORT") 2>/dev/null; then
-  echo "[dev] ERROR: port $GATEWAY_PORT is already in use — another gateway (farmslot up?) owns it." >&2
-  echo "[dev] Stop it, or set GATEWAY_PORT / .env.ports to a free port." >&2
-  exit 1
+require_gateway_port_free() {
+  # Fail hard if another gateway already owns the configured port (e.g. a
+  # `farmslot up` prod stack): the gateway would fail to bind and the
+  # co-launched node would register onto the OTHER gateway under this
+  # machine's identity, flapping its node registration.
+  if (exec 3<>"/dev/tcp/127.0.0.1/$GATEWAY_PORT") 2>/dev/null; then
+    echo "[dev] ERROR: port $GATEWAY_PORT is already in use — another gateway (farmslot up?) owns it." >&2
+    echo "[dev] Stop it, or set GATEWAY_PORT / .env.ports to a free port." >&2
+    exit 1
+  fi
+}
+
+require_gateway_port_free
+# Refresh stale workspace library dist/ packages incrementally (atomic swap,
+# no-op when dist/.build-hash matches) before probing @farmslot/credential-store
+# or starting the co-launched gateway, UI, and node processes. Services
+# (@farmslot/gateway, @farmslot/node) execute from source via tsx and are not
+# compiled here so dev/sandbox boot stays fast and works on older refs.
+if [ "${FARMSLOT_SKIP_DIST_BUILD:-0}" != "1" ]; then
+  dev_dist_helper=""
+  if [ -f "$FARMSLOT_ROOT/scripts/refresh-dev-dist.mjs" ]; then
+    dev_dist_helper="$FARMSLOT_ROOT/scripts/refresh-dev-dist.mjs"
+  elif [ -f "$DEV_FRAMEWORK_ROOT/scripts/refresh-dev-dist.mjs" ]; then
+    dev_dist_helper="$DEV_FRAMEWORK_ROOT/scripts/refresh-dev-dist.mjs"
+  fi
+  if [ -n "$dev_dist_helper" ]; then
+    node "$dev_dist_helper" "$FARMSLOT_ROOT"
+  fi
 fi
 if [ -z "${GATEWAY_HOST:-}" ]; then
   dev_cred_entry="@farmslot/credential-store"
@@ -173,6 +193,10 @@ if [ "$GATEWAY_HOST" = "127.0.0.1" ] || [ "$GATEWAY_HOST" = "localhost" ]; then
   echo "[dev] WARN: gateway is loopback-only — Companion LAN QR pairing needs GATEWAY_HOST=0.0.0.0 in this checkout's .env.ports"
 fi
 echo "[dev] Gateway auth: credential store, solo mode only before activation on loopback"
+
+# Recheck GATEWAY_PORT right before exec'ing the dev stack in case another
+# gateway claimed the port while stale workspace packages were rebuilding.
+require_gateway_port_free
 
 cd "$FARMSLOT_ROOT/apps/command-center"
 exec yarn dev

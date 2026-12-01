@@ -12,12 +12,16 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
 const wrapperPath = path.join(repoRoot, 'projects/farmslot-farm/setup/validate-recipe.sh');
 const projectJsonPath = path.join(repoRoot, 'projects/farmslot-farm/project.json');
 
-test('farmslot-farm prepare builds recipe dependencies before doctor runs', async () => {
+test('farmslot-farm prepare builds recipe and runtime workspace dependencies before doctor runs', async () => {
   const projectJson = JSON.parse(await readFile(projectJsonPath, 'utf-8'));
+  const hook = projectJson.hooks.post_merge_install;
+  assert.match(hook, /^yarn install && /);
+  assert.match(hook, /node scripts\/refresh-dev-dist\.mjs \. @farmslot\/recipe-runner/);
   assert.match(
-    projectJson.hooks.post_merge_install,
-    /^yarn install && yarn workspace @farmslot\/recipe-runner build$/,
+    hook,
+    /node "\{\{farmslot_dir\}\}\/scripts\/refresh-dev-dist\.mjs" \. @farmslot\/recipe-runner/,
   );
+  assert.match(hook, /yarn workspace @farmslot\/recipe-runner build/);
   assert.match(projectJson.hooks.recipe_doctor, /recipe-doctor\.mjs/);
 });
 
