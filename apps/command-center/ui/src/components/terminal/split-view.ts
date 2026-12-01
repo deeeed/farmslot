@@ -4,6 +4,10 @@ import { keyed } from 'lit/directives/keyed.js';
 import { repeat } from 'lit/directives/repeat.js';
 
 import type {
+  CopilotRuntimeSession,
+  CopilotStatusResult,
+  NativeSessionInfo,
+  NativeSessionListResult,
   RunListResult,
   RunListRow,
   SlotStatus,
@@ -21,7 +25,11 @@ import {
   sourceObservationAge,
   tmuxWorkerRefsMatch,
 } from '@farmslot/protocol';
-import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
+import {
+  nativeObservationQuery,
+  resourceQuery,
+  type ResourceQueryState,
+} from '@farmslot/protocol/client-cache';
 import { nativeWorkerTabs } from '@farmslot/review-dispatch';
 
 import './terminal-view.js';
@@ -29,7 +37,11 @@ import '../shared/workspace-pin.js';
 import '../shared/hydrating-placeholder.js';
 
 import { gateway } from '../../gateway-client.js';
-import { getResourceWorkspaceKey } from '../../resource-cache.js';
+import {
+  getResourceNativeOwnerId,
+  getResourceWorkspaceKey,
+  subscribeResourceCache,
+} from '../../resource-cache.js';
 import { type AppState, getState, isHydrating, subscribe } from '../../state.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { listPinnedSlots, listPinnedWorkspaces } from '../../utils/pinned-slots.js';
@@ -39,20 +51,30 @@ import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-que
 import {
   encodeWorkerTerminalRef,
   filterSlotsByGlobalFilters,
+  filterStandaloneNativeSessions,
+  isCopilotSessionActive,
   isFarmslotWatchEntry,
   isFarmslotWorker,
+  isSessionTransportFilter,
   isWorkerPaneFilter,
   LAYOUT_KEY,
   type LayoutMode,
+  nativeSessionHref,
+  nativeSessionSearchText,
+  nativeSessionTitle,
   parseWatchItems,
   parseWorkerRefs,
   parseWorkerRouteParam,
   reconcileTerminalWatchlist,
+  resolveLocalGatewayMachine,
   RUN_PANES_KEY,
   selectActiveRunSlotIds,
   selectPinnedSlotIds,
   selectWatchlistTerminalRefs,
   selectWorkspaceRuns,
+  SESSION_TRANSPORT_FILTER_KEY,
+  sessionsEmptyMessage,
+  type SessionTransportFilter,
   shouldRenderWorkerTerminal,
   STORAGE_KEY,
   type TerminalPane,
@@ -89,11 +111,32 @@ export class TerminalSplitView extends LitElement {
   @state() private _endingSession: string | null = null;
   @state() private _endSessionError = '';
   @state() private _workerPaneFilter: WorkerPaneFilter = 'adhoc';
+  @state() private _transportFilter: SessionTransportFilter = 'all';
+  @state() private _nativeSessions: NativeSessionInfo[] = [];
+  @state() private _copilotSession: CopilotRuntimeSession | null = null;
+  @state() private _localGatewayMachine?: string;
 
   private _unsubState?: () => void;
+  private _unsubResourceCache?: () => void;
   private readonly activeRunsQuery = new ResourceQueryController<RunListResult>(this, () => {
     this._syncRuns(getState());
   });
+  private readonly copilotQuery = new ResourceQueryController<CopilotStatusResult>(
+    this,
+    (state) => {
+      this._copilotSession = this.copilotQuery.belongsToWorkspace
+        ? (state.data?.session ?? null)
+        : null;
+    },
+  );
+  private readonly nativeSessionsQuery = new ResourceQueryController<NativeSessionListResult>(
+    this,
+    (state) => {
+      this._nativeSessions = this.nativeSessionsQuery.belongsToWorkspace
+        ? (state.data?.sessions ?? [])
+        : [];
+    },
+  );
   @state() private _workerObservation: ResourceQueryState<TmuxWorkerListResult> = {
     status: 'loading',
   };
@@ -420,6 +463,35 @@ export class TerminalSplitView extends LitElement {
       opacity: 0.7;
     }
 
+    .worker-chip.copilot-pinned {
+      border-color: ${unsafeCSS(colors.accent)}88;
+      box-shadow: 0 0 0 1px ${unsafeCSS(colors.accent)}22;
+    }
+
+    .session-kind-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 6px;
+      border-radius: ${unsafeCSS(radii.sm)};
+      border: 1px solid #2a2a44;
+      color: ${unsafeCSS(colors.textSecondary)};
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .session-kind-badge.copilot {
+      border-color: ${unsafeCSS(colors.accent)}66;
+      color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.accent)}14;
+    }
+
+    .session-kind-badge.native {
+      border-color: ${unsafeCSS(colors.statusOk)}55;
+      color: ${unsafeCSS(colors.statusOk)};
+      background: ${unsafeCSS(colors.statusOk)}12;
+    }
+
     .worker-chip-title {
       color: ${unsafeCSS(colors.textPrimary)};
       min-width: 0;
@@ -517,12 +589,16 @@ export class TerminalSplitView extends LitElement {
     this.workerQuery.setQuery(
       resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, { includeDisconnected: true }),
     );
+    this._syncNativeAndCopilotQueries();
+    this._unsubResourceCache = subscribeResourceCache(() => this._syncNativeAndCopilotQueries());
     const initial = getState();
     this._globalFilters = initial.globalFilters;
+    this._localGatewayMachine = resolveLocalGatewayMachine(initial.fleet?.slots);
     this._syncRuns(initial);
     this._hydrating = isHydrating(initial, 'fleet');
     this._unsubState = subscribe((s: AppState) => {
       this._globalFilters = s.globalFilters;
+      this._localGatewayMachine = resolveLocalGatewayMachine(s.fleet?.slots);
       this._syncRuns(s);
       this._hydrating = isHydrating(s, 'fleet');
       this._availableSlots = this._applyFilters(s.fleet?.slots ?? []).map((slot) => slot.slot);
@@ -536,6 +612,22 @@ export class TerminalSplitView extends LitElement {
     this._renderedWorkerScope = undefined;
     this._workerInventoryVerified = false;
     this._unsubState?.();
+    this._unsubResourceCache?.();
+  }
+
+  private _syncNativeAndCopilotQueries() {
+    if (this._transportFilter === 'tmux') {
+      this.copilotQuery.setQuery(undefined);
+      this.nativeSessionsQuery.setQuery(undefined);
+      return;
+    }
+    this.copilotQuery.setQuery(resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}));
+    const owner = getResourceNativeOwnerId();
+    this.nativeSessionsQuery.setQuery(
+      owner
+        ? nativeObservationQuery<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}, owner)
+        : undefined,
+    );
   }
 
   private _loadSaved() {
@@ -553,6 +645,8 @@ export class TerminalSplitView extends LitElement {
       this._workerWatchItems = parseWatchItems(localStorage.getItem(WORKER_WATCHLIST_KEY));
       const workerFilter = localStorage.getItem(WORKER_FILTER_KEY);
       if (isWorkerPaneFilter(workerFilter)) this._workerPaneFilter = workerFilter;
+      const transportFilter = localStorage.getItem(SESSION_TRANSPORT_FILTER_KEY);
+      if (isSessionTransportFilter(transportFilter)) this._transportFilter = transportFilter;
       const layout = localStorage.getItem(LAYOUT_KEY);
       const validLayouts: LayoutMode[] = ['auto', '1x1', '2x1', '2x2', '3x2', '4x2'];
       if (validLayouts.includes(layout as LayoutMode)) {
@@ -568,9 +662,11 @@ export class TerminalSplitView extends LitElement {
       localStorage.removeItem(WORKER_PANES_KEY);
       localStorage.removeItem(WORKER_WATCHLIST_KEY);
       localStorage.removeItem(WORKER_FILTER_KEY);
+      localStorage.removeItem(SESSION_TRANSPORT_FILTER_KEY);
       this._selectedSlots = [];
       this._selectedWorkers = [];
       this._workerWatchItems = [];
+      this._transportFilter = 'all';
     }
   }
 
@@ -581,6 +677,7 @@ export class TerminalSplitView extends LitElement {
     this._selectedSlots = [];
     this._selectedWorkers = [routeWorker];
     this._workerPaneFilter = 'all';
+    this._transportFilter = 'all';
     this._layout = '1x1';
     this._save();
   }
@@ -591,6 +688,7 @@ export class TerminalSplitView extends LitElement {
     localStorage.setItem(WORKER_PANES_KEY, JSON.stringify(this._selectedWorkers));
     localStorage.setItem(LAYOUT_KEY, this._layout);
     localStorage.setItem(WORKER_FILTER_KEY, this._workerPaneFilter);
+    localStorage.setItem(SESSION_TRANSPORT_FILTER_KEY, this._transportFilter);
   }
 
   private _saveWatchItems(items: TmuxWorkerWatchItem[]) {
@@ -912,6 +1010,12 @@ export class TerminalSplitView extends LitElement {
     localStorage.setItem(WORKER_FILTER_KEY, filter);
   }
 
+  private _setTransportFilter(filter: SessionTransportFilter) {
+    this._transportFilter = filter;
+    localStorage.setItem(SESSION_TRANSPORT_FILTER_KEY, filter);
+    this._syncNativeAndCopilotQueries();
+  }
+
   private _openWorker(ref: TmuxWorkerRef) {
     this._selectedWorkers = [
       ref,
@@ -954,6 +1058,36 @@ export class TerminalSplitView extends LitElement {
     );
   }
 
+  private _renderPinnedCopilotCard(copilot: CopilotRuntimeSession) {
+    const modelLine = [copilot.runner, copilot.model, copilot.effort].filter(Boolean).join(' · ');
+    return html`<div class="worker-chip live copilot-pinned" data-testid="sessions-pinned-copilot">
+      <span class="session-kind-badge copilot">Co-Pilot</span>
+      <div class="worker-chip-title">Co-Pilot · ${copilot.status}</div>
+      <div class="worker-chip-meta">${modelLine || 'Pinned operator Co-Pilot'}</div>
+      <div class="worker-chip-actions">
+        <a class="worker-chip-btn active" href="#copilot">Open Co-Pilot</a>
+      </div>
+    </div>`;
+  }
+
+  private _renderNativeSessionCard(session: NativeSessionInfo) {
+    const title = nativeSessionTitle(session);
+    const live = ['starting', 'running', 'idle', 'waiting'].includes(session.state);
+    return html`<div
+      class="worker-chip ${live ? 'live' : 'stale'}"
+      data-native-session=${session.id}
+    >
+      <span class="session-kind-badge native">Native</span>
+      <div class="worker-chip-title" title=${title}>${title}</div>
+      <div class="worker-chip-meta" title=${session.cwd}>
+        ${session.executionNodeId} · ${session.state} · ${session.cwd}
+      </div>
+      <div class="worker-chip-actions">
+        <a class="worker-chip-btn" href=${nativeSessionHref(session)}>Open conversation</a>
+      </div>
+    </div>`;
+  }
+
   private _renderWorkerPanel() {
     const watchEntries = this._watchEntries();
     const liveWorkers = this._filteredWorkers();
@@ -964,43 +1098,99 @@ export class TerminalSplitView extends LitElement {
     const liveUnwatched = liveWorkers.filter(
       (worker) => !watched.has(encodeWorkerTerminalRef(worker.ref)),
     );
+    const copilotActive = isCopilotSessionActive(this._copilotSession);
+    const standaloneNative = filterStandaloneNativeSessions(
+      this._nativeSessions,
+      this._globalFilters,
+      this._copilotSession,
+      this._localGatewayMachine,
+    );
+    const matchingNative = standaloneNative.filter((session) =>
+      this._matchesSearch(nativeSessionSearchText(session)),
+    );
+    const copilotMatchesSearch =
+      copilotActive && this._copilotSession
+        ? this._matchesSearch(
+            [
+              'co-pilot',
+              'copilot',
+              'native',
+              this._copilotSession.runner,
+              this._copilotSession.model,
+              this._copilotSession.status,
+            ]
+              .filter(Boolean)
+              .join(' '),
+          )
+        : false;
+    const showNative = this._transportFilter !== 'tmux';
+    const showTmux = this._transportFilter !== 'native';
+    const nativeCount = standaloneNative.length + (copilotActive ? 1 : 0);
+    const tmuxCount = counts.all;
+    const visibleNativeCount = showNative
+      ? matchingNative.length + (copilotMatchesSearch ? 1 : 0)
+      : 0;
+    const visibleTmuxCount = showTmux ? watchEntries.length + liveUnwatched.length : 0;
+    const matchingCount = visibleNativeCount + (showTmux ? liveWorkers.length : 0);
 
     return html`
       <details class="worker-panel" open>
         <summary class="worker-panel-header">
           <div>
-            <div class="worker-panel-title">Sessions · ${liveWorkers.length} matching</div>
+            <div class="worker-panel-title">Sessions · ${matchingCount} matching</div>
             <div class="worker-panel-hint">
-              Watch sessions for quick access. Collapse this list to give terminals more room.
+              Browse native conversations and tmux terminals. Watch tmux sessions for quick access,
+              or collapse this list for more room.
             </div>
           </div>
         </summary>
-        ${this._renderWorkerReadStatus()}
+        ${showTmux ? this._renderWorkerReadStatus() : nothing}
         <div class="worker-filter-row">
           <input
             class="worker-search"
             type="search"
             aria-label="Search sessions"
-            placeholder="Search sessions, machines, folders…"
+            placeholder="Search native & tmux sessions, machines, folders…"
             .value=${this._workerSearch}
             @input=${(event: Event) => {
               this._workerSearch = (event.target as HTMLInputElement).value;
             }}
           />
-          ${(['adhoc', 'farmslot', 'all'] as WorkerPaneFilter[]).map(
-            (filter) => html`
+          ${(['all', 'native', 'tmux'] as SessionTransportFilter[]).map(
+            (transport) => html`
               <button
-                class="worker-filter-btn ${this._workerPaneFilter === filter ? 'active' : ''}"
-                @click=${() => this._setWorkerPaneFilter(filter)}
+                class="worker-filter-btn ${this._transportFilter === transport ? 'active' : ''}"
+                data-testid=${`sessions-transport-${transport}`}
+                @click=${() => this._setTransportFilter(transport)}
               >
-                ${filter === 'adhoc'
-                  ? `Unmanaged ${counts.adhoc}`
-                  : filter === 'farmslot'
-                    ? `Farmslot ${counts.farmslot}`
-                    : `All ${counts.all}`}
+                ${transport === 'all'
+                  ? showNative
+                    ? `All ${nativeCount + tmuxCount}`
+                    : 'All'
+                  : transport === 'native'
+                    ? showNative
+                      ? `Native ${nativeCount}`
+                      : 'Native'
+                    : `Tmux ${tmuxCount}`}
               </button>
             `,
           )}
+          ${showTmux
+            ? (['adhoc', 'farmslot', 'all'] as WorkerPaneFilter[]).map(
+                (filter) => html`
+                  <button
+                    class="worker-filter-btn ${this._workerPaneFilter === filter ? 'active' : ''}"
+                    @click=${() => this._setWorkerPaneFilter(filter)}
+                  >
+                    ${filter === 'adhoc'
+                      ? `Unmanaged ${counts.adhoc}`
+                      : filter === 'farmslot'
+                        ? `Farmslot ${counts.farmslot}`
+                        : `All tmux ${counts.all}`}
+                  </button>
+                `,
+              )
+            : nothing}
         </div>
         ${this._workerListError
           ? html`<div class="worker-error">${this._workerListError}</div>`
@@ -1009,19 +1199,33 @@ export class TerminalSplitView extends LitElement {
           ? html`<div class="worker-error" role="alert">${this._endSessionError}</div>`
           : ''}
         <div class="worker-list">
-          ${!watchEntries.length && !liveUnwatched.length
-            ? html`<div class="worker-empty">No sessions match these filters.</div>`
+          ${visibleNativeCount === 0 && visibleTmuxCount === 0
+            ? html`<div class="worker-empty">${sessionsEmptyMessage(this._transportFilter)}</div>`
             : ''}
-          ${repeat(
-            watchEntries,
-            (entry) => encodeWorkerTerminalRef(entry.ref),
-            (entry) => this._renderWatchEntry(entry),
-          )}
-          ${repeat(
-            liveUnwatched,
-            (worker) => encodeWorkerTerminalRef(worker.ref),
-            (worker) => this._renderLiveWorker(worker),
-          )}
+          ${showNative && copilotMatchesSearch && this._copilotSession
+            ? this._renderPinnedCopilotCard(this._copilotSession)
+            : nothing}
+          ${showNative
+            ? repeat(
+                matchingNative,
+                (session) => `${session.executionNodeId}:${session.id}`,
+                (session) => this._renderNativeSessionCard(session),
+              )
+            : nothing}
+          ${showTmux
+            ? repeat(
+                watchEntries,
+                (entry) => encodeWorkerTerminalRef(entry.ref),
+                (entry) => this._renderWatchEntry(entry),
+              )
+            : nothing}
+          ${showTmux
+            ? repeat(
+                liveUnwatched,
+                (worker) => encodeWorkerTerminalRef(worker.ref),
+                (worker) => this._renderLiveWorker(worker),
+              )
+            : nothing}
         </div>
       </details>
     `;
@@ -1230,7 +1434,7 @@ export class TerminalSplitView extends LitElement {
 
     return html`
       <div class="toolbar">
-        <span class="toolbar-label">Terminals</span>
+        <span class="toolbar-label">Sessions</span>
         <a class="layout-btn" data-testid="terminal-new" href="#terminal?view=new&transport=native"
           >New session</a
         >

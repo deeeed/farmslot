@@ -519,7 +519,7 @@ async function verifyWorkspacePins(runId: string) {
   assert.equal(pin.pressed, 'true');
   assert(pin.sidebar.includes('example/app#42'));
   ui.evaluate(
-    `find('terminal-view').shadowRoot.querySelector('[title="Open in Terminals"]').click();return true;`,
+    `find('terminal-view').shadowRoot.querySelector('[data-testid="open-in-sessions"]').click();return true;`,
   );
   ui.route = `terminal?run=${runId}`;
   for (let attempt = 0; attempt < 80; attempt++) {

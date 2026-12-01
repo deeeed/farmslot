@@ -1,0 +1,1 @@
+- feat: rename Terminals to Sessions in Command Center, alias `#sessions` to `#terminal`, add `⌘K` Co-Pilot shortcut hint, and unify native sessions and active Co-Pilot into the Sessions view

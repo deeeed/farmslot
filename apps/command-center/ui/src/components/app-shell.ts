@@ -143,7 +143,12 @@ import {
   clampSidebarWidth,
   contentClassForRoute,
   DEFAULT_SIDEBAR_WIDTH,
+  isCopilotShortcutKey,
+  navItemTitle,
+  normalizeShellHashPath,
   pinnedWorkerReadError,
+  SHELL_NAV_ITEMS,
+  type ShellRoute,
   SIDEBAR_PANEL_FIELD,
 } from './app-shell-nav-model.js';
 import {
@@ -154,38 +159,7 @@ import {
 import { nextSignInSecret, showSignInUsername, visibleSignInError } from './app-shell-sign-in.js';
 import { renderAppShellAuthStyles, renderAppShellStyles } from './app-shell-styles.js';
 
-type Route =
-  | 'onboarding'
-  | 'native'
-  | 'copilot'
-  | 'fleet'
-  | 'terminal'
-  | 'devices'
-  | 'dispatch'
-  | 'roadmap'
-  | 'backlog'
-  | 'work-graphs'
-  | 'prs'
-  | 'decisions'
-  | 'runs'
-  | 'run'
-  | 'family'
-  | 'run-compare'
-  | 'evals'
-  | 'finetune'
-  | 'intelligence'
-  | 'analytics'
-  | 'config'
-  | 'doctor'
-  | 'slot'
-  | 'dev';
-
-interface NavItem {
-  route: Route;
-  icon: string;
-  label: string;
-  maturity?: 'alpha';
-}
+type Route = ShellRoute;
 
 interface CopilotPromptRequestDetail {
   prompt: string;
@@ -200,26 +174,7 @@ interface ImportMetaWithEnv extends ImportMeta {
   env: Record<string, string | undefined>;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { route: 'onboarding', icon: '*', label: 'Setup' },
-  { route: 'copilot', icon: '✦', label: 'Co-Pilot' },
-  { route: 'fleet', icon: '#', label: 'Fleet' },
-  { route: 'terminal', icon: '>', label: 'Terminals' },
-  { route: 'devices', icon: '=', label: 'Devices' },
-  { route: 'dispatch', icon: '!', label: 'Dispatch' },
-  { route: 'roadmap', icon: 'r', label: 'Roadmap', maturity: 'alpha' },
-  { route: 'backlog', icon: '+', label: 'Backlog', maturity: 'alpha' },
-  { route: 'work-graphs', icon: 'g', label: 'Graphs', maturity: 'alpha' },
-  { route: 'prs', icon: '&', label: 'PRs' },
-  { route: 'decisions', icon: '?', label: 'Decisions' },
-  { route: 'runs', icon: '@', label: 'Runs' },
-  { route: 'intelligence', icon: 'i', label: 'Intelligence', maturity: 'alpha' },
-  { route: 'analytics', icon: '^', label: 'Analytics', maturity: 'alpha' },
-  { route: 'evals', icon: '$', label: 'Evals', maturity: 'alpha' },
-  { route: 'finetune', icon: '%', label: 'Finetune', maturity: 'alpha' },
-  { route: 'config', icon: '~', label: 'Config' },
-  { route: 'doctor', icon: '+', label: 'Doctor' },
-];
+const NAV_ITEMS = SHELL_NAV_ITEMS;
 
 // Alpha routes are hidden from the nav and blocked from direct hash
 // navigation unless the operator has opted in (see ALPHA_FEATURES_STORAGE_KEY).
@@ -802,7 +757,7 @@ export class FarmApp extends LitElement {
       this.versionDetailsOpen = false;
       return;
     }
-    if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
+    if (isCopilotShortcutKey(e)) {
       e.preventDefault();
       this.openCopilot();
     }
@@ -902,7 +857,8 @@ export class FarmApp extends LitElement {
     )
       navigateHash(buildHash('copilot', selection), 'replace');
     const raw = location.hash.replace('#', '') || this.defaultRouteForEmptyHash();
-    const hash = raw.split('?')[0];
+    const rawHash = raw.split('?')[0];
+    const hash = normalizeShellHashPath(rawHash);
     this.terminalRunParam = hash === 'terminal' ? (selection.get('run') ?? '') : '';
     this.terminalLaunchParam =
       hash === 'terminal' && selection.get('view') === 'new' ? selection.toString() : '';
@@ -2655,11 +2611,14 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
                 ? 'fa-nav-btn--alpha'
                 : ''}"
               href="#${item.route}"
-              title="${item.label}"
+              title="${navItemTitle(item)}"
             >
               <span class="fa-nav-icon">${item.icon}</span>${this._sidebarExpanded
                 ? html`<span class="fa-nav-label">${item.label}</span>`
                 : ''}
+              ${item.shortcut && this._sidebarExpanded
+                ? html`<span class="fa-nav-shortcut">${item.shortcut}</span>`
+                : nothing}
               ${item.maturity === 'alpha' && this._sidebarExpanded
                 ? html`<span class="fa-alpha-badge" title=${ALPHA_COPY}>ALPHA</span>`
                 : nothing}

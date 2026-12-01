@@ -7,7 +7,11 @@ import { filterRunList } from './runs/run-list-model.js';
 import {
   activeSidebarRuns,
   clampSidebarWidth,
+  isCopilotShortcutKey,
+  navItemTitle,
+  normalizeShellHashPath,
   parseStoredSidebarWidth,
+  SHELL_NAV_ITEMS,
   sidebarPreviewSteps,
   sidebarRunRoute,
   sidebarRunSummary,
@@ -128,4 +132,34 @@ test('sidebar preview steps centers around the running step', () => {
     sidebarPreviewSteps(steps, 3).map((s) => s.name),
     ['b', 'c', 'd'],
   );
+});
+
+test('nav renames Terminals to Sessions, aliases #sessions to #terminal, and keeps Cmd/Ctrl+K Co-Pilot shortcut', () => {
+  const sessionsItem = SHELL_NAV_ITEMS.find((item) => item.route === 'terminal');
+  assert.ok(sessionsItem);
+  assert.equal(sessionsItem.label, 'Sessions');
+  assert.equal(navItemTitle(sessionsItem), 'Sessions');
+  assert.equal(
+    SHELL_NAV_ITEMS.some((item) => item.label === 'Terminals'),
+    false,
+  );
+
+  const copilotItem = SHELL_NAV_ITEMS.find((item) => item.route === 'copilot');
+  assert.ok(copilotItem);
+  assert.equal(copilotItem.label, 'Co-Pilot');
+  assert.equal(copilotItem.shortcut, '⌘K');
+  assert.equal(navItemTitle(copilotItem), 'Co-Pilot (⌘K)');
+
+  assert.equal(normalizeShellHashPath('sessions'), 'terminal');
+  assert.equal(normalizeShellHashPath('sessions/macwork-mm-1'), 'terminal/macwork-mm-1');
+  assert.equal(normalizeShellHashPath('terminal'), 'terminal');
+  assert.equal(normalizeShellHashPath('terminal/macwork-mm-1'), 'terminal/macwork-mm-1');
+  assert.equal(normalizeShellHashPath('copilot'), 'copilot');
+
+  assert.equal(isCopilotShortcutKey({ key: 'k', metaKey: true }), true);
+  assert.equal(isCopilotShortcutKey({ key: 'K', ctrlKey: true }), true);
+  assert.equal(isCopilotShortcutKey({ key: 'j', metaKey: true }), false);
+  assert.equal(isCopilotShortcutKey({ key: 'k', metaKey: true, shiftKey: true }), false);
+  assert.equal(isCopilotShortcutKey({ key: 'k', metaKey: true, altKey: true }), false);
+  assert.equal(isCopilotShortcutKey({ key: 'k' }), false);
 });

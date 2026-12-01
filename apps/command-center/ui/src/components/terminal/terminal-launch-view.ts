@@ -183,7 +183,7 @@ export class TerminalLaunchView extends LitElement {
     const params = this.params;
     return html`
       <div class="toolbar">
-        <a href="#terminal">← Terminals</a>
+        <a href="#terminal">← Sessions</a>
         ${renderChoiceButtons({
           options: ['native', 'tmux'],
           labels: { native: 'Native session', tmux: 'Terminal' },

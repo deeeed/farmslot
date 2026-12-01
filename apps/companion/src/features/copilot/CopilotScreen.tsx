@@ -49,7 +49,7 @@ export function CopilotScreen({
       <Text style={styles.status}>{copilotStatusLine(vm.runtime, vm.connected, vm.loading)}</Text>
       <Text style={styles.hint}>
         Start the configured Co-Pilot in Command Center, then follow its native conversation here.
-        Existing terminals remain on the Terminals page.
+        Existing terminals remain on the Sessions page.
       </Text>
       {draft ? (
         <View style={styles.pendingDraft}>

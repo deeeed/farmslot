@@ -1,0 +1,1 @@
+- feat: rename the Companion Terminals tab and screen to Sessions with All/Native/Tmux filtering, a pinned Co-Pilot card, and standalone native sessions alongside tmux workers
