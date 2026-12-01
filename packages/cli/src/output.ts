@@ -1,3 +1,20 @@
+/**
+ * Exit cleanly on broken stdout pipes (e.g. `farmslot ... --json | head`), while
+ * surfacing any non-EPIPE stream errors instead of swallowing them.
+ */
+export function installStdoutEpipeHandler(
+  stdout: Pick<NodeJS.WriteStream, 'on'> = process.stdout,
+  onEpipe: () => void = () => process.exit(0),
+): void {
+  stdout.on('error', (err: NodeJS.ErrnoException) => {
+    if (err?.code === 'EPIPE') {
+      onEpipe();
+      return;
+    }
+    throw err;
+  });
+}
+
 export class OutputContext {
   readonly json: boolean;
 

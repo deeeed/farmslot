@@ -2,13 +2,17 @@
  * Execute provider-account operations on the slot's host (local or remote).
  * Paths and ledger always expand against the execution machine's FARMSLOT_HOME.
  */
+import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type { loadSlotVars } from '../core/config.js';
 import { execOnSlot, isLocal } from '../core/exec.js';
 import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { shellQuote } from '../core/tmux.js';
 import { farmslotDirForSlot } from '../fleet/farm-paths.js';
+import { getNode } from '../fleet/machine-registry.js';
+import { nodeExecArgv } from '../fleet/node-rpc.js';
 
 import { selectEligibleProviderAccount } from './provider-account-select.js';
 import {
@@ -29,9 +33,45 @@ import {
 } from './usage-exhaustion-ledger.js';
 
 const CLI_REL = 'scripts/provider-account-cli.mjs';
+const GATEWAY_CHECKOUT_CLI = fileURLToPath(
+  new URL('../../../../scripts/provider-account-cli.mjs', import.meta.url),
+);
 
 function cliPathForSlot(vars: Awaited<ReturnType<typeof loadSlotVars>>): string {
   return path.posix.join(farmslotDirForSlot(vars), CLI_REL);
+}
+
+function resolveExecutableCliPath(vars: Awaited<ReturnType<typeof loadSlotVars>>): string {
+  const cli = cliPathForSlot(vars);
+  if (useInProcessLocal(vars) && !existsSync(cli) && existsSync(GATEWAY_CHECKOUT_CLI)) {
+    return GATEWAY_CHECKOUT_CLI;
+  }
+  return cli;
+}
+
+function isMissingCliScript(result: { exitCode: number; stdout: string; stderr: string }): boolean {
+  if (result.exitCode === 0) return false;
+  const output = `${result.stderr}\n${result.stdout}`;
+  return (
+    output.includes('ENOENT') ||
+    output.includes('MODULE_NOT_FOUND') ||
+    output.includes('Cannot find module')
+  );
+}
+
+async function discoverConnectedNodeCli(machine: string): Promise<string | null> {
+  if (!getNode(machine)) return null;
+  try {
+    const cwdResult = await nodeExecArgv(machine, ['node', '-p', 'process.cwd()'], undefined, {
+      timeout: 10_000,
+      maxBuffer: 16 * 1024,
+    });
+    const installed = cwdResult.stdout.trim();
+    if (cwdResult.exitCode !== 0 || !path.posix.isAbsolute(installed)) return null;
+    return path.posix.join(installed, CLI_REL);
+  } catch {
+    return null;
+  }
 }
 
 /** Identity-only operator command, using the same host helper as the probe. */
@@ -52,17 +92,26 @@ function parseJsonLine(stdout: string): Record<string, unknown> {
   return JSON.parse(line) as Record<string, unknown>;
 }
 
-async function runHostCli(
-  vars: Awaited<ReturnType<typeof loadSlotVars>>,
-  argvTail: string[],
-): Promise<Record<string, unknown>> {
-  const cli = cliPathForSlot(vars);
-  const cmd = [
+function buildCliCommand(cli: string, argvTail: string[]): string {
+  return [
     'node',
     shellExpressionForRemotePath(cli),
     ...argvTail.map((part) => shellQuote(part)),
   ].join(' ');
-  const result = await execOnSlot(vars, cmd, { timeout: 15_000 });
+}
+
+async function runHostCli(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  argvTail: string[],
+): Promise<Record<string, unknown>> {
+  const cli = resolveExecutableCliPath(vars);
+  let result = await execOnSlot(vars, buildCliCommand(cli, argvTail), { timeout: 15_000 });
+  if (!useInProcessLocal(vars) && isMissingCliScript(result)) {
+    const fallbackCli = await discoverConnectedNodeCli(vars.machine);
+    if (fallbackCli && fallbackCli !== cli) {
+      result = await execOnSlot(vars, buildCliCommand(fallbackCli, argvTail), { timeout: 15_000 });
+    }
+  }
   let parsed: Record<string, unknown>;
   try {
     parsed = parseJsonLine(result.stdout || result.stderr || '');

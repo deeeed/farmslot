@@ -23,14 +23,28 @@ export function commandIncludesFarmPath(
   return farmCommandRootsForSlot(vars).some((root) => commandIncludesRemotePath(command, root));
 }
 
+function remoteFallbackEnv(
+  machineEnv: SlotVars['machineEnv'],
+  gatewayEnv: Readonly<Record<string, string | undefined>> = process.env,
+): Record<string, string> {
+  const merged: Record<string, string> = { ...machineEnv };
+  if (!merged.FARMSLOT_NODE_DIR && gatewayEnv.FARMSLOT_NODE_DIR) {
+    merged.FARMSLOT_NODE_DIR = gatewayEnv.FARMSLOT_NODE_DIR;
+  }
+  if (!merged.FARMSLOT_HOME && !merged.FARMSLOT_STATE_DIR) {
+    if (gatewayEnv.FARMSLOT_HOME) merged.FARMSLOT_HOME = gatewayEnv.FARMSLOT_HOME;
+    if (gatewayEnv.FARMSLOT_STATE_DIR) merged.FARMSLOT_STATE_DIR = gatewayEnv.FARMSLOT_STATE_DIR;
+  }
+  return merged;
+}
+
 /** Legacy local helpers live in the checkout, even after a node registers. */
 export function farmslotDirForSlot(
   vars: Pick<SlotVars, 'host' | 'machine' | 'machineEnv'>,
 ): string {
   const report = reportedFarmPaths(vars.machine);
   if (report?.layout === 2) return report.code.node;
-  const local = isLocal(vars.host, vars.machine);
-  return local
-    ? currentFarmPaths('gateway').code.checkout
-    : legacyRemoteFarmPaths(vars.machineEnv).code.node;
+  if (isLocal(vars.host, vars.machine)) return currentFarmPaths('gateway').code.checkout;
+  if (report?.code.checkout) return report.code.checkout;
+  return legacyRemoteFarmPaths(remoteFallbackEnv(vars.machineEnv)).code.node;
 }

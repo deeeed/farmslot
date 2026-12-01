@@ -475,9 +475,12 @@ if [[ -n "${FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID:-}" ]]; then
   native_exec() { python3 -c 'import shlex,sys; print("exec " + shlex.join(sys.argv[1:]))' "$@"; }
   NODE_SERVICE_ARGS=("$NATIVE_SHELL" -lc "$(native_exec "${NODE_SERVICE_ARGS[@]}")")
   NODE_TOKEN_CHECK_ARGS=("$NATIVE_SHELL" -lc "$(native_exec "${NODE_TOKEN_CHECK_ARGS[@]}")")
-  NODE_SERVICE_PATH="$REMOTE_HOME/.local/bin:$REMOTE_HOME/.npm-global/bin:$NODE_SERVICE_PATH"
 fi
-NODE_SERVICE_PATH=$(python3 -c 'import sys; print(":".join(dict.fromkeys(sys.argv[1].split(":"))))' "$NODE_SERVICE_PATH")
+# Always expose user-installed CLIs (~/.local/bin, ~/.npm-global/bin) such as
+# farmslot and mm-harness to the node service and its hooks, not only when
+# native execution is enabled.
+NODE_SERVICE_PATH="$REMOTE_HOME/.local/bin:$REMOTE_HOME/.npm-global/bin:$NODE_SERVICE_PATH"
+NODE_SERVICE_PATH=$(python3 -c 'import sys; print(":".join(dict.fromkeys(entry for entry in sys.argv[1].split(":") if entry)))' "$NODE_SERVICE_PATH")
 
 # Escapes stdin as Python's html.escape(quote=True) does, without a process per
 # value. The backslashes keep `&` literal under bash 5.2's patsub_replacement.
@@ -593,6 +596,7 @@ systemd_instance_env_lines() {
 if [[ "$DRY_RUN" == true ]]; then
   printf '%s\n' "$DEPLOY_PATH_VALUES"
   printf 'sync pool %q -> %q\nsync projects %q -> %q\n' "$FARMSLOT_POOL_DIR" "$TARGET_POOL_DIR" "$FARMSLOT_PROJECTS_DIR" "$TARGET_PROJECTS_DIR"
+  printf 'NODE_SERVICE_PATH=%q\n' "$NODE_SERVICE_PATH"
   launchd_node_arguments
   launchd_instance_env_xml
   systemd_instance_env_lines

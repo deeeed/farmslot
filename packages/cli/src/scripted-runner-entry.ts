@@ -1,6 +1,9 @@
 import { Command } from 'commander';
 
 import { registerScriptedRunnerCommand } from './commands/scripted-runner.js';
+import { installStdoutEpipeHandler } from './output.js';
+
+installStdoutEpipeHandler();
 
 const program = new Command();
 

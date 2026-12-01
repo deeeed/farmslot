@@ -28,6 +28,7 @@ import {
   commandIncludesFarmPath,
   farmCommandRootsForSlot,
   farmPathsForSlot,
+  farmslotDirForSlot,
 } from './farm-paths.js';
 import { getNode, registerNode, unregisterByWs } from './machine-registry.js';
 
@@ -260,4 +261,80 @@ test('IP host on gateway machine uses checkout for both helpers without a node r
   );
   const install = buildRunnerObservabilityInstallCommand(local, 'codex', '/repo');
   assert.deepEqual(parse(install).slice(4, 7), [checkout, '--runner', 'codex']);
+});
+
+test('connected legacy remote dev node resolves its reported install dir instead of ~/farmslot-node', (t) => {
+  const devNodeDir = '/Users/operator/farmslot-node-dev';
+  const report = resolveFarmPaths({
+    role: 'node',
+    home: '/Users/operator/.farmslot-dev',
+    checkoutRoot: devNodeDir,
+    env: {},
+    instanceConfig: null,
+  });
+  assert.equal(report.layout, 'legacy');
+  assert.equal(report.code.checkout, devNodeDir);
+  const socket: unknown = Reflect.construct(WebSocket, [null, undefined, {}]);
+  assert.ok(socket instanceof WebSocket);
+  t.after(() => {
+    unregisterByWs(socket);
+    resourceRevisions.dispose();
+  });
+  registerNode(
+    vars.machine,
+    1,
+    socket,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { node: {}, farmPaths: report },
+  );
+  assert.equal(farmslotDirForSlot(vars), devNodeDir);
+  assert.ok(
+    hostIdentityInspectionCommand(vars, 'codex').includes(
+      `${devNodeDir}/scripts/provider-account-cli.mjs`,
+    ),
+  );
+});
+
+test('unreported remote slots respect dev gateway FARMSLOT_STATE_DIR and explicit FARMSLOT_NODE_DIR', (t) => {
+  const prior = process.env;
+  t.after(() => {
+    process.env = prior;
+  });
+
+  process.env = { ...prior, FARMSLOT_STATE_DIR: '~/.farmslot-dev' };
+  delete process.env.FARMSLOT_HOME;
+  delete process.env.FARMSLOT_NODE_DIR;
+  assert.equal(farmslotDirForSlot(vars), '~/farmslot-node-dev');
+  assert.ok(
+    hostIdentityInspectionCommand(vars, 'codex').includes(
+      'farmslot-node-dev/scripts/provider-account-cli.mjs',
+    ),
+  );
+
+  process.env = { ...prior, FARMSLOT_NODE_DIR: '/opt/farmslot-node-custom' };
+  delete process.env.FARMSLOT_HOME;
+  delete process.env.FARMSLOT_STATE_DIR;
+  assert.equal(farmslotDirForSlot(vars), '/opt/farmslot-node-custom');
+
+  // Machine-specific FARMSLOT_NODE_DIR overrides gateway env.
+  assert.equal(
+    farmslotDirForSlot({ ...vars, machineEnv: { FARMSLOT_NODE_DIR: '/srv/node-dev' } }),
+    '/srv/node-dev',
+  );
+
+  // Prod default remains ~/farmslot-node when no dev/custom overrides are set.
+  process.env = { ...prior };
+  delete process.env.FARMSLOT_HOME;
+  delete process.env.FARMSLOT_STATE_DIR;
+  delete process.env.FARMSLOT_NODE_DIR;
+  assert.equal(farmslotDirForSlot(vars), '~/farmslot-node');
 });

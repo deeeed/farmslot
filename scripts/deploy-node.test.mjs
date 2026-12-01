@@ -298,7 +298,10 @@ for (const platform of ['Darwin', 'Linux']) {
             .slice(17);
           assert.equal(unit.includes('FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=fixture-owner'), native);
         }
-        assert.equal(new Set(servicePath.split(':')).size, servicePath.split(':').length);
+        const pathEntries = servicePath.split(':');
+        assert.equal(new Set(pathEntries).size, pathEntries.length);
+        assert.ok(pathEntries.includes('/home/node-validation/.local/bin'));
+        assert.ok(pathEntries.includes('/home/node-validation/.npm-global/bin'));
         // The bundled capture-helper floor. A deployed lockfile keeps whatever
         // satisfied the previous range (0.2.1 was observed pinned on a live node
         // while the operator binary was 0.2.6), and 0.2.1 rejects the node's

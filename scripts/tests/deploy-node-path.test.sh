@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# deploy-node-path.test.sh — Verify deploy-node.sh includes $HOME/.local/bin
+# and $HOME/.npm-global/bin in the rendered launchd PATH (deduplicated,
+# preserving order) for both local and remote deploys, with or without native
+# ownership enabled.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+DEPLOY_SCRIPT="$REPO_ROOT/scripts/deploy-node.sh"
+NODE_BIN="$(command -v node)"
+NODE_DIR="$(dirname "$NODE_BIN")"
+
+fail() {
+  echo "[deploy-node-path] FAIL: $1" >&2
+  exit 1
+}
+
+WORK="$(mktemp -d "${TMPDIR%/}/deploy-node-path-XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+assert_path_entries() {
+  local label="$1"
+  local actual_path="$2"
+  local expected_home="$3"
+  local expected_node_dir="$4"
+  local expected_remote_dir="$5"
+  python3 - "$label" "$actual_path" "$expected_home" "$expected_node_dir" "$expected_remote_dir" <<'PY'
+import sys
+
+label, path_value, home, node_dir, remote_dir = sys.argv[1:6]
+entries = path_value.split(":")
+if "" in entries:
+    raise SystemExit(f"{label}: empty PATH segment in {path_value!r}")
+if len(entries) != len(set(entries)):
+    raise SystemExit(f"{label}: duplicate PATH entries in {path_value!r}")
+
+local_bin = f"{home}/.local/bin"
+npm_bin = f"{home}/.npm-global/bin"
+required = [local_bin, npm_bin, f"{remote_dir}/node_modules/.bin", node_dir, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/usr/sbin", "/bin"]
+for entry in required:
+    if entry not in entries:
+        raise SystemExit(f"{label}: missing {entry!r} in {entries!r}")
+
+# User CLI bins come first in order, followed by existing Darwin entries.
+if entries.index(local_bin) != 0 or entries.index(npm_bin) != 1:
+    raise SystemExit(f"{label}: expected user CLI bins first in {entries!r}")
+if entries.index("/opt/homebrew/bin") >= entries.index("/usr/local/bin"):
+    raise SystemExit(f"{label}: existing Darwin PATH order disturbed in {entries!r}")
+PY
+}
+
+# 1. Local dry-run (macOS / Darwin): verifies NODE_SERVICE_PATH without touching host state.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  LOCAL_HOME="$WORK/local-home"
+  mkdir -p "$LOCAL_HOME"
+  dry_out="$(
+    HOME="$LOCAL_HOME" \
+    PATH="$NODE_DIR:$PATH" \
+    FARMSLOT_HOME="$WORK/src-home" \
+    FARMSLOT_POOL_DIR="$WORK/src-pool" \
+    FARMSLOT_PROJECTS_DIR="$WORK/src-projects" \
+    FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID="" \
+    bash "$DEPLOY_SCRIPT" "$(hostname -s)" --dry-run
+  )"
+  local_dry_path="$(printf '%s\n' "$dry_out" | awk -F= '/^NODE_SERVICE_PATH=/{sub(/^NODE_SERVICE_PATH=/, ""); print; exit}')"
+  eval "local_dry_path=$local_dry_path"
+  assert_path_entries "local dry-run" "$local_dry_path" "$LOCAL_HOME" "$NODE_DIR" "$LOCAL_HOME/farmslot-node"
+fi
+
+# 2. Local & remote launchd plist render via isolated stub checkout.
+#    Copies only the minimal script + workspace metadata needed by deploy-node.sh,
+#    stubs ssh/rsync/yarn/launchctl/plutil, and inspects the rendered plist XML.
+STUB_REPO="$WORK/repo"
+mkdir -p \
+  "$STUB_REPO/scripts/lib" \
+  "$STUB_REPO/services/node/src" \
+  "$STUB_REPO/packages/protocol/src/node" \
+  "$STUB_REPO/packages/protocol/dist/node" \
+  "$STUB_REPO/bin"
+
+cp "$REPO_ROOT/scripts/deploy-node.sh" "$STUB_REPO/scripts/deploy-node.sh"
+cp "$REPO_ROOT/scripts/build-dist-atomic.mjs" "$STUB_REPO/scripts/build-dist-atomic.mjs"
+cp "$REPO_ROOT/scripts/finish-dist-build.mjs" "$STUB_REPO/scripts/finish-dist-build.mjs"
+cp "$REPO_ROOT/scripts/lib/deploy-paths.mts" "$STUB_REPO/scripts/lib/deploy-paths.mts"
+cp "$REPO_ROOT/scripts/lib/node-token.sh" "$STUB_REPO/scripts/lib/node-token.sh"
+cp "$REPO_ROOT/scripts/lib/launchd-reload.sh" "$STUB_REPO/scripts/lib/launchd-reload.sh"
+cat > "$STUB_REPO/scripts/lib/node-cli-refresh.sh" <<'EOF'
+# stubbed for plist PATH verification
+EOF
+cp "$REPO_ROOT/packages/protocol/src/node/farm-paths.ts" "$STUB_REPO/packages/protocol/src/node/"
+cp "$REPO_ROOT/packages/protocol/src/node/farm-paths-storage.ts" "$STUB_REPO/packages/protocol/src/node/"
+cp "$REPO_ROOT/packages/protocol/src/node/farmslot-home.ts" "$STUB_REPO/packages/protocol/src/node/"
+cat > "$STUB_REPO/services/node/package.json" <<'EOF'
+{"name":"@farmslot/node","private":true,"dependencies":{"@farmslot/protocol":"workspace:*"}}
+EOF
+cat > "$STUB_REPO/packages/protocol/package.json" <<'EOF'
+{"name":"@farmslot/protocol","private":true,"main":"src/index.ts","dependencies":{}}
+EOF
+touch "$STUB_REPO/services/node/src/index.ts" "$STUB_REPO/services/node/tsconfig.json"
+mkdir -p "$STUB_REPO/node_modules"
+ln -s "$REPO_ROOT/node_modules/tsx" "$STUB_REPO/node_modules/tsx"
+printf 'fixture-token' > "$WORK/node-token"
+
+cat > "$STUB_REPO/bin/rsync" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$STUB_REPO/bin/rsync"
+
+cat > "$STUB_REPO/bin/yarn" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$STUB_REPO/bin/yarn"
+
+cat > "$STUB_REPO/bin/launchctl" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  bootout)
+    rm -f "${LAUNCHCTL_STATE_FILE}"
+    exit 0
+    ;;
+  bootstrap)
+    touch "${LAUNCHCTL_STATE_FILE}"
+    exit 0
+    ;;
+  print)
+    if [[ -f "${LAUNCHCTL_STATE_FILE}" ]]; then
+      echo "state = running"
+      echo "pid = 4242"
+      exit 0
+    fi
+    exit 1
+    ;;
+esac
+exit 0
+EOF
+chmod +x "$STUB_REPO/bin/launchctl"
+
+# 2a. Local deploy plist rendering (on macOS, exercises IS_LOCAL=true + Darwin plist write).
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  LOCAL_DEPLOY_HOME="$WORK/local-deploy-home"
+  FAKE_LOCAL_NODE="$LOCAL_DEPLOY_HOME/.local/bin/node"
+  mkdir -p \
+    "$LOCAL_DEPLOY_HOME/.local/bin" \
+    "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@siteed/capture-helper/native" \
+    "$LOCAL_DEPLOY_HOME/farmslot-node/src" \
+    "$WORK/pool" \
+    "$WORK/projects/demo"
+  # Deliberately place node inside $HOME/.local/bin to exercise deduplication too.
+  cat > "$FAKE_LOCAL_NODE" <<EOF
+#!/usr/bin/env bash
+exec "$NODE_BIN" "\$@"
+EOF
+  chmod +x "$FAKE_LOCAL_NODE"
+  cat > "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@siteed/capture-helper/native/capture-helper" <<'EOF'
+#!/usr/bin/env bash
+echo '{"ok":true}'
+EOF
+  chmod +x "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@siteed/capture-helper/native/capture-helper"
+  cat > "$LOCAL_DEPLOY_HOME/farmslot-node/src/check-node-token.ts" <<'EOF'
+process.exit(0);
+EOF
+  mkdir -p "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules"
+  ln -s "$REPO_ROOT/node_modules/tsx" "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/tsx"
+
+  HOME="$LOCAL_DEPLOY_HOME" \
+  PATH="$STUB_REPO/bin:$NODE_DIR:$PATH" \
+  LAUNCHCTL_STATE_FILE="$WORK/launchctl-loaded" \
+  FARMSLOT_DEPLOY_STOP_CHECKS=1 \
+  FARMSLOT_DEPLOY_REGISTRATION_CHECKS=1 \
+  FARMSLOT_HOME="$WORK/src-home" \
+  FARMSLOT_POOL_DIR="$WORK/pool" \
+  FARMSLOT_PROJECTS_DIR="$WORK/projects" \
+  FARMSLOT_NODE_PATH="$FAKE_LOCAL_NODE" \
+  FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID="" \
+  bash "$STUB_REPO/scripts/deploy-node.sh" "$(hostname -s)" 127.0.0.1 --no-node-token </dev/null >/dev/null 2>&1
+
+  LOCAL_PLIST="$LOCAL_DEPLOY_HOME/Library/LaunchAgents/com.farmslot.node.plist"
+  [ -f "$LOCAL_PLIST" ] || fail "local deploy did not write $LOCAL_PLIST"
+  local_plist_path="$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["EnvironmentVariables"]["PATH"])' "$LOCAL_PLIST")"
+  assert_path_entries "local plist (dedup with NODE_DIR==~/.local/bin)" "$local_plist_path" "$LOCAL_DEPLOY_HOME" "$LOCAL_DEPLOY_HOME/.local/bin" "$LOCAL_DEPLOY_HOME/farmslot-node"
+fi
+
+# 2b. Remote Darwin deploy plist rendering (exercises IS_LOCAL=false via stubbed ssh,
+#     both non-native and native).
+REMOTE_PLIST_OUT="$WORK/remote-service.plist"
+cat > "$STUB_REPO/bin/ssh" <<'EOF'
+#!/usr/bin/env python3
+import os, sys
+
+args = sys.argv[1:]
+while args and args[0] == "-o":
+    args = args[2:]
+command = " ".join(args[1:])
+stdin_data = sys.stdin.read()
+
+if command == "uname -s":
+    print("Darwin")
+elif command == "echo $HOME":
+    print("/Users/remote-macwork")
+elif command == "id -u":
+    print("501")
+elif "SHELL:-/bin/sh" in command:
+    print("/bin/zsh")
+elif "which yarn" in command:
+    print("no")
+elif "Library/LaunchAgents/" in command and "mktemp" in command:
+    with open(os.environ["REMOTE_PLIST_OUT"], "w", encoding="utf-8") as fh:
+        fh.write(stdin_data)
+elif command.startswith("test -d ") or command.startswith("test -f "):
+    sys.exit(1)
+elif "launchctl print" in command:
+    print("state = running\npid = 4242")
+EOF
+chmod +x "$STUB_REPO/bin/ssh"
+
+for native_owner in "" "fixture-owner"; do
+  rm -f "$REMOTE_PLIST_OUT"
+  HOME="$WORK/caller-home" \
+  PATH="$STUB_REPO/bin:$NODE_DIR:$PATH" \
+  REMOTE_PLIST_OUT="$REMOTE_PLIST_OUT" \
+  FARMSLOT_HOME="$WORK/src-home" \
+  FARMSLOT_POOL_DIR="$WORK/pool" \
+  FARMSLOT_PROJECTS_DIR="$WORK/projects" \
+  FARMSLOT_NODE_PATH="/opt/homebrew/bin/node" \
+  FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID="$native_owner" \
+  bash "$STUB_REPO/scripts/deploy-node.sh" macwork-fixture 127.0.0.1 --node-token-file "$WORK/node-token" </dev/null >/dev/null
+
+  [ -f "$REMOTE_PLIST_OUT" ] || fail "remote deploy (native=${native_owner:-off}) did not render plist"
+  remote_plist_path="$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["EnvironmentVariables"]["PATH"])' "$REMOTE_PLIST_OUT")"
+  assert_path_entries "remote plist (native=${native_owner:-off})" "$remote_plist_path" "/Users/remote-macwork" "/opt/homebrew/bin" "/Users/remote-macwork/farmslot-node"
+done
+
+echo "[deploy-node-path] PASS"
