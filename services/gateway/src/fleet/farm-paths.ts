@@ -1,9 +1,7 @@
-import os from 'node:os';
-
 import { currentFarmPaths, legacyRemoteFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { reportedFarmPaths, type SlotVars } from '@farmslot/slot-config';
 
-import { isLocal } from '../core/exec.js';
+import { isLocal } from '../core/locality.js';
 import { commandIncludesRemotePath } from '../core/remote-paths.js';
 
 export function farmPathsForSlot(vars: Pick<SlotVars, 'machine' | 'machineEnv'>) {
@@ -31,8 +29,7 @@ export function farmslotDirForSlot(
 ): string {
   const report = reportedFarmPaths(vars.machine);
   if (report?.layout === 2) return report.code.node;
-  const host = vars.host.replace(/\.local$/, '');
-  const local = isLocal(vars.host, vars.machine) || host === os.hostname().replace(/\.local$/, '');
+  const local = isLocal(vars.host, vars.machine);
   return local
     ? currentFarmPaths('gateway').code.checkout
     : legacyRemoteFarmPaths(vars.machineEnv).code.node;

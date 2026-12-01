@@ -36,18 +36,29 @@ export function isLocal(host: string, machine: string): boolean {
 /**
  * Pure execution-node compatibility check against an explicit OS hostname.
  * Pre-fix macOS gateways whose os.hostname() ended in `.local` recorded `vars.machine`
- * instead of `'local'` for local slots; accept both so existing saved bindings keep
- * their recorded route across upgrades without rejecting recovery, parking, or handoff.
+ * instead of `'local'` for local non-loopback slots whose machine matched this host;
+ * accept those bindings so existing saved routes keep working across upgrades without
+ * admitting a cross-host move to `localhost`.
  */
 export function executionNodeMatchesSlotForHostname(
   vars: { host: string; machine: string },
   executionNodeId: string,
   currentHostname: string,
 ): boolean {
-  if (isLocalForHostname(vars.host, vars.machine, currentHostname)) {
-    return executionNodeId === 'local' || executionNodeId === vars.machine;
-  }
-  return executionNodeId === vars.machine;
+  const local = isLocalForHostname(vars.host, vars.machine, currentHostname);
+  if (!local) return executionNodeId === vars.machine;
+  if (executionNodeId === 'local') return true;
+  const currentFull = currentHostname.trim().toLowerCase();
+  const currentShort = normalizeLocalName(currentFull);
+  const normalizedHost = vars.host.trim().toLowerCase();
+  const normalizedMachine = vars.machine.trim().toLowerCase();
+  const isLegacyDotLocalBinding =
+    currentFull.endsWith('.local') &&
+    currentShort.length > 0 &&
+    normalizedHost !== 'localhost' &&
+    normalizedHost !== '127.0.0.1' &&
+    (normalizedMachine === currentShort || normalizedMachine === currentFull);
+  return isLegacyDotLocalBinding && executionNodeId === vars.machine;
 }
 
 /** True when a recorded native executionNodeId still belongs to this slot. */

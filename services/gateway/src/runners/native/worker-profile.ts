@@ -11,7 +11,7 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { selectAgentContext } from '../../agents/contexts.js';
 import { type SlotVars } from '../../core/config.js';
-import { isLocal } from '../../core/exec.js';
+import { executionNodeMatchesSlot } from '../../core/locality.js';
 import { loadPoolConfigs } from '../../fleet/state.js';
 
 import { createRunnerAuthRequiredError } from './auth-preflight.js';
@@ -26,8 +26,7 @@ export function nativeWorkerProfileForRunner(run: Run, runner: string) {
 }
 
 export function assertNativeProfileSlot(profile: NativeProfileReference, vars: SlotVars): void {
-  const executionNodeId = isLocal(vars.host, vars.machine) ? 'local' : vars.machine;
-  if (profile.executionNodeId !== executionNodeId)
+  if (!executionNodeMatchesSlot(vars, profile.executionNodeId))
     throw new Error('Selected native profile belongs to another execution node');
 }
 
@@ -37,10 +36,7 @@ export async function nativeProfileAllowedSlots(
 ): Promise<string[]> {
   const pools = await loadPoolConfigs(currentFarmPaths('gateway').pool);
   const slots = pools
-    .filter(
-      (pool) =>
-        (isLocal(pool.host, pool.machine) ? 'local' : pool.machine) === profile.executionNodeId,
-    )
+    .filter((pool) => executionNodeMatchesSlot(pool, profile.executionNodeId))
     .flatMap((pool) => pool.slots.map((slot) => slot.id))
     .filter((slot) => !allowedSlots || allowedSlots.includes(slot));
   if (!slots.length)

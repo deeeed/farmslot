@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import test from 'node:test';
 
+import { farmslotDirForSlot } from '../fleet/farm-paths.js';
 import { getMachineHealth, updateMachineMetrics } from '../fleet/node-health.js';
 
 import { executionNodeMatchesSlotForHostname, isLocalForHostname } from './locality.js';
@@ -25,16 +26,40 @@ test('isLocalForHostname does not treat a bare SSH host alias as local when mach
   assert.equal(isLocalForHostname('', '', ''), false);
 });
 
-test('executionNodeMatchesSlotForHostname preserves pre-upgrade local bindings recorded under vars.machine', () => {
+test('executionNodeMatchesSlotForHostname accepts pre-upgrade .local bindings only for matching local machines', () => {
   const localSlot = { host: 'macpro.local', machine: 'macpro' };
   assert.equal(executionNodeMatchesSlotForHostname(localSlot, 'local', 'macpro.local'), true);
   assert.equal(executionNodeMatchesSlotForHostname(localSlot, 'macpro', 'macpro.local'), true);
   assert.equal(executionNodeMatchesSlotForHostname(localSlot, 'mini', 'macpro.local'), false);
 
+  // Moving a remote machine to localhost must NOT reuse its old remote node binding.
+  const movedToLoopback = { host: 'localhost', machine: 'worker-a' };
+  assert.equal(
+    executionNodeMatchesSlotForHostname(movedToLoopback, 'worker-a', 'macpro.local'),
+    false,
+  );
+  assert.equal(executionNodeMatchesSlotForHostname(movedToLoopback, 'local', 'macpro.local'), true);
+
+  // Non-.local OS hostnames never had the macOS `.local` mismatch.
+  assert.equal(executionNodeMatchesSlotForHostname(localSlot, 'macpro', 'macpro'), false);
+  assert.equal(executionNodeMatchesSlotForHostname(localSlot, 'local', 'macpro'), true);
+
+  // Remote slots only accept their own machine ID.
   const remoteSlot = { host: 'mini.local', machine: 'mini' };
   assert.equal(executionNodeMatchesSlotForHostname(remoteSlot, 'mini', 'macpro.local'), true);
   assert.equal(executionNodeMatchesSlotForHostname(remoteSlot, 'local', 'macpro.local'), false);
   assert.equal(executionNodeMatchesSlotForHostname(remoteSlot, 'macpro', 'macpro.local'), false);
+});
+
+test('farmslotDirForSlot keeps bare SSH host aliases non-local when machine differs', () => {
+  const localShort = os.hostname().replace(/\.local$/, '');
+  const remoteDir = farmslotDirForSlot({
+    host: localShort,
+    machine: 'distinct-remote-worker',
+    machineEnv: { FARMSLOT_HOME: '/remote/farmslot-home' },
+  });
+  assert.notEqual(remoteDir, process.cwd());
+  assert.match(remoteDir, /farmslot-node/);
 });
 
 test('updateMachineMetrics assigns gateway cpuCores only to the exact local machine ID', () => {
