@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import type {
   NativeApprovalMode,
+  NativeChatAttachmentInput,
   NativeCommandObservation,
   NativeCommandReceipt,
   NativeContextCompactionRecord,
@@ -16,6 +17,7 @@ import type {
   NativeConversationCursor,
   NativeConversationUpdate,
   NativeSessionArchiveReceipt,
+  NativeSessionAttachmentUploadResult,
   NativeSessionCreateParams,
   NativeSessionEnsureParams,
   NativeSessionInfo,
@@ -26,6 +28,7 @@ import type {
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { subscribeHost } from './conversation-ipc.js';
 import {
   assertNativeHostRuntime,
@@ -60,6 +63,7 @@ import {
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_TRANSFER,
+  NATIVE_WORKER_UPLOAD_ATTACHMENT,
   type NativeWorkerCancelResult,
   type NativeWorkerCancelTarget,
   type NativeWorkerLaunch,
@@ -765,6 +769,13 @@ export class NativeSessionClient {
     if ('requester' in request && request.requester && !host.supportsStandaloneDelegation)
       return 'Native host upgrade required for standalone requester attribution';
     if (
+      (request.method === 'uploadAttachment' ||
+        request.method === NATIVE_WORKER_UPLOAD_ATTACHMENT ||
+        ('attachments' in request && Boolean(request.attachments?.length))) &&
+      !host.supportsAttachments
+    )
+      return 'Native host upgrade required for multimodal chat attachments';
+    if (
       ['create', 'ensure', NATIVE_WORKER_ENSURE, NATIVE_WORKER_RESUME].includes(request.method) &&
       host.conversationStreaming !== 1
     )
@@ -849,13 +860,32 @@ export class NativeSessionClient {
       launch,
     });
   }
-  sendWorker(owner: string, target: NativeWorkerTarget, commandId: string, text: string) {
+  sendWorker(
+    owner: string,
+    target: NativeWorkerTarget,
+    commandId: string,
+    text: string,
+    attachments?: NativeChatAttachmentInput[],
+  ) {
     return this.call<NativeSessionSendResult>({
       method: NATIVE_WORKER_SEND,
       owner,
       ...this.workerTarget(target),
       commandId,
       text,
+      ...(attachments?.length ? { attachments } : {}),
+    });
+  }
+  uploadAttachmentWorker(
+    owner: string,
+    target: NativeWorkerTarget,
+    attachment: NativeAttachmentChunkPayload,
+  ) {
+    return this.call<NativeSessionAttachmentUploadResult>({
+      method: NATIVE_WORKER_UPLOAD_ATTACHMENT,
+      owner,
+      ...this.workerTarget(target),
+      attachment,
     });
   }
   compact(owner: string, target: NativeWorkerTarget, compaction: NativeContextCompactionRequest) {
@@ -878,13 +908,20 @@ export class NativeSessionClient {
       compaction,
     });
   }
-  steerWorker(owner: string, target: NativeWorkerTarget, commandId: string, text: string) {
+  steerWorker(
+    owner: string,
+    target: NativeWorkerTarget,
+    commandId: string,
+    text: string,
+    attachments?: NativeChatAttachmentInput[],
+  ) {
     return this.call<NativeSessionSendResult>({
       method: NATIVE_WORKER_STEER,
       owner,
       ...this.workerTarget(target),
       commandId,
       text,
+      ...(attachments?.length ? { attachments } : {}),
     });
   }
   cancelCommandWorker(owner: string, target: NativeWorkerTarget, commandId: string) {
@@ -969,12 +1006,46 @@ export class NativeSessionClient {
       limit,
     });
   }
-  send(owner: string, id: string, commandId: string, text: string) {
-    return this.call<NativeSessionSendResult>({ method: 'send', owner, id, commandId, text });
+  send(
+    owner: string,
+    id: string,
+    commandId: string,
+    text: string,
+    attachments?: NativeChatAttachmentInput[],
+  ) {
+    return this.call<NativeSessionSendResult>({
+      method: 'send',
+      owner,
+      id,
+      commandId,
+      text,
+      ...(attachments?.length ? { attachments } : {}),
+    });
   }
   /** An older host refuses this as an unknown method instead of queueing the message. */
-  steer(owner: string, id: string, commandId: string, text: string) {
-    return this.call<NativeSessionSendResult>({ method: 'steer', owner, id, commandId, text });
+  steer(
+    owner: string,
+    id: string,
+    commandId: string,
+    text: string,
+    attachments?: NativeChatAttachmentInput[],
+  ) {
+    return this.call<NativeSessionSendResult>({
+      method: 'steer',
+      owner,
+      id,
+      commandId,
+      text,
+      ...(attachments?.length ? { attachments } : {}),
+    });
+  }
+  uploadAttachment(owner: string, id: string, attachment: NativeAttachmentChunkPayload) {
+    return this.call<NativeSessionAttachmentUploadResult>({
+      method: 'uploadAttachment',
+      owner,
+      id,
+      attachment,
+    });
   }
   /** An older host refuses this as an unknown method. */
   cancelCommand(owner: string, id: string, commandId: string) {

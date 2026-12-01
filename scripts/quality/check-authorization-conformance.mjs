@@ -189,6 +189,7 @@ const nativeOwnerMethods = new Set([
   'native.session.subscribe',
   'native.session.unsubscribe',
   'native.session.setApprovalMode',
+  'native.session.attachment.upload',
   'native.session.send',
   'native.session.respond',
   'native.session.interrupt',

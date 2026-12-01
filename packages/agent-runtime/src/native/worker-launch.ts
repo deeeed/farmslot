@@ -77,6 +77,7 @@ export const NATIVE_WORKER_READ = 'native.worker.read';
 export const NATIVE_WORKER_CANCEL_COMMAND = 'native.worker.cancelCommand';
 /** Adds a message to the running turn when it can; otherwise sends it. An older host refuses it. */
 export const NATIVE_WORKER_STEER = 'native.worker.steer';
+export const NATIVE_WORKER_UPLOAD_ATTACHMENT = 'native.worker.uploadAttachment';
 export const NATIVE_WORKER_COMPACT = 'native.worker.compact';
 export const NATIVE_WORKER_METHODS: readonly string[] = [
   NATIVE_WORKER_READ,
@@ -92,6 +93,7 @@ export const NATIVE_WORKER_METHODS: readonly string[] = [
   NATIVE_WORKER_CANCEL,
   NATIVE_WORKER_CANCEL_COMMAND,
   NATIVE_WORKER_STEER,
+  NATIVE_WORKER_UPLOAD_ATTACHMENT,
   NATIVE_WORKER_COMPACT,
 ];
 

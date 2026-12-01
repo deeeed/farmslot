@@ -32,6 +32,7 @@ export interface NativeComposerState {
 export interface NativeComposerInput {
   sessionState?: NativeSessionInfo['state'];
   draft: string;
+  hasAttachments?: boolean;
   canSend: boolean;
   canSteer: boolean;
   canStop: boolean;
@@ -54,7 +55,7 @@ export function isNativeTurnActive(state: NativeSessionInfo['state'] | undefined
  */
 export function resolveNativeComposerState(input: NativeComposerInput): NativeComposerState {
   const turnActive = isNativeTurnActive(input.sessionState);
-  const hasDraft = Boolean(input.draft.trim());
+  const hasDraft = Boolean(input.draft.trim()) || Boolean(input.hasAttachments);
 
   const placeholder = turnActive
     ? input.steerable

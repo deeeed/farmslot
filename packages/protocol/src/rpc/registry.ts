@@ -153,6 +153,7 @@ export const Methods = {
   NATIVE_SESSION_UNSUBSCRIBE: 'native.session.unsubscribe',
   NATIVE_SESSION_SET_APPROVAL_MODE: 'native.session.setApprovalMode',
   NATIVE_SESSION_LIST: 'native.session.list',
+  NATIVE_SESSION_ATTACHMENT_UPLOAD: 'native.session.attachment.upload',
   NATIVE_SESSION_SEND: 'native.session.send',
   NATIVE_SESSION_RESPOND: 'native.session.respond',
   NATIVE_SESSION_INTERRUPT: 'native.session.interrupt',

@@ -3,6 +3,12 @@ import type {
   NativeStructuredResult,
 } from '../recipe/pipeline-visual-judgments.js';
 
+import type {
+  NativeAttachmentKind,
+  NativeChatAttachmentInput,
+  NativeChatAttachmentRef,
+} from './native-attachment.js';
+
 /** Server-derived audit metadata; never accepted as public launch parameters. */
 export interface NativeSessionRequester {
   principalId: string;
@@ -63,6 +69,8 @@ export interface NativeSessionCapabilities {
   cancelQueued?: boolean;
   /** Set by the adapter: a send with `delivery: 'steer'` can join the running turn. */
   steer?: boolean;
+  /** Set by the adapter/host: attachment kinds accepted on `native.session.send`. */
+  attachments?: NativeAttachmentKind[];
 }
 
 export interface NativeSessionCreateParams {
@@ -137,6 +145,8 @@ export interface NativeExecutionNodeDeclaration {
   supportsHostRefresh?: boolean;
   /** Run retention may move settled sessions' journals out of host startup replay. */
   supportsSessionArchive?: boolean;
+  /** Node supports chunked native chat attachment staging and turn delivery. */
+  supportsAttachments?: boolean;
 }
 
 /**
@@ -185,6 +195,8 @@ export interface NativeSessionSendParams extends NativeSessionTargetParams {
    * An older host refuses it rather than queueing it.
    */
   delivery?: 'steer';
+  /** Staged attachments uploaded via `native.session.attachment.upload` for this session. */
+  attachments?: NativeChatAttachmentInput[];
 }
 export interface NativeSessionSendResult {
   commandId: string;
@@ -479,6 +491,8 @@ export interface NativeSessionEvent {
   structuredResult?: NativeStructuredResult;
   /** On `turn.usage` and `turn.completed`: what the runner reported the turn used. */
   usage?: NativeTurnUsage;
+  /** On `command.submitted` / `command.accepted`: safe metadata for sent attachments. */
+  attachments?: NativeChatAttachmentRef[];
   /** Runner-specific diagnostics; clients render normalized fields above. */
   data?: Record<string, unknown>;
 }

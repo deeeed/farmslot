@@ -17,24 +17,27 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
-import type {
-  NativeApprovalMode,
-  NativeCommandObservation,
-  NativeCommandReceipt,
-  NativeContextCompactionRecord,
-  NativeContextCompactionRequest,
-  NativeProfileInfo,
-  NativeSessionArchiveReceipt,
-  NativeSessionCreateParams,
-  NativeSessionEnsureParams,
-  NativeSessionEvent,
-  NativeSessionInfo,
-  NativeSessionReadResult,
-  NativeSessionRequester,
-  NativeSessionResponse,
-  NativeSessionSendResult,
-  NativeToolDiff,
-  NativeTurnChanges,
+import {
+  type NativeApprovalMode,
+  type NativeChatAttachmentInput,
+  type NativeCommandObservation,
+  type NativeCommandReceipt,
+  type NativeContextCompactionRecord,
+  type NativeContextCompactionRequest,
+  nativeMultimodalCapabilities,
+  type NativeProfileInfo,
+  type NativeSessionArchiveReceipt,
+  type NativeSessionAttachmentUploadResult,
+  type NativeSessionCreateParams,
+  type NativeSessionEnsureParams,
+  type NativeSessionEvent,
+  type NativeSessionInfo,
+  type NativeSessionReadResult,
+  type NativeSessionRequester,
+  type NativeSessionResponse,
+  type NativeSessionSendResult,
+  type NativeToolDiff,
+  type NativeTurnChanges,
 } from '@farmslot/protocol';
 import { appendToolOutputTail, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
 import { nativeStructuredResult } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
@@ -46,6 +49,12 @@ import {
   requireNativeProfile,
 } from './account-profiles.js';
 import { AcpRpcError } from './acp-rpc.js';
+import {
+  type NativeAttachmentChunkPayload,
+  NativeAttachmentStore,
+  toPublicAttachmentRefs,
+  validateNativeAttachmentChunk,
+} from './attachments.js';
 import {
   ACP_AUTH_REQUIRED_CODE,
   detectNativeAuthFailureDetail,
@@ -73,7 +82,7 @@ import {
   readJson,
   recordedProcessGroupAlive,
 } from './storage.js';
-import type { NativeAdapterSession, NativeEventInput } from './types.js';
+import type { NativeAdapterAttachment, NativeAdapterSession, NativeEventInput } from './types.js';
 import { NativeWorkerHistory } from './worker-history.js';
 import {
   type NativeWorkerCancelResult,
@@ -302,6 +311,7 @@ function nativeEnvironment(
 }
 interface StoredCommand extends NativeCommandReceipt {
   text: string;
+  attachments?: NativeChatAttachmentInput[];
   leaseId?: string;
 }
 
@@ -372,6 +382,7 @@ const IDLE_RUNNER_FENCE_MS = Number(process.env.FARMSLOT_NATIVE_IDLE_FENCE_MS) |
 /** Runs only inside the local host. Synchronous fsync orders intent before native input. */
 export class NativeSessionManager {
   private sessions = new Map<string, SessionRecord>();
+  private readonly attachments: NativeAttachmentStore;
   private upgradePrepared = false;
   /** Lifts the idle-runner fence; cleared when another fence replaces it, so it lifts only its own. */
   private idleRunnerFence?: ReturnType<typeof setTimeout>;
@@ -482,6 +493,7 @@ export class NativeSessionManager {
     private readonly executionNodeId = 'local',
   ) {
     privateDirectory(root);
+    this.attachments = new NativeAttachmentStore(root);
     for (const name of readdirSync(root).filter((name) => name.endsWith('.journal'))) {
       const path = join(root, name);
       // A settled session's summary stands in for its journal until something reads it.
@@ -516,6 +528,12 @@ export class NativeSessionManager {
           !existsSync(join(this.root, `${basename(name, '.json')}.journal`))
         )
           rmSync(join(summaries, name), { force: true });
+    // Sweep orphaned or stale staged attachments from crashed/closed sessions on startup.
+    const activeAttachmentSessions = new Set<string>();
+    for (const [id, record] of this.sessions) {
+      if (!['closed', 'failed'].includes(record.info.state)) activeAttachmentSessions.add(id);
+    }
+    this.attachments.sweepStaleSessions(activeAttachmentSessions);
     durableWrite(join(this.root, 'metadata.json'), { revision: randomUUID() });
   }
   /** Records whose journal run retention archived; nothing writes their journal again. */
@@ -1728,6 +1746,7 @@ export class NativeSessionManager {
       for (const command of record.commands.values())
         if (command.state === 'pending' && !command.queued) command.state = 'unknown';
       record.pendingRequests.clear();
+      this.attachments.cleanupSession(record.info.id);
     }
     if (
       (event.type === 'approval.requested' || event.type === 'question.requested') &&
@@ -1945,6 +1964,7 @@ export class NativeSessionManager {
       this.dormant.delete(record);
       this.persisted.delete(record);
       rmSync(this.summaryPath(journal), { force: true });
+      this.attachments.cleanupSession(sessionId);
       return { sessionId, outcome: 'archived' };
     });
   }
@@ -2270,17 +2290,79 @@ export class NativeSessionManager {
     });
   }
 
+  uploadAttachment(
+    owner: string,
+    id: string,
+    payload: NativeAttachmentChunkPayload,
+  ): NativeSessionAttachmentUploadResult {
+    const record = this.owned(owner, id);
+    this.assertAccountCurrent(record);
+    if (['closing', 'closed', 'failed'].includes(record.info.state))
+      throw new Error('Native session cannot accept attachments in its current state');
+    const multimodal = nativeMultimodalCapabilities(
+      record.info.runner,
+      record.info.observedModel ?? record.info.model,
+      record.info.capabilities,
+    );
+    if (!multimodal.supported) {
+      throw new Error(
+        multimodal.reason ??
+          `Runner "${record.info.runner}" does not support multimodal attachments`,
+      );
+    }
+    const validated = validateNativeAttachmentChunk(payload);
+    if (!multimodal.kinds.includes(validated.kind)) {
+      throw new Error(
+        `Session ${record.info.runner}${record.info.model ? ` (${record.info.model})` : ''} does not support ${validated.kind} attachments`,
+      );
+    }
+    return this.attachments.uploadChunk(record.info.id, payload);
+  }
+
+  private resolveTurnAttachments(
+    record: SessionRecord,
+    inputs?: NativeChatAttachmentInput[],
+  ): NativeAdapterAttachment[] | undefined {
+    if (!inputs?.length) return undefined;
+    const multimodal = nativeMultimodalCapabilities(
+      record.info.runner,
+      record.info.observedModel ?? record.info.model,
+      record.info.capabilities,
+    );
+    if (!multimodal.supported) {
+      throw new Error(
+        multimodal.reason ??
+          `Runner "${record.info.runner}" does not support multimodal attachments`,
+      );
+    }
+    const resolved = this.attachments.resolveForSend(record.info.id, inputs);
+    for (const attachment of resolved) {
+      if (!multimodal.kinds.includes(attachment.kind)) {
+        throw new Error(
+          `Session ${record.info.runner}${record.info.model ? ` (${record.info.model})` : ''} does not support ${attachment.kind} attachments`,
+        );
+      }
+    }
+    return resolved;
+  }
+
   async send(
     owner: string,
     id: string,
     commandId: string,
     text: string,
+    attachments?: NativeChatAttachmentInput[],
   ): Promise<NativeSessionSendResult> {
     const record = this.owned(owner, id);
     this.assertAccountCurrent(record);
+    const normalizedAttachments = attachments?.length ? attachments : undefined;
     const existing = record.commands.get(commandId);
     if (existing) {
-      if (existing.text !== text) throw new Error('Command ID already has different text');
+      if (
+        existing.text !== text ||
+        JSON.stringify(existing.attachments ?? []) !== JSON.stringify(normalizedAttachments ?? [])
+      )
+        throw new Error('Command ID already has different text');
       return {
         submitted: existing.submitted,
         accepted: existing.accepted,
@@ -2299,6 +2381,7 @@ export class NativeSessionManager {
       throw new Error('Context compaction is unconfirmed; task input remains fenced');
     if (!record.adapter || ['starting', 'closing', 'closed', 'failed'].includes(record.info.state))
       throw new Error('Native session cannot accept input in its current state');
+    const resolvedAttachments = this.resolveTurnAttachments(record, normalizedAttachments);
     if (
       record.info.state !== 'idle' ||
       record.sending ||
@@ -2310,6 +2393,7 @@ export class NativeSessionManager {
     ) {
       const queued: StoredCommand = {
         text,
+        ...(normalizedAttachments ? { attachments: normalizedAttachments } : {}),
         commandId,
         generation: record.info.generation,
         state: 'pending',
@@ -2322,15 +2406,20 @@ export class NativeSessionManager {
       this.persist(record);
       return { commandId, queued: true, state: 'pending', submitted: false, accepted: false };
     }
-    return this.submitCommand(record, {
-      text,
-      commandId,
-      generation: record.info.generation,
-      state: 'unknown',
-      submitted: true,
-      accepted: false,
-      leaseId: record.info.workerLeaseId,
-    });
+    return this.submitCommand(
+      record,
+      {
+        text,
+        ...(normalizedAttachments ? { attachments: normalizedAttachments } : {}),
+        commandId,
+        generation: record.info.generation,
+        state: 'unknown',
+        submitted: true,
+        accepted: false,
+        leaseId: record.info.workerLeaseId,
+      },
+      resolvedAttachments,
+    );
   }
 
   /**
@@ -2344,9 +2433,11 @@ export class NativeSessionManager {
     id: string,
     commandId: string,
     text: string,
+    attachments?: NativeChatAttachmentInput[],
   ): Promise<NativeSessionSendResult> {
     const record = this.owned(owner, id);
     const adapter = record.adapter;
+    const normalizedAttachments = attachments?.length ? attachments : undefined;
     if (
       record.commands.has(commandId) ||
       !adapter?.steer ||
@@ -2355,13 +2446,15 @@ export class NativeSessionManager {
       record.pendingRequests.size ||
       record.sending
     )
-      return this.send(owner, id, commandId, text);
+      return this.send(owner, id, commandId, text, normalizedAttachments);
     // A replay goes through send above, which answers it. Defensive: a fence is only taken with
     // no session running, and steering needs a running one.
     this.assertAdmissionOpen();
     this.assertAccountCurrent(record);
+    const resolvedAttachments = this.resolveTurnAttachments(record, normalizedAttachments);
     const command: StoredCommand = {
       text,
+      ...(normalizedAttachments ? { attachments: normalizedAttachments } : {}),
       commandId,
       generation: record.info.generation,
       state: 'unknown',
@@ -2372,10 +2465,16 @@ export class NativeSessionManager {
     };
     record.commands.set(commandId, command);
     (record.steering ??= new Set()).add(commandId);
+    const publicAttachments = toPublicAttachmentRefs(resolvedAttachments);
     // A crash after this durable reservation must never trigger a resend.
-    this.append(record, { type: 'command.submitted', commandId, text });
+    this.append(record, {
+      type: 'command.submitted',
+      commandId,
+      text,
+      ...(publicAttachments ? { attachments: publicAttachments } : {}),
+    });
     try {
-      await adapter.steer(text, commandId);
+      await adapter.steer(text, commandId, resolvedAttachments);
     } catch (error) {
       // Only a refusal proves the runner did not take it; a lost reply (exit, timeout) may have.
       const refused = error instanceof NativeRequestRefused;
@@ -2403,7 +2502,13 @@ export class NativeSessionManager {
   private async submitCommand(
     record: SessionRecord,
     command: StoredCommand,
+    preResolvedAttachments?: NativeAdapterAttachment[],
   ): Promise<NativeSessionSendResult> {
+    // Resolve and validate staged attachments BEFORE reserving the command so local
+    // attachment errors never leave an unconfirmed 'unknown' command receipt.
+    const resolvedAttachments =
+      preResolvedAttachments ?? this.resolveTurnAttachments(record, command.attachments);
+    const publicAttachments = toPublicAttachmentRefs(resolvedAttachments);
     record.sending = true;
     record.info.state = 'waiting';
     const { text, commandId } = command;
@@ -2416,9 +2521,14 @@ export class NativeSessionManager {
       const deadline = Date.now() + NATIVE_CHECKPOINT_WAIT_MS;
       if (record.turnEnd) await this.finishTurnChanges(record, deadline);
       // A crash after this durable reservation must never trigger a resend.
-      this.append(record, { type: 'command.submitted', commandId, text });
+      this.append(record, {
+        type: 'command.submitted',
+        commandId,
+        text,
+        ...(publicAttachments ? { attachments: publicAttachments } : {}),
+      });
       await this.checkpointBefore(record, commandId, deadline);
-      await record.adapter!.send(text, commandId);
+      await record.adapter!.send(text, commandId, resolvedAttachments);
       return {
         submitted: command.submitted,
         accepted: command.accepted,
@@ -2465,7 +2575,7 @@ export class NativeSessionManager {
         throw error;
       }
     }
-    const { text: _text, leaseId: _leaseId, ...receipt } = command;
+    const { text: _text, leaseId: _leaseId, attachments: _attachments, ...receipt } = command;
     return receipt;
   }
 
@@ -2492,10 +2602,12 @@ export class NativeSessionManager {
         (command) => command.queued && command.generation === record.info.generation,
       );
       if (!next) return;
+      let resolvedAttachments: NativeAdapterAttachment[] | undefined;
       try {
         this.assertAccountCurrent(record);
         if (next.leaseId !== record.info.workerLeaseId)
           throw new Error('Queued input belongs to a different worker lease');
+        resolvedAttachments = this.resolveTurnAttachments(record, next.attachments);
       } catch (error) {
         next.queued = false;
         next.state = 'failed';
@@ -2506,7 +2618,7 @@ export class NativeSessionManager {
         });
         return;
       }
-      void this.submitCommand(record, next).catch((error) => {
+      void this.submitCommand(record, next, resolvedAttachments).catch((error) => {
         // Delivery was reserved before touching stdin. Retain uncertainty and
         // expose the failure instead of retrying input that may have been sent.
         this.append(record, {
@@ -2571,6 +2683,7 @@ export class NativeSessionManager {
         throw new Error('Native process cleanup is unconfirmed; close outcome is unknown');
       cancelQueued();
       await this.dropCheckpoints(record);
+      this.attachments.cleanupSession(record.info.id);
       return;
     }
     record.info.state = 'closing';
@@ -2588,6 +2701,7 @@ export class NativeSessionManager {
         if (record.info.processStopped && ['closed', 'failed'].includes(record.info.state)) {
           cancelQueued();
           await this.dropCheckpoints(record);
+          this.attachments.cleanupSession(record.info.id);
           return;
         }
         throw error;
@@ -2601,6 +2715,7 @@ export class NativeSessionManager {
     if (!['closed', 'failed'].includes(this.owned(owner, id).info.state))
       this.append(record, { type: 'session.closed' });
     await this.dropCheckpoints(record);
+    this.attachments.cleanupSession(record.info.id);
   }
 
   /**

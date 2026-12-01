@@ -32,6 +32,7 @@ test('node native execution rejects other owners and conflicting execution ident
     supportsStructuredResults: true,
     supportsHostRefresh: true,
     supportsSessionArchive: true,
+    supportsAttachments: true,
     supportsObservations: true,
     supportsObservationConfiguration: true,
     supportsInitialObservationConfiguration: true,

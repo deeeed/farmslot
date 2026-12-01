@@ -3,8 +3,10 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 
 import {
+  NATIVE_ATTACHMENT_MAX_COUNT,
   NATIVE_SESSION_ARCHIVE_LIMIT,
   type NativeApprovalMode,
+  type NativeChatAttachmentInput,
   type NativeContextCompactionRequest,
   type NativeConversationCursor,
   type NativeSessionCreateParams,
@@ -14,6 +16,7 @@ import {
 } from '@farmslot/protocol';
 import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
+import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { RUNNER_AUTH_REQUIRED_CODE } from './auth-error.js';
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
 import { parseNativeSessionRequester } from './requester.js';
@@ -32,6 +35,7 @@ import {
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_TRANSFER,
+  NATIVE_WORKER_UPLOAD_ATTACHMENT,
   type NativeWorkerLaunch,
   type NativeWorkerResumeParams,
 } from './worker-launch.js';
@@ -58,6 +62,8 @@ export interface HostIdentity {
   supportsProfiles?: boolean;
   /** archiveSessions moves settled sessions' journals out of startup replay. */
   supportsSessionArchive?: boolean;
+  /** Host supports multimodal chat attachment staging and turn delivery. */
+  supportsAttachments?: boolean;
   pid: number;
   token: string;
   socket: string;
@@ -132,6 +138,15 @@ export type HostRequest =
       leaseId: string;
       commandId: string;
       text: string;
+      attachments?: NativeChatAttachmentInput[];
+    }
+  | {
+      method: typeof NATIVE_WORKER_UPLOAD_ATTACHMENT;
+      owner: string;
+      id: string;
+      generation: string;
+      leaseId: string;
+      attachment: NativeAttachmentChunkPayload;
     }
   | {
       method: typeof NATIVE_WORKER_CANCEL_COMMAND;
@@ -180,7 +195,20 @@ export type HostRequest =
     }
   | { method: 'inspect'; owner: string; id: string }
   | { method: 'read'; owner: string; id: string; after?: number; limit?: number }
-  | { method: 'send' | 'steer'; owner: string; id: string; commandId: string; text: string }
+  | {
+      method: 'send' | 'steer';
+      owner: string;
+      id: string;
+      commandId: string;
+      text: string;
+      attachments?: NativeChatAttachmentInput[];
+    }
+  | {
+      method: 'uploadAttachment';
+      owner: string;
+      id: string;
+      attachment: NativeAttachmentChunkPayload;
+    }
   | { method: 'cancelCommand'; owner: string; id: string; commandId: string }
   | {
       method: 'respond';
@@ -211,6 +239,42 @@ export function object(value: unknown): Record<string, unknown> {
 function string(p: Record<string, unknown>, key: string): string {
   if (typeof p[key] !== 'string' || !p[key].trim()) throw new Error(`Invalid IPC ${key}`);
   return p[key];
+}
+function decodeAttachmentInputs(value: unknown): NativeChatAttachmentInput[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > NATIVE_ATTACHMENT_MAX_COUNT)
+    throw new Error('Invalid IPC attachments');
+  if (value.length === 0) return undefined;
+  return value.map((item) => {
+    const entry = object(item);
+    return { attachmentId: string(entry, 'attachmentId') };
+  });
+}
+function decodeAttachmentChunk(value: unknown): NativeAttachmentChunkPayload {
+  const entry = object(value);
+  if (
+    typeof entry.filename !== 'string' ||
+    typeof entry.mimeType !== 'string' ||
+    typeof entry.byteLength !== 'number' ||
+    typeof entry.chunkIndex !== 'number' ||
+    typeof entry.chunkCount !== 'number' ||
+    typeof entry.contentBase64 !== 'string'
+  )
+    throw new Error('Invalid IPC attachment chunk');
+  return {
+    attachmentId: string(entry, 'attachmentId'),
+    filename: entry.filename,
+    mimeType: entry.mimeType,
+    byteLength: entry.byteLength,
+    chunkIndex: entry.chunkIndex,
+    chunkCount: entry.chunkCount,
+    contentBase64: entry.contentBase64,
+  };
+}
+function sendText(p: Record<string, unknown>, attachments?: NativeChatAttachmentInput[]): string {
+  if (typeof p.text !== 'string') throw new Error('Invalid IPC text');
+  if (!p.text.trim() && !attachments?.length) throw new Error('Invalid IPC text');
+  return p.text;
 }
 export function decodeRequest(value: unknown): HostRequest {
   const p = object(value);
@@ -377,6 +441,7 @@ export function decodeRequest(value: unknown): HostRequest {
     [
       NATIVE_WORKER_SEND,
       NATIVE_WORKER_STEER,
+      NATIVE_WORKER_UPLOAD_ATTACHMENT,
       NATIVE_WORKER_CANCEL_COMMAND,
       NATIVE_WORKER_CLOSE,
       NATIVE_WORKER_CONFIRM_STOPPED,
@@ -392,8 +457,18 @@ export function decodeRequest(value: unknown): HostRequest {
     };
     if (method === NATIVE_WORKER_TRANSFER)
       return { method, ...target, launch: decodeNativeWorkerLaunch(p.launch) };
-    if (method === NATIVE_WORKER_SEND || method === NATIVE_WORKER_STEER)
-      return { method, ...target, commandId: string(p, 'commandId'), text: string(p, 'text') };
+    if (method === NATIVE_WORKER_SEND || method === NATIVE_WORKER_STEER) {
+      const attachments = decodeAttachmentInputs(p.attachments);
+      return {
+        method,
+        ...target,
+        commandId: string(p, 'commandId'),
+        text: sendText(p, attachments),
+        ...(attachments ? { attachments } : {}),
+      };
+    }
+    if (method === NATIVE_WORKER_UPLOAD_ATTACHMENT)
+      return { method, ...target, attachment: decodeAttachmentChunk(p.attachment) };
     if (method === NATIVE_WORKER_CANCEL_COMMAND)
       return { method, ...target, commandId: string(p, 'commandId') };
     if (
@@ -421,8 +496,19 @@ export function decodeRequest(value: unknown): HostRequest {
       };
     return { method, owner, id, after: p.after, limit: p.limit };
   }
-  if (method === 'send' || method === 'steer')
-    return { method, owner, id, commandId: string(p, 'commandId'), text: string(p, 'text') };
+  if (method === 'send' || method === 'steer') {
+    const attachments = decodeAttachmentInputs(p.attachments);
+    return {
+      method,
+      owner,
+      id,
+      commandId: string(p, 'commandId'),
+      text: sendText(p, attachments),
+      ...(attachments ? { attachments } : {}),
+    };
+  }
+  if (method === 'uploadAttachment')
+    return { method, owner, id, attachment: decodeAttachmentChunk(p.attachment) };
   if (method === 'cancelCommand') return { method, owner, id, commandId: string(p, 'commandId') };
   if (method === 'close' || method === 'interrupt') return { method, owner, id };
   if (method === 'respond' || method === NATIVE_WORKER_RESPOND) {

@@ -19,6 +19,7 @@ function primitive(tag: string) {
 
 mock.module('react-native', {
   namedExports: {
+    Image: primitive('img'),
     Pressable: primitive('button'),
     ScrollView: primitive('div'),
     StyleSheet: { create: (styles: unknown) => styles },

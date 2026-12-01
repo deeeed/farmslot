@@ -8,7 +8,9 @@ import {
   type ChatMessage,
   Methods,
   type NativeApprovalMode,
+  type NativeChatAttachmentRef,
   type NativeCommandReceipt,
+  nativeMultimodalCapabilities,
   type NativeProfileInfo,
   type NativeSessionCatalogResult,
   type NativeSessionCreateParams,
@@ -117,6 +119,15 @@ import { readStored } from '../shared/read-current.js';
 import { heldDataIsSaved, isSupersededRead } from '../shared/resource-query-controller.js';
 
 import type { ChatOpenFileDetail } from './chat-message.js';
+import {
+  type DraftNativeAttachment,
+  extractFilesFromDataTransfer,
+  renderAttachButton,
+  renderComposerAttachmentStrip,
+  renderMessageAttachments,
+  uploadNativeAttachment,
+  validateDraftAttachments,
+} from './native-attachments.js';
 import { draftWithContext, takeNativeChatContext } from './native-chat-context.js';
 import type { NativeProfileSelection } from './native-profiles.js';
 import {
@@ -165,6 +176,7 @@ type LocalCommand = {
   generation: string;
   commandId: string;
   text: string;
+  attachments?: NativeChatAttachmentRef[];
 };
 
 type ApprovalPolicy = Pick<NativeSessionInfo, 'approvalMode' | 'approvalModePending'>;
@@ -388,6 +400,10 @@ export class NativeSessionView extends LitElement {
   @state() private receipts: NativeCommandReceipt[] = [];
   @state() private requests: NativeSessionEvent[] = [];
   @state() private draft = '';
+  @state() private draftAttachments: DraftNativeAttachment[] = [];
+  @state() private newSessionAttachments: DraftNativeAttachment[] = [];
+  @state() private dragOver = false;
+  private sentAttachmentPreviews = new Map<string, string>();
   @state() private localCommand?: LocalCommand;
   @state() private connected = false;
   @state() private caughtUp = false;
@@ -1031,13 +1047,21 @@ export class NativeSessionView extends LitElement {
                           : entry.event.at}</span
                     >
                     <div class="text">
+                      ${entry.kind === 'user'
+                        ? renderMessageAttachments(
+                            entry.event.attachments,
+                            this.sentAttachmentPreviews,
+                          )
+                        : nothing}
                       ${entry.kind === 'assistant'
                         ? this.renderMarkdown(entry, entry.text)
-                        : this.renderMessageBody(
-                            entry.text,
-                            nativeEntryPreview(entry),
-                            entry.event.commandId ?? String(entry.key),
-                          )}
+                        : entry.text
+                          ? this.renderMessageBody(
+                              entry.text,
+                              nativeEntryPreview(entry),
+                              entry.event.commandId ?? String(entry.key),
+                            )
+                          : nothing}
                     </div>
                     ${entry.event.type === 'error' && entry.event.data
                       ? html`<details>
@@ -1537,6 +1561,157 @@ ${JSON.stringify(
     this.stopRunProgressObservation();
     this.inventoryStops.forEach((stop) => stop());
     this.inventoryStops = [];
+    this.revokeDraftPreviews(this.draftAttachments);
+    this.revokeDraftPreviews(this.newSessionAttachments);
+    this.revokeSentPreviews();
+  }
+
+  private revokeSentPreviews() {
+    if (!this.sentAttachmentPreviews?.size) return;
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      for (const url of this.sentAttachmentPreviews.values()) URL.revokeObjectURL(url);
+    }
+    this.sentAttachmentPreviews.clear();
+  }
+
+  private revokeDraftPreviews(items?: readonly DraftNativeAttachment[]) {
+    if (!items?.length || typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function')
+      return;
+    for (const item of items) {
+      if (item.previewUrl && !this.sentAttachmentPreviews?.has(item.attachmentId)) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    }
+  }
+
+  private currentMultimodalCapabilities() {
+    if (this.creating) {
+      const selectedRunner = this.executionPicker?.selection?.runner;
+      const selectedModel = this.executionPicker?.selection?.model ?? undefined;
+      return nativeMultimodalCapabilities(selectedRunner, selectedModel);
+    }
+    return nativeMultimodalCapabilities(
+      this.session?.runner,
+      this.session?.observedModel ?? this.session?.model,
+      this.session?.capabilities,
+    );
+  }
+
+  private currentAttachmentTarget(): NativeSessionTargetParams | undefined {
+    if (!this.session) return undefined;
+    return {
+      sessionId: this.session.id,
+      executionNodeId: this.session.executionNodeId,
+      ...(this.worker && this.workerControl ? { worker: this.workerControl } : {}),
+    };
+  }
+
+  private addDraftFiles(files: readonly File[], forNewSession: boolean) {
+    if (!files.length) return;
+    const caps = this.currentMultimodalCapabilities();
+    const existing = forNewSession ? this.newSessionAttachments : this.draftAttachments;
+    const { accepted, errors } = validateDraftAttachments(files, existing.length, caps);
+    if (errors.length) {
+      this.error = errors.join(' ');
+    } else if (accepted.length) {
+      this.error = '';
+    }
+    if (!accepted.length) return;
+    if (forNewSession) {
+      this.newSessionAttachments = [...this.newSessionAttachments, ...accepted];
+      return;
+    }
+    this.draftAttachments = [...this.draftAttachments, ...accepted];
+    for (const item of accepted) {
+      void this.uploadDraftAttachment(item.attachmentId);
+    }
+  }
+
+  private async uploadDraftAttachment(
+    attachmentId: string,
+  ): Promise<NativeChatAttachmentRef | undefined> {
+    const target = this.currentAttachmentTarget();
+    const draft = this.draftAttachments.find((item) => item.attachmentId === attachmentId);
+    if (!target || !draft) return undefined;
+    if (draft.status === 'uploaded' && draft.ref) return draft.ref;
+    const revision = this.revision;
+    this.updateDraftAttachment(attachmentId, {
+      status: 'uploading',
+      progress: 0,
+      error: undefined,
+    });
+    try {
+      const ref = await uploadNativeAttachment(this.api, target, draft, (progress) => {
+        if (revision === this.revision) this.updateDraftAttachment(attachmentId, { progress });
+      });
+      if (revision === this.revision) {
+        this.updateDraftAttachment(attachmentId, { status: 'uploaded', progress: 1, ref });
+      }
+      return ref;
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      if (revision === this.revision) {
+        this.updateDraftAttachment(attachmentId, { status: 'error', error: message });
+      }
+      return undefined;
+    }
+  }
+
+  private updateDraftAttachment(attachmentId: string, patch: Partial<DraftNativeAttachment>) {
+    this.draftAttachments = this.draftAttachments.map((item) =>
+      item.attachmentId === attachmentId ? { ...item, ...patch } : item,
+    );
+  }
+
+  private removeDraftAttachment(attachmentId: string, forNewSession: boolean) {
+    const list = forNewSession ? this.newSessionAttachments : this.draftAttachments;
+    const target = list.find((item) => item.attachmentId === attachmentId);
+    if (
+      target?.previewUrl &&
+      typeof URL !== 'undefined' &&
+      typeof URL.revokeObjectURL === 'function'
+    ) {
+      URL.revokeObjectURL(target.previewUrl);
+    }
+    if (forNewSession) {
+      this.newSessionAttachments = list.filter((item) => item.attachmentId !== attachmentId);
+    } else {
+      this.draftAttachments = list.filter((item) => item.attachmentId !== attachmentId);
+    }
+  }
+
+  private handleComposerPaste(event: ClipboardEvent, forNewSession: boolean) {
+    const files = extractFilesFromDataTransfer(event.clipboardData);
+    if (!files.length) return;
+    event.preventDefault();
+    this.addDraftFiles(files, forNewSession);
+  }
+
+  private handleComposerDragOver(event: DragEvent) {
+    if (!event.dataTransfer?.types?.includes('Files')) return;
+    event.preventDefault();
+    if (!this.dragOver) this.dragOver = true;
+  }
+
+  private handleComposerDragLeave(event: DragEvent) {
+    const current = event.currentTarget as HTMLElement | null;
+    const related = event.relatedTarget as Node | null;
+    if (current && related && current.contains(related)) return;
+    this.dragOver = false;
+  }
+
+  private handleComposerDrop(event: DragEvent, forNewSession: boolean) {
+    event.preventDefault();
+    this.dragOver = false;
+    const files = extractFilesFromDataTransfer(event.dataTransfer);
+    if (files.length) this.addDraftFiles(files, forNewSession);
+  }
+
+  private triggerFilePicker(selector: string) {
+    const input = this.renderRoot.querySelector<HTMLInputElement>(selector);
+    if (!input) return;
+    input.value = '';
+    input.click();
   }
 
   private key(suffix: string) {
@@ -1961,6 +2136,10 @@ ${JSON.stringify(
     this.caughtUp = false;
     this.error = '';
     this.pollError = '';
+    this.revokeDraftPreviews(this.draftAttachments);
+    this.revokeSentPreviews();
+    this.draftAttachments = [];
+    this.dragOver = false;
     this.readUnavailableSince = undefined;
     if (this.fixedTarget && this.creatingAttempt && id) {
       this.creatingAttempt.target ??= id;
@@ -2135,8 +2314,14 @@ ${JSON.stringify(
   private async create(resume?: NativeSessionInfo) {
     if (this.busy) return;
     const firstPrompt = resume ? '' : this.prompt.trim();
+    const pendingNewAttachments = resume ? [] : [...(this.newSessionAttachments ?? [])];
     if (this.fixedTarget && resume) return;
-    if (!resume && (!firstPrompt || (!this.ensureSession && !this.launchReady))) return;
+    if (
+      !resume &&
+      ((!firstPrompt && !pendingNewAttachments.length) ||
+        (!this.ensureSession && !this.launchReady))
+    )
+      return;
     if (
       this.worker ||
       !this.connected ||
@@ -2220,21 +2405,68 @@ ${JSON.stringify(
       revision = this.revision;
       this.session = result.session;
       this.busy = true;
-      if (firstPrompt) {
+      if (firstPrompt || pendingNewAttachments.length) {
+        const uploadedRefs: NativeChatAttachmentRef[] = [];
+        const migratedDrafts: DraftNativeAttachment[] = pendingNewAttachments.map((item) => ({
+          ...item,
+        }));
+        for (let i = 0; i < migratedDrafts.length; i += 1) {
+          const item = migratedDrafts[i]!;
+          try {
+            const ref = await uploadNativeAttachment(
+              this.api,
+              {
+                sessionId: result.session.id,
+                executionNodeId: result.session.executionNodeId,
+              },
+              item,
+            );
+            migratedDrafts[i] = { ...item, status: 'uploaded', progress: 1, error: undefined, ref };
+            uploadedRefs.push(ref);
+          } catch (uploadError) {
+            const uploadMessage =
+              uploadError instanceof Error ? uploadError.message : String(uploadError);
+            migratedDrafts[i] = { ...item, status: 'error', error: uploadMessage };
+            // Session is already selected: migrate prompt + attachments into the active composer
+            // so Retry / Send work cleanly instead of stranding them in the hidden creation form.
+            this.draft = firstPrompt;
+            if (firstPrompt) safeLsSet(this.sessionKey(`draft:${result.session.id}`), firstPrompt);
+            this.draftAttachments = migratedDrafts;
+            this.newSessionAttachments = [];
+            this.prompt = '';
+            safeLsRemove(this.key('new-prompt'));
+            this.error = `The session started, but uploading "${item.filename}" failed: ${uploadMessage}`;
+            await this.refreshSessions();
+            return;
+          }
+        }
         const command: LocalCommand = {
           sessionId: result.session.id,
           executionNodeId: result.session.executionNodeId,
           generation: result.session.generation,
           commandId: crypto.randomUUID(),
           text: firstPrompt,
+          ...(uploadedRefs.length ? { attachments: uploadedRefs } : {}),
         };
         if (!safeLsSet(this.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
           this.draft = firstPrompt;
+          if (migratedDrafts.length) {
+            this.draftAttachments = migratedDrafts;
+            this.newSessionAttachments = [];
+          }
+          this.prompt = '';
+          safeLsRemove(this.key('new-prompt'));
           this.error =
             'The session started. Browser storage is unavailable; send the prompt from this conversation.';
           return;
         }
+        for (const item of migratedDrafts) {
+          if (item.previewUrl) {
+            (this.sentAttachmentPreviews ??= new Map()).set(item.attachmentId, item.previewUrl);
+          }
+        }
         this.localCommand = command;
+        this.newSessionAttachments = [];
         const recovered = this.recoveredFirstPrompt;
         if (
           recovered?.sessionId === command.sessionId &&
@@ -2328,19 +2560,45 @@ ${JSON.stringify(
 
   /** `steer`: the message joins the running turn when the host can take it there. */
   private async send(delivery?: 'steer') {
-    if (!this.canSend || !this.draft.trim() || !this.session) return;
+    const hasDraft = Boolean(this.draft.trim());
+    const currentAttachments = this.draftAttachments ?? [];
+    const hasAttachments = currentAttachments.length > 0;
+    if (!this.canSend || (!hasDraft && !hasAttachments) || !this.session) return;
+    if (currentAttachments.some((item) => item.status === 'uploading')) {
+      this.error = 'Wait for attachments to finish uploading before sending.';
+      return;
+    }
+    const uploadedRefs: NativeChatAttachmentRef[] = [];
+    for (const item of currentAttachments) {
+      const ref =
+        item.status === 'uploaded' && item.ref
+          ? item.ref
+          : await this.uploadDraftAttachment(item.attachmentId);
+      if (!ref) {
+        this.error = `Attachment "${item.filename}" failed to upload. Retry or remove it before sending.`;
+        return;
+      }
+      uploadedRefs.push(ref);
+    }
     const command: LocalCommand = {
       sessionId: this.session.id,
       executionNodeId: this.session.executionNodeId,
       generation: this.session.generation,
       commandId: crypto.randomUUID(),
       text: this.draft.trim(),
+      ...(uploadedRefs.length ? { attachments: uploadedRefs } : {}),
     };
     if (!safeLsSet(this.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
       this.error =
         'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
       return;
     }
+    for (const item of currentAttachments) {
+      if (item.previewUrl) {
+        (this.sentAttachmentPreviews ??= new Map()).set(item.attachmentId, item.previewUrl);
+      }
+    }
+    this.draftAttachments = [];
     this.localCommand = command;
     this.draft = '';
     safeLsRemove(this.sessionKey(`draft:${command.sessionId}`));
@@ -2412,6 +2670,9 @@ ${JSON.stringify(
         executionNodeId: command.executionNodeId,
         commandId: command.commandId,
         text: command.text,
+        ...(command.attachments?.length
+          ? { attachments: command.attachments.map((att) => ({ attachmentId: att.attachmentId })) }
+          : {}),
         ...(delivery ? { delivery } : {}),
         ...(this.worker ? { worker: this.workerControl } : {}),
       });
@@ -2735,14 +2996,23 @@ ${JSON.stringify(
           </p>`
         : nothing}
       ${this.creating
-        ? html`<section class="new-session">
+        ? html`<section
+            class="new-session ${this.dragOver ? 'drag-over' : ''}"
+            @dragover=${(event: DragEvent) => this.handleComposerDragOver(event)}
+            @dragleave=${(event: DragEvent) => this.handleComposerDragLeave(event)}
+            @drop=${(event: DragEvent) => this.handleComposerDrop(event, true)}
+          >
             <label class="launch-prompt"
               >What would you like to work on?
+              ${renderComposerAttachmentStrip(this.newSessionAttachments ?? [], (id) =>
+                this.removeDraftAttachment(id, true),
+              )}
               <textarea
                 data-testid="native-prompt"
                 rows="7"
                 .value=${this.prompt}
                 ?disabled=${this.busy}
+                @paste=${(event: ClipboardEvent) => this.handleComposerPaste(event, true)}
                 @input=${(event: Event) => {
                   this.prompt = (event.target as HTMLTextAreaElement).value;
                   safeLsSet(this.key('new-prompt'), this.prompt);
@@ -2887,12 +3157,15 @@ ${JSON.stringify(
                       </sleek-select></label
                     >
                   </details>`}
-            <div>
+            <div class="actions">
               <button
                 class="primary"
                 data-testid="native-create"
                 ?disabled=${this.fixedTarget
-                  ? !this.connected || this.busy || !this.prompt.trim() || !this.ensureSession
+                  ? !this.connected ||
+                    this.busy ||
+                    (!this.prompt.trim() && !(this.newSessionAttachments?.length ?? 0)) ||
+                    !this.ensureSession
                   : Boolean(
                       this.catalog?.executionNodes?.find(
                         (node) => node.executionNodeId === this.executionNodeId,
@@ -2902,7 +3175,7 @@ ${JSON.stringify(
                     (!this.fixture && !this.catalogCurrent) ||
                     this.busy ||
                     !this.launchReady ||
-                    !this.prompt.trim() ||
+                    (!this.prompt.trim() && !(this.newSessionAttachments?.length ?? 0)) ||
                     !this.cwd.trim() ||
                     !this.runner ||
                     !this.profileReady}
@@ -2910,6 +3183,15 @@ ${JSON.stringify(
               >
                 ${this.busy ? 'Starting…' : this.fixedTarget ? 'Send to Co-Pilot' : 'Start session'}
               </button>
+              ${renderAttachButton({
+                capabilities: this.currentMultimodalCapabilities(),
+                disabled: this.busy || !this.connected,
+                count: this.newSessionAttachments?.length ?? 0,
+                inputTestId: 'native-new-attachment-input',
+                onTrigger: () =>
+                  this.triggerFilePicker('[data-testid="native-new-attachment-input"]'),
+                onFiles: (files) => this.addDraftFiles(files, true),
+              })}
             </div>
           </section>`
         : session
@@ -3024,11 +3306,17 @@ ${JSON.stringify(
                       ? html`<article class="user">
                           <span class="meta">You · ${nativeDeliveryLabel(lastReceipt)}</span>
                           <div class="text">
-                            ${this.renderMessageBody(
-                              this.localCommand.text,
-                              nativeMessagePreview(this.localCommand.text),
-                              this.localCommand.commandId,
+                            ${renderMessageAttachments(
+                              this.localCommand.attachments,
+                              this.sentAttachmentPreviews,
                             )}
+                            ${this.localCommand.text
+                              ? this.renderMessageBody(
+                                  this.localCommand.text,
+                                  nativeMessagePreview(this.localCommand.text),
+                                  this.localCommand.commandId,
+                                )
+                              : nothing}
                           </div>
                           ${nativeMessageCancelable(session, lastReceipt)
                             ? html`<button
@@ -3049,7 +3337,12 @@ ${JSON.stringify(
                       : nothing}
                     <div class="jump-anchor">${this.renderJumpLatest()}</div>
                   </div>
-                  <div class="composer">
+                  <div
+                    class="composer ${this.dragOver ? 'drag-over' : ''}"
+                    @dragover=${(e: DragEvent) => this.handleComposerDragOver(e)}
+                    @dragleave=${(e: DragEvent) => this.handleComposerDragLeave(e)}
+                    @drop=${(e: DragEvent) => this.handleComposerDrop(e, false)}
+                  >
                     ${this.receipts.some(
                       (receipt) =>
                         receipt.generation !== session.generation &&
@@ -3077,11 +3370,19 @@ ${JSON.stringify(
                       : session.recovery
                         ? html`<p class="meta">${session.recovery}</p>`
                         : nothing}
+                    ${renderComposerAttachmentStrip(
+                      this.draftAttachments ?? [],
+                      (id) => this.removeDraftAttachment(id, false),
+                      (id) => {
+                        void this.uploadDraftAttachment(id);
+                      },
+                    )}
                     <label
                       >Message<textarea
                         data-testid="native-message"
                         ?disabled=${!this.inputAllowed}
                         .value=${this.draft}
+                        @paste=${(e: ClipboardEvent) => this.handleComposerPaste(e, false)}
                         @input=${(e: Event) => {
                           this.draft = (e.target as HTMLTextAreaElement).value;
                           safeLsSet(this.sessionKey(`draft:${this.selectedId}`), this.draft);
@@ -3098,7 +3399,9 @@ ${JSON.stringify(
                       <button
                         class="primary"
                         data-testid="native-send"
-                        ?disabled=${!this.canSend || !this.draft.trim()}
+                        ?disabled=${!this.canSend ||
+                        (!this.draft.trim() && !(this.draftAttachments?.length ?? 0)) ||
+                        (this.draftAttachments ?? []).some((item) => item.status === 'uploading')}
                         @click=${() => this.send()}
                       >
                         ${nativeSendLabel(session.state) ?? 'Send'}
@@ -3108,13 +3411,25 @@ ${JSON.stringify(
                             data-testid="native-steer"
                             title="Add this message to the running turn"
                             ?disabled=${!this.canSend ||
-                            !this.draft.trim() ||
+                            (!this.draft.trim() && !(this.draftAttachments?.length ?? 0)) ||
+                            (this.draftAttachments ?? []).some(
+                              (item) => item.status === 'uploading',
+                            ) ||
                             !nativeSteerAvailable(session, this.requests)}
                             @click=${() => this.send('steer')}
                           >
                             Steer
                           </button>`
                         : nothing}
+                      ${renderAttachButton({
+                        capabilities: this.currentMultimodalCapabilities(),
+                        disabled: !this.inputAllowed || !this.connected || this.busy,
+                        count: this.draftAttachments?.length ?? 0,
+                        inputTestId: 'native-attachment-input',
+                        onTrigger: () =>
+                          this.triggerFilePicker('[data-testid="native-attachment-input"]'),
+                        onFiles: (files) => this.addDraftFiles(files, false),
+                      })}
                       <button
                         data-testid="native-stop"
                         ?disabled=${!this.connected ||

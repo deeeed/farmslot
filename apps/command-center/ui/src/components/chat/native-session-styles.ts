@@ -797,4 +797,145 @@ export const nativeSessionStyles = css`
     color: ${unsafeCSS(colors.textMuted)};
     font-weight: 400;
   }
+  /* Multimodal chat attachments */
+  .composer.drag-over,
+  .new-session.drag-over {
+    outline: 2px dashed ${unsafeCSS(colors.accent)};
+    outline-offset: -4px;
+    background: rgba(56, 189, 248, 0.06);
+  }
+  .att-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .att-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 240px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: ${unsafeCSS(colors.bgCard)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+  }
+  .att-chip-error {
+    border-color: rgba(239, 68, 68, 0.6);
+  }
+  .att-thumb {
+    width: 30px;
+    height: 30px;
+    border-radius: 4px;
+    object-fit: cover;
+    flex-shrink: 0;
+  }
+  .att-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 30px;
+    height: 30px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: ${unsafeCSS(colors.bgCardHover)};
+    color: ${unsafeCSS(colors.accent)};
+    font-size: 10px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .att-icon-sm {
+    min-width: 22px;
+    height: 18px;
+    font-size: 9px;
+  }
+  .att-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 1px;
+  }
+  .att-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: ${unsafeCSS(colors.textPrimary)};
+    font-weight: 600;
+  }
+  .att-sub {
+    color: ${unsafeCSS(colors.textMuted)};
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .att-chip-error .att-sub {
+    color: ${unsafeCSS(colors.statusFail)};
+  }
+  .att-remove,
+  .att-retry {
+    border: 0;
+    background: transparent;
+    color: ${unsafeCSS(colors.textMuted)};
+    cursor: pointer;
+    padding: 2px 4px;
+    font-size: 13px;
+    line-height: 1;
+    border-radius: 4px;
+  }
+  .att-remove:hover,
+  .att-retry:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  .att-retry {
+    color: ${unsafeCSS(colors.accent)};
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .attach-btn {
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    padding: 4px 8px;
+  }
+  .attach-hint {
+    color: ${unsafeCSS(colors.textMuted)};
+    font-size: 11px;
+    align-self: center;
+  }
+  .msg-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .msg-att-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: rgba(255, 255, 255, 0.03);
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    max-width: 240px;
+  }
+  .msg-att-thumb {
+    width: 28px;
+    height: 28px;
+    border-radius: 4px;
+    object-fit: cover;
+    flex-shrink: 0;
+  }
+  .msg-att-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  .msg-att-size {
+    color: ${unsafeCSS(colors.textMuted)};
+    font-size: 11px;
+    flex-shrink: 0;
+  }
 `;

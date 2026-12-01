@@ -197,6 +197,23 @@ export const nativeStyles = StyleSheet.create({
     alignItems: 'flex-end',
     gap: spacing.sm,
   },
+  composerAttachButton: {
+    width: NATIVE_COMPOSER_MIN_HEIGHT,
+    height: NATIVE_COMPOSER_MIN_HEIGHT,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.bgCardHover,
+    backgroundColor: colors.bgCard,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  composerAttachButtonText: {
+    color: colors.accent,
+    fontSize: fonts.sizeLg,
+    fontWeight: '700',
+    lineHeight: 22,
+  },
   composerActions: {
     flexDirection: 'row',
     alignItems: 'center',

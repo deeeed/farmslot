@@ -23,6 +23,7 @@ import {
   selectAcpAuthMethod,
   setAcpConfigOption,
 } from './acp-rpc.js';
+import { type AcpPromptCapabilities, buildAcpPromptBlocks } from './attachment-delivery.js';
 import { nativeChecklist } from './plan.js';
 import type { NativeAdapter, NativeAdapterOptions, NativeEventInput } from './types.js';
 
@@ -448,6 +449,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         },
       );
       let sessionCapabilities = { ...capabilities };
+      let promptCapabilities: AcpPromptCapabilities | undefined;
       let confirmedModel: string | undefined;
       try {
         const result = acpObject(
@@ -459,13 +461,35 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         );
         if (result.protocolVersion !== 1) throw new Error('Unsupported ACP protocol version');
         const supported = acpObject(result.agentCapabilities);
+        const rawPromptCaps = isAcpObject(supported.promptCapabilities)
+          ? supported.promptCapabilities
+          : undefined;
+        if (rawPromptCaps) {
+          promptCapabilities = {
+            ...(typeof rawPromptCaps.image === 'boolean' ? { image: rawPromptCaps.image } : {}),
+            ...(typeof rawPromptCaps.audio === 'boolean' ? { audio: rawPromptCaps.audio } : {}),
+            ...(typeof rawPromptCaps.embeddedContext === 'boolean'
+              ? { embeddedContext: rawPromptCaps.embeddedContext }
+              : {}),
+          };
+        }
         if (config.authMethod !== undefined) {
           const authMethod = selectAcpAuthMethod(result.authMethods, config.authMethod);
           if (!authMethod)
             throw new Error('Runner did not advertise the required native login method');
           await rpc.request('authenticate', { methodId: authMethod, _meta: { headless: true } });
         }
-        sessionCapabilities = { ...capabilities, resume: supported.loadSession === true };
+        sessionCapabilities = {
+          ...capabilities,
+          resume: supported.loadSession === true,
+          // ACP promptCapabilities booleans are opt-in: omitted/undefined means unsupported.
+          // Staged documents can still be delivered via file path references.
+          attachments: [
+            ...(promptCapabilities?.image === true ? (['image'] as const) : []),
+            ...(promptCapabilities?.audio === true ? (['audio'] as const) : []),
+            'document' as const,
+          ],
+        };
         if (options.resumeSessionId && !sessionCapabilities.resume)
           throw new Error('Runner does not support saved-session loading');
         const sessionMetadata = config.sessionMetadata?.(options);
@@ -576,10 +600,11 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           if (command) throw new Error('Wait for the current turn before changing approvals');
           approvalMode = mode;
         },
-        async send(text, id) {
+        async send(text, id, attachments) {
           if (closed || closing) throw new Error('ACP session is closed');
           if (command) throw new Error('ACP turn is still active');
-          if (!text) throw new Error('ACP prompt must not be empty');
+          if (!text && !attachments?.length) throw new Error('ACP prompt must not be empty');
+          const promptBlocks = buildAcpPromptBlocks(text, attachments, promptCapabilities);
           command = {
             id,
             turnId: randomUUID(),
@@ -591,11 +616,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           // ACP has no separate prompt acknowledgement. Only native activity or its final
           // response proves acceptance; writing stdin does not. Keep send non-blocking.
           void rpc
-            .request(
-              'session/prompt',
-              { sessionId: nativeSessionId, prompt: [{ type: 'text', text }] },
-              null,
-            )
+            .request('session/prompt', { sessionId: nativeSessionId, prompt: promptBlocks }, null)
             .then(
               (result) => {
                 if (closed || closing) return;

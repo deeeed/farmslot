@@ -22,6 +22,7 @@ import {
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_TRANSFER,
+  NATIVE_WORKER_UPLOAD_ATTACHMENT,
 } from './worker-launch.js';
 
 // The supervisor must durably register this PID before the host can bind or launch.
@@ -161,11 +162,15 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
             break;
           case NATIVE_WORKER_SEND:
             manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
-            value = await manager.send(p.owner, p.id, p.commandId, p.text);
+            value = await manager.send(p.owner, p.id, p.commandId, p.text, p.attachments);
             break;
           case NATIVE_WORKER_STEER:
             manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
-            value = await manager.steer(p.owner, p.id, p.commandId, p.text);
+            value = await manager.steer(p.owner, p.id, p.commandId, p.text, p.attachments);
+            break;
+          case NATIVE_WORKER_UPLOAD_ATTACHMENT:
+            manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
+            value = manager.uploadAttachment(p.owner, p.id, p.attachment);
             break;
           case NATIVE_WORKER_CANCEL_COMMAND:
             manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
@@ -196,11 +201,15 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
             break;
           case 'send':
             manager.assertUnmanagedSession(p.owner, p.id);
-            value = await manager.send(p.owner, p.id, p.commandId, p.text);
+            value = await manager.send(p.owner, p.id, p.commandId, p.text, p.attachments);
             break;
           case 'steer':
             manager.assertUnmanagedSession(p.owner, p.id);
-            value = await manager.steer(p.owner, p.id, p.commandId, p.text);
+            value = await manager.steer(p.owner, p.id, p.commandId, p.text, p.attachments);
+            break;
+          case 'uploadAttachment':
+            manager.assertUnmanagedSession(p.owner, p.id);
+            value = manager.uploadAttachment(p.owner, p.id, p.attachment);
             break;
           case 'cancelCommand':
             manager.assertUnmanagedSession(p.owner, p.id);

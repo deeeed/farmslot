@@ -54,6 +54,7 @@ export class NativeNodeSessions {
         supportsProfiles: true,
         supportsHostRefresh: true,
         supportsSessionArchive: true,
+        supportsAttachments: true,
         supportsObservations: true,
         supportsObservationConfiguration: true,
         supportsInitialObservationConfiguration: true,

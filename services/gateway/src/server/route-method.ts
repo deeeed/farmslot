@@ -906,6 +906,7 @@ async function routeAuthorizedMethod(
     case Methods.NATIVE_SESSION_READ:
     case Methods.NATIVE_SESSION_SET_APPROVAL_MODE:
     case Methods.NATIVE_SESSION_LIST:
+    case Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD:
     case Methods.NATIVE_SESSION_SEND:
     case Methods.NATIVE_SESSION_RESPOND:
     case Methods.NATIVE_SESSION_INTERRUPT:

@@ -31,6 +31,7 @@ import {
 export type NativeSessionCommand =
   | typeof Methods.NATIVE_SESSION_CREATE
   | typeof Methods.NATIVE_SESSION_SET_APPROVAL_MODE
+  | typeof Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD
   | typeof Methods.NATIVE_SESSION_SEND
   | typeof Methods.NATIVE_SESSION_RESPOND
   | typeof Methods.NATIVE_SESSION_INTERRUPT

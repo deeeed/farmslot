@@ -1,12 +1,15 @@
-import type {
-  NativeSessionCreateParams,
-  NativeSessionInfo,
-  NativeSessionRequester,
-  NativeSessionResponse,
+import {
+  NATIVE_ATTACHMENT_MAX_COUNT,
+  type NativeChatAttachmentInput,
+  type NativeSessionCreateParams,
+  type NativeSessionInfo,
+  type NativeSessionRequester,
+  type NativeSessionResponse,
 } from '@farmslot/protocol';
 import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 import { Methods } from '@farmslot/protocol/rpc';
 
+import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { nativeTurnDiff } from './checkpoint.js';
 import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
 import {
@@ -82,6 +85,61 @@ function string(params: Record<string, unknown>, key: string): string {
   if (typeof value !== 'string' || !value.trim())
     throw new NativeSessionMethodError('INVALID_PARAMS', `${key} must be a nonempty string`);
   return value;
+}
+
+function parseAttachmentInputs(
+  params: Record<string, unknown>,
+): NativeChatAttachmentInput[] | undefined {
+  if (params.attachments === undefined) return undefined;
+  if (!Array.isArray(params.attachments))
+    throw new NativeSessionMethodError('INVALID_PARAMS', 'attachments must be an array');
+  if (params.attachments.length > NATIVE_ATTACHMENT_MAX_COUNT)
+    throw new NativeSessionMethodError(
+      'INVALID_PARAMS',
+      `At most ${NATIVE_ATTACHMENT_MAX_COUNT} attachments are allowed per message`,
+    );
+  if (params.attachments.length === 0) return undefined;
+  return params.attachments.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item))
+      throw new NativeSessionMethodError('INVALID_PARAMS', 'Each attachment must be an object');
+    const attachmentId = (item as Record<string, unknown>).attachmentId;
+    if (typeof attachmentId !== 'string' || !attachmentId.trim())
+      throw new NativeSessionMethodError(
+        'INVALID_PARAMS',
+        'attachmentId must be a nonempty string',
+      );
+    return { attachmentId: attachmentId.trim() };
+  });
+}
+
+function parseAttachmentChunk(params: Record<string, unknown>): NativeAttachmentChunkPayload {
+  const attachmentId = string(params, 'attachmentId');
+  const filename = typeof params.filename === 'string' ? params.filename : '';
+  const mimeType = typeof params.mimeType === 'string' ? params.mimeType : '';
+  const byteLength = params.byteLength;
+  const chunkIndex = params.chunkIndex;
+  const chunkCount = params.chunkCount;
+  const contentBase64 = params.contentBase64;
+  if (
+    typeof byteLength !== 'number' ||
+    typeof chunkIndex !== 'number' ||
+    typeof chunkCount !== 'number' ||
+    typeof contentBase64 !== 'string'
+  ) {
+    throw new NativeSessionMethodError(
+      'INVALID_PARAMS',
+      'Attachment upload requires byteLength, chunkIndex, chunkCount, and contentBase64',
+    );
+  }
+  return {
+    attachmentId,
+    filename,
+    mimeType,
+    byteLength,
+    chunkIndex,
+    chunkCount,
+    contentBase64,
+  };
 }
 
 export interface NativeSessionRouteOptions {
@@ -257,11 +315,28 @@ export async function routeNativeSession(
             p.limit as number | undefined,
           ),
         );
+      case Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD: {
+        return await client.uploadAttachment(
+          principal,
+          string(p, 'sessionId'),
+          parseAttachmentChunk(p),
+        );
+      }
       case Methods.NATIVE_SESSION_SEND: {
         const commandId = string(p, 'commandId');
+        const attachments = parseAttachmentInputs(p);
+        const text =
+          typeof p.text === 'string' && (p.text.trim() || attachments?.length)
+            ? p.text
+            : (() => {
+                throw new NativeSessionMethodError(
+                  'INVALID_PARAMS',
+                  'text must be a nonempty string unless attachments are included',
+                );
+              })();
         return nativeSendDelivery(p) === 'steer'
-          ? await client.steer(principal, string(p, 'sessionId'), commandId, string(p, 'text'))
-          : await client.send(principal, string(p, 'sessionId'), commandId, string(p, 'text'));
+          ? await client.steer(principal, string(p, 'sessionId'), commandId, text, attachments)
+          : await client.send(principal, string(p, 'sessionId'), commandId, text, attachments);
       }
       case Methods.NATIVE_SESSION_RESPOND: {
         const response: NativeSessionResponse = {};

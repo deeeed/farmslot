@@ -302,6 +302,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `native.session.unsubscribe`       | rpc-only |             |     | Release a connection-scoped native conversation subscription.                                      |
 | `native.session.setApprovalMode`   | rpc-only |             |     | Change an idle standalone session tool policy through farmslot rpc native.session.setApprovalMode. |
 | `native.session.list`              | rpc-only |             |     | Opt-in native runner session; use farmslot rpc with an owning principal and execution node.        |
+| `native.session.attachment.upload` | rpc-only |             |     | Chunked multimodal attachment staging for an owned native session on its execution node.           |
 | `native.session.send`              | rpc-only |             |     | Opt-in native runner session; use farmslot rpc with an owning principal and execution node.        |
 | `native.session.respond`           | rpc-only |             |     | Opt-in native runner session; use farmslot rpc with an owning principal and execution node.        |
 | `native.session.interrupt`         | rpc-only |             |     | Opt-in native runner session; use farmslot rpc with an owning principal and execution node.        |

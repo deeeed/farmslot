@@ -678,6 +678,10 @@
       "surface": "rpc-only",
       "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
     },
+    "native.session.attachment.upload": {
+      "surface": "rpc-only",
+      "note": "Chunked multimodal attachment staging for an owned native session on its execution node."
+    },
     "native.session.respond": {
       "surface": "rpc-only",
       "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."

@@ -5,6 +5,8 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type {
+  NativeAttachmentKind,
+  NativeSessionCapabilities,
   NativeSessionTool,
   NativeToolDiff,
   NativeToolKind,
@@ -13,6 +15,7 @@ import type {
 import { PI_THINKING_LEVELS } from '@farmslot/protocol/contracts/runs';
 
 import { acpObject as piObject } from './acp-rpc.js';
+import { buildPiPromptPayload } from './attachment-delivery.js';
 import { type PiRecord, PiRpc } from './pi-rpc.js';
 import { NativeRequestRefused } from './process.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
@@ -220,6 +223,23 @@ function piTool(
 }
 
 /**
+ * Derive Pi's declared attachment kinds strictly from Pi's reported model metadata.
+ * Fails closed on vision/audio when `state.model.input` does not explicitly include them
+ * (e.g. local text-only models or older Pi builds that omit `input`).
+ */
+export function piDeclaredAttachments(stateModel: PiRecord): NativeAttachmentKind[] {
+  const inputs = Array.isArray(stateModel.input)
+    ? stateModel.input.filter((item): item is string => typeof item === 'string')
+    : [];
+  const kinds: NativeAttachmentKind[] = [];
+  if (inputs.includes('image')) kinds.push('image');
+  if (inputs.includes('audio')) kinds.push('audio');
+  // Pi sessions can inspect staged document files on disk.
+  kinds.push('document');
+  return kinds;
+}
+
+/**
  * Pi's JSONL RPC mode (`pi --mode rpc`). Pi runs its tools without asking and has no
  * sandbox of its own, as in its terminal: the session reports no approvals.
  */
@@ -235,6 +255,7 @@ export const piNativeAdapter: NativeAdapter = {
     interrupt: true,
     resume: true,
     steer: true,
+    attachments: ['document'],
   },
   async start(options, emit) {
     if ((options.mode ?? 'default') !== 'default') throw new Error('Unsupported Pi mode');
@@ -459,6 +480,7 @@ export const piNativeAdapter: NativeAdapter = {
         record,
         record.type === 'prompt' ? null : record.type === 'abort' ? 60_000 : 30_000,
       );
+    let sessionCapabilities: NativeSessionCapabilities = piNativeAdapter.capabilities;
     try {
       const state = piObject(await request({ type: 'get_state' }));
       nativeSessionId = piString(state.sessionId) ?? '';
@@ -467,6 +489,10 @@ export const piNativeAdapter: NativeAdapter = {
         throw new Error('Pi loaded a different native session');
       const stateModel = state.model === undefined ? {} : piObject(state.model);
       sessionProvider = piString(stateModel.provider);
+      sessionCapabilities = {
+        ...piNativeAdapter.capabilities,
+        attachments: piDeclaredAttachments(stateModel),
+      };
       // Set the exact requested model, never a silent fallback. A bare ID leaves the
       // provider to Pi, and a `:<thinking>` suffix sets the level, as Pi's own `--model` does.
       if (options.model) {
@@ -487,18 +513,25 @@ export const piNativeAdapter: NativeAdapter = {
     }
     return {
       nativeSessionId,
-      capabilities: piNativeAdapter.capabilities,
+      capabilities: sessionCapabilities,
       // Pi's native tools never ask; the advertised approvals=false remains authoritative.
       async setApprovalMode() {
         if (command) throw new Error('Wait for the current turn before changing approvals');
       },
-      async send(text, id) {
+      async send(text, id, attachments) {
         if (closed) throw new Error('Pi session is closed');
         if (command) throw new Error('Pi turn is still active');
+        const payload = buildPiPromptPayload(text, attachments);
         command = { id, turnId: randomUUID(), text, accepted: false };
         let data: PiRecord;
         try {
-          data = piObject(await request({ type: 'prompt', message: text }));
+          data = piObject(
+            await request({
+              type: 'prompt',
+              message: payload.message,
+              ...(payload.images ? { images: payload.images } : {}),
+            }),
+          );
         } catch (error) {
           command = undefined;
           throw error;
@@ -511,12 +544,24 @@ export const piNativeAdapter: NativeAdapter = {
         }
       },
       // Pi delivers the message after the running turn's tool calls, before its next model call.
-      async steer(text, id) {
+      async steer(text, id, attachments) {
         if (closed) throw new Error('Pi session is closed');
         if (!command)
           throw new NativeRequestRefused('Pi has no running turn to add the message to');
         const turnId = command.turnId;
-        await request({ type: 'steer', message: text });
+        let payload: ReturnType<typeof buildPiPromptPayload>;
+        try {
+          payload = buildPiPromptPayload(text, attachments);
+        } catch (error) {
+          throw new NativeRequestRefused(
+            error instanceof Error ? error.message : 'Failed to prepare turn attachments',
+          );
+        }
+        await request({
+          type: 'steer',
+          message: payload.message,
+          ...(payload.images ? { images: payload.images } : {}),
+        });
         publish({ type: 'command.accepted', commandId: id, turnId, text });
       },
       async respond() {

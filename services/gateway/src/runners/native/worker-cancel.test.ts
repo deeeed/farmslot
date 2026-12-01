@@ -268,3 +268,34 @@ test('a pinned worker steers through the input fence; a run recording acceptance
   await assert.rejects(steer('steer'), /cannot join the running turn/);
   assert.equal(calls.length, 1);
 });
+
+test('a run recording acceptance rejects attachments instead of silently dropping them', async () => {
+  updateRun(run.id, { acceptanceRegistration: registration });
+  calls.length = 0;
+  await assert.rejects(
+    () =>
+      runWithSessionOriginator(admin, () =>
+        nativeSessionRoute(
+          Methods.NATIVE_SESSION_SEND,
+          {
+            sessionId: binding.sessionId,
+            executionNodeId: 'local',
+            worker: target,
+            commandId: 'with-att',
+            text: 'Inspect this screenshot',
+            attachments: [{ attachmentId: 'att-1' }],
+          },
+          admin,
+        ),
+      ),
+    (error: unknown) => {
+      assert.equal((error as { code?: string }).code, 'INVALID_PARAMS');
+      assert.match(
+        (error as Error).message,
+        /attachments are not supported when routing through acceptance-recorded run operator messages/,
+      );
+      return true;
+    },
+  );
+  assert.equal(calls.length, 0);
+});

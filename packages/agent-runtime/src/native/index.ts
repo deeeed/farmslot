@@ -22,6 +22,7 @@ export { opencodeNativeAdapter } from './opencode.js';
 export { piNativeAdapter } from './pi.js';
 export type {
   NativeAdapter,
+  NativeAdapterAttachment,
   NativeAdapterOptions,
   NativeAdapterSession,
   NativeEventInput,
@@ -42,6 +43,7 @@ export {
   NATIVE_WORKER_STATE,
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_TRANSFER,
+  NATIVE_WORKER_UPLOAD_ATTACHMENT,
   type NativeWorkerCancelResult,
   type NativeWorkerCancelTarget,
   type NativeWorkerLaunch,

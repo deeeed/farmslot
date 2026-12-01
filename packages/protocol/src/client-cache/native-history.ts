@@ -225,14 +225,21 @@ export function nativeTimeline(
   const turnKeyOf = (event: NativeSessionEvent) =>
     JSON.stringify([event.generation, event.commandId]);
   for (const event of events) {
-    if (nativePrompt(event) && !prompts.has(event.commandId)) prompts.set(event.commandId, event);
+    if (nativePrompt(event)) {
+      const existing = prompts.get(event.commandId);
+      if (!existing) {
+        prompts.set(event.commandId, event);
+      } else if (!existing.attachments?.length && event.attachments?.length) {
+        prompts.set(event.commandId, { ...existing, attachments: event.attachments });
+      }
+    }
   }
   for (const event of events) {
     if (event.commandId && !userCommands.has(event.commandId)) {
       const prompt = prompts.get(event.commandId);
       if (prompt) {
         userCommands.add(event.commandId);
-        add({ key: prompt.sequence, kind: 'user', event: prompt, text: prompt.text! }, prompt);
+        add({ key: prompt.sequence, kind: 'user', event: prompt, text: prompt.text ?? '' }, prompt);
       }
     }
     const turnKey = turnKeyOf(event);
@@ -994,14 +1001,14 @@ export function nativeDeliveryLabel(receipt?: NativeCommandReceipt): string {
   }
 }
 
-/** A sent message the timeline shows: its submission or acceptance, with the message text. */
+/** A sent message the timeline shows: its submission or acceptance, with text and/or attachments. */
 function nativePrompt(
   event: NativeSessionEvent,
-): event is NativeSessionEvent & { commandId: string; text: string } {
+): event is NativeSessionEvent & { commandId: string } {
   return (
     (event.type === 'command.submitted' || event.type === 'command.accepted') &&
     !!event.commandId &&
-    event.text !== undefined
+    (event.text !== undefined || (event.attachments?.length ?? 0) > 0)
   );
 }
 
