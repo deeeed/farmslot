@@ -12,7 +12,6 @@ import {
   isEvalRun,
   normalizeRunTags,
   productFamiliesFirst,
-  runDisplayStatus,
   type RunFamilyGroup,
   runListEvidenceSummary,
   type RunListRow,
@@ -51,6 +50,7 @@ import {
   summarizeRunEvidenceSignals,
 } from '../../lib/run-evidence-signals';
 import { selectCompanionRunList } from '../../lib/run-list-selection';
+import { companionRunStatusColor, companionRunStatusLabel } from '../../lib/run-status-display';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
 import {
   selectReadyWorkspaceDecision,
@@ -68,15 +68,6 @@ import { useFleetStore } from '../../store/fleet';
 import { useRunFilterStore } from '../../store/run-filters';
 import { useRunStore } from '../../store/runs';
 
-const STATUS_COLORS: Record<string, string> = {
-  done: colors.statusOk,
-  failed: colors.statusFail,
-  cancelled: colors.statusWarn,
-  monitoring: colors.lifecycleWorking,
-  preparing: colors.lifecycleDispatching,
-  dispatching: colors.lifecycleDispatching,
-  paused: colors.statusWarn,
-};
 const DIFF_ROUTE_CONTEXT = targetWorkspaceRouteContextParams('diff');
 const RUNS_TAB_FIELD = viewChoiceField<'active' | 'all'>('runsTab', 'active', ['active', 'all']);
 
@@ -135,7 +126,8 @@ const RunCard = React.memo(function RunCard({
   artifactAuthHeaders: ArtifactHttpHeaders;
 }) {
   const router = useRouter();
-  const statusColor = STATUS_COLORS[run.status] ?? colors.accent;
+  const statusColor = companionRunStatusColor(run);
+  const statusLabel = companionRunStatusLabel(run);
   const visualPairSummary = useMemo(
     () =>
       groupVisualArtifactPairs(extractRunArtifactManifest(run), (artifact) =>
@@ -241,7 +233,7 @@ const RunCard = React.memo(function RunCard({
             ) : null}
           </View>
           <View style={[styles.statusBadge, { backgroundColor: statusColor + '30' }]}>
-            <Text style={[styles.badgeText, { color: statusColor }]}>{runDisplayStatus(run)}</Text>
+            <Text style={[styles.badgeText, { color: statusColor }]}>{statusLabel}</Text>
           </View>
         </View>
         <RunLinkedTickets key={run.id} run={run} compact />

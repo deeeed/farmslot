@@ -1,12 +1,20 @@
-import { memo, useMemo } from 'react';
-import { Alert, Linking, Pressable, type StyleProp, Text, type TextStyle } from 'react-native';
+import { memo, type ReactNode, useMemo } from 'react';
+import {
+  Alert,
+  Linking,
+  Pressable,
+  type StyleProp,
+  Text,
+  type TextStyle,
+  View,
+} from 'react-native';
 
 import { nativeMessageCopyLabel, textLinkParts } from '@farmslot/protocol/client-cache';
 
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import { useCopyText } from '../use-copy-text';
 
-/** Copies one message's exact text; shows Copied, or Copy failed, after the copy. */
+/** Compact copy action for explicitly expanded tool/plan disclosures. */
 export function NativeCopyButton({
   id,
   text,
@@ -25,10 +33,52 @@ export function NativeCopyButton({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      style={styles.messageToggle}
+      hitSlop={8}
+      style={styles.inlineAction}
       onPress={() => void copy()}
     >
-      <Text style={styles.buttonText}>{nativeMessageCopyLabel(copied, action)}</Text>
+      <Text style={styles.inlineActionText}>{nativeMessageCopyLabel(copied, action)}</Text>
+    </Pressable>
+  );
+}
+
+/**
+ * Compact chat message container that supports long-press copy without burning a
+ * dedicated Copy button row on every message.
+ */
+export function NativeCopyableCard({
+  id,
+  text,
+  roleLabel,
+  testID,
+  isUser = false,
+  children,
+}: {
+  id: string;
+  text: string;
+  roleLabel: string;
+  testID?: string;
+  isUser?: boolean;
+  children: ReactNode;
+}) {
+  const { copied, copy } = useCopyText(id, text);
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityHint="Long press to copy message"
+      delayLongPress={400}
+      onLongPress={() => void copy()}
+      style={[styles.card, isUser && styles.user]}
+    >
+      <View style={styles.cardHeaderRow}>
+        <Text style={styles.cardRole}>{roleLabel}</Text>
+        {copied !== undefined ? (
+          <Text testID="companion-native-copy-feedback" style={styles.copyFeedback}>
+            {copied ? 'Copied' : 'Copy failed'}
+          </Text>
+        ) : null}
+      </View>
+      {children}
     </Pressable>
   );
 }

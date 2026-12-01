@@ -25,7 +25,7 @@ type ResourceReadStatusProps = {
   | { observations: readonly LabelledReadObservation[]; observation?: never; label?: never }
 );
 
-/** One fixed status slot. Full messages open out of flow; commands remain with their owner. */
+/** Collapsible status strip: stays absent when quiet so screens have no dead top space. */
 export function ResourceReadStatus({
   observation,
   label,
@@ -55,39 +55,36 @@ export function ResourceReadStatus({
   useEffect(() => {
     if (!text) setDetails(false);
   }, [text]);
+  if (!text) return null;
   return (
     <View style={styles.slot} testID="resource-read-status-slot">
-      {text ? (
-        <>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={text}
-            onPress={() => setDetails(true)}
-            style={styles.message}
-          >
-            <Text style={baseStyles.textSecondary} numberOfLines={1}>
-              {text}
-            </Text>
-          </Pressable>
-          {onRetry &&
-          connected &&
-          reads.some((read) =>
-            visibleReadError(read.observation, savedForDisplay(read.observation, connected, now)),
-          ) ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={retryLabel ?? `Retry reading ${label ?? 'this view'}`}
-              disabled={retryDisabled}
-              onPress={onRetry}
-              style={styles.retry}
-            >
-              <Text style={[baseStyles.textSecondary, { color: colors.accent }]}>Retry</Text>
-            </Pressable>
-          ) : null}
-        </>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={text}
+        onPress={() => setDetails(true)}
+        style={styles.message}
+      >
+        <Text style={baseStyles.textSecondary} numberOfLines={1}>
+          {text}
+        </Text>
+      </Pressable>
+      {onRetry &&
+      connected &&
+      reads.some((read) =>
+        visibleReadError(read.observation, savedForDisplay(read.observation, connected, now)),
+      ) ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={retryLabel ?? `Retry reading ${label ?? 'this view'}`}
+          disabled={retryDisabled}
+          onPress={onRetry}
+          style={styles.retry}
+        >
+          <Text style={[baseStyles.textSecondary, { color: colors.accent }]}>Retry</Text>
+        </Pressable>
       ) : null}
       <Modal
-        visible={details && Boolean(text)}
+        visible={details}
         transparent
         animationType="none"
         onRequestClose={() => setDetails(false)}
@@ -116,14 +113,18 @@ export function ResourceReadStatus({
 }
 const styles = StyleSheet.create({
   slot: {
-    height: 44,
+    minHeight: 34,
     flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    backgroundColor: colors.bgSurface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.bgCard,
   },
-  message: { flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center' },
-  retry: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md },
+  message: { flex: 1, minWidth: 0, paddingVertical: spacing.xs, justifyContent: 'center' },
+  retry: { minHeight: 32, justifyContent: 'center', paddingHorizontal: spacing.md },
   backdrop: { flex: 1, justifyContent: 'center', backgroundColor: '#0009', padding: spacing.lg },
   details: {
     maxHeight: '70%',

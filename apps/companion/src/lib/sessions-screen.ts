@@ -4,10 +4,12 @@ import type {
   SlotStatus,
   TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
+import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import { copilotStatusLine } from '../features/copilot/copilot-status';
 import { type GlobalFilters, normalizeFilters } from '../store/filters';
 
+import type { LabelledReadObservation } from './resource-read-status';
 import type { TmuxWorkerListItem } from './tmux-workers';
 
 export type SessionTransportFilter = 'all' | 'native' | 'tmux';
@@ -37,6 +39,26 @@ export function shouldObserveNativeSessions(
   transportFilter: SessionTransportFilter,
 ): boolean {
   return focused && transportFilter !== 'tmux';
+}
+
+/**
+ * Combines the active Sessions read observations into a single list so the screen
+ * mounts at most one collapsible status strip instead of stacking multiple empty slots.
+ */
+export function buildSessionReadObservations(params: {
+  transportFilter: SessionTransportFilter;
+  workersObservation: ResourceQueryState;
+  nativeObservation: ResourceQueryState;
+  hasNativeQuery: boolean;
+}): LabelledReadObservation[] {
+  const reads: LabelledReadObservation[] = [];
+  if (params.transportFilter !== 'native') {
+    reads.push({ observation: params.workersObservation, label: 'workers' });
+  }
+  if (params.transportFilter !== 'tmux' && params.hasNativeQuery) {
+    reads.push({ observation: params.nativeObservation, label: 'native sessions' });
+  }
+  return reads;
 }
 
 export function isCopilotSessionActive(

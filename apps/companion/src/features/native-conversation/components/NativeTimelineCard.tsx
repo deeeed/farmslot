@@ -32,7 +32,7 @@ import { NativeMarkdown } from '../../native-files/NativeMarkdown';
 import { NativeTurnChangesList } from '../../native-files/NativeTurnChanges';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
-import { NativeCopyButton, NativeLinkedText } from './NativeMessageActions';
+import { NativeCopyableCard, NativeCopyButton, NativeLinkedText } from './NativeMessageActions';
 import { NativeThinkingCard } from './NativeThinkingCard';
 
 interface NativeTimelineCardProps {
@@ -118,27 +118,64 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
       ? nativeTurnUsageLabel(turnUsage)
       : undefined;
   const plan = entry.event.plan;
+  const roleLabel =
+    entry.kind === 'user'
+      ? 'You'
+      : entry.kind === 'assistant'
+        ? 'Assistant'
+        : entry.kind === 'tool'
+          ? 'Tool'
+          : entry.kind === 'resolution'
+            ? 'Request'
+            : plan?.kind === 'proposal'
+              ? 'Proposed plan'
+              : plan
+                ? 'Plan'
+                : 'Status';
+  if (!plan && entry.kind !== 'tool') {
+    return (
+      <NativeCopyableCard
+        // Keyed: a recycled cell never keeps another message's Copied state.
+        key={entry.key}
+        id={String(entry.key)}
+        text={entry.text}
+        roleLabel={roleLabel}
+        testID={`companion-native-entry-${entry.key}`}
+        isUser={entry.kind === 'user'}
+      >
+        <NativeMessageText
+          choiceId={String(entry.key)}
+          text={entry.text}
+          preview={preview}
+          muted={entry.kind === 'status'}
+          markdown={entry.kind === 'assistant'}
+          workspace={workspace}
+          onDisclosure={onDisclosure}
+        />
+        {entry.kind === 'changes' && entry.event.changes ? (
+          <NativeTurnChangesList
+            entryKey={String(entry.key)}
+            sequence={entry.event.sequence}
+            changes={entry.event.changes}
+            workspace={turnDiffs}
+            onDisclosure={onDisclosure}
+          />
+        ) : null}
+        {telemetryLabel ? (
+          <View testID="companion-native-turn-telemetry" style={styles.telemetryPill}>
+            <Text style={styles.telemetryText}>{telemetryLabel}</Text>
+          </View>
+        ) : null}
+      </NativeCopyableCard>
+    );
+  }
   return (
     <View
       // Its event sequence: a proof finds a given entry's row on screen.
       testID={`companion-native-entry-${entry.key}`}
-      style={[styles.card, entry.kind === 'user' && styles.user]}
+      style={styles.card}
     >
-      <Text style={styles.muted}>
-        {entry.kind === 'user'
-          ? 'You'
-          : entry.kind === 'assistant'
-            ? 'Assistant'
-            : entry.kind === 'tool'
-              ? 'Tool'
-              : entry.kind === 'resolution'
-                ? 'Request'
-                : plan?.kind === 'proposal'
-                  ? 'Proposed plan'
-                  : plan
-                    ? 'Plan'
-                    : 'Status'}
-      </Text>
+      <Text style={styles.cardRole}>{roleLabel}</Text>
       {plan ? (
         <NativePlanBody
           // A recycled list cell gets another entry: its copy state starts over.
@@ -155,7 +192,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
           implementing={implementing}
           workspace={workspace}
         />
-      ) : entry.kind === 'tool' ? (
+      ) : (
         <>
           <Pressable
             testID="companion-native-tool-toggle"
@@ -225,13 +262,13 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: raw }}
-                style={styles.messageToggle}
+                style={styles.inlineAction}
                 onPress={() => {
                   onDisclosure();
                   setRaw(!raw);
                 }}
               >
-                <Text style={styles.buttonText}>
+                <Text style={styles.inlineActionText}>
                   {raw ? 'Hide raw input and output' : 'Raw input and output'}
                 </Text>
               </Pressable>
@@ -240,38 +277,6 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
           {expanded && (!command || raw) ? (
             <NativeToolRaw id={`${entry.key}:raw`} tool={entry.event.tool} />
           ) : null}
-        </>
-      ) : (
-        <>
-          <NativeMessageText
-            choiceId={String(entry.key)}
-            text={entry.text}
-            preview={preview}
-            muted={entry.kind === 'status'}
-            markdown={entry.kind === 'assistant'}
-            workspace={workspace}
-            onDisclosure={onDisclosure}
-          />
-          {entry.kind === 'changes' && entry.event.changes ? (
-            <NativeTurnChangesList
-              entryKey={String(entry.key)}
-              sequence={entry.event.sequence}
-              changes={entry.event.changes}
-              workspace={turnDiffs}
-              onDisclosure={onDisclosure}
-            />
-          ) : null}
-          {telemetryLabel ? (
-            <View testID="companion-native-turn-telemetry" style={styles.telemetryPill}>
-              <Text style={styles.telemetryText}>{telemetryLabel}</Text>
-            </View>
-          ) : null}
-          <NativeCopyButton
-            // Keyed: a recycled cell never shows another message's Copied.
-            key={entry.key}
-            id={String(entry.key)}
-            text={entry.text}
-          />
         </>
       )}
     </View>
@@ -432,27 +437,31 @@ export function NativePendingMessageCard({
   edit?: { disabled: boolean; onPress: () => void };
 }) {
   return (
-    <View testID="companion-native-pending-message" style={[styles.card, styles.user]}>
-      <Text style={styles.muted}>You · {delivery}</Text>
+    <NativeCopyableCard
+      id="pending"
+      text={text}
+      roleLabel={`You · ${delivery}`}
+      testID="companion-native-pending-message"
+      isUser
+    >
       <NativeMessageText
         text={text}
         preview={nativeMessagePreview(text)}
         onDisclosure={onDisclosure}
       />
-      <NativeCopyButton id="pending" text={text} />
       {edit ? (
         <Pressable
           testID="companion-native-edit"
           accessibilityRole="button"
           accessibilityState={{ disabled: edit.disabled }}
           disabled={edit.disabled}
-          style={[styles.messageToggle, edit.disabled && styles.disabled]}
+          style={[styles.inlineAction, edit.disabled && styles.disabled]}
           onPress={edit.onPress}
         >
-          <Text style={styles.buttonText}>Edit</Text>
+          <Text style={styles.inlineActionText}>Edit</Text>
         </Pressable>
       ) : null}
-    </View>
+    </NativeCopyableCard>
   );
 }
 

@@ -1,0 +1,118 @@
+import type { NativeSessionInfo } from '@farmslot/protocol';
+
+export const NATIVE_COMPOSER_MIN_HEIGHT = 38;
+export const NATIVE_COMPOSER_MAX_HEIGHT = 120;
+
+export interface NativeComposerPrimaryAction {
+  kind: 'send' | 'steer' | 'queue';
+  label: string;
+  accessibilityLabel: string;
+  accessibilityHint?: string;
+  testID: 'companion-native-send' | 'companion-native-steer';
+  disabled: boolean;
+  delivery?: 'steer';
+}
+
+export interface NativeComposerStopAction {
+  testID: 'companion-native-stop';
+  accessibilityLabel: string;
+  disabled: boolean;
+  compactIconOnly: boolean;
+}
+
+export interface NativeComposerState {
+  turnActive: boolean;
+  placeholder: string;
+  primaryAction: NativeComposerPrimaryAction | null;
+  stopAction: NativeComposerStopAction | null;
+  showInterruptUnavailableNote: boolean;
+}
+
+export interface NativeComposerInput {
+  sessionState?: NativeSessionInfo['state'];
+  draft: string;
+  canSend: boolean;
+  canSteer: boolean;
+  canStop: boolean;
+  steerable: boolean;
+  interruptible: boolean;
+  sendLabel: string;
+}
+
+export function isNativeTurnActive(state: NativeSessionInfo['state'] | undefined): boolean {
+  return state === 'running' || state === 'waiting';
+}
+
+/**
+ * Resolves the state-aware composer controls for Native Chat:
+ * - Idle: single primary Send button (no Steer/Stop clutter).
+ * - Active turn with empty draft: compact Stop pill only (when interruptible).
+ * - Active turn with typed draft: contextual Steer (or Queue when steering is unavailable)
+ *   paired with a compact icon-only Stop button.
+ */
+export function resolveNativeComposerState(input: NativeComposerInput): NativeComposerState {
+  const turnActive = isNativeTurnActive(input.sessionState);
+  const hasDraft = Boolean(input.draft.trim());
+
+  const placeholder = turnActive
+    ? input.steerable
+      ? 'Steer or queue message…'
+      : 'Queue next message…'
+    : 'Message to agent';
+
+  if (!turnActive) {
+    return {
+      turnActive: false,
+      placeholder,
+      primaryAction: {
+        kind: 'send',
+        label: 'Send',
+        accessibilityLabel: 'Send',
+        testID: 'companion-native-send',
+        disabled: !input.canSend,
+      },
+      stopAction: null,
+      showInterruptUnavailableNote: false,
+    };
+  }
+
+  let primaryAction: NativeComposerPrimaryAction | null = null;
+  if (hasDraft) {
+    if (input.canSteer) {
+      primaryAction = {
+        kind: 'steer',
+        label: 'Steer',
+        accessibilityLabel: 'Steer',
+        accessibilityHint: 'Adds this message to the running turn',
+        testID: 'companion-native-steer',
+        disabled: false,
+        delivery: 'steer',
+      };
+    } else {
+      primaryAction = {
+        kind: 'queue',
+        label: 'Queue',
+        accessibilityLabel: input.sendLabel || 'Queue message',
+        testID: 'companion-native-send',
+        disabled: !input.canSend,
+      };
+    }
+  }
+
+  const stopAction: NativeComposerStopAction | null = input.interruptible
+    ? {
+        testID: 'companion-native-stop',
+        accessibilityLabel: 'Stop turn',
+        disabled: !input.canStop,
+        compactIconOnly: hasDraft,
+      }
+    : null;
+
+  return {
+    turnActive: true,
+    placeholder,
+    primaryAction,
+    stopAction,
+    showInterruptUnavailableNote: !input.interruptible,
+  };
+}

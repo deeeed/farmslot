@@ -58,6 +58,7 @@ export function NativeConversation({
       <OfflineShown.Provider value={true}>
         <NativeConversationScreen
           {...screen}
+          embedded={embedded}
           selected={!!params.sessionId}
           onSelect={(session) =>
             router.push({
