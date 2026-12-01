@@ -23,10 +23,11 @@ export const runPipelineStyles = css`
     background: ${unsafeCSS(colors.statusWarn)}12;
     font-size: 11px;
   }
-  .review-recovery.operator-required {
-    border-color: ${unsafeCSS(colors.statusFail)}66;
-    color: ${unsafeCSS(colors.statusFail)};
-    background: ${unsafeCSS(colors.statusFail)}12;
+  .review-recovery.operator-required,
+  .review-recovery.review-failed {
+    border-color: ${unsafeCSS(colors.statusWarn)}66;
+    color: ${unsafeCSS(colors.statusWarn)};
+    background: ${unsafeCSS(colors.statusWarn)}12;
   }
   .pipeline-status-row {
     display: flex;

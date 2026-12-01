@@ -18,11 +18,14 @@ import {
   TASK_PROGRESS_MARKDOWN,
 } from '@farmslot/protocol/checklist-target';
 
+import { colors } from '../../styles/theme-tokens.js';
+
 import {
   acceptanceEvidenceLightboxItems,
   buildRerunAlongsideHref,
   buildRunDiagnosisPrompt,
   canReplayRunSteps,
+  canRetryReviewStep,
   hasActiveInlineCiFix,
   INTERACTIVE_DEV_ACTIONS,
   isActiveInteractiveDevRun,
@@ -38,6 +41,7 @@ import {
   reviewTerminalUnavailableReason,
   runArtifactsWithOperationLogs,
   runDetailDesiredRecipeRunId,
+  runDetailHeaderBadges,
   runDetailHeaderModel,
   runEvidenceLightboxItems,
   runFamilyPrStatus,
@@ -897,4 +901,124 @@ test('a settled recipe lookup failure names the failed review link instead of wa
     )!,
     /attempt in this review link is unavailable/,
   );
+});
+
+test('review-failed enables direct review retry and header badges avoid contradictory failed + fixed pills', () => {
+  const heldReviewFailed = makeRun({
+    flowType: 'dev',
+    status: 'review-failed',
+    slotId: 'macpro-mmt-3',
+    metrics: {
+      nudgeCount: 0,
+      runner: 'claude',
+      model: 'opus',
+      disposition: 'fixed',
+    },
+    steps: [
+      { name: 'dispatch', status: 'done' },
+      { name: 'monitor', status: 'done' },
+      {
+        name: 'review',
+        status: 'failed',
+        detail: 'Missing environment variable: CODEX_LB_API_KEY',
+      },
+      { name: 'complete', status: 'skipped' },
+    ],
+  });
+
+  assert.equal(canReplayRunSteps(heldReviewFailed), true);
+  assert.equal(canRetryReviewStep(heldReviewFailed), true);
+  assert.equal(canRetryReviewStep(heldReviewFailed, true), false);
+  assert.equal(canRetryReviewStep({ ...heldReviewFailed, slotId: null }), false);
+  // Invalid pipeline review artifact (`review` marked done, later steps skipped) still allows Retry review.
+  assert.equal(
+    canRetryReviewStep({
+      ...heldReviewFailed,
+      steps: [
+        { name: 'dispatch', status: 'done' },
+        { name: 'monitor', status: 'done' },
+        { name: 'review', status: 'done', detail: 'Invalid result artifact' },
+        { name: 'human-gate', status: 'skipped' },
+        { name: 'complete', status: 'skipped' },
+      ],
+    }),
+    true,
+  );
+  // Publication-gate `review-failed` where post-review steps started/failed must NOT offer Retry review.
+  assert.equal(
+    canRetryReviewStep({
+      ...heldReviewFailed,
+      steps: [
+        { name: 'dispatch', status: 'done' },
+        { name: 'monitor', status: 'done' },
+        { name: 'review', status: 'done' },
+        { name: 'human-gate', status: 'failed' },
+      ],
+    }),
+    false,
+  );
+  assert.equal(
+    canRetryReviewStep({
+      ...heldReviewFailed,
+      steps: [
+        { name: 'dispatch', status: 'done' },
+        { name: 'monitor', status: 'done' },
+        { name: 'review', status: 'done' },
+        { name: 'human-gate', status: 'running', startedAt: '2026-12-01T10:30:00.000Z' },
+      ],
+    }),
+    false,
+  );
+  assert.equal(
+    canRetryReviewStep({
+      ...heldReviewFailed,
+      decisions: [
+        {
+          id: 'd1',
+          type: 'engine_human_gate',
+          title: 'Open',
+          description: '',
+          createdAt: '2026-11-01T00:00:00.000Z',
+          actions: [],
+        },
+      ],
+    }),
+    false,
+  );
+
+  const heldBadges = runDetailHeaderBadges(heldReviewFailed);
+  assert.equal(heldBadges.statusLabel, 'Review failed');
+  assert.equal(heldBadges.statusColor, colors.statusWarn);
+  assert.equal(heldBadges.dispositionLabel, 'impl: fixed');
+  assert.equal(heldBadges.dispositionColor, colors.statusOk);
+  assert.deepEqual(runDetailHeaderBadges(runListRow(heldReviewFailed)), heldBadges);
+  assert.deepEqual(runDetailHeaderBadges(trimRunForList(heldReviewFailed)), heldBadges);
+
+  // Legacy terminal `failed` where only review failed also avoids red `failed` + `fixed`.
+  const legacyReviewFailed = makeRun({
+    ...heldReviewFailed,
+    status: 'failed',
+  });
+  const legacyBadges = runDetailHeaderBadges(legacyReviewFailed);
+  assert.equal(legacyBadges.statusLabel, 'Review failed');
+  assert.equal(legacyBadges.statusColor, colors.statusWarn);
+  assert.equal(legacyBadges.dispositionLabel, 'impl: fixed');
+  assert.equal(canRetryReviewStep(legacyReviewFailed), false);
+  assert.deepEqual(runDetailHeaderBadges(runListRow(legacyReviewFailed)), legacyBadges);
+
+  // Genuine implementation failure stays red `failed`.
+  const workerFailed = makeRun({
+    ...heldReviewFailed,
+    status: 'failed',
+    metrics: { nudgeCount: 0, runner: 'claude', model: 'opus' },
+    steps: [
+      { name: 'dispatch', status: 'done' },
+      { name: 'monitor', status: 'failed' },
+      { name: 'review', status: 'skipped' },
+    ],
+  });
+  const workerBadges = runDetailHeaderBadges(workerFailed);
+  assert.equal(workerBadges.statusLabel, 'failed');
+  assert.equal(workerBadges.statusColor, colors.statusFail);
+  assert.equal(workerBadges.dispositionLabel, '');
 });

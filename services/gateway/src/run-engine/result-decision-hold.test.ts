@@ -59,12 +59,15 @@ const refusalReasons = [
   },
 ];
 let failHoldPersist = false;
+/** What REVIEW throws; the 8cff6e80 hold unless a test sets another. */
+let reviewError: (() => Promise<Error>) | null = null;
 /** What COMPLETE throws; the gate refusal of 3e2f400a unless a test sets another. */
 let completeError: (() => Promise<Error>) | null = null;
 
 mock.module('./post-dispatch-steps.js', {
   namedExports: {
     executeReviewStep: async () => {
+      if (reviewError) throw await reviewError();
       // REVIEW of 8cff6e80: 2 issues after 1/2 fix attempts, all 5 rounds spent.
       const { ResultDecisionHoldError } = await import('../run-completion/result-decision.js');
       throw new ResultDecisionHoldError(
@@ -621,4 +624,45 @@ test('the hold lists only the reasons that gated COMPLETE, so one excluded reaso
   assert.equal(sendBacks.length, 1);
   const decision = run.decisions.find((entry) => entry.payload?.kind === 'result-decision');
   assert.deepEqual((decision?.payload as ResultDecisionPayload).refusal?.reasons, [staleReason]);
+});
+
+test('a ResultDecisionHoldError whose finding prose mentions Missing environment variable, 502, or rate limit still routes to needs-decision', async () => {
+  run = {
+    ...delivered('dev', 'reviewing', S.REVIEW),
+    id: '8cff6e80-6b53-44a0-9834-9f0a44631aae',
+    lane: 'comparison',
+    branch: 'feat/tat-4145-opus',
+    ...recordedReviewRounds(Array.from({ length: 5 }, (_, i) => `admission-${i}`)),
+    output: {
+      capturedAt: '2026-10-18T10:50:00.000Z',
+      workerFinished: false,
+      artifactManifest: [],
+      manifestDigest: '9bbbd8fd973fb29c2afd3757f74bd0324d8d8c8070a0135fe0e5c8ba73425cfe',
+      reportPath: 'artifacts/pr-description.md',
+    },
+  };
+  reviewError = async () => {
+    const { ResultDecisionHoldError } = await import('../run-completion/result-decision.js');
+    return new ResultDecisionHoldError(
+      'Review found 1 issue: Missing environment variable: CODEX_LB_API_KEY and HTTP 502 rate limit retry path is untested.',
+      { validationDepth: 'full-live' },
+      {
+        verdict: 'issues',
+        issues: opusFindings,
+        retryCount: 1,
+        maxRetries: 2,
+        maxRetriesExhausted: true,
+        reviewSnapshot: { headSha: '3522954595facf528417ec6dfa65fd83d2aba02e' },
+      },
+    );
+  };
+  try {
+    await startRun(run.id);
+  } finally {
+    reviewError = null;
+  }
+
+  assert.equal(run.status, 'needs-decision', 'finding prose must never hijack into review-failed');
+  assert.equal(run.engineState?.publishGate?.reviewRecovery, undefined);
+  assert.ok(pendingResultDecision(run));
 });

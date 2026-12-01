@@ -205,6 +205,10 @@ mock.module('../runners/native/worker.js', {
 mock.module('../runners/native/worker-control.js', {
   namedExports: {
     readNativeWorkerCommandError: async () => undefined,
+    readNativeWorkerCommandFailureSummary: async () => ({
+      failure: undefined,
+      turnStarted: false,
+    }),
     readNativeWorkerSnapshot: async () => ({
       session: {
         state: stoppedEmptyReviewer ? 'closed' : commandFailed ? 'idle' : 'running',

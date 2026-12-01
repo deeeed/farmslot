@@ -331,4 +331,21 @@ test('review step tones are the same from the served slim row, the full run and 
   for (const run of [publishGate, slimPublishGate]) {
     assert.equal(pipelineStepTone(run.steps[0], { runError: run.error, run }), 'warn');
   }
+
+  // A run held in `review-failed` paints the failed review node amber (recoverable), not terminal red.
+  const reviewFailed: Run = {
+    ...full,
+    status: 'review-failed',
+    error: 'Missing environment variable: CODEX_LB_API_KEY',
+    steps: [
+      {
+        name: 'review',
+        status: 'failed',
+        detail: 'Missing environment variable: CODEX_LB_API_KEY',
+      },
+    ],
+  };
+  for (const run of [reviewFailed, runListRow(reviewFailed)]) {
+    assert.equal(pipelineStepTone(run.steps[0], { runError: run.error, run }), 'warn');
+  }
 });

@@ -20,12 +20,15 @@ import {
   familyCompletionLabel,
   familyLedgerTurnLabel,
   formatCompletionPercent,
+  formatEngineIdentifier,
   isCIWatchWorkerFixActive,
   isEvalCandidateRun,
+  isReviewStepOnlyFailure,
   isSameFamilyComparisonPair,
   pickComparisonPartner,
   pickFamilyComparePair,
   prLinkForRun,
+  resolveReviewStepEngine,
   resolveRunEngine,
   routeForRun,
   runChainedModeDrift,
@@ -128,6 +131,7 @@ function makeRun(overrides: Partial<Run> = {}): Run {
     error: overrides.error,
     monitorState: overrides.monitorState,
     engineState: overrides.engineState,
+    agentContexts: overrides.agentContexts,
   };
 }
 
@@ -840,4 +844,337 @@ test('a lane tag warns only when it names a runner or model other than the dispa
   // With the model unknown, only another runner's name warns.
   assert.equal(variantNamesOtherEngine('claude-opus', { runner: 'claude', model: null }), false);
   assert.equal(variantNamesOtherEngine('codex-luna', { runner: 'claude', model: null }), true);
+});
+
+test('isReviewStepOnlyFailure and resolveReviewStepEngine distinguish reviewer failures from worker failures', () => {
+  const reviewFailed = makeRun({
+    status: 'review-failed',
+    metrics: { nudgeCount: 0, runner: 'claude', model: 'opus', disposition: 'fixed' },
+    steps: [
+      { name: 'dispatch', status: 'done' },
+      { name: 'monitor', status: 'done' },
+      {
+        name: 'review',
+        status: 'failed',
+        inputs: { reviewSelection: { runner: 'codex', model: 'gpt-6.2-sol' } },
+      },
+    ],
+  });
+  assert.equal(isReviewStepOnlyFailure(reviewFailed), true);
+  assert.equal(formatEngineIdentifier(resolveReviewStepEngine(reviewFailed)), 'codex/gpt-6.2-sol');
+
+  assert.equal(
+    isReviewStepOnlyFailure(makeRun({ ...reviewFailed, status: 'failed' })),
+    true,
+    'terminal failed run after monitor done and review failed is a review-only failure',
+  );
+  assert.equal(
+    isReviewStepOnlyFailure(
+      makeRun({
+        status: 'failed',
+        steps: [
+          { name: 'dispatch', status: 'done' },
+          { name: 'monitor', status: 'failed' },
+          { name: 'review', status: 'skipped' },
+        ],
+      }),
+    ),
+    false,
+  );
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          agentContexts: [
+            {
+              id: 'rev-1',
+              role: 'review',
+              label: 'Review',
+              status: 'failed',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'codex',
+              model: 'gpt-6.2-sol',
+            },
+          ],
+          steps: [{ name: 'review', status: 'failed' }],
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          steps: [{ name: 'review', status: 'failed' }],
+          engineState: {
+            publishGate: {
+              reviewSequence: [
+                { runner: 'codex', model: 'gpt-6.2-sol', effort: null, mode: 'cold' },
+              ],
+            },
+          },
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
+
+  // Replay switched reviewer to codex/gpt-6.2-sol and failed preflight before upsertAgentContext:
+  // must prefer the failed review step's own reviewSelection over a stale historical context.
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          agentContexts: [
+            {
+              id: 'rev-prior',
+              role: 'review',
+              label: 'Review',
+              status: 'failed',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'claude',
+              model: 'opus',
+              startedAt: '2026-12-01T10:00:00.000Z',
+            },
+          ],
+          steps: [
+            {
+              name: 'review',
+              status: 'failed',
+              startedAt: '2026-12-01T10:15:00.000Z',
+              inputs: { reviewSelection: { runner: 'codex', model: 'gpt-6.2-sol' } },
+            },
+          ],
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
+
+  // Replay without reviewSelection that failed preflight before creating a context must NOT
+  // falsely attribute the failure to a stale historical reviewer context from an earlier attempt.
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          agentContexts: [
+            {
+              id: 'rev-prior',
+              role: 'review',
+              label: 'Review',
+              status: 'failed',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'claude',
+              model: 'opus',
+              startedAt: '2026-12-01T10:00:00.000Z',
+              updatedAt: '2026-12-01T10:01:00.000Z',
+            },
+          ],
+          steps: [
+            {
+              name: 'review',
+              status: 'failed',
+              startedAt: '2026-12-01T10:15:00.000Z',
+            },
+          ],
+        }),
+      ),
+    ),
+    '',
+  );
+
+  // Gateway recovery resetting review.startedAt while reattaching an existing reviewer context
+  // must preserve attribution via updatedAt >= review.startedAt or matching reviewerContextId.
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          status: 'review-failed',
+          agentContexts: [
+            {
+              id: 'rev-reattached',
+              role: 'review',
+              label: 'Review',
+              status: 'failed',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'codex',
+              model: 'gpt-6.2-sol',
+              startedAt: '2026-12-01T10:00:00.000Z',
+              updatedAt: '2026-12-01T10:20:00.000Z',
+            },
+          ],
+          steps: [
+            {
+              name: 'review',
+              status: 'failed',
+              startedAt: '2026-12-01T10:15:00.000Z',
+            },
+          ],
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
+
+  // Publication-gate review-failed must attribute to the failed gate reviewer rather than
+  // the earlier completed pipeline review step.
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          status: 'review-failed',
+          agentContexts: [
+            {
+              id: 'rev-pipeline',
+              role: 'review',
+              label: 'Pipeline Review',
+              status: 'complete',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'claude',
+              model: 'opus',
+              startedAt: '2026-12-01T10:00:00.000Z',
+              completedAt: '2026-12-01T10:05:00.000Z',
+            },
+            {
+              id: 'rev-gate',
+              role: 'review',
+              label: 'Gate Review',
+              status: 'failed',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'codex',
+              model: 'gpt-6.2-sol',
+              startedAt: '2026-12-01T10:12:00.000Z',
+              updatedAt: '2026-12-01T10:13:00.000Z',
+            },
+          ],
+          steps: [
+            { name: 'dispatch', status: 'done' },
+            { name: 'monitor', status: 'done' },
+            {
+              name: 'review',
+              status: 'done',
+              completedAt: '2026-12-01T10:05:00.000Z',
+              outputs: { runner: 'claude', model: 'opus' },
+            },
+            {
+              name: 'human-gate',
+              status: 'running',
+              startedAt: '2026-12-01T10:10:00.000Z',
+            },
+          ],
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
+
+  // Historical human-gate review receipts older than the current gate attempt must be excluded
+  // (omit reviewer label rather than blaming an older round's failed review).
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          status: 'review-failed',
+          steps: [
+            { name: 'dispatch', status: 'done' },
+            { name: 'monitor', status: 'done' },
+            {
+              name: 'review',
+              status: 'done',
+              completedAt: '2026-12-01T10:05:00.000Z',
+              outputs: { runner: 'claude', model: 'opus' },
+            },
+            {
+              name: 'human-gate',
+              status: 'running',
+              startedAt: '2026-12-01T10:20:00.000Z',
+            },
+          ],
+          engineState: {
+            publishGate: {
+              reviews: [
+                {
+                  id: 'gate-old',
+                  source: 'human-gate',
+                  runner: 'claude',
+                  model: 'sonnet',
+                  mode: 'cold',
+                  loopNumber: 1,
+                  verdict: 'failed',
+                  unresolvedCount: 0,
+                  startedAt: '2026-12-01T10:06:00.000Z',
+                  completedAt: '2026-12-01T10:08:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    ),
+    '',
+  );
+
+  // Current-attempt dispatch gate receipts are attributed while pipeline receipts are excluded.
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          status: 'review-failed',
+          steps: [
+            { name: 'dispatch', status: 'done' },
+            { name: 'monitor', status: 'done' },
+            {
+              name: 'review',
+              status: 'done',
+              completedAt: '2026-12-01T10:05:00.000Z',
+              outputs: { runner: 'claude', model: 'opus' },
+            },
+            {
+              name: 'human-gate',
+              status: 'running',
+              startedAt: '2026-12-01T10:20:00.000Z',
+            },
+          ],
+          engineState: {
+            publishGate: {
+              reviews: [
+                {
+                  id: 'pipeline-rev',
+                  source: 'pipeline',
+                  runner: 'claude',
+                  model: 'opus',
+                  mode: 'cold',
+                  loopNumber: 1,
+                  verdict: 'pass',
+                  unresolvedCount: 0,
+                  startedAt: '2026-12-01T10:21:00.000Z',
+                  completedAt: '2026-12-01T10:22:00.000Z',
+                },
+                {
+                  id: 'dispatch-gate-rev',
+                  source: 'dispatch',
+                  runner: 'codex',
+                  model: 'gpt-6.2-sol',
+                  mode: 'cold',
+                  loopNumber: 1,
+                  verdict: 'failed',
+                  unresolvedCount: 0,
+                  startedAt: '2026-12-01T10:21:00.000Z',
+                  completedAt: '2026-12-01T10:22:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
 });

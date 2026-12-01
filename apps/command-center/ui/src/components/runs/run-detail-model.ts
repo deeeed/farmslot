@@ -27,13 +27,21 @@ import {
 } from '@farmslot/protocol';
 import { runActivityView } from '@farmslot/review-dispatch';
 
+import { colors } from '../../styles/theme-tokens.js';
 import { readFailureText } from '../../utils/resource-read-status.js';
 import { artifactLightboxItem } from '../shared/artifact-lightbox-model.js';
 import type { LightboxItem } from '../shared/media-lightbox-types.js';
 import { desiredRecipeRunId } from '../shared/recipe-run-selection-model.js';
 import type { ResourceQueryController } from '../shared/resource-query-controller.js';
 
-import { collectRunEvidenceArtifacts } from './run-utils.js';
+import {
+  collectRunEvidenceArtifacts,
+  dispositionColor,
+  dispositionLabel,
+  isPipelineReviewStepFailure,
+  isReviewStepOnlyFailure,
+  runStatusColor,
+} from './run-utils.js';
 
 function recordValue(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
@@ -57,6 +65,47 @@ export function runDetailHeaderModel(run: RunListRow): RunDetailHeaderModel {
     status: run.status,
     disposition: run.metrics.disposition,
     summary: run.summary ?? null,
+  };
+}
+
+export interface RunDetailHeaderBadges {
+  statusLabel: string;
+  statusColor: string;
+  statusTitle: string | undefined;
+  isActivityLabel: boolean;
+  dispositionLabel: string;
+  dispositionColor: string;
+  dispositionTitle: string | undefined;
+}
+
+/**
+ * Unambiguous status and disposition pills for Run Detail's header.
+ * Prevents showing contradictory red `failed` + `fixed` pills when implementation
+ * succeeded and only the review step failed.
+ */
+export function runDetailHeaderBadges(run: RunListRow): RunDetailHeaderBadges {
+  const { activityLabel } = runDetailHeaderModel(run);
+  const reviewOnlyFailure = isReviewStepOnlyFailure(run);
+  const statusLabel = reviewOnlyFailure
+    ? (activityLabel ?? 'Review failed')
+    : (activityLabel ?? run.status);
+  const statusColor = reviewOnlyFailure ? colors.statusWarn : runStatusColor(run.status);
+  const rawDisposition = dispositionLabel(run.metrics.disposition);
+  const isFixedWithReviewFailure = reviewOnlyFailure && run.metrics.disposition === 'fixed';
+  return {
+    statusLabel,
+    statusColor,
+    statusTitle: reviewOnlyFailure
+      ? 'Only the review step failed; the implementation work is preserved'
+      : activityLabel,
+    isActivityLabel: Boolean(activityLabel || reviewOnlyFailure),
+    dispositionLabel: isFixedWithReviewFailure ? 'impl: fixed' : rawDisposition,
+    dispositionColor: isFixedWithReviewFailure
+      ? colors.statusOk
+      : dispositionColor(run.metrics.disposition),
+    dispositionTitle: isFixedWithReviewFailure
+      ? 'Implementation worker finished with disposition: fixed'
+      : undefined,
   };
 }
 
@@ -104,13 +153,36 @@ export function canReplayRunSteps(
   if (!run || actionsBlocked) return false;
   if (run.engineState?.operatorForceCompleted || run.output?.closedAt) return false;
   if (isTerminalRunStatus(run.status)) return true;
-  // A blocked run is still live, so replay must re-enter its own slot. Offering
-  // it after the slot was released only surfaces a backend reclaim failure.
+  // A blocked or review-failed run is still live, so replay must re-enter its own slot.
+  // Offering it after the slot was released only surfaces a backend reclaim failure.
   return (
-    run.status === 'blocked' &&
+    (run.status === 'blocked' || run.status === 'review-failed') &&
     !!resolveRunSlotId(run) &&
     !run.decisions.some((decision) => !decision.resolvedAt)
   );
+}
+
+/**
+ * True when a run held in `review-failed` can retry its pipeline `review` step
+ * directly on its retained slot (including invalid pipeline review artifacts where
+ * `review` is `done` and later steps were skipped, while excluding publication-gate
+ * failures where post-review steps have already started or failed).
+ */
+export function canRetryReviewStep(
+  run:
+    | Pick<
+        Run,
+        'status' | 'decisions' | 'slotId' | 'steps' | 'agentContexts' | 'engineState' | 'output'
+      >
+    | null
+    | undefined,
+  actionsBlocked = false,
+): boolean {
+  if (!run || actionsBlocked) return false;
+  if (run.status !== 'review-failed') return false;
+  if (run.engineState?.operatorForceCompleted || run.output?.closedAt) return false;
+  if (!isPipelineReviewStepFailure(run)) return false;
+  return !!resolveRunSlotId(run) && !run.decisions.some((decision) => !decision.resolvedAt);
 }
 
 export function pendingCITimeoutDecision(run: Pick<Run, 'decisions'>): RunDecision | null {

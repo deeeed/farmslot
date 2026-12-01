@@ -61,3 +61,57 @@ test('Claude stream-json forwards thinking_delta alongside text_delta', async (t
     ['Here is the fix.'],
   );
 });
+
+test('Claude stream-json preserves structured provider error metadata on failed result events', async (t) => {
+  const errorFixture = `#!${process.execPath}
+const flag = process.argv.includes('--resume') ? '--resume' : '--session-id';
+const session_id = process.argv[process.argv.indexOf(flag) + 1];
+const send = m => process.stdout.write(JSON.stringify(m) + '\\n');
+require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+ const m = JSON.parse(line);
+ if (m.type === 'control_request') {
+  send({type:'control_response',response:{request_id:m.request_id,subtype:'success',response:{}}});
+  return;
+ }
+ if (m.type === 'user') {
+  send({...m,session_id});
+  send({type:'assistant',session_id,error:'rate_limit',message:{content:[]}});
+  send({type:'result',session_id,subtype:'error_during_execution',is_error:true,status_code:429,error:{type:'rate_limit_error',message:'Too many requests'},result:'Rate limit exceeded'});
+ }
+});
+`;
+  const cwd = await mkdtemp(join(tmpdir(), 'farmslot-claude-error-meta-'));
+  const executable = join(cwd, 'claude');
+  await writeFile(executable, errorFixture, { mode: 0o700 });
+  let session: NativeAdapterSession | undefined;
+  t.after(async () => {
+    await session?.close();
+    await rm(cwd, { recursive: true, force: true });
+  });
+  const events: NativeEventInput[] = [];
+  session = await claudeNativeAdapter.start({ cwd, executable }, (event) => events.push(event));
+  await session.send('Review PR', 'cmd-err');
+  const deadline = Date.now() + 5_000;
+  while (!events.some((event) => event.type === 'turn.completed')) {
+    assert(Date.now() < deadline, 'Claude error turn timed out');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const errorEvent = events.find(
+    (event) => event.commandId === 'cmd-err' && event.type === 'error',
+  );
+  const completedEvent = events.find(
+    (event) => event.commandId === 'cmd-err' && event.type === 'turn.completed',
+  );
+  assert.equal(errorEvent?.text, 'Rate limit exceeded');
+  assert.deepEqual(errorEvent?.data, {
+    subtype: 'error_during_execution',
+    httpStatusCode: 429,
+    error: { type: 'rate_limit_error', message: 'Too many requests' },
+  });
+  assert.equal(completedEvent?.status, 'failed');
+  assert.equal(completedEvent?.data?.httpStatusCode, 429);
+  assert.deepEqual(completedEvent?.data?.error, {
+    type: 'rate_limit_error',
+    message: 'Too many requests',
+  });
+});

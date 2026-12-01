@@ -58,3 +58,47 @@ test('ACP computes cumulative stdout and stderr deltas separately without duplic
     f.cleanup();
   }
 });
+
+test('ACP preserves structured JSON-RPC error code and data on failed prompt events', async () => {
+  const [, adapter] = acpAdapters[0];
+  const f = setup();
+  const events: NativeEventInput[] = [];
+  const session = await adapter.start(f, (event) => events.push(event));
+  try {
+    await session.send('error', 'c-auth-err');
+    await until(() =>
+      events.some((event) => event.commandId === 'c-auth-err' && event.type === 'turn.completed'),
+    );
+    const authErrorEvent = events.find(
+      (event) => event.commandId === 'c-auth-err' && event.type === 'error',
+    );
+    const authCompletedEvent = events.find(
+      (event) => event.commandId === 'c-auth-err' && event.type === 'turn.completed',
+    );
+    assert.deepEqual(authErrorEvent?.data, {
+      error: { code: -32000, message: 'ACP request failed (-32000): fixture failure' },
+    });
+    assert.equal(authCompletedEvent?.status, 'failed');
+    assert.deepEqual(authCompletedEvent?.data, authErrorEvent?.data);
+
+    await session.send('provider-error', 'c-provider-err');
+    await until(() =>
+      events.some(
+        (event) => event.commandId === 'c-provider-err' && event.type === 'turn.completed',
+      ),
+    );
+    const providerErrorEvent = events.find(
+      (event) => event.commandId === 'c-provider-err' && event.type === 'error',
+    );
+    assert.deepEqual(providerErrorEvent?.data, {
+      error: {
+        code: -32603,
+        message: 'ACP request failed (-32603): upstream unavailable',
+        data: { httpStatusCode: 503 },
+      },
+    });
+  } finally {
+    await session.close();
+    f.cleanup();
+  }
+});
