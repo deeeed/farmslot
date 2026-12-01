@@ -290,7 +290,13 @@ test('bootstrap brief bounds historical runs, strips bulky step outputs, and pri
   assert.match(brief, /truncated/);
 });
 
-test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, and embeds typed gateway RPC command', () => {
+test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, and embeds typed gateway RPC command', (t) => {
+  const previousGwUrl = process.env.GW_URL;
+  process.env.GW_URL = 'wss://other-farm.example:9999';
+  t.after(() => {
+    if (previousGwUrl === undefined) delete process.env.GW_URL;
+    else process.env.GW_URL = previousGwUrl;
+  });
   const operator: OperatorSnapshotResult = {
     generatedAt: '2026-12-01T03:00:00.000Z',
     sources: {},
@@ -399,12 +405,13 @@ test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, a
   assert.match(brief, /"macpro-al-2 @macpro \[main\] \/Volumes\/FD\/farm\/audiolab-2 unknown"/);
   assert.doesNotMatch(brief, /"devserver": "OFF"/);
 
-  // Typed gateway RPC command targets the active authenticated profile (not hardcoded 127.0.0.1).
+  // Typed gateway RPC command pins to this gateway's localhost profile URL and unsets conflicting GW_URL.
   assert.match(
     brief,
-    /FARMSLOT_HOME=\/home\/operator\/\.farmslot farmslot --json rpc <method> '<json>'/,
+    /env -u GW_URL FARMSLOT_HOME=\/home\/operator\/\.farmslot farmslot --url ws:\/\/localhost:8844 --json rpc <method> '<json>'/,
   );
   assert.match(brief, /"localUrl": "ws:\/\/localhost:8844"/);
+  assert.doesNotMatch(brief, /other-farm\.example/);
   assert.doesNotMatch(brief, /--url ws:\/\/127\.0\.0\.1/);
   for (const method of [
     'fleet.status',

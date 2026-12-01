@@ -271,6 +271,17 @@ export type NodeTcpMetrics =
   | {
       severity: 'unknown';
       error: string;
+      /** True when a partial unprivileged census (e.g. macOS lsof) observed open sockets. */
+      partial?: boolean;
+      established?: number;
+      timeWait?: number;
+      total?: number;
+      ephemeralFirst?: number;
+      ephemeralLast?: number;
+      ephemeralCapacity?: number;
+      warningThreshold?: number;
+      criticalThreshold?: number;
+      topProcesses?: Array<{ pid: number; command: string; connections: number }>;
       collectedAt: string;
     };
 

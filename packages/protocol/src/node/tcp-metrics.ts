@@ -225,13 +225,27 @@ export function collectTcpMetrics(
         const partial = parseDarwinLsofTcpMetrics(range, lsofOutput);
         // Unprivileged lsof only sees open current-user descriptors (missing kernel TIME_WAIT and
         // other users' sockets). Surface pressure alerts if the subset already breaches thresholds,
-        // otherwise stay unknown rather than reporting a false healthy 'ok'.
+        // otherwise stay unknown while preserving the partial observed counts and top owners.
         if (partial.severity === 'warning' || partial.severity === 'critical') {
           return partial;
         }
+        const partialOwners =
+          partial.topProcesses
+            .map((owner) => `${owner.command} pid ${owner.pid}: ${owner.connections}`)
+            .join(', ') || 'unavailable';
         return {
           severity: 'unknown',
-          error: `Partial TCP census via lsof (${partial.established} established); kernel TIME_WAIT table unavailable without elevated privileges`,
+          partial: true,
+          established: partial.established,
+          timeWait: partial.timeWait,
+          total: partial.total,
+          ephemeralFirst: partial.ephemeralFirst,
+          ephemeralLast: partial.ephemeralLast,
+          ephemeralCapacity: partial.ephemeralCapacity,
+          warningThreshold: partial.warningThreshold,
+          criticalThreshold: partial.criticalThreshold,
+          topProcesses: partial.topProcesses,
+          error: `Partial TCP census via lsof (${partial.total} observed: ${partial.established} ESTABLISHED + ${partial.timeWait} TIME_WAIT, ephemeral range ${partial.ephemeralCapacity}; partial top owners: ${partialOwners}); kernel TIME_WAIT table unavailable without elevated privileges`,
           collectedAt: partial.collectedAt,
         };
       }

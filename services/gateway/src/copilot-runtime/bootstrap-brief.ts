@@ -254,9 +254,13 @@ function resolveGatewayPort(port: string | number | undefined): string {
   return String(port ?? process.env.GATEWAY_PORT ?? '7777').trim() || '7777';
 }
 
-function buildGatewayRpcCommand(home: string | undefined): string {
-  const homePrefix = home ? `FARMSLOT_HOME=${home} ` : '';
-  return `${homePrefix}farmslot --json rpc <method> '<json>'`;
+function buildGatewayRpcCommand(
+  home: string | undefined,
+  port: string | number | undefined,
+): string {
+  const resolvedPort = resolveGatewayPort(port);
+  const envPrefix = home ? `env -u GW_URL FARMSLOT_HOME=${home} ` : 'env -u GW_URL ';
+  return `${envPrefix}farmslot --url ws://localhost:${resolvedPort} --json rpc <method> '<json>'`;
 }
 
 export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string {
@@ -456,7 +460,8 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
 
   const resolvedPort = resolveGatewayPort(input.gatewayPort);
   const gatewayRpcCommand =
-    input.monitoringPaths?.gatewayRpc ?? buildGatewayRpcCommand(input.monitoringPaths?.home);
+    input.monitoringPaths?.gatewayRpc ??
+    buildGatewayRpcCommand(input.monitoringPaths?.home, resolvedPort);
   const monitoringPaths = input.monitoringPaths
     ? { ...input.monitoringPaths, gatewayRpc: gatewayRpcCommand }
     : undefined;
@@ -605,7 +610,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
     copilotRuntimeDir: farmPaths.state.copilotRuntime,
     projectsDir: farmPaths.projects,
     poolDir: farmPaths.pool,
-    gatewayRpc: buildGatewayRpcCommand(farmPaths.home),
+    gatewayRpc: buildGatewayRpcCommand(farmPaths.home, gatewayPort),
   };
   return buildCopilotBootstrapBrief({
     generatedAt: new Date().toISOString(),

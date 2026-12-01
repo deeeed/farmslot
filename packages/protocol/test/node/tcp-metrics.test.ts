@@ -176,7 +176,15 @@ test('darwin collectTcpMetrics uses lsof fallback without falsely reporting ok o
   );
   assert.equal(belowThreshold.severity, 'unknown');
   if (belowThreshold.severity === 'unknown') {
-    assert.match(belowThreshold.error, /Partial TCP census via lsof \(1 established\)/);
+    assert.equal(belowThreshold.partial, true);
+    assert.equal(belowThreshold.established, 1);
+    assert.equal(belowThreshold.timeWait, 1);
+    assert.equal(belowThreshold.total, 2);
+    assert.deepEqual(belowThreshold.topProcesses, [{ pid: 101, command: 'node', connections: 2 }]);
+    assert.match(
+      belowThreshold.error,
+      /Partial TCP census via lsof \(2 observed: 1 ESTABLISHED \+ 1 TIME_WAIT.*partial top owners: node pid 101: 2\)/,
+    );
   }
   assert.equal(
     calls.some((call) => call === '/usr/sbin/lsof -nP -iTCP'),
