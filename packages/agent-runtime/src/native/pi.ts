@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-import type { NativeSessionTool, NativeToolKind } from '@farmslot/protocol';
+import type {
+  NativeSessionTool,
+  NativeToolDiff,
+  NativeToolKind,
+  NativeTurnUsage,
+} from '@farmslot/protocol';
 import { PI_THINKING_LEVELS } from '@farmslot/protocol/contracts/runs';
 
 import { acpObject as piObject } from './acp-rpc.js';
@@ -21,6 +26,10 @@ const PI_BASH_TIMEOUT_EXTENSION = fileURLToPath(
 );
 
 const piString = (value: unknown) => (typeof value === 'string' ? value : undefined);
+const piNumber = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+const LOCAL_MODEL_PATTERN = /^(?:localsparks|omlx)\//;
 
 // Records that belong to the running agent loop; queue, retry and extension notices do not
 // show that Pi took the prompt.
@@ -30,6 +39,7 @@ const RUN_EVENTS = new Set([
   'message_update',
   'message_end',
   'tool_execution_start',
+  'tool_execution_update',
   'tool_execution_end',
   'agent_settled',
 ]);
@@ -45,16 +55,80 @@ const PI_TOOL_KINDS: Record<string, NativeToolKind> = {
   find: 'search',
   ls: 'search',
 };
+
+function piToolDiffs(name: string, input: PiRecord): NativeToolDiff[] | undefined {
+  const path = piString(input.path);
+  if (!path) return undefined;
+  if (name === 'edit') {
+    const diffs: NativeToolDiff[] = [];
+    if (Array.isArray(input.edits)) {
+      for (const item of input.edits) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+        const edit = item as PiRecord;
+        const oldText = piString(edit.oldText);
+        const newText = piString(edit.newText);
+        if (oldText !== undefined && newText !== undefined) diffs.push({ path, oldText, newText });
+      }
+    }
+    const oldText = piString(input.oldText);
+    const newText = piString(input.newText);
+    if (!diffs.length && oldText !== undefined && newText !== undefined) {
+      diffs.push({ path, oldText, newText });
+    }
+    return diffs.length ? diffs : undefined;
+  }
+  if (name === 'write') {
+    const content = piString(input.content);
+    if (content !== undefined) return [{ path, oldText: null, newText: content }];
+  }
+  return undefined;
+}
+
+function piPartialOutputText(partial: unknown): string | undefined {
+  if (typeof partial === 'string') return partial;
+  if (!partial || typeof partial !== 'object' || Array.isArray(partial)) return undefined;
+  const record = partial as PiRecord;
+  if (Array.isArray(record.content)) {
+    const texts: string[] = [];
+    for (const block of record.content) {
+      if (!block || typeof block !== 'object' || Array.isArray(block)) continue;
+      const text = piString((block as PiRecord).text);
+      if (text !== undefined) texts.push(text);
+    }
+    return texts.length ? texts.join('\n') : undefined;
+  }
+  return piString(record.text);
+}
+
+/** Extract the new incremental suffix whether the runner sends cumulative snapshots or raw chunks. */
+function incrementalOutputDelta(previous: string, next: string): string {
+  if (!next || next === previous) return '';
+  if (!previous) return next;
+  if (next.startsWith(previous)) return next.slice(previous.length);
+  // Rolling-window truncation drops a leading prefix of `previous`; match on line boundaries.
+  for (
+    let offset = previous.indexOf('\n');
+    offset >= 0;
+    offset = previous.indexOf('\n', offset + 1)
+  ) {
+    const suffix = previous.slice(offset + 1);
+    if (suffix && next.startsWith(suffix)) return next.slice(suffix.length);
+  }
+  return next;
+}
+
 function piTool(name: string, args: unknown): NativeSessionTool {
   const input = args && typeof args === 'object' ? (args as PiRecord) : {};
   const kind = Object.hasOwn(PI_TOOL_KINDS, name) ? PI_TOOL_KINDS[name] : 'other';
   const path = piString(input.path);
+  const diffs = piToolDiffs(name, input);
   return {
     name,
     input: args,
     kind,
     ...(kind === 'command' && typeof input.command === 'string' ? { command: input.command } : {}),
     ...(kind !== 'command' && path ? { paths: [path] } : {}),
+    ...(diffs ? { diffs } : {}),
   };
 }
 
@@ -79,11 +153,19 @@ export const piNativeAdapter: NativeAdapter = {
     if ((options.mode ?? 'default') !== 'default') throw new Error('Unsupported Pi mode');
     let nativeSessionId = '';
     let command:
-      | { id: string; turnId: string; text: string; accepted: boolean; failure?: string }
+      | {
+          id: string;
+          turnId: string;
+          text: string;
+          accepted: boolean;
+          failure?: string;
+          turnStartedAt?: number;
+        }
       | undefined;
     let closed = false;
-    // Pi sends a tool's arguments only when it starts.
+    // Pi sends a tool's arguments only when it starts, and sends cumulative snapshots on updates.
     const toolArgs = new Map<string, unknown>();
+    const toolPartialText = new Map<string, string>();
     const publish = (event: NativeEventInput) =>
       emit({ commandId: command?.id, turnId: command?.turnId, ...event });
     // The prompt reply and the run's first event can arrive in either order.
@@ -120,36 +202,114 @@ export const piNativeAdapter: NativeAdapter = {
         accept();
         switch (type) {
           case 'agent_start':
+            command.turnStartedAt ??= Date.now();
             publish({ type: 'turn.started' });
+            break;
+          case 'turn_start':
+            command.turnStartedAt = Date.now();
             break;
           case 'message_update': {
             const update = piObject(message.assistantMessageEvent);
             if (update.type === 'text_delta')
               publish({ type: 'text.delta', text: piString(update.delta) ?? '' });
+            else if (update.type === 'thinking_delta') {
+              const text = piString(update.delta);
+              if (text) publish({ type: 'thinking.delta', text });
+            }
             break;
           }
           case 'message_end': {
             // Pi retries a failed model request itself, so only the last answer decides.
             const final = piObject(message.message);
-            if (final.role === 'assistant')
+            if (final.role === 'assistant') {
               command.failure =
                 final.stopReason === 'error'
                   ? (piString(final.errorMessage) ?? 'Pi model request failed')
                   : undefined;
+              const rawUsage =
+                final.usage && typeof final.usage === 'object' && !Array.isArray(final.usage)
+                  ? (final.usage as PiRecord)
+                  : undefined;
+              if (rawUsage) {
+                const inputTokens = piNumber(rawUsage.input);
+                const outputTokens = piNumber(rawUsage.output);
+                const reasoningTokens =
+                  piNumber(rawUsage.reasoning) ?? piNumber(rawUsage.thoughtTokens);
+                const cacheReadTokens = piNumber(rawUsage.cacheRead);
+                const costRecord =
+                  rawUsage.cost &&
+                  typeof rawUsage.cost === 'object' &&
+                  !Array.isArray(rawUsage.cost)
+                    ? (rawUsage.cost as PiRecord)
+                    : undefined;
+                const costUsd = piNumber(costRecord?.total);
+                if (
+                  inputTokens !== undefined ||
+                  outputTokens !== undefined ||
+                  reasoningTokens !== undefined ||
+                  cacheReadTokens !== undefined ||
+                  costUsd !== undefined
+                ) {
+                  const elapsedMs =
+                    command.turnStartedAt !== undefined
+                      ? Math.max(0, Date.now() - command.turnStartedAt)
+                      : undefined;
+                  const tokensPerSecond =
+                    outputTokens !== undefined &&
+                    outputTokens > 0 &&
+                    elapsedMs !== undefined &&
+                    elapsedMs > 0
+                      ? Math.round((outputTokens / (elapsedMs / 1000)) * 10) / 10
+                      : undefined;
+                  const usage: NativeTurnUsage = {
+                    ...(inputTokens !== undefined ? { inputTokens } : {}),
+                    ...(outputTokens !== undefined ? { outputTokens } : {}),
+                    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+                    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+                    ...(costUsd !== undefined ? { costUsd } : {}),
+                    ...(tokensPerSecond !== undefined ? { tokensPerSecond } : {}),
+                    ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+                    local: LOCAL_MODEL_PATTERN.test(options.model ?? ''),
+                  };
+                  publish({ type: 'turn.usage', usage });
+                }
+              }
+            }
             break;
           }
-          case 'tool_execution_start':
+          case 'tool_execution_start': {
+            const toolCallId = piString(message.toolCallId);
             toolArgs.set(String(message.toolCallId), message.args);
+            if (toolCallId) toolPartialText.delete(toolCallId);
             publish({
               type: 'tool.started',
-              nativeId: piString(message.toolCallId),
+              nativeId: toolCallId,
               tool: { ...piTool(String(message.toolName), message.args), status: 'in_progress' },
             });
             break;
-          case 'tool_execution_end':
+          }
+          case 'tool_execution_update': {
+            const toolCallId = piString(message.toolCallId);
+            const partial = piPartialOutputText(message.partialResult);
+            if (toolCallId && partial !== undefined) {
+              const previous = toolPartialText.get(toolCallId) ?? '';
+              const chunk = incrementalOutputDelta(previous, partial);
+              toolPartialText.set(toolCallId, partial);
+              if (chunk)
+                publish({
+                  type: 'tool.output.delta',
+                  nativeId: toolCallId,
+                  chunk,
+                });
+            }
+            break;
+          }
+          case 'tool_execution_end': {
+            const toolCallId = piString(message.toolCallId);
+            if (toolCallId) toolPartialText.delete(toolCallId);
             publish({
               type: 'tool.completed',
-              nativeId: piString(message.toolCallId),
+              nativeId: toolCallId,
               tool: {
                 ...piTool(String(message.toolName), toolArgs.get(String(message.toolCallId))),
                 output: message.result,
@@ -157,6 +317,7 @@ export const piNativeAdapter: NativeAdapter = {
               },
             });
             break;
+          }
           case 'agent_settled':
             if (command.failure && message.aborted !== true)
               publish({ type: 'error', text: command.failure });
@@ -168,6 +329,7 @@ export const piNativeAdapter: NativeAdapter = {
             });
             command = undefined;
             toolArgs.clear();
+            toolPartialText.clear();
             break;
         }
       },

@@ -6,6 +6,7 @@ import type {
   NativeSessionEvent,
   NativeSessionReadResult,
 } from '@farmslot/protocol';
+import { MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
 
 import {
   NativeConversationJournal,
@@ -323,5 +324,77 @@ test('text chunks include their JSON quotes in the journal append bound', () => 
     const chunks = splitNativeText(value);
     assert.equal(chunks.join(''), value);
     assert(chunks.every((chunk) => Buffer.byteLength(JSON.stringify(chunk)) <= 60 * 1024));
+  }
+});
+
+test('journal coalesces thinking.delta, bounds tool.output.delta in projection, and forwards turn.usage', () => {
+  const journal = new NativeConversationJournal('host');
+  journal.commit(page([{ ...event(1, 'Step 1: '), type: 'thinking.delta' }]));
+  journal.commit(page([{ ...event(2, 'analyze'), type: 'thinking.delta', durationMs: 900 }]));
+  journal.commit(
+    page([
+      {
+        ...event(3),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: 'bash-1',
+        tool: { name: 'bash', kind: 'command', command: 'yarn test', status: 'in_progress' },
+      },
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(4),
+        type: 'tool.output.delta',
+        text: undefined,
+        nativeId: 'bash-1',
+        chunk: 'head-' + 'a'.repeat(MAX_TOOL_OUTPUT_DELTA_BYTES),
+      },
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(5),
+        type: 'tool.output.delta',
+        text: undefined,
+        nativeId: 'bash-1',
+        chunk: 'tail-ok\n',
+      },
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(6),
+        type: 'turn.usage',
+        text: undefined,
+        usage: {
+          inputTokens: 2048,
+          outputTokens: 512,
+          tokensPerSecond: 42.5,
+          elapsedMs: 12047,
+          local: true,
+        },
+      },
+    ]),
+  );
+
+  const reset = journal.resume();
+  assert.equal(reset.kind, 'reset');
+  if (reset.kind === 'reset') {
+    assert.equal(reset.snapshot.events.length, 3);
+    assert.equal(reset.snapshot.events[0].type, 'thinking.delta');
+    assert.equal(reset.snapshot.events[0].text, 'Step 1: analyze');
+    assert.equal(reset.snapshot.events[0].durationMs, 900);
+    assert.equal(reset.snapshot.events[1].type, 'tool.started');
+    const output = reset.snapshot.events[1].tool?.output as string;
+    assert.ok(output.endsWith('tail-ok\n'));
+    assert.ok(!output.includes('head-'));
+    assert.ok(Buffer.byteLength(output) <= MAX_TOOL_OUTPUT_DELTA_BYTES);
+    assert.equal(reset.snapshot.events[2].type, 'turn.usage');
+    assert.equal(reset.snapshot.events[2].usage?.tokensPerSecond, 42.5);
+    assert.equal(reset.snapshot.events[2].usage?.local, true);
   }
 });

@@ -98,6 +98,38 @@ function isAcpObject(value: unknown): value is AcpObject {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** Extract plain text from incremental ACP tool_call_update content or rawOutput. */
+function acpToolOutputText(output: unknown): string | undefined {
+  if (typeof output === 'string') return output;
+  if (isAcpObject(output)) {
+    const streams = [output.stdout, output.stderr].filter(
+      (stream): stream is string => typeof stream === 'string' && stream.length > 0,
+    );
+    return streams.length ? streams.join('\n') : undefined;
+  }
+  if (!Array.isArray(output)) return undefined;
+  const texts: string[] = [];
+  for (const item of output) {
+    if (!isAcpObject(item)) continue;
+    const nested = isAcpObject(item.content) ? item.content : undefined;
+    const text =
+      typeof item.text === 'string'
+        ? item.text
+        : typeof nested?.text === 'string'
+          ? nested.text
+          : undefined;
+    if (text !== undefined) texts.push(text);
+  }
+  return texts.length ? texts.join('\n') : undefined;
+}
+
+function acpIncrementalDelta(previous: string, next: string): string {
+  if (!next || next === previous) return '';
+  if (!previous) return next;
+  if (next.startsWith(previous)) return next.slice(previous.length);
+  return next;
+}
+
 /** ACP `Usage` from a `session/prompt` result, at `usage` or `_meta.usage`. */
 function acpTurnTokens(response: AcpObject): NativeTurnTokens | undefined {
   return (
@@ -187,6 +219,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       let protocolFailure: string | undefined;
       const requests = new Map<string, { id: string | number; request: AcpPendingRequest }>();
       const tools = new Map<string, NonNullable<NativeEventInput['tool']>>();
+      const toolPartialText = new Map<string, string>();
       const publish = (event: NativeEventInput) =>
         emit({ commandId: command?.id, turnId: command?.turnId, ...event });
       const accept = (started = true) => {
@@ -286,6 +319,10 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             const content = acpObject(update.content);
             if (kind === 'agent_message_chunk' && content.type === 'text')
               publish({ type: 'text.delta', text: acpString(content.text) });
+            else if (kind === 'agent_thought_chunk' && content.type === 'text') {
+              const text = acpString(content.text);
+              if (text) publish({ type: 'thinking.delta', text });
+            }
           }
           if (kind === 'plan') {
             accept();
@@ -343,9 +380,24 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
               (tool.status === 'completed' || tool.status === 'failed') &&
               (previous?.status !== tool.status || diffs !== undefined)
             ) {
+              toolPartialText.delete(id);
               publish({ type: 'tool.completed', nativeId: id, tool, data: details });
               // Terminal status can precede the provider hook's corrected file diff.
               // Repeated completion is an upsert under the same native tool identity.
+            } else if (
+              previous &&
+              kind === 'tool_call_update' &&
+              tool.status !== 'completed' &&
+              tool.status !== 'failed' &&
+              output !== undefined
+            ) {
+              const partial = acpToolOutputText(output);
+              if (partial !== undefined) {
+                const prevText = toolPartialText.get(id) ?? '';
+                const chunk = acpIncrementalDelta(prevText, partial);
+                toolPartialText.set(id, partial);
+                if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk });
+              }
             }
           }
         },
@@ -530,6 +582,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                 command = undefined;
                 requests.clear();
                 tools.clear();
+                toolPartialText.clear();
               },
               (error) => {
                 if (closed || closing) return;
@@ -541,6 +594,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                 command = undefined;
                 requests.clear();
                 tools.clear();
+                toolPartialText.clear();
               },
             )
             .catch((error) => {

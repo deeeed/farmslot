@@ -416,6 +416,15 @@ export const claudeNativeAdapter: NativeAdapter = {
               nativeId: typeof event.index === 'number' ? String(event.index) : undefined,
               text: delta.text,
             });
+          } else if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string') {
+            startTurn();
+            if (delta.thinking) {
+              publish({
+                type: 'thinking.delta',
+                nativeId: typeof event.index === 'number' ? String(event.index) : undefined,
+                text: delta.thinking,
+              });
+            }
           }
         }
         return;

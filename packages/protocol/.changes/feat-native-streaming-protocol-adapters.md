@@ -1,0 +1,1 @@
+- Add `thinking.delta`, `tool.output.delta`, and `turn.usage` native session streaming events, client-cache coalescing and 32 KB live tool output tail bounding, and shared timeline/thinking/usage view helpers.

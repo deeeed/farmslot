@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import {
   appendNativePage,
+  appendToolOutputTail,
+  MAX_TOOL_OUTPUT_DELTA_BYTES,
   NATIVE_FOLLOW_LATEST,
   nativeCommandLockSettled,
   nativeCommandText,
@@ -26,11 +28,15 @@ import {
   nativePlanStepMark,
   nativeSendLabel,
   nativeSteerAvailable,
+  nativeThinkingBlock,
+  nativeThinkingDisclosureKey,
   nativeTimeline,
   type NativeTimelineRow,
   nativeTimelineRows,
   nativeToolLabel,
+  nativeToolOutputTail,
   nativeTurnChangesText,
+  nativeTurnUsageLabel,
   nativeWatchTools,
   nativeWork,
   nativeWorkLabel,
@@ -1017,4 +1023,172 @@ test('a streamed delta keeps every unchanged entry and row the same object', () 
   assert.equal(thirdRows[0], secondRows[0]);
   assert.notEqual(thirdRows[1], secondRows[1]);
   assert.equal(thirdRows[3], secondRows[3]);
+});
+
+test('thinking.delta coalesces into one collapsible entry, keeps identity, and formats streaming vs ended headers', () => {
+  const prompt = event(1, 'command.submitted', 'Explain the bug.');
+  const t1: NativeSessionEvent = { ...event(2, 'thinking.delta', 'Checking imports\n') };
+  const t2: NativeSessionEvent = {
+    ...event(3, 'thinking.delta', 'Tracing state'),
+    durationMs: 2400,
+  };
+  const first = nativeTimeline([prompt, t1]);
+  const second = nativeTimeline([prompt, t1, t2], first);
+  assert.equal(second.length, 2);
+  assert.equal(second[0], first[0], 'unchanged user entry keeps identity');
+  assert.notEqual(second[1], first[1]);
+  assert.equal(second[1].kind, 'thinking');
+  assert.equal(second[1].text, 'Checking imports\nTracing state');
+  assert.equal(nativeThinkingDisclosureKey(second[1].key), 'thinking:2');
+
+  const liveBlock = nativeThinkingBlock(second[1], false);
+  assert.deepEqual(liveBlock, {
+    text: 'Checking imports\nTracing state',
+    preview: 'Checking imports',
+    lines: 2,
+    streaming: true,
+    durationMs: 2400,
+    label: 'Thinking…',
+  });
+  const endedBlock = nativeThinkingBlock(second[1], true);
+  assert.equal(endedBlock?.label, 'Thought for 2s');
+  assert.equal(endedBlock?.streaming, false);
+  assert.equal(nativeThinkingBlock(second[0]), undefined);
+
+  const doneRows = nativeTimelineRows(nativeTimeline([prompt, t1, t2, event(4, 'turn.completed')]));
+  const thinkingRow = doneRows.find((r) => r.kind === 'entry' && r.entry.kind === 'thinking');
+  assert.equal(thinkingRow?.kind === 'entry' && thinkingRow.ended, true);
+});
+
+test('tool.output.delta streams bounded 32 KB live tails onto in_progress tools and exposes nativeToolOutputTail', () => {
+  const started: NativeSessionEvent = {
+    ...event(1, 'tool.started'),
+    nativeId: 'bash-1',
+    tool: { name: 'bash', kind: 'command', command: 'yarn test', status: 'in_progress' },
+  };
+  const chunk1: NativeSessionEvent = {
+    ...event(2, 'tool.output.delta'),
+    nativeId: 'bash-1',
+    chunk: '\x1b[32mPASS\x1b[0m a.test.ts\n',
+    stream: 'stdout',
+  };
+  const chunk2: NativeSessionEvent = {
+    ...event(3, 'tool.output.delta'),
+    nativeId: 'bash-1',
+    chunk: 'PASS b.test.ts\n',
+    stream: 'stdout',
+  };
+  const timeline = nativeTimeline([started, chunk1, chunk2]);
+  assert.equal(timeline.length, 1);
+  assert.equal(timeline[0].kind, 'tool');
+  const tail = nativeToolOutputTail(timeline[0].event.tool, { streaming: true, maxLines: 1 });
+  assert.deepEqual(tail, {
+    lines: ['… 1 earlier line', 'PASS b.test.ts'],
+    text: '… 1 earlier line\nPASS b.test.ts',
+    hiddenLines: 1,
+    streaming: true,
+    truncated: true,
+  });
+
+  // 32 KB bounding never splits UTF-8 code points.
+  const huge = appendToolOutputTail('head-', '😀'.repeat(10_000), MAX_TOOL_OUTPUT_DELTA_BYTES);
+  assert.ok(new TextEncoder().encode(huge).byteLength <= MAX_TOOL_OUTPUT_DELTA_BYTES);
+  assert.ok(!huge.includes('\uFFFD'));
+  assert.ok(huge.startsWith('😀'));
+
+  // Completed tool overwrites live tail with authoritative output.
+  const completed: NativeSessionEvent = {
+    ...event(4, 'tool.completed'),
+    nativeId: 'bash-1',
+    tool: {
+      name: 'bash',
+      kind: 'command',
+      command: 'yarn test',
+      output: 'all green\n',
+      status: 'completed',
+    },
+  };
+  const after = nativeTimeline([started, chunk1, chunk2, completed]);
+  assert.equal(nativeToolOutputTail(after[0].event.tool)?.text, 'all green');
+  assert.equal(nativeToolOutputTail(after[0].event.tool)?.streaming, false);
+});
+
+test('turn.usage attaches telemetry onto active assistant entries, turn rows, and retained history', () => {
+  const prompt = event(1, 'command.submitted', 'Run diagnostics');
+  const toolStart: NativeSessionEvent = {
+    ...event(2, 'tool.started'),
+    nativeId: 't1',
+    tool: { name: 'bash', kind: 'command', command: 'uptime', status: 'in_progress' },
+  };
+  const toolEnd: NativeSessionEvent = {
+    ...event(3, 'tool.completed'),
+    nativeId: 't1',
+    tool: { name: 'bash', kind: 'command', command: 'uptime', output: 'ok', status: 'completed' },
+  };
+  const answer = event(4, 'text.delta', 'All systems healthy.');
+  const usage1: NativeSessionEvent = {
+    ...event(5, 'turn.usage'),
+    usage: {
+      inputTokens: 1000,
+      outputTokens: 100,
+      cacheReadTokens: 200,
+      costUsd: 0.001,
+      tokensPerSecond: 50,
+      elapsedMs: 2000,
+      local: true,
+    },
+  };
+  const usage2: NativeSessionEvent = {
+    ...event(6, 'turn.usage'),
+    usage: {
+      inputTokens: 500,
+      outputTokens: 200,
+      cacheReadTokens: 100,
+      costUsd: 0.002,
+      elapsedMs: 5000,
+      local: true,
+    },
+  };
+
+  // Mid-turn (before turn.completed): usage is visible on the active assistant entry and row.
+  const activeTimeline = nativeTimeline([prompt, toolStart, toolEnd, answer, usage1]);
+  const activeAssistant = activeTimeline.find((e) => e.kind === 'assistant');
+  assert.equal(activeAssistant?.usage?.tokensPerSecond, 50);
+  assert.equal(activeAssistant?.usage?.local, true);
+  const activeRows = nativeTimelineRows(activeTimeline);
+  assert.equal(
+    activeRows.find((r) => r.kind === 'entry' && r.entry.kind === 'assistant')?.usage?.outputTokens,
+    100,
+  );
+
+  // Completed turn: multi-step usage merges onto status entry and work summary row.
+  const completed = { ...event(7, 'turn.completed'), status: 'completed' as const };
+  const finishedEvents = [prompt, toolStart, toolEnd, answer, usage1, usage2, completed];
+  const finishedTimeline = nativeTimeline(finishedEvents);
+  const statusEntry = finishedTimeline.find((e) => e.kind === 'status');
+  assert.deepEqual(statusEntry?.usage, {
+    inputTokens: 1500,
+    outputTokens: 300,
+    cacheReadTokens: 300,
+    costUsd: 0.003,
+    tokensPerSecond: 60,
+    elapsedMs: 5000,
+    local: true,
+  });
+  assert.equal(
+    nativeTurnUsageLabel(statusEntry?.usage),
+    '1.5k in · 300 out · 60 tok/s · $0.0030 · local',
+  );
+
+  const finishedRows = nativeTimelineRows(finishedTimeline);
+  const workRow = finishedRows.find((r) => r.kind === 'work');
+  assert.deepEqual(workRow?.usage, statusEntry?.usage);
+
+  // Retention preserves turn usage idempotently.
+  const retained = retainNativeMessages(finishedEvents);
+  assert.deepEqual(retainNativeMessages(retained), retained);
+  assert.deepEqual(
+    nativeTimeline(retained).find((e) => e.kind === 'status')?.usage,
+    statusEntry?.usage,
+  );
 });

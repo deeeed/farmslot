@@ -35,6 +35,7 @@ import type {
   NativeSessionSendResult,
   NativeTurnChanges,
 } from '@farmslot/protocol';
+import { appendToolOutputTail, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
 import { nativeStructuredResult } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
 import {
@@ -101,6 +102,7 @@ function compactEventDiagnostics(event: NativeEventInput): NativeEventInput {
     ...(event.text && !event.type.startsWith('command.')
       ? { text: compactDiagnostic(event.text) }
       : {}),
+    ...(event.chunk ? { chunk: compactDiagnostic(event.chunk) } : {}),
     ...(event.tool
       ? {
           tool: {
@@ -1551,12 +1553,21 @@ export class NativeSessionManager {
 
   private append(record: SessionRecord, event: NativeEventInput): void {
     if (
-      event.type === 'text.delta' &&
+      (event.type === 'text.delta' || event.type === 'thinking.delta') &&
       event.text &&
       Buffer.byteLength(JSON.stringify(event.text)) > 60 * 1024
     ) {
       for (const text of splitNativeText(event.text)) this.append(record, { ...event, text });
       return;
+    }
+    if (event.type === 'tool.output.delta') {
+      if (!event.chunk) return;
+      if (Buffer.byteLength(event.chunk) > MAX_TOOL_OUTPUT_DELTA_BYTES) {
+        event = {
+          ...event,
+          chunk: appendToolOutputTail('', event.chunk, MAX_TOOL_OUTPUT_DELTA_BYTES),
+        };
+      }
     }
     event = compactEventDiagnostics(event);
     const structuredResult =
