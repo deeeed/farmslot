@@ -14,19 +14,60 @@ test('offline, Co-Pilot shows its saved status or nothing, never a read that can
   assert.equal(copilotStatusLine(null, true, false), 'Co-Pilot unavailable');
 });
 
-test('live status pill surfaces active fallback and skipped or degraded provider status', () => {
+test('live status pill gates Fallback on active states and Skipped on actual autostart-skip outcomes', () => {
   assert.equal(copilotLiveStatusPill(null), null);
-  assert.equal(copilotLiveStatusPill({ status: 'running' }), null);
-  assert.deepEqual(
+  assert.equal(copilotLiveStatusPill({ status: 'running', autostart: false }), null);
+
+  for (const status of ['running', 'starting'] as const) {
+    assert.deepEqual(
+      copilotLiveStatusPill({
+        status,
+        autostart: true,
+        activeFallback: { runner: 'codex', model: 'gpt-6-astra' },
+      }),
+      { tone: 'warn', text: 'Fallback: codex/gpt-6-astra' },
+    );
+  }
+
+  // Stopped session with stale activeFallback must NOT show a live Fallback badge.
+  assert.equal(
     copilotLiveStatusPill({
-      status: 'running',
+      status: 'stopped',
+      autostart: true,
+      unavailablePolicy: 'fallback',
+      terminalReason: 'operator-requested',
       activeFallback: { runner: 'codex', model: 'gpt-6-astra' },
+      providerStatus: {
+        reachable: false,
+        reason: 'Sparks offline',
+        checkedAt: '2026-12-01T00:00:00Z',
+      },
     }),
-    { tone: 'warn', text: 'Fallback: codex/gpt-6-astra' },
+    null,
   );
+
+  // Manual stopped session (autostart: false) with failed probe must NOT show Skipped.
+  assert.equal(
+    copilotLiveStatusPill({
+      status: 'stopped',
+      autostart: false,
+      unavailablePolicy: 'skip',
+      terminalReason: 'not-started',
+      providerStatus: {
+        reachable: false,
+        reason: 'Sparks in Studio mode',
+        checkedAt: '2026-12-01T00:00:00Z',
+      },
+    }),
+    null,
+  );
+
   assert.deepEqual(
     copilotLiveStatusPill({
       status: 'stopped',
+      autostart: true,
+      unavailablePolicy: 'skip',
+      terminalReason: 'provider-unavailable: Sparks in Studio mode',
       providerStatus: {
         reachable: false,
         reason: 'Sparks in Studio mode',
@@ -38,6 +79,7 @@ test('live status pill surfaces active fallback and skipped or degraded provider
   assert.deepEqual(
     copilotLiveStatusPill({
       status: 'failed',
+      autostart: true,
       providerStatus: {
         reachable: false,
         reason: 'localsparks timeout',

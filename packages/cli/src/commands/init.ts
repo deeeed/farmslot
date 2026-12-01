@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 
 import type { Command } from 'commander';
 
@@ -13,6 +14,7 @@ import {
 import { bold, dim, green, red, yellow } from '../colors.js';
 import { GatewayClient, type GatewayConnection } from '../gateway-client.js';
 import { DEFAULT_GATEWAY_PORT, resolveGatewayTarget } from '../gateway-profiles.js';
+import { gatewayPlistPath, plistString, systemServiceHost } from '../gateway-service.js';
 import {
   type InitOptions,
   type InitPrompts,
@@ -164,6 +166,20 @@ async function configureGatewayCopilot(
   }
 }
 
+function gatewayNativeOwnerConfigured(): boolean {
+  try {
+    const plistPath = gatewayPlistPath(systemServiceHost(), 'prod');
+    if (existsSync(plistPath)) {
+      return Boolean(
+        plistString(readFileSync(plistPath, 'utf8'), 'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID')?.trim(),
+      );
+    }
+  } catch {
+    // Fall back to process env when the launchd plist cannot be read.
+  }
+  return Boolean(process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID?.trim());
+}
+
 function openUrl(url: string): void {
   const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
   spawn(opener, [url], { stdio: 'ignore', detached: true }).unref();
@@ -235,6 +251,7 @@ export function registerInitCommand(program: Command): void {
           run: runProgram,
           waitForNode,
           configureCopilot: configureGatewayCopilot,
+          gatewayNativeOwnerConfigured,
           localMachine: localDeployMachine(),
           homeActivated: isGatewayHomeActivated,
           platform: process.platform,

@@ -10,6 +10,10 @@ import {
   Methods,
 } from '@farmslot/protocol';
 import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cache';
+import {
+  DEFAULT_REVIEW_DISPATCH_CATALOG,
+  type ReviewDispatchCatalog,
+} from '@farmslot/review-dispatch';
 
 export type CopilotAutostartSafetyTier = 'dangerous' | 'sandboxed';
 
@@ -27,7 +31,16 @@ export const DEFAULT_COPILOT_FALLBACK_TARGET: CopilotFallbackTarget = {
   model: 'gpt-6-astra',
 };
 
-export const COPILOT_FALLBACK_RUNNERS = ['codex', 'claude', 'cursor', 'pi'] as const;
+export function copilotFallbackRunners(
+  catalog: Pick<ReviewDispatchCatalog, 'runners'> = DEFAULT_REVIEW_DISPATCH_CATALOG,
+  selectedRunner?: string,
+): string[] {
+  const runners = catalog.runners.map((option) => option.id);
+  if (selectedRunner && !runners.includes(selectedRunner)) {
+    return [...runners, selectedRunner];
+  }
+  return runners;
+}
 
 export interface CopilotRuntimeBadge {
   kind: 'fallback' | 'skipped';
@@ -37,6 +50,7 @@ export interface CopilotRuntimeBadge {
 export interface CopilotAlwaysOnDraft {
   autostart: boolean;
   safetyTier: CopilotAutostartSafetyTier;
+  savedSafetyTier?: CopilotAutostartSafetyTier;
   unavailablePolicy: CopilotUnavailablePolicy;
   fallbackRunner: string;
   fallbackModel: string;
@@ -53,6 +67,7 @@ export interface CopilotConfigureDraftInput {
   unavailablePolicy: CopilotUnavailablePolicy;
   fallbackRunner: string;
   fallbackModel: string;
+  existingFallbacks?: readonly CopilotFallbackTarget[];
 }
 
 /**
@@ -68,17 +83,33 @@ export function copilotRuntimeStatusLabel(status: string): string {
 }
 
 export function copilotRuntimeStatusBadge(
-  session: Pick<CopilotRuntimeSession, 'status' | 'activeFallback' | 'providerStatus'> | undefined,
+  session:
+    | Pick<
+        CopilotRuntimeSession,
+        | 'status'
+        | 'autostart'
+        | 'unavailablePolicy'
+        | 'terminalReason'
+        | 'activeFallback'
+        | 'providerStatus'
+      >
+    | undefined,
 ): CopilotRuntimeBadge | null {
   if (!session) return null;
-  if (session.activeFallback) {
+  if ((session.status === 'running' || session.status === 'starting') && session.activeFallback) {
     return {
       kind: 'fallback',
       text: `Fallback: ${session.activeFallback.runner}/${session.activeFallback.model}`,
     };
   }
-  if (session.providerStatus?.reachable === false && session.status === 'stopped') {
-    const reason = session.providerStatus.reason?.trim() || 'provider offline';
+  const skippedByAutostart =
+    session.status === 'stopped' &&
+    session.autostart === true &&
+    session.providerStatus?.reachable === false &&
+    (session.terminalReason?.startsWith('provider-unavailable:') ||
+      (session.unavailablePolicy === 'skip' && !session.terminalReason));
+  if (skippedByAutostart) {
+    const reason = session.providerStatus?.reason?.trim() || 'provider offline';
     return {
       kind: 'skipped',
       text: `Skipped · ${reason}`,
@@ -112,13 +143,14 @@ export function copilotAlwaysOnDraftFromSession(
   >,
 ): CopilotAlwaysOnDraft {
   const firstFallback = session.fallbacks?.[0];
-  const safetyTier: CopilotAutostartSafetyTier =
+  const savedSafetyTier: CopilotAutostartSafetyTier | undefined =
     session.autostartSafetyTier === 'dangerous' || session.autostartSafetyTier === 'sandboxed'
       ? session.autostartSafetyTier
-      : 'dangerous';
+      : undefined;
   return {
     autostart: Boolean(session.autostart),
-    safetyTier,
+    safetyTier: savedSafetyTier ?? 'dangerous',
+    savedSafetyTier,
     unavailablePolicy: session.unavailablePolicy === 'fallback' ? 'fallback' : 'skip',
     fallbackRunner: firstFallback?.runner ?? DEFAULT_COPILOT_FALLBACK_TARGET.runner,
     fallbackModel: firstFallback?.model ?? DEFAULT_COPILOT_FALLBACK_TARGET.model,
@@ -130,10 +162,42 @@ export function nextSafetyTierOnAutostartToggle(
   previousAutostart: boolean,
   nextAutostart: boolean,
   currentTier: CopilotAutostartSafetyTier,
+  savedTier: CopilotAutostartSafetyTier | undefined,
   tierTouched: boolean,
 ): CopilotAutostartSafetyTier {
-  if (!previousAutostart && nextAutostart && !tierTouched) return 'dangerous';
+  if (!previousAutostart && nextAutostart && !tierTouched && savedTier === undefined) {
+    return 'dangerous';
+  }
   return currentTier;
+}
+
+function resolveNextFallbacks(
+  unavailablePolicy: CopilotUnavailablePolicy,
+  fallbackRunner: string,
+  fallbackModel: string,
+  existingFallbacks?: readonly CopilotFallbackTarget[],
+): CopilotFallbackTarget[] | undefined {
+  if (unavailablePolicy !== 'fallback') return undefined;
+  const runner = fallbackRunner.trim();
+  const model = fallbackModel.trim();
+  const existingFirst = existingFallbacks?.[0];
+  // Omit fallbacks when the primary fallback runner/model is unchanged so the gateway preserves
+  // its saved effort and any secondary fallback targets verbatim.
+  if (existingFirst && existingFirst.runner === runner && existingFirst.model === model) {
+    return undefined;
+  }
+  const nextFirst: CopilotFallbackTarget =
+    runner && model
+      ? {
+          runner,
+          model,
+          ...(existingFirst && existingFirst.runner === runner && existingFirst.effort !== undefined
+            ? { effort: existingFirst.effort }
+            : {}),
+        }
+      : DEFAULT_COPILOT_FALLBACK_TARGET;
+  const rest = existingFallbacks ? existingFallbacks.slice(1) : [];
+  return [nextFirst, ...rest];
 }
 
 export function buildCopilotConfigureParams(
@@ -141,14 +205,12 @@ export function buildCopilotConfigureParams(
 ): CopilotConfigureParams {
   const usePreset =
     input.preset === LOCAL_SPARKS_DEEPSEEK_PRESET.id && matchesLocalSparksPreset(input);
-  const fallbackRunner = input.fallbackRunner.trim();
-  const fallbackModel = input.fallbackModel.trim();
-  const fallbacks: CopilotFallbackTarget[] | undefined =
-    input.unavailablePolicy === 'fallback'
-      ? fallbackRunner && fallbackModel
-        ? [{ runner: fallbackRunner, model: fallbackModel }]
-        : [DEFAULT_COPILOT_FALLBACK_TARGET]
-      : undefined;
+  const fallbacks = resolveNextFallbacks(
+    input.unavailablePolicy,
+    input.fallbackRunner,
+    input.fallbackModel,
+    input.existingFallbacks,
+  );
   return {
     ...(usePreset ? { preset: LOCAL_SPARKS_DEEPSEEK_PRESET.id } : {}),
     runner: input.runner,

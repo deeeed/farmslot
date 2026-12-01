@@ -6,6 +6,7 @@ import type { CopilotDangerousLaunchBinding } from '@farmslot/protocol';
 import {
   buildCopilotConfigureParams,
   copilotAlwaysOnDraftFromSession,
+  copilotFallbackRunners,
   copilotRuntimeStatusBadge,
   copilotRuntimeStatusLabel,
   copilotStatusQuery,
@@ -70,12 +71,35 @@ test('dangerous start requires the exact phrase and carries the displayed bindin
   }
 });
 
-test('status badge reports activeFallback and skipped offline provider reasons', () => {
+test('status badge gates Fallback on active states and Skipped on actual autostart-skip outcomes', () => {
   assert.equal(copilotRuntimeStatusBadge(undefined), null);
-  assert.equal(copilotRuntimeStatusBadge({ status: 'running' }), null);
-  assert.deepEqual(
+  assert.equal(copilotRuntimeStatusBadge({ status: 'running', autostart: false }), null);
+
+  // Active running/starting fallback shows the Fallback badge.
+  for (const status of ['running', 'starting'] as const) {
+    assert.deepEqual(
+      copilotRuntimeStatusBadge({
+        status,
+        autostart: true,
+        activeFallback: { runner: 'codex', model: 'gpt-6-astra', effort: 'low' },
+        providerStatus: {
+          reachable: false,
+          reason: 'localsparks unreachable',
+          checkedAt: '2026-12-01T00:00:00Z',
+        },
+      }),
+      { kind: 'fallback', text: 'Fallback: codex/gpt-6-astra' },
+    );
+  }
+
+  // A stopped session with stale activeFallback must NOT show a live Fallback badge,
+  // nor Skipped when stopped manually (operator-requested).
+  assert.equal(
     copilotRuntimeStatusBadge({
-      status: 'running',
+      status: 'stopped',
+      autostart: true,
+      unavailablePolicy: 'fallback',
+      terminalReason: 'operator-requested',
       activeFallback: { runner: 'codex', model: 'gpt-6-astra', effort: 'low' },
       providerStatus: {
         reachable: false,
@@ -83,11 +107,32 @@ test('status badge reports activeFallback and skipped offline provider reasons',
         checkedAt: '2026-12-01T00:00:00Z',
       },
     }),
-    { kind: 'fallback', text: 'Fallback: codex/gpt-6-astra' },
+    null,
   );
+
+  // A manual stopped session (autostart: false) with a failed provider probe must NOT show Skipped.
+  assert.equal(
+    copilotRuntimeStatusBadge({
+      status: 'stopped',
+      autostart: false,
+      unavailablePolicy: 'skip',
+      terminalReason: 'not-started',
+      providerStatus: {
+        reachable: false,
+        reason: 'localsparks unreachable',
+        checkedAt: '2026-12-01T00:00:00Z',
+      },
+    }),
+    null,
+  );
+
+  // Autostart skip outcome (provider-unavailable terminalReason) shows Skipped.
   assert.deepEqual(
     copilotRuntimeStatusBadge({
       status: 'stopped',
+      autostart: true,
+      unavailablePolicy: 'skip',
+      terminalReason: 'provider-unavailable: Sparks switched to Studio mode',
       providerStatus: {
         reachable: false,
         reason: 'Sparks switched to Studio mode',
@@ -99,6 +144,8 @@ test('status badge reports activeFallback and skipped offline provider reasons',
   assert.deepEqual(
     copilotRuntimeStatusBadge({
       status: 'stopped',
+      autostart: true,
+      unavailablePolicy: 'skip',
       providerStatus: {
         reachable: false,
         checkedAt: '2026-12-01T00:00:00Z',
@@ -110,6 +157,8 @@ test('status badge reports activeFallback and skipped offline provider reasons',
   assert.equal(
     copilotRuntimeStatusBadge({
       status: 'running',
+      autostart: true,
+      unavailablePolicy: 'skip',
       providerStatus: {
         reachable: false,
         reason: 'stale probe',
@@ -120,7 +169,7 @@ test('status badge reports activeFallback and skipped offline provider reasons',
   );
 });
 
-test('always-on draft and configure params support Local Sparks preset, safety tier, and fallback target', () => {
+test('always-on draft and configure params support Local Sparks preset, safety tier, and fallback chain preservation', () => {
   assert.equal(
     matchesLocalSparksPreset({
       runner: LOCAL_SPARKS_DEEPSEEK_PRESET.runner,
@@ -152,7 +201,8 @@ test('always-on draft and configure params support Local Sparks preset, safety t
     unavailablePolicy: 'skip',
   });
 
-  const fallbackParams = buildCopilotConfigureParams({
+  // First-time fallback seeds the configured fallback target.
+  const seededFallbackParams = buildCopilotConfigureParams({
     preset: LOCAL_SPARKS_DEEPSEEK_PRESET.id,
     runner: 'codex',
     model: 'gpt-6.2-sol',
@@ -163,7 +213,7 @@ test('always-on draft and configure params support Local Sparks preset, safety t
     fallbackRunner: 'codex',
     fallbackModel: 'gpt-6-astra',
   });
-  assert.deepEqual(fallbackParams, {
+  assert.deepEqual(seededFallbackParams, {
     runner: 'codex',
     model: 'gpt-6.2-sol',
     effort: 'auto',
@@ -172,6 +222,60 @@ test('always-on draft and configure params support Local Sparks preset, safety t
     unavailablePolicy: 'fallback',
     fallbacks: [{ runner: 'codex', model: 'gpt-6-astra' }],
   });
+
+  // Saving unrelated fields with an unchanged primary fallback omits `fallbacks` so the gateway
+  // keeps effort and secondary entries intact.
+  const existingChain = [
+    { runner: 'codex', model: 'gpt-6-astra', effort: 'high' },
+    { runner: 'claude', model: 'sonnet', effort: 'medium' },
+  ];
+  const unchangedFallbackParams = buildCopilotConfigureParams({
+    runner: 'pi',
+    model: LOCAL_SPARKS_DEEPSEEK_PRESET.model,
+    effort: 'medium',
+    autostart: true,
+    safetyTier: 'sandboxed',
+    unavailablePolicy: 'fallback',
+    fallbackRunner: 'codex',
+    fallbackModel: 'gpt-6-astra',
+    existingFallbacks: existingChain,
+  });
+  assert.equal('fallbacks' in unchangedFallbackParams, false);
+
+  // Editing the primary fallback model on the same runner preserves its effort and remaining chain.
+  const editedSameRunner = buildCopilotConfigureParams({
+    runner: 'pi',
+    model: LOCAL_SPARKS_DEEPSEEK_PRESET.model,
+    effort: 'medium',
+    autostart: true,
+    safetyTier: 'dangerous',
+    unavailablePolicy: 'fallback',
+    fallbackRunner: 'codex',
+    fallbackModel: 'gpt-6.2-sol',
+    existingFallbacks: existingChain,
+  });
+  assert.deepEqual(editedSameRunner.fallbacks, [
+    { runner: 'codex', model: 'gpt-6.2-sol', effort: 'high' },
+    { runner: 'claude', model: 'sonnet', effort: 'medium' },
+  ]);
+
+  // Editing the primary fallback to a different runner drops the old runner's effort while keeping
+  // remaining fallback targets.
+  const editedNewRunner = buildCopilotConfigureParams({
+    runner: 'pi',
+    model: LOCAL_SPARKS_DEEPSEEK_PRESET.model,
+    effort: 'medium',
+    autostart: true,
+    safetyTier: 'dangerous',
+    unavailablePolicy: 'fallback',
+    fallbackRunner: 'opencode',
+    fallbackModel: 'custom-model',
+    existingFallbacks: existingChain,
+  });
+  assert.deepEqual(editedNewRunner.fallbacks, [
+    { runner: 'opencode', model: 'custom-model' },
+    { runner: 'claude', model: 'sonnet', effort: 'medium' },
+  ]);
 
   const draft = copilotAlwaysOnDraftFromSession({
     runner: LOCAL_SPARKS_DEEPSEEK_PRESET.runner,
@@ -185,6 +289,7 @@ test('always-on draft and configure params support Local Sparks preset, safety t
   assert.deepEqual(draft, {
     autostart: true,
     safetyTier: 'sandboxed',
+    savedSafetyTier: 'sandboxed',
     unavailablePolicy: 'fallback',
     fallbackRunner: 'claude',
     fallbackModel: 'sonnet',
@@ -192,8 +297,33 @@ test('always-on draft and configure params support Local Sparks preset, safety t
   });
 });
 
-test('opting into autostart defaults safety tier to dangerous unless operator already picked one', () => {
-  assert.equal(nextSafetyTierOnAutostartToggle(false, true, 'sandboxed', false), 'dangerous');
-  assert.equal(nextSafetyTierOnAutostartToggle(false, true, 'sandboxed', true), 'sandboxed');
-  assert.equal(nextSafetyTierOnAutostartToggle(true, false, 'dangerous', false), 'dangerous');
+test('opting into autostart defaults to dangerous only when no safety tier was saved or chosen', () => {
+  // Unset saved tier -> toggling false -> true defaults to dangerous.
+  assert.equal(
+    nextSafetyTierOnAutostartToggle(false, true, 'sandboxed', undefined, false),
+    'dangerous',
+  );
+  // Explicitly saved sandboxed tier (even while autostart is false) is preserved on toggle.
+  assert.equal(
+    nextSafetyTierOnAutostartToggle(false, true, 'sandboxed', 'sandboxed', false),
+    'sandboxed',
+  );
+  // Locally chosen sandboxed tier before toggling is preserved.
+  assert.equal(
+    nextSafetyTierOnAutostartToggle(false, true, 'sandboxed', undefined, true),
+    'sandboxed',
+  );
+  // Disabling autostart keeps current tier.
+  assert.equal(
+    nextSafetyTierOnAutostartToggle(true, false, 'dangerous', 'dangerous', false),
+    'dangerous',
+  );
+});
+
+test('fallback runner options come from the shared catalog including opencode and grok', () => {
+  const runners = copilotFallbackRunners();
+  for (const expected of ['claude', 'codex', 'cursor', 'grok', 'pi', 'opencode']) {
+    assert.ok(runners.includes(expected), `expected ${expected} in fallback runners`);
+  }
+  assert.ok(copilotFallbackRunners(undefined, 'custom-runner').includes('custom-runner'));
 });

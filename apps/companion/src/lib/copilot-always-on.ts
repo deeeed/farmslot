@@ -84,7 +84,9 @@ export function buildToggleAutostartParams(
 ): CopilotConfigureParams {
   if (!enabled) return { autostart: false };
   const tier: CopilotAutostartSafetyTier =
-    runtime?.autostart && runtime.autostartSafetyTier === 'sandboxed' ? 'sandboxed' : 'dangerous';
+    runtime?.autostartSafetyTier === 'sandboxed' || runtime?.autostartSafetyTier === 'dangerous'
+      ? runtime.autostartSafetyTier
+      : 'dangerous';
   return {
     autostart: true,
     safetyTier: tier,
@@ -108,13 +110,40 @@ export function buildUnavailablePolicyParams(
   policy: CopilotUnavailablePolicy,
 ): CopilotConfigureParams {
   if (policy === 'fallback') {
-    const fallbacks = runtime?.fallbacks?.length
-      ? runtime.fallbacks
-      : [DEFAULT_COPILOT_FALLBACK_TARGET];
+    // Omit fallbacks when the gateway already has an ordered fallback chain so its effort and
+    // secondary entries stay intact.
+    if (runtime?.fallbacks?.length) {
+      return { unavailablePolicy: 'fallback' };
+    }
     return {
       unavailablePolicy: 'fallback',
-      fallbacks,
+      fallbacks: [DEFAULT_COPILOT_FALLBACK_TARGET],
     };
   }
   return { unavailablePolicy: 'skip' };
+}
+
+export function buildUpdatedPrimaryFallbackParams(
+  runtime: Pick<CopilotRuntimeSession, 'fallbacks'> | null | undefined,
+  runner: string,
+  model: string,
+): CopilotConfigureParams {
+  const nextRunner = runner.trim();
+  const nextModel = model.trim();
+  const existing = runtime?.fallbacks ?? [];
+  const first = existing[0];
+  if (first && first.runner === nextRunner && first.model === nextModel) {
+    return { unavailablePolicy: 'fallback' };
+  }
+  const updatedFirst: CopilotFallbackTarget = {
+    runner: nextRunner || DEFAULT_COPILOT_FALLBACK_TARGET.runner,
+    model: nextModel || DEFAULT_COPILOT_FALLBACK_TARGET.model,
+    ...(first && first.runner === nextRunner && first.effort !== undefined
+      ? { effort: first.effort }
+      : {}),
+  };
+  return {
+    unavailablePolicy: 'fallback',
+    fallbacks: [updatedFirst, ...existing.slice(1)],
+  };
 }

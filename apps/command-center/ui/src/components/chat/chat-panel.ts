@@ -36,9 +36,9 @@ import { readFailureText, ResourceQueryController } from '../shared/resource-que
 
 import {
   buildCopilotConfigureParams,
-  COPILOT_FALLBACK_RUNNERS,
   copilotAlwaysOnDraftFromSession,
   type CopilotAutostartSafetyTier,
+  copilotFallbackRunners,
   copilotRuntimeStatusBadge,
   copilotStatusQuery,
   dangerousLaunchSummary,
@@ -291,6 +291,7 @@ export class ChatPanel extends LitElement {
       unavailablePolicy: this.unavailablePolicy,
       fallbackRunner: this.fallbackRunner,
       fallbackModel: this.fallbackModel,
+      existingFallbacks: this.runtime?.fallbacks,
     });
     const result = await gateway.request<CopilotConfigureResult>(Methods.COPILOT_CONFIGURE, params);
     if (!owns()) throw new Error('Co-Pilot account changed');
@@ -621,10 +622,16 @@ export class ChatPanel extends LitElement {
                   ?disabled=${disabled}
                   @change=${(event: Event) => {
                     const next = (event.target as HTMLInputElement).checked;
+                    const savedTier =
+                      this.runtime?.autostartSafetyTier === 'dangerous' ||
+                      this.runtime?.autostartSafetyTier === 'sandboxed'
+                        ? this.runtime.autostartSafetyTier
+                        : undefined;
                     this.autostartSafetyTier = nextSafetyTierOnAutostartToggle(
                       this.autostart,
                       next,
                       this.autostartSafetyTier,
+                      savedTier,
                       this.safetyTierTouched,
                     );
                     this.autostart = next;
@@ -645,8 +652,12 @@ export class ChatPanel extends LitElement {
                       this.configurationDirty = true;
                     }}
                   >
-                    <option value="dangerous">Dangerous (default)</option>
-                    <option value="sandboxed">Sandboxed</option>
+                    <option value="dangerous" ?selected=${this.autostartSafetyTier === 'dangerous'}>
+                      Dangerous (default)
+                    </option>
+                    <option value="sandboxed" ?selected=${this.autostartSafetyTier === 'sandboxed'}>
+                      Sandboxed
+                    </option>
                   </select></label
                 >
                 <span class="copilot-inline-hint">
@@ -671,8 +682,12 @@ export class ChatPanel extends LitElement {
                       this.configurationDirty = true;
                     }}
                   >
-                    <option value="skip">Skip startup if offline</option>
-                    <option value="fallback">Fall back to secondary</option>
+                    <option value="skip" ?selected=${this.unavailablePolicy === 'skip'}>
+                      Skip startup if offline
+                    </option>
+                    <option value="fallback" ?selected=${this.unavailablePolicy === 'fallback'}>
+                      Fall back to secondary
+                    </option>
                   </select></label
                 >
                 ${this.unavailablePolicy === 'fallback'
@@ -687,16 +702,15 @@ export class ChatPanel extends LitElement {
                             this.configurationDirty = true;
                           }}
                         >
-                          ${COPILOT_FALLBACK_RUNNERS.map(
-                            (runner) => html`<option value=${runner}>${runner}</option>`,
+                          ${copilotFallbackRunners(this.picker.catalog, this.fallbackRunner).map(
+                            (runner) =>
+                              html`<option
+                                value=${runner}
+                                ?selected=${runner === this.fallbackRunner}
+                              >
+                                ${runner}
+                              </option>`,
                           )}
-                          ${!COPILOT_FALLBACK_RUNNERS.includes(
-                            this.fallbackRunner as (typeof COPILOT_FALLBACK_RUNNERS)[number],
-                          ) && this.fallbackRunner
-                            ? html`<option value=${this.fallbackRunner}>
-                                ${this.fallbackRunner}
-                              </option>`
-                            : nothing}
                         </select></label
                       >
                       <label

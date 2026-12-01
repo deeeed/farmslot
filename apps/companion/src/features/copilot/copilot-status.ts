@@ -17,23 +17,41 @@ export function copilotStatusLine(
 }
 
 export function copilotLiveStatusPill(
-  runtime: Pick<CopilotRuntimeSession, 'status' | 'activeFallback' | 'providerStatus'> | null,
+  runtime: Pick<
+    CopilotRuntimeSession,
+    | 'status'
+    | 'autostart'
+    | 'unavailablePolicy'
+    | 'terminalReason'
+    | 'activeFallback'
+    | 'providerStatus'
+  > | null,
 ): CopilotLiveStatusPill | null {
   if (!runtime) return null;
-  if (runtime.activeFallback) {
+  if ((runtime.status === 'running' || runtime.status === 'starting') && runtime.activeFallback) {
     return {
       tone: 'warn',
       text: `Fallback: ${runtime.activeFallback.runner}/${runtime.activeFallback.model}`,
     };
   }
-  if (runtime.providerStatus?.reachable === false) {
+  const skippedByAutostart =
+    runtime.status === 'stopped' &&
+    runtime.autostart === true &&
+    runtime.providerStatus?.reachable === false &&
+    (runtime.terminalReason?.startsWith('provider-unavailable:') ||
+      (runtime.unavailablePolicy === 'skip' && !runtime.terminalReason));
+  if (skippedByAutostart) {
+    const reason = runtime.providerStatus?.reason?.trim() || 'provider offline';
+    return {
+      tone: 'error',
+      text: `Skipped · ${reason}`,
+    };
+  }
+  if (
+    (runtime.status === 'failed' || runtime.status === 'reconnecting') &&
+    runtime.providerStatus?.reachable === false
+  ) {
     const reason = runtime.providerStatus.reason?.trim() || 'provider offline';
-    if (runtime.status === 'stopped') {
-      return {
-        tone: 'error',
-        text: `Skipped · ${reason}`,
-      };
-    }
     return {
       tone: 'warn',
       text: `Provider offline · ${reason}`,

@@ -6,6 +6,7 @@ import {
   buildSafetyTierParams,
   buildToggleAutostartParams,
   buildUnavailablePolicyParams,
+  buildUpdatedPrimaryFallbackParams,
   copilotAlwaysOnState,
   DEFAULT_COPILOT_FALLBACK_TARGET,
   LOCAL_SPARKS_DEEPSEEK_PRESET,
@@ -56,10 +57,16 @@ test('always-on state derives preset, safety tier, fallback target, and lock sta
   assert.equal(runningPreset.presetLocked, false);
 });
 
-test('always-on configure builders produce explicit protocol params', () => {
+test('toggling autostart defaults to dangerous only when no safety tier is saved, and preserves saved sandboxed', () => {
+  // No saved tier yet -> defaults to dangerous when opting in.
+  assert.deepEqual(
+    buildToggleAutostartParams({ autostart: false, autostartSafetyTier: undefined }, true),
+    { autostart: true, safetyTier: 'dangerous' },
+  );
+  // Explicitly saved sandboxed tier (even while autostart is off) is preserved when toggled on.
   assert.deepEqual(
     buildToggleAutostartParams({ autostart: false, autostartSafetyTier: 'sandboxed' }, true),
-    { autostart: true, safetyTier: 'dangerous' },
+    { autostart: true, safetyTier: 'sandboxed' },
   );
   assert.deepEqual(
     buildToggleAutostartParams({ autostart: true, autostartSafetyTier: 'sandboxed' }, true),
@@ -69,7 +76,9 @@ test('always-on configure builders produce explicit protocol params', () => {
     buildToggleAutostartParams({ autostart: true, autostartSafetyTier: 'dangerous' }, false),
     { autostart: false },
   );
+});
 
+test('always-on configure builders produce explicit protocol params and preserve fallback chains', () => {
   assert.deepEqual(buildLocalSparksPresetParams(), {
     preset: 'local-sparks-deepseek',
     autostart: true,
@@ -79,21 +88,45 @@ test('always-on configure builders produce explicit protocol params', () => {
   assert.deepEqual(buildSafetyTierParams('sandboxed'), { safetyTier: 'sandboxed' });
   assert.deepEqual(buildSafetyTierParams('dangerous'), { safetyTier: 'dangerous' });
 
+  // First-time fallback seeds the default fallback target.
   assert.deepEqual(buildUnavailablePolicyParams(null, 'fallback'), {
     unavailablePolicy: 'fallback',
     fallbacks: [DEFAULT_COPILOT_FALLBACK_TARGET],
   });
-  assert.deepEqual(
-    buildUnavailablePolicyParams(
-      { fallbacks: [{ runner: 'claude', model: 'sonnet' }] },
-      'fallback',
-    ),
-    {
-      unavailablePolicy: 'fallback',
-      fallbacks: [{ runner: 'claude', model: 'sonnet' }],
-    },
-  );
+
+  // Switching to fallback when a chain is already configured omits `fallbacks` so the gateway
+  // preserves effort and secondary targets.
+  const chain = [
+    { runner: 'codex', model: 'gpt-6-astra', effort: 'high' },
+    { runner: 'claude', model: 'sonnet', effort: 'medium' },
+  ];
+  assert.deepEqual(buildUnavailablePolicyParams({ fallbacks: chain }, 'fallback'), {
+    unavailablePolicy: 'fallback',
+  });
   assert.deepEqual(buildUnavailablePolicyParams(null, 'skip'), {
     unavailablePolicy: 'skip',
+  });
+
+  // Unchanged primary fallback omits `fallbacks`; editing keeps effort (if runner unchanged) and tail.
+  assert.deepEqual(
+    buildUpdatedPrimaryFallbackParams({ fallbacks: chain }, 'codex', 'gpt-6-astra'),
+    { unavailablePolicy: 'fallback' },
+  );
+  assert.deepEqual(
+    buildUpdatedPrimaryFallbackParams({ fallbacks: chain }, 'codex', 'gpt-6.2-sol'),
+    {
+      unavailablePolicy: 'fallback',
+      fallbacks: [
+        { runner: 'codex', model: 'gpt-6.2-sol', effort: 'high' },
+        { runner: 'claude', model: 'sonnet', effort: 'medium' },
+      ],
+    },
+  );
+  assert.deepEqual(buildUpdatedPrimaryFallbackParams({ fallbacks: chain }, 'grok', 'grok-4.7'), {
+    unavailablePolicy: 'fallback',
+    fallbacks: [
+      { runner: 'grok', model: 'grok-4.7' },
+      { runner: 'claude', model: 'sonnet', effort: 'medium' },
+    ],
   });
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import { litText } from '../../testing/lit-text.js';
+import { litBindings, litText } from '../../testing/lit-text.js';
 
 mock.module('./native-session-view.js', { namedExports: {} });
 mock.module('./chat-message.js', { namedExports: {} });
@@ -71,6 +71,9 @@ test('the Co-Pilot panel renders always-on controls, preset button, and live fal
 
   Reflect.set(panel, 'runtime', {
     status: 'stopped',
+    autostart: true,
+    unavailablePolicy: 'skip',
+    terminalReason: 'provider-unavailable: localsparks endpoint unreachable',
     providerStatus: {
       reachable: false,
       reason: 'localsparks endpoint unreachable',
@@ -79,4 +82,24 @@ test('the Co-Pilot panel renders always-on controls, preset button, and live fal
   });
   const skippedText = litText(panel.render());
   assert.match(skippedText, /Skipped · localsparks endpoint unreachable/);
+});
+
+test('fallback runner select binds ?selected on the saved non-first runner option on first mount', () => {
+  const panel = new ChatPanel();
+  panel.open = true;
+  Reflect.set(panel, 'settings', true);
+  Reflect.set(panel, 'unavailablePolicy', 'fallback');
+  Reflect.set(panel, 'fallbackRunner', 'pi');
+  const rendered = panel.render();
+  const picker = Reflect.get(panel, 'picker');
+  const runners = picker.catalog.runners.map((entry: { id: string }) => entry.id);
+  const piIndex = runners.indexOf('pi');
+  assert.ok(piIndex > 0, 'pi should not be the first catalog runner');
+  // 2 safety-tier options + 2 unavailable-policy options precede the fallback-runner options.
+  const fallbackSelected = litBindings(rendered, '?selected=').slice(4);
+  assert.equal(fallbackSelected.length, runners.length);
+  assert.equal(fallbackSelected[piIndex], true);
+  assert.equal(fallbackSelected[0], false);
+  assert.ok(runners.includes('opencode'));
+  assert.ok(runners.includes('grok'));
 });

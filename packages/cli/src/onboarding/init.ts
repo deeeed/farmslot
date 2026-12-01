@@ -100,6 +100,8 @@ export interface InitIO {
     url: string,
     params: CopilotConfigureParams,
   ) => Promise<{ ok: boolean; detail: string }>;
+  /** Whether FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID is configured for the gateway service/runtime. */
+  gatewayNativeOwnerConfigured?: () => boolean;
 }
 
 export interface InitCheck {
@@ -310,18 +312,39 @@ async function configureInitCopilot(
   ]
     .filter(Boolean)
     .join(', ');
+  const presetArgs = [
+    options.copilotPreset ? `--copilot-preset ${options.copilotPreset}` : null,
+    options.copilotAutostart ? '--copilot-autostart' : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
   if (services.status !== 'green' || !io.configureCopilot) {
+    const followUp = `farmslot init --port ${options.port} ${presetArgs}`.trim();
     return {
       name,
       status: 'yellow',
       detail: `gateway not running; Always-On Co-Pilot not applied (${summary})`,
-      fix: `Start the gateway with farmslot up --port ${options.port} and configure Always-On in Command Center Settings, or set FARMSLOT_COPILOT_AUTOSTART=1`,
+      fix: options.copilotPreset
+        ? `Start the gateway (farmslot up --port ${options.port}) and apply preset ${options.copilotPreset} in Command Center Co-Pilot Settings (or re-run \`${followUp}\` once the gateway service is running)`
+        : `Start the gateway (farmslot up --port ${options.port}) and enable Always-On in Command Center Co-Pilot Settings (or re-run \`${followUp}\` once the gateway service is running)`,
     };
   }
   const url = `ws://localhost:${options.port}`;
   try {
     const result = await io.configureCopilot(url, params);
     if (result.ok) {
+      const hasNativeOwner = (
+        io.gatewayNativeOwnerConfigured ??
+        (() => Boolean(process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID?.trim()))
+      )();
+      if (options.copilotAutostart && !hasNativeOwner) {
+        return {
+          name,
+          status: 'yellow',
+          detail: `${result.detail} — waiting on FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID before autostart can run`,
+          fix: 'Set FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID in the gateway service environment (launchd plist or gateway env) and restart the gateway so unattended Co-Pilot autostart can run',
+        };
+      }
       return { name, status: 'green', detail: result.detail };
     }
     return {

@@ -188,11 +188,12 @@ test('init reports the node credential step on an activated home and a node that
   assert.equal(second.ok, false);
 });
 
-test('init configures always-on Co-Pilot preset when requested and reports clearly when gateway is skipped', async (t) => {
+test('init configures always-on Co-Pilot preset, checks native owner, and gives preset-accurate skipped recovery', async (t) => {
   workspaceEnv(t);
   nodeMachine.value = 'physical-host';
   const configured: Array<[string, unknown]> = [];
-  const live = harness({
+  const liveWithOwner = harness({
+    gatewayNativeOwnerConfigured: () => true,
     configureCopilot: async (url, params) => {
       configured.push([url, params]);
       return {
@@ -203,7 +204,7 @@ test('init configures always-on Co-Pilot preset when requested and reports clear
   });
   const liveResult = await runInit(
     options({ copilotAutostart: true, copilotPreset: 'local-sparks-deepseek' }),
-    live.io,
+    liveWithOwner.io,
   );
   assert.equal(liveResult.ok, true);
   assert.equal(liveResult.copilot?.status, 'green');
@@ -219,6 +220,23 @@ test('init configures always-on Co-Pilot preset when requested and reports clear
     ],
   ]);
 
+  // Without FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID configured, autostart must warn instead of false green.
+  const liveMissingOwner = harness({
+    gatewayNativeOwnerConfigured: () => false,
+    configureCopilot: async () => ({
+      ok: true,
+      detail: 'pi/localsparks/DeepSeek-V4.1-Flash-1017-s1234 · autostart (dangerous)',
+    }),
+  });
+  const missingOwnerResult = await runInit(
+    options({ copilotAutostart: true, copilotPreset: 'local-sparks-deepseek' }),
+    liveMissingOwner.io,
+  );
+  assert.equal(missingOwnerResult.ok, true);
+  assert.equal(missingOwnerResult.copilot?.status, 'yellow');
+  assert.match(missingOwnerResult.copilot?.detail ?? '', /FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID/);
+  assert.match(missingOwnerResult.copilot?.fix ?? '', /FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID/);
+
   const skipped = harness({ platform: 'linux' });
   const skippedResult = await runInit(
     options({ services: false, copilotAutostart: true, copilotPreset: 'local-sparks-deepseek' }),
@@ -228,6 +246,8 @@ test('init configures always-on Co-Pilot preset when requested and reports clear
   assert.equal(skippedResult.copilot?.status, 'yellow');
   assert.match(skippedResult.copilot?.detail ?? '', /preset=local-sparks-deepseek/);
   assert.match(skippedResult.copilot?.detail ?? '', /autostart=on \(dangerous\)/);
+  assert.match(skippedResult.copilot?.fix ?? '', /--copilot-preset local-sparks-deepseek/);
+  assert.doesNotMatch(skippedResult.copilot?.fix ?? '', /FARMSLOT_COPILOT_AUTOSTART/);
 
   assert.equal(parseCopilotPreset('local-sparks-deepseek'), 'local-sparks-deepseek');
   assert.throws(() => parseCopilotPreset('unknown-preset'), InitUsageError);
