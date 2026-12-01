@@ -93,6 +93,20 @@ export interface CopilotDangerousConfirmation {
   warningAcknowledged: true;
 }
 
+export type CopilotUnavailablePolicy = 'skip' | 'fallback';
+
+export interface CopilotFallbackTarget {
+  runner: string;
+  model: string;
+  effort?: string;
+}
+
+export interface CopilotProviderStatus {
+  reachable: boolean;
+  reason?: string;
+  checkedAt: string;
+}
+
 export interface CopilotRuntimeSession {
   runtimeId: string;
   status: CopilotRuntimeStatus;
@@ -103,6 +117,14 @@ export interface CopilotRuntimeSession {
   effort?: string;
   autostart: boolean;
   safetyTier: SafetyTier;
+  /** Behavior when the configured provider/model is unreachable on startup (e.g. Sparks switched to Studio). */
+  unavailablePolicy?: CopilotUnavailablePolicy;
+  /** Ordered fallback targets tried when `unavailablePolicy === 'fallback'`. */
+  fallbacks?: CopilotFallbackTarget[];
+  /** Active fallback target when running in fallback mode; absent when primary target is running. */
+  activeFallback?: CopilotFallbackTarget;
+  /** Latest provider reachability check result. */
+  providerStatus?: CopilotProviderStatus;
   checkout: CopilotCheckoutIdentity;
   workload: CopilotWorkloadSnapshot;
   lastDelivery: CopilotDelivery;
@@ -126,6 +148,9 @@ export interface CopilotConfigureParams {
   model?: string;
   effort?: string;
   autostart?: boolean;
+  safetyTier?: SafetyTier;
+  unavailablePolicy?: CopilotUnavailablePolicy;
+  fallbacks?: CopilotFallbackTarget[];
 }
 
 export interface CopilotConfigureResult {

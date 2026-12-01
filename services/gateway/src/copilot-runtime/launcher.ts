@@ -1,8 +1,15 @@
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { COPILOT_TMUX_SESSION } from '@farmslot/protocol';
+import {
+  COPILOT_TMUX_SESSION,
+  type CopilotFallbackTarget,
+  type CopilotUnavailablePolicy,
+  type SafetyTier,
+} from '@farmslot/protocol';
 
 import { farmslotRoot } from '../projects/repo-root.js';
 import {
@@ -16,6 +23,140 @@ import {
 
 const execFileAsync = promisify(execFile);
 export { COPILOT_TMUX_SESSION };
+
+/** First-class Co-Pilot presets operators can select in UI or onboarding. */
+export const COPILOT_PRESETS = {
+  'local-sparks-deepseek': {
+    runner: 'pi',
+    model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+    effort: 'medium',
+  },
+} as const;
+
+export type CopilotPresetId = keyof typeof COPILOT_PRESETS;
+
+export interface CopilotProviderProbeResult {
+  reachable: boolean;
+  reason?: string;
+}
+
+export type CopilotProviderProbe = (target: {
+  runner: string;
+  model: string;
+}) => Promise<CopilotProviderProbeResult>;
+
+export function envCopilotAutostartEnabled(): boolean {
+  const raw = process.env.FARMSLOT_COPILOT_AUTOSTART?.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}
+
+export function envCopilotSafetyTier(): 'dangerous' | 'sandboxed' | undefined {
+  const raw = process.env.FARMSLOT_COPILOT_SAFETY_TIER?.trim().toLowerCase();
+  if (raw === 'dangerous' || raw === 'sandboxed') return raw;
+  return undefined;
+}
+
+export function envCopilotUnavailablePolicy(): CopilotUnavailablePolicy {
+  const raw = process.env.FARMSLOT_COPILOT_UNAVAILABLE_POLICY?.trim().toLowerCase();
+  return raw === 'fallback' ? 'fallback' : 'skip';
+}
+
+export function validateCopilotSafetyTier(tier: SafetyTier): SafetyTier {
+  if (tier !== 'dangerous' && tier !== 'sandboxed') {
+    throw new Error('Co-Pilot supports sandboxed or dangerous safety tiers only');
+  }
+  return tier;
+}
+
+export function validateCopilotUnavailablePolicy(
+  policy: CopilotUnavailablePolicy,
+): CopilotUnavailablePolicy {
+  if (policy !== 'skip' && policy !== 'fallback') {
+    throw new Error(`Unsupported Co-Pilot unavailablePolicy '${String(policy)}'`);
+  }
+  return policy;
+}
+
+export function resolveCopilotFallbacks(
+  fallbacks: readonly CopilotFallbackTarget[],
+): CopilotFallbackTarget[] {
+  return fallbacks.map((candidate) => resolveCopilotRunner(candidate));
+}
+
+interface PiModelsFile {
+  providers?: Record<string, { baseUrl?: string; apiKey?: string }>;
+}
+
+/**
+ * Lightweight preflight for local OpenAI-compatible pi providers (`localsparks/*`, `omlx/*`).
+ * Returns reachable=true for non-local/hosted runners without adding startup network latency.
+ */
+export async function probeCopilotProvider(
+  target: { runner: string; model: string },
+  options: { piModelsPath?: string; fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): Promise<CopilotProviderProbeResult> {
+  if (target.runner !== 'pi') return { reachable: true };
+  const slash = target.model.indexOf('/');
+  if (slash <= 0) return { reachable: true };
+  const provider = target.model.slice(0, slash);
+  const modelId = target.model.slice(slash + 1);
+  if (provider !== 'localsparks' && provider !== 'omlx') return { reachable: true };
+
+  const piDir = process.env.PI_CODING_AGENT_DIR?.trim() || path.join(os.homedir(), '.pi', 'agent');
+  const modelsPath = options.piModelsPath ?? path.join(piDir, 'models.json');
+  let baseUrl: string | undefined;
+  let apiKey: string | undefined;
+  try {
+    const parsed = JSON.parse(await readFile(modelsPath, 'utf8')) as PiModelsFile;
+    const entry = parsed.providers?.[provider];
+    baseUrl = entry?.baseUrl?.trim();
+    apiKey = entry?.apiKey?.trim();
+  } catch {
+    return {
+      reachable: false,
+      reason: `Pi provider '${provider}' is not configured in ${modelsPath}`,
+    };
+  }
+  if (!baseUrl) {
+    return {
+      reachable: false,
+      reason: `Pi provider '${provider}' has no baseUrl in ${modelsPath}`,
+    };
+  }
+
+  const modelsUrl = `${baseUrl.replace(/\/+$/, '')}/models`;
+  const fetchFn = options.fetchImpl ?? fetch;
+  try {
+    const response = await fetchFn(modelsUrl, {
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+      signal: AbortSignal.timeout(options.timeoutMs ?? 2_000),
+    });
+    if (!response.ok) {
+      return {
+        reachable: false,
+        reason: `${provider} endpoint returned HTTP ${response.status}`,
+      };
+    }
+    const payload = (await response.json().catch(() => null)) as {
+      data?: Array<{ id?: string }>;
+    } | null;
+    if (Array.isArray(payload?.data) && payload.data.length > 0) {
+      const loaded = payload.data.map((item) => item.id).filter(Boolean) as string[];
+      if (!loaded.includes(modelId)) {
+        return {
+          reachable: false,
+          reason: `Model '${modelId}' is not loaded on ${provider} (loaded: ${loaded.join(', ')})`,
+        };
+      }
+    }
+    return { reachable: true };
+  } catch (error) {
+    return {
+      reachable: false,
+      reason: `${provider} endpoint unreachable: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
 export interface CopilotTmuxAdapter {
   listCandidates(session: string): Promise<string[]>;
   kill(session: string): Promise<void>;

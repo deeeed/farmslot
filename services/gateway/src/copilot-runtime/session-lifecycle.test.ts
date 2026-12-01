@@ -469,3 +469,129 @@ test('an action still fails when every checkout snapshot is superseded', async (
   assert.equal(native.launches, 0);
   await rm(home, { recursive: true, force: true });
 });
+
+test('opting into autostart defaults safetyTier to dangerous, supports sandboxed override, and auto-starts on restart', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-autostart-tier-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const native = new FakeCopilotNative();
+  const first = testController({
+    home,
+    checkout: process.cwd(),
+    native,
+    probeProvider: async () => ({ reachable: true }),
+  }).controller;
+  const configured = await first.configure({
+    runner: 'pi',
+    model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+    effort: 'medium',
+    autostart: true,
+  });
+  assert.equal(configured.session.autostart, true);
+  assert.equal(configured.session.safetyTier, 'dangerous');
+  await first.dispose();
+
+  const restarted = testController({
+    home,
+    checkout: process.cwd(),
+    native,
+    probeProvider: async () => ({ reachable: true }),
+  }).controller;
+  await restarted.initialize();
+  for (let i = 0; i < 20 && (await restarted.status()).session.status !== 'running'; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const live = await restarted.status();
+  assert.equal(live.session.status, 'running');
+  assert.equal(live.session.safetyTier, 'dangerous');
+  assert.equal(live.session.runner, 'pi');
+  assert.equal(live.session.model, 'localsparks/DeepSeek-V4.1-Flash-1017-s1234');
+  assert.equal(native.launches, 1);
+  await restarted.stop({ reason: 'test-done' });
+
+  const downgraded = await restarted.configure({ safetyTier: 'sandboxed' });
+  assert.equal(downgraded.session.safetyTier, 'sandboxed');
+});
+
+test('autostart with unavailablePolicy=skip stays cleanly stopped when Sparks is offline', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-autostart-skip-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const native = new FakeCopilotNative();
+  const first = testController({
+    home,
+    checkout: process.cwd(),
+    native,
+    probeProvider: async () => ({ reachable: false, reason: 'Sparks switched to studio' }),
+  }).controller;
+  await first.configure({
+    runner: 'pi',
+    model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+    autostart: true,
+    unavailablePolicy: 'skip',
+  });
+  await first.dispose();
+
+  const restarted = testController({
+    home,
+    checkout: process.cwd(),
+    native,
+    probeProvider: async () => ({ reachable: false, reason: 'Sparks switched to studio' }),
+  }).controller;
+  await restarted.initialize();
+  await new Promise((r) => setTimeout(r, 30));
+  const after = await restarted.status();
+  assert.equal(after.session.status, 'stopped');
+  assert.match(
+    after.session.terminalReason ?? '',
+    /provider-unavailable: Sparks switched to studio/,
+  );
+  assert.equal(after.session.providerStatus?.reachable, false);
+  assert.equal(native.launches, 0);
+});
+
+test('autostart with unavailablePolicy=fallback starts the first reachable fallback and keeps primary configured', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-autostart-fallback-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const native = new FakeCopilotNative();
+  const probe = async ({ runner, model }: { runner: string; model: string }) =>
+    runner === 'pi' && model.startsWith('localsparks/')
+      ? { reachable: false, reason: 'Sparks offline' }
+      : { reachable: true };
+
+  const first = testController({
+    home,
+    checkout: process.cwd(),
+    native,
+    probeProvider: probe,
+  }).controller;
+  await first.configure({
+    runner: 'pi',
+    model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+    effort: 'medium',
+    autostart: true,
+    unavailablePolicy: 'fallback',
+    fallbacks: [{ runner: 'codex', model: 'gpt-6-astra', effort: 'low' }],
+  });
+  await first.dispose();
+
+  const restarted = testController({
+    home,
+    checkout: process.cwd(),
+    native,
+    probeProvider: probe,
+  }).controller;
+  await restarted.initialize();
+  for (let i = 0; i < 20 && (await restarted.status()).session.status !== 'running'; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const live = await restarted.status();
+  assert.equal(live.session.status, 'running');
+  assert.equal(live.session.runner, 'pi', 'primary runner remains configured');
+  assert.equal(live.session.model, 'localsparks/DeepSeek-V4.1-Flash-1017-s1234');
+  assert.equal(live.session.activeFallback?.runner, 'codex');
+  assert.equal(live.session.activeFallback?.model, 'gpt-6-astra');
+  assert.equal(native.launches, 1);
+  const launchedSession = [...native.sessions.values()][0];
+  assert.equal(launchedSession?.runner, 'codex');
+  assert.equal(launchedSession?.model, 'gpt-6-astra');
+  await restarted.stop({ reason: 'fallback-test-done' });
+});

@@ -558,6 +558,8 @@ const SHARED_STATE_READ_ONLY = {
   'src/runtime/session-usage-script.test.ts': 'declares its own temp poolDir under a mkdtemp root',
   'src/methods/run/blocked-worker-resume.test.ts':
     'writes only the isolated per-file fleet status supplied by the test runner',
+  'src/copilot-runtime/bootstrap-brief.test.ts':
+    'exercises pure in-memory buildCopilotBootstrapBrief only; never reads or writes shared status or pool',
   'src/core/cleanup-scope.test.ts': 'sets a private mkdtemp status path before state imports',
   'src/fleet/stale-publication.test.ts':
     'writes only the private status path supplied per file by the runner',

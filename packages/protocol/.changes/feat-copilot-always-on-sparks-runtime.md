@@ -1,0 +1,1 @@
+- feat: add `safetyTier`, `unavailablePolicy` (`skip` | `fallback`), `fallbacks`, `activeFallback`, and `providerStatus` to Co-Pilot runtime contracts

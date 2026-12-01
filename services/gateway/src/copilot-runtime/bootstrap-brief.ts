@@ -8,18 +8,45 @@ import {
   type NativeSessionTargetParams,
   type OperatorSnapshotResult,
   type Run,
+  type SlotHealth,
 } from '@farmslot/protocol';
+import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { listItems } from '../backlog/dispatch-queue.js';
 import { loadMemory } from '../chat/chat-memory.js';
 import { readObserverEvidence } from '../chat/copilot-observer.js';
 import { readLastScreenEvidence } from '../chat/screen-evidence.js';
 import { getActiveResources } from '../fleet/resource-manager.js';
-import { getCachedFleet } from '../fleet/state.js';
+import { getCachedFleet, loadProjectConfigs, observedProjectPackRoot } from '../fleet/state.js';
 import { operatorSnapshot } from '../methods/operator.js';
 import { getAllRuns } from '../runs/store.js';
 
 import { redactCopilotValue } from './session-store.js';
+
+export interface CopilotProjectTopology {
+  name: string;
+  repoUrl: string;
+  defaultBranch: string;
+  ciRepo?: string;
+  packRoot?: string;
+  configPath?: string;
+  worktreeBase?: string;
+  runtimeDir: string;
+  artifactDir: string;
+  slots: Array<{ slot: string; machine: string; branch: string; health: SlotHealth | string }>;
+  healthChecks: string[];
+  defaults: Record<string, { runner: string; model: string; effort?: string }>;
+}
+
+export interface CopilotMonitoringPaths {
+  home: string;
+  logsDir: string;
+  extraLogDirs: string[];
+  runArchiveDir: string;
+  copilotRuntimeDir: string;
+  projectsDir: string;
+  poolDir: string;
+}
 
 export interface CopilotBootstrapInput {
   generatedAt: string;
@@ -39,6 +66,8 @@ export interface CopilotBootstrapInput {
   backlog: unknown;
   roadmap: string;
   cadence: Record<string, unknown>;
+  projectsTopology?: readonly CopilotProjectTopology[];
+  monitoringPaths?: CopilotMonitoringPaths;
 }
 
 function section(title: string, value: unknown): string {
@@ -106,6 +135,19 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
       authorityDependency: 'ADR-051 and its containment follow-up.',
     }),
     section('Checkout state', input.checkout),
+    section('Orchestrator diagnostic playbook', {
+      role: 'Always-on Farmslot orchestrator monitoring projects, runs, slots, logs, and farm configuration.',
+      workflow: [
+        'Use the Farm and project monitoring map below to locate each project repo, slot worktrees, pack source root, and project.json config path before guessing paths.',
+        'When diagnosing failing runs, stalled workers, or unhealthy slots, correlate run status with worker task directories, gateway/node logs under Monitoring paths, and health checks.',
+        'When diagnosing misconfigured projects, packs, or readiness failures, inspect the project configPath (project.json), pool files under poolDir, and gateway.doctor output, citing exact file paths and keys.',
+        'Keep status reports concise and actionable across both desktop (Command Center) and mobile (Companion).',
+      ],
+    }),
+    ...(input.monitoringPaths ? [section('Monitoring and log paths', input.monitoringPaths)] : []),
+    ...(input.projectsTopology
+      ? [section('Farm and project monitoring map', input.projectsTopology)]
+      : []),
     section(
       'Current Command Center screen evidence',
       input.screenEvidence ?? 'No screen evidence.',
@@ -137,17 +179,52 @@ export async function buildLiveCopilotBootstrapBrief(input: {
   workload: CopilotWorkloadSnapshot;
   transcriptId?: string;
 }): Promise<string> {
-  const [operator, savedMemory, roadmap] = await Promise.all([
+  const [operator, savedMemory, roadmap, projects] = await Promise.all([
     operatorSnapshot(),
     loadMemory(),
-    readFile(path.join(input.checkout.path, 'docs/ROADMAP-next.md'), 'utf8'),
+    readFile(path.join(input.checkout.path, 'docs/ROADMAP-next.md'), 'utf8').catch(() => ''),
+    loadProjectConfigs().catch(() => []),
   ]);
   const fleet = getCachedFleet();
+  const farmPaths = currentFarmPaths('gateway');
   const devServers = (fleet?.slots ?? []).flatMap((slot) =>
     [...(getActiveResources(slot.slot)?.entries() ?? [])]
       .filter(([resourceId]) => /dev-server|vite|metro/i.test(resourceId))
       .map(([resourceId, pointer]) => ({ slotId: slot.slot, resourceId, ...pointer })),
   );
+  const projectsTopology: CopilotProjectTopology[] = projects.map((project) => {
+    const packRoot = observedProjectPackRoot(project.name);
+    const slots = (fleet?.slots ?? [])
+      .filter((slot) => slot.project === project.name)
+      .map((slot) => ({
+        slot: slot.slot,
+        machine: slot.machine,
+        branch: slot.branch,
+        health: slot.health,
+      }));
+    return {
+      name: project.name,
+      repoUrl: project.repoUrl,
+      defaultBranch: project.defaultBranch,
+      ...(project.ci?.repo ? { ciRepo: project.ci.repo } : {}),
+      ...(packRoot ? { packRoot, configPath: path.join(packRoot, 'project.json') } : {}),
+      ...(project.worktreeBase ? { worktreeBase: project.worktreeBase } : {}),
+      runtimeDir: project.paths.runtimeDir,
+      artifactDir: project.paths.artifactDir,
+      slots,
+      healthChecks: Object.keys(project.health ?? {}),
+      defaults: project.defaults,
+    };
+  });
+  const monitoringPaths: CopilotMonitoringPaths = {
+    home: farmPaths.home,
+    logsDir: farmPaths.state.logs,
+    extraLogDirs: farmPaths.state.extraLogDirs,
+    runArchiveDir: farmPaths.data.runArchive,
+    copilotRuntimeDir: farmPaths.state.copilotRuntime,
+    projectsDir: farmPaths.projects,
+    poolDir: farmPaths.pool,
+  };
   return buildCopilotBootstrapBrief({
     generatedAt: new Date().toISOString(),
     runtime: input.runtime,
@@ -166,5 +243,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
       operatorRefresh: 'client controlled',
       activeDevServers: devServers,
     },
+    projectsTopology,
+    monitoringPaths,
   });
 }

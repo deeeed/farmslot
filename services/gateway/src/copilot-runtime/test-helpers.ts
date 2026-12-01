@@ -203,6 +203,7 @@ export function testController(input: {
   buildBootstrap?: CopilotRuntimeControllerOptions['buildBootstrap'];
   observeCheckout?: CopilotRuntimeControllerOptions['observeCheckout'];
   inspectCheckout?: CopilotRuntimeControllerOptions['inspectCheckout'];
+  probeProvider?: CopilotRuntimeControllerOptions['probeProvider'];
 }) {
   const tmux = input.tmux ?? new FakeCopilotTmux();
   const native = input.native ?? new FakeCopilotNative();
@@ -219,6 +220,7 @@ export function testController(input: {
     inspectCheckout: input.inspectCheckout ?? (async () => ({ ...checkoutIdentity })),
     observeCheckout: input.observeCheckout ?? (async () => async () => undefined),
     buildBootstrap: input.buildBootstrap ?? (async () => '# deterministic test bootstrap'),
+    probeProvider: input.probeProvider,
     workload: testWorkload,
   });
   return { controller, tmux, native, checkoutIdentity };

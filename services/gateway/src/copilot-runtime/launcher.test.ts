@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { getRunnerDefinition } from '../runners/registry.js';
 
-import { resolveCopilotRunner, resolveOperatorCheckout } from './launcher.js';
+import {
+  COPILOT_PRESETS,
+  probeCopilotProvider,
+  resolveCopilotRunner,
+  resolveOperatorCheckout,
+} from './launcher.js';
 
 test('all installed copilot runners select the shared native capability', () => {
   for (const runner of ['claude', 'codex', 'cursor', 'grok', 'pi', 'opencode']) {
@@ -26,4 +34,49 @@ test('copilot selects low effort without mutating ordinary runner defaults', () 
   const ordinary = getRunnerDefinition('codex');
   assert.equal(resolveCopilotRunner({ runner: 'codex', model: 'gpt-6-astra' }).effort, 'low');
   assert.equal(getRunnerDefinition('codex'), ordinary);
+});
+test('local-sparks-deepseek preset resolves cleanly via pi runner', () => {
+  const resolved = resolveCopilotRunner(COPILOT_PRESETS['local-sparks-deepseek']);
+  assert.equal(resolved.runner, 'pi');
+  assert.equal(resolved.model, 'localsparks/DeepSeek-V4.1-Flash-1017-s1234');
+  assert.equal(resolved.effort, 'medium');
+});
+test('probeCopilotProvider checks localsparks /models and reports loaded vs missing models', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'copilot-probe-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const modelsPath = path.join(dir, 'models.json');
+  await writeFile(
+    modelsPath,
+    JSON.stringify({
+      providers: {
+        localsparks: { baseUrl: 'http://192.168.128.67:8890/v1', apiKey: 'test-key' },
+      },
+    }),
+  );
+
+  const ok = await probeCopilotProvider(
+    { runner: 'pi', model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234' },
+    {
+      piModelsPath: modelsPath,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ data: [{ id: 'DeepSeek-V4.1-Flash-1017-s1234' }] }), {
+          status: 200,
+        }),
+    },
+  );
+  assert.equal(ok.reachable, true);
+
+  const missing = await probeCopilotProvider(
+    { runner: 'pi', model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234' },
+    {
+      piModelsPath: modelsPath,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ data: [{ id: 'Studio-Image-Model' }] }), { status: 200 }),
+    },
+  );
+  assert.equal(missing.reachable, false);
+  assert.match(missing.reason ?? '', /not loaded on localsparks/i);
+
+  const hosted = await probeCopilotProvider({ runner: 'codex', model: 'gpt-6-astra' });
+  assert.equal(hosted.reachable, true);
 });
