@@ -170,6 +170,22 @@ test('legacy remote fallback keeps helper and template selection distinct withou
   assert.equal(paths.code.templateNode, '~/farmslot-node-dev');
   assert.equal(paths.pool, '~/farmslot-node/pool');
   assert.equal(legacyRemoteFarmPaths({}, '/old/node').state.runs, '/old/node/.runs');
+  assert.equal(
+    legacyRemoteFarmPaths({ FARMSLOT_STATE_DIR: '~/.farmslot-dev' }).code.node,
+    '~/farmslot-node-dev',
+  );
+  assert.equal(
+    legacyRemoteFarmPaths({ FARMSLOT_STATE_DIR: '~/.farmslot-dev' }).home,
+    '~/.farmslot',
+  );
+  assert.equal(
+    legacyRemoteFarmPaths({ FARMSLOT_HOME: '/Users/operator/.farmslot-dev' }).code.node,
+    '~/farmslot-node-dev',
+  );
+  assert.equal(
+    legacyRemoteFarmPaths({ FARMSLOT_NODE_DIR: '/custom/farmslot-node-dev' }).code.node,
+    '/custom/farmslot-node-dev',
+  );
 });
 
 test('node report validation checks nested paths and rejects malformed optional reports', (t) => {

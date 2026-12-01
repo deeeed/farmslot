@@ -10,17 +10,50 @@ export function farmPathsForSlot(vars: Pick<SlotVars, 'machine' | 'machineEnv'>)
 }
 export { currentFarmPaths };
 
+function remoteFallbackEnv(
+  machineEnv: SlotVars['machineEnv'],
+  gatewayEnv: Readonly<Record<string, string | undefined>> = process.env,
+): Record<string, string> {
+  const merged: Record<string, string> = { ...machineEnv };
+  if (!merged.FARMSLOT_NODE_DIR && gatewayEnv.FARMSLOT_NODE_DIR) {
+    merged.FARMSLOT_NODE_DIR = gatewayEnv.FARMSLOT_NODE_DIR;
+  }
+  if (!merged.FARMSLOT_HOME && !merged.FARMSLOT_STATE_DIR) {
+    if (gatewayEnv.FARMSLOT_HOME) merged.FARMSLOT_HOME = gatewayEnv.FARMSLOT_HOME;
+    if (gatewayEnv.FARMSLOT_STATE_DIR) merged.FARMSLOT_STATE_DIR = gatewayEnv.FARMSLOT_STATE_DIR;
+  }
+  return merged;
+}
+
+function remoteNodeRootForSlot(vars: Pick<SlotVars, 'machine' | 'machineEnv'>): string {
+  const report = reportedFarmPaths(vars.machine);
+  if (report?.layout === 2) return report.code.node;
+  if (report?.code.checkout) return report.code.checkout;
+  return legacyRemoteFarmPaths(remoteFallbackEnv(vars.machineEnv)).code.node;
+}
+
 /** Hooks may use the configured workspace while framework helpers use the node install. */
-export function farmCommandRootsForSlot(vars: Pick<SlotVars, 'machine' | 'machineEnv'>): string[] {
+export function farmCommandRootsForSlot(
+  vars: Pick<SlotVars, 'machine' | 'machineEnv'>,
+  extraRoots: readonly string[] = [],
+): string[] {
   const { code } = farmPathsForSlot(vars);
-  return [...new Set([code.node, code.templateNode])];
+  const report = reportedFarmPaths(vars.machine);
+  const base =
+    report?.layout === 2
+      ? [code.node, code.templateNode]
+      : [remoteNodeRootForSlot(vars), code.node, code.templateNode];
+  return [...new Set([...base, ...extraRoots.filter(Boolean)])];
 }
 
 export function commandIncludesFarmPath(
   command: string,
   vars: Pick<SlotVars, 'machine' | 'machineEnv'>,
+  extraRoots: readonly string[] = [],
 ): boolean {
-  return farmCommandRootsForSlot(vars).some((root) => commandIncludesRemotePath(command, root));
+  return farmCommandRootsForSlot(vars, extraRoots).some((root) =>
+    commandIncludesRemotePath(command, root),
+  );
 }
 
 /** Legacy local helpers live in the checkout, even after a node registers. */
@@ -29,8 +62,6 @@ export function farmslotDirForSlot(
 ): string {
   const report = reportedFarmPaths(vars.machine);
   if (report?.layout === 2) return report.code.node;
-  const local = isLocal(vars.host, vars.machine);
-  return local
-    ? currentFarmPaths('gateway').code.checkout
-    : legacyRemoteFarmPaths(vars.machineEnv).code.node;
+  if (isLocal(vars.host, vars.machine)) return currentFarmPaths('gateway').code.checkout;
+  return remoteNodeRootForSlot(vars);
 }

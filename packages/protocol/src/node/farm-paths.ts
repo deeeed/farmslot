@@ -600,6 +600,11 @@ export function currentFarmPaths(
   return paths;
 }
 
+function isLegacyDevHome(value: string | undefined): boolean {
+  const trimmed = value?.trim().replace(/\/+$/u, '');
+  return Boolean(trimmed && path.posix.basename(trimmed) === '.farmslot-dev');
+}
+
 /** Older nodes have no report. Keep their shell-expanded legacy paths in one place.
  * Template expansion historically honors WORKSPACE; helper execution does not.
  */
@@ -614,7 +619,13 @@ export function legacyRemoteFarmPaths(
   code: FarmCodePaths;
   state: { runs: string; tmp: string };
 } {
-  const node = discoveredCheckout ?? path.posix.join(env.HOME?.trim() || '~', 'farmslot-node');
+  const defaultNodeDir =
+    isLegacyDevHome(env.FARMSLOT_HOME) || isLegacyDevHome(env.FARMSLOT_STATE_DIR)
+      ? 'farmslot-node-dev'
+      : 'farmslot-node';
+  const node =
+    discoveredCheckout ??
+    (env.FARMSLOT_NODE_DIR?.trim() || path.posix.join(env.HOME?.trim() || '~', defaultNodeDir));
   return {
     home: env.FARMSLOT_HOME?.trim() || '~/.farmslot',
     pool: env.FARMSLOT_POOL_DIR || path.posix.join(node, 'pool'),

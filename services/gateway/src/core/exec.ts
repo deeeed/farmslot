@@ -396,6 +396,8 @@ export interface ExecOnSlotOptions extends ExecOptions {
   onDispatch?: (node: ConnectedNode | undefined) => void;
   /** Read-only probes may deliver a bundle without selecting it for the slot. */
   selectNodeSupport?: boolean;
+  /** Additional discovered node roots eligible for support-bundle remapping. */
+  extraFarmRoots?: readonly string[];
   /** Optional caller-supplied durable node-link command identity for write fencing. */
   commandId?: string;
 }
@@ -454,12 +456,13 @@ export async function execOnSlot(
   // bundle matching this gateway's config, never from the node's last deploy
   // (ledger F15). Loaded lazily: node-support itself executes through here.
   const timeout = opts.timeout;
-  if (commandIncludesFarmPath(cmd, slotVars)) {
+  if (commandIncludesFarmPath(cmd, slotVars, opts.extraFarmRoots)) {
     const { NodeSupportPendingError, resolveRemoteFarmCommand } = await loadRemoteCommand();
     try {
       cmd = await resolveRemoteFarmCommand(slotVars, cmd, {
         budgetMs: timeout,
         selectSlot: opts.selectNodeSupport,
+        extraRoots: opts.extraFarmRoots,
       });
     } catch (error) {
       // A bounded probe must not wait out a first bundle delivery: it times

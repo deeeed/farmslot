@@ -5,7 +5,9 @@ import { bootstrapFarmslotHome, repoRoot } from './onboarding/workspace.js';
 import { LAZY_COMMANDS } from './entry-lazy-commands.js';
 import { errorEnvelope } from './envelope.js';
 import { DEFAULT_GATEWAY_URL } from './gateway-profiles.js';
-import { OutputContext } from './output.js';
+import { installStdoutEpipeHandler, OutputContext } from './output.js';
+
+installStdoutEpipeHandler();
 
 // Load per-checkout .env.ports / .env (FARMSLOT_HOME, GW_URL, ports) before anything reads
 // them; the shell environment always wins. Then recover a custom home from persisted state.
@@ -55,57 +57,61 @@ else (await import('./entry-commands.js')).registerCommands(program);
 try {
   await program.parseAsync();
 } catch (err) {
-  const commanderError = err as { code?: string; exitCode?: number };
-  const isCommander =
-    typeof commanderError?.code === 'string' && commanderError.code.startsWith('commander.');
-  const benign = ['commander.helpDisplayed', 'commander.help', 'commander.version'];
-  const args = process.argv.slice(2);
-  const optionEnd = args.indexOf('--');
-  const recipeStream =
-    cliCommandFromArgv() === 'recipe.run' &&
-    args.slice(0, optionEnd === -1 ? undefined : optionEnd).includes('--json-stream');
-  if (recipeStream && !benign.includes(commanderError?.code ?? '')) {
-    const shared = await import('@farmslot/recipe-cli/harness');
-    process.exitCode = shared.failStream(
-      new shared.JsonStreamWriter('run', true),
-      err,
-      isCommander ? 'USAGE_ERROR' : 'RUN_FAILED',
-    );
-  } else if (!isCommander) {
-    // Non-commander failure that escaped an action (e.g. gateway profile
-    // resolution in a command not yet envelope-wired): one envelope or one
-    // teach-the-escape line, never a raw stack trace.
-    if (process.argv.includes('--json') || !(process.stdout.isTTY ?? false)) {
-      new OutputContext(true).writeJson(errorEnvelope(cliCommandFromArgv(), err));
-    } else {
-      new OutputContext(false).failure(err);
-    }
-    process.exitCode = 1;
+  if ((err as NodeJS.ErrnoException | undefined)?.code === 'EPIPE') {
+    process.exitCode ??= 0;
   } else {
-    if (benign.includes(commanderError.code ?? '')) {
-      process.exitCode = commanderError.exitCode ?? 0;
-    } else {
-      // Commander already printed usage on stderr; machine consumers still need
-      // exactly one envelope on stdout — except the `internal` plumbing verbs,
-      // whose stdout is a raw data channel (scripts capture it): their usage
-      // errors stay on stderr with a bare non-zero exit.
-      const isInternalPlumbing = cliCommandFromArgv().startsWith('internal');
-      if (
-        !isInternalPlumbing &&
-        (process.argv.includes('--json') || !(process.stdout.isTTY ?? false))
-      ) {
-        const command = cliCommandFromArgv();
-        new OutputContext(true).writeJson(
-          errorEnvelope(
-            command,
-            Object.assign(err instanceof Error ? err : new Error(String(err)), {
-              code: 'USAGE_ERROR',
-              userAction: `Run \`farmslot ${command.replace(/\./g, ' ')} --help\` for usage.`,
-            }),
-          ),
-        );
+    const commanderError = err as { code?: string; exitCode?: number };
+    const isCommander =
+      typeof commanderError?.code === 'string' && commanderError.code.startsWith('commander.');
+    const benign = ['commander.helpDisplayed', 'commander.help', 'commander.version'];
+    const args = process.argv.slice(2);
+    const optionEnd = args.indexOf('--');
+    const recipeStream =
+      cliCommandFromArgv() === 'recipe.run' &&
+      args.slice(0, optionEnd === -1 ? undefined : optionEnd).includes('--json-stream');
+    if (recipeStream && !benign.includes(commanderError?.code ?? '')) {
+      const shared = await import('@farmslot/recipe-cli/harness');
+      process.exitCode = shared.failStream(
+        new shared.JsonStreamWriter('run', true),
+        err,
+        isCommander ? 'USAGE_ERROR' : 'RUN_FAILED',
+      );
+    } else if (!isCommander) {
+      // Non-commander failure that escaped an action (e.g. gateway profile
+      // resolution in a command not yet envelope-wired): one envelope or one
+      // teach-the-escape line, never a raw stack trace.
+      if (process.argv.includes('--json') || !(process.stdout.isTTY ?? false)) {
+        new OutputContext(true).writeJson(errorEnvelope(cliCommandFromArgv(), err));
+      } else {
+        new OutputContext(false).failure(err);
       }
-      process.exitCode = commanderError.exitCode || 1;
+      process.exitCode = 1;
+    } else {
+      if (benign.includes(commanderError.code ?? '')) {
+        process.exitCode = commanderError.exitCode ?? 0;
+      } else {
+        // Commander already printed usage on stderr; machine consumers still need
+        // exactly one envelope on stdout — except the `internal` plumbing verbs,
+        // whose stdout is a raw data channel (scripts capture it): their usage
+        // errors stay on stderr with a bare non-zero exit.
+        const isInternalPlumbing = cliCommandFromArgv().startsWith('internal');
+        if (
+          !isInternalPlumbing &&
+          (process.argv.includes('--json') || !(process.stdout.isTTY ?? false))
+        ) {
+          const command = cliCommandFromArgv();
+          new OutputContext(true).writeJson(
+            errorEnvelope(
+              command,
+              Object.assign(err instanceof Error ? err : new Error(String(err)), {
+                code: 'USAGE_ERROR',
+                userAction: `Run \`farmslot ${command.replace(/\./g, ' ')} --help\` for usage.`,
+              }),
+            ),
+          );
+        }
+        process.exitCode = commanderError.exitCode || 1;
+      }
     }
   }
 }

@@ -18,6 +18,11 @@ import { currentProjectSources, poolDirectory } from '@farmslot/slot-config';
 
 import { isLocal, type ProjectVars, type RawProjectJson, type SlotVars } from '../core/index.js';
 import { lazyImport } from '../core/lazy-import.js';
+import {
+  isHomeEnvRef,
+  isInsideSingleQuotes,
+  remotePathMatchVariants,
+} from '../core/remote-paths.js';
 import { farmCommandRootsForSlot, farmPathsForSlot } from '../fleet/farm-paths.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 
@@ -43,7 +48,7 @@ const loadCore = lazyImport(() => import('../core/index.js'));
  * that builds those paths itself (mobile preflight takes it as an argument).
  */
 function remoteFarmRef(root: string, global = false): RegExp {
-  const escaped = [...new Set([root, root.replaceAll("'", "'\\''")])]
+  const escaped = remotePathMatchVariants(root)
     .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     .join('|');
   return new RegExp(
@@ -223,7 +228,13 @@ export function hasRemoteFarmRef(
   command: string,
   root = legacyRemoteFarmPaths().code.node,
 ): boolean {
-  return remoteFarmRef(root).test(command);
+  const pattern = remoteFarmRef(root, true);
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(command)) !== null) {
+    if (isHomeEnvRef(match[0]) && isInsideSingleQuotes(command, match.index)) continue;
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -253,11 +264,22 @@ export function remapRemoteFarmRefs(
   paths: string[],
   root = legacyRemoteFarmPaths().code.node,
 ): string {
+  const escapeDoubleQuoted = (value: string) => value.replace(/["\\$`]/g, '\\$&');
   return command.replace(
     remoteFarmRef(root, true),
     (whole, relative: string | undefined, offset: number) => {
+      if (isHomeEnvRef(whole) && isInsideSingleQuotes(command, offset)) return whole;
+      const quote = command[offset - 1];
       const selected =
-        command[offset - 1] === "'" ? supportDir.replaceAll("'", "'\\''") : supportDir;
+        quote === "'"
+          ? supportDir.replaceAll("'", "'\\''")
+          : quote === '"'
+            ? supportDir === '~'
+              ? '${HOME}'
+              : supportDir.startsWith('~/')
+                ? `\${HOME}${escapeDoubleQuoted(supportDir.slice(1))}`
+                : escapeDoubleQuoted(supportDir)
+            : supportDir;
       if (relative === undefined) return paths.includes('scripts') ? selected : whole;
       return paths.some((covered) => relative === covered || relative.startsWith(`${covered}/`))
         ? `${selected}/${relative}`
@@ -653,9 +675,11 @@ export async function resolveRemoteFarmCommand(
     signal?: AbortSignal;
     /** Resolve a support directory itself, independently of hook script coverage. */
     supportRoot?: boolean;
+    /** Additional discovered node roots eligible for bundle remapping. */
+    extraRoots?: readonly string[];
   } = {},
 ): Promise<string> {
-  const roots = farmCommandRootsForSlot(vars);
+  const roots = farmCommandRootsForSlot(vars, options.extraRoots);
   const sources = currentProjectSources();
   if (sources) {
     // Project hooks already resolve to exact read-only source roots. Framework scripts

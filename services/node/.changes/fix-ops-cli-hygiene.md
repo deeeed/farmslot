@@ -1,0 +1,1 @@
+- Preserve `$HOME/.local/bin`, `$HOME/.npm-global/bin`, and inherited service `PATH` entries (deduplicated) in `resolveLoginEnvironment` when a login profile resets `PATH`, matching the updated `deploy-node.sh` service `PATH`.
