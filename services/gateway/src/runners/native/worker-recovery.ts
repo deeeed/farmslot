@@ -25,7 +25,12 @@ import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import { selectAgentContext, upsertAgentContext } from '../../agents/contexts.js';
 import { resolveNativeContext } from '../../agents/native-context.js';
-import { isLocal, loadProjectVars, loadSlotVars, readSlotRow } from '../../core/index.js';
+import {
+  executionNodeMatchesSlot,
+  loadProjectVars,
+  loadSlotVars,
+  readSlotRow,
+} from '../../core/index.js';
 import { acquireNativeWorkerRecovery } from '../../core/native-worker-exclusion.js';
 import { slotRealpath } from '../../core/slot-io.js';
 import { shellQuote } from '../../core/tmux.js';
@@ -420,7 +425,7 @@ async function resumeNativeWorkerExclusive(
   const intent = binding.recovery!;
   const rawVars = await loadSlotVars(slotId);
   const vars = { ...rawVars, remoteRepo: await slotRealpath(rawVars, rawVars.remoteRepo) };
-  if ((isLocal(vars.host, vars.machine) ? 'local' : vars.machine) !== binding.executionNodeId)
+  if (!executionNodeMatchesSlot(vars, binding.executionNodeId))
     throw new Error('Native recovery execution node changed');
   const projectVars = await loadProjectVars(run.project);
   const prepared =

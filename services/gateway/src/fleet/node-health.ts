@@ -482,27 +482,18 @@ function computeCapacity(machine: string): {
   const fleet = getCachedFleet();
   const machineSlots = fleet?.slots.filter((s) => s.machine === machine) ?? [];
   const activeSlots = machineSlots.filter((s) => s.lifecycle === 'busy').length;
+  const localMachineId = localCollectionMachine ?? os.hostname().replace(/\.local$/, '');
   return {
     maxSlots: machineSlots.length,
     activeSlots,
-    cpuCores:
-      machine
-        .trim()
-        .toLowerCase()
-        .replace(/\.local$/, '') ===
-      os
-        .hostname()
-        .trim()
-        .toLowerCase()
-        .replace(/\.local$/, '')
-        ? os.cpus().length
-        : 0,
+    cpuCores: machine === localMachineId ? os.cpus().length : 0,
   };
 }
 
 // ─── Start local collection on gateway host ───
 
 let onLocalUpdate: ((machine: string) => void) | null = null;
+let localCollectionMachine: string | null = null;
 
 export function startLocalCollection(
   localMachine: string,
@@ -510,6 +501,7 @@ export function startLocalCollection(
   onUpdate?: (machine: string) => void,
 ): void {
   if (localCollectionTimer) return;
+  localCollectionMachine = localMachine;
   onLocalUpdate = onUpdate ?? null;
   // Take initial CPU snapshot
   getLocalCpuPercent();
@@ -546,6 +538,7 @@ export function stopLocalCollection(): void {
     clearInterval(localCollectionTimer);
     localCollectionTimer = null;
   }
+  localCollectionMachine = null;
 }
 
 // ─── Query ───

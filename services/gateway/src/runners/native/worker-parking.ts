@@ -17,7 +17,12 @@ import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import { selectAgentContext } from '../../agents/contexts.js';
 import { execOnSlot } from '../../core/exec.js';
-import { isLocal, loadProjectVars, loadSlotVars, readSlotRow } from '../../core/index.js';
+import {
+  executionNodeMatchesSlot,
+  loadProjectVars,
+  loadSlotVars,
+  readSlotRow,
+} from '../../core/index.js';
 import { slotRealpath } from '../../core/slot-io.js';
 import { shellQuote } from '../../core/tmux.js';
 import { getRun, persistRunNow, updateRun } from '../../runs/store.js';
@@ -160,7 +165,7 @@ export async function rehomeNativeParkHandle(
   });
   const rawVars = await loadSlotVars(slotId);
   const vars = { ...rawVars, remoteRepo: await slotRealpath(rawVars, rawVars.remoteRepo) };
-  if ((isLocal(vars.host, vars.machine) ? 'local' : vars.machine) !== handle.executionNodeId)
+  if (!executionNodeMatchesSlot(vars, handle.executionNodeId))
     throw new Error('Native parking cannot relocate across execution nodes');
   if (
     [handle.cwd, vars.remoteRepo].some(
@@ -233,7 +238,7 @@ export async function inspectNativeParkHandle(
   currentOwner(run.id, handle);
   const vars = await loadSlotVars(handle.slotId);
   if (
-    (isLocal(vars.host, vars.machine) ? 'local' : vars.machine) !== handle.executionNodeId ||
+    !executionNodeMatchesSlot(vars, handle.executionNodeId) ||
     (await slotRealpath(vars, vars.remoteRepo)) !== handle.cwd
   )
     throw new Error(

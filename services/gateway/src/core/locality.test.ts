@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import os from 'node:os';
 import test from 'node:test';
 
-import { isLocalForHostname } from './locality.js';
+import { getMachineHealth, updateMachineMetrics } from '../fleet/node-health.js';
+
+import { executionNodeMatchesSlotForHostname, isLocalForHostname } from './locality.js';
 
 test('isLocalForHostname recognizes macOS .local OS hostnames matching short machine and .local host', () => {
   assert.equal(isLocalForHostname('macpro.local', 'macpro', 'macpro.local'), true);
@@ -12,11 +15,47 @@ test('isLocalForHostname recognizes macOS .local OS hostnames matching short mac
   assert.equal(isLocalForHostname('macwork.local', 'macwork', 'macpro.local'), false);
 });
 
-test('isLocalForHostname recognizes short OS hostnames and loopback addresses', () => {
-  assert.equal(isLocalForHostname('macpro.local', 'macpro', 'macpro'), true);
-  assert.equal(isLocalForHostname('macpro', 'macpro', 'macpro'), true);
+test('isLocalForHostname does not treat a bare SSH host alias as local when machine differs', () => {
+  assert.equal(isLocalForHostname('builder', 'worker', 'builder.local'), false);
+  assert.equal(isLocalForHostname('builder', 'worker', 'builder'), false);
+  assert.equal(isLocalForHostname('builder.local', 'builder', 'builder'), true);
   assert.equal(isLocalForHostname('localhost', 'anything', 'macpro.local'), true);
   assert.equal(isLocalForHostname('127.0.0.1', 'anything', 'macpro.local'), true);
   assert.equal(isLocalForHostname('203.0.113.77', 'remote-node', 'macpro.local'), false);
   assert.equal(isLocalForHostname('', '', ''), false);
+});
+
+test('executionNodeMatchesSlotForHostname preserves pre-upgrade local bindings recorded under vars.machine', () => {
+  const localSlot = { host: 'macpro.local', machine: 'macpro' };
+  assert.equal(executionNodeMatchesSlotForHostname(localSlot, 'local', 'macpro.local'), true);
+  assert.equal(executionNodeMatchesSlotForHostname(localSlot, 'macpro', 'macpro.local'), true);
+  assert.equal(executionNodeMatchesSlotForHostname(localSlot, 'mini', 'macpro.local'), false);
+
+  const remoteSlot = { host: 'mini.local', machine: 'mini' };
+  assert.equal(executionNodeMatchesSlotForHostname(remoteSlot, 'mini', 'macpro.local'), true);
+  assert.equal(executionNodeMatchesSlotForHostname(remoteSlot, 'local', 'macpro.local'), false);
+  assert.equal(executionNodeMatchesSlotForHostname(remoteSlot, 'macpro', 'macpro.local'), false);
+});
+
+test('updateMachineMetrics assigns gateway cpuCores only to the exact local machine ID', () => {
+  const localId = os.hostname().replace(/\.local$/, '');
+  const suffixedRemoteId = `${localId}.local`;
+  const sample = {
+    cpuPercent: 12,
+    memoryPercent: 40,
+    memoryUsedGb: 8,
+    memoryTotalGb: 32,
+    diskPercent: 30,
+    diskFreeGb: 200,
+    loadAvg1: 1.5,
+    loadAvg5: 1.2,
+    uptimeSeconds: 1000,
+    collectedAt: new Date().toISOString(),
+  };
+
+  updateMachineMetrics(localId, sample);
+  assert.equal(getMachineHealth(localId)?.capacity?.cpuCores, os.cpus().length);
+
+  updateMachineMetrics(suffixedRemoteId, sample);
+  assert.equal(getMachineHealth(suffixedRemoteId)?.capacity?.cpuCores, 0);
 });

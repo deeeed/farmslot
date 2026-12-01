@@ -40,6 +40,7 @@ import {
 import { TERMINAL_AGENT_STATUSES, upsertAgentContext } from '../../agents/contexts.js';
 import { resolveNativeContext } from '../../agents/native-context.js';
 import {
+  executionNodeMatchesSlot,
   isLocal,
   loadSlotVars,
   type ProjectVars,
@@ -595,7 +596,7 @@ export async function dispatchNativeWorker(input: {
       (source.closedAt && !retained?.runnerSessionId) ||
       source.releasedAt ||
       source.recovery ||
-      source.executionNodeId !== node ||
+      !executionNodeMatchesSlot(vars, source.executionNodeId) ||
       retained?.runner !== input.runner ||
       retained.model !== input.model ||
       retained.taskFile === input.taskFile
@@ -677,7 +678,10 @@ export async function dispatchNativeWorker(input: {
   let binding = context.nativeSession;
   if (binding.closedAt || binding.releasedAt)
     throw new Error('Native worker task lease is closed; use explicit recovery');
-  if (binding.ownerPrincipalId !== ownerPrincipalId || binding.executionNodeId !== node)
+  if (
+    binding.ownerPrincipalId !== ownerPrincipalId ||
+    !executionNodeMatchesSlot(vars, binding.executionNodeId)
+  )
     throw new Error('Native worker reservation belongs to another execution context');
   await persistRunNow(ownedRun(run.id), 'native worker reservation');
 
@@ -823,7 +827,7 @@ export async function dispatchNativeWorker(input: {
   ) {
     await assertNativeRunnerAuthReady({
       runner: input.runner,
-      executionNodeId: node,
+      executionNodeId: binding.executionNodeId,
       executable: prepared.launch.executable,
       env: prepared.launch.environment.set,
       unsetEnv: prepared.launch.environment.unset,
