@@ -36,6 +36,31 @@ export function resolvePathWithinRemoteBase(basePath: string, relativePath: stri
   return targetPath;
 }
 
+export function isInsideSingleQuotes(command: string, offset: number): boolean {
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < offset; i++) {
+    const ch = command[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < offset) {
+      i += 1;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = null;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    }
+  }
+  return quote === "'";
+}
+
+export function isHomeEnvRef(value: string): boolean {
+  return value.startsWith('${HOME}') || value.startsWith('$HOME');
+}
+
 export function remotePathMatchVariants(root: string): string[] {
   const variants = [root, root.replaceAll("'", "'\\''")];
   if (isShellHomePath(root)) {
@@ -48,7 +73,17 @@ export function remotePathMatchVariants(root: string): string[] {
 
 /** A shell-quoted path may contain apostrophe escapes or ${HOME} expansion instead of the raw root. */
 export function commandIncludesRemotePath(command: string, root: string): boolean {
-  return remotePathMatchVariants(root).some((variant) => command.includes(variant));
+  return remotePathMatchVariants(root).some((variant) => {
+    if (!isHomeEnvRef(variant)) return command.includes(variant);
+    let from = 0;
+    while (from < command.length) {
+      const idx = command.indexOf(variant, from);
+      if (idx === -1) return false;
+      if (!isInsideSingleQuotes(command, idx)) return true;
+      from = idx + variant.length;
+    }
+    return false;
+  });
 }
 
 export function nodePathParams(fullPath: string): { root: string; relPath: string } {

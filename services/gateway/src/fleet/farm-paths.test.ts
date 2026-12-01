@@ -13,7 +13,7 @@ import { expandTemplate, reportedFarmPaths, type SlotVars } from '@farmslot/slot
 
 import { machineShellEnv } from '../core/project-env.js';
 import { commandIncludesRemotePath, shellExpressionForRemotePath } from '../core/remote-paths.js';
-import { remapRemoteFarmRefs } from '../node-support/remote-command.js';
+import { hasRemoteFarmRef, remapRemoteFarmRefs } from '../node-support/remote-command.js';
 import { assertStatusFileWritable } from '../projects/repo-root.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { hostIdentityInspectionCommand } from '../runners/provider-account-host.js';
@@ -343,4 +343,58 @@ test('unreported remote slots respect dev gateway FARMSLOT_STATE_DIR and explici
   delete process.env.FARMSLOT_STATE_DIR;
   delete process.env.FARMSLOT_NODE_DIR;
   assert.equal(farmslotDirForSlot(vars), '~/farmslot-node');
+});
+
+test('single-quoted $HOME and ${HOME} literals are not treated as expandable farm references', () => {
+  const singleQuotedDollarBrace =
+    "runner --prompt 'Keep ${HOME}/farmslot-node/scripts/provider-account-cli.mjs literal'";
+  const singleQuotedDollar =
+    "runner --prompt 'Keep $HOME/farmslot-node/scripts/provider-account-cli.mjs literal'";
+  const doubleQuotedDollarBrace =
+    'node "${HOME}/farmslot-node/scripts/provider-account-cli.mjs" list-eligible';
+  const mixedQuotes =
+    "runner --prompt 'it'\\''s ${HOME}/farmslot-node/scripts/literal.mjs' && node \"${HOME}/farmslot-node/scripts/provider-account-cli.mjs\"";
+
+  assert.equal(commandIncludesRemotePath(singleQuotedDollarBrace, '~/farmslot-node'), false);
+  assert.equal(commandIncludesRemotePath(singleQuotedDollar, '~/farmslot-node'), false);
+  assert.equal(hasRemoteFarmRef(singleQuotedDollarBrace, '~/farmslot-node'), false);
+  assert.equal(hasRemoteFarmRef(singleQuotedDollar, '~/farmslot-node'), false);
+  assert.equal(
+    remapRemoteFarmRefs(
+      singleQuotedDollarBrace,
+      '/selected/support',
+      ['scripts'],
+      '~/farmslot-node',
+    ),
+    singleQuotedDollarBrace,
+  );
+  assert.equal(
+    remapRemoteFarmRefs(singleQuotedDollar, '/selected/support', ['scripts'], '~/farmslot-node'),
+    singleQuotedDollar,
+  );
+
+  assert.equal(commandIncludesRemotePath(doubleQuotedDollarBrace, '~/farmslot-node'), true);
+  assert.equal(hasRemoteFarmRef(doubleQuotedDollarBrace, '~/farmslot-node'), true);
+  assert.equal(
+    remapRemoteFarmRefs(
+      doubleQuotedDollarBrace,
+      '/selected/support',
+      ['scripts'],
+      '~/farmslot-node',
+    ),
+    'node "/selected/support/scripts/provider-account-cli.mjs" list-eligible',
+  );
+  assert.equal(
+    remapRemoteFarmRefs(mixedQuotes, '/selected/support', ['scripts'], '~/farmslot-node'),
+    "runner --prompt 'it'\\''s ${HOME}/farmslot-node/scripts/literal.mjs' && node \"/selected/support/scripts/provider-account-cli.mjs\"",
+  );
+
+  // Extra discovered roots stay eligible for bundle admission and remapping.
+  const discoveredCmd =
+    "node '/opt/discovered-node/scripts/provider-account-cli.mjs' list-eligible";
+  assert.equal(commandIncludesFarmPath(discoveredCmd, vars), false);
+  assert.equal(commandIncludesFarmPath(discoveredCmd, vars, ['/opt/discovered-node']), true);
+  assert.ok(
+    farmCommandRootsForSlot(vars, ['/opt/discovered-node']).includes('/opt/discovered-node'),
+  );
 });

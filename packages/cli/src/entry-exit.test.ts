@@ -49,6 +49,15 @@ test('installStdoutEpipeHandler suppresses EPIPE, turns further writes into no-o
   };
 
   const guard = installStdoutEpipeHandler(stdout);
+  let closeCalls = 0;
+  let unsubscribedCalls = 0;
+  guard.onClose(() => {
+    closeCalls += 1;
+  });
+  const unsubscribe = guard.onClose(() => {
+    unsubscribedCalls += 1;
+  });
+  unsubscribe();
   assert.equal(guard.isBroken(), false);
   assert.equal(stdout.write?.('before'), true);
   assert.deepEqual(writes, ['before']);
@@ -56,6 +65,14 @@ test('installStdoutEpipeHandler suppresses EPIPE, turns further writes into no-o
   const epipe = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
   assert.doesNotThrow(() => emitter.emit('error', epipe));
   assert.equal(guard.isBroken(), true);
+  assert.equal(closeCalls, 1);
+  assert.equal(unsubscribedCalls, 0);
+  // Late subscribers are notified immediately once stdout is already closed.
+  let lateCalls = 0;
+  guard.onClose(() => {
+    lateCalls += 1;
+  });
+  assert.equal(lateCalls, 1);
 
   let callbackCalled = false;
   assert.equal(

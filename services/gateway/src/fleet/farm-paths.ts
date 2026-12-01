@@ -33,18 +33,27 @@ function remoteNodeRootForSlot(vars: Pick<SlotVars, 'machine' | 'machineEnv'>): 
 }
 
 /** Hooks may use the configured workspace while framework helpers use the node install. */
-export function farmCommandRootsForSlot(vars: Pick<SlotVars, 'machine' | 'machineEnv'>): string[] {
+export function farmCommandRootsForSlot(
+  vars: Pick<SlotVars, 'machine' | 'machineEnv'>,
+  extraRoots: readonly string[] = [],
+): string[] {
   const { code } = farmPathsForSlot(vars);
   const report = reportedFarmPaths(vars.machine);
-  if (report?.layout === 2) return [...new Set([code.node, code.templateNode])];
-  return [...new Set([remoteNodeRootForSlot(vars), code.node, code.templateNode])];
+  const base =
+    report?.layout === 2
+      ? [code.node, code.templateNode]
+      : [remoteNodeRootForSlot(vars), code.node, code.templateNode];
+  return [...new Set([...base, ...extraRoots.filter(Boolean)])];
 }
 
 export function commandIncludesFarmPath(
   command: string,
   vars: Pick<SlotVars, 'machine' | 'machineEnv'>,
+  extraRoots: readonly string[] = [],
 ): boolean {
-  return farmCommandRootsForSlot(vars).some((root) => commandIncludesRemotePath(command, root));
+  return farmCommandRootsForSlot(vars, extraRoots).some((root) =>
+    commandIncludesRemotePath(command, root),
+  );
 }
 
 /** Legacy local helpers live in the checkout, even after a node registers. */

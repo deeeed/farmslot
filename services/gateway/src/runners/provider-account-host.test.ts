@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import type { SlotVars } from '@farmslot/slot-config';
 
 import { withSlotCommandExecutor } from '../core/exec-scope.js';
 import { registerNode, unregisterByWs } from '../fleet/machine-registry.js';
+import { handleNodeResponse } from '../fleet/node-rpc.js';
 import { resourceRevisions } from '../resources/revisions.js';
 
 import {
@@ -78,10 +80,10 @@ test('cooling probe uses connected legacy dev node install dir instead of ~/farm
     { node: {}, farmPaths: report },
   );
 
-  const executed: string[] = [];
+  const executed: Array<{ cmd: string; selectNodeSupport?: boolean }> = [];
   const listed = await withSlotCommandExecutor(
-    async (_vars, cmd) => {
-      executed.push(cmd);
+    async (_vars, cmd, opts) => {
+      executed.push({ cmd, selectNodeSupport: opts.selectNodeSupport });
       return {
         exitCode: 0,
         stdout: JSON.stringify({
@@ -102,11 +104,12 @@ test('cooling probe uses connected legacy dev node install dir instead of ~/farm
     earliestExpiry: null,
   });
   assert.equal(executed.length, 1);
+  assert.equal(executed[0]!.selectNodeSupport, false);
   assert.ok(
-    executed[0]!.includes(`'${devNodeDir}/scripts/provider-account-cli.mjs'`),
-    `expected dev node CLI path, got: ${executed[0]}`,
+    executed[0]!.cmd.includes(`'${devNodeDir}/scripts/provider-account-cli.mjs'`),
+    `expected dev node CLI path, got: ${executed[0]!.cmd}`,
   );
-  assert.ok(!executed[0]!.includes('/farmslot-node/scripts/'));
+  assert.ok(!executed[0]!.cmd.includes('/farmslot-node/scripts/'));
 });
 
 test('cooling probe resolves ~/farmslot-node-dev when dev gateway sets FARMSLOT_STATE_DIR', async (t) => {
@@ -213,13 +216,15 @@ test('local inspection command falls back to active gateway checkout when layout
   );
 });
 
-test('write operations do not retry on ENOENT returned by the launched CLI', async () => {
+test('write operations do not retry on ENOENT returned by the launched CLI and keep selectNodeSupport disabled', async () => {
   let invocations = 0;
+  let observedSelect: boolean | undefined;
   await assert.rejects(
     () =>
       withSlotCommandExecutor(
-        async () => {
+        async (_vars, _cmd, opts) => {
           invocations += 1;
+          observedSelect = opts.selectNodeSupport;
           return {
             exitCode: 1,
             stdout: JSON.stringify({ ok: false, error: 'ENOENT: auth file missing' }),
@@ -236,4 +241,106 @@ test('write operations do not retry on ENOENT returned by the launched CLI', asy
     /ENOENT: auth file missing/,
   );
   assert.equal(invocations, 1);
+  assert.equal(observedSelect, false);
+});
+
+test('unreported connected node probe prefers configured candidate and exposes discovered root for bundle remapping', async (t) => {
+  const prior = process.env;
+  process.env = { ...prior, FARMSLOT_STATE_DIR: '~/.farmslot-dev' };
+  delete process.env.FARMSLOT_HOME;
+  delete process.env.FARMSLOT_NODE_DIR;
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  t.after(async () => {
+    process.env = prior;
+    for (const client of server.clients) client.terminate();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  });
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Missing test server address');
+
+  let probeReply = 'configured';
+  let observedConfiguredArg = '';
+  const serverConnection = once(server, 'connection');
+  const socket = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  const [[peer]] = await Promise.all([serverConnection, once(socket, 'open')]);
+  peer.on('message', (raw: Buffer) => {
+    const frame = JSON.parse(raw.toString('utf8')) as {
+      id: string;
+      params?: { argv?: string[] };
+    };
+    observedConfiguredArg = frame.params?.argv?.[3] ?? '';
+    handleNodeResponse(
+      frame.id,
+      true,
+      { exitCode: 0, stdout: probeReply, stderr: '' },
+      undefined,
+      undefined,
+      socket,
+    );
+  });
+  t.after(() => {
+    unregisterByWs(socket);
+    resourceRevisions.dispose();
+  });
+  registerNode(remoteVars.machine, 1, socket);
+
+  // 1. Configured candidate exists: keep configured dev path, no extraFarmRoots override.
+  const firstRun: Array<{
+    cmd: string;
+    extraFarmRoots?: readonly string[];
+    selectNodeSupport?: boolean;
+  }> = [];
+  await withSlotCommandExecutor(
+    async (_vars, cmd, opts) => {
+      firstRun.push({
+        cmd,
+        extraFarmRoots: opts.extraFarmRoots,
+        selectNodeSupport: opts.selectNodeSupport,
+      });
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ ok: true, eligible: [], all: [], earliestExpiry: null }),
+        stderr: '',
+      };
+    },
+    () => hostListEligibleLabels({ vars: remoteVars, provider: 'codex' }),
+  );
+  assert.equal(observedConfiguredArg, '~/farmslot-node-dev/scripts/provider-account-cli.mjs');
+  assert.equal(firstRun.length, 1);
+  assert.equal(firstRun[0]!.selectNodeSupport, false);
+  assert.equal(firstRun[0]!.extraFarmRoots, undefined);
+  assert.ok(firstRun[0]!.cmd.includes('farmslot-node-dev/scripts/provider-account-cli.mjs'));
+
+  // 2. Configured candidate missing: fall back to node daemon cwd and pass extraFarmRoots.
+  probeReply = JSON.stringify({
+    cli: '/opt/fallback-node/scripts/provider-account-cli.mjs',
+    root: '/opt/fallback-node',
+  });
+  const secondRun: Array<{
+    cmd: string;
+    extraFarmRoots?: readonly string[];
+    selectNodeSupport?: boolean;
+  }> = [];
+  await withSlotCommandExecutor(
+    async (_vars, cmd, opts) => {
+      secondRun.push({
+        cmd,
+        extraFarmRoots: opts.extraFarmRoots,
+        selectNodeSupport: opts.selectNodeSupport,
+      });
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ ok: true, eligible: [], all: [], earliestExpiry: null }),
+        stderr: '',
+      };
+    },
+    () => hostListEligibleLabels({ vars: remoteVars, provider: 'codex' }),
+  );
+  assert.equal(secondRun.length, 1);
+  assert.equal(secondRun[0]!.selectNodeSupport, false);
+  assert.deepEqual(secondRun[0]!.extraFarmRoots, ['/opt/fallback-node']);
+  assert.ok(secondRun[0]!.cmd.includes("'/opt/fallback-node/scripts/provider-account-cli.mjs'"));
 });

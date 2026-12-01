@@ -279,6 +279,37 @@ export function spawnScriptStreaming(
   const { bin: invokeBin, args: spawnArgs } = resolveLeafInvoke(bin, directArgs);
   recordCommandStage(spawnOptions.stage ?? path.basename(isNodeScript ? args[0] : script));
   const signal = spawnOptions.signal ?? recipeExecutionSignal();
+  const forwardToStdout = spawnOptions.forward === 'original';
+  let stdoutClosed = false;
+  let stdoutAbort: AbortController | undefined;
+  let detachStdoutListeners = () => {};
+  if (forwardToStdout) {
+    stdoutAbort = new AbortController();
+    const markStdoutClosed = () => {
+      if (stdoutClosed) return;
+      stdoutClosed = true;
+      stdoutAbort?.abort('EPIPE');
+    };
+    const onStdoutError = (err: NodeJS.ErrnoException) => {
+      if (err?.code === 'EPIPE' || (stdoutClosed && err?.code === 'ERR_STREAM_DESTROYED')) {
+        markStdoutClosed();
+      }
+    };
+    if (process.stdout.destroyed || process.stdout.writableEnded) {
+      markStdoutClosed();
+    } else {
+      process.stdout.on('error', onStdoutError);
+      process.stdout.once('close', markStdoutClosed);
+      detachStdoutListeners = () => {
+        process.stdout.off('error', onStdoutError);
+        process.stdout.off('close', markStdoutClosed);
+      };
+    }
+  }
+  const effectiveSignal =
+    signal && stdoutAbort
+      ? AbortSignal.any([signal, stdoutAbort.signal])
+      : (stdoutAbort?.signal ?? signal);
   let forwardedParentSignal: NodeJS.Signals | undefined;
   const captured = new OperationOutputTail();
   let spawnError: NodeJS.ErrnoException | undefined;
@@ -302,10 +333,11 @@ export function spawnScriptStreaming(
           // only a leaf whose output is captured and never printed needs this.
           if (spawnOptions.forward === 'none') recordCommandOutput(chunk);
           if (spawnOptions.forward !== 'none') {
-            (stream === 'stdout' && spawnOptions.forward === 'original'
-              ? process.stdout
-              : process.stderr
-            ).write(chunk);
+            if (stream === 'stdout' && forwardToStdout) {
+              if (!stdoutClosed) process.stdout.write(chunk);
+            } else {
+              process.stderr.write(chunk);
+            }
           }
         },
       })
@@ -329,6 +361,9 @@ export function spawnScriptStreaming(
         })
         .catch((error: NodeJS.ErrnoException) => {
           if (signal?.aborted) throw error;
+          if (stdoutClosed) {
+            return { status: 0, output: captured.toString() };
+          }
           if (scoped.aborted) {
             forwardedParentSignal = scoped.reason as NodeJS.Signals;
             return { status: 1, output: captured.toString() };
@@ -339,8 +374,9 @@ export function spawnScriptStreaming(
           if (spawnOptions.forward !== 'none') process.stderr.write(`${message}\n`);
           return { status: 1, output: message, error };
         }),
-    signal ?? (process.platform === 'win32' ? new AbortController().signal : undefined),
+    effectiveSignal ?? (process.platform === 'win32' ? new AbortController().signal : undefined),
   ).finally(() => {
+    detachStdoutListeners();
     if (forwardedParentSignal) process.kill(process.pid, forwardedParentSignal);
   });
 }

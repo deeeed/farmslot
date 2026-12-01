@@ -32,7 +32,7 @@ import {
 } from '../gateway-service.js';
 import { resolveGatewayTls } from '../gateway-tls.js';
 import { repoRoot } from '../onboarding/workspace.js';
-import { OutputContext } from '../output.js';
+import { onStdoutClosed, OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
 interface GatewayHealthResult {
@@ -468,11 +468,18 @@ export function registerServiceSubcommands(
         throw new GatewayServiceError(`--lines must be a whole number (got ${opts.lines})`);
       const { command, args } = service.logsCommand(lines, opts.follow === true);
       const child = spawn(command, args, { stdio: 'inherit' });
+      const offStdoutClosed = onStdoutClosed(() => {
+        child.kill('SIGTERM');
+      });
       child.once('error', (error) => {
+        offStdoutClosed();
         output.error(`tail failed to start: ${error.message}`);
         process.exit(1);
       });
-      child.once('exit', (code) => process.exit(code ?? 1));
+      child.once('exit', (code) => {
+        offStdoutClosed();
+        process.exit(code ?? 1);
+      });
     } catch (err) {
       output.error(err instanceof Error ? err.message : String(err));
       process.exit(1);

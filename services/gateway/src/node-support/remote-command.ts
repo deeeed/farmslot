@@ -18,7 +18,11 @@ import { currentProjectSources, poolDirectory } from '@farmslot/slot-config';
 
 import { isLocal, type ProjectVars, type RawProjectJson, type SlotVars } from '../core/index.js';
 import { lazyImport } from '../core/lazy-import.js';
-import { remotePathMatchVariants } from '../core/remote-paths.js';
+import {
+  isHomeEnvRef,
+  isInsideSingleQuotes,
+  remotePathMatchVariants,
+} from '../core/remote-paths.js';
 import { farmCommandRootsForSlot, farmPathsForSlot } from '../fleet/farm-paths.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 
@@ -224,7 +228,13 @@ export function hasRemoteFarmRef(
   command: string,
   root = legacyRemoteFarmPaths().code.node,
 ): boolean {
-  return remoteFarmRef(root).test(command);
+  const pattern = remoteFarmRef(root, true);
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(command)) !== null) {
+    if (isHomeEnvRef(match[0]) && isInsideSingleQuotes(command, match.index)) continue;
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -258,6 +268,7 @@ export function remapRemoteFarmRefs(
   return command.replace(
     remoteFarmRef(root, true),
     (whole, relative: string | undefined, offset: number) => {
+      if (isHomeEnvRef(whole) && isInsideSingleQuotes(command, offset)) return whole;
       const quote = command[offset - 1];
       const selected =
         quote === "'"
@@ -664,9 +675,11 @@ export async function resolveRemoteFarmCommand(
     signal?: AbortSignal;
     /** Resolve a support directory itself, independently of hook script coverage. */
     supportRoot?: boolean;
+    /** Additional discovered node roots eligible for bundle remapping. */
+    extraRoots?: readonly string[];
   } = {},
 ): Promise<string> {
-  const roots = farmCommandRootsForSlot(vars);
+  const roots = farmCommandRootsForSlot(vars, options.extraRoots);
   const sources = currentProjectSources();
   if (sources) {
     // Project hooks already resolve to exact read-only source roots. Framework scripts
