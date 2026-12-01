@@ -62,11 +62,9 @@ import {
   clearTerminalScrolled,
   clearTerminalScrolledScope,
   consumeTerminalScrolled,
+  getScrolledPaneIds,
   hasScrolledPanes,
-  invalidateCleanAliasesForScrollScope,
-  isAliasCleanForScrollScope,
   isUnknownNodeMethodError,
-  markAliasCleanForScrollScope,
   markTerminalScrolled,
   parseResolvedPaneState,
   parseTerminalScrollRequest,
@@ -574,42 +572,35 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
         await runScrollInOrder(scrollScope, async () => {
           if (hasScrolledPanes(scrollScope)) {
             const isStablePaneId = /^%\d+$/u.test(resolved.target);
-            if (!isStablePaneId && (params.data.includes('\x02') || params.data.includes('\x01'))) {
-              invalidateCleanAliasesForScrollScope(scrollScope);
-            }
-            if (isStablePaneId || !isAliasCleanForScrollScope(scrollScope, resolved.target)) {
-              let paneId = resolved.target;
-              if (!isStablePaneId) {
-                const resolvedState = parseResolvedPaneState(
-                  await execSlotPtyShell(
-                    params.slotId,
-                    tmuxResolvePaneIdShellCommand(resolved.target),
-                  ),
-                  resolved.target,
-                );
-                paneId = resolvedState.paneId;
-                if (resolvedState.inModePaneIds) {
-                  reconcileScrolledPanes(scrollScope, resolvedState.inModePaneIds);
-                }
+            let paneId = resolved.target;
+            if (!isStablePaneId) {
+              const resolvedState = parseResolvedPaneState(
+                await execSlotPtyShell(
+                  params.slotId,
+                  tmuxResolvePaneIdShellCommand(resolved.target, getScrolledPaneIds(scrollScope)),
+                ),
+                resolved.target,
+              );
+              paneId = resolvedState.paneId;
+              if (resolvedState.inModePaneIds) {
+                reconcileScrolledPanes(scrollScope, resolvedState.inModePaneIds);
               }
-              const matchedPane = consumeTerminalScrolled(scrollScope, paneId);
-              const matchedAlias =
-                !matchedPane && paneId !== resolved.target
-                  ? consumeTerminalScrolled(scrollScope, resolved.target)
-                  : false;
-              if (matchedPane || matchedAlias) {
-                try {
-                  const exitResult = await execSlotPtyShell(
-                    params.slotId,
-                    tmuxExitCopyModeShellCommand(paneId),
-                  );
-                  assertTmuxExitCopyModeResult(exitResult, paneId);
-                } catch (error) {
-                  markTerminalScrolled(scrollScope, matchedPane ? paneId : resolved.target);
-                  throw error;
-                }
-              } else if (!isStablePaneId && hasScrolledPanes(scrollScope)) {
-                markAliasCleanForScrollScope(scrollScope, resolved.target);
+            }
+            const matchedPane = consumeTerminalScrolled(scrollScope, paneId);
+            const matchedAlias =
+              !matchedPane && paneId !== resolved.target
+                ? consumeTerminalScrolled(scrollScope, resolved.target)
+                : false;
+            if (matchedPane || matchedAlias) {
+              try {
+                const exitResult = await execSlotPtyShell(
+                  params.slotId,
+                  tmuxExitCopyModeShellCommand(paneId),
+                );
+                assertTmuxExitCopyModeResult(exitResult, paneId);
+              } catch (error) {
+                markTerminalScrolled(scrollScope, matchedPane ? paneId : resolved.target);
+                throw error;
               }
             }
           }
@@ -636,20 +627,20 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
       const machine = await resolveMachine(params.slotId);
       if (!machine || !getNode(machine))
         throw new Error(`No PTY or agent available for slot ${params.slotId}`);
-      // Raw input can contain a whole buffered word such as "Up" or "Enter".
-      // Reuse the literal text path so tmux never interprets it as a named key.
-      dispatched();
-      const wasScrolled = hasScrolledPanes(scrollScope);
-      let consumedPane: string | null = null;
-      if (wasScrolled) {
-        const isStablePaneId = /^%\d+$/u.test(resolved.target);
-        if (isStablePaneId || !isAliasCleanForScrollScope(scrollScope, resolved.target)) {
+      // Serialize poll-mode reconciliation, copy-mode exit, and input with slot scrolling.
+      await runScrollInOrder(scrollScope, async () => {
+        // Raw input can contain a whole buffered word such as "Up" or "Enter".
+        // Reuse the literal text path so tmux never interprets it as a named key.
+        dispatched();
+        let consumedPane: string | null = null;
+        if (hasScrolledPanes(scrollScope)) {
+          const isStablePaneId = /^%\d+$/u.test(resolved.target);
           let paneId = resolved.target;
           if (!isStablePaneId) {
             const resolvedState = parseResolvedPaneState(
               await execOnSlot(
                 await loadSlotVars(params.slotId),
-                tmuxResolvePaneIdShellCommand(resolved.target),
+                tmuxResolvePaneIdShellCommand(resolved.target, getScrolledPaneIds(scrollScope)),
                 { timeout: 5_000, noRetry: true },
               ),
               resolved.target,
@@ -665,48 +656,46 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
             consumeTerminalScrolled(scrollScope, resolved.target)
           )
             consumedPane = resolved.target;
-          else if (!isStablePaneId && hasScrolledPanes(scrollScope))
-            markAliasCleanForScrollScope(scrollScope, resolved.target);
         }
-      }
-      if (!seq) {
-        if (consumedPane) {
-          try {
-            const exitResult = await execOnSlot(
-              await loadSlotVars(params.slotId),
-              tmuxExitCopyModeShellCommand(consumedPane),
-              { timeout: 5_000, noRetry: true },
-            );
-            assertTmuxExitCopyModeResult(exitResult, consumedPane);
-          } catch (error) {
-            markTerminalScrolled(scrollScope, consumedPane);
-            throw error;
+        if (!seq) {
+          if (consumedPane) {
+            try {
+              const exitResult = await execOnSlot(
+                await loadSlotVars(params.slotId),
+                tmuxExitCopyModeShellCommand(consumedPane),
+                { timeout: 5_000, noRetry: true },
+              );
+              assertTmuxExitCopyModeResult(exitResult, consumedPane);
+            } catch (error) {
+              markTerminalScrolled(scrollScope, consumedPane);
+              throw error;
+            }
           }
+          await sendKeys(params.slotId, resolved.target, cleaned, false, undefined, {
+            noRetry: true,
+          });
+          return;
         }
-        await sendKeys(params.slotId, resolved.target, cleaned, false, undefined, {
-          noRetry: true,
-        });
-        return;
-      }
-      // The slot host records the batch in the same command that types it, so a reply lost
-      // after typing still leaves the record for the resend to find.
-      const result = await execOnSlot(
-        await loadSlotVars(params.slotId),
-        [
-          ...(consumedPane ? [tmuxExitCopyModeShellCommand(consumedPane)] : []),
-          tmuxSendTextCommand(resolved.target, cleaned, { typeFailureExitCode: 1 }),
-          `"$TMUX_BIN" ${tmuxInputRecordArgs(resolved.target, seq)} || echo "${NOT_RECORDED}" >&2`,
-        ].join('\n'),
-        { timeout: 5_000, noRetry: true },
-      );
-      if (result.exitCode !== 0) {
-        if (consumedPane) markTerminalScrolled(scrollScope, consumedPane);
-        throw new Error(
-          `tmux send-keys to ${resolved.target} failed: ${result.stderr?.trim() || result.stdout?.trim() || `exit ${result.exitCode}`}`,
+        // The slot host records the batch in the same command that types it, so a reply lost
+        // after typing still leaves the record for the resend to find.
+        const result = await execOnSlot(
+          await loadSlotVars(params.slotId),
+          [
+            ...(consumedPane ? [tmuxExitCopyModeShellCommand(consumedPane)] : []),
+            tmuxSendTextCommand(resolved.target, cleaned, { typeFailureExitCode: 1 }),
+            `"$TMUX_BIN" ${tmuxInputRecordArgs(resolved.target, seq)} || echo "${NOT_RECORDED}" >&2`,
+          ].join('\n'),
+          { timeout: 5_000, noRetry: true },
         );
-      }
-      if (result.stderr?.includes(NOT_RECORDED))
-        console.warn(`[terminal-input] slot:${params.slotId}: ${NOT_RECORDED}`);
+        if (result.exitCode !== 0) {
+          if (consumedPane) markTerminalScrolled(scrollScope, consumedPane);
+          throw new Error(
+            `tmux send-keys to ${resolved.target} failed: ${result.stderr?.trim() || result.stdout?.trim() || `exit ${result.exitCode}`}`,
+          );
+        }
+        if (result.stderr?.includes(NOT_RECORDED))
+          console.warn(`[terminal-input] slot:${params.slotId}: ${NOT_RECORDED}`);
+      });
     },
   };
 }
@@ -815,12 +804,10 @@ export async function terminalReinit(
 ): Promise<{ reinitialized: boolean }> {
   if (isWorkspaceTerminal(params)) {
     const { run } = await resolveWorkspaceTerminal(params);
-    clearTerminalScrolledScope(workspaceScrollScope(run.id));
     await workspaceTerminalOperation(run, 'ensure');
     return { reinitialized: true };
   }
   const resolved = await resolveAgentOrBareTarget(params.slotId, params);
-  clearTerminalScrolledScope(slotScrollScope(params.slotId));
   const session = resolved.session;
   const repoDir = await resolveRepoDir(params.slotId);
   const { sshTarget, machine } = await getSlotLocality(params.slotId);

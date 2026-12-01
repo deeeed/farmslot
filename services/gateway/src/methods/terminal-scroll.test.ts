@@ -15,7 +15,12 @@ import type {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
-import { tmuxExitCopyModeShellCommand } from '../runtime/terminal-scroll.js';
+import {
+  clearTerminalScrolledScope,
+  parseResolvedPaneState,
+  parseTmuxScrollShellResult,
+  tmuxExitCopyModeShellCommand,
+} from '../runtime/terminal-scroll.js';
 
 import { makeRun } from './run/test-fixtures.js';
 
@@ -337,6 +342,7 @@ function makeWorkspaceRun(overrides: {
 }
 
 function resetFixtures() {
+  clearTerminalScrolledScope('slot:slot-1');
   execCalls.length = 0;
   admitCalls.length = 0;
   customExecHandler = null;
@@ -661,8 +667,8 @@ test('direct slot PTY matches scrolled state by stable pane_id and cancels copy-
   assert.equal(execCalls.length, 0);
   assert.equal(ptyWrites.length, 2);
 
-  // Stale or unrelated pane markers must NOT cause repeated SSH probes on the slot input hot path.
-  // Case A: scrolled pane %81 is still in copy-mode, user types on alias 'slot-1' (pane %82).
+  // Bounded tracked-pane probe: checks ONLY tracked %81 (never `list-panes -a`),
+  // handles login-shell .zprofile banner noise via framed output, and evicts stale markers.
   connectedNode = Symbol('node');
   nodeScrollPaneId = '%81';
   assert.deepEqual(await terminalScroll({ slotId: 'slot-1', direction: 'up', lines: 3 }), {
@@ -671,19 +677,51 @@ test('direct slot PTY matches scrolled state by stable pane_id and cancels copy-
   connectedNode = undefined;
   resolvedSlotTarget = null; // bare alias 'slot-1'
   execCalls.length = 0;
-  nextExecResult = { stdout: '%82\t%81\n', stderr: '', exitCode: 0 };
+  // Login shell banner noise before/after framed __FS_TMUX_PANE__ output must be ignored,
+  // and reporting empty in-mode list prunes stale/exited %81 immediately.
+  nextExecResult = {
+    stdout: 'Welcome from .zprofile!\n__FS_TMUX_PANE__\t%82\t\nlogout banner\n',
+    stderr: '',
+    exitCode: 0,
+  };
   await terminalInput({ slotId: 'slot-1', data: 'a' });
-  assert.equal(execCalls.length, 1, 'first alias keystroke probes once');
+  assert.equal(execCalls.length, 1, 'probes tracked %81 once and evicts it');
+  const probeScript = unwrapZshCommand(execCalls[0]?.command ?? '');
+  assert.match(probeScript, /for pid in '%81'; do/);
+  assert.doesNotMatch(probeScript, /list-panes -a/);
+
+  // Once stale %81 is evicted, subsequent keystrokes pay ZERO SSH probes.
   await terminalInput({ slotId: 'slot-1', data: 'b' });
   await terminalInput({ slotId: 'slot-1', data: 'c' });
-  assert.equal(execCalls.length, 1, 'subsequent plain keystrokes on clean alias skip SSH probes');
+  assert.equal(
+    execCalls.length,
+    1,
+    'after pruning stale %81, subsequent keystrokes pay zero probes',
+  );
 
-  // Case B: scrolled pane %81 exits copy-mode / dies; after a prefix byte re-probes, %81 is pruned.
-  nextExecResult = { stdout: '%82\t\n', stderr: '', exitCode: 0 };
-  await terminalInput({ slotId: 'slot-1', data: '\x02n' });
-  assert.equal(execCalls.length, 2, 'prefix byte triggers fresh probe and prunes stale %81');
-  await terminalInput({ slotId: 'slot-1', data: '\x02p' });
-  assert.equal(execCalls.length, 2, 'after pruning stale %81, even prefix bytes pay zero probes');
+  // Framed output parsers also ignore .zprofile noise on scroll fallback results.
+  assert.deepEqual(
+    parseTmuxScrollShellResult(
+      {
+        stdout: 'banner line\n__FS_TMUX_SCROLL__\tscrolled\t%91\ntrailing noise\n',
+        stderr: '',
+        exitCode: 0,
+      },
+      'slot-1',
+    ),
+    { scrolled: true, paneId: '%91' },
+  );
+  assert.deepEqual(
+    parseResolvedPaneState(
+      {
+        stdout: 'banner line\n__FS_TMUX_PANE__\t%82\t%81\n',
+        stderr: '',
+        exitCode: 0,
+      },
+      'slot-1',
+    ),
+    { paneId: '%82', inModePaneIds: new Set(['%81']) },
+  );
 });
 
 test('review workspace PTY input serializes with scroll, cancels copy-mode before reserving followup, and aborts on cancel failure', async () => {
@@ -717,36 +755,38 @@ test('review workspace PTY input serializes with scroll, cancels copy-mode befor
   assert.equal(ptyWrites.length, 0);
 
   // Serialize concurrent scroll behind in-flight input so earlier input cannot clear a newer scroll marker.
-  let releaseCancel: (() => void) | null = null;
-  let cancelStarted: (() => void) | null = null;
+  let releaseCancel!: () => void;
+  const cancelGate = new Promise<void>((resolve) => {
+    releaseCancel = resolve;
+  });
+  let notifyCancelStarted!: () => void;
   const cancelStartedPromise = new Promise<void>((resolve) => {
-    cancelStarted = resolve;
+    notifyCancelStarted = resolve;
   });
   const order: string[] = [];
   customExecHandler = async (call) => {
     if (call.command.includes('-X cancel')) {
       order.push('cancel-start');
-      cancelStarted?.();
-      await new Promise<void>((resolve) => {
-        releaseCancel = resolve;
-      });
+      notifyCancelStarted();
+      await cancelGate;
       order.push('cancel-done');
       return { stdout: '', stderr: '', exitCode: 0 };
     }
     if (call.command.includes('scroll-up')) {
       order.push('scroll-up');
-      return { stdout: 'scrolled\t%10\n', stderr: '', exitCode: 0 };
+      return { stdout: '__FS_TMUX_SCROLL__\tscrolled\t%10\n', stderr: '', exitCode: 0 };
     }
     return { stdout: '', stderr: '', exitCode: 0 };
   };
 
   const inputPromise = terminalInput({ slotId: '', runId: 'run-pty-cancel', data: 'hello\r' });
   await cancelStartedPromise;
-  // Issue a new scroll while input is awaiting copy-mode cancel: it must wait for input to finish.
+  // Issue a new scroll while input is awaiting copy-mode cancel and give the event loop time
+  // to run past resolveWorkspaceTerminal if serialization were absent.
   const scrollPromise = terminalScroll({ runId: 'run-pty-cancel', direction: 'up', lines: 3 });
-  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 25));
   assert.deepEqual(order, ['cancel-start']);
-  releaseCancel!();
+  releaseCancel();
   await Promise.all([inputPromise, scrollPromise]);
 
   assert.deepEqual(order, ['cancel-start', 'cancel-done', 'scroll-up']);
