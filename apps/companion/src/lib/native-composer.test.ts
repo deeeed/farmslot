@@ -37,6 +37,7 @@ test('idle session shows only a single Send button with no Steer or Stop clutter
     testID: 'companion-native-send',
     disabled: true,
   });
+  assert.equal(empty.secondaryAction, null);
   assert.equal(empty.stopAction, null);
   assert.equal(empty.showInterruptUnavailableNote, false);
 
@@ -69,6 +70,7 @@ test('running turn with empty draft shows only a compact Stop pill', () => {
   assert.equal(running.turnActive, true);
   assert.equal(running.placeholder, 'Steer or queue message…');
   assert.equal(running.primaryAction, null);
+  assert.equal(running.secondaryAction, null);
   assert.deepEqual(running.stopAction, {
     testID: 'companion-native-stop',
     accessibilityLabel: 'Stop turn',
@@ -78,7 +80,7 @@ test('running turn with empty draft shows only a compact Stop pill', () => {
   assert.equal(running.showInterruptUnavailableNote, false);
 });
 
-test('running turn with typed draft and steer capability shows Steer + compact icon-only Stop', () => {
+test('running turn with typed draft and steer capability shows Steer + secondary Queue + compact icon-only Stop', () => {
   const steering = resolveNativeComposerState({
     sessionState: 'running',
     draft: 'Focus on tests first',
@@ -97,6 +99,13 @@ test('running turn with typed draft and steer capability shows Steer + compact i
     testID: 'companion-native-steer',
     disabled: false,
     delivery: 'steer',
+  });
+  assert.deepEqual(steering.secondaryAction, {
+    kind: 'queue',
+    label: 'Queue',
+    accessibilityLabel: 'Queue message',
+    testID: 'companion-native-send',
+    disabled: false,
   });
   assert.deepEqual(steering.stopAction, {
     testID: 'companion-native-stop',
@@ -125,6 +134,7 @@ test('active turn without steer capability falls back to contextual Queue + Stop
     testID: 'companion-native-send',
     disabled: false,
   });
+  assert.equal(queueing.secondaryAction, null);
   assert.equal(queueing.stopAction?.compactIconOnly, true);
 });
 

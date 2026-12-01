@@ -24,6 +24,7 @@ export interface NativeComposerState {
   turnActive: boolean;
   placeholder: string;
   primaryAction: NativeComposerPrimaryAction | null;
+  secondaryAction: NativeComposerPrimaryAction | null;
   stopAction: NativeComposerStopAction | null;
   showInterruptUnavailableNote: boolean;
 }
@@ -47,8 +48,9 @@ export function isNativeTurnActive(state: NativeSessionInfo['state'] | undefined
  * Resolves the state-aware composer controls for Native Chat:
  * - Idle: single primary Send button (no Steer/Stop clutter).
  * - Active turn with empty draft: compact Stop pill only (when interruptible).
- * - Active turn with typed draft: contextual Steer (or Queue when steering is unavailable)
- *   paired with a compact icon-only Stop button.
+ * - Active turn with typed draft and steer capability: primary Steer + compact secondary Queue
+ *   (per ADR-057, Queue stays reachable alongside Steer) + compact icon-only Stop.
+ * - Active turn with typed draft without steer capability: primary Queue + compact icon-only Stop.
  */
 export function resolveNativeComposerState(input: NativeComposerInput): NativeComposerState {
   const turnActive = isNativeTurnActive(input.sessionState);
@@ -71,13 +73,22 @@ export function resolveNativeComposerState(input: NativeComposerInput): NativeCo
         testID: 'companion-native-send',
         disabled: !input.canSend,
       },
+      secondaryAction: null,
       stopAction: null,
       showInterruptUnavailableNote: false,
     };
   }
 
   let primaryAction: NativeComposerPrimaryAction | null = null;
+  let secondaryAction: NativeComposerPrimaryAction | null = null;
   if (hasDraft) {
+    const queueAction: NativeComposerPrimaryAction = {
+      kind: 'queue',
+      label: 'Queue',
+      accessibilityLabel: input.sendLabel || 'Queue message',
+      testID: 'companion-native-send',
+      disabled: !input.canSend,
+    };
     if (input.canSteer) {
       primaryAction = {
         kind: 'steer',
@@ -88,14 +99,9 @@ export function resolveNativeComposerState(input: NativeComposerInput): NativeCo
         disabled: false,
         delivery: 'steer',
       };
+      secondaryAction = queueAction;
     } else {
-      primaryAction = {
-        kind: 'queue',
-        label: 'Queue',
-        accessibilityLabel: input.sendLabel || 'Queue message',
-        testID: 'companion-native-send',
-        disabled: !input.canSend,
-      };
+      primaryAction = queueAction;
     }
   }
 
@@ -112,6 +118,7 @@ export function resolveNativeComposerState(input: NativeComposerInput): NativeCo
     turnActive: true,
     placeholder,
     primaryAction,
+    secondaryAction,
     stopAction,
     showInterruptUnavailableNote: !input.interruptible,
   };

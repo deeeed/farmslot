@@ -33,14 +33,23 @@ mock.module('../store/held-connection', {
   },
 });
 
-test('ResourceReadStatus collapses to empty markup when observations are quiet or routinely refreshing', async () => {
+test('ResourceReadStatus preserves its reserved slot by default and collapses when collapseWhenIdle is set', async () => {
   heldConnected = true;
   const { ResourceReadStatus } = await import('./ResourceReadStatus');
+
+  const defaultQuietMarkup = renderToStaticMarkup(
+    React.createElement(ResourceReadStatus, {
+      observation: { status: 'ready', data: { run: {} }, observedAt: Date.now() },
+      label: 'run',
+    }),
+  );
+  assert.match(defaultQuietMarkup, /resource-read-status-slot/);
 
   const readyMarkup = renderToStaticMarkup(
     React.createElement(ResourceReadStatus, {
       observation: { status: 'ready', data: { nodes: [] }, observedAt: Date.now() },
       label: 'workers',
+      collapseWhenIdle: true,
     }),
   );
   assert.equal(readyMarkup, '');
@@ -50,6 +59,7 @@ test('ResourceReadStatus collapses to empty markup when observations are quiet o
     React.createElement(ResourceReadStatus, {
       observation: { status: 'stale', data: { nodes: [] }, observedAt: Date.now() - 2_000 },
       label: 'workers',
+      collapseWhenIdle: true,
     }),
   );
   assert.equal(routineRefreshMarkup, '');
@@ -74,6 +84,7 @@ test('ResourceReadStatus renders a single compact strip when a real read error o
           observation: { status: 'ready', data: { sessions: [] } },
         },
       ],
+      collapseWhenIdle: true,
       onRetry: () => {},
     }),
   );

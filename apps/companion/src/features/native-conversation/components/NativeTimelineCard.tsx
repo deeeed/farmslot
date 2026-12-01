@@ -133,6 +133,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
                 ? 'Plan'
                 : 'Status';
   if (!plan && entry.kind !== 'tool') {
+    const hasFooter = (entry.kind === 'changes' && Boolean(entry.event.changes)) || telemetryLabel;
     return (
       <NativeCopyableCard
         // Keyed: a recycled cell never keeps another message's Copied state.
@@ -142,6 +143,26 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
         roleLabel={roleLabel}
         testID={`companion-native-entry-${entry.key}`}
         isUser={entry.kind === 'user'}
+        footer={
+          hasFooter ? (
+            <>
+              {entry.kind === 'changes' && entry.event.changes ? (
+                <NativeTurnChangesList
+                  entryKey={String(entry.key)}
+                  sequence={entry.event.sequence}
+                  changes={entry.event.changes}
+                  workspace={turnDiffs}
+                  onDisclosure={onDisclosure}
+                />
+              ) : null}
+              {telemetryLabel ? (
+                <View testID="companion-native-turn-telemetry" style={styles.telemetryPill}>
+                  <Text style={styles.telemetryText}>{telemetryLabel}</Text>
+                </View>
+              ) : null}
+            </>
+          ) : undefined
+        }
       >
         <NativeMessageText
           choiceId={String(entry.key)}
@@ -152,20 +173,6 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
           workspace={workspace}
           onDisclosure={onDisclosure}
         />
-        {entry.kind === 'changes' && entry.event.changes ? (
-          <NativeTurnChangesList
-            entryKey={String(entry.key)}
-            sequence={entry.event.sequence}
-            changes={entry.event.changes}
-            workspace={turnDiffs}
-            onDisclosure={onDisclosure}
-          />
-        ) : null}
-        {telemetryLabel ? (
-          <View testID="companion-native-turn-telemetry" style={styles.telemetryPill}>
-            <Text style={styles.telemetryText}>{telemetryLabel}</Text>
-          </View>
-        ) : null}
       </NativeCopyableCard>
     );
   }
@@ -443,24 +450,26 @@ export function NativePendingMessageCard({
       roleLabel={`You · ${delivery}`}
       testID="companion-native-pending-message"
       isUser
+      footer={
+        edit ? (
+          <Pressable
+            testID="companion-native-edit"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: edit.disabled }}
+            disabled={edit.disabled}
+            style={[styles.inlineAction, edit.disabled && styles.disabled]}
+            onPress={edit.onPress}
+          >
+            <Text style={styles.inlineActionText}>Edit</Text>
+          </Pressable>
+        ) : undefined
+      }
     >
       <NativeMessageText
         text={text}
         preview={nativeMessagePreview(text)}
         onDisclosure={onDisclosure}
       />
-      {edit ? (
-        <Pressable
-          testID="companion-native-edit"
-          accessibilityRole="button"
-          accessibilityState={{ disabled: edit.disabled }}
-          disabled={edit.disabled}
-          style={[styles.inlineAction, edit.disabled && styles.disabled]}
-          onPress={edit.onPress}
-        >
-          <Text style={styles.inlineActionText}>Edit</Text>
-        </Pressable>
-      ) : null}
     </NativeCopyableCard>
   );
 }

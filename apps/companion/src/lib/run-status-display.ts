@@ -141,18 +141,20 @@ export function resolveRunPipelineSummaryDisplay(
   input: RunPipelineSummaryInput,
 ): RunPipelineSummaryDisplay {
   const { run, activityLabel, activeDuration, allDone, blocked, activeStepLabel } = input;
-  const lifecycle = deriveRunLifecycleView(run);
 
   if (run.status === 'cancelled') {
     return { label: 'cancelled', color: colors.statusWarn };
   }
 
+  // Short-circuit before deriving lifecycle state so 1s duration ticks don't rescan decision history.
   if (activityLabel) {
     return {
       label: activeDuration ? `${activityLabel} · ${activeDuration}` : activityLabel,
       color: colors.textMuted,
     };
   }
+
+  const lifecycle = deriveRunLifecycleView(run);
 
   if (lifecycle.activityLabel) {
     return {

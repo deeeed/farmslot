@@ -51,10 +51,12 @@ mock.module('./NativeMessageActions', {
     NativeCopyableCard: ({
       roleLabel,
       testID,
+      footer,
       children,
     }: {
       roleLabel: string;
       testID?: string;
+      footer?: ReactNode;
       children?: ReactNode;
     }) =>
       React.createElement(
@@ -62,6 +64,7 @@ mock.module('./NativeMessageActions', {
         { 'data-testid': testID },
         React.createElement('span', {}, roleLabel),
         children,
+        footer,
       ),
     NativeCopyButton: ({
       action = 'Copy',

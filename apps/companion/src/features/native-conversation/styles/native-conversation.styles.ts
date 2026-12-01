@@ -50,7 +50,16 @@ export const nativeStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    flexShrink: 0,
+    flexShrink: 1,
+    maxWidth: '55%',
+    minWidth: 0,
+  },
+  sessionStateText: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeXs,
+    lineHeight: 16,
+    flexShrink: 1,
+    minWidth: 0,
   },
   identityLine: {
     color: colors.textMuted,
@@ -65,6 +74,7 @@ export const nativeStyles = StyleSheet.create({
     paddingVertical: spacing.xs,
     minHeight: 28,
     justifyContent: 'center',
+    flexShrink: 0,
   },
   compactActionText: {
     color: colors.accent,
@@ -214,6 +224,21 @@ export const nativeStyles = StyleSheet.create({
     color: colors.bgBase,
     fontWeight: '700',
     fontSize: fonts.sizeSm,
+  },
+  composerSecondaryButton: {
+    backgroundColor: colors.bgCardHover,
+    borderColor: colors.bgCardHover,
+    borderWidth: 1,
+    borderRadius: radii.lg,
+    paddingHorizontal: spacing.md,
+    minHeight: NATIVE_COMPOSER_MIN_HEIGHT,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  composerSecondaryButtonText: {
+    color: colors.textSecondary,
+    fontWeight: '700',
+    fontSize: fonts.sizeXs,
   },
   composerSteerButton: {
     backgroundColor: colors.accent + '22',

@@ -358,9 +358,11 @@ test('compact native header omits empty history notice and renders contextual co
   });
   assert.match(runningDraftMarkup, /companion-native-steer/);
   assert.match(runningDraftMarkup, />Steer</);
+  // Queue stays reachable as a secondary action alongside Steer (ADR-057).
+  assert.match(runningDraftMarkup, /companion-native-send/);
+  assert.match(runningDraftMarkup, />Queue</);
   assert.match(runningDraftMarkup, /companion-native-stop/);
   assert.doesNotMatch(runningDraftMarkup, />Stop</);
-  assert.doesNotMatch(runningDraftMarkup, /companion-native-send/);
 
   const withHistoryNotice = await renderConversation('idle', {
     historyNotice: 'Older output saved on host',

@@ -13,6 +13,7 @@ import {
   RUN_STATUS_ACTIVE_INDIGO,
   RUN_STATUS_GATE_VIOLET,
   RUN_STATUS_IN_PROGRESS_BLUE,
+  type RunStatusBadgeInput,
 } from './run-status-display';
 
 test('companionRunStatusColor only uses red statusFail for terminally failed runs', () => {
@@ -65,24 +66,29 @@ test('companionRunStatusColor matches Command Center semantics for review-loop a
   assert.equal(companionRunStatusColor('done'), colors.statusOk);
 
   // Finished review still publishing to PR stays in-progress indigo, not done green.
-  const publishing = {
-    status: 'done' as const,
-    prWork: {
-      publication: {
-        enabled: true,
-        source: 'built-in' as const,
-        teamId: 'team-1',
-        account: { id: 'acct-1', label: 'bot' },
-      },
-    },
+  const publishing: RunStatusBadgeInput = {
+    status: 'done',
+    decisions: [],
     reviewPublication: {
-      receipt: {
-        state: 'posting' as const,
+      gate: {
+        decisionId: 'decision-1',
+        publication: {
+          ownerId: 'owner',
+          pr: { host: 'github.com', repo: 'owner/repo', number: 7 },
+          requested: true,
+          policy: {
+            enabled: true,
+            source: 'built-in',
+            teamId: 'team-1',
+            account: { host: 'github.com', login: 'publisher' },
+          },
+        },
       },
+      checkedAt: '2026-12-01T00:00:00.000Z',
     },
   };
-  assert.equal(companionRunStatusLabel(publishing as never), 'Publishing review');
-  assert.equal(companionRunStatusColor(publishing as never), RUN_STATUS_ACTIVE_INDIGO);
+  assert.equal(companionRunStatusLabel(publishing), 'Publishing review');
+  assert.equal(companionRunStatusColor(publishing), RUN_STATUS_ACTIVE_INDIGO);
 });
 
 test('companionPipelineStepColor never paints a failed step red unless the run is terminally failed', () => {

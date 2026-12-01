@@ -790,7 +790,9 @@ function WorkersScreen() {
           ))}
         </View>
       ) : null}
-      {readObservations.length > 0 ? <ResourceReadStatus observations={readObservations} /> : null}
+      {readObservations.length > 0 ? (
+        <ResourceReadStatus observations={readObservations} collapseWhenIdle />
+      ) : null}
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
       <FlashList
         data={items}

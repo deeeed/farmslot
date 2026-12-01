@@ -43,8 +43,9 @@ export function NativeCopyButton({
 }
 
 /**
- * Compact chat message container that supports long-press copy without burning a
- * dedicated Copy button row on every message.
+ * Compact chat message container that supports long-press copy and a VoiceOver
+ * "Copy message" accessibility action without burning a Copy button row or
+ * swallowing focus on nested controls (Show all, Edit, diff disclosures).
  */
 export function NativeCopyableCard({
   id,
@@ -52,6 +53,7 @@ export function NativeCopyableCard({
   roleLabel,
   testID,
   isUser = false,
+  footer,
   children,
 }: {
   id: string;
@@ -59,27 +61,36 @@ export function NativeCopyableCard({
   roleLabel: string;
   testID?: string;
   isUser?: boolean;
+  /** Interactive controls kept as direct siblings outside the long-press body wrapper. */
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const { copied, copy } = useCopyText(id, text);
   return (
-    <Pressable
-      testID={testID}
-      accessibilityHint="Long press to copy message"
-      delayLongPress={400}
-      onLongPress={() => void copy()}
-      style={[styles.card, isUser && styles.user]}
-    >
-      <View style={styles.cardHeaderRow}>
+    <View testID={testID} style={[styles.card, isUser && styles.user]}>
+      <Pressable
+        accessibilityLabel={`${roleLabel} message`}
+        accessibilityHint="Long press to copy message"
+        accessibilityActions={[{ name: 'copy', label: 'Copy message' }]}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === 'copy') void copy();
+        }}
+        delayLongPress={400}
+        onLongPress={() => void copy()}
+        style={styles.cardHeaderRow}
+      >
         <Text style={styles.cardRole}>{roleLabel}</Text>
         {copied !== undefined ? (
           <Text testID="companion-native-copy-feedback" style={styles.copyFeedback}>
             {copied ? 'Copied' : 'Copy failed'}
           </Text>
         ) : null}
-      </View>
-      {children}
-    </Pressable>
+      </Pressable>
+      <Pressable accessible={false} delayLongPress={400} onLongPress={() => void copy()}>
+        {children}
+      </Pressable>
+      {footer}
+    </View>
   );
 }
 

@@ -20,12 +20,14 @@ type ResourceReadStatusProps = {
   onRetry?: () => void;
   retryDisabled?: boolean;
   retryLabel?: string;
+  /** Collapse to null when quiet instead of reserving the 44px fixed slot. */
+  collapseWhenIdle?: boolean;
 } & (
   | { observation: ResourceQueryState; label: string; observations?: never }
   | { observations: readonly LabelledReadObservation[]; observation?: never; label?: never }
 );
 
-/** Collapsible status strip: stays absent when quiet so screens have no dead top space. */
+/** One status slot. Fixed height by default so detail headers never shift; opt-in collapseWhenIdle. */
 export function ResourceReadStatus({
   observation,
   label,
@@ -34,6 +36,7 @@ export function ResourceReadStatus({
   onRetry,
   retryDisabled = false,
   retryLabel,
+  collapseWhenIdle = false,
 }: ResourceReadStatusProps) {
   const [now, setNow] = useState(Date.now());
   const [details, setDetails] = useState(false);
@@ -55,36 +58,43 @@ export function ResourceReadStatus({
   useEffect(() => {
     if (!text) setDetails(false);
   }, [text]);
-  if (!text) return null;
+  if (collapseWhenIdle && !text) return null;
   return (
-    <View style={styles.slot} testID="resource-read-status-slot">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={text}
-        onPress={() => setDetails(true)}
-        style={styles.message}
-      >
-        <Text style={baseStyles.textSecondary} numberOfLines={1}>
-          {text}
-        </Text>
-      </Pressable>
-      {onRetry &&
-      connected &&
-      reads.some((read) =>
-        visibleReadError(read.observation, savedForDisplay(read.observation, connected, now)),
-      ) ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={retryLabel ?? `Retry reading ${label ?? 'this view'}`}
-          disabled={retryDisabled}
-          onPress={onRetry}
-          style={styles.retry}
-        >
-          <Text style={[baseStyles.textSecondary, { color: colors.accent }]}>Retry</Text>
-        </Pressable>
+    <View
+      style={collapseWhenIdle ? styles.compactSlot : styles.slot}
+      testID="resource-read-status-slot"
+    >
+      {text ? (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={text}
+            onPress={() => setDetails(true)}
+            style={collapseWhenIdle ? styles.compactMessage : styles.message}
+          >
+            <Text style={baseStyles.textSecondary} numberOfLines={1}>
+              {text}
+            </Text>
+          </Pressable>
+          {onRetry &&
+          connected &&
+          reads.some((read) =>
+            visibleReadError(read.observation, savedForDisplay(read.observation, connected, now)),
+          ) ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={retryLabel ?? `Retry reading ${label ?? 'this view'}`}
+              disabled={retryDisabled}
+              onPress={onRetry}
+              style={collapseWhenIdle ? styles.compactRetry : styles.retry}
+            >
+              <Text style={[baseStyles.textSecondary, { color: colors.accent }]}>Retry</Text>
+            </Pressable>
+          ) : null}
+        </>
       ) : null}
       <Modal
-        visible={details}
+        visible={details && Boolean(text)}
         transparent
         animationType="none"
         onRequestClose={() => setDetails(false)}
@@ -113,6 +123,13 @@ export function ResourceReadStatus({
 }
 const styles = StyleSheet.create({
   slot: {
+    height: 44,
+    flexShrink: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+  },
+  compactSlot: {
     minHeight: 34,
     flexShrink: 0,
     flexDirection: 'row',
@@ -123,8 +140,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.bgCard,
   },
-  message: { flex: 1, minWidth: 0, paddingVertical: spacing.xs, justifyContent: 'center' },
-  retry: { minHeight: 32, justifyContent: 'center', paddingHorizontal: spacing.md },
+  message: { flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center' },
+  compactMessage: { flex: 1, minWidth: 0, paddingVertical: spacing.xs, justifyContent: 'center' },
+  retry: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md },
+  compactRetry: { minHeight: 32, justifyContent: 'center', paddingHorizontal: spacing.md },
   backdrop: { flex: 1, justifyContent: 'center', backgroundColor: '#0009', padding: spacing.lg },
   details: {
     maxHeight: '70%',

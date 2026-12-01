@@ -469,7 +469,9 @@ export function NativeConversationScreen({
           ) : null}
         </View>
       )}
-      {readObservations.length > 0 ? <ResourceReadStatus observations={readObservations} /> : null}
+      {readObservations.length > 0 ? (
+        <ResourceReadStatus observations={readObservations} collapseWhenIdle />
+      ) : null}
       {selected && vm.runProgress ? (
         <NativeRunProgressStrip
           progress={vm.runProgress}
@@ -675,6 +677,23 @@ export function NativeConversationScreen({
               onBlur={() => void actions.saveDraft()}
             />
             <View style={styles.composerActions}>
+              {composer.secondaryAction ? (
+                <Pressable
+                  testID={composer.secondaryAction.testID}
+                  accessibilityRole="button"
+                  accessibilityLabel={composer.secondaryAction.accessibilityLabel}
+                  disabled={composer.secondaryAction.disabled}
+                  style={[
+                    styles.composerSecondaryButton,
+                    composer.secondaryAction.disabled && styles.disabled,
+                  ]}
+                  onPress={() => void actions.send(composer.secondaryAction?.delivery)}
+                >
+                  <Text style={styles.composerSecondaryButtonText}>
+                    {composer.secondaryAction.label}
+                  </Text>
+                </Pressable>
+              ) : null}
               {composer.primaryAction ? (
                 <Pressable
                   testID={composer.primaryAction.testID}
