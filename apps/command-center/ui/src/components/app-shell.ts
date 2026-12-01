@@ -324,6 +324,7 @@ export class FarmApp extends LitElement {
   @state() private pairingIncludeLanGateway = false;
   @state() private pairingIncludeRemoteGateway = false;
   private pairingSelectionTouched = false;
+  private pairingLanUrlTouched = false;
   @state() private pairingCandidateStatus = '';
   @state() private pairingQrDataUrl = '';
   @state() private pairingPayload: GatewayPairingQrPayload | null = null;
@@ -1330,6 +1331,7 @@ export class FarmApp extends LitElement {
     this.pairingIncludeLanGateway = false;
     this.pairingIncludeRemoteGateway = false;
     this.pairingSelectionTouched = false;
+    this.pairingLanUrlTouched = false;
     this.pairingQrDataUrl = '';
     this.pairingPayload = null;
     this.pairingLinkStatus = '';
@@ -1409,7 +1411,7 @@ export class FarmApp extends LitElement {
       this.pairingCandidateStatus = result.candidates.length
         ? `Detected ${result.candidates.length} gateway URL${result.candidates.length === 1 ? '' : 's'}${hasTailscale ? ', including Tailscale' : ''}. Select only the profiles this device should use.`
         : 'No LAN/Tailscale gateway URLs auto-detected; use the fields below.';
-      if (!this.pairingLanGatewayUrl.trim() && !this.pairingSelectionTouched) {
+      if (!this.pairingLanGatewayUrl.trim() && !this.pairingLanUrlTouched) {
         this.pairingLanGatewayUrl =
           result.candidates.find((candidate) => candidate.kind === 'lan')?.gatewayUrl ?? '';
       }
@@ -2456,7 +2458,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
             placeholder="Set VITE_FARMSLOT_PAIRING_GATEWAY_URL"
             .value=${this.pairingLanGatewayUrl}
             @input=${(event: InputEvent) => {
-              this.pairingSelectionTouched = true;
+              this.pairingLanUrlTouched = true;
               this.pairingLanGatewayUrl = (event.target as HTMLInputElement).value;
               this.invalidatePairingQr();
             }}

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import net from 'node:net';
 import { hostname, type NetworkInterfaceInfo, networkInterfaces } from 'node:os';
 import { promisify } from 'node:util';
 
@@ -42,6 +43,8 @@ export interface TailscaleServeRoute {
 export interface TailscaleServeMatchOptions {
   /** Allowed upstream proxy scheme(s). Defaults to `'any'` (`http:` or `https:`). */
   upstreamScheme?: 'http' | 'https' | 'any';
+  /** Bound listener address; ensures loopback Serve upstreams can actually reach the listener. */
+  listenHost?: string | null;
 }
 
 export interface ReachablePairingCandidatesOptions {
@@ -115,10 +118,12 @@ export async function pairingCandidates(
     ? mergeServeRoutes([
         ...parseTailscaleServeRoutes(serveStdout, servePlainTargetPort, {
           upstreamScheme: 'http',
+          listenHost: listen?.host ?? null,
         }),
         ...(directTlsPort !== null && directTlsPort !== servePlainTargetPort
           ? parseTailscaleServeRoutes(serveStdout, directTlsPort, {
               upstreamScheme: 'https',
+              listenHost: listen?.host ?? null,
             })
           : []),
       ])
@@ -232,11 +237,13 @@ export function reachablePairingCandidates(
   if (publicGatewayUrl) {
     const publicHost = new URL(publicGatewayUrl).hostname;
     const isTailnet = isTailscaleMagicDnsHostname(publicHost);
+    const matchingServeRoute = serveRoutes.find((route) => route.gatewayUrl === publicGatewayUrl);
     addCandidate({
       gatewayUrl: publicGatewayUrl,
       profileName: `${host} (${isTailnet ? 'Tailscale HTTPS' : 'HTTPS'})`,
       kind: isTailnet ? 'tailnet' : 'public',
       viaProxy: true,
+      ...(matchingServeRoute && !matchingServeRoute.servesUi ? { servesUi: false } : {}),
     });
   }
   for (const route of serveRoutes) {
@@ -337,6 +344,7 @@ export function parseTailscaleServeRoutes(
 ): TailscaleServeRoute[] {
   if (!Number.isInteger(targetPort) || targetPort <= 0 || targetPort > 65535) return [];
   const upstreamScheme = options?.upstreamScheme ?? 'any';
+  const listenHost = options?.listenHost ?? null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
@@ -368,7 +376,7 @@ export function parseTailscaleServeRoutes(
     const proxy = matched.handler.Proxy;
     if (
       typeof proxy !== 'string' ||
-      !isLoopbackProxyForPort(proxy.trim(), targetPort, matched.mount, upstreamScheme)
+      !isLoopbackProxyForPort(proxy.trim(), targetPort, matched.mount, upstreamScheme, listenHost)
     ) {
       continue;
     }
@@ -378,7 +386,7 @@ export function parseTailscaleServeRoutes(
     const servesUi =
       matched.mount === '/' ||
       (typeof rootProxy === 'string' &&
-        isLoopbackProxyForPort(rootProxy.trim(), targetPort, '/', upstreamScheme));
+        isLoopbackProxyForPort(rootProxy.trim(), targetPort, '/', upstreamScheme, listenHost));
 
     routes.push({
       gatewayUrl: servePort === 443 ? `wss://${host}/ws` : `wss://${host}:${servePort}/ws`,
@@ -408,7 +416,44 @@ function normalizeSpecificListenHost(listenHost: string | null | undefined): str
     .replace(/^\[|\]$/gu, '')
     .toLowerCase();
   if (!trimmed || trimmed === '0.0.0.0' || trimmed === '::') return null;
+  if (trimmed === 'localhost') return '127.0.0.1';
+  // Unresolved DNS hostnames cannot be safely matched against interface IPs;
+  // only filter direct candidates when we have a literal IP (or localhost).
+  if (net.isIP(trimmed) === 0) return null;
   return trimmed;
+}
+
+function listenerAcceptsLoopbackUpstream(
+  listenHost: string | null | undefined,
+  proxyHost: string,
+): boolean {
+  if (!listenHost) return true;
+  const normalizedListen = listenHost
+    .trim()
+    .replace(/^\[|\]$/gu, '')
+    .toLowerCase();
+  if (
+    !normalizedListen ||
+    normalizedListen === '0.0.0.0' ||
+    normalizedListen === '::' ||
+    normalizedListen === 'localhost'
+  ) {
+    return true;
+  }
+  const normalizedProxy = proxyHost
+    .trim()
+    .replace(/^\[|\]$/gu, '')
+    .toLowerCase();
+  if (net.isIP(normalizedListen) === 4 && normalizedListen.startsWith('127.')) {
+    return normalizedProxy === '127.0.0.1' || normalizedProxy === 'localhost';
+  }
+  if (normalizedListen === '::1') {
+    return normalizedProxy === '::1' || normalizedProxy === 'localhost';
+  }
+  // Unresolved DNS hostname (non-IP): cannot rule out loopback without resolution.
+  if (net.isIP(normalizedListen) === 0) return true;
+  // Specific non-loopback IP (e.g. 192.168.1.10) does not accept loopback connections.
+  return false;
 }
 
 export async function runTailscaleCommand(
@@ -462,6 +507,7 @@ function isLoopbackProxyForPort(
   targetPort: number,
   mount: '/ws' | '/ws/' | '/',
   upstreamScheme: 'http' | 'https' | 'any',
+  listenHost: string | null,
 ): boolean {
   let proxyUrl: URL;
   try {
@@ -484,6 +530,7 @@ function isLoopbackProxyForPort(
   if (host !== '127.0.0.1' && host !== 'localhost' && host !== '[::1]' && host !== '::1') {
     return false;
   }
+  if (!listenerAcceptsLoopbackUpstream(listenHost, host)) return false;
   const effectivePort = proxyUrl.port
     ? Number(proxyUrl.port)
     : proxyUrl.protocol === 'https:'

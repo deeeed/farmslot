@@ -1021,6 +1021,10 @@ async function main(): Promise<void> {
       resolve();
     });
   });
+  const boundHttpAddress = httpServer.address();
+  if (boundHttpAddress && typeof boundHttpAddress === 'object') {
+    setGatewayListenAddress(boundHttpAddress.address, boundHttpAddress.port);
+  }
   console.log(`Gateway daemon listening on ws://${host ?? '0.0.0.0'}:${PORT}`);
   console.log(`Health check: http://localhost:${PORT}/health`);
 
@@ -1042,7 +1046,10 @@ async function main(): Promise<void> {
           resolveTls();
         });
       });
-      setGatewayTlsListenPort(tls.port, extractCertSanEntries(tls.cert));
+      const boundTlsAddress = httpsServer.address();
+      const boundTlsPort =
+        boundTlsAddress && typeof boundTlsAddress === 'object' ? boundTlsAddress.port : tls.port;
+      setGatewayTlsListenPort(boundTlsPort, extractCertSanEntries(tls.cert));
       console.log(`Gateway TLS listening on wss://${host ?? '0.0.0.0'}:${tls.port}`);
       console.log(`Health check (TLS): https://localhost:${tls.port}/health`);
     } else {

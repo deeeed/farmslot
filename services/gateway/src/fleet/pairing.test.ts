@@ -761,6 +761,106 @@ test('pairingCandidates preserves forwarded params.port for direct plaintext can
   ]);
 });
 
+test('parseTailscaleServeRoutes verifies loopback upstream can reach bound listenHost', () => {
+  const stdout = JSON.stringify({
+    TCP: { '7843': { HTTPS: true }, '7844': { HTTPS: true } },
+    Web: {
+      'v4.tail73dab7.ts.net:7843': {
+        Handlers: { '/': { Proxy: 'http://127.0.0.1:7801' } },
+      },
+      'v6.tail73dab7.ts.net:7844': {
+        Handlers: { '/': { Proxy: 'http://[::1]:7801' } },
+      },
+    },
+  });
+  assert.deepEqual(
+    parseTailscaleServeRoutes(stdout, 7801, { upstreamScheme: 'http', listenHost: '192.168.1.10' }),
+    [],
+  );
+  assert.deepEqual(
+    parseTailscaleServeRoutes(stdout, 7801, { upstreamScheme: 'http', listenHost: '127.0.0.1' }),
+    [{ gatewayUrl: 'wss://v4.tail73dab7.ts.net:7843/ws', servesUi: true }],
+  );
+  assert.deepEqual(
+    parseTailscaleServeRoutes(stdout, 7801, { upstreamScheme: 'http', listenHost: '::1' }),
+    [{ gatewayUrl: 'wss://v6.tail73dab7.ts.net:7844/ws', servesUi: true }],
+  );
+  assert.deepEqual(
+    parseTailscaleServeRoutes(stdout, 7801, { upstreamScheme: 'http', listenHost: '0.0.0.0' }),
+    [
+      { gatewayUrl: 'wss://v4.tail73dab7.ts.net:7843/ws', servesUi: true },
+      { gatewayUrl: 'wss://v6.tail73dab7.ts.net:7844/ws', servesUi: true },
+    ],
+  );
+});
+
+test('reachablePairingCandidates merges servesUi:false from Serve when deduplicating FARMSLOT_PUBLIC_URL and ignores unresolved DNS listenHost', () => {
+  const candidates = reachablePairingCandidates(
+    7801,
+    { en0: [ipv4('192.168.1.12')] },
+    null,
+    'macpro',
+    {
+      publicUrl: 'https://macpro.tail73dab7.ts.net:7843/',
+      tailscaleServeRoutes: [
+        { gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws', servesUi: false },
+      ],
+      listenHost: 'macpro.local',
+    },
+  );
+  assert.deepEqual(candidates, [
+    {
+      gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
+      profileName: 'macpro (Tailscale HTTPS)',
+      kind: 'tailnet',
+      viaProxy: true,
+      servesUi: false,
+    },
+    {
+      gatewayUrl: 'ws://192.168.1.12:7801/ws',
+      profileName: 'macpro (LAN)',
+      kind: 'lan',
+    },
+  ]);
+});
+
+test('pairingCandidates does not advertise loopback Serve routes when bound solely to a LAN IP', async () => {
+  const execTailscale: TailscaleExec = async (_command, args) => {
+    if (args[0] === 'status') return { stdout: '{}' };
+    return {
+      stdout: JSON.stringify({
+        TCP: { '7843': { HTTPS: true } },
+        Web: {
+          'macpro.tail73dab7.ts.net:7843': {
+            Handlers: { '/': { Proxy: 'http://127.0.0.1:7801' } },
+          },
+        },
+      }),
+    };
+  };
+  const result = await pairingCandidates(
+    { port: 7801 },
+    {
+      listenSnapshot: {
+        host: '192.168.1.12',
+        port: 7801,
+        remotePairingAllowed: true,
+      },
+      interfaces: { en0: [ipv4('192.168.1.12')], utun1: [ipv4('100.101.102.103')] },
+      host: 'macpro',
+      env: {},
+      execTailscale,
+    },
+  );
+  assert.deepEqual(result.candidates, [
+    {
+      gatewayUrl: 'ws://192.168.1.12:7801/ws',
+      profileName: 'macpro (LAN)',
+      kind: 'lan',
+    },
+  ]);
+});
+
 test('pairingCandidates includes bound direct TLS port filtered by SANs and strictly matches https:// Serve upstream', async () => {
   const execTailscale: TailscaleExec = async (_command, args) => {
     if (args[0] === 'status') return { stdout: '{}' };

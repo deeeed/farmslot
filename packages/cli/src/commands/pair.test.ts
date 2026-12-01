@@ -13,14 +13,20 @@ import { stripAnsi } from '../colors.js';
 import { OutputContext } from '../output.js';
 
 let mockedCandidates: PairingCandidate[] = [];
+let mockedTargetUrl = 'ws://127.0.0.1:7801/ws';
+const recordedCalls: Array<{ method: string; params: unknown }> = [];
 mock.module('../context.js', {
   namedExports: {
     resolveContext: () => ({
       client: {
-        call: async (method: string) => {
+        call: async (method: string, params: unknown) => {
+          recordedCalls.push({ method, params });
           if (method === 'pairing.candidates') return { candidates: mockedCandidates };
           assert.equal(method, 'pairing.create');
-          const primary = mockedCandidates[0]!;
+          const primary =
+            mockedCandidates.find(
+              (c) => c.gatewayUrl === (params as { gatewayUrl?: string })?.gatewayUrl,
+            ) ?? mockedCandidates[0]!;
           const result: PairingCreateResult = {
             url: primary.gatewayUrl,
             code: 'test-only-pairing-code',
@@ -31,7 +37,7 @@ mock.module('../context.js', {
         },
       },
       output: new OutputContext(false),
-      target: { url: 'ws://127.0.0.1:7801/ws' },
+      target: { url: mockedTargetUrl },
     }),
   },
 });
@@ -40,6 +46,7 @@ const {
   commandCenterUrlForCandidates,
   commandCenterUrlFromGatewayUrl,
   pairingAuthority,
+  pairingCandidatesParamsForTarget,
   registerPairCommand,
   selectQrPairingCandidates,
 } = await import('./pair.js');
@@ -107,29 +114,44 @@ test('commandCenterUrlFromGatewayUrl converts wss:// gateway URLs and preserves 
   assert.equal(commandCenterUrlFromGatewayUrl('not-a-url'), null);
 });
 
-async function runHumanPair(t: test.TestContext): Promise<string> {
+async function runHumanPair(
+  t: test.TestContext,
+  extraArgs: string[] = [],
+): Promise<{ stdout: string; stderr: string }> {
   const prevIsTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
   Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
   let stdout = '';
+  let stderr = '';
   const out = t.mock.method(process.stdout, 'write', (chunk: string | Uint8Array) => {
     stdout += String(chunk);
     return true;
   });
-  const err = t.mock.method(process.stderr, 'write', () => true);
+  const err = t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => {
+    stderr += String(chunk);
+    return true;
+  });
   const program = new Command().name('farmslot');
   registerPairCommand(program);
   try {
-    await program.parseAsync(['node', 'farmslot', 'pair', '--principal', 'owner']);
+    await program.parseAsync(['node', 'farmslot', 'pair', '--principal', 'owner', ...extraArgs]);
   } finally {
     out.mock.restore();
     err.mock.restore();
     if (prevIsTTY) Object.defineProperty(process.stdout, 'isTTY', prevIsTTY);
     else Reflect.deleteProperty(process.stdout, 'isTTY');
   }
-  return stripAnsi(stdout);
+  return { stdout: stripAnsi(stdout), stderr: stripAnsi(stderr) };
 }
 
-test('selectQrPairingCandidates keeps wss:// QR strictly TLS-only and caps at 16 profiles', () => {
+test('pairingCandidatesParamsForTarget passes port only for ws:// targets with an explicit port', () => {
+  assert.deepEqual(pairingCandidatesParamsForTarget('ws://127.0.0.1:7801/ws'), { port: 7801 });
+  assert.deepEqual(pairingCandidatesParamsForTarget('ws://localhost/ws'), {});
+  assert.deepEqual(pairingCandidatesParamsForTarget('wss://macpro.tail73dab7.ts.net:7843/ws'), {});
+  assert.deepEqual(pairingCandidatesParamsForTarget('wss://127.0.0.1:7778/ws'), {});
+  assert.deepEqual(pairingCandidatesParamsForTarget('not-a-url'), {});
+});
+
+test('selectQrPairingCandidates keeps wss:// QR strictly TLS-only, supports --plaintext, and caps at 16 profiles', () => {
   const mixed: PairingCandidate[] = [
     {
       gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
@@ -151,6 +173,10 @@ test('selectQrPairingCandidates keeps wss:// QR strictly TLS-only and caps at 16
   assert.deepEqual(
     selectQrPairingCandidates(mixed).map((c) => c.gatewayUrl),
     ['wss://macpro.tail73dab7.ts.net:7843/ws'],
+  );
+  assert.deepEqual(
+    selectQrPairingCandidates(mixed, { plaintext: true }).map((c) => c.gatewayUrl),
+    ['ws://macpro.tail73dab7.ts.net:7801/ws', 'ws://192.168.1.12:7801/ws'],
   );
 
   const manySecure: PairingCandidate[] = Array.from({ length: 20 }, (_, i) => ({
@@ -193,6 +219,8 @@ test('commandCenterUrlForCandidates uses hosted CC with #connect= when only /ws-
 });
 
 test('pair CLI keeps QR strictly wss:// when secure candidates exist and displays Command Center https:// URL', async (t) => {
+  recordedCalls.length = 0;
+  mockedTargetUrl = 'wss://macpro.tail73dab7.ts.net:7843/ws';
   mockedCandidates = [
     {
       gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
@@ -211,7 +239,8 @@ test('pair CLI keeps QR strictly wss:// when secure candidates exist and display
       kind: 'lan',
     },
   ];
-  const plain = await runHumanPair(t);
+  const { stdout: plain } = await runHumanPair(t);
+  assert.deepEqual(recordedCalls[0], { method: 'pairing.candidates', params: {} });
   assert.ok(plain.includes('wss://macpro.tail73dab7.ts.net:7843/ws'));
   assert.equal(plain.includes('ws://macpro.tail73dab7.ts.net:7801/ws'), false);
   assert.equal(plain.includes('ws://192.168.1.12:7801/ws'), false);
@@ -220,6 +249,33 @@ test('pair CLI keeps QR strictly wss:// when secure candidates exist and display
     'expected Command Center HTTPS URL in output',
   );
   assert.match(plain, /Tailscale detected/u);
+  mockedTargetUrl = 'ws://127.0.0.1:7801/ws';
+});
+
+test('pair CLI prints local CA trust and --plaintext hint for direct TLS and supports --plaintext opt-in', async (t) => {
+  mockedTargetUrl = 'ws://127.0.0.1:7801/ws';
+  mockedCandidates = [
+    {
+      gatewayUrl: 'wss://192.168.1.12:7778/ws',
+      profileName: 'macpro (LAN TLS)',
+      kind: 'lan',
+      directTls: true,
+    },
+    {
+      gatewayUrl: 'ws://192.168.1.12:7801/ws',
+      profileName: 'macpro (LAN)',
+      kind: 'lan',
+    },
+  ];
+  const { stdout: tlsOut } = await runHumanPair(t);
+  assert.ok(tlsOut.includes('wss://192.168.1.12:7778/ws'));
+  assert.equal(tlsOut.includes('ws://192.168.1.12:7801/ws'), false);
+  assert.match(tlsOut, /local CA.*--plaintext/u);
+
+  const { stdout: plainOut } = await runHumanPair(t, ['--plaintext']);
+  assert.ok(plainOut.includes('ws://192.168.1.12:7801/ws'));
+  assert.equal(plainOut.includes('wss://192.168.1.12:7778/ws'), false);
+  assert.equal(plainOut.includes('Command Center  https://'), false);
 });
 
 test('pair CLI uses hosted CC link instead of same-origin root for /ws-only Serve mount', async (t) => {
@@ -232,7 +288,7 @@ test('pair CLI uses hosted CC link instead of same-origin root for /ws-only Serv
       servesUi: false,
     },
   ];
-  const plain = await runHumanPair(t);
+  const { stdout: plain } = await runHumanPair(t);
   assert.equal(plain.includes('Command Center  https://macpro.tail73dab7.ts.net:7843/'), false);
   assert.ok(plain.includes('Command Center  https://farmslot.io/cc#connect='));
 });
@@ -245,7 +301,7 @@ test('pair CLI omits Command Center line when only ws:// candidates exist', asyn
       kind: 'lan',
     },
   ];
-  const plain = await runHumanPair(t);
+  const { stdout: plain } = await runHumanPair(t);
   assert.equal(plain.includes('Command Center  https://'), false);
   assert.match(plain, /ws:\/\/192\.168\.1\.12:7801\/ws/u);
 });
