@@ -40,7 +40,7 @@ import {
 } from '../runners/native/stop-unconfirmed.js';
 import { cancelNativeWorkerContext, dispatchNativeWorker } from '../runners/native/worker.js';
 import {
-  readNativeWorkerCommandError,
+  readNativeWorkerCommandFailureSummary,
   readNativeWorkerSnapshot,
 } from '../runners/native/worker-control.js';
 import {
@@ -1041,52 +1041,20 @@ async function runNativeReviewAttempt(
         completion !== 'deferred' &&
         (['closed', 'failed'].includes(snapshot.session.state) || command?.outcome === 'failed')
       ) {
-        // Check a bounded number of remaining event pages before concluding
-        // `!turnStarted` so a warm session whose `turn.started` sits on a later
-        // page is not misclassified as a startup exit, while never letting an
-        // unbounded scan or transient read error replace the reviewer failure.
+        let failure: Error | undefined;
         let turnStartIndeterminate = false;
-        if (!turnStarted && snapshot.hasMore) {
-          const MAX_TURN_START_PROBE_PAGES = 2;
-          let drainCursor = snapshot.cursor;
-          let page = snapshot;
-          let pagesRead = 0;
+        if (command?.outcome === 'failed' || (!turnStarted && snapshot.hasMore)) {
           try {
-            while (!turnStarted && page.hasMore && pagesRead < MAX_TURN_START_PROBE_PAGES) {
-              const next = await readNativeWorkerSnapshot(runId, 'review', contextId, {
-                after: drainCursor,
-                limit: 500,
-              });
-              pagesRead += 1;
-              for (const event of next.events) {
-                if (
-                  event.sessionId === reviewBinding.sessionId &&
-                  event.generation === reviewBinding.generation &&
-                  event.commandId === context.nativeSession!.commandId &&
-                  ['turn.started', 'text.delta', 'tool.started', 'tool.completed'].includes(
-                    event.type,
-                  )
-                ) {
-                  turnStarted = true;
-                  break;
-                }
-              }
-              page = next;
-              if (next.cursor <= drainCursor) break;
-              drainCursor = next.cursor;
+            const summary = await readNativeWorkerCommandFailureSummary(runId, 'review', contextId);
+            if (command?.outcome === 'failed') {
+              failure = summary.failure;
             }
-            if (!turnStarted && page.hasMore) {
-              turnStartIndeterminate = true;
-            }
+            turnStarted = turnStarted || summary.turnStarted;
           } catch {
             // Never let a diagnostic history-page read error replace the reviewer failure.
-            turnStartIndeterminate = true;
+            turnStartIndeterminate = !turnStarted;
           }
         }
-        const failure =
-          command?.outcome === 'failed'
-            ? await readNativeWorkerCommandError(runId, 'review', contextId)
-            : undefined;
         throw classifyNativeReviewerCommandFailure(failure, snapshot, {
           startup: !turnStarted && !turnStartIndeterminate,
         });

@@ -36,6 +36,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   prompt=m.id;const text=m.params.prompt[0].text;
   if(text==='malformed')return result(prompt,{});
   if(text==='error')return send({id:prompt,error:{code:-32000,message:'fixture failure'}});
+  if(text==='provider-error')return send({id:prompt,error:{code:-32603,message:'upstream unavailable',data:{httpStatusCode:503}}});
   if(text==='silent')return;
   if(text==='plan'){
    update({sessionUpdate:'plan',entries:[{content:'Inspect',priority:'high',status:'in_progress'},{content:'Report',priority:'low',status:'pending'}]});

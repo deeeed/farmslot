@@ -17,6 +17,7 @@ import {
   type AcpObject,
   acpObject,
   AcpRpc,
+  AcpRpcError,
   acpSessionConfigOptions,
   acpString,
   selectAcpAuthMethod,
@@ -621,11 +622,26 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
               },
               (error) => {
                 if (closed || closing) return;
+                const errorData =
+                  error instanceof AcpRpcError
+                    ? {
+                        error: {
+                          code: error.code,
+                          message: error.message,
+                          ...(error.data !== undefined ? { data: error.data } : {}),
+                        },
+                      }
+                    : undefined;
                 publish({
                   type: 'error',
                   text: error instanceof Error ? error.message : String(error),
+                  ...(errorData ? { data: errorData } : {}),
                 });
-                publish({ type: 'turn.completed', status: 'failed' });
+                publish({
+                  type: 'turn.completed',
+                  status: 'failed',
+                  ...(errorData ? { data: errorData } : {}),
+                });
                 command = undefined;
                 requests.clear();
                 tools.clear();

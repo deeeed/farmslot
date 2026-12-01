@@ -1120,4 +1120,61 @@ test('isReviewStepOnlyFailure and resolveReviewStepEngine distinguish reviewer f
     ),
     '',
   );
+
+  // Current-attempt dispatch gate receipts are attributed while pipeline receipts are excluded.
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          status: 'review-failed',
+          steps: [
+            { name: 'dispatch', status: 'done' },
+            { name: 'monitor', status: 'done' },
+            {
+              name: 'review',
+              status: 'done',
+              completedAt: '2026-12-01T10:05:00.000Z',
+              outputs: { runner: 'claude', model: 'opus' },
+            },
+            {
+              name: 'human-gate',
+              status: 'running',
+              startedAt: '2026-12-01T10:20:00.000Z',
+            },
+          ],
+          engineState: {
+            publishGate: {
+              reviews: [
+                {
+                  id: 'pipeline-rev',
+                  source: 'pipeline',
+                  runner: 'claude',
+                  model: 'opus',
+                  mode: 'cold',
+                  loopNumber: 1,
+                  verdict: 'pass',
+                  unresolvedCount: 0,
+                  startedAt: '2026-12-01T10:21:00.000Z',
+                  completedAt: '2026-12-01T10:22:00.000Z',
+                },
+                {
+                  id: 'dispatch-gate-rev',
+                  source: 'dispatch',
+                  runner: 'codex',
+                  model: 'gpt-6.2-sol',
+                  mode: 'cold',
+                  loopNumber: 1,
+                  verdict: 'failed',
+                  unresolvedCount: 0,
+                  startedAt: '2026-12-01T10:21:00.000Z',
+                  completedAt: '2026-12-01T10:22:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
 });

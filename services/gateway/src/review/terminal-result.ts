@@ -64,6 +64,10 @@ const RETRYABLE_PROVIDER_ERROR_CODES = new Set([
   'api_error',
   'service_unavailable',
   'authentication_error',
+  'authentication_failed',
+  'rate_limit',
+  'server_error',
+  'overloaded',
   'ECONNREFUSED',
   'ECONNRESET',
   'ETIMEDOUT',
@@ -118,6 +122,12 @@ function extractRetryableProviderMetadata(
   for (const nestedKey of ['error', 'cause', 'data', 'details'] as const) {
     if (record[nestedKey] !== undefined) {
       const nested = extractRetryableProviderMetadata(record[nestedKey], seen, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  if (Array.isArray(record.errors)) {
+    for (const entry of record.errors) {
+      const nested = extractRetryableProviderMetadata(entry, seen, depth + 1);
       if (nested) return nested;
     }
   }

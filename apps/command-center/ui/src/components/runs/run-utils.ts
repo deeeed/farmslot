@@ -486,7 +486,7 @@ export function resolveReviewStepEngine(
 
     const gateReviews = publishReviews.filter((review) => {
       if (!(review.runner?.trim() || review.model?.trim())) return false;
-      if (review.source && review.source !== 'human-gate') return false;
+      if (review.source === 'pipeline') return false;
       const latestAttempt = review.attempts?.at(-1);
       return anyTimestampAtOrAfter(gateCutoff, [
         review.startedAt,

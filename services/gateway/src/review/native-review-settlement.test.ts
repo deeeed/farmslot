@@ -297,16 +297,21 @@ mock.module('../runners/native/worker.js', {
     },
   },
 });
+const mockedCommandError = async () =>
+  ending === 'completion-provider-error'
+    ? new Error('Provider refused the completion command')
+    : ending === 'command-error'
+      ? new Error('Provider refused this request: cybersecurity policy')
+      : ['completion-turn', 'completion-restart'].includes(ending)
+        ? new Error('Provider turn ended after writing valid findings')
+        : undefined;
 mock.module('../runners/native/worker-control.js', {
   namedExports: {
-    readNativeWorkerCommandError: async () =>
-      ending === 'completion-provider-error'
-        ? new Error('Provider refused the completion command')
-        : ending === 'command-error'
-          ? new Error('Provider refused this request: cybersecurity policy')
-          : ['completion-turn', 'completion-restart'].includes(ending)
-            ? new Error('Provider turn ended after writing valid findings')
-            : undefined,
+    readNativeWorkerCommandError: mockedCommandError,
+    readNativeWorkerCommandFailureSummary: async () => ({
+      failure: await mockedCommandError(),
+      turnStarted: true,
+    }),
     readNativeWorkerSnapshot: async (
       _runId: string,
       _role: string,
