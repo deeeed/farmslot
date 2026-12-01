@@ -68,7 +68,7 @@ export interface CopilotPanelHost {
 }
 
 const SECRET_KEY_NAMES =
-  'api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|authorization|credential|cookie|private[_-]?key';
+  'api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|private[_-]?key|session[_-]?id|token|secret|password|passwd|authorization|credential|cookie';
 
 const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> = [
   {
@@ -101,9 +101,9 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
   },
   {
     // Unquoted keys (plain key=value / key: value): redact quoted strings or full non-whitespace
-    // values while stopping before delimiters that introduce another key=value assignment.
+    // values while stopping only before delimiters that introduce another recognized credential key.
     pattern: new RegExp(
-      `(\\b(?:${SECRET_KEY_NAMES})\\b\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?:(?![,;&]\\s*["']?[A-Za-z0-9_.-]+["']?\\s*[:=])[^\\s"'])+)`,
+      `(\\b(?:${SECRET_KEY_NAMES})\\b\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?:(?![,;&]\\s*["']?\\b(?:${SECRET_KEY_NAMES})\\b["']?\\s*[:=])[^\\s"'])+)`,
       'gi',
     ),
     replacement: '$1[REDACTED]',
@@ -204,8 +204,9 @@ export function collectSlotFailingHealthChecks(slot: CopilotSlotPromptInput): st
   }
   const phase = String(slot.phase ?? '');
   const expectActiveProbes =
-    (slot.lifecycle === 'busy' && phase !== 'releasing' && phase !== 'cleanup') ||
-    slot.warm === true;
+    (slot.lifecycle === 'busy' || slot.warm === true) &&
+    phase !== 'releasing' &&
+    phase !== 'cleanup';
   if (slot.health) {
     const entries: Array<[string, string | undefined]> = [
       ['ssh', slot.health.ssh],

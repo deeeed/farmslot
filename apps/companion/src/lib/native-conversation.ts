@@ -127,12 +127,19 @@ export function mergeIncomingConversationDraft(
   incomingText: string,
   preserveExisting = false,
 ): string {
-  const incoming = incomingText.trim();
   if (!preserveExisting) return incomingText;
-  const existing = (existingDraft ?? '').trim();
-  if (!existing) return incoming;
-  if (!incoming || existing === incoming || existing.includes(incoming)) return existing;
-  return `${existing}\n\n${incoming}`;
+  const incomingTrimmed = incomingText.trim();
+  const rawExisting = existingDraft ?? '';
+  const existingTrimmed = rawExisting.trim();
+  if (!existingTrimmed) return incomingTrimmed;
+  if (
+    !incomingTrimmed ||
+    existingTrimmed === incomingTrimmed ||
+    existingTrimmed.includes(incomingTrimmed)
+  ) {
+    return rawExisting;
+  }
+  return `${rawExisting.trimEnd()}\n\n${incomingTrimmed}`;
 }
 
 export interface RestoredConversationControls<TPending = unknown> {
@@ -169,7 +176,7 @@ export function planIncomingDraftRequest(input: {
 export function resolveRestoredConversationControls<TPending>(input: {
   saved?: SavedConversationControls<TPending>;
   routeDraft?: string;
-  queuedDraft?: string;
+  queuedDraft?: string | { text: string; preserveExisting?: boolean };
   pendingRequest?: ConversationDraftRequest;
   lastAppliedSeq?: number;
 }): RestoredConversationControls<TPending> {
@@ -190,8 +197,12 @@ export function resolveRestoredConversationControls<TPending>(input: {
     };
   }
   if (input.queuedDraft !== undefined) {
+    const queuedText =
+      typeof input.queuedDraft === 'string' ? input.queuedDraft : input.queuedDraft.text;
+    const preserveExisting =
+      typeof input.queuedDraft === 'string' ? false : Boolean(input.queuedDraft.preserveExisting);
     return {
-      draft: input.queuedDraft,
+      draft: mergeIncomingConversationDraft(input.saved?.draft, queuedText, preserveExisting),
       pending,
       responses,
       appliedSeq: input.lastAppliedSeq,

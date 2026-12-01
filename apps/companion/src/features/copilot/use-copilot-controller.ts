@@ -166,11 +166,14 @@ export function useCopilotController(enabled = true) {
     setOpsDockOpen(false);
   }, []);
   const prepareNativeHandoff = useCallback(
-    (fallbackDraft?: string) => {
+    (fallbackDraft?: string, options?: { preserveExisting?: boolean }) => {
       const text = draftRequest?.text || fallbackDraft;
-      if (text) queueCompanionCopilotDraft(text, String(authorityEpoch));
+      const preserveExisting = draftRequest?.text
+        ? Boolean(draftRequest.preserveExisting)
+        : Boolean(options?.preserveExisting);
+      if (text) queueCompanionCopilotDraft(text, String(authorityEpoch), { preserveExisting });
     },
-    [authorityEpoch, draftRequest?.text],
+    [authorityEpoch, draftRequest?.preserveExisting, draftRequest?.text],
   );
 
   const saved = savedForDisplay(state, connected);

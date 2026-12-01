@@ -111,6 +111,7 @@ test('sanitizeCompanionDraftText redacts quoted JSON credentials, adjacent assig
     '{"api_key": "raw-secret", "author": "alice"}',
     "{'password': 'p4ss'}",
     'password=abc,def]123 trailing-ok',
+    'password=alpha;backup=bravo',
     'token=part1,part2]part3',
     'password=abc,api_key="adjacent-secret-1"',
     "password=abc;token='adjacent-secret-2'",
@@ -122,6 +123,7 @@ test('sanitizeCompanionDraftText redacts quoted JSON credentials, adjacent assig
   assert.doesNotMatch(sanitized, /raw-secret/);
   assert.doesNotMatch(sanitized, /p4ss/);
   assert.doesNotMatch(sanitized, /abc,def|def\]123|123/);
+  assert.doesNotMatch(sanitized, /alpha|backup|bravo/);
   assert.doesNotMatch(sanitized, /part1|part2|part3/);
   assert.doesNotMatch(sanitized, /adjacent-secret-1|adjacent-secret-2|adjacent-secret-3/);
   assert.doesNotMatch(sanitized, /adjA|adjB/);

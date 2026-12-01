@@ -24,7 +24,7 @@ function CopilotRoute() {
     <CopilotScreen
       {...screen}
       openNative={() => {
-        screen.actions.prepareNativeHandoff(legacyDraft);
+        screen.actions.prepareNativeHandoff(legacyDraft, { preserveExisting: true });
         router.push({ pathname: '/native' });
       }}
       openDecision={(decision) =>

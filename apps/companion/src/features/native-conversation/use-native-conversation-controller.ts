@@ -42,7 +42,7 @@ import {
 import { useNativeConversation } from '../../hooks/useNativeConversation';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { currentFarmConnection } from '../../lib/connection-authority';
-import { takeCompanionCopilotDraft } from '../../lib/copilot-ops-dock';
+import { takeCompanionCopilotDraftEntry } from '../../lib/copilot-ops-dock';
 import {
   type ConversationDraftRequest,
   mergeIncomingConversationDraft,
@@ -220,7 +220,7 @@ export function useNativeConversationController(params: NativeConversationParams
           : undefined;
         // Consume one-shot Ask handoff only when opening a concrete conversation.
         const queuedDraft = params.sessionId
-          ? takeCompanionCopilotDraft(String(authorityEpoch))
+          ? takeCompanionCopilotDraftEntry(String(authorityEpoch))
           : undefined;
         const resolved = resolveRestoredConversationControls({
           saved: parsed,

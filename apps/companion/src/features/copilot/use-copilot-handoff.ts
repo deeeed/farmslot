@@ -29,7 +29,7 @@ export function useCopilotHandoffDraft({
     () => companionCopilotWorkspaceKey({ profileId, gatewayUrl, principalId, authorityEpoch }),
     [authorityEpoch, gatewayUrl, principalId, profileId],
   );
-  const lastAppliedLegacyRef = useRef<{ workspaceKey: string; draft: string } | null>(null);
+  const lastAppliedLegacyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (handoffId) {
@@ -41,9 +41,8 @@ export function useCopilotHandoffDraft({
     }
     const normalizedLegacy = legacyDraft?.trim();
     if (!normalizedLegacy) return;
-    const prev = lastAppliedLegacyRef.current;
-    if (prev && prev.workspaceKey === workspaceKey && prev.draft === normalizedLegacy) return;
-    lastAppliedLegacyRef.current = { workspaceKey, draft: normalizedLegacy };
+    if (lastAppliedLegacyRef.current === normalizedLegacy) return;
+    lastAppliedLegacyRef.current = normalizedLegacy;
     applyDraftRequest(normalizedLegacy, { preserveExisting: true });
   }, [applyDraftRequest, handoffId, legacyDraft, workspaceKey]);
 }

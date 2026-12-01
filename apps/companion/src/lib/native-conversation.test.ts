@@ -293,21 +293,29 @@ test('preserveExisting Ask Co-Pilot handoffs keep non-empty unsent user text whi
   assert.equal(afterSend.shouldPersist, true);
   assert.deepEqual(afterSend.responses, ['req-1']);
 
-  // Existing non-empty user text is preserved non-destructively with the incoming handoff appended.
+  // Existing non-empty user text (including leading indentation) is preserved non-destructively.
   const merged = resolveRestoredConversationControls({
-    saved: { draft: 'My in-progress note', responses: ['req-1'] },
+    saved: { draft: '  const x = 1;  ', responses: ['req-1'] },
     pendingRequest: { text: 'Diagnose decision dec-99', seq: 4, preserveExisting: true },
   });
-  assert.equal(merged.draft, 'My in-progress note\n\nDiagnose decision dec-99');
+  assert.equal(merged.draft, '  const x = 1;\n\nDiagnose decision dec-99');
   assert.equal(merged.shouldPersist, true);
 
-  // Duplicate incoming handoff does not append twice.
+  // Queued native fallback handoff with preserveExisting also merges non-destructively.
+  const queuedMerged = resolveRestoredConversationControls({
+    saved: { draft: '  indented note', responses: ['req-1'] },
+    queuedDraft: { text: 'Diagnose machine mini', preserveExisting: true },
+  });
+  assert.equal(queuedMerged.draft, '  indented note\n\nDiagnose machine mini');
+  assert.equal(queuedMerged.shouldPersist, true);
+
+  // Duplicate incoming handoff returns existingDraft unmodified (preserving indentation).
   assert.equal(
     mergeIncomingConversationDraft(
-      'My in-progress note\n\nDiagnose decision dec-99',
+      '  My note\n\nDiagnose decision dec-99  ',
       'Diagnose decision dec-99',
       true,
     ),
-    'My in-progress note\n\nDiagnose decision dec-99',
+    '  My note\n\nDiagnose decision dec-99  ',
   );
 });
