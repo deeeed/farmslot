@@ -542,7 +542,7 @@ export async function executeFinalizeStep(
       ((postPrHookState.status === 'completed' &&
         postPrHookState.adoptedHeadSha &&
         head === postPrHookState.adoptedHeadSha) ||
-        postPrHookState.status === 'pending')
+        (postPrHookState.status === 'pending' && postPrHookState.prNumber !== undefined))
     ) {
       const verified = await verifyAdoptedPostPrCreateHead(
         vars,
@@ -558,23 +558,35 @@ export async function executeFinalizeStep(
       if (verified.adopted) {
         headMatchesApprovedOrAdopted = true;
         if (postPrHookState.status === 'pending') {
-          const reconciled = updateRun(runId, {
-            engineState: {
-              ...current.engineState,
-              publishGate: {
-                ...current.engineState?.publishGate,
-                postPrCreateHook: {
-                  ...postPrHookState,
-                  status: 'completed',
-                  completedAt: new Date().toISOString(),
-                  adoptedHeadSha: verified.headSha,
+          // Recheck run ownership after the async Git/signature probes before mutating state.
+          const fresh = getRun(runId);
+          if (!fresh || runSupersededSince(fresh, generation) || fresh.slotId !== current.slotId) {
+            throw new Error('Finalization was superseded during post_pr_create head verification');
+          }
+          const freshHookState = fresh.engineState?.publishGate?.postPrCreateHook;
+          if (
+            freshHookState?.status === 'pending' &&
+            freshHookState.prNumber === postPrHookState.prNumber &&
+            freshHookState.approvedHeadSha === preparedPackage.headSha
+          ) {
+            const reconciled = updateRun(runId, {
+              engineState: {
+                ...fresh.engineState,
+                publishGate: {
+                  ...fresh.engineState?.publishGate,
+                  postPrCreateHook: {
+                    ...freshHookState,
+                    status: 'completed',
+                    completedAt: new Date().toISOString(),
+                    adoptedHeadSha: verified.headSha,
+                  },
                 },
               },
-            },
-          });
-          if (reconciled) {
-            current = reconciled;
-            await persistRunNow(reconciled, 'post-pr-create-hook-reconcile');
+            });
+            if (reconciled) {
+              current = reconciled;
+              await persistRunNow(reconciled, 'post-pr-create-hook-reconcile', true);
+            }
           }
         }
       }
