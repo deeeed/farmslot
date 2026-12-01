@@ -9,6 +9,9 @@ import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 export interface NativeRunProgressStripProps {
   progress: CompanionNativeRunProgress;
+  error?: string;
+  stale?: boolean;
+  onRetry?: () => void;
   defaultExpanded?: boolean;
   onToggle?: (expanded: boolean) => void;
 }
@@ -19,6 +22,9 @@ export interface NativeRunProgressStripProps {
  */
 export const NativeRunProgressStrip = memo(function NativeRunProgressStrip({
   progress,
+  error,
+  stale = false,
+  onRetry,
   defaultExpanded = false,
   onToggle,
 }: NativeRunProgressStripProps) {
@@ -66,7 +72,7 @@ export const NativeRunProgressStrip = memo(function NativeRunProgressStrip({
               testID="companion-native-run-progress-checks"
               style={styles.runProgressChecklistText}
             >
-              {progress.checklistLabel}
+              {stale ? `${progress.checklistLabel} · saved` : progress.checklistLabel}
             </Text>
           ) : null}
         </View>
@@ -83,6 +89,23 @@ export const NativeRunProgressStrip = memo(function NativeRunProgressStrip({
           </View>
         ) : null}
       </Pressable>
+      {error ? (
+        <View testID="companion-native-run-progress-error" style={styles.runProgressErrorRow}>
+          <Text numberOfLines={2} style={styles.runProgressErrorText}>
+            Checklist unavailable: {error}
+          </Text>
+          {onRetry ? (
+            <Pressable
+              testID="companion-native-run-progress-retry"
+              accessibilityRole="button"
+              style={styles.runProgressRetryButton}
+              onPress={onRetry}
+            >
+              <Text style={styles.runProgressRetryText}>Retry</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
       {expanded ? (
         <View testID="companion-native-run-progress-details" style={styles.runProgressDetails}>
           {progress.steps.length ? (
@@ -95,7 +118,9 @@ export const NativeRunProgressStrip = memo(function NativeRunProgressStrip({
                       ? styles.runStepPillTextDone
                       : step.status === 'failed'
                         ? styles.runStepPillTextFailed
-                        : undefined;
+                        : step.status === 'blocked'
+                          ? styles.runStepPillTextBlocked
+                          : undefined;
                 return (
                   <View
                     key={`${step.index}:${step.name}`}

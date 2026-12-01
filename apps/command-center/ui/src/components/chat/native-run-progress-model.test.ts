@@ -22,6 +22,7 @@ import {
   renderNativeRunProgressStrip,
   resolveNativeWorkerRunId,
   runProgressQueryTarget,
+  selectMatchingTaskProgress,
 } from './native-run-progress-model.js';
 
 const stored = new Map<string, string>();
@@ -93,7 +94,11 @@ function sampleRun(overrides: Partial<RunListRow> = {}): RunListRow {
   };
 }
 
-function sampleProgress(completed = 6, total = 8): TaskProgressStructured {
+function sampleProgress(
+  completed = 6,
+  total = 8,
+  timing?: TaskProgressStructured['timing'],
+): TaskProgressStructured {
   const steps = Array.from({ length: total }, (_, idx) => ({
     index: idx + 1,
     name: `Check ${idx + 1}`,
@@ -121,6 +126,7 @@ function sampleProgress(completed = 6, total = 8): TaskProgressStructured {
     ],
     completedSteps: completed,
     totalSteps: total,
+    ...(timing ? { timing } : {}),
     currentPhase: 'Implementation',
     currentStep: steps[completed]?.name ?? null,
   };
@@ -135,9 +141,10 @@ test('resolveNativeWorkerRunId returns linked runId only for run workers (not st
   assert.equal(resolveNativeWorkerRunId({ runId: 'run-42' }, { fixedTarget: true }), undefined);
 });
 
-test('runProgressQueryTarget derives canonical task.progress params when run has task source or active checklist', () => {
+test('runProgressQueryTarget derives canonical task.progress params and attempt-scoped key', () => {
   assert.equal(runProgressQueryTarget(undefined), undefined);
-  assert.deepEqual(runProgressQueryTarget(sampleRun()), {
+  const monitorTarget = runProgressQueryTarget(sampleRun());
+  assert.deepEqual(monitorTarget?.params, {
     slotId: 'slot-1',
     runId: 'run-42',
   });
@@ -146,9 +153,123 @@ test('runProgressQueryTarget derives canonical task.progress params when run has
     undefined,
   );
   assert.deepEqual(
-    runProgressQueryTarget(sampleRun({ status: 'done', taskFile: 'TASK.md', slotId: 'slot-1' })),
+    runProgressQueryTarget(sampleRun({ status: 'done', taskFile: 'TASK.md', slotId: 'slot-1' }))
+      ?.params,
     { slotId: 'slot-1', runId: 'run-42' },
   );
+
+  // Moving from review to review-fix changes the target key even on the same slot and runId.
+  const reviewRun = sampleRun({
+    status: 'reviewing',
+    activeTaskFile: 'REVIEW.md',
+    steps: [
+      { name: 'monitor', status: 'done' },
+      { name: 'review', status: 'running', startedAt: '2026-12-01T00:05:00Z' },
+    ],
+    agentContexts: [
+      {
+        id: 'rev-1',
+        runId: 'run-42',
+        role: 'review',
+        label: 'Reviewer',
+        status: 'working',
+        slotId: 'slot-1',
+        startedAt: '2026-12-01T00:05:00Z',
+        attemptStartedAt: '2026-12-01T00:05:00Z',
+      },
+    ],
+  });
+  const reviewFixRun = sampleRun({
+    status: 'fixing',
+    activeTaskFile: 'REVIEW-FIX.md',
+    steps: [
+      { name: 'monitor', status: 'done' },
+      { name: 'review', status: 'running', startedAt: '2026-12-01T00:05:00Z' },
+    ],
+    agentContexts: [
+      {
+        id: 'fix-1',
+        runId: 'run-42',
+        role: 'review-fix',
+        label: 'Worker fix',
+        status: 'working',
+        slotId: 'slot-1',
+        startedAt: '2026-12-01T00:10:00Z',
+        attemptStartedAt: '2026-12-01T00:10:00Z',
+      },
+    ],
+  });
+  const reviewTarget = runProgressQueryTarget(reviewRun);
+  const fixTarget = runProgressQueryTarget(reviewFixRun);
+  assert.ok(reviewTarget && fixTarget);
+  assert.deepEqual(reviewTarget.params, fixTarget.params);
+  assert.notEqual(reviewTarget.key, fixTarget.key);
+});
+
+test('selectMatchingTaskProgress rejects stale checklist from a previous role or attempt', () => {
+  const reviewFixRun = sampleRun({
+    status: 'fixing',
+    activeTaskFile: 'REVIEW-FIX.md',
+    steps: [
+      { name: 'monitor', status: 'done' },
+      { name: 'review', status: 'running', startedAt: '2026-12-01T00:05:00Z' },
+    ],
+    agentContexts: [
+      {
+        id: 'fix-2',
+        runId: 'run-42',
+        role: 'review-fix',
+        label: 'Worker fix',
+        status: 'working',
+        slotId: 'slot-1',
+        startedAt: '2026-12-01T00:10:00Z',
+        attemptStartedAt: '2026-12-01T00:10:00Z',
+      },
+    ],
+  });
+
+  // Stale 100% review checklist must be rejected once the run moves to review-fix.
+  const staleReviewResult: TaskProgressResult = {
+    slotId: 'slot-1',
+    role: 'review',
+    contextId: 'rev-1',
+    markdown: '',
+    structured: sampleProgress(8, 8, {
+      schemaVersion: 1,
+      events: [],
+      startedAt: '2026-12-01T00:05:00Z',
+    }),
+  };
+  assert.equal(selectMatchingTaskProgress(reviewFixRun, staleReviewResult), null);
+
+  // Earlier attempt on the same role/context with older timing must also be rejected.
+  const staleAttemptTiming: TaskProgressResult = {
+    slotId: 'slot-1',
+    role: 'review-fix',
+    contextId: 'fix-2',
+    markdown: '',
+    structured: sampleProgress(8, 8, {
+      schemaVersion: 1,
+      events: [],
+      startedAt: '2026-12-01T00:06:00Z',
+      finishedAt: '2026-12-01T00:09:00Z',
+    }),
+  };
+  assert.equal(selectMatchingTaskProgress(reviewFixRun, staleAttemptTiming), null);
+
+  // Matching role, context, and attempt start time is accepted.
+  const currentAttemptResult: TaskProgressResult = {
+    slotId: 'slot-1',
+    role: 'review-fix',
+    contextId: 'fix-2',
+    markdown: '',
+    structured: sampleProgress(2, 5, {
+      schemaVersion: 1,
+      events: [],
+      startedAt: '2026-12-01T00:10:05Z',
+    }),
+  };
+  assert.equal(selectMatchingTaskProgress(reviewFixRun, currentAttemptResult)?.completedSteps, 2);
 });
 
 test('buildNativeRunStripModel computes active step, step pills, and checklist progress summary', () => {
@@ -176,6 +297,61 @@ test('buildNativeRunStripModel computes active step, step pills, and checklist p
   assert.equal(model.checklistItems.length, 8);
   assert.equal(model.checklistItems[6]?.active, true);
   assert.equal(model.checklistItems[6]?.name, 'Check 7');
+
+  // Collapsed option skips flattening checklist item rows.
+  const collapsed = buildNativeRunStripModel(run, progress, { includeItems: false });
+  assert.ok(collapsed);
+  assert.deepEqual(collapsed.checklistItems, []);
+  assert.equal(collapsed.progressSummary?.counts, '6/8');
+});
+
+test('buildNativeRunStripModel does not highlight paused, needs-decision, or idle human-gate steps as active', () => {
+  const pausedRun = sampleRun({
+    status: 'paused',
+    steps: [
+      { name: 'find-slot', status: 'done' },
+      { name: 'write-task', status: 'done' },
+      { name: 'prepare', status: 'done' },
+      { name: 'monitor', status: 'running' },
+      { name: 'review', status: 'pending' },
+    ],
+  });
+  const paused = buildNativeRunStripModel(pausedRun, sampleProgress(3, 8));
+  assert.ok(paused);
+  assert.equal(paused.activeStepName, null);
+  assert.equal(paused.activeStepIndex, null);
+  assert.equal(paused.activeStepLabel, 'Paused · 3/5 steps');
+  assert.equal(
+    paused.stepPills.some((pill) => pill.active || pill.status === 'running'),
+    false,
+    'paused run must not highlight its retained running monitor step as active',
+  );
+
+  const waitingRun = sampleRun({
+    status: 'needs-decision',
+    steps: [
+      { name: 'prepare', status: 'done' },
+      { name: 'monitor', status: 'running' },
+    ],
+  });
+  const waiting = buildNativeRunStripModel(waitingRun, null);
+  assert.ok(waiting);
+  assert.equal(waiting.activeStepName, null);
+  assert.equal(waiting.stepPills[1]?.active, false);
+  assert.equal(waiting.stepPills[1]?.status, 'blocked');
+
+  const idleGateRun = sampleRun({
+    status: 'human-gating',
+    steps: [
+      { name: 'monitor', status: 'done' },
+      { name: 'human-gate', status: 'running' },
+    ],
+  });
+  const idleGate = buildNativeRunStripModel(idleGateRun, null);
+  assert.ok(idleGate);
+  assert.equal(idleGate.activeStepName, null);
+  assert.equal(idleGate.stepPills[1]?.active, false);
+  assert.equal(idleGate.stepPills[1]?.status, 'blocked');
 });
 
 test('renderNativeRunProgressStrip mounts canonical run-checklist-progress and expands step pills & checklist items', () => {
@@ -222,7 +398,7 @@ test('renderNativeRunProgressStrip mounts canonical run-checklist-progress and e
   assert.equal(litBinding(expanded, /\.showSubtasks=$/), true);
 });
 
-test('NativeSessionView observes cached run and progress for farm workers, skips non-farm/standalone, and disposes cleanly', async () => {
+test('NativeSessionView observes cached run/progress, retires stale checklists on attempt change, and memoizes strip projection', async () => {
   const scope = {
     gatewayUrl: 'ws://run-strip.invalid',
     principalId: 'owner-1',
@@ -298,6 +474,50 @@ test('NativeSessionView observes cached run and progress for farm workers, skips
     assert.match(rendered, /PR #420/);
     assert.match(rendered, /step 4\/9: monitor/);
     assert.equal(transport.requestCount, 0);
+
+    // Strip projection is memoized across repeated renders while collapsed and defers item flattening.
+    const modelFirst = Reflect.get(view, 'runStripModel').call(view);
+    const modelSecond = Reflect.get(view, 'runStripModel').call(view);
+    assert.equal(modelFirst, modelSecond);
+    assert.deepEqual(modelFirst?.checklistItems, []);
+
+    Reflect.set(view, 'runStripExpanded', true);
+    const expandedModel = Reflect.get(view, 'runStripModel').call(view);
+    assert.notEqual(expandedModel, modelFirst);
+    assert.equal(expandedModel?.checklistItems.length, 8);
+
+    // Transitioning to a new review-fix attempt on the same slot retires the prior cached checklist.
+    Reflect.set(
+      view,
+      'linkedRun',
+      sampleRun({
+        status: 'fixing',
+        activeTaskFile: 'REVIEW-FIX.md',
+        steps: [
+          { name: 'monitor', status: 'done' },
+          { name: 'review', status: 'running', startedAt: '2026-12-01T00:10:00Z' },
+        ],
+        agentContexts: [
+          {
+            id: 'fix-1',
+            runId: run.id,
+            role: 'review-fix',
+            label: 'Worker fix',
+            status: 'working',
+            slotId: 'slot-1',
+            startedAt: '2026-12-01T00:10:00Z',
+            attemptStartedAt: '2026-12-01T00:10:00Z',
+          },
+        ],
+      }),
+    );
+    Reflect.get(view, 'syncTaskProgressObservation').call(view);
+    for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(
+      Reflect.get(view, 'linkedRunProgress'),
+      null,
+      'cached checklist from the prior attempt must be withheld after attempt transition',
+    );
 
     // Non-farm access stops observation and hides strip.
     mockedWorkspaceAccess = 'native';

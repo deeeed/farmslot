@@ -1,19 +1,24 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
-import type {
-  RunListRow,
-  RunStatus,
-  RunStep,
-  TaskProgressStructured,
-  TaskProgressSummary,
-  TaskStepStatus,
+import {
+  isBlockedAtOpenHumanGate,
+  type RunListRow,
+  type RunStatus,
+  type RunStepDisplayStatus,
+  shouldAcceptTaskProgressUpdate,
+  type TaskProgressResult,
+  type TaskProgressStructured,
+  type TaskProgressSummary,
+  type TaskStepStatus,
 } from '@farmslot/protocol';
 import {
+  runActivityStepStatus,
   runActivityView,
   runChecklistProgressSummary,
   runChecklistProgressTarget,
   type RunChecklistProgressView,
   runChecklistProgressView,
+  runReviewActivityContext,
 } from '@farmslot/review-dispatch';
 
 import '../runs/run-checklist-progress.js';
@@ -22,7 +27,7 @@ import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
 export interface NativeRunStepPill {
   name: string;
-  status: RunStep['status'];
+  status: RunStepDisplayStatus;
   index: number;
   active: boolean;
   detail?: string;
@@ -54,8 +59,11 @@ export interface NativeRunStripModel {
 }
 
 export interface NativeRunProgressTarget {
-  slotId: string;
-  runId: string;
+  key: string;
+  params: {
+    slotId: string;
+    runId: string;
+  };
 }
 
 export interface NativeRunProgressStripRenderContext {
@@ -98,7 +106,7 @@ function formatRunStatusLabel(status: RunStatus): string {
   return status.replace(/-/g, ' ');
 }
 
-function stepMark(status: RunStep['status'] | TaskStepStatus): string {
+function stepMark(status: RunStepDisplayStatus | TaskStepStatus): string {
   switch (status) {
     case 'done':
       return '✓';
@@ -106,6 +114,8 @@ function stepMark(status: RunStep['status'] | TaskStepStatus): string {
       return '●';
     case 'failed':
       return '✕';
+    case 'blocked':
+      return '!';
     case 'skipped':
       return '–';
     default:
@@ -127,27 +137,73 @@ export function resolveNativeWorkerRunId(
 }
 
 /**
- * Derive the canonical `Methods.TASK_PROGRESS` query params for a linked run.
- * Matches `run-detail` and `useRunChecklistProgress` so cache entries are shared.
+ * Derive the canonical `Methods.TASK_PROGRESS` query params and attempt identity key
+ * for a linked run. Matches `run-detail` and `useRunChecklistProgress` so cache entries
+ * are shared while still distinguishing attempt/actor transitions on the same slot.
  */
 export function runProgressQueryTarget(
   run: RunListRow | null | undefined,
 ): NativeRunProgressTarget | undefined {
   if (!run) return undefined;
   const activeTarget = runChecklistProgressTarget(run);
-  if (activeTarget) return activeTarget.params;
+  if (activeTarget) return activeTarget;
   if (run.taskFile && (run.slotId || run.reviewWorkspace)) {
-    return { slotId: run.slotId ?? '', runId: run.id };
+    return {
+      key: JSON.stringify([
+        run.id,
+        run.slotId ?? run.reviewWorkspace?.workspaceId,
+        run.activeTaskFile ?? run.taskFile,
+      ]),
+      params: { slotId: run.slotId ?? '', runId: run.id },
+    };
   }
   return undefined;
 }
 
 /**
+ * Return `result.structured` only when the cached `task.progress` response belongs to
+ * the run's current checklist target/attempt, rejecting stale checklists left over from
+ * a prior actor (e.g. `review` -> `review-fix`) or an earlier attempt on the same slot.
+ */
+export function selectMatchingTaskProgress(
+  run: RunListRow | null | undefined,
+  result: TaskProgressResult | null | undefined,
+): TaskProgressStructured | null {
+  if (!run || !result?.structured) return null;
+  if (run.slotId && result.slotId && result.slotId !== run.slotId) return null;
+  if (
+    !shouldAcceptTaskProgressUpdate(
+      run,
+      result.role ? { role: result.role } : { contextId: result.contextId },
+    )
+  ) {
+    return null;
+  }
+  const activity = runActivityView(run);
+  const actor = runReviewActivityContext(run);
+  const expectedRole =
+    activity?.kind === 'review' ? 'review' : activity?.kind === 'worker-fix' ? 'review-fix' : null;
+  if (expectedRole && result.role && result.role !== expectedRole) return null;
+  if (actor?.id && result.contextId && result.contextId !== actor.id) return null;
+
+  const attemptStartMs = Date.parse(actor?.attemptStartedAt ?? activity?.startedAt ?? '');
+  if (Number.isFinite(attemptStartMs)) {
+    const timingStartMs = Date.parse(result.structured.timing?.startedAt ?? '');
+    if (Number.isFinite(timingStartMs) && timingStartMs < attemptStartMs) return null;
+    const timingEndMs = Date.parse(result.structured.timing?.finishedAt ?? '');
+    if (Number.isFinite(timingEndMs) && timingEndMs <= attemptStartMs) return null;
+  }
+  return result.structured;
+}
+
+/**
  * Build the pure view model for the inline run progress & checklist strip.
+ * Pass `{ includeItems: false }` while collapsed to avoid flattening checklist rows on updates.
  */
 export function buildNativeRunStripModel(
   run: RunListRow | null | undefined,
   progress: TaskProgressStructured | TaskProgressSummary | null | undefined,
+  options?: { includeItems?: boolean },
 ): NativeRunStripModel | null {
   if (!run) return null;
   const steps = run.steps ?? [];
@@ -156,16 +212,36 @@ export function buildNativeRunStripModel(
     (step) => step.status === 'done' || step.status === 'skipped',
   ).length;
 
-  const activity = runActivityView(run);
-  const runningIndex = (() => {
-    if (activity?.ownerStepName) {
-      const idx = steps.findIndex(
-        (step) => step.name === activity.ownerStepName && step.status === 'running',
-      );
-      if (idx >= 0) return idx;
+  const rawActivity = runActivityView(run);
+  const activity =
+    rawActivity &&
+    !(
+      rawActivity.ownerStepName === 'human-gate' &&
+      rawActivity.kind === 'step' &&
+      (isBlockedAtOpenHumanGate(run) || run.status === 'human-gating')
+    )
+      ? rawActivity
+      : null;
+
+  const displayStatuses: RunStepDisplayStatus[] = steps.map((step) => {
+    const base = runActivityStepStatus(run, step);
+    if (!activity && base === 'running') {
+      return run.status === 'blocked' ||
+        run.status === 'needs-decision' ||
+        run.status === 'human-gating' ||
+        run.waitingForOperator
+        ? 'blocked'
+        : 'pending';
     }
-    return steps.findIndex((step) => step.status === 'running');
-  })();
+    return base;
+  });
+
+  const runningIndex = activity
+    ? steps.findIndex(
+        (step, index) =>
+          step.name === activity.ownerStepName && displayStatuses[index] === 'running',
+      )
+    : -1;
   const failedIndex =
     runningIndex < 0 && run.status === 'failed'
       ? steps.findIndex((step) => step.status === 'failed')
@@ -182,14 +258,14 @@ export function buildNativeRunStripModel(
         ? `step ${activeStepIndex}/${totalSteps}: ${activeStep.name}`
         : `step ${activeStepIndex}/${totalSteps}: ${activeStep.name} (failed)`
       : totalSteps > 0
-        ? `${completedSteps}/${totalSteps} steps`
+        ? `${statusLabel} · ${completedSteps}/${totalSteps} steps`
         : statusLabel;
 
   const stepPills: NativeRunStepPill[] = steps.map((step, index) => ({
     name: step.name,
-    status: step.status,
+    status: displayStatuses[index],
     index: index + 1,
-    active: index === activeIdx,
+    active: index === runningIndex,
     ...(step.detail ? { detail: step.detail } : {}),
   }));
 
@@ -197,7 +273,7 @@ export function buildNativeRunStripModel(
     runChecklistProgressView(run, progress) ?? runChecklistProgressSummary(progress);
 
   const checklistItems: NativeRunChecklistItem[] = [];
-  if (progress && 'phases' in progress) {
+  if (options?.includeItems !== false && progress && 'phases' in progress) {
     for (const phase of progress.phases) {
       for (const step of phase.steps) {
         const child = step.subtask ? runChecklistProgressSummary(step.subtask.progress) : null;
@@ -283,8 +359,8 @@ export function renderNativeRunProgressStrip(
             ${model.stepPills.length
               ? html`<ol class="run-step-pills" aria-label="Run steps">
                   ${model.stepPills.map(
-                    (pill) =>
-                      html`<li
+                    (pill) => html`
+                      <li
                         class="run-step-pill"
                         data-step-status=${pill.status}
                         ?data-active=${pill.active}
@@ -292,15 +368,16 @@ export function renderNativeRunProgressStrip(
                       >
                         <span aria-hidden="true">${stepMark(pill.status)}</span>
                         <span>${pill.name}</span>
-                      </li>`,
+                      </li>
+                    `,
                   )}
                 </ol>`
               : nothing}
             ${model.checklistItems.length
               ? html`<ul class="run-checklist-items" aria-label="Checklist items">
                   ${model.checklistItems.map(
-                    (item) =>
-                      html`<li
+                    (item) => html`
+                      <li
                         class="run-checklist-item"
                         data-item-status=${item.status}
                         ?data-active=${item.active}
@@ -312,7 +389,8 @@ export function renderNativeRunProgressStrip(
                         ${item.subtaskLabel
                           ? html`<span class="run-checklist-subtask">↳ ${item.subtaskLabel}</span>`
                           : nothing}
-                      </li>`,
+                      </li>
+                    `,
                   )}
                 </ul>`
               : nothing}

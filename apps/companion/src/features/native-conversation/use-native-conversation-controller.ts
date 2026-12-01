@@ -51,6 +51,7 @@ import {
 import {
   buildCompanionNativeRunProgress,
   companionRunProgressTarget,
+  selectMatchingCompanionTaskProgress,
 } from '../../lib/native-run-progress';
 import { projectNativeTimeline } from '../../lib/native-streaming-ui';
 import {
@@ -63,6 +64,7 @@ import {
 } from '../../lib/native-worker-target';
 import type { NativeWorkspaceTarget } from '../../lib/native-workspace-target';
 import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
+import { savedForDisplay, visibleReadError } from '../../lib/resource-read-status';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { canOpenNativeConversation, workspaceAllowsMethod } from '../../lib/workspace-access';
 import { useConnectionStore } from '../../store/connection';
@@ -161,8 +163,9 @@ export function useNativeConversationController(params: NativeConversationParams
   const runObservation = useResourceQuery(runQuery);
   const linkedRun = runQuery ? runObservation.data?.run : undefined;
   const progressTarget = useMemo(() => companionRunProgressTarget(linkedRun), [linkedRun]);
-  const progressRunId = progressTarget?.runId;
-  const progressSlotId = progressTarget?.slotId;
+  const progressKey = progressTarget?.key;
+  const progressRunId = progressTarget?.params.runId;
+  const progressSlotId = progressTarget?.params.slotId;
   const progressQuery = useMemo(
     () =>
       progressRunId && access === 'farm'
@@ -174,12 +177,39 @@ export function useNativeConversationController(params: NativeConversationParams
     [progressRunId, progressSlotId, access],
   );
   const progressObservation = useResourceQuery(progressQuery);
+  const progressAttemptRef = useRef<{
+    key?: string;
+    lastData?: TaskProgressResult;
+    retiredData?: TaskProgressResult;
+  }>({});
+  if (progressAttemptRef.current.key !== progressKey) {
+    progressAttemptRef.current = {
+      key: progressKey,
+      retiredData: progressAttemptRef.current.key ? progressAttemptRef.current.lastData : undefined,
+      lastData: undefined,
+    };
+  }
+  const rawProgressData =
+    progressObservation.data && progressObservation.data === progressAttemptRef.current.retiredData
+      ? undefined
+      : progressObservation.data;
+  if (rawProgressData) {
+    progressAttemptRef.current.retiredData = undefined;
+    progressAttemptRef.current.lastData = rawProgressData;
+  }
+  const matchedProgress = useMemo(
+    () => selectMatchingCompanionTaskProgress(linkedRun, rawProgressData),
+    [linkedRun, rawProgressData],
+  );
+  const runProgressStale = progressQuery
+    ? savedForDisplay(progressObservation, heldConnected)
+    : false;
+  const runProgressError = progressQuery
+    ? visibleReadError(progressObservation, runProgressStale)?.message
+    : undefined;
   const runProgress = useMemo(
-    () =>
-      linkedRun
-        ? buildCompanionNativeRunProgress(linkedRun, progressObservation.data?.structured ?? null)
-        : null,
-    [linkedRun, progressObservation.data?.structured],
+    () => (linkedRun ? buildCompanionNativeRunProgress(linkedRun, matchedProgress) : null),
+    [linkedRun, matchedProgress],
   );
   const worker = useMemo(
     () =>
@@ -747,6 +777,8 @@ export function useNativeConversationController(params: NativeConversationParams
       inventoryObservation,
       runObservation: params.runId ? runObservation : undefined,
       runProgress,
+      runProgressError,
+      runProgressStale,
     },
     actions: {
       creation: {

@@ -398,7 +398,14 @@ export function NativeConversationScreen({
           </Text>
         ) : null}
       </View>
-      {selected && vm.runProgress ? <NativeRunProgressStrip progress={vm.runProgress} /> : null}
+      {selected && vm.runProgress ? (
+        <NativeRunProgressStrip
+          progress={vm.runProgress}
+          error={vm.runProgressError}
+          stale={vm.runProgressStale}
+          onRetry={vm.connected && vm.runProgressError ? () => void actions.retryRun() : undefined}
+        />
+      ) : null}
       <View style={styles.timeline}>
         {!selected ? (
           <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">

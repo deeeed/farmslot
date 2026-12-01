@@ -288,6 +288,35 @@ export const nativeStyles = StyleSheet.create({
   runStepPillTextFailed: {
     color: colors.statusFail,
   },
+  runStepPillTextBlocked: {
+    color: colors.statusWarn,
+  },
+  runProgressErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingBottom: spacing.sm,
+  },
+  runProgressErrorText: {
+    color: colors.statusFail,
+    fontSize: fonts.sizeXs,
+    flex: 1,
+  },
+  runProgressRetryButton: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radii.sm,
+    backgroundColor: colors.bgCardHover,
+    minHeight: 28,
+    justifyContent: 'center',
+  },
+  runProgressRetryText: {
+    color: colors.accent,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+  },
   runChecklistList: {
     gap: spacing.xs,
     maxHeight: 160,

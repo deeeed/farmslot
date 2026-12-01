@@ -119,9 +119,11 @@ import { draftWithContext, takeNativeChatContext } from './native-chat-context.j
 import type { NativeProfileSelection } from './native-profiles.js';
 import {
   buildNativeRunStripModel,
+  type NativeRunStripModel,
   renderNativeRunProgressStrip,
   resolveNativeWorkerRunId,
   runProgressQueryTarget,
+  selectMatchingTaskProgress,
 } from './native-run-progress-model.js';
 import { renderNativeSessionHeader } from './native-session-header.js';
 import {
@@ -391,6 +393,14 @@ export class NativeSessionView extends LitElement {
   private observedRunCache?: ReturnType<typeof getResourceCache>;
   private observedRunWorkspaceKey?: string;
   private observedProgressQuery?: ResourceQuery<TaskProgressResult>;
+  private linkedRunProgressResult?: TaskProgressResult;
+  private retiredProgressData?: TaskProgressResult;
+  private runStripMemo?: {
+    run: RunListRow | undefined;
+    progress: TaskProgressStructured | null | undefined;
+    expanded: boolean;
+    model: NativeRunStripModel | null;
+  };
   @state() private linkedRun?: RunListRow;
   @state() private linkedRunProgress?: TaskProgressStructured | null;
   @state() private linkedRunProgressStale = false;
@@ -1302,6 +1312,9 @@ ${JSON.stringify(
     this.observedRunCache = undefined;
     this.observedRunWorkspaceKey = undefined;
     this.observedProgressQuery = undefined;
+    this.linkedRunProgressResult = undefined;
+    this.retiredProgressData = undefined;
+    this.runStripMemo = undefined;
     this.linkedRun = undefined;
     this.linkedRunProgress = undefined;
     this.linkedRunProgressStale = false;
@@ -1309,29 +1322,66 @@ ${JSON.stringify(
     this.runStripExpanded = false;
   }
 
+  private runStripModel(): NativeRunStripModel | null {
+    const run = this.linkedRun;
+    const progress = this.linkedRunProgress;
+    const expanded = this.runStripExpanded;
+    if (
+      this.runStripMemo &&
+      this.runStripMemo.run === run &&
+      this.runStripMemo.progress === progress &&
+      this.runStripMemo.expanded === expanded
+    ) {
+      return this.runStripMemo.model;
+    }
+    const model = buildNativeRunStripModel(run, progress, { includeItems: expanded });
+    this.runStripMemo = { run, progress, expanded, model };
+    return model;
+  }
+
   private syncTaskProgressObservation() {
     const target = runProgressQueryTarget(this.linkedRun);
     const cache = this.observedRunCache;
     const workspaceKey = this.observedRunWorkspaceKey;
-    const progressKey = target
-      ? `${workspaceKey ?? ''}:${target.runId}:${target.slotId}`
-      : undefined;
-    if (progressKey === this.observedProgressKey) return;
+    const progressKey = target ? `${workspaceKey ?? ''}:${target.key}` : undefined;
+    if (progressKey === this.observedProgressKey) {
+      if (this.linkedRunProgressResult) {
+        this.linkedRunProgress =
+          this.linkedRunProgressResult === this.retiredProgressData
+            ? null
+            : selectMatchingTaskProgress(this.linkedRun, this.linkedRunProgressResult);
+      }
+      return;
+    }
+    const previousKey = this.observedProgressKey;
     this.runProgressStop?.();
     this.runProgressStop = undefined;
     this.observedProgressKey = progressKey;
+    this.retiredProgressData = previousKey ? this.linkedRunProgressResult : undefined;
+    this.linkedRunProgressResult = undefined;
+    this.linkedRunProgress = undefined;
+    this.linkedRunProgressStale = false;
+    this.linkedRunProgressError = '';
     if (!target || !cache) {
       this.observedProgressQuery = undefined;
-      this.linkedRunProgress = undefined;
-      this.linkedRunProgressStale = false;
-      this.linkedRunProgressError = '';
       return;
     }
-    const query = resourceQuery<TaskProgressResult>(Methods.TASK_PROGRESS, target);
+    const query = resourceQuery<TaskProgressResult>(Methods.TASK_PROGRESS, target.params);
     this.observedProgressQuery = query;
     this.runProgressStop = cache.observe(query, (state) => {
       if (this.observedProgressKey !== progressKey || this.observedRunCache !== cache) return;
-      this.linkedRunProgress = state.data?.structured ?? null;
+      const raw = state.data;
+      if (raw && raw === this.retiredProgressData) {
+        this.linkedRunProgress = null;
+        this.linkedRunProgressStale = false;
+        this.linkedRunProgressError = isSupersededRead(state.error)
+          ? ''
+          : (state.error?.message ?? '');
+        return;
+      }
+      if (raw) this.retiredProgressData = undefined;
+      this.linkedRunProgressResult = raw;
+      this.linkedRunProgress = selectMatchingTaskProgress(this.linkedRun, raw);
       this.linkedRunProgressStale = heldDataIsSaved(state, this.connected);
       this.linkedRunProgressError = isSupersededRead(state.error)
         ? ''
@@ -1365,6 +1415,8 @@ ${JSON.stringify(
       this.runProgressStop = undefined;
       this.observedProgressKey = undefined;
       this.observedProgressQuery = undefined;
+      this.linkedRunProgressResult = undefined;
+      this.retiredProgressData = undefined;
       this.linkedRunProgress = undefined;
       this.linkedRunProgressStale = false;
       this.linkedRunProgressError = '';
@@ -2601,7 +2653,7 @@ ${JSON.stringify(
       ${this.linkedRun
         ? renderNativeRunProgressStrip({
             run: this.linkedRun,
-            model: buildNativeRunStripModel(this.linkedRun, this.linkedRunProgress),
+            model: this.runStripModel(),
             progress: this.linkedRunProgress,
             stale: this.linkedRunProgressStale,
             progressError: this.linkedRunProgressError || undefined,

@@ -173,6 +173,8 @@ async function renderConversation(
     inventoryObservation: { status: 'ready' },
     runObservation: undefined,
     runProgress: null,
+    runProgressError: undefined,
+    runProgressStale: false,
     resume: {
       available: closed,
       busy: false,
@@ -296,4 +298,30 @@ test('a farm run worker conversation renders NativeRunProgressStrip above the tr
   assert.match(beforeTranscript, /Monitoring/);
   assert.match(beforeTranscript, /Step 4\/9: monitor/);
   assert.match(beforeTranscript, /6\/8 checks · 75%/);
+});
+
+test('a failed task.progress read surfaces checklist error and Retry inside NativeRunProgressStrip', async () => {
+  const markup = await renderConversation('idle', {
+    runProgress: {
+      runId: 'run-99',
+      title: 'PR #777',
+      status: 'monitoring',
+      statusLabel: 'Monitoring',
+      activeStepLabel: 'Step 4/9: monitor',
+      stepProgressLabel: '3/9 steps',
+      checklistLabel: null,
+      checklistPercent: null,
+      checklistCurrentItem: null,
+      steps: [{ name: 'monitor', status: 'running', index: 1, active: true }],
+      items: [],
+    },
+    runProgressError: 'Gateway timed out reading TASK.md',
+    runProgressStale: false,
+  });
+  const [beforeTranscript] = markup.split('data-testid="companion-native-transcript"');
+  assert.ok(beforeTranscript);
+  assert.match(beforeTranscript, /companion-native-run-progress-error/);
+  assert.match(beforeTranscript, /Checklist unavailable: Gateway timed out reading TASK\.md/);
+  assert.match(beforeTranscript, /companion-native-run-progress-retry/);
+  assert.match(beforeTranscript, />Retry</);
 });

@@ -697,6 +697,10 @@ export const nativeSessionStyles = css`
     color: ${unsafeCSS(colors.statusFail)};
     border-color: rgba(239, 68, 68, 0.45);
   }
+  .run-step-pill[data-step-status='blocked'] {
+    color: ${unsafeCSS(colors.statusWarn)};
+    border-color: rgba(245, 158, 11, 0.45);
+  }
   .run-checklist-items {
     display: flex;
     flex-direction: column;

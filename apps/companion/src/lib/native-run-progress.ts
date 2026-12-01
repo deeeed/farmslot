@@ -1,21 +1,26 @@
-import type {
-  RunListRow,
-  RunStatus,
-  RunStep,
-  TaskProgressStructured,
-  TaskProgressSummary,
-  TaskStepStatus,
+import {
+  isBlockedAtOpenHumanGate,
+  type RunListRow,
+  type RunStatus,
+  type RunStepDisplayStatus,
+  shouldAcceptTaskProgressUpdate,
+  type TaskProgressResult,
+  type TaskProgressStructured,
+  type TaskProgressSummary,
+  type TaskStepStatus,
 } from '@farmslot/protocol';
 import {
+  runActivityStepStatus,
   runActivityView,
   runChecklistProgressSummary,
   runChecklistProgressTarget,
   runChecklistProgressView,
+  runReviewActivityContext,
 } from '@farmslot/review-dispatch';
 
 export interface CompanionNativeRunStepItem {
   name: string;
-  status: RunStep['status'];
+  status: RunStepDisplayStatus;
   index: number;
   active: boolean;
   detail?: string;
@@ -46,8 +51,11 @@ export interface CompanionNativeRunProgress {
 }
 
 export interface CompanionRunProgressTarget {
-  slotId: string;
-  runId: string;
+  key: string;
+  params: {
+    slotId: string;
+    runId: string;
+  };
 }
 
 const RUN_STATUS_LABELS: Partial<Record<RunStatus, string>> = {
@@ -78,19 +86,63 @@ function formatRunStatusLabel(status: RunStatus): string {
 }
 
 /**
- * Derive canonical `Methods.TASK_PROGRESS` query params for a linked farm run so Companion
- * shares the exact same resource-cache entry with Run Detail and list rows.
+ * Derive canonical `Methods.TASK_PROGRESS` query params and attempt identity key
+ * for a linked farm run so Companion shares the exact same resource-cache entry
+ * with Run Detail and list rows while distinguishing attempt/actor transitions.
  */
 export function companionRunProgressTarget(
   run: RunListRow | null | undefined,
 ): CompanionRunProgressTarget | undefined {
   if (!run) return undefined;
   const active = runChecklistProgressTarget(run);
-  if (active) return active.params;
+  if (active) return active;
   if (run.taskFile && (run.slotId || run.reviewWorkspace)) {
-    return { slotId: run.slotId ?? '', runId: run.id };
+    return {
+      key: JSON.stringify([
+        run.id,
+        run.slotId ?? run.reviewWorkspace?.workspaceId,
+        run.activeTaskFile ?? run.taskFile,
+      ]),
+      params: { slotId: run.slotId ?? '', runId: run.id },
+    };
   }
   return undefined;
+}
+
+/**
+ * Return `result.structured` only when the cached `task.progress` response matches
+ * the run's current checklist target/attempt, rejecting stale checklists from prior
+ * roles (e.g. `review` -> `review-fix`) or earlier attempts on the same slot.
+ */
+export function selectMatchingCompanionTaskProgress(
+  run: RunListRow | null | undefined,
+  result: TaskProgressResult | null | undefined,
+): TaskProgressStructured | null {
+  if (!run || !result?.structured) return null;
+  if (run.slotId && result.slotId && result.slotId !== run.slotId) return null;
+  if (
+    !shouldAcceptTaskProgressUpdate(
+      run,
+      result.role ? { role: result.role } : { contextId: result.contextId },
+    )
+  ) {
+    return null;
+  }
+  const activity = runActivityView(run);
+  const actor = runReviewActivityContext(run);
+  const expectedRole =
+    activity?.kind === 'review' ? 'review' : activity?.kind === 'worker-fix' ? 'review-fix' : null;
+  if (expectedRole && result.role && result.role !== expectedRole) return null;
+  if (actor?.id && result.contextId && result.contextId !== actor.id) return null;
+
+  const attemptStartMs = Date.parse(actor?.attemptStartedAt ?? activity?.startedAt ?? '');
+  if (Number.isFinite(attemptStartMs)) {
+    const timingStartMs = Date.parse(result.structured.timing?.startedAt ?? '');
+    if (Number.isFinite(timingStartMs) && timingStartMs < attemptStartMs) return null;
+    const timingEndMs = Date.parse(result.structured.timing?.finishedAt ?? '');
+    if (Number.isFinite(timingEndMs) && timingEndMs <= attemptStartMs) return null;
+  }
+  return result.structured;
 }
 
 /**
@@ -109,16 +161,36 @@ export function buildCompanionNativeRunProgress(
   ).length;
   const statusLabel = formatRunStatusLabel(run.status);
 
-  const activity = runActivityView(run);
-  const runningIndex = (() => {
-    if (activity?.ownerStepName) {
-      const idx = steps.findIndex(
-        (step) => step.name === activity.ownerStepName && step.status === 'running',
-      );
-      if (idx >= 0) return idx;
+  const rawActivity = runActivityView(run);
+  const activity =
+    rawActivity &&
+    !(
+      rawActivity.ownerStepName === 'human-gate' &&
+      rawActivity.kind === 'step' &&
+      (isBlockedAtOpenHumanGate(run) || run.status === 'human-gating')
+    )
+      ? rawActivity
+      : null;
+
+  const displayStatuses: RunStepDisplayStatus[] = steps.map((step) => {
+    const base = runActivityStepStatus(run, step);
+    if (!activity && base === 'running') {
+      return run.status === 'blocked' ||
+        run.status === 'needs-decision' ||
+        run.status === 'human-gating' ||
+        run.waitingForOperator
+        ? 'blocked'
+        : 'pending';
     }
-    return steps.findIndex((step) => step.status === 'running');
-  })();
+    return base;
+  });
+
+  const runningIndex = activity
+    ? steps.findIndex(
+        (step, index) =>
+          step.name === activity.ownerStepName && displayStatuses[index] === 'running',
+      )
+    : -1;
   const failedIndex =
     runningIndex < 0 && run.status === 'failed'
       ? steps.findIndex((step) => step.status === 'failed')
@@ -131,16 +203,16 @@ export function buildCompanionNativeRunProgress(
       ? `Step ${activeIdx + 1}/${totalSteps}: ${activeStep.name}`
       : `Step ${activeIdx + 1}/${totalSteps}: ${activeStep.name} (failed)`
     : totalSteps > 0
-      ? `${completedSteps}/${totalSteps} steps`
+      ? `${statusLabel} · ${completedSteps}/${totalSteps} steps`
       : statusLabel;
 
   const stepProgressLabel = totalSteps > 0 ? `${completedSteps}/${totalSteps} steps` : statusLabel;
 
   const stepItems: CompanionNativeRunStepItem[] = steps.map((step, index) => ({
     name: step.name,
-    status: step.status,
+    status: displayStatuses[index],
     index: index + 1,
-    active: index === activeIdx,
+    active: index === runningIndex,
     ...(step.detail ? { detail: step.detail } : {}),
   }));
 
@@ -185,7 +257,7 @@ export function buildCompanionNativeRunProgress(
 }
 
 /** Symbol prefix for run step and checklist item statuses in Companion strip rows. */
-export function runStepStatusMark(status: RunStep['status'] | TaskStepStatus): string {
+export function runStepStatusMark(status: RunStepDisplayStatus | TaskStepStatus): string {
   switch (status) {
     case 'done':
       return '✓';
@@ -193,6 +265,8 @@ export function runStepStatusMark(status: RunStep['status'] | TaskStepStatus): s
       return '●';
     case 'failed':
       return '✕';
+    case 'blocked':
+      return '!';
     case 'skipped':
       return '–';
     default:
