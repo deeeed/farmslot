@@ -15,7 +15,8 @@ fail() {
   exit 1
 }
 
-WORK="$(mktemp -d "${TMPDIR%/}/deploy-node-path-XXXXXX")"
+TMP_BASE="${TMPDIR:-/tmp}"
+WORK="$(mktemp -d "${TMP_BASE%/}/deploy-node-path-XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 assert_path_entries() {
@@ -231,5 +232,62 @@ for native_owner in "" "fixture-owner"; do
   remote_plist_path="$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["EnvironmentVariables"]["PATH"])' "$REMOTE_PLIST_OUT")"
   assert_path_entries "remote plist (native=${native_owner:-off})" "$remote_plist_path" "/Users/remote-macwork" "/opt/homebrew/bin" "/Users/remote-macwork/farmslot-node"
 done
+
+# 3. Remote Linux systemd unit quotes PATH safely when $HOME contains spaces.
+REMOTE_UNIT_OUT="$WORK/remote-service.unit"
+cat > "$STUB_REPO/bin/ssh" <<'EOF'
+#!/usr/bin/env python3
+import os, sys
+
+args = sys.argv[1:]
+while args and args[0] == "-o":
+    args = args[2:]
+command = " ".join(args[1:])
+stdin_data = sys.stdin.read()
+
+if command == "uname -s":
+    print("Linux")
+elif command == "echo $HOME":
+    print("/home/alice smith")
+elif command == "id -u":
+    print("1000")
+elif "which yarn" in command:
+    print("no")
+elif ".config/systemd/user/" in command and "mktemp" in command:
+    with open(os.environ["REMOTE_UNIT_OUT"], "w", encoding="utf-8") as fh:
+        fh.write(stdin_data)
+elif command.startswith("test -d ") or command.startswith("test -f "):
+    sys.exit(1)
+elif "systemctl --user" in command:
+    print("ActiveState=active")
+EOF
+chmod +x "$STUB_REPO/bin/ssh"
+
+HOME="$WORK/caller-home" \
+PATH="$STUB_REPO/bin:$NODE_DIR:$PATH" \
+REMOTE_UNIT_OUT="$REMOTE_UNIT_OUT" \
+FARMSLOT_HOME="$WORK/src-home" \
+FARMSLOT_POOL_DIR="$WORK/pool" \
+FARMSLOT_PROJECTS_DIR="$WORK/projects" \
+FARMSLOT_NODE_PATH="/usr/local/bin/node" \
+FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID="" \
+bash "$STUB_REPO/scripts/deploy-node.sh" linux-fixture 127.0.0.1 --node-token-file "$WORK/node-token" </dev/null >/dev/null
+
+[ -f "$REMOTE_UNIT_OUT" ] || fail "remote Linux deploy did not render systemd unit"
+python3 - "$REMOTE_UNIT_OUT" <<'PY'
+import sys
+
+unit = open(sys.argv[1], encoding="utf-8").read()
+lines = [line for line in unit.splitlines() if line.startswith('Environment="PATH=')]
+if len(lines) != 1 or not lines[0].endswith('"'):
+    raise SystemExit(f"expected single quoted Environment=\"PATH=...\" line, got: {lines!r}")
+path_value = lines[0][len('Environment="PATH='):-1]
+entries = path_value.split(":")
+if len(entries) != len(set(entries)):
+    raise SystemExit(f"duplicate entries in systemd PATH: {entries!r}")
+for expected in ["/home/alice smith/.local/bin", "/home/alice smith/.npm-global/bin", "/usr/local/bin", "/usr/bin", "/bin"]:
+    if expected not in entries:
+        raise SystemExit(f"missing {expected!r} in systemd PATH: {entries!r}")
+PY
 
 echo "[deploy-node-path] PASS"

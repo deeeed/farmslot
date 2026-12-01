@@ -1,0 +1,1 @@
+- Honor `FARMSLOT_NODE_DIR` and `.farmslot-dev` hints (`FARMSLOT_HOME`/`FARMSLOT_STATE_DIR`) when resolving legacy remote node install directories in `legacyRemoteFarmPaths`, without altering `home` (`slotFarmHome`).

@@ -292,10 +292,12 @@ for (const platform of ['Darwin', 'Linux']) {
               { encoding: 'utf8' },
             ),
           );
-          servicePath = unit
-            .split('\n')
-            .find((line) => line.startsWith('Environment=PATH='))
-            .slice(17);
+          const pathLine = unit.split('\n').find((line) => line.startsWith('Environment="PATH='));
+          assert.ok(
+            pathLine && pathLine.endsWith('"'),
+            `expected quoted PATH line, got: ${pathLine}`,
+          );
+          servicePath = pathLine.slice('Environment="PATH='.length, -1);
           assert.equal(unit.includes('FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=fixture-owner'), native);
         }
         const pathEntries = servicePath.split(':');

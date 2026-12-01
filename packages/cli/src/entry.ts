@@ -58,7 +58,7 @@ try {
   await program.parseAsync();
 } catch (err) {
   if ((err as NodeJS.ErrnoException | undefined)?.code === 'EPIPE') {
-    process.exitCode = 0;
+    process.exitCode ??= 0;
   } else {
     const commanderError = err as { code?: string; exitCode?: number };
     const isCommander =

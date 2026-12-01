@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { platform } from 'node:os';
+import { homedir, platform } from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,7 @@ import {
   type NodeExecParams,
   observeNodeExecAbort,
 } from '@farmslot/protocol';
-import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { currentFarmPaths, legacyCliBinDirs } from '@farmslot/protocol/node/farm-paths';
 
 export type { ExecResult };
 
@@ -38,10 +38,41 @@ const LOGIN_ENV_MARKER = 'FARMSLOT_LOGIN_ENV_BEGIN';
 export const SHELL_BOOKKEEPING_ENV: ReadonlySet<string> = new Set(['SHLVL', 'PWD', 'OLDPWD', '_']);
 let loginEnvironmentPromise: Promise<NodeJS.ProcessEnv> | undefined;
 
-export function resolveLoginEnvironment(): Promise<NodeJS.ProcessEnv> {
-  loginEnvironmentPromise ??= new Promise((resolve) => {
-    const proc = spawn(SHELL, ['-lc', `printf '\\0${LOGIN_ENV_MARKER}\\0'; env -0`], {
-      env: process.env,
+/**
+ * Keep user CLI directories (~/.local/bin, ~/.npm-global/bin), inherited service
+ * PATH entries, and core system paths reachable even when /etc/profile or a
+ * login dotfile hard-overwrites PATH. Login entries stay first so user-preferred
+ * toolchains still win on ties.
+ */
+export function mergeLoginPath(
+  loginPath: string | undefined,
+  servicePath: string | undefined,
+  userHome = homedir(),
+): string {
+  const entries: string[] = [];
+  const append = (value: string | undefined) => {
+    for (const entry of (value ?? '').split(path.delimiter)) {
+      if (entry && !entries.includes(entry)) entries.push(entry);
+    }
+  };
+  append(loginPath);
+  for (const cliDir of legacyCliBinDirs(userHome)) append(cliDir);
+  append(servicePath);
+  append(SYSTEM_PATH_FALLBACK);
+  return entries.join(path.delimiter);
+}
+
+export function probeLoginEnvironment(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  shell = SHELL,
+): Promise<NodeJS.ProcessEnv> {
+  const fallback = (): NodeJS.ProcessEnv => ({
+    ...baseEnv,
+    PATH: mergeLoginPath(baseEnv.PATH, undefined, baseEnv.HOME || homedir()),
+  });
+  return new Promise((resolve) => {
+    const proc = spawn(shell, ['-lc', `printf '\\0${LOGIN_ENV_MARKER}\\0'; env -0`], {
+      env: baseEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const stdoutChunks: Buffer[] = [];
@@ -53,13 +84,13 @@ export function resolveLoginEnvironment(): Promise<NodeJS.ProcessEnv> {
     proc.stderr.resume();
     proc.on('close', (code) => {
       if (code !== 0) {
-        resolve({ ...process.env, PATH: `${process.env.PATH ?? ''}:${SYSTEM_PATH_FALLBACK}` });
+        resolve(fallback());
         return;
       }
       const fields = Buffer.concat(stdoutChunks).toString().split('\0');
       const markerIndex = fields.lastIndexOf(LOGIN_ENV_MARKER);
       if (markerIndex < 0) {
-        resolve({ ...process.env, PATH: `${process.env.PATH ?? ''}:${SYSTEM_PATH_FALLBACK}` });
+        resolve(fallback());
         return;
       }
       const loginEnvironment: NodeJS.ProcessEnv = {};
@@ -70,15 +101,22 @@ export function resolveLoginEnvironment(): Promise<NodeJS.ProcessEnv> {
         if (SHELL_BOOKKEEPING_ENV.has(name)) continue;
         loginEnvironment[name] = field.slice(separator + 1);
       }
-      const loginPath = loginEnvironment.PATH ?? process.env.PATH ?? '';
-      resolve({ ...loginEnvironment, PATH: `${loginPath}:${SYSTEM_PATH_FALLBACK}` });
+      const userHome = loginEnvironment.HOME || baseEnv.HOME || homedir();
+      resolve({
+        ...loginEnvironment,
+        PATH: mergeLoginPath(loginEnvironment.PATH, baseEnv.PATH, userHome),
+      });
     });
     proc.on('error', () => {
       // Falling back to the inherited environment is correct when the login
       // shell itself cannot start; the fixed suffix keeps core tools reachable.
-      resolve({ ...process.env, PATH: `${process.env.PATH ?? ''}:${SYSTEM_PATH_FALLBACK}` });
+      resolve(fallback());
     });
   });
+}
+
+export function resolveLoginEnvironment(): Promise<NodeJS.ProcessEnv> {
+  loginEnvironmentPromise ??= probeLoginEnvironment();
   return loginEnvironmentPromise;
 }
 

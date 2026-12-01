@@ -1,0 +1,1 @@
+- Handle `stdout` `EPIPE` errors without crashing or short-circuiting process exit, suppressing subsequent broken-pipe writes so commands still complete `finally` cleanup and preserve their actual exit code when piped to early-closing readers (e.g. `farmslot ... --json | head`).

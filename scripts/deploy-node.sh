@@ -581,6 +581,10 @@ launchd_instance_env_xml() {
 
 }
 
+systemd_path_env_line() {
+  printf 'Environment="PATH=%s"' "$(printf '%s' "$NODE_SERVICE_PATH" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"
+}
+
 systemd_instance_env_lines() {
   if [[ -n "${FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID:-}" ]]; then
     printf 'Environment="FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=%s"
@@ -835,7 +839,7 @@ Type=simple
 WorkingDirectory=${REMOTE_DIR}
 Environment=GATEWAY_URL=${NODE_GATEWAY_URL}
 Environment=MACHINE_NAME=${NODE_MACHINE_NAME}
-Environment=PATH=${NODE_SERVICE_PATH}
+$(systemd_path_env_line)
 $(systemd_auth_env_lines)
 $(systemd_instance_env_lines)
 Environment=HOME=${REMOTE_HOME}

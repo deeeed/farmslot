@@ -36,9 +36,19 @@ export function resolvePathWithinRemoteBase(basePath: string, relativePath: stri
   return targetPath;
 }
 
-/** A shell-quoted path may contain apostrophe escapes instead of the raw root. */
+export function remotePathMatchVariants(root: string): string[] {
+  const variants = [root, root.replaceAll("'", "'\\''")];
+  if (isShellHomePath(root)) {
+    const suffix = root === '~' ? '' : root.slice(1);
+    const escapedSuffix = suffix.replace(/["\\$`]/g, '\\$&');
+    variants.push(`\${HOME}${escapedSuffix}`, `$HOME${escapedSuffix}`);
+  }
+  return [...new Set(variants)];
+}
+
+/** A shell-quoted path may contain apostrophe escapes or ${HOME} expansion instead of the raw root. */
 export function commandIncludesRemotePath(command: string, root: string): boolean {
-  return command.includes(root) || command.includes(root.replaceAll("'", "'\\''"));
+  return remotePathMatchVariants(root).some((variant) => command.includes(variant));
 }
 
 export function nodePathParams(fullPath: string): { root: string; relPath: string } {

@@ -626,9 +626,8 @@ export function legacyRemoteFarmPaths(
   const node =
     discoveredCheckout ??
     (env.FARMSLOT_NODE_DIR?.trim() || path.posix.join(env.HOME?.trim() || '~', defaultNodeDir));
-  const defaultHome = isLegacyDevHome(env.FARMSLOT_STATE_DIR) ? '~/.farmslot-dev' : '~/.farmslot';
   return {
-    home: env.FARMSLOT_HOME?.trim() || defaultHome,
+    home: env.FARMSLOT_HOME?.trim() || '~/.farmslot',
     pool: env.FARMSLOT_POOL_DIR || path.posix.join(node, 'pool'),
     projects: env.FARMSLOT_PROJECTS_DIR || path.posix.join(node, 'projects'),
     code: {

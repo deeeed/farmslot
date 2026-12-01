@@ -5,7 +5,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { exec, resolveExecPoolDir, resolveLoginEnvironment, resolveLoginPath } from './exec.js';
+import {
+  exec,
+  mergeLoginPath,
+  probeLoginEnvironment,
+  resolveExecPoolDir,
+  resolveLoginEnvironment,
+  resolveLoginPath,
+} from './exec.js';
 import { ExecRequests } from './exec-requests.js';
 
 test('node command exec preserves a cached non-PATH login export', async () => {
@@ -72,6 +79,38 @@ test('node argv exec uses the login-shell PATH with the system fallback', async 
   const inheritedEntry = (process.env.PATH ?? '').split(':').find(Boolean);
   assert.ok(inheritedEntry);
   assert.ok(resolved.split(':').includes(inheritedEntry));
+});
+
+test('probeLoginEnvironment preserves user CLI bin dirs when a login profile resets PATH', async (t) => {
+  const fakeHome = await mkdtemp(path.join(tmpdir(), 'node-exec-login-path-'));
+  t.after(() => rm(fakeHome, { recursive: true, force: true }));
+  const profileReset = 'export PATH="/usr/bin:/bin"\n';
+  await writeFile(path.join(fakeHome, '.zprofile'), profileReset);
+  await writeFile(path.join(fakeHome, '.bash_profile'), profileReset);
+  await writeFile(path.join(fakeHome, '.profile'), profileReset);
+
+  const localBin = path.join(fakeHome, '.local/bin');
+  const npmBin = path.join(fakeHome, '.npm-global/bin');
+  const customServiceDir = path.join(fakeHome, 'custom-bin');
+  const env = await probeLoginEnvironment({
+    HOME: fakeHome,
+    ZDOTDIR: fakeHome,
+    PATH: `${localBin}:${npmBin}:${customServiceDir}:/usr/bin:/bin`,
+  });
+  const entries = (env.PATH ?? '').split(path.delimiter);
+  assert.equal(new Set(entries).size, entries.length, 'PATH must be deduplicated');
+  assert.ok(entries.includes(localBin), `expected ${localBin} in ${env.PATH}`);
+  assert.ok(entries.includes(npmBin), `expected ${npmBin} in ${env.PATH}`);
+  assert.ok(entries.includes(customServiceDir), `expected ${customServiceDir} in ${env.PATH}`);
+  assert.ok(entries.includes('/usr/sbin'), `expected system fallback in ${env.PATH}`);
+
+  // Login toolchain ordering still takes precedence over fallback entries.
+  const merged = mergeLoginPath('/custom/toolchain:/usr/bin', `${localBin}:/usr/bin`, fakeHome);
+  const mergedEntries = merged.split(path.delimiter);
+  assert.equal(mergedEntries[0], '/custom/toolchain');
+  assert.ok(mergedEntries.includes(localBin));
+  assert.ok(mergedEntries.includes(npmBin));
+  assert.equal(new Set(mergedEntries).size, mergedEntries.length);
 });
 
 test('node command exec reuses the cached login PATH without a login shell', async () => {

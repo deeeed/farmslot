@@ -6,6 +6,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { reportedFarmPaths } from '@farmslot/slot-config';
+
 import type { loadSlotVars } from '../core/config.js';
 import { execOnSlot, isLocal } from '../core/exec.js';
 import { shellExpressionForRemotePath } from '../core/remote-paths.js';
@@ -38,40 +40,52 @@ const GATEWAY_CHECKOUT_CLI = fileURLToPath(
 );
 
 function cliPathForSlot(vars: Awaited<ReturnType<typeof loadSlotVars>>): string {
-  return path.posix.join(farmslotDirForSlot(vars), CLI_REL);
-}
-
-function resolveExecutableCliPath(vars: Awaited<ReturnType<typeof loadSlotVars>>): string {
-  const cli = cliPathForSlot(vars);
-  if (useInProcessLocal(vars) && !existsSync(cli) && existsSync(GATEWAY_CHECKOUT_CLI)) {
+  const cli = path.posix.join(farmslotDirForSlot(vars), CLI_REL);
+  if (
+    useInProcessLocal(vars) &&
+    !process.env.FARMSLOT_ROOT?.trim() &&
+    !existsSync(cli) &&
+    existsSync(GATEWAY_CHECKOUT_CLI)
+  ) {
     return GATEWAY_CHECKOUT_CLI;
   }
   return cli;
 }
 
-function isMissingCliScript(result: { exitCode: number; stdout: string; stderr: string }): boolean {
-  if (result.exitCode === 0) return false;
-  const output = `${result.stderr}\n${result.stdout}`;
-  return (
-    output.includes('ENOENT') ||
-    output.includes('MODULE_NOT_FOUND') ||
-    output.includes('Cannot find module')
-  );
-}
-
 async function discoverConnectedNodeCli(machine: string): Promise<string | null> {
   if (!getNode(machine)) return null;
   try {
-    const cwdResult = await nodeExecArgv(machine, ['node', '-p', 'process.cwd()'], undefined, {
-      timeout: 10_000,
-      maxBuffer: 16 * 1024,
-    });
-    const installed = cwdResult.stdout.trim();
-    if (cwdResult.exitCode !== 0 || !path.posix.isAbsolute(installed)) return null;
-    return path.posix.join(installed, CLI_REL);
+    const probe = await nodeExecArgv(
+      machine,
+      [
+        'node',
+        '-e',
+        'const fs = require("node:fs"), p = require("node:path"); const candidate = p.join(process.cwd(), process.argv[1]); if (fs.existsSync(candidate)) process.stdout.write(candidate);',
+        CLI_REL,
+      ],
+      undefined,
+      { timeout: 10_000, maxBuffer: 16 * 1024 },
+    );
+    const resolved = probe.stdout.trim();
+    if (probe.exitCode !== 0 || !path.posix.isAbsolute(resolved)) return null;
+    return resolved;
   } catch {
     return null;
   }
+}
+
+async function resolveExecutableCliPath(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+): Promise<string> {
+  const cli = cliPathForSlot(vars);
+  if (useInProcessLocal(vars)) {
+    return !existsSync(cli) && existsSync(GATEWAY_CHECKOUT_CLI) ? GATEWAY_CHECKOUT_CLI : cli;
+  }
+  if (!reportedFarmPaths(vars.machine) && !path.posix.isAbsolute(cli)) {
+    const discovered = await discoverConnectedNodeCli(vars.machine);
+    if (discovered) return discovered;
+  }
+  return cli;
 }
 
 /** Identity-only operator command, using the same host helper as the probe. */
@@ -104,14 +118,8 @@ async function runHostCli(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   argvTail: string[],
 ): Promise<Record<string, unknown>> {
-  const cli = resolveExecutableCliPath(vars);
-  let result = await execOnSlot(vars, buildCliCommand(cli, argvTail), { timeout: 15_000 });
-  if (!useInProcessLocal(vars) && isMissingCliScript(result)) {
-    const fallbackCli = await discoverConnectedNodeCli(vars.machine);
-    if (fallbackCli && fallbackCli !== cli) {
-      result = await execOnSlot(vars, buildCliCommand(fallbackCli, argvTail), { timeout: 15_000 });
-    }
-  }
+  const cli = await resolveExecutableCliPath(vars);
+  const result = await execOnSlot(vars, buildCliCommand(cli, argvTail), { timeout: 15_000 });
   let parsed: Record<string, unknown>;
   try {
     parsed = parseJsonLine(result.stdout || result.stderr || '');

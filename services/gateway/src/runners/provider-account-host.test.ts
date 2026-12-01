@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -14,7 +14,12 @@ import { withSlotCommandExecutor } from '../core/exec-scope.js';
 import { registerNode, unregisterByWs } from '../fleet/machine-registry.js';
 import { resourceRevisions } from '../resources/revisions.js';
 
-import { hostListEligibleLabels, hostProbeIdentity } from './provider-account-host.js';
+import {
+  hostIdentityInspectionCommand,
+  hostListEligibleLabels,
+  hostMarkAccountExhausted,
+  hostProbeIdentity,
+} from './provider-account-host.js';
 
 const remoteVars: SlotVars = {
   slotId: 'dev-slot-1',
@@ -178,4 +183,57 @@ test('local provider-account-cli falls back to active gateway checkout when FARM
     executed[0]!.includes(`'${expectedCli}'`),
     `expected fallback to active gateway checkout CLI (${expectedCli}), got: ${executed[0]}`,
   );
+});
+
+test('local inspection command falls back to active gateway checkout when layout-2 node dir lacks helper', (t) => {
+  const layoutHome = mkdtempSync(path.join(tmpdir(), 'layout2-local-inspect-'));
+  const prior = process.env;
+  process.env = { ...prior, FARMSLOT_HOME: layoutHome };
+  delete process.env.FARMSLOT_ROOT;
+  t.after(() => {
+    process.env = prior;
+    rmSync(layoutHome, { recursive: true, force: true });
+  });
+  const configDir = path.join(layoutHome, 'config');
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(path.join(configDir, 'instance.json'), '{"layout":2}');
+
+  const localVars: SlotVars = {
+    ...remoteVars,
+    machine: hostname(),
+    host: 'localhost',
+  };
+  const expectedCli = fileURLToPath(
+    new URL('../../../../scripts/provider-account-cli.mjs', import.meta.url),
+  );
+  const cmd = hostIdentityInspectionCommand(localVars, 'codex');
+  assert.ok(
+    cmd.includes(`'${expectedCli}'`),
+    `expected local inspection command to resolve active checkout CLI (${expectedCli}), got: ${cmd}`,
+  );
+});
+
+test('write operations do not retry on ENOENT returned by the launched CLI', async () => {
+  let invocations = 0;
+  await assert.rejects(
+    () =>
+      withSlotCommandExecutor(
+        async () => {
+          invocations += 1;
+          return {
+            exitCode: 1,
+            stdout: JSON.stringify({ ok: false, error: 'ENOENT: auth file missing' }),
+            stderr: '',
+          };
+        },
+        () =>
+          hostMarkAccountExhausted({
+            vars: remoteVars,
+            label: 'work',
+            provider: 'codex',
+          }),
+      ),
+    /ENOENT: auth file missing/,
+  );
+  assert.equal(invocations, 1);
 });

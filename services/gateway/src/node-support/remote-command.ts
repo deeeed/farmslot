@@ -18,6 +18,7 @@ import { currentProjectSources, poolDirectory } from '@farmslot/slot-config';
 
 import { isLocal, type ProjectVars, type RawProjectJson, type SlotVars } from '../core/index.js';
 import { lazyImport } from '../core/lazy-import.js';
+import { remotePathMatchVariants } from '../core/remote-paths.js';
 import { farmCommandRootsForSlot, farmPathsForSlot } from '../fleet/farm-paths.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 
@@ -43,7 +44,7 @@ const loadCore = lazyImport(() => import('../core/index.js'));
  * that builds those paths itself (mobile preflight takes it as an argument).
  */
 function remoteFarmRef(root: string, global = false): RegExp {
-  const escaped = [...new Set([root, root.replaceAll("'", "'\\''")])]
+  const escaped = remotePathMatchVariants(root)
     .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     .join('|');
   return new RegExp(
@@ -253,11 +254,21 @@ export function remapRemoteFarmRefs(
   paths: string[],
   root = legacyRemoteFarmPaths().code.node,
 ): string {
+  const escapeDoubleQuoted = (value: string) => value.replace(/["\\$`]/g, '\\$&');
   return command.replace(
     remoteFarmRef(root, true),
     (whole, relative: string | undefined, offset: number) => {
+      const quote = command[offset - 1];
       const selected =
-        command[offset - 1] === "'" ? supportDir.replaceAll("'", "'\\''") : supportDir;
+        quote === "'"
+          ? supportDir.replaceAll("'", "'\\''")
+          : quote === '"'
+            ? supportDir === '~'
+              ? '${HOME}'
+              : supportDir.startsWith('~/')
+                ? `\${HOME}${escapeDoubleQuoted(supportDir.slice(1))}`
+                : escapeDoubleQuoted(supportDir)
+            : supportDir;
       if (relative === undefined) return paths.includes('scripts') ? selected : whole;
       return paths.some((covered) => relative === covered || relative.startsWith(`${covered}/`))
         ? `${selected}/${relative}`

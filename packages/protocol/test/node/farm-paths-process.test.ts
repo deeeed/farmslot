@@ -175,6 +175,10 @@ test('legacy remote fallback keeps helper and template selection distinct withou
     '~/farmslot-node-dev',
   );
   assert.equal(
+    legacyRemoteFarmPaths({ FARMSLOT_STATE_DIR: '~/.farmslot-dev' }).home,
+    '~/.farmslot',
+  );
+  assert.equal(
     legacyRemoteFarmPaths({ FARMSLOT_HOME: '/Users/operator/.farmslot-dev' }).code.node,
     '~/farmslot-node-dev',
   );

@@ -297,10 +297,13 @@ test('connected legacy remote dev node resolves its reported install dir instead
     { node: {}, farmPaths: report },
   );
   assert.equal(farmslotDirForSlot(vars), devNodeDir);
-  assert.ok(
-    hostIdentityInspectionCommand(vars, 'codex').includes(
-      `${devNodeDir}/scripts/provider-account-cli.mjs`,
-    ),
+  const cmd = hostIdentityInspectionCommand(vars, 'codex');
+  assert.ok(cmd.includes(`${devNodeDir}/scripts/provider-account-cli.mjs`));
+  assert.ok(farmCommandRootsForSlot(vars).includes(devNodeDir));
+  assert.equal(commandIncludesFarmPath(cmd, vars), true);
+  assert.equal(
+    remapRemoteFarmRefs(cmd, '/selected/support', ['scripts'], devNodeDir),
+    "node '/selected/support/scripts/provider-account-cli.mjs' probe-identity --provider codex",
   );
 });
 
@@ -314,10 +317,13 @@ test('unreported remote slots respect dev gateway FARMSLOT_STATE_DIR and explici
   delete process.env.FARMSLOT_HOME;
   delete process.env.FARMSLOT_NODE_DIR;
   assert.equal(farmslotDirForSlot(vars), '~/farmslot-node-dev');
-  assert.ok(
-    hostIdentityInspectionCommand(vars, 'codex').includes(
-      'farmslot-node-dev/scripts/provider-account-cli.mjs',
-    ),
+  const devCmd = hostIdentityInspectionCommand(vars, 'codex');
+  assert.ok(devCmd.includes('farmslot-node-dev/scripts/provider-account-cli.mjs'));
+  assert.ok(farmCommandRootsForSlot(vars).includes('~/farmslot-node-dev'));
+  assert.equal(commandIncludesFarmPath(devCmd, vars), true);
+  assert.equal(
+    remapRemoteFarmRefs(devCmd, '/selected/support', ['scripts'], '~/farmslot-node-dev'),
+    'node "/selected/support/scripts/provider-account-cli.mjs" probe-identity --provider codex',
   );
 
   process.env = { ...prior, FARMSLOT_NODE_DIR: '/opt/farmslot-node-custom' };
