@@ -6,6 +6,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 PROFILE="dev"
 INSTALL_DIR="${HOME}/Applications"
+ARCH=""
 SKIP_IF_UNCHANGED=0
 RELAUNCH=0
 DRY_RUN=0
@@ -19,6 +20,7 @@ Build and install Farmslot Desktop (.app) bundles on macOS.
 Options:
   --profile <dev|prod|both>  Profile to build and install (default: dev)
   --install-dir <dir>        Destination Applications directory (default: ~/Applications)
+  --arch <arm64|x64>         Target macOS architecture (default: host architecture)
   --skip-if-unchanged        Skip rebuild/install when clean HEAD matches installed build-info.json
   --relaunch                 Gracefully stop running app, atomically swap bundle, and relaunch
   --dry-run                  Print planned actions without building or modifying files
@@ -37,6 +39,11 @@ while [[ $# -gt 0 ]]; do
     --install-dir)
       [[ $# -ge 2 ]] || { echo "Missing value for --install-dir" >&2; exit 2; }
       INSTALL_DIR="$2"
+      shift 2
+      ;;
+    --arch)
+      [[ $# -ge 2 ]] || { echo "Missing value for --arch" >&2; exit 2; }
+      ARCH="$2"
       shift 2
       ;;
     --repo-root)
@@ -84,6 +91,36 @@ case "${PROFILE}" in
     ;;
 esac
 
+if [[ -z "${ARCH}" ]]; then
+  case "$(uname -m)" in
+    arm64|aarch64)
+      ARCH="arm64"
+      ;;
+    x86_64)
+      ARCH="x64"
+      ;;
+    *)
+      echo "Unsupported host architecture: $(uname -m). Specify --arch arm64 or --arch x64." >&2
+      exit 2
+      ;;
+  esac
+fi
+
+case "${ARCH}" in
+  arm64)
+    ARCH_FLAG="--arm64"
+    ARCH_OUT_DIR="mac-arm64"
+    ;;
+  x64)
+    ARCH_FLAG="--x64"
+    ARCH_OUT_DIR="mac"
+    ;;
+  *)
+    echo "Invalid --arch '${ARCH}'. Expected: arm64 or x64." >&2
+    exit 2
+    ;;
+esac
+
 DESKTOP_DIR="${REPO_ROOT}/apps/command-center-desktop"
 HEAD_SHA="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)"
 GIT_DIRTY=0
@@ -105,6 +142,12 @@ release_dir_for_profile() {
   else
     echo "${DESKTOP_DIR}/release"
   fi
+}
+
+built_app_path_for_profile() {
+  local release_dir="$1"
+  local app_name="$2"
+  echo "${release_dir}/${ARCH_OUT_DIR}/${app_name}"
 }
 
 read_installed_build_info() {
@@ -168,16 +211,18 @@ stop_running_app() {
   fi
 }
 
-find_built_app() {
-  local release_dir="$1"
-  local app_name="$2"
-  for arch_dir in mac-arm64 mac-universal mac; do
-    if [[ -d "${release_dir}/${arch_dir}/${app_name}" ]]; then
-      echo "${release_dir}/${arch_dir}/${app_name}"
-      return 0
-    fi
-  done
-  return 1
+macos_atomic_swap() {
+  local source_dir="$1"
+  local target_dir="$2"
+  python3 - "$source_dir" "$target_dir" <<'PY'
+import ctypes, sys
+
+libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+RENAME_SWAP = 0x00000002
+rc = libc.renamex_np(sys.argv[1].encode(), sys.argv[2].encode(), ctypes.c_uint(RENAME_SWAP))
+if rc != 0:
+    sys.exit(ctypes.get_errno() or 1)
+PY
 }
 
 atomic_install_app() {
@@ -188,10 +233,15 @@ atomic_install_app() {
   local base_name
   base_name="$(basename "${target_app}")"
   local staging="${target_dir}/.${base_name}.staging.$$"
-  local backup="${target_dir}/.${base_name}.backup.$$"
+  local prev="${target_dir}/.${base_name}.prev"
 
   mkdir -p "${target_dir}"
-  rm -rf "${staging}" "${backup}"
+  rm -rf "${staging}"
+
+  # Recover if a previous non-atomic replacement was interrupted between moves.
+  if [[ ! -e "${target_app}" && -e "${prev}" ]]; then
+    mv "${prev}" "${target_app}"
+  fi
 
   if command -v ditto >/dev/null 2>&1; then
     ditto "${source_app}" "${staging}"
@@ -199,22 +249,33 @@ atomic_install_app() {
     cp -R "${source_app}" "${staging}"
   fi
 
-  local had_existing=0
-  if [[ -e "${target_app}" ]]; then
-    mv "${target_app}" "${backup}"
-    had_existing=1
+  if [[ ! -e "${target_app}" ]]; then
+    mv "${staging}" "${target_app}"
+    rm -rf "${prev}"
+    return 0
   fi
 
+  # Prefer kernel-atomic RENAME_SWAP on macOS so target_app never disappears mid-swap.
+  if [[ "$(uname -s)" == "Darwin" ]] && command -v python3 >/dev/null 2>&1; then
+    if macos_atomic_swap "${staging}" "${target_app}"; then
+      # staging now holds the previous installed bundle; remove it cleanly.
+      rm -rf "${staging}" "${prev}"
+      return 0
+    fi
+  fi
+
+  # Fallback: deterministic recoverable .prev backup path.
+  rm -rf "${prev}"
+  mv "${target_app}" "${prev}"
   if ! mv "${staging}" "${target_app}"; then
-    if [[ "${had_existing}" -eq 1 && -e "${backup}" ]]; then
-      mv "${backup}" "${target_app}" || true
+    if [[ -e "${prev}" ]]; then
+      mv "${prev}" "${target_app}" || true
     fi
     rm -rf "${staging}"
     echo "Failed to move staged bundle into ${target_app}" >&2
     exit 1
   fi
-
-  rm -rf "${backup}"
+  rm -rf "${prev}"
 }
 
 PROFILES_TO_BUILD=()
@@ -234,20 +295,22 @@ if [[ "${#PROFILES_TO_BUILD[@]}" -eq 0 ]]; then
 fi
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
-  echo "DRY-RUN: repo=${REPO_ROOT} head=${HEAD_SHA:0:7} dirty=${GIT_DIRTY}"
+  echo "DRY-RUN: repo=${REPO_ROOT} head=${HEAD_SHA:0:7} dirty=${GIT_DIRTY} arch=${ARCH}"
   echo "DRY-RUN: would run: yarn --cwd apps/command-center-desktop build"
   for prof in "${PROFILES_TO_BUILD[@]}"; do
     app_name="$(app_name_for_profile "${prof}")"
+    release_dir="$(release_dir_for_profile "${prof}")"
+    built_app="$(built_app_path_for_profile "${release_dir}" "${app_name}")"
     target_app="${INSTALL_DIR}/${app_name}"
     if [[ "${prof}" == "dev" ]]; then
-      echo "DRY-RUN: [${prof}] would package with build/development.cjs (--dir)"
+      echo "DRY-RUN: [${prof}] would package with build/development.cjs (${ARCH_FLAG} --dir -> ${built_app})"
     else
-      echo "DRY-RUN: [${prof}] would package with default production config (--dir)"
+      echo "DRY-RUN: [${prof}] would package with default production config (${ARCH_FLAG} --dir -> ${built_app})"
     fi
     if [[ "${RELAUNCH}" -eq 1 ]]; then
       echo "DRY-RUN: [${prof}] would stop running ${target_app}"
     fi
-    echo "DRY-RUN: [${prof}] would atomically install to ${target_app}"
+    echo "DRY-RUN: [${prof}] would atomically install ${built_app} -> ${target_app}"
     if [[ "${RELAUNCH}" -eq 1 ]]; then
       echo "DRY-RUN: [${prof}] would relaunch ${target_app}"
     fi
@@ -255,20 +318,16 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
   exit 0
 fi
 
-echo "Building Farmslot Desktop UI & metadata (HEAD ${HEAD_SHA:0:7})..."
+echo "Building Farmslot Desktop UI & metadata (HEAD ${HEAD_SHA:0:7}, arch ${ARCH})..."
 yarn --cwd "${DESKTOP_DIR}" build
-
-ARCH_FLAG="--arm64"
-if [[ "$(uname -m)" == "x86_64" ]]; then
-  ARCH_FLAG="--x64"
-fi
 
 for prof in "${PROFILES_TO_BUILD[@]}"; do
   app_name="$(app_name_for_profile "${prof}")"
   release_dir="$(release_dir_for_profile "${prof}")"
+  built_app="$(built_app_path_for_profile "${release_dir}" "${app_name}")"
   target_app="${INSTALL_DIR}/${app_name}"
 
-  echo "Packaging [${prof}] (${app_name})..."
+  echo "Packaging [${prof}] (${app_name}, ${ARCH})..."
   if [[ "${prof}" == "dev" ]]; then
     (
       cd "${DESKTOP_DIR}"
@@ -281,10 +340,10 @@ for prof in "${PROFILES_TO_BUILD[@]}"; do
     )
   fi
 
-  built_app="$(find_built_app "${release_dir}" "${app_name}")" || {
-    echo "Could not locate built bundle ${app_name} under ${release_dir}" >&2
+  if [[ ! -d "${built_app}" ]]; then
+    echo "Could not locate built ${ARCH} bundle at ${built_app}" >&2
     exit 1
-  }
+  fi
 
   if [[ "${RELAUNCH}" -eq 1 ]]; then
     stop_running_app "${target_app}"

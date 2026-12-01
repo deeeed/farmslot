@@ -140,7 +140,7 @@ import {
 } from './methods/runtime-capabilities.js';
 import { initRuntimePosture } from './methods/runtime-posture.js';
 import { reconcileStalePrepareLocks } from './methods/slot.js';
-import { serveStaticUi, serveUiBundleRoute } from './methods/static-ui.js';
+import { isUiBundleRoute, serveStaticUi, serveUiBundleRoute } from './methods/static-ui.js';
 import { startMonitor } from './observability/fleet-monitor.js';
 import { measureGatewayHttpRequest, recordGatewayHttpRoute } from './observability/performance.js';
 import { servePerformanceMetrics } from './observability/performance-http.js';
@@ -886,8 +886,20 @@ async function main(): Promise<void> {
       return;
     }
     // Serve read-only UI bundle manifest and verified static assets for Desktop sync.
-    if (serveUiBundleRoute(req, res)) {
+    if (isUiBundleRoute(req.url)) {
       recordGatewayHttpRoute('http.ui');
+      serveUiBundleRoute(req, res).catch((err: unknown) => {
+        console.error(`[static-ui] ui-bundle route failed: ${(err as Error).message}`);
+        if (!res.headersSent) {
+          res.writeHead(503, {
+            'Content-Type': 'application/json',
+            'Retry-After': '2',
+          });
+        }
+        if (!res.writableEnded) {
+          res.end(JSON.stringify({ error: 'UI bundle temporarily unavailable' }));
+        }
+      });
       return;
     }
     // Fall through: serve the built Command Center UI bundle for GET, else 404.

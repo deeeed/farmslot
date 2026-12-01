@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import {
   createServer,
   type IncomingMessage,
@@ -14,6 +14,7 @@ import { test } from 'node:test';
 import {
   buildUiBundleManifest,
   computeUiBundleHash,
+  isUiBundleRoute,
   serveUiBundleRoute,
   UI_BUNDLE_FILES_PREFIX,
   UI_BUNDLE_MANIFEST_PATH,
@@ -34,7 +35,7 @@ async function startTestServer(handler: (req: IncomingMessage, res: ServerRespon
   };
 }
 
-test('UI bundle manifest hashes regular files, skips symlinks, and serves verified files only', async (t) => {
+test('UI bundle manifest hashes regular files async, deduplicates concurrent reads, skips symlinks, and serves verified files only', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'farmslot-ui-bundle-'));
   const uiDist = join(dir, 'dist');
   const assets = join(uiDist, 'assets');
@@ -54,19 +55,28 @@ test('UI bundle manifest hashes regular files, skips symlinks, and serves verifi
   await symlink(join(dir, 'outside.txt'), join(uiDist, 'escape.txt'));
 
   const server = await startTestServer((req, res) => {
-    if (!serveUiBundleRoute(req, res, { uiDistDir: uiDist, repoRoot: dir })) {
-      res.writeHead(404);
-      res.end('fallthrough');
+    if (isUiBundleRoute(req.url)) {
+      void serveUiBundleRoute(req, res, { uiDistDir: uiDist, repoRoot: dir });
+      return;
     }
+    res.writeHead(404);
+    res.end('fallthrough');
   });
   t.after(async () => {
     await server.close();
     await rm(dir, { recursive: true, force: true });
   });
 
-  const manifestRes = await fetch(`${server.origin}${UI_BUNDLE_MANIFEST_PATH}`);
-  assert.equal(manifestRes.status, 200);
-  const manifest = (await manifestRes.json()) as ReturnType<typeof buildUiBundleManifest>;
+  // Concurrent manifest requests deduplicate cleanly and return identical serialized JSON.
+  const [r1, r2] = await Promise.all([
+    fetch(`${server.origin}${UI_BUNDLE_MANIFEST_PATH}`),
+    fetch(`${server.origin}${UI_BUNDLE_MANIFEST_PATH}`),
+  ]);
+  assert.equal(r1.status, 200);
+  assert.equal(r2.status, 200);
+  const [t1, t2] = await Promise.all([r1.text(), r2.text()]);
+  assert.equal(t1, t2);
+  const manifest = JSON.parse(t1) as Awaited<ReturnType<typeof buildUiBundleManifest>>;
   assert.ok(manifest);
   assert.equal(manifest.commitSha, 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2');
   assert.equal(manifest.builtAt, '2026-12-01T08:00:00.000Z');
@@ -93,7 +103,7 @@ test('UI bundle manifest hashes regular files, skips symlinks, and serves verifi
   const symlinkRes = await fetch(`${server.origin}${UI_BUNDLE_FILES_PREFIX}escape.txt`);
   assert.equal(symlinkRes.status, 403);
 
-  // Path traversal and malformed encodings are refused with 400 (use raw http.request to prevent client URL normalization).
+  // Path traversal and malformed encodings are refused with 400 (raw http.request avoids client URL normalization).
   const rawStatus = (path: string) =>
     new Promise<number>((resolveStatus, reject) => {
       const req = httpRequest(server.origin, { path, method: 'GET' }, (res) => {
@@ -111,27 +121,38 @@ test('UI bundle manifest hashes regular files, skips symlinks, and serves verifi
   const postRes = await fetch(`${server.origin}${UI_BUNDLE_MANIFEST_PATH}`, { method: 'POST' });
   assert.equal(postRes.status, 405);
 
-  // Unrelated routes are not claimed by serveUiBundleRoute.
+  // Unrelated routes are not claimed by isUiBundleRoute.
   const otherRes = await fetch(`${server.origin}/other`);
   assert.equal(otherRes.status, 404);
   assert.equal(await otherRes.text(), 'fallthrough');
 });
 
-test('UI bundle manifest returns 404 gracefully when no built UI exists', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'farmslot-ui-bundle-empty-'));
+test('UI bundle manifest returns 404 when absent and retryable 503 on filesystem races without crashing', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-ui-bundle-race-'));
+  const uiDist = join(dir, 'dist');
   const server = await startTestServer((req, res) => {
-    if (!serveUiBundleRoute(req, res, { uiDistDir: join(dir, 'missing'), repoRoot: dir })) {
-      res.writeHead(500);
-      res.end();
-    }
+    void serveUiBundleRoute(req, res, { uiDistDir: uiDist, repoRoot: dir });
   });
   t.after(async () => {
+    await chmod(join(uiDist, 'assets'), 0o755).catch(() => {});
     await server.close();
     await rm(dir, { recursive: true, force: true });
   });
 
-  const manifestRes = await fetch(`${server.origin}${UI_BUNDLE_MANIFEST_PATH}`);
-  assert.equal(manifestRes.status, 404);
-  const fileRes = await fetch(`${server.origin}${UI_BUNDLE_FILES_PREFIX}index.html`);
-  assert.equal(fileRes.status, 404);
+  // Missing bundle returns 404 gracefully.
+  assert.equal((await fetch(`${server.origin}${UI_BUNDLE_MANIFEST_PATH}`)).status, 404);
+  assert.equal((await fetch(`${server.origin}${UI_BUNDLE_FILES_PREFIX}index.html`)).status, 404);
+
+  // Simulate unreadable subdirectory during build/replace (EACCES/EPERM -> non-crashing 503 or 500, never crash).
+  await mkdir(join(uiDist, 'assets'), { recursive: true });
+  await writeFile(join(uiDist, 'index.html'), '<h1>ok</h1>');
+  await writeFile(join(uiDist, 'assets', 'chunk.js'), 'export default 1;');
+  await chmod(join(uiDist, 'assets'), 0o000);
+  const res = await fetch(`${server.origin}${UI_BUNDLE_MANIFEST_PATH}`);
+  assert.ok([500, 503].includes(res.status), `expected 500 or 503, got ${res.status}`);
+
+  // Recover cleanly once directory is readable again.
+  await chmod(join(uiDist, 'assets'), 0o755);
+  const recovered = await fetch(`${server.origin}${UI_BUNDLE_MANIFEST_PATH}`);
+  assert.equal(recovered.status, 200);
 });

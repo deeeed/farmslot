@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -34,14 +34,39 @@ async function writeInstalledBuildInfo(installDir, appName, info) {
   await writeFile(join(resourcesDir, 'build-info.json'), JSON.stringify(info));
 }
 
-test('deploy-desktop.sh --dry-run plans dev, prod, and both profiles cleanly', async (t) => {
+test('deploy-desktop.sh --dry-run plans dev, prod, both, and exact arch output paths cleanly', async (t) => {
   const { dir } = await createTempGitRepo(t);
-  const installDir = join(dir, 'Applications');
+  const installDir = await mkdtemp(join(tmpdir(), 'farmslot-deploy-apps-'));
+  t.after(() => rm(installDir, { recursive: true, force: true }));
 
-  const devOut = runDeploy(['--repo-root', dir, '--install-dir', installDir, '--dry-run']);
-  assert.match(devOut, /DRY-RUN: \[dev\] would package with build\/development\.cjs/);
-  assert.match(devOut, /Farmslot Dev\.app/);
+  const devOut = runDeploy([
+    '--repo-root',
+    dir,
+    '--install-dir',
+    installDir,
+    '--arch',
+    'arm64',
+    '--dry-run',
+  ]);
+  assert.match(
+    devOut,
+    /DRY-RUN: \[dev\] would package with build\/development\.cjs \(--arm64 --dir -> .*release-dev\/mac-arm64\/Farmslot Dev\.app\)/,
+  );
   assert.doesNotMatch(devOut, /\[prod\]/);
+
+  const x64Out = runDeploy([
+    '--repo-root',
+    dir,
+    '--install-dir',
+    installDir,
+    '--profile',
+    'prod',
+    '--arch',
+    'x64',
+    '--dry-run',
+  ]);
+  assert.match(x64Out, /--x64 --dir -> .*release\/mac\/Farmslot\.app/);
+  assert.doesNotMatch(x64Out, /mac-arm64/);
 
   const bothOut = runDeploy([
     '--repo-root',
@@ -145,9 +170,42 @@ test('deploy-desktop.sh --skip-if-unchanged skips only when clean HEAD matches i
   assert.match(dirtyRepo, /DRY-RUN: \[dev\]/);
 });
 
-test('deploy-desktop.sh rejects invalid profile names', () => {
+test('deploy-desktop.sh rejects invalid profile and arch names', () => {
   assert.throws(
     () => runDeploy(['--profile', 'bogus', '--dry-run']),
     (error) => error.status === 2 && /Invalid --profile/.test(error.stderr),
   );
+  assert.throws(
+    () => runDeploy(['--arch', 'sparc', '--dry-run']),
+    (error) => error.status === 2 && /Invalid --arch/.test(error.stderr),
+  );
+});
+
+test('deploy-desktop.sh atomic_install_app swaps existing bundles atomically and cleans up staging', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-deploy-swap-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const sourceApp = join(dir, 'built', 'Farmslot Dev.app');
+  const targetApp = join(dir, 'Applications', 'Farmslot Dev.app');
+  await mkdir(join(sourceApp, 'Contents'), { recursive: true });
+  await mkdir(join(targetApp, 'Contents'), { recursive: true });
+  await writeFile(join(sourceApp, 'Contents', 'version.txt'), 'v2');
+  await writeFile(join(targetApp, 'Contents', 'version.txt'), 'v1');
+
+  // Extract and run only the helper functions from deploy-desktop.sh to verify real atomic swap
+  const scriptSource = await readFile(scriptPath, 'utf8');
+  const fnStart = scriptSource.indexOf('macos_atomic_swap()');
+  const fnEnd = scriptSource.indexOf('PROFILES_TO_BUILD=()');
+  assert.ok(fnStart > 0 && fnEnd > fnStart);
+  const helpers = scriptSource.slice(fnStart, fnEnd);
+  execFileSync('bash', [
+    '-euo',
+    'pipefail',
+    '-c',
+    `${helpers}\natomic_install_app "$1" "$2"`,
+    '_',
+    sourceApp,
+    targetApp,
+  ]);
+
+  assert.equal(await readFile(join(targetApp, 'Contents', 'version.txt'), 'utf8'), 'v2');
 });

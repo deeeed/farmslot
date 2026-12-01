@@ -91,6 +91,7 @@ let openingDeepLink = false;
 let developmentRecovery = null;
 let uiSyncTimer = null;
 let uiSyncInFlight = null;
+let connectionGeneration = 0;
 let uiSyncState = {
   source: 'baked',
   activeHash: null,
@@ -282,14 +283,88 @@ async function openVerifiedReleaseUrl() {
   await shell.openExternal(safeUrl);
 }
 
+async function resetUiToBaked() {
+  connectionGeneration += 1;
+  uiSyncInFlight = null;
+  if (server) {
+    await server.setUiRoot(null);
+  }
+  uiSyncState = {
+    source: 'baked',
+    activeHash: null,
+    activeCommitSha: buildInfo.commitSha,
+    builtAt: buildInfo.builtAt,
+    pendingHash: null,
+    pendingUiRoot: null,
+    pendingCommitSha: null,
+    lastCheckedAt: null,
+    lastStatus: 'baked',
+    lastError: null,
+  };
+  updateTray();
+  updateApplicationMenu();
+}
+
+function reloadUiDocumentIgnoringCache(contents) {
+  return new Promise((resolveReload, rejectReload) => {
+    const cleanup = () => {
+      contents.removeListener('did-finish-load', onFinish);
+      contents.removeListener('did-fail-load', onFail);
+      contents.removeListener('destroyed', onDestroyed);
+    };
+    const onFinish = () => {
+      cleanup();
+      resolveReload();
+    };
+    const onFail = (_event, code, description, _url, isMainFrame) => {
+      if (!isMainFrame || code === -3) return;
+      cleanup();
+      rejectReload(new Error(`Could not reload updated UI (${description || code}).`));
+    };
+    const onDestroyed = () => {
+      cleanup();
+      rejectReload(new Error('Window closed before UI reload completed.'));
+    };
+    contents.on('did-finish-load', onFinish);
+    contents.on('did-fail-load', onFail);
+    contents.once('destroyed', onDestroyed);
+    contents.reloadIgnoringCache();
+  });
+}
+
 async function applyPendingUiUpdate() {
   if (!server || !uiSyncState.pendingUiRoot) return false;
-  await server.setUiRoot(uiSyncState.pendingUiRoot);
+  const targetUiRoot = uiSyncState.pendingUiRoot;
+  const targetHash = uiSyncState.pendingHash;
+  const targetCommitSha = uiSyncState.pendingCommitSha;
+  const previousUiRoot = server.getUiRoot();
+  const generation = connectionGeneration;
+
+  await server.setUiRoot(targetUiRoot);
+  try {
+    if (window && !window.isDestroyed() && connection && !developmentUrl()) {
+      const currentUrl = window.webContents.getURL();
+      if (isUiPage(currentUrl, server.origin, null)) {
+        // Force a full document reload so Chromium fetches the new index.html even
+        // when the URL and fragment hash are identical.
+        await reloadUiDocumentIgnoringCache(window.webContents);
+      } else {
+        await loadUi(preferences.route);
+      }
+    }
+  } catch (error) {
+    if (generation === connectionGeneration) {
+      await server.setUiRoot(previousUiRoot === server.bakedUiRoot ? null : previousUiRoot);
+    }
+    throw error;
+  }
+
+  if (generation !== connectionGeneration) return false;
   uiSyncState = {
     ...uiSyncState,
     source: 'synced',
-    activeHash: uiSyncState.pendingHash,
-    activeCommitSha: uiSyncState.pendingCommitSha ?? uiSyncState.activeCommitSha,
+    activeHash: targetHash,
+    activeCommitSha: targetCommitSha ?? uiSyncState.activeCommitSha,
     pendingHash: null,
     pendingUiRoot: null,
     pendingCommitSha: null,
@@ -298,30 +373,28 @@ async function applyPendingUiUpdate() {
   };
   updateTray();
   updateApplicationMenu();
-  if (window && !window.isDestroyed() && connection && !developmentUrl()) {
-    const currentUrl = window.webContents.getURL();
-    if (isUiPage(currentUrl, server.origin, null)) {
-      await loadUi(new URL(currentUrl).hash || preferences.route);
-    } else {
-      await loadUi(preferences.route);
-    }
-  }
   return true;
 }
 
 async function checkUiUpdate({ applyImmediately = false, notify = true } = {}) {
-  if (!server || !connection) {
+  if (!server || !connection || connection.pending) {
     return publicUiSyncState();
   }
   if (uiSyncInFlight) return uiSyncInFlight;
-  uiSyncInFlight = syncUiBundle({
-    connection,
+  const generation = connectionGeneration;
+  const targetConnection = connection;
+  const request = syncUiBundle({
+    connection: targetConnection,
     userDataDir: app.getPath('userData'),
     bakedBuildInfo: buildInfo,
     currentActiveHash: uiSyncState.pendingHash ?? uiSyncState.activeHash,
+    pinnedHash: uiSyncState.activeHash,
     currentActiveDir: server.getUiRoot(),
   })
     .then(async (result) => {
+      if (generation !== connectionGeneration || connection?.url !== targetConnection.url) {
+        return publicUiSyncState();
+      }
       const checkedAt = new Date().toISOString();
       if (result.status === 'updated') {
         if (applyImmediately || !window || window.isDestroyed()) {
@@ -376,9 +449,12 @@ async function checkUiUpdate({ applyImmediately = false, notify = true } = {}) {
       return publicUiSyncState();
     })
     .finally(() => {
-      uiSyncInFlight = null;
+      if (uiSyncInFlight === request) {
+        uiSyncInFlight = null;
+      }
     });
-  return uiSyncInFlight;
+  uiSyncInFlight = request;
+  return request;
 }
 
 async function checkAllUpdatesManual() {
@@ -469,7 +545,7 @@ function updateTray() {
       },
       {
         label: 'Check for UI update',
-        enabled: Boolean(connection) && !developmentUrl(),
+        enabled: Boolean(connection && !connection.pending) && !developmentUrl(),
         click: () =>
           checkUiUpdate({ notify: true }).catch((error) =>
             reportError('Could not check for UI update', error),
@@ -797,27 +873,6 @@ if (!app.requestSingleInstanceLock()) {
       await clientSession.clearCache();
       const bakedUiDir = join(root, 'ui-dist');
       server = await startUiServer(bakedUiDir, join(root, 'settings'), app.getPath('userData'));
-      const initialUi = await resolveCachedUiRoot({
-        userDataDir: app.getPath('userData'),
-        bakedUiDir,
-        bakedBuildInfo: buildInfo,
-      });
-      if (initialUi.source === 'synced' && initialUi.active) {
-        try {
-          await server.setUiRoot(initialUi.uiRoot);
-          uiSyncState = {
-            ...uiSyncState,
-            source: 'synced',
-            activeHash: initialUi.active.hash,
-            activeCommitSha: initialUi.active.commitSha ?? buildInfo.commitSha,
-            builtAt: initialUi.active.builtAt ?? buildInfo.builtAt,
-            lastStatus: 'cached',
-          };
-        } catch {
-          // Corrupt cached directory falls back automatically to baked ui-dist/.
-          await server.setUiRoot(null);
-        }
-      }
       preferencesStore = createPreferencesStore(app.getPath('userData'), profile.development);
       try {
         preferences = preferencesStore.load();
@@ -836,8 +891,6 @@ if (!app.requestSingleInstanceLock()) {
           updateApplicationMenu();
         },
       });
-      app.dock?.setIcon(join(root, 'build', profile.icon));
-      createTray();
       store = createConnectionStore(app.getPath('userData'), safeStorage);
       try {
         connection = await store.load();
@@ -845,6 +898,30 @@ if (!app.requestSingleInstanceLock()) {
         // A damaged or inaccessible credential record is recoverable through Connection Settings.
         reportError('Could not read saved connection', error);
       }
+      const initialUi = await resolveCachedUiRoot({
+        userDataDir: app.getPath('userData'),
+        bakedUiDir,
+        bakedBuildInfo: buildInfo,
+        connection,
+      });
+      if (initialUi.source === 'synced' && initialUi.active) {
+        try {
+          await server.setUiRoot(initialUi.uiRoot);
+          uiSyncState = {
+            ...uiSyncState,
+            source: 'synced',
+            activeHash: initialUi.active.hash,
+            activeCommitSha: initialUi.active.commitSha ?? buildInfo.commitSha,
+            builtAt: initialUi.active.builtAt ?? buildInfo.builtAt,
+            lastStatus: 'cached',
+          };
+        } catch {
+          // Corrupt cached directory falls back automatically to baked ui-dist/.
+          await server.setUiRoot(null);
+        }
+      }
+      app.dock?.setIcon(join(root, 'build', profile.icon));
+      createTray();
       ipcMain.handle('desktop:load-connection', (event) => {
         assertTrustedSender(event, window, server.origin, developmentUrl());
         return connection;
@@ -854,9 +931,18 @@ if (!app.requestSingleInstanceLock()) {
         const candidate = validateConnection(value);
         if (candidate.pending && connection?.personSession)
           throw new Error('Sign out this device before switching accounts.');
+        const previousUrl = connection?.url ?? null;
         connection = candidate.pending ? candidate : await store.save(candidate);
-        updateTray();
-        if (!developmentUrl()) {
+        if (
+          candidate.pending ||
+          candidate.personSession === null ||
+          previousUrl !== connection.url
+        ) {
+          await resetUiToBaked();
+        } else {
+          updateTray();
+        }
+        if (!connection.pending && !developmentUrl()) {
           void checkUiUpdate({ notify: true });
         }
       });
@@ -968,18 +1054,18 @@ if (!app.requestSingleInstanceLock()) {
         if (window && isAppPage(window.webContents.getURL(), server.origin, developmentUrl())) {
           window.webContents.send('desktop:resume');
         }
-        if (connection && !developmentUrl()) {
+        if (connection && !connection.pending && !developmentUrl()) {
           void checkUiUpdate({ notify: true });
         }
       });
       await createWindow();
       desktopReady = true;
       await flushDeepLink();
-      if (connection && !developmentUrl()) {
+      if (connection && !connection.pending && !developmentUrl()) {
         void checkUiUpdate({ notify: true });
       }
       uiSyncTimer = setInterval(() => {
-        if (connection && !developmentUrl() && !quitting) {
+        if (connection && !connection.pending && !developmentUrl() && !quitting) {
           void checkUiUpdate({ notify: true });
         }
       }, DEFAULT_SYNC_INTERVAL_MS);

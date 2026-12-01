@@ -8,15 +8,8 @@
 // Desktop clients also sync the built bundle over /api/ui-bundle/manifest and
 // /api/ui-bundle/files/<path> while preserving their local 127.0.0.1/cc/ origin.
 import { createHash } from 'node:crypto';
-import {
-  createReadStream,
-  existsSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-} from 'node:fs';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join, normalize, relative, resolve, sep } from 'node:path';
 
@@ -29,6 +22,8 @@ const INDEX_HTML = join(UI_DIST, 'index.html');
 
 export const UI_BUNDLE_MANIFEST_PATH = '/api/ui-bundle/manifest';
 export const UI_BUNDLE_FILES_PREFIX = '/api/ui-bundle/files/';
+
+const RETRYABLE_FS_CODES = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'EBUSY', 'EAGAIN', 'EPERM']);
 
 export interface UiBundleFileEntry {
   path: string;
@@ -46,47 +41,67 @@ export interface UiBundleManifest {
 interface CachedManifest {
   signature: string;
   manifest: UiBundleManifest;
+  serialized: Buffer;
 }
 
 const manifestCache = new Map<string, CachedManifest>();
+const manifestInFlight = new Map<string, Promise<CachedManifest | null>>();
 
-function readGitCommitSha(repoRoot: string): string | null {
+function errorCode(error: unknown): string | undefined {
+  if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
+    return error.code;
+  }
+  return undefined;
+}
+
+function isRetryableFsError(error: unknown): boolean {
+  const code = errorCode(error);
+  return code !== undefined && RETRYABLE_FS_CODES.has(code);
+}
+
+async function readGitCommitSha(repoRoot: string): Promise<string | null> {
   try {
     let gitDir = join(repoRoot, '.git');
-    if (!existsSync(gitDir)) return null;
-    const stat = statSync(gitDir);
-    if (stat.isFile()) {
-      const pointer = readFileSync(gitDir, 'utf8').trim();
+    const gitStat = await stat(gitDir);
+    if (gitStat.isFile()) {
+      const pointer = (await readFile(gitDir, 'utf8')).trim();
       const match = /^gitdir:\s*(.+)$/i.exec(pointer);
       if (!match) return null;
       gitDir = resolve(repoRoot, match[1].trim());
     }
-    const head = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim();
+    const head = (await readFile(join(gitDir, 'HEAD'), 'utf8')).trim();
     if (/^[0-9a-f]{40,64}$/i.test(head)) return head.toLowerCase();
     const refMatch = /^ref:\s*(.+)$/i.exec(head);
     if (!refMatch) return null;
     const refName = refMatch[1].trim();
-    const looseRef = join(gitDir, refName);
-    if (existsSync(looseRef)) {
-      const sha = readFileSync(looseRef, 'utf8').trim();
+    try {
+      const sha = (await readFile(join(gitDir, refName), 'utf8')).trim();
       if (/^[0-9a-f]{40,64}$/i.test(sha)) return sha.toLowerCase();
+    } catch {
+      // Fall through to commondir / packed-refs.
     }
-    const commonDirFile = join(gitDir, 'commondir');
-    const commonGitDir = existsSync(commonDirFile)
-      ? resolve(gitDir, readFileSync(commonDirFile, 'utf8').trim())
-      : gitDir;
-    const commonLooseRef = join(commonGitDir, refName);
-    if (existsSync(commonLooseRef)) {
-      const sha = readFileSync(commonLooseRef, 'utf8').trim();
+    let commonGitDir = gitDir;
+    try {
+      const commonDirPointer = (await readFile(join(gitDir, 'commondir'), 'utf8')).trim();
+      if (commonDirPointer) commonGitDir = resolve(gitDir, commonDirPointer);
+    } catch {
+      // Standard repository without separate commondir.
+    }
+    try {
+      const sha = (await readFile(join(commonGitDir, refName), 'utf8')).trim();
       if (/^[0-9a-f]{40,64}$/i.test(sha)) return sha.toLowerCase();
+    } catch {
+      // Fall through to packed-refs.
     }
-    const packedRefs = join(commonGitDir, 'packed-refs');
-    if (existsSync(packedRefs)) {
-      for (const line of readFileSync(packedRefs, 'utf8').split('\n')) {
+    try {
+      const packed = await readFile(join(commonGitDir, 'packed-refs'), 'utf8');
+      for (const line of packed.split('\n')) {
         if (!line || line.startsWith('#') || line.startsWith('^')) continue;
         const [sha, name] = line.trim().split(/\s+/);
         if (name === refName && /^[0-9a-f]{40,64}$/i.test(sha)) return sha.toLowerCase();
       }
+    } catch {
+      // No packed-refs file.
     }
     return null;
   } catch {
@@ -95,14 +110,12 @@ function readGitCommitSha(repoRoot: string): string | null {
   }
 }
 
-function readBundleBuildInfo(uiDistDir: string): {
-  commitSha: string | null;
-  builtAt: string | null;
-} {
+async function readBundleBuildInfo(
+  uiDistDir: string,
+): Promise<{ commitSha: string | null; builtAt: string | null }> {
   const buildInfoPath = join(uiDistDir, 'build-info.json');
-  if (!existsSync(buildInfoPath)) return { commitSha: null, builtAt: null };
   try {
-    const raw = JSON.parse(readFileSync(buildInfoPath, 'utf8')) as Record<string, unknown>;
+    const raw = JSON.parse(await readFile(buildInfoPath, 'utf8')) as Record<string, unknown>;
     const commitSha =
       typeof raw.commitSha === 'string' && /^[0-9a-f]{7,64}$/i.test(raw.commitSha)
         ? raw.commitSha.toLowerCase()
@@ -113,29 +126,30 @@ function readBundleBuildInfo(uiDistDir: string): {
         : null;
     return { commitSha, builtAt };
   } catch {
-    // Corrupt build-info.json falls back to filesystem metadata.
+    // Missing or corrupt build-info.json falls back to filesystem metadata.
     return { commitSha: null, builtAt: null };
   }
 }
 
-function collectBundleFiles(realRoot: string): UiBundleFileEntry[] {
+async function collectBundleFiles(realRoot: string): Promise<UiBundleFileEntry[]> {
   const files: UiBundleFileEntry[] = [];
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  const walk = async (dir: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
       const fullPath = join(dir, entry.name);
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
-        walk(fullPath);
+        await walk(fullPath);
         continue;
       }
       if (!entry.isFile()) continue;
-      const content = readFileSync(fullPath);
+      const content = await readFile(fullPath);
       const sha256 = createHash('sha256').update(content).digest('hex');
       const relPath = relative(realRoot, fullPath).split(sep).join('/');
       files.push({ path: relPath, sha256, size: content.byteLength });
     }
   };
-  walk(realRoot);
+  await walk(realRoot);
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return files;
 }
@@ -149,16 +163,13 @@ export function computeUiBundleHash(files: UiBundleFileEntry[]): string {
   return hash.digest('hex');
 }
 
-function bundleSignature(uiDistDir: string): string | null {
+async function bundleSignature(uiDistDir: string): Promise<string | null> {
   const indexPath = join(uiDistDir, 'index.html');
-  if (!existsSync(indexPath)) return null;
   try {
-    const indexStat = statSync(indexPath);
+    const indexStat = await stat(indexPath);
     if (!indexStat.isFile()) return null;
-    const assetsDir = join(uiDistDir, 'assets');
-    const assetsStat = existsSync(assetsDir) ? statSync(assetsDir) : null;
-    const buildInfoPath = join(uiDistDir, 'build-info.json');
-    const buildInfoStat = existsSync(buildInfoPath) ? statSync(buildInfoPath) : null;
+    const assetsStat = await stat(join(uiDistDir, 'assets')).catch(() => null);
+    const buildInfoStat = await stat(join(uiDistDir, 'build-info.json')).catch(() => null);
     return [
       indexStat.mtimeMs,
       indexStat.size,
@@ -166,43 +177,76 @@ function bundleSignature(uiDistDir: string): string | null {
       buildInfoStat?.mtimeMs ?? 0,
     ].join(':');
   } catch {
-    // Bundle disappeared mid-stat.
+    // Missing dist or index.html means no bundle is currently available.
     return null;
   }
 }
 
-export function buildUiBundleManifest(
-  uiDistDir: string = UI_DIST,
-  repoRoot: string = farmslotRoot(),
-): UiBundleManifest | null {
-  const signature = bundleSignature(uiDistDir);
+async function loadCachedManifest(
+  uiDistDir: string,
+  repoRoot: string,
+): Promise<CachedManifest | null> {
+  const signature = await bundleSignature(uiDistDir);
   if (!signature) return null;
 
   const cached = manifestCache.get(uiDistDir);
-  if (cached && cached.signature === signature) return cached.manifest;
+  if (cached && cached.signature === signature) return cached;
 
-  const realRoot = realpathSync(uiDistDir);
-  const indexStat = statSync(join(realRoot, 'index.html'));
-  const files = collectBundleFiles(realRoot);
-  if (!files.some((file) => file.path === 'index.html')) return null;
+  const existingRefresh = manifestInFlight.get(uiDistDir);
+  if (existingRefresh) return existingRefresh;
 
-  const buildInfo = readBundleBuildInfo(realRoot);
-  const manifest: UiBundleManifest = {
-    hash: computeUiBundleHash(files),
-    commitSha: buildInfo.commitSha ?? readGitCommitSha(repoRoot),
-    builtAt: buildInfo.builtAt ?? indexStat.mtime.toISOString(),
-    files,
-  };
-  manifestCache.set(uiDistDir, { signature, manifest });
-  return manifest;
+  const refresh = (async (): Promise<CachedManifest | null> => {
+    const realRoot = await realpath(uiDistDir);
+    const indexStat = await stat(join(realRoot, 'index.html'));
+    const files = await collectBundleFiles(realRoot);
+    if (!files.some((file) => file.path === 'index.html')) return null;
+
+    const buildInfo = await readBundleBuildInfo(realRoot);
+    const manifest: UiBundleManifest = {
+      hash: computeUiBundleHash(files),
+      commitSha: buildInfo.commitSha ?? (await readGitCommitSha(repoRoot)),
+      builtAt: buildInfo.builtAt ?? indexStat.mtime.toISOString(),
+      files,
+    };
+    const serialized = Buffer.from(JSON.stringify(manifest));
+    const entry: CachedManifest = { signature, manifest, serialized };
+    manifestCache.set(uiDistDir, entry);
+    return entry;
+  })().finally(() => {
+    manifestInFlight.delete(uiDistDir);
+  });
+
+  manifestInFlight.set(uiDistDir, refresh);
+  return refresh;
 }
 
-function sendJson(res: ServerResponse, status: number, payload: unknown, headOnly = false): void {
+export async function buildUiBundleManifest(
+  uiDistDir: string = UI_DIST,
+  repoRoot: string = farmslotRoot(),
+): Promise<UiBundleManifest | null> {
+  const cached = await loadCachedManifest(uiDistDir, repoRoot);
+  return cached?.manifest ?? null;
+}
+
+export function isUiBundleRoute(url: string | undefined): boolean {
+  const urlPath = (url ?? '').split('?')[0];
+  return urlPath === UI_BUNDLE_MANIFEST_PATH || urlPath.startsWith(UI_BUNDLE_FILES_PREFIX);
+}
+
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  payload: unknown,
+  headOnly = false,
+  extraHeaders: Record<string, string> = {},
+): void {
+  if (res.headersSent || res.writableEnded) return;
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'Content-Type': 'application/json',
     'Cache-Control': 'no-cache',
     'X-Content-Type-Options': 'nosniff',
+    ...extraHeaders,
   });
   res.end(headOnly ? undefined : body);
 }
@@ -213,13 +257,13 @@ function sendJson(res: ServerResponse, status: number, payload: unknown, headOnl
  * - GET /api/ui-bundle/files/<relative-path>
  * Returns true if the request path matched a bundle route.
  */
-export function serveUiBundleRoute(
+export async function serveUiBundleRoute(
   req: IncomingMessage,
   res: ServerResponse,
   options?: { uiDistDir?: string; repoRoot?: string },
-): boolean {
+): Promise<boolean> {
   const urlPath = (req.url ?? '').split('?')[0];
-  if (urlPath !== UI_BUNDLE_MANIFEST_PATH && !urlPath.startsWith(UI_BUNDLE_FILES_PREFIX)) {
+  if (!isUiBundleRoute(urlPath)) {
     return false;
   }
 
@@ -233,93 +277,119 @@ export function serveUiBundleRoute(
   const repoRoot = options?.repoRoot ?? farmslotRoot();
   const headOnly = method === 'HEAD';
 
-  if (urlPath === UI_BUNDLE_MANIFEST_PATH) {
-    const manifest = buildUiBundleManifest(uiDistDir, repoRoot);
-    if (!manifest) {
+  try {
+    if (urlPath === UI_BUNDLE_MANIFEST_PATH) {
+      const cached = await loadCachedManifest(uiDistDir, repoRoot);
+      if (!cached) {
+        sendJson(res, 404, { error: 'UI bundle not available' }, headOnly);
+        return true;
+      }
+      if (!res.headersSent && !res.writableEnded) {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Content-Length': String(cached.serialized.byteLength),
+          'Cache-Control': 'no-cache',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(headOnly ? undefined : cached.serialized);
+      }
+      return true;
+    }
+
+    let relPath: string;
+    try {
+      relPath = decodeURIComponent(urlPath.slice(UI_BUNDLE_FILES_PREFIX.length));
+    } catch {
+      sendJson(res, 400, { error: 'Invalid path encoding' }, headOnly);
+      return true;
+    }
+
+    if (
+      !relPath ||
+      relPath.startsWith('/') ||
+      relPath.includes('\\') ||
+      relPath.includes('\0') ||
+      relPath.split('/').some((part) => !part || part === '.' || part === '..')
+    ) {
+      sendJson(res, 400, { error: 'Invalid bundle file path' }, headOnly);
+      return true;
+    }
+
+    let realRoot: string;
+    try {
+      await stat(join(uiDistDir, 'index.html'));
+      realRoot = await realpath(uiDistDir);
+    } catch {
       sendJson(res, 404, { error: 'UI bundle not available' }, headOnly);
       return true;
     }
-    sendJson(res, 200, manifest, headOnly);
-    return true;
-  }
 
-  let relPath: string;
-  try {
-    relPath = decodeURIComponent(urlPath.slice(UI_BUNDLE_FILES_PREFIX.length));
-  } catch {
-    sendJson(res, 400, { error: 'Invalid path encoding' }, headOnly);
-    return true;
-  }
+    const candidate = resolve(realRoot, relPath);
+    if (!candidate.startsWith(realRoot + sep)) {
+      sendJson(res, 403, { error: 'Forbidden path' }, headOnly);
+      return true;
+    }
 
-  if (
-    !relPath ||
-    relPath.startsWith('/') ||
-    relPath.includes('\\') ||
-    relPath.includes('\0') ||
-    relPath.split('/').some((part) => !part || part === '.' || part === '..')
-  ) {
-    sendJson(res, 400, { error: 'Invalid bundle file path' }, headOnly);
-    return true;
-  }
+    let linkStat;
+    try {
+      linkStat = await lstat(candidate);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') {
+        sendJson(res, 404, { error: 'Bundle file not found' }, headOnly);
+        return true;
+      }
+      throw error;
+    }
+    if (linkStat.isSymbolicLink()) {
+      sendJson(res, 403, { error: 'Symlinks are not served from UI bundle' }, headOnly);
+      return true;
+    }
 
-  if (!existsSync(join(uiDistDir, 'index.html'))) {
-    sendJson(res, 404, { error: 'UI bundle not available' }, headOnly);
-    return true;
-  }
+    const realTarget = await realpath(candidate);
+    if (!realTarget.startsWith(realRoot + sep)) {
+      sendJson(res, 403, { error: 'Forbidden path' }, headOnly);
+      return true;
+    }
+    const targetStat = await stat(realTarget);
+    if (!targetStat.isFile()) {
+      sendJson(res, 404, { error: 'Bundle file not found' }, headOnly);
+      return true;
+    }
 
-  const realRoot = realpathSync(uiDistDir);
-  const candidate = resolve(realRoot, relPath);
-  if (!candidate.startsWith(realRoot + sep)) {
-    sendJson(res, 403, { error: 'Forbidden path' }, headOnly);
+    res.writeHead(200, {
+      'Content-Type': mimeForPath(realTarget),
+      'Content-Length': String(targetStat.size),
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (headOnly) {
+      res.end();
+      return true;
+    }
+    await new Promise<void>((resolveStream) => {
+      const stream = createReadStream(realTarget);
+      stream.on('error', (err) => {
+        console.error(`[static-ui] bundle file read error ${realTarget}: ${err.message}`);
+        if (!res.writableEnded) res.end();
+        resolveStream();
+      });
+      res.on('close', resolveStream);
+      res.on('finish', resolveStream);
+      stream.pipe(res);
+    });
+    return true;
+  } catch (error) {
+    if (isRetryableFsError(error)) {
+      manifestCache.delete(uiDistDir);
+      sendJson(res, 503, { error: 'UI bundle is rebuilding; retry shortly' }, headOnly, {
+        'Retry-After': '2',
+      });
+      return true;
+    }
+    console.error(`[static-ui] bundle request failed: ${(error as Error).message}`);
+    sendJson(res, 500, { error: 'Could not read UI bundle' }, headOnly);
     return true;
   }
-
-  let linkStat;
-  try {
-    linkStat = lstatSync(candidate);
-  } catch {
-    sendJson(res, 404, { error: 'Bundle file not found' }, headOnly);
-    return true;
-  }
-  if (linkStat.isSymbolicLink()) {
-    sendJson(res, 403, { error: 'Symlinks are not served from UI bundle' }, headOnly);
-    return true;
-  }
-
-  let realTarget: string;
-  try {
-    realTarget = realpathSync(candidate);
-  } catch {
-    sendJson(res, 404, { error: 'Bundle file not found' }, headOnly);
-    return true;
-  }
-  if (!realTarget.startsWith(realRoot + sep)) {
-    sendJson(res, 403, { error: 'Forbidden path' }, headOnly);
-    return true;
-  }
-  const targetStat = statSync(realTarget);
-  if (!targetStat.isFile()) {
-    sendJson(res, 404, { error: 'Bundle file not found' }, headOnly);
-    return true;
-  }
-
-  res.writeHead(200, {
-    'Content-Type': mimeForPath(realTarget),
-    'Content-Length': String(targetStat.size),
-    'Cache-Control': 'no-cache',
-    'X-Content-Type-Options': 'nosniff',
-  });
-  if (headOnly) {
-    res.end();
-    return true;
-  }
-  const stream = createReadStream(realTarget);
-  stream.on('error', (err) => {
-    console.error(`[static-ui] bundle file read error ${realTarget}: ${err.message}`);
-    res.end();
-  });
-  stream.pipe(res);
-  return true;
 }
 
 /**

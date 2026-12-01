@@ -17,6 +17,7 @@ export const UI_BUNDLE_FILES_PREFIX = '/api/ui-bundle/files/';
 export const MAX_BUNDLE_FILES = 2500;
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
+export const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 export const MAX_CACHED_VERSIONS = 2;
 export const DEFAULT_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 
@@ -149,47 +150,63 @@ function encodeBundlePath(relPath) {
     .join('/');
 }
 
-async function readResponseWithLimit(response, maxBytes) {
+async function readResponseWithLimit(response, maxBytes, signal) {
+  if (signal?.aborted) {
+    throw new Error('Request timed out or aborted.');
+  }
   if (!response.body) {
     const buffer = Buffer.from(await response.arrayBuffer());
+    if (signal?.aborted) {
+      throw new Error('Request timed out or aborted.');
+    }
     if (buffer.byteLength > maxBytes) {
-      throw new Error(`Downloaded file exceeded size limit (${maxBytes} bytes).`);
+      throw new Error(`Downloaded response exceeded size limit (${maxBytes} bytes).`);
     }
     return buffer;
   }
   const reader = response.body.getReader();
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
   const chunks = [];
   let total = 0;
   try {
     while (true) {
+      if (signal?.aborted) {
+        await reader.cancel();
+        throw new Error('Request timed out or aborted.');
+      }
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel();
-        throw new Error(`Downloaded file exceeded size limit (${maxBytes} bytes).`);
+        throw new Error(`Downloaded response exceeded size limit (${maxBytes} bytes).`);
       }
       chunks.push(Buffer.from(value));
     }
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     reader.releaseLock();
   }
   return Buffer.concat(chunks, total);
 }
 
-async function fetchWithTimeout(fetchImpl, url, timeoutMs) {
+async function withRequestTimeout(timeoutMs, parentSignal, operation) {
   const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) controller.abort();
+    else parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   timer.unref?.();
   try {
-    return await fetchImpl(url, {
-      method: 'GET',
-      redirect: 'manual',
-      signal: controller.signal,
-      headers: { Accept: 'application/json, */*' },
-    });
+    return await operation(controller.signal);
   } finally {
     clearTimeout(timer);
+    parentSignal?.removeEventListener('abort', onParentAbort);
   }
 }
 
@@ -208,6 +225,33 @@ async function isValidCachedVersionDir(cacheRootReal, versionDir) {
     // Missing or unreadable cache entry triggers baked UI fallback.
     return false;
   }
+}
+
+async function verifyCachedBundleFiles(cacheRootReal, versionDir, manifest) {
+  if (!(await isValidCachedVersionDir(cacheRootReal, versionDir))) return false;
+  let realVersionDir;
+  try {
+    realVersionDir = await realpath(versionDir);
+  } catch {
+    return false;
+  }
+  for (const fileEntry of manifest.files) {
+    try {
+      const candidate = resolve(realVersionDir, fileEntry.path);
+      if (!candidate.startsWith(`${realVersionDir}${sep}`)) return false;
+      const link = await lstat(candidate);
+      if (link.isSymbolicLink() || !link.isFile()) return false;
+      const realFile = await realpath(candidate);
+      if (!realFile.startsWith(`${realVersionDir}${sep}`)) return false;
+      const bytes = await readFile(realFile);
+      if (bytes.byteLength !== fileEntry.size) return false;
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      if (sha256 !== fileEntry.sha256) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 async function assertNoSymlinksInRelativePath(rootReal, relPath) {
@@ -236,7 +280,33 @@ function isBakedNewer(bakedBuildInfo, candidateTimestamp) {
   return bakedMs >= candidateMs;
 }
 
-export async function resolveCachedUiRoot({ userDataDir, bakedUiDir, bakedBuildInfo }) {
+export async function resolveCachedUiRoot({
+  userDataDir,
+  bakedUiDir,
+  bakedBuildInfo,
+  connection = null,
+  allowInsecureHttp = false,
+}) {
+  if (!connection || connection.pending) {
+    return {
+      uiRoot: bakedUiDir,
+      source: 'baked',
+      active: null,
+      reason: 'no-verified-connection',
+    };
+  }
+  let expectedOrigin;
+  try {
+    expectedOrigin = gatewayHttpOrigin(connection, { allowInsecureHttp });
+  } catch {
+    return {
+      uiRoot: bakedUiDir,
+      source: 'baked',
+      active: null,
+      reason: 'untrusted-connection',
+    };
+  }
+
   const cacheDir = join(userDataDir, 'ui-cache');
   const activeFile = join(cacheDir, 'active.json');
   try {
@@ -248,6 +318,9 @@ export async function resolveCachedUiRoot({ userDataDir, bakedUiDir, bakedBuildI
       !SHA256_RE.test(raw.hash)
     ) {
       return { uiRoot: bakedUiDir, source: 'baked', active: null, reason: 'invalid-active' };
+    }
+    if (raw.gatewayOrigin !== expectedOrigin) {
+      return { uiRoot: bakedUiDir, source: 'baked', active: null, reason: 'gateway-mismatch' };
     }
     const cacheRootReal = await realpath(cacheDir);
     const versionDir = join(cacheRootReal, raw.hash);
@@ -266,7 +339,7 @@ export async function resolveCachedUiRoot({ userDataDir, bakedUiDir, bakedBuildI
         commitSha: typeof raw.commitSha === 'string' ? raw.commitSha : null,
         builtAt: typeof raw.builtAt === 'string' ? raw.builtAt : null,
         syncedAt: typeof raw.syncedAt === 'string' ? raw.syncedAt : null,
-        gatewayOrigin: typeof raw.gatewayOrigin === 'string' ? raw.gatewayOrigin : null,
+        gatewayOrigin: raw.gatewayOrigin,
       },
       reason: 'cached',
     };
@@ -276,7 +349,10 @@ export async function resolveCachedUiRoot({ userDataDir, bakedUiDir, bakedBuildI
   }
 }
 
-async function pruneOldCacheVersions(cacheDir, keepHash, maxVersions = MAX_CACHED_VERSIONS) {
+async function pruneOldCacheVersions(cacheDir, keepHashes, maxVersions = MAX_CACHED_VERSIONS) {
+  const pinned = new Set(
+    [...keepHashes].filter((hash) => typeof hash === 'string' && SHA256_RE.test(hash)),
+  );
   const entries = await readdir(cacheDir, { withFileTypes: true });
   const versionDirs = [];
   for (const entry of entries) {
@@ -285,8 +361,8 @@ async function pruneOldCacheVersions(cacheDir, keepHash, maxVersions = MAX_CACHE
       continue;
     }
     if (!entry.isDirectory() || !SHA256_RE.test(entry.name)) continue;
+    if (pinned.has(entry.name)) continue;
     const fullPath = join(cacheDir, entry.name);
-    if (entry.name === keepHash) continue;
     try {
       const info = await stat(fullPath);
       versionDirs.push({ name: entry.name, fullPath, mtimeMs: info.mtimeMs });
@@ -295,7 +371,7 @@ async function pruneOldCacheVersions(cacheDir, keepHash, maxVersions = MAX_CACHE
     }
   }
   versionDirs.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const keepOthers = Math.max(0, maxVersions - 1);
+  const keepOthers = Math.max(0, maxVersions - pinned.size);
   for (const stale of versionDirs.slice(keepOthers)) {
     await rm(stale.fullPath, { recursive: true, force: true });
   }
@@ -332,15 +408,24 @@ export async function syncUiBundle({
   userDataDir,
   bakedBuildInfo = null,
   currentActiveHash = null,
+  pinnedHash = null,
   currentActiveDir = null,
   fetchImpl = globalThis.fetch,
   timeoutMs = 15_000,
   maxFiles = MAX_BUNDLE_FILES,
   maxFileBytes = MAX_FILE_BYTES,
   maxBundleBytes = MAX_BUNDLE_BYTES,
+  maxManifestBytes = MAX_MANIFEST_BYTES,
   maxCachedVersions = MAX_CACHED_VERSIONS,
   allowInsecureHttp = false,
 }) {
+  if (!connection || connection.pending) {
+    return {
+      status: 'skipped-unverified',
+      error: 'Verify gateway connection before syncing UI.',
+    };
+  }
+
   let origin;
   try {
     origin = gatewayHttpOrigin(connection, { allowInsecureHttp });
@@ -351,13 +436,28 @@ export async function syncUiBundle({
     };
   }
 
-  let manifestResponse;
+  let manifestStatus;
+  let manifestBody;
   try {
-    manifestResponse = await fetchWithTimeout(
-      fetchImpl,
-      `${origin}${UI_BUNDLE_MANIFEST_PATH}`,
-      timeoutMs,
-    );
+    const result = await withRequestTimeout(timeoutMs, null, async (signal) => {
+      const response = await fetchImpl(`${origin}${UI_BUNDLE_MANIFEST_PATH}`, {
+        method: 'GET',
+        redirect: 'manual',
+        signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (
+        response.status === 404 ||
+        (response.status >= 300 && response.status < 400) ||
+        !response.ok
+      ) {
+        return { status: response.status, body: null };
+      }
+      const body = await readResponseWithLimit(response, maxManifestBytes, signal);
+      return { status: response.status, body };
+    });
+    manifestStatus = result.status;
+    manifestBody = result.body;
   } catch (error) {
     return {
       status: 'offline',
@@ -365,22 +465,22 @@ export async function syncUiBundle({
     };
   }
 
-  if (manifestResponse.status === 404) {
+  if (manifestStatus === 404) {
     return { status: 'unsupported' };
   }
-  if (manifestResponse.status >= 300 && manifestResponse.status < 400) {
+  if (manifestStatus >= 300 && manifestStatus < 400) {
     return { status: 'error', error: 'Refused redirect while fetching UI bundle manifest.' };
   }
-  if (!manifestResponse.ok) {
+  if (!manifestBody) {
     return {
       status: 'error',
-      error: `Gateway returned HTTP ${manifestResponse.status} for UI manifest.`,
+      error: `Gateway returned HTTP ${manifestStatus} for UI manifest.`,
     };
   }
 
   let manifest;
   try {
-    const rawManifest = await manifestResponse.json();
+    const rawManifest = JSON.parse(manifestBody.toString('utf8'));
     manifest = validateUiManifest(rawManifest, { maxFiles, maxFileBytes, maxBundleBytes });
   } catch (error) {
     return {
@@ -393,64 +493,84 @@ export async function syncUiBundle({
     return { status: 'baked-newer', hash: manifest.hash, manifest };
   }
 
-  const cacheDir = join(userDataDir, 'ui-cache');
-  await mkdir(cacheDir, { recursive: true, mode: 0o700 });
-  const cacheRootReal = await realpath(cacheDir);
-  const targetDir = join(cacheRootReal, manifest.hash);
-
-  if (
-    manifest.hash === currentActiveHash &&
-    (await isValidCachedVersionDir(cacheRootReal, targetDir))
-  ) {
-    return { status: 'up-to-date', hash: manifest.hash, uiRoot: targetDir, manifest };
-  }
-
-  const previousDir =
-    currentActiveDir && currentActiveDir.startsWith(`${cacheRootReal}${sep}`)
-      ? currentActiveDir
-      : null;
-
-  const stagingDir = join(
-    cacheRootReal,
-    `.staging-${manifest.hash.slice(0, 12)}-${randomBytes(6).toString('hex')}`,
-  );
-  await mkdir(stagingDir, { recursive: true, mode: 0o700 });
-  const stagingRootReal = await realpath(stagingDir);
-
+  let stagingDir = null;
   try {
+    const cacheDir = join(userDataDir, 'ui-cache');
+    await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+    const cacheRootReal = await realpath(cacheDir);
+    const targetDir = join(cacheRootReal, manifest.hash);
+
+    if (
+      manifest.hash === currentActiveHash &&
+      (await verifyCachedBundleFiles(cacheRootReal, targetDir, manifest))
+    ) {
+      return { status: 'up-to-date', hash: manifest.hash, uiRoot: targetDir, manifest };
+    }
+
+    const previousDir =
+      currentActiveDir && currentActiveDir.startsWith(`${cacheRootReal}${sep}`)
+        ? currentActiveDir
+        : null;
+
+    stagingDir = join(
+      cacheRootReal,
+      `.staging-${manifest.hash.slice(0, 12)}-${randomBytes(6).toString('hex')}`,
+    );
+    await mkdir(stagingDir, { recursive: true, mode: 0o700 });
+    const stagingRootReal = await realpath(stagingDir);
+
+    const downloadAbort = new AbortController();
+    let firstError = null;
     let remainingBudget = maxBundleBytes;
     const pending = [...manifest.files];
+
     const worker = async () => {
-      while (pending.length > 0) {
+      while (pending.length > 0 && !downloadAbort.signal.aborted) {
         const fileEntry = pending.shift();
         if (!fileEntry) return;
-        let bytes = await tryReuseVerifiedFile(previousDir, fileEntry);
-        if (!bytes) {
-          const fileUrl = `${origin}${UI_BUNDLE_FILES_PREFIX}${encodeBundlePath(fileEntry.path)}`;
-          const res = await fetchWithTimeout(fetchImpl, fileUrl, timeoutMs);
-          if (res.status >= 300 && res.status < 400) {
-            throw new Error(`Refused redirect while downloading ${fileEntry.path}.`);
+        try {
+          let bytes = await tryReuseVerifiedFile(previousDir, fileEntry);
+          if (!bytes) {
+            const fileUrl = `${origin}${UI_BUNDLE_FILES_PREFIX}${encodeBundlePath(fileEntry.path)}`;
+            const perFileLimit = Math.min(fileEntry.size, maxFileBytes, remainingBudget);
+            bytes = await withRequestTimeout(timeoutMs, downloadAbort.signal, async (signal) => {
+              const res = await fetchImpl(fileUrl, {
+                method: 'GET',
+                redirect: 'manual',
+                signal,
+                headers: { Accept: '*/*' },
+              });
+              if (res.status >= 300 && res.status < 400) {
+                throw new Error(`Refused redirect while downloading ${fileEntry.path}.`);
+              }
+              if (!res.ok) {
+                throw new Error(`Failed to download ${fileEntry.path} (HTTP ${res.status}).`);
+              }
+              return readResponseWithLimit(res, perFileLimit, signal);
+            });
+            if (bytes.byteLength !== fileEntry.size) {
+              throw new Error(
+                `Size mismatch for ${fileEntry.path}: expected ${fileEntry.size}, got ${bytes.byteLength}.`,
+              );
+            }
+            const actualSha = createHash('sha256').update(bytes).digest('hex');
+            if (actualSha !== fileEntry.sha256) {
+              throw new Error(`SHA-256 mismatch for ${fileEntry.path}.`);
+            }
           }
-          if (!res.ok) {
-            throw new Error(`Failed to download ${fileEntry.path} (HTTP ${res.status}).`);
+          remainingBudget -= bytes.byteLength;
+          if (remainingBudget < 0) {
+            throw new Error(`UI bundle exceeded total size limit (${maxBundleBytes} bytes).`);
           }
-          const perFileLimit = Math.min(fileEntry.size, maxFileBytes, remainingBudget);
-          bytes = await readResponseWithLimit(res, perFileLimit);
-          if (bytes.byteLength !== fileEntry.size) {
-            throw new Error(
-              `Size mismatch for ${fileEntry.path}: expected ${fileEntry.size}, got ${bytes.byteLength}.`,
-            );
+          if (downloadAbort.signal.aborted) return;
+          await writeVerifiedBundleFile(stagingRootReal, fileEntry, bytes);
+        } catch (error) {
+          if (!firstError) {
+            firstError = error;
+            downloadAbort.abort();
           }
-          const actualSha = createHash('sha256').update(bytes).digest('hex');
-          if (actualSha !== fileEntry.sha256) {
-            throw new Error(`SHA-256 mismatch for ${fileEntry.path}.`);
-          }
+          return;
         }
-        remainingBudget -= bytes.byteLength;
-        if (remainingBudget < 0) {
-          throw new Error(`UI bundle exceeded total size limit (${maxBundleBytes} bytes).`);
-        }
-        await writeVerifiedBundleFile(stagingRootReal, fileEntry, bytes);
       }
     };
 
@@ -458,14 +578,16 @@ export async function syncUiBundle({
       { length: Math.min(DOWNLOAD_CONCURRENCY, manifest.files.length) },
       () => worker(),
     );
-    await Promise.all(workers);
+    // Wait for every worker to settle before cleaning up stagingDir so no worker recreates files.
+    await Promise.allSettled(workers);
+    if (firstError) throw firstError;
 
-    if (!(await isValidCachedVersionDir(cacheRootReal, stagingRootReal))) {
+    if (!(await verifyCachedBundleFiles(cacheRootReal, stagingRootReal, manifest))) {
       throw new Error('Staged UI bundle failed integrity verification.');
     }
 
-    // Atomically promote staging dir into content-addressed targetDir.
-    if (await isValidCachedVersionDir(cacheRootReal, targetDir)) {
+    // Only reuse an existing targetDir if every file in it matches the manifest; otherwise replace it.
+    if (await verifyCachedBundleFiles(cacheRootReal, targetDir, manifest)) {
       await rm(stagingRootReal, { recursive: true, force: true });
     } else {
       await rm(targetDir, { recursive: true, force: true });
@@ -485,7 +607,9 @@ export async function syncUiBundle({
     await writeFile(activeTmp, `${JSON.stringify(activeRecord, null, 2)}\n`, { mode: 0o600 });
     await rename(activeTmp, activePath);
 
-    await pruneOldCacheVersions(cacheRootReal, manifest.hash, maxCachedVersions);
+    const keepHashes = [manifest.hash];
+    if (pinnedHash) keepHashes.push(pinnedHash);
+    await pruneOldCacheVersions(cacheRootReal, keepHashes, maxCachedVersions);
 
     return {
       status: 'updated',
@@ -500,6 +624,8 @@ export async function syncUiBundle({
       error: error instanceof Error ? error.message : String(error),
     };
   } finally {
-    await rm(stagingDir, { recursive: true, force: true });
+    if (stagingDir) {
+      await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+    }
   }
 }

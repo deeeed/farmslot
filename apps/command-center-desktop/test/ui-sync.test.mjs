@@ -71,7 +71,6 @@ test('validateUiManifest rejects path traversal, hash mismatch, missing index.ht
   const valid = makeManifest({ 'index.html': '<h1>ok</h1>', 'assets/app.js': 'export default 1;' });
   assert.equal(validateUiManifest(valid).hash, valid.hash);
 
-  // Path traversal & unsafe paths
   for (const badPath of [
     '../escape.js',
     'assets/../../etc/passwd',
@@ -84,22 +83,17 @@ test('validateUiManifest rejects path traversal, hash mismatch, missing index.ht
     assert.throws(() => validateUiManifest(bad), /Path traversal|Unsafe bundle|Invalid/, badPath);
   }
 
-  // Missing index.html
   assert.throws(
     () => validateUiManifest(makeManifest({ 'assets/app.js': 'x' })),
     /missing index\.html/,
   );
-
-  // Tampered bundle hash
   assert.throws(() => validateUiManifest({ ...valid, hash: '0'.repeat(64) }), /does not match/);
-
-  // Oversized file and bundle limits
   assert.throws(() => validateUiManifest(valid, { maxFileBytes: 4 }), /oversized/);
   assert.throws(() => validateUiManifest(valid, { maxBundleBytes: 10 }), /maximum total size/);
   assert.throws(() => validateUiManifest(valid, { maxFiles: 1 }), /maximum file count/);
 });
 
-test('syncUiBundle verifies SHA-256, promotes atomically, prunes old cache versions, and serves via server.mjs', async (t) => {
+test('syncUiBundle verifies SHA-256, promotes atomically, preserves pinned active bundle across deferred updates, and serves via server.mjs', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'farmslot-ui-sync-'));
   const userDataDir = join(dir, 'userData');
   const bakedUiDir = join(dir, 'baked-ui');
@@ -151,6 +145,14 @@ test('syncUiBundle verifies SHA-256, promotes atomically, prunes old cache versi
     dirty: false,
   };
 
+  // Pending (unverified) connection is skipped
+  const pendingResult = await syncUiBundle({
+    connection: { url: gateway.wsUrl, pending: true },
+    userDataDir,
+    bakedBuildInfo,
+  });
+  assert.equal(pendingResult.status, 'skipped-unverified');
+
   // Initial sync pulls v2
   const first = await syncUiBundle({
     connection: { url: gateway.wsUrl },
@@ -177,17 +179,34 @@ test('syncUiBundle verifies SHA-256, promotes atomically, prunes old cache versi
   assert.equal(ccAssetRes.status, 200);
   assert.equal(await ccAssetRes.text(), 'export const version = 2;');
 
-  // Re-syncing same hash is a fast no-op
+  // Re-syncing same hash is a fast no-op when all files are intact
   const noop = await syncUiBundle({
     connection: { url: gateway.wsUrl },
     userDataDir,
     bakedBuildInfo,
     currentActiveHash: first.hash,
+    pinnedHash: first.hash,
     currentActiveDir: first.uiRoot,
   });
   assert.equal(noop.status, 'up-to-date');
 
-  // Sync v3 and v4 -> cache retains at most 2 versions
+  // Deleting an asset inside cached v2 causes syncUiBundle to detect corruption and re-download instead of reusing
+  await rm(join(first.uiRoot, 'assets', 'v2.js'));
+  const repaired = await syncUiBundle({
+    connection: { url: gateway.wsUrl },
+    userDataDir,
+    bakedBuildInfo,
+    currentActiveHash: first.hash,
+    pinnedHash: first.hash,
+    currentActiveDir: first.uiRoot,
+  });
+  assert.equal(repaired.status, 'updated');
+  assert.equal(
+    await readFile(join(first.uiRoot, 'assets', 'v2.js'), 'utf8'),
+    'export const version = 2;',
+  );
+
+  // Sync deferred updates v3 and v4 while v2 is STILL pinned (served before reload) -> v2 MUST NOT be pruned!
   const v3Files = {
     'index.html': '<h1>Synced v3</h1>',
     'assets/v3.js': 'export const version = 3;',
@@ -202,6 +221,7 @@ test('syncUiBundle verifies SHA-256, promotes atomically, prunes old cache versi
     userDataDir,
     bakedBuildInfo,
     currentActiveHash: first.hash,
+    pinnedHash: first.hash,
     currentActiveDir: first.uiRoot,
   });
   assert.equal(second.status, 'updated');
@@ -220,7 +240,8 @@ test('syncUiBundle verifies SHA-256, promotes atomically, prunes old cache versi
     userDataDir,
     bakedBuildInfo,
     currentActiveHash: second.hash,
-    currentActiveDir: second.uiRoot,
+    pinnedHash: first.hash,
+    currentActiveDir: first.uiRoot,
   });
   assert.equal(third.status, 'updated');
 
@@ -228,7 +249,11 @@ test('syncUiBundle verifies SHA-256, promotes atomically, prunes old cache versi
     /^[0-9a-f]{64}$/.test(name),
   );
   assert.equal(cacheEntries.length, 2);
-  assert.ok(cacheEntries.includes(third.hash));
+  assert.ok(
+    cacheEntries.includes(first.hash),
+    'pinned active bundle must be retained until reload',
+  );
+  assert.ok(cacheEntries.includes(third.hash), 'latest synced bundle must be retained');
 
   // If the active cached directory is deleted at runtime, server.mjs automatically falls back to baked ui-dist/
   await uiServer.setUiRoot(third.uiRoot);
@@ -238,15 +263,24 @@ test('syncUiBundle verifies SHA-256, promotes atomically, prunes old cache versi
   assert.match(await fallbackRes.text(), /Baked v1/);
 });
 
-test('syncUiBundle rejects SHA-256 mismatch and redirects without corrupting active cache', async (t) => {
+test('syncUiBundle rejects SHA-256 mismatch, redirects, stalled bodies, oversized manifests, and unwritable cache dirs without throwing', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'farmslot-ui-tamper-'));
   const userDataDir = join(dir, 'userData');
-  const files = { 'index.html': '<h1>legit</h1>', 'assets/app.js': 'console.log("ok");' };
+  const files = {
+    'index.html': '<h1>legit</h1>',
+    'assets/a.js': 'console.log("ok");',
+    'assets/b.js': 'console.log("b2");',
+  };
   const manifest = makeManifest(files);
 
   let mode = 'tamper';
   const gateway = await startMockGateway((req, res) => {
     if (req.url === UI_BUNDLE_MANIFEST_PATH) {
+      if (mode === 'stall-manifest') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.write('{"partial":');
+        return; // intentionally keep open to test body-read timeout
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(manifest));
       return;
@@ -256,13 +290,28 @@ test('syncUiBundle rejects SHA-256 mismatch and redirects without corrupting act
       res.end();
       return;
     }
+    if (mode === 'worker-race') {
+      if (req.url === `${UI_BUNDLE_FILES_PREFIX}assets/a.js`) {
+        res.writeHead(500);
+        res.end('boom');
+        return;
+      }
+      // Slow sibling worker must be aborted and settled before staging dir cleanup
+      setTimeout(() => {
+        if (!res.writableEnded) {
+          res.writeHead(200);
+          res.end('<h1>legit</h1>');
+        }
+      }, 250).unref();
+      return;
+    }
     if (req.url === `${UI_BUNDLE_FILES_PREFIX}index.html`) {
       res.writeHead(200);
       res.end('<h1>legit</h1>');
       return;
     }
     res.writeHead(200);
-    res.end('console.log("NO");'); // Same length, different SHA-256!
+    res.end('console.log("NO");');
   });
   t.after(async () => {
     await gateway.close();
@@ -278,9 +327,44 @@ test('syncUiBundle rejects SHA-256 mismatch and redirects without corrupting act
   assert.equal(redirected.status, 'error');
   assert.match(redirected.error, /Refused redirect/);
 
-  // No active.json or staging dirs left behind
+  mode = 'stall-manifest';
+  const stalled = await syncUiBundle({
+    connection: { url: gateway.wsUrl },
+    userDataDir,
+    timeoutMs: 120,
+  });
+  assert.equal(stalled.status, 'offline');
+
+  // Oversized manifest rejected
+  mode = 'tamper';
+  const oversizedManifest = await syncUiBundle({
+    connection: { url: gateway.wsUrl },
+    userDataDir,
+    maxManifestBytes: 32,
+  });
+  assert.equal(oversizedManifest.status, 'offline');
+  assert.match(oversizedManifest.error, /exceeded size limit/);
+
+  // Worker cancellation leaves zero stray staging dirs
+  mode = 'worker-race';
+  const workerFailure = await syncUiBundle({
+    connection: { url: gateway.wsUrl },
+    userDataDir,
+    timeoutMs: 1000,
+  });
+  assert.equal(workerFailure.status, 'error');
   const cacheEntries = await readdir(join(userDataDir, 'ui-cache'));
   assert.deepEqual(cacheEntries, []);
+
+  // Unwritable/blocked cache dir returns { status: 'error' } instead of rejecting
+  const blockedUserData = join(dir, 'file-not-dir');
+  await writeFile(blockedUserData, 'not-a-directory');
+  mode = 'tamper';
+  const writeFailure = await syncUiBundle({
+    connection: { url: gateway.wsUrl },
+    userDataDir: blockedUserData,
+  });
+  assert.equal(writeFailure.status, 'error');
 });
 
 test('syncUiBundle degrades gracefully on 404 (older gateway) and offline errors', async (t) => {
@@ -308,7 +392,7 @@ test('syncUiBundle degrades gracefully on 404 (older gateway) and offline errors
   assert.equal(offline.status, 'offline');
 });
 
-test('resolveCachedUiRoot falls back to baked ui-dist when baked is newer, cache missing, or symlinked', async (t) => {
+test('resolveCachedUiRoot binds cache to verified gateway origin and falls back when mismatched, pending, newer baked, or symlinked', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'farmslot-ui-resolve-'));
   const userDataDir = join(dir, 'userData');
   const bakedUiDir = join(dir, 'baked');
@@ -326,15 +410,48 @@ test('resolveCachedUiRoot falls back to baked ui-dist when baked is newer, cache
       commitSha: 'b'.repeat(40),
       builtAt: '2026-12-01T12:00:00.000Z',
       syncedAt: '2026-12-01T12:05:00.000Z',
+      gatewayOrigin: 'https://gateway-a.example',
     }),
   );
   t.after(() => rm(dir, { recursive: true, force: true }));
 
-  // Cache newer than baked -> uses cache
+  const gatewayA = { url: 'wss://gateway-a.example/ws' };
+  const gatewayB = { url: 'wss://gateway-b.example/ws' };
+
+  // Missing or pending connection -> must NOT serve cached bundle
+  assert.equal(
+    (await resolveCachedUiRoot({ userDataDir, bakedUiDir, bakedBuildInfo: null, connection: null }))
+      .reason,
+    'no-verified-connection',
+  );
+  assert.equal(
+    (
+      await resolveCachedUiRoot({
+        userDataDir,
+        bakedUiDir,
+        bakedBuildInfo: null,
+        connection: { ...gatewayA, pending: true },
+      })
+    ).reason,
+    'no-verified-connection',
+  );
+
+  // Different gateway origin -> must NOT serve gateway-a's cached bundle
+  const mismatch = await resolveCachedUiRoot({
+    userDataDir,
+    bakedUiDir,
+    bakedBuildInfo: { builtAt: '2026-12-01T10:00:00.000Z' },
+    connection: gatewayB,
+  });
+  assert.equal(mismatch.source, 'baked');
+  assert.equal(mismatch.reason, 'gateway-mismatch');
+
+  // Matching verified gateway and cache newer than baked -> uses cache
   const useCached = await resolveCachedUiRoot({
     userDataDir,
     bakedUiDir,
     bakedBuildInfo: { builtAt: '2026-12-01T10:00:00.000Z' },
+    connection: gatewayA,
   });
   assert.equal(useCached.source, 'synced');
   assert.equal(useCached.active?.hash, hash);
@@ -344,6 +461,7 @@ test('resolveCachedUiRoot falls back to baked ui-dist when baked is newer, cache
     userDataDir,
     bakedUiDir,
     bakedBuildInfo: { builtAt: '2026-12-01T15:00:00.000Z' },
+    connection: gatewayA,
   });
   assert.equal(bakedNewer.source, 'baked');
   assert.equal(bakedNewer.reason, 'baked-newer');
@@ -355,6 +473,7 @@ test('resolveCachedUiRoot falls back to baked ui-dist when baked is newer, cache
     userDataDir,
     bakedUiDir,
     bakedBuildInfo: { builtAt: '2026-12-01T10:00:00.000Z' },
+    connection: gatewayA,
   });
   assert.equal(symlinked.source, 'baked');
   assert.equal(symlinked.reason, 'missing-cache');
@@ -365,6 +484,7 @@ test('resolveCachedUiRoot falls back to baked ui-dist when baked is newer, cache
     userDataDir,
     bakedUiDir,
     bakedBuildInfo: null,
+    connection: gatewayA,
   });
   assert.equal(corrupt.source, 'baked');
   assert.equal(await readFile(join(corrupt.uiRoot, 'index.html'), 'utf8'), '<h1>baked</h1>');

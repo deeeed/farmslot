@@ -1,8 +1,10 @@
 export const DEFAULT_RELEASE_FEED_URL =
-  'https://api.github.com/repos/deeeed/farmslot/releases/latest';
+  'https://api.github.com/repos/deeeed/farmslot/releases?per_page=10';
 export const DEFAULT_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+export const MAX_RELEASE_FEED_BYTES = 2 * 1024 * 1024;
 
 const SEMVER_RE = /^(?:[a-z-]+-)?v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const DESKTOP_MAC_ASSET_RE = /^Farmslot-(?!Dev-).*(?:arm64|x64|universal)?\.(?:dmg|zip)$/i;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
 export function parseSemver(value) {
@@ -69,6 +71,13 @@ export function isNewerVersion(candidateVersion, currentVersion) {
   return compareSemver(candidate, current) > 0;
 }
 
+export function hasDesktopMacAsset(release) {
+  if (!release || typeof release !== 'object' || !Array.isArray(release.assets)) return false;
+  return release.assets.some(
+    (asset) => asset && typeof asset.name === 'string' && DESKTOP_MAC_ASSET_RE.test(asset.name),
+  );
+}
+
 export function validateReleaseUrl(value, options = {}) {
   const { allowedHosts = ['github.com'], allowedPathPrefix = '/deeeed/farmslot/releases/' } =
     options;
@@ -112,11 +121,58 @@ export function isUpdateCheckDisabled(env = process.env) {
   );
 }
 
+async function readFeedJsonWithLimit(response, maxBytes, signal) {
+  if (signal?.aborted) {
+    throw new Error('Release feed request timed out.');
+  }
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader();
+    const onAbort = () => {
+      void reader.cancel().catch(() => {});
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        if (signal?.aborted) {
+          await reader.cancel();
+          throw new Error('Release feed request timed out.');
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel();
+          throw new Error(`Release feed response exceeded size limit (${maxBytes} bytes).`);
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+      reader.releaseLock();
+    }
+    return JSON.parse(Buffer.concat(chunks, total).toString('utf8'));
+  }
+  if (typeof response.text === 'function') {
+    const text = await response.text();
+    if (signal?.aborted) throw new Error('Release feed request timed out.');
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new Error(`Release feed response exceeded size limit (${maxBytes} bytes).`);
+    }
+    return JSON.parse(text);
+  }
+  const payload = await response.json();
+  if (signal?.aborted) throw new Error('Release feed request timed out.');
+  return payload;
+}
+
 export async function checkForAppUpdate({
   currentVersion,
   feedUrl = process.env.FARMSLOT_DESKTOP_RELEASE_FEED_URL || DEFAULT_RELEASE_FEED_URL,
   fetchImpl = globalThis.fetch,
   timeoutMs = 10_000,
+  maxFeedBytes = MAX_RELEASE_FEED_BYTES,
   disabled = false,
   allowedReleaseHosts = ['github.com'],
   allowedReleasePathPrefix = '/deeeed/farmslot/releases/',
@@ -145,9 +201,9 @@ export async function checkForAppUpdate({
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   timer.unref?.();
 
-  let response;
+  let payload;
   try {
-    response = await fetchImpl(validatedFeed, {
+    const response = await fetchImpl(validatedFeed, {
       method: 'GET',
       redirect: 'follow',
       signal: controller.signal,
@@ -156,6 +212,21 @@ export async function checkForAppUpdate({
         'User-Agent': `Farmslot-Desktop/${parsedCurrent.normalized}`,
       },
     });
+    if (response.status === 404) {
+      return {
+        status: 'up-to-date',
+        currentVersion: parsedCurrent.normalized,
+        latestVersion: parsedCurrent.normalized,
+      };
+    }
+    if (!response.ok) {
+      return {
+        status: 'error',
+        currentVersion: parsedCurrent.normalized,
+        error: `Release feed returned HTTP ${response.status}.`,
+      };
+    }
+    payload = await readFeedJsonWithLimit(response, maxFeedBytes, controller.signal);
   } catch (error) {
     return {
       status: 'error',
@@ -166,40 +237,37 @@ export async function checkForAppUpdate({
     clearTimeout(timer);
   }
 
-  if (response.status === 404) {
-    return {
-      status: 'up-to-date',
-      currentVersion: parsedCurrent.normalized,
-      latestVersion: parsedCurrent.normalized,
-    };
-  }
-  if (!response.ok) {
-    return {
-      status: 'error',
-      currentVersion: parsedCurrent.normalized,
-      error: `Release feed returned HTTP ${response.status}.`,
-    };
-  }
+  const candidates = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object'
+      ? [payload]
+      : null;
 
-  let payload;
-  try {
-    payload = await response.json();
-  } catch (error) {
-    return {
-      status: 'error',
-      currentVersion: parsedCurrent.normalized,
-      error: error instanceof Error ? error.message : 'Invalid release JSON.',
-    };
-  }
-
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+  if (!candidates) {
     return {
       status: 'error',
       currentVersion: parsedCurrent.normalized,
       error: 'Release feed returned an unexpected payload.',
     };
   }
-  if (payload.draft === true || payload.prerelease === true) {
+
+  let bestRelease = null;
+  let bestSemver = null;
+
+  for (const item of candidates) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    if (item.draft === true || item.prerelease === true) continue;
+    if (!hasDesktopMacAsset(item)) continue;
+    const tag = typeof item.tag_name === 'string' ? item.tag_name : '';
+    const parsed = parseSemver(tag);
+    if (!parsed) continue;
+    if (!bestSemver || compareSemver(parsed, bestSemver) > 0) {
+      bestRelease = item;
+      bestSemver = parsed;
+    }
+  }
+
+  if (!bestRelease || !bestSemver) {
     return {
       status: 'up-to-date',
       currentVersion: parsedCurrent.normalized,
@@ -207,27 +275,17 @@ export async function checkForAppUpdate({
     };
   }
 
-  const tag = typeof payload.tag_name === 'string' ? payload.tag_name : '';
-  const parsedLatest = parseSemver(tag);
-  if (!parsedLatest) {
-    return {
-      status: 'error',
-      currentVersion: parsedCurrent.normalized,
-      error: 'Latest release does not carry a valid semver tag.',
-    };
-  }
-
-  if (!isNewerVersion(parsedLatest.normalized, parsedCurrent.normalized)) {
+  if (!isNewerVersion(bestSemver.normalized, parsedCurrent.normalized)) {
     return {
       status: 'up-to-date',
       currentVersion: parsedCurrent.normalized,
-      latestVersion: parsedLatest.normalized,
+      latestVersion: bestSemver.normalized,
     };
   }
 
   let releaseUrl;
   try {
-    releaseUrl = validateReleaseUrl(payload.html_url, {
+    releaseUrl = validateReleaseUrl(bestRelease.html_url, {
       allowedHosts: allowedReleaseHosts,
       allowedPathPrefix: allowedReleasePathPrefix,
     });
@@ -242,15 +300,16 @@ export async function checkForAppUpdate({
   return {
     status: 'update-available',
     currentVersion: parsedCurrent.normalized,
-    latestVersion: parsedLatest.normalized,
+    latestVersion: bestSemver.normalized,
     releaseUrl,
     releaseName:
-      typeof payload.name === 'string' && payload.name.trim()
-        ? payload.name.trim()
-        : `v${parsedLatest.normalized}`,
+      typeof bestRelease.name === 'string' && bestRelease.name.trim()
+        ? bestRelease.name.trim()
+        : `v${bestSemver.normalized}`,
     publishedAt:
-      typeof payload.published_at === 'string' && Number.isFinite(Date.parse(payload.published_at))
-        ? new Date(payload.published_at).toISOString()
+      typeof bestRelease.published_at === 'string' &&
+      Number.isFinite(Date.parse(bestRelease.published_at))
+        ? new Date(bestRelease.published_at).toISOString()
         : null,
   };
 }
