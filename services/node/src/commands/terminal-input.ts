@@ -37,23 +37,146 @@ export function tmuxKeepsPaneOptions(version: string): boolean {
   return match ? Number(match[1]) >= 3 : /tmux master/.test(version);
 }
 
-/** A raw terminal batch must not reinterpret names such as Up or command separators. */
+const BRACKETED_PASTE_START = '\x1b[200~';
+const BRACKETED_PASTE_END = '\x1b[201~';
+const UNSAFE_PASTE_CONTROL_RE = new RegExp('[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]', 'g');
+const UNSUPPORTED_PASTE_FLAG_RE = /unknown (?:flag|option)|illegal option|usage:/i;
+const MISSING_BUFFER_RE = /can't find buffer|unknown buffer|no buffer/i;
+const LEGACY_PASTE_FLAG_REPROBE_MS = 60_000;
+
+/**
+ * Remembers per tmux runner whether `paste-buffer -S` (added alongside vis(3) control-char
+ * sanitization in tmux 3.7) is supported. A `false` result expires after a short TTL so an
+ * in-place tmux upgrade on a long-lived node daemon automatically re-enables `-S`.
+ */
+const pasteFlagSupport = new WeakMap<RunTmux, { supported: boolean; checkedAt: number }>();
+
+function errorTextWithStderr(error: unknown): string {
+  const parts: string[] = [];
+  if (error instanceof Error) parts.push(error.message);
+  if (error && typeof error === 'object' && 'stderr' in error) {
+    const stderr = (error as { stderr?: unknown }).stderr;
+    if (typeof stderr === 'string') parts.push(stderr);
+    else if (Buffer.isBuffer(stderr)) parts.push(stderr.toString('utf8'));
+  }
+  return parts.join('\n');
+}
+
+function isUnsupportedPasteFlagError(error: unknown): boolean {
+  return UNSUPPORTED_PASTE_FLAG_RE.test(errorTextWithStderr(error));
+}
+
+function isMissingBufferError(error: unknown): boolean {
+  return MISSING_BUFFER_RE.test(errorTextWithStderr(error));
+}
+
+function sanitizeBracketedPasteBody(body: string): string {
+  return body.replace(UNSAFE_PASTE_CONTROL_RE, '');
+}
+
+const COALESCED_PASTE_BOUNDARY = `${BRACKETED_PASTE_END}${BRACKETED_PASTE_START}`;
+
+function trailingBracketedPasteEndPrefixLength(text: string): number {
+  const maxPrefix = Math.min(text.length, BRACKETED_PASTE_END.length - 1);
+  for (let len = maxPrefix; len > 0; len--) {
+    if (text.endsWith(BRACKETED_PASTE_END.slice(0, len))) return len;
+  }
+  return 0;
+}
+
+function findBracketedPasteEnd(text: string, bodyStart: number): number {
+  // Split only at an exact adjacent `\x1b[201~\x1b[200~` coalesced-paste boundary (0 bytes
+  // between pastes, so clipboard text like `a\x1b[201~cmd\x03\x1b[200~b` can never smuggle raw
+  // control bytes outside bracketed paste). Otherwise consume through the final `\x1b[201~`.
+  const boundary = text.indexOf(COALESCED_PASTE_BOUNDARY, bodyStart);
+  if (boundary !== -1) return boundary;
+  const lastEnd = text.lastIndexOf(BRACKETED_PASTE_END);
+  return lastEnd >= bodyStart ? lastEnd : -1;
+}
+
+/**
+ * Prepares a raw terminal input batch for a single atomic pane write:
+ * - Non-paste keystrokes (including `\r`, `\x03`, `\x15`, `\x7f`, `\x1b[A`, etc.) pass untouched.
+ * - Inside every `\x1b[200~...\x1b[201~` bracketed clipboard paste (and any unclosed trailing
+ *   `\x1b[200~...` fragment, preserving any split trailing prefix of `\x1b[201~`), C0/DEL/ESC
+ *   bytes other than `\t`, `\r`, `\n` are stripped so clipboard text can never act as live
+ *   control keys or escape sequences even under `-S`, while keeping the outer bracketed-paste
+ *   framing and multiple coalesced pastes intact in one write.
+ */
+function prepareLiteralTerminalPayload(text: string): string {
+  if (!text.includes(BRACKETED_PASTE_START)) return text;
+  let result = '';
+  let cursor = 0;
+  while (cursor < text.length) {
+    const start = text.indexOf(BRACKETED_PASTE_START, cursor);
+    if (start === -1) {
+      result += text.slice(cursor);
+      break;
+    }
+    if (start > cursor) {
+      result += text.slice(cursor, start);
+    }
+    const bodyStart = start + BRACKETED_PASTE_START.length;
+    const end = findBracketedPasteEnd(text, bodyStart);
+    if (end === -1) {
+      const remainder = text.slice(bodyStart);
+      const prefixLen = trailingBracketedPasteEndPrefixLength(remainder);
+      const body = prefixLen > 0 ? remainder.slice(0, -prefixLen) : remainder;
+      const tailPrefix = prefixLen > 0 ? remainder.slice(-prefixLen) : '';
+      result += BRACKETED_PASTE_START + sanitizeBracketedPasteBody(body) + tailPrefix;
+      break;
+    }
+    result +=
+      BRACKETED_PASTE_START +
+      sanitizeBracketedPasteBody(text.slice(bodyStart, end)) +
+      BRACKETED_PASTE_END;
+    cursor = end + BRACKETED_PASTE_END.length;
+  }
+  return result;
+}
+
+/**
+ * Delivers one raw terminal input batch as a single atomic pane write via `load-buffer` +
+ * `paste-buffer -d -r -S` (falling back to `-d -r` on tmux < 3.7 where `-S` does not exist and
+ * raw bytes pass unchanged):
+ * - Confined strictly to `-t target-pane` even when `synchronize-panes` is enabled.
+ * - Never reinterprets key names (`Up`, `Enter`), command separators (`;`), or flags.
+ * - Preserves control keys (`\x15`, `\x7f`, `\x03`, `\x1b[A`) verbatim while sanitizing control
+ *   characters inside bracketed clipboard pastes (`\x1b[200~...\x1b[201~`) in-memory first.
+ */
 export async function writeLiteralTerminalInput(
   run: RunTmux,
   pane: string,
   text: string,
+  now: () => number = Date.now,
 ): Promise<void> {
   if (!text) return;
+  const payload = prepareLiteralTerminalPayload(text);
+  if (!payload) return;
   const buffer = `farmslot-input-${randomUUID()}`;
-  await run(['load-buffer', '-b', buffer, '-'], text);
   try {
-    // -r preserves LF bytes; no -p means no synthetic bracketed-paste wrapper.
+    await run(['load-buffer', '-b', buffer, '-'], payload);
+    const cached = pasteFlagSupport.get(run);
+    const shouldTryUnsanitized =
+      !cached || cached.supported || now() - cached.checkedAt >= LEGACY_PASTE_FLAG_REPROBE_MS;
+    if (shouldTryUnsanitized) {
+      try {
+        await run(['paste-buffer', '-d', '-r', '-S', '-b', buffer, '-t', pane]);
+        pasteFlagSupport.set(run, { supported: true, checkedAt: now() });
+        return;
+      } catch (error) {
+        if (!isUnsupportedPasteFlagError(error)) throw error;
+        pasteFlagSupport.set(run, { supported: false, checkedAt: now() });
+      }
+    }
     await run(['paste-buffer', '-d', '-r', '-b', buffer, '-t', pane]);
   } catch (error) {
     try {
       await run(['delete-buffer', '-b', buffer]);
     } catch (cleanup) {
-      throw new AggregateError([error, cleanup], 'Terminal paste and buffer cleanup failed');
+      if (!isMissingBufferError(cleanup)) {
+        throw new AggregateError([error, cleanup], 'Terminal paste and buffer cleanup failed');
+      }
     }
     throw error;
   }
@@ -95,7 +218,7 @@ export function createTerminalInputWriter(run: RunTmux, now: () => number = Date
       await run(['show-options', '-pqv', '-t', pane, option]),
     );
     if (recorded !== null && recorded >= seq.n) return false;
-    if (literal) await writeLiteralTerminalInput(run, pane, text);
+    if (literal) await writeLiteralTerminalInput(run, pane, text, now);
     else await run(['send-keys', '-t', pane, text, ...(enter ? ['Enter'] : [])]);
     remember(pane, seq);
     try {

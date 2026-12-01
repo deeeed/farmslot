@@ -35,6 +35,7 @@ let beforeResolve = async (_slotId: string) => {};
 let pilotInput = false;
 let retiredRole = false;
 let pilotWrites = 0;
+const pilotSent: string[] = [];
 const policy = await import('../fleet/node-link-policy.js');
 mock.module('../fleet/node-link-policy.js', {
   namedExports: { ...policy, usesNodeLink: () => pilotInput },
@@ -44,8 +45,9 @@ mock.module('../runtime/worker-terminal-stream.js', {
   namedExports: {
     ...workerWriter,
     workerNodeTypesInputOnce: () => true,
-    sendWorkerTerminalInput: async () => {
+    sendWorkerTerminalInput: async (_worker: unknown, data: string) => {
       pilotWrites++;
+      pilotSent.push(data);
     },
   },
 });
@@ -433,5 +435,53 @@ test('raw worktree input enters shared admission before either PTY or node write
     } finally {
       pilotInput = false;
     }
+  }
+});
+
+test('pane-directed slot and worktree inputs strip terminal-client reports and skip empty writes', async () => {
+  beforeResolve = async () => {};
+  beforeSend = async () => {};
+  sent.length = 0;
+  pilotSent.length = 0;
+  pilotWrites = 0;
+
+  // Non-PTY poll slot path strips client reports and drops pure mouse/focus/DA noise.
+  await terminalInput({
+    slotId: 'routing',
+    data: '\x1b[?1;2c\x1b[>0;276;0c\x1b]10;rgb:e0e0/e0e0/e8e8\x1b\\\x1b[<35;95;14M\x1b[I\x1b[O',
+  });
+  await terminalInput({
+    slotId: 'routing',
+    data: '\x1b[I\x15\x7f\x1b[Aok\r\x1b[<0;10;5m',
+  });
+  assert.deepEqual(sent, ['\x15\x7f\x1b[Aok\r']);
+
+  // Node-link slot and worktree paths also strip client reports and skip empty writes.
+  pilotInput = true;
+  try {
+    await terminalInput({
+      slotId: 'routing',
+      data: '\x1b[?1;2c\x1b[<35;95;14M\x1b[I',
+      seq: { stream: 'strip-slot', n: 1 },
+    });
+    await terminalInput({
+      slotId: 'routing',
+      data: '\x1b[O\x1b[Z\x7f\x1b[<0;1;1M',
+      seq: { stream: 'strip-slot', n: 2 },
+    });
+    await terminalInput({
+      slotId: '',
+      runId: 'strip-workspace',
+      data: '\x1b]11;rgb:1212/1212/1a1a\x1b\\\x1b[<35;10;2M',
+    });
+    await terminalInput({
+      slotId: '',
+      runId: 'strip-workspace',
+      data: '\x1b[Ihi\r',
+    });
+    assert.deepEqual(pilotSent, ['\x1b[Z\x7f', 'hi\r']);
+    assert.equal(pilotWrites, 2);
+  } finally {
+    pilotInput = false;
   }
 });

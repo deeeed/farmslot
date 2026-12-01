@@ -18,6 +18,7 @@ import {
   type TerminalTargetPayload,
   type TerminalTargetState,
 } from './terminal-view-model.js';
+import { createTerminalOutputFilter, type TerminalOutputFilter } from './terminal-view-queries.js';
 import type { TerminalMode, TmuxWindowSummary } from './terminal-view-renderers.js';
 
 let terminalInstanceSeq = 0;
@@ -85,6 +86,10 @@ export abstract class TerminalViewState extends LitElement {
   protected _tmuxListInFlight = false;
   protected _tmuxListBackoffUntil = 0;
   protected _ptyReady = false; // true after first resize settles
+  protected _paneDirectedInput = false;
+  protected _outputFilter: TerminalOutputFilter = createTerminalOutputFilter(
+    () => this._paneDirectedInput,
+  );
   protected _subscribeSeq = 0;
   protected _ptySizeCommitSeq = 0;
   protected _ptySizeCommitPromise?: Promise<void>;

@@ -71,9 +71,16 @@ export interface TerminalWorkerSubscribeParams {
   rows?: number;
 }
 
+/**
+ * How raw terminal input reaches the remote tmux session:
+ * - `'pty'`: written to the attached tmux client PTY (`writePty`), which consumes client protocol replies.
+ * - `'pane'`: injected directly into the target tmux pane (`tmux.send`), so client protocol replies must not be sent.
+ */
+export type TerminalInputDelivery = 'pty' | 'pane';
+
 /** Current gateways identify the adopted worker subscription on this connection. */
 export type TerminalWorkerSubscribeResult =
-  | { subscribed: true; workerSubscriptionSeq?: number }
+  | { subscribed: true; workerSubscriptionSeq?: number; inputDelivery?: TerminalInputDelivery }
   | { subscribed: false };
 
 export interface TerminalWorkerUnsubscribeParams {

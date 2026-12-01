@@ -201,3 +201,43 @@ test('worker terminal subscribe requires pool config before PTY attach', async (
     unregisterByWs(node.ws as never);
   }
 });
+
+test('worker terminal input strips DA/OSC/focus/mouse reports and skips tmux.send when empty', async () => {
+  const node = fakeNode({ 'tmux.send': { sent: true } }, undefined, true);
+  const worker = { nodeId: node.nodeId, session: 's', window: '0', pane: '0', target: '%48' };
+
+  try {
+    // Pure terminal-client protocol flood must never generate a tmux.send RPC.
+    await terminalWorkerInput({
+      worker,
+      data: '\x1b[?1;2c\x1b[>0;276;0c\x1b]10;rgb:e0e0/e0e0/e8e8\x1b\\\x1b]11;rgb:1212/1212/1a1a\x1b\\\x1b[I\x1b[O\x1b[<35;95;14M\x1b[<0;117;19m',
+      seq: { stream: 'q-strip', n: 1 },
+    });
+    assert.equal(node.sent.length, 0);
+
+    // Mixed payload strips reports and delivers genuine control/navigation keys intact.
+    await terminalWorkerInput({
+      worker,
+      data: '\x1b[I\x15\x7f\x03\x1b[A\x1b[Z\x1b[<35;107;14Mhi\r',
+      seq: { stream: 'q-strip', n: 2 },
+    });
+    // Standalone Escape and bracketed paste pass through untouched.
+    await terminalWorkerInput({
+      worker,
+      data: '\x1b',
+      seq: { stream: 'q-strip', n: 3 },
+    });
+    await terminalWorkerInput({
+      worker,
+      data: '\x1b[I\x1b[200~\x1b[?1;2c\x1b[201~\x1b[O',
+      seq: { stream: 'q-strip', n: 4 },
+    });
+
+    assert.deepEqual(
+      node.sent.map((frame) => (frame.params as { text: string }).text),
+      ['\x15\x7f\x03\x1b[A\x1b[Zhi\r', '\x1b', '\x1b[200~\x1b[?1;2c\x1b[201~'],
+    );
+  } finally {
+    unregisterByWs(node.ws as never);
+  }
+});

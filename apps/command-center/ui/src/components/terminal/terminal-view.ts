@@ -60,6 +60,12 @@ import {
   terminalTeardownTarget,
 } from './terminal-view-model.js';
 import {
+  deliverSanitizedCommandPaste,
+  DISABLE_CLIENT_TRACKING_MODES_SEQ,
+  filterOutgoingTerminalInput,
+  sanitizeClipboardPasteText,
+} from './terminal-view-queries.js';
+import {
   renderTerminalChrome,
   renderTmuxToolbar,
   type TerminalMode,
@@ -364,31 +370,49 @@ export class TerminalView extends TerminalViewState {
   };
 
   /**
-   * Clipboard paste. Images become attachments; anything else is left untouched so ordinary
-   * text paste keeps flowing through xterm's existing paste path.
+   * Clipboard paste. Images become attachments; plain text with unsafe control characters is
+   * sanitized before reaching xterm's paste path so clipboard payloads cannot execute Ctrl+C /
+   * Ctrl+U / ESC sequences in the remote pane.
    */
   private _handlePaste(event: ClipboardEvent) {
-    if (!this._attachmentsSupported()) return;
-    const candidates = imageCandidatesFromClipboard(event.clipboardData);
-    if (candidates.length === 0) return;
+    if (this._attachmentsSupported()) {
+      const candidates = imageCandidatesFromClipboard(event.clipboardData);
+      if (candidates.length > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        void this._enqueueAttachments(candidates);
+        return;
+      }
+    }
+    if (this._mode !== 'pty' || !this._terminal) return;
+    if (!this._termContainer?.contains(event.target as Node | null)) return;
+    const raw = event.clipboardData?.getData('text/plain');
+    if (!raw) return;
+    const sanitized = sanitizeClipboardPasteText(raw);
+    if (sanitized === raw) return;
     event.preventDefault();
     event.stopPropagation();
-    void this._enqueueAttachments(candidates);
+    if (sanitized) this._terminal.paste(sanitized);
   }
 
   /**
    * Cmd+V path: the keydown handler consumes the event, so read the clipboard directly.
-   * `send` is the key handler's own unguarded sender — the non-image path must keep sending
-   * exactly like every other intercepted Cmd+key combo does.
+   * Re-checks `isStillCurrent()` after each async clipboard read so switching workers or slots
+   * while clipboard access is pending never pastes into the replacement terminal.
    */
-  private async _handleCommandPaste(send: (data: string) => void) {
+  private async _handleCommandPaste(send: (data: string) => void, isStillCurrent: () => boolean) {
     const images = this._attachmentsSupported() ? await this._readClipboardImagesOrWarn() : [];
+    if (!isStillCurrent()) return;
     if (images.length > 0) {
       await this._enqueueAttachments(images);
       return;
     }
-    const text = await navigator.clipboard.readText();
-    if (text) send(text);
+    await deliverSanitizedCommandPaste({
+      readText: () => navigator.clipboard.readText(),
+      isStillCurrent,
+      pasteToTerminal: this._terminal ? (text) => this._terminal?.paste(text) : undefined,
+      sendRaw: send,
+    });
   }
 
   /**
@@ -441,13 +465,22 @@ export class TerminalView extends TerminalViewState {
   }
 
   private _initTerminal() {
-    const runtime = createTerminalRuntime(this._termContainer, () => {
-      clearTimeout(this._resizeTimer);
-      this._resizeTimer = setTimeout(() => this._sendResize(), 300);
-    });
+    const runtime = createTerminalRuntime(
+      this._termContainer,
+      () => {
+        clearTimeout(this._resizeTimer);
+        this._resizeTimer = setTimeout(() => this._sendResize(), 300);
+      },
+      () => this._paneDirectedInput,
+    );
     this._terminal = runtime.terminal;
     this._fitAddon = runtime.fitAddon;
     this._resizeObserver = runtime.resizeObserver;
+  }
+
+  private _setPaneDirectedInput(paneDirected: boolean) {
+    this._paneDirectedInput = paneDirected;
+    if (paneDirected) this._terminal?.write(DISABLE_CLIENT_TRACKING_MODES_SEQ);
   }
 
   private _syncRunSummary() {
@@ -500,6 +533,7 @@ export class TerminalView extends TerminalViewState {
       this._unsubMode = gateway.subscribe<TerminalModePayload>(Events.TERMINAL_MODE, (p) => {
         if (!isCurrent()) return;
         if (!this._matchesTarget(p)) return;
+        this._setPaneDirectedInput(p.inputDelivery === 'pane' || p.mode === 'poll');
         if (p.mode === this._mode && this._ptyInputBound) return;
         this._log('mode-event', `mode=${p.mode}`);
         this._mode = p.mode as TerminalMode;
@@ -574,6 +608,7 @@ export class TerminalView extends TerminalViewState {
           return;
         }
         pendingWorkerExits.clear();
+        this._setPaneDirectedInput(result.inputDelivery === 'pane');
         this._mode = 'pty';
         this._setupPtyMode();
         this._startTmuxPoll();
@@ -646,7 +681,8 @@ export class TerminalView extends TerminalViewState {
           const preview = data.data.substring(0, 80).replace(/\x1b/g, 'ESC');
           this._log('data', `#${this._dataCount} len=${data.data.length} "${preview}"`);
         }
-        this._terminal?.write(this._interceptOsc52(data.data));
+        const sanitized = this._outputFilter.filter(this._interceptOsc52(data.data));
+        if (sanitized) this._terminal?.write(sanitized);
       }
     });
 
@@ -745,6 +781,18 @@ export class TerminalView extends TerminalViewState {
 
     const subscribeSeq = this._subscribeSeq;
     const workerRefJson = this.workerRefJson;
+    const slotId = this.slotId;
+    const runId = this.runId;
+    const role = this.role;
+    const contextId = this.contextId;
+    const isStillCurrent = () =>
+      this._ptyInputBound &&
+      this._subscribeSeq === subscribeSeq &&
+      this.workerRefJson === workerRefJson &&
+      this.slotId === slotId &&
+      this.runId === runId &&
+      this.role === role &&
+      this.contextId === contextId;
     const send = (data: string) => {
       const worker = this._workerRef();
       // A custom key handler or async paste can outlive the worker subscription.
@@ -755,10 +803,12 @@ export class TerminalView extends TerminalViewState {
           this.workerRefJson !== workerRefJson)
       )
         return;
+      const filtered = filterOutgoingTerminalInput(data, this._paneDirectedInput);
+      if (!filtered) return;
       gateway
         .request(worker ? Methods.TERMINAL_WORKER_INPUT : Methods.TERMINAL_INPUT, {
           ...this._targetParams(),
-          data,
+          data: filtered,
         })
         .catch((err) => this._warn('terminal input', err));
     };
@@ -796,7 +846,9 @@ export class TerminalView extends TerminalViewState {
           case 'v': {
             // Cmd+V: images become attachments, everything else keeps the existing
             // read-clipboard-text-and-send-to-PTY behavior.
-            this._handleCommandPaste(send).catch((err) => this._warn('clipboard paste', err));
+            this._handleCommandPaste(send, isStillCurrent).catch((err) =>
+              this._warn('clipboard paste', err),
+            );
             e.preventDefault();
             return false;
           }
@@ -960,6 +1012,8 @@ export class TerminalView extends TerminalViewState {
     this._xtermDataDisposable?.dispose();
     this._xtermDataDisposable = undefined;
     this._ptyInputBound = false;
+    this._paneDirectedInput = false;
+    this._outputFilter.reset();
     this._unsubData?.();
     this._unsubSlot?.();
     this._unsubMode?.();
