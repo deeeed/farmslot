@@ -29,6 +29,10 @@ import { execOnSlot } from '../core/exec.js';
 import { execLocal } from '../core/index.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote } from '../core/tmux.js';
+import {
+  runPostPrCreateHook,
+  verifyAdoptedPostPrCreateHead,
+} from '../host-services/post-pr-create-hook.js';
 import { github } from '../integrations/github-client.js';
 import {
   findPRNumber,
@@ -1550,6 +1554,30 @@ function pendingPublicationBody(prPackage: ReadyGatePrPackage): string {
   ].join('\n');
 }
 
+async function isPendingDraftOwnedByPackage(
+  ciRepo: string,
+  prNumber: number,
+  prPackage: ReadyGatePrPackage,
+): Promise<boolean> {
+  let view: Record<string, unknown>;
+  try {
+    view = await github.prView(ciRepo, prNumber, ['isDraft', 'title', 'body']);
+  } catch (err) {
+    // Transient GitHub read error must abort retryably before editing the draft PR so
+    // the placeholder title/body stay intact and replay can still resume post_pr_create.
+    throw new Error(
+      `Cannot verify ownership of PR #${prNumber} for pending post_pr_create hook before editing the PR; retry finalize once GitHub is reachable: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  const title = typeof view.title === 'string' ? view.title : '';
+  const body = typeof view.body === 'string' ? view.body : '';
+  return (
+    Boolean(view.isDraft) &&
+    title === pendingPublicationTitle(prPackage) &&
+    body.includes(`Farmslot is preparing publication package ${prPackage.id}.`)
+  );
+}
+
 async function applyApprovedPrTitle(
   ciRepo: string,
   prNumber: number,
@@ -1603,6 +1631,14 @@ export async function publishCompletionPackage(
   };
   if (isPublishedStatus(already) && run.prNumber) {
     flags.ciRepo = run.engineState?.publishGate?.humanPublicationAdoption?.repository ?? null;
+    const recordedHook = run.engineState?.publishGate?.postPrCreateHook;
+    flags.publishedHeadSha =
+      recordedHook?.status === 'completed' &&
+      recordedHook.prNumber === run.prNumber &&
+      recordedHook.approvedHeadSha === approvedPackage.headSha &&
+      recordedHook.adoptedHeadSha
+        ? recordedHook.adoptedHeadSha
+        : approvedPackage.headSha;
     return flags;
   }
 
@@ -1677,23 +1713,100 @@ export async function publishCompletionPackage(
       approvedPackage.reviewSnapshot,
     );
 
+    const persistPostPrCreateState = async (
+      patch: {
+        status: 'pending' | 'completed';
+        approvedHeadSha: string;
+        prNumber?: number;
+        completedAt?: string;
+        adoptedHeadSha?: string;
+      },
+      requireDurable = false,
+    ) => {
+      const currentRun = getRun(runId) ?? run;
+      const updated = updateRun(runId, {
+        engineState: {
+          ...currentRun.engineState,
+          publishGate: {
+            ...currentRun.engineState?.publishGate,
+            postPrCreateHook: patch,
+          },
+        },
+      });
+      await persistRunNow(
+        updated ?? getRun(runId) ?? currentRun,
+        'post-pr-create-hook',
+        requireDurable,
+      );
+    };
+
+    let existingHookState = (getRun(runId) ?? run).engineState?.publishGate?.postPrCreateHook;
+    let publishedHeadSha =
+      existingHookState &&
+      existingHookState.status === 'completed' &&
+      existingHookState.approvedHeadSha === approvedPackage.headSha &&
+      existingHookState.adoptedHeadSha
+        ? existingHookState.adoptedHeadSha
+        : approvedPackage.headSha;
+
+    // Only reconcile an already-pushed pending hook commit once the PR number has been
+    // bound to this run (never for an unowned pre-create intent that never ran the hook).
+    if (
+      existingHookState?.status === 'pending' &&
+      existingHookState.prNumber !== undefined &&
+      existingHookState.approvedHeadSha === approvedPackage.headSha &&
+      approvedPackage.headSha &&
+      approvedPackage.branch &&
+      run.slotId
+    ) {
+      const vars = await loadSlotVars(run.slotId);
+      const reconciled = await verifyAdoptedPostPrCreateHead(
+        vars,
+        approvedPackage.branch,
+        approvedPackage.headSha,
+        {
+          verifySignatures: (slotVars, baseRef, headRef) =>
+            assertCommitSignatures(slotVars, baseRef, headRef),
+        },
+      );
+      if (reconciled.adopted) {
+        publishedHeadSha = reconciled.headSha;
+        existingHookState = {
+          ...existingHookState,
+          status: 'completed',
+          completedAt: new Date().toISOString(),
+          adoptedHeadSha: reconciled.headSha,
+        };
+        await persistPostPrCreateState(existingHookState, true);
+      }
+    }
+
     emit('substep', { name: 'resolve-pr-number', detail: `Resolving PR number against ${ciRepo}` });
     let prNumber = await findPRNumber(run, ciRepo, {
       noRetry: true,
       excludeMerged: true,
-      publicationHeadSha: approvedPackage.headSha,
+      publicationHeadSha: publishedHeadSha,
     });
+    let prCreated = false;
     if (!prNumber) {
+      if (
+        approvedPackage.headSha &&
+        approvedPackage.branch &&
+        pv?.projectJson.hooks?.post_pr_create
+      ) {
+        // Sync durable intent to disk BEFORE opening the draft PR so a crash right after
+        // GitHub creates the PR still resumes `hooks.post_pr_create` on replay.
+        existingHookState = {
+          status: 'pending',
+          approvedHeadSha: approvedPackage.headSha,
+        };
+        await persistPostPrCreateState(existingHookState, true);
+      }
       emit('substep', { name: 'create-pr', detail: `Creating draft PR on ${ciRepo}` });
       prNumber = await createPrFromApprovedPackage(run, ciRepo, publicationPackage, emit);
+      prCreated = Boolean(prNumber);
     } else {
-      await pushPublicationBranch(
-        run,
-        approvedPackage.headSha,
-        baseBranch,
-        approvedPackage.branch,
-        emit,
-      );
+      await pushPublicationBranch(run, publishedHeadSha, baseBranch, approvedPackage.branch, emit);
     }
     if (!prNumber) throw new Error('publication could not resolve or create a PR number');
     flags.prNumber = prNumber;
@@ -1702,6 +1815,74 @@ export async function publishCompletionPackage(
       detail: `Recording PR #${prNumber} and the worker report`,
     });
     await persistRunPrNumber(runId, prNumber);
+
+    let resumePendingHook = false;
+    if (
+      !prCreated &&
+      existingHookState?.status === 'pending' &&
+      existingHookState.approvedHeadSha === approvedPackage.headSha
+    ) {
+      if (existingHookState.prNumber !== undefined) {
+        resumePendingHook = existingHookState.prNumber === prNumber;
+      } else {
+        // Crash occurred after persisting pre-create intent but before recording prNumber:
+        // prove the discovered draft PR was opened by this exact publication package before
+        // binding post_pr_create to it (never hijack a third-party PR on the same branch).
+        resumePendingHook = await isPendingDraftOwnedByPackage(ciRepo, prNumber, approvedPackage);
+      }
+    }
+
+    if (
+      (prCreated || resumePendingHook) &&
+      approvedPackage.headSha &&
+      approvedPackage.branch &&
+      pv?.projectJson.hooks?.post_pr_create
+    ) {
+      await persistPostPrCreateState(
+        {
+          status: 'pending',
+          approvedHeadSha: approvedPackage.headSha,
+          prNumber,
+        },
+        true,
+      );
+      const hookOutcome = await runPostPrCreateHook(
+        run,
+        pv,
+        {
+          prNumber,
+          ciRepo,
+          branch: approvedPackage.branch,
+          baseBranch,
+          headSha: approvedPackage.headSha,
+          verifySignatures: (vars, baseRef, headRef) =>
+            assertCommitSignatures(vars, baseRef, headRef),
+        },
+        emit,
+      );
+      publishedHeadSha = hookOutcome.headSha;
+      if (hookOutcome.completed) {
+        await persistPostPrCreateState(
+          {
+            status: 'completed',
+            prNumber,
+            approvedHeadSha: approvedPackage.headSha,
+            completedAt: new Date().toISOString(),
+            ...(hookOutcome.adopted ? { adoptedHeadSha: hookOutcome.headSha } : {}),
+          },
+          true,
+        );
+      }
+    } else if (
+      existingHookState?.status === 'completed' &&
+      existingHookState.approvedHeadSha === approvedPackage.headSha &&
+      existingHookState.prNumber !== prNumber
+    ) {
+      await persistPostPrCreateState({
+        ...existingHookState,
+        prNumber,
+      });
+    }
 
     const latestRun = getRun(runId) ?? run;
     const reportArtifact = await readWorkerReportArtifact(latestRun);
@@ -1794,6 +1975,14 @@ export async function publishCompletionPackage(
     }
 
     if (target === 'ready') {
+      // Verify origin matches the expected published HEAD BEFORE every draft -> ready
+      // promotion, so neither a rejected hook commit nor a concurrent push during
+      // artifact upload / PR body edit can ever be promoted to Ready.
+      emit('substep', {
+        name: 'verify-head-before-ready',
+        detail: `Checking origin matches ${approvedPackage.branch} before marking PR #${prNumber} ready`,
+      });
+      await assertPublicationRemoteHead(run, publishedHeadSha, approvedPackage.branch);
       emit('substep', {
         name: 'mark-pr-ready',
         detail: `Marking PR #${prNumber} ready for review`,
@@ -1805,12 +1994,13 @@ export async function publishCompletionPackage(
     const publicationStatus: PublicationStatus =
       target === 'ready' ? 'published_ready' : 'published_draft';
     flags.publicationStatus = publicationStatus;
+    // Verify origin again after ready promotion before recording published_ready / graded head.
     emit('substep', {
       name: 'verify-published-head',
       detail: `Checking origin still has the published ${approvedPackage.branch}`,
     });
-    await assertPublicationRemoteHead(run, approvedPackage.headSha, approvedPackage.branch);
-    flags.publishedHeadSha = approvedPackage.headSha;
+    await assertPublicationRemoteHead(run, publishedHeadSha, approvedPackage.branch);
+    flags.publishedHeadSha = publishedHeadSha;
     emit('substep', {
       name: 'record-publication',
       detail: `Recording PR #${prNumber} as published`,

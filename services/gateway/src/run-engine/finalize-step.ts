@@ -22,7 +22,9 @@ import { shellQuote } from '../core/tmux.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { nodeExecArgv } from '../fleet/node-rpc.js';
 import { loadFleetStatus } from '../fleet/state.js';
+import { verifyAdoptedPostPrCreateHead } from '../host-services/post-pr-create-hook.js';
 import { github } from '../integrations/github-client.js';
+import { assertCommitSignatures } from '../run-completion/commit-signatures.js';
 import { assertEvidenceAttestationReceipt } from '../run-completion/evidence-attestation.js';
 import {
   assertReadyGatePackageInputsCurrent,
@@ -47,7 +49,13 @@ import { recordGradedOutputOnSlot, recordPrHead } from '../run-traces/output.js'
 import { workspaceSessionUsageArgv } from '../runners/native-session-usage-command.js';
 import { getRunnerSessionUsageProvider } from '../runners/registry.js';
 import { resolveRunnerSessionForRun } from '../runners/session-process.js';
-import { commitRunPublication, getRun, updateRun, updateRunStep } from '../runs/store.js';
+import {
+  commitRunPublication,
+  getRun,
+  persistRunNow,
+  updateRun,
+  updateRunStep,
+} from '../runs/store.js';
 import { isNoCodeTerminalDisposition } from '../tasks/worker-signals.js';
 
 import {
@@ -175,7 +183,7 @@ export async function executeFinalizeStep(
     probeRetryDelayMs,
     stepPartialIO,
   } = context;
-  const current = getRun(runId)!;
+  let current = getRun(runId)!;
   const generation = current.engineState?.generation ?? 0;
   if (!current.slotId) throw new Error('No slot assigned');
   const noCodeDisposition = isNoCodeTerminalDisposition(current.metrics.disposition);
@@ -525,7 +533,67 @@ export async function executeFinalizeStep(
         timeout: 15_000,
       })
     ).stdout.trim();
-    assertLiveHeadMatchesPackage(runId, preparedPackage.headSha, head);
+    const postPrHookState = current.engineState?.publishGate?.postPrCreateHook;
+    let headMatchesApprovedOrAdopted = head === preparedPackage.headSha;
+    if (
+      !headMatchesApprovedOrAdopted &&
+      postPrHookState?.approvedHeadSha === preparedPackage.headSha &&
+      preparedPackage.branch &&
+      ((postPrHookState.status === 'completed' &&
+        postPrHookState.adoptedHeadSha &&
+        head === postPrHookState.adoptedHeadSha) ||
+        (postPrHookState.status === 'pending' && postPrHookState.prNumber !== undefined))
+    ) {
+      const verified = await verifyAdoptedPostPrCreateHead(
+        vars,
+        preparedPackage.branch,
+        preparedPackage.headSha,
+        {
+          expectedHead:
+            postPrHookState.status === 'completed' ? postPrHookState.adoptedHeadSha : head,
+          verifySignatures: (slotVars, baseRef, headRef) =>
+            assertCommitSignatures(slotVars, baseRef, headRef),
+        },
+      );
+      if (verified.adopted) {
+        headMatchesApprovedOrAdopted = true;
+        if (postPrHookState.status === 'pending') {
+          // Recheck run ownership after the async Git/signature probes before mutating state.
+          const fresh = getRun(runId);
+          if (!fresh || runSupersededSince(fresh, generation) || fresh.slotId !== current.slotId) {
+            throw new Error('Finalization was superseded during post_pr_create head verification');
+          }
+          const freshHookState = fresh.engineState?.publishGate?.postPrCreateHook;
+          if (
+            freshHookState?.status === 'pending' &&
+            freshHookState.prNumber === postPrHookState.prNumber &&
+            freshHookState.approvedHeadSha === preparedPackage.headSha
+          ) {
+            const reconciled = updateRun(runId, {
+              engineState: {
+                ...fresh.engineState,
+                publishGate: {
+                  ...fresh.engineState?.publishGate,
+                  postPrCreateHook: {
+                    ...freshHookState,
+                    status: 'completed',
+                    completedAt: new Date().toISOString(),
+                    adoptedHeadSha: verified.headSha,
+                  },
+                },
+              },
+            });
+            if (reconciled) {
+              current = reconciled;
+              await persistRunNow(reconciled, 'post-pr-create-hook-reconcile', true);
+            }
+          }
+        }
+      }
+    }
+    if (!headMatchesApprovedOrAdopted) {
+      assertLiveHeadMatchesPackage(runId, preparedPackage.headSha, head);
+    }
     const selection = gateDecision?.selectionData ?? {};
     const selectedTarget: PublicationTarget =
       selection.publicationTarget === 'ready'
@@ -571,14 +639,14 @@ export async function executeFinalizeStep(
     publishedPrNumber = published.prNumber;
     publishPackageHash = published.packageHash;
     publishBodyPostProcessed = published.bodyPostProcessed;
-    publishedHeadSha = approvedPackage.headSha;
+    publishedHeadSha = published.publishedHeadSha ?? approvedPackage.headSha;
     publishedBranch = approvedPackage.branch;
     // ADR-039 Amendment 10: the published commit is the graded output and the PR head.
-    recordPrHead(runId, approvedPackage.headSha);
+    recordPrHead(runId, publishedHeadSha);
     void recordGradedOutputOnSlot({
       runId,
       source: 'committed',
-      ref: approvedPackage.headSha ?? null,
+      ref: publishedHeadSha ?? null,
     });
     emitWithBroadcast('substep', { name: 'refresh-links', detail: 'Refreshing PR run links' });
     await refreshRunLinks(runId);
