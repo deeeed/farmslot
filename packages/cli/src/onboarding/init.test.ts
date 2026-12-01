@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -8,11 +8,13 @@ import test from 'node:test';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
 import {
+  checkoutEnvHasNativeOwner,
   type InitCheck,
   type InitIO,
   type InitOptions,
   InitUsageError,
   localDeployMachine,
+  parseCopilotPreset,
   runInit,
 } from './init.js';
 
@@ -185,4 +187,93 @@ test('init reports the node credential step on an activated home and a node that
   assert.match(second.localNode?.detail ?? '', /deployed but not connected after 30 s/);
   assert.equal(silent.waits.length, 1);
   assert.equal(second.ok, false);
+});
+
+test('init configures always-on Co-Pilot preset, checks native owner, and gives preset-accurate skipped recovery', async (t) => {
+  workspaceEnv(t);
+  nodeMachine.value = 'physical-host';
+  const configured: Array<[string, unknown]> = [];
+  const liveWithOwner = harness({
+    gatewayNativeOwnerConfigured: () => true,
+    configureCopilot: async (url, params) => {
+      configured.push([url, params]);
+      return {
+        ok: true,
+        detail: 'pi/localsparks/DeepSeek-V4.1-Flash-1017-s1234 · autostart (dangerous)',
+      };
+    },
+  });
+  const liveResult = await runInit(
+    options({ copilotAutostart: true, copilotPreset: 'local-sparks-deepseek' }),
+    liveWithOwner.io,
+  );
+  assert.equal(liveResult.ok, true);
+  assert.equal(liveResult.copilot?.status, 'green');
+  assert.match(liveResult.copilot?.detail ?? '', /DeepSeek-V4\.1-Flash-1017-s1234/);
+  assert.deepEqual(configured, [
+    [
+      'ws://localhost:7999',
+      {
+        preset: 'local-sparks-deepseek',
+        autostart: true,
+        safetyTier: 'dangerous',
+      },
+    ],
+  ]);
+
+  // Without FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID configured, autostart must warn instead of false green.
+  const liveMissingOwner = harness({
+    gatewayNativeOwnerConfigured: () => false,
+    configureCopilot: async () => ({
+      ok: true,
+      detail: 'pi/localsparks/DeepSeek-V4.1-Flash-1017-s1234 · autostart (dangerous)',
+    }),
+  });
+  const missingOwnerResult = await runInit(
+    options({ copilotAutostart: true, copilotPreset: 'local-sparks-deepseek' }),
+    liveMissingOwner.io,
+  );
+  assert.equal(missingOwnerResult.ok, true);
+  assert.equal(missingOwnerResult.copilot?.status, 'yellow');
+  assert.match(missingOwnerResult.copilot?.detail ?? '', /FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID/);
+  assert.match(missingOwnerResult.copilot?.fix ?? '', /FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID/);
+
+  const skipped = harness({ platform: 'linux' });
+  const skippedResult = await runInit(
+    options({ services: false, copilotAutostart: true, copilotPreset: 'local-sparks-deepseek' }),
+    skipped.io,
+  );
+  assert.equal(skippedResult.ok, true);
+  assert.equal(skippedResult.copilot?.status, 'yellow');
+  assert.match(skippedResult.copilot?.detail ?? '', /preset=local-sparks-deepseek/);
+  assert.match(skippedResult.copilot?.detail ?? '', /autostart=on \(dangerous\)/);
+  assert.match(
+    skippedResult.copilot?.fix ?? '',
+    /farmslot --url ws:\/\/localhost:7999 rpc copilot\.configure '\{"preset":"local-sparks-deepseek","autostart":true,"safetyTier":"dangerous"\}'/,
+  );
+  assert.doesNotMatch(skippedResult.copilot?.fix ?? '', /FARMSLOT_COPILOT_AUTOSTART|farmslot init/);
+
+  // Preset-only skipped recovery must NOT suggest enabling dangerous autostart or Command Center preset.
+  const skippedPresetOnly = harness({ platform: 'linux' });
+  const presetOnlyResult = await runInit(
+    options({ services: false, copilotPreset: 'local-sparks-deepseek' }),
+    skippedPresetOnly.io,
+  );
+  assert.equal(presetOnlyResult.ok, true);
+  assert.equal(presetOnlyResult.copilot?.status, 'yellow');
+  assert.match(
+    presetOnlyResult.copilot?.fix ?? '',
+    /farmslot --url ws:\/\/localhost:7999 rpc copilot\.configure '\{"preset":"local-sparks-deepseek"\}'/,
+  );
+  assert.doesNotMatch(presetOnlyResult.copilot?.fix ?? '', /autostart|dangerous|Command Center/i);
+
+  // Checkout .env detection honors FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID.
+  const envDir = mkdtempSync(join(tmpdir(), 'fs-init-env-'));
+  t.after(() => rmSync(envDir, { recursive: true, force: true }));
+  assert.equal(checkoutEnvHasNativeOwner(envDir), false);
+  writeFileSync(join(envDir, '.env'), 'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=operator-1\n');
+  assert.equal(checkoutEnvHasNativeOwner(envDir), true);
+
+  assert.equal(parseCopilotPreset('local-sparks-deepseek'), 'local-sparks-deepseek');
+  assert.throws(() => parseCopilotPreset('unknown-preset'), InitUsageError);
 });

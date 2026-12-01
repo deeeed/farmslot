@@ -8,11 +8,13 @@ import {
   type ChatSendIntent,
   type ChatSessionsResult,
   type CopilotConfigureResult,
+  type CopilotPresetId,
   type CopilotRuntimeSession,
   type CopilotStartParams,
   type CopilotStartResult,
   type CopilotStatusResult,
   type CopilotStopResult,
+  type CopilotUnavailablePolicy,
   Methods,
   type NativeSessionInfo,
   viewChoiceField,
@@ -33,9 +35,17 @@ import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
+  buildCopilotConfigureParams,
+  copilotAlwaysOnDraftFromSession,
+  type CopilotAutostartSafetyTier,
+  copilotRuntimeStatusBadge,
   copilotStatusQuery,
   dangerousLaunchSummary,
   dangerousStartParams,
+  DEFAULT_COPILOT_FALLBACK_TARGET,
+  LOCAL_SPARKS_DEEPSEEK_PRESET,
+  matchesLocalSparksPreset,
+  nextSafetyTierOnAutostartToggle,
 } from './chat-panel-runtime-model.js';
 import { observeNativeArchiveResource } from './native-session-observation.js';
 import type { NativeSessionView } from './native-session-view.js';
@@ -54,12 +64,16 @@ export class ChatPanel extends LitElement {
   @state() private dangerous = false;
   @state() private phrase = '';
   @state() private autostart = false;
+  @state() private autostartSafetyTier: CopilotAutostartSafetyTier = 'dangerous';
+  @state() private unavailablePolicy: CopilotUnavailablePolicy = 'skip';
+  @state() private selectedPreset?: CopilotPresetId;
   @state() private targetChoice: 'copilot' | 'agent' = 'copilot';
   @state() private archiveId = '';
   @state() private archive?: ChatHistoryResult;
   @state() private archiveError = '';
   private archiveStop?: () => void;
   private configurationDirty = false;
+  private safetyTierTouched = false;
   private configurationIdentity?: string;
   private configurationScope?: string;
   private pendingHandoff?: {
@@ -124,6 +138,17 @@ export class ChatPanel extends LitElement {
   ]);
   private readonly archives = new ResourceQueryController<ChatSessionsResult>(this);
   private readonly picker = new ReviewDispatchViewModel({ context: { allowedActions: ['chat'] } });
+  private readonly fallbackPicker = new ReviewDispatchViewModel({
+    context: { allowedActions: ['chat'] },
+    sequence: [
+      {
+        runner: DEFAULT_COPILOT_FALLBACK_TARGET.runner,
+        model: DEFAULT_COPILOT_FALLBACK_TARGET.model,
+        effort: null,
+        mode: 'cold',
+      },
+    ],
+  });
   private readonly runtimeQuery = new ResourceQueryController<CopilotStatusResult>(
     this,
     (state) => {
@@ -131,6 +156,7 @@ export class ChatPanel extends LitElement {
       if (scope !== this.configurationScope) {
         this.configurationScope = scope;
         this.configurationDirty = false;
+        this.safetyTierTouched = false;
         this.configurationIdentity = undefined;
       }
       this.runtime = state.data?.session;
@@ -141,6 +167,9 @@ export class ChatPanel extends LitElement {
         session.model,
         session.effort,
         session.autostart,
+        session.autostartSafetyTier,
+        session.unavailablePolicy,
+        session.fallbacks,
       ]);
       if (identity === this.configurationIdentity) return;
       this.configurationIdentity = identity;
@@ -152,7 +181,20 @@ export class ChatPanel extends LitElement {
           mode: 'cold',
         },
       ]);
-      this.autostart = session.autostart;
+      const draft = copilotAlwaysOnDraftFromSession(session);
+      this.autostart = draft.autostart;
+      this.autostartSafetyTier = draft.safetyTier;
+      this.unavailablePolicy = draft.unavailablePolicy;
+      this.fallbackPicker.setSequence([
+        {
+          runner: draft.fallback.runner,
+          model: draft.fallback.model,
+          effort: draft.fallback.effort,
+          mode: 'cold',
+        },
+      ]);
+      this.selectedPreset = draft.preset;
+      this.safetyTierTouched = false;
     },
   );
   protected override createRenderRoot() {
@@ -229,18 +271,62 @@ export class ChatPanel extends LitElement {
     this.pendingHandoff = { scope, target: this.targetChoice, text: draft, submit: false };
     this.requestUpdate();
   }
+  private onUnavailablePolicyChange(value: string): void {
+    this.unavailablePolicy = value === 'fallback' ? 'fallback' : 'skip';
+    if (this.unavailablePolicy === 'fallback' && !this.fallbackPicker.selection) {
+      this.fallbackPicker.setSequence([
+        {
+          runner: DEFAULT_COPILOT_FALLBACK_TARGET.runner,
+          model: DEFAULT_COPILOT_FALLBACK_TARGET.model,
+          effort: null,
+          mode: 'cold',
+        },
+      ]);
+    }
+    this.configurationDirty = true;
+  }
+  private applyLocalSparksPreset(): void {
+    this.picker.setSequence([
+      {
+        runner: LOCAL_SPARKS_DEEPSEEK_PRESET.runner,
+        model: LOCAL_SPARKS_DEEPSEEK_PRESET.model,
+        effort: LOCAL_SPARKS_DEEPSEEK_PRESET.effort,
+        mode: 'cold',
+      },
+    ]);
+    this.selectedPreset = LOCAL_SPARKS_DEEPSEEK_PRESET.id;
+    this.autostart = true;
+    this.autostartSafetyTier = LOCAL_SPARKS_DEEPSEEK_PRESET.safetyTier;
+    this.safetyTierTouched = false;
+    this.configurationDirty = true;
+  }
   private async configure(): Promise<void> {
     const owns = await this.ownerGuard();
     const choice = this.picker.selection!;
-    const result = await gateway.request<CopilotConfigureResult>(Methods.COPILOT_CONFIGURE, {
+    const fallbackChoice = this.fallbackPicker.selection;
+    const params = buildCopilotConfigureParams({
+      preset: this.selectedPreset,
       runner: choice.runner,
-      model: choice.model ?? undefined,
-      effort: choice.effort ?? 'auto',
+      model: choice.model,
+      effort: choice.effort,
       autostart: this.autostart,
+      safetyTier: this.autostartSafetyTier,
+      unavailablePolicy: this.unavailablePolicy,
+      fallback: fallbackChoice
+        ? {
+            runner: fallbackChoice.runner,
+            model: fallbackChoice.model,
+            effort: fallbackChoice.effort,
+          }
+        : undefined,
+      catalog: this.fallbackPicker.catalog,
+      existingFallbacks: this.runtime?.fallbacks,
     });
+    const result = await gateway.request<CopilotConfigureResult>(Methods.COPILOT_CONFIGURE, params);
     if (!owns()) throw new Error('Co-Pilot account changed');
     this.runtime = result.session;
     this.configurationDirty = false;
+    this.safetyTierTouched = false;
   }
   private readonly ensureSession = async (): Promise<NativeSessionInfo> => {
     const owns = await this.ownerGuard();
@@ -312,6 +398,8 @@ export class ChatPanel extends LitElement {
     const active =
       runtime && ['starting', 'running', 'reconnecting', 'stopping'].includes(runtime.status);
     const disabled = this.busy || !this.runtimeQuery.actable || !this.nativeCopilotSupported;
+    const statusBadge = copilotRuntimeStatusBadge(runtime);
+    const localSparksSelected = matchesLocalSparksPreset(this.picker.selection ?? {});
     return html`<style>
         /* When the controls above the conversation leave too little height (short window,
            settings open), the panel scrolls as a whole so the conversation, its approvals and the
@@ -336,6 +424,29 @@ export class ChatPanel extends LitElement {
           padding: 8px 16px;
           border-bottom: 1px solid var(--fs-border, #333);
         }
+        chat-panel .copilot-status-badge {
+          display: inline-flex;
+          align-items: center;
+          padding: 2px 8px;
+          border-radius: 999px;
+          font-size: 11px;
+          font-weight: 600;
+          border: 1px solid var(--fs-border, #444);
+          max-width: 420px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        chat-panel .copilot-status-badge--fallback {
+          background: rgba(245, 158, 11, 0.14);
+          border-color: rgba(245, 158, 11, 0.45);
+          color: #f6c453;
+        }
+        chat-panel .copilot-status-badge--skipped {
+          background: rgba(239, 68, 68, 0.12);
+          border-color: rgba(239, 68, 68, 0.4);
+          color: #f49b9b;
+        }
         /* Room for the session's own header rows (about 230px), a readable timeline and a composer
            whose 70% cap still fits a whole approval card, title and buttons together. */
         chat-panel native-session-view {
@@ -358,6 +469,75 @@ export class ChatPanel extends LitElement {
         }
         chat-panel .copilot-settings input {
           margin: 8px;
+        }
+        chat-panel .copilot-always-on {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 10px 14px;
+          margin: 10px 0 12px;
+          padding: 10px 12px;
+          border: 1px solid var(--fs-border, #333);
+          border-radius: 6px;
+          background: rgba(255, 255, 255, 0.02);
+        }
+        chat-panel .copilot-always-on-header {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 8px;
+          flex: 1 1 100%;
+        }
+        chat-panel .copilot-always-on-title {
+          font-size: 11px;
+          font-weight: 700;
+          letter-spacing: 0.04em;
+          text-transform: uppercase;
+          color: var(--fs-text-muted, #999);
+        }
+        chat-panel .copilot-preset-btn {
+          padding: 3px 10px;
+          border-radius: 999px;
+          border: 1px solid var(--fs-border, #444);
+          background: transparent;
+          color: inherit;
+          font-size: 12px;
+          cursor: pointer;
+        }
+        chat-panel .copilot-preset-btn.active {
+          border-color: var(--fs-accent, #00d4aa);
+          color: var(--fs-accent, #00d4aa);
+          background: rgba(0, 212, 170, 0.12);
+        }
+        chat-panel .copilot-always-on-field {
+          display: inline-flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 6px;
+          font-size: 12px;
+        }
+        chat-panel .copilot-always-on-field select,
+        chat-panel .copilot-always-on-field input[type='text'] {
+          margin: 0 0 0 6px;
+          padding: 3px 6px;
+          font-size: 12px;
+        }
+        chat-panel .copilot-inline-hint {
+          font-size: 11px;
+          color: var(--fs-text-muted, #999);
+        }
+        chat-panel .copilot-fallback-picker {
+          flex: 1 1 100%;
+          display: grid;
+          gap: 6px;
+          padding-top: 8px;
+          border-top: 1px solid var(--fs-border, #333);
+        }
+        chat-panel .copilot-actions {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px;
         }
         chat-panel .copilot-warning {
           padding: 12px;
@@ -384,6 +564,14 @@ export class ChatPanel extends LitElement {
             ? 'Choose a target'
             : (runtime?.status ?? 'Connecting')}</span
         >
+        ${statusBadge
+          ? html`<span
+              class="copilot-status-badge copilot-status-badge--${statusBadge.kind}"
+              data-testid="copilot-status-badge"
+              title=${statusBadge.text}
+              >${statusBadge.text}</span
+            >`
+          : nothing}
         <a href="#runs">Runs</a><a href="#fleet">Fleet</a><a href="#native">Launch an agent</a
         ><a href="#terminal">Sessions</a>
         ${this.targetChoice === 'copilot'
@@ -443,69 +631,159 @@ export class ChatPanel extends LitElement {
                 ? 'Stop the current session before changing them.'
                 : 'Save your choices, then send a message to start.'}
             </p>
+            <div class="copilot-always-on" aria-label="Always-On Orchestrator">
+              <div class="copilot-always-on-header">
+                <span class="copilot-always-on-title">Always-On Orchestrator</span>
+                <button
+                  type="button"
+                  class="copilot-preset-btn ${localSparksSelected ? 'active' : ''}"
+                  data-testid="copilot-preset-local-sparks"
+                  ?disabled=${disabled || active}
+                  @click=${() => this.applyLocalSparksPreset()}
+                >
+                  ${LOCAL_SPARKS_DEEPSEEK_PRESET.label}
+                </button>
+              </div>
+              <label
+                ><input
+                  type="checkbox"
+                  data-testid="copilot-autostart"
+                  .checked=${this.autostart}
+                  ?disabled=${disabled}
+                  @change=${(event: Event) => {
+                    const next = (event.target as HTMLInputElement).checked;
+                    const savedTier =
+                      this.runtime?.autostartSafetyTier === 'dangerous' ||
+                      this.runtime?.autostartSafetyTier === 'sandboxed'
+                        ? this.runtime.autostartSafetyTier
+                        : undefined;
+                    this.autostartSafetyTier = nextSafetyTierOnAutostartToggle(
+                      this.autostart,
+                      next,
+                      this.autostartSafetyTier,
+                      savedTier,
+                      this.safetyTierTouched,
+                    );
+                    this.autostart = next;
+                    this.configurationDirty = true;
+                  }}
+                />Start automatically when the gateway starts</label
+              >
+              <div class="copilot-always-on-field">
+                <label
+                  >Autostart safety tier<select
+                    data-testid="copilot-autostart-safety-tier"
+                    .value=${this.autostartSafetyTier}
+                    ?disabled=${disabled}
+                    @change=${(event: Event) => {
+                      const value = (event.target as HTMLSelectElement).value;
+                      this.autostartSafetyTier = value === 'sandboxed' ? 'sandboxed' : 'dangerous';
+                      this.safetyTierTouched = true;
+                      this.configurationDirty = true;
+                    }}
+                  >
+                    <option value="dangerous" ?selected=${this.autostartSafetyTier === 'dangerous'}>
+                      Dangerous (default)
+                    </option>
+                    <option value="sandboxed" ?selected=${this.autostartSafetyTier === 'sandboxed'}>
+                      Sandboxed
+                    </option>
+                  </select></label
+                >
+                <span class="copilot-inline-hint">
+                  Unattended gateway autostart launches with this tier.
+                </span>
+              </div>
+              <div class="copilot-always-on-field">
+                <label
+                  >If provider is offline<select
+                    data-testid="copilot-unavailable-policy"
+                    .value=${this.unavailablePolicy}
+                    ?disabled=${disabled}
+                    @change=${(event: Event) => {
+                      this.onUnavailablePolicyChange((event.target as HTMLSelectElement).value);
+                    }}
+                  >
+                    <option value="skip" ?selected=${this.unavailablePolicy === 'skip'}>
+                      Skip startup if offline
+                    </option>
+                    <option value="fallback" ?selected=${this.unavailablePolicy === 'fallback'}>
+                      Fall back to secondary
+                    </option>
+                  </select></label
+                >
+              </div>
+              ${this.unavailablePolicy === 'fallback'
+                ? html`<div class="copilot-fallback-picker" data-testid="copilot-fallback-picker">
+                    <span class="copilot-always-on-title">Secondary fallback target</span>
+                    <review-dispatch-picker
+                      .viewModel=${this.fallbackPicker}
+                      .disabled=${disabled}
+                      @review-dispatch-change=${() => {
+                        this.configurationDirty = true;
+                        this.requestUpdate();
+                      }}
+                    ></review-dispatch-picker>
+                  </div>`
+                : nothing}
+            </div>
             <review-dispatch-picker
               .viewModel=${this.picker}
               .disabled=${disabled || active}
               @review-dispatch-change=${() => {
+                if (!matchesLocalSparksPreset(this.picker.selection ?? {})) {
+                  this.selectedPreset = undefined;
+                }
                 this.configurationDirty = true;
                 this.requestUpdate();
               }}
             ></review-dispatch-picker>
-            <label
-              ><input
-                type="checkbox"
-                .checked=${this.autostart}
+            <div class="copilot-actions">
+              <button
+                data-testid="copilot-save-config"
                 ?disabled=${disabled}
-                @change=${(event: Event) => {
-                  this.autostart = (event.target as HTMLInputElement).checked;
-                  this.configurationDirty = true;
-                }}
-              />Start automatically when the gateway starts</label
-            >
-            <button
-              data-testid="copilot-save-config"
-              ?disabled=${disabled}
-              @click=${() => this.act(() => this.configure())}
-            >
-              Save configuration
-            </button>
-            ${!active
-              ? html`<button
-                    data-testid="copilot-start"
-                    ?disabled=${disabled}
-                    @click=${() =>
-                      this.act(async () => {
-                        await this.configure();
-                        await this.start();
-                      })}
-                  >
-                    Start sandboxed
-                  </button>
-                  <button
-                    data-testid="copilot-start-dangerous"
-                    ?disabled=${disabled}
-                    @click=${() => this.act(() => this.showDangerous())}
-                  >
-                    Dangerous start…
-                  </button>`
-              : nothing}
-            <label
-              >Saved conversations
-              <select
-                data-testid="copilot-archive"
-                title="Read a previous conversation without starting an agent"
-                .value=${this.archiveId}
-                @change=${(event: Event) => {
-                  this.archiveId = (event.target as HTMLSelectElement).value;
-                }}
+                @click=${() => this.act(() => this.configure())}
               >
-                <option value="">Current Co-Pilot</option>
-                ${(this.archives.state.data?.sessions ?? []).map(
-                  (session) =>
-                    html`<option value=${session.id}>${session.title || session.id}</option>`,
-                )}
-              </select></label
-            >
+                Save configuration
+              </button>
+              ${!active
+                ? html`<button
+                      data-testid="copilot-start"
+                      ?disabled=${disabled}
+                      @click=${() =>
+                        this.act(async () => {
+                          await this.configure();
+                          await this.start();
+                        })}
+                    >
+                      Start sandboxed
+                    </button>
+                    <button
+                      data-testid="copilot-start-dangerous"
+                      ?disabled=${disabled}
+                      @click=${() => this.act(() => this.showDangerous())}
+                    >
+                      Dangerous start…
+                    </button>`
+                : nothing}
+              <label
+                >Saved conversations
+                <select
+                  data-testid="copilot-archive"
+                  title="Read a previous conversation without starting an agent"
+                  .value=${this.archiveId}
+                  @change=${(event: Event) => {
+                    this.archiveId = (event.target as HTMLSelectElement).value;
+                  }}
+                >
+                  <option value="">Current Co-Pilot</option>
+                  ${(this.archives.state.data?.sessions ?? []).map(
+                    (session) =>
+                      html`<option value=${session.id}>${session.title || session.id}</option>`,
+                  )}
+                </select></label
+              >
+            </div>
           </section>`
         : nothing}
       ${this.dangerous && runtime

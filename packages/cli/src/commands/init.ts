@@ -1,19 +1,30 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 
 import type { Command } from 'commander';
 
-import { Events, type NodesListResult } from '@farmslot/protocol';
+import {
+  type CopilotConfigureParams,
+  type CopilotConfigureResult,
+  Events,
+  Methods,
+  type NodesListResult,
+} from '@farmslot/protocol';
 
 import { bold, dim, green, red, yellow } from '../colors.js';
 import { GatewayClient, type GatewayConnection } from '../gateway-client.js';
 import { DEFAULT_GATEWAY_PORT, resolveGatewayTarget } from '../gateway-profiles.js';
+import { gatewayPlistPath, plistString, systemServiceHost } from '../gateway-service.js';
 import {
+  checkoutEnvHasNativeOwner,
   type InitOptions,
   type InitPrompts,
   InitUsageError,
   localDeployMachine,
+  parseCopilotPreset,
   runInit,
 } from '../onboarding/init.js';
+import { repoRoot } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 
 import { isGatewayHomeActivated } from './gateway.js';
@@ -28,6 +39,8 @@ interface InitCliOptions {
   services?: boolean;
   setup?: boolean;
   open?: boolean;
+  copilotAutostart?: boolean;
+  copilotPreset?: string;
 }
 
 const collect = (value: string, previous: string[] = []) => [...previous, value];
@@ -119,6 +132,59 @@ export async function waitForNode(
   }
 }
 
+async function configureGatewayCopilot(
+  url: string,
+  params: CopilotConfigureParams,
+): Promise<{ ok: boolean; detail: string }> {
+  const timeoutMs = 10_000;
+  const target = resolveGatewayTarget({ url });
+  const client = new GatewayClient({
+    url: target.url,
+    timeout: timeoutMs,
+    credential: target.credential,
+    reconnectWindowMs: timeoutMs,
+  });
+  let connection: GatewayConnection;
+  try {
+    connection = await client.connect(AbortSignal.timeout(timeoutMs));
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
+  try {
+    const result = await connection.call<CopilotConfigureResult>(
+      Methods.COPILOT_CONFIGURE,
+      params,
+      { timeoutMs },
+    );
+    const { session } = result;
+    const mode = session.autostart
+      ? `autostart (${session.autostartSafetyTier ?? 'sandboxed'})`
+      : 'manual start';
+    return { ok: true, detail: `${session.runner}/${session.model} · ${mode}` };
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+  } finally {
+    connection.close();
+  }
+}
+
+function gatewayNativeOwnerConfigured(): boolean {
+  try {
+    const plistPath = gatewayPlistPath(systemServiceHost(), 'prod');
+    if (existsSync(plistPath)) {
+      const plistText = readFileSync(plistPath, 'utf8');
+      if (plistString(plistText, 'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID')?.trim()) return true;
+      const workingDir = plistString(plistText, 'WorkingDirectory')?.trim();
+      if (workingDir && checkoutEnvHasNativeOwner(workingDir)) return true;
+      return false;
+    }
+  } catch {
+    // Fall back to process env and checkout .env when the launchd plist cannot be read.
+  }
+  if (process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID?.trim()) return true;
+  return checkoutEnvHasNativeOwner(repoRoot());
+}
+
 function openUrl(url: string): void {
   const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
   spawn(opener, [url], { stdio: 'ignore', detached: true }).unref();
@@ -140,12 +206,23 @@ export function registerInitCommand(program: Command): void {
     .option('--no-services', 'skip installing the launchd gateway service')
     .option('--no-setup', 'register packs without setup/build/preflight')
     .option('--open', 'open Command Center when the gateway service is running')
+    .option('--copilot-autostart', 'enable always-on Co-Pilot autostart on the gateway')
+    .option('--copilot-preset <preset>', 'Co-Pilot preset to apply (e.g. local-sparks-deepseek)')
     .action(async (opts: InitCliOptions, cmd: Command) => {
       const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
       const port = Number(opts.port);
       if (!Number.isInteger(port) || port <= 0 || port > 65535) {
         output.error(`invalid --port: ${opts.port}`);
         process.exit(1);
+      }
+      let copilotPreset: InitOptions['copilotPreset'];
+      if (opts.copilotPreset !== undefined) {
+        try {
+          copilotPreset = parseCopilotPreset(opts.copilotPreset);
+        } catch (err) {
+          output.error(err instanceof Error ? err.message : String(err));
+          process.exit(1);
+        }
       }
       const interactive =
         !opts.nonInteractive && !opts.yes && !output.json && Boolean(process.stdin.isTTY);
@@ -158,6 +235,8 @@ export function registerInitCommand(program: Command): void {
         services: opts.services !== false,
         setup: opts.setup !== false,
         open: opts.open === true,
+        ...(opts.copilotAutostart ? { copilotAutostart: true } : {}),
+        ...(copilotPreset ? { copilotPreset } : {}),
       };
       const say = (text: string) => {
         if (!output.json) output.write(`${text}\n`);
@@ -176,6 +255,8 @@ export function registerInitCommand(program: Command): void {
           runCli: runSelf,
           run: runProgram,
           waitForNode,
+          configureCopilot: configureGatewayCopilot,
+          gatewayNativeOwnerConfigured,
           localMachine: localDeployMachine(),
           homeActivated: isGatewayHomeActivated,
           platform: process.platform,

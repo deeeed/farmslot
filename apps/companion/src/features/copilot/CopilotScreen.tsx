@@ -1,10 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { baseStyles, colors, spacing } from '../../lib/theme';
 import { NativeConversation } from '../native-conversation/NativeConversation';
 
+import {
+  CopilotAlwaysOnControls,
+  CopilotStatusPillBadge,
+} from './components/CopilotAlwaysOnControls';
 import { copilotStyles as styles } from './styles/copilot.styles';
 import { copilotStatusLine } from './copilot-status';
 import type { useCopilotController } from './use-copilot-controller';
@@ -22,7 +26,43 @@ export function CopilotScreen({
   const native = vm.runtime?.nativeSession;
   if (native)
     return (
-      <View testID="companion-screen-copilot" style={{ flex: 1 }}>
+      <View testID="companion-screen-copilot" style={baseStyles.container}>
+        <View style={styles.embeddedBar}>
+          {vm.statusPill ? <CopilotStatusPillBadge pill={vm.statusPill} embedded /> : <View />}
+          <Pressable
+            testID="companion-copilot-toggle-controls"
+            accessibilityRole="button"
+            style={[styles.embeddedToggle, vm.controlsOpen && styles.embeddedToggleActive]}
+            onPress={actions.toggleControls}
+          >
+            <Ionicons
+              name="options-outline"
+              size={14}
+              color={vm.controlsOpen ? colors.accent : colors.textSecondary}
+            />
+            <Text
+              style={[
+                styles.embeddedToggleText,
+                vm.controlsOpen && styles.embeddedToggleTextActive,
+              ]}
+            >
+              {vm.alwaysOn.autostart ? 'Always-On' : 'Orchestrator'}
+            </Text>
+          </Pressable>
+        </View>
+        {vm.controlsOpen ? (
+          <CopilotAlwaysOnControls
+            embedded
+            state={vm.alwaysOn}
+            disabled={!vm.canConfigure}
+            saving={vm.saving}
+            error={vm.configError}
+            onToggleAutostart={actions.setAutostart}
+            onApplyLocalSparksPreset={actions.applyLocalSparksPreset}
+            onSelectSafetyTier={actions.setSafetyTier}
+            onSelectUnavailablePolicy={actions.setUnavailablePolicy}
+          />
+        ) : null}
         <NativeConversation
           embedded
           params={{
@@ -34,12 +74,12 @@ export function CopilotScreen({
       </View>
     );
   return (
-    <View
+    <ScrollView
       testID="companion-screen-copilot"
-      style={[
-        baseStyles.container,
-        styles.container,
-        { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl },
+      style={baseStyles.container}
+      contentContainerStyle={[
+        styles.scrollContent,
+        { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xxl },
       ]}
     >
       <View style={styles.icon}>
@@ -47,10 +87,23 @@ export function CopilotScreen({
       </View>
       <Text style={styles.title}>Operator Co-Pilot</Text>
       <Text style={styles.status}>{copilotStatusLine(vm.runtime, vm.connected, vm.loading)}</Text>
+      {vm.statusPill ? <CopilotStatusPillBadge pill={vm.statusPill} /> : null}
       <Text style={styles.hint}>
         Start the configured Co-Pilot in Command Center, then follow its native conversation here.
         Existing terminals remain on the Sessions page.
       </Text>
+      {vm.runtime ? (
+        <CopilotAlwaysOnControls
+          state={vm.alwaysOn}
+          disabled={!vm.canConfigure}
+          saving={vm.saving}
+          error={vm.configError}
+          onToggleAutostart={actions.setAutostart}
+          onApplyLocalSparksPreset={actions.applyLocalSparksPreset}
+          onSelectSafetyTier={actions.setSafetyTier}
+          onSelectUnavailablePolicy={actions.setUnavailablePolicy}
+        />
+      ) : null}
       {draft ? (
         <View style={styles.pendingDraft}>
           <Text style={styles.pendingDraftLabel}>Pending instruction</Text>
@@ -86,6 +139,6 @@ export function CopilotScreen({
           <Text style={styles.buttonText}>{vm.loading ? 'Checking…' : 'Retry status'}</Text>
         </Pressable>
       ) : null}
-    </View>
+    </ScrollView>
   );
 }
