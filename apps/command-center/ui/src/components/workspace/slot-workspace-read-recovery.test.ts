@@ -30,3 +30,18 @@ test('a retired pending workspace read cannot paint an error or finish the new l
   assert.equal(view['_loading'], true);
   view['_teardownLive']();
 });
+
+test('expected read absence unblocks slot-workspace loading without painting an error', async (t) => {
+  installFakeGateway(t);
+  const { SlotWorkspace } = await import('./slot-workspace.js');
+  const { WorkspaceReadUnavailableError } = await import('./workspace-reads.js');
+  const view = new SlotWorkspace();
+  view.slotId = 'historical-slot';
+  t.mock.method(view['reads'], 'read', () =>
+    Promise.reject(new WorkspaceReadUnavailableError('Run no longer owns this slot workspace')),
+  );
+  await view['_initLive']();
+  assert.equal(view['_error'], '');
+  assert.equal(view['_loading'], false);
+  view['_teardownLive']();
+});

@@ -9,6 +9,10 @@ import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/clien
 
 import { isRecoveryEpochCurrent } from '../../utils/reconnect.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
+import {
+  WorkspaceReadCancelledError,
+  WorkspaceReadUnavailableError,
+} from '../workspace/workspace-reads.js';
 
 import type { SlotView } from './slot-view.js';
 import {
@@ -248,7 +252,16 @@ export async function loadSlotViewBranchDiff(view: SlotView) {
   } catch (err) {
     // Expected transient failures (node reconnecting, gateway restart). The
     // error is surfaced in the panel; the shared query exposes Retry.
-    if (!isCurrent()) return;
+    if (!isCurrent() || err instanceof WorkspaceReadCancelledError) return;
+    if (err instanceof WorkspaceReadUnavailableError) {
+      view._branchDiffFiles = [];
+      view._branchDiffTestPatterns = null;
+      view._branchDiffHead = '';
+      view._branchDiffTotalAdd = 0;
+      view._branchDiffTotalDel = 0;
+      view._branchDiffError = null;
+      return;
+    }
     const message = err instanceof Error ? err.message : String(err);
     console.warn('[slot-view] branch diff files load failed:', message);
     view._branchDiffFiles = [];

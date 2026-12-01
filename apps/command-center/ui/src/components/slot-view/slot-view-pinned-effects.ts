@@ -2,7 +2,10 @@ import type { FsListResult } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
 
 import { isRecoveryEpochCurrent } from '../../utils/reconnect.js';
-import { WorkspaceReadCancelledError } from '../workspace/workspace-reads.js';
+import {
+  WorkspaceReadCancelledError,
+  WorkspaceReadUnavailableError,
+} from '../workspace/workspace-reads.js';
 
 import type { SlotView } from './slot-view.js';
 import {
@@ -86,6 +89,7 @@ export async function autoPinSlotViewTaskFolder(view: AutoPinTaskFolderView) {
         path: candidate,
         includeIgnored: true,
       });
+      if (error instanceof WorkspaceReadUnavailableError) return;
       if (!(error instanceof Error && /ENOENT|not found|no such file/i.test(error.message))) {
         view._wsError = error instanceof Error ? error.message : String(error);
         return;
@@ -137,6 +141,11 @@ export async function loadSlotViewPinnedEntries(view: SlotView) {
     if (!isCurrentPinnedResult(view, epoch)) return;
     view._pinnedEntries = result.entries;
   } catch (err) {
+    if (err instanceof WorkspaceReadCancelledError) return;
+    if (err instanceof WorkspaceReadUnavailableError) {
+      if (isCurrentPinnedResult(view, epoch)) view._pinnedEntries = [];
+      return;
+    }
     console.warn(
       '[slot-view] pinned entries load failed:',
       err instanceof Error ? err.message : String(err),
@@ -174,6 +183,8 @@ export async function loadSlotViewPinnedSubdir(view: SlotView, dirPath: string) 
     if (!isCurrentPinnedResult(view, epoch)) return;
     view._pinnedEntries = updateSlotViewTreeChildren(view._pinnedEntries, dirPath, result.entries);
   } catch (err) {
+    if (err instanceof WorkspaceReadCancelledError || err instanceof WorkspaceReadUnavailableError)
+      return;
     console.warn(
       '[slot-view] load pinned subdir failed:',
       err instanceof Error ? err.message : String(err),

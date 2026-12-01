@@ -104,7 +104,11 @@ import {
 } from './ready-workspace-selection-model.js';
 import { ReadyWorkspaceState } from './ready-workspace-state.js';
 import { recipeRunArtifactUrl, workspaceArtifactBasename } from './workspace-artifacts.js';
-import { WorkspaceReads } from './workspace-reads.js';
+import {
+  WorkspaceReadCancelledError,
+  WorkspaceReads,
+  WorkspaceReadUnavailableError,
+} from './workspace-reads.js';
 import {
   parseReadyWorkspaceHashState,
   type ReadyWorkspaceHashWriteState,
@@ -845,6 +849,16 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
       }
     } catch (err) {
       if (!current()) return;
+      if (err instanceof WorkspaceReadCancelledError) return;
+      if (err instanceof WorkspaceReadUnavailableError) {
+        if (this._payload?.prPackage) {
+          await this._showPackageDiff();
+          if (!current()) return;
+        }
+        this._recoveryPhase = 'live';
+        this._recoveryMessage = '';
+        return;
+      }
       console.error('[ready-workspace] branch diff failed:', err);
       if (this._payload?.prPackage) {
         const shown = await this._showPackageDiff();
@@ -954,12 +968,14 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
       show(result.diff);
     } catch (err) {
       if (!current()) return;
+      if (err instanceof WorkspaceReadCancelledError) return;
       // The file's section of the package diff stands in for an unreadable slot diff.
       const held = await this._packageDiffText();
       const section = typeof held === 'string' ? heldFileDiff(held, filePath) : undefined;
       if (!current()) return;
       if (section !== undefined) show(section);
-      else this._fileDiffError = err instanceof Error ? err.message : String(err);
+      else if (!(err instanceof WorkspaceReadUnavailableError))
+        this._fileDiffError = err instanceof Error ? err.message : String(err);
     } finally {
       if (captured.ownsView() && this._fileDiffRequest === request) this._fileDiffLoading = false;
     }

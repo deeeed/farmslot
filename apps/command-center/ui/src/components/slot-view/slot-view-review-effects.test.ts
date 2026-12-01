@@ -592,3 +592,16 @@ test('a cleared workspace opens the same branch again', async () => {
   await reopened;
   assert.deepEqual(view._branchDiffFiles, [{ path: 'fresh.ts' }]);
 });
+
+test('expected read absence clears branch-diff loading without surfacing an error', async () => {
+  const { WorkspaceReadUnavailableError } = await import('../workspace/workspace-reads.js');
+  const view = makeView();
+  const load = loadSlotViewBranchDiff(asView(view));
+  pending
+    .shift()
+    ?.reject(new WorkspaceReadUnavailableError('Run no longer owns this slot workspace'));
+  await load;
+  assert.equal(view._branchDiffLoading, false);
+  assert.equal(view._branchDiffError, null);
+  assert.deepEqual(view._branchDiffFiles, []);
+});

@@ -26,7 +26,7 @@ mock.module('../../resource-cache.js', {
     },
   },
 });
-const { WorkspaceReads } = await import('./workspace-reads.js');
+const { WorkspaceReads, WorkspaceReadUnavailableError } = await import('./workspace-reads.js');
 
 test('workspace views share canonical reads, stale data cannot authorize edits, and former owner responses are dropped', async (t) => {
   const query = resourceQuery<{ content: string }>('fs.read', {
@@ -107,29 +107,17 @@ test('workspace views share canonical reads, stale data cannot authorize edits, 
   while (!resolveRead && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 1));
   assert.equal(requests, 1);
   assert.equal(first.ready, false);
-  let settled = false;
-  void a.then(
-    () => {
-      settled = true;
-    },
-    () => {
-      settled = true;
-    },
-  );
   rejectRead(
     Object.assign(new Error('The local file watches are still arming.'), {
       code: 'RESOURCE_OBSERVATION_UNAVAILABLE',
     }),
   );
-  const absentEnd = Date.now() + 2000;
-  while (
-    !first.stateOf('fs.read', { slotId: 'slot', path: 'opened.ts' })?.error &&
-    Date.now() < absentEnd
-  )
-    await new Promise((resolve) => setTimeout(resolve, 1));
+  await assert.rejects(a, WorkspaceReadUnavailableError);
+  await assert.rejects(b, WorkspaceReadUnavailableError);
   assert.equal(first.error, '');
+  assert.equal(first.status, '');
   assert.equal(first.ready, false);
-  assert.equal(settled, false, 'Expected absence keeps the read pending, not failed');
+  assert.equal(first.settledOrUnavailable, true);
   const supported = ownedCache.retry(query);
   const supportedEnd = Date.now() + 2000;
   while (requests < 2 && Date.now() < supportedEnd)
@@ -142,7 +130,7 @@ test('workspace views share canonical reads, stale data cannot authorize edits, 
       dependencies: query.dependencies.map((key) => ({ key, revision: 0 })),
     },
   });
-  await Promise.all([a, b, supported]);
+  await supported;
   assert.equal(first.ready, true);
   assert.equal(second.ready, true);
   const saved = ownedCache.read(query).data;
@@ -321,3 +309,80 @@ test('one read is found by the name read gives it, run pin included', async (t) 
   host.disconnect();
   assert.equal(reads.stateOf('fs.read', params), undefined);
 });
+
+test(
+  'expected read absence rejects with WorkspaceReadUnavailableError, clears loading status, and settles native unsupported reads',
+  { timeout: 5000 },
+  async (t) => {
+    const transport: ResourceCacheTransport = {
+      getConnection: () => ({
+        id: 1,
+        connected: true,
+        authMode: 'none',
+        scope: { gatewayUrl: 'ws://absent.test' },
+        capabilities: {
+          httpBearerAuth: true,
+          voiceInstructionFormatting: false,
+          resourceChanges: {
+            version: 1,
+            epoch: 'absent',
+            versionLists: false,
+            observedReads: 1,
+            workspaceReads: 1,
+          },
+        },
+      }),
+      resynchronize() {},
+      onConnectionChange: () => () => {},
+      onResourceChanged: () => () => {},
+      request: () =>
+        Promise.reject(
+          Object.assign(new Error('Run no longer owns this slot workspace'), {
+            code: 'RESOURCE_OBSERVATION_UNAVAILABLE',
+          }),
+        ),
+    };
+    const ownedCache = createGatewayResourceCache({ transport });
+    cache = ownedCache;
+    const host = new FakeControllerHost();
+    const reads = new WorkspaceReads(
+      host,
+      () => {},
+      () => 'completed-run',
+    );
+    host.connect();
+    t.after(async () => {
+      host.disconnect();
+      await ownedCache.dispose();
+      cache = undefined;
+      owner = 'first-owner';
+    });
+
+    await assert.rejects(
+      reads.read('fs.list', { slotId: 'slot-1', path: '.' }, () =>
+        assert.fail('Expected absence cannot apply data'),
+      ),
+      (err: unknown) =>
+        err instanceof WorkspaceReadUnavailableError &&
+        err.message === 'Run no longer owns this slot workspace',
+    );
+    assert.equal(reads.error, '');
+    assert.equal(reads.status, '');
+    assert.equal(reads.ready, false);
+    assert.equal(reads.hasData, false);
+    assert.equal(reads.settledOrUnavailable, true);
+
+    // Native workspace reads without a saved authenticated reader must also settle, not hang.
+    owner = '';
+    const nativeReads = new WorkspaceReads(host);
+    host.connect();
+    await assert.rejects(
+      nativeReads.read('native.session.workspace.changes', { sessionId: 's1' }, () => {}),
+      (err: unknown) =>
+        err instanceof WorkspaceReadUnavailableError &&
+        /saved authenticated reader/i.test(err.message),
+    );
+    assert.equal(nativeReads.ready, false);
+    assert.match(nativeReads.error, /saved authenticated reader/i);
+  },
+);

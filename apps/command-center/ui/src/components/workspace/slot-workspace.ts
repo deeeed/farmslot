@@ -25,6 +25,7 @@ import {
   retainOpenedChildren,
   WorkspaceReadCancelledError,
   WorkspaceReads,
+  WorkspaceReadUnavailableError,
 } from './workspace-reads.js';
 // NOTE: diff-review and code-viewer use createRenderRoot()=>this (no Shadow DOM)
 // so they don't work inside slot-workspace's Shadow DOM. We use a plain text
@@ -349,7 +350,12 @@ export class SlotWorkspace extends LitElement {
       };
     } catch (err) {
       // A retired read belongs to the previous workspace, including its cancellation.
-      if (version !== this.reads.version || err instanceof WorkspaceReadCancelledError) return;
+      if (
+        version !== this.reads.version ||
+        err instanceof WorkspaceReadCancelledError ||
+        err instanceof WorkspaceReadUnavailableError
+      )
+        return;
       this._error = err instanceof Error ? err.message : 'Failed to load workspace';
     } finally {
       if (version === this.reads.version) this._loading = false;
@@ -378,7 +384,12 @@ export class SlotWorkspace extends LitElement {
       if (version !== this.reads.version) return;
       this._liveEntries = this._updateTreeChildren(this._liveEntries, dirPath, result.entries);
     } catch (err) {
-      if (version !== this.reads.version || err instanceof WorkspaceReadCancelledError) return;
+      if (
+        version !== this.reads.version ||
+        err instanceof WorkspaceReadCancelledError ||
+        err instanceof WorkspaceReadUnavailableError
+      )
+        return;
       this._error = err instanceof Error ? err.message : 'Failed to load directory';
     }
   }
@@ -419,7 +430,12 @@ export class SlotWorkspace extends LitElement {
         next.set(path, result.content);
         this._liveFileContents = next;
       } catch (err) {
-        if (version !== this.reads.version || err instanceof WorkspaceReadCancelledError) return;
+        if (
+          version !== this.reads.version ||
+          err instanceof WorkspaceReadCancelledError ||
+          err instanceof WorkspaceReadUnavailableError
+        )
+          return;
         const next = new Map(this._liveFileContents);
         next.set(path, `Error: ${err instanceof Error ? err.message : 'Failed to read file'}`);
         this._liveFileContents = next;
@@ -430,6 +446,7 @@ export class SlotWorkspace extends LitElement {
 
   private async _handleChangeSelect(path: string) {
     if (this._isLive && !this._liveDiffContents.has(path)) {
+      const version = this.reads.version;
       const read = this.reads
         .read<GitDiffResult>(
           Methods.GIT_DIFF,
@@ -443,7 +460,15 @@ export class SlotWorkspace extends LitElement {
         )
         .then(
           (result) => result.diff,
-          (err: unknown) => `Error: ${err instanceof Error ? err.message : 'Failed to load diff'}`,
+          (err: unknown) => {
+            if (
+              version !== this.reads.version ||
+              err instanceof WorkspaceReadCancelledError ||
+              err instanceof WorkspaceReadUnavailableError
+            )
+              return undefined;
+            return `Error: ${err instanceof Error ? err.message : 'Failed to load diff'}`;
+          },
         );
       // Offline, a file with no saved diff shows its section of the held active-run diff.
       const controller = new AbortController();
@@ -460,6 +485,7 @@ export class SlotWorkspace extends LitElement {
         controller.abort();
         this._heldDiffReads.delete(controller);
       });
+      if (diff === undefined) return;
       this._liveDiffContents = new Map(this._liveDiffContents).set(path, diff);
     }
     this._openFile(path, 'diff');

@@ -630,3 +630,27 @@ test('retiring a workspace clears the prior owner curation and file contents', (
   assert.equal(view._fileDiff, '');
   assert.equal(view._selectedFile, '');
 });
+
+test('expected read absence during ready branch diff stays neutral and unblocks recovery', async (t) => {
+  const { WorkspaceReadUnavailableError } = await import('./workspace-reads.js');
+  const consoleError = t.mock.method(console, 'error', () => {});
+  branchDiffReply = () =>
+    Promise.reject(new WorkspaceReadUnavailableError('Run no longer owns this slot workspace'));
+  t.after(() => {
+    branchDiffReply = undefined;
+  });
+  const view = makePresenter({
+    decision: gateDecision(),
+    _activeTab: 'diff',
+    _recoveryPhase: 'rehydrating',
+    _recoveryMessage: 'Refreshing ready workspace from gateway…',
+  });
+  view.updated(new Map());
+  view._initialized = true;
+  await view._loadBranchDiff();
+  assert.equal(view._recoveryPhase, 'live');
+  assert.equal(view._recoveryMessage, '');
+  assert.equal(view._diffLoading, false);
+  assert.equal(view._diffError, '');
+  assert.equal(consoleError.mock.callCount(), 0);
+});

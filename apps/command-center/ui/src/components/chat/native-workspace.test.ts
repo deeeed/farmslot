@@ -136,3 +136,13 @@ test('a file link opens its file in the Files tab at its line, listing its direc
   await view.openFile('src/lib/other.ts', 'source');
   assert.equal(view.line, 0);
 });
+
+test('expected read absence clears native-workspace loading without painting an error', async () => {
+  const { WorkspaceReadUnavailableError } = await import('../workspace/workspace-reads.js');
+  const view = makeWorkspace(() =>
+    Promise.reject(new WorkspaceReadUnavailableError('Native workspace node disconnected')),
+  );
+  await view.openFile('src/app.ts', 'source');
+  assert.equal(view.loading, false);
+  assert.equal(Reflect.get(view, 'error'), '');
+});

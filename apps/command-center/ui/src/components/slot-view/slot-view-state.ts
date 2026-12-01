@@ -308,6 +308,12 @@ export abstract class SlotViewState extends LitElement {
         this._recoveryPhase = 'live';
         this._recoveryMessage = '';
         this._wsError = '';
+      } else if (
+        this._workspaceReads?.settledOrUnavailable &&
+        this._recoveryPhase === 'rehydrating'
+      ) {
+        this._recoveryPhase = 'live';
+        this._recoveryMessage = '';
       }
     },
     () => this._linkedRun?.id,

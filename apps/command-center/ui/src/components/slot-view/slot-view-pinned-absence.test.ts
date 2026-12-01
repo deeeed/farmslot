@@ -82,3 +82,19 @@ test('a same-workspace superseded probe cannot cancel its replacement or paint a
   assert.equal(view._wsError, '');
   assert.equal(drop.mock.callCount(), 0, 'The replacing probe still owns its query');
 });
+
+test('an expected read absence during task-folder probing stays neutral without setting an error', async (t) => {
+  installFakeGateway(t);
+  const { WorkspaceReads, WorkspaceReadUnavailableError } =
+    await import('../workspace/workspace-reads.js');
+  const { autoPinSlotViewTaskFolder } = await import('./slot-view-pinned-effects.js');
+  const view = fixture(new WorkspaceReads(new FakeControllerHost()));
+  t.mock.method(view._workspaceReads, 'read', () =>
+    Promise.reject(new WorkspaceReadUnavailableError('Run no longer owns this slot workspace')),
+  );
+  const drop = t.mock.method(view._workspaceReads, 'drop');
+  await autoPinSlotViewTaskFolder(view);
+  assert.equal(view._wsError, '');
+  assert.equal(view._pinnedFolder, '');
+  assert.equal(drop.mock.callCount(), 1);
+});

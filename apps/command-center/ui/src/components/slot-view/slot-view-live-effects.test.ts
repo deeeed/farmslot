@@ -3,6 +3,15 @@ import { createHash } from 'node:crypto';
 import { mock, test } from 'node:test';
 
 import { createDraftStore, createMemoryDraftStorage } from '@farmslot/local-store/drafts';
+import {
+  createGatewayResourceCache,
+  type GatewayResourceCache,
+  type ResourceCacheTransport,
+  resourceQuery,
+  type ResourceReadResult,
+} from '@farmslot/protocol/client-cache';
+
+import { FakeControllerHost } from '../../testing/fake-controller-host.js';
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -21,12 +30,14 @@ const gateway = {
 mock.module('../../gateway-client.js', { namedExports: { gateway } });
 let hashRead: () => Promise<unknown> = async () => ({ status: 'ready', data: { hash: 'h1' } });
 let draftScope: string | undefined;
+let liveResourceCache: GatewayResourceCache | undefined;
+let resourceWorkspaceKey: string | undefined;
 mock.module('../../resource-cache.js', {
   namedExports: {
     getEditorDraftScopeId: () => draftScope,
-    getResourceCache: () => ({ retry: () => hashRead() }),
-    getResourceNativeOwnerId: () => undefined,
-    getResourceWorkspaceKey: () => undefined,
+    getResourceCache: () => liveResourceCache ?? { retry: () => hashRead() },
+    getResourceNativeOwnerId: () => resourceWorkspaceKey,
+    getResourceWorkspaceKey: () => resourceWorkspaceKey,
     subscribeResourceCache: () => () => undefined,
   },
 });
@@ -66,8 +77,10 @@ const {
   handleSlotViewChangeSelect,
   handleSlotViewFileSelect,
   handleSlotViewTreeAction,
+  initSlotViewLive,
   loadSlotViewDiffContent,
   openSlotViewFile,
+  teardownSlotViewLive,
 } = await import('./slot-view-live-effects.js');
 const { editSlotViewFile, saveSlotViewDraft, slotViewEditable } =
   await import('./slot-view-edit-effects.js');
@@ -318,3 +331,239 @@ test('a URL-opened branch diff retains a real read failure', async (t) => {
   );
   assert.match([...view._liveDiffContents.values()].join(''), /EACCES/);
 });
+
+test(
+  'initSlotViewLive unblocks cleanly on expected read absence for a historical run and still hydrates if data arrives later',
+  { timeout: 5000 },
+  async (t) => {
+    const { WorkspaceReads } = await import('../workspace/workspace-reads.js');
+    gateway.connectionState = 'connected';
+    gateway.connectionEpoch = 1;
+    let mode: 'absent' | 'ready' = 'absent';
+    const transport: ResourceCacheTransport = {
+      getConnection: () => ({
+        id: 1,
+        connected: true,
+        authMode: 'none',
+        scope: { gatewayUrl: 'ws://slot-live.test' },
+        capabilities: {
+          httpBearerAuth: true,
+          voiceInstructionFormatting: false,
+          resourceChanges: {
+            version: 1,
+            epoch: 'slot-live',
+            versionLists: false,
+            observedReads: 1,
+            workspaceReads: 1,
+          },
+        },
+      }),
+      resynchronize() {},
+      onConnectionChange: () => () => {},
+      onResourceChanged: () => () => {},
+      request: async <T>(method: string, params: unknown) => {
+        if (mode === 'absent') {
+          throw Object.assign(new Error('Run no longer owns this slot workspace'), {
+            code: 'RESOURCE_OBSERVATION_UNAVAILABLE',
+          });
+        }
+        const query = resourceQuery(method as 'fs.list' | 'git.status', params, 'slot-owner');
+        const data =
+          method === 'fs.list'
+            ? { entries: [{ name: 'README.md', path: 'README.md', type: 'file' }] }
+            : { branch: 'main', headSha: 'abc123', ahead: 0, behind: 0, changes: [] };
+        return {
+          data,
+          resourceState: {
+            epoch: 'slot-live',
+            dependencies: query.dependencies.map((key) => ({ key, revision: 1 })),
+          },
+        } as ResourceReadResult<T>;
+      },
+    };
+    const ownedCache = createGatewayResourceCache({ transport });
+    liveResourceCache = ownedCache;
+    resourceWorkspaceKey = 'slot-owner';
+    const host = new FakeControllerHost();
+    let historyRestored = 0;
+    const view = Object.assign(makeView(), {
+      slotId: 'macwork-coredev-1',
+      _linkedRun: { id: 'completed-run-1', slotId: 'macwork-coredev-1' },
+      _showIgnored: true,
+      _wsLoading: false,
+      _wsError: '',
+      _recoveryPhase: 'live' as 'live' | 'stale' | 'rehydrating' | 'error',
+      _recoveryMessage: '',
+      _liveEntries: [] as Array<{ name: string; path: string; type: string }>,
+      _liveGitData: null as { branch: string } | null,
+      _pinnedFolder: '',
+      _loadFileIndex: () => {},
+      _restoreFileFromUrl: async () => {},
+      _restoreHistoryFromUrl: () => {
+        historyRestored++;
+      },
+      _autoPinTaskFolder: () => {},
+      _detectPR: async () => {},
+      _loadBranchDiff: () => {},
+      _loadPinnedEntries: () => {},
+    });
+    const reads = new WorkspaceReads(
+      host,
+      () => {
+        if (reads.ready) {
+          view._recoveryPhase = 'live';
+          view._recoveryMessage = '';
+          view._wsError = '';
+        } else if (reads.settledOrUnavailable && view._recoveryPhase === 'rehydrating') {
+          view._recoveryPhase = 'live';
+          view._recoveryMessage = '';
+        }
+      },
+      () => view._linkedRun?.id,
+    );
+    Object.assign(view, {
+      _workspaceReads: reads,
+      _teardownLive: () => teardownSlotViewLive(view),
+    });
+    Object.defineProperty(view, '_isRecoveryBlocked', {
+      get() {
+        return view._isLive && !view._workspaceReads.hasData && view._recoveryPhase !== 'live';
+      },
+    });
+    host.connect();
+    t.after(async () => {
+      host.disconnect();
+      await ownedCache.dispose();
+      liveResourceCache = undefined;
+      resourceWorkspaceKey = undefined;
+    });
+
+    await initSlotViewLive(view, 1);
+
+    assert.equal(view._recoveryPhase, 'live');
+    assert.equal(view._isRecoveryBlocked, false);
+    assert.equal(view._wsLoading, false);
+    assert.equal(view._wsError, '');
+    assert.equal(view._recoveryMessage, '');
+    assert.equal(view._workspaceReads.status, '');
+    assert.equal(view._workspaceReads.ready, false);
+    assert.equal(historyRestored, 1);
+
+    // The observer stays subscribed: if data arrives later, it hydrates automatically.
+    mode = 'ready';
+    await view._workspaceReads.retry();
+    assert.equal(view._workspaceReads.ready, true);
+    assert.equal(view._liveEntries.length, 1);
+    assert.equal(view._liveEntries[0]?.path, 'README.md');
+    assert.equal(view._liveGitData?.branch, 'main');
+  },
+);
+
+test(
+  'initSlotViewLive unblocks even when FS_LIST reports expected absence while GIT_STATUS is still pending',
+  { timeout: 5000 },
+  async (t) => {
+    const { WorkspaceReads } = await import('../workspace/workspace-reads.js');
+    gateway.connectionState = 'connected';
+    gateway.connectionEpoch = 1;
+    let rejectGit!: (error: Error) => void;
+    const transport: ResourceCacheTransport = {
+      getConnection: () => ({
+        id: 1,
+        connected: true,
+        authMode: 'none',
+        scope: { gatewayUrl: 'ws://slot-live-staggered.test' },
+        capabilities: {
+          httpBearerAuth: true,
+          voiceInstructionFormatting: false,
+          resourceChanges: {
+            version: 1,
+            epoch: 'slot-live-staggered',
+            versionLists: false,
+            observedReads: 1,
+            workspaceReads: 1,
+          },
+        },
+      }),
+      resynchronize() {},
+      onConnectionChange: () => () => {},
+      onResourceChanged: () => () => {},
+      request: <T>(method: string) => {
+        if (method === 'fs.list') {
+          return Promise.reject(
+            Object.assign(new Error('Run no longer owns this slot workspace'), {
+              code: 'RESOURCE_OBSERVATION_UNAVAILABLE',
+            }),
+          );
+        }
+        return new Promise<ResourceReadResult<T>>((_resolve, reject) => {
+          rejectGit = reject;
+        });
+      },
+    };
+    const ownedCache = createGatewayResourceCache({ transport });
+    liveResourceCache = ownedCache;
+    resourceWorkspaceKey = 'slot-owner-staggered';
+    const host = new FakeControllerHost();
+    const view = Object.assign(makeView(), {
+      slotId: 'macwork-coredev-1',
+      _linkedRun: { id: 'completed-run-2', slotId: 'macwork-coredev-1' },
+      _showIgnored: true,
+      _wsLoading: false,
+      _wsError: '',
+      _recoveryPhase: 'live' as 'live' | 'stale' | 'rehydrating' | 'error',
+      _recoveryMessage: '',
+      _liveEntries: [],
+      _liveGitData: null,
+      _pinnedFolder: '',
+      _loadFileIndex: () => {},
+      _restoreFileFromUrl: async () => {},
+      _restoreHistoryFromUrl: () => {},
+      _autoPinTaskFolder: () => {},
+      _detectPR: async () => {},
+      _loadBranchDiff: () => {},
+      _loadPinnedEntries: () => {},
+    });
+    const reads = new WorkspaceReads(
+      host,
+      () => {},
+      () => view._linkedRun?.id,
+    );
+    Object.assign(view, {
+      _workspaceReads: reads,
+      _teardownLive: () => teardownSlotViewLive(view),
+    });
+    Object.defineProperty(view, '_isRecoveryBlocked', {
+      get() {
+        return view._isLive && !view._workspaceReads.hasData && view._recoveryPhase !== 'live';
+      },
+    });
+    host.connect();
+    t.after(async () => {
+      host.disconnect();
+      await ownedCache.dispose();
+      liveResourceCache = undefined;
+      resourceWorkspaceKey = undefined;
+    });
+
+    await initSlotViewLive(view, 1);
+
+    assert.equal(view._recoveryPhase, 'live');
+    assert.equal(view._isRecoveryBlocked, false);
+    assert.equal(view._wsError, '');
+    assert.equal(view._wsLoading, false);
+    assert.equal(view._workspaceReads.ready, false);
+
+    // Once GIT_STATUS also reports expected absence, status clears to ''.
+    rejectGit(
+      Object.assign(new Error('Run no longer owns this slot workspace'), {
+        code: 'RESOURCE_OBSERVATION_UNAVAILABLE',
+      }),
+    );
+    const deadline = Date.now() + 2000;
+    while (view._workspaceReads.status !== '' && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    assert.equal(view._workspaceReads.status, '');
+    assert.equal(view._workspaceReads.ready, false);
+  },
+);

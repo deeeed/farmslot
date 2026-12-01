@@ -20,6 +20,15 @@ import { isExpectedReadAbsence } from '../../utils/resource-read-status.js';
 export class WorkspaceReadCancelledError extends Error {
   constructor() {
     super('Workspace read superseded');
+    this.name = 'WorkspaceReadCancelledError';
+  }
+}
+
+/** An expected observation absence (such as arming watches or a retired run). */
+export class WorkspaceReadUnavailableError extends Error {
+  constructor(message = 'Workspace observation unavailable') {
+    super(message);
+    this.name = 'WorkspaceReadUnavailableError';
   }
 }
 
@@ -89,6 +98,15 @@ export class WorkspaceReads implements ReactiveController {
   get ready() {
     return this.reads.size > 0 && [...this.reads.values()].every((r) => r.state.status === 'ready');
   }
+  /** Every open read is either ready or in an expected observation absence. */
+  get settledOrUnavailable(): boolean {
+    return (
+      this.reads.size > 0 &&
+      [...this.reads.values()].every(
+        (r) => r.state.status === 'ready' || isExpectedReadAbsence(r.state),
+      )
+    );
+  }
   /**
    * One open read's state, named as `read` names it. Undefined when that read is not open, or the
    * view no longer belongs to the owner that opened it.
@@ -110,7 +128,7 @@ export class WorkspaceReads implements ReactiveController {
   }
   get status() {
     if (this.error) return this.error;
-    if (this.ready || this.reads.size === 0) return '';
+    if (this.settledOrUnavailable || this.reads.size === 0) return '';
     return this.hasData ? 'Refreshing files…' : 'Loading files…';
   }
   drop(method: string, params: Record<string, unknown>) {
@@ -142,8 +160,13 @@ export class WorkspaceReads implements ReactiveController {
     const pinnedRun = this.runId?.();
     if (pinnedRun && params && typeof params === 'object' && Reflect.get(params, 'slotId'))
       params = { ...params, runId: pinnedRun };
-    let query = resourceQuery<T>(method as ResourceReadMethod, params, getResourceNativeOwnerId());
-    const old = this.reads.get(query.id);
+    const initialReader = getResourceNativeOwnerId();
+    let query =
+      method.startsWith('native.') && !initialReader
+        ? undefined
+        : resourceQuery<T>(method as ResourceReadMethod, params, initialReader);
+    let readKey = query?.id ?? `unsupported:${method}:${JSON.stringify(params)}`;
+    const old = this.reads.get(readKey);
     old?.stop?.();
     old?.cancel();
     // Bound active opened snapshots too; durable per-slot/run shared bounds live in ResourceStore.
@@ -163,7 +186,7 @@ export class WorkspaceReads implements ReactiveController {
       const read: OpenRead = {
         state: { status: 'loading' },
         method,
-        retry: async () => getResourceCache()?.retry(query),
+        retry: async () => (query ? getResourceCache()?.retry(query) : undefined),
         cancel: () => {
           if (!settled) {
             settled = true;
@@ -184,19 +207,29 @@ export class WorkspaceReads implements ReactiveController {
                 message: 'Native workspace requires its saved authenticated reader.',
               },
             };
+            if (!settled) {
+              settled = true;
+              reject(new WorkspaceReadUnavailableError(read.state.error?.message));
+            }
             this.changed();
             this.host.requestUpdate();
             return;
           }
-          query = resourceQuery<T>(method as ResourceReadMethod, params, reader);
+          const nextQuery = resourceQuery<T>(method as ResourceReadMethod, params, reader);
+          query = nextQuery;
+          if (readKey !== nextQuery.id && this.reads.get(readKey) === read) {
+            this.reads.delete(readKey);
+            readKey = nextQuery.id;
+            this.reads.set(readKey, read);
+          }
           read.state = { status: 'loading' };
           if (cache && this.connected)
-            read.stop = cache.observe(query, (state) => {
+            read.stop = cache.observe(nextQuery, (state) => {
               if (
                 binding !== bindVersion ||
                 generation !== this.generation ||
                 owner !== getResourceWorkspaceKey() ||
-                this.reads.get(query.id) !== read
+                this.reads.get(readKey) !== read
               )
                 return;
               if (pinnedRun !== this.runId?.()) {
@@ -217,14 +250,18 @@ export class WorkspaceReads implements ReactiveController {
                   resolve(state.data);
                 }
               }
-              if (
-                state.error &&
-                !isExpectedReadAbsence(state) &&
-                !isSupersededRead(state.error) &&
-                !settled
-              ) {
-                settled = true;
-                reject(new Error(state.error.message));
+              if (!settled) {
+                if (isExpectedReadAbsence(state)) {
+                  settled = true;
+                  reject(
+                    new WorkspaceReadUnavailableError(
+                      state.error?.message || 'Workspace observation unavailable',
+                    ),
+                  );
+                } else if (state.error && !isSupersededRead(state.error)) {
+                  settled = true;
+                  reject(new Error(state.error.message));
+                }
               }
               if (changed) {
                 this.changed();
@@ -235,7 +272,7 @@ export class WorkspaceReads implements ReactiveController {
           this.host.requestUpdate();
         },
       };
-      this.reads.set(query.id, read);
+      this.reads.set(readKey, read);
       read.bind();
     });
   }

@@ -21,7 +21,11 @@ import { diffSelectionHandOff } from '../../utils/diff-test-filter.js';
 import { renderChatMarkdown } from '../../utils/markdown.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
-import { WorkspaceReads } from '../workspace/workspace-reads.js';
+import {
+  WorkspaceReadCancelledError,
+  WorkspaceReads,
+  WorkspaceReadUnavailableError,
+} from '../workspace/workspace-reads.js';
 
 /** Commands a native view sends. Its reads come from the shared resource cache. */
 export type NativeSessionCommand =
@@ -330,7 +334,12 @@ export class NativeWorkspace extends LitElement {
       if (this.selected)
         await this.openFile(this.selected, this.display, sessionId, executionNodeId);
     } catch (error) {
-      if (revision === this.revision) this.error = (error as Error).message;
+      if (
+        revision === this.revision &&
+        !(error instanceof WorkspaceReadCancelledError) &&
+        !(error instanceof WorkspaceReadUnavailableError)
+      )
+        this.error = (error as Error).message;
     } finally {
       if (revision === this.revision) this.loading = false;
     }
@@ -406,7 +415,12 @@ export class NativeWorkspace extends LitElement {
         }
       }
     } catch (error) {
-      if (revision === this.revision) this.error = (error as Error).message;
+      if (
+        revision === this.revision &&
+        !(error instanceof WorkspaceReadCancelledError) &&
+        !(error instanceof WorkspaceReadUnavailableError)
+      )
+        this.error = (error as Error).message;
     } finally {
       if (revision === this.revision) this.loading = false;
     }

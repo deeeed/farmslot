@@ -100,7 +100,11 @@ import {
   dedupeWorkspaceEvidenceArtifacts,
   renderWorkspaceEvidencePreview,
 } from './workspace-evidence-preview.js';
-import { WorkspaceReads } from './workspace-reads.js';
+import {
+  WorkspaceReadCancelledError,
+  WorkspaceReads,
+  WorkspaceReadUnavailableError,
+} from './workspace-reads.js';
 import {
   parseReviewWorkspaceHashState,
   type ReviewWorkspaceTab,
@@ -659,6 +663,14 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
       await this._selectListedFile(result.files);
     } catch (err) {
       if (!current()) return;
+      if (err instanceof WorkspaceReadCancelledError) return;
+      if (err instanceof WorkspaceReadUnavailableError) {
+        if (await this._showReviewDiff(true)) return;
+        if (!current()) return;
+        this._recoveryPhase = 'live';
+        this._recoveryMessage = '';
+        return;
+      }
       console.error('[review-workspace] branch diff failed:', err);
       if (await this._showReviewDiff(true)) return;
       if (!current()) return;
@@ -801,12 +813,14 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
       if (current()) this._fileDiff = result.diff;
     } catch (err) {
       if (!current()) return;
+      if (err instanceof WorkspaceReadCancelledError) return;
       // The file's section of the review diff stands in for an unreadable source.
       const held = await this._reviewDiffText(true);
       const section = typeof held === 'string' ? heldFileDiff(held, path) : undefined;
       if (!current()) return;
       this._fileDiff = section ?? '';
-      if (section === undefined) this._diffError = err instanceof Error ? err.message : String(err);
+      if (section === undefined && !(err instanceof WorkspaceReadUnavailableError))
+        this._diffError = err instanceof Error ? err.message : String(err);
     } finally {
       if (captured.ownsView() && epoch === this._sourceLoadEpoch) this._fileDiffLoading = false;
     }
@@ -1453,7 +1467,12 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
       keep(blobKey(result.content), result.content);
       show(result.content);
     } catch (error) {
-      if (captured.current() && epoch === this._sourceLoadEpoch)
+      if (
+        captured.current() &&
+        epoch === this._sourceLoadEpoch &&
+        !(error instanceof WorkspaceReadCancelledError) &&
+        !(error instanceof WorkspaceReadUnavailableError)
+      )
         this._commentFileError =
           error instanceof Error ? error.message : 'Reviewed source is unavailable.';
     } finally {
