@@ -42,8 +42,10 @@ function readInlineTextDocument(attachment: NativeAdapterAttachment): string | u
     const buffer = readFileSync(attachment.storedPath);
     if (buffer.includes(0)) return undefined;
     return buffer.toString('utf8');
-  } catch {
-    return undefined;
+  } catch (error) {
+    // Only fall back to a path reference if the staged file was concurrently removed.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
   }
 }
 
@@ -199,7 +201,7 @@ export function buildAcpPromptBlocks(
   const fallbackRefs: string[] = [];
 
   for (const att of attachments) {
-    if (att.kind === 'image' && promptCapabilities?.image !== false) {
+    if (att.kind === 'image' && promptCapabilities?.image === true) {
       const data = readBase64IfInlineable(att);
       if (data) {
         blocks.push({ type: 'image', mimeType: att.mimeType, data });
@@ -211,7 +213,7 @@ export function buildAcpPromptBlocks(
         blocks.push({ type: 'audio', mimeType: att.mimeType, data });
         continue;
       }
-    } else if (att.kind === 'document' && promptCapabilities?.embeddedContext !== false) {
+    } else if (att.kind === 'document' && promptCapabilities?.embeddedContext === true) {
       const inlineText = readInlineTextDocument(att);
       if (inlineText !== undefined) {
         blocks.push({

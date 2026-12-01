@@ -2,7 +2,7 @@ import { type RecordingConfig, useAudioRecorder } from '@siteed/audio-studio';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
   Modal,
@@ -24,6 +24,9 @@ import { ensureMicrophonePermission } from '../../../lib/audio-permissions';
 import {
   companionAttachmentKindBadge,
   type CompanionDraftAttachment,
+  readAndDeleteRecordedAudio,
+  stopAndDeleteRecording,
+  stripDataUriPrefix,
   utf8ToBase64,
 } from '../../../lib/native-attachments';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
@@ -58,8 +61,13 @@ export function NativeAttachmentPreviewStrip({
           testID={`companion-native-attachment-chip-${att.attachmentId}`}
           style={[styles.chip, att.status === 'error' && styles.chipError]}
         >
-          {att.kind === 'image' && att.previewUri ? (
-            <Image source={{ uri: att.previewUri }} style={styles.thumb} />
+          {att.kind === 'image' && (att.previewUri || att.base64) ? (
+            <Image
+              source={{
+                uri: att.previewUri ?? `data:${att.mimeType};base64,${att.base64}`,
+              }}
+              style={styles.thumb}
+            />
           ) : (
             <View style={styles.badge}>
               <Text style={styles.badgeText}>{companionAttachmentKindBadge(att)}</Text>
@@ -125,12 +133,48 @@ export function NativeAttachmentPickerModal({
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
   const audioRecorder = useAudioRecorder();
+  const recordingRef = useRef(false);
+  const audioRecorderRef = useRef(audioRecorder);
+  audioRecorderRef.current = audioRecorder;
 
   const canImage = capabilities.supported && capabilities.kinds.includes('image');
   const canAudio = capabilities.supported && capabilities.kinds.includes('audio');
   const canDocument = capabilities.supported && capabilities.kinds.includes('document');
 
+  const deleteTempFile = useCallback(async (fileUri: string) => {
+    try {
+      await FileSystem.deleteAsync(fileUri, { idempotent: true });
+    } catch {
+      // Best-effort temp file cleanup on device cache.
+    }
+  }, []);
+
+  const discardActiveRecording = useCallback(async () => {
+    if (!recordingRef.current) return;
+    recordingRef.current = false;
+    setRecording(false);
+    try {
+      await stopAndDeleteRecording(audioRecorderRef.current, deleteTempFile);
+    } catch {
+      // Recorder may already have stopped during modal dismissal/unmount.
+    }
+  }, [deleteTempFile]);
+
+  useEffect(() => {
+    if (!visible && recordingRef.current) {
+      void discardActiveRecording();
+    }
+  }, [visible, discardActiveRecording]);
+
+  useEffect(
+    () => () => {
+      void discardActiveRecording();
+    },
+    [discardActiveRecording],
+  );
+
   const closeAll = () => {
+    void discardActiveRecording();
     setCameraOpen(false);
     setNoteOpen(false);
     setStatusError('');
@@ -150,10 +194,24 @@ export function NativeAttachmentPickerModal({
         setStatusError('Clipboard image could not be read.');
         return;
       }
+      const stripped = stripDataUriPrefix(image.data);
+      let previewUri: string | undefined;
+      if (FileSystem.cacheDirectory) {
+        const cacheUri = `${FileSystem.cacheDirectory}farmslot-att-${Date.now()}.png`;
+        try {
+          await FileSystem.writeAsStringAsync(cacheUri, stripped.base64, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+          previewUri = cacheUri;
+        } catch {
+          // Preview falls back to draft base64 if cache write is unavailable.
+        }
+      }
       onAttach({
         filename: `clipboard-${Date.now()}.png`,
         mimeType: 'image/png',
-        base64: image.data,
+        base64: stripped.base64,
+        previewUri,
       });
       closeAll();
     } catch (cause) {
@@ -197,7 +255,7 @@ export function NativeAttachmentPickerModal({
   const handleToggleAudioRecord = async () => {
     setStatusError('');
     try {
-      if (!recording) {
+      if (!recordingRef.current) {
         const perm = await ensureMicrophonePermission();
         if (!perm.granted) {
           setStatusError(perm.message);
@@ -210,18 +268,25 @@ export function NativeAttachmentPickerModal({
           output: { primary: { enabled: true } },
         };
         await audioRecorder.startRecording(config);
+        recordingRef.current = true;
         setRecording(true);
         return;
       }
-      const result = await audioRecorder.stopRecording();
+      recordingRef.current = false;
       setRecording(false);
+      const result = await audioRecorder.stopRecording();
       if (!result?.fileUri) {
         setStatusError('Recorded audio file was not saved.');
         return;
       }
-      const base64 = await FileSystem.readAsStringAsync(result.fileUri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
+      const base64 = await readAndDeleteRecordedAudio(
+        result.fileUri,
+        (uri) =>
+          FileSystem.readAsStringAsync(uri, {
+            encoding: FileSystem.EncodingType.Base64,
+          }),
+        deleteTempFile,
+      );
       onAttach({
         filename: `audio-${Date.now()}.wav`,
         mimeType: 'audio/wav',
@@ -229,6 +294,7 @@ export function NativeAttachmentPickerModal({
       });
       closeAll();
     } catch (cause) {
+      recordingRef.current = false;
       setRecording(false);
       setStatusError(cause instanceof Error ? cause.message : String(cause));
     }

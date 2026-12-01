@@ -1563,10 +1563,15 @@ ${JSON.stringify(
     this.inventoryStops = [];
     this.revokeDraftPreviews(this.draftAttachments);
     this.revokeDraftPreviews(this.newSessionAttachments);
-    if (this.sentAttachmentPreviews) {
+    this.revokeSentPreviews();
+  }
+
+  private revokeSentPreviews() {
+    if (!this.sentAttachmentPreviews?.size) return;
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
       for (const url of this.sentAttachmentPreviews.values()) URL.revokeObjectURL(url);
-      this.sentAttachmentPreviews.clear();
     }
+    this.sentAttachmentPreviews.clear();
   }
 
   private revokeDraftPreviews(items?: readonly DraftNativeAttachment[]) {
@@ -2132,6 +2137,7 @@ ${JSON.stringify(
     this.error = '';
     this.pollError = '';
     this.revokeDraftPreviews(this.draftAttachments);
+    this.revokeSentPreviews();
     this.draftAttachments = [];
     this.dragOver = false;
     this.readUnavailableSince = undefined;
@@ -2401,17 +2407,38 @@ ${JSON.stringify(
       this.busy = true;
       if (firstPrompt || pendingNewAttachments.length) {
         const uploadedRefs: NativeChatAttachmentRef[] = [];
-        for (const item of pendingNewAttachments) {
-          const ref = await uploadNativeAttachment(
-            this.api,
-            {
-              sessionId: result.session.id,
-              executionNodeId: result.session.executionNodeId,
-            },
-            item,
-          );
-          uploadedRefs.push(ref);
-          if (item.previewUrl) this.sentAttachmentPreviews.set(ref.attachmentId, item.previewUrl);
+        const migratedDrafts: DraftNativeAttachment[] = pendingNewAttachments.map((item) => ({
+          ...item,
+        }));
+        for (let i = 0; i < migratedDrafts.length; i += 1) {
+          const item = migratedDrafts[i]!;
+          try {
+            const ref = await uploadNativeAttachment(
+              this.api,
+              {
+                sessionId: result.session.id,
+                executionNodeId: result.session.executionNodeId,
+              },
+              item,
+            );
+            migratedDrafts[i] = { ...item, status: 'uploaded', progress: 1, error: undefined, ref };
+            uploadedRefs.push(ref);
+          } catch (uploadError) {
+            const uploadMessage =
+              uploadError instanceof Error ? uploadError.message : String(uploadError);
+            migratedDrafts[i] = { ...item, status: 'error', error: uploadMessage };
+            // Session is already selected: migrate prompt + attachments into the active composer
+            // so Retry / Send work cleanly instead of stranding them in the hidden creation form.
+            this.draft = firstPrompt;
+            if (firstPrompt) safeLsSet(this.sessionKey(`draft:${result.session.id}`), firstPrompt);
+            this.draftAttachments = migratedDrafts;
+            this.newSessionAttachments = [];
+            this.prompt = '';
+            safeLsRemove(this.key('new-prompt'));
+            this.error = `The session started, but uploading "${item.filename}" failed: ${uploadMessage}`;
+            await this.refreshSessions();
+            return;
+          }
         }
         const command: LocalCommand = {
           sessionId: result.session.id,
@@ -2423,9 +2450,20 @@ ${JSON.stringify(
         };
         if (!safeLsSet(this.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
           this.draft = firstPrompt;
+          if (migratedDrafts.length) {
+            this.draftAttachments = migratedDrafts;
+            this.newSessionAttachments = [];
+          }
+          this.prompt = '';
+          safeLsRemove(this.key('new-prompt'));
           this.error =
             'The session started. Browser storage is unavailable; send the prompt from this conversation.';
           return;
+        }
+        for (const item of migratedDrafts) {
+          if (item.previewUrl) {
+            (this.sentAttachmentPreviews ??= new Map()).set(item.attachmentId, item.previewUrl);
+          }
         }
         this.localCommand = command;
         this.newSessionAttachments = [];

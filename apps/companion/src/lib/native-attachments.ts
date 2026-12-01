@@ -145,9 +145,9 @@ export function createCompanionDraftAttachment(params: {
   const filename = sanitizeNativeAttachmentFilename(params.filename, mimeType);
   const attachmentId =
     params.attachmentId ?? `mob-att-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  const previewUri =
-    params.previewUri ??
-    (kind === 'image' ? `data:${mimeType};base64,${stripped.base64}` : undefined);
+  // Keep previewUri lightweight (file:// cache URI when supplied) instead of duplicating
+  // the full base64 payload in React state.
+  const previewUri = params.previewUri;
 
   return {
     attachment: {
@@ -162,6 +162,65 @@ export function createCompanionDraftAttachment(params: {
       progress: 0,
     },
   };
+}
+
+export const MAX_SENT_ATTACHMENT_PREVIEWS = 20;
+
+/**
+ * Merge lightweight file:// preview URIs into the sent preview map, skipping inline data: URIs
+ * and capping total entries so React state never accumulates multi-MB base64 strings.
+ */
+export function pruneSentAttachmentPreviews(
+  current: Readonly<Record<string, string>>,
+  patch: Readonly<Record<string, string>>,
+  maxEntries = MAX_SENT_ATTACHMENT_PREVIEWS,
+): Record<string, string> {
+  const next: Record<string, string> = { ...current };
+  for (const [id, uri] of Object.entries(patch)) {
+    if (!uri || uri.startsWith('data:')) continue;
+    delete next[id];
+    next[id] = uri;
+  }
+  const keys = Object.keys(next);
+  if (keys.length > maxEntries) {
+    for (const staleKey of keys.slice(0, keys.length - maxEntries)) {
+      delete next[staleKey];
+    }
+  }
+  return next;
+}
+
+export interface StoppableAudioRecorder {
+  stopRecording: () => Promise<{ fileUri?: string } | null | undefined>;
+}
+
+/**
+ * Stop an active recording and remove its temporary WAV file when discarding a recording
+ * (e.g. closing the picker modal or unmounting while recording is still active).
+ */
+export async function stopAndDeleteRecording(
+  recorder: StoppableAudioRecorder,
+  deleteFile: (fileUri: string) => Promise<void>,
+): Promise<void> {
+  const result = await recorder.stopRecording();
+  if (result?.fileUri) {
+    await deleteFile(result.fileUri);
+  }
+}
+
+/**
+ * Read a recorded WAV file as base64 and always delete the temporary file afterwards.
+ */
+export async function readAndDeleteRecordedAudio(
+  fileUri: string,
+  readAsBase64: (uri: string) => Promise<string>,
+  deleteFile: (uri: string) => Promise<void>,
+): Promise<string> {
+  try {
+    return await readAsBase64(fileUri);
+  } finally {
+    await deleteFile(fileUri);
+  }
 }
 
 export type CompanionRpcRequest = <T = unknown>(

@@ -506,10 +506,18 @@ export const codexNativeAdapter: NativeAdapter = {
       async steer(text, id, attachments) {
         if (!turnId)
           throw new NativeRequestRefused('Codex has no running turn to add the message to');
+        let input: Array<Record<string, unknown>>;
+        try {
+          input = buildCodexTurnInput(text, attachments);
+        } catch (error) {
+          throw new NativeRequestRefused(
+            error instanceof Error ? error.message : 'Failed to prepare turn attachments',
+          );
+        }
         const result = wireObject(
           await process.request('turn/steer', {
             threadId: nativeSessionId,
-            input: buildCodexTurnInput(text, attachments),
+            input,
             expectedTurnId: turnId,
             clientUserMessageId: id,
           }),

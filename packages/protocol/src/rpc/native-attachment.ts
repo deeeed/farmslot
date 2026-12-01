@@ -231,45 +231,62 @@ export interface NativeMultimodalCapabilities {
   reason?: string;
 }
 
-const KNOWN_TEXT_ONLY_MODEL_PATTERNS: readonly RegExp[] = [
-  /\bdeepseek[-_/ ]?(?:v[234]|r1|coder|chat|reasoner)\b/i,
-  /\bqwen2\.?5[-_/ ]?coder\b/i,
-  /\bqwen3[-_/ ]?coder\b/i,
-  /\bllama[-_/ ]?3(?:\.[013])?(?!.*vision)\b/i,
-  /\bcodestral\b/i,
-  /\bmistral[-_/ ]?(?:small|nemo|7b)\b/i,
-  /\bo1[-_/ ]?mini\b/i,
-  /\bo3[-_/ ]?mini\b/i,
-  /\bglm[-_/ ]?(?:4[-_/ ]?air|4\.5[-_/ ]?air|5(?:\.\d+)?[-_/ ]?(?:flash|air)?)\b/i,
-  /\bgrok[-_/ ]?code[-_/ ]?fast\b/i,
-];
+const CANONICAL_ATTACHMENT_KINDS: readonly NativeAttachmentKind[] = ['image', 'audio', 'document'];
 
-const AUDIO_CAPABLE_MODEL_PATTERNS: readonly RegExp[] = [/\bgemini\b/i, /\bgpt-4o[-_/ ]?audio\b/i];
+function normalizeDeclaredAttachmentKinds(
+  declared: readonly NativeAttachmentKind[] | undefined,
+): NativeAttachmentKind[] {
+  if (!declared?.length) return [];
+  const allowed = new Set(declared);
+  return CANONICAL_ATTACHMENT_KINDS.filter((kind) => allowed.has(kind));
+}
 
-const IMAGE_DOC_ONLY_MODEL_PATTERNS: readonly RegExp[] = [/\bclaude\b/i];
-
-const MULTIMODAL_KNOWN_RUNNERS = new Set([
-  'claude',
-  'claude-acp',
-  'codex',
-  'antigravity',
-  'cursor',
-  'pi',
-  'opencode',
-  'grok',
-]);
+/**
+ * Declarative launch-time hints used only before a live session exists to report
+ * its authoritative `session.capabilities.attachments`.
+ * Adapters with fixed multimodal protocols (Claude, Codex) declare `image` + `document`.
+ * Dynamic adapters (Pi, ACP) depend on runtime model/agent capabilities, so launch-time
+ * hints fail closed on vision/audio (`document` only) until the running session advertises them.
+ */
+const LAUNCH_DECLARED_ATTACHMENT_KINDS: Readonly<Record<string, readonly NativeAttachmentKind[]>> =
+  {
+    claude: ['image', 'document'],
+    codex: ['image', 'document'],
+    'claude-acp': ['document'],
+    antigravity: ['document'],
+    cursor: ['document'],
+    pi: ['document'],
+    opencode: ['document'],
+    grok: ['document'],
+  };
 
 /**
  * Single source of truth for multimodal chat attachment support across Command Center,
  * Companion, Gateway, and execution nodes.
+ *
+ * Active sessions MUST pass `sessionCapabilities`; `sessionCapabilities.attachments` is
+ * authoritative and fails closed when absent or empty (never guessing from runner/model names).
  */
 export function nativeMultimodalCapabilities(
   runner: string | undefined,
-  model?: string | null,
+  _model?: string | null,
   sessionCapabilities?: Pick<NativeSessionCapabilities, 'attachments'>,
 ): NativeMultimodalCapabilities {
   const normalizedRunner = (runner ?? '').trim().toLowerCase();
-  const normalizedModel = (model ?? '').trim();
+
+  if (sessionCapabilities !== undefined) {
+    const kinds = normalizeDeclaredAttachmentKinds(sessionCapabilities.attachments);
+    if (kinds.length === 0) {
+      return {
+        supported: false,
+        kinds: [],
+        reason: normalizedRunner
+          ? `This ${normalizedRunner} session does not advertise attachment support.`
+          : 'This session does not advertise attachment support.',
+      };
+    }
+    return { supported: true, kinds };
+  }
 
   if (!normalizedRunner) {
     return {
@@ -279,55 +296,18 @@ export function nativeMultimodalCapabilities(
     };
   }
 
-  if (!MULTIMODAL_KNOWN_RUNNERS.has(normalizedRunner)) {
+  const launchKinds = normalizeDeclaredAttachmentKinds(
+    LAUNCH_DECLARED_ATTACHMENT_KINDS[normalizedRunner],
+  );
+  if (launchKinds.length === 0) {
     return {
       supported: false,
       kinds: [],
-      reason: `Runner "${normalizedRunner}" does not support native chat attachments.`,
+      reason: `Runner "${normalizedRunner}" does not declare native chat attachment support.`,
     };
   }
 
-  if (normalizedModel && KNOWN_TEXT_ONLY_MODEL_PATTERNS.some((re) => re.test(normalizedModel))) {
-    return {
-      supported: false,
-      kinds: [],
-      reason: `Model "${normalizedModel}" is text-only and does not support multimodal attachments.`,
-    };
-  }
-
-  let kinds: NativeAttachmentKind[];
-  if (normalizedRunner === 'antigravity') {
-    if (normalizedModel && IMAGE_DOC_ONLY_MODEL_PATTERNS.some((re) => re.test(normalizedModel))) {
-      kinds = ['image', 'document'];
-    } else {
-      kinds = ['image', 'audio', 'document'];
-    }
-  } else if (normalizedRunner === 'claude' || normalizedRunner === 'claude-acp') {
-    kinds = ['image', 'document'];
-  } else if (normalizedRunner === 'codex') {
-    kinds = ['image', 'document'];
-  } else if (
-    normalizedModel &&
-    AUDIO_CAPABLE_MODEL_PATTERNS.some((re) => re.test(normalizedModel))
-  ) {
-    kinds = ['image', 'audio', 'document'];
-  } else {
-    kinds = ['image', 'document'];
-  }
-
-  if (sessionCapabilities?.attachments !== undefined) {
-    const allowed = new Set(sessionCapabilities.attachments);
-    kinds = kinds.filter((kind) => allowed.has(kind));
-    if (kinds.length === 0) {
-      return {
-        supported: false,
-        kinds: [],
-        reason: `This ${normalizedRunner} session does not advertise attachment support.`,
-      };
-    }
-  }
-
-  return { supported: kinds.length > 0, kinds };
+  return { supported: true, kinds: launchKinds };
 }
 
 export function nativeMultimodalSummary(capabilities: NativeMultimodalCapabilities): string {

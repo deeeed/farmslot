@@ -49,6 +49,7 @@ import { takeCompanionCopilotDraftEntry } from '../../lib/copilot-ops-dock';
 import {
   type CompanionDraftAttachment,
   createCompanionDraftAttachment,
+  pruneSentAttachmentPreviews,
   uploadCompanionAttachment,
 } from '../../lib/native-attachments';
 import {
@@ -285,6 +286,7 @@ export function useNativeConversationController(params: NativeConversationParams
     draftRef.current = params.draft ?? '';
     setAttachments([]);
     attachmentsRef.current = [];
+    setSentAttachmentPreviews({});
     void (async () => {
       try {
         const saved = await conversationStorage.read(storageKey);
@@ -600,7 +602,8 @@ export function useNativeConversationController(params: NativeConversationParams
           },
         );
         if (currentStorageKey.current === keyAtStart) {
-          updateAttachment(attachmentId, { status: 'uploaded', progress: 1, ref });
+          // Drop raw base64 bytes from React state once staged on the execution node.
+          updateAttachment(attachmentId, { status: 'uploaded', progress: 1, ref, base64: '' });
         }
         return ref;
       } catch (cause) {
@@ -706,10 +709,12 @@ export function useNativeConversationController(params: NativeConversationParams
       setDraft('');
       const previewPatch: Record<string, string> = {};
       for (const item of currentAttachments) {
-        if (item.previewUri) previewPatch[item.attachmentId] = item.previewUri;
+        if (item.previewUri && !item.previewUri.startsWith('data:')) {
+          previewPatch[item.attachmentId] = item.previewUri;
+        }
       }
       if (Object.keys(previewPatch).length) {
-        setSentAttachmentPreviews((prev) => ({ ...prev, ...previewPatch }));
+        setSentAttachmentPreviews((prev) => pruneSentAttachmentPreviews(prev, previewPatch));
       }
       attachmentsRef.current = [];
       setAttachments([]);

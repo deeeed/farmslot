@@ -20,6 +20,7 @@ import {
 import { NativeAttachmentStore } from './attachments.js';
 import type { NativeSessionClient } from './client.js';
 import { decodeRequest } from './ipc.js';
+import { piDeclaredAttachments } from './pi.js';
 import { routeNativeSession } from './service.js';
 
 const tempDirs: string[] = [];
@@ -42,6 +43,7 @@ describe('NativeAttachmentStore', () => {
     const root = createTempRoot();
     const store = new NativeAttachmentStore(root);
     const bytes = Buffer.alloc(NATIVE_ATTACHMENT_CHUNK_BYTES + 128, 0x42);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes, 0);
     const chunkCount = nativeAttachmentChunkCount(bytes.byteLength);
     assert.equal(chunkCount, 2);
 
@@ -153,6 +155,112 @@ describe('NativeAttachmentStore', () => {
       /missing/i,
     );
   });
+
+  it('validates PNG, JPEG, GIF, WebP, and PDF magic bytes before staging', () => {
+    const root = createTempRoot();
+    const store = new NativeAttachmentStore(root);
+    const bogus = Buffer.from('not actually a binary image or pdf');
+
+    for (const [mimeType, filename, pattern] of [
+      ['image/png', 'fake.png', /valid PNG header/i],
+      ['image/jpeg', 'fake.jpg', /valid JPEG header/i],
+      ['image/gif', 'fake.gif', /valid GIF header/i],
+      ['image/webp', 'fake.webp', /valid WebP header/i],
+      ['application/pdf', 'fake.pdf', /valid PDF header/i],
+    ] as const) {
+      assert.throws(
+        () =>
+          store.uploadChunk('sess-magic', {
+            attachmentId: `bad-${filename}`,
+            filename,
+            mimeType,
+            byteLength: bogus.byteLength,
+            chunkIndex: 0,
+            chunkCount: 1,
+            contentBase64: bogus.toString('base64'),
+          }),
+        pattern,
+      );
+    }
+
+    for (const [mimeType, filename, bytes] of [
+      ['image/png', 'ok.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+      ['image/jpeg', 'ok.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])],
+      ['image/gif', 'ok.gif', Buffer.from('GIF89a\x01\x00')],
+      ['image/webp', 'ok.webp', Buffer.from('RIFF\x24\x00\x00\x00WEBPVP8 ')],
+      ['application/pdf', 'ok.pdf', Buffer.from('%PDF-1.7\n')],
+    ] as const) {
+      const result = store.uploadChunk('sess-magic', {
+        attachmentId: `ok-${filename}`,
+        filename,
+        mimeType,
+        byteLength: bytes.byteLength,
+        chunkIndex: 0,
+        chunkCount: 1,
+        contentBase64: bytes.toString('base64'),
+      });
+      assert.equal(result.complete, true);
+    }
+  });
+
+  it('enforces per-session staged byte cap and sweeps orphaned session directories', () => {
+    const root = createTempRoot();
+    const store = new NativeAttachmentStore(root, { maxSessionStagedBytes: 32 });
+    const twenty = Buffer.alloc(20, 0x61); // 'aaaa...'
+
+    const first = store.uploadChunk('sess-cap', {
+      attachmentId: 'a1',
+      filename: 'one.txt',
+      mimeType: 'text/plain',
+      byteLength: twenty.byteLength,
+      chunkIndex: 0,
+      chunkCount: 1,
+      contentBase64: twenty.toString('base64'),
+    });
+    assert.equal(first.complete, true);
+
+    // Re-uploading the same attachmentId overwrites rather than double-counting.
+    const overwrite = store.uploadChunk('sess-cap', {
+      attachmentId: 'a1',
+      filename: 'one.txt',
+      mimeType: 'text/plain',
+      byteLength: twenty.byteLength,
+      chunkIndex: 0,
+      chunkCount: 1,
+      contentBase64: twenty.toString('base64'),
+    });
+    assert.equal(overwrite.reused, true);
+
+    // Adding a second 20-byte file exceeds the 32-byte per-session cap.
+    assert.throws(
+      () =>
+        store.uploadChunk('sess-cap', {
+          attachmentId: 'a2',
+          filename: 'two.txt',
+          mimeType: 'text/plain',
+          byteLength: twenty.byteLength,
+          chunkIndex: 0,
+          chunkCount: 1,
+          contentBase64: twenty.toString('base64'),
+        }),
+      /Session staged attachment limit/i,
+    );
+
+    // Startup sweep removes orphaned sessions not in the active set and preserves active ones.
+    store.uploadChunk('sess-orphan', {
+      attachmentId: 'o1',
+      filename: 'old.txt',
+      mimeType: 'text/plain',
+      byteLength: 5,
+      chunkIndex: 0,
+      chunkCount: 1,
+      contentBase64: Buffer.from('stale').toString('base64'),
+    });
+    const removed = store.sweepStaleSessions(new Set(['sess-cap']));
+    assert.deepEqual(removed, ['sess-orphan']);
+    assert.equal(existsSync(store.sessionDirectory('sess-orphan')), false);
+    assert.equal(existsSync(store.sessionDirectory('sess-cap')), true);
+  });
 });
 
 describe('runner multimodal delivery builders', () => {
@@ -226,6 +334,42 @@ describe('runner multimodal delivery builders', () => {
     assert.equal(acp[2]?.type, 'resource');
     assert.equal(acp[3]?.type, 'text');
     assert.equal(acp[3]?.text, 'Listen and inspect');
+
+    // Per ACP spec, promptCapabilities booleans are opt-in: empty `{}` must NOT emit
+    // image, audio, or resource blocks — only a text block with staged path references.
+    const acpUnadvertised = buildAcpPromptBlocks('Check files', attachments, {});
+    assert.equal(acpUnadvertised.length, 1);
+    assert.equal(acpUnadvertised[0]?.type, 'text');
+    assert.ok(String(acpUnadvertised[0]?.text).includes('ui.png'));
+    assert.ok(String(acpUnadvertised[0]?.text).includes('voice.wav'));
+    assert.ok(String(acpUnadvertised[0]?.text).includes('notes.md'));
+    assert.ok(String(acpUnadvertised[0]?.text).includes('Check files'));
+  });
+
+  it('derives Pi attachment capabilities from reported model metadata and fails closed on vision', () => {
+    assert.deepEqual(piDeclaredAttachments({ provider: 'localsparks', id: 'qwen3-coder' }), [
+      'document',
+    ]);
+    assert.deepEqual(
+      piDeclaredAttachments({ provider: 'localsparks', id: 'glm-5', input: ['text'] }),
+      ['document'],
+    );
+    assert.deepEqual(
+      piDeclaredAttachments({
+        provider: 'anthropic',
+        id: 'claude-sonnet-4-6',
+        input: ['text', 'image'],
+      }),
+      ['image', 'document'],
+    );
+    assert.deepEqual(
+      piDeclaredAttachments({
+        provider: 'google',
+        id: 'gemini-2.5-pro',
+        input: ['text', 'image', 'audio'],
+      }),
+      ['image', 'audio', 'document'],
+    );
   });
 });
 

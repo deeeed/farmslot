@@ -69,10 +69,65 @@ interface StoredAttachmentMetadata {
 
 const PENDING_UPLOAD_TTL_MS = 10 * 60 * 1000;
 const PENDING_UPLOAD_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+export const NATIVE_SESSION_STAGED_MAX_BYTES = 64 * 1024 * 1024;
 const STAGED_ATTACHMENT_STALE_MS = 6 * 60 * 60 * 1000;
 const ATTACHMENT_ID_MAX_CHARS = 128;
 const STORED_NAME_PATTERN =
   /^att-[0-9a-f]{24}\.(png|jpg|gif|webp|mp3|wav|m4a|webm|ogg|flac|pdf|txt|md|csv|json|xml)$/;
+
+function hasPrefix(bytes: Buffer, signature: readonly number[]): boolean {
+  if (bytes.byteLength < signature.length) return false;
+  for (let i = 0; i < signature.length; i += 1) {
+    if (bytes[i] !== signature[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Verify file magic bytes for binary image and PDF attachments before staging,
+ * so misnamed plain text or corrupt files are rejected at upload time rather than
+ * failing inside the runner API turn.
+ */
+export function validateNativeAttachmentMagicBytes(
+  mimeType: NativeAttachmentMime,
+  bytes: Buffer,
+  filename?: string,
+): void {
+  const label = filename ? `"${filename}"` : 'attachment';
+  switch (mimeType) {
+    case 'image/png':
+      if (!hasPrefix(bytes, [0x89, 0x50, 0x4e, 0x47])) {
+        throw new Error(`Attachment ${label} does not have a valid PNG header`);
+      }
+      return;
+    case 'image/jpeg':
+      if (!hasPrefix(bytes, [0xff, 0xd8, 0xff])) {
+        throw new Error(`Attachment ${label} does not have a valid JPEG header`);
+      }
+      return;
+    case 'image/gif':
+      if (!hasPrefix(bytes, [0x47, 0x49, 0x46, 0x38])) {
+        throw new Error(`Attachment ${label} does not have a valid GIF header`);
+      }
+      return;
+    case 'image/webp':
+      if (
+        bytes.byteLength < 12 ||
+        !hasPrefix(bytes, [0x52, 0x49, 0x46, 0x46]) ||
+        bytes.subarray(8, 12).toString('ascii') !== 'WEBP'
+      ) {
+        throw new Error(`Attachment ${label} does not have a valid WebP header`);
+      }
+      return;
+    case 'application/pdf':
+      if (!hasPrefix(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) {
+        throw new Error(`Attachment ${label} does not have a valid PDF header`);
+      }
+      return;
+    default:
+      return;
+  }
+}
 
 export function attachmentDigest(attachmentId: string): string {
   return createHash('sha256').update(attachmentId).digest('hex').slice(0, 24);
@@ -170,23 +225,32 @@ function resolveInsideDirectory(directory: string, filename: string): string {
 
 function writePrivateFileAtomic(targetPath: string, data: Buffer | string): void {
   const tempPath = `${targetPath}.tmp.${randomUUID()}`;
-  const fd = openSync(tempPath, 'w', 0o600);
+  let fd: number | undefined = openSync(tempPath, 'w', 0o600);
   try {
     writeFileSync(fd, data);
     fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    chmodSync(tempPath, 0o600);
+    renameSync(tempPath, targetPath);
+    chmodSync(targetPath, 0o600);
   } catch (error) {
-    try {
-      closeSync(fd);
-    } catch {
-      // Ignore close error on failed write.
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch (closeError) {
+        // Ignore only EBADF if the descriptor was already invalidated; rethrow unexpected errors.
+        if ((closeError as NodeJS.ErrnoException).code !== 'EBADF') throw closeError;
+      }
     }
     rmSync(tempPath, { force: true });
     throw error;
   }
-  closeSync(fd);
-  chmodSync(tempPath, 0o600);
-  renameSync(tempPath, targetPath);
-  chmodSync(targetPath, 0o600);
+}
+
+export interface NativeAttachmentStoreOptions {
+  /** Override per-session staged total byte ceiling (defaults to 64 MiB). */
+  maxSessionStagedBytes?: number;
 }
 
 /**
@@ -197,9 +261,11 @@ function writePrivateFileAtomic(targetPath: string, data: Buffer | string): void
 export class NativeAttachmentStore {
   private readonly pending = new Map<string, PendingUpload>();
   private readonly attachmentsRoot: string;
+  private readonly maxSessionStagedBytes: number;
 
-  constructor(sessionsRoot: string) {
+  constructor(sessionsRoot: string, options?: NativeAttachmentStoreOptions) {
     this.attachmentsRoot = join(resolve(sessionsRoot), 'attachments');
+    this.maxSessionStagedBytes = options?.maxSessionStagedBytes ?? NATIVE_SESSION_STAGED_MAX_BYTES;
   }
 
   sessionDirectory(sessionId: string): string {
@@ -253,11 +319,72 @@ export class NativeAttachmentStore {
           rmSync(full, { force: true });
           removed.push(name);
         }
-      } catch {
-        // Ignore concurrent removals.
+      } catch (error) {
+        // Another cleanup may remove a stale file between readdirSync and statSync/rmSync.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
     }
     return removed;
+  }
+
+  /**
+   * Sweep stale or orphaned session attachment directories (called at host startup).
+   * Any session directory not in `activeSessionIds` (when provided) is removed outright;
+   * active session directories have stale files pruned.
+   */
+  sweepStaleSessions(activeSessionIds?: ReadonlySet<string>, now = Date.now()): string[] {
+    if (!existsSync(this.attachmentsRoot)) return [];
+    const removedSessions: string[] = [];
+    for (const name of readdirSync(this.attachmentsRoot)) {
+      let sessionDir: string;
+      try {
+        sessionDir = this.sessionDirectory(name);
+      } catch {
+        continue;
+      }
+      let info;
+      try {
+        info = statSync(sessionDir);
+      } catch (error) {
+        // Concurrent deletion of a session directory between readdirSync and statSync.
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw error;
+      }
+      if (!info.isDirectory()) continue;
+      if (activeSessionIds && !activeSessionIds.has(name)) {
+        this.cleanupSession(name);
+        removedSessions.push(name);
+        continue;
+      }
+      this.sweepStaleSessionFiles(name, now);
+      try {
+        if (readdirSync(sessionDir).length === 0) {
+          rmSync(sessionDir, { recursive: true, force: true });
+          removedSessions.push(name);
+        }
+      } catch (error) {
+        // Concurrent deletion of the directory while checking emptiness.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    return removedSessions;
+  }
+
+  private sessionStagedBytes(sessionDir: string, excludeStoredName?: string): number {
+    if (!existsSync(sessionDir)) return 0;
+    let total = 0;
+    for (const name of readdirSync(sessionDir)) {
+      if (!STORED_NAME_PATTERN.test(name) || name === excludeStoredName) continue;
+      const full = join(sessionDir, name);
+      try {
+        const info = statSync(full);
+        if (info.isFile()) total += info.size;
+      } catch (error) {
+        // Ignore only ENOENT when a staged file is concurrently deleted.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    return total;
   }
 
   uploadChunk(
@@ -311,6 +438,7 @@ export class NativeAttachmentStore {
         `Assembled attachment size ${bytes.byteLength} did not match declared byteLength ${validated.byteLength}`,
       );
     }
+    validateNativeAttachmentMagicBytes(validated.mimeType, bytes, validated.filename);
 
     privateDirectory(this.attachmentsRoot);
     const sessionDir = this.sessionDirectory(sessionId);
@@ -324,6 +452,12 @@ export class NativeAttachmentStore {
       attachmentMetadataName(validated.attachmentId),
     );
     const reused = existsSync(storedPath);
+    const existingBytes = this.sessionStagedBytes(sessionDir, reused ? storedName : undefined);
+    if (existingBytes + bytes.byteLength > this.maxSessionStagedBytes) {
+      throw new Error(
+        `Session staged attachment limit (${this.maxSessionStagedBytes} bytes) exceeded; remove attachments or start a new session.`,
+      );
+    }
     const sha256 = createHash('sha256').update(bytes).digest('hex');
 
     writePrivateFileAtomic(storedPath, bytes);
@@ -412,6 +546,9 @@ export class NativeAttachmentStore {
       if (!info.isFile() || info.size !== metadata.byteLength) {
         throw new Error(`Staged attachment ${attachmentId} failed integrity check`);
       }
+      // Verify the staged file is readable before reserving a turn command.
+      const readFd = openSync(storedPath, 'r');
+      closeSync(readFd);
       resolved.push({
         attachmentId: metadata.attachmentId,
         filename: metadata.filename,
@@ -429,11 +566,12 @@ export class NativeAttachmentStore {
     for (const [key, entry] of this.pending) {
       if (entry.sessionId === sessionId) this.pending.delete(key);
     }
+    const sessionDir = this.sessionDirectory(sessionId);
     try {
-      const sessionDir = this.sessionDirectory(sessionId);
       rmSync(sessionDir, { recursive: true, force: true });
-    } catch {
-      // Best-effort cleanup on session close.
+    } catch (error) {
+      // A session with no staged attachments or already-cleaned directory is expected to be absent.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
 }

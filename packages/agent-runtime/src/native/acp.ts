@@ -481,15 +481,13 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         sessionCapabilities = {
           ...capabilities,
           resume: supported.loadSession === true,
-          ...(promptCapabilities
-            ? {
-                attachments: [
-                  ...(promptCapabilities.image !== false ? (['image'] as const) : []),
-                  ...(promptCapabilities.audio === true ? (['audio'] as const) : []),
-                  'document' as const,
-                ],
-              }
-            : {}),
+          // ACP promptCapabilities booleans are opt-in: omitted/undefined means unsupported.
+          // Staged documents can still be delivered via file path references.
+          attachments: [
+            ...(promptCapabilities?.image === true ? (['image'] as const) : []),
+            ...(promptCapabilities?.audio === true ? (['audio'] as const) : []),
+            'document' as const,
+          ],
         };
         if (options.resumeSessionId && !sessionCapabilities.resume)
           throw new Error('Runner does not support saved-session loading');

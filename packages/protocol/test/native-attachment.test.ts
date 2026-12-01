@@ -55,43 +55,57 @@ describe('native chat multimodal attachment contract', () => {
     assert.equal(formatNativeAttachmentBytes(2.5 * 1024 * 1024), '2.5 MB');
   });
 
-  it('classifies multimodal capabilities across runners and models', () => {
-    const antigravityGemini = nativeMultimodalCapabilities('antigravity', 'gemini-3-pro');
-    assert.equal(antigravityGemini.supported, true);
-    assert.deepEqual(antigravityGemini.kinds, ['image', 'audio', 'document']);
-
-    const antigravityClaude = nativeMultimodalCapabilities('antigravity', 'claude-sonnet-4-6');
-    assert.equal(antigravityClaude.supported, true);
-    assert.deepEqual(antigravityClaude.kinds, ['image', 'document']);
-
-    const claude = nativeMultimodalCapabilities('claude', 'claude-opus-4-6');
-    assert.equal(claude.supported, true);
-    assert.deepEqual(claude.kinds, ['image', 'document']);
-
-    const codex = nativeMultimodalCapabilities('codex', 'gpt-5.3-codex');
-    assert.equal(codex.supported, true);
-    assert.deepEqual(codex.kinds, ['image', 'document']);
-
-    const piDeepseek = nativeMultimodalCapabilities('pi', 'localsparks/deepseek-v4-flash');
-    assert.equal(piDeepseek.supported, false);
-    assert.deepEqual(piDeepseek.kinds, []);
-    assert.match(piDeepseek.reason ?? '', /text-only/i);
-
-    const piGemini = nativeMultimodalCapabilities('pi', 'google/gemini-2.5-pro');
-    assert.equal(piGemini.supported, true);
-    assert.deepEqual(piGemini.kinds, ['image', 'audio', 'document']);
-
-    const sessionGated = nativeMultimodalCapabilities('antigravity', 'gemini-3-pro', {
-      attachments: ['image'],
+  it('treats session.capabilities.attachments as authoritative and fails closed when absent', () => {
+    // Active session with full declared kinds (e.g. ACP advertising image + audio + document).
+    const acpFull = nativeMultimodalCapabilities('antigravity', 'gemini-3-pro', {
+      attachments: ['image', 'audio', 'document'],
     });
-    assert.deepEqual(sessionGated.kinds, ['image']);
+    assert.equal(acpFull.supported, true);
+    assert.deepEqual(acpFull.kinds, ['image', 'audio', 'document']);
+
+    // Active session declaring image + document (e.g. Claude, Codex, vision-capable Pi model).
+    const visionSession = nativeMultimodalCapabilities('pi', 'anthropic/claude-sonnet-4-6', {
+      attachments: ['image', 'document'],
+    });
+    assert.equal(visionSession.supported, true);
+    assert.deepEqual(visionSession.kinds, ['image', 'document']);
+
+    // Active session declaring document-only (e.g. local text-only Pi model or ACP without vision).
+    const docOnlySession = nativeMultimodalCapabilities('pi', 'localsparks/qwen3-coder', {
+      attachments: ['document'],
+    });
+    assert.equal(docOnlySession.supported, true);
+    assert.deepEqual(docOnlySession.kinds, ['document']);
+
+    // Active session with omitted or empty `capabilities.attachments` MUST fail closed.
+    const sessionAbsent = nativeMultimodalCapabilities('claude', 'claude-opus-4-6', {});
+    assert.equal(sessionAbsent.supported, false);
+    assert.deepEqual(sessionAbsent.kinds, []);
+    assert.match(sessionAbsent.reason ?? '', /does not advertise attachment support/i);
 
     const sessionDisabled = nativeMultimodalCapabilities('claude', 'claude-opus-4-6', {
       attachments: [],
     });
     assert.equal(sessionDisabled.supported, false);
+    assert.deepEqual(sessionDisabled.kinds, []);
 
-    assert.match(nativeMultimodalSummary(antigravityGemini), /images, audio, and documents/);
+    // Launch-time hints (no active session yet): fixed-protocol adapters declare image + document;
+    // dynamic runners (Pi/ACP) fail closed on vision/audio until live session capabilities arrive.
+    const claudeLaunch = nativeMultimodalCapabilities('claude', 'claude-opus-4-6');
+    assert.deepEqual(claudeLaunch.kinds, ['image', 'document']);
+
+    const codexLaunch = nativeMultimodalCapabilities('codex', 'gpt-5.3-codex');
+    assert.deepEqual(codexLaunch.kinds, ['image', 'document']);
+
+    const piLaunch = nativeMultimodalCapabilities('pi', 'localsparks/unknown-model');
+    assert.equal(piLaunch.supported, true);
+    assert.deepEqual(piLaunch.kinds, ['document']);
+
+    const unknownRunner = nativeMultimodalCapabilities('unknown-runner', 'any-model');
+    assert.equal(unknownRunner.supported, false);
+    assert.deepEqual(unknownRunner.kinds, []);
+
+    assert.match(nativeMultimodalSummary(acpFull), /images, audio, and documents/);
     assert.match(nativeAttachmentAcceptAttribute(['image']), /image\/png/);
     assert.ok(!nativeAttachmentAcceptAttribute(['image']).includes('audio/'));
   });

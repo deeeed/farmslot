@@ -43,10 +43,19 @@ describe('Command Center native-attachments', () => {
     assert.match(result.errors[0]!, /Audio attachments are not supported/i);
     assert.match(result.errors[1]!, /Unsupported file type/i);
 
-    const textOnlyCaps = nativeMultimodalCapabilities('pi', 'localsparks/deepseek-v4-flash');
+    const textOnlyCaps = nativeMultimodalCapabilities('pi', 'localsparks/deepseek-v4-flash', {
+      attachments: [],
+    });
     const blocked = validateDraftAttachments([img], 0, textOnlyCaps);
     assert.equal(blocked.accepted.length, 0);
-    assert.match(blocked.errors[0]!, /text-only/i);
+    assert.match(blocked.errors[0]!, /does not advertise attachment support/i);
+
+    const docOnlyPi = nativeMultimodalCapabilities('pi', 'localsparks/qwen3-coder', {
+      attachments: ['document'],
+    });
+    const piImageBlocked = validateDraftAttachments([img], 0, docOnlyPi);
+    assert.equal(piImageBlocked.accepted.length, 0);
+    assert.match(piImageBlocked.errors[0]!, /Image attachments are not supported/i);
 
     const atCap = validateDraftAttachments([img], NATIVE_ATTACHMENT_MAX_COUNT, claudeCaps);
     assert.equal(atCap.accepted.length, 0);
@@ -66,7 +75,9 @@ describe('Command Center native-attachments', () => {
     const raw = new Uint8Array(NATIVE_ATTACHMENT_CHUNK_BYTES + 40);
     raw.fill(0x5a);
     const file = makeFile('capture.png', raw, 'image/png');
-    const caps = nativeMultimodalCapabilities('antigravity', 'gemini-3-pro');
+    const caps = nativeMultimodalCapabilities('antigravity', 'gemini-3-pro', {
+      attachments: ['image', 'audio', 'document'],
+    });
     const { accepted } = validateDraftAttachments([file], 0, caps, {
       createPreviewUrl: () => undefined,
       createId: () => 'att-chunk-test',

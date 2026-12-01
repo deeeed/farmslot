@@ -172,6 +172,11 @@ async function routePinnedWorkerInput(
       'This run records worker messages for acceptance; a message cannot join the running turn',
     );
   if (method === Methods.NATIVE_SESSION_SEND && acceptanceRecorded && slotId) {
+    if (Array.isArray(params.attachments) && params.attachments.length > 0)
+      throw new GatewayMethodError(
+        'INVALID_PARAMS',
+        'attachments are not supported when routing through acceptance-recorded run operator messages',
+      );
     if (typeof params.commandId !== 'string' || typeof params.text !== 'string')
       throw new GatewayMethodError('INVALID_PARAMS', 'Worker message requires commandId and text');
     const { operatorMessage } = await import('../../methods/run/operator-message.js');
@@ -201,6 +206,11 @@ async function routePinnedWorkerInput(
     current();
   }
   if (method === Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD) {
+    if (acceptanceRecorded && slotId)
+      throw new GatewayMethodError(
+        'INVALID_PARAMS',
+        'attachments are not supported when routing through acceptance-recorded run operator messages',
+      );
     return routeNativeExecution(binding.ownerPrincipalId, NATIVE_WORKER_UPLOAD_ATTACHMENT, {
       ...nativeTarget,
       attachment: {

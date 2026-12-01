@@ -528,6 +528,12 @@ export class NativeSessionManager {
           !existsSync(join(this.root, `${basename(name, '.json')}.journal`))
         )
           rmSync(join(summaries, name), { force: true });
+    // Sweep orphaned or stale staged attachments from crashed/closed sessions on startup.
+    const activeAttachmentSessions = new Set<string>();
+    for (const [id, record] of this.sessions) {
+      if (!['closed', 'failed'].includes(record.info.state)) activeAttachmentSessions.add(id);
+    }
+    this.attachments.sweepStaleSessions(activeAttachmentSessions);
     durableWrite(join(this.root, 'metadata.json'), { revision: randomUUID() });
   }
   /** Records whose journal run retention archived; nothing writes their journal again. */
@@ -1740,6 +1746,7 @@ export class NativeSessionManager {
       for (const command of record.commands.values())
         if (command.state === 'pending' && !command.queued) command.state = 'unknown';
       record.pendingRequests.clear();
+      this.attachments.cleanupSession(record.info.id);
     }
     if (
       (event.type === 'approval.requested' || event.type === 'question.requested') &&
@@ -1957,6 +1964,7 @@ export class NativeSessionManager {
       this.dormant.delete(record);
       this.persisted.delete(record);
       rmSync(this.summaryPath(journal), { force: true });
+      this.attachments.cleanupSession(sessionId);
       return { sessionId, outcome: 'archived' };
     });
   }
@@ -2496,6 +2504,11 @@ export class NativeSessionManager {
     command: StoredCommand,
     preResolvedAttachments?: NativeAdapterAttachment[],
   ): Promise<NativeSessionSendResult> {
+    // Resolve and validate staged attachments BEFORE reserving the command so local
+    // attachment errors never leave an unconfirmed 'unknown' command receipt.
+    const resolvedAttachments =
+      preResolvedAttachments ?? this.resolveTurnAttachments(record, command.attachments);
+    const publicAttachments = toPublicAttachmentRefs(resolvedAttachments);
     record.sending = true;
     record.info.state = 'waiting';
     const { text, commandId } = command;
@@ -2504,9 +2517,6 @@ export class NativeSessionManager {
     command.submitted = true;
     record.commands.set(commandId, command);
     try {
-      const resolvedAttachments =
-        preResolvedAttachments ?? this.resolveTurnAttachments(record, command.attachments);
-      const publicAttachments = toPublicAttachmentRefs(resolvedAttachments);
       // The previous turn's changes come first, and nothing this turn writes can reach them.
       const deadline = Date.now() + NATIVE_CHECKPOINT_WAIT_MS;
       if (record.turnEnd) await this.finishTurnChanges(record, deadline);
@@ -2592,10 +2602,12 @@ export class NativeSessionManager {
         (command) => command.queued && command.generation === record.info.generation,
       );
       if (!next) return;
+      let resolvedAttachments: NativeAdapterAttachment[] | undefined;
       try {
         this.assertAccountCurrent(record);
         if (next.leaseId !== record.info.workerLeaseId)
           throw new Error('Queued input belongs to a different worker lease');
+        resolvedAttachments = this.resolveTurnAttachments(record, next.attachments);
       } catch (error) {
         next.queued = false;
         next.state = 'failed';
@@ -2606,7 +2618,7 @@ export class NativeSessionManager {
         });
         return;
       }
-      void this.submitCommand(record, next).catch((error) => {
+      void this.submitCommand(record, next, resolvedAttachments).catch((error) => {
         // Delivery was reserved before touching stdin. Retain uncertainty and
         // expose the failure instead of retrying input that may have been sent.
         this.append(record, {
@@ -2689,6 +2701,7 @@ export class NativeSessionManager {
         if (record.info.processStopped && ['closed', 'failed'].includes(record.info.state)) {
           cancelQueued();
           await this.dropCheckpoints(record);
+          this.attachments.cleanupSession(record.info.id);
           return;
         }
         throw error;
