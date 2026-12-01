@@ -1,0 +1,1 @@
+- feat: add Always-On Orchestrator Co-Pilot preset button (`Local Sparks · DeepSeek V4.1 Flash`), autostart safety tier selector, offline provider policy and fallback target inputs, and live fallback/skipped status badges

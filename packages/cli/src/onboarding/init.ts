@@ -7,6 +7,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import type { CopilotConfigureParams, CopilotPresetId } from '@farmslot/protocol';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import {
   evaluateProjectsReadiness,
@@ -30,6 +31,19 @@ import {
 /** init stops when one of these is missing; the rest are reported. */
 const REQUIRED_PREREQS = ['node', 'git'];
 const AGENT_CLIS = ['claude', 'codex', 'pi'];
+export const SUPPORTED_COPILOT_PRESETS: readonly CopilotPresetId[] = [
+  'local-sparks-deepseek',
+] as const;
+
+export function parseCopilotPreset(value: string): CopilotPresetId {
+  const normalized = value.trim();
+  if ((SUPPORTED_COPILOT_PRESETS as readonly string[]).includes(normalized)) {
+    return normalized as CopilotPresetId;
+  }
+  throw new InitUsageError(
+    `invalid --copilot-preset: ${value} (supported: ${SUPPORTED_COPILOT_PRESETS.join(', ')})`,
+  );
+}
 
 export interface InitOptions {
   interactive: boolean;
@@ -42,6 +56,10 @@ export interface InitOptions {
   /** false: register packs without setup/build/preflight (`project add --no-setup`). */
   setup: boolean;
   open: boolean;
+  /** Opt-in: configure Always-On Co-Pilot autostart (defaults safety tier to dangerous). */
+  copilotAutostart?: boolean;
+  /** Opt-in: apply a named Co-Pilot preset (e.g. local-sparks-deepseek). */
+  copilotPreset?: CopilotPresetId;
 }
 
 export interface InitPrompts {
@@ -77,6 +95,11 @@ export interface InitIO {
   probe?: RequiresProbe;
   /** Defaults to checkInitPrerequisites (spawns version and runner-auth probes). */
   prerequisites?: () => InitCheck[];
+  /** Apply Co-Pilot preset/autostart settings to a reachable gateway. */
+  configureCopilot?: (
+    url: string,
+    params: CopilotConfigureParams,
+  ) => Promise<{ ok: boolean; detail: string }>;
 }
 
 export interface InitCheck {
@@ -101,6 +124,8 @@ export interface InitResult {
   services: InitCheck;
   /** Set when the gateway service was installed: the local node deployed next to it. */
   localNode?: InitCheck;
+  /** Set when --copilot-autostart or --copilot-preset was requested. */
+  copilot?: InitCheck;
   packs: InitPackResult[];
   readiness: ReadinessReport;
   url: string;
@@ -268,7 +293,57 @@ export function initWorkspace(): Workspace {
   return ws;
 }
 
+async function configureInitCopilot(
+  options: InitOptions,
+  io: InitIO,
+  services: InitCheck,
+): Promise<InitCheck | undefined> {
+  if (!options.copilotAutostart && !options.copilotPreset) return undefined;
+  const name = 'co-pilot';
+  const params: CopilotConfigureParams = {
+    ...(options.copilotPreset ? { preset: options.copilotPreset } : {}),
+    ...(options.copilotAutostart ? { autostart: true, safetyTier: 'dangerous' } : {}),
+  };
+  const summary = [
+    options.copilotPreset ? `preset=${options.copilotPreset}` : null,
+    options.copilotAutostart ? 'autostart=on (dangerous)' : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  if (services.status !== 'green' || !io.configureCopilot) {
+    return {
+      name,
+      status: 'yellow',
+      detail: `gateway not running; Always-On Co-Pilot not applied (${summary})`,
+      fix: `Start the gateway with farmslot up --port ${options.port} and configure Always-On in Command Center Settings, or set FARMSLOT_COPILOT_AUTOSTART=1`,
+    };
+  }
+  const url = `ws://localhost:${options.port}`;
+  try {
+    const result = await io.configureCopilot(url, params);
+    if (result.ok) {
+      return { name, status: 'green', detail: result.detail };
+    }
+    return {
+      name,
+      status: 'yellow',
+      detail: `could not apply Co-Pilot config (${summary}): ${result.detail}`,
+      fix: 'Configure Always-On Co-Pilot in Command Center Settings once the gateway is ready',
+    };
+  } catch (error) {
+    return {
+      name,
+      status: 'yellow',
+      detail: `could not apply Co-Pilot config (${summary}): ${error instanceof Error ? error.message : String(error)}`,
+      fix: 'Configure Always-On Co-Pilot in Command Center Settings once the gateway is ready',
+    };
+  }
+}
+
 export async function runInit(options: InitOptions, io: InitIO): Promise<InitResult> {
+  if (options.copilotPreset !== undefined) {
+    parseCopilotPreset(options.copilotPreset);
+  }
   if (!options.interactive && options.adopt.length > 0 && options.packs.length !== 1) {
     throw new InitUsageError('--adopt needs exactly one --pack');
   }
@@ -318,6 +393,8 @@ export async function runInit(options: InitOptions, io: InitIO): Promise<InitRes
       ? await installLocalNode(options, io, ws, resolve(farmslotHome()))
       : undefined;
   if (localNode) io.line(formatCheck(localNode));
+  const copilot = await configureInitCopilot(options, io, services);
+  if (copilot) io.line(formatCheck(copilot));
 
   io.step('3/4 Project packs');
   const packs: InitPackResult[] = [];
@@ -366,6 +443,7 @@ export async function runInit(options: InitOptions, io: InitIO): Promise<InitRes
     ...prerequisites.map((check) => check.status),
     services.status,
     ...(localNode ? [localNode.status] : []),
+    ...(copilot ? [copilot.status] : []),
     readiness.status,
     ...packs.map((pack): ReadinessStatus => (pack.failures.length > 0 ? 'red' : 'green')),
   ]);
@@ -376,6 +454,7 @@ export async function runInit(options: InitOptions, io: InitIO): Promise<InitRes
     prerequisites,
     services,
     ...(localNode ? { localNode } : {}),
+    ...(copilot ? { copilot } : {}),
     packs,
     readiness,
     url,

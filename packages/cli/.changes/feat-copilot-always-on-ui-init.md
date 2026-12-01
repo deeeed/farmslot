@@ -1,0 +1,1 @@
+- feat: add `--copilot-autostart` and `--copilot-preset` flags to `farmslot init` to configure or report the Always-On Orchestrator Co-Pilot preset

@@ -13,6 +13,7 @@ import {
   type InitOptions,
   InitUsageError,
   localDeployMachine,
+  parseCopilotPreset,
   runInit,
 } from './init.js';
 
@@ -185,4 +186,49 @@ test('init reports the node credential step on an activated home and a node that
   assert.match(second.localNode?.detail ?? '', /deployed but not connected after 30 s/);
   assert.equal(silent.waits.length, 1);
   assert.equal(second.ok, false);
+});
+
+test('init configures always-on Co-Pilot preset when requested and reports clearly when gateway is skipped', async (t) => {
+  workspaceEnv(t);
+  nodeMachine.value = 'physical-host';
+  const configured: Array<[string, unknown]> = [];
+  const live = harness({
+    configureCopilot: async (url, params) => {
+      configured.push([url, params]);
+      return {
+        ok: true,
+        detail: 'pi/localsparks/DeepSeek-V4.1-Flash-1017-s1234 · autostart (dangerous)',
+      };
+    },
+  });
+  const liveResult = await runInit(
+    options({ copilotAutostart: true, copilotPreset: 'local-sparks-deepseek' }),
+    live.io,
+  );
+  assert.equal(liveResult.ok, true);
+  assert.equal(liveResult.copilot?.status, 'green');
+  assert.match(liveResult.copilot?.detail ?? '', /DeepSeek-V4\.1-Flash-1017-s1234/);
+  assert.deepEqual(configured, [
+    [
+      'ws://localhost:7999',
+      {
+        preset: 'local-sparks-deepseek',
+        autostart: true,
+        safetyTier: 'dangerous',
+      },
+    ],
+  ]);
+
+  const skipped = harness({ platform: 'linux' });
+  const skippedResult = await runInit(
+    options({ services: false, copilotAutostart: true, copilotPreset: 'local-sparks-deepseek' }),
+    skipped.io,
+  );
+  assert.equal(skippedResult.ok, true);
+  assert.equal(skippedResult.copilot?.status, 'yellow');
+  assert.match(skippedResult.copilot?.detail ?? '', /preset=local-sparks-deepseek/);
+  assert.match(skippedResult.copilot?.detail ?? '', /autostart=on \(dangerous\)/);
+
+  assert.equal(parseCopilotPreset('local-sparks-deepseek'), 'local-sparks-deepseek');
+  assert.throws(() => parseCopilotPreset('unknown-preset'), InitUsageError);
 });

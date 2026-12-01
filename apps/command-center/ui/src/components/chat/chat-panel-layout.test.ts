@@ -46,3 +46,37 @@ test('the Co-Pilot panel scrolls as a whole and keeps a usable conversation when
   assert.match(text, /chat-panel > :not\(native-session-view\) \{\s*flex: none;\s*\}/);
   assert.match(text, /chat-panel native-session-view \{\s*flex: 1 1 0;\s*min-height: 560px;\s*\}/);
 });
+
+test('the Co-Pilot panel renders always-on controls, preset button, and live fallback/skipped badges', () => {
+  const panel = new ChatPanel();
+  panel.open = true;
+  Reflect.set(panel, 'settings', true);
+  Reflect.set(panel, 'runtime', {
+    status: 'running',
+    runner: 'pi',
+    model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+    effort: 'medium',
+    autostart: true,
+    autostartSafetyTier: 'dangerous',
+    unavailablePolicy: 'fallback',
+    activeFallback: { runner: 'codex', model: 'gpt-6-astra' },
+  });
+  Reflect.set(panel, 'unavailablePolicy', 'fallback');
+  const runningText = litText(panel.render());
+  assert.match(runningText, /Local Sparks · DeepSeek V4\.1 Flash/);
+  assert.match(runningText, /Dangerous \(default\)/);
+  assert.match(runningText, /Skip startup if offline/);
+  assert.match(runningText, /Fall back to secondary/);
+  assert.match(runningText, /Fallback: codex\/gpt-6-astra/);
+
+  Reflect.set(panel, 'runtime', {
+    status: 'stopped',
+    providerStatus: {
+      reachable: false,
+      reason: 'localsparks endpoint unreachable',
+      checkedAt: '2026-12-01T00:00:00Z',
+    },
+  });
+  const skippedText = litText(panel.render());
+  assert.match(skippedText, /Skipped · localsparks endpoint unreachable/);
+});
