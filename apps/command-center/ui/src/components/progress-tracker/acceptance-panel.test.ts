@@ -3,14 +3,16 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { createEvidenceReviewModel, runEvidenceView } from '@farmslot/adapter-sdk/evidence';
-import type {
-  AcceptanceCriterionStatus,
-  AcceptanceStatusLedger,
-  RecordedEvidencePackageInput,
+import {
+  type AcceptanceCriterionStatus,
+  type AcceptanceStatusLedger,
+  digestRecipeDocument,
+  type RecordedEvidencePackageInput,
 } from '@farmslot/protocol';
 import { acceptancePanelPresentation } from '@farmslot/review-dispatch';
 
 import { litBindings, litText } from '../../testing/lit-text.js';
+import { acceptanceEvidenceSelection } from '../runs/run-detail-model.js';
 
 import {
   type AcceptanceEvidenceOpen,
@@ -295,10 +297,14 @@ test('clicking an evidence file opens the files of its criterion, in order, in t
       openEvidence: (open) => calls.push(open),
     });
     const handlers = litBindings(panel, '@click=') as Array<(event: MouseEvent) => void>;
-    assert.equal(handlers.length, 5, 'three file links and two row review actions');
+    assert.equal(
+      handlers.length,
+      8,
+      'two row review actions, three inline screenshot thumbnails, and three file links',
+    );
 
     const second = click();
-    handlers[2](second.event);
+    handlers[4](second.event);
     assert.equal(second.prevented(), true, 'the browser does not follow the link');
     assert.equal(calls.length, 1);
     assert.equal(calls[0].criterion.id, 'AC-1');
@@ -309,15 +315,21 @@ test('clicking an evidence file opens the files of its criterion, in order, in t
     ]);
     assert.equal(calls[0].index, 1);
 
-    handlers[4](click().event);
+    handlers[7](click().event);
     assert.equal(calls[1].criterion.id, 'AC-2');
     assert.deepEqual(calls[1].evidence, ['artifacts/teardown-final-state.png']);
     assert.equal(calls[1].index, 0);
 
+    // Clicking the inline screenshot thumbnail opens that exact screenshot in the host viewer.
+    handlers[2](click().event);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].criterion.id, 'AC-1');
+    assert.equal(calls[2].index, 1);
+
     const modified = click({ metaKey: true });
-    handlers[1](modified.event);
+    handlers[3](modified.event);
     assert.equal(modified.prevented(), false, 'cmd-click keeps the new-tab behaviour');
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
     assert.deepEqual(opened, [], 'nothing calls window.open');
   } finally {
     if (windowOpen) Object.defineProperty(globalThis, 'open', windowOpen);
@@ -486,4 +498,304 @@ test('proof steps render the shared run evidence view, the same groups the local
   );
   for (const { label } of groups) assert.match(text, new RegExp(`>${label}</span>`, 'u'));
   assert.match(text, /Verify value 1\./u);
+});
+
+test('proven AC rows surface direct video clip playback and inline screenshot thumbnails', () => {
+  const { input } = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../../../../packages/recipe-runner/test/fixtures/visual-review-package.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  ) as { input: RecordedEvidencePackageInput };
+  const model = createEvidenceReviewModel({
+    context: 'run-detail',
+    package: input,
+    artifactPrefix: 'artifacts/recipe-runs/run-1/',
+  });
+  const opened: AcceptanceEvidenceOpen[] = [];
+  const panel = renderAcceptancePanel(ledger([]), {
+    evidenceModel: model,
+    evidenceHref: (path) => `/api/run-artifact?path=${encodeURIComponent(path)}`,
+    openEvidence: (open) => opened.push(open),
+  });
+  const text = litText(panel);
+  const rows = text.split('<li\n        class="ac-row');
+  const checkRow = rows.find((chunk) => chunk.includes('data-ac-id=check-1')) ?? '';
+  const moreIndex = checkRow.indexOf('<details class="ac-more-actions">');
+  const watchIndex = checkRow.indexOf('Watch proof · 0:00');
+  const thumbIndex = checkRow.indexOf('data-testid="acceptance-proof-thumb"');
+  assert.ok(watchIndex > -1 && watchIndex < moreIndex, 'Watch proof sits directly on the AC row');
+  assert.ok(
+    thumbIndex > -1 && thumbIndex < moreIndex,
+    'screenshot proof thumbnail sits directly on the AC row',
+  );
+  assert.match(checkRow, /data-artifact-path=artifacts\/recipe-runs\/run-1\/stills\/1\.png/);
+
+  // Clicking the row's Watch proof button selects the claim's clip, forwards its trace seek target, and opens the video.
+  const handlers = litBindings(panel, '@click=') as Array<() => void>;
+  handlers[0]();
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].criterion.id, 'case-1');
+  assert.equal(opened[0].evidence[opened[0].index], 'artifacts/recipe-runs/run-1/video.mp4');
+  assert.equal(opened[0].initialTraceIndex, 1);
+  assert.equal(opened[0].initialTracePhase, 'start');
+  assert.equal(model.selection?.claimId, 'case-1');
+  assert.equal(model.selection?.clips[0]?.videoPath, 'video.mp4');
+
+  // acceptanceEvidenceSelection threads initialTraceIndex onto the opened lightbox item.
+  const selection = acceptanceEvidenceSelection({
+    runId: 'run-1',
+    familyId: 'fam-1',
+    criterion: opened[0].criterion,
+    evidence: opened[0].evidence,
+    index: opened[0].index,
+    initialTraceIndex: opened[0].initialTraceIndex,
+    initialTracePhase: opened[0].initialTracePhase,
+    evidenceModel: model,
+    runArtifacts: [],
+    artifactUrl: (artifact) => `/api/run-artifact?path=${artifact.path}`,
+  });
+  assert.equal(selection.items[selection.index]?.initialTraceIndex, 1);
+  assert.equal(selection.items[selection.index]?.initialTracePhase, 'start');
+
+  // Clicking the inline screenshot thumbnail opens that exact screenshot without a video trace seek.
+  handlers[1]();
+  assert.equal(opened.length, 2);
+  assert.equal(opened[1].criterion.id, 'case-1');
+  assert.equal(opened[1].evidence[opened[1].index], 'artifacts/recipe-runs/run-1/stills/1.png');
+  assert.equal(opened[1].initialTraceIndex, undefined);
+});
+
+test('state-only assertions render inline proof-step details instead of a dead-end openOccurrence button, while openable occurrences invoke openOccurrence', () => {
+  const recipe = {
+    $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+    description: 'State-only assertion proof.',
+    proofTargets: [
+      { id: 'AC-1', claim: 'State count is 1.', kind: 'acceptance', proofMode: 'state' },
+    ],
+    workflow: {
+      entry: 'read-1',
+      nodes: {
+        'read-1': { action: 'state_read', intent: 'Read value 1.', next: 'assert-1' },
+        'assert-1': {
+          action: 'assert_output',
+          source: 'read-1',
+          intent: 'Verify count equals 1.',
+          assert: { path: '$.count', operator: 'eq', value: 1 },
+          proves: ['AC-1'],
+          next: 'done',
+        },
+        done: { action: 'end', status: 'pass' },
+      },
+    },
+  };
+  const invocation = {
+    version: 1,
+    recipeRunId: 'state-only-attempt',
+    recipeDigest: digestRecipeDocument(recipe),
+    startedAt: '2026-01-01T00:00:00.000Z',
+    params: {},
+    redactedPaths: [],
+  };
+  const stateOnly: RecordedEvidencePackageInput = {
+    recipe,
+    trace: {
+      metadata: { recipeRunId: 'state-only-attempt' },
+      entries: [
+        {
+          nodeId: 'read-1',
+          action: 'state_read',
+          intent: 'Read value 1.',
+          ok: true,
+          startedAt: '2026-01-01T00:00:00.200Z',
+          endedAt: '2026-01-01T00:00:00.300Z',
+          durationMs: 100,
+          next: 'assert-1',
+          output: { count: 1 },
+        },
+        {
+          nodeId: 'assert-1',
+          action: 'assert_output',
+          intent: 'Verify count equals 1.',
+          ok: true,
+          startedAt: '2026-01-01T00:00:00.400Z',
+          endedAt: '2026-01-01T00:00:00.700Z',
+          durationMs: 300,
+          next: 'done',
+          proves: ['AC-1'],
+          output: {
+            source: 'read-1',
+            assertion: { path: '$.count', operator: 'eq', value: 1 },
+          },
+        },
+        {
+          nodeId: 'done',
+          action: 'end',
+          ok: true,
+          startedAt: '2026-01-01T00:00:01.000Z',
+          endedAt: '2026-01-01T00:00:01.000Z',
+          durationMs: 0,
+          status: 'pass',
+        },
+      ],
+    },
+    invocation,
+    recipeRunId: 'state-only-attempt',
+    claims: {
+      schemaVersion: 2,
+      recipeRunId: 'state-only-attempt',
+      criteria: [
+        {
+          id: 'AC-1',
+          text: 'State count is 1.',
+          kind: 'acceptance',
+          proofMode: 'state',
+          verdict: 'proven',
+          recipeNodes: ['assert-1'],
+          assertionIndices: [1],
+          evidence: [],
+          timing: 'outside-recording',
+          moments: [],
+        },
+      ],
+      recording: { status: 'explicit-off', segments: [] },
+    },
+    summary: {
+      recipeRunId: 'state-only-attempt',
+      status: 'pass',
+      total: 3,
+      passed: 3,
+      failed: 0,
+      cause_counts: { subject: 0, harness: 0, environment: 0, unknown: 0 },
+      invocationDigest: digestRecipeDocument(invocation),
+    },
+    recipeResolution: {
+      schema_version: 1,
+      root: { ref: '$root', digest: digestRecipeDocument(recipe) },
+      dependencies: [],
+      edges: [],
+    },
+    resolvedRecipes: {},
+    manifest: {
+      version: 1,
+      runStatus: 'pass',
+      artifacts: [
+        { path: 'recipe.json', type: 'recipe' },
+        { path: 'trace.json', type: 'trace' },
+        { path: 'summary.json', type: 'summary' },
+        { path: 'acceptance-status.json', type: 'json' },
+      ],
+    },
+    artifactPaths: [
+      'recipe.json',
+      'trace.json',
+      'summary.json',
+      'acceptance-status.json',
+      'artifact-manifest.json',
+      'recipe-resolution.json',
+      'recipe-invocation.json',
+    ],
+    artifactDigests: {},
+    timelines: {},
+  };
+  const pureStateModel = createEvidenceReviewModel({ context: 'run-detail', package: stateOnly });
+  assert.deepEqual(pureStateModel.errors, []);
+  assert.equal(pureStateModel.claimFocusPath('AC-1'), undefined);
+  assert.ok(pureStateModel.claims[0]!.occurrences.length > 0);
+
+  // Pure state assertion has no artifact/cue: never offers a dead-end openOccurrence button,
+  // and instead exposes proof-step-details directly on the AC row before More.
+  const openedTraces: number[] = [];
+  const pureStateText = litText(
+    renderAcceptancePanel(ledger([]), {
+      evidenceModel: pureStateModel,
+      openOccurrence: (traceIndex) => openedTraces.push(traceIndex),
+    }),
+  );
+  assert.doesNotMatch(pureStateText, /criterion-evidence-AC-1/);
+  const checkIndex = pureStateText.indexOf('data-testid="acceptance-proof-check"');
+  const moreIndex = pureStateText.indexOf('<details class="ac-more-actions">');
+  assert.ok(checkIndex > -1 && checkIndex < moreIndex, 'inline proof check sits before More');
+  assert.match(pureStateText, /Verify count equals 1\./);
+  assert.match(pureStateText, /label=View proof step/);
+
+  // When the occurrence owns a retained step artifact, openOccurrence IS offered and invoked.
+  const withStepArtifact: RecordedEvidencePackageInput = structuredClone(stateOnly);
+  const manifestObj = withStepArtifact.manifest as { artifacts: Array<Record<string, unknown>> };
+  manifestObj.artifacts.push({
+    path: 'checks/count.json',
+    type: 'json',
+    metadata: { recordedEvidence: { traceIndex: 1 } },
+  });
+  withStepArtifact.artifactPaths = [...(withStepArtifact.artifactPaths ?? []), 'checks/count.json'];
+  const artifactOccurrenceModel = createEvidenceReviewModel({
+    context: 'run-detail',
+    package: withStepArtifact,
+  });
+  assert.deepEqual(artifactOccurrenceModel.errors, []);
+  assert.equal(artifactOccurrenceModel.claimFocusPath('AC-1'), undefined);
+  assert.equal(artifactOccurrenceModel.claims[0]!.occurrences[0]!.artifacts.length, 1);
+
+  const withoutOpen = litText(
+    renderAcceptancePanel(ledger([]), { evidenceModel: artifactOccurrenceModel }),
+  );
+  assert.doesNotMatch(withoutOpen, /criterion-evidence-AC-1/);
+
+  const withOpen = renderAcceptancePanel(ledger([]), {
+    evidenceModel: artifactOccurrenceModel,
+    openOccurrence: (traceIndex) => openedTraces.push(traceIndex),
+  });
+  const text = litText(withOpen);
+  assert.match(text, /data-testid=criterion-evidence-AC-1/);
+  assert.match(text, /View proof step/);
+  const handlers = litBindings(withOpen, '@click=') as Array<() => void>;
+  handlers[0]();
+  assert.deepEqual(openedTraces, [1]);
+});
+
+test('inline screenshot thumbnail URL resolution is bounded to the visible cap', () => {
+  const hrefCalls: string[] = [];
+  const shots = ['artifacts/s1.png', 'artifacts/s2.png', 'artifacts/s3.png', 'artifacts/s4.png'];
+  const text = litText(
+    renderAcceptancePanel(ledger([criterion({ evidence: shots })]), {
+      evidenceHref: (path) => {
+        hrefCalls.push(path);
+        return `/api/run-artifact?path=${path}`;
+      },
+      openEvidence: () => undefined,
+    }),
+  );
+  assert.match(text, /\+2 more/);
+  // 2 inline thumbnail calls (bounded at MAX_INLINE_PROOF_THUMBNAILS) + 4 file links in More.
+  assert.deepEqual(hrefCalls, [...shots.slice(0, 2), ...shots]);
+});
+
+test('hash-only evidenceHref links do not render broken inline image thumbnails', () => {
+  const text = litText(
+    renderAcceptancePanel(ledger([criterion({ evidence: ['artifacts/proof.png'] })]), {
+      evidenceHref: (path) => `#run/run-1?artifact=${encodeURIComponent(path)}`,
+      openEvidence: () => undefined,
+    }),
+  );
+  assert.doesNotMatch(text, /acceptance-proof-thumb|<img/);
+  assert.match(text, /criterion-evidence-AC-1/);
+});
+
+test('evidencePending hides focus buttons and inline screenshot thumbnails', () => {
+  const model = createEvidenceReviewModel({
+    criteria: [{ id: 'AC-1', text: 'Pending criterion' }],
+    evidenceLinks: [{ id: 'AC-1', evidence: ['artifacts/proof.png'] }],
+    evidencePending: true,
+  });
+  const text = litText(
+    renderAcceptancePanel(ledger([]), {
+      evidenceModel: model,
+      evidenceHref: (path) => `/api/run-artifact?path=${path}`,
+      openEvidence: () => undefined,
+    }),
+  );
+  assert.doesNotMatch(text, /criterion-evidence-AC-1|acceptance-proof-thumb|<img/);
 });

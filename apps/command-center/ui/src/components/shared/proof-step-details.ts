@@ -20,6 +20,8 @@ export class ProofStepDetails extends LitElement {
   @property({ attribute: false }) step: EvidenceReviewOccurrence | null = null;
   /** The dialog title, for example the criterion and the step's time. */
   @property() heading = '';
+  /** Trigger button label (defaults to "Details"). */
+  @property() label = 'Details';
   @property({ type: Boolean }) open = false;
   @query('dialog') private dialog?: HTMLDialogElement;
 
@@ -135,7 +137,7 @@ export class ProofStepDetails extends LitElement {
         aria-haspopup="dialog"
         @click=${() => this.setOpen(true)}
       >
-        Details
+        ${this.label || 'Details'}
       </button>
       <dialog
         aria-label=${this.heading || 'Step check'}

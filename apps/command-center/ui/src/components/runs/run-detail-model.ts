@@ -351,10 +351,22 @@ export function runOutputEvidenceSelection(
 
 /** One acceptance criterion's evidence files, opened at `index`. */
 export function acceptanceEvidenceSelection(
-  args: Parameters<typeof acceptanceEvidenceLightboxItems>[0] & { index: number },
+  args: Parameters<typeof acceptanceEvidenceLightboxItems>[0] & {
+    index: number;
+    initialTraceIndex?: number;
+    initialTracePhase?: 'start' | 'end';
+  },
 ): EvidenceLightboxSelection {
+  const items: LightboxItem[] = acceptanceEvidenceLightboxItems(args);
+  if (args.initialTraceIndex !== undefined && items[args.index]) {
+    items[args.index] = {
+      ...items[args.index]!,
+      initialTraceIndex: args.initialTraceIndex,
+      ...(args.initialTracePhase ? { initialTracePhase: args.initialTracePhase } : {}),
+    };
+  }
   return {
-    items: acceptanceEvidenceLightboxItems(args),
+    items,
     index: args.index,
     scope: `${args.criterion.id} evidence`,
     criterionId: args.criterion.id,

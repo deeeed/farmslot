@@ -15,10 +15,12 @@ import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 
 import {
   createEvidenceReviewModel,
+  type EvidenceReviewArtifact,
   type EvidenceReviewClaim,
   type EvidenceReviewClaimOffers,
   type EvidenceReviewJudgmentRow,
   type EvidenceReviewModel,
+  formatEvidenceReviewVideoTime,
   runEvidenceView,
 } from '@farmslot/adapter-sdk/evidence';
 import type {
@@ -40,6 +42,7 @@ import '../shared/proof-step-details.js';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { viewDetails } from '../../utils/view-state.js';
+import { gatewayMediaSrc } from '../shared/gateway-media-src.js';
 import { reasonSheetStyles, renderReasonSheet } from '../shared/reason-sheet.js';
 
 import {
@@ -294,6 +297,9 @@ export interface AcceptanceEvidenceOpen {
   criterion: AcceptanceCriterionView;
   evidence: readonly string[];
   index: number;
+  /** Trace index to seek directly to when opening a timed video clip. */
+  initialTraceIndex?: number;
+  initialTracePhase?: 'start' | 'end';
 }
 
 /** A plain left click; modified and middle clicks keep the browser's own new-tab behaviour. */
@@ -417,19 +423,98 @@ export function runAcceptanceCriterionEvidence(
   }));
 }
 
-function renderRowDetails(
-  { view, evidence }: AcceptanceEvidenceRow,
+const MAX_INLINE_PROOF_THUMBNAILS = 2;
+
+function isRenderableImageUrl(url: string): boolean {
+  return Boolean(url) && !url.startsWith('#');
+}
+
+/** An occurrence that `_openRecipeProof` can actually open (has an artifact or video cue). */
+function claimOpenableOccurrence(
+  row: AcceptanceEvidenceRow,
   model: EvidenceReviewModel,
+): EvidenceReviewClaim['occurrences'][number] | undefined {
+  if (model.errors.length || !row.view.occurrences.length) return undefined;
+  const openable = (occ: EvidenceReviewClaim['occurrences'][number]) =>
+    occ.artifacts.length > 0 || Boolean(model.occurrenceCue(occ.traceIndex));
+  return (
+    row.view.occurrences.find((occ) => occ.ok && openable(occ)) ??
+    row.view.occurrences.find(openable)
+  );
+}
+
+/** First recorded assertion occurrence for inline inspection when no media/artifact exists. */
+function claimAssertionOccurrence(
+  row: AcceptanceEvidenceRow,
+  model: EvidenceReviewModel,
+): EvidenceReviewClaim['occurrences'][number] | undefined {
+  if (model.errors.length || !row.view.occurrences.length) return undefined;
+  return row.view.occurrences.find((occ) => occ.ok) ?? row.view.occurrences[0];
+}
+
+function claimInlineScreenshots(
+  row: AcceptanceEvidenceRow,
+  model: EvidenceReviewModel,
+  display: ReturnType<EvidenceReviewModel['claimDisplay']>,
+  focusPath: string | undefined,
+): EvidenceReviewArtifact[] {
+  const candidates: EvidenceReviewArtifact[] = focusPath
+    ? [
+        ...display.selected.filter((file) => file.mediaType === 'image'),
+        ...display.raw.filter((file) => file.mediaType === 'image'),
+        ...row.view.evidence.filter((file) => file.mediaType === 'image'),
+      ]
+    : [];
+  if (!model.errors.length && model.currentOccurrences.length) {
+    for (const occ of row.view.occurrences) {
+      for (const file of occ.artifacts) {
+        if (file.mediaType === 'image') candidates.push(file);
+      }
+    }
+  }
+  const seen = new Set<string>();
+  return candidates.filter((file) => {
+    if (seen.has(file.artifactPath)) return false;
+    seen.add(file.artifactPath);
+    return true;
+  });
+}
+
+function openClaimFile(
+  row: AcceptanceEvidenceRow,
+  model: EvidenceReviewModel,
+  artifactPath: string,
+  openEvidence: (open: AcceptanceEvidenceOpen) => void,
+  seek?: { traceIndex: number; phase?: 'start' | 'end' },
+): void {
+  if (!model.selectClaim(row.view.id, artifactPath)) model.selectClaim(row.view.id);
+  const existingIndex = row.evidence.indexOf(artifactPath);
+  const evidence = existingIndex >= 0 ? row.evidence : [artifactPath, ...row.evidence];
+  openEvidence({
+    criterion: row.view,
+    evidence,
+    index: existingIndex >= 0 ? existingIndex : 0,
+    evidenceModel: model,
+    ...(seek
+      ? { initialTraceIndex: seek.traceIndex, initialTracePhase: seek.phase ?? 'start' }
+      : {}),
+  });
+}
+
+function renderRowDetails(
+  row: AcceptanceEvidenceRow,
+  model: EvidenceReviewModel,
+  display: ReturnType<EvidenceReviewModel['claimDisplay']>,
   evidenceHref?: (evidencePath: string) => string,
   openEvidence?: (open: AcceptanceEvidenceOpen) => void,
   markUntestable?: (id: string, reason: string) => void,
   editor?: AcceptanceClaimOverrideEditor,
 ): TemplateResult {
+  const { view } = row;
   const criterion = view.status;
   // A registered criterion with no verdict yet is a row, not an absence: the panel
   // must show what still has to be judged, and must not imply a verdict.
   const recipeNodes = criterion?.recipeNodes ?? [];
-  const display = model.claimDisplay(view.id);
   const renderFiles = (files: typeof display.selected) =>
     html` <div class="ac-meta">
       ${files.map(({ artifactPath: evidencePath }) =>
@@ -444,13 +529,7 @@ function renderRowDetails(
               @click=${(event: MouseEvent) => {
                 if (!openEvidence || !isPlainClick(event)) return;
                 event.preventDefault();
-                model.selectClaim(view.id, evidencePath);
-                openEvidence({
-                  criterion: view,
-                  evidence,
-                  index: evidence.indexOf(evidencePath),
-                  evidenceModel: model,
-                });
+                openClaimFile(row, model, evidencePath, openEvidence);
               }}
               >${evidenceLabel(evidencePath)}</a
             >`
@@ -467,15 +546,11 @@ function renderRowDetails(
             class="ac-evidence"
             data-testid="acceptance-clip"
             @click=${() => {
-              const selected = model?.selectClaim(view.id);
-              const path = selected?.clips[0]?.videoPath;
-              if (path)
-                openEvidence({
-                  criterion: view,
-                  evidence,
-                  index: evidence.indexOf(model?.artifactPath(path) ?? path),
-                  evidenceModel: model,
-                });
+              const clip = display.clip!;
+              openClaimFile(row, model, model.artifactPath(clip.videoPath), openEvidence, {
+                traceIndex: clip.traceIndex,
+                phase: 'start',
+              });
             }}
           >
             Play proof
@@ -633,6 +708,21 @@ export function renderAcceptancePanel(
   const hasAcceptance = rows.length > 0;
   // Like the links, a manifest read error only matters while there is no ledger.
   const linksError = ledger.criteria.length === 0 ? options.evidenceLinksError : null;
+  const rowById = new Map(rows.map((row) => [row.view.id, row]));
+  const displayCache = new Map<string, ReturnType<EvidenceReviewModel['claimDisplay']>>();
+  const getDisplay = (id: string) => {
+    let display = displayCache.get(id);
+    if (!display) {
+      display = model.claimDisplay(id);
+      displayCache.set(id, display);
+    }
+    return display;
+  };
+  const focusPathCache = new Map<string, string | undefined>();
+  const getFocusPath = (id: string) => {
+    if (!focusPathCache.has(id)) focusPathCache.set(id, model.claimFocusPath(id));
+    return focusPathCache.get(id);
+  };
   const body = html`
     ${view.registration?.pending.map(
       (message) =>
@@ -681,25 +771,169 @@ export function renderAcceptancePanel(
           ...options.judgments,
           canFocus: options.judgments?.focusClaim
             ? undefined
-            : (id) => Boolean(model.claimFocusPath(id)),
+            : (id) => {
+                if (getFocusPath(id)) return true;
+                if (!options.openOccurrence) return false;
+                const row = rowById.get(id);
+                return Boolean(row && claimOpenableOccurrence(row, model));
+              },
           focusClaim:
             options.judgments?.focusClaim ??
-            (options.openEvidence
+            (options.openEvidence || options.openOccurrence
               ? (id) => {
-                  const row = rows.find(({ view }) => view.id === id);
-                  if (!row || !model.claimFocusPath(id)) return;
-                  model.selectClaim(id);
-                  const selected = model.claimDisplay(id).selected[0]?.artifactPath;
-                  options.openEvidence?.({
-                    criterion: row.view,
-                    evidence: row.evidence,
-                    index: selected ? Math.max(0, row.evidence.indexOf(selected)) : 0,
-                    evidenceModel: model,
-                  });
+                  const row = rowById.get(id);
+                  if (!row) return;
+                  const focusPath = getFocusPath(id);
+                  if (focusPath && options.openEvidence) {
+                    const display = getDisplay(id);
+                    const clip = !model.errors.length ? display.clip : null;
+                    const clipPath = clip ? model.artifactPath(clip.videoPath) : undefined;
+                    openClaimFile(
+                      row,
+                      model,
+                      focusPath,
+                      options.openEvidence,
+                      clip && clipPath === focusPath
+                        ? { traceIndex: clip.traceIndex, phase: 'start' }
+                        : undefined,
+                    );
+                    return;
+                  }
+                  const occurrence = claimOpenableOccurrence(row, model);
+                  if (occurrence && options.openOccurrence) {
+                    options.openOccurrence(occurrence.traceIndex);
+                  }
                 }
               : undefined),
+          focusLabel: (id) => {
+            const row = rowById.get(id);
+            if (!row) return undefined;
+            const display = getDisplay(id);
+            const clip = !model.errors.length ? display.clip : null;
+            const clipPath = clip ? model.artifactPath(clip.videoPath) : undefined;
+            const focusPath = getFocusPath(id);
+            if (
+              clip &&
+              (options.judgments?.focusClaim ||
+                !focusPath ||
+                (options.openEvidence && focusPath === clipPath) ||
+                (!options.openEvidence && !options.openOccurrence && focusPath === clipPath))
+            ) {
+              const time = formatEvidenceReviewVideoTime(clip.startMs / 1000, false);
+              return html`<span class="ac-proof-play" aria-hidden="true">▶</span
+                >${`Watch proof · ${time}`}`;
+            }
+            if (
+              !options.judgments?.focusClaim &&
+              (!focusPath || !options.openEvidence) &&
+              options.openOccurrence &&
+              claimOpenableOccurrence(row, model)
+            ) {
+              const count = row.view.occurrences.length;
+              return count === 1 ? 'View proof step' : `View ${count} proof steps`;
+            }
+            return undefined;
+          },
+          inlineProof: (id) => {
+            const row = rowById.get(id);
+            if (!row) return nothing;
+            const display = getDisplay(id);
+            const clip = !model.errors.length ? display.clip : null;
+            const clipPath = clip ? model.artifactPath(clip.videoPath) : undefined;
+            const focusPath = getFocusPath(id);
+            const showExtraClipButton = Boolean(
+              !options.judgments?.focusClaim &&
+              clip &&
+              clipPath &&
+              focusPath &&
+              focusPath !== clipPath &&
+              options.openEvidence,
+            );
+            const screenshots = claimInlineScreenshots(row, model, display, focusPath);
+            const visibleShots: Array<{ shot: EvidenceReviewArtifact; url: string }> = [];
+            let resolvedIndex = 0;
+            if (options.evidenceHref) {
+              for (; resolvedIndex < screenshots.length; resolvedIndex++) {
+                const shot = screenshots[resolvedIndex]!;
+                const url = options.evidenceHref(shot.artifactPath);
+                if (!isRenderableImageUrl(url)) continue;
+                visibleShots.push({ shot, url });
+                if (visibleShots.length >= MAX_INLINE_PROOF_THUMBNAILS) {
+                  resolvedIndex += 1;
+                  break;
+                }
+              }
+            }
+            const extraCount = visibleShots.length > 0 ? screenshots.length - resolvedIndex : 0;
+            const hasDirectFocus = Boolean(
+              focusPath || (options.openOccurrence && claimOpenableOccurrence(row, model)),
+            );
+            const assertion = !hasDirectFocus ? claimAssertionOccurrence(row, model) : undefined;
+            if (!visibleShots.length && !showExtraClipButton && !assertion) return nothing;
+            const assertionCount = row.view.occurrences.length;
+            return html`
+              ${visibleShots.map(({ shot, url }) => {
+                const label = evidenceLabel(shot.artifactPath);
+                const thumb = html`<img
+                    class="ac-proof-thumb-img"
+                    src=${gatewayMediaSrc(url)}
+                    alt=${`${row.view.id} proof: ${label}`}
+                    loading="lazy"
+                  /><span class="ac-proof-thumb-label">${label}</span>`;
+                return options.openEvidence
+                  ? html`<button
+                      type="button"
+                      class="ac-proof-thumb"
+                      data-testid="acceptance-proof-thumb"
+                      data-artifact-path=${shot.artifactPath}
+                      title=${`Open screenshot proof: ${shot.artifactPath}`}
+                      @click=${() =>
+                        openClaimFile(row, model, shot.artifactPath, options.openEvidence!)}
+                    >
+                      ${thumb}
+                    </button>`
+                  : html`<span
+                      class="ac-proof-thumb ac-proof-thumb-static"
+                      data-testid="acceptance-proof-thumb"
+                      data-artifact-path=${shot.artifactPath}
+                      title=${shot.artifactPath}
+                      >${thumb}</span
+                    >`;
+              })}
+              ${extraCount > 0
+                ? html`<span class="ac-proof-more">+${extraCount} more</span>`
+                : nothing}
+              ${showExtraClipButton && clip && clipPath
+                ? html`<button
+                    type="button"
+                    class="ac-proof-clip-btn"
+                    data-testid="acceptance-proof-clip"
+                    @click=${() =>
+                      openClaimFile(row, model, clipPath, options.openEvidence!, {
+                        traceIndex: clip.traceIndex,
+                        phase: 'start',
+                      })}
+                  >
+                    <span class="ac-proof-play" aria-hidden="true">▶</span
+                    >${`Watch proof · ${formatEvidenceReviewVideoTime(clip.startMs / 1000, false)}`}
+                  </button>`
+                : nothing}
+              ${assertion
+                ? html`<span class="ac-proof-check" data-testid="acceptance-proof-check">
+                    <span class="ac-proof-check-intent">${assertion.intent}</span>
+                    <proof-step-details
+                      .step=${assertion}
+                      heading=${`${row.view.id} · ${assertion.nodeId}`}
+                      label=${assertionCount === 1
+                        ? 'View proof step'
+                        : `View proof step (1/${assertionCount})`}
+                    ></proof-step-details>
+                  </span>`
+                : nothing}
+            `;
+          },
           details: (id) => {
-            const row = rows.find(({ view }) => view.id === id);
+            const row = rowById.get(id);
             const offers: EvidenceReviewClaimOffers = {
               playable: Boolean(options.openEvidence),
               overridable: Boolean(options.markUntestable),
@@ -708,6 +942,7 @@ export function renderAcceptancePanel(
               ? renderRowDetails(
                   row,
                   model,
+                  getDisplay(id),
                   options.evidenceHref,
                   options.openEvidence,
                   options.markUntestable,

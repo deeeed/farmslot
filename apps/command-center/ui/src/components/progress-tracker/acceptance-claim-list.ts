@@ -1,5 +1,6 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
+import { formatEvidenceReviewVideoTime } from '@farmslot/adapter-sdk/evidence';
 import {
   acceptanceClaimLabel,
   type AcceptanceClaimRow,
@@ -25,6 +26,10 @@ export interface AcceptanceClaimListActions {
   focusClaim?: (id: string) => void | Promise<void>;
   /** False hides a row's Review evidence: there is nothing for it to open. */
   canFocus?: (id: string) => boolean;
+  /** Optional label for the row's proof action button (defaults to "Review evidence"). */
+  focusLabel?: (id: string) => TemplateResult | string | undefined;
+  /** Optional inline proof strip shown directly on the row (e.g. screenshot thumbnails). */
+  inlineProof?: (id: string) => TemplateResult | typeof nothing;
   details?: (id: string) => TemplateResult | typeof nothing;
 }
 
@@ -81,16 +86,17 @@ export function renderAcceptanceClaimList(
         ${actions.canFocus?.(claim.id) === false
           ? nothing
           : html`<button
-              class="gate-secondary"
+              class="gate-secondary ac-focus-btn"
               data-testid=${`criterion-evidence-${claim.id}`}
               type="button"
               ?disabled=${!actions.focusClaim}
               @click=${() => void actions.focusClaim?.(claim.id)}
             >
-              Review
+              ${actions.focusLabel?.(claim.id) ??
+              html`Review
               evidence${claim.judgment?.media.clip
-                ? ` · ${Math.floor(claim.judgment.media.clip.startMs / 1000)}s`
-                : ''}<span class="gate-sr-only"> for ${claim.id}</span>
+                ? ` · ${formatEvidenceReviewVideoTime(claim.judgment.media.clip.startMs / 1000, false)}`
+                : ''}`}<span class="gate-sr-only"> for ${claim.id}</span>
             </button>`}
         ${drafts
           ? html`<div class="criterion-draft-actions">
@@ -172,6 +178,14 @@ export function renderAcceptanceClaimList(
               record: (verdict) => actions.recordReview?.(claim.id, verdict),
             })
           : nothing}
+        ${(() => {
+          const proof = actions.inlineProof?.(claim.id);
+          return proof && proof !== nothing
+            ? html`<div class="acceptance-claim-proof" data-testid=${`criterion-proof-${claim.id}`}>
+                ${proof}
+              </div>`
+            : nothing;
+        })()}
         ${actions.details
           ? html`<div class="acceptance-claim-details">${actions.details(claim.id)}</div>`
           : nothing}
@@ -195,16 +209,32 @@ export function acceptanceClaimListStyles() {
     @keyframes gate-checked { from { opacity: 0.5; transform: translateY(3px); } to { opacity: 1; transform: none; } }
     @media (prefers-reduced-motion: reduce) { .acceptance-claim-list .gate-state { animation: none !important; } }
     .acceptance-claim-list .gate-secondary { min-height: 44px; min-width: 44px; font: inherit; font-weight: 600; border: 1px solid var(--gate-border); border-radius: ${radii.md}; padding: ${spacing.md} ${spacing.lg}; background: var(--gate-surface); color: var(--gate-text); cursor: pointer; }
+    .acceptance-claim-list .ac-focus-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; transition: border-color 0.15s ease; }
+    .acceptance-claim-list .ac-focus-btn:hover:not(:disabled) { border-color: var(--gate-accent); }
+    .acceptance-claim-list .ac-proof-play { font-size: 0.78em; color: var(--gate-accent); line-height: 1; }
     .acceptance-claim-list button:disabled { opacity: 0.65; cursor: not-allowed; }
     .acceptance-claim-list :focus-visible { outline: 2px solid var(--gate-accent); outline-offset: 2px; }
     .acceptance-claim-list .gate-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
     .criterion-draft-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; grid-column:2 / -1; }
     .criterion-draft-actions label { display:flex; align-items:center; gap:8px; }
     .criterion-draft-actions input { font:inherit; padding:8px; color:var(--gate-text); background:var(--gate-surface); border:1px solid var(--gate-border); border-radius:6px; min-height:28px; }
+    .acceptance-claim-proof { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: ${spacing.sm}; min-width: 0; }
+    .ac-proof-thumb { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 3px 8px 3px 3px; border: 1px solid var(--gate-border); border-radius: ${radii.md}; background: var(--gate-surface); color: var(--gate-text); font: inherit; font-size: ${fonts.sizeXs}; text-align: left; cursor: pointer; transition: border-color 0.15s ease; }
+    .ac-proof-thumb:hover { border-color: var(--gate-accent); }
+    .ac-proof-thumb-static { cursor: default; }
+    .ac-proof-thumb-static:hover { border-color: var(--gate-border); }
+    .ac-proof-thumb-img { width: 56px; height: 36px; object-fit: cover; border-radius: ${radii.sm}; background: var(--gate-background); flex-shrink: 0; display: block; }
+    .ac-proof-thumb-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; font-family: ${fonts.mono}; color: var(--gate-secondary); }
+    .ac-proof-thumb:hover .ac-proof-thumb-label { color: var(--gate-text); }
+    .ac-proof-more { font-size: ${fonts.sizeXs}; font-family: ${fonts.mono}; color: var(--gate-secondary); }
+    .ac-proof-clip-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: ${spacing.xs} ${spacing.md}; border: 1px solid var(--gate-border); border-radius: ${radii.md}; background: var(--gate-surface); color: var(--gate-text); font: inherit; font-size: ${fonts.sizeSm}; font-weight: 600; white-space: nowrap; cursor: pointer; transition: border-color 0.15s ease; }
+    .ac-proof-clip-btn:hover { border-color: var(--gate-accent); }
+    .ac-proof-check { display: inline-flex; flex-wrap: wrap; align-items: center; gap: ${spacing.sm}; max-width: 100%; padding: 4px 8px; border: 1px solid var(--gate-border); border-radius: ${radii.md}; background: var(--gate-surface); font-size: ${fonts.sizeXs}; color: var(--gate-secondary); }
+    .ac-proof-check-intent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
     .acceptance-claim-details { grid-column: 1 / -1; min-width: 0; }
     .acceptance-claim-details summary, .acceptance-claim-details button { min-height: 44px; min-width: 44px; cursor: pointer; }
     @media (max-width: 1000px) { .acceptance-claim-list li { grid-template-columns: 44px minmax(0,1fr) auto; gap: ${spacing.sm}; } .acceptance-claim-list li > button { grid-column: 2; justify-self: start; } }
-    @media (max-width: 520px) { .acceptance-claim-list li { grid-template-columns: 40px minmax(0,1fr); } .acceptance-claim-list .gate-state { grid-column: 2; justify-self: start; } .acceptance-claim-list .visual-claim-judgment { grid-column: 2; } }
+    @media (max-width: 520px) { .acceptance-claim-list li { grid-template-columns: 40px minmax(0,1fr); } .acceptance-claim-list .gate-state { grid-column: 2; justify-self: start; } .acceptance-claim-list .visual-claim-judgment { grid-column: 2; } .ac-proof-thumb-label { max-width: 120px; } }
     ${visualClaimJudgmentStyles()}
   `;
 }
