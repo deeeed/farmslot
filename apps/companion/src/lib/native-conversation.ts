@@ -118,6 +118,28 @@ export interface SavedConversationControls<TPending = unknown> {
 export interface ConversationDraftRequest {
   text: string;
   seq: number;
+  /** When true, preserve any existing non-empty unsent text rather than overwriting it. */
+  preserveExisting?: boolean;
+}
+
+export function mergeIncomingConversationDraft(
+  existingDraft: string | undefined,
+  incomingText: string,
+  preserveExisting = false,
+): string {
+  if (!preserveExisting) return incomingText;
+  const incomingTrimmed = incomingText.trim();
+  const rawExisting = existingDraft ?? '';
+  const existingTrimmed = rawExisting.trim();
+  if (!existingTrimmed) return incomingTrimmed;
+  if (
+    !incomingTrimmed ||
+    existingTrimmed === incomingTrimmed ||
+    existingTrimmed.includes(incomingTrimmed)
+  ) {
+    return rawExisting;
+  }
+  return `${rawExisting.trimEnd()}\n\n${incomingTrimmed}`;
 }
 
 export interface RestoredConversationControls<TPending = unknown> {
@@ -154,7 +176,7 @@ export function planIncomingDraftRequest(input: {
 export function resolveRestoredConversationControls<TPending>(input: {
   saved?: SavedConversationControls<TPending>;
   routeDraft?: string;
-  queuedDraft?: string;
+  queuedDraft?: string | { text: string; preserveExisting?: boolean };
   pendingRequest?: ConversationDraftRequest;
   lastAppliedSeq?: number;
 }): RestoredConversationControls<TPending> {
@@ -163,7 +185,11 @@ export function resolveRestoredConversationControls<TPending>(input: {
   const request = input.pendingRequest;
   if (request && request.seq !== input.lastAppliedSeq) {
     return {
-      draft: request.text,
+      draft: mergeIncomingConversationDraft(
+        input.saved?.draft,
+        request.text,
+        request.preserveExisting,
+      ),
       pending,
       responses,
       appliedSeq: request.seq,
@@ -171,8 +197,12 @@ export function resolveRestoredConversationControls<TPending>(input: {
     };
   }
   if (input.queuedDraft !== undefined) {
+    const queuedText =
+      typeof input.queuedDraft === 'string' ? input.queuedDraft : input.queuedDraft.text;
+    const preserveExisting =
+      typeof input.queuedDraft === 'string' ? false : Boolean(input.queuedDraft.preserveExisting);
     return {
-      draft: input.queuedDraft,
+      draft: mergeIncomingConversationDraft(input.saved?.draft, queuedText, preserveExisting),
       pending,
       responses,
       appliedSeq: input.lastAppliedSeq,

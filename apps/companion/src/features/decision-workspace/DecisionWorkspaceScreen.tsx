@@ -75,6 +75,11 @@ import {
 import { requestClaimUntestableOverride } from '../../lib/claim-overrides';
 import { currentFarmConnection } from '../../lib/connection-authority';
 import {
+  buildCompanionDecisionCopilotDraft,
+  companionCopilotWorkspaceKey,
+  copilotHandoffRoute,
+} from '../../lib/copilot-handoff';
+import {
   type DecisionDocumentContent,
   decisionDocumentSelection,
   decisionEvidenceMediaItems,
@@ -1805,6 +1810,31 @@ export default function DecisionDetailScreen({
                 : 'Mobile gate shortcuts route here first. Review the summary, criteria, visual evidence, reports, artifacts, and terminal context above before sending a response.'}
             </Text>
           </View>
+          <Pressable
+            testID="decision-ask-copilot"
+            accessibilityRole="button"
+            style={styles.askCopilotButton}
+            onPress={() =>
+              router.push(
+                copilotHandoffRoute(
+                  buildCompanionDecisionCopilotDraft({
+                    id: decision.id,
+                    type: decision.type,
+                    title: decision.title,
+                    runId: sourceRunId,
+                    slotId: decision.slotId ?? sourceRun?.slotId ?? null,
+                    runMeta: decisionWithRunContext?.runMeta,
+                    actions: presentation.actions,
+                    resolvedAt: decision.resolvedAt,
+                    resolvedAction: decision.resolvedAction,
+                  }),
+                  companionCopilotWorkspaceKey(useConnectionStore.getState()),
+                ),
+              )
+            }
+          >
+            <Text style={styles.askCopilotButtonText}>Ask Co-Pilot</Text>
+          </Pressable>
           {decision.resolvedAt ? null : (
             <ResourcePostureGatePanel
               gate={postureGate}

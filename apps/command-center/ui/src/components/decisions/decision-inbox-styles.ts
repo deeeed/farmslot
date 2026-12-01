@@ -346,6 +346,12 @@ export const decisionInboxStyles = css`
     cursor: wait;
   }
 
+  .decision-ask-copilot-btn {
+    background: ${unsafeCSS(colors.accent)}14;
+    color: ${unsafeCSS(colors.accent)};
+    border-color: ${unsafeCSS(colors.accent)}55;
+  }
+
   .decision-open-link {
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeXs)};

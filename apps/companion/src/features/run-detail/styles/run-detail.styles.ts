@@ -799,6 +799,21 @@ export const runDetailStyles = StyleSheet.create({
     fontSize: fonts.sizeSm,
     marginBottom: spacing.xl,
   },
+  askCopilotButton: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.accent + '18',
+    borderColor: colors.accent + '66',
+    borderRadius: radii.md,
+    borderWidth: 1,
+    marginTop: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  askCopilotButtonText: {
+    color: colors.accent,
+    fontSize: fonts.sizeSm,
+    fontWeight: '700',
+  },
   surfaceEndMarker: {
     height: 1,
   },

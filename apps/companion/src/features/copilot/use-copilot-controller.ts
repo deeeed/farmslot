@@ -19,6 +19,7 @@ import {
   copilotAlwaysOnState,
   type CopilotAutostartSafetyTier,
 } from '../../lib/copilot-always-on';
+import { pruneCompanionCopilotDraftsForAuthority } from '../../lib/copilot-handoff';
 import {
   buildCompanionCopilotOpsDock,
   buildOpsDockAskPrompt,
@@ -53,13 +54,17 @@ export function useCopilotController(enabled = true) {
   const [configError, setConfigError] = useState('');
   const [controlsOpen, setControlsOpen] = useState(false);
   const [opsDockOpen, setOpsDockOpen] = useState(false);
-  const [draftRequest, setDraftRequest] = useState<{ text: string; seq: number } | undefined>(
-    undefined,
-  );
+  const [draftRequest, setDraftRequest] = useState<
+    { text: string; seq: number; preserveExisting?: boolean } | undefined
+  >(undefined);
   const draftSeqRef = useRef(0);
   const pendingRef = useRef<symbol | null>(null);
+  const prevAuthorityEpochRef = useRef(authorityEpoch);
 
   useEffect(() => {
+    pruneCompanionCopilotDraftsForAuthority(authorityEpoch);
+    if (prevAuthorityEpochRef.current === authorityEpoch) return;
+    prevAuthorityEpochRef.current = authorityEpoch;
     pendingRef.current = null;
     setSaving(false);
     setConfigError('');
@@ -130,6 +135,20 @@ export function useCopilotController(enabled = true) {
   const toggleOpsDock = useCallback(() => {
     setOpsDockOpen((open) => !open);
   }, []);
+  const applyDraftRequest = useCallback(
+    (text: string, options?: { preserveExisting?: boolean }) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const seq = ++draftSeqRef.current;
+      setDraftRequest({
+        text: trimmed,
+        seq,
+        ...(options?.preserveExisting ? { preserveExisting: true } : {}),
+      });
+      setOpsDockOpen(false);
+    },
+    [],
+  );
   const askAboutDecision = useCallback((decision: CompanionOpsDockDecisionItem) => {
     const seq = ++draftSeqRef.current;
     setDraftRequest({
@@ -147,11 +166,14 @@ export function useCopilotController(enabled = true) {
     setOpsDockOpen(false);
   }, []);
   const prepareNativeHandoff = useCallback(
-    (fallbackDraft?: string) => {
+    (fallbackDraft?: string, options?: { preserveExisting?: boolean }) => {
       const text = draftRequest?.text || fallbackDraft;
-      if (text) queueCompanionCopilotDraft(text, String(authorityEpoch));
+      const preserveExisting = draftRequest?.text
+        ? Boolean(draftRequest.preserveExisting)
+        : Boolean(options?.preserveExisting);
+      if (text) queueCompanionCopilotDraft(text, String(authorityEpoch), { preserveExisting });
     },
-    [authorityEpoch, draftRequest?.text],
+    [authorityEpoch, draftRequest?.preserveExisting, draftRequest?.text],
   );
 
   const saved = savedForDisplay(state, connected);
@@ -190,6 +212,7 @@ export function useCopilotController(enabled = true) {
       refresh,
       toggleControls,
       toggleOpsDock,
+      applyDraftRequest,
       askAboutDecision,
       askAboutRun,
       prepareNativeHandoff,

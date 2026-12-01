@@ -10,6 +10,7 @@ import {
   MAX_COMPANION_OPS_DOCK_RUNS,
   queueCompanionCopilotDraft,
   takeCompanionCopilotDraft,
+  takeCompanionCopilotDraftEntry,
 } from './copilot-ops-dock';
 
 function makeRun(overrides: Partial<RunListRow> & { id: string }): RunListRow {
@@ -205,4 +206,11 @@ test('in-memory one-shot Ask draft handoff delivers once within the same authori
   queueCompanionCopilotDraft('Private draft', 'epoch-1');
   assert.equal(takeCompanionCopilotDraft('epoch-2'), undefined);
   assert.equal(takeCompanionCopilotDraft('epoch-1'), undefined);
+
+  queueCompanionCopilotDraft('  Keep user text  ', 'epoch-3', { preserveExisting: true });
+  assert.deepEqual(takeCompanionCopilotDraftEntry('epoch-3'), {
+    text: 'Keep user text',
+    preserveExisting: true,
+  });
+  assert.equal(takeCompanionCopilotDraftEntry('epoch-3'), undefined);
 });

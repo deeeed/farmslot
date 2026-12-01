@@ -3,20 +3,28 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { withViewState } from '../../components/view-state';
 import { CopilotScreen } from '../../features/copilot/CopilotScreen';
 import { useCopilotController } from '../../features/copilot/use-copilot-controller';
+import { useCopilotHandoffDraft } from '../../features/copilot/use-copilot-handoff';
 import { firstRouteParam } from '../../lib/tmux-workers';
 import { decisionWorkspaceRouteParams } from '../../lib/workspace-navigation';
 
 function CopilotRoute() {
   const router = useRouter();
-  const { draft } = useLocalSearchParams<{ draft?: string | string[] }>();
-  const pendingDraft = firstRouteParam(draft)?.trim();
+  const { draft, handoffId } = useLocalSearchParams<{
+    draft?: string | string[];
+    handoffId?: string | string[];
+  }>();
+  const legacyDraft = firstRouteParam(draft)?.trim();
   const screen = useCopilotController();
+  useCopilotHandoffDraft({
+    handoffId: firstRouteParam(handoffId),
+    legacyDraft,
+    applyDraftRequest: screen.actions.applyDraftRequest,
+  });
   return (
     <CopilotScreen
       {...screen}
-      draft={pendingDraft}
       openNative={() => {
-        screen.actions.prepareNativeHandoff(pendingDraft);
+        screen.actions.prepareNativeHandoff(legacyDraft, { preserveExisting: true });
         router.push({ pathname: '/native' });
       }}
       openDecision={(decision) =>

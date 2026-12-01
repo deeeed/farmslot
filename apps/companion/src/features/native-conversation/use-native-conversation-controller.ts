@@ -43,9 +43,10 @@ import {
 import { useNativeConversation } from '../../hooks/useNativeConversation';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { currentFarmConnection } from '../../lib/connection-authority';
-import { takeCompanionCopilotDraft } from '../../lib/copilot-ops-dock';
+import { takeCompanionCopilotDraftEntry } from '../../lib/copilot-ops-dock';
 import {
   type ConversationDraftRequest,
+  mergeIncomingConversationDraft,
   nativeConversationWritable,
   nativeRetryAvailable,
   planIncomingDraftRequest,
@@ -90,7 +91,7 @@ export interface NativeConversationParams {
   leaseId?: string;
   generation?: string;
   draft?: string;
-  draftRequest?: { text: string; seq: number };
+  draftRequest?: ConversationDraftRequest;
 }
 type PendingCommand = NativeSessionSendParams & { generation: string };
 /** The last timeline built for a conversation, so the next one can reuse its unchanged parts. */
@@ -277,7 +278,7 @@ export function useNativeConversationController(params: NativeConversationParams
           : undefined;
         // Consume one-shot Ask handoff only when opening a concrete conversation.
         const queuedDraft = params.sessionId
-          ? takeCompanionCopilotDraft(String(authorityEpoch))
+          ? takeCompanionCopilotDraftEntry(String(authorityEpoch))
           : undefined;
         const resolved = resolveRestoredConversationControls({
           saved: parsed,
@@ -318,17 +319,22 @@ export function useNativeConversationController(params: NativeConversationParams
       restored: restoredStorageKeyRef.current === storageKey,
     });
     if (plan.action === 'ignore') return;
+    const mergedDraft = mergeIncomingConversationDraft(
+      draftRef.current,
+      plan.request.text,
+      plan.request.preserveExisting,
+    );
     if (plan.action === 'defer') {
       deferredDraftRequestRef.current = plan.request;
-      draftRef.current = plan.request.text;
-      setDraft(plan.request.text);
+      draftRef.current = mergedDraft;
+      setDraft(mergedDraft);
       return;
     }
     deferredDraftRequestRef.current = undefined;
     appliedDraftSeqRef.current = plan.request.seq;
-    draftRef.current = plan.request.text;
-    setDraft(plan.request.text);
-    void persist(plan.request.text, pendingRef.current, responsesRef.current).catch((cause) => {
+    draftRef.current = mergedDraft;
+    setDraft(mergedDraft);
+    void persist(mergedDraft, pendingRef.current, responsesRef.current).catch((cause) => {
       if (alive.current && currentStorageKey.current === storageKey)
         setError(`Cannot save draft: ${message(cause)}`);
     });

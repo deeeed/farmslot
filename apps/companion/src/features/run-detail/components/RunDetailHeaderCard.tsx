@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import type { RunListRow } from '@farmslot/protocol';
 
@@ -49,12 +49,14 @@ export function RunDetailHeaderCard({
   ticketsDisabled,
   onSaveTickets,
   onOpenTerminal,
+  onAskCopilot,
   children,
 }: {
   row: RunListRow;
   ticketsDisabled: boolean;
   onSaveTickets?: (refs: string[]) => Promise<void>;
   onOpenTerminal: () => void;
+  onAskCopilot?: () => void;
   children?: ReactNode;
 }) {
   const header = runDetailHeaderModel(row);
@@ -73,6 +75,16 @@ export function RunDetailHeaderCard({
         }
       />
       <RunDetailTerminalTile header={header} onPress={onOpenTerminal} />
+      {onAskCopilot ? (
+        <Pressable
+          testID="run-ask-copilot"
+          accessibilityRole="button"
+          style={styles.askCopilotButton}
+          onPress={onAskCopilot}
+        >
+          <Text style={styles.askCopilotButtonText}>Ask Co-Pilot</Text>
+        </Pressable>
+      ) : null}
       <RunDetailSlotLine header={header} />
       {children}
     </View>

@@ -9,7 +9,6 @@ import {
   buildGatewayPairingLink,
   buildGatewayPairingQrPayload,
   type ChatClientContext,
-  type ChatSendIntent,
   COMPANION_APP_SCHEMES,
   type CompanionAppScheme,
   type CredentialListResult,
@@ -134,6 +133,10 @@ import {
 import { browserViewState, viewBinding, ViewStateBindings } from '../utils/view-state.js';
 
 import type { ChatPanel } from './chat/chat-panel.js';
+import {
+  type CopilotPromptRequestDetail,
+  deliverCopilotPromptToPanel,
+} from './chat/copilot-handoff-prompts.js';
 import { runStatusColor } from './runs/run-utils.js';
 import { ReadNoticeDelay } from './shared/read-notice-delay.js';
 import { heldDataIsSaved, ResourceQueryController } from './shared/resource-query-controller.js';
@@ -160,15 +163,6 @@ import { nextSignInSecret, showSignInUsername, visibleSignInError } from './app-
 import { renderAppShellAuthStyles, renderAppShellStyles } from './app-shell-styles.js';
 
 type Route = ShellRoute;
-
-interface CopilotPromptRequestDetail {
-  prompt: string;
-  intent?: ChatSendIntent;
-  runId?: string;
-  stepName?: string;
-  sourceSurface?: string;
-  contextOverride?: Partial<ChatClientContext>;
-}
 
 interface ImportMetaWithEnv extends ImportMeta {
   env: Record<string, string | undefined>;
@@ -772,9 +766,11 @@ export class FarmApp extends LitElement {
     if (gateway.workspaceAccess !== 'farm') return;
     const detail = event.detail;
     if (!detail?.prompt) return;
+    const expectedWorkspaceKey = getResourceWorkspaceKey();
     navigateHash('#copilot?copilotTarget=copilot');
     this.parseHash();
     void this.updateComplete.then(() => {
+      if (getResourceWorkspaceKey() !== expectedWorkspaceKey) return;
       const panel = this.querySelector('chat-panel') as ChatPanel | null;
       const contextOverride: Partial<ChatClientContext> = {
         ...(detail.contextOverride ?? {}),
@@ -783,7 +779,7 @@ export class FarmApp extends LitElement {
         ...(detail.sourceSurface ? { surfaceId: detail.sourceSurface } : {}),
         affordances: [...(detail.contextOverride?.affordances ?? []), 'failure-diagnosis'],
       };
-      void panel?.submitPrompt(detail.prompt, contextOverride, detail.intent ?? 'general');
+      deliverCopilotPromptToPanel(panel, detail, contextOverride);
     });
   };
 

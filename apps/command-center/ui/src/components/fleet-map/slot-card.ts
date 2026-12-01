@@ -13,6 +13,7 @@ import '../shared/cancelled-run-slot-release.js';
 import '../shared/status-badge.js';
 import './slot-headroom-dot.js';
 
+import { gateway } from '../../gateway-client.js';
 import { getProjectSlotTrackingConfigs } from '../../state.js';
 import {
   colors,
@@ -23,6 +24,11 @@ import {
   spacing,
 } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
+import {
+  buildSlotCopilotPrompt,
+  dispatchCopilotPromptRequest,
+  isSlotUnhealthy,
+} from '../chat/copilot-handoff-prompts.js';
 import { runStatusColor } from '../runs/run-utils.js';
 import { renderRunTitle } from '../shared/run-title.js';
 import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
@@ -369,6 +375,24 @@ export class SlotCard extends LitElement {
     .decision-badge:hover {
       background: ${unsafeCSS(colors.statusWarn)}33;
     }
+    .slot-ask-copilot-btn {
+      display: inline-flex;
+      align-items: center;
+      margin-top: ${unsafeCSS(spacing.md)};
+      padding: 2px 7px;
+      border-radius: 3px;
+      background: ${unsafeCSS(colors.accent)}14;
+      border: 1px solid ${unsafeCSS(colors.accent)}66;
+      font-family: ${unsafeCSS(fonts.mono)};
+      font-size: 9px;
+      font-weight: 600;
+      color: ${unsafeCSS(colors.accent)};
+      cursor: pointer;
+    }
+    .slot-ask-copilot-btn:hover {
+      background: ${unsafeCSS(colors.accent)}26;
+      border-color: ${unsafeCSS(colors.accent)};
+    }
     @keyframes decision-pulse {
       0%,
       100% {
@@ -565,6 +589,22 @@ export class SlotCard extends LitElement {
                 `
               : ''}
             ${s.prHealth ? this.renderPrHealth(s.prHealth) : ''}
+            ${gateway.workspaceAccess === 'farm' && isSlotUnhealthy(s)
+              ? html`
+                  <button
+                    type="button"
+                    class="slot-ask-copilot-btn"
+                    data-testid="fleet-ask-copilot"
+                    data-slot-id=${s.slot}
+                    @click=${(e: Event) => {
+                      e.stopPropagation();
+                      this._askCopilot(s);
+                    }}
+                  >
+                    Ask Co-Pilot
+                  </button>
+                `
+              : ''}
             ${this.progress && (isWorking || hasActiveRun)
               ? this.renderMiniProgress(this.progress)
               : ''}
@@ -573,6 +613,22 @@ export class SlotCard extends LitElement {
         </div>
       </div>
     `;
+  }
+
+  private _askCopilot(slot: SlotStatus) {
+    if (gateway.workspaceAccess !== 'farm') return;
+    const runId = slot.currentRunId ?? undefined;
+    dispatchCopilotPromptRequest(this, {
+      prompt: buildSlotCopilotPrompt(slot),
+      intent: 'diagnostic-readonly',
+      sourceSurface: 'fleet',
+      ...(runId ? { runId } : {}),
+      contextOverride: {
+        surfaceId: 'fleet',
+        ...(runId ? { selectedRunId: runId } : {}),
+        affordances: ['fleet-slot-diagnosis', 'remediation-proposal'],
+      },
+    });
   }
 
   private _formatTaskId(taskId: string): string {

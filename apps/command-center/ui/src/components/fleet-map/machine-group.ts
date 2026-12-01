@@ -29,6 +29,7 @@ import './machine-health-bar.js';
 import '../runs/run-pipeline.js';
 import '../runs/run-pipeline-mini.js';
 
+import { gateway } from '../../gateway-client.js';
 import { getProjectSlotTrackingConfigs } from '../../state.js';
 import {
   colors,
@@ -40,6 +41,11 @@ import {
 } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import {
+  buildMachineCopilotPrompt,
+  dispatchCopilotPromptRequest,
+  isMachineUnhealthy,
+} from '../chat/copilot-handoff-prompts.js';
 import { flowColor, flowLabel, formatElapsed, runStatusColor } from '../runs/run-utils.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderRunTitle } from '../shared/run-title.js';
@@ -156,6 +162,21 @@ export class MachineGroup extends LitElement {
       background: rgba(245, 158, 11, 0.15);
       color: #f59e0b;
       border: 1px solid rgba(245, 158, 11, 0.4);
+    }
+    .fleet-ask-copilot-btn {
+      padding: 2px 7px;
+      border-radius: 3px;
+      border: 1px solid ${unsafeCSS(colors.accent)}66;
+      background: ${unsafeCSS(colors.accent)}14;
+      color: ${unsafeCSS(colors.accent)};
+      font-family: ${unsafeCSS(fonts.mono)};
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .fleet-ask-copilot-btn:hover {
+      background: ${unsafeCSS(colors.accent)}26;
+      border-color: ${unsafeCSS(colors.accent)};
     }
     .slots-grid {
       display: grid;
@@ -970,6 +991,54 @@ ${deployHint}"
     );
   }
 
+  private unhealthyMachineTargets(): MachineHealth[] {
+    if (this.machineHealth) {
+      return isMachineUnhealthy(this.machineHealth) ? [this.machineHealth] : [];
+    }
+    const targets: MachineHealth[] = [];
+    for (const machineName of this.groupMachines) {
+      const health: MachineHealth | undefined =
+        this.machineHealthMap.get(machineName) ??
+        (!this.onlineMachines.has(machineName)
+          ? { machine: machineName, online: false, headroom: 'red' }
+          : undefined);
+      if (health && isMachineUnhealthy(health)) targets.push(health);
+    }
+    return targets;
+  }
+
+  private askCopilotAboutMachine(health: MachineHealth) {
+    if (gateway.workspaceAccess !== 'farm') return;
+    dispatchCopilotPromptRequest(this, {
+      prompt: buildMachineCopilotPrompt(health),
+      intent: 'diagnostic-readonly',
+      sourceSurface: 'fleet',
+      contextOverride: {
+        surfaceId: 'fleet',
+        affordances: ['fleet-machine-diagnosis', 'remediation-proposal'],
+      },
+    });
+  }
+
+  private renderAskCopilotControls() {
+    if (gateway.workspaceAccess !== 'farm') return nothing;
+    const targets = this.unhealthyMachineTargets();
+    if (targets.length === 0) return nothing;
+    return targets.map(
+      (health) => html`
+        <button
+          type="button"
+          class="fleet-ask-copilot-btn"
+          data-testid="fleet-ask-copilot"
+          data-machine=${health.machine}
+          @click=${() => this.askCopilotAboutMachine(health)}
+        >
+          ${targets.length > 1 ? `Ask Co-Pilot (${health.machine})` : 'Ask Co-Pilot'}
+        </button>
+      `,
+    );
+  }
+
   render() {
     const expandedRun = this.expandedSlotId ? this.slotRuns.get(this.expandedSlotId) : null;
     return html`
@@ -983,7 +1052,8 @@ ${deployHint}"
                 const h = this.machineHealthMap.get(m);
                 return h ? html`<machine-health-bar .health=${h}></machine-health-bar>` : nothing;
               })}
-          ${this.renderNodeBadge()} ${this.renderProviderAccounts()}
+          ${this.renderNodeBadge()} ${this.renderAskCopilotControls()}
+          ${this.renderProviderAccounts()}
           <span class="slot-count"
             >${this.slots.length} slot${this.slots.length !== 1 ? 's' : ''}</span
           >

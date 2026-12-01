@@ -17,24 +17,48 @@ const ATTENTION_RUN_STATUS_RANK: Partial<Record<RunStatus, number>> = {
   failed: 4,
 };
 
-let pendingNativeDraft: { text: string; scope: string } | undefined;
+export interface QueuedCompanionCopilotDraft {
+  text: string;
+  preserveExisting?: boolean;
+}
+
+let pendingNativeDraft: { text: string; scope: string; preserveExisting?: boolean } | undefined;
 
 /**
  * Keeps a one-shot Co-Pilot Ask draft in memory (never in route URL params) until an
  * operator opens a native conversation in the same authority scope.
  */
-export function queueCompanionCopilotDraft(text: string, scope = ''): void {
+export function queueCompanionCopilotDraft(
+  text: string,
+  scope = '',
+  options?: { preserveExisting?: boolean },
+): void {
   const trimmed = text.trim();
   if (!trimmed) return;
-  pendingNativeDraft = { text: trimmed, scope };
+  pendingNativeDraft = {
+    text: trimmed,
+    scope,
+    ...(options?.preserveExisting ? { preserveExisting: true } : {}),
+  };
 }
 
-/** Consumes the queued Ask draft once if it matches the current authority scope. */
-export function takeCompanionCopilotDraft(scope = ''): string | undefined {
+/** Consumes the queued Ask draft entry once if it matches the current authority scope. */
+export function takeCompanionCopilotDraftEntry(
+  scope = '',
+): QueuedCompanionCopilotDraft | undefined {
   if (!pendingNativeDraft) return undefined;
   const current = pendingNativeDraft;
   pendingNativeDraft = undefined;
-  return current.scope === scope ? current.text : undefined;
+  if (current.scope !== scope) return undefined;
+  return {
+    text: current.text,
+    ...(current.preserveExisting ? { preserveExisting: true } : {}),
+  };
+}
+
+/** Consumes the queued Ask draft text once if it matches the current authority scope. */
+export function takeCompanionCopilotDraft(scope = ''): string | undefined {
+  return takeCompanionCopilotDraftEntry(scope)?.text;
 }
 
 /** Clears any queued Ask draft (e.g. on account or authority epoch change). */

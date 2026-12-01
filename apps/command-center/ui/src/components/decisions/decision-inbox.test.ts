@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 
 import type { PendingDecision } from '@farmslot/protocol';
 
 import { installFakeGateway } from '../../testing/fake-gateway.js';
+import { litText } from '../../testing/lit-text.js';
+import type { CopilotPromptRequestDetail } from '../chat/copilot-handoff-prompts.js';
+
+mock.module('../diff-viewer/diff-review.js', { namedExports: {} });
 
 test('an answer rereads a paced inbox first, refuses outdated replies, never replays, and propagates refusals', async (t) => {
   const fake = installFakeGateway(t);
@@ -120,4 +124,68 @@ test('an answer rereads a paced inbox first, refuses outdated replies, never rep
   await resolved;
   await flush();
   assert.equal(reads(), before + 2, 'An answered decision rereads the inbox at once');
+});
+
+test('decision-inbox renders Ask Co-Pilot under farm access and dispatches copilot-prompt-request', async () => {
+  const { gateway } = await import('../../gateway-client.js');
+  const { DecisionInbox } = await import('./decision-inbox.js');
+  const decision: PendingDecision = {
+    id: 'dec-ask-1',
+    type: 'blocked_alert',
+    title: 'Blocked waiting on build',
+    description: 'Metro bundler hung during smoke check',
+    slotId: 'macwork-slot-1',
+    context: {},
+    createdAt: new Date().toISOString(),
+    actions: [
+      { id: 'retry', label: 'Retry', style: 'primary' },
+      { id: 'abort', label: 'Abort', style: 'danger' },
+    ],
+    runMeta: {
+      runId: 'run-xyz999',
+      flowType: 'fix-bug',
+      ticketOrPr: 'org/repo#77',
+    },
+  };
+
+  const inbox = new DecisionInbox();
+  Reflect.set(inbox, '_decisions', [decision]);
+
+  const origDescriptor = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(gateway),
+    'workspaceAccess',
+  );
+  Object.defineProperty(gateway, 'workspaceAccess', {
+    configurable: true,
+    get: () => 'readonly',
+  });
+  try {
+    assert.doesNotMatch(litText(inbox.render()), /decision-ask-copilot/);
+
+    Object.defineProperty(gateway, 'workspaceAccess', {
+      configurable: true,
+      get: () => 'farm',
+    });
+    const rendered = litText(inbox.render());
+    assert.match(rendered, /decision-ask-copilot/);
+    assert.match(rendered, /Ask Co-Pilot/);
+
+    const events: Array<CustomEvent<CopilotPromptRequestDetail>> = [];
+    inbox.addEventListener('copilot-prompt-request', (event) => {
+      events.push(event as CustomEvent<CopilotPromptRequestDetail>);
+    });
+    Reflect.get(inbox, '_askCopilot').call(inbox, decision);
+    assert.equal(events.length, 1);
+    assert.equal(events[0]?.detail.submit, false);
+    assert.equal(events[0]?.detail.sourceSurface, 'decisions');
+    assert.equal(events[0]?.detail.runId, 'run-xyz999');
+    assert.match(events[0]?.detail.prompt ?? '', /dec-ask-1/);
+    assert.match(events[0]?.detail.prompt ?? '', /retry, abort/);
+  } finally {
+    if (origDescriptor) {
+      Object.defineProperty(gateway, 'workspaceAccess', origDescriptor);
+    } else {
+      Reflect.deleteProperty(gateway, 'workspaceAccess');
+    }
+  }
 });

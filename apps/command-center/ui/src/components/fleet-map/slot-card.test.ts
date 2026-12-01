@@ -5,7 +5,8 @@ import type { SlotStatus, SlotWorkspace } from '@farmslot/protocol';
 
 import { litText } from '../../testing/lit-text.js';
 
-mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
+const gateway: { workspaceAccess?: 'farm' | 'readonly' } = {};
+mock.module('../../gateway-client.js', { namedExports: { gateway } });
 mock.module('../../state.js', {
   namedExports: { getProjectSlotTrackingConfigs: () => ({}) },
 });
@@ -121,4 +122,50 @@ test('the table reserves a fixed-width Behind cell that clips', async () => {
   const rule = css.match(/\.slot-row \.behind-cell\s*\{([^}]*)\}/)?.[1] ?? '';
   for (const declaration of ['display: inline-block', 'width: 16ch', 'overflow: hidden'])
     assert.ok(rule.includes(declaration), `.behind-cell needs ${declaration}`);
+});
+
+test('slot-card renders Ask Co-Pilot only for unhealthy slots with farm access', () => {
+  const unhealthy = idleSlot({
+    health: { ssh: 'FAIL', device: '-', devserver: '-', cdp: 'FAIL', fixtures: 'OK' },
+  });
+  gateway.workspaceAccess = 'readonly';
+  assert.doesNotMatch(cardText(unhealthy), /fleet-ask-copilot/);
+
+  gateway.workspaceAccess = 'farm';
+  try {
+    assert.doesNotMatch(cardText(idleSlot()), /fleet-ask-copilot/);
+    assert.match(cardText(unhealthy), /fleet-ask-copilot/);
+    assert.match(cardText(unhealthy), /Ask Co-Pilot/);
+  } finally {
+    gateway.workspaceAccess = undefined;
+  }
+});
+
+test('machine-group renders Ask Co-Pilot on yellow, red, or offline machines with farm access', async () => {
+  const { MachineGroup } = await import('./machine-group.js');
+  gateway.workspaceAccess = 'farm';
+  try {
+    const healthy = new MachineGroup();
+    healthy.machine = 'macpro';
+    healthy.slots = [idleSlot({ machine: 'macpro' })];
+    healthy.onlineMachines = new Set(['macpro']);
+    healthy.machineHealth = { machine: 'macpro', online: true, headroom: 'green' };
+    assert.doesNotMatch(litText(healthy.render()), /fleet-ask-copilot/);
+
+    const degraded = new MachineGroup();
+    degraded.machine = 'macpro';
+    degraded.slots = [idleSlot({ machine: 'macpro' })];
+    degraded.onlineMachines = new Set(['macpro']);
+    degraded.machineHealth = { machine: 'macpro', online: true, headroom: 'yellow' };
+    assert.match(litText(degraded.render()), /fleet-ask-copilot/);
+
+    const offline = new MachineGroup();
+    offline.machine = 'mini';
+    offline.slots = [idleSlot({ machine: 'mini' })];
+    offline.onlineMachines = new Set();
+    offline.machineHealth = { machine: 'mini', online: false, headroom: 'red' };
+    assert.match(litText(offline.render()), /fleet-ask-copilot/);
+  } finally {
+    gateway.workspaceAccess = undefined;
+  }
 });
