@@ -62,6 +62,7 @@ import {
 import {
   DISABLE_CLIENT_TRACKING_MODES_SEQ,
   filterOutgoingTerminalInput,
+  sanitizeClipboardPasteText,
 } from './terminal-view-queries.js';
 import {
   renderTerminalChrome,
@@ -368,22 +369,35 @@ export class TerminalView extends TerminalViewState {
   };
 
   /**
-   * Clipboard paste. Images become attachments; anything else is left untouched so ordinary
-   * text paste keeps flowing through xterm's existing paste path.
+   * Clipboard paste. Images become attachments; plain text with unsafe control characters is
+   * sanitized before reaching xterm's paste path so clipboard payloads cannot execute Ctrl+C /
+   * Ctrl+U / ESC sequences in the remote pane.
    */
   private _handlePaste(event: ClipboardEvent) {
-    if (!this._attachmentsSupported()) return;
-    const candidates = imageCandidatesFromClipboard(event.clipboardData);
-    if (candidates.length === 0) return;
+    if (this._attachmentsSupported()) {
+      const candidates = imageCandidatesFromClipboard(event.clipboardData);
+      if (candidates.length > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        void this._enqueueAttachments(candidates);
+        return;
+      }
+    }
+    if (this._mode !== 'pty' || !this._terminal) return;
+    if (!this._termContainer?.contains(event.target as Node | null)) return;
+    const raw = event.clipboardData?.getData('text/plain');
+    if (!raw) return;
+    const sanitized = sanitizeClipboardPasteText(raw);
+    if (sanitized === raw) return;
     event.preventDefault();
     event.stopPropagation();
-    void this._enqueueAttachments(candidates);
+    if (sanitized) this._terminal.paste(sanitized);
   }
 
   /**
    * Cmd+V path: the keydown handler consumes the event, so read the clipboard directly.
-   * `send` is the key handler's own unguarded sender — the non-image path must keep sending
-   * exactly like every other intercepted Cmd+key combo does.
+   * Route text through `terminal.paste()` after stripping unsafe control bytes so bracketed
+   * paste mode (?2004h) and newline normalization match Ctrl+V / context-menu paste.
    */
   private async _handleCommandPaste(send: (data: string) => void) {
     const images = this._attachmentsSupported() ? await this._readClipboardImagesOrWarn() : [];
@@ -392,7 +406,13 @@ export class TerminalView extends TerminalViewState {
       return;
     }
     const text = await navigator.clipboard.readText();
-    if (text) send(text);
+    const sanitized = sanitizeClipboardPasteText(text);
+    if (!sanitized) return;
+    if (this._terminal) {
+      this._terminal.paste(sanitized);
+      return;
+    }
+    send(sanitized);
   }
 
   /**

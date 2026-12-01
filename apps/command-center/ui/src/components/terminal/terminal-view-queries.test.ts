@@ -5,6 +5,7 @@ import {
   DISABLE_CLIENT_TRACKING_MODES_SEQ,
   filterOutgoingTerminalInput,
   installTerminalQuerySilencer,
+  sanitizeClipboardPasteText,
   type TerminalQueryParserTarget,
 } from './terminal-view-queries.js';
 
@@ -18,19 +19,21 @@ function fakeTerminal() {
   const csi = new Map<string, CsiCallback>();
   const dcs = new Map<string, DcsCallback>();
   const osc = new Map<number, OscCallback>();
+  const writes: string[] = [];
   const target: TerminalQueryParserTarget = {
+    write: (data) => writes.push(data),
     parser: {
       registerCsiHandler: (id, cb) => csi.set(key(id), cb),
       registerDcsHandler: (id, cb) => dcs.set(key(id), cb),
       registerOscHandler: (code, cb) => osc.set(code, cb),
     },
   };
-  return { csi, dcs, osc, target };
+  return { csi, dcs, osc, writes, target };
 }
 
 test('installTerminalQuerySilencer silences terminal queries always and blocks mouse/focus DECSET only for pane-directed input', () => {
   let paneDirected = false;
-  const { csi, dcs, osc, target } = fakeTerminal();
+  const { csi, dcs, osc, writes, target } = fakeTerminal();
   installTerminalQuerySilencer(target, () => paneDirected);
 
   assert.deepEqual([...csi.keys()].sort(), ['$p', '=c', '>c', '>q', '?$p', '?h', '?n', 'c', 'n']);
@@ -44,6 +47,17 @@ test('installTerminalQuerySilencer silences terminal queries always and blocks m
     assert.equal(osc.get(code)?.('rgb:1212/1212/1a1a'), false, `OSC ${code} color set passes`);
   }
   assert.equal(osc.get(4)?.('1;?'), true);
+  assert.deepEqual(writes, []);
+
+  // Mixed OSC 4 and OSC 10 payloads replay only the color setters and swallow all `?` queries.
+  assert.equal(osc.get(4)?.('1;rgb:ff/00/00;2;?;3;#00ff00'), true);
+  assert.equal(osc.get(10)?.('rgb:aa/bb/cc;?;rgb:11/22/33'), true);
+  assert.deepEqual(writes, [
+    '\x1b]4;1;rgb:ff/00/00;3;#00ff00\x07',
+    '\x1b]10;rgb:aa/bb/cc\x07',
+    '\x1b]12;rgb:11/22/33\x07',
+  ]);
+  writes.length = 0;
 
   const decset = csi.get('?h')!;
   // Direct writePty terminals keep mouse and focus reporting intact.
@@ -61,7 +75,13 @@ test('installTerminalQuerySilencer silences terminal queries always and blocks m
   assert.equal(decset([1049]), false, 'alt-screen must pass through');
   assert.equal(decset([25]), false, 'cursor visibility must pass through');
   assert.equal(decset([2004]), false, 'bracketed paste must pass through');
-  assert.equal(decset([1049, 1000]), false, 'mixed alt-screen + mouse must not block alt-screen');
+  assert.deepEqual(writes, []);
+
+  // Mixed DECSET strips blocked tracking modes and replays only the allowed display/editing modes.
+  assert.equal(decset([1049, 1000, 25, 1006]), true);
+  assert.deepEqual(writes, ['\x1b[?1049;25h']);
+  // The replayed non-tracking DECSET passes straight through without recursion.
+  assert.equal(decset([1049, 25]), false);
   assert.equal(decset([]), false);
 });
 
@@ -71,8 +91,8 @@ test('filterOutgoingTerminalInput drops client protocol reports on pane-directed
   assert.equal(filterOutgoingTerminalInput(flood, true), '');
   assert.equal(filterOutgoingTerminalInput(flood, false), flood);
   assert.equal(
-    filterOutgoingTerminalInput('\x1b[<35;95;14M\x15\x7f\x1b[A\x1b[Zok\r', true),
-    '\x15\x7f\x1b[A\x1b[Zok\r',
+    filterOutgoingTerminalInput('\x1b[<35;95;14M\x15\x7f\x1b[A\x1b[Z\x1b[1;2Rok\r', true),
+    '\x15\x7f\x1b[A\x1b[Z\x1b[1;2Rok\r',
   );
   assert.equal(
     filterOutgoingTerminalInput('\x1b[200~\x1b[<0;1;1M\x1b[201~', true),
@@ -80,4 +100,12 @@ test('filterOutgoingTerminalInput drops client protocol reports on pane-directed
   );
   assert.match(DISABLE_CLIENT_TRACKING_MODES_SEQ, /\?1004l/);
   assert.match(DISABLE_CLIENT_TRACKING_MODES_SEQ, /\?1006l/);
+});
+
+test('sanitizeClipboardPasteText strips unsafe control bytes while keeping text, tabs, and newlines', () => {
+  assert.equal(
+    sanitizeClipboardPasteText('hello\x00\x03\x15\x1b[201~world\x7f\tline1\r\nline2 café'),
+    'hello[201~world\tline1\r\nline2 café',
+  );
+  assert.equal(sanitizeClipboardPasteText(''), '');
 });

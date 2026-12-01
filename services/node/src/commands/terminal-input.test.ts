@@ -222,7 +222,7 @@ test('real tmux types a resent batch once and keeps the record on the pane', asy
   }
 });
 
-test('node-link raw input keeps control bytes, key names, delimiters and Unicode as exact hex bytes', async () => {
+test('node-link raw input delivers control keys, key names, delimiters and Unicode via single atomic paste-buffer -S', async () => {
   const calls: Array<{ args: string[]; input?: string }> = [];
   const writer = createTerminalInputWriter(async (args, input?: string) => {
     calls.push({ args, input });
@@ -241,48 +241,75 @@ test('node-link raw input keeps control bytes, key names, delimiters and Unicode
     '\x1b[A',
     '\x1b[Z',
     '\x1b',
+    'A'.repeat(4096),
   ];
   for (const [n, text] of texts.entries())
     await writer('%1', text, false, { stream: 'raw-keys', n }, true);
-  const sendHexCalls = calls.filter((call) => call.args[0] === 'send-keys');
-  assert.equal(sendHexCalls.length, texts.length);
   assert.deepEqual(
-    sendHexCalls.map((call) => {
-      assert.deepEqual(call.args.slice(0, 4), ['send-keys', '-t', '%1', '-H']);
-      assert.equal(call.input, undefined);
-      return Buffer.from(call.args.slice(4).join(''), 'hex').toString('utf8');
-    }),
+    calls.filter((call) => call.args[0] === 'load-buffer').map((call) => call.input),
     texts,
   );
+  const pastes = calls.filter((call) => call.args[0] === 'paste-buffer');
+  assert.equal(pastes.length, texts.length);
+  for (const paste of pastes) {
+    assert.ok(paste.args.includes('-d'));
+    assert.ok(paste.args.includes('-r'));
+    assert.ok(paste.args.includes('-S'));
+    assert.ok(!paste.args.includes('-p'));
+  }
   assert.equal(
-    calls.some((call) => call.args[0] === 'paste-buffer' || call.args[0] === 'load-buffer'),
+    calls.some((call) => call.args[0] === 'send-keys'),
     false,
   );
 });
 
-test('writeLiteralTerminalInput chunks payloads larger than 256 bytes into bounded send-keys -H calls', async () => {
-  const calls: string[][] = [];
-  const large = 'A'.repeat(600);
+test('writeLiteralTerminalInput keeps bracketed clipboard pastes on sanitized paste-buffer -d -r -p', async () => {
+  const calls: Array<{ args: string[]; input?: string }> = [];
   await writeLiteralTerminalInput(
-    async (args) => {
-      calls.push(args);
+    async (args, input?: string) => {
+      calls.push({ args, input });
       return '';
     },
     '%9',
-    large,
+    '\x1b[200~hello\x03\x15\x1b[201~world\nline2\x1b[201~',
   );
-  assert.equal(calls.length, 3);
-  assert.deepEqual(
-    calls.map((args) => args.length - 4),
-    [256, 256, 88],
-  );
-  const reassembled = Buffer.concat(
-    calls.map((args) => Buffer.from(args.slice(4).join(''), 'hex')),
-  ).toString('utf8');
-  assert.equal(reassembled, large);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]!.args[0], 'load-buffer');
+  assert.equal(calls[0]!.input, 'hello^C^U^[[201~world\nline2');
+  assert.equal(calls[1]!.args[0], 'paste-buffer');
+  assert.ok(calls[1]!.args.includes('-d'));
+  assert.ok(calls[1]!.args.includes('-r'));
+  assert.ok(calls[1]!.args.includes('-p'));
+  assert.ok(!calls[1]!.args.includes('-S'));
 });
 
-test('real tmux writeLiteralTerminalInput delivers control keys and escape sequences verbatim without caret escaping', async (t) => {
+test('writeLiteralTerminalInput falls back to paste-buffer -d -r when older tmux rejects -S', async () => {
+  const calls: string[][] = [];
+  const run = async (args: string[]): Promise<string> => {
+    calls.push(args);
+    if (args[0] === 'paste-buffer' && args.includes('-S')) {
+      const error = new Error('Command failed') as Error & { stderr?: string };
+      error.stderr =
+        'unknown flag -- S\nusage: paste-buffer [-dpr] [-b buffer-name] [-t target-pane]';
+      throw error;
+    }
+    return '';
+  };
+  await writeLiteralTerminalInput(run, '%3', '\x15');
+  await writeLiteralTerminalInput(run, '%3', '\x7f');
+  const pasteArgs = calls.filter((args) => args[0] === 'paste-buffer');
+  assert.equal(pasteArgs.length, 3);
+  assert.ok(pasteArgs[0]!.includes('-S'));
+  assert.ok(!pasteArgs[1]!.includes('-S'));
+  // Cached fallback skips -S on subsequent writes without deleting the buffer.
+  assert.ok(!pasteArgs[2]!.includes('-S'));
+  assert.equal(
+    calls.some((args) => args[0] === 'delete-buffer'),
+    false,
+  );
+});
+
+test('real tmux writeLiteralTerminalInput delivers raw keys and sanitized pastes confined to one pane even with synchronize-panes on', async (t) => {
   if (!tmuxSandbox) {
     t.skip('needs the test runner tmux sandbox (FARMSLOT_TMUX_SANDBOX)');
     return;
@@ -290,12 +317,20 @@ test('real tmux writeLiteralTerminalInput delivers control keys and escape seque
   const { mkdtempSync, readFileSync, rmSync, existsSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const path = await import('node:path');
-  const tmux = async (args: string[]) =>
-    (
-      await execFileAsync('tmux', ['-f', '/dev/null', '-S', tmuxSandbox, ...args], {
-        timeout: 2000,
-      })
-    ).stdout;
+  const tmux = async (args: string[], input?: string): Promise<string> => {
+    const operation = execFileAsync('tmux', ['-f', '/dev/null', '-S', tmuxSandbox, ...args], {
+      timeout: 2000,
+    });
+    const written =
+      input === undefined
+        ? undefined
+        : new Promise<void>((resolve, reject) => {
+            operation.child.stdin!.once('error', reject);
+            operation.child.stdin!.end(input, resolve);
+          });
+    const [result] = await Promise.all([operation, written]);
+    return result.stdout;
+  };
   try {
     await tmux(['-V']);
   } catch (error) {
@@ -306,22 +341,58 @@ test('real tmux writeLiteralTerminalInput delivers control keys and escape seque
     throw error;
   }
   const tempDir = mkdtempSync(path.join(tmpdir(), 'farmslot-literal-input-'));
-  const readyFile = path.join(tempDir, 'ready');
-  const outputFile = path.join(tempDir, 'bytes.bin');
   const session = `farmslot_literal_${process.pid}_${Date.now()}`;
-  const readerScript = [
-    'const fs = require("node:fs");',
-    'process.stdin.setRawMode(true);',
-    'process.stdin.resume();',
-    'const chunks = [];',
-    'process.stdin.on("data", (chunk) => chunks.push(chunk));',
-    `fs.writeFileSync(${JSON.stringify(readyFile)}, "ok");`,
-    `setTimeout(() => { fs.writeFileSync(${JSON.stringify(outputFile)}, Buffer.concat(chunks)); process.exit(0); }, 400);`,
-  ].join(' ');
-  let pane = '';
-  for (let attempt = 1; !pane; attempt++) {
+  // Register teardown before starting tmux so partial setup failures always clean up.
+  t.after(async () => {
+    await tmux(['kill-session', '-t', session]).catch(() => undefined);
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const targetReady = path.join(tempDir, 'target.ready');
+  const targetOut = path.join(tempDir, 'target.bin');
+  const siblingReady = path.join(tempDir, 'sibling.ready');
+  const siblingOut = path.join(tempDir, 'sibling.bin');
+
+  const rawPayload = 'hi\x00\x15\x7f\x03\r\n\x1b[A\x1b[Z\x1bUp;Enter;é';
+  const bracketedPaste = '\x1b[200~clip\x03\x15\x1b[201~ok\nend\x1b[201~';
+  const expectedTarget = Buffer.concat([
+    Buffer.from(rawPayload, 'utf8'),
+    Buffer.from('\x1b[200~clip^C^U^[[201~ok\nend\x1b[201~', 'utf8'),
+  ]);
+
+  const makeReaderScript = (
+    readyFile: string,
+    outputFile: string,
+    expectedBytes: number,
+    maxWaitMs: number,
+  ) =>
+    [
+      'const fs = require("node:fs");',
+      'process.stdin.setRawMode(true);',
+      'process.stdin.resume();',
+      'process.stdout.write("\\x1b[?2004h");',
+      'const chunks = [];',
+      'let total = 0;',
+      'let done = false;',
+      'const finish = () => {',
+      '  if (done) return;',
+      '  done = true;',
+      `  fs.writeFileSync(${JSON.stringify(outputFile)}, Buffer.concat(chunks));`,
+      '  process.exit(0);',
+      '};',
+      'process.stdin.on("data", (chunk) => {',
+      '  chunks.push(chunk);',
+      '  total += chunk.length;',
+      `  if (${expectedBytes} > 0 && total >= ${expectedBytes}) finish();`,
+      '});',
+      `setTimeout(finish, ${maxWaitMs});`,
+      `setTimeout(() => fs.writeFileSync(${JSON.stringify(readyFile)}, "ok"), 50);`,
+    ].join(' ');
+
+  let targetPane = '';
+  for (let attempt = 1; !targetPane; attempt++) {
     try {
-      pane = (
+      targetPane = (
         await tmux([
           'new-session',
           '-d',
@@ -332,28 +403,46 @@ test('real tmux writeLiteralTerminalInput delivers control keys and escape seque
           session,
           process.execPath,
           '-e',
-          readerScript,
+          makeReaderScript(targetReady, targetOut, expectedTarget.length, 5000),
         ])
       ).trim();
-      for (let wait = 0; wait < 50 && !existsSync(readyFile); wait++) {
+      for (let wait = 0; wait < 50 && !existsSync(targetReady); wait++) {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
-      if (!existsSync(readyFile)) throw new Error('raw stdin reader did not start');
+      if (!existsSync(targetReady)) throw new Error('target raw stdin reader did not start');
     } catch (error) {
-      pane = '';
+      targetPane = '';
       if (attempt === 3) throw error;
     }
   }
-  try {
-    const payload = 'hi\x15\x7f\x03\r\n\x1b[A\x1b[Z\x1bUp;Enter;é';
-    await writeLiteralTerminalInput(tmux, pane, payload);
-    for (let wait = 0; wait < 100 && !existsSync(outputFile); wait++) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    assert.ok(existsSync(outputFile), 'raw reader should flush received bytes');
-    assert.deepEqual(readFileSync(outputFile), Buffer.from(payload, 'utf8'));
-  } finally {
-    await tmux(['kill-session', '-t', session]).catch(() => undefined);
-    rmSync(tempDir, { recursive: true, force: true });
+
+  await tmux([
+    'split-window',
+    '-t',
+    targetPane,
+    process.execPath,
+    '-e',
+    makeReaderScript(siblingReady, siblingOut, 0, 500),
+  ]);
+  for (let wait = 0; wait < 50 && !existsSync(siblingReady); wait++) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
+  assert.ok(existsSync(siblingReady), 'sibling raw stdin reader should start');
+
+  await tmux(['set-window-option', '-t', targetPane, 'synchronize-panes', 'on']);
+
+  await writeLiteralTerminalInput(tmux, targetPane, rawPayload);
+  await writeLiteralTerminalInput(tmux, targetPane, bracketedPaste);
+
+  for (let wait = 0; wait < 150 && (!existsSync(targetOut) || !existsSync(siblingOut)); wait++) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(existsSync(targetOut), 'target reader should flush received bytes');
+  assert.ok(existsSync(siblingOut), 'sibling reader should flush received bytes');
+  assert.deepEqual(readFileSync(targetOut), expectedTarget);
+  assert.deepEqual(
+    readFileSync(siblingOut),
+    Buffer.alloc(0),
+    'synchronized sibling pane must stay untouched',
+  );
 });

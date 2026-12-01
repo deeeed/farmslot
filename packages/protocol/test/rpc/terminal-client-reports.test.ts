@@ -12,7 +12,7 @@ test('stripClientTerminalReports removes DA1, DA2, DA3, XTVERSION, DECRQSS, DECR
     ['XTVERSION', '\x1bP>|xterm.js(5.5.0)\x1b\\', ''],
     ['DECRQSS reply', '\x1bP1$r0 q\x1b\\', ''],
     ['DECRPM reply', '\x1b[?1004;2$y\x1b[4;2$y', ''],
-    ['CPR cursor position report', '\x1b[24;1R\x1b[?12;34R', ''],
+    ['CPR cursor position report', '\x1b[1;1R\x1b[24;1R\x1b[1;80R\x1b[?1;2R\x1b[?12;34R', ''],
     ['DSR status report', '\x1b[0n\x1b[?0n', ''],
     [
       'OSC 10/11/12 ST terminated',
@@ -61,6 +61,7 @@ test('stripClientTerminalReports preserves all genuine user keystrokes and brack
     '\x1b[1~\x1b[2~\x1b[3~\x1b[4~\x1b[5~\x1b[6~',
     '\x1b[Z',
     '\x1bOP\x1bOQ\x1bOR\x1bOS\x1b[15~\x1b[24~',
+    '\x1b[1;2R\x1b[1;3R\x1b[1;5R\x1b[1;6R\x1b[1;8R',
     '\x1b[13;2u\x1b[27;5;13~',
     '\x1b[200~pasted text\x1b[?1;2c\x1b[I\x1b[M !#\x1b[201~',
   ];

@@ -14,8 +14,8 @@ const CLIENT_TERMINAL_REPORT_PATTERN = [
   '\\x1bP(?:!\\|[0-9A-Fa-f]*|>\\|[^\\x07\\x1b]*|[01]\\$r[^\\x07\\x1b]*)(?:\\x1b\\\\|\\x07)',
   // DECRPM mode report (\x1b[?1004;2$y)
   '\\x1b\\[\\??\\d+;\\d+\\$y',
-  // CPR cursor position report (\x1b[24;1R) and DSR device status report (\x1b[0n)
-  '\\x1b\\[\\??\\d+;\\d+R',
+  // CPR cursor position report (\x1b[24;1R, \x1b[?1;2R) and DSR device status report (\x1b[0n)
+  '\\x1b\\[(\\??)(\\d+);(\\d+)R',
   '\\x1b\\[\\??\\d+n',
   // OSC 4/10/11/12 color query replies (\x1b]10;rgb:...\x1b\\ or BEL)
   '\\x1b\\](?:4;\\d+|1[012]);[^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)',
@@ -31,6 +31,20 @@ const CLIENT_TERMINAL_REPORT_RE = new RegExp(CLIENT_TERMINAL_REPORT_PATTERN, 'g'
 const BRACKETED_PASTE_START = '\x1b[200~';
 const BRACKETED_PASTE_END = '\x1b[201~';
 
+function stripSegment(segment: string): string {
+  return segment.replace(
+    CLIENT_TERMINAL_REPORT_RE,
+    (match, cprPrefix?: string, cprRow?: string, cprCol?: string) => {
+      // Preserve xterm modified F3 keystrokes (CSI 1;<modifier>R where modifier is 2..16).
+      if (cprRow !== undefined && cprCol !== undefined && cprPrefix === '' && cprRow === '1') {
+        const modifier = Number(cprCol);
+        if (modifier >= 2 && modifier <= 16) return match;
+      }
+      return '';
+    },
+  );
+}
+
 /**
  * Strips terminal-client protocol replies and mouse/focus tracking reports from raw terminal input
  * while preserving user keystrokes and bracketed-paste bodies (`\x1b[200~...\x1b[201~`) verbatim.
@@ -38,18 +52,18 @@ const BRACKETED_PASTE_END = '\x1b[201~';
 export function stripClientTerminalReports(data: string): string {
   if (!data || !data.includes('\x1b')) return data;
   if (!data.includes(BRACKETED_PASTE_START)) {
-    return data.replace(CLIENT_TERMINAL_REPORT_RE, '');
+    return stripSegment(data);
   }
   let result = '';
   let cursor = 0;
   while (cursor < data.length) {
     const start = data.indexOf(BRACKETED_PASTE_START, cursor);
     if (start === -1) {
-      result += data.slice(cursor).replace(CLIENT_TERMINAL_REPORT_RE, '');
+      result += stripSegment(data.slice(cursor));
       break;
     }
     if (start > cursor) {
-      result += data.slice(cursor, start).replace(CLIENT_TERMINAL_REPORT_RE, '');
+      result += stripSegment(data.slice(cursor, start));
     }
     const end = data.indexOf(BRACKETED_PASTE_END, start + BRACKETED_PASTE_START.length);
     if (end === -1) {
