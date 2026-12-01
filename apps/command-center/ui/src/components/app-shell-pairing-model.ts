@@ -27,19 +27,21 @@ export function pairingTargetNeedsRemoteListen(target: {
   gatewayUrl: string;
   kind?: PairingCandidate['kind'];
   viaProxy?: boolean;
+  directTls?: boolean;
 }): boolean {
+  if (target.directTls) return true;
   if (target.viaProxy || target.kind === 'public') return false;
-  if (target.kind === 'lan' || target.kind === 'tailnet') return true;
   try {
     const url = new URL(target.gatewayUrl);
     if (url.protocol === 'wss:') return false;
+    if (target.kind === 'lan' || target.kind === 'tailnet') return true;
     const host = url.hostname.toLowerCase();
     if (host === 'localhost' || host === '::1' || host === '[::1]' || host.startsWith('127.')) {
       return false;
     }
     return url.protocol === 'ws:';
   } catch {
-    return false;
+    return target.kind === 'lan' || target.kind === 'tailnet';
   }
 }
 
@@ -63,10 +65,38 @@ export function pairingCandidatePort(url: string): number | undefined {
 }
 
 export function pairingCandidateRank(
-  candidate: Pick<PairingCandidate, 'gatewayUrl' | 'kind' | 'viaProxy'>,
+  candidate: Pick<PairingCandidate, 'gatewayUrl' | 'kind' | 'viaProxy' | 'directTls'>,
 ): number {
   if (candidate.gatewayUrl.startsWith('wss://')) {
-    return candidate.viaProxy || candidate.kind === 'public' ? 0 : 1;
+    return candidate.directTls ? 1 : 0;
   }
   return candidate.kind === 'lan' ? 2 : 3;
+}
+
+export interface PairingSelectionState {
+  selectedTargetUrls: string[];
+  includeLanGateway: boolean;
+  includeRemoteGateway: boolean;
+}
+
+/**
+ * Compute target checkboxes after async `pairing.candidates` finishes.
+ * Preserves the operator's manual checkbox choices if they edited selections while loading.
+ */
+export function resolveRefreshedPairingSelection(params: {
+  touched: boolean;
+  current: PairingSelectionState;
+  defaultTargetUrl: string | undefined;
+  lanGatewayUrl: string;
+  remoteGatewayUrl: string;
+}): PairingSelectionState {
+  if (params.touched) return params.current;
+  const includeLanGateway = !params.defaultTargetUrl && Boolean(params.lanGatewayUrl.trim());
+  const includeRemoteGateway =
+    !params.defaultTargetUrl && !includeLanGateway && Boolean(params.remoteGatewayUrl.trim());
+  return {
+    selectedTargetUrls: params.defaultTargetUrl ? [params.defaultTargetUrl] : [],
+    includeLanGateway,
+    includeRemoteGateway,
+  };
 }

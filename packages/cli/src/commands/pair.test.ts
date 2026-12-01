@@ -36,8 +36,13 @@ mock.module('../context.js', {
   },
 });
 
-const { commandCenterUrlFromGatewayUrl, pairingAuthority, registerPairCommand } =
-  await import('./pair.js');
+const {
+  commandCenterUrlForCandidates,
+  commandCenterUrlFromGatewayUrl,
+  pairingAuthority,
+  registerPairCommand,
+  selectQrPairingCandidates,
+} = await import('./pair.js');
 
 test('parseTailscaleDnsNameFromStatus extracts MagicDNS without trailing dot', () => {
   assert.equal(
@@ -124,12 +129,76 @@ async function runHumanPair(t: test.TestContext): Promise<string> {
   return stripAnsi(stdout);
 }
 
-test('pair CLI prints secure wss:// first and displays Command Center https:// URL when wss:// is present', async (t) => {
+test('selectQrPairingCandidates keeps wss:// QR strictly TLS-only and caps at 16 profiles', () => {
+  const mixed: PairingCandidate[] = [
+    {
+      gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
+      profileName: 'macpro (Tailscale HTTPS)',
+      kind: 'tailnet',
+      viaProxy: true,
+    },
+    {
+      gatewayUrl: 'ws://macpro.tail73dab7.ts.net:7801/ws',
+      profileName: 'macpro (Tailscale)',
+      kind: 'tailnet',
+    },
+    {
+      gatewayUrl: 'ws://192.168.1.12:7801/ws',
+      profileName: 'macpro (LAN)',
+      kind: 'lan',
+    },
+  ];
+  assert.deepEqual(
+    selectQrPairingCandidates(mixed).map((c) => c.gatewayUrl),
+    ['wss://macpro.tail73dab7.ts.net:7843/ws'],
+  );
+
+  const manySecure: PairingCandidate[] = Array.from({ length: 20 }, (_, i) => ({
+    gatewayUrl: `wss://host-${i}.tail73dab7.ts.net/ws`,
+    profileName: `host-${i} (Tailscale HTTPS)`,
+    kind: 'tailnet',
+  }));
+  assert.equal(selectQrPairingCandidates(manySecure).length, 16);
+
+  const manyPlain: PairingCandidate[] = Array.from({ length: 20 }, (_, i) => ({
+    gatewayUrl: `ws://192.168.1.${i + 1}:7801/ws`,
+    profileName: `host-${i} (LAN)`,
+    kind: 'lan',
+  }));
+  assert.equal(selectQrPairingCandidates(manyPlain).length, 16);
+});
+
+test('commandCenterUrlForCandidates uses hosted CC with #connect= when only /ws-only Serve mounts exist', () => {
+  const wsOnlyUrl = commandCenterUrlForCandidates([
+    {
+      gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
+      servesUi: false,
+    },
+  ]);
+  assert.ok(wsOnlyUrl);
+  assert.ok(wsOnlyUrl.startsWith('https://farmslot.io/cc#connect='));
+  const decoded = JSON.parse(
+    Buffer.from(wsOnlyUrl.split('#connect=')[1]!, 'base64url').toString('utf8'),
+  );
+  assert.deepEqual(decoded, {
+    v: 1,
+    gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
+  });
+
+  const preferredUiUrl = commandCenterUrlForCandidates([
+    { gatewayUrl: 'wss://ws-only.tail73dab7.ts.net:7843/ws', servesUi: false },
+    { gatewayUrl: 'wss://full-ui.tail73dab7.ts.net:7844/ws' },
+  ]);
+  assert.equal(preferredUiUrl, 'https://full-ui.tail73dab7.ts.net:7844/');
+});
+
+test('pair CLI keeps QR strictly wss:// when secure candidates exist and displays Command Center https:// URL', async (t) => {
   mockedCandidates = [
     {
       gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
       profileName: 'macpro (Tailscale HTTPS)',
       kind: 'tailnet',
+      viaProxy: true,
     },
     {
       gatewayUrl: 'ws://macpro.tail73dab7.ts.net:7801/ws',
@@ -143,15 +212,29 @@ test('pair CLI prints secure wss:// first and displays Command Center https:// U
     },
   ];
   const plain = await runHumanPair(t);
-  const wssIndex = plain.indexOf('wss://macpro.tail73dab7.ts.net:7843/ws');
-  const wsIndex = plain.indexOf('ws://macpro.tail73dab7.ts.net:7801/ws');
-  assert.ok(wssIndex >= 0, 'expected wss:// candidate in output');
-  assert.ok(wsIndex > wssIndex, 'expected wss:// candidate rendered before ws:// fallback');
+  assert.ok(plain.includes('wss://macpro.tail73dab7.ts.net:7843/ws'));
+  assert.equal(plain.includes('ws://macpro.tail73dab7.ts.net:7801/ws'), false);
+  assert.equal(plain.includes('ws://192.168.1.12:7801/ws'), false);
   assert.ok(
     plain.includes('Command Center  https://macpro.tail73dab7.ts.net:7843/'),
     'expected Command Center HTTPS URL in output',
   );
   assert.match(plain, /Tailscale detected/u);
+});
+
+test('pair CLI uses hosted CC link instead of same-origin root for /ws-only Serve mount', async (t) => {
+  mockedCandidates = [
+    {
+      gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
+      profileName: 'macpro (Tailscale HTTPS)',
+      kind: 'tailnet',
+      viaProxy: true,
+      servesUi: false,
+    },
+  ];
+  const plain = await runHumanPair(t);
+  assert.equal(plain.includes('Command Center  https://macpro.tail73dab7.ts.net:7843/'), false);
+  assert.ok(plain.includes('Command Center  https://farmslot.io/cc#connect='));
 });
 
 test('pair CLI omits Command Center line when only ws:// candidates exist', async (t) => {

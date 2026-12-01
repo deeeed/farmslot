@@ -19,6 +19,7 @@ import {
   type PersonSessionGrant,
 } from '@farmslot/protocol';
 
+import { certSanCoversHost, type GatewayTlsCertSanMatcher } from '../core/gateway-tls.js';
 import { type GatewayListenSnapshot, getGatewayListenSnapshot } from '../core/listen-address.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
@@ -32,13 +33,30 @@ interface PairingRecord {
   principalGeneration?: number;
 }
 
+export interface TailscaleServeRoute {
+  gatewayUrl: string;
+  /** True when the `/` handler itself proxies to Farmslot (same origin serves Command Center). */
+  servesUi: boolean;
+}
+
+export interface TailscaleServeMatchOptions {
+  /** Allowed upstream proxy scheme(s). Defaults to `'any'` (`http:` or `https:`). */
+  upstreamScheme?: 'http' | 'https' | 'any';
+}
+
 export interface ReachablePairingCandidatesOptions {
-  /** Pre-resolved Tailscale Serve HTTPS URLs (`wss://...`). */
+  /** Pre-resolved Tailscale Serve HTTPS URLs (`wss://...`, assumed to serve UI on `/`). */
   tailscaleServeUrls?: readonly string[];
+  /** Pre-resolved Tailscale Serve routes including whether `/` serves Farmslot UI. */
+  tailscaleServeRoutes?: readonly TailscaleServeRoute[];
   /** Explicit public gateway URL override (`https://...` or `wss://...`). Defaults to `FARMSLOT_PUBLIC_URL`. */
   publicUrl?: string | null;
   /** Bound direct TLS listener port (if an active direct TLS server is listening). */
   directTlsPort?: number | null;
+  /** SAN entries of the active direct TLS certificate; restricts direct TLS candidates to covered hosts/IPs. */
+  directTlsCertSans?: GatewayTlsCertSanMatcher | null;
+  /** Bound listen host; non-wildcard addresses restrict direct candidates to that bound interface. */
+  listenHost?: string | null;
 }
 
 export type TailscaleExec = (
@@ -73,9 +91,17 @@ export async function pairingCandidates(
   const env = deps.env ?? process.env;
   const listen =
     'listenSnapshot' in deps ? (deps.listenSnapshot ?? null) : getGatewayListenSnapshot();
-  const requestedPort = Number(params.port || env.GATEWAY_PORT || 7777);
-  const fallbackPort = Number.isFinite(requestedPort) && requestedPort > 0 ? requestedPort : 7777;
-  const plainPort = listen ? listen.port : fallbackPort;
+  const explicitParamPort =
+    typeof params.port === 'number' &&
+    Number.isInteger(params.port) &&
+    params.port > 0 &&
+    params.port <= 65535
+      ? params.port
+      : null;
+  const envPort = Number(env.GATEWAY_PORT || 7777);
+  const fallbackPort =
+    explicitParamPort ?? (Number.isFinite(envPort) && envPort > 0 ? envPort : 7777);
+  const servePlainTargetPort = listen ? listen.port : fallbackPort;
   const directTlsPort = listen?.tlsPort ?? null;
 
   const exec = deps.execTailscale ?? defaultTailscaleExec;
@@ -85,27 +111,47 @@ export async function pairingCandidates(
   ]);
 
   const tailnet = statusStdout ? parseTailscaleDnsNameFromStatus(statusStdout) : null;
-  const serveUrls = serveStdout
-    ? [
-        ...new Set([
-          ...parseTailscaleServeHttpsUrls(serveStdout, plainPort),
-          ...(directTlsPort !== null && directTlsPort !== plainPort
-            ? parseTailscaleServeHttpsUrls(serveStdout, directTlsPort)
-            : []),
-        ]),
-      ]
+  const serveRoutes = serveStdout
+    ? mergeServeRoutes([
+        ...parseTailscaleServeRoutes(serveStdout, servePlainTargetPort, {
+          upstreamScheme: 'http',
+        }),
+        ...(directTlsPort !== null && directTlsPort !== servePlainTargetPort
+          ? parseTailscaleServeRoutes(serveStdout, directTlsPort, {
+              upstreamScheme: 'https',
+            })
+          : []),
+      ])
     : [];
+
+  const servePorts = new Set<number>();
+  for (const route of serveRoutes) {
+    try {
+      const parsed = new URL(route.gatewayUrl);
+      servePorts.add(parsed.port ? Number(parsed.port) : 443);
+    } catch {
+      // Ignore malformed URLs when extracting serve port hints.
+    }
+  }
+  const advertisedPlainPort =
+    explicitParamPort !== null &&
+    !servePorts.has(explicitParamPort) &&
+    explicitParamPort !== directTlsPort
+      ? explicitParamPort
+      : servePlainTargetPort;
 
   return {
     candidates: reachablePairingCandidates(
-      plainPort,
+      advertisedPlainPort,
       deps.interfaces ?? networkInterfaces(),
       tailnet,
       deps.host ?? hostname().replace(/\.local$/, ''),
       {
-        tailscaleServeUrls: serveUrls,
+        tailscaleServeRoutes: serveRoutes,
         publicUrl: env.FARMSLOT_PUBLIC_URL,
         directTlsPort,
+        directTlsCertSans: listen?.tlsCertSans ?? null,
+        listenHost: listen?.host ?? null,
       },
     ),
   };
@@ -118,7 +164,13 @@ export function reachablePairingCandidates(
   host = hostname().replace(/\.local$/, ''),
   options?: ReachablePairingCandidatesOptions,
 ): PairingCandidate[] {
-  const serveUrls = options?.tailscaleServeUrls ?? [];
+  const serveRoutes: TailscaleServeRoute[] =
+    options?.tailscaleServeRoutes !== undefined
+      ? [...options.tailscaleServeRoutes]
+      : (options?.tailscaleServeUrls ?? []).map((gatewayUrl) => ({
+          gatewayUrl,
+          servesUi: true,
+        }));
   const publicGatewayUrl = normalizePublicGatewayUrl(
     options && 'publicUrl' in options ? options.publicUrl : process.env.FARMSLOT_PUBLIC_URL,
   );
@@ -129,6 +181,7 @@ export function reachablePairingCandidates(
     options.directTlsPort <= 65535
       ? options.directTlsPort
       : null;
+  const directTlsCertSans = options?.directTlsCertSans ?? null;
 
   const lan: string[] = [];
   const publicAddresses: string[] = [];
@@ -153,8 +206,20 @@ export function reachablePairingCandidates(
       (isPrivate ? lan : publicAddresses).push(ip);
     }
   }
-  const uniqueTailnetIps = [...new Set(tailnetAddresses)];
-  const uniqueLanIps = [...new Set(lan.length ? lan : publicAddresses)];
+  let directTailnetDns = tailnet;
+  let directTailnetIps = [...new Set(tailnetAddresses)];
+  let directLanIps = [...new Set(lan.length ? lan : publicAddresses)];
+
+  const boundHost = normalizeSpecificListenHost(options?.listenHost);
+  if (boundHost !== null) {
+    directTailnetIps = directTailnetIps.filter((ip) => ip.toLowerCase() === boundHost);
+    directLanIps = directLanIps.filter((ip) => ip.toLowerCase() === boundHost);
+    directTailnetDns =
+      directTailnetDns &&
+      (directTailnetDns.toLowerCase() === boundHost || directTailnetIps.length > 0)
+        ? directTailnetDns
+        : null;
+  }
 
   const candidates: PairingCandidate[] = [];
   const seenUrls = new Set<string>();
@@ -174,52 +239,60 @@ export function reachablePairingCandidates(
       viaProxy: true,
     });
   }
-  for (const serveUrl of serveUrls) {
+  for (const route of serveRoutes) {
     addCandidate({
-      gatewayUrl: serveUrl,
+      gatewayUrl: route.gatewayUrl,
       profileName: `${host} (Tailscale HTTPS)`,
       kind: 'tailnet',
       viaProxy: true,
+      ...(route.servesUi ? {} : { servesUi: false }),
     });
   }
   if (directTlsPort !== null) {
-    if (tailnet) {
+    const certCovers = (address: string): boolean =>
+      !directTlsCertSans || certSanCoversHost(directTlsCertSans, address);
+    if (directTailnetDns && certCovers(directTailnetDns)) {
       addCandidate({
-        gatewayUrl: formatDirectGatewayUrl('wss', tailnet, directTlsPort),
+        gatewayUrl: formatDirectGatewayUrl('wss', directTailnetDns, directTlsPort),
         profileName: `${host} (Tailscale TLS)`,
         kind: 'tailnet',
+        directTls: true,
       });
     }
-    for (const ip of uniqueTailnetIps) {
+    for (const ip of directTailnetIps) {
+      if (!certCovers(ip)) continue;
       addCandidate({
         gatewayUrl: formatDirectGatewayUrl('wss', ip, directTlsPort),
         profileName: `${host} (Tailscale TLS)`,
         kind: 'tailnet',
+        directTls: true,
       });
     }
-    for (const ip of uniqueLanIps) {
+    for (const ip of directLanIps) {
+      if (!certCovers(ip)) continue;
       addCandidate({
         gatewayUrl: formatDirectGatewayUrl('wss', ip, directTlsPort),
         profileName: `${host} (LAN TLS)`,
         kind: 'lan',
+        directTls: true,
       });
     }
   }
-  if (tailnet) {
+  if (directTailnetDns) {
     addCandidate({
-      gatewayUrl: formatDirectGatewayUrl('ws', tailnet, port),
+      gatewayUrl: formatDirectGatewayUrl('ws', directTailnetDns, port),
       profileName: `${host} (Tailscale)`,
       kind: 'tailnet',
     });
   }
-  for (const ip of uniqueTailnetIps) {
+  for (const ip of directTailnetIps) {
     addCandidate({
       gatewayUrl: formatDirectGatewayUrl('ws', ip, port),
       profileName: `${host} (Tailscale)`,
       kind: 'tailnet',
     });
   }
-  for (const ip of uniqueLanIps) {
+  for (const ip of directLanIps) {
     addCandidate({
       gatewayUrl: formatDirectGatewayUrl('ws', ip, port),
       profileName: `${host} (LAN)`,
@@ -249,8 +322,21 @@ export function normalizePublicGatewayUrl(raw: string | null | undefined): strin
   return `wss://${parsed.hostname}${portSuffix}${wsPath}`;
 }
 
-export function parseTailscaleServeHttpsUrls(stdout: string, targetPort: number): string[] {
+export function parseTailscaleServeHttpsUrls(
+  stdout: string,
+  targetPort: number,
+  options?: TailscaleServeMatchOptions,
+): string[] {
+  return parseTailscaleServeRoutes(stdout, targetPort, options).map((route) => route.gatewayUrl);
+}
+
+export function parseTailscaleServeRoutes(
+  stdout: string,
+  targetPort: number,
+  options?: TailscaleServeMatchOptions,
+): TailscaleServeRoute[] {
   if (!Number.isInteger(targetPort) || targetPort <= 0 || targetPort > 65535) return [];
+  const upstreamScheme = options?.upstreamScheme ?? 'any';
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
@@ -262,7 +348,7 @@ export function parseTailscaleServeHttpsUrls(stdout: string, targetPort: number)
   const web = isPlainObject(parsed.Web) ? parsed.Web : null;
   if (!tcp || !web) return [];
 
-  const urls = new Set<string>();
+  const routes: TailscaleServeRoute[] = [];
   for (const [hostPort, webEntry] of Object.entries(web)) {
     if (!isPlainObject(webEntry)) continue;
     const lastColon = hostPort.lastIndexOf(':');
@@ -282,14 +368,47 @@ export function parseTailscaleServeHttpsUrls(stdout: string, targetPort: number)
     const proxy = matched.handler.Proxy;
     if (
       typeof proxy !== 'string' ||
-      !isLoopbackProxyForPort(proxy.trim(), targetPort, matched.mount)
+      !isLoopbackProxyForPort(proxy.trim(), targetPort, matched.mount, upstreamScheme)
     ) {
       continue;
     }
 
-    urls.add(servePort === 443 ? `wss://${host}/ws` : `wss://${host}:${servePort}/ws`);
+    const rootHandler = handlers && isPlainObject(handlers['/']) ? handlers['/'] : null;
+    const rootProxy = rootHandler?.Proxy;
+    const servesUi =
+      matched.mount === '/' ||
+      (typeof rootProxy === 'string' &&
+        isLoopbackProxyForPort(rootProxy.trim(), targetPort, '/', upstreamScheme));
+
+    routes.push({
+      gatewayUrl: servePort === 443 ? `wss://${host}/ws` : `wss://${host}:${servePort}/ws`,
+      servesUi,
+    });
   }
-  return [...urls];
+  return mergeServeRoutes(routes);
+}
+
+function mergeServeRoutes(routes: readonly TailscaleServeRoute[]): TailscaleServeRoute[] {
+  const byUrl = new Map<string, TailscaleServeRoute>();
+  for (const route of routes) {
+    const existing = byUrl.get(route.gatewayUrl);
+    if (!existing) {
+      byUrl.set(route.gatewayUrl, route);
+    } else if (!existing.servesUi && route.servesUi) {
+      byUrl.set(route.gatewayUrl, { ...existing, servesUi: true });
+    }
+  }
+  return [...byUrl.values()];
+}
+
+function normalizeSpecificListenHost(listenHost: string | null | undefined): string | null {
+  if (!listenHost) return null;
+  const trimmed = listenHost
+    .trim()
+    .replace(/^\[|\]$/gu, '')
+    .toLowerCase();
+  if (!trimmed || trimmed === '0.0.0.0' || trimmed === '::') return null;
+  return trimmed;
 }
 
 export async function runTailscaleCommand(
@@ -342,6 +461,7 @@ function isLoopbackProxyForPort(
   proxy: string,
   targetPort: number,
   mount: '/ws' | '/ws/' | '/',
+  upstreamScheme: 'http' | 'https' | 'any',
 ): boolean {
   let proxyUrl: URL;
   try {
@@ -349,6 +469,8 @@ function isLoopbackProxyForPort(
   } catch {
     return false;
   }
+  if (upstreamScheme === 'http' && proxyUrl.protocol !== 'http:') return false;
+  if (upstreamScheme === 'https' && proxyUrl.protocol !== 'https:') return false;
   if (proxyUrl.protocol !== 'http:' && proxyUrl.protocol !== 'https:') return false;
   const allowedPath =
     mount === '/'

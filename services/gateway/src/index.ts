@@ -62,7 +62,7 @@ import { initCopilotObserver, routeEventToObserver } from './chat/copilot-observ
 import { initCIMonitor } from './ci-monitor/service.js';
 import { initCopilotRuntime } from './copilot-runtime/controller.js';
 import { beginGatewayShutdown, isGatewayShuttingDown } from './core/gateway-shutdown.js';
-import { loadGatewayTlsMaterial } from './core/gateway-tls.js';
+import { extractCertSanEntries, loadGatewayTlsMaterial } from './core/gateway-tls.js';
 import { isGatewayTestProcess } from './core/isolated-test-path.js';
 import {
   getGatewayListenSnapshot,
@@ -1042,7 +1042,7 @@ async function main(): Promise<void> {
           resolveTls();
         });
       });
-      setGatewayTlsListenPort(tls.port);
+      setGatewayTlsListenPort(tls.port, extractCertSanEntries(tls.cert));
       console.log(`Gateway TLS listening on wss://${host ?? '0.0.0.0'}:${tls.port}`);
       console.log(`Health check (TLS): https://localhost:${tls.port}/health`);
     } else {

@@ -9,9 +9,16 @@
 // behaves exactly as before (ws:// only). `farmslot certs setup` provisions a
 // locally-trusted cert (mkcert) and `farmslot up` wires these env vars.
 
+import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import net from 'node:net';
 
 import { DEFAULT_GATEWAY_TLS_PORT } from '@farmslot/protocol';
+
+export interface GatewayTlsCertSanMatcher {
+  dnsNames: string[];
+  ipAddresses: string[];
+}
 
 export interface GatewayTlsConfig {
   certPath: string;
@@ -88,4 +95,54 @@ export function loadGatewayTlsMaterial(
   }
 
   return { cert, key, certPath: config.certPath, keyPath: config.keyPath, port: config.port };
+}
+
+/** Extract DNS and IP Subject Alternative Names from a PEM-encoded X.509 certificate. */
+export function extractCertSanEntries(certPem: Buffer | string): GatewayTlsCertSanMatcher {
+  try {
+    const x509 = new X509Certificate(certPem);
+    return parseSubjectAltName(x509.subjectAltName ?? '');
+  } catch {
+    return { dnsNames: [], ipAddresses: [] };
+  }
+}
+
+export function parseSubjectAltName(san: string): GatewayTlsCertSanMatcher {
+  const dnsNames: string[] = [];
+  const ipAddresses: string[] = [];
+  for (const rawPart of san.split(',')) {
+    const part = rawPart.trim();
+    if (part.startsWith('DNS:')) {
+      const dns = part.slice(4).trim().replace(/\.$/u, '').toLowerCase();
+      if (dns) dnsNames.push(dns);
+    } else if (part.startsWith('IP Address:')) {
+      const ip = part.slice('IP Address:'.length).trim().toLowerCase();
+      if (ip) ipAddresses.push(ip);
+    }
+  }
+  return { dnsNames: [...new Set(dnsNames)], ipAddresses: [...new Set(ipAddresses)] };
+}
+
+/** True when the certificate's DNS or IP SANs cover `hostOrIp` (supports single-label `*` wildcards). */
+export function certSanCoversHost(san: GatewayTlsCertSanMatcher, hostOrIp: string): boolean {
+  const normalized = hostOrIp
+    .trim()
+    .replace(/^\[|\]$/gu, '')
+    .replace(/\.$/u, '')
+    .toLowerCase();
+  if (!normalized) return false;
+  if (net.isIP(normalized) !== 0) {
+    return san.ipAddresses.includes(normalized);
+  }
+  for (const pattern of san.dnsNames) {
+    if (pattern === normalized) return true;
+    if (pattern.startsWith('*.')) {
+      const suffix = pattern.slice(1);
+      const firstDot = normalized.indexOf('.');
+      if (firstDot > 0 && normalized.slice(firstDot) === suffix) {
+        return true;
+      }
+    }
+  }
+  return false;
 }

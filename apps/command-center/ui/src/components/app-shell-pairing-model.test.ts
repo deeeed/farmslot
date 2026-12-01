@@ -6,6 +6,7 @@ import {
   pairingCandidatePort,
   pairingCandidateRank,
   pairingTargetNeedsRemoteListen,
+  resolveRefreshedPairingSelection,
 } from './app-shell-pairing-model.js';
 
 test('pairing authority requires an explicit selection', () => {
@@ -45,7 +46,7 @@ test('pairingCandidateRank keeps proxied wss:// first, then direct TLS wss://, t
   const candidates = [
     { gatewayUrl: 'ws://macpro.tail73dab7.ts.net:7801/ws', kind: 'tailnet' as const },
     { gatewayUrl: 'ws://192.168.1.12:7801/ws', kind: 'lan' as const },
-    { gatewayUrl: 'wss://192.168.1.12:7778/ws', kind: 'lan' as const },
+    { gatewayUrl: 'wss://192.168.1.12:7778/ws', kind: 'lan' as const, directTls: true },
     {
       gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
       kind: 'tailnet' as const,
@@ -66,12 +67,20 @@ test('pairingCandidateRank keeps proxied wss:// first, then direct TLS wss://, t
   );
 });
 
-test('pairingTargetNeedsRemoteListen exempts proxied wss:// targets but still enforces remote listen for direct TLS', () => {
+test('pairingTargetNeedsRemoteListen enforces remote listen for directTls while staying backwards-compatible with older proxied wss://', () => {
   assert.equal(
     pairingTargetNeedsRemoteListen({
       gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
       kind: 'tailnet',
       viaProxy: true,
+    }),
+    false,
+  );
+  // Older gateway returning a proxied wss:// Serve candidate without viaProxy must not be blocked.
+  assert.equal(
+    pairingTargetNeedsRemoteListen({
+      gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
+      kind: 'tailnet',
     }),
     false,
   );
@@ -87,6 +96,7 @@ test('pairingTargetNeedsRemoteListen exempts proxied wss:// targets but still en
     pairingTargetNeedsRemoteListen({
       gatewayUrl: 'wss://macpro.tail73dab7.ts.net:7778/ws',
       kind: 'tailnet',
+      directTls: true,
     }),
     true,
   );
@@ -94,6 +104,7 @@ test('pairingTargetNeedsRemoteListen exempts proxied wss:// targets but still en
     pairingTargetNeedsRemoteListen({
       gatewayUrl: 'wss://192.168.1.12:7778/ws',
       kind: 'lan',
+      directTls: true,
     }),
     true,
   );
@@ -117,6 +128,35 @@ test('pairingTargetNeedsRemoteListen exempts proxied wss:// targets but still en
     }),
     false,
   );
+});
+
+test('resolveRefreshedPairingSelection preserves manual edits made while async candidates were loading', () => {
+  const untouched = resolveRefreshedPairingSelection({
+    touched: false,
+    current: { selectedTargetUrls: [], includeLanGateway: false, includeRemoteGateway: false },
+    defaultTargetUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
+    lanGatewayUrl: 'ws://192.168.1.12:7801/ws',
+    remoteGatewayUrl: '',
+  });
+  assert.deepEqual(untouched, {
+    selectedTargetUrls: ['wss://macpro.tail73dab7.ts.net:7843/ws'],
+    includeLanGateway: false,
+    includeRemoteGateway: false,
+  });
+
+  const manual = {
+    selectedTargetUrls: [],
+    includeLanGateway: false,
+    includeRemoteGateway: true,
+  };
+  const preserved = resolveRefreshedPairingSelection({
+    touched: true,
+    current: manual,
+    defaultTargetUrl: 'wss://macpro.tail73dab7.ts.net:7843/ws',
+    lanGatewayUrl: 'ws://192.168.1.12:7801/ws',
+    remoteGatewayUrl: 'wss://custom.example.com/ws',
+  });
+  assert.deepEqual(preserved, manual);
 });
 
 test('pairingCandidatePort skips remote wss:// proxy ports while keeping ws:// and loopback wss:// ports', () => {

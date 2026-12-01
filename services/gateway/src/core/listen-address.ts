@@ -1,10 +1,13 @@
 import net from 'node:net';
 
+import type { GatewayTlsCertSanMatcher } from './gateway-tls.js';
+
 export interface GatewayListenSnapshot {
   host: string;
   port: number;
   remotePairingAllowed: boolean;
   tlsPort?: number;
+  tlsCertSans?: GatewayTlsCertSanMatcher;
 }
 
 const TRUST_PROXY_HEADERS_ENV = 'FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS';
@@ -83,14 +86,21 @@ export function setGatewayListenAddress(host: string | undefined, port: number):
   };
 }
 
-export function setGatewayTlsListenPort(port: number | undefined): void {
+export function setGatewayTlsListenPort(
+  port: number | undefined,
+  certSans?: GatewayTlsCertSanMatcher,
+): void {
   if (!listenSnapshot) return;
   if (port === undefined) {
-    const { tlsPort: _removed, ...rest } = listenSnapshot;
+    const { tlsPort: _removedPort, tlsCertSans: _removedSans, ...rest } = listenSnapshot;
     listenSnapshot = rest;
     return;
   }
-  listenSnapshot = { ...listenSnapshot, tlsPort: port };
+  listenSnapshot = {
+    ...listenSnapshot,
+    tlsPort: port,
+    ...(certSans ? { tlsCertSans: certSans } : {}),
+  };
 }
 
 export function getGatewayListenSnapshot(): GatewayListenSnapshot | null {

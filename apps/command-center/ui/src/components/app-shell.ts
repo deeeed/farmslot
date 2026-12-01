@@ -161,6 +161,7 @@ import {
   pairingCandidatePort,
   pairingCandidateRank,
   pairingTargetNeedsRemoteListen,
+  resolveRefreshedPairingSelection,
 } from './app-shell-pairing-model.js';
 import { nextSignInSecret, showSignInUsername, visibleSignInError } from './app-shell-sign-in.js';
 import { renderAppShellAuthStyles, renderAppShellStyles } from './app-shell-styles.js';
@@ -183,7 +184,10 @@ const ALPHA_ROUTES = new Set<Route>(
 const UPDATE_DISMISS_KEY = 'farmslot:update-banner-dismissed-sha';
 const WHATS_NEW_SEEN_VERSION_KEY = 'farmslot:whats-new-seen-version';
 const ALPHA_COPY = 'Alpha surface — early, under-tested, and subject to change.';
-type PairingTarget = Pick<PairingCandidate, 'gatewayUrl' | 'kind' | 'profileName' | 'viaProxy'>;
+type PairingTarget = Pick<
+  PairingCandidate,
+  'gatewayUrl' | 'kind' | 'profileName' | 'viaProxy' | 'directTls'
+>;
 
 const DEFAULT_PAIRING_PROFILE_NAME = 'Farmslot Remote';
 const COMPANION_BUILD_LABELS: Record<CompanionAppScheme, string> = {
@@ -319,6 +323,7 @@ export class FarmApp extends LitElement {
   @state() private pairingSelectedTargetUrls: string[] = [];
   @state() private pairingIncludeLanGateway = false;
   @state() private pairingIncludeRemoteGateway = false;
+  private pairingSelectionTouched = false;
   @state() private pairingCandidateStatus = '';
   @state() private pairingQrDataUrl = '';
   @state() private pairingPayload: GatewayPairingQrPayload | null = null;
@@ -1324,6 +1329,7 @@ export class FarmApp extends LitElement {
     this.pairingSelectedTargetUrls = [];
     this.pairingIncludeLanGateway = false;
     this.pairingIncludeRemoteGateway = false;
+    this.pairingSelectionTouched = false;
     this.pairingQrDataUrl = '';
     this.pairingPayload = null;
     this.pairingLinkStatus = '';
@@ -1382,28 +1388,47 @@ export class FarmApp extends LitElement {
           kind: candidate.kind,
           profileName: candidate.profileName,
           ...(candidate.viaProxy ? { viaProxy: true } : {}),
+          ...(candidate.directTls ? { directTls: true } : {}),
         }));
       const defaultTarget = this.pairingDetectedTargets[0];
-      this.pairingSelectedTargetUrls = defaultTarget ? [defaultTarget.gatewayUrl] : [];
-      this.pairingIncludeLanGateway = !defaultTarget && Boolean(this.pairingLanGatewayUrl.trim());
-      this.pairingIncludeRemoteGateway =
-        !defaultTarget &&
-        !this.pairingIncludeLanGateway &&
-        Boolean(this.pairingRemoteGatewayUrl.trim());
+      const nextSelection = resolveRefreshedPairingSelection({
+        touched: this.pairingSelectionTouched,
+        current: {
+          selectedTargetUrls: this.pairingSelectedTargetUrls,
+          includeLanGateway: this.pairingIncludeLanGateway,
+          includeRemoteGateway: this.pairingIncludeRemoteGateway,
+        },
+        defaultTargetUrl: defaultTarget?.gatewayUrl,
+        lanGatewayUrl: this.pairingLanGatewayUrl,
+        remoteGatewayUrl: this.pairingRemoteGatewayUrl,
+      });
+      this.pairingSelectedTargetUrls = nextSelection.selectedTargetUrls;
+      this.pairingIncludeLanGateway = nextSelection.includeLanGateway;
+      this.pairingIncludeRemoteGateway = nextSelection.includeRemoteGateway;
       const hasTailscale = result.candidates.some((candidate) => candidate.kind === 'tailnet');
       this.pairingCandidateStatus = result.candidates.length
         ? `Detected ${result.candidates.length} gateway URL${result.candidates.length === 1 ? '' : 's'}${hasTailscale ? ', including Tailscale' : ''}. Select only the profiles this device should use.`
         : 'No LAN/Tailscale gateway URLs auto-detected; use the fields below.';
-      if (!this.pairingLanGatewayUrl.trim()) {
+      if (!this.pairingLanGatewayUrl.trim() && !this.pairingSelectionTouched) {
         this.pairingLanGatewayUrl =
           result.candidates.find((candidate) => candidate.kind === 'lan')?.gatewayUrl ?? '';
       }
     } catch (err) {
       this.pairingDetectedTargets = [];
-      this.pairingSelectedTargetUrls = [];
-      this.pairingIncludeLanGateway = Boolean(this.pairingLanGatewayUrl.trim());
-      this.pairingIncludeRemoteGateway =
-        !this.pairingIncludeLanGateway && Boolean(this.pairingRemoteGatewayUrl.trim());
+      const fallbackSelection = resolveRefreshedPairingSelection({
+        touched: this.pairingSelectionTouched,
+        current: {
+          selectedTargetUrls: this.pairingSelectedTargetUrls,
+          includeLanGateway: this.pairingIncludeLanGateway,
+          includeRemoteGateway: this.pairingIncludeRemoteGateway,
+        },
+        defaultTargetUrl: undefined,
+        lanGatewayUrl: this.pairingLanGatewayUrl,
+        remoteGatewayUrl: this.pairingRemoteGatewayUrl,
+      });
+      this.pairingSelectedTargetUrls = fallbackSelection.selectedTargetUrls;
+      this.pairingIncludeLanGateway = fallbackSelection.includeLanGateway;
+      this.pairingIncludeRemoteGateway = fallbackSelection.includeRemoteGateway;
       this.pairingCandidateStatus = `Could not auto-detect LAN/Tailscale URLs: ${err instanceof Error ? err.message : 'unknown error'}`;
     }
   }
@@ -1468,6 +1493,7 @@ export class FarmApp extends LitElement {
   }
 
   private setPairingTargetSelected(gatewayUrl: string, selected: boolean) {
+    this.pairingSelectionTouched = true;
     this.pairingSelectedTargetUrls = selected
       ? [...new Set([...this.pairingSelectedTargetUrls, gatewayUrl])]
       : this.pairingSelectedTargetUrls.filter((candidate) => candidate !== gatewayUrl);
@@ -2416,6 +2442,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
               type="checkbox"
               .checked=${this.pairingIncludeLanGateway}
               @change=${(event: Event) => {
+                this.pairingSelectionTouched = true;
                 this.pairingIncludeLanGateway = (event.target as HTMLInputElement).checked;
                 this.invalidatePairingQr();
               }}
@@ -2429,6 +2456,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
             placeholder="Set VITE_FARMSLOT_PAIRING_GATEWAY_URL"
             .value=${this.pairingLanGatewayUrl}
             @input=${(event: InputEvent) => {
+              this.pairingSelectionTouched = true;
               this.pairingLanGatewayUrl = (event.target as HTMLInputElement).value;
               this.invalidatePairingQr();
             }}
@@ -2439,6 +2467,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
               type="checkbox"
               .checked=${this.pairingIncludeRemoteGateway}
               @change=${(event: Event) => {
+                this.pairingSelectionTouched = true;
                 this.pairingIncludeRemoteGateway = (event.target as HTMLInputElement).checked;
                 this.invalidatePairingQr();
               }}

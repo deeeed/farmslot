@@ -1,1 +1,1 @@
-- Display secure `wss://` pairing candidates first and print the derived `https://` Command Center URL (preserving prefixed WebSocket paths via `#connect=`) in `farmslot pair` when a `wss://` candidate is present.
+- Keep `farmslot pair` QR invitations strictly `wss://`-only whenever secure candidates exist (capped at 16 profiles) and print a same-origin `https://` Command Center URL (or hosted `https://farmslot.io/cc#connect=...` for `/ws`-only Serve mounts, preserving prefixed paths via `#connect=`).
