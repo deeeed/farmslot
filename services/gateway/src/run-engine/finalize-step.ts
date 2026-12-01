@@ -22,7 +22,9 @@ import { shellQuote } from '../core/tmux.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { nodeExecArgv } from '../fleet/node-rpc.js';
 import { loadFleetStatus } from '../fleet/state.js';
+import { verifyAdoptedPostPrCreateHead } from '../host-services/post-pr-create-hook.js';
 import { github } from '../integrations/github-client.js';
+import { assertCommitSignatures } from '../run-completion/commit-signatures.js';
 import { assertEvidenceAttestationReceipt } from '../run-completion/evidence-attestation.js';
 import {
   assertReadyGatePackageInputsCurrent,
@@ -525,7 +527,30 @@ export async function executeFinalizeStep(
         timeout: 15_000,
       })
     ).stdout.trim();
-    assertLiveHeadMatchesPackage(runId, preparedPackage.headSha, head);
+    const postPrHookState = current.engineState?.publishGate?.postPrCreateHook;
+    let headMatchesApprovedOrAdopted = head === preparedPackage.headSha;
+    if (
+      !headMatchesApprovedOrAdopted &&
+      postPrHookState?.approvedHeadSha === preparedPackage.headSha &&
+      postPrHookState.adoptedHeadSha &&
+      head === postPrHookState.adoptedHeadSha &&
+      preparedPackage.branch
+    ) {
+      const verified = await verifyAdoptedPostPrCreateHead(
+        vars,
+        preparedPackage.branch,
+        preparedPackage.headSha,
+        {
+          expectedHead: postPrHookState.adoptedHeadSha,
+          verifySignatures: (slotVars, baseRef, headRef) =>
+            assertCommitSignatures(slotVars, baseRef, headRef),
+        },
+      );
+      headMatchesApprovedOrAdopted = verified.adopted;
+    }
+    if (!headMatchesApprovedOrAdopted) {
+      assertLiveHeadMatchesPackage(runId, preparedPackage.headSha, head);
+    }
     const selection = gateDecision?.selectionData ?? {};
     const selectedTarget: PublicationTarget =
       selection.publicationTarget === 'ready'

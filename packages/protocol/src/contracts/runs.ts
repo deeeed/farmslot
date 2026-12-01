@@ -3530,6 +3530,18 @@ export interface RunTaskExecution {
   startedAt: string;
 }
 
+/** Durable execution and adopted-commit state for the optional `hooks.post_pr_create` hook. */
+export interface PostPrCreateHookState {
+  /** PR number opened by this publication flow (distinguishes newly created PRs on replay). */
+  prNumber: number;
+  /** Approved package HEAD SHA the hook ran against. */
+  approvedHeadSha: string;
+  /** ISO timestamp once `hooks.post_pr_create` finished for this PR creation. */
+  completedAt?: string;
+  /** Verified changelog-only descendant commit adopted from the hook, if the branch advanced. */
+  adoptedHeadSha?: string;
+}
+
 export interface RunEngineState {
   slotCapabilityRequirements?: RunSlotCapabilityRequirements;
   /**
@@ -3658,6 +3670,8 @@ export interface RunEngineState {
     };
     /** Consolidated gate narrative snapshot, persisted so historical redisplay needs no recompute. */
     gateSummary?: GateSummary;
+    /** Durable execution and adopted-commit state for `hooks.post_pr_create`, enabling safe finalize replay. */
+    postPrCreateHook?: PostPrCreateHookState;
   };
   /** Artifact-first experiment trial linkage for artifact-only reference/template regression candidates. */
   evalExperiment?: {

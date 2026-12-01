@@ -1678,11 +1678,21 @@ export async function publishCompletionPackage(
       approvedPackage.reviewSnapshot,
     );
 
+    const existingHookState = (getRun(runId) ?? run).engineState?.publishGate?.postPrCreateHook;
+    const replayAdoptedHead =
+      existingHookState &&
+      existingHookState.approvedHeadSha === approvedPackage.headSha &&
+      existingHookState.completedAt &&
+      existingHookState.adoptedHeadSha
+        ? existingHookState.adoptedHeadSha
+        : undefined;
+    let publishedHeadSha = replayAdoptedHead ?? approvedPackage.headSha;
+
     emit('substep', { name: 'resolve-pr-number', detail: `Resolving PR number against ${ciRepo}` });
     let prNumber = await findPRNumber(run, ciRepo, {
       noRetry: true,
       excludeMerged: true,
-      publicationHeadSha: approvedPackage.headSha,
+      publicationHeadSha: publishedHeadSha,
     });
     let prCreated = false;
     if (!prNumber) {
@@ -1690,13 +1700,7 @@ export async function publishCompletionPackage(
       prNumber = await createPrFromApprovedPackage(run, ciRepo, publicationPackage, emit);
       prCreated = Boolean(prNumber);
     } else {
-      await pushPublicationBranch(
-        run,
-        approvedPackage.headSha,
-        baseBranch,
-        approvedPackage.branch,
-        emit,
-      );
+      await pushPublicationBranch(run, publishedHeadSha, baseBranch, approvedPackage.branch, emit);
     }
     if (!prNumber) throw new Error('publication could not resolve or create a PR number');
     flags.prNumber = prNumber;
@@ -1706,21 +1710,68 @@ export async function publishCompletionPackage(
     });
     await persistRunPrNumber(runId, prNumber);
 
-    const publishedHeadSha =
-      prCreated && approvedPackage.headSha && approvedPackage.branch
-        ? await runPostPrCreateHook(
-            run,
-            pv,
-            {
-              prNumber,
-              ciRepo,
-              branch: approvedPackage.branch,
-              baseBranch,
-              headSha: approvedPackage.headSha,
-            },
-            emit,
-          )
-        : approvedPackage.headSha;
+    const persistPostPrCreateState = (patch: {
+      prNumber: number;
+      approvedHeadSha: string;
+      completedAt?: string;
+      adoptedHeadSha?: string;
+    }) => {
+      const currentRun = getRun(runId) ?? run;
+      updateRun(runId, {
+        engineState: {
+          ...currentRun.engineState,
+          publishGate: {
+            ...currentRun.engineState?.publishGate,
+            postPrCreateHook: patch,
+          },
+        },
+      });
+    };
+
+    const resumePendingHook =
+      !prCreated &&
+      existingHookState?.prNumber === prNumber &&
+      existingHookState.approvedHeadSha === approvedPackage.headSha &&
+      !existingHookState.completedAt;
+
+    if (
+      (prCreated || resumePendingHook) &&
+      approvedPackage.headSha &&
+      approvedPackage.branch &&
+      pv?.projectJson.hooks?.post_pr_create
+    ) {
+      if (prCreated) {
+        // Persist intent before running the hook so a crash between PR creation
+        // and hook completion resumes the hook on finalize replay.
+        persistPostPrCreateState({
+          prNumber,
+          approvedHeadSha: approvedPackage.headSha,
+        });
+      }
+      const hookOutcome = await runPostPrCreateHook(
+        run,
+        pv,
+        {
+          prNumber,
+          ciRepo,
+          branch: approvedPackage.branch,
+          baseBranch,
+          headSha: approvedPackage.headSha,
+          verifySignatures: (vars, baseRef, headRef) =>
+            assertCommitSignatures(vars, baseRef, headRef),
+        },
+        emit,
+      );
+      publishedHeadSha = hookOutcome.headSha;
+      if (hookOutcome.completed) {
+        persistPostPrCreateState({
+          prNumber,
+          approvedHeadSha: approvedPackage.headSha,
+          completedAt: new Date().toISOString(),
+          ...(hookOutcome.adopted ? { adoptedHeadSha: hookOutcome.headSha } : {}),
+        });
+      }
+    }
 
     const latestRun = getRun(runId) ?? run;
     const reportArtifact = await readWorkerReportArtifact(latestRun);
