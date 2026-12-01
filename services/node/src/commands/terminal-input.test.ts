@@ -23,6 +23,9 @@ function fakeTmux() {
     const pane = rest[rest.indexOf('-t') + 1]!;
     const paneOptions = options.get(pane) ?? new Map<string, string>();
     options.set(pane, paneOptions);
+    if (command === 'display-message') {
+      return `${pane}\t0\n`;
+    }
     if (command === 'send-keys') {
       typed.push(`${pane} ${rest[2]}`);
       return '';
@@ -267,8 +270,11 @@ test('writeLiteralTerminalInput delivers coalesced bracketed pastes and raw keys
   const calls: Array<{ args: string[]; input?: string }> = [];
   const capture = async (args: string[], input?: string) => {
     calls.push({ args, input });
+    if (args[0] === 'display-message') return '%9\t0\n';
     return '';
   };
+  const loadCalls = () => calls.filter((call) => call.args[0] === 'load-buffer');
+  const pasteCalls = () => calls.filter((call) => call.args[0] === 'paste-buffer');
 
   // Coalesced multi-paste with embedded \x1b[200~, embedded \x1b[201~, control chars, and trailing raw keys.
   await writeLiteralTerminalInput(
@@ -276,22 +282,21 @@ test('writeLiteralTerminalInput delivers coalesced bracketed pastes and raw keys
     '%9',
     '\x1b[200~a\x1b[201~b\x03\x15\x1b[200~c\nline2\x1b[201~\x1b[200~second\x7f\x1b[201~\r\x03',
   );
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0]!.args[0], 'load-buffer');
+  assert.equal(loadCalls().length, 1);
+  assert.equal(pasteCalls().length, 1);
   assert.equal(
-    calls[0]!.input,
+    loadCalls()[0]!.input,
     '\x1b[200~a[201~b[200~c\nline2\x1b[201~\x1b[200~second\x1b[201~\r\x03',
   );
-  assert.equal(calls[1]!.args[0], 'paste-buffer');
-  assert.ok(calls[1]!.args.includes('-d'));
-  assert.ok(calls[1]!.args.includes('-r'));
-  assert.ok(calls[1]!.args.includes('-S'));
-  assert.ok(!calls[1]!.args.includes('-p'));
+  assert.ok(pasteCalls()[0]!.args.includes('-d'));
+  assert.ok(pasteCalls()[0]!.args.includes('-r'));
+  assert.ok(pasteCalls()[0]!.args.includes('-S'));
+  assert.ok(!pasteCalls()[0]!.args.includes('-p'));
 
   // Single paste with embedded \x1b[201~ breakout attempt stays sanitized inside the outer paste.
   calls.length = 0;
   await writeLiteralTerminalInput(capture, '%9', '\x1b[200~hello\x1b[201~world\nexec\x1b[201~');
-  assert.equal(calls[0]!.input, '\x1b[200~hello[201~world\nexec\x1b[201~');
+  assert.equal(loadCalls()[0]!.input, '\x1b[200~hello[201~world\nexec\x1b[201~');
 
   // Breakout-and-reopen injection (`\x1b[201~cmd\x03\x1b[200~`) inside clipboard text stays trapped and sanitized.
   calls.length = 0;
@@ -300,16 +305,16 @@ test('writeLiteralTerminalInput delivers coalesced bracketed pastes and raw keys
     '%9',
     '\x1b[200~a\x1b[201~evil\x03\r\x1b[200~b\x1b[201~',
   );
-  assert.equal(calls[0]!.input, '\x1b[200~a[201~evil\r[200~b\x1b[201~');
+  assert.equal(loadCalls()[0]!.input, '\x1b[200~a[201~evil\r[200~b\x1b[201~');
 
   // Unclosed trailing bracketed paste sanitizes body while preserving a split trailing \x1b[201~ prefix.
   calls.length = 0;
   await writeLiteralTerminalInput(capture, '%9', '\x1b[200~partial\x03\x15\x1b[20');
-  assert.equal(calls[0]!.input, '\x1b[200~partial\x1b[20');
+  assert.equal(loadCalls()[0]!.input, '\x1b[200~partial\x1b[20');
 
   calls.length = 0;
   await writeLiteralTerminalInput(capture, '%9', '\x1b[200~partial\x03\x15\x1b[A');
-  assert.equal(calls[0]!.input, '\x1b[200~partial[A');
+  assert.equal(loadCalls()[0]!.input, '\x1b[200~partial[A');
 });
 
 test('writeLiteralTerminalInput cleans up the temp buffer if load-buffer fails uncertainly', async () => {
@@ -318,6 +323,7 @@ test('writeLiteralTerminalInput cleans up the temp buffer if load-buffer fails u
     writeLiteralTerminalInput(
       async (args) => {
         calls.push(args);
+        if (args[0] === 'display-message') return '%4\t0\n';
         if (args[0] === 'load-buffer') throw new Error('load-buffer timed out');
         if (args[0] === 'delete-buffer') return '';
         throw new Error(`unexpected ${args[0]}`);
@@ -329,7 +335,7 @@ test('writeLiteralTerminalInput cleans up the temp buffer if load-buffer fails u
   );
   assert.deepEqual(
     calls.map((args) => args[0]),
-    ['load-buffer', 'delete-buffer'],
+    ['display-message', 'load-buffer', 'delete-buffer'],
   );
   // Absent buffer during load-buffer cleanup rethrows the original error instead of AggregateError.
   await assert.rejects(

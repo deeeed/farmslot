@@ -10,6 +10,20 @@ import { shellQuote, tmuxShellScript } from '../core/tmux.js';
 
 const UNKNOWN_NODE_METHOD_RE = /unknown (?:method|command)/i;
 const scrollChains = new Map<string, Promise<unknown>>();
+const scrolledKeys = new Set<string>();
+
+/** Tracks panes scrolled into copy-mode via gateway so direct PTY input can cancel copy-mode first. */
+export function markTerminalScrolled(key: string): void {
+  scrolledKeys.add(key);
+}
+
+export function clearTerminalScrolled(key: string): void {
+  scrolledKeys.delete(key);
+}
+
+export function consumeTerminalScrolled(key: string): boolean {
+  return scrolledKeys.delete(key);
+}
 
 /** Validates terminal scroll params and throws `INVALID_PARAMS` on malformed inputs. */
 export function parseTerminalScrollRequest(params: { direction?: unknown; lines?: unknown }): {
@@ -49,7 +63,8 @@ export async function runScrollInOrder<T>(key: string, action: () => Promise<T>)
  * Safe shell script for local/SSH tmux scroll fallback.
  *
  * Uses the exact same safety invariant as `services/node`'s `tmux.scroll`:
- * - Checks `#{pane_in_mode}` first.
+ * - Resolves and pins `#{pane_id}` once before probing or mutating pane mode.
+ * - Checks `#{pane_in_mode}` on that pinned `pane_id`.
  * - `up`: enters `copy-mode -e` when not in mode, then runs `send-keys -X -N <lines> scroll-up`.
  * - `down`: returns immediately (no-op) when not in mode; otherwise runs
  *   `send-keys -X -N <lines> scroll-down` (auto-exiting copy-mode at the bottom).
@@ -60,11 +75,16 @@ export function tmuxScrollShellCommand(
   lines: number,
 ): string {
   const quotedTarget = shellQuote(target);
+  const resolvePane = [
+    `pane_id="$("$TMUX_BIN" display-message -p -t ${quotedTarget} '#{pane_id}')" || exit $?`,
+    'case "$pane_id" in %[0-9]*) ;; *) echo "tmux target did not resolve to a stable pane ID" >&2; exit 1 ;; esac',
+    'mode="$("$TMUX_BIN" display-message -p -t "$pane_id" \'#{pane_in_mode}\')" || exit $?',
+  ];
   if (direction === 'down') {
     return tmuxShellScript([
-      `mode="$("$TMUX_BIN" display-message -p -t ${quotedTarget} '#{pane_in_mode}')" || exit $?`,
+      ...resolvePane,
       'if [ "$mode" != "1" ]; then printf "noop\\n"; exit 0; fi',
-      `err="$("$TMUX_BIN" send-keys -t ${quotedTarget} -X -N ${lines} scroll-down 2>&1)" || {`,
+      `err="$("$TMUX_BIN" send-keys -t "$pane_id" -X -N ${lines} scroll-down 2>&1)" || {`,
       '  case "$err" in *[Nn]"ot in a mode"*) printf "noop\\n"; exit 0 ;; esac',
       '  printf "%s\\n" "$err" >&2',
       '  exit 1',
@@ -73,10 +93,30 @@ export function tmuxScrollShellCommand(
     ]);
   }
   return tmuxShellScript([
-    `mode="$("$TMUX_BIN" display-message -p -t ${quotedTarget} '#{pane_in_mode}')" || exit $?`,
-    `if [ "$mode" != "1" ]; then "$TMUX_BIN" copy-mode -e -t ${quotedTarget} || exit $?; fi`,
-    `"$TMUX_BIN" send-keys -t ${quotedTarget} -X -N ${lines} scroll-up || exit $?`,
+    ...resolvePane,
+    'if [ "$mode" != "1" ]; then "$TMUX_BIN" copy-mode -e -t "$pane_id" || exit $?; fi',
+    `"$TMUX_BIN" send-keys -t "$pane_id" -X -N ${lines} scroll-up || exit $?`,
     'printf "scrolled\\n"',
+  ]);
+}
+
+/**
+ * Safe shell script to exit copy-mode (`send-keys -X cancel`) on `target` if active, ignoring
+ * benign `not in a mode` races. Used before forwarding live input on local/SSH paths.
+ */
+export function tmuxExitCopyModeShellCommand(target: string): string {
+  const quotedTarget = shellQuote(target);
+  return tmuxShellScript([
+    `pane_id="$("$TMUX_BIN" display-message -p -t ${quotedTarget} '#{pane_id}')" || exit $?`,
+    'case "$pane_id" in %[0-9]*) ;; *) exit 0 ;; esac',
+    'mode="$("$TMUX_BIN" display-message -p -t "$pane_id" \'#{pane_in_mode}\')" || exit $?',
+    'if [ "$mode" = "1" ]; then',
+    '  err="$("$TMUX_BIN" send-keys -t "$pane_id" -X cancel 2>&1)" || {',
+    '    case "$err" in *[Nn]"ot in a mode"*) exit 0 ;; esac',
+    '    printf "%s\\n" "$err" >&2',
+    '    exit 1',
+    '  }',
+    'fi',
   ]);
 }
 

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { Methods } from '@farmslot/protocol';
+
 import {
   canTerminalScrollLocally,
   createTerminalWheelScrollController,
+  resolveBoundScrollTarget,
   type TerminalWheelScrollEvent,
   type TerminalWheelTarget,
   type WheelLikeEvent,
@@ -62,6 +65,33 @@ test('allows local xterm scrollback in normal buffer when rows remain, intercept
   assert.equal(canTerminalScrollLocally({ type: 'normal', baseY: 0, viewportY: 0 }, -16), false);
 });
 
+test('stops propagation on Ctrl/Meta zoom wheel events without preventing browser zoom or sending RPCs', () => {
+  const sent: TerminalWheelScrollEvent[] = [];
+  const terminal: TerminalWheelTarget = {
+    rows: 24,
+    buffer: { active: { type: 'alternate', baseY: 0, viewportY: 0 } },
+  };
+  const controller = createTerminalWheelScrollController({
+    isPaneDirectedInput: () => true,
+    getTerminal: () => terminal,
+    send: async (event) => {
+      sent.push(event);
+    },
+  });
+
+  const ctrlZoom = makeWheelEvent(-32, { ctrlKey: true });
+  assert.equal(controller.handleWheel(ctrlZoom), false);
+  assert.equal(ctrlZoom.stopped, true);
+  assert.equal(ctrlZoom.prevented, false);
+
+  const metaZoom = makeWheelEvent(32, { metaKey: true });
+  assert.equal(controller.handleWheel(metaZoom), false);
+  assert.equal(metaZoom.stopped, true);
+  assert.equal(metaZoom.prevented, false);
+
+  assert.equal(sent.length, 0);
+});
+
 test('maps wheel direction accurately and coalesces bursts while a scroll RPC is in flight', async () => {
   const sent: TerminalWheelScrollEvent[] = [];
   const resolvers: Array<() => void> = [];
@@ -111,13 +141,126 @@ test('maps wheel direction accurately and coalesces bursts while a scroll RPC is
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(sent.at(-1), { direction: 'down', lines: 2 });
 
-  // Ctrl+wheel (browser pinch-zoom) is never intercepted
-  const zoom = makeWheelEvent(-32, { ctrlKey: true });
-  assert.equal(controller.handleWheel(zoom), false);
-  assert.equal(zoom.prevented, false);
+  resolvers.shift()!();
+  controller.dispose();
+});
+
+test('drains new wheel input queued after reset() as soon as the previous target RPC settles', async () => {
+  const sent: Array<{ target: string; event: TerminalWheelScrollEvent }> = [];
+  const resolvers: Array<() => void> = [];
+  let activeTarget = 'pane-A';
+  const terminal: TerminalWheelTarget = {
+    rows: 24,
+    buffer: { active: { type: 'alternate', baseY: 0, viewportY: 0 } },
+  };
+  const controller = createTerminalWheelScrollController({
+    isPaneDirectedInput: () => true,
+    getTerminal: () => terminal,
+    getLineHeight: () => 16,
+    send: (event) => {
+      sent.push({ target: activeTarget, event });
+      return new Promise<void>((resolve) => {
+        resolvers.push(resolve);
+      });
+    },
+  });
+
+  // Target A starts scrolling (RPC in flight).
+  controller.handleWheel(makeWheelEvent(-32));
+  assert.deepEqual(sent, [{ target: 'pane-A', event: { direction: 'up', lines: 2 } }]);
+
+  // Switch to Target B while Target A's RPC is still in flight, then immediately scroll on B.
+  controller.reset();
+  activeTarget = 'pane-B';
+  controller.handleWheel(makeWheelEvent(-48));
+  assert.equal(sent.length, 1);
+
+  // When Target A's RPC settles, Target B's queued scroll must drain immediately without another wheel tick.
+  resolvers.shift()!();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(sent, [
+    { target: 'pane-A', event: { direction: 'up', lines: 2 } },
+    { target: 'pane-B', event: { direction: 'up', lines: 3 } },
+  ]);
 
   resolvers.shift()!();
   controller.dispose();
+});
+
+test('resolveBoundScrollTarget binds to the active subscription and discards events during target-switch debounce', () => {
+  const workerA = JSON.stringify({ nodeId: 'macwork', session: 's1', target: '%1' });
+  const workerB = JSON.stringify({ nodeId: 'macwork', session: 's2', target: '%2' });
+  const identityA = {
+    slotId: '',
+    runId: '',
+    role: '' as const,
+    contextId: '',
+    workerRefJson: workerA,
+  };
+  const identityB = {
+    slotId: '',
+    runId: '',
+    role: '' as const,
+    contextId: '',
+    workerRefJson: workerB,
+  };
+
+  // Unsubscribed terminal returns null.
+  assert.equal(
+    resolveBoundScrollTarget({
+      activeIdentity: null,
+      activePostmortem: false,
+      currentIdentity: identityA,
+      currentPostmortem: false,
+    }),
+    null,
+  );
+
+  // Target-switch debounce (current props moved to B while active subscription is still A) returns null.
+  assert.equal(
+    resolveBoundScrollTarget({
+      activeIdentity: identityA,
+      activePostmortem: false,
+      currentIdentity: identityB,
+      currentPostmortem: false,
+    }),
+    null,
+  );
+
+  // Active worker subscription matches current props -> bound to TERMINAL_WORKER_SCROLL.
+  assert.deepEqual(
+    resolveBoundScrollTarget({
+      activeIdentity: identityA,
+      activePostmortem: false,
+      currentIdentity: identityA,
+      currentPostmortem: false,
+    }),
+    {
+      method: Methods.TERMINAL_WORKER_SCROLL,
+      params: { worker: { nodeId: 'macwork', session: 's1', target: '%1' } },
+    },
+  );
+
+  // Active slot subscription matches current props -> bound to TERMINAL_SCROLL.
+  const slotIdentity = {
+    slotId: 'slot-1',
+    runId: 'run-1',
+    role: 'dev' as const,
+    contextId: '',
+    workerRefJson: '',
+  };
+  assert.deepEqual(
+    resolveBoundScrollTarget({
+      activeIdentity: slotIdentity,
+      activePostmortem: false,
+      currentIdentity: slotIdentity,
+      currentPostmortem: false,
+    }),
+    {
+      method: Methods.TERMINAL_SCROLL,
+      params: { slotId: 'slot-1', runId: 'run-1', role: 'dev' },
+    },
+  );
 });
 
 test('reset drops queued scroll deltas on target change and ignores unsupported errors gracefully', async () => {

@@ -36,10 +36,14 @@ import {
   writeSequencedInput,
 } from '../runtime/terminal-input-sequence.js';
 import {
+  clearTerminalScrolled,
+  consumeTerminalScrolled,
   isUnknownNodeMethodError,
+  markTerminalScrolled,
   parseTerminalScrollRequest,
   parseTmuxScrollShellResult,
   runScrollInOrder,
+  tmuxExitCopyModeShellCommand,
   tmuxScrollShellCommand,
 } from '../runtime/terminal-scroll.js';
 import {
@@ -125,10 +129,32 @@ async function workerInputLanding(
   { worker, data, seq }: TerminalWorkerInputParams,
 ): Promise<InputLanding> {
   if (hasPty(key) && !usesNodeLink(worker.nodeId)) {
-    const local = !(await resolveWorkerPtyOptions(worker)).sshTarget;
+    const ptyOptions = await resolveWorkerPtyOptions(worker);
+    const local = !ptyOptions.sshTarget;
     // The worker pane keeps its own record of typed input, on the worker's machine.
     return {
-      write: () => writePty(key, data),
+      write: async () => {
+        if (consumeTerminalScrolled(`worker:${key}`)) {
+          const command = tmuxExitCopyModeShellCommand(worker.target);
+          await (
+            ptyOptions.sshTarget
+              ? execFileArgv(
+                  [
+                    'ssh',
+                    '-o',
+                    'BatchMode=yes',
+                    '-o',
+                    'ConnectTimeout=5',
+                    ptyOptions.sshTarget,
+                    command,
+                  ],
+                  { timeout: 5_000 },
+                )
+              : execLocal(command, { timeout: 5_000 })
+          ).catch(() => {});
+        }
+        writePty(key, data);
+      },
       record: machinePaneInputRecord(worker.target, worker.nodeId, local),
     };
   }
@@ -197,9 +223,10 @@ export async function terminalWorkerScroll(
   const key = terminalWorkerSubscriptionKey(params);
   return runScrollInOrder(`worker:${key}`, async () => {
     await assertTmuxWorkerControlAllowed(params.worker);
+    let outcome: TerminalScrollResult;
     if (getNode(params.worker.nodeId)) {
       try {
-        return await scrollWorkerTerminal(params.worker, direction, lines);
+        outcome = await scrollWorkerTerminal(params.worker, direction, lines);
       } catch (error) {
         if (!isUnknownNodeMethodError(error)) throw error;
         if (usesNodeLink(params.worker.nodeId)) {
@@ -208,11 +235,16 @@ export async function terminalWorkerScroll(
             `Node ${params.worker.nodeId} does not support native tmux.scroll`,
           );
         }
+        outcome = await execWorkerScrollFallback(params.worker, direction, lines);
       }
     } else if (usesNodeLink(params.worker.nodeId)) {
       throw new Error(`node ${params.worker.nodeId} is not connected`);
+    } else {
+      outcome = await execWorkerScrollFallback(params.worker, direction, lines);
     }
-    return execWorkerScrollFallback(params.worker, direction, lines);
+    if (direction === 'up' && outcome.scrolled) markTerminalScrolled(`worker:${key}`);
+    else if (direction === 'down' && !outcome.scrolled) clearTerminalScrolled(`worker:${key}`);
+    return outcome;
   });
 }
 

@@ -172,10 +172,70 @@ function isProductionRunsDir(): boolean {
   );
 }
 const runs = new Map<string, Run>();
+const correlationRunIds = new Set<string>();
+const nativeSlotRunIds = new Map<string, Set<string>>();
+const nativeSlotByRunId = new Map<string, string>();
+
+function isCorrelationCandidate(run: Run): boolean {
+  return (
+    !isTerminalRunStatus(run.status) ||
+    Boolean(run.reviewWorkspace && !run.reviewWorkspace.cleanedAt)
+  );
+}
+
+function isNativeSlotCandidate(run: Run): boolean {
+  if (!run.slotId) return false;
+  const hasNativeOwnership =
+    run.transport === 'native' ||
+    Boolean(run.nativeOwnerPrincipalId) ||
+    Boolean(run.agentContexts?.some((context) => context.nativeSession));
+  if (!hasNativeOwnership) return false;
+  return (
+    !isTerminalRunStatus(run.status) ||
+    Boolean(run.agentContexts?.some((context) => nativeWorkerBindingIsHeld(context.nativeSession)))
+  );
+}
+
+function unindexRun(id: string): void {
+  correlationRunIds.delete(id);
+  const previousSlot = nativeSlotByRunId.get(id);
+  if (previousSlot !== undefined) {
+    const slotSet = nativeSlotRunIds.get(previousSlot);
+    slotSet?.delete(id);
+    if (slotSet && slotSet.size === 0) nativeSlotRunIds.delete(previousSlot);
+    nativeSlotByRunId.delete(id);
+  }
+}
+
+function syncRunIndexes(run: Run): void {
+  if (isCorrelationCandidate(run)) correlationRunIds.add(run.id);
+  else correlationRunIds.delete(run.id);
+
+  const previousSlot = nativeSlotByRunId.get(run.id);
+  const nextSlot = isNativeSlotCandidate(run) ? run.slotId! : undefined;
+  if (previousSlot !== nextSlot) {
+    if (previousSlot !== undefined) {
+      const prevSet = nativeSlotRunIds.get(previousSlot);
+      prevSet?.delete(run.id);
+      if (prevSet && prevSet.size === 0) nativeSlotRunIds.delete(previousSlot);
+      nativeSlotByRunId.delete(run.id);
+    }
+    if (nextSlot !== undefined) {
+      let nextSet = nativeSlotRunIds.get(nextSlot);
+      if (!nextSet) {
+        nextSet = new Set<string>();
+        nativeSlotRunIds.set(nextSlot, nextSet);
+      }
+      nextSet.add(run.id);
+      nativeSlotByRunId.set(run.id, nextSlot);
+    }
+  }
+}
 
 /** Take a run out of the live store, and with it the list row derived for it. */
 function removeLiveRun(id: string): void {
   runs.delete(id);
+  unindexRun(id);
   forgetRunListRow(id);
 }
 
@@ -806,6 +866,7 @@ export async function loadAllRuns(): Promise<void> {
       const changed = normalizePersistedRun(run);
       const previous = runs.get(run.id);
       runs.set(run.id, run);
+      syncRunIndexes(run);
       noteCostAccountingWrite(run);
       noteReviewWorkspaceRetirement(run, true);
       publishRunResources(
@@ -1337,6 +1398,7 @@ export function createRun(params: RunCreateParams, options?: RunRecordBuildOptio
   const run = buildRunRecord(params, options);
   if (runs.has(run.id)) throw new Error('Run creation identity is already registered');
   runs.set(run.id, run);
+  syncRunIndexes(run);
   noteCostAccountingWrite(run);
   noteReviewWorkspaceRetirement(run);
   if (!options?.deferBackgroundPersist) {
@@ -1352,6 +1414,37 @@ export function getRun(id: string): Run | undefined {
 
 export function getAllRuns(): Run[] {
   return [...runs.values()];
+}
+
+/** Active runs and runs retaining an uncleaned review workspace, independent of total run count. */
+export function getCorrelationRuns(): Run[] {
+  const result: Run[] = [];
+  for (const id of correlationRunIds) {
+    const run = runs.get(id);
+    if (!run || !isCorrelationCandidate(run)) {
+      correlationRunIds.delete(id);
+      continue;
+    }
+    result.push(run);
+  }
+  return result;
+}
+
+/** Active or held native-owned runs bound to `slotId`, independent of total run count. */
+export function getNativeRunsForSlot(slotId: string): Run[] {
+  const ids = nativeSlotRunIds.get(slotId);
+  if (!ids || ids.size === 0) return [];
+  const result: Run[] = [];
+  for (const id of ids) {
+    const run = runs.get(id);
+    if (!run || !isNativeSlotCandidate(run) || run.slotId !== slotId) {
+      if (run) syncRunIndexes(run);
+      else unindexRun(id);
+      continue;
+    }
+    result.push(run);
+  }
+  return result;
 }
 
 /** Live runs in the order asked. Repeated ids are served once; ids with no live run are skipped. */
@@ -1780,6 +1873,7 @@ export function updateRun(id: string, partial: Partial<Run>, authorization?: sym
       );
     });
   }
+  syncRunIndexes(run);
   noteCostAccountingWrite(run);
   persistRunBackground(run, 'update');
   publishRunResources(captureRunResources(run), previousResources);
@@ -2471,6 +2565,7 @@ async function commitRetainedRunMutation(
         throw error;
       }
       Object.assign(live, snapshot);
+      syncRunIndexes(live);
       invalidateLiveRecipeContextMemo(id);
       publishRunResources(captureRunResources(live), previousResources);
       committed = live;

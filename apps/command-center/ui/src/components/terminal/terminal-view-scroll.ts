@@ -1,8 +1,16 @@
 import {
   clampTerminalScrollLines,
+  Methods,
   TERMINAL_SCROLL_MAX_LINES,
   type TerminalScrollDirection,
 } from '@farmslot/protocol';
+
+import {
+  parseWorkerRef,
+  type TerminalTargetIdentity,
+  terminalTargetParams,
+  terminalTargetStateFromIdentity,
+} from './terminal-view-model.js';
 
 export interface TerminalWheelBuffer {
   type?: 'normal' | 'alternate' | string;
@@ -29,6 +37,11 @@ export interface TerminalWheelScrollEvent {
   lines: number;
 }
 
+export interface BoundScrollTarget {
+  method: typeof Methods.TERMINAL_WORKER_SCROLL | typeof Methods.TERMINAL_SCROLL;
+  params: Record<string, unknown>;
+}
+
 export interface TerminalWheelScrollController {
   handleWheel(event: WheelLikeEvent): boolean;
   reset(): void;
@@ -45,6 +58,40 @@ const UNSUPPORTED_SCROLL_CODES = new Set([
 ]);
 const UNSUPPORTED_SCROLL_MESSAGE_RE =
   /unknown method|method not found|unsupported_operation|does not support native tmux\.scroll/i;
+
+/**
+ * Resolves the scroll RPC method & target params strictly from the active terminal subscription,
+ * returning `null` if no subscription is active or if the element's current target props have
+ * already moved ahead of the active subscription (e.g. during the 50ms target-switch debounce).
+ */
+export function resolveBoundScrollTarget(options: {
+  activeIdentity: TerminalTargetIdentity | null;
+  activePostmortem: boolean;
+  currentIdentity: TerminalTargetIdentity;
+  currentPostmortem: boolean;
+}): BoundScrollTarget | null {
+  const { activeIdentity, activePostmortem, currentIdentity, currentPostmortem } = options;
+  if (!activeIdentity) return null;
+  if (
+    activeIdentity.slotId !== currentIdentity.slotId ||
+    activeIdentity.runId !== currentIdentity.runId ||
+    activeIdentity.role !== currentIdentity.role ||
+    activeIdentity.contextId !== currentIdentity.contextId ||
+    activeIdentity.workerRefJson !== currentIdentity.workerRefJson ||
+    activePostmortem !== currentPostmortem
+  ) {
+    return null;
+  }
+  const worker = parseWorkerRef(activeIdentity.workerRefJson);
+  const state = terminalTargetStateFromIdentity(activeIdentity, {
+    postmortem: activePostmortem,
+    worker,
+  });
+  return {
+    method: worker ? Methods.TERMINAL_WORKER_SCROLL : Methods.TERMINAL_SCROLL,
+    params: terminalTargetParams(state) as Record<string, unknown>,
+  };
+}
 
 /** True when xterm.js itself can scroll locally in the wheel event's direction. */
 export function canTerminalScrollLocally(buffer: TerminalWheelBuffer, deltaY: number): boolean {
@@ -94,6 +141,7 @@ export function createTerminalWheelScrollController(options: {
   isPaneDirectedInput: () => boolean;
   getTerminal: () => TerminalWheelTarget | undefined;
   getLineHeight?: () => number;
+  canSend?: () => boolean;
   send: (event: TerminalWheelScrollEvent) => Promise<void>;
   onError?: (error: unknown) => void;
 }): TerminalWheelScrollController {
@@ -128,13 +176,21 @@ export function createTerminalWheelScrollController(options: {
       }
     } finally {
       inFlight = false;
+      if (!disposed && !unsupported && pendingSignedRows !== 0) {
+        void drain();
+      }
     }
   };
 
   return {
     handleWheel(event: WheelLikeEvent): boolean {
       if (disposed || !options.isPaneDirectedInput()) return false;
-      if (event.ctrlKey || event.metaKey) return false;
+      if (event.ctrlKey || event.metaKey) {
+        // Keep browser pinch/Ctrl+wheel zoom working (no preventDefault), but stop propagation
+        // so xterm never translates modified wheel events into Up/Down arrow keys.
+        event.stopPropagation();
+        return false;
+      }
       if (!Number.isFinite(event.deltaY) || event.deltaY === 0) return false;
       const terminal = options.getTerminal();
       if (!terminal) return false;
@@ -145,7 +201,7 @@ export function createTerminalWheelScrollController(options: {
       event.preventDefault();
       event.stopPropagation();
 
-      if (unsupported) return true;
+      if (unsupported || (options.canSend && !options.canSend())) return true;
       const converted = wheelEventToRows(event, {
         lineHeight: options.getLineHeight?.() ?? DEFAULT_LINE_HEIGHT_PX,
         rows: terminal.rows,

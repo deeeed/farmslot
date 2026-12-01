@@ -71,7 +71,10 @@ import {
   type TerminalMode,
   type TmuxActionMethod,
 } from './terminal-view-renderers.js';
-import { createTerminalWheelScrollController } from './terminal-view-scroll.js';
+import {
+  createTerminalWheelScrollController,
+  resolveBoundScrollTarget,
+} from './terminal-view-scroll.js';
 import { TerminalViewState } from './terminal-view-state.js';
 import { syncTerminalRunnerAccent, terminalViewStyles } from './terminal-view-styles.js';
 import { readTerminalRunSummary } from './terminal-view-summary.js';
@@ -482,6 +485,21 @@ export class TerminalView extends TerminalViewState {
     return 16;
   }
 
+  private _boundScrollTarget() {
+    return resolveBoundScrollTarget({
+      activeIdentity: this._activeSubscribeIdentity,
+      activePostmortem: this._activeSubscribePostmortem,
+      currentIdentity: {
+        slotId: this.slotId,
+        runId: this.runId,
+        role: this.role,
+        contextId: this.contextId,
+        workerRefJson: this.workerRefJson,
+      },
+      currentPostmortem: this._postmortem || this.bareSession,
+    });
+  }
+
   private _initTerminal() {
     const runtime = createTerminalRuntime(
       this._termContainer,
@@ -499,6 +517,11 @@ export class TerminalView extends TerminalViewState {
       isPaneDirectedInput: () => this._paneDirectedInput,
       getTerminal: () => this._terminal,
       getLineHeight: () => this._terminalLineHeightPx(),
+      canSend: () =>
+        this._ptyInputBound &&
+        this._paneDirectedInput &&
+        gateway.connectionState === 'connected' &&
+        this._boundScrollTarget() !== null,
       send: async ({ direction, lines }) => {
         if (
           !this._ptyInputBound ||
@@ -506,12 +529,9 @@ export class TerminalView extends TerminalViewState {
           gateway.connectionState !== 'connected'
         )
           return;
-        const worker = this._workerRef();
-        await gateway.request(worker ? Methods.TERMINAL_WORKER_SCROLL : Methods.TERMINAL_SCROLL, {
-          ...this._targetParams(),
-          direction,
-          lines,
-        });
+        const bound = this._boundScrollTarget();
+        if (!bound) return;
+        await gateway.request(bound.method, { ...bound.params, direction, lines });
       },
       onError: (err) => this._warn('terminal scroll', err),
     });

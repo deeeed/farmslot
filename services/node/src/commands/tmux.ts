@@ -13,7 +13,7 @@ import type { RawPoolJson } from '@farmslot/slot-config';
 
 import { resolveExecPoolDir } from './exec.js';
 import { GitHeadCache } from './git-head-cache.js';
-import { writeLiteralTerminalInput } from './terminal-input.js';
+import { exitCopyModeIfActive, writeLiteralTerminalInput } from './terminal-input.js';
 
 const supportRoot = path.dirname(resolveExecPoolDir(import.meta.url, ''));
 const { runnerRuntimeDir }: { runnerRuntimeDir(repo: string, runtimeDir?: string): string } =
@@ -150,7 +150,8 @@ export async function send(
     if (enter) throw new Error('Raw terminal input supplies Enter as a byte, not a named key');
     return writeLiteralTerminalInput(tmuxOutput, session, text);
   }
-  const args = ['send-keys', '-t', session, text];
+  const targetPane = await exitCopyModeIfActive(tmuxOutput, session);
+  const args = ['send-keys', '-t', targetPane, text];
   if (enter) args.push('Enter');
   await execFileAsync(TMUX, args, { timeout: 5000 });
 }

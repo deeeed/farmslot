@@ -648,22 +648,25 @@ export function TerminalPane({
       remoteScrollQueueRef.current = null;
       return;
     }
-    const queue = createTerminalRemoteScrollQueue(async (event) => {
-      if (worker) {
-        try {
-          requireWorkerInventory();
-        } catch {
-          return;
+    const queue = createTerminalRemoteScrollQueue(
+      async (event) => {
+        if (worker) {
+          try {
+            requireWorkerInventory();
+          } catch {
+            return;
+          }
         }
-      }
-      await sendTerminalScrollRequest(client, { worker, slotTarget }, event);
-    });
+        await sendTerminalScrollRequest(client, { worker, slotTarget }, event);
+      },
+      { onError: requestFailed },
+    );
     remoteScrollQueueRef.current = queue;
     return () => {
       queue.dispose();
       if (remoteScrollQueueRef.current === queue) remoteScrollQueueRef.current = null;
     };
-  }, [client, requireWorkerInventory, slotTarget, status, worker]);
+  }, [client, requestFailed, requireWorkerInventory, slotTarget, status, worker]);
 
   const handleRemoteScroll = useCallback((event: TerminalRemoteScrollEvent) => {
     remoteScrollQueueRef.current?.enqueue(event);

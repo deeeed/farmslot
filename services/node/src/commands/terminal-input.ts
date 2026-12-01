@@ -42,6 +42,7 @@ const BRACKETED_PASTE_END = '\x1b[201~';
 const UNSAFE_PASTE_CONTROL_RE = new RegExp('[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]', 'g');
 const UNSUPPORTED_PASTE_FLAG_RE = /unknown (?:flag|option)|illegal option|usage:/i;
 const MISSING_BUFFER_RE = /can't find buffer|unknown buffer|no buffer/i;
+const NOT_IN_MODE_RE = /not in a mode/i;
 const LEGACY_PASTE_FLAG_REPROBE_MS = 60_000;
 
 /**
@@ -68,6 +69,31 @@ function isUnsupportedPasteFlagError(error: unknown): boolean {
 
 function isMissingBufferError(error: unknown): boolean {
   return MISSING_BUFFER_RE.test(errorTextWithStderr(error));
+}
+
+function isNotInModeError(error: unknown): boolean {
+  return NOT_IN_MODE_RE.test(errorTextWithStderr(error));
+}
+
+/**
+ * Resolves `target` to its stable tmux `pane_id` and exits copy-mode (`send-keys -X cancel`)
+ * when `#{pane_in_mode}` is `'1'`, so live input always lands on the live view instead of typing
+ * behind frozen scrollback. Ignores benign `not in a mode` race errors.
+ */
+export async function exitCopyModeIfActive(run: RunTmux, target: string): Promise<string> {
+  const raw = (
+    await run(['display-message', '-p', '-t', target, '#{pane_id}\t#{pane_in_mode}'])
+  ).trim();
+  const [resolvedPaneId, inMode] = raw.split('\t');
+  const paneId = resolvedPaneId && /^%\d+$/u.test(resolvedPaneId) ? resolvedPaneId : target;
+  if (inMode === '1') {
+    try {
+      await run(['send-keys', '-t', paneId, '-X', 'cancel']);
+    } catch (error) {
+      if (!isNotInModeError(error)) throw error;
+    }
+  }
+  return paneId;
 }
 
 function sanitizeBracketedPasteBody(body: string): string {
@@ -153,6 +179,7 @@ export async function writeLiteralTerminalInput(
   if (!text) return;
   const payload = prepareLiteralTerminalPayload(text);
   if (!payload) return;
+  const targetPane = await exitCopyModeIfActive(run, pane);
   const buffer = `farmslot-input-${randomUUID()}`;
   try {
     await run(['load-buffer', '-b', buffer, '-'], payload);
@@ -161,7 +188,7 @@ export async function writeLiteralTerminalInput(
       !cached || cached.supported || now() - cached.checkedAt >= LEGACY_PASTE_FLAG_REPROBE_MS;
     if (shouldTryUnsanitized) {
       try {
-        await run(['paste-buffer', '-d', '-r', '-S', '-b', buffer, '-t', pane]);
+        await run(['paste-buffer', '-d', '-r', '-S', '-b', buffer, '-t', targetPane]);
         pasteFlagSupport.set(run, { supported: true, checkedAt: now() });
         return;
       } catch (error) {
@@ -169,7 +196,7 @@ export async function writeLiteralTerminalInput(
         pasteFlagSupport.set(run, { supported: false, checkedAt: now() });
       }
     }
-    await run(['paste-buffer', '-d', '-r', '-b', buffer, '-t', pane]);
+    await run(['paste-buffer', '-d', '-r', '-b', buffer, '-t', targetPane]);
   } catch (error) {
     try {
       await run(['delete-buffer', '-b', buffer]);
@@ -219,7 +246,10 @@ export function createTerminalInputWriter(run: RunTmux, now: () => number = Date
     );
     if (recorded !== null && recorded >= seq.n) return false;
     if (literal) await writeLiteralTerminalInput(run, pane, text, now);
-    else await run(['send-keys', '-t', pane, text, ...(enter ? ['Enter'] : [])]);
+    else {
+      const targetPane = await exitCopyModeIfActive(run, pane);
+      await run(['send-keys', '-t', targetPane, text, ...(enter ? ['Enter'] : [])]);
+    }
     remember(pane, seq);
     try {
       await run(['set-option', '-p', '-t', pane, option, formatTerminalInputRecord(seq.n, now())]);

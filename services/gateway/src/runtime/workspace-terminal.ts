@@ -9,10 +9,11 @@ import type {
 
 import { execFileArgv, isLocal } from '../core/exec.js';
 import { withSlotCommandExecutor } from '../core/exec-scope.js';
+import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote } from '../core/tmux.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import { resolveReviewWorkspacePool } from '../review-workspaces/pool.js';
-import { execNativeNodeArgv } from '../runners/native/node.js';
+import { execNativeNodeArgv, requestNativeNode } from '../runners/native/node.js';
 import {
   assertRunnerPromptSent,
   captureRunnerPromptAcceptanceBaseline,
@@ -26,7 +27,12 @@ import { getRun } from '../runs/store.js';
 import { assertNativeRunOwner } from '../security/native-worker-owner.js';
 
 import { type PaneInputRecord, tmuxPaneInputRecord } from './terminal-input-sequence.js';
-import { parseTmuxScrollShellResult, tmuxScrollShellCommand } from './terminal-scroll.js';
+import {
+  isUnknownNodeMethodError,
+  parseTmuxScrollShellResult,
+  tmuxExitCopyModeShellCommand,
+  tmuxScrollShellCommand,
+} from './terminal-scroll.js';
 
 export function isWorkspaceTerminal(
   params: Pick<SlotAgentTargetParams, 'slotId' | 'runId'>,
@@ -96,26 +102,82 @@ else if(input.action==='send'){
 }
 `;
 
-/** Runs the safe copy-mode scroll fallback for a review workspace terminal. */
-export async function scrollWorkspaceTerminalFallback(
+/**
+ * Scrolls a review workspace terminal via the workspace's recorded execution node and owner-bound
+ * executor. Refuses transferred or cleaned workspaces before mutating tmux.
+ */
+export async function scrollWorkspaceTerminal(
   run: Run,
   session: string,
   direction: TerminalScrollDirection,
   lines: number,
 ): Promise<TerminalScrollResult> {
   assertNativeRunOwner(run);
+  const current = getRun(run.id) ?? run;
+  const holder = current.reviewWorkspace?.transferredTo;
+  if (holder) {
+    throw new GatewayMethodError(
+      'STALE_AUTHORITY',
+      `Review workspace belongs to run ${holder.runId}`,
+    );
+  }
+  const workspace = current.reviewWorkspace;
+  if (
+    !workspace ||
+    workspace.cleanedAt ||
+    workspace.retirement ||
+    workspace.workspaceId !== run.reviewWorkspace?.workspaceId
+  ) {
+    throw new GatewayMethodError('STALE_AUTHORITY', 'Review workspace is no longer available');
+  }
+  if (workspace.executionNodeId === 'local') {
+    const result = await execFileArgv(
+      ['bash', '-c', tmuxScrollShellCommand(session, direction, lines)],
+      { timeout: 5_000 },
+    );
+    return parseTmuxScrollShellResult(result, session);
+  }
+  const owner = current.nativeOwnerPrincipalId;
+  if (!owner) {
+    throw new GatewayMethodError('AUTH_FORBIDDEN', 'Remote review workspace has no owner');
+  }
+  try {
+    const payload = (await requestNativeNode(
+      owner,
+      workspace.machine,
+      'tmux.scroll',
+      { session, direction, lines },
+      5_000,
+    )) as { scrolled?: unknown } | undefined;
+    return { scrolled: payload?.scrolled !== false };
+  } catch (error) {
+    if (!isUnknownNodeMethodError(error)) throw error;
+    const result = await execNativeNodeArgv(
+      owner,
+      workspace.machine,
+      ['bash', '-c', tmuxScrollShellCommand(session, direction, lines)],
+      5_000,
+    );
+    return parseTmuxScrollShellResult(result, session);
+  }
+}
+
+/** Exits copy-mode on a review workspace terminal before forwarding direct PTY input. */
+export async function exitWorkspaceCopyModeIfActive(run: Run, session: string): Promise<void> {
+  assertNativeRunOwner(run);
   const workspace = run.reviewWorkspace!;
-  const command = tmuxScrollShellCommand(session, direction, lines);
-  const result =
-    workspace.executionNodeId === 'local'
-      ? await execFileArgv(['bash', '-c', command], { timeout: 5_000 })
-      : await execNativeNodeArgv(
-          run.nativeOwnerPrincipalId!,
-          workspace.machine,
-          ['bash', '-c', command],
-          5_000,
-        );
-  return parseTmuxScrollShellResult(result, session);
+  const command = tmuxExitCopyModeShellCommand(session);
+  if (workspace.executionNodeId === 'local') {
+    await execFileArgv(['bash', '-c', command], { timeout: 5_000 });
+    return;
+  }
+  if (!run.nativeOwnerPrincipalId) return;
+  await execNativeNodeArgv(
+    run.nativeOwnerPrincipalId,
+    workspace.machine,
+    ['bash', '-c', command],
+    5_000,
+  );
 }
 
 /** The review shell pane's input record, read and written through the run owner's node. */

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { mock } from 'node:test';
 
-import type { ExecResult, PoolConfig, TmuxWorkerRef } from '@farmslot/protocol';
+import type { ExecResult, PoolConfig, Run, TmuxWorkerRef } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
 
@@ -12,7 +12,14 @@ let nodeLinkEnabled = false;
 let workerControlAllowedError: Error | null = null;
 let nodeScrollBehavior: 'ok' | 'noop' | 'unknown' | 'error' = 'ok';
 const nodeScrollCalls: Array<{ worker: TmuxWorkerRef; direction: string; lines: number }> = [];
-const workspaceFallbackCalls: Array<{ session: string; direction: string; lines: number }> = [];
+const nativeRequestCalls: Array<{
+  owner: string;
+  machine: string;
+  method: string;
+  params: unknown;
+}> = [];
+const nativeExecCalls: Array<{ owner: string; machine: string; argv: string[] }> = [];
+let nativeRequestBehavior: 'ok' | 'noop' | 'unknown' | 'error' = 'ok';
 let poolLocal = false;
 
 const pool: PoolConfig = {
@@ -119,32 +126,48 @@ mock.module('../runtime/worker-terminal-stream.js', {
   },
 });
 
-const workspaceModule = await import('../runtime/workspace-terminal.js');
-let workspaceAuthError: Error | null = null;
-mock.module('../runtime/workspace-terminal.js', {
+const nativeNodeModule = await import('../runners/native/node.js');
+mock.module('../runners/native/node.js', {
   namedExports: {
-    ...workspaceModule,
-    resolveWorkspaceTerminal: async (params: { runId?: string }) => {
-      if (workspaceAuthError) throw workspaceAuthError;
-      return {
-        run: {
-          id: params.runId!,
-          reviewWorkspace: { machine: pool.machine, executionNodeId: pool.machine },
-        },
-        key: `workspace:${params.runId!}`,
-        session: `review-shell-${params.runId!}`,
-        sshTarget: undefined,
-      };
+    ...nativeNodeModule,
+    requestNativeNode: async (owner: string, machine: string, method: string, params: unknown) => {
+      nativeRequestCalls.push({ owner, machine, method, params });
+      if (nativeRequestBehavior === 'unknown') throw new Error('Unknown method: tmux.scroll');
+      if (nativeRequestBehavior === 'error') throw new Error('native node failed');
+      return { scrolled: nativeRequestBehavior !== 'noop' };
     },
-    scrollWorkspaceTerminalFallback: async (
-      _run: unknown,
-      session: string,
-      direction: 'up' | 'down',
-      lines: number,
-    ) => {
-      workspaceFallbackCalls.push({ session, direction, lines });
-      return { scrolled: true };
+    execNativeNodeArgv: async (owner: string, machine: string, argv: string[]) => {
+      nativeExecCalls.push({ owner, machine, argv });
+      return nextExecResult;
     },
+  },
+});
+
+const nativeOwnerModule = await import('../security/native-worker-owner.js');
+let nativeOwnerError: Error | null = null;
+mock.module('../security/native-worker-owner.js', {
+  namedExports: {
+    ...nativeOwnerModule,
+    assertNativeRunOwner: () => {
+      if (nativeOwnerError) throw nativeOwnerError;
+    },
+  },
+});
+
+const runStoreModule = await import('../runs/store.js');
+const fixtureRuns = new Map<string, Run>();
+mock.module('../runs/store.js', {
+  namedExports: {
+    ...runStoreModule,
+    getRun: (id: string) => fixtureRuns.get(id),
+  },
+});
+
+const reviewPoolModule = await import('../review-workspaces/pool.js');
+mock.module('../review-workspaces/pool.js', {
+  namedExports: {
+    ...reviewPoolModule,
+    resolveReviewWorkspacePool: () => pool,
   },
 });
 
@@ -162,17 +185,43 @@ mock.module('./tmux-workers.js', {
 const { terminalScroll } = await import('./terminal.js');
 const { terminalWorkerScroll } = await import('./terminal-worker.js');
 
+function makeWorkspaceRun(overrides: {
+  id: string;
+  executionNodeId: string;
+  transferredTo?: { runId: string; transferredAt: string };
+  nativeOwnerPrincipalId?: string;
+}): Run {
+  return {
+    id: overrides.id,
+    slotId: null,
+    project: 'fixture',
+    transport: 'native',
+    nativeOwnerPrincipalId: overrides.nativeOwnerPrincipalId ?? 'principal-owner-1',
+    reviewWorkspace: {
+      workspaceId: `ws_${overrides.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+      machine: pool.machine,
+      executionNodeId: overrides.executionNodeId,
+      checkoutPath: '/tmp/ws',
+      taskPath: '/tmp/task',
+      ...(overrides.transferredTo ? { transferredTo: overrides.transferredTo } : {}),
+    },
+  } as unknown as Run;
+}
+
 function resetFixtures() {
   execCalls.length = 0;
   nodeScrollCalls.length = 0;
-  workspaceFallbackCalls.length = 0;
+  nativeRequestCalls.length = 0;
+  nativeExecCalls.length = 0;
+  fixtureRuns.clear();
   nextExecResult = { stdout: 'scrolled\n', stderr: '', exitCode: 0 };
   connectedNode = Symbol('node');
   nodeLinkEnabled = false;
   poolLocal = false;
   workerControlAllowedError = null;
-  workspaceAuthError = null;
+  nativeOwnerError = null;
   nodeScrollBehavior = 'ok';
+  nativeRequestBehavior = 'ok';
 }
 
 test('terminalWorkerScroll enforces authority before calling node or fallback', async () => {
@@ -188,10 +237,10 @@ test('terminalWorkerScroll enforces authority before calling node or fallback', 
   assert.equal(execCalls.length, 0);
 });
 
-test('terminalWorkerScroll falls back to safe local/SSH copy-mode script on older node', async () => {
+test('terminalWorkerScroll falls back to safe pinned-pane local/SSH copy-mode script on older node', async () => {
   resetFixtures();
   nodeScrollBehavior = 'unknown';
-  const worker: TmuxWorkerRef = { nodeId: pool.machine, session: 's', target: '%10' };
+  const worker: TmuxWorkerRef = { nodeId: pool.machine, session: 's', target: 's:0.0' };
 
   // SSH fallback when pool is remote and not node-link
   assert.deepEqual(await terminalWorkerScroll({ worker, direction: 'up', lines: 7 }), {
@@ -201,9 +250,11 @@ test('terminalWorkerScroll falls back to safe local/SSH copy-mode script on olde
   assert.equal(execCalls.length, 1);
   assert.equal(execCalls[0]?.kind, 'argv');
   assert.equal(execCalls[0]?.argv?.[0], 'ssh');
-  assert.match(execCalls[0]?.command ?? '', /#\{pane_in_mode\}/);
-  assert.match(execCalls[0]?.command ?? '', /copy-mode -e -t '%10'/);
-  assert.match(execCalls[0]?.command ?? '', /send-keys -t '%10' -X -N 7 scroll-up/);
+  const upScript = execCalls[0]?.command ?? '';
+  assert.match(upScript, /display-message -p -t 's:0\.0' '#\{pane_id\}'/);
+  assert.match(upScript, /display-message -p -t "\$pane_id" '#\{pane_in_mode\}'/);
+  assert.match(upScript, /copy-mode -e -t "\$pane_id"/);
+  assert.match(upScript, /send-keys -t "\$pane_id" -X -N 7 scroll-up/);
 
   // Local fallback when pool is local and node is disconnected
   resetFixtures();
@@ -215,9 +266,11 @@ test('terminalWorkerScroll falls back to safe local/SSH copy-mode script on olde
   });
   assert.equal(execCalls.length, 1);
   assert.equal(execCalls[0]?.kind, 'local');
-  assert.match(execCalls[0]?.command ?? '', /#\{pane_in_mode\}/);
-  assert.match(execCalls[0]?.command ?? '', /send-keys -t '%10' -X -N 4 scroll-down/);
-  assert.doesNotMatch(execCalls[0]?.command ?? '', /copy-mode/);
+  const downScript = execCalls[0]?.command ?? '';
+  assert.match(downScript, /display-message -p -t 's:0\.0' '#\{pane_id\}'/);
+  assert.match(downScript, /display-message -p -t "\$pane_id" '#\{pane_in_mode\}'/);
+  assert.match(downScript, /send-keys -t "\$pane_id" -X -N 4 scroll-down/);
+  assert.doesNotMatch(downScript, /copy-mode/);
 });
 
 test('terminalWorkerScroll reports UNSUPPORTED_OPERATION when older node-link node lacks tmux.scroll', async () => {
@@ -263,24 +316,103 @@ test('terminalScroll validates params, forwards to node, and falls back to execO
   });
   assert.equal(execCalls.length, 1);
   assert.equal(execCalls[0]?.kind, 'slot');
-  assert.match(execCalls[0]?.command ?? '', /send-keys -t 'slot-1' -X -N 4 scroll-down/);
+  assert.match(execCalls[0]?.command ?? '', /display-message -p -t 'slot-1' '#\{pane_id\}'/);
+  assert.match(execCalls[0]?.command ?? '', /send-keys -t "\$pane_id" -X -N 4 scroll-down/);
 });
 
-test('terminalScroll enforces workspace authority and falls back on older workspace node', async () => {
+test('terminalScroll refuses transferred review workspaces and enforces owner authority', async () => {
   resetFixtures();
-  workspaceAuthError = new GatewayMethodError('AUTH_FORBIDDEN', 'Not workspace owner');
+  fixtureRuns.set(
+    'run-transferred',
+    makeWorkspaceRun({
+      id: 'run-transferred',
+      executionNodeId: pool.machine,
+      transferredTo: { runId: 'run-successor', transferredAt: '2026-12-01T10:00:00Z' },
+    }),
+  );
   await assert.rejects(
-    terminalScroll({ runId: 'run-9', direction: 'up', lines: 3 }),
+    terminalScroll({ runId: 'run-transferred', direction: 'up', lines: 5 }),
+    (error: unknown) =>
+      (error as { code?: string }).code === 'STALE_AUTHORITY' &&
+      /run-successor/.test((error as Error).message),
+  );
+  assert.equal(nativeRequestCalls.length, 0);
+  assert.equal(nodeScrollCalls.length, 0);
+  assert.equal(execCalls.length, 0);
+
+  // Non-owner principal is rejected before touching any tmux target.
+  resetFixtures();
+  fixtureRuns.set(
+    'run-owned',
+    makeWorkspaceRun({ id: 'run-owned', executionNodeId: pool.machine }),
+  );
+  nativeOwnerError = new GatewayMethodError('AUTH_FORBIDDEN', 'Not workspace owner');
+  await assert.rejects(
+    terminalScroll({ runId: 'run-owned', direction: 'up', lines: 3 }),
     (error: unknown) => (error as { code?: string }).code === 'AUTH_FORBIDDEN',
   );
-  assert.equal(nodeScrollCalls.length, 0);
+  assert.equal(nativeRequestCalls.length, 0);
+});
 
+test('terminalScroll routes local workspaces locally and remote workspaces through owner-bound requestNativeNode', async () => {
+  // Local workspace must run locally via executionNodeId === 'local' even when a node is connected for machine.
   resetFixtures();
-  nodeScrollBehavior = 'unknown';
-  assert.deepEqual(await terminalScroll({ runId: 'run-9', direction: 'up', lines: 8 }), {
+  poolLocal = true;
+  connectedNode = Symbol('registered-node-for-machine');
+  fixtureRuns.set('run-local', makeWorkspaceRun({ id: 'run-local', executionNodeId: 'local' }));
+  assert.deepEqual(await terminalScroll({ runId: 'run-local', direction: 'up', lines: 6 }), {
     scrolled: true,
   });
-  assert.deepEqual(workspaceFallbackCalls, [
-    { session: 'review-shell-run-9', direction: 'up', lines: 8 },
+  assert.equal(nodeScrollCalls.length, 0);
+  assert.equal(nativeRequestCalls.length, 0);
+  assert.equal(execCalls.length, 1);
+  assert.equal(execCalls[0]?.kind, 'argv');
+  assert.equal(execCalls[0]?.argv?.[0], 'bash');
+  assert.match(
+    execCalls[0]?.command ?? '',
+    /display-message -p -t 'review-shell-ws_run-local' '#\{pane_id\}'/,
+  );
+
+  // Remote workspace must route through owner-bound requestNativeNode (never raw node registry).
+  resetFixtures();
+  fixtureRuns.set(
+    'run-remote',
+    makeWorkspaceRun({
+      id: 'run-remote',
+      executionNodeId: pool.machine,
+      nativeOwnerPrincipalId: 'principal-alice',
+    }),
+  );
+  assert.deepEqual(await terminalScroll({ runId: 'run-remote', direction: 'up', lines: 8 }), {
+    scrolled: true,
+  });
+  assert.equal(nodeScrollCalls.length, 0);
+  assert.deepEqual(nativeRequestCalls, [
+    {
+      owner: 'principal-alice',
+      machine: pool.machine,
+      method: 'tmux.scroll',
+      params: { session: 'review-shell-ws_run-remote', direction: 'up', lines: 8 },
+    },
   ]);
+
+  // Older remote workspace node falls back through owner-bound execNativeNodeArgv.
+  resetFixtures();
+  nativeRequestBehavior = 'unknown';
+  fixtureRuns.set(
+    'run-remote-old',
+    makeWorkspaceRun({
+      id: 'run-remote-old',
+      executionNodeId: pool.machine,
+      nativeOwnerPrincipalId: 'principal-bob',
+    }),
+  );
+  assert.deepEqual(await terminalScroll({ runId: 'run-remote-old', direction: 'down', lines: 4 }), {
+    scrolled: true,
+  });
+  assert.equal(nativeRequestCalls.length, 1);
+  assert.equal(nativeExecCalls.length, 1);
+  assert.equal(nativeExecCalls[0]?.owner, 'principal-bob');
+  assert.equal(nativeExecCalls[0]?.machine, pool.machine);
+  assert.match(nativeExecCalls[0]?.argv[2] ?? '', /send-keys -t "\$pane_id" -X -N 4 scroll-down/);
 });

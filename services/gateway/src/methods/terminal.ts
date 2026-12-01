@@ -58,10 +58,14 @@ import {
   writeSequencedInput,
 } from '../runtime/terminal-input-sequence.js';
 import {
+  clearTerminalScrolled,
+  consumeTerminalScrolled,
   isUnknownNodeMethodError,
+  markTerminalScrolled,
   parseTerminalScrollRequest,
   parseTmuxScrollShellResult,
   runScrollInOrder,
+  tmuxExitCopyModeShellCommand,
   tmuxScrollShellCommand,
 } from '../runtime/terminal-scroll.js';
 import { sendKeys, snapshot, subscribe, unsubscribe } from '../runtime/tmux-stream.js';
@@ -71,9 +75,10 @@ import {
   workerNodeTypesInputOnce,
 } from '../runtime/worker-terminal-stream.js';
 import {
+  exitWorkspaceCopyModeIfActive,
   isWorkspaceTerminal,
   resolveWorkspaceTerminal,
-  scrollWorkspaceTerminalFallback,
+  scrollWorkspaceTerminal,
   workspacePaneInputRecord,
   workspaceTerminalKey,
   workspaceTerminalOperation,
@@ -502,8 +507,11 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
     }
     const landing: InputLanding = {
       record: workspacePaneInputRecord(run, session),
-      write: () => {
+      write: async () => {
         if (!hasPty(key)) throw new Error('Open the worktree terminal before typing');
+        if (consumeTerminalScrolled(key)) {
+          await exitWorkspaceCopyModeIfActive(run, session).catch(() => {});
+        }
         writePty(key, params.data);
       },
     };
@@ -538,7 +546,21 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
   );
   // PTY mode: write directly to local pty
   const ptyKey = selectPtyKey(params.slotId, key, hasPty);
-  if (ptyKey) return { write: () => writePty(ptyKey, params.data), record };
+  if (ptyKey) {
+    return {
+      write: async () => {
+        if (consumeTerminalScrolled(`slot:${params.slotId}`)) {
+          await execOnSlot(
+            await loadSlotVars(params.slotId),
+            tmuxExitCopyModeShellCommand(resolved.target),
+            { timeout: 5_000, noRetry: true },
+          ).catch(() => {});
+        }
+        writePty(ptyKey, params.data);
+      },
+      record,
+    };
+  }
   // Poll mode (remote): send via agent tmux.send
   const cleaned = stripClientTerminalReports(params.data);
   if (!cleaned) return { typesOnce: true, write: () => undefined };
@@ -559,7 +581,15 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
       // Raw input can contain a whole buffered word such as "Up" or "Enter".
       // Reuse the literal text path so tmux never interprets it as a named key.
       dispatched();
+      const wasScrolled = consumeTerminalScrolled(`slot:${params.slotId}`);
       if (!seq) {
+        if (wasScrolled) {
+          await execOnSlot(
+            await loadSlotVars(params.slotId),
+            tmuxExitCopyModeShellCommand(resolved.target),
+            { timeout: 5_000, noRetry: true },
+          ).catch(() => {});
+        }
         await sendKeys(params.slotId, resolved.target, cleaned, false, undefined, {
           noRetry: true,
         });
@@ -570,6 +600,7 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
       const result = await execOnSlot(
         await loadSlotVars(params.slotId),
         [
+          ...(wasScrolled ? [tmuxExitCopyModeShellCommand(resolved.target)] : []),
           tmuxSendTextCommand(resolved.target, cleaned, { typeFailureExitCode: 1 }),
           `"$TMUX_BIN" ${tmuxInputRecordArgs(resolved.target, seq)} || echo "${NOT_RECORDED}" >&2`,
         ].join('\n'),
@@ -601,48 +632,48 @@ export async function terminalScroll(params: TerminalScrollParams): Promise<Term
     ? workspaceTerminalKey(targetParams.runId!)
     : `slot:${targetParams.slotId}`;
   return runScrollInOrder(key, async () => {
+    let outcome: TerminalScrollResult;
     if (isWorkspaceTerminal(targetParams)) {
       const { run, session } = await resolveWorkspaceTerminal(targetParams);
-      const machine = run.reviewWorkspace!.machine;
-      if (getNode(machine)) {
+      outcome = await scrollWorkspaceTerminal(run, session, direction, lines);
+    } else {
+      const resolved = await resolveAgentOrBareTarget(targetParams.slotId, targetParams);
+      await assertInteractiveTargetReady(
+        targetParams.slotId,
+        resolved.target,
+        resolved.session,
+        resolved.role,
+        targetParams,
+      );
+      const machine = await resolveMachine(targetParams.slotId);
+      if (machine && getNode(machine)) {
         try {
-          return await scrollWorkerTerminal(
-            { nodeId: machine, session, target: session },
+          outcome = await scrollWorkerTerminal(
+            { nodeId: machine, session: resolved.session, target: resolved.target },
             direction,
             lines,
           );
         } catch (error) {
           if (!isUnknownNodeMethodError(error)) throw error;
+          const result = await execOnSlot(
+            await loadSlotVars(targetParams.slotId),
+            tmuxScrollShellCommand(resolved.target, direction, lines),
+            { timeout: 5_000, noRetry: true },
+          );
+          outcome = parseTmuxScrollShellResult(result, resolved.target);
         }
-      }
-      return scrollWorkspaceTerminalFallback(run, session, direction, lines);
-    }
-    const resolved = await resolveAgentOrBareTarget(targetParams.slotId, targetParams);
-    await assertInteractiveTargetReady(
-      targetParams.slotId,
-      resolved.target,
-      resolved.session,
-      resolved.role,
-      targetParams,
-    );
-    const machine = await resolveMachine(targetParams.slotId);
-    if (machine && getNode(machine)) {
-      try {
-        return await scrollWorkerTerminal(
-          { nodeId: machine, session: resolved.session, target: resolved.target },
-          direction,
-          lines,
+      } else {
+        const result = await execOnSlot(
+          await loadSlotVars(targetParams.slotId),
+          tmuxScrollShellCommand(resolved.target, direction, lines),
+          { timeout: 5_000, noRetry: true },
         );
-      } catch (error) {
-        if (!isUnknownNodeMethodError(error)) throw error;
+        outcome = parseTmuxScrollShellResult(result, resolved.target);
       }
     }
-    const result = await execOnSlot(
-      await loadSlotVars(targetParams.slotId),
-      tmuxScrollShellCommand(resolved.target, direction, lines),
-      { timeout: 5_000, noRetry: true },
-    );
-    return parseTmuxScrollShellResult(result, resolved.target);
+    if (direction === 'up' && outcome.scrolled) markTerminalScrolled(key);
+    else if (direction === 'down' && !outcome.scrolled) clearTerminalScrolled(key);
+    return outcome;
   });
 }
 

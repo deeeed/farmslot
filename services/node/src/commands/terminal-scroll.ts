@@ -7,6 +7,7 @@ import {
 type RunTmux = (args: string[], input?: string) => Promise<string>;
 
 const NOT_IN_MODE_RE = /not in a mode/i;
+const PANE_ID_RE = /^%\d+$/u;
 
 function errorText(error: unknown): string {
   const parts: string[] = [];
@@ -29,28 +30,38 @@ function validatePaneTarget(pane: unknown): string {
 }
 
 /**
- * Serializes native tmux copy-mode scrolling per pane (`copy-mode -e` + `send-keys -X -N`).
+ * Serializes native tmux copy-mode scrolling per resolved `pane_id` (`copy-mode -e` + `send-keys -X -N`).
  *
  * Safety invariant: NEVER inject raw bytes or escape sequences into the pane's foreground app.
+ * - Resolves the caller's target (session/window/pane alias or `%id`) to a stable `#{pane_id}`
+ *   first and serializes all mode probes and scroll commands on that pinned `pane_id`.
  * - `up`: enters `copy-mode -e` when `#{pane_in_mode} !== '1'`, then runs
- *   `send-keys -t <pane> -X -N <lines> scroll-up`.
+ *   `send-keys -t <pane_id> -X -N <lines> scroll-up`.
  * - `down`: returns immediately as a no-op when `#{pane_in_mode} !== '1'`; otherwise runs
- *   `send-keys -t <pane> -X -N <lines> scroll-down` (auto-exiting copy-mode at the bottom
+ *   `send-keys -t <pane_id> -X -N <lines> scroll-down` (auto-exiting copy-mode at the bottom
  *   because copy-mode was entered with `-e`).
  */
 export function createTerminalScroller(run: RunTmux) {
   const chains = new Map<string, Promise<unknown>>();
 
+  async function resolveStablePaneId(target: string): Promise<string> {
+    const paneId = (await run(['display-message', '-p', '-t', target, '#{pane_id}'])).trim();
+    if (!PANE_ID_RE.test(paneId)) {
+      throw new Error(`tmux target ${target} did not resolve to a stable pane ID`);
+    }
+    return paneId;
+  }
+
   async function scrollNow(
-    pane: string,
+    paneId: string,
     direction: TerminalScrollDirection,
     lines: number,
   ): Promise<TerminalScrollResult> {
-    const inMode = (await run(['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim();
+    const inMode = (await run(['display-message', '-p', '-t', paneId, '#{pane_in_mode}'])).trim();
     if (direction === 'down') {
       if (inMode !== '1') return { scrolled: false };
       try {
-        await run(['send-keys', '-t', pane, '-X', '-N', String(lines), 'scroll-down']);
+        await run(['send-keys', '-t', paneId, '-X', '-N', String(lines), 'scroll-down']);
         return { scrolled: true };
       } catch (error) {
         // The operator may have exited copy-mode between display-message and send-keys -X.
@@ -59,27 +70,28 @@ export function createTerminalScroller(run: RunTmux) {
       }
     }
     if (inMode !== '1') {
-      await run(['copy-mode', '-e', '-t', pane]);
+      await run(['copy-mode', '-e', '-t', paneId]);
     }
-    await run(['send-keys', '-t', pane, '-X', '-N', String(lines), 'scroll-up']);
+    await run(['send-keys', '-t', paneId, '-X', '-N', String(lines), 'scroll-up']);
     return { scrolled: true };
   }
 
   return async function scrollPane(
-    rawPane: string,
+    rawTarget: string,
     rawDirection: unknown,
     rawLines: unknown,
   ): Promise<TerminalScrollResult> {
-    const pane = validatePaneTarget(rawPane);
+    const target = validatePaneTarget(rawTarget);
     const { direction, lines } = validateTerminalScrollParams(rawDirection, rawLines);
-    const previous = chains.get(pane) ?? Promise.resolve();
-    const current = previous.then(() => scrollNow(pane, direction, lines));
+    const paneId = await resolveStablePaneId(target);
+    const previous = chains.get(paneId) ?? Promise.resolve();
+    const current = previous.then(() => scrollNow(paneId, direction, lines));
     const settled = current.catch(() => undefined);
-    chains.set(pane, settled);
+    chains.set(paneId, settled);
     try {
       return await current;
     } finally {
-      if (chains.get(pane) === settled) chains.delete(pane);
+      if (chains.get(paneId) === settled) chains.delete(paneId);
     }
   };
 }
