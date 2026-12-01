@@ -179,7 +179,10 @@ export function nextGlobalTransferVisibilityChangeMs(
     soonest = soonest === null ? clamped : Math.min(soonest, clamped);
   };
 
-  for (const entry of filterVisibleTransferEntries(entries)) {
+  for (const entry of entries) {
+    if (entry.parentTransferId && entry.state !== 'failed' && entry.state !== 'cancelled') {
+      continue;
+    }
     if (entry.state === 'running') {
       if (!isGlobalTransferVisible(entry, now)) {
         const startedAt = entry.startedAt ?? entry.updatedAt;
@@ -199,10 +202,11 @@ export function nextGlobalTransferVisibilityChangeMs(
 }
 
 export interface GlobalFileTransferSummary {
-  tone: 'running' | 'failed' | 'done';
+  tone: 'running' | 'failed' | 'cancelled' | 'done';
   label: string;
   runningCount: number;
   failedCount: number;
+  cancelledCount: number;
   doneCount: number;
 }
 
@@ -211,7 +215,8 @@ export function summarizeGlobalFileTransfers(
 ): GlobalFileTransferSummary | null {
   if (entries.length === 0) return null;
   const running = entries.filter((e) => e.state === 'running');
-  const failed = entries.filter((e) => e.state === 'failed' || e.state === 'cancelled');
+  const failed = entries.filter((e) => e.state === 'failed');
+  const cancelled = entries.filter((e) => e.state === 'cancelled');
   const done = entries.filter((e) => e.state === 'done');
 
   if (running.length > 0) {
@@ -226,6 +231,7 @@ export function summarizeGlobalFileTransfers(
         label,
         runningCount: running.length,
         failedCount: failed.length,
+        cancelledCount: cancelled.length,
         doneCount: done.length,
       };
     }
@@ -241,22 +247,31 @@ export function summarizeGlobalFileTransfers(
       label,
       runningCount: running.length,
       failedCount: 0,
+      cancelledCount: cancelled.length,
       doneCount: done.length,
     };
   }
 
   if (failed.length > 0) {
-    const label =
-      failed.length === 1
-        ? failed[0]!.state === 'cancelled'
-          ? 'Sync cancelled'
-          : 'Sync failed'
-        : `${failed.length} sync failed`;
+    const label = failed.length === 1 ? 'Sync failed' : `${failed.length} sync failed`;
     return {
       tone: 'failed',
       label,
       runningCount: 0,
       failedCount: failed.length,
+      cancelledCount: cancelled.length,
+      doneCount: done.length,
+    };
+  }
+
+  if (cancelled.length > 0) {
+    const label = cancelled.length === 1 ? 'Sync cancelled' : `${cancelled.length} cancelled`;
+    return {
+      tone: 'cancelled',
+      label,
+      runningCount: 0,
+      failedCount: 0,
+      cancelledCount: cancelled.length,
       doneCount: done.length,
     };
   }
@@ -266,6 +281,7 @@ export function summarizeGlobalFileTransfers(
     label: done.length === 1 ? 'Synced' : `${done.length} synced`,
     runningCount: 0,
     failedCount: 0,
+    cancelledCount: 0,
     doneCount: done.length,
   };
 }

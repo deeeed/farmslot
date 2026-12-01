@@ -46,8 +46,13 @@ export class FleetSummaryBar extends LitElement {
       display: flex;
       align-items: center;
     }
+    .conn slot[name='transfers']::slotted(*) {
+      min-width: 0;
+      flex-shrink: 1;
+    }
     .conn-button {
       min-width: 0;
+      flex-shrink: 0;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -59,6 +64,9 @@ export class FleetSummaryBar extends LitElement {
       font-family: ${unsafeCSS(fonts.mono)};
       font-size: ${unsafeCSS(fonts.sizeSm)};
       padding: 4px 8px;
+    }
+    copy-view-link {
+      flex-shrink: 0;
     }
     .conn-button:hover {
       background: ${unsafeCSS(colors.bgCard)};

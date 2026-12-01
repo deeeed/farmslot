@@ -1,5 +1,6 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 
 import { type FileTransferProgress, Methods } from '@farmslot/protocol';
 
@@ -52,6 +53,12 @@ export class FileTransferProgressBanner extends LitElement {
     }
   };
 
+  private readonly _onDocumentFocusIn = (event: FocusEvent): void => {
+    if (this._popoverOpen && !event.composedPath().includes(this)) {
+      this._closePopover(false);
+    }
+  };
+
   private get _isInline(): boolean {
     return this.inline || this.mode === 'inline';
   }
@@ -61,7 +68,8 @@ export class FileTransferProgressBanner extends LitElement {
       display: inline-flex;
       align-items: center;
       position: relative;
-      flex-shrink: 0;
+      min-width: 0;
+      flex-shrink: 1;
       font-family: ${unsafeCSS(fonts.mono)};
     }
     :host([inline]),
@@ -75,12 +83,17 @@ export class FileTransferProgressBanner extends LitElement {
       position: relative;
       display: inline-flex;
       align-items: center;
+      min-width: 0;
+      max-width: 100%;
     }
     .ftp-pill {
       display: inline-flex;
       align-items: center;
       gap: 5px;
       height: 22px;
+      min-width: 0;
+      max-width: 180px;
+      overflow: hidden;
       padding: 0 8px;
       margin-right: 6px;
       border-radius: 999px;
@@ -90,56 +103,70 @@ export class FileTransferProgressBanner extends LitElement {
       line-height: 1;
       white-space: nowrap;
       cursor: pointer;
-      flex-shrink: 0;
       transition:
         background 120ms ease,
         border-color 120ms ease;
     }
-    .ftp-pill.running {
-      background: ${unsafeCSS(colors.accent)}1f;
-      border-color: ${unsafeCSS(colors.accent)}55;
-      color: ${unsafeCSS(colors.accent)};
+    .ftp-pill[data-tone='running'] {
+      background: ${unsafeCSS(colors.accent)}24;
+      border-color: ${unsafeCSS(colors.accent)}66;
+      color: ${unsafeCSS(colors.textPrimary)};
     }
-    .ftp-pill.running:hover,
-    .ftp-pill.running.open {
-      background: ${unsafeCSS(colors.accent)}33;
-      border-color: ${unsafeCSS(colors.accent)}88;
+    .ftp-pill[data-tone='running']:hover,
+    .ftp-pill[data-tone='running'].open {
+      background: ${unsafeCSS(colors.accent)}38;
+      border-color: ${unsafeCSS(colors.accent)}99;
     }
-    .ftp-pill.failed {
+    .ftp-pill[data-tone='failed'] {
       background: ${unsafeCSS(colors.statusFail)}24;
       border-color: ${unsafeCSS(colors.statusFail)}66;
       color: ${unsafeCSS(colors.statusFail)};
       font-weight: 600;
     }
-    .ftp-pill.failed:hover,
-    .ftp-pill.failed.open {
+    .ftp-pill[data-tone='failed']:hover,
+    .ftp-pill[data-tone='failed'].open {
       background: ${unsafeCSS(colors.statusFail)}38;
       border-color: ${unsafeCSS(colors.statusFail)}99;
     }
-    .ftp-pill.done {
+    .ftp-pill[data-tone='cancelled'] {
+      background: ${unsafeCSS(colors.bgCard)};
+      border-color: ${unsafeCSS(colors.bgCardHover)};
+      color: ${unsafeCSS(colors.textSecondary)};
+    }
+    .ftp-pill[data-tone='cancelled']:hover,
+    .ftp-pill[data-tone='cancelled'].open {
+      background: ${unsafeCSS(colors.bgCardHover)};
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .ftp-pill[data-tone='done'] {
       background: ${unsafeCSS(colors.statusOk)}1a;
       border-color: ${unsafeCSS(colors.statusOk)}4d;
       color: ${unsafeCSS(colors.statusOk)};
     }
-    .ftp-pill.done:hover,
-    .ftp-pill.done.open {
+    .ftp-pill[data-tone='done']:hover,
+    .ftp-pill[data-tone='done'].open {
       background: ${unsafeCSS(colors.statusOk)}2b;
       border-color: ${unsafeCSS(colors.statusOk)}80;
     }
     .ftp-pill-icon {
+      flex-shrink: 0;
       font-size: 11px;
       line-height: 1;
     }
     .ftp-pill-label {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       line-height: 1;
     }
     /* Anchored directly below the top-bar pill using absolute positioning (never fixed),
-       so the header never shifts layout and bottom composers/approval controls are never covered. */
+       below shell dialogs (z-index 50+) so modals always stack cleanly above the popover. */
     .ftp-popover {
       position: absolute;
       top: calc(100% + 6px);
       right: 6px;
-      z-index: 250;
+      z-index: 40;
       box-sizing: border-box;
       width: min(380px, calc(100vw - 24px));
       max-height: min(60vh, 420px);
@@ -311,6 +338,7 @@ export class FileTransferProgressBanner extends LitElement {
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('pointerdown', this._onDocumentPointerDown);
+      document.addEventListener('focusin', this._onDocumentFocusIn);
     }
     this._syncFromStore();
   }
@@ -322,6 +350,7 @@ export class FileTransferProgressBanner extends LitElement {
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('pointerdown', this._onDocumentPointerDown);
+      document.removeEventListener('focusin', this._onDocumentFocusIn);
     }
     this._unsubStore?.();
     this._unsubStore = null;
@@ -426,7 +455,11 @@ export class FileTransferProgressBanner extends LitElement {
               </button>
             </div>`
           : nothing}
-        ${detailedEntries.map((entry) => this._renderCard(entry))}
+        ${repeat(
+          detailedEntries,
+          (entry) => entry.transferId,
+          (entry) => this._renderCard(entry),
+        )}
       </div>
     `;
   }
@@ -437,8 +470,9 @@ export class FileTransferProgressBanner extends LitElement {
     if (!summary) return nothing;
     const completedCount = visibleEntries.filter((entry) => entry.state === 'done').length;
     const orderedEntries = [
-      ...visibleEntries.filter((entry) => entry.state === 'failed' || entry.state === 'cancelled'),
+      ...visibleEntries.filter((entry) => entry.state === 'failed'),
       ...visibleEntries.filter((entry) => entry.state === 'running'),
+      ...visibleEntries.filter((entry) => entry.state === 'cancelled'),
       ...visibleEntries.filter((entry) => entry.state === 'done'),
     ];
     return html`
@@ -447,6 +481,7 @@ export class FileTransferProgressBanner extends LitElement {
           type="button"
           class="ftp-pill ${summary.tone} ${this._popoverOpen ? 'open' : ''}"
           data-testid="file-transfer-progress-pill"
+          data-tone=${summary.tone}
           data-state=${summary.tone}
           aria-expanded=${this._popoverOpen ? 'true' : 'false'}
           aria-haspopup="dialog"
@@ -490,7 +525,11 @@ export class FileTransferProgressBanner extends LitElement {
                   </div>
                 </div>
                 <div class="ftp-stack">
-                  ${orderedEntries.map((entry) => this._renderCard(entry))}
+                  ${repeat(
+                    orderedEntries,
+                    (entry) => entry.transferId,
+                    (entry) => this._renderCard(entry),
+                  )}
                 </div>
               </div>
             `

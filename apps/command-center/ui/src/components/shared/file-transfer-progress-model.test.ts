@@ -228,8 +228,22 @@ test('global filter suppresses non-failed child transfers and summarizes pill to
     label: 'Syncing 50%',
     runningCount: 1,
     failedCount: 0,
+    cancelledCount: 0,
     doneCount: 0,
   });
+
+  // Non-failed child transfers never schedule visibility timers in nextGlobalTransferVisibilityChangeMs.
+  const withSmallChild = upsertFileTransfer(
+    entries,
+    progress({
+      transferId: 'child-small',
+      parentTransferId: 'parent',
+      totalBytes: 128,
+      state: 'running',
+    }),
+    1_000,
+  );
+  assert.equal(nextGlobalTransferVisibilityChangeMs(withSmallChild, 1_000), null);
 
   // Adding a second running transfer switches pill to count summary.
   entries = upsertFileTransfer(
@@ -247,6 +261,7 @@ test('global filter suppresses non-failed child transfers and summarizes pill to
     label: '2 syncing',
     runningCount: 2,
     failedCount: 0,
+    cancelledCount: 0,
     doneCount: 0,
   });
 
@@ -282,6 +297,61 @@ test('global filter suppresses non-failed child transfers and summarizes pill to
     label: 'Sync failed',
     runningCount: 0,
     failedCount: 1,
+    cancelledCount: 0,
     doneCount: 0,
   });
+
+  // Cancelled transfers summarize distinctly from failures with a neutral cancelled tone.
+  const singleCancelled = upsertFileTransfer(
+    [],
+    progress({ transferId: 'only-cancel', totalBytes: 64, state: 'cancelled' }),
+    1_000,
+  );
+  assert.deepEqual(
+    summarizeGlobalFileTransfers(filterGlobalFileTransfers(singleCancelled, 1_000)),
+    {
+      tone: 'cancelled',
+      label: 'Sync cancelled',
+      runningCount: 0,
+      failedCount: 0,
+      cancelledCount: 1,
+      doneCount: 0,
+    },
+  );
+  const twoCancelled = upsertFileTransfer(
+    singleCancelled,
+    progress({ transferId: 'second-cancel', totalBytes: 64, state: 'cancelled' }),
+    1_000,
+  );
+  assert.deepEqual(summarizeGlobalFileTransfers(filterGlobalFileTransfers(twoCancelled, 1_000)), {
+    tone: 'cancelled',
+    label: '2 cancelled',
+    runningCount: 0,
+    failedCount: 0,
+    cancelledCount: 2,
+    doneCount: 0,
+  });
+
+  // A cancelled entry alongside an active running transfer does not report a failure.
+  const runningPlusCancelled = upsertFileTransfer(
+    singleCancelled,
+    progress({
+      transferId: 'active-one',
+      totalBytes: GLOBAL_TRANSFER_MIN_BYTES,
+      bytesTransferred: GLOBAL_TRANSFER_MIN_BYTES / 2,
+      state: 'running',
+    }),
+    1_000,
+  );
+  assert.deepEqual(
+    summarizeGlobalFileTransfers(filterGlobalFileTransfers(runningPlusCancelled, 1_000)),
+    {
+      tone: 'running',
+      label: 'Syncing 50%',
+      runningCount: 1,
+      failedCount: 0,
+      cancelledCount: 1,
+      doneCount: 0,
+    },
+  );
 });
