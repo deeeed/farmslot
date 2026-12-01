@@ -1,13 +1,17 @@
 import { css, html, LitElement, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import type { ResourceControlAction, ResourceStatus } from '@farmslot/protocol';
+import type { ResourceControlAction, ResourceStatus, SlotStatus } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
 import { RESOURCE_CONTROL_TIMEOUT_MS } from '../../utils/resource-operation-timeout.js';
 import { navigateHash } from '../../utils/url-state.js';
+import {
+  buildSlotCopilotPrompt,
+  dispatchCopilotPromptRequest,
+} from '../chat/copilot-handoff-prompts.js';
 
 import type { ResourceEntry } from './fleet-canvas.js';
 
@@ -25,6 +29,7 @@ export class ResourceOverview extends LitElement {
   @property() label = '';
   @property({ type: Array }) entries: ResourceEntry[] = [];
   @property({ attribute: false }) onlineMachines: Set<string> = new Set();
+  @property({ attribute: false }) slotsById: Map<string, SlotStatus> = new Map();
   @state() private _busy = new Set<string>(); // slotIds with in-flight control
   @state() private _flash = ''; // brief status message
   @state() private _refreshing = false;
@@ -134,6 +139,17 @@ export class ResourceOverview extends LitElement {
     .control-btn:disabled {
       opacity: 0.3;
       cursor: default;
+    }
+    .copilot-btn {
+      margin-left: 6px;
+      border-color: ${unsafeCSS(colors.accent)}66;
+      background: ${unsafeCSS(colors.accent)}14;
+      color: ${unsafeCSS(colors.accent)};
+    }
+    .copilot-btn:hover {
+      background: ${unsafeCSS(colors.accent)}26;
+      border-color: ${unsafeCSS(colors.accent)};
+      color: ${unsafeCSS(colors.accent)};
     }
     .bulk-btn {
       padding: 2px 10px;
@@ -302,10 +318,34 @@ export class ResourceOverview extends LitElement {
     `;
   }
 
+  private askCopilotAboutResource(entry: ResourceEntry) {
+    if (gateway.workspaceAccess !== 'farm') return;
+    const slot = this.slotsById.get(entry.slotId);
+    const check = `resource ${this.resourceId} (${entry.label}) status=${entry.status}`;
+    const prompt = buildSlotCopilotPrompt(
+      slot
+        ? { ...slot, failingChecks: [check] }
+        : { slot: entry.slotId, machine: entry.machine, failingChecks: [check] },
+    );
+    const runId = slot?.currentRunId ?? undefined;
+    dispatchCopilotPromptRequest(this, {
+      prompt,
+      intent: 'diagnostic-readonly',
+      sourceSurface: 'fleet',
+      ...(runId ? { runId } : {}),
+      contextOverride: {
+        surfaceId: 'fleet',
+        ...(runId ? { selectedRunId: runId } : {}),
+        affordances: ['fleet-slot-diagnosis', 'remediation-proposal'],
+      },
+    });
+  }
+
   private renderRow(e: ResourceEntry, showLabel: boolean) {
     const sc = statusColor[e.status];
     const isRunning = e.status === 'running';
     const isStopped = e.status === 'stopped' || e.status === 'unknown';
+    const isUnhealthy = e.status === 'error' || e.status === 'stale';
     return html`
       <tr>
         <td>
@@ -347,6 +387,17 @@ export class ResourceOverview extends LitElement {
                     </button>`
                   : ''}
               `
+            : ''}
+          ${gateway.workspaceAccess === 'farm' && isUnhealthy
+            ? html`<button
+                type="button"
+                class="control-btn copilot-btn"
+                data-testid="fleet-ask-copilot"
+                data-slot-id=${e.slotId}
+                @click=${() => this.askCopilotAboutResource(e)}
+              >
+                Ask Co-Pilot
+              </button>`
             : ''}
         </td>
       </tr>

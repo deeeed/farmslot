@@ -30,6 +30,10 @@ import { colors } from '../../styles/theme-tokens.js';
 import { formatDiffFileCount } from '../../utils/diff-test-filter.js';
 import { navigateHash } from '../../utils/url-state.js';
 import {
+  buildDecisionCopilotPrompt,
+  dispatchCopilotPromptRequest,
+} from '../chat/copilot-handoff-prompts.js';
+import {
   feedbackSummaryLabel,
   renderFeedbackCandidates,
 } from '../runs/family-observability-retrospective-renderers.js';
@@ -283,6 +287,22 @@ export class DecisionInbox extends LitElement {
       return true;
     }
     return false;
+  }
+
+  private _askCopilot(decision: PendingDecision) {
+    if (gateway.workspaceAccess !== 'farm') return;
+    const runId = decision.runMeta?.runId ?? undefined;
+    dispatchCopilotPromptRequest(this, {
+      prompt: buildDecisionCopilotPrompt(decision),
+      intent: 'diagnostic-readonly',
+      sourceSurface: 'decisions',
+      ...(runId ? { runId } : {}),
+      contextOverride: {
+        surfaceId: 'decisions',
+        ...(runId ? { selectedRunId: runId } : {}),
+        affordances: ['decision-diagnosis', 'action-recommendation'],
+      },
+    });
   }
 
   private _handleDecisionKeydown(event: KeyboardEvent, decision: PendingDecision) {
@@ -807,6 +827,19 @@ export class DecisionInbox extends LitElement {
                           <a class="decision-open-link" href=${workspaceCta.href}
                             >${workspaceCta.label} →</a
                           >
+                        `
+                      : nothing}
+                    ${gateway.workspaceAccess === 'farm'
+                      ? html`
+                          <button
+                            type="button"
+                            class="decision-btn decision-ask-copilot-btn"
+                            data-testid="decision-ask-copilot"
+                            data-decision-id=${d.id}
+                            @click=${() => this._askCopilot(d)}
+                          >
+                            Ask Co-Pilot
+                          </button>
                         `
                       : nothing}
                     ${(isResultDecision(d) ? [] : d.actions).map(

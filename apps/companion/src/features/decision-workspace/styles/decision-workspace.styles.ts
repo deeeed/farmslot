@@ -388,4 +388,15 @@ export const decisionWorkspaceStyles = StyleSheet.create({
     paddingVertical: spacing.md,
   },
   secondaryButtonText: { color: colors.accent, fontSize: fonts.sizeSm, fontWeight: '700' },
+  askCopilotButton: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.accent + '18',
+    borderColor: colors.accent + '66',
+    borderRadius: radii.md,
+    borderWidth: 1,
+    marginBottom: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  askCopilotButtonText: { color: colors.accent, fontSize: fonts.sizeSm, fontWeight: '700' },
 });

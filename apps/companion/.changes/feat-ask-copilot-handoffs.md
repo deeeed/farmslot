@@ -1,0 +1,1 @@
+- feat: add contextual "Ask Co-Pilot" handoff buttons on Run Detail, Decision Workspace, and warning/offline Fleet machine cards navigating to `/(tabs)/copilot` with sanitized, length-capped drafts

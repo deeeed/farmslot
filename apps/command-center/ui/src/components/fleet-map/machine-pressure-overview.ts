@@ -2,11 +2,18 @@ import { css, html, LitElement, svg, unsafeCSS } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 
 import type {
+  MachineHealth,
   ResourcePressureHistoryResult,
   ResourcePressureSnapshotResult,
 } from '@farmslot/protocol';
 
+import { gateway } from '../../gateway-client.js';
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+import {
+  buildMachineCopilotPrompt,
+  dispatchCopilotPromptRequest,
+  isMachineUnhealthy,
+} from '../chat/copilot-handoff-prompts.js';
 
 import {
   mergePressureHistoryForRender,
@@ -27,6 +34,7 @@ export class MachinePressureOverview extends LitElement {
   /** Fast history-only read for first paint; the full snapshot replaces it. */
   @property({ attribute: false }) historyPreview?: ResourcePressureHistoryResult;
   @property({ attribute: false }) visibleMachines?: string[];
+  @property({ attribute: false }) machineHealthMap: Map<string, MachineHealth> = new Map();
 
   static styles = css`
     :host {
@@ -87,6 +95,21 @@ export class MachinePressureOverview extends LitElement {
     }
     .expand:hover {
       color: ${unsafeCSS(colors.accent)};
+      border-color: ${unsafeCSS(colors.accent)};
+    }
+    .ask-copilot {
+      padding: 2px 7px;
+      border: 1px solid ${unsafeCSS(colors.accent)}66;
+      border-radius: 4px;
+      background: ${unsafeCSS(colors.accent)}14;
+      color: ${unsafeCSS(colors.accent)};
+      font-family: ${unsafeCSS(fonts.mono)};
+      font-size: 9px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .ask-copilot:hover {
+      background: ${unsafeCSS(colors.accent)}26;
       border-color: ${unsafeCSS(colors.accent)};
     }
     .severity {
@@ -389,6 +412,19 @@ export class MachinePressureOverview extends LitElement {
                   title=${machine.concerns.map((concern) => concern.reason).join('\n')}
                   >${machine.severity}</span
                 >
+                ${gateway.workspaceAccess === 'farm' &&
+                (machine.severity !== 'ok' ||
+                  isMachineUnhealthy(this.machineHealthMap.get(machine.machine)))
+                  ? html`<button
+                      type="button"
+                      class="ask-copilot"
+                      data-testid="fleet-ask-copilot"
+                      data-machine=${machine.machine}
+                      @click=${() => this.askCopilotAboutMachine(machine)}
+                    >
+                      Ask Co-Pilot
+                    </button>`
+                  : ''}
                 <button
                   class="expand"
                   data-testid=${`pressure-details-${machine.machine}`}
@@ -519,6 +555,27 @@ export class MachinePressureOverview extends LitElement {
         ${points ? svg`<polyline points=${points}></polyline>` : ''}
       </svg>
     </div>`;
+  }
+
+  private askCopilotAboutMachine(machine: ResourcePressureSnapshotResult['machines'][number]) {
+    if (gateway.workspaceAccess !== 'farm') return;
+    const health: MachineHealth = this.machineHealthMap.get(machine.machine) ?? {
+      machine: machine.machine,
+      online: true,
+      headroom:
+        machine.severity === 'critical' ? 'red' : machine.severity === 'warn' ? 'yellow' : 'green',
+      system: machine.system,
+      capacity: machine.capacity,
+    };
+    dispatchCopilotPromptRequest(this, {
+      prompt: buildMachineCopilotPrompt(health),
+      intent: 'diagnostic-readonly',
+      sourceSurface: 'fleet',
+      contextOverride: {
+        surfaceId: 'fleet',
+        affordances: ['fleet-machine-diagnosis', 'remediation-proposal'],
+      },
+    });
   }
 
   private openMachine(machine: string) {

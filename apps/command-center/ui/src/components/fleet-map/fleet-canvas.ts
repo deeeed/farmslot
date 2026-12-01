@@ -1620,6 +1620,7 @@ export class FleetCanvas extends LitElement {
         .snapshot=${this.resourcePressure}
         .historyPreview=${this.resourcePressureHistory}
         .visibleMachines=${this.pressureVisibleMachines}
+        .machineHealthMap=${this.machineHealthMap}
         @machine-pressure-open=${(event: CustomEvent<{ machine: string }>) =>
           this.openMachinePause(event.detail.machine)}
       ></machine-pressure-overview>
@@ -1674,6 +1675,7 @@ export class FleetCanvas extends LitElement {
                   .label=${g.label}
                   .entries=${g.entries}
                   .onlineMachines=${this.onlineMachines}
+                  .slotsById=${new Map(this.slots.map((slot) => [slot.slot, slot]))}
                   @refresh-resources=${() => this.fetchResourceData()}
                 ></resource-overview>
               `,

@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   cancelledRunSlotHold,
+  type MachineHealth,
   type Run,
   type RunListRow,
   type SlotStatus,
@@ -15,10 +16,16 @@ import { FilterEmptyState } from '../../components/FilterEmptyState';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { RunTitle } from '../../components/RunTitle';
 import { withViewState } from '../../components/view-state';
+import { FleetMachineHeader } from '../../features/fleet/FleetMachineHeader';
 import { FleetRecoveryControl } from '../../features/fleet/FleetRecoveryControl';
 import { NodeSourceStatusDisclosure } from '../../features/sources/SourceStatusSection';
 import { CancelledRunSlotRelease } from '../../features/workspace-shared/CancelledRunSlotRelease';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
+import {
+  buildCompanionMachineCopilotDraft,
+  copilotHandoffRoute,
+  isCompanionMachineUnhealthy,
+} from '../../lib/copilot-handoff';
 import { nativeFleetQuery } from '../../lib/gateway-run-sync';
 import { usePersistentFlag } from '../../lib/held-connection';
 import { getResourceCache } from '../../lib/resource-cache';
@@ -130,7 +137,7 @@ function SlotCard({
 }
 
 type FleetListItem =
-  | { type: 'header'; title: string; count: number }
+  | { type: 'header'; title: string; count: number; machineHealth?: MachineHealth }
   | { type: 'sources'; nodeId: string }
   | {
       type: 'slot';
@@ -154,6 +161,7 @@ function runTimestamp(run: Run | RunListRow): number {
 }
 
 function FleetScreen() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const fleet = useFleetStore((s) => s.fleet);
   const observation = useFleetStore((s) => s.observation);
@@ -171,6 +179,11 @@ function FleetScreen() {
     return filterSlots(fleet.slots, filters);
   }, [fleet, filters]);
 
+  const machineHealthByName = useMemo(
+    () => new Map((fleet?.machines ?? []).map((machine) => [machine.machine, machine] as const)),
+    [fleet?.machines],
+  );
+
   const sections = useMemo(() => {
     const grouped = new Map<string, SlotStatus[]>();
     for (const slot of filteredSlots) {
@@ -178,15 +191,31 @@ function FleetScreen() {
       if (!grouped.has(machine)) grouped.set(machine, []);
       grouped.get(machine)!.push(slot);
     }
-    return Array.from(grouped.entries()).map(([title, data]) => ({ title, data }));
-  }, [filteredSlots]);
+    if (!hasFilters) {
+      for (const machine of fleet?.machines ?? []) {
+        if (!grouped.has(machine.machine) && isCompanionMachineUnhealthy(machine)) {
+          grouped.set(machine.machine, []);
+        }
+      }
+    }
+    return Array.from(grouped.entries()).map(([title, data]) => ({
+      title,
+      data,
+      machineHealth: machineHealthByName.get(title),
+    }));
+  }, [filteredSlots, fleet?.machines, hasFilters, machineHealthByName]);
 
   const runBySlot = useMemo(() => latestRunBySlot(runs), [runs]);
   const runById = useMemo(() => new Map(runs.map((run) => [run.id, run] as const)), [runs]);
 
   const listItems = useMemo((): FleetListItem[] => {
     return sections.flatMap((section) => [
-      { type: 'header' as const, title: section.title, count: section.data.length },
+      {
+        type: 'header' as const,
+        title: section.title,
+        count: section.data.length,
+        machineHealth: section.machineHealth,
+      },
       { type: 'sources' as const, nodeId: section.title },
       ...section.data.map((slot) => ({
         type: 'slot' as const,
@@ -198,6 +227,13 @@ function FleetScreen() {
       })),
     ]);
   }, [runById, runBySlot, sections]);
+
+  const openMachineCopilot = useCallback(
+    (machine: MachineHealth) => {
+      router.push(copilotHandoffRoute(buildCompanionMachineCopilotDraft(machine)));
+    },
+    [router],
+  );
 
   const stickyHeaderIndices = useMemo(
     () =>
@@ -217,20 +253,25 @@ function FleetScreen() {
     return `${working} working | ${ready} ready | ${filteredSlots.length} total${suffix}`;
   }, [fleet, filteredSlots, hasFilters, status]);
 
-  const renderItem = useCallback(({ item }: { item: FleetListItem }) => {
-    if (item.type === 'header') {
+  const renderItem = useCallback(
+    ({ item }: { item: FleetListItem }) => {
+      if (item.type === 'header') {
+        return (
+          <FleetMachineHeader
+            title={item.title}
+            count={item.count}
+            machineHealth={item.machineHealth}
+            onAskCopilot={openMachineCopilot}
+          />
+        );
+      }
+      if (item.type === 'sources') return <NodeSourceStatusDisclosure nodeId={item.nodeId} />;
       return (
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>{item.title}</Text>
-          <Text style={styles.sectionCount}>{item.count}</Text>
-        </View>
+        <SlotCard slot={item.slot} contextRun={item.contextRun} contextRunId={item.contextRunId} />
       );
-    }
-    if (item.type === 'sources') return <NodeSourceStatusDisclosure nodeId={item.nodeId} />;
-    return (
-      <SlotCard slot={item.slot} contextRun={item.contextRun} contextRunId={item.contextRunId} />
-    );
-  }, []);
+    },
+    [openMachineCopilot],
+  );
 
   return (
     <View testID="companion-screen-fleet" collapsable={false} style={baseStyles.container}>
@@ -312,25 +353,6 @@ const styles = StyleSheet.create({
   listContent: {
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.xxl,
-  },
-  sectionHeader: {
-    backgroundColor: colors.bgBase,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.sm,
-  },
-  sectionTitle: {
-    color: colors.textSecondary,
-    fontSize: fonts.sizeSm,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  sectionCount: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
   },
   slotCard: {
     backgroundColor: colors.bgCard,

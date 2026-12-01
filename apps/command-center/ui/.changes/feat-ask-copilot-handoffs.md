@@ -1,0 +1,1 @@
+- feat: add contextual "Ask Co-Pilot" handoff buttons on `#decisions` cards and unhealthy `#fleet` machine, slot, and resource cards using structured sanitized prompts over `copilot-prompt-request`

@@ -40,6 +40,7 @@ import {
   resolveRecipeRunSelection,
 } from '../../lib/artifact-url';
 import { currentFarmConnection } from '../../lib/connection-authority';
+import { buildCompanionRunCopilotDraft, copilotHandoffRoute } from '../../lib/copilot-handoff';
 import { diffArtifactCandidate } from '../../lib/diff';
 import { gateReviewHref, openHumanGateDecision } from '../../lib/gate-review';
 import { prRepoFromWorkspaceSource } from '../../lib/pr-links';
@@ -594,6 +595,7 @@ export default function RunDetailScreen() {
           ticketsDisabled={runObservation.status !== 'ready' || connectionStatus !== 'connected'}
           onSaveTickets={saveLinkedTickets}
           onOpenTerminal={openTerminal}
+          onAskCopilot={() => router.push(copilotHandoffRoute(buildCompanionRunCopilotDraft(run)))}
         >
           {cancelledSlot ? (
             <CancelledRunSlotRelease
