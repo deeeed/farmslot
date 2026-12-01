@@ -95,6 +95,8 @@ export interface CopilotDangerousConfirmation {
 
 export type CopilotUnavailablePolicy = 'skip' | 'fallback';
 
+export type CopilotPresetId = 'local-sparks-deepseek';
+
 export interface CopilotFallbackTarget {
   runner: string;
   model: string;
@@ -117,6 +119,8 @@ export interface CopilotRuntimeSession {
   effort?: string;
   autostart: boolean;
   safetyTier: SafetyTier;
+  /** Persisted safety tier used for unattended gateway autostart, isolated from manual one-off starts. */
+  autostartSafetyTier?: SafetyTier;
   /** Behavior when the configured provider/model is unreachable on startup (e.g. Sparks switched to Studio). */
   unavailablePolicy?: CopilotUnavailablePolicy;
   /** Ordered fallback targets tried when `unavailablePolicy === 'fallback'`. */
@@ -144,6 +148,7 @@ export interface CopilotStatusResult {
 }
 
 export interface CopilotConfigureParams {
+  preset?: CopilotPresetId;
   runner?: string;
   model?: string;
   effort?: string;

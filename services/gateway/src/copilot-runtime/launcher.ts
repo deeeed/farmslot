@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import {
   COPILOT_TMUX_SESSION,
   type CopilotFallbackTarget,
+  type CopilotPresetId,
   type CopilotUnavailablePolicy,
   type SafetyTier,
 } from '@farmslot/protocol';
@@ -25,15 +26,27 @@ const execFileAsync = promisify(execFile);
 export { COPILOT_TMUX_SESSION };
 
 /** First-class Co-Pilot presets operators can select in UI or onboarding. */
-export const COPILOT_PRESETS = {
+export const COPILOT_PRESETS: Record<
+  CopilotPresetId,
+  { runner: string; model: string; effort: string }
+> = {
   'local-sparks-deepseek': {
     runner: 'pi',
     model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
     effort: 'medium',
   },
-} as const;
+};
 
-export type CopilotPresetId = keyof typeof COPILOT_PRESETS;
+export function resolveCopilotPreset(preset: CopilotPresetId): {
+  runner: string;
+  model: string;
+  effort: string;
+} {
+  if (!Object.hasOwn(COPILOT_PRESETS, preset)) {
+    throw new Error(`Unsupported Co-Pilot preset '${String(preset)}'`);
+  }
+  return resolveCopilotRunner(COPILOT_PRESETS[preset]);
+}
 
 export interface CopilotProviderProbeResult {
   reachable: boolean;
@@ -140,14 +153,18 @@ export async function probeCopilotProvider(
     const payload = (await response.json().catch(() => null)) as {
       data?: Array<{ id?: string }>;
     } | null;
-    if (Array.isArray(payload?.data) && payload.data.length > 0) {
-      const loaded = payload.data.map((item) => item.id).filter(Boolean) as string[];
-      if (!loaded.includes(modelId)) {
-        return {
-          reachable: false,
-          reason: `Model '${modelId}' is not loaded on ${provider} (loaded: ${loaded.join(', ')})`,
-        };
-      }
+    if (!payload || !Array.isArray(payload.data)) {
+      return {
+        reachable: false,
+        reason: `${provider} /models returned an invalid or empty catalog`,
+      };
+    }
+    const loaded = payload.data.map((item) => item.id).filter(Boolean) as string[];
+    if (!loaded.includes(modelId)) {
+      return {
+        reachable: false,
+        reason: `Model '${modelId}' is not loaded on ${provider} (loaded: ${loaded.join(', ') || 'none'})`,
+      };
     }
     return { reachable: true };
   } catch (error) {

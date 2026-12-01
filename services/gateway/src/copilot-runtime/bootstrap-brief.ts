@@ -25,7 +25,7 @@ import { redactCopilotValue } from './session-store.js';
 
 export interface CopilotProjectTopology {
   name: string;
-  repoUrl: string;
+  repoIdentity?: string;
   defaultBranch: string;
   ciRepo?: string;
   packRoot?: string;
@@ -33,9 +33,32 @@ export interface CopilotProjectTopology {
   worktreeBase?: string;
   runtimeDir: string;
   artifactDir: string;
-  slots: Array<{ slot: string; machine: string; branch: string; health: SlotHealth | string }>;
+  slots: Array<{
+    slot: string;
+    machine: string;
+    repo?: string;
+    branch: string;
+    health: SlotHealth | string;
+  }>;
   healthChecks: string[];
   defaults: Record<string, { runner: string; model: string; effort?: string }>;
+}
+
+/** Strip embedded HTTP(S) credentials before writing any remote identity into the bootstrap brief. */
+export function sanitizeRepoIdentity(repoUrl: string | undefined): string | undefined {
+  const trimmed = repoUrl?.trim();
+  if (!trimmed) return undefined;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      parsed.username = '';
+      parsed.password = '';
+      return parsed.toString();
+    } catch {
+      return undefined;
+    }
+  }
+  return trimmed;
 }
 
 export interface CopilotMonitoringPaths {
@@ -194,17 +217,19 @@ export async function buildLiveCopilotBootstrapBrief(input: {
   );
   const projectsTopology: CopilotProjectTopology[] = projects.map((project) => {
     const packRoot = observedProjectPackRoot(project.name);
+    const repoIdentity = sanitizeRepoIdentity(project.repoUrl);
     const slots = (fleet?.slots ?? [])
       .filter((slot) => slot.project === project.name)
       .map((slot) => ({
         slot: slot.slot,
         machine: slot.machine,
+        ...(slot.repo ? { repo: slot.repo } : {}),
         branch: slot.branch,
         health: slot.health,
       }));
     return {
       name: project.name,
-      repoUrl: project.repoUrl,
+      ...(repoIdentity ? { repoIdentity } : {}),
       defaultBranch: project.defaultBranch,
       ...(project.ci?.repo ? { ciRepo: project.ci.repo } : {}),
       ...(packRoot ? { packRoot, configPath: path.join(packRoot, 'project.json') } : {}),

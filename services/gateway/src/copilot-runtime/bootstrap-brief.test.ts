@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { OperatorSnapshotResult, Run } from '@farmslot/protocol';
 
-import { buildCopilotBootstrapBrief } from './bootstrap-brief.js';
+import { buildCopilotBootstrapBrief, sanitizeRepoIdentity } from './bootstrap-brief.js';
 import { testCheckout, testWorkload } from './test-helpers.js';
 
 test('bootstrap brief includes every required projection and excludes secrets', () => {
@@ -138,14 +138,24 @@ test('bootstrap brief includes farm project topology and monitoring log paths wh
     projectsTopology: [
       {
         name: 'farmslot-farm',
-        repoUrl: 'git@github.com:deeeed/farmslot.git',
+        repoIdentity: sanitizeRepoIdentity(
+          'https://operator:supersecret@github.com/deeeed/farmslot.git',
+        ),
         defaultBranch: 'main',
         ciRepo: 'deeeed/farmslot',
         packRoot: '/home/operator/.farmslot/config/projects/farmslot-farm',
         configPath: '/home/operator/.farmslot/config/projects/farmslot-farm/project.json',
         runtimeDir: '.sandbox/farmslot-farm/agent',
         artifactDir: '.sandbox/farmslot-farm/worker-task',
-        slots: [{ slot: 'macpro-ff-1', machine: 'macpro', branch: 'main', health: 'ready' }],
+        slots: [
+          {
+            slot: 'macpro-ff-1',
+            machine: 'macpro',
+            repo: '/Volumes/FD/farm/farmslot-1',
+            branch: 'main',
+            health: 'ready',
+          },
+        ],
         healthChecks: ['gateway'],
         defaults: {},
       },
@@ -154,5 +164,8 @@ test('bootstrap brief includes farm project topology and monitoring log paths wh
   assert.match(brief, /## Monitoring and log paths/);
   assert.match(brief, /## Farm and project monitoring map/);
   assert.match(brief, /farmslot-farm\/project\.json/);
+  assert.match(brief, /\/Volumes\/FD\/farm\/farmslot-1/);
+  assert.match(brief, /https:\/\/github\.com\/deeeed\/farmslot\.git/);
+  assert.doesNotMatch(brief, /supersecret/);
   assert.match(brief, /\/home\/operator\/\.farmslot\/state\/logs/);
 });

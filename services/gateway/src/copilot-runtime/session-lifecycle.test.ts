@@ -470,7 +470,7 @@ test('an action still fails when every checkout snapshot is superseded', async (
   await rm(home, { recursive: true, force: true });
 });
 
-test('opting into autostart defaults safetyTier to dangerous, supports sandboxed override, and auto-starts on restart', async (t) => {
+test('autostart preserves explicit safetyTier separately from manual starts and supports Sparks preset', async (t) => {
   const home = await mkdtemp(path.join(tmpdir(), 'copilot-autostart-tier-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const native = new FakeCopilotNative();
@@ -480,14 +480,22 @@ test('opting into autostart defaults safetyTier to dangerous, supports sandboxed
     native,
     probeProvider: async () => ({ reachable: true }),
   }).controller;
+
+  // Bare autostart stays sandboxed until safetyTier is explicitly opted into dangerous.
+  const bare = await first.configure({ autostart: true });
+  assert.equal(bare.session.autostart, true);
+  assert.equal(bare.session.autostartSafetyTier, 'sandboxed');
+
+  // Explicit dangerous opt-in with Sparks preset persists cleanly across restart.
   const configured = await first.configure({
-    runner: 'pi',
-    model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
-    effort: 'medium',
+    preset: 'local-sparks-deepseek',
     autostart: true,
+    safetyTier: 'dangerous',
   });
   assert.equal(configured.session.autostart, true);
-  assert.equal(configured.session.safetyTier, 'dangerous');
+  assert.equal(configured.session.autostartSafetyTier, 'dangerous');
+  assert.equal(configured.session.runner, 'pi');
+  assert.equal(configured.session.model, 'localsparks/DeepSeek-V4.1-Flash-1017-s1234');
   await first.dispose();
 
   const restarted = testController({
@@ -508,8 +516,38 @@ test('opting into autostart defaults safetyTier to dangerous, supports sandboxed
   assert.equal(native.launches, 1);
   await restarted.stop({ reason: 'test-done' });
 
+  // Downgrading autostartSafetyTier to sandboxed prevents subsequent unattended dangerous starts.
   const downgraded = await restarted.configure({ safetyTier: 'sandboxed' });
-  assert.equal(downgraded.session.safetyTier, 'sandboxed');
+  assert.equal(downgraded.session.autostartSafetyTier, 'sandboxed');
+});
+
+test('stop fences an in-flight provider probe so no native session launches afterward', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-probe-stop-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const native = new FakeCopilotNative();
+  let releaseProbe!: () => void;
+  let probeStarted!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    probeStarted = resolve;
+  });
+  const { controller } = testController({
+    home,
+    checkout: process.cwd(),
+    native,
+    probeProvider: async () => {
+      probeStarted();
+      await new Promise<void>((resolve) => {
+        releaseProbe = resolve;
+      });
+      return { reachable: true };
+    },
+  });
+  const startPromise = controller.start({ runner: 'cursor', model: 'test-model' });
+  await entered;
+  await controller.stop({ reason: 'cancelled-during-probe' });
+  releaseProbe();
+  await assert.rejects(startPromise, /Co-Pilot start was stopped/);
+  assert.equal(native.launches, 0);
 });
 
 test('autostart with unavailablePolicy=skip stays cleanly stopped when Sparks is offline', async (t) => {
