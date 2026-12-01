@@ -87,6 +87,28 @@
         <p id="shortcut-status" role="status"></p>
         <button type="submit">Save shortcut</button>
       </form>
+      <section id="about-section">
+        <h2>About &amp; Updates</h2>
+        <dl class="meta-list">
+          <div>
+            <dt>App build</dt>
+            <dd id="build-summary">—</dd>
+          </div>
+          <div>
+            <dt>Built</dt>
+            <dd id="build-time">—</dd>
+          </div>
+          <div>
+            <dt>Active UI</dt>
+            <dd id="ui-sync-summary">Bundled</dd>
+          </div>
+        </dl>
+        <p id="update-status" class="hint" role="status"></p>
+        <button id="check-ui-update" type="button">Check for UI update</button>
+        <button id="apply-ui-update" type="button" hidden>UI update ready — Reload</button>
+        <button id="check-app-update" type="button">Check for app update</button>
+        <button id="open-release-url" type="button" hidden>Open release page</button>
+      </section>
     </main>
     <script type="module" src="/settings.js"></script>
   </body>

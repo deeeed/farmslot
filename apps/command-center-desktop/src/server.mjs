@@ -1,4 +1,4 @@
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 
@@ -18,6 +18,24 @@ const types = {
   '.wasm': 'application/wasm',
 };
 
+async function validateUiRoot(directory) {
+  const resolvedRoot = await realpath(directory);
+  const indexCandidate = resolve(resolvedRoot, 'index.html');
+  const linkStat = await lstat(indexCandidate);
+  if (linkStat.isSymbolicLink()) {
+    throw new Error('UI root index.html must not be a symlink.');
+  }
+  const realIndex = await realpath(indexCandidate);
+  if (!realIndex.startsWith(`${resolvedRoot}${sep}`)) {
+    throw new Error('UI root index.html escapes UI directory.');
+  }
+  const fileStat = await stat(realIndex);
+  if (!fileStat.isFile()) {
+    throw new Error('UI root index.html must be a regular file.');
+  }
+  return resolvedRoot;
+}
+
 export async function startUiServer(uiDirectory, settingsDirectory, userDataDirectory) {
   const portFile = userDataDirectory ? join(userDataDirectory, 'ui-port.json') : null;
   let port = 0;
@@ -34,9 +52,47 @@ export async function startUiServer(uiDirectory, settingsDirectory, userDataDire
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  const uiRoot = await realpath(uiDirectory);
+  const bakedUiRoot = await realpath(uiDirectory);
+  let activeUiRoot = bakedUiRoot;
+  let uiRootEpoch = 0;
   const settingsRoot = await realpath(settingsDirectory);
   let origin;
+
+  async function resolveCurrentUiRoot() {
+    if (activeUiRoot === bakedUiRoot) return bakedUiRoot;
+    const candidate = activeUiRoot;
+    try {
+      await validateUiRoot(candidate);
+      return activeUiRoot;
+    } catch {
+      // Fall back automatically to the baked UI if the cached directory disappears or corrupts.
+      // Never bump uiRootEpoch here so concurrent setUiRoot() transitions are unaffected.
+      if (activeUiRoot === candidate) {
+        activeUiRoot = bakedUiRoot;
+      }
+      return activeUiRoot;
+    }
+  }
+
+  async function setUiRoot(nextDirectory, options = {}) {
+    const { isCurrent = null } = options;
+    if (typeof isCurrent === 'function' && !isCurrent()) {
+      return false;
+    }
+    const requestEpoch = ++uiRootEpoch;
+    if (nextDirectory == null) {
+      activeUiRoot = bakedUiRoot;
+      return true;
+    }
+    const resolved = await validateUiRoot(nextDirectory);
+    if (requestEpoch !== uiRootEpoch || (typeof isCurrent === 'function' && !isCurrent())) {
+      // Superseded by a newer setUiRoot/reset call while validating; never revert activeUiRoot.
+      return false;
+    }
+    activeUiRoot = resolved;
+    return true;
+  }
+
   const server = createServer(async (request, response) => {
     response.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -67,8 +123,15 @@ export async function startUiServer(uiDirectory, settingsDirectory, userDataDire
         root = settingsRoot;
         relative = rawPath.slice(1);
       } else if (rawPath.startsWith('/cc/')) {
-        root = uiRoot;
+        root = await resolveCurrentUiRoot();
         relative = rawPath.slice(4) || 'index.html';
+      } else if (rawPath.startsWith('/assets/') && rawPath.length > '/assets/'.length) {
+        // Synced gateway bundles may be built with base '/' (referencing /assets/*).
+        // Serving /assets/* strictly from activeUiRoot/assets preserves the /cc/ document origin.
+        const uiRoot = await resolveCurrentUiRoot();
+        root = await realpath(resolve(uiRoot, 'assets'));
+        if (!root.startsWith(`${uiRoot}${sep}`)) return finish(403, 'Forbidden path');
+        relative = rawPath.slice('/assets/'.length);
       } else {
         return finish(404, 'Not found');
       }
@@ -111,6 +174,9 @@ export async function startUiServer(uiDirectory, settingsDirectory, userDataDire
   }
   return {
     origin,
+    bakedUiRoot,
+    getUiRoot: () => activeUiRoot,
+    setUiRoot,
     close: () =>
       new Promise((resolveClose, reject) => {
         server.close((error) => (error ? reject(error) : resolveClose()));

@@ -51,6 +51,8 @@ export default [
       'apps/command-center/ui/dist/**',
       'apps/command-center-desktop/ui-dist/**',
       'apps/command-center-desktop/release/**',
+      'apps/command-center-desktop/release-dev/**',
+      'apps/command-center-desktop/staged-deps/**',
       'apps/docs/build/**',
       'apps/docs/.docusaurus/**',
       'apps/companion/.expo/**',

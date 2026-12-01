@@ -76,3 +76,27 @@ a {
 .checkbox input {
   width: auto;
 }
+
+.meta-list {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid #2b3140;
+  border-radius: 6px;
+  background: #161b24;
+  font-size: 13px;
+}
+.meta-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+.meta-list dt {
+  color: #a6adbc;
+}
+.meta-list dd {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: right;
+  word-break: break-all;
+}
