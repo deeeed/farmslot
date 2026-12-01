@@ -292,5 +292,17 @@
     "literal": "com.farmslot.gateway",
     "reason": "macOS launchd reverse-DNS service label for the prod gateway instance, not a filesystem path.",
     "count": 1
+  },
+  {
+    "file": "packages/cli/src/onboarding/init.ts",
+    "literal": "com.farmslot.gateway serving on port ",
+    "reason": "Human-readable onboarding status text naming the macOS launchd service label, not a filesystem path.",
+    "count": 1
+  },
+  {
+    "file": "packages/cli/src/onboarding/workspace.ts",
+    "literal": "./pool-config.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
   }
 ]
