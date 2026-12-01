@@ -1,4 +1,4 @@
-import type { PairingAuthority, Role } from '@farmslot/protocol';
+import type { PairingAuthority, PairingCandidate, Role } from '@farmslot/protocol';
 
 export type PairingAuthorityKind = PairingAuthority['kind'] | '';
 export type PairingAuthorityRole = Role | '';
@@ -21,4 +21,48 @@ export function pairingAuthorityFromSelection(
     return { kind, displayName, roles: [{ role, scope: { kind: 'global' } }] };
   }
   throw new Error('Choose an explicit Companion pairing authority');
+}
+
+export function pairingTargetNeedsRemoteListen(target: {
+  gatewayUrl: string;
+  kind?: PairingCandidate['kind'];
+}): boolean {
+  try {
+    const url = new URL(target.gatewayUrl);
+    if (url.protocol === 'wss:') return false;
+    if (target.kind === 'lan' || target.kind === 'tailnet') return true;
+    const host = url.hostname.toLowerCase();
+    if (host === 'localhost' || host === '::1' || host === '[::1]' || host.startsWith('127.')) {
+      return false;
+    }
+    return url.protocol === 'ws:';
+  } catch {
+    return target.kind === 'lan' || target.kind === 'tailnet';
+  }
+}
+
+export function pairingCandidatePort(url: string): number | undefined {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'wss:') {
+      const host = parsed.hostname.toLowerCase();
+      const isLoopback =
+        host === 'localhost' || host === '::1' || host === '[::1]' || host.startsWith('127.');
+      // Remote wss:// URLs (e.g. Tailscale Serve on :7843 or :443) carry the external
+      // proxy port, not the gateway's local listen port; let the gateway use its own port.
+      if (!isLoopback) return undefined;
+    }
+    const port = Number(parsed.port);
+    return Number.isFinite(port) && port > 0 ? port : undefined;
+  } catch {
+    // Editable/manual URLs may be incomplete while typing; no port hint is fine.
+    return undefined;
+  }
+}
+
+export function pairingCandidateRank(
+  candidate: Pick<PairingCandidate, 'gatewayUrl' | 'kind'>,
+): number {
+  if (candidate.gatewayUrl.startsWith('wss://')) return 0;
+  return candidate.kind === 'lan' ? 1 : 2;
 }

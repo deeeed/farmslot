@@ -92,8 +92,14 @@ export function registerPairCommand(program: Command): void {
       for (const profile of profiles) {
         output.write(`  ${green('•')} ${profile.profileName}  ${cyan(profile.url)}\n`);
       }
+      const commandCenterUrl = profiles
+        .map((profile) => commandCenterUrlFromGatewayUrl(profile.url))
+        .find((url): url is string => url !== null);
+      if (commandCenterUrl) {
+        output.write(`\n  ${bold('Command Center')}  ${cyan(commandCenterUrl)}\n`);
+      }
       const hasTailscale = profiles.some(
-        (profile) => profile.profileName?.includes('(Tailscale)') ?? false,
+        (profile) => profile.profileName?.includes('(Tailscale') ?? false,
       );
       if (hasTailscale) {
         output.write(
@@ -106,6 +112,20 @@ export function registerPairCommand(program: Command): void {
       }
       output.write(`${dim(`  codes expire ${profiles[0]?.expiresAt ?? 'unknown'}`)}\n`);
     });
+}
+
+export function commandCenterUrlFromGatewayUrl(gatewayUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(gatewayUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'wss:' || !parsed.hostname) return null;
+  const portSuffix = parsed.port && parsed.port !== '443' ? `:${parsed.port}` : '';
+  const trimmedPath = parsed.pathname.replace(/\/+$/u, '');
+  const basePath = trimmedPath.endsWith('/ws') ? trimmedPath.slice(0, -'/ws'.length) : trimmedPath;
+  return `https://${parsed.hostname}${portSuffix}${basePath}/`;
 }
 
 export function pairingAuthority(opts: PairOptions): PairingAuthority {

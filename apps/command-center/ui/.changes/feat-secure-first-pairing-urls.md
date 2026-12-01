@@ -1,0 +1,1 @@
+- Preserve secure-first `wss://` candidate ranking and avoid false loopback-listen blocks for `wss://` pairing targets in Command Center.

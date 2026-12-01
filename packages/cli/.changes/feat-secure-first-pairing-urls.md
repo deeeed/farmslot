@@ -1,0 +1,1 @@
+- Display secure `wss://` pairing candidates first and print the derived `https://` Command Center URL in `farmslot pair` when a `wss://` candidate is present.

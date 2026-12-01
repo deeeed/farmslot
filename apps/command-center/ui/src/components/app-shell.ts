@@ -158,6 +158,9 @@ import {
   pairingAuthorityFromSelection,
   type PairingAuthorityKind,
   type PairingAuthorityRole,
+  pairingCandidatePort,
+  pairingCandidateRank,
+  pairingTargetNeedsRemoteListen,
 } from './app-shell-pairing-model.js';
 import { nextSignInSecret, showSignInUsername, visibleSignInError } from './app-shell-sign-in.js';
 import { renderAppShellAuthStyles, renderAppShellStyles } from './app-shell-styles.js';
@@ -2679,38 +2682,6 @@ function pairingListenWarning(listen: GatewayListenInfo | undefined): string {
     `Gateway is listening on ${listen.host}:${listen.port} only. ` +
     'Phones on your LAN cannot reach the LAN/Tailscale URLs in this QR until you restart with GATEWAY_HOST=0.0.0.0 (yarn farmdev does this for an activated credential store) or run farmslot up.'
   );
-}
-
-function pairingTargetNeedsRemoteListen(target: {
-  gatewayUrl: string;
-  kind?: PairingCandidate['kind'];
-}): boolean {
-  if (target.kind === 'lan' || target.kind === 'tailnet') return true;
-  try {
-    const url = new URL(target.gatewayUrl);
-    if (url.protocol === 'wss:') return false;
-    const host = url.hostname.toLowerCase();
-    if (host === 'localhost' || host === '::1' || host === '[::1]' || host.startsWith('127.')) {
-      return false;
-    }
-    return url.protocol === 'ws:';
-  } catch {
-    return false;
-  }
-}
-
-function pairingCandidatePort(url: string): number | undefined {
-  try {
-    const port = Number(new URL(url).port);
-    return Number.isFinite(port) && port > 0 ? port : undefined;
-  } catch {
-    // Editable/manual URLs may be incomplete while typing; no port hint is fine.
-    return undefined;
-  }
-}
-
-function pairingCandidateRank(candidate: Pick<PairingCandidate, 'kind'>): number {
-  return candidate.kind === 'lan' ? 0 : 1;
 }
 
 function resolveDefaultPairingGatewayUrl(): string {
