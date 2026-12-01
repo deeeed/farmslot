@@ -1444,6 +1444,8 @@ export class RunDetail extends RunDetailState {
     evidence,
     index,
     evidenceModel,
+    initialTraceIndex,
+    initialTracePhase,
   }: AcceptanceEvidenceOpen): EvidenceLightboxSelection | null {
     if (!this.run) return null;
     const resolveArtifactUrl = this._captureEvidenceResolver();
@@ -1456,6 +1458,7 @@ export class RunDetail extends RunDetailState {
       runArtifacts: this._linkableRunArtifacts(this.run),
       artifactUrl: (artifact) => resolveArtifactUrl(artifact.path),
       evidenceModel,
+      ...(initialTraceIndex !== undefined ? { initialTraceIndex, initialTracePhase } : {}),
     });
   }
 

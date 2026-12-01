@@ -12,6 +12,7 @@ import {
 import { acceptancePanelPresentation } from '@farmslot/review-dispatch';
 
 import { litBindings, litText } from '../../testing/lit-text.js';
+import { acceptanceEvidenceSelection } from '../runs/run-detail-model.js';
 
 import {
   type AcceptanceEvidenceOpen,
@@ -533,23 +534,42 @@ test('proven AC rows surface direct video clip playback and inline screenshot th
   );
   assert.match(checkRow, /data-artifact-path=artifacts\/recipe-runs\/run-1\/stills\/1\.png/);
 
-  // Clicking the row's Watch proof button selects the claim's clip and opens the video.
+  // Clicking the row's Watch proof button selects the claim's clip, forwards its trace seek target, and opens the video.
   const handlers = litBindings(panel, '@click=') as Array<() => void>;
   handlers[0]();
   assert.equal(opened.length, 1);
   assert.equal(opened[0].criterion.id, 'case-1');
   assert.equal(opened[0].evidence[opened[0].index], 'artifacts/recipe-runs/run-1/video.mp4');
+  assert.equal(opened[0].initialTraceIndex, 1);
+  assert.equal(opened[0].initialTracePhase, 'start');
   assert.equal(model.selection?.claimId, 'case-1');
   assert.equal(model.selection?.clips[0]?.videoPath, 'video.mp4');
 
-  // Clicking the inline screenshot thumbnail opens that exact screenshot.
+  // acceptanceEvidenceSelection threads initialTraceIndex onto the opened lightbox item.
+  const selection = acceptanceEvidenceSelection({
+    runId: 'run-1',
+    familyId: 'fam-1',
+    criterion: opened[0].criterion,
+    evidence: opened[0].evidence,
+    index: opened[0].index,
+    initialTraceIndex: opened[0].initialTraceIndex,
+    initialTracePhase: opened[0].initialTracePhase,
+    evidenceModel: model,
+    runArtifacts: [],
+    artifactUrl: (artifact) => `/api/run-artifact?path=${artifact.path}`,
+  });
+  assert.equal(selection.items[selection.index]?.initialTraceIndex, 1);
+  assert.equal(selection.items[selection.index]?.initialTracePhase, 'start');
+
+  // Clicking the inline screenshot thumbnail opens that exact screenshot without a video trace seek.
   handlers[1]();
   assert.equal(opened.length, 2);
   assert.equal(opened[1].criterion.id, 'case-1');
   assert.equal(opened[1].evidence[opened[1].index], 'artifacts/recipe-runs/run-1/stills/1.png');
+  assert.equal(opened[1].initialTraceIndex, undefined);
 });
 
-test('a claim with only recipe proof occurrences opens its first proof step directly from the row', () => {
+test('state-only assertions render inline proof-step details instead of a dead-end openOccurrence button, while openable occurrences invoke openOccurrence', () => {
   const recipe = {
     $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
     description: 'State-only assertion proof.',
@@ -681,19 +701,51 @@ test('a claim with only recipe proof occurrences opens its first proof step dire
     artifactDigests: {},
     timelines: {},
   };
-  const model = createEvidenceReviewModel({ context: 'run-detail', package: stateOnly });
-  assert.deepEqual(model.errors, []);
-  assert.equal(model.claimFocusPath('AC-1'), undefined);
-  assert.ok(model.claims[0]!.occurrences.length > 0);
+  const pureStateModel = createEvidenceReviewModel({ context: 'run-detail', package: stateOnly });
+  assert.deepEqual(pureStateModel.errors, []);
+  assert.equal(pureStateModel.claimFocusPath('AC-1'), undefined);
+  assert.ok(pureStateModel.claims[0]!.occurrences.length > 0);
 
-  // Without openOccurrence, the row hides the focus button instead of offering a dead action.
-  const withoutOpen = litText(renderAcceptancePanel(ledger([]), { evidenceModel: model }));
+  // Pure state assertion has no artifact/cue: never offers a dead-end openOccurrence button,
+  // and instead exposes proof-step-details directly on the AC row before More.
+  const openedTraces: number[] = [];
+  const pureStateText = litText(
+    renderAcceptancePanel(ledger([]), {
+      evidenceModel: pureStateModel,
+      openOccurrence: (traceIndex) => openedTraces.push(traceIndex),
+    }),
+  );
+  assert.doesNotMatch(pureStateText, /criterion-evidence-AC-1/);
+  const checkIndex = pureStateText.indexOf('data-testid="acceptance-proof-check"');
+  const moreIndex = pureStateText.indexOf('<details class="ac-more-actions">');
+  assert.ok(checkIndex > -1 && checkIndex < moreIndex, 'inline proof check sits before More');
+  assert.match(pureStateText, /Verify count equals 1\./);
+  assert.match(pureStateText, /label=View proof step/);
+
+  // When the occurrence owns a retained step artifact, openOccurrence IS offered and invoked.
+  const withStepArtifact: RecordedEvidencePackageInput = structuredClone(stateOnly);
+  const manifestObj = withStepArtifact.manifest as { artifacts: Array<Record<string, unknown>> };
+  manifestObj.artifacts.push({
+    path: 'checks/count.json',
+    type: 'json',
+    metadata: { recordedEvidence: { traceIndex: 1 } },
+  });
+  withStepArtifact.artifactPaths = [...(withStepArtifact.artifactPaths ?? []), 'checks/count.json'];
+  const artifactOccurrenceModel = createEvidenceReviewModel({
+    context: 'run-detail',
+    package: withStepArtifact,
+  });
+  assert.deepEqual(artifactOccurrenceModel.errors, []);
+  assert.equal(artifactOccurrenceModel.claimFocusPath('AC-1'), undefined);
+  assert.equal(artifactOccurrenceModel.claims[0]!.occurrences[0]!.artifacts.length, 1);
+
+  const withoutOpen = litText(
+    renderAcceptancePanel(ledger([]), { evidenceModel: artifactOccurrenceModel }),
+  );
   assert.doesNotMatch(withoutOpen, /criterion-evidence-AC-1/);
 
-  // With openOccurrence, the row offers a direct proof-step action.
-  const openedTraces: number[] = [];
   const withOpen = renderAcceptancePanel(ledger([]), {
-    evidenceModel: model,
+    evidenceModel: artifactOccurrenceModel,
     openOccurrence: (traceIndex) => openedTraces.push(traceIndex),
   });
   const text = litText(withOpen);
@@ -702,6 +754,23 @@ test('a claim with only recipe proof occurrences opens its first proof step dire
   const handlers = litBindings(withOpen, '@click=') as Array<() => void>;
   handlers[0]();
   assert.deepEqual(openedTraces, [1]);
+});
+
+test('inline screenshot thumbnail URL resolution is bounded to the visible cap', () => {
+  const hrefCalls: string[] = [];
+  const shots = ['artifacts/s1.png', 'artifacts/s2.png', 'artifacts/s3.png', 'artifacts/s4.png'];
+  const text = litText(
+    renderAcceptancePanel(ledger([criterion({ evidence: shots })]), {
+      evidenceHref: (path) => {
+        hrefCalls.push(path);
+        return `/api/run-artifact?path=${path}`;
+      },
+      openEvidence: () => undefined,
+    }),
+  );
+  assert.match(text, /\+2 more/);
+  // 2 inline thumbnail calls (bounded at MAX_INLINE_PROOF_THUMBNAILS) + 4 file links in More.
+  assert.deepEqual(hrefCalls, [...shots.slice(0, 2), ...shots]);
 });
 
 test('hash-only evidenceHref links do not render broken inline image thumbnails', () => {

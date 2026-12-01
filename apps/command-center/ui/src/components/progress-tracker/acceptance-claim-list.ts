@@ -229,6 +229,8 @@ export function acceptanceClaimListStyles() {
     .ac-proof-more { font-size: ${fonts.sizeXs}; font-family: ${fonts.mono}; color: var(--gate-secondary); }
     .ac-proof-clip-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: ${spacing.xs} ${spacing.md}; border: 1px solid var(--gate-border); border-radius: ${radii.md}; background: var(--gate-surface); color: var(--gate-text); font: inherit; font-size: ${fonts.sizeSm}; font-weight: 600; white-space: nowrap; cursor: pointer; transition: border-color 0.15s ease; }
     .ac-proof-clip-btn:hover { border-color: var(--gate-accent); }
+    .ac-proof-check { display: inline-flex; flex-wrap: wrap; align-items: center; gap: ${spacing.sm}; max-width: 100%; padding: 4px 8px; border: 1px solid var(--gate-border); border-radius: ${radii.md}; background: var(--gate-surface); font-size: ${fonts.sizeXs}; color: var(--gate-secondary); }
+    .ac-proof-check-intent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
     .acceptance-claim-details { grid-column: 1 / -1; min-width: 0; }
     .acceptance-claim-details summary, .acceptance-claim-details button { min-height: 44px; min-width: 44px; cursor: pointer; }
     @media (max-width: 1000px) { .acceptance-claim-list li { grid-template-columns: 44px minmax(0,1fr) auto; gap: ${spacing.sm}; } .acceptance-claim-list li > button { grid-column: 2; justify-self: start; } }

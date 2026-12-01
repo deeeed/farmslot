@@ -319,11 +319,16 @@ export class ReadyWorkspace extends ReadyWorkspaceActionPresenter {
           this._visualReviewControls().drafts || this._gateDecision?.resolvedAt
             ? undefined
             : (claimId, reason) => void this._skipCriterion(claimId, reason),
-        evidenceHref: (path) => this._lightboxArtifactUrl({ path, purpose: 'evidence' }),
-        openEvidence: ({ criterion, evidence, index }) => {
+        evidenceHref: this._frozenEvidenceUrl,
+        openEvidence: ({ criterion, evidence, index, initialTraceIndex, initialTracePhase }) => {
           this._lightboxRecipeRunId = this._evidenceRecipeRunId;
           model.selectClaim(criterion.id, evidence[index]);
-          this._evidenceItems = evidence.map((path) => this._evidenceItem(path));
+          this._evidenceItems = evidence.map((path, itemIndex) => ({
+            ...this._evidenceItem(path),
+            ...(itemIndex === index && initialTraceIndex !== undefined
+              ? { initialTraceIndex, initialTracePhase }
+              : {}),
+          }));
           this._lightboxIndex = index;
           this._lightboxMode = 'single';
           this._openReview(criterion.id, this._evidenceItems[index]);
