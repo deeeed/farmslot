@@ -37,6 +37,12 @@ import {
   nativeTranscriptItemType,
   nativeTranscriptList,
 } from '../../lib/native-conversation';
+import {
+  resolveStreamingThinkingKeys,
+  resolveThinkingOpen,
+  resolveTurnUsageByEntryKey,
+  resolveWorkFoldLabels,
+} from '../../lib/native-streaming-ui';
 
 import { NativeProfilePicker } from './components/NativeProfilePicker';
 import { NativeRequestCard } from './components/NativeRequestCard';
@@ -82,10 +88,13 @@ export function NativeConversationScreen({
   const watchedTools = useRef(new Set<number>());
   /** Folds the reader opened or closed, by the key of the entry that ended the turn. */
   const [foldOpen, setFoldOpen] = useViewChoice(viewToggleMapField('folds'));
+  /** Manual expand/collapse toggles for thinking entries, keyed by entry sequence. */
+  const [thinkingOverrides, setThinkingOverrides] = useState<Record<string, boolean>>({});
   const entryCount = useRef(vm.entries.length);
   useEffect(() => {
     entryCount.current = vm.entries.length;
     watchedTools.current = new Set();
+    setThinkingOverrides({});
     setFollow(NATIVE_FOLLOW_LATEST);
   }, [vm.session?.id]);
   const live = vm.historyObservation.status === 'ready';
@@ -95,16 +104,28 @@ export function NativeConversationScreen({
   // The view state reads a new object each render; its content is what changes the list.
   const foldChoices = JSON.stringify(foldOpen);
   const pendingCommandId = vm.pendingText !== undefined ? vm.pending?.commandId : undefined;
-  const { items, openFolds } = useMemo(() => {
-    const folds = new Map(
-      vm.rows.flatMap((row) => (row.kind === 'work' ? [[row.key, row] as const] : [])),
-    );
-    const foldIsOpen = (key: number) => {
-      const fold = folds.get(key);
-      return foldOpen[String(key)] ?? (fold ? nativeFoldWatched(fold, watchedTools.current) : true);
-    };
-    return nativeTranscriptList(vm.rows, foldIsOpen, pendingCommandId, vm.requests);
-  }, [vm.rows, foldChoices, pendingCommandId, vm.requests]);
+  const { items, openFolds, workFoldLabels, streamingThinkingKeys, turnUsageByEntryKey } =
+    useMemo(() => {
+      const folds = new Map(
+        vm.rows.flatMap((row) => (row.kind === 'work' ? [[row.key, row] as const] : [])),
+      );
+      const foldIsOpen = (key: number) => {
+        const fold = folds.get(key);
+        return (
+          foldOpen[String(key)] ?? (fold ? nativeFoldWatched(fold, watchedTools.current) : true)
+        );
+      };
+      return {
+        ...nativeTranscriptList(vm.rows, foldIsOpen, pendingCommandId, vm.requests),
+        workFoldLabels: resolveWorkFoldLabels(vm.rows),
+        streamingThinkingKeys: resolveStreamingThinkingKeys(vm.rows),
+        turnUsageByEntryKey: resolveTurnUsageByEntryKey(vm.rows),
+      };
+    }, [vm.rows, foldChoices, pendingCommandId, vm.requests]);
+  const toggleThinking = useCallback((key: number, nextOpen: boolean) => {
+    disclosed.current = true;
+    setThinkingOverrides((current) => ({ ...current, [String(key)]: nextOpen }));
+  }, []);
   useEffect(() => {
     const added = vm.entries.length - entryCount.current;
     entryCount.current = vm.entries.length;
@@ -161,18 +182,23 @@ export function NativeConversationScreen({
           return (
             <NativeWorkCard
               foldKey={item.key}
-              label={item.label}
+              label={workFoldLabels.get(item.key) ?? item.label}
               open={openFolds.has(item.key)}
               onToggle={toggleFold}
             />
           );
         case 'entry': {
           const implement = item.key === vm.implementKey;
+          const thinkingStreaming = streamingThinkingKeys.has(item.key);
           return (
             <NativeTimelineCard
               entry={item.entry}
               onDisclosure={disclose}
               planOpen={nativePlanOpen(item, watchedTools.current)}
+              thinkingStreaming={thinkingStreaming}
+              thinkingOpen={resolveThinkingOpen(item.key, thinkingStreaming, thinkingOverrides)}
+              onToggleThinking={toggleThinking}
+              turnUsage={turnUsageByEntryKey.get(item.key)}
               implementing={implement && vm.implementing}
               onImplement={implement ? implementPlan : undefined}
               workspace={vm.workspace}
@@ -218,6 +244,11 @@ export function NativeConversationScreen({
     },
     [
       openFolds,
+      workFoldLabels,
+      streamingThinkingKeys,
+      thinkingOverrides,
+      toggleThinking,
+      turnUsageByEntryKey,
       vm.implementKey,
       vm.implementing,
       vm.workspace,

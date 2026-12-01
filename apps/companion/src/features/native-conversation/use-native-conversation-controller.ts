@@ -590,7 +590,7 @@ export function useNativeConversationController(params: NativeConversationParams
   const { entries, rows, work } = useMemo(() => {
     const previous: NativeTimelineMemo =
       timelineMemo.current.session === historyIdentity ? timelineMemo.current : {};
-    const entries = nativeTimeline(transcript.events, previous.entries);
+    const entries = nativeTimeline(transcript.events, previous.entries, { includeThinking: true });
     const rows = nativeTimelineRows(entries, previous.rows);
     timelineMemo.current = { session: historyIdentity, entries, rows };
     return { entries, rows, work: nativeWork(transcript.events) };

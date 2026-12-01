@@ -427,4 +427,149 @@ export const nativeSessionStyles = css`
     overflow: auto;
     box-sizing: border-box;
   }
+  /* Collapsible live thinking drawer */
+  article.thinking {
+    margin: 4px 0 10px;
+  }
+  .thinking-card {
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.02);
+    overflow: hidden;
+  }
+  .thinking-card.streaming {
+    border-color: rgba(167, 139, 250, 0.35);
+  }
+  .thinking-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 32px;
+    padding: 5px 10px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: ${unsafeCSS(colors.textMuted)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    text-align: left;
+  }
+  .thinking-toggle:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+    background: rgba(255, 255, 255, 0.03);
+  }
+  .thinking-pulse {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: ${unsafeCSS(colors.lifecycleHeld)};
+    flex-shrink: 0;
+    animation: thinking-pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes thinking-pulse {
+    0%,
+    100% {
+      opacity: 0.35;
+      transform: scale(0.85);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.1);
+    }
+  }
+  .thinking-chevron {
+    flex-shrink: 0;
+    width: 10px;
+  }
+  .thinking-label {
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .thinking-card.streaming .thinking-label {
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  .thinking-preview {
+    color: ${unsafeCSS(colors.textMuted)};
+    opacity: 0.75;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .thinking-body {
+    margin: 0;
+    padding: 8px 10px;
+    border-top: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    color: ${unsafeCSS(colors.textMuted)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    line-height: 1.5;
+    max-height: 220px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  /* Live tool execution cards */
+  .tool-live-tail {
+    margin: 4px 0 0;
+    padding: 8px 10px;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    border-left: 2px solid ${unsafeCSS(colors.accent)};
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.28);
+    color: ${unsafeCSS(colors.textMuted)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    line-height: 1.45;
+    max-height: 180px;
+    overflow: auto;
+  }
+  .tool-diff-stats {
+    margin-left: 6px;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+  .tool-diff-inline {
+    margin-top: 6px;
+  }
+  .tool-diff-toggle {
+    min-height: 32px;
+    padding: 4px 10px;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+  .tool-diff-list pierre-diff-view {
+    display: block;
+    max-height: 280px;
+    overflow: auto;
+    margin-top: 6px;
+  }
+  /* Grouped read/search activity fold */
+  .activity-group {
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    border-radius: 5px;
+    padding: 6px 10px;
+    margin: 5px 0;
+    background: rgba(255, 255, 255, 0.015);
+  }
+  .activity-group > summary {
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+  .activity-group-items {
+    margin-top: 6px;
+    padding-left: 8px;
+    border-left: 1px solid ${unsafeCSS(colors.bgCardHover)};
+  }
+  /* Per-turn telemetry pill */
+  .turn-telemetry {
+    display: inline-flex;
+    align-items: center;
+    margin-top: 6px;
+    padding: 2px 8px;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.025);
+    color: ${unsafeCSS(colors.textMuted)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    letter-spacing: 0.01em;
+  }
 `;
