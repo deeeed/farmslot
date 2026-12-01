@@ -75,24 +75,34 @@ function isNotInModeError(error: unknown): boolean {
   return NOT_IN_MODE_RE.test(errorTextWithStderr(error));
 }
 
+async function probePaneMode(
+  run: RunTmux,
+  target: string,
+): Promise<{ paneId: string; inMode: boolean }> {
+  const raw = (
+    await run(['display-message', '-p', '-t', target, '#{pane_id}\t#{pane_in_mode}'])
+  ).trim();
+  const [resolvedPaneId, inMode] = raw.split('\t');
+  const paneId = resolvedPaneId && /^%\d+$/u.test(resolvedPaneId) ? resolvedPaneId : target;
+  return { paneId, inMode: inMode === '1' };
+}
+
+async function cancelCopyModeOnPane(run: RunTmux, paneId: string): Promise<void> {
+  try {
+    await run(['send-keys', '-t', paneId, '-X', 'cancel']);
+  } catch (error) {
+    if (!isNotInModeError(error)) throw error;
+  }
+}
+
 /**
  * Resolves `target` to its stable tmux `pane_id` and exits copy-mode (`send-keys -X cancel`)
  * when `#{pane_in_mode}` is `'1'`, so live input always lands on the live view instead of typing
  * behind frozen scrollback. Ignores benign `not in a mode` race errors.
  */
 export async function exitCopyModeIfActive(run: RunTmux, target: string): Promise<string> {
-  const raw = (
-    await run(['display-message', '-p', '-t', target, '#{pane_id}\t#{pane_in_mode}'])
-  ).trim();
-  const [resolvedPaneId, inMode] = raw.split('\t');
-  const paneId = resolvedPaneId && /^%\d+$/u.test(resolvedPaneId) ? resolvedPaneId : target;
-  if (inMode === '1') {
-    try {
-      await run(['send-keys', '-t', paneId, '-X', 'cancel']);
-    } catch (error) {
-      if (!isNotInModeError(error)) throw error;
-    }
-  }
+  const { paneId, inMode } = await probePaneMode(run, target);
+  if (inMode) await cancelCopyModeOnPane(run, paneId);
   return paneId;
 }
 
@@ -175,11 +185,12 @@ export async function writeLiteralTerminalInput(
   pane: string,
   text: string,
   now: () => number = Date.now,
+  options: { skipCopyModeExit?: boolean } = {},
 ): Promise<void> {
   if (!text) return;
   const payload = prepareLiteralTerminalPayload(text);
   if (!payload) return;
-  const targetPane = await exitCopyModeIfActive(run, pane);
+  const targetPane = options.skipCopyModeExit ? pane : await exitCopyModeIfActive(run, pane);
   const buffer = `farmslot-input-${randomUUID()}`;
   try {
     await run(['load-buffer', '-b', buffer, '-'], payload);
@@ -239,26 +250,33 @@ export function createTerminalInputWriter(run: RunTmux, now: () => number = Date
   ): Promise<boolean> {
     if (literal && enter)
       throw new Error('Raw terminal input supplies Enter as a byte, not a named key');
-    if ((typed.get(pane)?.get(seq.stream) ?? -1) >= seq.n) return false;
+    const { paneId, inMode } = await probePaneMode(run, pane);
+    if ((typed.get(paneId)?.get(seq.stream) ?? -1) >= seq.n) return false;
     const option = terminalInputRecordOption(seq.stream);
     const recorded = parseTerminalInputRecord(
-      await run(['show-options', '-pqv', '-t', pane, option]),
+      await run(['show-options', '-pqv', '-t', paneId, option]),
     );
     if (recorded !== null && recorded >= seq.n) return false;
-    if (literal) await writeLiteralTerminalInput(run, pane, text, now);
-    else {
-      const targetPane = await exitCopyModeIfActive(run, pane);
-      await run(['send-keys', '-t', targetPane, text, ...(enter ? ['Enter'] : [])]);
-    }
-    remember(pane, seq);
+    if (inMode) await cancelCopyModeOnPane(run, paneId);
+    if (literal)
+      await writeLiteralTerminalInput(run, paneId, text, now, { skipCopyModeExit: true });
+    else await run(['send-keys', '-t', paneId, text, ...(enter ? ['Enter'] : [])]);
+    remember(paneId, seq);
     try {
-      await run(['set-option', '-p', '-t', pane, option, formatTerminalInputRecord(seq.n, now())]);
-      const stale = staleTerminalInputRecords(await run(['show-options', '-p', '-t', pane]));
-      for (const name of stale) await run(['set-option', '-p', '-u', '-t', pane, name]);
+      await run([
+        'set-option',
+        '-p',
+        '-t',
+        paneId,
+        option,
+        formatTerminalInputRecord(seq.n, now()),
+      ]);
+      const stale = staleTerminalInputRecords(await run(['show-options', '-p', '-t', paneId]));
+      for (const name of stale) await run(['set-option', '-p', '-u', '-t', paneId, name]);
     } catch (error) {
       // The keys are in the pane: answering an error would only get them typed again.
       console.warn(
-        `[tmux.send] typed but not recorded on ${pane}: ${error instanceof Error ? error.message : String(error)}`,
+        `[tmux.send] typed but not recorded on ${paneId}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     return true;

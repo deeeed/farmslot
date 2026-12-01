@@ -1,9 +1,25 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test, { mock } from 'node:test';
+import { promisify } from 'node:util';
 
-import type { ExecResult, PoolConfig, Run, TmuxWorkerRef } from '@farmslot/protocol';
+import type {
+  ExecResult,
+  PoolConfig,
+  ReviewWorkspaceBinding,
+  Run,
+  TmuxWorkerRef,
+} from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { tmuxExitCopyModeShellCommand } from '../runtime/terminal-scroll.js';
+
+import { makeRun } from './run/test-fixtures.js';
+
+const execFileAsync = promisify(execFile);
 
 const execCalls: Array<{ kind: 'local' | 'argv' | 'slot'; command: string; argv?: string[] }> = [];
 let nextExecResult: ExecResult = { stdout: 'scrolled\n', stderr: '', exitCode: 0 };
@@ -20,6 +36,7 @@ const nativeRequestCalls: Array<{
 }> = [];
 const nativeExecCalls: Array<{ owner: string; machine: string; argv: string[] }> = [];
 let nativeRequestBehavior: 'ok' | 'noop' | 'unknown' | 'error' = 'ok';
+let onNativeRequestBeforeThrow: (() => void) | null = null;
 let poolLocal = false;
 
 const pool: PoolConfig = {
@@ -132,7 +149,10 @@ mock.module('../runners/native/node.js', {
     ...nativeNodeModule,
     requestNativeNode: async (owner: string, machine: string, method: string, params: unknown) => {
       nativeRequestCalls.push({ owner, machine, method, params });
-      if (nativeRequestBehavior === 'unknown') throw new Error('Unknown method: tmux.scroll');
+      if (nativeRequestBehavior === 'unknown') {
+        onNativeRequestBeforeThrow?.();
+        throw new Error('Unknown method: tmux.scroll');
+      }
       if (nativeRequestBehavior === 'error') throw new Error('native node failed');
       return { scrolled: nativeRequestBehavior !== 'noop' };
     },
@@ -188,24 +208,27 @@ const { terminalWorkerScroll } = await import('./terminal-worker.js');
 function makeWorkspaceRun(overrides: {
   id: string;
   executionNodeId: string;
-  transferredTo?: { runId: string; transferredAt: string };
+  transferredTo?: ReviewWorkspaceBinding['transferredTo'];
   nativeOwnerPrincipalId?: string;
 }): Run {
-  return {
+  const run = makeRun({
     id: overrides.id,
     slotId: null,
     project: 'fixture',
-    transport: 'native',
-    nativeOwnerPrincipalId: overrides.nativeOwnerPrincipalId ?? 'principal-owner-1',
-    reviewWorkspace: {
-      workspaceId: `ws_${overrides.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
-      machine: pool.machine,
-      executionNodeId: overrides.executionNodeId,
-      checkoutPath: '/tmp/ws',
-      taskPath: '/tmp/task',
-      ...(overrides.transferredTo ? { transferredTo: overrides.transferredTo } : {}),
-    },
-  } as unknown as Run;
+    flowType: 'review-pr',
+  });
+  run.transport = 'native';
+  run.nativeOwnerPrincipalId = overrides.nativeOwnerPrincipalId ?? 'principal-owner-1';
+  run.reviewWorkspace = {
+    workspaceId: `ws_${overrides.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+    machine: pool.machine,
+    executionNodeId: overrides.executionNodeId,
+    checkoutPath: '/tmp/ws',
+    taskPath: '/tmp/task',
+    artifactPath: '/tmp/artifacts',
+    ...(overrides.transferredTo ? { transferredTo: overrides.transferredTo } : {}),
+  };
+  return run;
 }
 
 function resetFixtures() {
@@ -222,6 +245,7 @@ function resetFixtures() {
   nativeOwnerError = null;
   nodeScrollBehavior = 'ok';
   nativeRequestBehavior = 'ok';
+  onNativeRequestBeforeThrow = null;
 }
 
 test('terminalWorkerScroll enforces authority before calling node or fallback', async () => {
@@ -327,7 +351,7 @@ test('terminalScroll refuses transferred review workspaces and enforces owner au
     makeWorkspaceRun({
       id: 'run-transferred',
       executionNodeId: pool.machine,
-      transferredTo: { runId: 'run-successor', transferredAt: '2026-12-01T10:00:00Z' },
+      transferredTo: { runId: 'run-successor', generation: 2 },
     }),
   );
   await assert.rejects(
@@ -415,4 +439,81 @@ test('terminalScroll routes local workspaces locally and remote workspaces throu
   assert.equal(nativeExecCalls[0]?.owner, 'principal-bob');
   assert.equal(nativeExecCalls[0]?.machine, pool.machine);
   assert.match(nativeExecCalls[0]?.argv[2] ?? '', /send-keys -t "\$pane_id" -X -N 4 scroll-down/);
+
+  // If workspace transfers while requestNativeNode is failing with unknown method, fallback must refuse.
+  resetFixtures();
+  nativeRequestBehavior = 'unknown';
+  const racingRun = makeWorkspaceRun({
+    id: 'run-transfer-race',
+    executionNodeId: pool.machine,
+    nativeOwnerPrincipalId: 'principal-carol',
+  });
+  fixtureRuns.set('run-transfer-race', racingRun);
+  onNativeRequestBeforeThrow = () => {
+    racingRun.reviewWorkspace!.transferredTo = { runId: 'run-next', generation: 3 };
+  };
+  await assert.rejects(
+    terminalScroll({ runId: 'run-transfer-race', direction: 'up', lines: 4 }),
+    (error: unknown) =>
+      (error as { code?: string }).code === 'STALE_AUTHORITY' &&
+      /run-next/.test((error as Error).message),
+  );
+  assert.equal(nativeRequestCalls.length, 1);
+  assert.equal(nativeExecCalls.length, 0);
+});
+
+test('tmuxExitCopyModeShellCommand continues outer script on benign not-in-a-mode and aborts on real errors', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'farmslot-exit-copy-mode-'));
+  try {
+    const fakeBin = path.join(dir, 'tmux');
+    // Fake tmux script controlled by FAKE_CANCEL_MODE env var (never touches any real tmux server).
+    writeFileSync(
+      fakeBin,
+      [
+        '#!/bin/sh',
+        'if [ "$1" = "display-message" ]; then',
+        '  case "$5" in',
+        '    "#{pane_id}") echo "%7" ;;',
+        '    "#{pane_in_mode}") echo "1" ;;',
+        '  esac',
+        '  exit 0',
+        'fi',
+        'if [ "$1" = "send-keys" ]; then',
+        '  if [ "$FAKE_CANCEL_MODE" = "not-in-mode" ]; then',
+        '    echo "not in a mode" >&2',
+        '    exit 1',
+        '  fi',
+        '  echo "server exited unexpectedly" >&2',
+        '  exit 1',
+        'fi',
+        'exit 0',
+      ].join('\n'),
+    );
+    chmodSync(fakeBin, 0o755);
+
+    // Strip the host TMUX_BIN lookup so our fake binary is guaranteed to run.
+    const composed = `${tmuxExitCopyModeShellCommand('%7').replace(/^[\s\S]*?exit 127; \}/, `TMUX_BIN=${JSON.stringify(fakeBin)}`)}\necho AFTER`;
+
+    // Benign "not in a mode" race exits only the subshell: outer script MUST still run echo AFTER.
+    const benign = await execFileAsync('bash', ['-c', composed], {
+      env: { ...process.env, FAKE_CANCEL_MODE: 'not-in-mode' },
+    });
+    assert.equal(benign.stdout.trim(), 'AFTER');
+
+    // Genuine error MUST abort before echo AFTER.
+    await assert.rejects(
+      execFileAsync('bash', ['-c', composed], {
+        env: { ...process.env, FAKE_CANCEL_MODE: 'fatal' },
+      }),
+      (error: unknown) => {
+        const execError = error as { stdout?: string; stderr?: string };
+        return (
+          !(execError.stdout ?? '').includes('AFTER') &&
+          /server exited unexpectedly/.test(execError.stderr ?? '')
+        );
+      },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

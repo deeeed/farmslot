@@ -3,6 +3,7 @@
 import {
   type ExecResult,
   type FleetStatus,
+  isTerminalRunStatus,
   type NodeTmuxPane,
   type NodeTmuxPanesResult,
   type OkResult,
@@ -44,12 +45,21 @@ import {
   normalizeRunner,
   runnerIdsMatchingPaneCommand,
 } from '../runners/registry.js';
-import { getCorrelationRuns } from '../runs/store.js';
+import * as runStore from '../runs/store.js';
 import { endTmuxSessionArgv } from '../runtime/tmux-session-control.js';
 import { reviewWorkspaceShellSession } from '../runtime/workspace-terminal.js';
 
 function correlationRuns() {
-  return getCorrelationRuns();
+  if (typeof runStore.getCorrelationRuns === 'function') {
+    return runStore.getCorrelationRuns();
+  }
+  return runStore
+    .getAllRuns()
+    .filter(
+      (run) =>
+        !isTerminalRunStatus(run.status) ||
+        Boolean(run.reviewWorkspace && !run.reviewWorkspace.cleanedAt),
+    );
 }
 
 const TMUX_PANES_TIMEOUT_MS = 5_000;

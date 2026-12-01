@@ -105,6 +105,25 @@ test('createTerminalRemoteScrollQueue silently ignores UNKNOWN_METHOD and UNSUPP
   assert.equal(isUnsupportedTerminalScrollError(new Error('network timeout')), false);
 });
 
+test('createTerminalRemoteScrollQueue ignores late rejections after dispose()', async () => {
+  const errors: unknown[] = [];
+  let rejectInFlight!: (error: Error) => void;
+  const queue = createTerminalRemoteScrollQueue(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectInFlight = reject;
+      }),
+    { onError: (error) => errors.push(error) },
+  );
+
+  queue.enqueue({ direction: 'up', lines: 3 });
+  queue.dispose();
+  rejectInFlight(new Error('late rejection from retired pane'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(errors.length, 0);
+});
+
 test('sendTerminalScrollRequest dispatches TERMINAL_WORKER_SCROLL and TERMINAL_SCROLL', async () => {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const client = {

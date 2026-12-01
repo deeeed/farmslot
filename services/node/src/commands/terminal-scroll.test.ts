@@ -6,7 +6,11 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 
-import { exitCopyModeIfActive, writeLiteralTerminalInput } from './terminal-input.js';
+import {
+  createTerminalInputWriter,
+  exitCopyModeIfActive,
+  writeLiteralTerminalInput,
+} from './terminal-input.js';
 import { createTerminalScroller } from './terminal-scroll.js';
 
 const execFileAsync = promisify(execFile);
@@ -185,6 +189,44 @@ test('exitCopyModeIfActive cancels copy-mode before live input and ignores benig
     throw err;
   }, '%12');
   assert.equal(racePane, '%12');
+});
+
+test('createTerminalInputWriter resolves alias once and uses pinned pane_id for lookup, cancel, write, and receipt', async () => {
+  const calls: string[][] = [];
+  let inMode = true;
+  const run = async (args: string[]): Promise<string> => {
+    calls.push([...args]);
+    if (args[0] === 'display-message') return `%42\t${inMode ? '1' : '0'}\n`;
+    if (args[0] === 'send-keys' && args.includes('-X')) {
+      inMode = false;
+      return '';
+    }
+    if (args[0] === 'show-options') return '';
+    return '';
+  };
+  const sendOnce = createTerminalInputWriter(run, () => 1_000);
+  assert.equal(await sendOnce('slot-1:0.0', 'hi\r', false, { stream: 'q1', n: 1 }, true), true);
+
+  assert.equal(
+    calls.filter((c) => c[0] === 'display-message').length,
+    1,
+    'must probe pane_id and mode once',
+  );
+  // Every tmux call after the initial probe targets the pinned pane_id %42, never the alias.
+  for (const call of calls.slice(1)) {
+    const tIndex = call.indexOf('-t');
+    if (tIndex !== -1) {
+      assert.equal(call[tIndex + 1], '%42', `expected pinned %42 in ${call.join(' ')}`);
+    }
+  }
+  assert.ok(
+    calls.some((c) => c[0] === 'send-keys' && c.includes('-X') && c.includes('cancel')),
+    'must exit copy-mode on pinned pane before writing',
+  );
+  assert.ok(
+    calls.some((c) => c[0] === 'set-option' && c.includes('%42')),
+    'must record input receipt on the same pinned pane',
+  );
 });
 
 // Real tmux only on the test runner's private server (scripts/quality/run-tsx-tests.mjs).

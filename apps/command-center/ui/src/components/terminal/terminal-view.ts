@@ -647,8 +647,21 @@ export class TerminalView extends TerminalViewState {
       // shorter UI-side race here would discard a slow-but-successful subscribe
       // without cancelling it, leaving the gateway with an orphan pty handler
       // and the UI stuck on the failure banner.
+      const subscribeIdentity = {
+        slotId: this.slotId,
+        runId: this.runId,
+        role: this.role,
+        contextId: this.contextId,
+        workerRefJson,
+      };
+      const subscribePostmortem = this._postmortem || this.bareSession;
       const params = {
-        ...this._targetParams(),
+        ...terminalTargetParams(
+          terminalTargetStateFromIdentity(subscribeIdentity, {
+            postmortem: subscribePostmortem,
+            worker,
+          }),
+        ),
         cols: this._terminal?.cols,
         rows: this._terminal?.rows,
       };
@@ -679,14 +692,8 @@ export class TerminalView extends TerminalViewState {
         this._setupPtyMode();
         this._startTmuxPoll();
       }
-      this._activeSubscribeIdentity = {
-        slotId: this.slotId,
-        runId: this.runId,
-        role: this.role,
-        contextId: this.contextId,
-        workerRefJson,
-      };
-      this._activeSubscribePostmortem = this._postmortem || this.bareSession;
+      this._activeSubscribeIdentity = subscribeIdentity;
+      this._activeSubscribePostmortem = subscribePostmortem;
       this._lastSubscribeError = '';
       this._retiredTarget = false;
       this._subscribeOkAt = Date.now();

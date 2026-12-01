@@ -58,6 +58,7 @@ import {
   writeSequencedInput,
 } from '../runtime/terminal-input-sequence.js';
 import {
+  assertTmuxExitCopyModeResult,
   clearTerminalScrolled,
   consumeTerminalScrolled,
   isUnknownNodeMethodError,
@@ -505,12 +506,18 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
           ),
       };
     }
+    const scrollKey = workspaceScrollKey(run.id, session);
     const landing: InputLanding = {
       record: workspacePaneInputRecord(run, session),
       write: async () => {
         if (!hasPty(key)) throw new Error('Open the worktree terminal before typing');
-        if (consumeTerminalScrolled(key)) {
-          await exitWorkspaceCopyModeIfActive(run, session).catch(() => {});
+        if (consumeTerminalScrolled(scrollKey)) {
+          try {
+            await exitWorkspaceCopyModeIfActive(run, session);
+          } catch (error) {
+            markTerminalScrolled(scrollKey);
+            throw error;
+          }
         }
         writePty(key, params.data);
       },
@@ -545,16 +552,23 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
     execOnSlot(await loadSlotVars(params.slotId), command, { timeout: 5_000, noRetry: true }),
   );
   // PTY mode: write directly to local pty
+  const scrollKey = slotScrollKey(params.slotId, resolved.target);
   const ptyKey = selectPtyKey(params.slotId, key, hasPty);
   if (ptyKey) {
     return {
       write: async () => {
-        if (consumeTerminalScrolled(`slot:${params.slotId}`)) {
-          await execOnSlot(
-            await loadSlotVars(params.slotId),
-            tmuxExitCopyModeShellCommand(resolved.target),
-            { timeout: 5_000, noRetry: true },
-          ).catch(() => {});
+        if (consumeTerminalScrolled(scrollKey)) {
+          try {
+            const exitResult = await execOnSlot(
+              await loadSlotVars(params.slotId),
+              tmuxExitCopyModeShellCommand(resolved.target),
+              { timeout: 5_000, noRetry: true },
+            );
+            assertTmuxExitCopyModeResult(exitResult, resolved.target);
+          } catch (error) {
+            markTerminalScrolled(scrollKey);
+            throw error;
+          }
         }
         writePty(ptyKey, params.data);
       },
@@ -581,14 +595,20 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
       // Raw input can contain a whole buffered word such as "Up" or "Enter".
       // Reuse the literal text path so tmux never interprets it as a named key.
       dispatched();
-      const wasScrolled = consumeTerminalScrolled(`slot:${params.slotId}`);
+      const wasScrolled = consumeTerminalScrolled(scrollKey);
       if (!seq) {
         if (wasScrolled) {
-          await execOnSlot(
-            await loadSlotVars(params.slotId),
-            tmuxExitCopyModeShellCommand(resolved.target),
-            { timeout: 5_000, noRetry: true },
-          ).catch(() => {});
+          try {
+            const exitResult = await execOnSlot(
+              await loadSlotVars(params.slotId),
+              tmuxExitCopyModeShellCommand(resolved.target),
+              { timeout: 5_000, noRetry: true },
+            );
+            assertTmuxExitCopyModeResult(exitResult, resolved.target);
+          } catch (error) {
+            markTerminalScrolled(scrollKey);
+            throw error;
+          }
         }
         await sendKeys(params.slotId, resolved.target, cleaned, false, undefined, {
           noRetry: true,
@@ -606,10 +626,12 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
         ].join('\n'),
         { timeout: 5_000, noRetry: true },
       );
-      if (result.exitCode !== 0)
+      if (result.exitCode !== 0) {
+        if (wasScrolled) markTerminalScrolled(scrollKey);
         throw new Error(
           `tmux send-keys to ${resolved.target} failed: ${result.stderr?.trim() || result.stdout?.trim() || `exit ${result.exitCode}`}`,
         );
+      }
       if (result.stderr?.includes(NOT_RECORDED))
         console.warn(`[terminal-input] slot:${params.slotId}: ${NOT_RECORDED}`);
     },
@@ -617,6 +639,14 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
 }
 
 const NOT_RECORDED = 'typed but not recorded on the pane';
+
+function slotScrollKey(slotId: string, target: string): string {
+  return `slot:${slotId}:${target}`;
+}
+
+function workspaceScrollKey(runId: string, session: string): string {
+  return `workspace:${runId}:${session}`;
+}
 
 /** Scrolls a slot or review-workspace tmux pane natively via copy-mode without injecting keys. */
 export async function terminalScroll(params: TerminalScrollParams): Promise<TerminalScrollResult> {
@@ -633,8 +663,10 @@ export async function terminalScroll(params: TerminalScrollParams): Promise<Term
     : `slot:${targetParams.slotId}`;
   return runScrollInOrder(key, async () => {
     let outcome: TerminalScrollResult;
+    let scrollKey: string;
     if (isWorkspaceTerminal(targetParams)) {
       const { run, session } = await resolveWorkspaceTerminal(targetParams);
+      scrollKey = workspaceScrollKey(run.id, session);
       outcome = await scrollWorkspaceTerminal(run, session, direction, lines);
     } else {
       const resolved = await resolveAgentOrBareTarget(targetParams.slotId, targetParams);
@@ -645,6 +677,7 @@ export async function terminalScroll(params: TerminalScrollParams): Promise<Term
         resolved.role,
         targetParams,
       );
+      scrollKey = slotScrollKey(targetParams.slotId, resolved.target);
       const machine = await resolveMachine(targetParams.slotId);
       if (machine && getNode(machine)) {
         try {
@@ -671,8 +704,8 @@ export async function terminalScroll(params: TerminalScrollParams): Promise<Term
         outcome = parseTmuxScrollShellResult(result, resolved.target);
       }
     }
-    if (direction === 'up' && outcome.scrolled) markTerminalScrolled(key);
-    else if (direction === 'down' && !outcome.scrolled) clearTerminalScrolled(key);
+    if (direction === 'up' && outcome.scrolled) markTerminalScrolled(scrollKey);
+    else if (direction === 'down' && !outcome.scrolled) clearTerminalScrolled(scrollKey);
     return outcome;
   });
 }

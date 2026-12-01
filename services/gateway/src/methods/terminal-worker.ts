@@ -36,6 +36,7 @@ import {
   writeSequencedInput,
 } from '../runtime/terminal-input-sequence.js';
 import {
+  assertTmuxExitCopyModeResult,
   clearTerminalScrolled,
   consumeTerminalScrolled,
   isUnknownNodeMethodError,
@@ -131,14 +132,15 @@ async function workerInputLanding(
   if (hasPty(key) && !usesNodeLink(worker.nodeId)) {
     const ptyOptions = await resolveWorkerPtyOptions(worker);
     const local = !ptyOptions.sshTarget;
+    const scrollKey = `worker:${key}`;
     // The worker pane keeps its own record of typed input, on the worker's machine.
     return {
       write: async () => {
-        if (consumeTerminalScrolled(`worker:${key}`)) {
-          const command = tmuxExitCopyModeShellCommand(worker.target);
-          await (
-            ptyOptions.sshTarget
-              ? execFileArgv(
+        if (consumeTerminalScrolled(scrollKey)) {
+          try {
+            const command = tmuxExitCopyModeShellCommand(worker.target);
+            const exitResult = ptyOptions.sshTarget
+              ? await execFileArgv(
                   [
                     'ssh',
                     '-o',
@@ -150,8 +152,12 @@ async function workerInputLanding(
                   ],
                   { timeout: 5_000 },
                 )
-              : execLocal(command, { timeout: 5_000 })
-          ).catch(() => {});
+              : await execLocal(command, { timeout: 5_000 });
+            assertTmuxExitCopyModeResult(exitResult, worker.target);
+          } catch (error) {
+            markTerminalScrolled(scrollKey);
+            throw error;
+          }
         }
         writePty(key, data);
       },

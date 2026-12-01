@@ -102,22 +102,32 @@ export function tmuxScrollShellCommand(
 
 /**
  * Safe shell script to exit copy-mode (`send-keys -X cancel`) on `target` if active, ignoring
- * benign `not in a mode` races. Used before forwarding live input on local/SSH paths.
+ * benign `not in a mode` races. Wrapped in a subshell so benign early returns never terminate
+ * subsequent commands in a composed shell script (e.g. sequenced `terminal.input`), while real
+ * failures still abort the outer script.
  */
 export function tmuxExitCopyModeShellCommand(target: string): string {
   const quotedTarget = shellQuote(target);
   return tmuxShellScript([
-    `pane_id="$("$TMUX_BIN" display-message -p -t ${quotedTarget} '#{pane_id}')" || exit $?`,
-    'case "$pane_id" in %[0-9]*) ;; *) exit 0 ;; esac',
-    'mode="$("$TMUX_BIN" display-message -p -t "$pane_id" \'#{pane_in_mode}\')" || exit $?',
-    'if [ "$mode" = "1" ]; then',
-    '  err="$("$TMUX_BIN" send-keys -t "$pane_id" -X cancel 2>&1)" || {',
-    '    case "$err" in *[Nn]"ot in a mode"*) exit 0 ;; esac',
-    '    printf "%s\\n" "$err" >&2',
-    '    exit 1',
-    '  }',
-    'fi',
+    '(',
+    `  pane_id="$("$TMUX_BIN" display-message -p -t ${quotedTarget} '#{pane_id}')" || exit $?`,
+    '  case "$pane_id" in %[0-9]*) ;; *) exit 0 ;; esac',
+    '  mode="$("$TMUX_BIN" display-message -p -t "$pane_id" \'#{pane_in_mode}\')" || exit $?',
+    '  if [ "$mode" = "1" ]; then',
+    '    if ! err="$("$TMUX_BIN" send-keys -t "$pane_id" -X cancel 2>&1)"; then',
+    '      case "$err" in *[Nn]"ot in a mode"*) ;; *) printf "%s\\n" "$err" >&2; exit 1 ;; esac',
+    '    fi',
+    '  fi',
+    ') || exit $?',
   ]);
+}
+
+export function assertTmuxExitCopyModeResult(result: ExecResult, target: string): void {
+  if (result.exitCode !== 0) {
+    throw new Error(
+      `tmux exit copy-mode on ${target} failed: ${result.stderr?.trim() || result.stdout?.trim() || `exit ${result.exitCode}`}`,
+    );
+  }
 }
 
 export function parseTmuxScrollShellResult(

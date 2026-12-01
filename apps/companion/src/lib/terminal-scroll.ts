@@ -132,6 +132,7 @@ export function createTerminalRemoteScrollQueue(
         try {
           await send({ direction, lines });
         } catch (error) {
+          if (disposed) break;
           if (isUnsupportedTerminalScrollError(error)) {
             unsupported = true;
             pendingSignedRows = 0;
