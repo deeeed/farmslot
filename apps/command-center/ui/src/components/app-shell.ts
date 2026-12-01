@@ -330,7 +330,6 @@ export class FarmApp extends LitElement {
   @state() private onboardingError = '';
   private unsub?: () => void;
   private unsubResourceCache?: () => void;
-  private cancelPendingCopilotDraft?: () => void;
   private sidebarResizeStartX = 0;
   private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
   private readonly navigationLinks = new WeakMap<HTMLAnchorElement, NavigationLinkState>();
@@ -413,8 +412,6 @@ export class FarmApp extends LitElement {
     this.updateAgeTimer = undefined;
     this.unsub?.();
     this.unsubResourceCache?.();
-    this.cancelPendingCopilotDraft?.();
-    this.cancelPendingCopilotDraft = undefined;
   }
 
   private onPinnedSlotsChanged = () => {
@@ -770,8 +767,6 @@ export class FarmApp extends LitElement {
     const detail = event.detail;
     if (!detail?.prompt) return;
     const expectedWorkspaceKey = getResourceWorkspaceKey();
-    this.cancelPendingCopilotDraft?.();
-    this.cancelPendingCopilotDraft = undefined;
     navigateHash('#copilot?copilotTarget=copilot');
     this.parseHash();
     void this.updateComplete.then(() => {
@@ -784,10 +779,7 @@ export class FarmApp extends LitElement {
         ...(detail.sourceSurface ? { surfaceId: detail.sourceSurface } : {}),
         affordances: [...(detail.contextOverride?.affordances ?? []), 'failure-diagnosis'],
       };
-      this.cancelPendingCopilotDraft = deliverCopilotPromptToPanel(panel, detail, contextOverride, {
-        expectedWorkspaceKey,
-        getWorkspaceKey: getResourceWorkspaceKey,
-      });
+      deliverCopilotPromptToPanel(panel, detail, contextOverride);
     });
   };
 

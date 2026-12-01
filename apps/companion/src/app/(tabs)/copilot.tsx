@@ -13,11 +13,11 @@ function CopilotRoute() {
     draft?: string | string[];
     handoffId?: string | string[];
   }>();
+  const pendingDraft = firstRouteParam(draft)?.trim();
   const screen = useCopilotController();
-  const pendingDraft = useCopilotHandoffDraft({
+  useCopilotHandoffDraft({
     handoffId: firstRouteParam(handoffId),
-    legacyDraft: firstRouteParam(draft),
-    nativeSession: screen.viewModel.runtime?.nativeSession,
+    applyDraftRequest: screen.actions.applyDraftRequest,
   });
   return (
     <CopilotScreen

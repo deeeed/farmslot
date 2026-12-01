@@ -43,6 +43,7 @@ export interface CompanionWorkspaceIdentity {
   activeProfileId?: string | null;
   gatewayUrl?: string | null;
   principalId?: string | null;
+  authorityEpoch?: number | string | null;
 }
 
 export interface FleetMachineSection {
@@ -51,10 +52,8 @@ export interface FleetMachineSection {
   machineHealth?: MachineHealth;
 }
 
-export interface AsyncDraftStorageLike {
-  getItem(key: string): Promise<string | null>;
-  setItem(key: string, value: string): Promise<void>;
-}
+const SECRET_KEY_NAMES =
+  'api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|authorization|credential|cookie|private[_-]?key';
 
 const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> = [
   {
@@ -78,8 +77,19 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
     replacement: '[REDACTED]',
   },
   {
-    pattern:
-      /(["']?\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|authorization|credential|cookie|private[_-]?key)\b["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"',}\]]+)/gi,
+    // Quoted keys (JSON/object literals): redact quoted strings or JSON primitive values.
+    pattern: new RegExp(
+      `(["']\\b(?:${SECRET_KEY_NAMES})\\b["']\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|[^\\s"',}\\]]+)`,
+      'gi',
+    ),
+    replacement: '$1[REDACTED]',
+  },
+  {
+    // Unquoted keys (plain key=value / key: value): redact quoted strings or full non-whitespace values.
+    pattern: new RegExp(
+      `(\\b(?:${SECRET_KEY_NAMES})\\b\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|[^\\s"']+)`,
+      'gi',
+    ),
     replacement: '$1[REDACTED]',
   },
 ];
@@ -97,6 +107,7 @@ export function companionCopilotWorkspaceKey(identity: CompanionWorkspaceIdentit
     identity.profileId ?? identity.activeProfileId ?? '',
     identity.gatewayUrl ?? '',
     identity.principalId ?? '',
+    identity.authorityEpoch ?? '',
   ]);
 }
 
@@ -291,32 +302,6 @@ export function consumeCompanionCopilotDraft(
 
 export function clearCompanionCopilotDrafts(): void {
   pendingHandoffs.clear();
-}
-
-/**
- * Native conversation restore treats a saved empty string `draft: ""` as authoritative
- * (`value.draft ?? params.draft`). Removing only an empty saved draft before passing the
- * handoff draft lets the new draft appear while preserving any non-empty user draft.
- */
-export async function prepareStoredDraftForHandoff(
-  storage: AsyncDraftStorageLike,
-  storageKey: string,
-): Promise<boolean> {
-  const raw = await storage.getItem(storageKey);
-  if (!raw) return false;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return false;
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-  const record = parsed as Record<string, unknown>;
-  if (typeof record.draft !== 'string' || record.draft.trim().length > 0) return false;
-  const next = { ...record };
-  delete next.draft;
-  await storage.setItem(storageKey, JSON.stringify(next));
-  return true;
 }
 
 export function copilotHandoffRoute(

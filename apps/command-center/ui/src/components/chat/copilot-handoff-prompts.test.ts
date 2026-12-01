@@ -8,7 +8,6 @@ import {
   buildMachineCopilotPrompt,
   buildSlotCopilotPrompt,
   collectSlotFailingHealthChecks,
-  type CopilotDraftTargetView,
   type CopilotPanelHost,
   type CopilotPromptRequestDetail,
   deliverCopilotPromptToPanel,
@@ -88,15 +87,17 @@ function sampleSlot(overrides: Partial<SlotStatus> = {}): SlotStatus {
   };
 }
 
-test('sanitizeCopilotPromptText redacts tokens, bearer credentials, and quoted JSON secrets', () => {
+test('sanitizeCopilotPromptText redacts tokens, quoted JSON credentials, and full unquoted values with punctuation', () => {
   const input = [
     'Authorization: Bearer supersecretvalue123456',
     'ghp_1234567890abcdef1234567890',
     'sk-ant-1234567890abcdefghij',
     'api_key=my_secret_key_value',
     'token: "another-secret"',
-    '{"api_key": "raw-secret-value", "author": "alice"}',
+    '{"api_key": "raw-secret", "author": "alice"}',
     "{'password': 'p4ss'}",
+    'password=abc,def]123 trailing-ok',
+    'token=part1,part2]part3',
     'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789',
   ].join('\n');
 
@@ -106,10 +107,14 @@ test('sanitizeCopilotPromptText redacts tokens, bearer credentials, and quoted J
   assert.doesNotMatch(sanitized, /sk-ant-1234567890/);
   assert.doesNotMatch(sanitized, /my_secret_key_value/);
   assert.doesNotMatch(sanitized, /another-secret/);
-  assert.doesNotMatch(sanitized, /raw-secret-value/);
+  assert.doesNotMatch(sanitized, /raw-secret/);
   assert.doesNotMatch(sanitized, /p4ss/);
+  assert.doesNotMatch(sanitized, /abc,def|def\]123|123/);
+  assert.doesNotMatch(sanitized, /part1|part2|part3/);
   assert.doesNotMatch(sanitized, /eyJhbGciOiJIUzI1NiJ9/);
   assert.match(sanitized, /"author": "alice"/);
+  assert.match(sanitized, /trailing-ok/);
+  assert.doesNotMatch(sanitized, /\[REDACTED\]\]/);
   assert.match(sanitized, /\[REDACTED\]/);
 });
 
@@ -216,7 +221,7 @@ test('buildMachineCopilotPrompt includes headroom, provider CLI mismatches, TCP 
   );
 });
 
-test('collectSlotFailingHealthChecks recognizes real probe failures without falsely flagging cold idle slots', () => {
+test('collectSlotFailingHealthChecks distinguishes active failures from stopped idle and releasing probes', () => {
   const coldIdle = sampleSlot({
     lifecycle: 'ready',
     dispatchable: true,
@@ -225,19 +230,37 @@ test('collectSlotFailingHealthChecks recognizes real probe failures without fals
   assert.equal(isSlotUnhealthy(coldIdle), false);
   assert.deepEqual(collectSlotFailingHealthChecks(coldIdle), []);
 
+  // After idle cleanup stops a dev server, OFF + dispatchable: false is expected, not a failure.
+  const idleNonDispatchable = sampleSlot({
+    lifecycle: 'ready',
+    dispatchable: false,
+    health: { ssh: 'LOCAL', device: 'sim:OFF', devserver: 'OFF', cdp: 'OFF', fixtures: 'OK' },
+  });
+  assert.equal(isSlotUnhealthy(idleNonDispatchable), false);
+  assert.deepEqual(collectSlotFailingHealthChecks(idleNonDispatchable), []);
+
+  // Releasing slots are shutting down, so OFF probes are expected.
+  const busyReleasing = sampleSlot({
+    lifecycle: 'busy',
+    phase: 'releasing',
+    health: { ssh: 'LOCAL', device: 'sim:OFF', devserver: 'OFF', cdp: 'OFF', fixtures: 'OK' },
+  });
+  assert.equal(isSlotUnhealthy(busyReleasing), false);
+  assert.deepEqual(collectSlotFailingHealthChecks(busyReleasing), []);
+
   const incompleteFixtures = sampleSlot({
     health: { ssh: 'LOCAL', device: 'sim:OK', devserver: 'OK', cdp: 'Wallet', fixtures: '1/4' },
   });
   assert.equal(isSlotUnhealthy(incompleteFixtures), true);
   assert.deepEqual(collectSlotFailingHealthChecks(incompleteFixtures), ['fixtures=1/4']);
 
-  const busyWithOffDevserver = sampleSlot({
+  const busyWorkingWithOff = sampleSlot({
     lifecycle: 'busy',
     phase: 'working',
     health: { ssh: 'LOCAL', device: 'sim:OFF', devserver: 'OFF', cdp: 'Wallet', fixtures: 'OK' },
   });
-  assert.equal(isSlotUnhealthy(busyWithOffDevserver), true);
-  assert.deepEqual(collectSlotFailingHealthChecks(busyWithOffDevserver), [
+  assert.equal(isSlotUnhealthy(busyWorkingWithOff), true);
+  assert.deepEqual(collectSlotFailingHealthChecks(busyWorkingWithOff), [
     'device=sim:OFF',
     'devserver=OFF',
   ]);
@@ -296,85 +319,32 @@ test('dispatchCopilotPromptRequest defaults submit to false on bubbling composed
   assert.equal(events[0]?.detail.prompt, detail.prompt);
 });
 
-test('deliverCopilotPromptToPanel prepares an unsent draft when submit is false without auto-submitting', async () => {
-  let workspaceKey = 'scope-a';
+test('deliverCopilotPromptToPanel routes submit=false to ChatPanel.prepareDraft without auto-submitting', () => {
   const prepared: string[] = [];
   const submitted: string[] = [];
-  let mountedView: CopilotDraftTargetView | null = null;
-  let triggerMount: (() => void) | undefined;
-
   const panel: CopilotPanelHost = {
-    querySelector: () => mountedView,
+    prepareDraft: (prompt) => {
+      prepared.push(prompt);
+    },
     submitPrompt: (prompt) => {
       submitted.push(prompt);
     },
   };
 
-  // Cold mount: view appears asynchronously after runtime loads.
-  const cancel = deliverCopilotPromptToPanel(
+  deliverCopilotPromptToPanel(
     panel,
     { prompt: 'Draft for review', submit: false, sourceSurface: 'decisions' },
     { surfaceId: 'decisions' },
-    {
-      expectedWorkspaceKey: workspaceKey,
-      getWorkspaceKey: () => workspaceKey,
-      observePanel: (_host, onChange) => {
-        triggerMount = onChange;
-        return () => {
-          triggerMount = undefined;
-        };
-      },
-    },
   );
-  assert.equal(submitted.length, 0);
-  assert.equal(prepared.length, 0);
-
-  mountedView = {
-    isConnected: true,
-    updateComplete: Promise.resolve(true),
-    prepareUnsentDraft: (text) => {
-      prepared.push(text);
-    },
-  };
-  triggerMount?.();
-  await Promise.resolve();
   assert.deepEqual(prepared, ['Draft for review']);
   assert.equal(submitted.length, 0);
-  cancel();
-
-  // Workspace switch before mount drops the draft safely.
-  mountedView = null;
-  deliverCopilotPromptToPanel(
-    panel,
-    { prompt: 'Must not cross workspace', submit: false },
-    {},
-    {
-      expectedWorkspaceKey: 'scope-a',
-      getWorkspaceKey: () => workspaceKey,
-      observePanel: (_host, onChange) => {
-        triggerMount = onChange;
-        return () => undefined;
-      },
-    },
-  );
-  workspaceKey = 'scope-b';
-  mountedView = {
-    isConnected: true,
-    updateComplete: Promise.resolve(true),
-    prepareUnsentDraft: (text) => {
-      prepared.push(text);
-    },
-  };
-  triggerMount?.();
-  await Promise.resolve();
-  assert.deepEqual(prepared, ['Draft for review']);
 
   // Explicit submit: true (or omitted) still calls submitPrompt for legacy callers.
   deliverCopilotPromptToPanel(
     panel,
     { prompt: 'Auto-submit legacy caller' },
     { surfaceId: 'run-detail' },
-    { expectedWorkspaceKey: workspaceKey, getWorkspaceKey: () => workspaceKey },
   );
   assert.deepEqual(submitted, ['Auto-submit legacy caller']);
+  assert.deepEqual(prepared, ['Draft for review']);
 });

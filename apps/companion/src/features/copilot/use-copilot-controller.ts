@@ -19,6 +19,7 @@ import {
   copilotAlwaysOnState,
   type CopilotAutostartSafetyTier,
 } from '../../lib/copilot-always-on';
+import { clearCompanionCopilotDrafts } from '../../lib/copilot-handoff';
 import {
   buildCompanionCopilotOpsDock,
   buildOpsDockAskPrompt,
@@ -66,6 +67,7 @@ export function useCopilotController(enabled = true) {
     setOpsDockOpen(false);
     setDraftRequest(undefined);
     clearCompanionCopilotDraft();
+    clearCompanionCopilotDrafts();
   }, [authorityEpoch]);
 
   const runtime = state.data?.session ?? null;
@@ -130,6 +132,13 @@ export function useCopilotController(enabled = true) {
   const toggleOpsDock = useCallback(() => {
     setOpsDockOpen((open) => !open);
   }, []);
+  const applyDraftRequest = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const seq = ++draftSeqRef.current;
+    setDraftRequest({ text: trimmed, seq });
+    setOpsDockOpen(false);
+  }, []);
   const askAboutDecision = useCallback((decision: CompanionOpsDockDecisionItem) => {
     const seq = ++draftSeqRef.current;
     setDraftRequest({
@@ -190,6 +199,7 @@ export function useCopilotController(enabled = true) {
       refresh,
       toggleControls,
       toggleOpsDock,
+      applyDraftRequest,
       askAboutDecision,
       askAboutRun,
       prepareNativeHandoff,

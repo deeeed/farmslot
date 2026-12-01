@@ -9,7 +9,6 @@ import type {
 } from '@farmslot/protocol';
 
 export const MAX_COPILOT_PROMPT_LENGTH = 1600;
-const DRAFT_DELIVERY_TIMEOUT_MS = 10_000;
 
 export interface CopilotPromptRequestDetail {
   prompt: string;
@@ -58,14 +57,8 @@ export interface CopilotSlotPromptInput {
   failingChecks?: readonly string[];
 }
 
-export interface CopilotDraftTargetView {
-  isConnected?: boolean;
-  updateComplete?: Promise<unknown>;
-  prepareUnsentDraft: (text: string) => void;
-}
-
 export interface CopilotPanelHost {
-  querySelector: (selector: string) => unknown;
+  prepareDraft: (prompt: string) => Promise<void> | void;
   submitPrompt: (
     prompt: string,
     context?: Partial<ChatClientContext>,
@@ -73,12 +66,8 @@ export interface CopilotPanelHost {
   ) => Promise<void> | void;
 }
 
-export interface DeliverCopilotPromptOptions {
-  expectedWorkspaceKey: string | undefined;
-  getWorkspaceKey: () => string | undefined;
-  observePanel?: (panel: CopilotPanelHost, onChange: () => void) => () => void;
-  timeoutMs?: number;
-}
+const SECRET_KEY_NAMES =
+  'api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|authorization|credential|cookie|private[_-]?key';
 
 const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> = [
   {
@@ -102,8 +91,19 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
     replacement: '[REDACTED]',
   },
   {
-    pattern:
-      /(["']?\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|authorization|credential|cookie|private[_-]?key)\b["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"',}\]]+)/gi,
+    // Quoted keys (JSON/object literals): redact quoted strings or JSON primitive values.
+    pattern: new RegExp(
+      `(["']\\b(?:${SECRET_KEY_NAMES})\\b["']\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|[^\\s"',}\\]]+)`,
+      'gi',
+    ),
+    replacement: '$1[REDACTED]',
+  },
+  {
+    // Unquoted keys (plain key=value / key: value): redact quoted strings or full non-whitespace values.
+    pattern: new RegExp(
+      `(\\b(?:${SECRET_KEY_NAMES})\\b\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|[^\\s"']+)`,
+      'gi',
+    ),
     replacement: '$1[REDACTED]',
   },
 ];
@@ -200,7 +200,9 @@ export function collectSlotFailingHealthChecks(slot: CopilotSlotPromptInput): st
       if (cleaned) checks.push(cleaned);
     }
   }
-  const expectActiveProbes = slot.lifecycle === 'busy' || slot.dispatchable === false;
+  const phase = String(slot.phase ?? '');
+  const expectActiveProbes =
+    slot.lifecycle === 'busy' && phase !== 'releasing' && phase !== 'cleanup';
   if (slot.health) {
     const entries: Array<[string, string | undefined]> = [
       ['ssh', slot.health.ssh],
@@ -237,9 +239,6 @@ export function collectSlotFailingHealthChecks(slot: CopilotSlotPromptInput): st
   if (slot.prHealth?.conflict) checks.push(`PR #${slot.prHealth.pr} merge conflict`);
   if (slot.prHealth && slot.prHealth.ciFailed > 0) {
     checks.push(`PR #${slot.prHealth.pr} CI failed (${slot.prHealth.ciFailed})`);
-  }
-  if (slot.lifecycle === 'ready' && slot.dispatchable === false && checks.length === 0) {
-    checks.push('blocked (not dispatchable)');
   }
   return checks;
 }
@@ -340,80 +339,15 @@ export function dispatchCopilotPromptRequest(
   );
 }
 
-function isDraftTargetView(value: unknown): value is CopilotDraftTargetView {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    typeof Reflect.get(value, 'prepareUnsentDraft') === 'function'
-  );
-}
-
-function findCopilotDraftView(panel: CopilotPanelHost): CopilotDraftTargetView | null {
-  const candidate =
-    panel.querySelector('native-session-view[fixedtarget]') ??
-    panel.querySelector('native-session-view');
-  return isDraftTargetView(candidate) ? candidate : null;
-}
-
-function defaultObservePanel(panel: CopilotPanelHost, onChange: () => void): () => void {
-  if (typeof MutationObserver === 'undefined' || typeof Node === 'undefined') {
-    return () => undefined;
-  }
-  if (!(panel instanceof Node)) return () => undefined;
-  const observer = new MutationObserver(() => onChange());
-  observer.observe(panel, { childList: true, subtree: true });
-  return () => observer.disconnect();
-}
-
 export function deliverCopilotPromptToPanel(
   panel: CopilotPanelHost | null,
   detail: CopilotPromptRequestDetail,
   contextOverride: Partial<ChatClientContext>,
-  options: DeliverCopilotPromptOptions,
-): () => void {
-  if (!panel || !detail.prompt) return () => undefined;
-  if (detail.submit !== false) {
-    void panel.submitPrompt(detail.prompt, contextOverride, detail.intent ?? 'general');
-    return () => undefined;
+): void {
+  if (!panel || !detail.prompt) return;
+  if (detail.submit === false) {
+    void panel.prepareDraft(detail.prompt);
+    return;
   }
-
-  let cancelled = false;
-  let stopObserving: (() => void) | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  const cleanup = () => {
-    cancelled = true;
-    stopObserving?.();
-    stopObserving = undefined;
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
-  };
-
-  const tryDeliver = (): boolean => {
-    if (cancelled) return true;
-    if (options.getWorkspaceKey() !== options.expectedWorkspaceKey) {
-      cleanup();
-      return true;
-    }
-    const view = findCopilotDraftView(panel);
-    if (!view) return false;
-    cleanup();
-    void Promise.resolve(view.updateComplete).then(() => {
-      if (options.getWorkspaceKey() !== options.expectedWorkspaceKey) return;
-      if (view.isConnected === false) return;
-      view.prepareUnsentDraft(detail.prompt);
-    });
-    return true;
-  };
-
-  if (tryDeliver()) return cleanup;
-
-  const observe = options.observePanel ?? defaultObservePanel;
-  stopObserving = observe(panel, () => {
-    tryDeliver();
-  });
-  timer = setTimeout(cleanup, options.timeoutMs ?? DRAFT_DELIVERY_TIMEOUT_MS);
-  return cleanup;
+  void panel.submitPrompt(detail.prompt, contextOverride, detail.intent ?? 'general');
 }

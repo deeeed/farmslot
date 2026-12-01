@@ -16,7 +16,6 @@ import {
   isCompanionMachineUnhealthy,
   MAX_COMPANION_COPILOT_DRAFT_LENGTH,
   peekCompanionCopilotDraft,
-  prepareStoredDraftForHandoff,
   queueCompanionCopilotDraft,
   sanitizeCompanionDraftText,
 } from './copilot-handoff';
@@ -106,14 +105,23 @@ function sampleSlot(overrides: Partial<SlotStatus> = {}): SlotStatus {
   };
 }
 
-test('sanitizeCompanionDraftText redacts quoted JSON credentials and tokens', () => {
-  const raw =
-    '{"api_key": "raw-secret-value", "author": "alice"} {\'password\': \'p4ss\'} Bearer abcdef12345678';
+test('sanitizeCompanionDraftText redacts quoted JSON credentials and full unquoted values with punctuation', () => {
+  const raw = [
+    '{"api_key": "raw-secret", "author": "alice"}',
+    "{'password': 'p4ss'}",
+    'password=abc,def]123 trailing-ok',
+    'token=part1,part2]part3',
+    'Bearer abcdef12345678',
+  ].join(' ');
   const sanitized = sanitizeCompanionDraftText(raw);
-  assert.doesNotMatch(sanitized, /raw-secret-value/);
+  assert.doesNotMatch(sanitized, /raw-secret/);
   assert.doesNotMatch(sanitized, /p4ss/);
+  assert.doesNotMatch(sanitized, /abc,def|def\]123|123/);
+  assert.doesNotMatch(sanitized, /part1|part2|part3/);
   assert.doesNotMatch(sanitized, /abcdef12345678/);
   assert.match(sanitized, /"author": "alice"/);
+  assert.match(sanitized, /trailing-ok/);
+  assert.doesNotMatch(sanitized, /\[REDACTED\]\]/);
   assert.match(sanitized, /\[REDACTED\]/);
 });
 
@@ -206,17 +214,25 @@ test('buildCompanionMachineCopilotDraft includes headroom, provider CLI mismatch
   assert.ok(draft.length <= MAX_COMPANION_COPILOT_DRAFT_LENGTH);
 });
 
-test('copilotHandoffRoute passes only an opaque workspace-scoped handoffId, never raw draft text', () => {
+test('copilotHandoffRoute passes only an opaque workspace- and authority-scoped handoffId, never raw draft text', () => {
   clearCompanionCopilotDrafts();
   const wsA = companionCopilotWorkspaceKey({
     activeProfileId: 'prof-a',
     gatewayUrl: 'https://gw.example',
     principalId: 'user-a',
+    authorityEpoch: 1,
+  });
+  const wsANextEpoch = companionCopilotWorkspaceKey({
+    activeProfileId: 'prof-a',
+    gatewayUrl: 'https://gw.example',
+    principalId: 'user-a',
+    authorityEpoch: 2,
   });
   const wsB = companionCopilotWorkspaceKey({
     activeProfileId: 'prof-b',
     gatewayUrl: 'https://gw.example',
     principalId: 'user-b',
+    authorityEpoch: 1,
   });
 
   const longText = `Inspect ghp_1234567890abcdef1234567890 ${'a'.repeat(900)}`;
@@ -226,8 +242,9 @@ test('copilotHandoffRoute passes only an opaque workspace-scoped handoffId, neve
   assert.match(route.params.handoffId, /^ch-/);
   assert.doesNotMatch(JSON.stringify(route), /Inspect/);
 
-  // Wrong workspace cannot peek or consume.
+  // Different workspace or newer authority epoch cannot peek or consume.
   assert.equal(peekCompanionCopilotDraft(route.params.handoffId, wsB), undefined);
+  assert.equal(peekCompanionCopilotDraft(route.params.handoffId, wsANextEpoch), undefined);
   assert.equal(consumeCompanionCopilotDraft(route.params.handoffId, wsB), undefined);
 
   // Matching workspace reads sanitized, capped draft and consumes once.
@@ -240,32 +257,6 @@ test('copilotHandoffRoute passes only an opaque workspace-scoped handoffId, neve
 
   const id2 = queueCompanionCopilotDraft(wsA, 'Second draft');
   assert.equal(consumeCompanionCopilotDraft(id2, wsA), 'Second draft');
-});
-
-test('prepareStoredDraftForHandoff clears empty saved draft without overwriting non-empty drafts or responses', async () => {
-  const data = new Map<string, string>();
-  const storage = {
-    getItem: async (key: string) => data.get(key) ?? null,
-    setItem: async (key: string, value: string) => {
-      data.set(key, value);
-    },
-  };
-
-  // Empty saved draft from a previous sent message is stripped while preserving responses.
-  data.set('k-empty', JSON.stringify({ draft: '', responses: ['r1'] }));
-  assert.equal(await prepareStoredDraftForHandoff(storage, 'k-empty'), true);
-  assert.deepEqual(JSON.parse(data.get('k-empty') ?? '{}'), { responses: ['r1'] });
-
-  // Non-empty user draft is preserved intact.
-  data.set('k-typed', JSON.stringify({ draft: 'User typed note', responses: ['r1'] }));
-  assert.equal(await prepareStoredDraftForHandoff(storage, 'k-typed'), false);
-  assert.deepEqual(JSON.parse(data.get('k-typed') ?? '{}'), {
-    draft: 'User typed note',
-    responses: ['r1'],
-  });
-
-  // Missing key is a no-op.
-  assert.equal(await prepareStoredDraftForHandoff(storage, 'k-missing'), false);
 });
 
 test('buildFleetMachineSections appends slotless unhealthy machines only when unfiltered', () => {
