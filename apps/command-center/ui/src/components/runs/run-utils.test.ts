@@ -986,4 +986,92 @@ test('isReviewStepOnlyFailure and resolveReviewStepEngine distinguish reviewer f
     ),
     '',
   );
+
+  // Gateway recovery resetting review.startedAt while reattaching an existing reviewer context
+  // must preserve attribution via updatedAt >= review.startedAt or matching reviewerContextId.
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          status: 'review-failed',
+          agentContexts: [
+            {
+              id: 'rev-reattached',
+              role: 'review',
+              label: 'Review',
+              status: 'failed',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'codex',
+              model: 'gpt-6.2-sol',
+              startedAt: '2026-12-01T10:00:00.000Z',
+              updatedAt: '2026-12-01T10:20:00.000Z',
+            },
+          ],
+          steps: [
+            {
+              name: 'review',
+              status: 'failed',
+              startedAt: '2026-12-01T10:15:00.000Z',
+            },
+          ],
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
+
+  // Publication-gate review-failed must attribute to the failed gate reviewer rather than
+  // the earlier completed pipeline review step.
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          status: 'review-failed',
+          agentContexts: [
+            {
+              id: 'rev-pipeline',
+              role: 'review',
+              label: 'Pipeline Review',
+              status: 'complete',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'claude',
+              model: 'opus',
+              startedAt: '2026-12-01T10:00:00.000Z',
+              completedAt: '2026-12-01T10:05:00.000Z',
+            },
+            {
+              id: 'rev-gate',
+              role: 'review',
+              label: 'Gate Review',
+              status: 'failed',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'codex',
+              model: 'gpt-6.2-sol',
+              startedAt: '2026-12-01T10:12:00.000Z',
+              updatedAt: '2026-12-01T10:13:00.000Z',
+            },
+          ],
+          steps: [
+            { name: 'dispatch', status: 'done' },
+            { name: 'monitor', status: 'done' },
+            {
+              name: 'review',
+              status: 'done',
+              completedAt: '2026-12-01T10:05:00.000Z',
+              outputs: { runner: 'claude', model: 'opus' },
+            },
+            {
+              name: 'human-gate',
+              status: 'running',
+              startedAt: '2026-12-01T10:10:00.000Z',
+            },
+          ],
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
 });

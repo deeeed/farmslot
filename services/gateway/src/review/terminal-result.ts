@@ -25,6 +25,138 @@ export class ReviewerStartupError extends ReviewerExitedError {
   }
 }
 
+/**
+ * Structured error for a retryable provider, proxy, or missing-credential failure
+ * observed on a native reviewer command (including after `turn.started`), such as
+ * HTTP 429/502/503/504, provider cooling down / unavailable, or missing env keys.
+ * Constructed strictly at the native command-failure boundary so completed review
+ * finding prose (such as `ResultDecisionHoldError`) can never be misclassified.
+ */
+export class ReviewerProviderFailureError extends ReviewerExitedError {
+  readonly code?: string;
+  readonly httpStatusCode?: number;
+
+  constructor(
+    message: string,
+    options?: ErrorOptions & { code?: string; httpStatusCode?: number },
+  ) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = 'ReviewerProviderFailureError';
+    if (options?.code) this.code = options.code;
+    if (options?.httpStatusCode !== undefined) this.httpStatusCode = options.httpStatusCode;
+  }
+}
+
+const RETRYABLE_PROVIDER_HTTP_STATUS_CODES = new Set([401, 403, 408, 429, 500, 502, 503, 504, 529]);
+
+const RETRYABLE_PROVIDER_ERROR_CODES = new Set([
+  'usageLimitExceeded',
+  'httpConnectionFailed',
+  'responseStreamDisconnected',
+  'responseTooManyFailedAttempts',
+  'unauthorized',
+  'internalServerError',
+  'serverOverloaded',
+  'rateLimitExceeded',
+  'serviceUnavailable',
+  'overloaded_error',
+  'rate_limit_error',
+  'api_error',
+  'service_unavailable',
+  'authentication_error',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+]);
+
+const NATIVE_COMMAND_PROVIDER_FAILURE_PATTERNS: readonly RegExp[] = [
+  /\bmissing environment variable\b/iu,
+  /\b(?:proxy\s+response\s+error|bad\s+gateway|service\s+unavailable|rate\s+limit|too\s+many\s+requests|overloaded|cooling\s+down|provider\s+unavailable|upstream\s+(?:error|timeout|unavailable)|connection\s+refused|no\s+route\s+to\s+host|econnrefused|econnreset|etimedout)\b/iu,
+  /\b(?:http|status(?:\s+code)?|error)\s*[:=]?\s*(?:429|502|503|504|529)\b/iu,
+  /\b(?:429|502|503|504)\s+(?:too\s+many|bad\s+gateway|service\s+unavailable|cooling\s+down|gateway\s+timeout)\b/iu,
+];
+
+function extractRetryableProviderMetadata(
+  value: unknown,
+  seen: Set<unknown> = new Set(),
+  depth = 0,
+): { code?: string; httpStatusCode?: number } | undefined {
+  if (!value || typeof value !== 'object' || seen.has(value) || depth > 5) return undefined;
+  seen.add(value);
+  const record = value as Record<string, unknown>;
+
+  for (const key of ['httpStatusCode', 'statusCode', 'status'] as const) {
+    const raw = record[key];
+    if (typeof raw === 'number' && RETRYABLE_PROVIDER_HTTP_STATUS_CODES.has(raw)) {
+      return { httpStatusCode: raw };
+    }
+  }
+
+  for (const key of ['codexErrorInfo', 'code', 'type'] as const) {
+    const raw = record[key];
+    if (typeof raw === 'string' && RETRYABLE_PROVIDER_ERROR_CODES.has(raw)) {
+      return { code: raw };
+    }
+    if (raw && typeof raw === 'object') {
+      for (const nestedKey of Object.keys(raw as Record<string, unknown>)) {
+        if (RETRYABLE_PROVIDER_ERROR_CODES.has(nestedKey)) {
+          const nested = extractRetryableProviderMetadata(
+            (raw as Record<string, unknown>)[nestedKey],
+            seen,
+            depth + 1,
+          );
+          return {
+            code: nestedKey,
+            ...(nested?.httpStatusCode ? { httpStatusCode: nested.httpStatusCode } : {}),
+          };
+        }
+      }
+      const nested = extractRetryableProviderMetadata(raw, seen, depth + 1);
+      if (nested) return nested;
+    }
+  }
+
+  for (const nestedKey of ['error', 'cause', 'data', 'details'] as const) {
+    if (record[nestedKey] !== undefined) {
+      const nested = extractRetryableProviderMetadata(record[nestedKey], seen, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Classify a native reviewer command/session failure (including mid-turn after
+ * `turn.started`) into a structured {@link ReviewerProviderFailureError} when the
+ * native runner reported a retryable provider, proxy, or missing-credential error.
+ */
+export function classifyNativeReviewerProviderFailure(
+  failure: Error | undefined,
+  snapshot: NativeSessionReadResult,
+): ReviewerProviderFailureError | undefined {
+  const metadata =
+    extractRetryableProviderMetadata(failure?.cause) ?? extractRetryableProviderMetadata(failure);
+  const candidateMessage =
+    failure?.message?.trim() ||
+    snapshot.session.error?.trim() ||
+    formatTerminalDiagnostics(snapshot.session.stderrTail) ||
+    '';
+  if (metadata) {
+    return new ReviewerProviderFailureError(
+      candidateMessage || 'Native reviewer failed with a retryable provider error',
+      { cause: failure, ...metadata },
+    );
+  }
+  if (
+    candidateMessage &&
+    NATIVE_COMMAND_PROVIDER_FAILURE_PATTERNS.some((pattern) => pattern.test(candidateMessage))
+  ) {
+    return new ReviewerProviderFailureError(candidateMessage, { cause: failure });
+  }
+  return undefined;
+}
+
 export class ReviewSnapshotUnavailableError extends Error {
   readonly missingReason?: string;
   readonly detail?: string;
@@ -275,7 +407,9 @@ function matchesRecoverableReviewStartupError(error: unknown, seen: Set<unknown>
   ) {
     return false;
   }
-  if (error instanceof ReviewerStartupError) return true;
+  if (error instanceof ReviewerStartupError || error instanceof ReviewerProviderFailureError) {
+    return true;
+  }
   if (isNativeRunnerAuthError(error)) return true;
   if (error instanceof GatewayMethodError && RECOVERABLE_REVIEW_LAUNCH_GATE_CODES.has(error.code)) {
     return true;

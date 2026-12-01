@@ -930,7 +930,21 @@ test('review-failed enables direct review retry and header badges avoid contradi
   assert.equal(canRetryReviewStep(heldReviewFailed), true);
   assert.equal(canRetryReviewStep(heldReviewFailed, true), false);
   assert.equal(canRetryReviewStep({ ...heldReviewFailed, slotId: null }), false);
-  // Publication-gate `review-failed` where the earlier `review` step succeeded must NOT offer Retry review.
+  // Invalid pipeline review artifact (`review` marked done, later steps skipped) still allows Retry review.
+  assert.equal(
+    canRetryReviewStep({
+      ...heldReviewFailed,
+      steps: [
+        { name: 'dispatch', status: 'done' },
+        { name: 'monitor', status: 'done' },
+        { name: 'review', status: 'done', detail: 'Invalid result artifact' },
+        { name: 'human-gate', status: 'skipped' },
+        { name: 'complete', status: 'skipped' },
+      ],
+    }),
+    true,
+  );
+  // Publication-gate `review-failed` where post-review steps started/failed must NOT offer Retry review.
   assert.equal(
     canRetryReviewStep({
       ...heldReviewFailed,
@@ -939,6 +953,18 @@ test('review-failed enables direct review retry and header badges avoid contradi
         { name: 'monitor', status: 'done' },
         { name: 'review', status: 'done' },
         { name: 'human-gate', status: 'failed' },
+      ],
+    }),
+    false,
+  );
+  assert.equal(
+    canRetryReviewStep({
+      ...heldReviewFailed,
+      steps: [
+        { name: 'dispatch', status: 'done' },
+        { name: 'monitor', status: 'done' },
+        { name: 'review', status: 'done' },
+        { name: 'human-gate', status: 'running', startedAt: '2026-12-01T10:30:00.000Z' },
       ],
     }),
     false,

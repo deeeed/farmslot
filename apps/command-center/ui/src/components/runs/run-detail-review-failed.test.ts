@@ -202,3 +202,31 @@ test('run detail omits Retry review when review-failed occurred at publication g
   assert.doesNotMatch(text, /data-testid="run-retry-review"/);
   assert.doesNotMatch(text, /data-testid="run-error-retry-review"/);
 });
+
+test('run detail keeps Retry review for invalid pipeline review artifacts where review is done and later steps are skipped', () => {
+  const invalidArtifactReviewFailed: Run = {
+    ...makeReviewFailedRun(),
+    error: 'Reviewer review-1 completed with an invalid result artifact',
+    steps: [
+      { name: 'dispatch', status: 'done' },
+      { name: 'monitor', status: 'done' },
+      {
+        name: 'review',
+        status: 'done',
+        detail: 'Reviewer review-1 completed with an invalid result artifact',
+      },
+      { name: 'human-gate', status: 'skipped' },
+      { name: 'complete', status: 'skipped' },
+    ],
+  };
+  const replayedSteps: string[] = [];
+  const tpl = renderRunDetailView(makeViewContext(invalidArtifactReviewFailed, replayedSteps));
+  const text = litText(tpl);
+
+  assert.match(text, /data-testid="run-retry-review"/);
+  assert.match(text, /data-testid="run-error-retry-review"/);
+  const headerClick = findClickByTestId(tpl, 'run-retry-review');
+  assert.equal(typeof headerClick, 'function');
+  headerClick!();
+  assert.deepEqual(replayedSteps, ['review']);
+});

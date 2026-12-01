@@ -99,6 +99,7 @@ import {
   formatEngineIdentifier,
   GRADE_COLORS,
   isEvalCandidateRun,
+  isPipelineReviewStepFailure,
   isReviewStepOnlyFailure,
   pickComparisonPartner,
   prLinkForRun,
@@ -1450,9 +1451,7 @@ function renderRunDetailHeader(ctx: RunDetailViewContext, r: RunListRow, detail:
   const isTerminal = isTerminalRunStatus(r.status);
   const boundSlotId = resolveRunSlotId(r);
   const showHeaderRetryReview =
-    r.status === 'review-failed' &&
-    r.steps.some((step) => step.name === 'review' && step.status === 'failed') &&
-    Boolean(boundSlotId);
+    r.status === 'review-failed' && isPipelineReviewStepFailure(r) && Boolean(boundSlotId);
   return html`
     <source-status-panel
       .context=${{ target: { scope: 'run', targetId: r.id }, actions: ['pin', 'unpin'] }}

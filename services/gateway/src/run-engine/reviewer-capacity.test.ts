@@ -26,6 +26,7 @@ const {
   isRecoverableReviewStartupError,
   isReviewerCapacityError,
   ReviewerExitedError,
+  ReviewerProviderFailureError,
   ReviewerStartupError,
   ReviewSnapshotUnavailableError,
 } = await import('../review/terminal-result.js');
@@ -418,6 +419,11 @@ test('structured reviewer startup, auth, and launch-gate errors hold in review-f
     ),
     new ReviewerStartupError('Proxy response error 502 from codex-lb'),
     new ReviewerStartupError('runner initialization failed'),
+    new ReviewerProviderFailureError('HTTP 503 cooling down', { httpStatusCode: 503 }),
+    new ReviewerProviderFailureError('upstream failed', {
+      code: 'httpConnectionFailed',
+      httpStatusCode: 502,
+    }),
     new NativeRunnerAuthError({
       runner: 'codex',
       node: 'macpro',

@@ -357,6 +357,48 @@ export function resolveRunEngine(run: Pick<Run, 'metrics' | 'steps'>): {
   return { runner, model };
 }
 
+function hasStartedPostReviewStep(run: Pick<RunListRow, 'steps'>, reviewIdx: number): boolean {
+  if (reviewIdx < 0) return false;
+  return run.steps
+    .slice(reviewIdx + 1)
+    .some(
+      (step) =>
+        step.status === 'running' ||
+        step.status === 'done' ||
+        step.status === 'failed' ||
+        Boolean(step.startedAt),
+    );
+}
+
+/**
+ * True when a run's failure belongs to the pipeline `review` step itself —
+ * either the `review` step has `status === 'failed'`, or the run is held in
+ * `review-failed` (for example after an invalid pipeline review artifact where
+ * `orchestrator.ts` records `review` as `done` and skips later steps) with no
+ * post-review step started or failed.
+ */
+export function isPipelineReviewStepFailure(run: Pick<RunListRow, 'status' | 'steps'>): boolean {
+  const reviewIdx = run.steps.findIndex((step) => step.name === 'review');
+  if (reviewIdx < 0) return false;
+  const reviewStep = run.steps[reviewIdx]!;
+  if (reviewStep.status === 'failed') {
+    return run.status === 'review-failed' || isReviewStepOnlyFailure(run);
+  }
+  return (
+    run.status === 'review-failed' &&
+    reviewStep.status === 'done' &&
+    !hasStartedPostReviewStep(run, reviewIdx)
+  );
+}
+
+/**
+ * True when `review-failed` occurred after the pipeline `review` step (e.g., at
+ * the publication gate / human-gate) rather than inside the pipeline `review` step.
+ */
+export function isPublicationGateReviewFailure(run: Pick<RunListRow, 'status' | 'steps'>): boolean {
+  return run.status === 'review-failed' && !isPipelineReviewStepFailure(run);
+}
+
 /**
  * True when only the review step failed after the implementation succeeded
  * (either held in `review-failed` or terminally `failed` on the `review` step).
@@ -384,14 +426,91 @@ export function formatEngineIdentifier(engine: {
   return runner || model;
 }
 
+function anyTimestampAtOrAfter(
+  cutoff: string | null,
+  timestamps: ReadonlyArray<string | null | undefined>,
+): boolean {
+  if (!cutoff) return true;
+  return timestamps.some((value) => {
+    const trimmed = value?.trim();
+    return Boolean(trimmed && trimmed >= cutoff);
+  });
+}
+
 /**
- * Resolve the reviewer runner/model for a run's current review step, so review-step
- * failures attribute to the current failed reviewer attempt rather than blaming the
- * implementation worker or a stale historical reviewer context from an earlier attempt.
+ * Resolve the reviewer runner/model for a run's failed review attempt, attributing
+ * publication-gate failures to the gate reviewer and pipeline review failures to
+ * the current failed pipeline attempt (never blaming the implementation worker or
+ * a stale historical reviewer context from an earlier attempt).
  */
 export function resolveReviewStepEngine(
-  run: Pick<Run, 'steps' | 'agentContexts' | 'engineState'>,
+  run: Pick<Run, 'steps' | 'agentContexts' | 'engineState'> & Partial<Pick<Run, 'status'>>,
 ): { runner: string | null; model: string | null } {
+  const reviewContexts = (run.agentContexts ?? []).filter(
+    (context) => context.role === 'review' && (context.runner?.trim() || context.model?.trim()),
+  );
+  const publishReviews = run.engineState?.publishGate?.reviews ?? [];
+
+  if (run.status && isPublicationGateReviewFailure({ status: run.status, steps: run.steps })) {
+    const reviewIdx = run.steps.findIndex((step) => step.name === 'review');
+    const postReviewSteps = reviewIdx >= 0 ? run.steps.slice(reviewIdx + 1) : run.steps;
+    const gateStep =
+      [...postReviewSteps]
+        .reverse()
+        .find((step) => step.status === 'failed' || step.status === 'running') ??
+      postReviewSteps.find((step) => step.name === 'human-gate');
+    const gateCutoff =
+      gateStep?.startedAt?.trim() ||
+      (reviewIdx >= 0 ? run.steps[reviewIdx]?.completedAt?.trim() : null) ||
+      null;
+
+    const gateContexts = reviewContexts.filter((context) =>
+      anyTimestampAtOrAfter(gateCutoff, [
+        context.startedAt,
+        context.updatedAt,
+        context.completedAt,
+        context.lastSignalAt,
+      ]),
+    );
+    const failedGateContext =
+      [...gateContexts]
+        .reverse()
+        .find((context) => context.status === 'failed' || context.status === 'blocked') ??
+      gateContexts.at(-1);
+    if (failedGateContext) {
+      return {
+        runner: failedGateContext.runner?.trim() || null,
+        model: failedGateContext.model?.trim() || null,
+      };
+    }
+
+    const gateReviews = publishReviews.filter(
+      (review) =>
+        (review.runner?.trim() || review.model?.trim()) &&
+        (review.source === 'human-gate' || anyTimestampAtOrAfter(gateCutoff, [review.completedAt])),
+    );
+    const failedGateReview =
+      [...gateReviews].reverse().find((review) => review.verdict === 'failed') ??
+      gateReviews.at(-1);
+    if (failedGateReview) {
+      return {
+        runner: failedGateReview.runner?.trim() || null,
+        model: failedGateReview.model?.trim() || null,
+      };
+    }
+
+    const plannedGate = run.engineState?.publishGate?.reviewSequence?.find(
+      (entry) => entry.runner?.trim() || entry.model?.trim(),
+    );
+    if (plannedGate) {
+      return {
+        runner: plannedGate.runner?.trim() || null,
+        model: plannedGate.model?.trim() || null,
+      };
+    }
+    return { runner: null, model: null };
+  }
+
   const reviewStep = run.steps.find((step) => step.name === 'review');
   const stepStartedAt = reviewStep?.startedAt?.trim() || null;
 
@@ -404,23 +523,26 @@ export function resolveReviewStepEngine(
   const selection = isRecord(reviewStep?.inputs) ? reviewStep.inputs.reviewSelection : undefined;
   const selRunner = recordString(selection, 'runner')?.trim() || null;
   const selModel = recordString(selection, 'model')?.trim() || null;
+  const activeContextId =
+    recordString(reviewStep?.outputs, 'reviewerContextId')?.trim() ||
+    recordString(reviewStep?.outputs, 'contextId')?.trim() ||
+    recordString(reviewStep?.inputs, 'reviewerContextId')?.trim() ||
+    recordString(reviewStep?.inputs, 'contextId')?.trim() ||
+    null;
 
-  const matchesCurrentAttempt = (startedAt?: string, updatedAt?: string): boolean => {
-    if (!stepStartedAt) return true;
-    const candidateAt = startedAt?.trim() || updatedAt?.trim() || null;
-    if (!candidateAt) return false;
-    return candidateAt >= stepStartedAt;
-  };
-
-  const currentReviewContexts = (run.agentContexts ?? []).filter(
+  const currentReviewContexts = reviewContexts.filter(
     (context) =>
-      context.role === 'review' &&
-      (context.runner?.trim() || context.model?.trim()) &&
-      matchesCurrentAttempt(context.startedAt, context.updatedAt),
+      (activeContextId !== null && context.id === activeContextId) ||
+      anyTimestampAtOrAfter(stepStartedAt, [
+        context.startedAt,
+        context.updatedAt,
+        context.completedAt,
+        context.lastSignalAt,
+      ]),
   );
   const failedContext = [...currentReviewContexts]
     .reverse()
-    .find((context) => context.status === 'failed');
+    .find((context) => context.status === 'failed' || context.status === 'blocked');
   const preferredContext = failedContext ?? currentReviewContexts.at(-1);
 
   if (selRunner || selModel) {
@@ -443,13 +565,12 @@ export function resolveReviewStepEngine(
     };
   }
 
-  const publishReviews = run.engineState?.publishGate?.reviews ?? [];
   const latestReview = [...publishReviews]
     .reverse()
     .find(
       (review) =>
         (review.runner?.trim() || review.model?.trim()) &&
-        matchesCurrentAttempt(review.completedAt, review.completedAt),
+        anyTimestampAtOrAfter(stepStartedAt, [review.completedAt]),
     );
   if (latestReview) {
     return {

@@ -16,6 +16,7 @@ import { resolveEffectiveDomain, resolveRunnerPath } from '@farmslot/slot-config
 import { markAgentContextStatus, upsertAgentContext } from '../agents/contexts.js';
 import { getProjectField, loadProjectVars, loadSlotVars } from '../core/config.js';
 import { execOnSlot, isLocal } from '../core/exec.js';
+import { GatewayMethodError } from '../core/method-error.js';
 import { slotFileExists } from '../core/slot-io.js';
 import { shellQuote } from '../core/tmux.js';
 import { readEvalReviewContribution, recordEvalJudgeResult } from '../evals/judge.js';
@@ -149,6 +150,7 @@ import {
 } from './snapshots.js';
 import { expandReviewTemplate } from './templates.js';
 import {
+  classifyNativeReviewerProviderFailure,
   isRecoverableReviewInfrastructureError,
   isRecoverableReviewStartupError,
   isReviewerCapacityError,
@@ -1042,16 +1044,49 @@ async function runNativeReviewAttempt(
         completion !== 'deferred' &&
         (['closed', 'failed'].includes(snapshot.session.state) || command?.outcome === 'failed')
       ) {
+        // Drain remaining event pages before concluding `!turnStarted` so a warm
+        // session whose `turn.started` sits on a later page is not misclassified as
+        // a startup exit.
+        if (!turnStarted && snapshot.hasMore) {
+          let drainCursor = snapshot.cursor;
+          let page = snapshot;
+          while (!turnStarted && page.hasMore) {
+            const next = await readNativeWorkerSnapshot(runId, 'review', contextId, {
+              after: drainCursor,
+              limit: 500,
+            });
+            for (const event of next.events) {
+              if (
+                event.sessionId === reviewBinding.sessionId &&
+                event.generation === reviewBinding.generation &&
+                event.commandId === context.nativeSession!.commandId &&
+                ['turn.started', 'text.delta', 'tool.started', 'tool.completed'].includes(
+                  event.type,
+                )
+              ) {
+                turnStarted = true;
+                break;
+              }
+            }
+            page = next;
+            if (next.cursor <= drainCursor) break;
+            drainCursor = next.cursor;
+          }
+        }
         const failure =
           command?.outcome === 'failed'
             ? await readNativeWorkerCommandError(runId, 'review', contextId)
             : undefined;
         const reason =
           snapshot.session.error ?? 'Native reviewer stopped without a valid terminal signal';
-        const exitError = reviewerExitForNativeSnapshot(snapshot, failure, {
+        const authOrExitError = reviewerExitForNativeSnapshot(snapshot, failure, {
           startup: !turnStarted,
         });
-        if (exitError) throw exitError;
+        if (authOrExitError instanceof GatewayMethodError) throw authOrExitError;
+        if (authOrExitError instanceof ReviewerStartupError) throw authOrExitError;
+        const providerError = classifyNativeReviewerProviderFailure(failure, snapshot);
+        if (providerError) throw providerError;
+        if (authOrExitError) throw authOrExitError;
         if (!turnStarted) {
           throw new ReviewerStartupError(failure?.message ?? reason, { cause: failure });
         }

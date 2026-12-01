@@ -38,6 +38,7 @@ import {
   collectRunEvidenceArtifacts,
   dispositionColor,
   dispositionLabel,
+  isPipelineReviewStepFailure,
   isReviewStepOnlyFailure,
   runStatusColor,
 } from './run-utils.js';
@@ -161,7 +162,12 @@ export function canReplayRunSteps(
   );
 }
 
-/** True when a run held in `review-failed` can retry its failed `review` step directly on its retained slot. */
+/**
+ * True when a run held in `review-failed` can retry its pipeline `review` step
+ * directly on its retained slot (including invalid pipeline review artifacts where
+ * `review` is `done` and later steps were skipped, while excluding publication-gate
+ * failures where post-review steps have already started or failed).
+ */
 export function canRetryReviewStep(
   run:
     | Pick<
@@ -175,7 +181,7 @@ export function canRetryReviewStep(
   if (!run || actionsBlocked) return false;
   if (run.status !== 'review-failed') return false;
   if (run.engineState?.operatorForceCompleted || run.output?.closedAt) return false;
-  if (!run.steps.some((step) => step.name === 'review' && step.status === 'failed')) return false;
+  if (!isPipelineReviewStepFailure(run)) return false;
   return !!resolveRunSlotId(run) && !run.decisions.some((decision) => !decision.resolvedAt);
 }
 

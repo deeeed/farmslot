@@ -7,6 +7,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 
 import {
+  classifyNativeReviewerProviderFailure,
   findUncertainReviewerOperation,
   isRecoverableReviewInfrastructureError,
   isRecoverableReviewStartupError,
@@ -14,6 +15,7 @@ import {
   nativeReviewerFailure,
   ReviewerExitedError,
   reviewerExitForNativeSnapshot,
+  ReviewerProviderFailureError,
   ReviewerStartupError,
   TerminalReviewArtifactError,
 } from './terminal-result.js';
@@ -325,4 +327,55 @@ test('unauthenticated stopped native reviewer surfaces RUNNER_AUTH_REQUIRED and 
   assert.ok(midTurnExit instanceof ReviewerExitedError);
   assert.equal(midTurnExit instanceof ReviewerStartupError, false);
   assert.equal(isRecoverableReviewStartupError(midTurnExit), false);
+});
+
+test('classifyNativeReviewerProviderFailure classifies mid-turn structured provider errors while excluding policy refusals', () => {
+  // Structured Codex httpConnectionFailed + HTTP 502 after turn.started.
+  const http502 = classifyNativeReviewerProviderFailure(
+    new Error('upstream connection failed', {
+      cause: {
+        error: { codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 502 } } },
+        willRetry: false,
+      },
+    }),
+    response,
+  );
+  assert.ok(http502 instanceof ReviewerProviderFailureError);
+  assert.ok(http502 instanceof ReviewerExitedError);
+  assert.equal(http502.code, 'httpConnectionFailed');
+  assert.equal(http502.httpStatusCode, 502);
+  assert.equal(isRecoverableReviewStartupError(http502), true);
+
+  // Structured usageLimitExceeded / 429 and proxy cooling-down command text.
+  const rateLimit = classifyNativeReviewerProviderFailure(
+    new Error('Rate limit exceeded', {
+      cause: { error: { codexErrorInfo: 'usageLimitExceeded' }, willRetry: false },
+    }),
+    response,
+  );
+  assert.ok(rateLimit instanceof ReviewerProviderFailureError);
+  assert.equal(isRecoverableReviewStartupError(rateLimit), true);
+
+  for (const text of [
+    'Proxy response error 502',
+    'HTTP 503 cooling down',
+    'Missing environment variable: CODEX_LB_API_KEY',
+    '504 Gateway Timeout',
+  ]) {
+    const classified = classifyNativeReviewerProviderFailure(new Error(text), response);
+    assert.ok(
+      classified instanceof ReviewerProviderFailureError,
+      `expected provider error: ${text}`,
+    );
+    assert.equal(isRecoverableReviewStartupError(classified), true);
+  }
+
+  // Non-retryable policy refusal (cyberPolicy) must NOT classify as a retryable provider error.
+  const policyRefusal = classifyNativeReviewerProviderFailure(
+    new Error('This content was flagged for possible cybersecurity risk.', {
+      cause: { error: { codexErrorInfo: 'cyberPolicy' }, willRetry: false },
+    }),
+    response,
+  );
+  assert.equal(policyRefusal, undefined);
 });
