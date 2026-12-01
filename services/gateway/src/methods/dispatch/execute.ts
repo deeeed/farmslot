@@ -58,7 +58,10 @@ import {
   tmuxFieldFormat,
   tmuxShellSnippet,
 } from '../../core/tmux.js';
-import { writeTmuxLaunchScript } from '../../core/tmux-launch-script.js';
+import {
+  resolveRemoteLaunchCommand,
+  writeTmuxLaunchScript,
+} from '../../core/tmux-launch-script.js';
 import { auditBlindTrialTask, verifyBlindTrialForDispatch } from '../../evals/blind-trial.js';
 import { usesNodeLink } from '../../fleet/node-link-policy.js';
 import { ensureRunRuntimeReady } from '../../fleet/runtime-ready.js';
@@ -738,11 +741,17 @@ async function respawnRoleWindowWithCommand(
   beforeRespawn: () => Promise<void>,
   blindEnvironment?: readonly string[],
 ): Promise<void> {
+  const resolvedCommand = await resolveRemoteLaunchCommand(vars, command);
   const launchCommand = await writeTmuxLaunchScript(
     vars,
     target,
-    buildRoleLaunchCommandWithDiagnosticHold(command, vars.remoteRepo, Boolean(blindEnvironment)),
+    buildRoleLaunchCommandWithDiagnosticHold(
+      resolvedCommand,
+      vars.remoteRepo,
+      Boolean(blindEnvironment),
+    ),
     blindEnvironment,
+    { resolved: true },
   );
   await beforeRespawn();
   const respawned = await execOnSlot(

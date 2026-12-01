@@ -32,7 +32,7 @@ import {
 } from '../gateway-service.js';
 import { resolveGatewayTls } from '../gateway-tls.js';
 import { repoRoot } from '../onboarding/workspace.js';
-import { onStdoutClosed, OutputContext } from '../output.js';
+import { isStdoutClosed, onStdoutClosed, OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
 interface GatewayHealthResult {
@@ -467,18 +467,29 @@ export function registerServiceSubcommands(
       if (!Number.isInteger(lines) || lines < 0)
         throw new GatewayServiceError(`--lines must be a whole number (got ${opts.lines})`);
       const { command, args } = service.logsCommand(lines, opts.follow === true);
-      const child = spawn(command, args, { stdio: 'inherit' });
+      const child = spawn(command, args, { stdio: ['inherit', 'pipe', 'inherit'] });
+      let stoppedByStdoutClose = false;
       const offStdoutClosed = onStdoutClosed(() => {
+        stoppedByStdoutClose = true;
         child.kill('SIGTERM');
+      });
+      child.stdout?.on('data', (chunk: Buffer) => {
+        if (!stoppedByStdoutClose && !isStdoutClosed()) {
+          process.stdout.write(chunk);
+        }
       });
       child.once('error', (error) => {
         offStdoutClosed();
         output.error(`tail failed to start: ${error.message}`);
-        process.exit(1);
+        process.exitCode = 1;
       });
-      child.once('exit', (code) => {
+      child.once('exit', (code, signal) => {
         offStdoutClosed();
-        process.exit(code ?? 1);
+        if (stoppedByStdoutClose || signal === 'SIGPIPE') {
+          process.exitCode = 0;
+        } else {
+          process.exitCode = code ?? 1;
+        }
       });
     } catch (err) {
       output.error(err instanceof Error ? err.message : String(err));
