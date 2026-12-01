@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { OperatorSnapshotResult, Run } from '@farmslot/protocol';
 
-import { buildCopilotBootstrapBrief } from './bootstrap-brief.js';
+import { buildCopilotBootstrapBrief, sanitizeRepoIdentity } from './bootstrap-brief.js';
 import { testCheckout, testWorkload } from './test-helpers.js';
 
 test('bootstrap brief includes every required projection and excludes secrets', () => {
@@ -86,4 +86,86 @@ test('bootstrap brief includes every required projection and excludes secrets', 
   assert.match(brief, /full-live/);
   assert.doesNotMatch(brief, /ghp_/);
   assert.match(brief, /\[REDACTED\]/);
+  assert.match(brief, /## Orchestrator diagnostic playbook/);
+});
+
+test('bootstrap brief includes farm project topology and monitoring log paths when supplied', () => {
+  const brief = buildCopilotBootstrapBrief({
+    generatedAt: '2026-12-01T00:00:00.000Z',
+    runtime: {
+      runner: 'pi',
+      model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+      safetyTier: 'dangerous',
+    },
+    checkout: testCheckout('/operator/farmslot'),
+    operator: {
+      generatedAt: '2026-12-01T00:00:00.000Z',
+      sources: {},
+      counts: {
+        totalSlots: 1,
+        readySlots: 1,
+        busySlots: 0,
+        heldSlots: 0,
+        activeRuns: 0,
+        queuedItems: 0,
+        pendingDecisions: 0,
+        recentEvents: 0,
+      },
+      fleet: {},
+      machines: [],
+      activeRuns: [],
+      queue: [],
+      pendingDecisions: [],
+      recentEvents: [],
+    } as unknown as OperatorSnapshotResult,
+    screenEvidence: null,
+    observerEvidence: [],
+    savedMemory: '',
+    runs: [],
+    workload: testWorkload(true),
+    backlog: { queue: [] },
+    roadmap: '',
+    cadence: { watch: '30s' },
+    monitoringPaths: {
+      home: '/home/operator/.farmslot',
+      logsDir: '/home/operator/.farmslot/state/logs',
+      extraLogDirs: [],
+      runArchiveDir: '/home/operator/.farmslot/data/run-archive',
+      copilotRuntimeDir: '/home/operator/.farmslot/state/copilot-runtime',
+      projectsDir: '/home/operator/.farmslot/config/projects',
+      poolDir: '/home/operator/.farmslot/config/pool',
+    },
+    projectsTopology: [
+      {
+        name: 'farmslot-farm',
+        repoIdentity: sanitizeRepoIdentity(
+          'https://operator:supersecret@github.com/deeeed/farmslot.git',
+        ),
+        defaultBranch: 'main',
+        ciRepo: 'deeeed/farmslot',
+        packRoot: '/home/operator/.farmslot/config/projects/farmslot-farm',
+        configPath: '/home/operator/.farmslot/config/projects/farmslot-farm/project.json',
+        runtimeDir: '.sandbox/farmslot-farm/agent',
+        artifactDir: '.sandbox/farmslot-farm/worker-task',
+        slots: [
+          {
+            slot: 'macpro-ff-1',
+            machine: 'macpro',
+            repo: '/Volumes/FD/farm/farmslot-1',
+            branch: 'main',
+            health: 'ready',
+          },
+        ],
+        healthChecks: ['gateway'],
+        defaults: {},
+      },
+    ],
+  });
+  assert.match(brief, /## Monitoring and log paths/);
+  assert.match(brief, /## Farm and project monitoring map/);
+  assert.match(brief, /farmslot-farm\/project\.json/);
+  assert.match(brief, /\/Volumes\/FD\/farm\/farmslot-1/);
+  assert.match(brief, /https:\/\/github\.com\/deeeed\/farmslot\.git/);
+  assert.doesNotMatch(brief, /supersecret/);
+  assert.match(brief, /\/home\/operator\/\.farmslot\/state\/logs/);
 });

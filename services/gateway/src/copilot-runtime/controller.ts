@@ -40,10 +40,19 @@ import {
 import { buildLiveCopilotBootstrapBrief } from './bootstrap-brief.js';
 import {
   COPILOT_TMUX_SESSION,
+  type CopilotProviderProbe,
   type CopilotTmuxAdapter,
+  envCopilotAutostartEnabled,
+  envCopilotSafetyTier,
+  envCopilotUnavailablePolicy,
   localCopilotTmuxAdapter,
+  probeCopilotProvider,
+  resolveCopilotFallbacks,
+  resolveCopilotPreset,
   resolveCopilotRunner,
   resolveOperatorCheckout,
+  validateCopilotSafetyTier,
+  validateCopilotUnavailablePolicy,
 } from './launcher.js';
 import { inspectCopilotCheckout } from './live-fix-policy.js';
 import { buildCopilotWorkloadSnapshot, type WorkloadResourceInput } from './resource-policy.js';
@@ -63,6 +72,15 @@ const RECONCILE_MS = 5_000;
 const ACTION_STATUS_TRIES = 3;
 function dangerousAutostartEnabled(): boolean {
   return process.env.FARMSLOT_COPILOT_DANGEROUS_AUTOSTART === COPILOT_DANGEROUS_TYPED_PHRASE;
+}
+function initialAutostartEnabled(): boolean {
+  return dangerousAutostartEnabled() || envCopilotAutostartEnabled();
+}
+function initialSafetyTier(): 'dangerous' | 'sandboxed' {
+  const fromEnv = envCopilotSafetyTier();
+  if (fromEnv) return fromEnv;
+  if (dangerousAutostartEnabled() || envCopilotAutostartEnabled()) return 'dangerous';
+  return 'sandboxed';
 }
 function configuredOwner(): string {
   const owner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID?.trim();
@@ -84,6 +102,7 @@ export interface CopilotRuntimeControllerOptions {
   buildBootstrap?: typeof buildLiveCopilotBootstrapBrief;
   workload?: (copilotRunning: boolean) => CopilotWorkloadSnapshot;
   observeNative?: (owner: string, changed: () => void) => () => void;
+  probeProvider?: CopilotProviderProbe;
 }
 
 /** Singleton launch policy only. The native host is the sole conversation writer. */
@@ -98,6 +117,7 @@ export class CopilotRuntimeController {
   private readonly inspectCheckout: typeof inspectCopilotCheckout;
   private readonly observeCheckout: NonNullable<CopilotRuntimeControllerOptions['observeCheckout']>;
   private readonly buildBootstrap: typeof buildLiveCopilotBootstrapBrief;
+  private readonly probeProvider: CopilotProviderProbe;
   private readonly workloadOverride?: CopilotRuntimeControllerOptions['workload'];
   private persisted: PersistedCopilotRuntime | null = null;
   private committed?: CopilotRuntimeSession;
@@ -115,6 +135,7 @@ export class CopilotRuntimeController {
   private checkedAt = -Infinity;
   private legacyOwned = false;
   private legacyCandidates: string[] = [];
+  private stopSequence = 0;
 
   constructor(options: CopilotRuntimeControllerOptions = {}) {
     this.store = options.store ?? new CopilotRuntimeStore();
@@ -137,6 +158,7 @@ export class CopilotRuntimeController {
         });
       });
     this.buildBootstrap = options.buildBootstrap ?? buildLiveCopilotBootstrapBrief;
+    this.probeProvider = options.probeProvider ?? probeCopilotProvider;
     this.workloadOverride = options.workload;
     this.observeNative =
       options.observeNative ?? ((owner, changed) => onNativeSessionChange('local', owner, changed));
@@ -164,15 +186,13 @@ export class CopilotRuntimeController {
     );
     await this.reconcile();
     this.initialized = true;
-    if (
-      this.persisted?.session.autostart &&
+    const shouldAutostart =
+      (this.persisted?.session.autostart ?? initialAutostartEnabled()) &&
       !this.legacyCandidates.length &&
-      ['stopped', 'failed'].includes(this.persisted.session.status)
-    ) {
-      // This preserves an explicitly configured policy. Reading a page never sets autostart.
-      void this.startWithPolicy({}, dangerousAutostartEnabled()).catch((error) =>
-        this.backgroundFailed(error),
-      );
+      (!this.persisted || ['stopped', 'failed'].includes(this.persisted.session.status));
+    if (shouldAutostart) {
+      // Preserves explicitly configured opt-in autostart (or env autostart). Reading a page never sets autostart.
+      void this.startWithPolicy({}, true).catch((error) => this.backgroundFailed(error));
     }
   }
   async status(): Promise<CopilotStatusResult> {
@@ -200,8 +220,10 @@ export class CopilotRuntimeController {
           runner,
           model,
           effort,
-          autostart: dangerousAutostartEnabled(),
-          safetyTier: dangerousAutostartEnabled() ? 'dangerous' : 'sandboxed',
+          autostart: initialAutostartEnabled(),
+          safetyTier: initialSafetyTier(),
+          autostartSafetyTier: initialSafetyTier(),
+          unavailablePolicy: envCopilotUnavailablePolicy(),
           checkout,
           workload: this.workload(false),
           lastDelivery: this.idleDelivery(now),
@@ -276,12 +298,35 @@ export class CopilotRuntimeController {
     authorize: () => void = () => {},
   ): Promise<CopilotConfigureResult> {
     const { session } = await this.actionStatus();
-    const requestedRunner = params.runner ?? session.runner;
+    const presetResolved = params.preset ? resolveCopilotPreset(params.preset) : undefined;
+    const requestedRunner = params.runner ?? presetResolved?.runner ?? session.runner;
     const { runner, model, effort } = resolveCopilotRunner({
       runner: requestedRunner,
-      model: params.model ?? (requestedRunner === session.runner ? session.model : undefined),
-      effort: params.effort ?? (requestedRunner === session.runner ? session.effort : undefined),
+      model:
+        params.model ??
+        presetResolved?.model ??
+        (requestedRunner === session.runner ? session.model : undefined),
+      effort:
+        params.effort ??
+        presetResolved?.effort ??
+        (requestedRunner === session.runner ? session.effort : undefined),
     });
+    const nextAutostart = params.autostart ?? session.autostart;
+    // Keep autostartSafetyTier isolated from one-off manual starts and require explicit safetyTier
+    // consent rather than silently escalating legacy `{ autostart: true }` callers.
+    const nextAutostartSafetyTier =
+      params.safetyTier !== undefined
+        ? validateCopilotSafetyTier(params.safetyTier)
+        : (session.autostartSafetyTier ??
+          (dangerousAutostartEnabled() ? 'dangerous' : 'sandboxed'));
+    const nextUnavailablePolicy =
+      params.unavailablePolicy !== undefined
+        ? validateCopilotUnavailablePolicy(params.unavailablePolicy)
+        : (session.unavailablePolicy ?? envCopilotUnavailablePolicy());
+    const nextFallbacks =
+      params.fallbacks !== undefined
+        ? resolveCopilotFallbacks(params.fallbacks)
+        : session.fallbacks;
     authorize();
     if (
       (['starting', 'running', 'reconnecting', 'stopping'].includes(session.status) ||
@@ -294,7 +339,10 @@ export class CopilotRuntimeController {
       runner,
       model,
       effort,
-      autostart: params.autostart ?? session.autostart,
+      autostart: nextAutostart,
+      autostartSafetyTier: nextAutostartSafetyTier,
+      unavailablePolicy: nextUnavailablePolicy,
+      ...(nextFallbacks !== undefined ? { fallbacks: nextFallbacks } : {}),
       dangerousLaunch: dangerousLaunchBinding({
         checkout: session.checkout,
         runner,
@@ -304,7 +352,16 @@ export class CopilotRuntimeController {
       updatedAt: this.timestamp(),
     });
     await this.persist();
-    await this.audit('configure', { runner, model, effort, autostart: session.autostart });
+    await this.audit('configure', {
+      ...(params.preset ? { preset: params.preset } : {}),
+      runner,
+      model,
+      effort,
+      autostart: session.autostart,
+      autostartSafetyTier: session.autostartSafetyTier,
+      unavailablePolicy: session.unavailablePolicy,
+      ...(session.fallbacks ? { fallbacks: session.fallbacks } : {}),
+    });
     this.emitRuntime();
     return { session };
   }
@@ -409,8 +466,9 @@ export class CopilotRuntimeController {
         }
       }
     }
+    const startStopSeq = this.stopSequence;
     const configuredRunner = continuation ? session.runner : (params.runner ?? session.runner);
-    const { runner, model, effort } = resolveCopilotRunner({
+    const primary = resolveCopilotRunner({
       runner: configuredRunner,
       model: continuation
         ? session.model
@@ -419,32 +477,103 @@ export class CopilotRuntimeController {
         ? session.effort
         : (params.effort ?? (configuredRunner === session.runner ? session.effort : undefined)),
     });
+    const autostartTier =
+      session.autostartSafetyTier ?? (dangerousAutostartEnabled() ? 'dangerous' : 'sandboxed');
     const safetyTier = continuation
       ? session.safetyTier
-      : (params.safetyTier ?? (localAutostart ? 'dangerous' : 'sandboxed'));
+      : (params.safetyTier ?? (localAutostart ? autostartTier : 'sandboxed'));
     if (safetyTier === 'full-auto')
       throw new Error('Co-Pilot supports sandboxed or explicitly confirmed dangerous starts');
-    const binding = dangerousLaunchBinding({ checkout: session.checkout, runner, model, effort });
+
+    // Preflight local/self-hosted providers (e.g. Sparks DeepSeek) before creating a native session.
+    // On unavailability, either skip startup cleanly or walk the configured fallback list.
+    let effective =
+      continuation && session.activeFallback
+        ? resolveCopilotRunner(session.activeFallback)
+        : primary;
+    let activeFallback: { runner: string; model: string; effort?: string } | undefined =
+      continuation ? session.activeFallback : undefined;
+    const unavailablePolicy = session.unavailablePolicy ?? envCopilotUnavailablePolicy();
+    if (!continuation) {
+      const checkedAt = this.timestamp();
+      const probe = await this.probeProvider({ runner: primary.runner, model: primary.model });
+      if (this.disposed || this.stopSequence !== startStopSeq)
+        throw new Error('Co-Pilot start was stopped');
+      if (probe.reachable) {
+        session.providerStatus = { reachable: true, checkedAt };
+        activeFallback = undefined;
+      } else {
+        session.providerStatus = { reachable: false, reason: probe.reason, checkedAt };
+        if (unavailablePolicy === 'fallback' && session.fallbacks?.length) {
+          for (const candidate of session.fallbacks) {
+            const resolved = resolveCopilotRunner(candidate);
+            const fallbackProbe = await this.probeProvider({
+              runner: resolved.runner,
+              model: resolved.model,
+            });
+            if (this.disposed || this.stopSequence !== startStopSeq)
+              throw new Error('Co-Pilot start was stopped');
+            if (fallbackProbe.reachable) {
+              effective = resolved;
+              activeFallback = resolved;
+              break;
+            }
+          }
+        }
+        if (!activeFallback) {
+          delete session.activeFallback;
+          if (localAutostart) {
+            session.status = 'stopped';
+            session.terminalReason = `provider-unavailable: ${probe.reason ?? 'target unreachable'}`;
+            session.updatedAt = checkedAt;
+            await this.persist();
+            await this.audit('start', {
+              runner: primary.runner,
+              model: primary.model,
+              skipped: true,
+              reason: session.terminalReason,
+            });
+            this.emitRuntime();
+            return { session, reused: false, reconnected: false };
+          }
+          throw new Error(
+            `Co-Pilot provider unavailable (${primary.runner}/${primary.model}): ${probe.reason ?? 'target unreachable'}`,
+          );
+        }
+      }
+    }
+    const { runner, model, effort } = effective;
+    const effectiveBinding = dangerousLaunchBinding({
+      checkout: session.checkout,
+      runner,
+      model,
+      effort,
+    });
+    // Bind manual dangerous confirmation strictly to the runner/model that will actually launch.
     if (safetyTier === 'dangerous' && !localAutostart && !continuation)
-      assertDangerousConfirmation(binding, params.confirmation);
+      assertDangerousConfirmation(effectiveBinding, params.confirmation);
+    if (this.disposed || this.stopSequence !== startStopSeq)
+      throw new Error('Co-Pilot start was stopped');
     // An interrupted ensure keeps its precommitted UUID. A terminal process requires an explicit
     // new Start and a fresh UUID, never an uncertain resume or a replayed first message.
     const attempt = this.persisted!.pendingNativeSessionId ?? randomUUID();
     const commandId = `copilot-bootstrap:${attempt}`;
     const startedAt = this.timestamp();
     Object.assign(session, {
-      runner,
-      model,
-      effort,
+      runner: primary.runner,
+      model: primary.model,
+      effort: primary.effort,
+      ...(activeFallback ? { activeFallback } : {}),
       safetyTier,
       status: 'starting',
       nativeSession: { sessionId: attempt, executionNodeId: 'local' },
       startedAt,
       updatedAt: startedAt,
       createdAt: session.createdAt ?? startedAt,
-      dangerousLaunch: binding,
+      dangerousLaunch: effectiveBinding,
       lastDelivery: this.idleDelivery(startedAt),
     });
+    if (!activeFallback) delete session.activeFallback;
     this.persisted!.nativeOwnerPrincipalId = owner;
     this.persisted!.pendingNativeSessionId = attempt;
     delete this.persisted!.stoppedNativeSessionId;
@@ -539,6 +668,7 @@ export class CopilotRuntimeController {
     params: CopilotStopParams = {},
     authorize: () => void = () => {},
   ): Promise<CopilotStopResult> {
+    this.stopSequence += 1;
     const { session } = await this.actionStatus();
     let settledLaunchFailure: string | undefined;
     this.legacyCandidates = await this.tmux.listCandidates(COPILOT_TMUX_SESSION);
