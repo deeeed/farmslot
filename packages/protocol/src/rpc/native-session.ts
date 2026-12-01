@@ -334,6 +334,8 @@ export interface NativeToolDiff {
 export interface NativeSessionTool {
   /** The runner's own tool name, such as Bash or commandExecution. */
   name: string;
+  /** Concise human-readable title summarizing the tool call, when provided by the adapter. */
+  title?: string;
   input?: unknown;
   output?: unknown;
   diffs?: NativeToolDiff[];

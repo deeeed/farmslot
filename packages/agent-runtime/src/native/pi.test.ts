@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { observePiAccount, piAccountState } from './account-pi.js';
-import { piNativeAdapter } from './pi.js';
+import { piNativeAdapter, piToolTitle } from './pi.js';
 import { PiRpc } from './pi-rpc.js';
 import type { NativeEventInput } from './types.js';
 
@@ -157,12 +157,32 @@ test('a Pi turn streams text and tools and completes when Pi settles', async () 
     assert.equal(events.find((e) => e.type === 'text.delta')?.text, 'ANSWER');
     const tools = events.filter((e) => e.type === 'tool.completed').map((e) => e.tool!);
     assert.deepEqual(
-      tools.map(({ kind, command, paths, status }) => ({ kind, command, paths, status })),
+      tools.map(({ kind, title, command, paths, status }) => ({
+        kind,
+        title,
+        command,
+        paths,
+        status,
+      })),
       [
-        { kind: 'command', command: 'npm test', paths: undefined, status: 'completed' },
-        { kind: 'file-read', command: undefined, paths: ['src/a.ts'], status: 'failed' },
+        {
+          kind: 'command',
+          title: '$ npm test',
+          command: 'npm test',
+          paths: undefined,
+          status: 'completed',
+        },
+        {
+          kind: 'file-read',
+          title: 'read a.ts',
+          command: undefined,
+          paths: ['src/a.ts'],
+          status: 'failed',
+        },
       ],
     );
+    const startedTitles = events.filter((e) => e.type === 'tool.started').map((e) => e.tool?.title);
+    assert.deepEqual(startedTitles, ['$ npm test', 'read a.ts']);
     assert.equal(events.find((e) => e.type === 'turn.completed')?.status, 'completed');
   } finally {
     await session.close();
@@ -497,4 +517,30 @@ test('Pi identifies local usage from assistant message provider even when option
     await session.close();
     f.cleanup();
   }
+});
+
+test('piToolTitle formats concise titles for file, command, and search tools', () => {
+  assert.equal(
+    piToolTitle('read', { path: '/Users/dev/.farmslot/state/copilot-runtime/bootstrap.md' }),
+    'read bootstrap.md',
+  );
+  assert.equal(
+    piToolTitle('edit', { path: 'services/gateway/src/copilot-runtime/controller.ts' }),
+    'edit controller.ts',
+  );
+  assert.equal(piToolTitle('write', { file_path: 'src/new.ts' }), 'write new.ts');
+  assert.equal(piToolTitle('bash', { command: '  yarn test\necho done' }), '$ yarn test');
+  const longCmd = `echo ${'x'.repeat(100)}`;
+  const cmdTitle = piToolTitle('shell', { command: longCmd });
+  assert.ok(cmdTitle?.startsWith('$ echo '));
+  assert.equal(cmdTitle?.length, 2 + 72);
+  assert.ok(cmdTitle?.endsWith('…'));
+  assert.equal(piToolTitle('grep', { pattern: 'copilotStatus' }), 'grep copilotStatus');
+  assert.equal(piToolTitle('find', { query: '*.test.ts' }), 'find *.test.ts');
+  const longPattern = 'a'.repeat(80);
+  const grepTitle = piToolTitle('search', { pattern: longPattern });
+  assert.equal(grepTitle?.length, 'search '.length + 60);
+  assert.ok(grepTitle?.endsWith('…'));
+  assert.equal(piToolTitle('custom_tool', { foo: 'bar' }), undefined);
+  assert.equal(piToolTitle('read', {}), undefined);
 });

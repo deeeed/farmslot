@@ -24,13 +24,7 @@ export function formatTcpSnapshotDetail(tcp: NodeTcpSnapshot): string {
   return `${tcp.total} connections (${tcp.established} ESTABLISHED + ${tcp.timeWait} TIME_WAIT), ephemeral range ${tcp.ephemeralCapacity}; top owners: ${tcp.topProcesses.map((owner) => `${owner.command} pid ${owner.pid}: ${owner.connections}`).join(', ') || 'unavailable'}`;
 }
 
-/** Counts are a conservative port-pressure signal, not unique occupied local ports. */
-export function parseTcpMetrics(
-  platform: 'darwin' | 'linux',
-  range: string,
-  sockets: string,
-  processes = '',
-): NodeTcpSnapshot {
+function parseEphemeralRange(range: string): [number, number] {
   const ports = range.trim().split(/\s+/).map(Number);
   const [ephemeralFirst, ephemeralLast] = ports;
   if (
@@ -39,6 +33,46 @@ export function parseTcpMetrics(
     ephemeralLast < ephemeralFirst
   )
     throw new Error('TCP ephemeral port range is unreadable');
+  return [ephemeralFirst, ephemeralLast];
+}
+
+function buildTcpSnapshot(
+  ephemeralFirst: number,
+  ephemeralLast: number,
+  established: number,
+  timeWait: number,
+  owners: Map<number, { pid: number; command: string; connections: number }>,
+): NodeTcpSnapshot {
+  const total = established + timeWait;
+  const ephemeralCapacity = ephemeralLast - ephemeralFirst + 1;
+  const warningThreshold = Math.ceil(ephemeralCapacity * 0.5);
+  const criticalThreshold = Math.ceil(ephemeralCapacity * 0.8);
+  return {
+    established,
+    timeWait,
+    total,
+    ephemeralFirst,
+    ephemeralLast,
+    ephemeralCapacity,
+    warningThreshold,
+    criticalThreshold,
+    severity:
+      total >= criticalThreshold ? 'critical' : total >= warningThreshold ? 'warning' : 'ok',
+    topProcesses: [...owners.values()]
+      .sort((a, b) => b.connections - a.connections || a.pid - b.pid)
+      .slice(0, 5),
+    collectedAt: new Date().toISOString(),
+  };
+}
+
+/** Counts are a conservative port-pressure signal, not unique occupied local ports. */
+export function parseTcpMetrics(
+  platform: 'darwin' | 'linux',
+  range: string,
+  sockets: string,
+  processes = '',
+): NodeTcpSnapshot {
+  const [ephemeralFirst, ephemeralLast] = parseEphemeralRange(range);
   const names = new Map(
     processes.split('\n').flatMap((line) => {
       const match = /^\s*(\d+)\s+(.+)$/.exec(line);
@@ -93,26 +127,40 @@ export function parseTcpMetrics(
     }
   }
   if (!headerFound) throw new Error('TCP socket table is unreadable');
-  const total = established + timeWait;
-  const ephemeralCapacity = ephemeralLast - ephemeralFirst + 1;
-  const warningThreshold = Math.ceil(ephemeralCapacity * 0.5);
-  const criticalThreshold = Math.ceil(ephemeralCapacity * 0.8);
-  return {
-    established,
-    timeWait,
-    total,
-    ephemeralFirst,
-    ephemeralLast,
-    ephemeralCapacity,
-    warningThreshold,
-    criticalThreshold,
-    severity:
-      total >= criticalThreshold ? 'critical' : total >= warningThreshold ? 'warning' : 'ok',
-    topProcesses: [...owners.values()]
-      .sort((a, b) => b.connections - a.connections || a.pid - b.pid)
-      .slice(0, 5),
-    collectedAt: new Date().toISOString(),
-  };
+  return buildTcpSnapshot(ephemeralFirst, ephemeralLast, established, timeWait, owners);
+}
+
+/** Fallback parser for macOS `lsof -nP -iTCP` when unprivileged `netstat` returns empty output. */
+export function parseDarwinLsofTcpMetrics(range: string, lsofOutput: string): NodeTcpSnapshot {
+  const [ephemeralFirst, ephemeralLast] = parseEphemeralRange(range);
+  const owners = new Map<number, { pid: number; command: string; connections: number }>();
+  let established = 0;
+  let timeWait = 0;
+  let headerFound = false;
+  let pidColumn = 1;
+  for (const line of lsofOutput.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const fields = trimmed.split(/\s+/);
+    if (!headerFound) {
+      if (fields[0] === 'COMMAND' && fields.includes('PID') && fields.includes('NAME')) {
+        pidColumn = fields.indexOf('PID');
+        headerFound = true;
+      }
+      continue;
+    }
+    if (/\(ESTABLISHED\)\s*$/.test(trimmed)) established++;
+    else if (/\(TIME_WAIT\)\s*$/.test(trimmed)) timeWait++;
+    else continue;
+    const pid = Number(fields[pidColumn]);
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+    const command = fields[0] || 'unknown';
+    const owner = owners.get(pid) ?? { pid, command, connections: 0 };
+    owner.connections++;
+    owners.set(pid, owner);
+  }
+  if (!headerFound) throw new Error('TCP socket table is unreadable');
+  return buildTcpSnapshot(ephemeralFirst, ephemeralLast, established, timeWait, owners);
 }
 
 export function collectTcpMetrics(
@@ -126,24 +174,42 @@ export function collectTcpMetrics(
     try {
       if (platform !== 'darwin' && platform !== 'linux')
         throw new Error('TCP metrics platform unsupported');
-      const [range, sockets, processes] = await Promise.all(
-        platform === 'darwin'
-          ? [
-              runner('/usr/sbin/sysctl', [
-                '-n',
-                'net.inet.ip.portrange.first',
-                'net.inet.ip.portrange.last',
-              ]),
-              runner('/usr/sbin/netstat', ['-anv', '-p', 'tcp']),
-              runner('/bin/ps', ['-axo', 'pid=,comm=']),
-            ]
-          : [
-              runner('cat', ['/proc/sys/net/ipv4/ip_local_port_range']),
-              runner('ss', ['-Htanp']),
-              Promise.resolve(''),
-            ],
-      );
-      return parseTcpMetrics(platform, range, sockets, processes);
+      if (platform === 'darwin') {
+        const rangePromise = runner('/usr/sbin/sysctl', [
+          '-n',
+          'net.inet.ip.portrange.first',
+          'net.inet.ip.portrange.last',
+        ]);
+        const netstatPromise = runner('/usr/sbin/netstat', ['-anv', '-p', 'tcp']).then(
+          (stdout) => ({ ok: true as const, stdout }),
+          (error: unknown) => ({ ok: false as const, error }),
+        );
+        const psPromise = runner('/bin/ps', ['-axo', 'pid=,comm=']).then(
+          (stdout) => stdout,
+          () => '',
+        );
+        const [range, netstat, processes] = await Promise.all([
+          rangePromise,
+          netstatPromise,
+          psPromise,
+        ]);
+        if (netstat.ok) {
+          try {
+            return parseTcpMetrics('darwin', range, netstat.stdout, processes);
+          } catch (error) {
+            if (!(error instanceof Error) || error.message !== 'TCP socket table is unreadable') {
+              throw error;
+            }
+          }
+        }
+        const lsofOutput = await runner('/usr/sbin/lsof', ['-nP', '-iTCP']);
+        return parseDarwinLsofTcpMetrics(range, lsofOutput);
+      }
+      const [range, sockets] = await Promise.all([
+        runner('cat', ['/proc/sys/net/ipv4/ip_local_port_range']),
+        runner('ss', ['-Htanp']),
+      ]);
+      return parseTcpMetrics('linux', range, sockets, '');
     } catch (error) {
       // Missing tools, timeout and output overflow are unknown health, never a healthy zero.
       return {

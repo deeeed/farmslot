@@ -1,0 +1,1 @@
+- Tighten Co-Pilot cold-boot startup guidance, embed ready-to-run typed gateway RPC instructions, deduplicate project topology entries, and compact slot entries into single-line summaries in `bootstrap.md`.

@@ -82,18 +82,25 @@ export function buildCopilotCardModel(
   };
 }
 
+export function isLiveNativeSession(session: Pick<NativeSessionInfo, 'state'>): boolean {
+  return session.state !== 'closed' && session.state !== 'failed';
+}
+
 export function filterStandaloneNativeSessions(
   sessions: readonly NativeSessionInfo[],
   filters: GlobalFilters,
   copilot?: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null,
   localGatewayMachine?: string,
+  options?: { includeClosed?: boolean },
 ): NativeSessionInfo[] {
+  const includeClosed = options?.includeClosed ?? false;
   const normalized = normalizeFilters(filters);
   const copilotTarget = isCopilotSessionActive(copilot) ? copilot?.nativeSession : undefined;
   const copilotNode = copilotTarget?.executionNodeId ?? 'local';
   return sessions
     .filter((session) => {
       if (session.workerManaged) return false;
+      if (!includeClosed && !isLiveNativeSession(session)) return false;
       if (
         copilotTarget &&
         session.id === copilotTarget.sessionId &&
@@ -112,6 +119,24 @@ export function filterStandaloneNativeSessions(
     })
     .slice()
     .reverse();
+}
+
+export function partitionStandaloneNativeSessions(
+  sessions: readonly NativeSessionInfo[],
+  filters: GlobalFilters,
+  copilot?: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null,
+  localGatewayMachine?: string,
+): { active: NativeSessionInfo[]; closed: NativeSessionInfo[] } {
+  const all = filterStandaloneNativeSessions(sessions, filters, copilot, localGatewayMachine, {
+    includeClosed: true,
+  });
+  const active: NativeSessionInfo[] = [];
+  const closed: NativeSessionInfo[] = [];
+  for (const session of all) {
+    if (isLiveNativeSession(session)) active.push(session);
+    else closed.push(session);
+  }
+  return { active, closed };
 }
 
 export function nativeSessionTitle(
@@ -152,13 +177,18 @@ export function buildSessionListItems(params: {
   transportFilter: SessionTransportFilter;
   copilotCard: CopilotCardModel;
   nativeSessions: readonly NativeSessionInfo[];
+  closedNativeCount?: number;
   watchEntries: readonly TmuxWorkerWatchEntry[];
   workerRows: readonly TmuxWorkerListItem[];
 }): SessionListItem[] {
   const items: SessionListItem[] = [];
   if (params.transportFilter !== 'tmux') {
     items.push({ type: 'copilot-pinned', card: params.copilotCard });
-    if (params.nativeSessions.length > 0 || params.transportFilter === 'native') {
+    if (
+      params.nativeSessions.length > 0 ||
+      (params.closedNativeCount ?? 0) > 0 ||
+      params.transportFilter === 'native'
+    ) {
       items.push({ type: 'native-header', count: params.nativeSessions.length });
       for (const session of params.nativeSessions) {
         items.push({ type: 'native-session', session });

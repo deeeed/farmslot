@@ -51,7 +51,6 @@ import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-que
 import {
   encodeWorkerTerminalRef,
   filterSlotsByGlobalFilters,
-  filterStandaloneNativeSessions,
   isCopilotSessionActive,
   isFarmslotWatchEntry,
   isFarmslotWorker,
@@ -65,6 +64,7 @@ import {
   parseWatchItems,
   parseWorkerRefs,
   parseWorkerRouteParam,
+  partitionStandaloneNativeSessions,
   reconcileTerminalWatchlist,
   resolveLocalGatewayMachine,
   RUN_PANES_KEY,
@@ -112,6 +112,7 @@ export class TerminalSplitView extends LitElement {
   @state() private _endSessionError = '';
   @state() private _workerPaneFilter: WorkerPaneFilter = 'adhoc';
   @state() private _transportFilter: SessionTransportFilter = 'all';
+  @state() private _showClosedNative = false;
   @state() private _nativeSessions: NativeSessionInfo[] = [];
   @state() private _copilotSession: CopilotRuntimeSession | null = null;
   @state() private _localGatewayMachine?: string;
@@ -1099,12 +1100,15 @@ export class TerminalSplitView extends LitElement {
       (worker) => !watched.has(encodeWorkerTerminalRef(worker.ref)),
     );
     const copilotActive = isCopilotSessionActive(this._copilotSession);
-    const standaloneNative = filterStandaloneNativeSessions(
+    const { active: activeNative, closed: closedNative } = partitionStandaloneNativeSessions(
       this._nativeSessions,
       this._globalFilters,
       this._copilotSession,
       this._localGatewayMachine,
     );
+    const standaloneNative = this._showClosedNative
+      ? [...activeNative, ...closedNative]
+      : activeNative;
     const matchingNative = standaloneNative.filter((session) =>
       this._matchesSearch(nativeSessionSearchText(session)),
     );
@@ -1175,6 +1179,21 @@ export class TerminalSplitView extends LitElement {
               </button>
             `,
           )}
+          ${showNative && closedNative.length > 0
+            ? html`
+                <button
+                  class="worker-filter-btn ${this._showClosedNative ? 'active' : ''}"
+                  data-testid="sessions-toggle-closed"
+                  @click=${() => {
+                    this._showClosedNative = !this._showClosedNative;
+                  }}
+                >
+                  ${this._showClosedNative
+                    ? `Hide closed (${closedNative.length})`
+                    : `Show closed (${closedNative.length})`}
+                </button>
+              `
+            : nothing}
           ${showTmux
             ? (['adhoc', 'farmslot', 'all'] as WorkerPaneFilter[]).map(
                 (filter) => html`

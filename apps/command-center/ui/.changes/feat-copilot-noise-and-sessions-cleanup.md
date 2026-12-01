@@ -1,0 +1,1 @@
+- Hide closed and failed standalone native sessions by default in Sessions and add a compact "Show closed (N)" toggle to reveal them on demand.

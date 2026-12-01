@@ -289,3 +289,122 @@ test('bootstrap brief bounds historical runs, strips bulky step outputs, and pri
   assert.match(brief, /"omitted": 92/);
   assert.match(brief, /truncated/);
 });
+
+test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, and embeds typed gateway RPC command', () => {
+  const brief = buildCopilotBootstrapBrief({
+    generatedAt: '2026-12-01T03:00:00.000Z',
+    gatewayPort: '8844',
+    runtime: {
+      runner: 'pi',
+      model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+      safetyTier: 'dangerous',
+    },
+    checkout: testCheckout('/operator/farmslot'),
+    operator: {
+      generatedAt: '2026-12-01T03:00:00.000Z',
+      sources: {},
+      counts: {
+        totalSlots: 2,
+        readySlots: 2,
+        busySlots: 0,
+        heldSlots: 0,
+        activeRuns: 0,
+        queuedItems: 0,
+        pendingDecisions: 0,
+        recentEvents: 0,
+      },
+      fleet: {},
+      machines: [],
+      activeRuns: [],
+      queue: [],
+      pendingDecisions: [],
+      recentEvents: [],
+    } as unknown as OperatorSnapshotResult,
+    screenEvidence: null,
+    observerEvidence: [],
+    savedMemory: '',
+    runs: [],
+    workload: testWorkload(true),
+    backlog: { queue: [] },
+    roadmap: '',
+    cadence: { watch: '30s' },
+    monitoringPaths: {
+      home: '/home/operator/.farmslot',
+      logsDir: '/home/operator/.farmslot/state/logs',
+      extraLogDirs: [],
+      runArchiveDir: '/home/operator/.farmslot/data/run-archive',
+      copilotRuntimeDir: '/home/operator/.farmslot/state/copilot-runtime',
+      projectsDir: '/home/operator/.farmslot/config/projects',
+      poolDir: '/home/operator/.farmslot/config/pool',
+    },
+    projectsTopology: [
+      {
+        name: 'audiolab-farm',
+        defaultBranch: 'main',
+        runtimeDir: '.sandbox/audiolab/agent',
+        artifactDir: '.sandbox/audiolab/worker-task',
+        slots: [
+          {
+            slot: 'macpro-al-1',
+            machine: 'macpro',
+            repo: '/Volumes/FD/farm/audiolab-1',
+            branch: 'main',
+            health: {
+              ssh: 'OK',
+              device: '-',
+              devserver: 'OFF',
+              cdp: '-',
+              fixtures: 'OK',
+            },
+          },
+        ],
+        healthChecks: ['devserver'],
+        defaults: {},
+      },
+      {
+        name: 'audiolab-farm',
+        defaultBranch: 'main',
+        runtimeDir: '.sandbox/audiolab/agent',
+        artifactDir: '.sandbox/audiolab/worker-task',
+        slots: [],
+        healthChecks: [],
+        defaults: {},
+      },
+    ],
+  });
+
+  // Duplicate project entries are deduplicated by project name.
+  const projectMatches = brief.match(/"name": "audiolab-farm"/g) ?? [];
+  assert.equal(projectMatches.length, 1);
+
+  // Slots are compacted into single-line strings preserving slot, machine, branch, repo, and compact health.
+  assert.match(
+    brief,
+    /"macpro-al-1 @macpro \[main\] \/Volumes\/FD\/farm\/audiolab-1 ssh:OK devserver:OFF fixtures:OK"/,
+  );
+  assert.doesNotMatch(brief, /"devserver": "OFF"/);
+
+  // Typed gateway RPC command, core read methods, and cold-boot rule are embedded.
+  assert.match(
+    brief,
+    /FARMSLOT_HOME=\/home\/operator\/\.farmslot farmslot --url ws:\/\/127\.0\.0\.1:8844 --json rpc <method> '<json>'/,
+  );
+  for (const method of [
+    'fleet.status',
+    'run.list',
+    'run.get',
+    'decision.list',
+    'backlog.list',
+    'gateway.doctor',
+    'slot.check',
+    'copilot.status',
+  ]) {
+    assert.match(brief, new RegExp(`"${method.replace('.', '\\.')}"`));
+  }
+  assert.match(
+    brief,
+    /On initial boot, read this brief once, reply with a single brief ready line/,
+  );
+  assert.match(brief, /health\.ssh in fleet\.status is a legacy field name/);
+  assert.match(brief, /WebSocket node-link/);
+});

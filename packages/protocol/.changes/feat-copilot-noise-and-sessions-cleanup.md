@@ -1,0 +1,1 @@
+- Fall back to `/usr/sbin/lsof -nP -iTCP` on macOS when unprivileged `netstat` returns an unreadable or empty socket table, and add optional `title` support on `NativeSessionTool`.
