@@ -1299,6 +1299,7 @@ async function routeAuthorizedMethod(
         key: ptyKey,
         ptyHandler,
         joined,
+        inputDelivery,
       } = await terminalWorkerSubscribe(sub, withTerminalBackpressure(state.ws, emit));
       if (!hasPty(ptyKey, ptyHandler)) throw new Error('Worker terminal closed during attachment');
       const subscribed = adoptWorkerTerminalSubscription(
@@ -1311,7 +1312,7 @@ async function routeAuthorizedMethod(
       if (!subscribed) return { subscribed: false };
       state.terminalIdentities.set(ptyKey, { worker: sub.worker, workerSubscriptionSeq: mySeq });
       if (joined) terminalRedraws.expect(state, ptyKey);
-      return { subscribed: true, workerSubscriptionSeq: mySeq };
+      return { subscribed: true, workerSubscriptionSeq: mySeq, inputDelivery };
     }
     case Methods.TERMINAL_WORKER_UNSUBSCRIBE: {
       const key = terminalWorkerUnsubscribeKey(p as TerminalWorkerUnsubscribeParams);

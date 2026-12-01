@@ -1,0 +1,1 @@
+- Replaced `tmux load-buffer` + `tmux paste-buffer -d -r` in `writeLiteralTerminalInput` with chunked `tmux send-keys -t <pane> -H <hex...>` so control characters (`\x15`, `\x7f`, `\x03`, `\x1b`, arrow/navigation escape sequences) are delivered verbatim instead of being caret-escaped (`^U`, `^?`, `^C`, `^[`) by `tmux paste-buffer`.

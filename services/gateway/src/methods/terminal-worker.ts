@@ -1,12 +1,14 @@
 // methods/terminal-worker.ts — terminal-compatible worker-ref tmux control
 
-import type {
-  TerminalWorkerInputParams,
-  TerminalWorkerResizeParams,
-  TerminalWorkerSnapshotParams,
-  TerminalWorkerSnapshotResult,
-  TerminalWorkerSubscribeParams,
-  TmuxWorkerRef,
+import {
+  stripClientTerminalReports,
+  type TerminalInputDelivery,
+  type TerminalWorkerInputParams,
+  type TerminalWorkerResizeParams,
+  type TerminalWorkerSnapshotParams,
+  type TerminalWorkerSnapshotResult,
+  type TerminalWorkerSubscribeParams,
+  type TmuxWorkerRef,
 } from '@farmslot/protocol';
 
 import { isLocal } from '../core/exec.js';
@@ -60,7 +62,12 @@ async function resolveWorkerPtyOptions(worker: TmuxWorkerRef): Promise<PtyAttach
 export async function terminalWorkerSubscribe(
   params: TerminalWorkerSubscribeParams,
   emit: EventEmitter,
-): Promise<{ key: string; ptyHandler: PtyDataHandler; joined: boolean }> {
+): Promise<{
+  key: string;
+  ptyHandler: PtyDataHandler;
+  joined: boolean;
+  inputDelivery: TerminalInputDelivery;
+}> {
   const { worker } = params;
   const key = terminalWorkerSubscriptionKey(params);
   const ptyOptions = await resolveWorkerPtyOptions(worker);
@@ -81,8 +88,9 @@ export async function terminalWorkerSubscribe(
     params.rows,
     { ...ptyOptions, workerPaneId: pane.paneId, selectTarget },
   );
-  emit('terminal.mode', { worker: params.worker, mode: 'pty' });
-  return { key, ptyHandler, joined };
+  const inputDelivery: TerminalInputDelivery = usesNodeLink(worker.nodeId) ? 'pane' : 'pty';
+  emit('terminal.mode', { worker: params.worker, mode: 'pty', inputDelivery });
+  return { key, ptyHandler, joined, inputDelivery };
 }
 
 export function terminalWorkerUnsubscribeKey(params: {
@@ -112,10 +120,12 @@ async function workerInputLanding(
       record: machinePaneInputRecord(worker.target, worker.nodeId, local),
     };
   }
+  const cleaned = stripClientTerminalReports(data);
+  if (!cleaned) return { write: () => undefined, typesOnce: true };
   if (!getNode(worker.nodeId)) throw new Error(`node ${worker.nodeId} is not connected`);
   const typesOnce = workerNodeTypesInputOnce(worker);
   return {
-    write: (dispatched) => sendWorkerTerminalInput(worker, data, dispatched, seq),
+    write: (dispatched) => sendWorkerTerminalInput(worker, cleaned, dispatched, seq),
     typesOnce,
     ...(typesOnce ? {} : { record: UNRECORDED_PANE }),
   };

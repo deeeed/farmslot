@@ -60,6 +60,10 @@ import {
   terminalTeardownTarget,
 } from './terminal-view-model.js';
 import {
+  DISABLE_CLIENT_TRACKING_MODES_SEQ,
+  filterOutgoingTerminalInput,
+} from './terminal-view-queries.js';
+import {
   renderTerminalChrome,
   renderTmuxToolbar,
   type TerminalMode,
@@ -441,13 +445,22 @@ export class TerminalView extends TerminalViewState {
   }
 
   private _initTerminal() {
-    const runtime = createTerminalRuntime(this._termContainer, () => {
-      clearTimeout(this._resizeTimer);
-      this._resizeTimer = setTimeout(() => this._sendResize(), 300);
-    });
+    const runtime = createTerminalRuntime(
+      this._termContainer,
+      () => {
+        clearTimeout(this._resizeTimer);
+        this._resizeTimer = setTimeout(() => this._sendResize(), 300);
+      },
+      () => this._paneDirectedInput,
+    );
     this._terminal = runtime.terminal;
     this._fitAddon = runtime.fitAddon;
     this._resizeObserver = runtime.resizeObserver;
+  }
+
+  private _setPaneDirectedInput(paneDirected: boolean) {
+    this._paneDirectedInput = paneDirected;
+    if (paneDirected) this._terminal?.write(DISABLE_CLIENT_TRACKING_MODES_SEQ);
   }
 
   private _syncRunSummary() {
@@ -500,6 +513,7 @@ export class TerminalView extends TerminalViewState {
       this._unsubMode = gateway.subscribe<TerminalModePayload>(Events.TERMINAL_MODE, (p) => {
         if (!isCurrent()) return;
         if (!this._matchesTarget(p)) return;
+        this._setPaneDirectedInput(p.inputDelivery === 'pane' || p.mode === 'poll');
         if (p.mode === this._mode && this._ptyInputBound) return;
         this._log('mode-event', `mode=${p.mode}`);
         this._mode = p.mode as TerminalMode;
@@ -574,6 +588,7 @@ export class TerminalView extends TerminalViewState {
           return;
         }
         pendingWorkerExits.clear();
+        this._setPaneDirectedInput(result.inputDelivery === 'pane');
         this._mode = 'pty';
         this._setupPtyMode();
         this._startTmuxPoll();
@@ -755,10 +770,12 @@ export class TerminalView extends TerminalViewState {
           this.workerRefJson !== workerRefJson)
       )
         return;
+      const filtered = filterOutgoingTerminalInput(data, this._paneDirectedInput);
+      if (!filtered) return;
       gateway
         .request(worker ? Methods.TERMINAL_WORKER_INPUT : Methods.TERMINAL_INPUT, {
           ...this._targetParams(),
-          data,
+          data: filtered,
         })
         .catch((err) => this._warn('terminal input', err));
     };
@@ -960,6 +977,7 @@ export class TerminalView extends TerminalViewState {
     this._xtermDataDisposable?.dispose();
     this._xtermDataDisposable = undefined;
     this._ptyInputBound = false;
+    this._paneDirectedInput = false;
     this._unsubData?.();
     this._unsubSlot?.();
     this._unsubMode?.();

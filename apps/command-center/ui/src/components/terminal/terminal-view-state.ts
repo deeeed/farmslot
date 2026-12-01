@@ -85,6 +85,7 @@ export abstract class TerminalViewState extends LitElement {
   protected _tmuxListInFlight = false;
   protected _tmuxListBackoffUntil = 0;
   protected _ptyReady = false; // true after first resize settles
+  protected _paneDirectedInput = false;
   protected _subscribeSeq = 0;
   protected _ptySizeCommitSeq = 0;
   protected _ptySizeCommitPromise?: Promise<void>;

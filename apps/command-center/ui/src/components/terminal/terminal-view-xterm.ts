@@ -3,6 +3,8 @@ import { Terminal } from '@xterm/xterm';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
 
+import { installTerminalQuerySilencer } from './terminal-view-queries.js';
+
 export interface TerminalRuntime {
   terminal: Terminal;
   fitAddon: FitAddon;
@@ -12,6 +14,7 @@ export interface TerminalRuntime {
 export function createTerminalRuntime(
   container: HTMLElement,
   scheduleResize: () => void,
+  isPaneDirectedInput: () => boolean = () => false,
 ): TerminalRuntime {
   const terminal = new Terminal({
     theme: {
@@ -38,6 +41,7 @@ export function createTerminalRuntime(
 
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
+  installTerminalQuerySilencer(terminal, isPaneDirectedInput);
   terminal.open(container);
   fitAddon.fit();
 

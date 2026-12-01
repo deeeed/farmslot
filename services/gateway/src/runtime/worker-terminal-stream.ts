@@ -2,6 +2,7 @@
 
 import {
   NodeLinkFailure,
+  stripClientTerminalReports,
   type TerminalData,
   type TerminalInputSequence,
   type TmuxWorkerRef,
@@ -63,6 +64,8 @@ export async function sendWorkerTerminalInput(
   dispatched?: () => void,
   seq?: TerminalInputSequence,
 ): Promise<void> {
+  const cleaned = stripClientTerminalReports(data);
+  if (!cleaned) return;
   const node = requireNode(worker);
   const linked = usesNodeLink(worker.nodeId);
   if (linked && node.nodeLink?.commands !== 1)
@@ -75,7 +78,7 @@ export async function sendWorkerTerminalInput(
     'tmux.send',
     {
       session: worker.target,
-      text: data,
+      text: cleaned,
       enter: false,
       ...(linked ? { literal: true } : {}),
       ...(seq && node.terminalInputSequence ? { seq } : {}),

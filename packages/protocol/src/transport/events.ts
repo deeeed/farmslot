@@ -29,6 +29,7 @@ import type { CIWatchFixProgress, CIWatchFixTrigger, CIWatchPhase } from '../rec
 import type {
   FileTransferProgress,
   TaskProgressResult,
+  TerminalInputDelivery,
   WorkerSessionHistoryDeltaPayload,
 } from '../rpc/index.js';
 import type { TmuxWorkerRef } from '../rpc/tmux.js';
@@ -222,6 +223,7 @@ export interface TerminalModePayload {
   role?: AgentRole;
   contextId?: string;
   mode: string;
+  inputDelivery?: TerminalInputDelivery;
 }
 
 export interface TerminalExitedPayload {

@@ -43,6 +43,7 @@ export * from './sources.js';
 export * from './task.js';
 export * from './terminal.js';
 export * from './terminal-attachment.js';
+export * from './terminal-client-reports.js';
 export * from './terminal-input-record.js';
 export * from './tmux.js';
 export * from './work-graph.js';

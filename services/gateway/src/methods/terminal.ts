@@ -5,6 +5,7 @@ import {
   type AgentRole,
   contextIdFor,
   isTerminalRunStatus,
+  stripClientTerminalReports,
   type TerminalData,
   type TerminalInputParams,
   type TerminalReinitParams,
@@ -320,7 +321,11 @@ export async function terminalSubscribe(
           }
         : { sshTarget },
     );
-    emit('terminal.mode', { ...identity, mode: 'pty' });
+    emit('terminal.mode', {
+      ...identity,
+      mode: 'pty',
+      inputDelivery: usesNodeLink(machine) ? 'pane' : 'pty',
+    });
     return { key, handler: (_data: TerminalData) => {}, ptyHandler, identity, joined };
   }
   // Bare-session mode skips agent-context resolution so a postmortem viewer can attach
@@ -388,7 +393,11 @@ export async function terminalSubscribe(
       params.rows,
       ptyOpts,
     );
-    emit('terminal.mode', { ...eventIdentity, mode: 'pty' });
+    emit('terminal.mode', {
+      ...eventIdentity,
+      mode: 'pty',
+      inputDelivery: usesNodeLink(machine) ? 'pane' : 'pty',
+    });
 
     const handler = (_data: TerminalData) => {};
     return { key, handler, ptyHandler, identity: eventIdentity, joined };
@@ -400,7 +409,7 @@ export async function terminalSubscribe(
     emit('terminal.data', { ...data, ...eventIdentity });
   };
   subscribe(key, params.slotId, target, handler);
-  emit('terminal.mode', { ...eventIdentity, mode: 'poll' });
+  emit('terminal.mode', { ...eventIdentity, mode: 'poll', inputDelivery: 'pane' });
 
   const lines = await snapshot(params.slotId, target, 200);
   if (lines.length > 0) {
@@ -468,18 +477,24 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
     const { key, run, session } = await resolveWorkspaceTerminal(params);
     const machine = run.reviewWorkspace!.machine;
     const worker = { nodeId: machine, session, target: session };
-    const landing: InputLanding = usesNodeLink(machine)
-      ? {
-          typesOnce: workerNodeTypesInputOnce(worker),
-          write: (dispatched, seq) => sendWorkerTerminalInput(worker, params.data, dispatched, seq),
-        }
-      : {
-          record: workspacePaneInputRecord(run, session),
-          write: () => {
-            if (!hasPty(key)) throw new Error('Open the worktree terminal before typing');
-            writePty(key, params.data);
-          },
-        };
+    if (usesNodeLink(machine)) {
+      const cleaned = stripClientTerminalReports(params.data);
+      if (!cleaned) return { typesOnce: true, write: () => undefined };
+      return {
+        typesOnce: workerNodeTypesInputOnce(worker),
+        write: (dispatched, seq) =>
+          writeWorkspaceTerminalInput(run, cleaned, () =>
+            sendWorkerTerminalInput(worker, cleaned, dispatched, seq),
+          ),
+      };
+    }
+    const landing: InputLanding = {
+      record: workspacePaneInputRecord(run, session),
+      write: () => {
+        if (!hasPty(key)) throw new Error('Open the worktree terminal before typing');
+        writePty(key, params.data);
+      },
+    };
     return {
       ...landing,
       write: (dispatched, seq) =>
@@ -490,6 +505,8 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
   const key = terminalKey({ ...params, role: resolved.role, contextId: resolved.contextId });
   const machine = await resolveMachine(params.slotId);
   if (machine && usesNodeLink(machine)) {
+    const cleaned = stripClientTerminalReports(params.data);
+    if (!cleaned) return { typesOnce: true, write: () => undefined };
     await assertInteractiveTargetReady(
       params.slotId,
       resolved.target,
@@ -500,7 +517,7 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
     const worker = { nodeId: machine, session: resolved.session, target: resolved.target };
     return {
       typesOnce: workerNodeTypesInputOnce(worker),
-      write: (dispatched, seq) => sendWorkerTerminalInput(worker, params.data, dispatched, seq),
+      write: (dispatched, seq) => sendWorkerTerminalInput(worker, cleaned, dispatched, seq),
     };
   }
   // The slot pane keeps its own record of typed input, read and written on the slot's host.
@@ -511,6 +528,8 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
   const ptyKey = selectPtyKey(params.slotId, key, hasPty);
   if (ptyKey) return { write: () => writePty(ptyKey, params.data), record };
   // Poll mode (remote): send via agent tmux.send
+  const cleaned = stripClientTerminalReports(params.data);
+  if (!cleaned) return { typesOnce: true, write: () => undefined };
   return {
     record,
     recordsOnWrite: true,
@@ -529,7 +548,7 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
       // Reuse the literal text path so tmux never interprets it as a named key.
       dispatched();
       if (!seq) {
-        await sendKeys(params.slotId, resolved.target, params.data, false, undefined, {
+        await sendKeys(params.slotId, resolved.target, cleaned, false, undefined, {
           noRetry: true,
         });
         return;
@@ -539,7 +558,7 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
       const result = await execOnSlot(
         await loadSlotVars(params.slotId),
         [
-          tmuxSendTextCommand(resolved.target, params.data, { typeFailureExitCode: 1 }),
+          tmuxSendTextCommand(resolved.target, cleaned, { typeFailureExitCode: 1 }),
           `"$TMUX_BIN" ${tmuxInputRecordArgs(resolved.target, seq)} || echo "${NOT_RECORDED}" >&2`,
         ].join('\n'),
         { timeout: 5_000, noRetry: true },

@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
 import {
   formatTerminalInputRecord,
   isTerminalInputStream,
@@ -37,25 +35,32 @@ export function tmuxKeepsPaneOptions(version: string): boolean {
   return match ? Number(match[1]) >= 3 : /tmux master/.test(version);
 }
 
-/** A raw terminal batch must not reinterpret names such as Up or command separators. */
+/**
+ * tmux caps command argument count below ~1000 (`command too long` at 1000 hex args in tmux 3.7)
+ * and limits serialized client IPC frames to MAX_IMSGSIZE (16 KiB). 256 bytes per `send-keys -H`
+ * stays comfortably inside both limits while sending normal interactive keystrokes in one call.
+ */
+const MAX_LITERAL_HEX_BYTES = 256;
+
+/**
+ * Writes raw terminal bytes into a pane without reinterpreting key names (`Up`, `Enter`),
+ * command separators (`;`), flags, or NUL bytes, and without `paste-buffer` caret-escaping
+ * control characters (`\x15` -> `^U`, `\x7f` -> `^?`, `\x03` -> `^C`, `\x1b` -> `^[`).
+ */
 export async function writeLiteralTerminalInput(
   run: RunTmux,
   pane: string,
   text: string,
 ): Promise<void> {
   if (!text) return;
-  const buffer = `farmslot-input-${randomUUID()}`;
-  await run(['load-buffer', '-b', buffer, '-'], text);
-  try {
-    // -r preserves LF bytes; no -p means no synthetic bracketed-paste wrapper.
-    await run(['paste-buffer', '-d', '-r', '-b', buffer, '-t', pane]);
-  } catch (error) {
-    try {
-      await run(['delete-buffer', '-b', buffer]);
-    } catch (cleanup) {
-      throw new AggregateError([error, cleanup], 'Terminal paste and buffer cleanup failed');
+  const bytes = Buffer.from(text, 'utf8');
+  for (let offset = 0; offset < bytes.length; offset += MAX_LITERAL_HEX_BYTES) {
+    const end = Math.min(offset + MAX_LITERAL_HEX_BYTES, bytes.length);
+    const hex: string[] = [];
+    for (let index = offset; index < end; index++) {
+      hex.push(bytes[index]!.toString(16).padStart(2, '0'));
     }
-    throw error;
+    await run(['send-keys', '-t', pane, '-H', ...hex]);
   }
 }
 

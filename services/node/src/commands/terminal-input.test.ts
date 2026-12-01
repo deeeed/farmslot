@@ -7,6 +7,7 @@ import {
   createTerminalInputWriter,
   requireInputSequence,
   tmuxKeepsPaneOptions,
+  writeLiteralTerminalInput,
 } from './terminal-input.js';
 
 const execFileAsync = promisify(execFile);
@@ -166,7 +167,11 @@ test('real tmux types a resent batch once and keeps the record on the pane', asy
     return;
   }
   const tmux = async (args: string[]) =>
-    (await execFileAsync('tmux', ['-S', tmuxSandbox, ...args], { timeout: 2000 })).stdout;
+    (
+      await execFileAsync('tmux', ['-f', '/dev/null', '-S', tmuxSandbox, ...args], {
+        timeout: 2000,
+      })
+    ).stdout;
   try {
     await tmux(['-V']);
   } catch (error) {
@@ -217,25 +222,138 @@ test('real tmux types a resent batch once and keeps the record on the pane', asy
   }
 });
 
-test('node-link raw input keeps key names, delimiters and Unicode as literal bytes', async () => {
+test('node-link raw input keeps control bytes, key names, delimiters and Unicode as exact hex bytes', async () => {
   const calls: Array<{ args: string[]; input?: string }> = [];
   const writer = createTerminalInputWriter(async (args, input?: string) => {
     calls.push({ args, input });
     return '';
   });
-  const texts = ['Up', 'Enter', ';', 'a\\b', 'é', '\u0003'];
+  const texts = [
+    'Up',
+    'Enter',
+    ';',
+    'a\\b',
+    'é',
+    '\u0000',
+    '\u0003',
+    '\u0015',
+    '\u007f',
+    '\x1b[A',
+    '\x1b[Z',
+    '\x1b',
+  ];
   for (const [n, text] of texts.entries())
     await writer('%1', text, false, { stream: 'raw-keys', n }, true);
+  const sendHexCalls = calls.filter((call) => call.args[0] === 'send-keys');
+  assert.equal(sendHexCalls.length, texts.length);
   assert.deepEqual(
-    calls.filter((call) => call.args[0] === 'load-buffer').map((call) => call.input),
+    sendHexCalls.map((call) => {
+      assert.deepEqual(call.args.slice(0, 4), ['send-keys', '-t', '%1', '-H']);
+      assert.equal(call.input, undefined);
+      return Buffer.from(call.args.slice(4).join(''), 'hex').toString('utf8');
+    }),
     texts,
   );
   assert.equal(
-    calls.filter((call) => call.args[0] === 'paste-buffer' && call.args.includes('-r')).length,
-    texts.length,
-  );
-  assert.equal(
-    calls.some((call) => call.args[0] === 'send-keys'),
+    calls.some((call) => call.args[0] === 'paste-buffer' || call.args[0] === 'load-buffer'),
     false,
   );
+});
+
+test('writeLiteralTerminalInput chunks payloads larger than 256 bytes into bounded send-keys -H calls', async () => {
+  const calls: string[][] = [];
+  const large = 'A'.repeat(600);
+  await writeLiteralTerminalInput(
+    async (args) => {
+      calls.push(args);
+      return '';
+    },
+    '%9',
+    large,
+  );
+  assert.equal(calls.length, 3);
+  assert.deepEqual(
+    calls.map((args) => args.length - 4),
+    [256, 256, 88],
+  );
+  const reassembled = Buffer.concat(
+    calls.map((args) => Buffer.from(args.slice(4).join(''), 'hex')),
+  ).toString('utf8');
+  assert.equal(reassembled, large);
+});
+
+test('real tmux writeLiteralTerminalInput delivers control keys and escape sequences verbatim without caret escaping', async (t) => {
+  if (!tmuxSandbox) {
+    t.skip('needs the test runner tmux sandbox (FARMSLOT_TMUX_SANDBOX)');
+    return;
+  }
+  const { mkdtempSync, readFileSync, rmSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const tmux = async (args: string[]) =>
+    (
+      await execFileAsync('tmux', ['-f', '/dev/null', '-S', tmuxSandbox, ...args], {
+        timeout: 2000,
+      })
+    ).stdout;
+  try {
+    await tmux(['-V']);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      t.skip('tmux is not installed');
+      return;
+    }
+    throw error;
+  }
+  const tempDir = mkdtempSync(path.join(tmpdir(), 'farmslot-literal-input-'));
+  const readyFile = path.join(tempDir, 'ready');
+  const outputFile = path.join(tempDir, 'bytes.bin');
+  const session = `farmslot_literal_${process.pid}_${Date.now()}`;
+  const readerScript = [
+    'const fs = require("node:fs");',
+    'process.stdin.setRawMode(true);',
+    'process.stdin.resume();',
+    'const chunks = [];',
+    'process.stdin.on("data", (chunk) => chunks.push(chunk));',
+    `fs.writeFileSync(${JSON.stringify(readyFile)}, "ok");`,
+    `setTimeout(() => { fs.writeFileSync(${JSON.stringify(outputFile)}, Buffer.concat(chunks)); process.exit(0); }, 400);`,
+  ].join(' ');
+  let pane = '';
+  for (let attempt = 1; !pane; attempt++) {
+    try {
+      pane = (
+        await tmux([
+          'new-session',
+          '-d',
+          '-P',
+          '-F',
+          '#{pane_id}',
+          '-s',
+          session,
+          process.execPath,
+          '-e',
+          readerScript,
+        ])
+      ).trim();
+      for (let wait = 0; wait < 50 && !existsSync(readyFile); wait++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      if (!existsSync(readyFile)) throw new Error('raw stdin reader did not start');
+    } catch (error) {
+      pane = '';
+      if (attempt === 3) throw error;
+    }
+  }
+  try {
+    const payload = 'hi\x15\x7f\x03\r\n\x1b[A\x1b[Z\x1bUp;Enter;é';
+    await writeLiteralTerminalInput(tmux, pane, payload);
+    for (let wait = 0; wait < 100 && !existsSync(outputFile); wait++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(existsSync(outputFile), 'raw reader should flush received bytes');
+    assert.deepEqual(readFileSync(outputFile), Buffer.from(payload, 'utf8'));
+  } finally {
+    await tmux(['kill-session', '-t', session]).catch(() => undefined);
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 });
