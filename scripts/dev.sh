@@ -147,6 +147,32 @@ if (exec 3<>"/dev/tcp/127.0.0.1/$GATEWAY_PORT") 2>/dev/null; then
   echo "[dev] Stop it, or set GATEWAY_PORT / .env.ports to a free port." >&2
   exit 1
 fi
+# Refresh stale workspace dist/ packages incrementally (atomic swap, no-op when
+# dist/.build-hash matches) before probing @farmslot/credential-store or starting
+# the co-launched gateway, UI, and node processes.
+if [ "${FARMSLOT_SKIP_DIST_BUILD:-0}" != "1" ]; then
+  dev_dist_builder=""
+  if [ -f "$FARMSLOT_ROOT/scripts/build-dist-atomic.mjs" ]; then
+    dev_dist_builder="$FARMSLOT_ROOT/scripts/build-dist-atomic.mjs"
+  elif [ -f "$DEV_FRAMEWORK_ROOT/scripts/build-dist-atomic.mjs" ]; then
+    dev_dist_builder="$DEV_FRAMEWORK_ROOT/scripts/build-dist-atomic.mjs"
+  fi
+  if [ -n "$dev_dist_builder" ]; then
+    dev_dist_targets=()
+    if [ -f "$FARMSLOT_ROOT/packages/credential-store/package.json" ]; then
+      dev_dist_targets+=("@farmslot/credential-store")
+    fi
+    if [ -f "$FARMSLOT_ROOT/services/gateway/package.json" ]; then
+      dev_dist_targets+=("@farmslot/gateway")
+    fi
+    if [ -f "$FARMSLOT_ROOT/services/node/package.json" ]; then
+      dev_dist_targets+=("@farmslot/node")
+    fi
+    if [ "${#dev_dist_targets[@]}" -gt 0 ]; then
+      node "$dev_dist_builder" "$FARMSLOT_ROOT" "${dev_dist_targets[@]}"
+    fi
+  fi
+fi
 if [ -z "${GATEWAY_HOST:-}" ]; then
   dev_cred_entry="@farmslot/credential-store"
   if [ -f "$FARMSLOT_ROOT/packages/credential-store/src/index.ts" ] && [ ! -f "$FARMSLOT_ROOT/packages/credential-store/dist/index.js" ]; then

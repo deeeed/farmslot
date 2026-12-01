@@ -45,7 +45,7 @@
     }
   },
   "hooks": {
-    "post_merge_install": "yarn install && yarn workspace @farmslot/recipe-runner build",
+    "post_merge_install": "yarn install && node scripts/build-dist-atomic.mjs . @farmslot/gateway @farmslot/node @farmslot/recipe-runner",
     "preflight": "cd apps/command-center && yarn typecheck",
     "health_check": "FARMSLOT_SLOT_REPO={{repo}} bash {{farmslot_dir}}/projects/farmslot-farm/setup/sandbox-dev.sh health --gateway-port {{port}}",
     "dev_server_check": "FARMSLOT_SLOT_REPO={{repo}} bash {{farmslot_dir}}/projects/farmslot-farm/setup/sandbox-dev.sh health --gateway-port {{port}}",
