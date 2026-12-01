@@ -154,6 +154,16 @@ export async function readNativeWorkerSnapshot(
   return snapshot;
 }
 
+function extractStructuredEventErrorMessage(value: unknown, fallbackText?: string): string {
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    if (typeof record.message === 'string' && record.message.trim()) return record.message.trim();
+    if (typeof record.error === 'string' && record.error.trim()) return record.error.trim();
+  }
+  return fallbackText?.trim() ?? '';
+}
+
 /** Read the normalized error for the exact failed command, including earlier event pages. */
 export async function readNativeWorkerCommandError(
   runId: string,
@@ -171,13 +181,34 @@ export async function readNativeWorkerCommandError(
       throw new Error('Native worker command changed during failure observation');
     for (const event of snapshot.events) {
       if (
-        event.sessionId === binding.sessionId &&
-        event.generation === binding.generation &&
-        event.commandId === commandId &&
-        event.type === 'error' &&
-        event.text
+        event.sessionId !== binding.sessionId ||
+        event.generation !== binding.generation ||
+        event.commandId !== commandId
       )
-        failure = new Error(event.text, { cause: event.data });
+        continue;
+      if (event.type === 'error') {
+        const message = extractStructuredEventErrorMessage(
+          event.data?.error ?? event.data,
+          event.text,
+        );
+        if (event.text || event.data?.error !== undefined) {
+          failure = new Error(event.text || message || 'Native worker command failed', {
+            cause: event.data,
+          });
+        }
+      } else if (event.type === 'turn.completed' && event.status === 'failed') {
+        const turnError = event.data?.error;
+        if (turnError !== undefined && turnError !== null) {
+          const message = extractStructuredEventErrorMessage(turnError, event.text);
+          if (typeof turnError === 'object') {
+            failure = new Error(message || failure?.message || 'Native worker turn failed', {
+              cause: event.data,
+            });
+          } else if (!failure && message) {
+            failure = new Error(message, { cause: event.data });
+          }
+        }
+      }
     }
     if (!snapshot.hasMore) return failure;
     if (snapshot.cursor <= (after ?? 0))

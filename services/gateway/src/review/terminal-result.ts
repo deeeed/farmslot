@@ -68,14 +68,9 @@ const RETRYABLE_PROVIDER_ERROR_CODES = new Set([
   'ECONNRESET',
   'ETIMEDOUT',
   'ENOTFOUND',
+  PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.runnerAuthRequired,
+  String(ACP_AUTH_REQUIRED_CODE),
 ]);
-
-const NATIVE_COMMAND_PROVIDER_FAILURE_PATTERNS: readonly RegExp[] = [
-  /\bmissing environment variable\b/iu,
-  /\b(?:proxy\s+response\s+error|bad\s+gateway|service\s+unavailable|rate\s+limit|too\s+many\s+requests|overloaded|cooling\s+down|provider\s+unavailable|upstream\s+(?:error|timeout|unavailable)|connection\s+refused|no\s+route\s+to\s+host|econnrefused|econnreset|etimedout)\b/iu,
-  /\b(?:http|status(?:\s+code)?|error)\s*[:=]?\s*(?:429|502|503|504|529)\b/iu,
-  /\b(?:429|502|503|504)\s+(?:too\s+many|bad\s+gateway|service\s+unavailable|cooling\s+down|gateway\s+timeout)\b/iu,
-];
 
 function extractRetryableProviderMetadata(
   value: unknown,
@@ -93,8 +88,11 @@ function extractRetryableProviderMetadata(
     }
   }
 
-  for (const key of ['codexErrorInfo', 'code', 'type'] as const) {
+  for (const key of ['codexErrorInfo', 'code', 'errorCode', 'type'] as const) {
     const raw = record[key];
+    if (raw === ACP_AUTH_REQUIRED_CODE) {
+      return { code: String(ACP_AUTH_REQUIRED_CODE) };
+    }
     if (typeof raw === 'string' && RETRYABLE_PROVIDER_ERROR_CODES.has(raw)) {
       return { code: raw };
     }
@@ -128,33 +126,59 @@ function extractRetryableProviderMetadata(
 
 /**
  * Classify a native reviewer command/session failure (including mid-turn after
- * `turn.started`) into a structured {@link ReviewerProviderFailureError} when the
- * native runner reported a retryable provider, proxy, or missing-credential error.
+ * `turn.started`) into a structured {@link ReviewerProviderFailureError} strictly
+ * from structured runner error fields (`httpStatusCode`/`statusCode`/`status`,
+ * `codexErrorInfo`/`code`/`errorCode`/`type` excluding policy refusals, or
+ * `RUNNER_AUTH_REQUIRED`/ACP `-32000`) — never from free-form error or stderr prose.
  */
 export function classifyNativeReviewerProviderFailure(
   failure: Error | undefined,
   snapshot: NativeSessionReadResult,
 ): ReviewerProviderFailureError | undefined {
   const metadata =
-    extractRetryableProviderMetadata(failure?.cause) ?? extractRetryableProviderMetadata(failure);
+    extractRetryableProviderMetadata(failure?.cause) ??
+    extractRetryableProviderMetadata(failure) ??
+    (snapshot.session.errorCode
+      ? extractRetryableProviderMetadata({ errorCode: snapshot.session.errorCode })
+      : undefined);
+  if (!metadata) return undefined;
   const candidateMessage =
     failure?.message?.trim() ||
     snapshot.session.error?.trim() ||
     formatTerminalDiagnostics(snapshot.session.stderrTail) ||
     '';
-  if (metadata) {
-    return new ReviewerProviderFailureError(
-      candidateMessage || 'Native reviewer failed with a retryable provider error',
-      { cause: failure, ...metadata },
-    );
+  return new ReviewerProviderFailureError(
+    candidateMessage || 'Native reviewer failed with a retryable provider error',
+    { cause: failure, ...metadata },
+  );
+}
+
+/**
+ * Shared classifier for a failed native reviewer command or stopped session,
+ * used by both the live review monitor and completion re-ask paths.
+ */
+export function classifyNativeReviewerCommandFailure(
+  failure: Error | undefined,
+  snapshot: NativeSessionReadResult,
+  options?: { startup?: boolean; fallbackMessage?: string },
+): Error {
+  const reason =
+    options?.fallbackMessage ??
+    snapshot.session.error ??
+    'Native reviewer stopped without a valid terminal signal';
+  const authOrExitError = reviewerExitForNativeSnapshot(snapshot, failure, {
+    startup: options?.startup,
+    fallbackMessage: options?.fallbackMessage,
+  });
+  if (authOrExitError instanceof GatewayMethodError) return authOrExitError;
+  if (authOrExitError instanceof ReviewerStartupError) return authOrExitError;
+  const providerError = classifyNativeReviewerProviderFailure(failure, snapshot);
+  if (providerError) return providerError;
+  if (authOrExitError) return authOrExitError;
+  if (options?.startup) {
+    return new ReviewerStartupError(failure?.message ?? reason, { cause: failure });
   }
-  if (
-    candidateMessage &&
-    NATIVE_COMMAND_PROVIDER_FAILURE_PATTERNS.some((pattern) => pattern.test(candidateMessage))
-  ) {
-    return new ReviewerProviderFailureError(candidateMessage, { cause: failure });
-  }
-  return undefined;
+  return failure ?? new Error(reason);
 }
 
 export class ReviewSnapshotUnavailableError extends Error {
@@ -178,7 +202,7 @@ export class ReviewSnapshotUnavailableError extends Error {
 export function reviewerExitForNativeSnapshot(
   snapshot: NativeSessionReadResult,
   cause?: unknown,
-  options?: { startup?: boolean },
+  options?: { startup?: boolean; fallbackMessage?: string },
 ): ReviewerExitedError | GatewayMethodError | undefined {
   const session = snapshot.session;
   if (
@@ -197,11 +221,9 @@ export function reviewerExitForNativeSnapshot(
   });
   if (authError) return authError;
   const diagnostic = formatTerminalDiagnostics(session.stderrTail);
-  const message =
-    session.error ??
-    (diagnostic
-      ? `Native reviewer stopped without a valid terminal signal (${diagnostic})`
-      : 'Native reviewer stopped without a valid terminal signal');
+  const fallback =
+    options?.fallbackMessage ?? 'Native reviewer stopped without a valid terminal signal';
+  const message = session.error ?? (diagnostic ? `${fallback} (${diagnostic})` : fallback);
   return options?.startup
     ? new ReviewerStartupError(message, { cause })
     : new ReviewerExitedError(message, { cause });

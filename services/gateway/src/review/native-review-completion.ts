@@ -23,6 +23,7 @@ import { withNativeReviewMutation, withNativeReviewOperation } from './native-re
 import { reviewContextPolicyRound, reviewContextRoundId } from './review-round-budget.js';
 import { ReviewerProgressClock } from './reviewer-progress.js';
 import { reviewerFeedbackRelPath } from './template-paths.js';
+import { classifyNativeReviewerCommandFailure } from './terminal-result.js';
 
 interface CompletionInput {
   runId: string;
@@ -155,9 +156,17 @@ export async function continueNativeReviewCompletion(
         return 'result';
       }
     }
+    const classified =
+      command.outcome === 'failed' || ['closed', 'failed'].includes(snapshot.session.state)
+        ? classifyNativeReviewerCommandFailure(failure, snapshot, {
+            fallbackMessage:
+              'Native reviewer completion turn ended without a valid terminal signal',
+          })
+        : failure;
     throw new NativeReviewCompletionError(
-      failure?.message ?? 'Native reviewer completion turn ended without a valid terminal signal',
-      { cause: failure },
+      classified?.message ??
+        'Native reviewer completion turn ended without a valid terminal signal',
+      { cause: classified },
     );
   }
   if (reserved && !probe.ok && input.enforceProgressTimeout) {

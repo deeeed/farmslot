@@ -7,6 +7,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 
 import {
+  classifyNativeReviewerCommandFailure,
   classifyNativeReviewerProviderFailure,
   findUncertainReviewerOperation,
   isRecoverableReviewInfrastructureError,
@@ -53,6 +54,8 @@ mock.module('../runners/native/node.js', {
     },
   },
 });
+const { continueNativeReviewCompletion, NativeReviewCompletionError } =
+  await import('./native-review-completion.js');
 const { readNativeWorkerSnapshot, readNativeWorkerCommandError, confirmNativeWorkerStopped } =
   await import('../runners/native/worker-control.js');
 const { publicationReviewLaunchRejectionFromError } =
@@ -329,7 +332,7 @@ test('unauthenticated stopped native reviewer surfaces RUNNER_AUTH_REQUIRED and 
   assert.equal(isRecoverableReviewStartupError(midTurnExit), false);
 });
 
-test('classifyNativeReviewerProviderFailure classifies mid-turn structured provider errors while excluding policy refusals', () => {
+test('classifyNativeReviewerProviderFailure uses only structured error fields and ignores free-form prose/stderr', () => {
   // Structured Codex httpConnectionFailed + HTTP 502 after turn.started.
   const http502 = classifyNativeReviewerProviderFailure(
     new Error('upstream connection failed', {
@@ -346,7 +349,7 @@ test('classifyNativeReviewerProviderFailure classifies mid-turn structured provi
   assert.equal(http502.httpStatusCode, 502);
   assert.equal(isRecoverableReviewStartupError(http502), true);
 
-  // Structured usageLimitExceeded / 429 and proxy cooling-down command text.
+  // Structured usageLimitExceeded, RUNNER_AUTH_REQUIRED, ACP -32000, and HTTP 503.
   const rateLimit = classifyNativeReviewerProviderFailure(
     new Error('Rate limit exceeded', {
       cause: { error: { codexErrorInfo: 'usageLimitExceeded' }, willRetry: false },
@@ -356,18 +359,43 @@ test('classifyNativeReviewerProviderFailure classifies mid-turn structured provi
   assert.ok(rateLimit instanceof ReviewerProviderFailureError);
   assert.equal(isRecoverableReviewStartupError(rateLimit), true);
 
+  const acpAuth = classifyNativeReviewerProviderFailure(
+    new Error('Please sign in', { cause: { error: { code: -32000 } } }),
+    response,
+  );
+  assert.ok(acpAuth instanceof ReviewerProviderFailureError);
+  assert.equal(acpAuth.code, '-32000');
+  assert.equal(isRecoverableReviewStartupError(acpAuth), true);
+
+  const http503 = classifyNativeReviewerProviderFailure(
+    new Error('Service unavailable', { cause: { statusCode: 503 } }),
+    response,
+  );
+  assert.ok(http503 instanceof ReviewerProviderFailureError);
+  assert.equal(http503.httpStatusCode, 503);
+  assert.equal(isRecoverableReviewStartupError(http503), true);
+
+  // Unstructured error prose or stderrTail warnings must NOT classify as provider failures.
+  const withNoisyStderr: NativeSessionReadResult = {
+    ...response,
+    session: {
+      ...response.session,
+      error: undefined,
+      stderrTail: ['WARN: earlier probe saw HTTP 502 Bad Gateway; cooling down'],
+    },
+  };
   for (const text of [
     'Proxy response error 502',
     'HTTP 503 cooling down',
     'Missing environment variable: CODEX_LB_API_KEY',
     '504 Gateway Timeout',
+    'Review failed after seeing rate limit note in diff',
   ]) {
-    const classified = classifyNativeReviewerProviderFailure(new Error(text), response);
-    assert.ok(
-      classified instanceof ReviewerProviderFailureError,
-      `expected provider error: ${text}`,
+    assert.equal(
+      classifyNativeReviewerProviderFailure(new Error(text), withNoisyStderr),
+      undefined,
+      `unstructured message must not classify as provider failure: ${text}`,
     );
-    assert.equal(isRecoverableReviewStartupError(classified), true);
   }
 
   // Non-retryable policy refusal (cyberPolicy) must NOT classify as a retryable provider error.
@@ -378,4 +406,110 @@ test('classifyNativeReviewerProviderFailure classifies mid-turn structured provi
     response,
   );
   assert.equal(policyRefusal, undefined);
+});
+
+test('readNativeWorkerCommandError inspects turn.completed.data.error for the exact commandId', async () => {
+  current.agentContexts![0]!.nativeSession!.generation = 'created-generation';
+  response.session.state = 'idle';
+  response.session.processPid = 123;
+  response.session.processStopped = false;
+  delete response.session.error;
+  response.events = [
+    {
+      sessionId: 'reserved',
+      generation: 'created-generation',
+      commandId: 'older-command',
+      sequence: 1,
+      at: '2026-10-27T17:21:58.000Z',
+      type: 'turn.completed',
+      status: 'failed',
+      data: {
+        status: 'failed',
+        error: { message: 'foreign command 502', codexErrorInfo: 'serverOverloaded' },
+      },
+    },
+    {
+      sessionId: 'reserved',
+      generation: 'created-generation',
+      commandId: 'command',
+      sequence: 2,
+      at: '2026-10-27T17:21:59.552Z',
+      type: 'turn.completed',
+      status: 'failed',
+      data: {
+        status: 'failed',
+        error: {
+          message: 'Upstream proxy returned 502',
+          codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 502 } },
+        },
+      },
+    },
+  ];
+  const failure = await readNativeWorkerCommandError(current.id, 'review', 'reviewer');
+  assert.equal(failure?.message, 'Upstream proxy returned 502');
+  const classified = classifyNativeReviewerCommandFailure(failure, response, { startup: false });
+  assert.ok(classified instanceof ReviewerProviderFailureError);
+  assert.equal(classified.httpStatusCode, 502);
+  assert.equal(isRecoverableReviewStartupError(classified), true);
+});
+
+test('continueNativeReviewCompletion classifies structured provider failures during completion re-ask', async () => {
+  const ctx = current.agentContexts![0]!;
+  ctx.status = 'working';
+  ctx.taskFile = '.farmslot/tasks/t1/review.md';
+  ctx.reviewResultFile = 'review-result.json';
+  ctx.runnerSessionId = 'conversation';
+  ctx.nativeCommandId = 'completion-cmd';
+  ctx.nativeCommandText = 'finish review';
+  ctx.nativeSession!.generation = 'created-generation';
+  ctx.nativeSession!.commandId = 'completion-cmd';
+  response.session.state = 'idle';
+  response.session.processPid = 123;
+  response.session.processStopped = false;
+  delete response.session.error;
+  response.commands = [
+    {
+      generation: 'created-generation',
+      commandId: 'completion-cmd',
+      state: 'failed',
+      submitted: true,
+      accepted: true,
+      outcome: 'failed',
+    },
+  ];
+  response.events = [
+    {
+      sessionId: 'reserved',
+      generation: 'created-generation',
+      commandId: 'completion-cmd',
+      sequence: 1,
+      at: '2026-10-27T17:22:00.000Z',
+      type: 'turn.completed',
+      status: 'failed',
+      data: {
+        status: 'failed',
+        error: {
+          message: 'Provider overloaded',
+          codexErrorInfo: 'serverOverloaded',
+        },
+      },
+    },
+  ];
+
+  let caught: unknown;
+  try {
+    await continueNativeReviewCompletion({
+      runId: current.id,
+      context: ctx,
+      vars: { slotId: 'slot-1' } as never,
+      snapshot: structuredClone(response),
+      probe: { ok: false, code: 'non_terminal', message: 'not complete', signalFile: null },
+      assertCurrent: () => {},
+    });
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught instanceof NativeReviewCompletionError);
+  assert.ok(caught.cause instanceof ReviewerProviderFailureError);
+  assert.equal(isRecoverableReviewStartupError(caught), true);
 });

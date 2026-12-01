@@ -1074,4 +1074,50 @@ test('isReviewStepOnlyFailure and resolveReviewStepEngine distinguish reviewer f
     ),
     'codex/gpt-6.2-sol',
   );
+
+  // Historical human-gate review receipts older than the current gate attempt must be excluded
+  // (omit reviewer label rather than blaming an older round's failed review).
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          status: 'review-failed',
+          steps: [
+            { name: 'dispatch', status: 'done' },
+            { name: 'monitor', status: 'done' },
+            {
+              name: 'review',
+              status: 'done',
+              completedAt: '2026-12-01T10:05:00.000Z',
+              outputs: { runner: 'claude', model: 'opus' },
+            },
+            {
+              name: 'human-gate',
+              status: 'running',
+              startedAt: '2026-12-01T10:20:00.000Z',
+            },
+          ],
+          engineState: {
+            publishGate: {
+              reviews: [
+                {
+                  id: 'gate-old',
+                  source: 'human-gate',
+                  runner: 'claude',
+                  model: 'sonnet',
+                  mode: 'cold',
+                  loopNumber: 1,
+                  verdict: 'failed',
+                  unresolvedCount: 0,
+                  startedAt: '2026-12-01T10:06:00.000Z',
+                  completedAt: '2026-12-01T10:08:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    ),
+    '',
+  );
 });

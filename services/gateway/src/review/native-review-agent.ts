@@ -16,7 +16,6 @@ import { resolveEffectiveDomain, resolveRunnerPath } from '@farmslot/slot-config
 import { markAgentContextStatus, upsertAgentContext } from '../agents/contexts.js';
 import { getProjectField, loadProjectVars, loadSlotVars } from '../core/config.js';
 import { execOnSlot, isLocal } from '../core/exec.js';
-import { GatewayMethodError } from '../core/method-error.js';
 import { slotFileExists } from '../core/slot-io.js';
 import { shellQuote } from '../core/tmux.js';
 import { readEvalReviewContribution, recordEvalJudgeResult } from '../evals/judge.js';
@@ -150,15 +149,13 @@ import {
 } from './snapshots.js';
 import { expandReviewTemplate } from './templates.js';
 import {
-  classifyNativeReviewerProviderFailure,
+  classifyNativeReviewerCommandFailure,
   isRecoverableReviewInfrastructureError,
   isRecoverableReviewStartupError,
   isReviewerCapacityError,
   isTerminalReviewArtifactError,
   isUncertainReviewerOperation,
   nativeReviewerFailure,
-  reviewerExitForNativeSnapshot,
-  ReviewerStartupError,
   ReviewSnapshotUnavailableError,
   TerminalReviewArtifactError,
   terminalReviewArtifactErrorForCompletion,
@@ -1044,53 +1041,55 @@ async function runNativeReviewAttempt(
         completion !== 'deferred' &&
         (['closed', 'failed'].includes(snapshot.session.state) || command?.outcome === 'failed')
       ) {
-        // Drain remaining event pages before concluding `!turnStarted` so a warm
-        // session whose `turn.started` sits on a later page is not misclassified as
-        // a startup exit.
+        // Check a bounded number of remaining event pages before concluding
+        // `!turnStarted` so a warm session whose `turn.started` sits on a later
+        // page is not misclassified as a startup exit, while never letting an
+        // unbounded scan or transient read error replace the reviewer failure.
+        let turnStartIndeterminate = false;
         if (!turnStarted && snapshot.hasMore) {
+          const MAX_TURN_START_PROBE_PAGES = 2;
           let drainCursor = snapshot.cursor;
           let page = snapshot;
-          while (!turnStarted && page.hasMore) {
-            const next = await readNativeWorkerSnapshot(runId, 'review', contextId, {
-              after: drainCursor,
-              limit: 500,
-            });
-            for (const event of next.events) {
-              if (
-                event.sessionId === reviewBinding.sessionId &&
-                event.generation === reviewBinding.generation &&
-                event.commandId === context.nativeSession!.commandId &&
-                ['turn.started', 'text.delta', 'tool.started', 'tool.completed'].includes(
-                  event.type,
-                )
-              ) {
-                turnStarted = true;
-                break;
+          let pagesRead = 0;
+          try {
+            while (!turnStarted && page.hasMore && pagesRead < MAX_TURN_START_PROBE_PAGES) {
+              const next = await readNativeWorkerSnapshot(runId, 'review', contextId, {
+                after: drainCursor,
+                limit: 500,
+              });
+              pagesRead += 1;
+              for (const event of next.events) {
+                if (
+                  event.sessionId === reviewBinding.sessionId &&
+                  event.generation === reviewBinding.generation &&
+                  event.commandId === context.nativeSession!.commandId &&
+                  ['turn.started', 'text.delta', 'tool.started', 'tool.completed'].includes(
+                    event.type,
+                  )
+                ) {
+                  turnStarted = true;
+                  break;
+                }
               }
+              page = next;
+              if (next.cursor <= drainCursor) break;
+              drainCursor = next.cursor;
             }
-            page = next;
-            if (next.cursor <= drainCursor) break;
-            drainCursor = next.cursor;
+            if (!turnStarted && page.hasMore) {
+              turnStartIndeterminate = true;
+            }
+          } catch {
+            // Never let a diagnostic history-page read error replace the reviewer failure.
+            turnStartIndeterminate = true;
           }
         }
         const failure =
           command?.outcome === 'failed'
             ? await readNativeWorkerCommandError(runId, 'review', contextId)
             : undefined;
-        const reason =
-          snapshot.session.error ?? 'Native reviewer stopped without a valid terminal signal';
-        const authOrExitError = reviewerExitForNativeSnapshot(snapshot, failure, {
-          startup: !turnStarted,
+        throw classifyNativeReviewerCommandFailure(failure, snapshot, {
+          startup: !turnStarted && !turnStartIndeterminate,
         });
-        if (authOrExitError instanceof GatewayMethodError) throw authOrExitError;
-        if (authOrExitError instanceof ReviewerStartupError) throw authOrExitError;
-        const providerError = classifyNativeReviewerProviderFailure(failure, snapshot);
-        if (providerError) throw providerError;
-        if (authOrExitError) throw authOrExitError;
-        if (!turnStarted) {
-          throw new ReviewerStartupError(failure?.message ?? reason, { cause: failure });
-        }
-        throw failure ?? new Error(reason);
       }
       // Drain this lease's history before judging silence; later pages can hold
       // activity that happened while the gateway was offline.

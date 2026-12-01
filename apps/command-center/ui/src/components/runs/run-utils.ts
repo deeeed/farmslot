@@ -484,11 +484,17 @@ export function resolveReviewStepEngine(
       };
     }
 
-    const gateReviews = publishReviews.filter(
-      (review) =>
-        (review.runner?.trim() || review.model?.trim()) &&
-        (review.source === 'human-gate' || anyTimestampAtOrAfter(gateCutoff, [review.completedAt])),
-    );
+    const gateReviews = publishReviews.filter((review) => {
+      if (!(review.runner?.trim() || review.model?.trim())) return false;
+      if (review.source && review.source !== 'human-gate') return false;
+      const latestAttempt = review.attempts?.at(-1);
+      return anyTimestampAtOrAfter(gateCutoff, [
+        review.startedAt,
+        review.completedAt,
+        latestAttempt?.startedAt,
+        latestAttempt?.completedAt,
+      ]);
+    });
     const failedGateReview =
       [...gateReviews].reverse().find((review) => review.verdict === 'failed') ??
       gateReviews.at(-1);
