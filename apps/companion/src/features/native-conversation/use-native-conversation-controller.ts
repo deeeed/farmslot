@@ -42,7 +42,15 @@ import {
 import { useNativeConversation } from '../../hooks/useNativeConversation';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { currentFarmConnection } from '../../lib/connection-authority';
-import { nativeConversationWritable, nativeRetryAvailable } from '../../lib/native-conversation';
+import { takeCompanionCopilotDraft } from '../../lib/copilot-ops-dock';
+import {
+  type ConversationDraftRequest,
+  nativeConversationWritable,
+  nativeRetryAvailable,
+  planIncomingDraftRequest,
+  resolveRestoredConversationControls,
+  type SavedConversationControls,
+} from '../../lib/native-conversation';
 import {
   createNativeConversationStorage,
   nativeConversationStorageKey,
@@ -75,6 +83,7 @@ export interface NativeConversationParams {
   leaseId?: string;
   generation?: string;
   draft?: string;
+  draftRequest?: { text: string; seq: number };
 }
 type PendingCommand = NativeSessionSendParams & { generation: string };
 /** The last timeline built for a conversation, so the next one can reuse its unchanged parts. */
@@ -116,6 +125,9 @@ export function useNativeConversationController(params: NativeConversationParams
   const alive = useRef(true);
   const mutation = useRef(false);
   const draftRef = useRef(draft);
+  const restoredStorageKeyRef = useRef<string | undefined>(undefined);
+  const deferredDraftRequestRef = useRef<ConversationDraftRequest | undefined>(undefined);
+  const appliedDraftSeqRef = useRef<number | undefined>(undefined);
   const pendingRef = useRef(pending);
   const responsesRef = useRef(responses);
   const refreshRef = useRef<() => Promise<void>>(async () => undefined);
@@ -179,9 +191,18 @@ export function useNativeConversationController(params: NativeConversationParams
     [client, generation, connection, profile, principalId, authorityEpoch, params.runId],
   );
 
+  const persist = useCallback(
+    async (text: string, command: PendingCommand | undefined, answered: string[]) => {
+      const content = JSON.stringify({ draft: text, pending: command, responses: answered });
+      await conversationStorage.write(storageKey, content);
+    },
+    [storageKey],
+  );
+
   useEffect(() => {
     alive.current = true;
     let restoring = true;
+    restoredStorageKeyRef.current = undefined;
     setReady(false);
     setPending(undefined);
     pendingRef.current = undefined;
@@ -193,18 +214,32 @@ export function useNativeConversationController(params: NativeConversationParams
       try {
         const saved = await conversationStorage.read(storageKey);
         if (!alive.current || !restoring) return;
-        if (saved) {
-          const value = JSON.parse(saved) as {
-            draft?: string;
-            pending?: PendingCommand;
-            responses?: string[];
-          };
-          draftRef.current = value.draft ?? params.draft ?? '';
-          setDraft(draftRef.current);
-          setPending(value.pending);
-          pendingRef.current = value.pending;
-          setResponses(value.responses ?? []);
-          responsesRef.current = value.responses ?? [];
+        const parsed = saved
+          ? (JSON.parse(saved) as SavedConversationControls<PendingCommand>)
+          : undefined;
+        // Consume one-shot Ask handoff only when opening a concrete conversation.
+        const queuedDraft = params.sessionId
+          ? takeCompanionCopilotDraft(String(authorityEpoch))
+          : undefined;
+        const resolved = resolveRestoredConversationControls({
+          saved: parsed,
+          routeDraft: params.draft,
+          queuedDraft,
+          pendingRequest: deferredDraftRequestRef.current,
+          lastAppliedSeq: appliedDraftSeqRef.current,
+        });
+        deferredDraftRequestRef.current = undefined;
+        appliedDraftSeqRef.current = resolved.appliedSeq;
+        draftRef.current = resolved.draft;
+        setDraft(resolved.draft);
+        pendingRef.current = resolved.pending;
+        setPending(resolved.pending);
+        responsesRef.current = resolved.responses;
+        setResponses(resolved.responses);
+        restoredStorageKeyRef.current = storageKey;
+        if (resolved.shouldPersist) {
+          await persist(resolved.draft, resolved.pending, resolved.responses);
+          if (!alive.current || !restoring) return;
         }
         setReady(true);
       } catch (cause) {
@@ -216,15 +251,30 @@ export function useNativeConversationController(params: NativeConversationParams
       restoring = false;
       alive.current = false;
     };
-  }, [storageKey, params.draft]);
+  }, [storageKey, params.draft, params.sessionId, authorityEpoch, persist]);
 
-  const persist = useCallback(
-    async (text: string, command: PendingCommand | undefined, answered: string[]) => {
-      const content = JSON.stringify({ draft: text, pending: command, responses: answered });
-      await conversationStorage.write(storageKey, content);
-    },
-    [storageKey],
-  );
+  useEffect(() => {
+    const plan = planIncomingDraftRequest({
+      request: params.draftRequest,
+      lastAppliedSeq: appliedDraftSeqRef.current,
+      restored: restoredStorageKeyRef.current === storageKey,
+    });
+    if (plan.action === 'ignore') return;
+    if (plan.action === 'defer') {
+      deferredDraftRequestRef.current = plan.request;
+      draftRef.current = plan.request.text;
+      setDraft(plan.request.text);
+      return;
+    }
+    deferredDraftRequestRef.current = undefined;
+    appliedDraftSeqRef.current = plan.request.seq;
+    draftRef.current = plan.request.text;
+    setDraft(plan.request.text);
+    void persist(plan.request.text, pendingRef.current, responsesRef.current).catch((cause) => {
+      if (alive.current && currentStorageKey.current === storageKey)
+        setError(`Cannot save draft: ${message(cause)}`);
+    });
+  }, [params.draftRequest, persist, storageKey]);
 
   const historyOwner = getResourceNativeOwnerId();
   const historyQuery = useMemo(

@@ -15,6 +15,8 @@ import {
   nativeTranscriptItemKey,
   nativeTranscriptItemType,
   nativeTranscriptList,
+  planIncomingDraftRequest,
+  resolveRestoredConversationControls,
 } from './native-conversation';
 
 function event(
@@ -205,4 +207,77 @@ test('only a jump from beyond the follow slack counts as the screen scrolling it
   assert.equal(nativeAwayFromEnd(79), false);
   assert.equal(nativeAwayFromEnd(80), true);
   assert.equal(nativeAwayFromEnd(5000), true);
+});
+
+test('an Ask draft arriving before AsyncStorage restore completes never wipes saved pending or responses journals', () => {
+  const incoming = { text: 'Inspect blocked run-42', seq: 1 };
+  // Before restoration finishes, the write is deferred so empty refs never overwrite storage.
+  assert.deepEqual(
+    planIncomingDraftRequest({ request: incoming, lastAppliedSeq: undefined, restored: false }),
+    { action: 'defer', request: incoming },
+  );
+
+  // Once AsyncStorage resolves with a pending delivery command and answered requests,
+  // merging keeps pending and responses intact while applying the Ask draft text.
+  const savedPending = { commandId: 'cmd-99', generation: 'gen-1', text: 'In-flight command' };
+  const resolved = resolveRestoredConversationControls({
+    saved: {
+      draft: 'stale draft',
+      pending: savedPending,
+      responses: ['req-1', 'req-2'],
+    },
+    pendingRequest: incoming,
+    lastAppliedSeq: undefined,
+  });
+  assert.deepEqual(resolved, {
+    draft: 'Inspect blocked run-42',
+    pending: savedPending,
+    responses: ['req-1', 'req-2'],
+    appliedSeq: 1,
+    shouldPersist: true,
+  });
+
+  // Duplicate seq is ignored after restoration.
+  assert.deepEqual(
+    planIncomingDraftRequest({ request: incoming, lastAppliedSeq: 1, restored: true }),
+    { action: 'ignore' },
+  );
+
+  // A subsequent Ask request after restoration applies immediately.
+  const nextRequest = { text: 'Review decision dec-7', seq: 2 };
+  assert.deepEqual(
+    planIncomingDraftRequest({ request: nextRequest, lastAppliedSeq: 1, restored: true }),
+    { action: 'apply', request: nextRequest },
+  );
+});
+
+test('a queued one-shot Ask draft overrides an existing empty saved draft while preserving restored journals', () => {
+  const savedPending = { commandId: 'cmd-5', generation: 'gen-2', text: 'Queued turn' };
+  const resolved = resolveRestoredConversationControls({
+    saved: {
+      draft: '',
+      pending: savedPending,
+      responses: ['req-a'],
+    },
+    queuedDraft: 'Diagnose failed run-501',
+  });
+  assert.deepEqual(resolved, {
+    draft: 'Diagnose failed run-501',
+    pending: savedPending,
+    responses: ['req-a'],
+    appliedSeq: undefined,
+    shouldPersist: true,
+  });
+
+  // Without a pending request or queued handoff, restore keeps saved draft without rewriting.
+  const normal = resolveRestoredConversationControls({
+    saved: { draft: 'Existing unsent note', pending: savedPending, responses: ['req-a'] },
+  });
+  assert.deepEqual(normal, {
+    draft: 'Existing unsent note',
+    pending: savedPending,
+    responses: ['req-a'],
+    appliedSeq: undefined,
+    shouldPersist: false,
+  });
 });

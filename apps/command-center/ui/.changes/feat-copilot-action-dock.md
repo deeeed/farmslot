@@ -1,0 +1,1 @@
+- feat: add collapsible Live Active Operations & Decision Dock (`<copilot-ops-dock>`) inside Command Center Always-On Co-Pilot, reading cached runs and decisions via `resource-cache` with audited quick-action confirmation, inspect links, and Ask Co-Pilot prompt handoff

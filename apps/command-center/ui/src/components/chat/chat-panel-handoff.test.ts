@@ -8,6 +8,7 @@ const gateway = {
   connectionState: 'connected',
   authenticatedConnection: { capabilities: { conversationStreaming: 1 as number | undefined } },
 };
+mock.module('./copilot-ops-dock.js', { namedExports: {} });
 mock.module('./native-session-view.js', { namedExports: {} });
 mock.module('./chat-message.js', { namedExports: {} });
 mock.module('../shared/review-dispatch-picker.js', { namedExports: {} });
@@ -258,4 +259,35 @@ test('dangerous confirmation preflights a stale read without changing the displa
   assert(typeof confirm === 'function');
   await confirm();
   assert.equal(fingerprint, binding.fingerprint);
+});
+
+test('ops dock Ask prepares an unsent draft and never auto-submits into Co-Pilot', async () => {
+  const panel = new ChatPanel();
+  let prepared = '';
+  let submits = 0;
+  Object.defineProperty(panel, 'querySelector', {
+    value: () => ({
+      isConnected: true,
+      updateComplete: Promise.resolve(true),
+      canSubmitPrompt: true,
+      prepareUnsentDraft: (text: string) => {
+        prepared = text;
+      },
+      submitPrompt: async () => {
+        submits += 1;
+      },
+    }),
+  });
+  let stopped = false;
+  const event = {
+    detail: { prompt: 'Inspect blocked run-42 before deciding.' },
+    stopPropagation: () => {
+      stopped = true;
+    },
+  };
+  Reflect.get(panel, 'handleOpsDraftRequest').call(panel, event);
+  await Reflect.get(panel, 'deliverHandoff').call(panel);
+  assert.equal(stopped, true);
+  assert.equal(prepared, 'Inspect blocked run-42 before deciding.');
+  assert.equal(submits, 0);
 });

@@ -15,8 +15,11 @@ import {
   type CopilotStatusResult,
   type CopilotStopResult,
   type CopilotUnavailablePolicy,
+  type DecisionListResult,
+  type FleetStatusResult,
   Methods,
   type NativeSessionInfo,
+  type RunListResult,
   viewChoiceField,
   viewTextField,
   viewToggleField,
@@ -24,12 +27,17 @@ import {
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
+import './copilot-ops-dock.js';
 import './native-session-view.js';
 import './chat-message.js';
 import '../shared/review-dispatch-picker.js';
 
 import { gateway } from '../../gateway-client.js';
-import { getResourceCache, getResourceWorkspaceKey } from '../../resource-cache.js';
+import {
+  getResourceCache,
+  getResourceWorkspaceAccess,
+  getResourceWorkspaceKey,
+} from '../../resource-cache.js';
 import { hashParams, navigateHash } from '../../utils/url-state.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -47,6 +55,13 @@ import {
   matchesLocalSparksPreset,
   nextSafetyTierOnAutostartToggle,
 } from './chat-panel-runtime-model.js';
+import {
+  buildCopilotOpsDockState,
+  copilotOpsDecisionsQuery,
+  type CopilotOpsDockFilters,
+  copilotOpsFleetQuery,
+  copilotOpsRunsQuery,
+} from './copilot-ops-dock-model.js';
 import { observeNativeArchiveResource } from './native-session-observation.js';
 import type { NativeSessionView } from './native-session-view.js';
 
@@ -57,6 +72,7 @@ const targetField = viewChoiceField('copilotTarget', 'copilot', ['copilot', 'age
 @customElement('chat-panel')
 export class ChatPanel extends LitElement {
   @property({ type: Boolean }) open = true;
+  @property({ attribute: false }) globalFilters?: CopilotOpsDockFilters;
   @state() private runtime?: CopilotRuntimeSession;
   @state() private busy = false;
   @state() private error = '';
@@ -137,6 +153,9 @@ export class ChatPanel extends LitElement {
     ),
   ]);
   private readonly archives = new ResourceQueryController<ChatSessionsResult>(this);
+  private readonly opsRunsQuery = new ResourceQueryController<RunListResult>(this);
+  private readonly opsDecisionsQuery = new ResourceQueryController<DecisionListResult>(this);
+  private readonly opsFleetQuery = new ResourceQueryController<FleetStatusResult>(this);
   private readonly picker = new ReviewDispatchViewModel({ context: { allowedActions: ['chat'] } });
   private readonly fallbackPicker = new ReviewDispatchViewModel({
     context: { allowedActions: ['chat'] },
@@ -202,7 +221,11 @@ export class ChatPanel extends LitElement {
   }
   protected override willUpdate(changed: PropertyValues) {
     super.willUpdate(changed);
-    this.runtimeQuery.setQuery(copilotStatusQuery(this.open && this.targetChoice === 'copilot'));
+    const observeCopilot = this.open && this.targetChoice === 'copilot';
+    this.runtimeQuery.setQuery(copilotStatusQuery(observeCopilot));
+    this.opsRunsQuery.setQuery(copilotOpsRunsQuery(observeCopilot));
+    this.opsDecisionsQuery.setQuery(copilotOpsDecisionsQuery(observeCopilot));
+    this.opsFleetQuery.setQuery(copilotOpsFleetQuery(observeCopilot));
     this.archives.setQuery(
       this.open && this.settings && this.targetChoice === 'copilot'
         ? resourceQuery<ChatSessionsResult>(Methods.CHAT_SESSIONS, {})
@@ -389,6 +412,33 @@ export class ChatPanel extends LitElement {
     this.phrase = '';
     this.dangerous = true;
   }
+  public async prepareDraft(prompt: string): Promise<void> {
+    if (this.targetChoice !== 'copilot') await this.chooseTarget('copilot');
+    this.archiveId = '';
+    this.pendingHandoff = {
+      scope: getResourceWorkspaceKey(),
+      target: 'copilot',
+      text: prompt,
+      submit: false,
+    };
+    this.requestUpdate();
+  }
+
+  private readonly resolveOpsDecision = async (
+    decisionId: string,
+    actionId: string,
+  ): Promise<void> => {
+    const { resolveInboxDecision } = await import('../decisions/decision-inbox-actions.js');
+    await resolveInboxDecision(decisionId, actionId);
+  };
+
+  private handleOpsDraftRequest(event: CustomEvent<{ prompt?: string }>): void {
+    const prompt = event.detail?.prompt?.trim();
+    if (!prompt) return;
+    event.stopPropagation();
+    void this.prepareDraft(prompt);
+  }
+
   private get nativeCopilotSupported(): boolean {
     return gateway.authenticatedConnection?.capabilities.conversationStreaming === 1;
   }
@@ -400,6 +450,25 @@ export class ChatPanel extends LitElement {
     const disabled = this.busy || !this.runtimeQuery.actable || !this.nativeCopilotSupported;
     const statusBadge = copilotRuntimeStatusBadge(runtime);
     const localSparksSelected = matchesLocalSparksPreset(this.picker.selection ?? {});
+    const slotProjectMap = new Map(
+      (this.opsFleetQuery.state.data?.fleet?.slots ?? []).map((slot) => [slot.slot, slot.project]),
+    );
+    const opsDock =
+      this.targetChoice === 'copilot'
+        ? buildCopilotOpsDockState({
+            runs: this.opsRunsQuery.state.data?.runs ?? [],
+            decisions: this.opsDecisionsQuery.state.data?.decisions ?? [],
+            workspaceAccess: getResourceWorkspaceAccess(),
+            runsStatus: this.opsRunsQuery.state.status,
+            runsHasData: this.opsRunsQuery.state.data !== undefined,
+            runsError: Boolean(this.opsRunsQuery.state.error),
+            decisionsStatus: this.opsDecisionsQuery.state.status,
+            decisionsHasData: this.opsDecisionsQuery.state.data !== undefined,
+            decisionsError: Boolean(this.opsDecisionsQuery.state.error),
+            filters: this.globalFilters,
+            slotProjectMap,
+          })
+        : null;
     return html`<style>
         /* When the controls above the conversation leave too little height (short window,
            settings open), the panel scrolls as a whole so the conversation, its approvals and the
@@ -610,6 +679,15 @@ export class ChatPanel extends LitElement {
             </button>`
           : nothing}
       </div>
+      ${opsDock
+        ? html`<copilot-ops-dock
+            .dockState=${opsDock}
+            .canAct=${this.opsDecisionsQuery.actable}
+            .onResolveDecision=${this.resolveOpsDecision}
+            @copilot-draft-request=${(event: CustomEvent<{ prompt?: string }>) =>
+              this.handleOpsDraftRequest(event)}
+          ></copilot-ops-dock>`
+        : nothing}
       <div class="copilot-notice" role="status">
         ${this.targetChoice === 'copilot' &&
         gateway.authenticatedConnection &&

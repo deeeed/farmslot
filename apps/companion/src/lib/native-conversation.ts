@@ -108,3 +108,82 @@ export function nativeTranscriptItemType(item: NativeTranscriptItem): string {
 export function nativeAwayFromEnd(distanceFromEnd: number): boolean {
   return !nativeFollowScrolled(NATIVE_FOLLOW_LATEST, distanceFromEnd).following;
 }
+
+export interface SavedConversationControls<TPending = unknown> {
+  draft?: string;
+  pending?: TPending;
+  responses?: string[];
+}
+
+export interface ConversationDraftRequest {
+  text: string;
+  seq: number;
+}
+
+export interface RestoredConversationControls<TPending = unknown> {
+  draft: string;
+  pending: TPending | undefined;
+  responses: string[];
+  appliedSeq?: number;
+  shouldPersist: boolean;
+}
+
+/**
+ * Decides whether an incoming Ask draft request can persist immediately or must wait
+ * for AsyncStorage restoration to finish so pending/responses delivery journals are never wiped.
+ */
+export function planIncomingDraftRequest(input: {
+  request?: ConversationDraftRequest;
+  lastAppliedSeq?: number;
+  restored: boolean;
+}):
+  | { action: 'ignore' }
+  | { action: 'defer'; request: ConversationDraftRequest }
+  | { action: 'apply'; request: ConversationDraftRequest } {
+  const { request, lastAppliedSeq, restored } = input;
+  if (!request || request.seq === lastAppliedSeq) return { action: 'ignore' };
+  if (!restored) return { action: 'defer', request };
+  return { action: 'apply', request };
+}
+
+/**
+ * Resolves conversation controls after AsyncStorage restoration completes.
+ * A deferred Ask request or one-shot queued handoff overrides any previously saved draft text
+ * (including empty string) while preserving restored pending and responses journals.
+ */
+export function resolveRestoredConversationControls<TPending>(input: {
+  saved?: SavedConversationControls<TPending>;
+  routeDraft?: string;
+  queuedDraft?: string;
+  pendingRequest?: ConversationDraftRequest;
+  lastAppliedSeq?: number;
+}): RestoredConversationControls<TPending> {
+  const pending = input.saved?.pending;
+  const responses = input.saved?.responses ?? [];
+  const request = input.pendingRequest;
+  if (request && request.seq !== input.lastAppliedSeq) {
+    return {
+      draft: request.text,
+      pending,
+      responses,
+      appliedSeq: request.seq,
+      shouldPersist: true,
+    };
+  }
+  if (input.queuedDraft !== undefined) {
+    return {
+      draft: input.queuedDraft,
+      pending,
+      responses,
+      appliedSeq: input.lastAppliedSeq,
+      shouldPersist: true,
+    };
+  }
+  return {
+    draft: input.saved?.draft ?? input.routeDraft ?? '',
+    pending,
+    responses,
+    appliedSeq: input.lastAppliedSeq,
+    shouldPersist: false,
+  };
+}

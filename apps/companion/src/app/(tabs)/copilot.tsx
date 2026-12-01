@@ -4,6 +4,7 @@ import { withViewState } from '../../components/view-state';
 import { CopilotScreen } from '../../features/copilot/CopilotScreen';
 import { useCopilotController } from '../../features/copilot/use-copilot-controller';
 import { firstRouteParam } from '../../lib/tmux-workers';
+import { decisionWorkspaceRouteParams } from '../../lib/workspace-navigation';
 
 function CopilotRoute() {
   const router = useRouter();
@@ -14,9 +15,21 @@ function CopilotRoute() {
     <CopilotScreen
       {...screen}
       draft={pendingDraft}
-      openNative={() =>
-        router.push({ pathname: '/native', params: pendingDraft ? { draft: pendingDraft } : {} })
+      openNative={() => {
+        screen.actions.prepareNativeHandoff(pendingDraft);
+        router.push({ pathname: '/native' });
+      }}
+      openDecision={(decision) =>
+        router.push({
+          pathname: '/decision/[id]',
+          params: {
+            id: decision.id,
+            ...decisionWorkspaceRouteParams(decision.decisionKind),
+            ...(decision.runId ? { runId: decision.runId } : {}),
+          },
+        })
       }
+      openRun={(run) => router.push({ pathname: '/run/[id]', params: { id: run.id } })}
     />
   );
 }

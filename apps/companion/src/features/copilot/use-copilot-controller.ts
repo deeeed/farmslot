@@ -19,10 +19,20 @@ import {
   copilotAlwaysOnState,
   type CopilotAutostartSafetyTier,
 } from '../../lib/copilot-always-on';
+import {
+  buildCompanionCopilotOpsDock,
+  buildOpsDockAskPrompt,
+  clearCompanionCopilotDraft,
+  type CompanionOpsDockDecisionItem,
+  type CompanionOpsDockRunItem,
+  queueCompanionCopilotDraft,
+} from '../../lib/copilot-ops-dock';
+import { nativeActiveRunsQuery } from '../../lib/gateway-run-sync';
 import { getResourceCache } from '../../lib/resource-cache';
 import { heldDataUsable, savedForDisplay, visibleReadError } from '../../lib/resource-read-status';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useConnectionStore } from '../../store/connection';
+import { useDecisionStore } from '../../store/decisions';
 import { useHeldConnection } from '../../store/held-connection';
 
 import { copilotLiveStatusPill } from './copilot-status';
@@ -34,16 +44,28 @@ export function useCopilotController(enabled = true) {
   const connected = useHeldConnection();
   const renderAccess = useWorkspaceRenderAccess();
   const authorityEpoch = useConnectionStore((store) => store.authorityEpoch);
-  const state = useResourceQuery(enabled && renderAccess === 'farm' ? runtimeQuery : undefined);
+  const observeFarm = enabled && renderAccess === 'farm';
+  const activeRunsState = useResourceQuery(observeFarm ? nativeActiveRunsQuery : undefined);
+  const activeRuns = activeRunsState.data?.runs;
+  const decisions = useDecisionStore((store) => store.decisions);
+  const state = useResourceQuery(observeFarm ? runtimeQuery : undefined);
   const [saving, setSaving] = useState(false);
   const [configError, setConfigError] = useState('');
   const [controlsOpen, setControlsOpen] = useState(false);
+  const [opsDockOpen, setOpsDockOpen] = useState(false);
+  const [draftRequest, setDraftRequest] = useState<{ text: string; seq: number } | undefined>(
+    undefined,
+  );
+  const draftSeqRef = useRef(0);
   const pendingRef = useRef<symbol | null>(null);
 
   useEffect(() => {
     pendingRef.current = null;
     setSaving(false);
     setConfigError('');
+    setOpsDockOpen(false);
+    setDraftRequest(undefined);
+    clearCompanionCopilotDraft();
   }, [authorityEpoch]);
 
   const runtime = state.data?.session ?? null;
@@ -105,17 +127,51 @@ export function useCopilotController(enabled = true) {
   const toggleControls = useCallback(() => {
     setControlsOpen((open) => !open);
   }, []);
+  const toggleOpsDock = useCallback(() => {
+    setOpsDockOpen((open) => !open);
+  }, []);
+  const askAboutDecision = useCallback((decision: CompanionOpsDockDecisionItem) => {
+    const seq = ++draftSeqRef.current;
+    setDraftRequest({
+      text: buildOpsDockAskPrompt({ kind: 'decision', decision }),
+      seq,
+    });
+    setOpsDockOpen(false);
+  }, []);
+  const askAboutRun = useCallback((run: CompanionOpsDockRunItem) => {
+    const seq = ++draftSeqRef.current;
+    setDraftRequest({
+      text: buildOpsDockAskPrompt({ kind: 'run', run }),
+      seq,
+    });
+    setOpsDockOpen(false);
+  }, []);
+  const prepareNativeHandoff = useCallback(
+    (fallbackDraft?: string) => {
+      const text = draftRequest?.text || fallbackDraft;
+      if (text) queueCompanionCopilotDraft(text, String(authorityEpoch));
+    },
+    [authorityEpoch, draftRequest?.text],
+  );
 
   const saved = savedForDisplay(state, connected);
   const ready = heldDataUsable(state, connected);
   const alwaysOn = useMemo(() => copilotAlwaysOnState(runtime), [runtime]);
   const statusPill = useMemo(() => copilotLiveStatusPill(runtime), [runtime]);
+  const opsDock = useMemo(
+    () =>
+      observeFarm ? buildCompanionCopilotOpsDock({ runs: activeRuns ?? [], decisions }) : null,
+    [observeFarm, activeRuns, decisions],
+  );
 
   return {
     viewModel: {
       runtime,
       alwaysOn,
       statusPill,
+      opsDock,
+      opsDockOpen,
+      draftRequest,
       controlsOpen,
       saving,
       configError,
@@ -133,6 +189,10 @@ export function useCopilotController(enabled = true) {
     actions: {
       refresh,
       toggleControls,
+      toggleOpsDock,
+      askAboutDecision,
+      askAboutRun,
+      prepareNativeHandoff,
       setAutostart,
       applyLocalSparksPreset,
       setSafetyTier,
