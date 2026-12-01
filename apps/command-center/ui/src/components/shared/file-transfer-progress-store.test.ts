@@ -6,8 +6,12 @@ import type { FileTransferProgress } from '@farmslot/protocol';
 import {
   clearCompletedFileTransferEntries,
   type FileTransferUiEntry,
+  filterGlobalFileTransfers,
   filterTransfersForRun,
+  filterVisibleTransferEntries,
   formatPipelineTransferMeta,
+  GLOBAL_DONE_RETENTION_MS,
+  GLOBAL_TRANSFER_MIN_BYTES,
   transferForPipelineNode,
   upsertFileTransfer,
 } from './file-transfer-progress-model.js';
@@ -114,5 +118,62 @@ test('clearCompletedFileTransferEntries clears only successful rows in the selec
   assert.deepEqual(
     clearCompletedFileTransferEntries(entries, 'a').map((entry) => entry.transferId),
     ['done-b', 'failed-a', 'running-a'],
+  );
+});
+
+test('inline run-detail view keeps all run-scoped transfers while global pill filters fleeting noise', () => {
+  let entries = upsertFileTransfer(
+    [],
+    progress({
+      transferId: 'tiny-run',
+      runId: 'run-1',
+      totalBytes: 2048,
+      bytesTransferred: 1024,
+      state: 'running',
+    }),
+    1_000,
+  );
+  entries = upsertFileTransfer(
+    entries,
+    progress({
+      transferId: 'large-run',
+      runId: 'run-1',
+      totalBytes: GLOBAL_TRANSFER_MIN_BYTES,
+      bytesTransferred: GLOBAL_TRANSFER_MIN_BYTES,
+      state: 'done',
+    }),
+    1_050,
+  );
+  entries = upsertFileTransfer(
+    entries,
+    progress({
+      transferId: 'other-run-fail',
+      runId: 'run-2',
+      totalBytes: 512,
+      state: 'failed',
+      error: 'enoent',
+    }),
+    1_050,
+  );
+
+  // Inline run-detail for run-1 sees both of run-1's transfers (even the tiny fresh one and done row after 3s).
+  const inlineRun1 = filterVisibleTransferEntries(filterTransfersForRun(entries, 'run-1'));
+  assert.deepEqual(
+    inlineRun1.map((entry) => entry.transferId),
+    ['tiny-run', 'large-run'],
+  );
+
+  // Global pill at t=1_050 hides the tiny fresh transfer, surfaces the large done transfer and failure.
+  assert.deepEqual(
+    filterGlobalFileTransfers(entries, 1_050).map((entry) => entry.transferId),
+    ['large-run', 'other-run-fail'],
+  );
+
+  // After 3s, the done transfer fades from global pill while failure remains (and tiny-run now exceeds 300ms).
+  assert.deepEqual(
+    filterGlobalFileTransfers(entries, 1_050 + GLOBAL_DONE_RETENTION_MS).map(
+      (entry) => entry.transferId,
+    ),
+    ['tiny-run', 'other-run-fail'],
   );
 });

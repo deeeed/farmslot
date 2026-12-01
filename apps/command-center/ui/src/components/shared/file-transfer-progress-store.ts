@@ -9,6 +9,7 @@ import { Events, type FileTransferProgress } from '@farmslot/protocol';
 import {
   clearCompletedFileTransferEntries,
   type FileTransferUiEntry,
+  filterGlobalFileTransfers,
   filterTransfersForRun,
   pruneFileTransfers,
   upsertFileTransfer,
@@ -97,6 +98,10 @@ export function getFileTransferEntries(): readonly FileTransferUiEntry[] {
 
 export function getFileTransfersForRun(runId: string | undefined | null): FileTransferUiEntry[] {
   return filterTransfersForRun(entries, runId);
+}
+
+export function getGlobalFileTransfers(now = Date.now()): FileTransferUiEntry[] {
+  return filterGlobalFileTransfers(entries, now);
 }
 
 /** Remove terminal transfer noise while preserving active and failed diagnostics. */
