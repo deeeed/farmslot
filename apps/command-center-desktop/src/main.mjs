@@ -91,6 +91,7 @@ let openingDeepLink = false;
 let developmentRecovery = null;
 let uiSyncTimer = null;
 let uiSyncInFlight = null;
+let uiSyncAbortController = null;
 let connectionGeneration = 0;
 let uiSyncState = {
   source: 'baked',
@@ -285,7 +286,10 @@ async function openVerifiedReleaseUrl() {
 
 async function resetUiToBaked() {
   connectionGeneration += 1;
+  uiSyncAbortController?.abort();
+  uiSyncAbortController = null;
   uiSyncInFlight = null;
+  const wasServingSynced = Boolean(server && server.getUiRoot() !== server.bakedUiRoot);
   if (server) {
     await server.setUiRoot(null);
   }
@@ -303,6 +307,12 @@ async function resetUiToBaked() {
   };
   updateTray();
   updateApplicationMenu();
+  if (wasServingSynced && window && !window.isDestroyed() && !developmentUrl()) {
+    const currentUrl = window.webContents.getURL();
+    if (isUiPage(currentUrl, server.origin, null)) {
+      window.webContents.reloadIgnoringCache();
+    }
+  }
 }
 
 function reloadUiDocumentIgnoringCache(contents) {
@@ -339,11 +349,14 @@ async function applyPendingUiUpdate() {
   const targetCommitSha = uiSyncState.pendingCommitSha;
   const previousUiRoot = server.getUiRoot();
   const generation = connectionGeneration;
+  const isCurrent = () => generation === connectionGeneration;
 
-  await server.setUiRoot(targetUiRoot);
+  await server.setUiRoot(targetUiRoot, { isCurrent });
+  if (!isCurrent()) return false;
   try {
     if (window && !window.isDestroyed() && connection && !developmentUrl()) {
       const currentUrl = window.webContents.getURL();
+      if (!isCurrent()) return false;
       if (isUiPage(currentUrl, server.origin, null)) {
         // Force a full document reload so Chromium fetches the new index.html even
         // when the URL and fragment hash are identical.
@@ -353,13 +366,15 @@ async function applyPendingUiUpdate() {
       }
     }
   } catch (error) {
-    if (generation === connectionGeneration) {
-      await server.setUiRoot(previousUiRoot === server.bakedUiRoot ? null : previousUiRoot);
+    if (isCurrent()) {
+      await server.setUiRoot(previousUiRoot === server.bakedUiRoot ? null : previousUiRoot, {
+        isCurrent,
+      });
     }
     throw error;
   }
 
-  if (generation !== connectionGeneration) return false;
+  if (!isCurrent()) return false;
   uiSyncState = {
     ...uiSyncState,
     source: 'synced',
@@ -383,6 +398,10 @@ async function checkUiUpdate({ applyImmediately = false, notify = true } = {}) {
   if (uiSyncInFlight) return uiSyncInFlight;
   const generation = connectionGeneration;
   const targetConnection = connection;
+  const isCurrent = () =>
+    generation === connectionGeneration && connection?.url === targetConnection.url;
+  const syncAbort = new AbortController();
+  uiSyncAbortController = syncAbort;
   const request = syncUiBundle({
     connection: targetConnection,
     userDataDir: app.getPath('userData'),
@@ -390,15 +409,18 @@ async function checkUiUpdate({ applyImmediately = false, notify = true } = {}) {
     currentActiveHash: uiSyncState.pendingHash ?? uiSyncState.activeHash,
     pinnedHash: uiSyncState.activeHash,
     currentActiveDir: server.getUiRoot(),
+    signal: syncAbort.signal,
+    shouldCommit: isCurrent,
   })
     .then(async (result) => {
-      if (generation !== connectionGeneration || connection?.url !== targetConnection.url) {
+      if (!isCurrent() || result.status === 'aborted') {
         return publicUiSyncState();
       }
       const checkedAt = new Date().toISOString();
       if (result.status === 'updated') {
         if (applyImmediately || !window || window.isDestroyed()) {
-          await server.setUiRoot(result.uiRoot);
+          await server.setUiRoot(result.uiRoot, { isCurrent });
+          if (!isCurrent()) return publicUiSyncState();
           uiSyncState = {
             ...uiSyncState,
             source: 'synced',
@@ -451,6 +473,9 @@ async function checkUiUpdate({ applyImmediately = false, notify = true } = {}) {
     .finally(() => {
       if (uiSyncInFlight === request) {
         uiSyncInFlight = null;
+      }
+      if (uiSyncAbortController === syncAbort) {
+        uiSyncAbortController = null;
       }
     });
   uiSyncInFlight = request;

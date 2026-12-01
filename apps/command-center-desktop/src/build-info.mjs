@@ -8,6 +8,7 @@ export function normalizeBuildInfo(raw, fallbackVersion = '0.0.0') {
       commitSha: 'unknown',
       builtAt: null,
       dirty: false,
+      arch: null,
     };
   }
   const version =
@@ -21,7 +22,8 @@ export function normalizeBuildInfo(raw, fallbackVersion = '0.0.0') {
       ? new Date(raw.builtAt).toISOString()
       : null;
   const dirty = raw.dirty === true;
-  return { version, commitSha, builtAt, dirty };
+  const arch = typeof raw.arch === 'string' && raw.arch.trim() ? raw.arch.trim() : null;
+  return { version, commitSha, builtAt, dirty, arch };
 }
 
 export function readBuildInfo(root, fallbackVersion = '0.0.0') {

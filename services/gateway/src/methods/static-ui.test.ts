@@ -151,8 +151,15 @@ test('UI bundle manifest returns 404 when absent and retryable 503 on filesystem
   const res = await fetch(`${server.origin}${UI_BUNDLE_MANIFEST_PATH}`);
   assert.ok([500, 503].includes(res.status), `expected 500 or 503, got ${res.status}`);
 
-  // Recover cleanly once directory is readable again.
+  // Recover cleanly once directory is readable again, and refresh manifest when bundle signature changes.
   await chmod(join(uiDist, 'assets'), 0o755);
   const recovered = await fetch(`${server.origin}${UI_BUNDLE_MANIFEST_PATH}`);
   assert.equal(recovered.status, 200);
+  const firstManifest = (await recovered.json()) as { hash: string };
+
+  await writeFile(join(uiDist, 'index.html'), '<h1>updated-v2</h1>');
+  const updated = await fetch(`${server.origin}${UI_BUNDLE_MANIFEST_PATH}`);
+  assert.equal(updated.status, 200);
+  const secondManifest = (await updated.json()) as { hash: string };
+  assert.notEqual(secondManifest.hash, firstManifest.hash);
 });

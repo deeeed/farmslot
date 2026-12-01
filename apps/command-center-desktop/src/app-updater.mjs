@@ -1,10 +1,10 @@
 export const DEFAULT_RELEASE_FEED_URL =
-  'https://api.github.com/repos/deeeed/farmslot/releases?per_page=10';
+  'https://api.github.com/repos/deeeed/farmslot/releases?per_page=30';
 export const DEFAULT_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export const MAX_RELEASE_FEED_BYTES = 2 * 1024 * 1024;
 
 const SEMVER_RE = /^(?:[a-z-]+-)?v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
-const DESKTOP_MAC_ASSET_RE = /^Farmslot-(?!Dev-).*(?:arm64|x64|universal)?\.(?:dmg|zip)$/i;
+const DESKTOP_MAC_ASSET_RE = /^Farmslot-(?!Dev-)(?:.+?)(?:-(arm64|x64|universal))?\.(?:dmg|zip)$/i;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
 export function parseSemver(value) {
@@ -71,11 +71,17 @@ export function isNewerVersion(candidateVersion, currentVersion) {
   return compareSemver(candidate, current) > 0;
 }
 
-export function hasDesktopMacAsset(release) {
+export function hasDesktopMacAsset(release, targetArch = process.arch) {
   if (!release || typeof release !== 'object' || !Array.isArray(release.assets)) return false;
-  return release.assets.some(
-    (asset) => asset && typeof asset.name === 'string' && DESKTOP_MAC_ASSET_RE.test(asset.name),
-  );
+  const normalizedArch = targetArch === 'x64' ? 'x64' : targetArch === 'arm64' ? 'arm64' : null;
+  return release.assets.some((asset) => {
+    if (!asset || typeof asset.name !== 'string') return false;
+    const match = DESKTOP_MAC_ASSET_RE.exec(asset.name);
+    if (!match) return false;
+    const assetArch = match[1]?.toLowerCase() ?? null;
+    if (!assetArch || assetArch === 'universal' || !normalizedArch) return true;
+    return assetArch === normalizedArch;
+  });
 }
 
 export function validateReleaseUrl(value, options = {}) {
@@ -177,6 +183,7 @@ export async function checkForAppUpdate({
   allowedReleaseHosts = ['github.com'],
   allowedReleasePathPrefix = '/deeeed/farmslot/releases/',
   allowLoopbackHttp = false,
+  targetArch = process.arch,
 } = {}) {
   if (disabled) {
     return { status: 'disabled', currentVersion };
@@ -257,7 +264,7 @@ export async function checkForAppUpdate({
   for (const item of candidates) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     if (item.draft === true || item.prerelease === true) continue;
-    if (!hasDesktopMacAsset(item)) continue;
+    if (!hasDesktopMacAsset(item, targetArch)) continue;
     const tag = typeof item.tag_name === 'string' ? item.tag_name : '';
     const parsed = parseSemver(tag);
     if (!parsed) continue;

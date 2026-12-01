@@ -30,10 +30,22 @@ test('semver parsing and comparison handle versions, v-prefixes, and prereleases
   assert.equal(isNewerVersion('v0.1.9', '0.2.0'), false);
   assert.equal(isNewerVersion('invalid', '0.2.0'), false);
 
-  assert.equal(hasDesktopMacAsset({ assets: macAssets }), true);
-  assert.equal(hasDesktopMacAsset({ assets: [{ name: 'Farmslot-Dev-0.3.0-arm64.dmg' }] }), false);
-  assert.equal(hasDesktopMacAsset({ assets: [{ name: 'farmslot-cli-0.99.0.tgz' }] }), false);
-  assert.equal(hasDesktopMacAsset({ assets: [] }), false);
+  assert.equal(hasDesktopMacAsset({ assets: macAssets }, 'arm64'), true);
+  assert.equal(hasDesktopMacAsset({ assets: macAssets }, 'x64'), false);
+  assert.equal(
+    hasDesktopMacAsset({ assets: [{ name: 'Farmslot-0.3.0-universal.dmg' }] }, 'x64'),
+    true,
+  );
+  assert.equal(hasDesktopMacAsset({ assets: [{ name: 'Farmslot-0.3.0.dmg' }] }, 'arm64'), true);
+  assert.equal(
+    hasDesktopMacAsset({ assets: [{ name: 'Farmslot-Dev-0.3.0-arm64.dmg' }] }, 'arm64'),
+    false,
+  );
+  assert.equal(
+    hasDesktopMacAsset({ assets: [{ name: 'farmslot-cli-0.99.0.tgz' }] }, 'arm64'),
+    false,
+  );
+  assert.equal(hasDesktopMacAsset({ assets: [] }, 'arm64'), false);
 });
 
 test('release and feed URL validators reject untrusted schemes, hosts, paths, and credentials', () => {
@@ -72,9 +84,10 @@ test('checkForAppUpdate advertises only releases shipping a desktop macOS artifa
     text: async () => JSON.stringify(body),
   });
 
-  // Release list where newest tag is an unrelated CLI/npm release with no desktop asset -> skips it and picks v0.3.0
+  // Release list where newest tag is an unrelated CLI/npm release or wrong arch -> skips them and picks compatible v0.3.0
   const filtered = await checkForAppUpdate({
     currentVersion: '0.2.0',
+    targetArch: 'arm64',
     fetchImpl: async () =>
       jsonResponse(200, [
         {
@@ -82,6 +95,14 @@ test('checkForAppUpdate advertises only releases shipping a desktop macOS artifa
           name: 'CLI release without desktop bundle',
           html_url: 'https://github.com/deeeed/farmslot/releases/tag/v0.99.0',
           assets: [{ name: 'farmslot-cli-0.99.0.tgz' }],
+          draft: false,
+          prerelease: false,
+        },
+        {
+          tag_name: 'v0.5.0',
+          name: 'Intel-only desktop release',
+          html_url: 'https://github.com/deeeed/farmslot/releases/tag/v0.5.0',
+          assets: [{ name: 'Farmslot-0.5.0-x64.dmg' }],
           draft: false,
           prerelease: false,
         },

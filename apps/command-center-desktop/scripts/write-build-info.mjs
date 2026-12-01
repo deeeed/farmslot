@@ -16,7 +16,11 @@ function gitOutput(cwd, args) {
   }
 }
 
-export function collectBuildInfo(appDir, now = new Date()) {
+export function collectBuildInfo(
+  appDir,
+  now = new Date(),
+  arch = process.env.FARMSLOT_DESKTOP_ARCH || process.arch,
+) {
   const resolvedAppDir = resolve(appDir);
   const pkg = JSON.parse(readFileSync(join(resolvedAppDir, 'package.json'), 'utf8'));
   const commitSha = gitOutput(resolvedAppDir, ['rev-parse', 'HEAD']) || 'unknown';
@@ -26,6 +30,7 @@ export function collectBuildInfo(appDir, now = new Date()) {
     commitSha,
     builtAt: now.toISOString(),
     dirty: status !== null ? status.length > 0 : false,
+    arch,
   };
 }
 

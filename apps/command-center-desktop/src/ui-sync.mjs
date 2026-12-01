@@ -24,6 +24,23 @@ export const DEFAULT_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const DOWNLOAD_CONCURRENCY = 8;
+const cacheCommitQueues = new Map();
+
+function enqueueCacheCommit(cacheRootReal, operation) {
+  const prior = cacheCommitQueues.get(cacheRootReal) ?? Promise.resolve();
+  const next = prior.then(operation, operation);
+  const tail = next.then(
+    () => {},
+    () => {},
+  );
+  cacheCommitQueues.set(cacheRootReal, tail);
+  void tail.finally(() => {
+    if (cacheCommitQueues.get(cacheRootReal) === tail) {
+      cacheCommitQueues.delete(cacheRootReal);
+    }
+  });
+  return next;
+}
 
 export function gatewayHttpOrigin(connection, options = {}) {
   const { allowInsecureHttp = false } = options;
@@ -418,7 +435,15 @@ export async function syncUiBundle({
   maxManifestBytes = MAX_MANIFEST_BYTES,
   maxCachedVersions = MAX_CACHED_VERSIONS,
   allowInsecureHttp = false,
+  signal = null,
+  shouldCommit = null,
 }) {
+  const isSuperseded = () =>
+    Boolean(signal?.aborted) || (typeof shouldCommit === 'function' && !shouldCommit());
+
+  if (isSuperseded()) {
+    return { status: 'aborted' };
+  }
   if (!connection || connection.pending) {
     return {
       status: 'skipped-unverified',
@@ -439,11 +464,11 @@ export async function syncUiBundle({
   let manifestStatus;
   let manifestBody;
   try {
-    const result = await withRequestTimeout(timeoutMs, null, async (signal) => {
+    const result = await withRequestTimeout(timeoutMs, signal, async (reqSignal) => {
       const response = await fetchImpl(`${origin}${UI_BUNDLE_MANIFEST_PATH}`, {
         method: 'GET',
         redirect: 'manual',
-        signal,
+        signal: reqSignal,
         headers: { Accept: 'application/json' },
       });
       if (
@@ -453,18 +478,22 @@ export async function syncUiBundle({
       ) {
         return { status: response.status, body: null };
       }
-      const body = await readResponseWithLimit(response, maxManifestBytes, signal);
+      const body = await readResponseWithLimit(response, maxManifestBytes, reqSignal);
       return { status: response.status, body };
     });
     manifestStatus = result.status;
     manifestBody = result.body;
   } catch (error) {
+    if (isSuperseded()) return { status: 'aborted' };
     return {
       status: 'offline',
       error: error instanceof Error ? error.message : String(error),
     };
   }
 
+  if (isSuperseded()) {
+    return { status: 'aborted' };
+  }
   if (manifestStatus === 404) {
     return { status: 'unsupported' };
   }
@@ -520,12 +549,21 @@ export async function syncUiBundle({
     const stagingRootReal = await realpath(stagingDir);
 
     const downloadAbort = new AbortController();
+    const onParentAbort = () => downloadAbort.abort();
+    if (signal) {
+      if (signal.aborted) downloadAbort.abort();
+      else signal.addEventListener('abort', onParentAbort, { once: true });
+    }
     let firstError = null;
     let remainingBudget = maxBundleBytes;
     const pending = [...manifest.files];
 
     const worker = async () => {
       while (pending.length > 0 && !downloadAbort.signal.aborted) {
+        if (isSuperseded()) {
+          downloadAbort.abort();
+          return;
+        }
         const fileEntry = pending.shift();
         if (!fileEntry) return;
         try {
@@ -533,11 +571,11 @@ export async function syncUiBundle({
           if (!bytes) {
             const fileUrl = `${origin}${UI_BUNDLE_FILES_PREFIX}${encodeBundlePath(fileEntry.path)}`;
             const perFileLimit = Math.min(fileEntry.size, maxFileBytes, remainingBudget);
-            bytes = await withRequestTimeout(timeoutMs, downloadAbort.signal, async (signal) => {
+            bytes = await withRequestTimeout(timeoutMs, downloadAbort.signal, async (reqSignal) => {
               const res = await fetchImpl(fileUrl, {
                 method: 'GET',
                 redirect: 'manual',
-                signal,
+                signal: reqSignal,
                 headers: { Accept: '*/*' },
               });
               if (res.status >= 300 && res.status < 400) {
@@ -546,7 +584,7 @@ export async function syncUiBundle({
               if (!res.ok) {
                 throw new Error(`Failed to download ${fileEntry.path} (HTTP ${res.status}).`);
               }
-              return readResponseWithLimit(res, perFileLimit, signal);
+              return readResponseWithLimit(res, perFileLimit, reqSignal);
             });
             if (bytes.byteLength !== fileEntry.size) {
               throw new Error(
@@ -562,7 +600,7 @@ export async function syncUiBundle({
           if (remainingBudget < 0) {
             throw new Error(`UI bundle exceeded total size limit (${maxBundleBytes} bytes).`);
           }
-          if (downloadAbort.signal.aborted) return;
+          if (downloadAbort.signal.aborted || isSuperseded()) return;
           await writeVerifiedBundleFile(stagingRootReal, fileEntry, bytes);
         } catch (error) {
           if (!firstError) {
@@ -574,51 +612,63 @@ export async function syncUiBundle({
       }
     };
 
-    const workers = Array.from(
-      { length: Math.min(DOWNLOAD_CONCURRENCY, manifest.files.length) },
-      () => worker(),
-    );
-    // Wait for every worker to settle before cleaning up stagingDir so no worker recreates files.
-    await Promise.allSettled(workers);
+    try {
+      const workers = Array.from(
+        { length: Math.min(DOWNLOAD_CONCURRENCY, manifest.files.length) },
+        () => worker(),
+      );
+      // Wait for every worker to settle before cleaning up stagingDir so no worker recreates files.
+      await Promise.allSettled(workers);
+    } finally {
+      signal?.removeEventListener('abort', onParentAbort);
+    }
+    if (isSuperseded()) return { status: 'aborted' };
     if (firstError) throw firstError;
 
     if (!(await verifyCachedBundleFiles(cacheRootReal, stagingRootReal, manifest))) {
       throw new Error('Staged UI bundle failed integrity verification.');
     }
 
-    // Only reuse an existing targetDir if every file in it matches the manifest; otherwise replace it.
-    if (await verifyCachedBundleFiles(cacheRootReal, targetDir, manifest)) {
-      await rm(stagingRootReal, { recursive: true, force: true });
-    } else {
-      await rm(targetDir, { recursive: true, force: true });
-      await rename(stagingRootReal, targetDir);
-    }
+    // Serialize promotion, active.json publication, and cache pruning per cache root, and refuse
+    // to publish or prune if this sync was superseded by a gateway switch or sign-out.
+    return await enqueueCacheCommit(cacheRootReal, async () => {
+      if (isSuperseded()) {
+        return { status: 'aborted' };
+      }
+      if (await verifyCachedBundleFiles(cacheRootReal, targetDir, manifest)) {
+        await rm(stagingRootReal, { recursive: true, force: true });
+      } else {
+        await rm(targetDir, { recursive: true, force: true });
+        await rename(stagingRootReal, targetDir);
+      }
 
-    const activeRecord = {
-      hash: manifest.hash,
-      commitSha: manifest.commitSha,
-      builtAt: manifest.builtAt,
-      syncedAt: new Date().toISOString(),
-      gatewayOrigin: origin,
-    };
-    const activePath = join(cacheRootReal, 'active.json');
-    const activeTmp = `${activePath}.tmp.${randomBytes(4).toString('hex')}`;
-    await mkdir(dirname(activePath), { recursive: true, mode: 0o700 });
-    await writeFile(activeTmp, `${JSON.stringify(activeRecord, null, 2)}\n`, { mode: 0o600 });
-    await rename(activeTmp, activePath);
+      const activeRecord = {
+        hash: manifest.hash,
+        commitSha: manifest.commitSha,
+        builtAt: manifest.builtAt,
+        syncedAt: new Date().toISOString(),
+        gatewayOrigin: origin,
+      };
+      const activePath = join(cacheRootReal, 'active.json');
+      const activeTmp = `${activePath}.tmp.${randomBytes(4).toString('hex')}`;
+      await mkdir(dirname(activePath), { recursive: true, mode: 0o700 });
+      await writeFile(activeTmp, `${JSON.stringify(activeRecord, null, 2)}\n`, { mode: 0o600 });
+      await rename(activeTmp, activePath);
 
-    const keepHashes = [manifest.hash];
-    if (pinnedHash) keepHashes.push(pinnedHash);
-    await pruneOldCacheVersions(cacheRootReal, keepHashes, maxCachedVersions);
+      const keepHashes = [manifest.hash];
+      if (pinnedHash) keepHashes.push(pinnedHash);
+      await pruneOldCacheVersions(cacheRootReal, keepHashes, maxCachedVersions);
 
-    return {
-      status: 'updated',
-      hash: manifest.hash,
-      uiRoot: targetDir,
-      manifest,
-      active: activeRecord,
-    };
+      return {
+        status: 'updated',
+        hash: manifest.hash,
+        uiRoot: targetDir,
+        manifest,
+        active: activeRecord,
+      };
+    });
   } catch (error) {
+    if (isSuperseded()) return { status: 'aborted' };
     return {
       status: 'error',
       error: error instanceof Error ? error.message : String(error),

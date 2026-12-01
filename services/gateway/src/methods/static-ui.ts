@@ -192,7 +192,8 @@ async function loadCachedManifest(
   const cached = manifestCache.get(uiDistDir);
   if (cached && cached.signature === signature) return cached;
 
-  const existingRefresh = manifestInFlight.get(uiDistDir);
+  const inflightKey = `${uiDistDir}::${signature}`;
+  const existingRefresh = manifestInFlight.get(inflightKey);
   if (existingRefresh) return existingRefresh;
 
   const refresh = (async (): Promise<CachedManifest | null> => {
@@ -208,15 +209,26 @@ async function loadCachedManifest(
       builtAt: buildInfo.builtAt ?? indexStat.mtime.toISOString(),
       files,
     };
+
+    // Recheck the bundle signature before caching so a live rebuild cannot publish a torn manifest.
+    const latestSignature = await bundleSignature(uiDistDir);
+    if (latestSignature !== signature) {
+      const rebuildError = new Error(
+        'UI bundle changed during manifest generation',
+      ) as NodeJS.ErrnoException;
+      rebuildError.code = 'EAGAIN';
+      throw rebuildError;
+    }
+
     const serialized = Buffer.from(JSON.stringify(manifest));
     const entry: CachedManifest = { signature, manifest, serialized };
     manifestCache.set(uiDistDir, entry);
     return entry;
   })().finally(() => {
-    manifestInFlight.delete(uiDistDir);
+    manifestInFlight.delete(inflightKey);
   });
 
-  manifestInFlight.set(uiDistDir, refresh);
+  manifestInFlight.set(inflightKey, refresh);
   return refresh;
 }
 
@@ -362,19 +374,32 @@ export async function serveUiBundleRoute(
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
     });
-    if (headOnly) {
-      res.end();
+    if (headOnly || res.destroyed || res.writableEnded) {
+      if (!res.writableEnded) res.end();
       return true;
     }
     await new Promise<void>((resolveStream) => {
+      if (res.destroyed || res.writableEnded) {
+        resolveStream();
+        return;
+      }
       const stream = createReadStream(realTarget);
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolveStream();
+      };
       stream.on('error', (err) => {
         console.error(`[static-ui] bundle file read error ${realTarget}: ${err.message}`);
         if (!res.writableEnded) res.end();
-        resolveStream();
+        done();
       });
-      res.on('close', resolveStream);
-      res.on('finish', resolveStream);
+      res.once('close', () => {
+        if (!stream.destroyed) stream.destroy();
+        done();
+      });
+      res.once('finish', done);
       stream.pipe(res);
     });
     return true;

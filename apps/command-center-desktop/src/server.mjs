@@ -54,27 +54,43 @@ export async function startUiServer(uiDirectory, settingsDirectory, userDataDire
   }
   const bakedUiRoot = await realpath(uiDirectory);
   let activeUiRoot = bakedUiRoot;
+  let uiRootEpoch = 0;
   const settingsRoot = await realpath(settingsDirectory);
   let origin;
 
   async function resolveCurrentUiRoot() {
     if (activeUiRoot === bakedUiRoot) return bakedUiRoot;
+    const candidate = activeUiRoot;
+    const epoch = uiRootEpoch;
     try {
-      await validateUiRoot(activeUiRoot);
+      await validateUiRoot(candidate);
       return activeUiRoot;
     } catch {
       // Fall back automatically to the baked UI if the cached directory disappears or corrupts.
-      activeUiRoot = bakedUiRoot;
-      return bakedUiRoot;
+      if (uiRootEpoch === epoch && activeUiRoot === candidate) {
+        uiRootEpoch += 1;
+        activeUiRoot = bakedUiRoot;
+      }
+      return activeUiRoot;
     }
   }
 
-  async function setUiRoot(nextDirectory) {
+  async function setUiRoot(nextDirectory, options = {}) {
+    const { isCurrent = null } = options;
+    if (typeof isCurrent === 'function' && !isCurrent()) {
+      return activeUiRoot;
+    }
+    const requestEpoch = ++uiRootEpoch;
     if (nextDirectory == null) {
       activeUiRoot = bakedUiRoot;
       return activeUiRoot;
     }
-    activeUiRoot = await validateUiRoot(nextDirectory);
+    const resolved = await validateUiRoot(nextDirectory);
+    if (requestEpoch !== uiRootEpoch || (typeof isCurrent === 'function' && !isCurrent())) {
+      // Superseded by a newer setUiRoot/reset call while validating; never revert activeUiRoot.
+      return activeUiRoot;
+    }
+    activeUiRoot = resolved;
     return activeUiRoot;
   }
 

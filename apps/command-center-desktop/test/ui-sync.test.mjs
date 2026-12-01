@@ -489,3 +489,82 @@ test('resolveCachedUiRoot binds cache to verified gateway origin and falls back 
   assert.equal(corrupt.source, 'baked');
   assert.equal(await readFile(join(corrupt.uiRoot, 'index.html'), 'utf8'), '<h1>baked</h1>');
 });
+
+test('setUiRoot generation guard and superseded sync abort prevent stale gateway takeover or cache pruning', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-ui-race-'));
+  const userDataDir = join(dir, 'userData');
+  const bakedUiDir = join(dir, 'baked');
+  const oldBundleDir = join(dir, 'old-bundle');
+  const settingsDir = join(dir, 'settings');
+  await mkdir(bakedUiDir, { recursive: true });
+  await mkdir(oldBundleDir, { recursive: true });
+  await mkdir(settingsDir, { recursive: true });
+  await writeFile(join(bakedUiDir, 'index.html'), '<h1>Baked</h1>');
+  await writeFile(join(oldBundleDir, 'index.html'), '<h1>Old Gateway</h1>');
+  await writeFile(join(settingsDir, 'index.html'), '<h1>Settings</h1>');
+
+  const uiServer = await startUiServer(bakedUiDir, settingsDir, userDataDir);
+  t.after(async () => {
+    await uiServer.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  // Start an async setUiRoot(oldBundleDir) and immediately race it against reset setUiRoot(null)
+  let currentGen = 1;
+  const staleSwitch = uiServer.setUiRoot(oldBundleDir, { isCurrent: () => currentGen === 1 });
+  currentGen = 2;
+  await uiServer.setUiRoot(null);
+  await staleSwitch;
+  assert.equal(uiServer.getUiRoot(), uiServer.bakedUiRoot);
+  const ccBody = await (await fetch(`${uiServer.origin}/cc/`)).text();
+  assert.match(ccBody, /Baked/);
+
+  // Superseded syncUiBundle must NOT overwrite active.json or prune a newer gateway's cache
+  const cacheDir = join(userDataDir, 'ui-cache');
+  const newerHash = 'c'.repeat(64);
+  const newerDir = join(cacheDir, newerHash);
+  await mkdir(newerDir, { recursive: true });
+  await writeFile(join(newerDir, 'index.html'), '<h1>Gateway B</h1>');
+  const newerActive = {
+    hash: newerHash,
+    commitSha: 'd'.repeat(40),
+    builtAt: '2026-12-01T15:00:00.000Z',
+    syncedAt: '2026-12-01T15:00:01.000Z',
+    gatewayOrigin: 'https://gateway-b.example',
+  };
+  await writeFile(join(cacheDir, 'active.json'), JSON.stringify(newerActive));
+
+  const oldFiles = { 'index.html': '<h1>Gateway A</h1>', 'assets/a.js': 'export const a = 1;' };
+  const oldManifest = makeManifest(oldFiles);
+  let allowCommit = true;
+  const oldGateway = await startMockGateway((req, res) => {
+    if (req.url === UI_BUNDLE_MANIFEST_PATH) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(oldManifest));
+      return;
+    }
+    if (req.url === `${UI_BUNDLE_FILES_PREFIX}assets/a.js`) {
+      // Simulate gateway switch happening right before commit
+      allowCommit = false;
+      res.writeHead(200);
+      res.end(oldFiles['assets/a.js']);
+      return;
+    }
+    res.writeHead(200);
+    res.end(oldFiles['index.html']);
+  });
+  t.after(() => oldGateway.close());
+
+  const superseded = await syncUiBundle({
+    connection: { url: oldGateway.wsUrl },
+    userDataDir,
+    shouldCommit: () => allowCommit,
+  });
+  assert.equal(superseded.status, 'aborted');
+
+  // Gateway B's active.json and cached directory remain completely intact
+  const activeAfter = JSON.parse(await readFile(join(cacheDir, 'active.json'), 'utf8'));
+  assert.equal(activeAfter.hash, newerHash);
+  assert.equal(activeAfter.gatewayOrigin, 'https://gateway-b.example');
+  assert.equal(await readFile(join(newerDir, 'index.html'), 'utf8'), '<h1>Gateway B</h1>');
+});

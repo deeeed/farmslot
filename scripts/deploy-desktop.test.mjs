@@ -84,17 +84,18 @@ test('deploy-desktop.sh --dry-run plans dev, prod, both, and exact arch output p
   assert.match(bothOut, /Farmslot\.app/);
 });
 
-test('deploy-desktop.sh --skip-if-unchanged skips only when clean HEAD matches installed build-info.json', async (t) => {
+test('deploy-desktop.sh --skip-if-unchanged skips only when clean HEAD and target arch match installed build-info.json', async (t) => {
   const { dir, headSha } = await createTempGitRepo(t);
   const installDir = await mkdtemp(join(tmpdir(), 'farmslot-deploy-apps-'));
   t.after(() => rm(installDir, { recursive: true, force: true }));
 
-  // Matching clean HEAD -> skips rebuild
+  // Matching clean HEAD + matching arch -> skips rebuild
   await writeInstalledBuildInfo(installDir, 'Farmslot Dev.app', {
     version: '0.2.0',
     commitSha: headSha,
     builtAt: '2026-12-01T00:00:00.000Z',
     dirty: false,
+    arch: 'arm64',
   });
   const skipped = runDeploy([
     '--repo-root',
@@ -103,6 +104,8 @@ test('deploy-desktop.sh --skip-if-unchanged skips only when clean HEAD matches i
     installDir,
     '--profile',
     'dev',
+    '--arch',
+    'arm64',
     '--skip-if-unchanged',
     '--dry-run',
   ]);
@@ -110,12 +113,29 @@ test('deploy-desktop.sh --skip-if-unchanged skips only when clean HEAD matches i
   assert.match(skipped, /All requested desktop profiles are up to date/);
   assert.doesNotMatch(skipped, /DRY-RUN:/);
 
+  // Matching HEAD but different --arch -> rebuilds!
+  const archMismatch = runDeploy([
+    '--repo-root',
+    dir,
+    '--install-dir',
+    installDir,
+    '--profile',
+    'dev',
+    '--arch',
+    'x64',
+    '--skip-if-unchanged',
+    '--dry-run',
+  ]);
+  assert.doesNotMatch(archMismatch, /SKIP \[dev\]:/);
+  assert.match(archMismatch, /DRY-RUN: \[dev\] would package.*--x64/);
+
   // Mismatched SHA -> rebuilds
   await writeInstalledBuildInfo(installDir, 'Farmslot Dev.app', {
     version: '0.2.0',
     commitSha: '0'.repeat(40),
     builtAt: '2026-12-01T00:00:00.000Z',
     dirty: false,
+    arch: 'arm64',
   });
   const mismatch = runDeploy([
     '--repo-root',
@@ -124,18 +144,21 @@ test('deploy-desktop.sh --skip-if-unchanged skips only when clean HEAD matches i
     installDir,
     '--profile',
     'dev',
+    '--arch',
+    'arm64',
     '--skip-if-unchanged',
     '--dry-run',
   ]);
   assert.doesNotMatch(mismatch, /SKIP \[dev\]:/);
   assert.match(mismatch, /DRY-RUN: \[dev\] would atomically install/);
 
-  // Installed dirty build -> rebuilds even if SHA matches
+  // Installed dirty build -> rebuilds even if SHA and arch match
   await writeInstalledBuildInfo(installDir, 'Farmslot Dev.app', {
     version: '0.2.0',
     commitSha: headSha,
     builtAt: '2026-12-01T00:00:00.000Z',
     dirty: true,
+    arch: 'arm64',
   });
   const dirtyInstalled = runDeploy([
     '--repo-root',
@@ -144,17 +167,20 @@ test('deploy-desktop.sh --skip-if-unchanged skips only when clean HEAD matches i
     installDir,
     '--profile',
     'dev',
+    '--arch',
+    'arm64',
     '--skip-if-unchanged',
     '--dry-run',
   ]);
   assert.match(dirtyInstalled, /DRY-RUN: \[dev\]/);
 
-  // Dirty git working tree -> rebuilds even if installed is clean and matches HEAD
+  // Dirty git working tree -> rebuilds even if installed is clean and matches HEAD + arch
   await writeInstalledBuildInfo(installDir, 'Farmslot Dev.app', {
     version: '0.2.0',
     commitSha: headSha,
     builtAt: '2026-12-01T00:00:00.000Z',
     dirty: false,
+    arch: 'arm64',
   });
   await writeFile(join(dir, 'README.md'), 'modified\n');
   const dirtyRepo = runDeploy([
@@ -164,6 +190,8 @@ test('deploy-desktop.sh --skip-if-unchanged skips only when clean HEAD matches i
     installDir,
     '--profile',
     'dev',
+    '--arch',
+    'arm64',
     '--skip-if-unchanged',
     '--dry-run',
   ]);

@@ -156,17 +156,37 @@ read_installed_build_info() {
   if [[ ! -f "${build_info}" ]]; then
     return 1
   fi
-  node -e '
-    const fs = require("node:fs");
-    try {
-      const info = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-      const sha = typeof info.commitSha === "string" ? info.commitSha : "";
-      const dirty = info.dirty === true ? "1" : "0";
-      process.stdout.write(`${sha} ${dirty}\n`);
-    } catch {
-      process.exit(1);
-    }
-  ' "${build_info}"
+  local meta sha dirty arch
+  if ! meta="$(
+    node -e '
+      const fs = require("node:fs");
+      try {
+        const info = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        const sha = typeof info.commitSha === "string" ? info.commitSha : "";
+        const dirty = info.dirty === true ? "1" : "0";
+        const arch = typeof info.arch === "string" ? info.arch : "";
+        process.stdout.write(`${sha} ${dirty} ${arch}\n`);
+      } catch {
+        process.exit(1);
+      }
+    ' "${build_info}"
+  )"; then
+    return 1
+  fi
+  read -r sha dirty arch <<<"${meta}"
+  if [[ -z "${arch}" && -d "${app_path}/Contents/MacOS" ]] && command -v lipo >/dev/null 2>&1; then
+    local bin lipo_archs
+    bin="$(find "${app_path}/Contents/MacOS" -maxdepth 1 -type f -perm -111 | head -n 1 || true)"
+    if [[ -n "${bin}" ]]; then
+      lipo_archs="$(lipo -archs "${bin}" 2>/dev/null || true)"
+      if [[ "${lipo_archs}" == *"arm64"* && "${lipo_archs}" != *"x86_64"* ]]; then
+        arch="arm64"
+      elif [[ "${lipo_archs}" == *"x86_64"* && "${lipo_archs}" != *"arm64"* ]]; then
+        arch="x64"
+      fi
+    fi
+  fi
+  printf '%s %s %s\n' "${sha}" "${dirty}" "${arch}"
 }
 
 should_skip_profile() {
@@ -177,12 +197,12 @@ should_skip_profile() {
   if [[ "${GIT_DIRTY}" -ne 0 || "${HEAD_SHA}" == "unknown" ]]; then
     return 1
   fi
-  local installed_meta installed_sha installed_dirty
+  local installed_meta installed_sha installed_dirty installed_arch
   if ! installed_meta="$(read_installed_build_info "${app_path}")"; then
     return 1
   fi
-  read -r installed_sha installed_dirty <<<"${installed_meta}"
-  if [[ "${installed_dirty}" == "0" && "${installed_sha}" == "${HEAD_SHA}" ]]; then
+  read -r installed_sha installed_dirty installed_arch <<<"${installed_meta}"
+  if [[ "${installed_dirty}" == "0" && "${installed_sha}" == "${HEAD_SHA}" && "${installed_arch}" == "${ARCH}" ]]; then
     return 0
   fi
   return 1
@@ -319,7 +339,7 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
 fi
 
 echo "Building Farmslot Desktop UI & metadata (HEAD ${HEAD_SHA:0:7}, arch ${ARCH})..."
-yarn --cwd "${DESKTOP_DIR}" build
+FARMSLOT_DESKTOP_ARCH="${ARCH}" yarn --cwd "${DESKTOP_DIR}" build
 
 for prof in "${PROFILES_TO_BUILD[@]}"; do
   app_name="$(app_name_for_profile "${prof}")"
