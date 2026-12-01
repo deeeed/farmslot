@@ -510,7 +510,14 @@ test('unconfirmed retirement or failed signal blocks replacement spawns until ex
     { slotId: 'mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
     () => {},
   );
-  await assert.rejects(waiting, /did not confirm exit after SIGKILL/);
+  // Keep a referenced timer alive while awaiting because FakeCaptureHelper uses in-memory
+  // streams and the production SIGTERM/SIGKILL timers are intentionally .unref()'d.
+  const keepalive = setTimeout(() => {}, 2_000);
+  try {
+    await assert.rejects(waiting, /did not confirm exit after SIGKILL/);
+  } finally {
+    clearTimeout(keepalive);
+  }
   assert.equal(procs.length, 1, 'must not spawn while prior helper exit is unconfirmed');
 
   // Subsequent start also fails explicitly until proc1 actually exits.
@@ -613,6 +620,75 @@ test('stopping a subscriber cancels its pending start during PID lookup or retir
 
   await assert.rejects(probeStart, /capture cancelled for probe:probe-stop/);
   assert.equal(procs.length, 1, 'stopped probe must not spawn a replacement capture-helper');
+});
+
+test('stopping a subscriber while awaiting added skips sink attachment and stops idle helper', async (t) => {
+  const { procs } = setupFakeHelper(t);
+
+  // Case 1: sole primary add is stopped before `added` arrives -> window removed and helper stopped.
+  const cancelledPrimary = startCapture(
+    { slotId: 'mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
+    () => {},
+  );
+  const proc1 = await waitForProc(procs, 0);
+  await waitForCommands(proc1, 1);
+
+  stopCapture({ slotId: 'mm-1', platform: 'ios' });
+  proc1.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+
+  await assert.rejects(cancelledPrimary, /capture cancelled for mm-1:ios/);
+  assert.deepEqual(proc1.commands, ['+match Simulator\tmm-1', '-0']);
+  assert.deepEqual(proc1.signals, ['SIGTERM']);
+  assert.equal(getMacOsCaptureOwnerStatus().helperPid, null);
+
+  // Case 2: dedupe-add waiter is stopped while primary remains active -> only primary attaches.
+  const activePrimary = startCapture(
+    { slotId: 'mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
+    () => {},
+  );
+  const cancelledDedupe = startMacOsProbe({
+    probeId: 'probe-cancel',
+    appName: 'Simulator',
+    windowName: 'mm-2',
+  });
+  const proc2 = await waitForProc(procs, 1);
+  await waitForCommands(proc2, 1);
+
+  stopMacOsProbe('probe-cancel');
+  await assert.rejects(cancelledDedupe, /capture cancelled for probe:probe-cancel/);
+  proc2.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await activePrimary;
+  assert.equal(getMacOsCaptureOwnerStatus().sessionCount, 1);
+  assert.deepEqual(
+    getMacOsCaptureOwnerStatus().sessions[0]?.sinks.map((sink) => sink.key),
+    ['mm-2:ios'],
+  );
+
+  // Case 3: primary add is stopped while a dedupe-add waiter remains active -> session stays alive for waiter.
+  const stoppedPrimary = startCapture(
+    { slotId: 'mm-3', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-3' },
+    () => {},
+  );
+  const activeDedupe = startMacOsProbe({
+    probeId: 'probe-keep',
+    appName: 'Simulator',
+    windowName: 'mm-3',
+  });
+  await waitForCommands(proc2, 2);
+
+  stopCapture({ slotId: 'mm-3', platform: 'ios' });
+  proc2.emitStderrJson({ type: 'added', index: 1, width: 390, height: 844 });
+  await assert.rejects(stoppedPrimary, /capture cancelled for mm-3:ios/);
+  await activeDedupe;
+
+  const session3 = getMacOsCaptureOwnerStatus().sessions.find(
+    (s) => s.targetKey === '+match Simulator\tmm-3',
+  );
+  assert.ok(session3);
+  assert.deepEqual(
+    session3.sinks.map((sink) => sink.key),
+    ['probe:probe-keep'],
+  );
 });
 
 test('stdin error retires capture-helper and rejects pending, queued, and dedupe callers', async (t) => {

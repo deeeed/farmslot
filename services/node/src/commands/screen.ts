@@ -43,6 +43,7 @@ export type { ScreenCaptureConfig, StartProbeParams, StartRecordingParams };
 
 interface PendingStartToken {
   cancelled: boolean;
+  onCancel?: () => void;
 }
 
 const androidCaptures = new Map<string, AndroidCapture>();
@@ -186,7 +187,11 @@ function wireMacOsStderr(proc: CaptureChildProcess, mc: MachineCapture): void {
               `index=${msg.index} ${msg.width}x${msg.height} session=${session.sessionId}`,
             );
             resolvePendingAdd(pending, session);
+            if (session.sinks.size === 0) {
+              removeMacOsSessionWindow(mc, session);
+            }
             drainAddQueue(mc);
+            stopMachineCaptureIfIdle(mc, 'pending sinks cancelled, no sessions left');
           }
           continue;
         }
@@ -393,27 +398,36 @@ function assertStartActive(generation: number, token: PendingStartToken, sinkKey
   }
 }
 
+function markStartTokenCancelled(token: PendingStartToken): void {
+  if (token.cancelled) return;
+  token.cancelled = true;
+  const onCancel = token.onCancel;
+  token.onCancel = undefined;
+  onCancel?.();
+}
+
 function cancelPendingStart(key: string): void {
   const pending = pendingStarts.get(key);
   if (!pending) return;
-  pending.cancelled = true;
   pendingStarts.delete(key);
+  markStartTokenCancelled(pending);
 }
 
 function cancelPendingStartsByPrefix(prefix: string): void {
-  for (const [key, token] of pendingStarts) {
+  for (const [key, token] of Array.from(pendingStarts.entries())) {
     if (key.startsWith(prefix)) {
-      token.cancelled = true;
       pendingStarts.delete(key);
+      markStartTokenCancelled(token);
     }
   }
 }
 
 function cancelAllPendingStarts(): void {
-  for (const token of pendingStarts.values()) {
-    token.cancelled = true;
-  }
+  const tokens = Array.from(pendingStarts.values());
   pendingStarts.clear();
+  for (const token of tokens) {
+    markStartTokenCancelled(token);
+  }
 }
 
 function isProcConfirmedExited(proc: CaptureChildProcess): boolean {
@@ -437,6 +451,7 @@ function failMachineCaptureRetirement(mc: MachineCapture, error: Error): void {
   retiringCaptures.add(mc);
   if (!mc.retireError) {
     mc.retireError = error;
+    console.error(`[screen] retire-error slot=machine ${error.message}`);
     mc.rejectExit(error);
   }
 }
@@ -572,6 +587,21 @@ function stopMachineCaptureIfIdle(mc: MachineCapture, reason: string): boolean {
   return true;
 }
 
+function removeMacOsSessionWindow(mc: MachineCapture, session: MacWindowSession): void {
+  mc.sessions.delete(session.targetKey);
+  mc.windowIndexToTarget.delete(session.windowIndex);
+  try {
+    mc.proc.stdin?.write(`-${session.windowIndex}\n`);
+  } catch {
+    /* helper stdin already closed */
+  }
+  log(
+    'remove-window',
+    session.targetKey,
+    `index=${session.windowIndex} session=${session.sessionId}`,
+  );
+}
+
 function detachSinkByKey(mc: MachineCapture, sinkKey: string): void {
   const targetKey = mc.sinkToTarget.get(sinkKey);
   if (!targetKey) return;
@@ -585,14 +615,7 @@ function detachSinkByKey(mc: MachineCapture, sinkKey: string): void {
   session.sinks.delete(sinkKey);
   log('sink-detach', sinkKey, `session=${session.sessionId}`);
   if (session.sinks.size > 0) return;
-  mc.sessions.delete(targetKey);
-  mc.windowIndexToTarget.delete(session.windowIndex);
-  try {
-    mc.proc.stdin?.write(`-${session.windowIndex}\n`);
-  } catch {
-    /* helper stdin already closed */
-  }
-  log('remove-window', targetKey, `index=${session.windowIndex} session=${session.sessionId}`);
+  removeMacOsSessionWindow(mc, session);
   stopMachineCaptureIfIdle(mc, 'no sessions left');
 }
 
@@ -727,14 +750,27 @@ function waitForInFlightAdd(
   inFlight: PendingAdd,
   selector: TargetSelector,
   sink: CaptureSink,
+  generation: number,
+  startToken: PendingStartToken,
 ): Promise<{ sessionId: string; helperPid: number; targetKey: string }> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    const removeWaiter = () => {
+      const index = inFlight.waiters.indexOf(waiter);
+      if (index >= 0) inFlight.waiters.splice(index, 1);
+    };
     const waiter: PendingAddWaiter = {
       resolve: (session) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        startToken.onCancel = undefined;
+        try {
+          assertStartActive(generation, startToken, sink.key);
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(String(err)));
+          return;
+        }
         attachSinkToSession(mc, session, sink);
         resolve({
           sessionId: session.sessionId,
@@ -746,14 +782,22 @@ function waitForInFlightAdd(
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        startToken.onCancel = undefined;
         reject(err);
       },
+    };
+    startToken.onCancel = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      removeWaiter();
+      reject(new Error(`capture cancelled for ${sink.key}`));
     };
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      const index = inFlight.waiters.indexOf(waiter);
-      if (index >= 0) inFlight.waiters.splice(index, 1);
+      startToken.onCancel = undefined;
+      removeWaiter();
       reject(new Error(`timed out waiting for capture ${selector.rawCommand}`));
     }, captureWaitTimeoutMs());
     inFlight.waiters.push(waiter);
@@ -767,7 +811,10 @@ function registerSinkOnMachineCapture(
   sink: CaptureSink,
   maxFps: number,
   maxSize: number,
+  generation: number,
+  startToken: PendingStartToken,
 ): Promise<{ sessionId: string; helperPid: number; targetKey: string }> {
+  assertStartActive(generation, startToken, sink.key);
   const existing = findMacSession(mc, selector);
   if (existing) {
     if (!isCaptureCompatible(existing, maxFps, maxSize)) {
@@ -786,7 +833,7 @@ function registerSinkOnMachineCapture(
   const inFlight = findInFlightAdd(mc, selector);
   if (inFlight) {
     log('dedupe-add', sink.key, `waiting for target=${selector.rawCommand}`);
-    return waitForInFlightAdd(mc, inFlight, selector, sink);
+    return waitForInFlightAdd(mc, inFlight, selector, sink, generation, startToken);
   }
 
   return new Promise<{ sessionId: string; helperPid: number; targetKey: string }>(
@@ -799,6 +846,12 @@ function registerSinkOnMachineCapture(
         key: sink.key,
         slotId: config.slotId,
         resolve: (session) => {
+          try {
+            assertStartActive(generation, startToken, sink.key);
+          } catch (err) {
+            reject(err instanceof Error ? err : new Error(String(err)));
+            return;
+          }
           attachSinkToSession(mc, session, sink);
           resolve({
             sessionId: session.sessionId,
@@ -866,19 +919,26 @@ async function addMacOsSink(
     }
 
     assertStartActive(generation, startToken, sink.key);
-    if (pendingStarts.get(sink.key) === startToken) {
-      pendingStarts.delete(sink.key);
-    }
 
     // Owner selection/spawn and sink/add registration happen synchronously in the same turn.
     mc = ensureMachineCaptureSync(maxFps, maxSize);
-    return await registerSinkOnMachineCapture(mc, config, selector, sink, maxFps, maxSize);
+    return await registerSinkOnMachineCapture(
+      mc,
+      config,
+      selector,
+      sink,
+      maxFps,
+      maxSize,
+      generation,
+      startToken,
+    );
   } catch (err) {
     if (mc) {
       stopMachineCaptureIfIdle(mc, 'add failed, no sessions left');
     }
     throw err;
   } finally {
+    startToken.onCancel = undefined;
     if (pendingStarts.get(sink.key) === startToken) {
       pendingStarts.delete(sink.key);
     }
