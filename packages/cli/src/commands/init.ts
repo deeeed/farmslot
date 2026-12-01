@@ -16,6 +16,7 @@ import { GatewayClient, type GatewayConnection } from '../gateway-client.js';
 import { DEFAULT_GATEWAY_PORT, resolveGatewayTarget } from '../gateway-profiles.js';
 import { gatewayPlistPath, plistString, systemServiceHost } from '../gateway-service.js';
 import {
+  checkoutEnvHasNativeOwner,
   type InitOptions,
   type InitPrompts,
   InitUsageError,
@@ -23,6 +24,7 @@ import {
   parseCopilotPreset,
   runInit,
 } from '../onboarding/init.js';
+import { repoRoot } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 
 import { isGatewayHomeActivated } from './gateway.js';
@@ -170,14 +172,17 @@ function gatewayNativeOwnerConfigured(): boolean {
   try {
     const plistPath = gatewayPlistPath(systemServiceHost(), 'prod');
     if (existsSync(plistPath)) {
-      return Boolean(
-        plistString(readFileSync(plistPath, 'utf8'), 'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID')?.trim(),
-      );
+      const plistText = readFileSync(plistPath, 'utf8');
+      if (plistString(plistText, 'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID')?.trim()) return true;
+      const workingDir = plistString(plistText, 'WorkingDirectory')?.trim();
+      if (workingDir && checkoutEnvHasNativeOwner(workingDir)) return true;
+      return false;
     }
   } catch {
-    // Fall back to process env when the launchd plist cannot be read.
+    // Fall back to process env and checkout .env when the launchd plist cannot be read.
   }
-  return Boolean(process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID?.trim());
+  if (process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID?.trim()) return true;
+  return checkoutEnvHasNativeOwner(repoRoot());
 }
 
 function openUrl(url: string): void {

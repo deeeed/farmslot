@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -8,6 +8,7 @@ import test from 'node:test';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
 import {
+  checkoutEnvHasNativeOwner,
   type InitCheck,
   type InitIO,
   type InitOptions,
@@ -246,8 +247,32 @@ test('init configures always-on Co-Pilot preset, checks native owner, and gives 
   assert.equal(skippedResult.copilot?.status, 'yellow');
   assert.match(skippedResult.copilot?.detail ?? '', /preset=local-sparks-deepseek/);
   assert.match(skippedResult.copilot?.detail ?? '', /autostart=on \(dangerous\)/);
-  assert.match(skippedResult.copilot?.fix ?? '', /--copilot-preset local-sparks-deepseek/);
-  assert.doesNotMatch(skippedResult.copilot?.fix ?? '', /FARMSLOT_COPILOT_AUTOSTART/);
+  assert.match(
+    skippedResult.copilot?.fix ?? '',
+    /farmslot --url ws:\/\/localhost:7999 rpc copilot\.configure '\{"preset":"local-sparks-deepseek","autostart":true,"safetyTier":"dangerous"\}'/,
+  );
+  assert.doesNotMatch(skippedResult.copilot?.fix ?? '', /FARMSLOT_COPILOT_AUTOSTART|farmslot init/);
+
+  // Preset-only skipped recovery must NOT suggest enabling dangerous autostart or Command Center preset.
+  const skippedPresetOnly = harness({ platform: 'linux' });
+  const presetOnlyResult = await runInit(
+    options({ services: false, copilotPreset: 'local-sparks-deepseek' }),
+    skippedPresetOnly.io,
+  );
+  assert.equal(presetOnlyResult.ok, true);
+  assert.equal(presetOnlyResult.copilot?.status, 'yellow');
+  assert.match(
+    presetOnlyResult.copilot?.fix ?? '',
+    /farmslot --url ws:\/\/localhost:7999 rpc copilot\.configure '\{"preset":"local-sparks-deepseek"\}'/,
+  );
+  assert.doesNotMatch(presetOnlyResult.copilot?.fix ?? '', /autostart|dangerous|Command Center/i);
+
+  // Checkout .env detection honors FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID.
+  const envDir = mkdtempSync(join(tmpdir(), 'fs-init-env-'));
+  t.after(() => rmSync(envDir, { recursive: true, force: true }));
+  assert.equal(checkoutEnvHasNativeOwner(envDir), false);
+  writeFileSync(join(envDir, '.env'), 'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=operator-1\n');
+  assert.equal(checkoutEnvHasNativeOwner(envDir), true);
 
   assert.equal(parseCopilotPreset('local-sparks-deepseek'), 'local-sparks-deepseek');
   assert.throws(() => parseCopilotPreset('unknown-preset'), InitUsageError);

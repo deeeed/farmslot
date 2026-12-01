@@ -38,7 +38,6 @@ import {
   buildCopilotConfigureParams,
   copilotAlwaysOnDraftFromSession,
   type CopilotAutostartSafetyTier,
-  copilotFallbackRunners,
   copilotRuntimeStatusBadge,
   copilotStatusQuery,
   dangerousLaunchSummary,
@@ -67,8 +66,6 @@ export class ChatPanel extends LitElement {
   @state() private autostart = false;
   @state() private autostartSafetyTier: CopilotAutostartSafetyTier = 'dangerous';
   @state() private unavailablePolicy: CopilotUnavailablePolicy = 'skip';
-  @state() private fallbackRunner = DEFAULT_COPILOT_FALLBACK_TARGET.runner;
-  @state() private fallbackModel = DEFAULT_COPILOT_FALLBACK_TARGET.model;
   @state() private selectedPreset?: CopilotPresetId;
   @state() private targetChoice: 'copilot' | 'agent' = 'copilot';
   @state() private archiveId = '';
@@ -141,6 +138,17 @@ export class ChatPanel extends LitElement {
   ]);
   private readonly archives = new ResourceQueryController<ChatSessionsResult>(this);
   private readonly picker = new ReviewDispatchViewModel({ context: { allowedActions: ['chat'] } });
+  private readonly fallbackPicker = new ReviewDispatchViewModel({
+    context: { allowedActions: ['chat'] },
+    sequence: [
+      {
+        runner: DEFAULT_COPILOT_FALLBACK_TARGET.runner,
+        model: DEFAULT_COPILOT_FALLBACK_TARGET.model,
+        effort: null,
+        mode: 'cold',
+      },
+    ],
+  });
   private readonly runtimeQuery = new ResourceQueryController<CopilotStatusResult>(
     this,
     (state) => {
@@ -177,8 +185,14 @@ export class ChatPanel extends LitElement {
       this.autostart = draft.autostart;
       this.autostartSafetyTier = draft.safetyTier;
       this.unavailablePolicy = draft.unavailablePolicy;
-      this.fallbackRunner = draft.fallbackRunner;
-      this.fallbackModel = draft.fallbackModel;
+      this.fallbackPicker.setSequence([
+        {
+          runner: draft.fallback.runner,
+          model: draft.fallback.model,
+          effort: draft.fallback.effort,
+          mode: 'cold',
+        },
+      ]);
       this.selectedPreset = draft.preset;
       this.safetyTierTouched = false;
     },
@@ -257,6 +271,20 @@ export class ChatPanel extends LitElement {
     this.pendingHandoff = { scope, target: this.targetChoice, text: draft, submit: false };
     this.requestUpdate();
   }
+  private onUnavailablePolicyChange(value: string): void {
+    this.unavailablePolicy = value === 'fallback' ? 'fallback' : 'skip';
+    if (this.unavailablePolicy === 'fallback' && !this.fallbackPicker.selection) {
+      this.fallbackPicker.setSequence([
+        {
+          runner: DEFAULT_COPILOT_FALLBACK_TARGET.runner,
+          model: DEFAULT_COPILOT_FALLBACK_TARGET.model,
+          effort: null,
+          mode: 'cold',
+        },
+      ]);
+    }
+    this.configurationDirty = true;
+  }
   private applyLocalSparksPreset(): void {
     this.picker.setSequence([
       {
@@ -275,12 +303,7 @@ export class ChatPanel extends LitElement {
   private async configure(): Promise<void> {
     const owns = await this.ownerGuard();
     const choice = this.picker.selection!;
-    if (
-      this.unavailablePolicy === 'fallback' &&
-      (!this.fallbackRunner.trim() || !this.fallbackModel.trim())
-    ) {
-      throw new Error('Enter a fallback runner and model or switch offline policy to Skip');
-    }
+    const fallbackChoice = this.fallbackPicker.selection;
     const params = buildCopilotConfigureParams({
       preset: this.selectedPreset,
       runner: choice.runner,
@@ -289,8 +312,14 @@ export class ChatPanel extends LitElement {
       autostart: this.autostart,
       safetyTier: this.autostartSafetyTier,
       unavailablePolicy: this.unavailablePolicy,
-      fallbackRunner: this.fallbackRunner,
-      fallbackModel: this.fallbackModel,
+      fallback: fallbackChoice
+        ? {
+            runner: fallbackChoice.runner,
+            model: fallbackChoice.model,
+            effort: fallbackChoice.effort,
+          }
+        : undefined,
+      catalog: this.fallbackPicker.catalog,
       existingFallbacks: this.runtime?.fallbacks,
     });
     const result = await gateway.request<CopilotConfigureResult>(Methods.COPILOT_CONFIGURE, params);
@@ -497,11 +526,12 @@ export class ChatPanel extends LitElement {
           font-size: 11px;
           color: var(--fs-text-muted, #999);
         }
-        chat-panel .copilot-fallback-inputs {
-          display: inline-flex;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: 8px;
+        chat-panel .copilot-fallback-picker {
+          flex: 1 1 100%;
+          display: grid;
+          gap: 6px;
+          padding-top: 8px;
+          border-top: 1px solid var(--fs-border, #333);
         }
         chat-panel .copilot-actions {
           display: flex;
@@ -671,15 +701,7 @@ export class ChatPanel extends LitElement {
                     .value=${this.unavailablePolicy}
                     ?disabled=${disabled}
                     @change=${(event: Event) => {
-                      const value = (event.target as HTMLSelectElement).value;
-                      this.unavailablePolicy = value === 'fallback' ? 'fallback' : 'skip';
-                      if (this.unavailablePolicy === 'fallback') {
-                        if (!this.fallbackRunner.trim())
-                          this.fallbackRunner = DEFAULT_COPILOT_FALLBACK_TARGET.runner;
-                        if (!this.fallbackModel.trim())
-                          this.fallbackModel = DEFAULT_COPILOT_FALLBACK_TARGET.model;
-                      }
-                      this.configurationDirty = true;
+                      this.onUnavailablePolicyChange((event.target as HTMLSelectElement).value);
                     }}
                   >
                     <option value="skip" ?selected=${this.unavailablePolicy === 'skip'}>
@@ -690,44 +712,20 @@ export class ChatPanel extends LitElement {
                     </option>
                   </select></label
                 >
-                ${this.unavailablePolicy === 'fallback'
-                  ? html`<div class="copilot-fallback-inputs">
-                      <label
-                        >Fallback runner<select
-                          data-testid="copilot-fallback-runner"
-                          .value=${this.fallbackRunner}
-                          ?disabled=${disabled}
-                          @change=${(event: Event) => {
-                            this.fallbackRunner = (event.target as HTMLSelectElement).value;
-                            this.configurationDirty = true;
-                          }}
-                        >
-                          ${copilotFallbackRunners(this.picker.catalog, this.fallbackRunner).map(
-                            (runner) =>
-                              html`<option
-                                value=${runner}
-                                ?selected=${runner === this.fallbackRunner}
-                              >
-                                ${runner}
-                              </option>`,
-                          )}
-                        </select></label
-                      >
-                      <label
-                        >Fallback model<input
-                          type="text"
-                          data-testid="copilot-fallback-model"
-                          .value=${this.fallbackModel}
-                          placeholder=${DEFAULT_COPILOT_FALLBACK_TARGET.model}
-                          ?disabled=${disabled}
-                          @input=${(event: Event) => {
-                            this.fallbackModel = (event.target as HTMLInputElement).value;
-                            this.configurationDirty = true;
-                          }}
-                      /></label>
-                    </div>`
-                  : nothing}
               </div>
+              ${this.unavailablePolicy === 'fallback'
+                ? html`<div class="copilot-fallback-picker" data-testid="copilot-fallback-picker">
+                    <span class="copilot-always-on-title">Secondary fallback target</span>
+                    <review-dispatch-picker
+                      .viewModel=${this.fallbackPicker}
+                      .disabled=${disabled}
+                      @review-dispatch-change=${() => {
+                        this.configurationDirty = true;
+                        this.requestUpdate();
+                      }}
+                    ></review-dispatch-picker>
+                  </div>`
+                : nothing}
             </div>
             <review-dispatch-picker
               .viewModel=${this.picker}

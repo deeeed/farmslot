@@ -6,7 +6,6 @@ import type { CopilotDangerousLaunchBinding } from '@farmslot/protocol';
 import {
   buildCopilotConfigureParams,
   copilotAlwaysOnDraftFromSession,
-  copilotFallbackRunners,
   copilotRuntimeStatusBadge,
   copilotRuntimeStatusLabel,
   copilotStatusQuery,
@@ -188,8 +187,11 @@ test('always-on draft and configure params support Local Sparks preset, safety t
     autostart: true,
     safetyTier: 'dangerous',
     unavailablePolicy: 'skip',
-    fallbackRunner: DEFAULT_COPILOT_FALLBACK_TARGET.runner,
-    fallbackModel: DEFAULT_COPILOT_FALLBACK_TARGET.model,
+    fallback: {
+      runner: DEFAULT_COPILOT_FALLBACK_TARGET.runner,
+      model: DEFAULT_COPILOT_FALLBACK_TARGET.model,
+      effort: null,
+    },
   });
   assert.deepEqual(presetParams, {
     preset: 'local-sparks-deepseek',
@@ -210,8 +212,7 @@ test('always-on draft and configure params support Local Sparks preset, safety t
     autostart: true,
     safetyTier: 'sandboxed',
     unavailablePolicy: 'fallback',
-    fallbackRunner: 'codex',
-    fallbackModel: 'gpt-6-astra',
+    fallback: { runner: 'codex', model: 'gpt-6-astra', effort: null },
   });
   assert.deepEqual(seededFallbackParams, {
     runner: 'codex',
@@ -236,31 +237,30 @@ test('always-on draft and configure params support Local Sparks preset, safety t
     autostart: true,
     safetyTier: 'sandboxed',
     unavailablePolicy: 'fallback',
-    fallbackRunner: 'codex',
-    fallbackModel: 'gpt-6-astra',
+    fallback: { runner: 'codex', model: 'gpt-6-astra', effort: 'high' },
     existingFallbacks: existingChain,
   });
   assert.equal('fallbacks' in unchangedFallbackParams, false);
 
-  // Editing the primary fallback model on the same runner preserves its effort and remaining chain.
-  const editedSameRunner = buildCopilotConfigureParams({
+  // Editing the primary fallback model uses the shared picker's validated effort (never copying
+  // a stale incompatible effort from the previous model) and preserves secondary entries.
+  const editedModelNewEffort = buildCopilotConfigureParams({
     runner: 'pi',
     model: LOCAL_SPARKS_DEEPSEEK_PRESET.model,
     effort: 'medium',
     autostart: true,
     safetyTier: 'dangerous',
     unavailablePolicy: 'fallback',
-    fallbackRunner: 'codex',
-    fallbackModel: 'gpt-6.2-sol',
+    fallback: { runner: 'codex', model: 'gpt-6-luna', effort: null },
     existingFallbacks: existingChain,
   });
-  assert.deepEqual(editedSameRunner.fallbacks, [
-    { runner: 'codex', model: 'gpt-6.2-sol', effort: 'high' },
+  assert.deepEqual(editedModelNewEffort.fallbacks, [
+    { runner: 'codex', model: 'gpt-6-luna' },
     { runner: 'claude', model: 'sonnet', effort: 'medium' },
   ]);
 
-  // Editing the primary fallback to a different runner drops the old runner's effort while keeping
-  // remaining fallback targets.
+  // Editing the primary fallback to a different runner with an explicit effort persists it and
+  // keeps remaining fallback targets.
   const editedNewRunner = buildCopilotConfigureParams({
     runner: 'pi',
     model: LOCAL_SPARKS_DEEPSEEK_PRESET.model,
@@ -268,12 +268,11 @@ test('always-on draft and configure params support Local Sparks preset, safety t
     autostart: true,
     safetyTier: 'dangerous',
     unavailablePolicy: 'fallback',
-    fallbackRunner: 'opencode',
-    fallbackModel: 'custom-model',
+    fallback: { runner: 'opencode', model: 'custom-model', effort: 'low' },
     existingFallbacks: existingChain,
   });
   assert.deepEqual(editedNewRunner.fallbacks, [
-    { runner: 'opencode', model: 'custom-model' },
+    { runner: 'opencode', model: 'custom-model', effort: 'low' },
     { runner: 'claude', model: 'sonnet', effort: 'medium' },
   ]);
 
@@ -284,15 +283,14 @@ test('always-on draft and configure params support Local Sparks preset, safety t
     autostart: true,
     autostartSafetyTier: 'sandboxed',
     unavailablePolicy: 'fallback',
-    fallbacks: [{ runner: 'claude', model: 'sonnet' }],
+    fallbacks: [{ runner: 'claude', model: 'sonnet', effort: 'high' }],
   });
   assert.deepEqual(draft, {
     autostart: true,
     safetyTier: 'sandboxed',
     savedSafetyTier: 'sandboxed',
     unavailablePolicy: 'fallback',
-    fallbackRunner: 'claude',
-    fallbackModel: 'sonnet',
+    fallback: { runner: 'claude', model: 'sonnet', effort: 'high' },
     preset: 'local-sparks-deepseek',
   });
 });
@@ -318,12 +316,4 @@ test('opting into autostart defaults to dangerous only when no safety tier was s
     nextSafetyTierOnAutostartToggle(true, false, 'dangerous', 'dangerous', false),
     'dangerous',
   );
-});
-
-test('fallback runner options come from the shared catalog including opencode and grok', () => {
-  const runners = copilotFallbackRunners();
-  for (const expected of ['claude', 'codex', 'cursor', 'grok', 'pi', 'opencode']) {
-    assert.ok(runners.includes(expected), `expected ${expected} in fallback runners`);
-  }
-  assert.ok(copilotFallbackRunners(undefined, 'custom-runner').includes('custom-runner'));
 });

@@ -3,7 +3,7 @@
 // 1. prerequisites and agent CLIs → 2. gateway service → 3. packs (adopt/clone, scaffold,
 // requires readiness) → 4. Command Center URL. Prompts, child CLI calls and the browser are
 // injected so the wizard runs the same code interactively and in tests.
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -19,6 +19,7 @@ import {
 } from '@farmslot/slot-config';
 
 import { type AddProgress, type AddResult, projectAdd } from './add.js';
+import { parseEnvFile } from './env-file.js';
 import { checkPrereqs, commandPath, type PrereqResult } from './prereqs.js';
 import {
   homeWorkspace,
@@ -295,6 +296,17 @@ export function initWorkspace(): Workspace {
   return ws;
 }
 
+export function checkoutEnvHasNativeOwner(checkoutRoot: string): boolean {
+  try {
+    const envPath = join(checkoutRoot, '.env');
+    if (!existsSync(envPath)) return false;
+    const parsed = parseEnvFile(readFileSync(envPath, 'utf8'));
+    return Boolean(parsed.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID?.trim());
+  } catch {
+    return false;
+  }
+}
+
 async function configureInitCopilot(
   options: InitOptions,
   io: InitIO,
@@ -312,21 +324,13 @@ async function configureInitCopilot(
   ]
     .filter(Boolean)
     .join(', ');
-  const presetArgs = [
-    options.copilotPreset ? `--copilot-preset ${options.copilotPreset}` : null,
-    options.copilotAutostart ? '--copilot-autostart' : null,
-  ]
-    .filter(Boolean)
-    .join(' ');
   if (services.status !== 'green' || !io.configureCopilot) {
-    const followUp = `farmslot init --port ${options.port} ${presetArgs}`.trim();
+    const url = `ws://localhost:${options.port}`;
     return {
       name,
       status: 'yellow',
-      detail: `gateway not running; Always-On Co-Pilot not applied (${summary})`,
-      fix: options.copilotPreset
-        ? `Start the gateway (farmslot up --port ${options.port}) and apply preset ${options.copilotPreset} in Command Center Co-Pilot Settings (or re-run \`${followUp}\` once the gateway service is running)`
-        : `Start the gateway (farmslot up --port ${options.port}) and enable Always-On in Command Center Co-Pilot Settings (or re-run \`${followUp}\` once the gateway service is running)`,
+      detail: `gateway not running; Co-Pilot configuration not applied (${summary})`,
+      fix: `Start the gateway (farmslot up --port ${options.port}), then run: farmslot --url ${url} rpc copilot.configure '${JSON.stringify(params)}'`,
     };
   }
   const url = `ws://localhost:${options.port}`;
@@ -342,7 +346,7 @@ async function configureInitCopilot(
           name,
           status: 'yellow',
           detail: `${result.detail} — waiting on FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID before autostart can run`,
-          fix: 'Set FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID in the gateway service environment (launchd plist or gateway env) and restart the gateway so unattended Co-Pilot autostart can run',
+          fix: 'Set FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID in the gateway service environment (launchd plist or checkout .env) and restart the gateway so unattended Co-Pilot autostart can run',
         };
       }
       return { name, status: 'green', detail: result.detail };

@@ -122,28 +122,3 @@ export function buildUnavailablePolicyParams(
   }
   return { unavailablePolicy: 'skip' };
 }
-
-export function buildUpdatedPrimaryFallbackParams(
-  runtime: Pick<CopilotRuntimeSession, 'fallbacks'> | null | undefined,
-  runner: string,
-  model: string,
-): CopilotConfigureParams {
-  const nextRunner = runner.trim();
-  const nextModel = model.trim();
-  const existing = runtime?.fallbacks ?? [];
-  const first = existing[0];
-  if (first && first.runner === nextRunner && first.model === nextModel) {
-    return { unavailablePolicy: 'fallback' };
-  }
-  const updatedFirst: CopilotFallbackTarget = {
-    runner: nextRunner || DEFAULT_COPILOT_FALLBACK_TARGET.runner,
-    model: nextModel || DEFAULT_COPILOT_FALLBACK_TARGET.model,
-    ...(first && first.runner === nextRunner && first.effort !== undefined
-      ? { effort: first.effort }
-      : {}),
-  };
-  return {
-    unavailablePolicy: 'fallback',
-    fallbacks: [updatedFirst, ...existing.slice(1)],
-  };
-}

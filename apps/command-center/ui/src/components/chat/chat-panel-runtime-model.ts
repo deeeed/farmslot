@@ -13,6 +13,7 @@ import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cac
 import {
   DEFAULT_REVIEW_DISPATCH_CATALOG,
   type ReviewDispatchCatalog,
+  runnerOption,
 } from '@farmslot/review-dispatch';
 
 export type CopilotAutostartSafetyTier = 'dangerous' | 'sandboxed';
@@ -31,20 +32,15 @@ export const DEFAULT_COPILOT_FALLBACK_TARGET: CopilotFallbackTarget = {
   model: 'gpt-6-astra',
 };
 
-export function copilotFallbackRunners(
-  catalog: Pick<ReviewDispatchCatalog, 'runners'> = DEFAULT_REVIEW_DISPATCH_CATALOG,
-  selectedRunner?: string,
-): string[] {
-  const runners = catalog.runners.map((option) => option.id);
-  if (selectedRunner && !runners.includes(selectedRunner)) {
-    return [...runners, selectedRunner];
-  }
-  return runners;
-}
-
 export interface CopilotRuntimeBadge {
   kind: 'fallback' | 'skipped';
   text: string;
+}
+
+export interface CopilotFallbackDraft {
+  runner: string;
+  model: string | null;
+  effort: string | null;
 }
 
 export interface CopilotAlwaysOnDraft {
@@ -52,8 +48,7 @@ export interface CopilotAlwaysOnDraft {
   safetyTier: CopilotAutostartSafetyTier;
   savedSafetyTier?: CopilotAutostartSafetyTier;
   unavailablePolicy: CopilotUnavailablePolicy;
-  fallbackRunner: string;
-  fallbackModel: string;
+  fallback: CopilotFallbackDraft;
   preset?: CopilotPresetId;
 }
 
@@ -65,8 +60,12 @@ export interface CopilotConfigureDraftInput {
   autostart: boolean;
   safetyTier: CopilotAutostartSafetyTier;
   unavailablePolicy: CopilotUnavailablePolicy;
-  fallbackRunner: string;
-  fallbackModel: string;
+  fallback?: {
+    runner: string;
+    model?: string | null;
+    effort?: string | null;
+  };
+  catalog?: ReviewDispatchCatalog;
   existingFallbacks?: readonly CopilotFallbackTarget[];
 }
 
@@ -152,8 +151,11 @@ export function copilotAlwaysOnDraftFromSession(
     safetyTier: savedSafetyTier ?? 'dangerous',
     savedSafetyTier,
     unavailablePolicy: session.unavailablePolicy === 'fallback' ? 'fallback' : 'skip',
-    fallbackRunner: firstFallback?.runner ?? DEFAULT_COPILOT_FALLBACK_TARGET.runner,
-    fallbackModel: firstFallback?.model ?? DEFAULT_COPILOT_FALLBACK_TARGET.model,
+    fallback: {
+      runner: firstFallback?.runner ?? DEFAULT_COPILOT_FALLBACK_TARGET.runner,
+      model: firstFallback?.model ?? DEFAULT_COPILOT_FALLBACK_TARGET.model,
+      effort: firstFallback?.effort === 'auto' ? null : (firstFallback?.effort ?? null),
+    },
     preset: matchesLocalSparksPreset(session) ? LOCAL_SPARKS_DEEPSEEK_PRESET.id : undefined,
   };
 }
@@ -171,31 +173,39 @@ export function nextSafetyTierOnAutostartToggle(
   return currentTier;
 }
 
+function normalizeOptionalEffort(effort: string | null | undefined): string | null {
+  if (!effort || effort === 'auto') return null;
+  return effort;
+}
+
 function resolveNextFallbacks(
   unavailablePolicy: CopilotUnavailablePolicy,
-  fallbackRunner: string,
-  fallbackModel: string,
+  fallback: CopilotConfigureDraftInput['fallback'],
+  catalog: ReviewDispatchCatalog = DEFAULT_REVIEW_DISPATCH_CATALOG,
   existingFallbacks?: readonly CopilotFallbackTarget[],
 ): CopilotFallbackTarget[] | undefined {
   if (unavailablePolicy !== 'fallback') return undefined;
-  const runner = fallbackRunner.trim();
-  const model = fallbackModel.trim();
+  const runner = fallback?.runner.trim() || DEFAULT_COPILOT_FALLBACK_TARGET.runner;
+  const fallbackDefaultModel = runnerOption(runner, catalog).defaultModel ?? '';
+  const model =
+    fallback?.model?.trim() || fallbackDefaultModel || DEFAULT_COPILOT_FALLBACK_TARGET.model;
+  const effort = normalizeOptionalEffort(fallback?.effort);
   const existingFirst = existingFallbacks?.[0];
-  // Omit fallbacks when the primary fallback runner/model is unchanged so the gateway preserves
+  // Omit fallbacks when the primary fallback selection is unchanged so the gateway preserves
   // its saved effort and any secondary fallback targets verbatim.
-  if (existingFirst && existingFirst.runner === runner && existingFirst.model === model) {
+  if (
+    existingFirst &&
+    existingFirst.runner === runner &&
+    existingFirst.model === model &&
+    normalizeOptionalEffort(existingFirst.effort) === effort
+  ) {
     return undefined;
   }
-  const nextFirst: CopilotFallbackTarget =
-    runner && model
-      ? {
-          runner,
-          model,
-          ...(existingFirst && existingFirst.runner === runner && existingFirst.effort !== undefined
-            ? { effort: existingFirst.effort }
-            : {}),
-        }
-      : DEFAULT_COPILOT_FALLBACK_TARGET;
+  const nextFirst: CopilotFallbackTarget = {
+    runner,
+    model,
+    ...(effort ? { effort } : {}),
+  };
   const rest = existingFallbacks ? existingFallbacks.slice(1) : [];
   return [nextFirst, ...rest];
 }
@@ -207,8 +217,8 @@ export function buildCopilotConfigureParams(
     input.preset === LOCAL_SPARKS_DEEPSEEK_PRESET.id && matchesLocalSparksPreset(input);
   const fallbacks = resolveNextFallbacks(
     input.unavailablePolicy,
-    input.fallbackRunner,
-    input.fallbackModel,
+    input.fallback,
+    input.catalog,
     input.existingFallbacks,
   );
   return {

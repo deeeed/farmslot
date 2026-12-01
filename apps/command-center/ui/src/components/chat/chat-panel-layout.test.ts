@@ -84,22 +84,38 @@ test('the Co-Pilot panel renders always-on controls, preset button, and live fal
   assert.match(skippedText, /Skipped · localsparks endpoint unreachable/);
 });
 
-test('fallback runner select binds ?selected on the saved non-first runner option on first mount', () => {
+test('secondary fallback target uses the shared review-dispatch-picker with saved runner/model/effort', () => {
   const panel = new ChatPanel();
   panel.open = true;
   Reflect.set(panel, 'settings', true);
-  Reflect.set(panel, 'unavailablePolicy', 'fallback');
-  Reflect.set(panel, 'fallbackRunner', 'pi');
-  const rendered = panel.render();
-  const picker = Reflect.get(panel, 'picker');
-  const runners = picker.catalog.runners.map((entry: { id: string }) => entry.id);
-  const piIndex = runners.indexOf('pi');
-  assert.ok(piIndex > 0, 'pi should not be the first catalog runner');
-  // 2 safety-tier options + 2 unavailable-policy options precede the fallback-runner options.
-  const fallbackSelected = litBindings(rendered, '?selected=').slice(4);
-  assert.equal(fallbackSelected.length, runners.length);
-  assert.equal(fallbackSelected[piIndex], true);
-  assert.equal(fallbackSelected[0], false);
+  const query = Reflect.get(panel, 'runtimeQuery');
+  query.onChange({
+    status: 'ready',
+    data: {
+      session: {
+        status: 'stopped',
+        runner: 'pi',
+        model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+        effort: 'medium',
+        autostart: true,
+        autostartSafetyTier: 'dangerous',
+        unavailablePolicy: 'fallback',
+        fallbacks: [{ runner: 'claude', model: 'sonnet', effort: 'high' }],
+      },
+    },
+  });
+  const fallbackPicker = Reflect.get(panel, 'fallbackPicker');
+  assert.equal(fallbackPicker.selection.runner, 'claude');
+  assert.equal(fallbackPicker.selection.model, 'sonnet');
+  assert.equal(fallbackPicker.selection.effort, 'high');
+  const runners = fallbackPicker.catalog.runners.map((entry: { id: string }) => entry.id);
   assert.ok(runners.includes('opencode'));
   assert.ok(runners.includes('grok'));
+  const rendered = panel.render();
+  assert.match(litText(rendered), /Secondary fallback target/);
+  assert.equal(
+    litBindings(rendered, '.viewModel=').includes(fallbackPicker),
+    true,
+    'fallback target should render through the shared review-dispatch-picker',
+  );
 });

@@ -6,7 +6,6 @@ import {
   buildSafetyTierParams,
   buildToggleAutostartParams,
   buildUnavailablePolicyParams,
-  buildUpdatedPrimaryFallbackParams,
   copilotAlwaysOnState,
   DEFAULT_COPILOT_FALLBACK_TARGET,
   LOCAL_SPARKS_DEEPSEEK_PRESET,
@@ -105,28 +104,5 @@ test('always-on configure builders produce explicit protocol params and preserve
   });
   assert.deepEqual(buildUnavailablePolicyParams(null, 'skip'), {
     unavailablePolicy: 'skip',
-  });
-
-  // Unchanged primary fallback omits `fallbacks`; editing keeps effort (if runner unchanged) and tail.
-  assert.deepEqual(
-    buildUpdatedPrimaryFallbackParams({ fallbacks: chain }, 'codex', 'gpt-6-astra'),
-    { unavailablePolicy: 'fallback' },
-  );
-  assert.deepEqual(
-    buildUpdatedPrimaryFallbackParams({ fallbacks: chain }, 'codex', 'gpt-6.2-sol'),
-    {
-      unavailablePolicy: 'fallback',
-      fallbacks: [
-        { runner: 'codex', model: 'gpt-6.2-sol', effort: 'high' },
-        { runner: 'claude', model: 'sonnet', effort: 'medium' },
-      ],
-    },
-  );
-  assert.deepEqual(buildUpdatedPrimaryFallbackParams({ fallbacks: chain }, 'grok', 'grok-4.7'), {
-    unavailablePolicy: 'fallback',
-    fallbacks: [
-      { runner: 'grok', model: 'grok-4.7' },
-      { runner: 'claude', model: 'sonnet', effort: 'medium' },
-    ],
   });
 });
