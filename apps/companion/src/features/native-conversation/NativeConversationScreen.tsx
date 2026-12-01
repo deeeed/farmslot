@@ -38,6 +38,7 @@ import {
   nativeTranscriptList,
 } from '../../lib/native-conversation';
 import {
+  resolveLiveToolKeys,
   resolveStreamingThinkingKeys,
   resolveThinkingOpen,
   resolveTurnUsageByEntryKey,
@@ -104,24 +105,29 @@ export function NativeConversationScreen({
   // The view state reads a new object each render; its content is what changes the list.
   const foldChoices = JSON.stringify(foldOpen);
   const pendingCommandId = vm.pendingText !== undefined ? vm.pending?.commandId : undefined;
-  const { items, openFolds, workFoldLabels, streamingThinkingKeys, turnUsageByEntryKey } =
-    useMemo(() => {
-      const folds = new Map(
-        vm.rows.flatMap((row) => (row.kind === 'work' ? [[row.key, row] as const] : [])),
-      );
-      const foldIsOpen = (key: number) => {
-        const fold = folds.get(key);
-        return (
-          foldOpen[String(key)] ?? (fold ? nativeFoldWatched(fold, watchedTools.current) : true)
-        );
-      };
-      return {
-        ...nativeTranscriptList(vm.rows, foldIsOpen, pendingCommandId, vm.requests),
-        workFoldLabels: resolveWorkFoldLabels(vm.rows),
-        streamingThinkingKeys: resolveStreamingThinkingKeys(vm.rows),
-        turnUsageByEntryKey: resolveTurnUsageByEntryKey(vm.rows),
-      };
-    }, [vm.rows, foldChoices, pendingCommandId, vm.requests]);
+  const {
+    items,
+    openFolds,
+    workFoldLabels,
+    streamingThinkingKeys,
+    liveToolKeys,
+    turnUsageByEntryKey,
+  } = useMemo(() => {
+    const folds = new Map(
+      vm.rows.flatMap((row) => (row.kind === 'work' ? [[row.key, row] as const] : [])),
+    );
+    const foldIsOpen = (key: number) => {
+      const fold = folds.get(key);
+      return foldOpen[String(key)] ?? (fold ? nativeFoldWatched(fold, watchedTools.current) : true);
+    };
+    return {
+      ...nativeTranscriptList(vm.rows, foldIsOpen, pendingCommandId, vm.requests),
+      workFoldLabels: resolveWorkFoldLabels(vm.rows),
+      streamingThinkingKeys: resolveStreamingThinkingKeys(vm.rows),
+      liveToolKeys: resolveLiveToolKeys(vm.rows, vm.session?.state),
+      turnUsageByEntryKey: resolveTurnUsageByEntryKey(vm.rows),
+    };
+  }, [vm.rows, vm.session?.state, foldChoices, pendingCommandId, vm.requests]);
   const toggleThinking = useCallback((key: number, nextOpen: boolean) => {
     disclosed.current = true;
     setThinkingOverrides((current) => ({ ...current, [String(key)]: nextOpen }));
@@ -198,6 +204,7 @@ export function NativeConversationScreen({
               thinkingStreaming={thinkingStreaming}
               thinkingOpen={resolveThinkingOpen(item.key, thinkingStreaming, thinkingOverrides)}
               onToggleThinking={toggleThinking}
+              toolLive={liveToolKeys.has(item.key)}
               turnUsage={turnUsageByEntryKey.get(item.key)}
               implementing={implement && vm.implementing}
               onImplement={implement ? implementPlan : undefined}
@@ -246,6 +253,7 @@ export function NativeConversationScreen({
       openFolds,
       workFoldLabels,
       streamingThinkingKeys,
+      liveToolKeys,
       thinkingOverrides,
       toggleThinking,
       turnUsageByEntryKey,

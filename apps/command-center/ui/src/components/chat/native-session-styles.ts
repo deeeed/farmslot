@@ -508,14 +508,31 @@ export const nativeSessionStyles = css`
     white-space: pre-wrap;
     word-break: break-word;
   }
-  /* Live tool execution cards */
-  .tool-live-tail {
-    margin: 4px 0 0;
-    padding: 8px 10px;
+  /* Live and stopped tool execution output tails */
+  .tool-tail-box {
+    margin-top: 4px;
     border: 1px solid ${unsafeCSS(colors.bgCardHover)};
     border-left: 2px solid ${unsafeCSS(colors.accent)};
     border-radius: 4px;
     background: rgba(0, 0, 0, 0.28);
+    overflow: hidden;
+  }
+  .tool-tail-box.stopped {
+    border-left-color: ${unsafeCSS(colors.textMuted)};
+  }
+  .tool-tail-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+  .tool-live-tail,
+  .tool-stopped-tail {
+    margin: 0;
+    padding: 8px 10px;
     color: ${unsafeCSS(colors.textMuted)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
     line-height: 1.45;

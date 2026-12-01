@@ -5,14 +5,18 @@ import type { NativeSessionEvent, NativeToolDiff, NativeTurnUsage } from '@farms
 import { nativeTimeline, nativeTimelineRows } from '@farmslot/protocol/client-cache';
 
 import {
+  countUnifiedDiffLines,
   formatThinkingDuration,
   formatTurnTelemetryLabel,
   formatWorkFoldLabel,
   isThinkingRowStreaming,
   isToolEntryInProgress,
+  isToolRowLive,
   nativeActivityGroupSummary,
   nativeThinkingHeaderLabel,
   nativeToolLiveTail,
+  projectNativeTimeline,
+  resolveLiveToolKeys,
   resolveStreamingThinkingKeys,
   resolveThinkingOpen,
   resolveTurnUsageByEntryKey,
@@ -102,7 +106,7 @@ test('running tools stream ANSI-stripped live tail output', () => {
   const timeline = nativeTimeline([started, chunk1, chunk2], { includeThinking: true });
   assert.equal(isToolEntryInProgress(timeline[0]), true);
 
-  const tail = nativeToolLiveTail(timeline[0].event.tool, 4);
+  const tail = nativeToolLiveTail(timeline[0].event.tool, { maxLines: 4 });
   assert.ok(tail);
   assert.equal(tail.text, 'PASS a.test.ts\nWARN b.test.ts');
   assert.ok(!tail.text.includes('\x1b'));
@@ -141,9 +145,41 @@ test('tool diff summaries classify compact vs large diffs cleanly', () => {
     oldText: Array.from({ length: 70 }, (_, idx) => `old ${idx}`).join('\n'),
     newText: Array.from({ length: 70 }, (_, idx) => `new ${idx}`).join('\n'),
   };
-  const bigSummary = summarizeToolDiffs([big]);
+  let patchCalls = 0;
+  const bigSummary = summarizeToolDiffs([big], () => {
+    patchCalls++;
+    return '';
+  });
   assert.ok(bigSummary);
   assert.equal(bigSummary.compact, false);
+  assert.equal(bigSummary.deferred, true);
+  assert.equal(patchCalls, 0, 'over-budget diff must not eagerly generate a unified patch');
+
+  // Markdown `---` rule deletion (`----`) and `++counter` addition (`+++counter`) inside hunks.
+  const tricky: NativeToolDiff = {
+    path: 'README.md',
+    oldText: 'heading\n---\n',
+    newText: 'heading\n++counter\n',
+  };
+  const trickySummary = summarizeToolDiffs([tricky]);
+  assert.ok(trickySummary);
+  assert.equal(trickySummary.additions, 1);
+  assert.equal(trickySummary.deletions, 1);
+  assert.equal(trickySummary.label, '+1 −1');
+  assert.deepEqual(
+    countUnifiedDiffLines(
+      [
+        'diff --git a/doc.md b/doc.md',
+        '--- a/doc.md',
+        '+++ b/doc.md',
+        '@@ -1,2 +1,2 @@',
+        ' title',
+        '----',
+        '+++counter',
+      ].join('\n'),
+    ),
+    { additions: 1, deletions: 1, totalLines: 7 },
+  );
 });
 
 test('activity group summary enriches work fold headers for read/search folds', () => {
@@ -241,4 +277,77 @@ test('turn telemetry resolves usage onto assistant entries and formats local and
   const assistant = rows.find((row) => row.kind === 'entry' && row.entry.kind === 'assistant');
   assert.ok(assistant?.kind === 'entry');
   assert.deepEqual(usageMap.get(assistant.key), localUsage);
+});
+
+test('initial Companion history render with no previous memo includes thinking rows and preserves identity on updates', () => {
+  const prompt = event(1, 'command.submitted', { text: 'Inspect' });
+  const t1 = event(2, 'thinking.delta', { text: 'Checking files', durationMs: 900 });
+  const initial = projectNativeTimeline([prompt, t1], undefined);
+  assert.deepEqual(
+    initial.map((entry) => entry.kind),
+    ['user', 'thinking'],
+  );
+  assert.equal(initial[1].text, 'Checking files');
+
+  const t2 = event(3, 'thinking.delta', { text: ' done', durationMs: 1400 });
+  const updated = projectNativeTimeline([prompt, t1, t2], initial);
+  assert.equal(updated[0], initial[0], 'unchanged user entry keeps identity');
+  assert.equal(updated[1].text, 'Checking files done');
+});
+
+test('unfinished tools stop reporting live once a turn or session closes', () => {
+  const started = event(2, 'tool.started', {
+    nativeId: 'bash-1',
+    tool: {
+      name: 'bash',
+      kind: 'command',
+      command: 'yarn test',
+      status: 'in_progress',
+      output: 'step 1\n',
+    },
+  });
+  const liveRows = nativeTimelineRows(
+    projectNativeTimeline([event(1, 'command.submitted', { text: 'Run' }), started]),
+  );
+  const liveIndex = liveRows.findIndex((row) => row.kind === 'entry' && row.entry.kind === 'tool');
+  assert.equal(isToolRowLive(liveRows, liveIndex, 'running'), true);
+  assert.equal(resolveLiveToolKeys(liveRows, 'running').has(started.sequence), true);
+  assert.equal(resolveLiveToolKeys(liveRows, 'closed').has(started.sequence), false);
+
+  const closedRows = nativeTimelineRows(
+    projectNativeTimeline([
+      event(1, 'command.submitted', { text: 'Run' }),
+      started,
+      event(3, 'session.closed', { status: 'interrupted' }),
+    ]),
+  );
+  const closedIndex = closedRows.findIndex(
+    (row) => row.kind === 'entry' && row.entry.kind === 'tool',
+  );
+  assert.equal(isToolRowLive(closedRows, closedIndex, 'closed'), false);
+  assert.equal(resolveLiveToolKeys(closedRows, 'running').has(started.sequence), false);
+});
+
+test('steering messages inside an active turn keep telemetry attached to the turn assistant entry', () => {
+  const usage: NativeTurnUsage = {
+    inputTokens: 900,
+    outputTokens: 300,
+    tokensPerSecond: 60,
+    local: true,
+  };
+  const rows = nativeTimelineRows(
+    projectNativeTimeline([
+      event(1, 'command.submitted', { commandId: 'cmd-1', text: 'First prompt' }),
+      event(2, 'text.delta', { commandId: 'cmd-1', text: 'Partial answer.' }),
+      event(3, 'command.accepted', { commandId: 'cmd-steer', text: 'Steer into details' }),
+      event(4, 'turn.completed', { commandId: 'cmd-1', status: 'completed', usage }),
+    ]),
+  );
+  const usageMap = resolveTurnUsageByEntryKey(rows);
+  const assistant = rows.find((row) => row.kind === 'entry' && row.entry.kind === 'assistant');
+  const status = rows.find((row) => row.kind === 'entry' && row.entry.kind === 'status');
+  assert.ok(assistant?.kind === 'entry');
+  assert.ok(status?.kind === 'entry');
+  assert.deepEqual(usageMap.get(assistant.key), usage);
+  assert.equal(usageMap.get(status.key), undefined);
 });

@@ -12,6 +12,7 @@ import type {
 import {
   nativeTimeline,
   nativeTimelineRows,
+  nativeToolDisclosureKey,
   nativeTurnUsageLabel,
 } from '@farmslot/protocol/client-cache';
 
@@ -20,15 +21,18 @@ import { DiffTestFilterController } from '../shared/diff-test-filter-controller.
 
 import {
   buildNativeDisplayRows,
+  countUnifiedDiffLines,
   formatWorkFoldLabel,
   isThinkingEntryOpen,
   isThinkingRowStreaming,
   isToolEntryInProgress,
+  isToolRowLive,
   nativeActivityGroupSummary,
   nativeThinkingHeaderLabel,
   nativeToolLiveTail,
   renderThinkingDrawer,
   renderToolInlineDiffs,
+  renderToolTail,
   renderTurnTelemetryPill,
   resolveTurnUsageByEntryKey,
   summarizeToolDiffs,
@@ -269,20 +273,54 @@ test('inline diffs render compactly for small tool.diffs and stay collapsible fo
   const largeOld = Array.from({ length: 80 }, (_, index) => `line-${index}`).join('\n');
   const largeNew = Array.from({ length: 80 }, (_, index) => `changed-${index}`).join('\n');
   const largeDiff: NativeToolDiff = { path: 'src/large.ts', oldText: largeOld, newText: largeNew };
-  const largeSummary = summarizeToolDiffs([largeDiff]);
+  let patchCalls = 0;
+  const largeSummary = summarizeToolDiffs([largeDiff], () => {
+    patchCalls++;
+    return '';
+  });
   assert.ok(largeSummary);
   assert.equal(largeSummary.compact, false);
+  assert.equal(largeSummary.deferred, true);
+  assert.equal(patchCalls, 0, 'over-budget diff must not eagerly generate a unified patch');
 
   const collapsedLarge = litText(
     renderToolInlineDiffs({
       entryKey: 2,
       tool: { name: 'edit', kind: 'file-edit', paths: ['src/large.ts'], diffs: [largeDiff] },
+      summary: largeSummary,
       testFilter: filter,
       diffExpanded: false,
       onToggleDiff: () => undefined,
     }),
   );
-  assert.match(collapsedLarge, /Show diff \(\d+ lines\)/);
+  assert.match(collapsedLarge, /Show diff · Large diff/);
+
+  // Markdown horizontal rule deletion (`---` -> `----`) and `++counter` addition (`+++counter`).
+  const trickyDiff: NativeToolDiff = {
+    path: 'README.md',
+    oldText: 'heading\n---\n',
+    newText: 'heading\n++counter\n',
+  };
+  const trickySummary = summarizeToolDiffs([trickyDiff]);
+  assert.ok(trickySummary);
+  assert.equal(trickySummary.additions, 1);
+  assert.equal(trickySummary.deletions, 1);
+  assert.equal(trickySummary.label, '+1 −1');
+
+  assert.deepEqual(
+    countUnifiedDiffLines(
+      [
+        'diff --git a/doc.md b/doc.md',
+        '--- a/doc.md',
+        '+++ b/doc.md',
+        '@@ -1,2 +1,2 @@',
+        ' title',
+        '----',
+        '+++counter',
+      ].join('\n'),
+    ),
+    { additions: 1, deletions: 1, totalLines: 7 },
+  );
 });
 
 test('grouped read/search activity folds consecutive reads/searches and enriches work folds', () => {
@@ -415,4 +453,147 @@ test('turn telemetry pill renders local and hosted usage via nativeTurnUsageLabe
     ),
   );
   assert.match(renderedAssistant, /1\.2k in · 420 out · 68 tok\/s · local/);
+});
+
+test('running or manually expanded read/search tools stay visible outside collapsed activity groups', () => {
+  const completedRead = event(2, 'tool.completed', {
+    nativeId: 'read-1',
+    tool: { name: 'read', kind: 'file-read', paths: ['src/a.ts'], status: 'completed' },
+  });
+  const runningSearch = event(3, 'tool.started', {
+    nativeId: 'search-2',
+    tool: {
+      name: 'grep',
+      kind: 'search',
+      paths: ['src'],
+      status: 'in_progress',
+      output: 'matching lines\n',
+    },
+  });
+  const rows = nativeTimelineRows(
+    nativeTimeline(
+      [event(1, 'command.submitted', { text: 'Explore' }), completedRead, runningSearch],
+      { includeThinking: true },
+    ),
+  );
+  const display = buildNativeDisplayRows(rows);
+  assert.equal(
+    display.some((item) => item.kind === 'activity-group'),
+    false,
+    'in_progress read/search must not collapse with the preceding completed read',
+  );
+  assert.equal(
+    display.filter((item) => item.kind === 'entry' && item.row.entry.kind === 'tool').length,
+    2,
+  );
+
+  // Manually expanded completed tool also stays outside collapsed activity groups.
+  const secondRead = event(4, 'tool.completed', {
+    nativeId: 'read-2',
+    tool: { name: 'read', kind: 'file-read', paths: ['src/b.ts'], status: 'completed' },
+  });
+  const completedRows = nativeTimelineRows(
+    nativeTimeline(
+      [event(1, 'command.submitted', { text: 'Explore' }), completedRead, secondRead],
+      {
+        includeThinking: true,
+      },
+    ),
+  );
+  const expanded = new Set([nativeToolDisclosureKey(completedRead.sequence)]);
+  const ungrouped = buildNativeDisplayRows(completedRows, { expandedMessages: expanded });
+  assert.equal(
+    ungrouped.some((item) => item.kind === 'activity-group'),
+    false,
+    'manually expanded read tool must stay visible outside a collapsed group',
+  );
+});
+
+test('unfinished tools render as stopped Output after a turn or session ends', () => {
+  const started = event(2, 'tool.started', {
+    nativeId: 'bash-crash',
+    tool: {
+      name: 'bash',
+      kind: 'command',
+      command: 'yarn build',
+      status: 'in_progress',
+      output: 'compiling...\n',
+    },
+  });
+  const liveRows = nativeTimelineRows(
+    nativeTimeline([event(1, 'command.submitted', { text: 'Build' }), started], {
+      includeThinking: true,
+    }),
+  );
+  const liveToolIndex = liveRows.findIndex(
+    (row) => row.kind === 'entry' && row.entry.kind === 'tool',
+  );
+  assert.equal(isToolRowLive(liveRows, liveToolIndex, 'running'), true);
+  assert.equal(isToolRowLive(liveRows, liveToolIndex, 'closed'), false);
+
+  const closedRows = nativeTimelineRows(
+    nativeTimeline(
+      [
+        event(1, 'command.submitted', { text: 'Build' }),
+        started,
+        event(3, 'session.closed', { status: 'interrupted' }),
+      ],
+      { includeThinking: true },
+    ),
+  );
+  const closedToolIndex = closedRows.findIndex(
+    (row) => row.kind === 'entry' && row.entry.kind === 'tool',
+  );
+  const closedToolRow = closedRows[closedToolIndex];
+  assert.equal(closedToolRow.kind, 'entry');
+  assert.equal(isToolRowLive(closedRows, closedToolIndex, 'closed'), false);
+
+  const stoppedTail = nativeToolLiveTail(closedToolRow.entry.event.tool, { live: false });
+  assert.ok(stoppedTail);
+  assert.equal(stoppedTail.streaming, false);
+  const stoppedTailMarkup = litText(renderToolTail(stoppedTail, false));
+  assert.match(stoppedTailMarkup, /Output/);
+  assert.doesNotMatch(stoppedTailMarkup, /Live output/);
+
+  const view = new NativeSessionView();
+  const renderedStopped = litText(
+    Reflect.get(view, 'renderEntry').call(
+      view,
+      closedToolRow.entry,
+      sessionInfo('closed'),
+      false,
+      true,
+      { toolLive: false },
+    ),
+  );
+  assert.match(renderedStopped, /Stopped/);
+  assert.match(renderedStopped, /compiling\.\.\./);
+  assert.doesNotMatch(renderedStopped, /Live output/);
+});
+
+test('steering messages inside an active turn keep turn telemetry attached to the turn assistant entry', () => {
+  const usage: NativeTurnUsage = {
+    inputTokens: 900,
+    outputTokens: 300,
+    tokensPerSecond: 60,
+    local: true,
+  };
+  const rows = nativeTimelineRows(
+    nativeTimeline(
+      [
+        event(1, 'command.submitted', { commandId: 'cmd-1', text: 'Initial task' }),
+        event(2, 'text.delta', { commandId: 'cmd-1', text: 'Working on step 1.' }),
+        event(3, 'command.accepted', { commandId: 'cmd-steer', text: 'Also check edge cases' }),
+        event(4, 'turn.completed', { commandId: 'cmd-1', status: 'completed', usage }),
+      ],
+      { includeThinking: true },
+    ),
+  );
+  const usageMap = resolveTurnUsageByEntryKey(rows);
+  const assistantRow = rows.find((row) => row.kind === 'entry' && row.entry.kind === 'assistant');
+  const statusRow = rows.find((row) => row.kind === 'entry' && row.entry.kind === 'status');
+  assert.ok(assistantRow?.kind === 'entry');
+  assert.ok(statusRow?.kind === 'entry');
+  assert.deepEqual(usageMap.get(assistantRow.key), usage);
+  assert.equal(usageMap.get(statusRow.key), undefined);
 });

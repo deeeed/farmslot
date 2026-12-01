@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { type ComponentRef, memo, useRef } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import {
@@ -47,6 +47,8 @@ interface NativeTimelineCardProps {
   thinkingOpen?: boolean;
   /** Manual toggle callback for a `thinking` entry. */
   onToggleThinking?: (entryKey: number, nextOpen: boolean) => void;
+  /** Whether an unfinished tool entry belongs to a turn/session that is still live. */
+  toolLive?: boolean;
   /** Per-turn telemetry attached to the turn's assistant (or fallback status) entry. */
   turnUsage?: NativeTurnUsage;
   /** On the proposal Implement is offered on (`nativeImplementableKey`); gets the plan text. */
@@ -70,6 +72,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   thinkingStreaming = false,
   thinkingOpen = false,
   onToggleThinking,
+  toolLive,
   turnUsage,
   onImplement,
   implementing = false,
@@ -102,8 +105,11 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   };
   const preview = nativeEntryPreview(entry);
   const command = nativeCommandText(entry.event.tool);
-  const runningTool = entry.kind === 'tool' && isToolEntryInProgress(entry);
-  const liveTail = runningTool ? nativeToolLiveTail(entry.event.tool) : undefined;
+  const unfinishedTool = entry.kind === 'tool' && isToolEntryInProgress(entry);
+  const effectiveToolLive = unfinishedTool && (toolLive ?? true);
+  const toolTail = unfinishedTool
+    ? nativeToolLiveTail(entry.event.tool, { live: effectiveToolLive })
+    : undefined;
   const diffSummary =
     entry.kind === 'tool' ? summarizeToolDiffs(entry.event.tool?.diffs) : undefined;
   const showInlineDiffs = Boolean(diffSummary && (diffSummary.compact || diffExpanded));
@@ -159,18 +165,15 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
           >
             <Text style={styles.buttonText}>
               {entry.text} ·{' '}
-              {entry.event.tool?.status ??
-                (entry.event.type === 'tool.completed' ? 'completed' : 'running')}
+              {entry.event.type === 'tool.started'
+                ? effectiveToolLive
+                  ? (entry.event.tool?.status ?? 'running')
+                  : 'stopped'
+                : (entry.event.tool?.status ?? 'completed')}
               {diffSummary ? ` · ${diffSummary.label}` : ''} · {expanded ? 'Hide' : 'Details'}
             </Text>
           </Pressable>
-          {liveTail ? (
-            <View testID="companion-native-tool-live-tail" style={styles.liveTailBox}>
-              <Text selectable style={styles.code}>
-                {liveTail.text}
-              </Text>
-            </View>
-          ) : null}
+          {toolTail ? <NativeToolTailBox text={toolTail.text} live={effectiveToolLive} /> : null}
           {diffSummary && !diffSummary.compact ? (
             <Pressable
               testID="companion-native-tool-diff-toggle"
@@ -185,7 +188,9 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
               <Text style={styles.buttonText}>
                 {showInlineDiffs
                   ? 'Hide diff'
-                  : `Show diff (${diffSummary.totalLines} lines) · ${diffSummary.label}`}
+                  : diffSummary.totalLines !== undefined
+                    ? `Show diff (${diffSummary.totalLines} lines) · ${diffSummary.label}`
+                    : `Show diff · ${diffSummary.label}`}
               </Text>
             </Pressable>
           ) : null}
@@ -272,6 +277,34 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
     </View>
   );
 });
+
+/** Scrollable tail output box that keeps the newest lines pinned in view while streaming live. */
+function NativeToolTailBox({ text, live }: { text: string; live: boolean }) {
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  return (
+    <View
+      testID={live ? 'companion-native-tool-live-tail' : 'companion-native-tool-output-tail'}
+      style={[styles.liveTailBox, !live && styles.stoppedTailBox]}
+    >
+      <View style={styles.tailHeaderRow}>
+        {live ? <View style={styles.thinkingPulse} /> : null}
+        <Text style={styles.muted}>{live ? 'Live output' : 'Output'}</Text>
+      </View>
+      <ScrollView
+        ref={scrollRef}
+        nestedScrollEnabled
+        style={styles.liveTailScroll}
+        onContentSizeChange={() => {
+          if (live) scrollRef.current?.scrollToEnd({ animated: false });
+        }}
+      >
+        <Text selectable style={styles.code}>
+          {text}
+        </Text>
+      </ScrollView>
+    </View>
+  );
+}
 
 /** A tool's raw input and output, with a copy of the same JSON. */
 function NativeToolRaw({ id, tool }: { id: string; tool?: NativeSessionTool }) {

@@ -145,6 +145,17 @@ export const nativeStyles = StyleSheet.create({
     borderRadius: radii.sm,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
+    gap: spacing.xs,
+  },
+  stoppedTailBox: {
+    borderLeftColor: colors.textMuted,
+  },
+  tailHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  liveTailScroll: {
     maxHeight: 160,
   },
   telemetryPill: {

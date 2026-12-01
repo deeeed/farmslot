@@ -126,11 +126,27 @@ test('NativeTimelineCard renders live ANSI-stripped tool tail and inline compact
     React.createElement(NativeTimelineCard, {
       entry: runningTool,
       onDisclosure: () => {},
+      toolLive: true,
     }),
   );
   assert.match(toolMarkup, /companion-native-tool-live-tail/);
+  assert.match(toolMarkup, /Live output/);
   assert.match(toolMarkup, /PASS spec\.ts/);
   assert.doesNotMatch(toolMarkup, /\x1b\[/);
+
+  // Once the turn/session ends without tool.completed, the same tool renders as stopped Output.
+  const stoppedMarkup = renderToStaticMarkup(
+    React.createElement(NativeTimelineCard, {
+      entry: runningTool,
+      onDisclosure: () => {},
+      toolLive: false,
+    }),
+  );
+  assert.match(stoppedMarkup, /companion-native-tool-output-tail/);
+  assert.match(stoppedMarkup, /stopped/);
+  assert.match(stoppedMarkup, />Output</);
+  assert.doesNotMatch(stoppedMarkup, /Live output/);
+  assert.doesNotMatch(stoppedMarkup, /companion-native-tool-live-tail/);
 
   const [editTool] = nativeTimeline(
     [
@@ -155,6 +171,37 @@ test('NativeTimelineCard renders live ANSI-stripped tool tail and inline compact
   );
   assert.match(editMarkup, /mock-native-diff/);
   assert.match(editMarkup, /\+1 −1/);
+
+  // Large deferred diff stays collapsed behind Show diff without rendering NativeDiffView.
+  const [largeEdit] = nativeTimeline(
+    [
+      event(4, 'tool.completed', {
+        nativeId: 'edit-large',
+        tool: {
+          name: 'edit',
+          kind: 'file-edit',
+          paths: ['src/huge.ts'],
+          status: 'completed',
+          diffs: [
+            {
+              path: 'src/huge.ts',
+              oldText: Array.from({ length: 80 }, (_, idx) => `old ${idx}`).join('\n'),
+              newText: Array.from({ length: 80 }, (_, idx) => `new ${idx}`).join('\n'),
+            },
+          ],
+        },
+      }),
+    ],
+    { includeThinking: true },
+  );
+  const largeMarkup = renderToStaticMarkup(
+    React.createElement(NativeTimelineCard, {
+      entry: largeEdit,
+      onDisclosure: () => {},
+    }),
+  );
+  assert.match(largeMarkup, /Show diff · Large diff/);
+  assert.doesNotMatch(largeMarkup, /mock-native-diff/);
 });
 
 test('NativeTimelineCard renders turn telemetry pill below assistant answers', async () => {

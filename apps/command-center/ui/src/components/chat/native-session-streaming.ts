@@ -2,6 +2,7 @@ import { html, nothing } from 'lit';
 
 import type {
   NativeSessionEvent,
+  NativeSessionInfo,
   NativeSessionTool,
   NativeToolDiff,
   NativeTurnUsage,
@@ -11,6 +12,7 @@ import {
   type NativeTimelineEntry,
   type NativeTimelineRow,
   nativeToolDiffText,
+  nativeToolDisclosureKey,
   type NativeToolOutputTail,
   nativeToolOutputTail,
   nativeTurnUsageLabel,
@@ -20,14 +22,17 @@ import type { DiffTestFilterController } from '../shared/diff-test-filter-contro
 
 const MAX_COMPACT_DIFF_FILES = 2;
 const MAX_COMPACT_DIFF_LINES = 60;
+const MAX_EAGER_DIFF_BYTES = 16 * 1024;
+const MAX_EAGER_DIFF_INPUT_LINES = 120;
 const LIVE_TOOL_TAIL_LINES = 12;
 
 export interface ToolDiffSummary {
   files: number;
-  additions: number;
-  deletions: number;
-  totalLines: number;
+  additions?: number;
+  deletions?: number;
+  totalLines?: number;
   compact: boolean;
+  deferred?: boolean;
   label: string;
 }
 
@@ -57,6 +62,68 @@ export type NativeDisplayRow =
 
 function sameTurn(left: NativeSessionEvent, right: NativeSessionEvent): boolean {
   return left.generation === right.generation && left.commandId === right.commandId;
+}
+
+function turnKeyOf(event: NativeSessionEvent): string {
+  return JSON.stringify([event.generation, event.commandId ?? null]);
+}
+
+function isTerminalTurnStatus(event: NativeSessionEvent): boolean {
+  return event.type === 'turn.completed' || event.type === 'session.closed';
+}
+
+function cheapLineCount(text: string | null): number {
+  if (!text) return 0;
+  let lines = 1;
+  for (let index = 0; index < text.length; index++) {
+    if (text.charCodeAt(index) === 10) lines++;
+  }
+  return lines;
+}
+
+const HUNK_HEADER_PATTERN = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
+/**
+ * Count added and deleted lines strictly inside unified-diff hunks (`@@ ... @@`), so removing a
+ * Markdown `---` rule (`----`) or adding `++counter` (`+++counter`) is counted accurately while
+ * file header lines (`--- `/`+++ `) outside hunks are ignored.
+ */
+export function countUnifiedDiffLines(diffText: string): {
+  additions: number;
+  deletions: number;
+  totalLines: number;
+} {
+  const lines = diffText.split('\n');
+  let additions = 0;
+  let deletions = 0;
+  let inHunk = false;
+  let remainingOld = 0;
+  let remainingNew = 0;
+  for (const line of lines) {
+    const header = HUNK_HEADER_PATTERN.exec(line);
+    if (header) {
+      inHunk = true;
+      remainingOld = header[2] === undefined ? 1 : Number(header[2]);
+      remainingNew = header[4] === undefined ? 1 : Number(header[4]);
+      continue;
+    }
+    if (!inHunk) continue;
+    if (line.startsWith('\\')) continue;
+    if (line.startsWith('+') && remainingNew > 0) {
+      additions++;
+      remainingNew--;
+    } else if (line.startsWith('-') && remainingOld > 0) {
+      deletions++;
+      remainingOld--;
+    } else if (line.startsWith(' ') && remainingOld > 0 && remainingNew > 0) {
+      remainingOld--;
+      remainingNew--;
+    }
+    if (remainingOld === 0 && remainingNew === 0) {
+      inHunk = false;
+    }
+  }
+  return { additions, deletions, totalLines: lines.length };
 }
 
 /**
@@ -119,35 +186,98 @@ export function nativeThinkingHeaderLabel(entry: NativeTimelineEntry, streaming:
     : 'Thought';
 }
 
-/** Whether a tool timeline entry is currently running and able to stream live output deltas. */
+/** Whether a tool timeline entry has not yet received a matching `tool.completed` event. */
 export function isToolEntryInProgress(entry: NativeTimelineEntry): boolean {
   if (entry.kind !== 'tool' || entry.event.type === 'tool.completed') return false;
   return entry.event.type === 'tool.started' || entry.event.tool?.status === 'in_progress';
 }
 
-/** ANSI-stripped live output tail for a running tool card. */
-export function nativeToolLiveTail(
-  tool: NativeSessionTool | undefined,
-  maxLines = LIVE_TOOL_TAIL_LINES,
-): NativeToolOutputTail | undefined {
-  return nativeToolOutputTail(tool, { streaming: true, maxLines });
+/**
+ * Whether an unfinished tool row belongs to a turn and session that are still live.
+ * Once a turn ends (`turn.completed` / `session.closed`, or folded into a finished turn) or the
+ * session is no longer running/waiting, an unfinished `tool.started` entry is stopped, not live.
+ */
+export function isToolRowLive(
+  rows: readonly NativeTimelineRow[],
+  rowIndex: number,
+  sessionState?: NativeSessionInfo['state'],
+): boolean {
+  const current = rows[rowIndex];
+  if (!current || current.kind !== 'entry' || !isToolEntryInProgress(current.entry)) {
+    return false;
+  }
+  if (current.fold !== undefined) return false;
+  if (sessionState && ['closed', 'failed', 'idle'].includes(sessionState)) return false;
+  for (let index = rowIndex + 1; index < rows.length; index++) {
+    const next = rows[index];
+    if (next.kind === 'work') return false;
+    if (
+      next.entry.kind === 'status' &&
+      isTerminalTurnStatus(next.entry.event) &&
+      (next.entry.event.type === 'session.closed' ||
+        sameTurn(current.entry.event, next.entry.event))
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
-/** Summarize a tool's inline diffs for compact stats badges and bounded auto-preview gating. */
+/** ANSI-stripped output tail for an unfinished tool card (live while active, stopped after turn end). */
+export function nativeToolLiveTail(
+  tool: NativeSessionTool | undefined,
+  options?: { live?: boolean; maxLines?: number },
+): NativeToolOutputTail | undefined {
+  return nativeToolOutputTail(tool, {
+    streaming: options?.live ?? true,
+    maxLines: options?.maxLines ?? LIVE_TOOL_TAIL_LINES,
+  });
+}
+
+/**
+ * Summarize a tool's inline diffs while enforcing a cheap byte/line pre-check BEFORE generating
+ * any unified diff patch, preventing large edits from stalling render frames.
+ */
 export function summarizeToolDiffs(
   diffs: readonly NativeToolDiff[] | undefined,
+  formatDiff: (diff: NativeToolDiff) => string = nativeToolDiffText,
 ): ToolDiffSummary | undefined {
   if (!diffs?.length) return undefined;
+  let overBudget = diffs.length > MAX_COMPACT_DIFF_FILES;
+  if (!overBudget) {
+    let totalChars = 0;
+    let totalInputLines = 0;
+    for (const diff of diffs) {
+      const oldText = diff.oldText ?? '';
+      const newText = diff.newText;
+      totalChars += oldText.length + newText.length;
+      if (totalChars > MAX_EAGER_DIFF_BYTES) {
+        overBudget = true;
+        break;
+      }
+      totalInputLines += cheapLineCount(diff.oldText) + cheapLineCount(newText);
+      if (totalInputLines > MAX_EAGER_DIFF_INPUT_LINES) {
+        overBudget = true;
+        break;
+      }
+    }
+  }
+  if (overBudget) {
+    return {
+      files: diffs.length,
+      compact: false,
+      deferred: true,
+      label: diffs.length === 1 ? 'Large diff' : `${diffs.length} files`,
+    };
+  }
   let additions = 0;
   let deletions = 0;
   let totalLines = 0;
   for (const diff of diffs) {
-    const lines = nativeToolDiffText(diff).split('\n');
-    totalLines += lines.length;
-    for (const line of lines) {
-      if (line.startsWith('+') && !line.startsWith('+++')) additions++;
-      else if (line.startsWith('-') && !line.startsWith('---')) deletions++;
-    }
+    const counts = countUnifiedDiffLines(formatDiff(diff));
+    additions += counts.additions;
+    deletions += counts.deletions;
+    totalLines += counts.totalLines;
   }
   const compact = diffs.length <= MAX_COMPACT_DIFF_FILES && totalLines <= MAX_COMPACT_DIFF_LINES;
   const countPrefix = diffs.length > 1 ? `${diffs.length} files · ` : '';
@@ -173,7 +303,6 @@ export function isExploreTool(tool: NativeSessionTool | undefined): boolean {
 export function nativeActivityGroupSummary(
   tools: readonly (NativeSessionTool | undefined)[],
 ): string | undefined {
-  let readFiles = 0;
   const uniqueReadPaths = new Set<string>();
   let fallbackReads = 0;
   let searches = 0;
@@ -190,7 +319,7 @@ export function nativeActivityGroupSummary(
       searches++;
     }
   }
-  readFiles = uniqueReadPaths.size + fallbackReads;
+  const readFiles = uniqueReadPaths.size + fallbackReads;
   const parts: string[] = [];
   if (readFiles > 0) parts.push(`Explored ${readFiles} ${readFiles === 1 ? 'file' : 'files'}`);
   if (searches > 0) {
@@ -217,11 +346,28 @@ export function formatWorkFoldLabel(
   return exploreTools.length >= 2 ? `${baseLabel} · ${summary}` : baseLabel;
 }
 
+function canGroupExploreRow(
+  row: Extract<NativeTimelineRow, { kind: 'entry' }>,
+  expandedMessages?: ReadonlySet<string>,
+): boolean {
+  return (
+    row.entry.kind === 'tool' &&
+    isExploreTool(row.entry.event.tool) &&
+    !isToolEntryInProgress(row.entry) &&
+    !expandedMessages?.has(nativeToolDisclosureKey(row.key))
+  );
+}
+
 /**
- * Group consecutive `file-read` / `search` tool rows (length >= 2 within the same fold/turn)
- * into collapsible activity-group display rows and enrich work fold labels.
+ * Group consecutive completed `file-read` / `search` tool rows (length >= 2 within the same
+ * fold/turn, excluding running or manually opened tools) into collapsible activity-group rows
+ * and enrich work fold labels.
  */
-export function buildNativeDisplayRows(rows: readonly NativeTimelineRow[]): NativeDisplayRow[] {
+export function buildNativeDisplayRows(
+  rows: readonly NativeTimelineRow[],
+  options?: { expandedMessages?: ReadonlySet<string> },
+): NativeDisplayRow[] {
+  const expandedMessages = options?.expandedMessages;
   const toolByKey = new Map<number, NativeSessionTool | undefined>();
   for (const row of rows) {
     if (row.kind === 'entry' && row.entry.kind === 'tool') {
@@ -243,7 +389,7 @@ export function buildNativeDisplayRows(rows: readonly NativeTimelineRow[]): Nati
       index++;
       continue;
     }
-    if (row.entry.kind === 'tool' && isExploreTool(row.entry.event.tool)) {
+    if (canGroupExploreRow(row, expandedMessages)) {
       const run: Array<{ row: Extract<NativeTimelineRow, { kind: 'entry' }>; rowIndex: number }> = [
         { row, rowIndex: index },
       ];
@@ -252,10 +398,9 @@ export function buildNativeDisplayRows(rows: readonly NativeTimelineRow[]): Nati
         const candidate = rows[next];
         if (
           candidate.kind !== 'entry' ||
-          candidate.entry.kind !== 'tool' ||
           candidate.fold !== row.fold ||
           !sameTurn(row.entry.event, candidate.entry.event) ||
-          !isExploreTool(candidate.entry.event.tool)
+          !canGroupExploreRow(candidate, expandedMessages)
         ) {
           break;
         }
@@ -284,35 +429,36 @@ export function buildNativeDisplayRows(rows: readonly NativeTimelineRow[]): Nati
 }
 
 /**
- * Map each turn's telemetry onto its last assistant entry (or terminal status row when the turn
- * produced no assistant message), avoiding duplicate pills across work/status rows.
+ * Map each turn's telemetry onto its last assistant entry keyed by `(generation, commandId)`
+ * (falling back to the terminal status row when the turn had no assistant message), so steering
+ * messages injected mid-turn never detach telemetry from the turn's assistant entry.
  */
 export function resolveTurnUsageByEntryKey(
   rows: readonly NativeTimelineRow[],
 ): ReadonlyMap<number, NativeTurnUsage> {
   const usageByKey = new Map<number, NativeTurnUsage>();
-  let lastAssistantKey: number | undefined;
+  const lastAssistantByTurn = new Map<string, number>();
+  let fallbackAssistantKey: number | undefined;
   for (const row of rows) {
     if (row.kind === 'work') continue;
-    if (row.entry.kind === 'user') {
-      lastAssistantKey = undefined;
-      continue;
-    }
     if (row.entry.kind === 'assistant') {
-      lastAssistantKey = row.key;
+      lastAssistantByTurn.set(turnKeyOf(row.entry.event), row.key);
+      fallbackAssistantKey = row.key;
       const usage = row.usage ?? row.entry.usage;
       if (usage) usageByKey.set(row.key, usage);
       continue;
     }
-    if (
-      row.entry.kind === 'status' &&
-      (row.entry.event.type === 'turn.completed' || row.entry.event.type === 'session.closed')
-    ) {
+    if (row.entry.kind === 'status' && isTerminalTurnStatus(row.entry.event)) {
+      const turnKey = turnKeyOf(row.entry.event);
+      const targetAssistant =
+        lastAssistantByTurn.get(turnKey) ??
+        (row.entry.event.commandId === undefined ? fallbackAssistantKey : undefined);
       const usage = row.usage ?? row.entry.usage;
       if (usage) {
-        usageByKey.set(lastAssistantKey ?? row.key, usage);
+        usageByKey.set(targetAssistant ?? row.key, usage);
       }
-      lastAssistantKey = undefined;
+      lastAssistantByTurn.delete(turnKey);
+      if (row.entry.event.commandId === undefined) fallbackAssistantKey = undefined;
     }
   }
   return usageByKey;
@@ -356,17 +502,22 @@ export function renderThinkingDrawer(options: {
 export function renderToolInlineDiffs(options: {
   entryKey: number;
   tool: NativeSessionTool | undefined;
+  summary?: ToolDiffSummary;
   testFilter: DiffTestFilterController;
   diffExpanded: boolean;
   onToggleDiff: (entryKey: number) => void;
 }) {
   const { entryKey, tool, testFilter, diffExpanded, onToggleDiff } = options;
-  const summary = summarizeToolDiffs(tool?.diffs);
+  const summary = options.summary ?? summarizeToolDiffs(tool?.diffs);
   if (!summary || !tool?.diffs?.length) return nothing;
   const showInline = summary.compact || diffExpanded;
-  const split = testFilter.split(
-    tool.diffs.map((diff) => ({ diff, path: diff.path, additions: 0, deletions: 0 })),
-  );
+  const split = showInline
+    ? testFilter.split(
+        tool.diffs.map((diff) => ({ diff, path: diff.path, additions: 0, deletions: 0 })),
+      )
+    : undefined;
+  const toggleCaption =
+    summary.totalLines !== undefined ? `Show diff (${summary.totalLines} lines)` : 'Show diff';
   return html`<section class="tool-diff-inline" data-testid="native-tool-diffs">
     ${!summary.compact
       ? html`<button
@@ -376,10 +527,10 @@ export function renderToolInlineDiffs(options: {
           aria-expanded=${showInline ? 'true' : 'false'}
           @click=${() => onToggleDiff(entryKey)}
         >
-          ${showInline ? 'Hide diff' : `Show diff (${summary.totalLines} lines)`} · ${summary.label}
+          ${showInline ? 'Hide diff' : toggleCaption} · ${summary.label}
         </button>`
       : nothing}
-    ${showInline
+    ${split
       ? html`${testFilter.renderControls(split.summary)}
           <div class="tool-diff-list">
             ${split.visible.map(
@@ -392,6 +543,22 @@ export function renderToolInlineDiffs(options: {
           </div>`
       : nothing}
   </section>`;
+}
+
+export function renderToolTail(tail: NativeToolOutputTail, live: boolean) {
+  return html`<div class="tool-tail-box ${live ? 'live' : 'stopped'}">
+    <div class="tool-tail-header">
+      ${live ? html`<span class="thinking-pulse" aria-hidden="true"></span>` : nothing}
+      <span>${live ? 'Live output' : 'Output'}</span>
+    </div>
+    <pre
+      class=${live ? 'tool-live-tail' : 'tool-stopped-tail'}
+      data-testid=${live ? 'native-tool-live-tail' : 'native-tool-output-tail'}
+      data-live=${live ? 'true' : 'false'}
+    >
+${tail.text}</pre
+    >
+  </div>`;
 }
 
 export function renderTurnTelemetryPill(usage: NativeTurnUsage | undefined) {
