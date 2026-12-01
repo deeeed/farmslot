@@ -11,6 +11,12 @@ import {
 } from '@farmslot/protocol/node/capture-helper-path';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
+import {
+  evaluateProjectsReadiness,
+  nodeRequiresProbe,
+  type ReadinessCheck,
+  type ReadinessReport,
+} from '@farmslot/slot-config';
 
 import { probeGatewayAuth } from '../gateway-auth.js';
 import { probeLocalGatewayListen } from '../gateway-health.js';
@@ -49,6 +55,41 @@ export interface DoctorReport {
   ok: boolean;
   /** Structured per-pack parity findings behind the advisory "Pack parity" section. */
   packParity: PackParityReport[];
+  /** Pack `requires` checks behind the "Readiness" section, from the shared evaluator. */
+  readiness: ReadinessReport;
+}
+
+/** Fix command first, then guidance: doctor prints the hint as the fix line. */
+export function readinessHint(check: ReadinessCheck): string | undefined {
+  if (check.fix && check.hint) return `${check.fix}  (${check.hint})`;
+  return check.fix ?? check.hint;
+}
+
+export function readinessSection(report: ReadinessReport): DoctorSection {
+  if (report.projects.length === 0) {
+    return {
+      title: 'Readiness',
+      checks: [
+        {
+          name: 'pack requires',
+          ok: true,
+          detail: `no project in ${report.projectsDir} declares requires`,
+        },
+      ],
+    };
+  }
+  return {
+    title: 'Readiness',
+    checks: report.projects.flatMap((project) =>
+      project.checks.map((check) => ({
+        name: `${project.project}: ${check.kind} ${check.name}`,
+        ok: check.status !== 'red',
+        warn: check.status === 'yellow',
+        detail: check.detail,
+        hint: check.status === 'green' ? undefined : readinessHint(check),
+      })),
+    ),
+  };
 }
 
 function prereqSection(): DoctorSection {
@@ -182,7 +223,7 @@ export function poolSection(ws: Workspace | null, state: WorkspaceState | null):
       ],
     };
   }
-  const poolPath = join(ws.farmslotDir, state.pool_file);
+  const poolPath = resolve(ws.farmslotDir, state.pool_file);
   if (!existsSync(poolPath)) {
     return {
       title: 'Pool',
@@ -263,7 +304,7 @@ function packSection(ws: Workspace | null, state: WorkspaceState | null): Doctor
     };
   }
   const checks: DoctorCheck[] = [];
-  const poolPath = join(ws.farmslotDir, state.pool_file);
+  const poolPath = resolve(ws.farmslotDir, state.pool_file);
   let slotIds = new Set<string>();
   try {
     slotIds = new Set(readPool(poolPath).slots.map((s) => s.id));
@@ -281,7 +322,7 @@ function packSection(ws: Workspace | null, state: WorkspaceState | null): Doctor
     const pack = state.packs[name];
     const problems: string[] = [];
     for (const project of pack.projects) {
-      if (!existsSync(join(ws.farmslotDir, 'projects', project, 'project.json'))) {
+      if (!existsSync(join(ws.projectsDir, project, 'project.json'))) {
         problems.push(`project '${project}' not registered`);
       }
     }
@@ -723,6 +764,10 @@ export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
         }
       : undefined,
   );
+  const readiness = await evaluateProjectsReadiness(
+    ws?.projectsDir ?? gatewayPaths.projects,
+    nodeRequiresProbe(),
+  );
   const sections = [
     prereqSection(),
     runnerSection(),
@@ -730,6 +775,7 @@ export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
     poolSection(ws, state),
     packSection(ws, state),
     parity.section,
+    readinessSection(readiness),
     cliSection(ws, state),
     await prodRuntimeSection(ws?.farmslotDir ?? repoRoot(), farmslotHome()),
     captureHelperSection(),
@@ -740,5 +786,6 @@ export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
     sections,
     ok: sections.every((s) => s.checks.every((c) => c.ok)),
     packParity: parity.reports,
+    readiness,
   };
 }

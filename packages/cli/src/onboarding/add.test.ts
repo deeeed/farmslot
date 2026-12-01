@@ -22,6 +22,7 @@ import test from 'node:test';
 
 import {
   assertProjectOwnership,
+  assertTakeoverSafe,
   findMissingState,
   operatorAddedFiles,
   PACK_SYNC_BACKUPS,
@@ -92,7 +93,11 @@ test('assertProjectOwnership guards cross-pack and unowned project dirs (pre-cla
 test('findMissingState: complete state is a true no-op, missing pieces escalate', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fs-noop-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ws = { farmslotDir: join(root, 'farmslot'), reposDir: join(root, 'repos') };
+  const ws = {
+    farmslotDir: join(root, 'farmslot'),
+    projectsDir: join(root, 'farmslot', 'projects'),
+    reposDir: join(root, 'repos'),
+  };
   const pack: PackJson = {
     name: 'p',
     projects: [{ dir: 'projects/app-farm', platform: 'cli', slots: 1 }],
@@ -117,7 +122,11 @@ test('findMissingState: complete state is a true no-op, missing pieces escalate'
 test('findMissingState escalates platform slots missing their device/browser resource', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fs-res-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ws = { farmslotDir: join(root, 'farmslot'), reposDir: join(root, 'repos') };
+  const ws = {
+    farmslotDir: join(root, 'farmslot'),
+    projectsDir: join(root, 'farmslot', 'projects'),
+    reposDir: join(root, 'repos'),
+  };
   const pack: PackJson = {
     name: 'p',
     projects: [{ dir: 'projects/app-farm', platform: 'ios', slots: 1 }],
@@ -229,6 +238,243 @@ test('registerProject re-add preserves operator secrets, refreshes pack files', 
   assert.equal(readFileSync(join(destFix, '.js.env.sample'), 'utf-8'), 'KEY=\nNEW=\n');
   // Pack-deleted file is NOT resurrected (it was tracked, not gitignored).
   assert.equal(existsSync(join(destFix, 'legacy-hook.sh')), false);
+  const backups = join(ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm');
+  const synced = readdirSync(backups);
+  assert.ok(
+    synced.every((entry) => !entry.endsWith('-preserved')),
+    synced.join(', '),
+  );
+
+  // A sync interrupted after the tree is deleted still has the operator's bytes on disk.
+  const unreadable = join(projSrc, 'fixtures', 'unreadable.sh');
+  writeFileSync(unreadable, 'echo\n', { mode: 0o000 });
+  assert.throws(() => registerProject(proj, packDir, ws, state, 'p', noop), /EACCES/);
+  const [staged, ...more] = readdirSync(backups).filter((entry) => !synced.includes(entry));
+  assert.deepEqual(more, []);
+  assert.match(staged, /-preserved$/);
+  const kept = join(backups, staged, 'fixtures', '.js.env');
+  assert.equal(readFileSync(kept, 'utf-8'), 'KEY=filled-by-operator\n');
+  assert.equal(statSync(kept).mode & 0o777, 0o600);
+
+  // The retry replays that stage before reading the tree, even over a default left at the path,
+  // and drops the stage once the sync completes.
+  writeFileSync(secret, 'KEY=\n');
+  rmSync(unreadable);
+  const infos: string[] = [];
+  registerProject(proj, packDir, ws, state, 'p', { step: () => {}, info: (m) => infos.push(m) });
+  assert.equal(readFileSync(secret, 'utf-8'), 'KEY=filled-by-operator\n');
+  assert.equal(statSync(secret).mode & 0o777, 0o600);
+  assert.ok(infos.some((m) => m.startsWith('restored 1 operator file(s) in projects/app-farm')));
+  assert.deepEqual(
+    readdirSync(backups).filter((entry) => entry.endsWith('-preserved')),
+    [],
+  );
+});
+
+test('incomplete or pre-replacement stage never overwrites an intact operator file', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-reg-stage-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws: Workspace = workspaceAt(join(root, 'ws'));
+  const packDir = join(root, 'pack');
+  const proj: PackProject = { dir: 'projects/app-farm', platform: 'cli', slots: 1 };
+  const noop = { step: () => {}, info: () => {} };
+  const projSrc = join(packDir, 'projects', 'app-farm');
+  gitPack(packDir, 'projects/app-farm/fixtures/.js.env\n');
+  mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
+  writeFileSync(
+    join(projSrc, 'project.json'),
+    JSON.stringify({ name: 'app-farm', repo_url: 'https://example.invalid/app.git' }),
+  );
+  writeFileSync(join(projSrc, 'fixtures', '.js.env.sample'), 'KEY=\n');
+  const state: WorkspaceState = {
+    ...stateWith({ p: { source: packDir, hash: '', projects: ['app-farm'], slots: [] } }),
+    source: { mode: 'local', path: packDir },
+  };
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  const dest = join(ws.projectsDir, 'app-farm');
+  const secret = join(dest, 'fixtures', '.js.env');
+  writeFileSync(secret, 'KEY=intact-original\n', { mode: 0o600 });
+
+  // A failure during pre-replace backup (before dest is deleted) must NOT publish a `*-preserved`
+  // stage: the installed original is still intact and must never be overwritten by an older stage.
+  const unreadableLocal = join(dest, 'local-unreadable.txt');
+  writeFileSync(unreadableLocal, 'local\n', { mode: 0o000 });
+  const backups = join(ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm');
+  assert.throws(() => registerProject(proj, packDir, ws, state, 'p', noop), /EACCES/);
+  assert.deepEqual(
+    existsSync(backups) ? readdirSync(backups).filter((entry) => entry.endsWith('-preserved')) : [],
+    [],
+  );
+  // Operator updates the intact secret before fixing the unreadable file and retrying:
+  // without atomic post-backup publication, a published stage would overwrite the newer secret.
+  writeFileSync(secret, 'KEY=updated-intact-secret\n', { mode: 0o600 });
+  rmSync(unreadableLocal);
+
+  // Also simulate a crash mid-staging leaving an unpublished `.staging` dir with truncated bytes.
+  const incompleteTmp = join(backups, '.2026-01-01T00-00-00-000Z-deadbeef-staging', 'fixtures');
+  mkdirSync(incompleteTmp, { recursive: true });
+  writeFileSync(join(incompleteTmp, '.js.env'), 'KEY=TRUNC', { mode: 0o600 });
+
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  assert.equal(readFileSync(secret, 'utf-8'), 'KEY=updated-intact-secret\n');
+  assert.equal(statSync(secret).mode & 0o777, 0o600);
+});
+
+test('interrupted-stage replay refuses a symlinked project root and preserves the stage', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-reg-replay-root-link-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws: Workspace = workspaceAt(join(root, 'ws'));
+  const packDir = join(root, 'pack');
+  const proj: PackProject = { dir: 'projects/app-farm', platform: 'cli', slots: 1 };
+  const noop = { step: () => {}, info: () => {} };
+  const projSrc = join(packDir, 'projects', 'app-farm');
+  gitPack(packDir, 'projects/app-farm/fixtures/.js.env\n');
+  mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
+  writeFileSync(
+    join(projSrc, 'project.json'),
+    JSON.stringify({ name: 'app-farm', repo_url: 'https://example.invalid/app.git' }),
+  );
+  const state: WorkspaceState = {
+    ...stateWith({ p: { source: packDir, hash: '', projects: ['app-farm'], slots: [] } }),
+    source: { mode: 'local', path: packDir },
+  };
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  const dest = join(ws.projectsDir, 'app-farm');
+  const secret = join(dest, 'fixtures', '.js.env');
+  writeFileSync(secret, 'KEY=secret-from-stage\n', { mode: 0o600 });
+
+  // Interrupt sync after replacement starts so a published `*-preserved` stage exists.
+  const unreadable = join(projSrc, 'fixtures', 'unreadable.sh');
+  writeFileSync(unreadable, 'echo\n', { mode: 0o000 });
+  assert.throws(() => registerProject(proj, packDir, ws, state, 'p', noop), /EACCES/);
+  rmSync(unreadable);
+
+  const backups = join(ws.farmslotDir, PACK_SYNC_BACKUPS, 'app-farm');
+  const stagesBefore = readdirSync(backups).filter((entry) => entry.endsWith('-preserved'));
+  assert.equal(stagesBefore.length, 1);
+
+  // Replace the project root itself with a symlink to an outside directory.
+  const outside = join(root, 'outside');
+  mkdirSync(join(outside, 'fixtures'), { recursive: true });
+  const outsideSecret = join(outside, 'fixtures', '.js.env');
+  writeFileSync(outsideSecret, 'OUTSIDE=untouched\n', { mode: 0o644 });
+  rmSync(dest, { recursive: true, force: true });
+  symlinkSync(outside, dest);
+
+  assert.throws(
+    () => registerProject(proj, packDir, ws, state, 'p', noop),
+    /projects\/app-farm is now a symlink/,
+  );
+  // Nothing written through the symlink; outside bytes, mode, and the stage all remain intact.
+  assert.equal(readFileSync(outsideSecret, 'utf-8'), 'OUTSIDE=untouched\n');
+  assert.equal(statSync(outsideSecret).mode & 0o777, 0o644);
+  assert.deepEqual(
+    readdirSync(backups).filter((entry) => entry.endsWith('-preserved')),
+    stagesBefore,
+  );
+});
+
+test('replay and normal restore publish preserved secrets atomically with their mode', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-reg-atomic-restore-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws: Workspace = workspaceAt(join(root, 'ws'));
+  const packDir = join(root, 'pack');
+  const proj: PackProject = { dir: 'projects/app-farm', platform: 'cli', slots: 1 };
+  const noop = { step: () => {}, info: () => {} };
+  const projSrc = join(packDir, 'projects', 'app-farm');
+  gitPack(packDir, '');
+  mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
+  writeFileSync(
+    join(projSrc, 'project.json'),
+    JSON.stringify({
+      name: 'app-farm',
+      repo_url: 'https://example.invalid/app.git',
+      requires: { files: [{ path: 'fixtures/secret.env' }] },
+    }),
+  );
+  // Pack ships a read-only (0400) placeholder at the required file path: an in-place
+  // writeFileSync would fail with EACCES instead of atomically renaming a staged sibling.
+  writeFileSync(join(projSrc, 'fixtures', 'secret.env'), 'TOKEN=placeholder\n', { mode: 0o400 });
+  const state: WorkspaceState = {
+    ...stateWith({ p: { source: packDir, hash: '', projects: ['app-farm'], slots: [] } }),
+    source: { mode: 'local', path: packDir },
+  };
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  const dest = join(ws.projectsDir, 'app-farm');
+  const secret = join(dest, 'fixtures', 'secret.env');
+  rmSync(secret);
+  writeFileSync(secret, 'TOKEN=operator-secret\n', { mode: 0o400 });
+
+  // Normal restore replaces the pack's 0400 copy atomically and retains 0400 mode.
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  assert.equal(readFileSync(secret, 'utf-8'), 'TOKEN=operator-secret\n');
+  assert.equal(statSync(secret).mode & 0o777, 0o400);
+  assert.deepEqual(
+    readdirSync(join(dest, 'fixtures')).filter((entry) => entry.endsWith('.tmp')),
+    [],
+  );
+
+  // Interrupt sync to leave a stage, then place a 0400 file at target and verify replay replaces
+  // its inode atomically with the staged bytes and 0400 mode.
+  const unreadable = join(projSrc, 'fixtures', 'unreadable.sh');
+  writeFileSync(unreadable, 'echo\n', { mode: 0o000 });
+  assert.throws(() => registerProject(proj, packDir, ws, state, 'p', noop), /EACCES/);
+  rmSync(unreadable);
+
+  mkdirSync(join(dest, 'fixtures'), { recursive: true });
+  rmSync(secret, { force: true });
+  writeFileSync(secret, 'TOKEN=default-ro\n', { mode: 0o400 });
+  const beforeReplayIno = statSync(secret).ino;
+
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  assert.equal(readFileSync(secret, 'utf-8'), 'TOKEN=operator-secret\n');
+  assert.equal(statSync(secret).mode & 0o777, 0o400);
+  assert.notEqual(statSync(secret).ino, beforeReplayIno);
+  assert.deepEqual(
+    readdirSync(join(dest, 'fixtures')).filter((entry) => entry.endsWith('.tmp')),
+    [],
+  );
+});
+
+test('a pack that now ships a link over a preserved file is refused before any change', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-reg-link-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws: Workspace = workspaceAt(join(root, 'ws'));
+  const packDir = join(root, 'pack');
+  const proj: PackProject = { dir: 'projects/app-farm', platform: 'cli', slots: 1 };
+  const noop = { step: () => {}, info: () => {} };
+  const projSrc = join(packDir, 'projects', 'app-farm');
+  gitPack(packDir, '');
+  mkdirSync(join(projSrc, 'fixtures'), { recursive: true });
+  writeFileSync(
+    join(projSrc, 'project.json'),
+    JSON.stringify({
+      name: 'app-farm',
+      repo_url: 'https://example.invalid/app.git',
+      requires: { files: [{ path: 'fixtures/settings.json' }] },
+    }),
+  );
+  writeFileSync(join(projSrc, 'fixtures', 'settings.json'), '{"pack":true}\n');
+  const state: WorkspaceState = {
+    ...stateWith({ p: { source: packDir, hash: '', projects: ['app-farm'], slots: [] } }),
+    source: { mode: 'local', path: packDir },
+  };
+  registerProject(proj, packDir, ws, state, 'p', noop);
+  const settings = join(ws.projectsDir, 'app-farm', 'fixtures', 'settings.json');
+  writeFileSync(settings, '{"operator":true}\n');
+
+  // The update turns fixtures into a link to a file the operator's bytes must never reach.
+  const elsewhere = join(root, 'elsewhere');
+  mkdirSync(elsewhere);
+  writeFileSync(join(elsewhere, 'settings.json'), 'other\n');
+  rmSync(join(projSrc, 'fixtures'), { recursive: true });
+  symlinkSync(elsewhere, join(projSrc, 'fixtures'));
+  assert.throws(
+    () => registerProject(proj, packDir, ws, state, 'p', noop),
+    /ships a link at fixtures where projects\/app-farm keeps the operator file fixtures\/settings\.json/,
+  );
+  assert.equal(readFileSync(settings, 'utf-8'), '{"operator":true}\n');
+  assert.equal(readFileSync(join(elsewhere, 'settings.json'), 'utf-8'), 'other\n');
 });
 
 test('a pack re-sync keeps the gateway run task root', (t) => {
@@ -688,4 +934,138 @@ test('registration preserves relative tool pins and repairs only previously conv
   symlinkSync(join(root, 'operator-pin'), pin);
   assert.equal(repairRegisteredProjectLinks(proj, packDir, ws, state, 'p'), 0);
   assert.equal(readlinkSync(pin), join(root, 'operator-pin'));
+});
+
+test('projectAdd bootstraps state, adopts a checkout, clones the rest by reference and scaffolds samples', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-add-adopt-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ws: Workspace = workspaceAt(join(root, 'ws'));
+  const scriptsDir = join(ws.farmslotDir, 'scripts');
+  mkdirSync(scriptsDir, { recursive: true });
+  for (const script of ['sync-fixtures.sh', 'setup-slot.sh', 'preflight-slot.sh']) {
+    writeFileSync(join(scriptsDir, script), '#!/usr/bin/env bash\n');
+    chmodSync(join(scriptsDir, script), 0o755);
+  }
+  const git = (...args: string[]) =>
+    assert.equal(
+      spawnSync('git', ['-c', 'user.email=a@example.com', '-c', 'user.name=A', ...args]).status,
+      0,
+    );
+  const repo = join(root, 'repo.git');
+  git('init', '-q', '-b', 'main', join(root, 'src'));
+  writeFileSync(join(root, 'src', 'tracked.txt'), 'base\n');
+  git('-C', join(root, 'src'), 'add', 'tracked.txt');
+  git('-C', join(root, 'src'), 'commit', '-q', '-m', 'init');
+  git('clone', '-q', '--bare', join(root, 'src'), repo);
+  const teammate = join(root, 'teammate');
+  git('clone', '-q', repo, teammate);
+
+  const pack = join(root, 'pack');
+  const projectDir = join(pack, 'projects', 'app-farm');
+  mkdirSync(join(projectDir, 'setup'), { recursive: true });
+  mkdirSync(join(projectDir, 'fixtures'));
+  writeFileSync(join(projectDir, 'setup', 'cli.sh'), '#!/usr/bin/env bash\n');
+  writeFileSync(join(projectDir, 'fixtures', '.env.sample'), 'TOKEN=changeme\n');
+  // The pack ships this required file itself (a default the operator then edits).
+  writeFileSync(join(projectDir, 'fixtures', 'settings.json'), '{"pack":true}\n');
+  writeFileSync(
+    join(projectDir, 'project.json'),
+    JSON.stringify({
+      name: 'app-farm',
+      repo_url: repo,
+      default_branch: 'main',
+      qa: {
+        default_profile: 'smoke',
+        profiles: [{ id: 'smoke', title: 'Smoke', template_id: 'qa/default' }],
+      },
+      requires: {
+        files: [
+          { path: 'fixtures/.env', sample: 'fixtures/.env.sample', secret: true },
+          { path: 'fixtures/settings.json' },
+        ],
+      },
+    }),
+  );
+  writeFileSync(
+    join(pack, 'pack.json'),
+    JSON.stringify({
+      name: 'team',
+      projects: [{ dir: 'projects/app-farm', platform: 'cli', slots: 2, short: 'app' }],
+    }),
+  );
+
+  assert.throws(
+    () =>
+      projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true, adopt: [root] }),
+    /--adopt .*: not a git checkout/,
+  );
+  const add = () =>
+    projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true, adopt: [teammate] });
+  // Takeover refuses anything the slot lifecycle could discard, before any mutation.
+  writeFileSync(join(teammate, 'notes.txt'), 'wip\n');
+  assert.throws(add, /1 uncommitted or untracked path\(s\), e\.g\. notes\.txt/);
+  rmSync(join(teammate, 'notes.txt'));
+  git('-C', teammate, 'commit', '-q', '--allow-empty', '-m', 'local only');
+  assert.throws(add, /local commits on main are on no remote/);
+  git('-C', teammate, 'checkout', '-q', '--detach');
+  git('-C', teammate, 'branch', '-q', '-f', 'main', 'origin/main');
+  assert.throws(add, /the commit checked out at HEAD is on no remote/);
+  git('-C', teammate, 'checkout', '-q', 'main');
+  git('-C', teammate, 'update-index', '--skip-worktree', 'tracked.txt');
+  writeFileSync(join(teammate, 'tracked.txt'), 'hidden edit\n');
+  assert.throws(
+    add,
+    /1 path\(s\) are marked skip-worktree or assume-unchanged, e\.g\. tracked\.txt/,
+  );
+  git('-C', teammate, 'update-index', '--no-skip-worktree', 'tracked.txt');
+  git('-C', teammate, 'update-index', '--assume-unchanged', 'tracked.txt');
+  assert.throws(add, /1 path\(s\) are marked skip-worktree or assume-unchanged/);
+  git('-C', teammate, 'update-index', '--no-assume-unchanged', 'tracked.txt');
+  git('-C', teammate, 'checkout', '-q', '--', 'tracked.txt');
+  git('-C', teammate, 'worktree', 'add', '-q', join(root, 'teammate-wt'), '-b', 'wt');
+  assert.throws(add, /1 linked worktree\(s\) use this repository/);
+  git('-C', teammate, 'worktree', 'remove', join(root, 'teammate-wt'));
+  git('-C', teammate, 'branch', '-q', '-D', 'wt');
+  assert.throws(
+    () =>
+      assertTakeoverSafe(realpathSync(teammate), 'm-app-1', {
+        slots: [{ id: 'm-other-1', repo: teammate }],
+      }),
+    /slot m-other-1 already uses it/,
+  );
+  // Refusals happen before the pack claims anything.
+  assert.deepEqual((JSON.parse(readFileSync(ws.statePath, 'utf-8')) as WorkspaceState).packs, {});
+  const result = projectAdd(
+    pack,
+    ws,
+    { step: () => {}, info: () => {} },
+    { noSetup: true, adopt: [teammate] },
+  );
+  assert.deepEqual(result.failures, []);
+  const state = JSON.parse(readFileSync(ws.statePath, 'utf-8')) as WorkspaceState;
+  const pool = JSON.parse(
+    readFileSync(join(ws.farmslotDir, state.pool_file), 'utf-8'),
+  ) as PoolConfig;
+  const repos = Object.fromEntries(
+    pool.slots.map((slot) => [slot.id.split('-').slice(-2).join('-'), slot.repo]),
+  );
+  assert.equal(repos['app-1'], realpathSync(teammate));
+  assert.equal(repos['app-2'], join(ws.reposDir, 'app-2'));
+  assert.equal(
+    existsSync(join(ws.reposDir, 'app-2', '.git', 'objects', 'info', 'alternates')),
+    false,
+  );
+  const env = join(ws.projectsDir, 'app-farm', 'fixtures', '.env');
+  assert.equal(readFileSync(env, 'utf-8'), 'TOKEN=changeme\n');
+  assert.equal(statSync(env).mode & 0o777, 0o600);
+
+  // The pack does not gitignore the filled file; requires.files still keeps it on a re-add,
+  // and an edited required file the pack also ships keeps the operator's copy.
+  const settings = join(ws.projectsDir, 'app-farm', 'fixtures', 'settings.json');
+  assert.equal(readFileSync(settings, 'utf-8'), '{"pack":true}\n');
+  writeFileSync(env, 'TOKEN=real\n');
+  writeFileSync(settings, '{"operator":true}\n');
+  projectAdd(pack, ws, { step: () => {}, info: () => {} }, { noSetup: true, adopt: [teammate] });
+  assert.equal(readFileSync(env, 'utf-8'), 'TOKEN=real\n');
+  assert.equal(readFileSync(settings, 'utf-8'), '{"operator":true}\n');
 });

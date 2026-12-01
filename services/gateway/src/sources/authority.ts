@@ -169,6 +169,58 @@ export class SourceAuthority {
     );
   }
 
+  /**
+   * Synchronous key for the pack source selection `lock({ project })` currently addresses, without
+   * mutating authority state or starting materialization. Changes immediately on declaration, pin,
+   * resolution or staleness transitions so cached observations cannot outlive a transition.
+   */
+  projectSelectionKey(project: string): string {
+    const pack = this.configuration.packs[project];
+    if (!pack) {
+      return JSON.stringify({
+        missing: project,
+        revision: this.configuration.revision,
+        pinRevision: this.state.pinRevision,
+      });
+    }
+    const pins = this.pins();
+    const context: SourceLock['context'] = { project };
+    const entries: unknown[] = [];
+    const seen = new Set<string>();
+    const visit = (binding: SourceEntryRef): void => {
+      if (seen.has(binding.sourceId)) return;
+      seen.add(binding.sourceId);
+      const declaration = this.configuration.sources.find((s) => s.id === binding.sourceId);
+      if (!declaration) {
+        entries.push([binding.sourceId, 'undeclared']);
+        return;
+      }
+      const effective = selectEffectiveSource(declaration, pins, context);
+      const ref = effective.effectiveRef;
+      const record = this.state.records[this.key(declaration.id, ref)];
+      const unavailable =
+        !record?.tree ||
+        record.resolution.status !== 'resolved' ||
+        this.now() - Date.parse(record.resolution.resolvedAt ?? '') >
+          this.configuration.pollIntervalMs * 2;
+      entries.push([
+        declaration.id,
+        effective.effectiveRef,
+        effective.scope,
+        effective.pin?.revision ?? null,
+        unavailable ? 'unavailable' : 'resolved',
+        unavailable ? null : record.tree!.commit,
+        unavailable ? null : record.tree!.treeDigest,
+        unavailable ? null : record.resolution.generation,
+      ]);
+      if (!unavailable && record) {
+        for (const dependency of record.dependencies) visit(dependency);
+      }
+    };
+    visit(pack);
+    return JSON.stringify([this.configuration.revision, this.state.pinRevision, pack, entries]);
+  }
+
   async mutatePin(
     params: SourcesPinParams | SourcesUnpinParams,
     actor: string,

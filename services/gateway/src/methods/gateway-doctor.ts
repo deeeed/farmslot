@@ -1,5 +1,8 @@
 import { execFile as execFileCb } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 
 import {
@@ -11,14 +14,25 @@ import {
   type GatewayDoctorSectionId,
 } from '@farmslot/protocol';
 import { captureHelperPath } from '@farmslot/protocol/node/capture-helper-path';
+import {
+  declaredProjectNames,
+  evaluateProjectDirsReadiness,
+  nodeRequiresProbe,
+  projectsDirectory,
+  type ReadinessProject,
+  type ReadinessReport,
+  type RequiresProbe,
+} from '@farmslot/slot-config';
 
 import { listOrphanedBacklogQueueItems } from '../backlog/store.js';
 import { isLocal } from '../core/exec.js';
 import { getGatewayListenSnapshot, remotePairingBlockedHint } from '../core/listen-address.js';
 import { gatewayStorageVolumeErrors, storageVolumeError } from '../core/storage-volume.js';
+import { shellQuote } from '../core/tmux.js';
 import { getAllNodes } from '../fleet/machine-registry.js';
-import { loadPoolConfigs, loadProjectConfigs } from '../fleet/state.js';
+import { loadPoolConfigs, loadProjectConfigs, observedProjectPackRoot } from '../fleet/state.js';
 import { backgroundHost, type BackgroundHostStatus } from '../host-services/background/client.js';
+import { readLocalCommand } from '../host-services/read-command.js';
 import type { RunBundleSpoolStatus } from '../run-completion/retained-artifacts.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
 import { activeAdminCredentialCount } from '../security/credential-store.js';
@@ -39,6 +53,11 @@ const DOCTOR_SECTION_DEFINITIONS: GatewayDoctorSectionDefinition[] = [
     id: 'workspace',
     label: 'Workspace',
     description: 'Imported projects and configured farm slots.',
+  },
+  {
+    id: 'readiness',
+    label: 'Pack readiness',
+    description: 'Declared project requires (tools, env, files) with exact fix commands.',
   },
   {
     id: 'capture',
@@ -73,6 +92,7 @@ type GatewayDoctorRunner = () => Promise<GatewayDoctorSection>;
 const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
   gateway: gatewaySection,
   workspace: workspaceSection,
+  readiness: () => readinessSection(),
   capture: captureHelperSection,
   browser: browserSection,
   simulator: simulatorSection,
@@ -216,6 +236,108 @@ async function gatewaySection(): Promise<GatewayDoctorSection> {
 }
 
 /** Whether background probes (local fleet checks, the decision walk) can run, and why not. */
+const TOOL_MISSING = '__farmslot_requires_tool_missing__';
+
+/**
+ * Tool version probes go through the read-command host service (the background host when it
+ * is active, else a local exec). Only the gateway's own environment is readable here, so
+ * node-scoped variables report unknown.
+ */
+function gatewayRequiresProbe(): RequiresProbe {
+  return {
+    ...nodeRequiresProbe(process.env, { gateway: process.env }, 'gateway process'),
+    toolVersion: async (command, args) => {
+      const result = await readLocalCommand(
+        `command -v ${shellQuote(command)} >/dev/null 2>&1 || { echo ${TOOL_MISSING}; exit 0; }; ${[command, ...args].map(shellQuote).join(' ')}`,
+        { cwd: os.homedir(), timeout: CHECK_TIMEOUT_MS },
+      );
+      const output = `${result.stdout}\n${result.stderr}`;
+      if (result.exitCode === 0 && result.stdout.trim() === TOOL_MISSING) {
+        return { status: 'missing', output: '' };
+      }
+      return result.exitCode === 0
+        ? { status: 'ok', output }
+        : {
+            status: 'failed',
+            output,
+            failure: result.spawnErrorCode ?? `exit ${result.exitCode}`,
+          };
+    },
+  };
+}
+
+/**
+ * The projects the gateway loads: declared source names or the projects dir. A source-bound pack
+ * is read at the root the gateway's own config load last resolved, so a readiness read starts no
+ * lock, materialization or tree verification of its own.
+ */
+async function gatewayReadinessProjects(projectsDir: string): Promise<ReadinessProject[]> {
+  const declared = declaredProjectNames();
+  const names = declared ?? (await readdir(projectsDir).catch(missingDirAsEmpty));
+  const selection: ReadinessProject[] = [];
+  for (const name of [...names].sort()) {
+    if (!declared) {
+      // A legacy entry without project.json is not a project (a README, a bare dir).
+      const dir = path.join(projectsDir, name);
+      if (existsSync(path.join(dir, 'project.json'))) selection.push({ name, dir });
+      continue;
+    }
+    // A declared pack is always reported: red when its current source has no loaded config.
+    const dir = observedProjectPackRoot(name);
+    const error =
+      dir === undefined
+        ? `the gateway has no loaded config for ${name}'s current source; retry once it loads, or check the gateway log`
+        : existsSync(path.join(dir, 'project.json'))
+          ? undefined
+          : `${name}'s loaded source no longer has project.json at ${dir}`;
+    selection.push({ name, dir: dir ?? path.join(projectsDir, name), ...(error ? { error } : {}) });
+  }
+  return selection;
+}
+
+/** No projects dir yet means no projects; any other read failure propagates. */
+function missingDirAsEmpty(error: NodeJS.ErrnoException): string[] {
+  if (error.code === 'ENOENT') return [];
+  throw error;
+}
+
+/** Same evaluator as `farmslot doctor --json` and `farmslot init`. */
+export async function readinessSection(
+  evaluate: () => Promise<ReadinessReport> = async () => {
+    const projectsDir = projectsDirectory();
+    return evaluateProjectDirsReadiness(
+      projectsDir,
+      await gatewayReadinessProjects(projectsDir),
+      gatewayRequiresProbe(),
+    );
+  },
+): Promise<GatewayDoctorSection> {
+  const report = await evaluate();
+  const checks: GatewayDoctorCheck[] =
+    report.projects.length === 0
+      ? [
+          {
+            id: 'readiness:none',
+            label: 'Pack requires',
+            ok: true,
+            detail: `No project in ${report.projectsDir} declares requires.`,
+          },
+        ]
+      : report.projects.flatMap((project) =>
+          project.checks.map((check) => ({
+            id: `readiness:${check.id}`,
+            label: `${project.project}: ${check.kind} ${check.name}`,
+            ok: check.status !== 'red',
+            ...(check.status === 'yellow' ? { warn: true } : {}),
+            detail: `[${check.status}] ${check.detail}`,
+            ...(check.status !== 'green' && (check.fix || check.hint)
+              ? { hint: [check.fix, check.hint].filter(Boolean).join('  ') }
+              : {}),
+          })),
+        );
+  return { id: 'readiness', label: 'Pack readiness', checks };
+}
+
 export function backgroundHostCheck(status: BackgroundHostStatus): GatewayDoctorCheck {
   const base = { id: 'background-host', label: 'Background process' };
   const failures = Object.entries(status.failures)

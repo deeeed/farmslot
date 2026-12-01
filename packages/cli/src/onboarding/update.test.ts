@@ -13,10 +13,12 @@ import { fixtureCheckout } from '../prod-runtime.test-support.js';
 import { hashPackDir } from './pack.js';
 import {
   CLI_DEPENDENCY_BUILD_ARGS,
+  farmslotUpdate,
   PROD_RUNTIME_PACKAGES,
   refreshProdRuntime,
   UI_BUILD_ARGS,
 } from './update.js';
+import { type Workspace, workspaceAt } from './workspace.js';
 
 const CLI_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(CLI_SRC, '../../..');
@@ -152,6 +154,69 @@ test('update refuses an installed nonportable pack whose hash is unchanged', (t)
 });
 
 const quietProgress = { step: () => {}, info: () => {} };
+
+test("update leaves a FARMSLOT_HOME workspace's own checkout, commits and edits in place", async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'home-update-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const checkout = path.join(root, 'checkout');
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-C', checkout, '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', ...args],
+      {
+        encoding: 'utf8',
+      },
+    ).trim();
+  execFileSync('git', ['init', '--quiet', '--initial-branch=main', checkout]);
+  git('commit', '--quiet', '--allow-empty', '-m', 'local only');
+  // Stubs for the runtime rebuild, the only step that still runs in the checkout.
+  mkdirSync(path.join(checkout, 'scripts'));
+  writeFileSync(path.join(checkout, 'scripts/build-dist-atomic.mjs'), '');
+  const head = git('rev-parse', 'HEAD');
+  const bin = path.join(root, 'bin');
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, 'yarn'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const savedPath = process.env.PATH;
+  process.env.PATH = bin + path.delimiter + savedPath;
+  t.after(() => {
+    process.env.PATH = savedPath;
+  });
+  const home = path.join(root, 'home');
+  mkdirSync(path.join(home, 'pool'), { recursive: true });
+  const poolFile = path.join(home, 'pool', 'm.json');
+  writeFileSync(
+    poolFile,
+    JSON.stringify({ machine: 'm', host: 'localhost', ssh_user: 't', slots: [] }),
+  );
+  const ws: Workspace = { ...workspaceAt(home, checkout), homeBacked: true };
+  writeFileSync(
+    ws.statePath,
+    JSON.stringify({
+      schema_version: 1,
+      source: { mode: 'local', path: checkout },
+      machine: 'm',
+      pool_file: poolFile,
+      packs: {},
+      pool_migrations: { applied: [] },
+    }),
+  );
+  const savedPool = process.env.FARMSLOT_POOL_DIR;
+  delete process.env.FARMSLOT_POOL_DIR;
+  t.after(() => {
+    if (savedPool !== undefined) process.env.FARMSLOT_POOL_DIR = savedPool;
+  });
+  const infos: string[] = [];
+  // No origin remote: any fetch or reset of the checkout would fail the update.
+  const result = await farmslotUpdate(
+    ws,
+    { step: () => {}, info: (line) => infos.push(line) },
+    fakeLaunchd(t, 'linux').host,
+  );
+  assert.equal(result.branch, 'main');
+  assert.equal(git('rev-parse', 'HEAD'), head);
+  assert.match(git('status', '--porcelain'), /scripts\//);
+  assert.ok(infos.some((line) => line.includes('not updated: it is your own checkout')));
+});
 
 type Ran = Array<{ cmd: string; args: string[]; env?: Record<string, string> }>;
 

@@ -8,7 +8,12 @@ import { GatewayService } from '../gateway-service.js';
 import { fakeLaunchd } from '../gateway-service.test-support.js';
 import { fixtureCheckout } from '../prod-runtime.test-support.js';
 
-import { captureHelperResultCheck, poolSection, prodRuntimeSection } from './doctor.js';
+import {
+  captureHelperResultCheck,
+  poolSection,
+  prodRuntimeSection,
+  readinessSection,
+} from './doctor.js';
 import { readPool } from './pool-config.js';
 import { workspaceAt, type WorkspaceState } from './workspace.js';
 
@@ -204,4 +209,63 @@ test('doctor reports the gateway service health', async (t) => {
   assert.equal(degraded.ok, true);
   assert.equal(degraded.warn, true);
   assert.match(String(degraded.detail), /launchd probe unavailable/);
+});
+
+test('readinessSection fails red requires, warns yellow ones and prints the exact fix', () => {
+  const section = readinessSection({
+    status: 'red',
+    projectsDir: '/farm/projects',
+    summary: { green: 1, yellow: 1, red: 1 },
+    projects: [
+      {
+        project: 'app-farm',
+        status: 'red',
+        checks: [
+          {
+            id: 'a',
+            kind: 'tool',
+            name: 'git',
+            status: 'green',
+            detail: 'git 2.44.0',
+            fix: 'unused',
+          },
+          {
+            id: 'b',
+            kind: 'env',
+            name: 'SKILLS',
+            status: 'yellow',
+            detail: 'unset; detected /s',
+            fix: 'export SKILLS=/s',
+          },
+          {
+            id: 'c',
+            kind: 'file',
+            name: 'fixtures/.env',
+            status: 'red',
+            detail: 'missing',
+            hint: 'ask the team for the token',
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(section.title, 'Readiness');
+  assert.deepEqual(
+    section.checks.map((check) => [check.name, check.ok, check.warn, check.hint]),
+    [
+      ['app-farm: tool git', true, false, undefined],
+      ['app-farm: env SKILLS', true, true, 'export SKILLS=/s'],
+      ['app-farm: file fixtures/.env', false, false, 'ask the team for the token'],
+    ],
+  );
+  const none = readinessSection({
+    status: 'green',
+    projectsDir: '/farm/projects',
+    summary: { green: 0, yellow: 0, red: 0 },
+    projects: [],
+  });
+  assert.deepEqual(
+    none.checks.map((check) => check.ok),
+    [true],
+  );
 });

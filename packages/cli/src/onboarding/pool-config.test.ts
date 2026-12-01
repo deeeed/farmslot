@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -16,6 +26,7 @@ import {
   PORT_BLOCK_START,
   registerSlot,
   validatePoolConfig,
+  writeJsonAtomic,
 } from './pool-config.js';
 
 function pool(slots: PoolConfig['slots'] = []): PoolConfig {
@@ -180,4 +191,32 @@ test('poolFileName avoids colliding with an existing host pool file', () => {
   writeFileSync(join(dir, 'myhost.json'), '{}');
   assert.equal(poolFileName('myhost', dir), 'myhost-onboard.json');
   assert.equal(poolFileName('myhost', null), 'myhost.json');
+});
+
+test('writeJsonAtomic replaces the document whole and leaves no temporary file', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fs-atomic-json-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'state.json');
+  writeFileSync(file, '{"old":true}\n');
+  writeJsonAtomic(file, { new: true });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf-8')), { new: true });
+  assert.deepEqual(readdirSync(dir), ['state.json']);
+
+  // A restrictive mode survives the replace, and a new file starts private.
+  chmodSync(file, 0o600);
+  writeJsonAtomic(file, { again: true });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  chmodSync(file, 0o640);
+  writeJsonAtomic(file, { again: true });
+  assert.equal(statSync(file).mode & 0o777, 0o640);
+  writeJsonAtomic(join(dir, 'new.json'), {});
+  assert.equal(statSync(join(dir, 'new.json')).mode & 0o777, 0o600);
+
+  // A linked file is written at its target and the link stays.
+  const link = join(dir, 'link.json');
+  symlinkSync(file, link);
+  writeJsonAtomic(link, { linked: true });
+  assert.equal(readlinkSync(link), file);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf-8')), { linked: true });
+  assert.equal(statSync(file).mode & 0o777, 0o640);
 });

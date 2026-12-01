@@ -15,6 +15,7 @@ import {
   validatePackPortability,
 } from '@farmslot/protocol/node/pack-portability';
 import { literalReplacement } from '@farmslot/protocol/scripts/literal-replacement.mjs';
+import { parseProjectRequires } from '@farmslot/slot-config';
 
 export interface PackProject {
   /** Project dir inside the pack, e.g. "projects/example-app-farm". Basename = project name. */
@@ -147,11 +148,12 @@ export function validatePackDir(
       continue;
     }
     const name = projectName(proj);
-    let declared: { name?: string; recipe?: unknown };
+    let declared: { name?: string; recipe?: unknown; requires?: unknown };
     try {
       declared = JSON.parse(readFileSync(join(projDir, 'project.json'), 'utf-8')) as {
         name?: string;
         recipe?: unknown;
+        requires?: unknown;
       };
     } catch (err) {
       errors.push(
@@ -172,6 +174,9 @@ export function validatePackDir(
           `${proj.dir}/project.json: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    }
+    for (const error of parseProjectRequires(declared.requires).errors) {
+      errors.push(`${proj.dir}/project.json: ${error}`);
     }
     const setupScript = join(projDir, 'setup', `${proj.platform}.sh`);
     if (!existsSync(setupScript)) {

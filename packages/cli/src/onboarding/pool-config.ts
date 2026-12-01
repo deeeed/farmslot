@@ -2,7 +2,18 @@
 // slot registration for onboarding. Full JSON-schema validation stays in
 // scripts/validate-config.sh (dev tooling, needs python3-jsonschema); doctor and
 // project add use this dependency-free structural check instead.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  chmodSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 export const POOL_SCHEMA_VERSION = 2;
 
@@ -264,7 +275,27 @@ export function readPool(path: string): PoolConfig {
 }
 
 export function writePool(path: string, pool: PoolConfig): void {
-  writeFileSync(path, JSON.stringify(pool, null, 2) + '\n');
+  writeJsonAtomic(path, pool);
+}
+
+/**
+ * Write a complete JSON document beside `file`, then rename it over: a gateway hot-reloading the
+ * file, or a crash mid-write, sees the old document or the new one, never a partial one.
+ * A linked `file` is written at its target, so the link stays. The document is staged at 0600
+ * (pool files can carry machine env values) and published with the replaced file's mode; a new
+ * file stays 0600.
+ */
+export function writeJsonAtomic(file: string, value: unknown): void {
+  const target = existsSync(file) ? realpathSync(file) : file;
+  const mode = statSync(target, { throwIfNoEntry: false })?.mode;
+  const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    if (mode !== undefined) chmodSync(temporary, mode & 0o7777);
+    renameSync(temporary, target);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 /**

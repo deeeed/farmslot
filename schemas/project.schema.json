@@ -1034,6 +1034,91 @@
         }
       }
     },
+    "requires": {
+      "type": "object",
+      "description": "Declarative onboarding requirements. farmslot init, farmslot doctor --json and gateway.doctor's readiness section evaluate them with one shared validator (@farmslot/slot-config pack-requires) into green/yellow/red checks with exact fix commands. Optional; projects without it have no readiness checks.",
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "type": "array",
+          "description": "CLI tools that must be on PATH.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["command"],
+            "properties": {
+              "command": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "Executable name looked up on PATH, e.g. mm-harness."
+              },
+              "minVersion": {
+                "type": "string",
+                "pattern": "^\\d+(\\.\\d+)*$",
+                "description": "Lowest accepted dotted numeric version, read from the first version number the version command prints."
+              },
+              "versionArgs": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "\\S" },
+                "description": "Arguments that print the version. Default: [\"--version\"]."
+              },
+              "install": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "Exact command that installs or upgrades the tool; reported as the fix."
+              },
+              "hint": { "type": "string", "pattern": "\\S" }
+            }
+          }
+        },
+        "env": {
+          "type": "array",
+          "description": "Environment variables the gateway and/or node process needs.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+              "scope": {
+                "type": "string",
+                "enum": ["gateway", "node", "both"],
+                "description": "Process that reads the variable. Default: both."
+              },
+              "required": {
+                "type": "boolean",
+                "description": "Unset and undetected is red when true (default), yellow when false."
+              },
+              "detect": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "\\S" },
+                "description": "Candidate paths (~ expands to the user home) offered as `export NAME=<path>` when the variable is unset. A set value must exist when candidates are declared."
+              },
+              "hint": { "type": "string", "pattern": "\\S" }
+            }
+          }
+        },
+        "files": {
+          "type": "array",
+          "description": "Files relative to the installed project dir (or ~/...) that must exist. farmslot project add and farmslot init copy a missing file from its sample and never overwrite an existing file.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path"],
+            "properties": {
+              "path": { "type": "string", "pattern": "\\S" },
+              "sample": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "Template copied to path when path is missing, e.g. fixtures/.env.sample."
+              },
+              "secret": { "type": "boolean", "description": "Scaffolded copies get mode 0600." },
+              "hint": { "type": "string", "pattern": "\\S" }
+            }
+          }
+        }
+      }
+    },
     "required_skills": {
       "type": "object",
       "description": "ADR-049 Amendment 3: rules selecting the one required skill set. Task init freezes the matching set into inputs/handoff.json requiredSkills and refuses when a listed file is not installed; the dev worker and its review read the same set.",

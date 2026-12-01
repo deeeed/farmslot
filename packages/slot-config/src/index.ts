@@ -9,6 +9,7 @@ export {
   resolveMachinePoolEntry,
 } from './machine-pool.js';
 export * from './owned-paths.js';
+export * from './pack-requires.js';
 export {
   farmslotRoot,
   readWorkspaceState,

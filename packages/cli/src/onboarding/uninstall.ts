@@ -183,6 +183,13 @@ export function buildUninstallPlan(
   opts: UninstallOptions,
 ): UninstallPlan {
   assertSafeRoot(ws.root);
+  // A FARMSLOT_HOME workspace runs from the operator's own checkout: install-dir removal
+  // would delete that checkout, so this uninstall does not apply to it.
+  if (ws.homeBacked) {
+    throw new Error(
+      `refusing to uninstall: ${ws.root} is a FARMSLOT_HOME workspace using the checkout ${ws.farmslotDir}; remove its state.json, pool and repos by hand`,
+    );
+  }
   const homeDir = state?.home_dir ?? farmslotHome();
   assertSafeRoot(homeDir);
   // Home and the workspace must be disjoint trees. If either contains the other, removing
@@ -219,7 +226,7 @@ export function buildUninstallPlan(
     historyBackupPath: opts.historyBackupPath,
     homeBackupPath: opts.homeBackupPath,
     symlink: resolveOwnedSymlink(state?.bin_dir, ws.root),
-    poolFile: state?.pool_file ? join(ws.farmslotDir, state.pool_file) : null,
+    poolFile: state?.pool_file ? resolve(ws.farmslotDir, state.pool_file) : null,
     dryRun: opts.dryRun,
     purge: Boolean(opts.purge),
   };

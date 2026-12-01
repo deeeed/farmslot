@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 
 import {
+  initWorkspaceState,
+  onboardingWorkspace,
+  resolveWorkspace,
+  withWorkspaceLock,
+  type Workspace,
   workspaceAt,
+  WorkspaceLockedError,
   workspacePoolDir,
   workspacePoolFile,
   type WorkspaceState,
@@ -32,4 +40,204 @@ test('configured pool validation and registration share a directory and file', (
     if (original === undefined) delete process.env.FARMSLOT_POOL_DIR;
     else process.env.FARMSLOT_POOL_DIR = original;
   }
+});
+
+test('an initialized FARMSLOT_HOME is a workspace without install.sh', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-home-ws-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = {
+    FARMSLOT_HOME: join(root, 'home'),
+    FARMSLOT_POOL_DIR: join(root, 'pool'),
+    FARMSLOT_PROJECTS_DIR: join(root, 'projects'),
+  } as NodeJS.ProcessEnv;
+  assert.equal(onboardingWorkspace(env), null);
+  mkdirSync(join(root, 'home'));
+  const home = onboardingWorkspace(env);
+  assert.ok(home?.homeBacked);
+  assert.equal(home.projectsDir, join(root, 'projects'));
+  assert.equal(resolveWorkspace(env), null);
+
+  const { state, poolCreated } = initWorkspaceState(
+    home,
+    { source: { mode: 'local', path: '.' } },
+    env,
+  );
+  assert.equal(poolCreated, true);
+  assert.equal(dirname(state.pool_file), join(root, 'pool'));
+  assert.equal(JSON.parse(readFileSync(state.pool_file, 'utf-8')).machine, state.machine);
+  assert.equal(workspacePoolFile(home, state), state.pool_file);
+  assert.equal(resolveWorkspace(env)?.statePath, join(root, 'home', 'state.json'));
+});
+
+test('a FARMSLOT_HOME workspace keeps the host pool file its gateway already reads', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-home-pool-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = {
+    FARMSLOT_HOME: join(root, 'home'),
+    FARMSLOT_POOL_DIR: join(root, 'pool'),
+    FARMSLOT_PROJECTS_DIR: join(root, 'projects'),
+  } as NodeJS.ProcessEnv;
+  mkdirSync(join(root, 'home'));
+  mkdirSync(join(root, 'pool'));
+  const host = hostname().split('.')[0].toLowerCase();
+  const live = JSON.stringify({ machine: host, host: 'localhost', ssh_user: 'me', slots: [] });
+  writeFileSync(join(root, 'pool', `${host}.json`), live);
+  const home = onboardingWorkspace(env);
+  assert.ok(home);
+  const { state, poolCreated } = initWorkspaceState(
+    home,
+    { source: { mode: 'local', path: '.' } },
+    env,
+  );
+  assert.equal(poolCreated, false);
+  assert.equal(state.pool_file, join(root, 'pool', `${host}.json`));
+  assert.equal(state.machine, host);
+  assert.equal(readFileSync(state.pool_file, 'utf-8'), live);
+});
+
+test('the onboarding lock refuses a live holder, reclaims a dead one and is released', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-ws-lock-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const lockWs = workspaceAt(root);
+  const lock = join(root, '.onboarding.lock');
+  writeFileSync(lock, `${process.pid}\n`);
+  assert.throws(() => withWorkspaceLock(lockWs, () => 'ran'), WorkspaceLockedError);
+  assert.equal(readFileSync(lock, 'utf-8'), `${process.pid}\n`);
+
+  // A pid far above any live process: the holder is gone.
+  writeFileSync(lock, '99999999\n');
+  assert.match(
+    withWorkspaceLock(lockWs, () => readFileSync(lock, 'utf-8')),
+    new RegExp(`^${process.pid} [0-9a-f-]{36}\\n$`),
+  );
+  assert.throws(() => readFileSync(lock), /ENOENT/);
+  assert.throws(() =>
+    withWorkspaceLock(lockWs, () => {
+      throw new Error('boom');
+    }),
+  );
+  assert.throws(() => readFileSync(lock), /ENOENT/);
+
+  // While another live reaper holds the guard, a dead lock is left alone: only one reaper decides.
+  writeFileSync(lock, '99999999\n');
+  writeFileSync(`${lock}.reap`, `${process.pid} live-reaper\n`);
+  assert.throws(
+    () => withWorkspaceLock(lockWs, () => 'ran', { guardWaitMs: 50 }),
+    /reclaiming the lock/,
+  );
+  assert.equal(readFileSync(lock, 'utf-8'), '99999999\n');
+  rmSync(`${lock}.reap`);
+  rmSync(lock);
+
+  // If a holder died mid-release leaving both a dead lock and a dead reap guard, recovery succeeds
+  // automatically without waiting for manual cleanup.
+  writeFileSync(lock, '99999999 dead-lock-token\n');
+  writeFileSync(`${lock}.reap`, '99999999 dead-reap-token\n');
+  assert.match(
+    withWorkspaceLock(lockWs, () => readFileSync(lock, 'utf-8'), { guardWaitMs: 50 }),
+    new RegExp(`^${process.pid} [0-9a-f-]{36}\\n$`),
+  );
+  assert.throws(() => readFileSync(lock), /ENOENT/);
+  assert.throws(() => readFileSync(`${lock}.reap`), /ENOENT/);
+
+  // Release removes only the file this run created, never one that replaced it.
+  withWorkspaceLock(lockWs, () => writeFileSync(lock, 'someone else\n'));
+  assert.equal(readFileSync(lock, 'utf-8'), 'someone else\n');
+  rmSync(lock);
+
+  // Workspaces in separate homes that write one pool dir exclude each other there.
+  const other = workspaceAt(join(root, 'other-home'), lockWs.farmslotDir);
+  withWorkspaceLock(lockWs, () =>
+    assert.throws(() => withWorkspaceLock(other, () => 'ran'), WorkspaceLockedError),
+  );
+  assert.throws(() => readFileSync(join(other.root, '.onboarding.lock')), /ENOENT/);
+  assert.throws(() => readFileSync(join(lockWs.farmslotDir, 'pool', '.onboarding.lock')), /ENOENT/);
+
+  // Release takes the reaper's guard too: while a live reaper holds it, the owner's file stays put.
+  assert.throws(
+    () =>
+      withWorkspaceLock(lockWs, () => writeFileSync(`${lock}.reap`, `${process.pid} live\n`), {
+        guardWaitMs: 50,
+      }),
+    /reclaiming the lock/,
+  );
+  assert.match(readFileSync(lock, 'utf-8'), new RegExp(`^${process.pid} `));
+  rmSync(`${lock}.reap`);
+  rmSync(lock);
+
+  // If releasing the pool lock fails, the root lock is still released in finally.
+  const poolLock = join(lockWs.farmslotDir, 'pool', '.onboarding.lock');
+  assert.throws(
+    () =>
+      withWorkspaceLock(lockWs, () => writeFileSync(`${poolLock}.reap`, `${process.pid} live\n`), {
+        guardWaitMs: 50,
+      }),
+    /reclaiming the lock/,
+  );
+  assert.throws(() => readFileSync(lock), /ENOENT/);
+  assert.match(readFileSync(poolLock, 'utf-8'), new RegExp(`^${process.pid} `));
+  rmSync(`${poolLock}.reap`);
+  rmSync(poolLock);
+});
+
+test('a linked pool file is locked where it is written, including before state.json exists', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fs-ws-lock-link-'));
+  const saved = process.env.FARMSLOT_POOL_DIR;
+  delete process.env.FARMSLOT_POOL_DIR;
+  t.after(() => {
+    if (saved !== undefined) process.env.FARMSLOT_POOL_DIR = saved;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const shared = join(root, 'shared-pool');
+  mkdirSync(shared);
+  writeFileSync(join(shared, 'm.json'), '{}');
+  const linkedDir = join(root, 'linked-pool');
+  mkdirSync(linkedDir);
+  symlinkSync(join(shared, 'm.json'), join(linkedDir, 'm.json'));
+  const home = (name: string, poolFile: string): Workspace => {
+    const ws = { ...workspaceAt(join(root, name), join(root, name, 'checkout')), homeBacked: true };
+    mkdirSync(ws.root, { recursive: true });
+    writeFileSync(
+      ws.statePath,
+      JSON.stringify({
+        schema_version: 1,
+        source: { mode: 'local', path: root },
+        machine: 'm',
+        pool_file: poolFile,
+        packs: {},
+        pool_migrations: { applied: [] },
+      }),
+    );
+    return ws;
+  };
+  const viaLink = home('home-a', join(linkedDir, 'm.json'));
+  const direct = home('home-b', join(shared, 'm.json'));
+  withWorkspaceLock(viaLink, () =>
+    assert.throws(() => withWorkspaceLock(direct, () => 'ran'), WorkspaceLockedError),
+  );
+
+  // First project add in an initialized FARMSLOT_HOME before state.json exists:
+  // bootstrap pool selection picks <poolDir>/<host>.json and must lock its symlink target dir.
+  const host = hostname().split('.')[0].toLowerCase();
+  writeFileSync(join(shared, `${host}.json`), '{}');
+  symlinkSync(join(shared, `${host}.json`), join(linkedDir, `${host}.json`));
+  const bootstrapEnv = {
+    FARMSLOT_HOME: join(root, 'home-bootstrap'),
+    FARMSLOT_POOL_DIR: linkedDir,
+    FARMSLOT_PROJECTS_DIR: join(root, 'projects-bootstrap'),
+  } as NodeJS.ProcessEnv;
+  mkdirSync(bootstrapEnv.FARMSLOT_HOME!);
+  const bootstrapHome = onboardingWorkspace(bootstrapEnv);
+  assert.ok(bootstrapHome?.homeBacked);
+  withWorkspaceLock(
+    bootstrapHome,
+    () => assert.throws(() => withWorkspaceLock(direct, () => 'ran'), WorkspaceLockedError),
+    { env: bootstrapEnv },
+  );
+  withWorkspaceLock(direct, () =>
+    assert.throws(
+      () => withWorkspaceLock(bootstrapHome, () => 'ran', { env: bootstrapEnv }),
+      WorkspaceLockedError,
+    ),
+  );
 });

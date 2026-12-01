@@ -564,6 +564,8 @@ const SHARED_STATE_READ_ONLY = {
   'src/fleet/status-bindings.test.ts': 'uses a private mkdtemp farm root and status path',
   'src/core/state-read-cache.test.ts': 'sets a private mkdtemp status path before state imports',
   'src/fleet/status-commit-race.test.ts': 'uses a private mkdtemp farm root and status path',
+  'src/methods/gateway-doctor.test.ts':
+    'reads project configs only from private mkdtemp directories; never writes shared status or pool',
   'src/methods/native-catalog-targets.test.ts':
     'mocks core config and fleet state; poolDir is an inert fixture value',
   'src/methods/run/extend-review-budget.test.ts':
