@@ -485,7 +485,18 @@ function computeCapacity(machine: string): {
   return {
     maxSlots: machineSlots.length,
     activeSlots,
-    cpuCores: machine === os.hostname() ? os.cpus().length : 0,
+    cpuCores:
+      machine
+        .trim()
+        .toLowerCase()
+        .replace(/\.local$/, '') ===
+      os
+        .hostname()
+        .trim()
+        .toLowerCase()
+        .replace(/\.local$/, '')
+        ? os.cpus().length
+        : 0,
   };
 }
 
