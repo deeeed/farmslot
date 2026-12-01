@@ -22,6 +22,7 @@ import {
   type NativeSessionTargetParams,
   type NativeSessionTool,
   type NativeSessionTurnDiffResult,
+  type NativeTurnUsage,
   type NativeWorkerHistoryScope,
   viewListField,
   viewToggleMapField,
@@ -117,6 +118,20 @@ import {
   observeNativeResource,
 } from './native-session-observation.js';
 import { renderNativeSessionRequest } from './native-session-request.js';
+import {
+  buildNativeDisplayRows,
+  isThinkingEntryOpen,
+  isThinkingRowStreaming,
+  isToolEntryInProgress,
+  isToolRowLive,
+  nativeToolLiveTail,
+  renderThinkingDrawer,
+  renderToolInlineDiffs,
+  renderToolTail,
+  renderTurnTelemetryPill,
+  resolveTurnUsageByEntryKey,
+  summarizeToolDiffs,
+} from './native-session-streaming.js';
 import { nativeSessionStyles } from './native-session-styles.js';
 import {
   assertNativeWorkerViewPage,
@@ -368,6 +383,12 @@ export class NativeSessionView extends LitElement {
   private timelineEntries: ReturnType<typeof nativeTimeline> = [];
   /** Expanded message/command and tool keys, shared with the URL display-choice owner. */
   @state() private expandedMessages = new Set<string>();
+  /** Manual expand/collapse toggles for thinking entries, keyed by entry sequence. */
+  @state() private thinkingOpen = new Map<number, boolean>();
+  /** Large inline tool diffs explicitly expanded by the reader, keyed by entry sequence. */
+  @state() private expandedToolDiffs = new Set<number>();
+  /** Activity groups (consecutive reads/searches) explicitly expanded, keyed by first entry key. */
+  @state() private expandedActivityGroups = new Set<number>();
   /** The proposed plan last copied, by entry key, and whether the copy worked. */
   @state() private planCopy?: { key: number; copied: boolean };
   /** Turn file diffs fetched, by `sequence:path`; a diff never changes, so each is fetched once. */
@@ -388,7 +409,9 @@ export class NativeSessionView extends LitElement {
     if (this.timelineEvents !== this.transcript.events) {
       this.timelineEvents = this.transcript.events;
       // Unchanged entries stay the same objects, so their rows and messages are not rendered again.
-      this.timelineEntries = nativeTimeline(this.transcript.events, this.timelineEntries);
+      this.timelineEntries = nativeTimeline(this.transcript.events, this.timelineEntries, {
+        includeThinking: true,
+      });
     }
     return this.timelineEntries;
   }
@@ -493,6 +516,7 @@ export class NativeSessionView extends LitElement {
   protected override updated(changed: PropertyValues): void {
     try {
       this.renderedRevision = this.revision;
+      this.scrollStreamingTails();
       if (changed.has('requests'))
         this.revealNewRequests(changed.get('requests') as NativeSessionEvent[] | undefined);
       if (
@@ -822,67 +846,131 @@ export class NativeSessionView extends LitElement {
       : nothing;
   }
 
+  private scrollStreamingTails() {
+    if (typeof this.renderRoot?.querySelectorAll !== 'function') return;
+    for (const box of this.renderRoot.querySelectorAll<HTMLElement>(
+      '.tool-live-tail, .thinking-card.streaming .thinking-body',
+    )) {
+      if (box.scrollHeight > box.clientHeight) box.scrollTop = box.scrollHeight;
+    }
+  }
+
   private renderEntry(
     entry: NativeTimelineEntry,
     session: NativeSessionInfo,
     hidden = false,
     planOpen = true,
+    options?: {
+      thinkingStreaming?: boolean;
+      toolLive?: boolean;
+      turnUsage?: NativeTurnUsage;
+    },
   ) {
     const proposal = entry.event.plan?.kind === 'proposal';
+    const unfinishedTool = entry.kind === 'tool' && isToolEntryInProgress(entry);
+    const toolLive =
+      unfinishedTool &&
+      (options?.toolLive !== undefined
+        ? options.toolLive
+        : !['closed', 'failed', 'idle'].includes(session.state));
+    const toolTail =
+      !hidden && unfinishedTool
+        ? nativeToolLiveTail(entry.event.tool, { live: toolLive })
+        : undefined;
+    const diffSummary =
+      !hidden && entry.kind === 'tool' ? summarizeToolDiffs(entry.event.tool?.diffs) : undefined;
+    const thinkingStreaming = options?.thinkingStreaming ?? false;
+    const turnUsage = options ? options.turnUsage : entry.usage;
     return html`<article
       class="${entry.kind}${proposal ? ' proposal' : ''}"
       data-sequence=${entry.key}
       ?hidden=${hidden}
     >
-      ${entry.kind === 'tool'
-        ? html`<details
-            .open=${this.expandedMessages.has(nativeToolDisclosureKey(entry.key))}
-            @toggle=${(event: Event) => {
-              const details = event.currentTarget as HTMLDetailsElement;
-              const key = nativeToolDisclosureKey(entry.key);
-              if (details.open === this.expandedMessages.has(key)) return;
-              const next = new Set(this.expandedMessages);
-              if (details.open) next.add(key);
-              else next.delete(key);
-              this.expandedMessages = next;
-            }}
-          >
-            <summary>
-              ${entry.text} ·
-              ${entry.event.type === 'tool.started'
-                ? 'Started'
-                : (entry.event.tool?.status ?? 'Finished')}
-            </summary>
-            ${this.expandedMessages.has(nativeToolDisclosureKey(entry.key))
-              ? this.renderToolBody(entry.event.tool)
-              : nothing}
-          </details>`
-        : entry.kind === 'plan'
-          ? this.renderPlan(entry, planOpen)
-          : entry.kind === 'changes'
-            ? this.renderTurnChanges(entry)
-            : html`<span class="meta"
-                  >${entry.kind === 'user'
-                    ? 'You'
-                    : entry.kind === 'assistant'
-                      ? session.runner
-                      : entry.event.at}</span
+      ${hidden
+        ? nothing
+        : entry.kind === 'thinking'
+          ? renderThinkingDrawer({
+              entry,
+              streaming: thinkingStreaming,
+              open: isThinkingEntryOpen(entry.key, thinkingStreaming, this.thinkingOpen),
+              onToggle: (key, nextOpen) => {
+                this.thinkingOpen = new Map(this.thinkingOpen).set(key, nextOpen);
+              },
+            })
+          : entry.kind === 'tool'
+            ? html`<details
+                  .open=${this.expandedMessages.has(nativeToolDisclosureKey(entry.key))}
+                  @toggle=${(event: Event) => {
+                    const details = event.currentTarget as HTMLDetailsElement;
+                    const key = nativeToolDisclosureKey(entry.key);
+                    if (details.open === this.expandedMessages.has(key)) return;
+                    const next = new Set(this.expandedMessages);
+                    if (details.open) next.add(key);
+                    else next.delete(key);
+                    this.expandedMessages = next;
+                  }}
                 >
-                <div class="text">
-                  ${entry.kind === 'assistant'
-                    ? this.renderMarkdown(entry, entry.text)
-                    : this.renderMessageBody(
-                        entry.text,
-                        nativeEntryPreview(entry),
-                        entry.event.commandId ?? String(entry.key),
-                      )}
-                </div>
-                ${entry.event.type === 'error' && entry.event.data
-                  ? html`<details>
-                      <summary>Error details</summary>
-                      <pre>${JSON.stringify(entry.event.data, null, 2)}</pre>
-                    </details>`
-                  : nothing}`}
+                  <summary>
+                    ${entry.text} ·
+                    ${entry.event.type === 'tool.started'
+                      ? toolLive
+                        ? 'Started'
+                        : 'Stopped'
+                      : (entry.event.tool?.status ?? 'Finished')}${diffSummary
+                      ? html`<span class="tool-diff-stats">${diffSummary.label}</span>`
+                      : nothing}
+                  </summary>
+                  ${this.expandedMessages.has(nativeToolDisclosureKey(entry.key))
+                    ? this.renderToolBody(entry.event.tool, {
+                        skipDiffs: Boolean(diffSummary),
+                        skipCommand: Boolean(toolTail),
+                      })
+                    : nothing}
+                </details>
+                ${toolTail ? renderToolTail(toolTail, toolLive) : nothing}
+                ${diffSummary
+                  ? renderToolInlineDiffs({
+                      entryKey: entry.key,
+                      tool: entry.event.tool,
+                      summary: diffSummary,
+                      testFilter: this.testFilter,
+                      diffExpanded: this.expandedToolDiffs.has(entry.key),
+                      onToggleDiff: (key) => {
+                        const next = new Set(this.expandedToolDiffs);
+                        if (!next.delete(key)) next.add(key);
+                        this.expandedToolDiffs = next;
+                      },
+                    })
+                  : nothing}`
+            : entry.kind === 'plan'
+              ? this.renderPlan(entry, planOpen)
+              : entry.kind === 'changes'
+                ? this.renderTurnChanges(entry)
+                : html`<span class="meta"
+                      >${entry.kind === 'user'
+                        ? 'You'
+                        : entry.kind === 'assistant'
+                          ? session.runner
+                          : entry.event.at}</span
+                    >
+                    <div class="text">
+                      ${entry.kind === 'assistant'
+                        ? this.renderMarkdown(entry, entry.text)
+                        : this.renderMessageBody(
+                            entry.text,
+                            nativeEntryPreview(entry),
+                            entry.event.commandId ?? String(entry.key),
+                          )}
+                    </div>
+                    ${entry.event.type === 'error' && entry.event.data
+                      ? html`<details>
+                          <summary>Error details</summary>
+                          <pre>${JSON.stringify(entry.event.data, null, 2)}</pre>
+                        </details>`
+                      : nothing}
+                    ${entry.kind === 'assistant' || entry.kind === 'status'
+                      ? renderTurnTelemetryPill(turnUsage)
+                      : nothing}`}
     </article>`;
   }
 
@@ -1050,7 +1138,10 @@ export class NativeSessionView extends LitElement {
   }
 
   /** A command shows what it ran and its last lines, its raw input and output one tap away. */
-  private renderToolBody(tool: NativeSessionTool | undefined) {
+  private renderToolBody(
+    tool: NativeSessionTool | undefined,
+    options?: { skipDiffs?: boolean; skipCommand?: boolean },
+  ) {
     const raw = html`<pre>
 ${JSON.stringify(
         {
@@ -1061,22 +1152,23 @@ ${JSON.stringify(
         2,
       )}</pre
     >`;
-    const command = nativeCommandText(tool);
+    const command = options?.skipCommand ? undefined : nativeCommandText(tool);
     const diffs = this.testFilter.split(
       (tool?.diffs ?? []).map((diff) => ({ diff, path: diff.path, additions: 0, deletions: 0 })),
     );
-    const changes = tool?.diffs?.length
-      ? html`<section data-testid="native-tool-diffs">
-          ${this.testFilter.renderControls(diffs.summary)}
-          ${diffs.visible.map(
-            ({ diff }) =>
-              html`<pierre-diff-view
-                .filename=${diff.path}
-                .diff=${nativeToolDiffText(diff)}
-              ></pierre-diff-view>`,
-          )}
-        </section>`
-      : nothing;
+    const changes =
+      !options?.skipDiffs && tool?.diffs?.length
+        ? html`<section data-testid="native-tool-diffs">
+            ${this.testFilter.renderControls(diffs.summary)}
+            ${diffs.visible.map(
+              ({ diff }) =>
+                html`<pierre-diff-view
+                  .filename=${diff.path}
+                  .diff=${nativeToolDiffText(diff)}
+                ></pierre-diff-view>`,
+            )}
+          </section>`
+        : nothing;
     return command
       ? html`<pre>${command}</pre>
           ${changes}
@@ -1265,6 +1357,9 @@ ${JSON.stringify(
       this.transcript = { events: [], cursor: 0 };
       this.timelineEntries = [];
       this.rows = [];
+      this.thinkingOpen = new Map();
+      this.expandedToolDiffs = new Set();
+      this.expandedActivityGroups = new Set();
       this.follow = NATIVE_FOLLOW_LATEST;
       this.historyScope = undefined;
       this.requests = [];
@@ -1610,6 +1705,9 @@ ${JSON.stringify(
     this.expandedMessages = new Set(
       addressed ? browserViewState.get(disclosureFields.messages) : [],
     );
+    this.thinkingOpen = new Map();
+    this.expandedToolDiffs = new Set();
+    this.expandedActivityGroups = new Set();
     this.planCopy = undefined;
     this.turnDiffs = new Map();
     this.openTurnFiles = new Set(addressed ? browserViewState.get(disclosureFields.files) : []);
@@ -2262,6 +2360,8 @@ ${JSON.stringify(
     );
     // Rows once per render: they feed both Implement and the timeline.
     const rows = implementable || (session && !this.creating) ? this.timelineRows() : [];
+    const displayRows = buildNativeDisplayRows(rows, { expandedMessages: this.expandedMessages });
+    const turnUsageByEntryKey = resolveTurnUsageByEntryKey(rows);
     this.implementKey =
       session && implementable
         ? nativeImplementableKey(session, rows, this.requests, Boolean(this.localCommand))
@@ -2584,32 +2684,79 @@ ${JSON.stringify(
                     ${keyed(
                       `${this.selectedNodeId}:${this.selectedId}`,
                       repeat(
-                        rows,
-                        (row) => (row.kind === 'work' ? `work:${row.key}` : row.key),
-                        (row) =>
-                          row.kind === 'work'
+                        displayRows,
+                        (item) =>
+                          item.kind === 'work'
+                            ? `work:${item.key}`
+                            : item.kind === 'activity-group'
+                              ? `activity:${item.key}`
+                              : item.key,
+                        (item) =>
+                          item.kind === 'work'
                             ? html`<article class="work">
                                 <button
                                   class="work-toggle"
                                   data-testid="native-work-fold"
-                                  aria-expanded=${this.foldIsOpen(row.key) ? 'true' : 'false'}
+                                  aria-expanded=${this.foldIsOpen(item.key) ? 'true' : 'false'}
                                   @click=${(event: Event) => {
-                                    const open = this.foldIsOpen(row.key);
+                                    const open = this.foldIsOpen(item.key);
                                     const toggle = () => {
-                                      this.foldOpen = new Map(this.foldOpen).set(row.key, !open);
+                                      this.foldOpen = new Map(this.foldOpen).set(item.key, !open);
                                     };
                                     void this.toggleInPlace(event.currentTarget, open, toggle);
                                   }}
                                 >
-                                  ${row.label}
+                                  ${item.label}
                                 </button>
                               </article>`
-                            : this.renderEntry(
-                                row.entry,
-                                session,
-                                row.fold !== undefined && !this.foldIsOpen(row.fold),
-                                nativePlanOpen(row, this.watchedTools),
-                              ),
+                            : item.kind === 'activity-group'
+                              ? html`<article
+                                  class="activity-group-row"
+                                  data-sequence=${item.key}
+                                  ?hidden=${item.fold !== undefined && !this.foldIsOpen(item.fold)}
+                                >
+                                  <details
+                                    class="activity-group"
+                                    data-testid="native-activity-group"
+                                    .open=${this.expandedActivityGroups.has(item.key)}
+                                    @toggle=${(event: Event) => {
+                                      const details = event.currentTarget as HTMLDetailsElement;
+                                      if (
+                                        details.open === this.expandedActivityGroups.has(item.key)
+                                      )
+                                        return;
+                                      const next = new Set(this.expandedActivityGroups);
+                                      if (details.open) next.add(item.key);
+                                      else next.delete(item.key);
+                                      this.expandedActivityGroups = next;
+                                    }}
+                                  >
+                                    <summary>${item.summary}</summary>
+                                    <div class="activity-group-items">
+                                      ${this.expandedActivityGroups.has(item.key)
+                                        ? item.entries.map(({ row }) =>
+                                            this.renderEntry(
+                                              row.entry,
+                                              session,
+                                              false,
+                                              nativePlanOpen(row, this.watchedTools),
+                                            ),
+                                          )
+                                        : nothing}
+                                    </div>
+                                  </details>
+                                </article>`
+                              : this.renderEntry(
+                                  item.row.entry,
+                                  session,
+                                  item.row.fold !== undefined && !this.foldIsOpen(item.row.fold),
+                                  nativePlanOpen(item.row, this.watchedTools),
+                                  {
+                                    thinkingStreaming: isThinkingRowStreaming(rows, item.rowIndex),
+                                    toolLive: isToolRowLive(rows, item.rowIndex, session.state),
+                                    turnUsage: turnUsageByEntryKey.get(item.row.key),
+                                  },
+                                ),
                       ),
                     )}
                     ${this.localCommand &&

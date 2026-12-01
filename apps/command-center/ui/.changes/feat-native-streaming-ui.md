@@ -1,0 +1,1 @@
+- feat: render collapsible live thinking drawers with auto-collapse, ANSI-stripped streaming tool output tails, inline compact tool diffs, grouped read/search activity folds, and per-turn telemetry pills in Command Center native sessions

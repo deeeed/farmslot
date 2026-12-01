@@ -1,9 +1,10 @@
-import { memo } from 'react';
+import { type ComponentRef, memo, useRef } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import {
   type NativeSessionPlan,
   type NativeSessionTool,
+  type NativeTurnUsage,
   viewToggleField,
 } from '@farmslot/protocol';
 import {
@@ -16,9 +17,15 @@ import {
   type NativeTimelineEntry,
   nativeToolDiffText,
   nativeToolDisclosureKey,
+  nativeTurnUsageLabel,
 } from '@farmslot/protocol/client-cache';
 
 import { useViewChoice, useViewToggle } from '../../../components/view-state';
+import {
+  isToolEntryInProgress,
+  nativeToolLiveTail,
+  summarizeToolDiffs,
+} from '../../../lib/native-streaming-ui';
 import type { NativeWorkspaceTarget } from '../../../lib/native-workspace-target';
 import { NativeDiffView } from '../../native-files/NativeDiffView';
 import { NativeMarkdown } from '../../native-files/NativeMarkdown';
@@ -26,6 +33,7 @@ import { NativeTurnChangesList } from '../../native-files/NativeTurnChanges';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 import { NativeCopyButton, NativeLinkedText } from './NativeMessageActions';
+import { NativeThinkingCard } from './NativeThinkingCard';
 
 interface NativeTimelineCardProps {
   entry: NativeTimelineEntry;
@@ -33,6 +41,16 @@ interface NativeTimelineCardProps {
   onDisclosure: () => void;
   /** A checklist starts showing its steps (`nativePlanOpen`). */
   planOpen?: boolean;
+  /** Whether a `thinking` entry is actively streaming. */
+  thinkingStreaming?: boolean;
+  /** Resolved open state for a `thinking` entry. */
+  thinkingOpen?: boolean;
+  /** Manual toggle callback for a `thinking` entry. */
+  onToggleThinking?: (entryKey: number, nextOpen: boolean) => void;
+  /** Whether an unfinished tool entry belongs to a turn/session that is still live. */
+  toolLive?: boolean;
+  /** Per-turn telemetry attached to the turn's assistant (or fallback status) entry. */
+  turnUsage?: NativeTurnUsage;
   /** On the proposal Implement is offered on (`nativeImplementableKey`); gets the plan text. */
   onImplement?: (plan: string) => void;
   /** Implement is starting its session. */
@@ -51,6 +69,11 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   entry,
   onDisclosure,
   planOpen = true,
+  thinkingStreaming = false,
+  thinkingOpen = false,
+  onToggleThinking,
+  toolLive,
+  turnUsage,
   onImplement,
   implementing = false,
   workspace,
@@ -62,12 +85,38 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
       : viewToggleField('panels', `native-entry:${entry.key}`, entry.kind === 'plan' && planOpen),
   );
   const [raw, setRaw] = useViewToggle(`native-raw:${entry.key}`);
+  const [diffExpanded, setDiffExpanded] = useViewToggle(`native-tool-diff:${entry.key}`);
+  if (entry.kind === 'thinking') {
+    return (
+      <NativeThinkingCard
+        entry={entry}
+        streaming={thinkingStreaming}
+        open={thinkingOpen}
+        onToggle={(key, nextOpen) => {
+          onDisclosure();
+          onToggleThinking?.(key, nextOpen);
+        }}
+      />
+    );
+  }
   const toggle = () => {
     onDisclosure();
     setExpanded(!expanded);
   };
   const preview = nativeEntryPreview(entry);
   const command = nativeCommandText(entry.event.tool);
+  const unfinishedTool = entry.kind === 'tool' && isToolEntryInProgress(entry);
+  const effectiveToolLive = unfinishedTool && (toolLive ?? true);
+  const toolTail = unfinishedTool
+    ? nativeToolLiveTail(entry.event.tool, { live: effectiveToolLive })
+    : undefined;
+  const diffSummary =
+    entry.kind === 'tool' ? summarizeToolDiffs(entry.event.tool?.diffs) : undefined;
+  const showInlineDiffs = Boolean(diffSummary && (diffSummary.compact || diffExpanded));
+  const telemetryLabel =
+    entry.kind === 'assistant' || entry.kind === 'status'
+      ? nativeTurnUsageLabel(turnUsage)
+      : undefined;
   const plan = entry.event.plan;
   return (
     <View
@@ -116,11 +165,52 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
           >
             <Text style={styles.buttonText}>
               {entry.text} ·{' '}
-              {entry.event.tool?.status ??
-                (entry.event.type === 'tool.completed' ? 'completed' : 'running')}{' '}
-              · {expanded ? 'Hide' : 'Details'}
+              {entry.event.type === 'tool.started'
+                ? effectiveToolLive
+                  ? (entry.event.tool?.status ?? 'running')
+                  : 'stopped'
+                : (entry.event.tool?.status ?? 'completed')}
+              {diffSummary ? ` · ${diffSummary.label}` : ''} · {expanded ? 'Hide' : 'Details'}
             </Text>
           </Pressable>
+          {toolTail ? <NativeToolTailBox text={toolTail.text} live={effectiveToolLive} /> : null}
+          {diffSummary && !diffSummary.compact ? (
+            <Pressable
+              testID="companion-native-tool-diff-toggle"
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showInlineDiffs }}
+              style={styles.messageToggle}
+              onPress={() => {
+                onDisclosure();
+                setDiffExpanded(!diffExpanded);
+              }}
+            >
+              <Text style={styles.buttonText}>
+                {showInlineDiffs
+                  ? 'Hide diff'
+                  : diffSummary.totalLines !== undefined
+                    ? `Show diff (${diffSummary.totalLines} lines) · ${diffSummary.label}`
+                    : `Show diff · ${diffSummary.label}`}
+              </Text>
+            </Pressable>
+          ) : null}
+          {showInlineDiffs
+            ? entry.event.tool?.diffs?.map((diff, index) => (
+                <NativeDiffView
+                  // Keyed by entry too: a recycled list cell must not keep another tool's diff state.
+                  key={`${entry.key}:${diff.path}:${index}`}
+                  title={diff.path}
+                  diffText={nativeToolDiffText(diff)}
+                  source="tool"
+                  root={workspace?.cwd}
+                  proof={
+                    workspace
+                      ? { sessionId: workspace.sessionId, key: `tool:${entry.key}:${index}` }
+                      : undefined
+                  }
+                />
+              ))
+            : null}
           {expanded && command ? (
             <>
               <Text selectable style={styles.code}>
@@ -147,23 +237,6 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
               </Pressable>
             </>
           ) : null}
-          {expanded
-            ? entry.event.tool?.diffs?.map((diff, index) => (
-                <NativeDiffView
-                  // Keyed by entry too: a recycled list cell must not keep another tool's diff state.
-                  key={`${entry.key}:${diff.path}:${index}`}
-                  title={diff.path}
-                  diffText={nativeToolDiffText(diff)}
-                  source="tool"
-                  root={workspace?.cwd}
-                  proof={
-                    workspace
-                      ? { sessionId: workspace.sessionId, key: `tool:${entry.key}:${index}` }
-                      : undefined
-                  }
-                />
-              ))
-            : null}
           {expanded && (!command || raw) ? (
             <NativeToolRaw id={`${entry.key}:raw`} tool={entry.event.tool} />
           ) : null}
@@ -188,6 +261,11 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
               onDisclosure={onDisclosure}
             />
           ) : null}
+          {telemetryLabel ? (
+            <View testID="companion-native-turn-telemetry" style={styles.telemetryPill}>
+              <Text style={styles.telemetryText}>{telemetryLabel}</Text>
+            </View>
+          ) : null}
           <NativeCopyButton
             // Keyed: a recycled cell never shows another message's Copied.
             key={entry.key}
@@ -199,6 +277,34 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
     </View>
   );
 });
+
+/** Scrollable tail output box that keeps the newest lines pinned in view while streaming live. */
+function NativeToolTailBox({ text, live }: { text: string; live: boolean }) {
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  return (
+    <View
+      testID={live ? 'companion-native-tool-live-tail' : 'companion-native-tool-output-tail'}
+      style={[styles.liveTailBox, !live && styles.stoppedTailBox]}
+    >
+      <View style={styles.tailHeaderRow}>
+        {live ? <View style={styles.thinkingPulse} /> : null}
+        <Text style={styles.muted}>{live ? 'Live output' : 'Output'}</Text>
+      </View>
+      <ScrollView
+        ref={scrollRef}
+        nestedScrollEnabled
+        style={styles.liveTailScroll}
+        onContentSizeChange={() => {
+          if (live) scrollRef.current?.scrollToEnd({ animated: false });
+        }}
+      >
+        <Text selectable style={styles.code}>
+          {text}
+        </Text>
+      </ScrollView>
+    </View>
+  );
+}
 
 /** A tool's raw input and output, with a copy of the same JSON. */
 function NativeToolRaw({ id, tool }: { id: string; tool?: NativeSessionTool }) {

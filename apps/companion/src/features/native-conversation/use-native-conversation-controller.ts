@@ -27,7 +27,6 @@ import {
   nativeObservationQuery,
   nativeSendLabel,
   nativeSteerAvailable,
-  nativeTimeline,
   type NativeTimelineEntry,
   type NativeTimelineRow,
   nativeTimelineRows,
@@ -48,6 +47,7 @@ import {
   createNativeConversationStorage,
   nativeConversationStorageKey,
 } from '../../lib/native-conversation-storage';
+import { projectNativeTimeline } from '../../lib/native-streaming-ui';
 import {
   nativeWorkerForAction,
   nativeWorkerViewControl,
@@ -590,7 +590,7 @@ export function useNativeConversationController(params: NativeConversationParams
   const { entries, rows, work } = useMemo(() => {
     const previous: NativeTimelineMemo =
       timelineMemo.current.session === historyIdentity ? timelineMemo.current : {};
-    const entries = nativeTimeline(transcript.events, previous.entries);
+    const entries = projectNativeTimeline(transcript.events, previous.entries);
     const rows = nativeTimelineRows(entries, previous.rows);
     timelineMemo.current = { session: historyIdentity, entries, rows };
     return { entries, rows, work: nativeWork(transcript.events) };
