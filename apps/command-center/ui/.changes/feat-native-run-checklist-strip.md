@@ -1,0 +1,1 @@
+- feat: render a collapsible inline run checklist & step progress strip inside Command Center native run worker sessions using cached run and task progress observations and the canonical `<run-checklist-progress>` component

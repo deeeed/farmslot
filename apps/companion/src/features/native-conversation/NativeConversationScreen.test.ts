@@ -84,7 +84,10 @@ const profileActions: ScreenProps['actions']['resume']['profiles'] = {
   validate: noAsyncAction,
 };
 
-async function renderConversation(state: 'closed' | 'idle') {
+async function renderConversation(
+  state: 'closed' | 'idle',
+  overrides?: Partial<ScreenProps['viewModel']>,
+) {
   const { NativeConversationScreen } = await import('./NativeConversationScreen');
   const closed = state === 'closed';
   const session: NativeSessionInfo = {
@@ -169,6 +172,9 @@ async function renderConversation(state: 'closed' | 'idle') {
     historyNotice: '',
     inventoryObservation: { status: 'ready' },
     runObservation: undefined,
+    runProgress: null,
+    runProgressError: undefined,
+    runProgressStale: false,
     resume: {
       available: closed,
       busy: false,
@@ -189,6 +195,7 @@ async function renderConversation(state: 'closed' | 'idle') {
         profiles: [profile],
       },
     },
+    ...overrides,
   };
   const actions: ScreenProps['actions'] = {
     creation: {
@@ -250,5 +257,71 @@ test('an active conversation keeps the composer and has no Resume footer', async
   const markup = await renderConversation('idle');
   assert.match(markup, /companion-native-transcript/);
   assert.match(markup, /companion-native-draft/);
-  assert.doesNotMatch(markup, /companion-native-resume|companion-native-read-only/);
+  assert.doesNotMatch(
+    markup,
+    /companion-native-resume|companion-native-read-only|companion-native-run-progress-strip/,
+  );
+});
+
+test('a farm run worker conversation renders NativeRunProgressStrip above the transcript', async () => {
+  const markup = await renderConversation('idle', {
+    runProgress: {
+      runId: 'run-99',
+      title: 'PR #777',
+      status: 'monitoring',
+      statusLabel: 'Monitoring',
+      activeStepLabel: 'Step 4/9: monitor',
+      stepProgressLabel: '3/9 steps',
+      checklistLabel: '6/8 checks · 75%',
+      checklistPercent: 75,
+      checklistCurrentItem: 'Verify tests',
+      steps: [
+        { name: 'prepare', status: 'done', index: 1, active: false },
+        { name: 'monitor', status: 'running', index: 2, active: true },
+      ],
+      items: [
+        {
+          key: 'Build:1:Verify tests',
+          phase: 'Build',
+          index: 1,
+          name: 'Verify tests',
+          status: 'running',
+          active: true,
+        },
+      ],
+    },
+  });
+  const [beforeTranscript] = markup.split('data-testid="companion-native-transcript"');
+  assert.ok(beforeTranscript);
+  assert.match(beforeTranscript, /companion-native-run-progress-strip/);
+  assert.match(beforeTranscript, /PR #777/);
+  assert.match(beforeTranscript, /Monitoring/);
+  assert.match(beforeTranscript, /Step 4\/9: monitor/);
+  assert.match(beforeTranscript, /6\/8 checks · 75%/);
+});
+
+test('a failed task.progress read surfaces checklist error and Retry inside NativeRunProgressStrip', async () => {
+  const markup = await renderConversation('idle', {
+    runProgress: {
+      runId: 'run-99',
+      title: 'PR #777',
+      status: 'monitoring',
+      statusLabel: 'Monitoring',
+      activeStepLabel: 'Step 4/9: monitor',
+      stepProgressLabel: '3/9 steps',
+      checklistLabel: null,
+      checklistPercent: null,
+      checklistCurrentItem: null,
+      steps: [{ name: 'monitor', status: 'running', index: 1, active: true }],
+      items: [],
+    },
+    runProgressError: 'Gateway timed out reading TASK.md',
+    runProgressStale: false,
+  });
+  const [beforeTranscript] = markup.split('data-testid="companion-native-transcript"');
+  assert.ok(beforeTranscript);
+  assert.match(beforeTranscript, /companion-native-run-progress-error/);
+  assert.match(beforeTranscript, /Checklist unavailable: Gateway timed out reading TASK\.md/);
+  assert.match(beforeTranscript, /companion-native-run-progress-retry/);
+  assert.match(beforeTranscript, />Retry</);
 });

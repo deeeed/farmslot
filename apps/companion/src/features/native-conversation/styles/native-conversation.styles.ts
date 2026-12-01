@@ -172,4 +172,182 @@ export const nativeStyles = StyleSheet.create({
     fontSize: fonts.sizeXs,
     lineHeight: 16,
   },
+  runProgressStrip: {
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.bgCardHover,
+    borderRadius: radii.md,
+    backgroundColor: colors.bgCard,
+    overflow: 'hidden',
+  },
+  runProgressToggle: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    gap: spacing.xs,
+  },
+  runProgressHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  runProgressChevron: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+  },
+  runProgressTitle: {
+    color: colors.textPrimary,
+    fontSize: fonts.sizeSm,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  runStatusPill: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 1,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.bgCardHover,
+    backgroundColor: colors.bgBase,
+  },
+  runStatusPillText: {
+    color: colors.statusWarn,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+  },
+  runStatusDone: {
+    color: colors.statusOk,
+  },
+  runStatusFailed: {
+    color: colors.statusFail,
+  },
+  runProgressMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  runProgressStepText: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeXs,
+    flex: 1,
+  },
+  runProgressChecklistText: {
+    color: colors.accent,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+  },
+  runProgressTrack: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: colors.bgCardHover,
+    overflow: 'hidden',
+    marginTop: spacing.xs,
+  },
+  runProgressFill: {
+    height: '100%',
+    backgroundColor: colors.accent,
+  },
+  runProgressDetails: {
+    borderTopWidth: 1,
+    borderTopColor: colors.bgCardHover,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    gap: spacing.sm,
+  },
+  runStepPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  runStepPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.bgCardHover,
+    backgroundColor: colors.bgBase,
+  },
+  runStepPillActive: {
+    borderColor: colors.accent,
+  },
+  runStepPillText: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeXs,
+  },
+  runStepPillTextDone: {
+    color: colors.statusOk,
+  },
+  runStepPillTextActive: {
+    color: colors.accent,
+    fontWeight: '700',
+  },
+  runStepPillTextFailed: {
+    color: colors.statusFail,
+  },
+  runStepPillTextBlocked: {
+    color: colors.statusWarn,
+  },
+  runProgressErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingBottom: spacing.sm,
+  },
+  runProgressErrorText: {
+    color: colors.statusFail,
+    fontSize: fonts.sizeXs,
+    flex: 1,
+  },
+  runProgressRetryButton: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radii.sm,
+    backgroundColor: colors.bgCardHover,
+    minHeight: 28,
+    justifyContent: 'center',
+  },
+  runProgressRetryText: {
+    color: colors.accent,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+  },
+  runChecklistList: {
+    gap: spacing.xs,
+    maxHeight: 160,
+  },
+  runChecklistRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
+  runChecklistMark: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeXs,
+    lineHeight: 16,
+    width: 12,
+  },
+  runChecklistName: {
+    color: colors.textPrimary,
+    fontSize: fonts.sizeXs,
+    lineHeight: 16,
+    flex: 1,
+  },
+  runChecklistNameDone: {
+    color: colors.textMuted,
+  },
+  runChecklistNameActive: {
+    color: colors.accent,
+    fontWeight: '700',
+  },
+  runChecklistSubtask: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeXs,
+    lineHeight: 16,
+  },
 });

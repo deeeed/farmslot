@@ -11,6 +11,7 @@ import {
   type NativeSessionSendParams,
   type NativeSessionTargetParams,
   type RunGetResult,
+  type TaskProgressResult,
 } from '@farmslot/protocol';
 import {
   nativeCommandLockSettled,
@@ -55,6 +56,11 @@ import {
   createNativeConversationStorage,
   nativeConversationStorageKey,
 } from '../../lib/native-conversation-storage';
+import {
+  buildCompanionNativeRunProgress,
+  companionRunProgressTarget,
+  selectMatchingCompanionTaskProgress,
+} from '../../lib/native-run-progress';
 import { projectNativeTimeline } from '../../lib/native-streaming-ui';
 import {
   nativeWorkerForAction,
@@ -66,6 +72,7 @@ import {
 } from '../../lib/native-worker-target';
 import type { NativeWorkspaceTarget } from '../../lib/native-workspace-target';
 import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
+import { savedForDisplay, visibleReadError } from '../../lib/resource-read-status';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { canOpenNativeConversation, workspaceAllowsMethod } from '../../lib/workspace-access';
 import { useConnectionStore } from '../../store/connection';
@@ -157,14 +164,65 @@ export function useNativeConversationController(params: NativeConversationParams
     }),
     [params.runId, params.contextId, params.sessionId, params.leaseId, params.generation, node],
   );
+  const linkedRunId = params.runId?.trim() || undefined;
   const runQuery = useMemo(
     () =>
-      params.runId
-        ? resourceQuery<RunGetResult>(Methods.RUN_GET, { runId: params.runId })
+      linkedRunId && access === 'farm'
+        ? resourceQuery<RunGetResult>(Methods.RUN_GET, { runId: linkedRunId })
         : undefined,
-    [params.runId],
+    [linkedRunId, access],
   );
   const runObservation = useResourceQuery(runQuery);
+  const linkedRun = runQuery ? runObservation.data?.run : undefined;
+  const progressTarget = useMemo(() => companionRunProgressTarget(linkedRun), [linkedRun]);
+  const progressKey = progressTarget?.key;
+  const progressRunId = progressTarget?.params.runId;
+  const progressSlotId = progressTarget?.params.slotId;
+  const progressQuery = useMemo(
+    () =>
+      progressRunId && access === 'farm'
+        ? resourceQuery<TaskProgressResult>(Methods.TASK_PROGRESS, {
+            slotId: progressSlotId ?? '',
+            runId: progressRunId,
+          })
+        : undefined,
+    [progressRunId, progressSlotId, access],
+  );
+  const progressObservation = useResourceQuery(progressQuery);
+  const progressAttemptRef = useRef<{
+    key?: string;
+    lastData?: TaskProgressResult;
+    retiredData?: TaskProgressResult;
+  }>({});
+  if (progressAttemptRef.current.key !== progressKey) {
+    progressAttemptRef.current = {
+      key: progressKey,
+      retiredData: progressAttemptRef.current.key ? progressAttemptRef.current.lastData : undefined,
+      lastData: undefined,
+    };
+  }
+  const rawProgressData =
+    progressObservation.data && progressObservation.data === progressAttemptRef.current.retiredData
+      ? undefined
+      : progressObservation.data;
+  if (rawProgressData) {
+    progressAttemptRef.current.retiredData = undefined;
+    progressAttemptRef.current.lastData = rawProgressData;
+  }
+  const matchedProgress = useMemo(
+    () => selectMatchingCompanionTaskProgress(linkedRun, rawProgressData),
+    [linkedRun, rawProgressData],
+  );
+  const runProgressStale = progressQuery
+    ? savedForDisplay(progressObservation, heldConnected)
+    : false;
+  const runProgressError = progressQuery
+    ? visibleReadError(progressObservation, runProgressStale)?.message
+    : undefined;
+  const runProgress = useMemo(
+    () => (linkedRun ? buildCompanionNativeRunProgress(linkedRun, matchedProgress) : null),
+    [linkedRun, matchedProgress],
+  );
   const worker = useMemo(
     () =>
       runObservation.data && runQuery
@@ -768,6 +826,9 @@ export function useNativeConversationController(params: NativeConversationParams
       historyNotice: nativeConversationOmissionNotice(snapshot),
       inventoryObservation,
       runObservation: params.runId ? runObservation : undefined,
+      runProgress,
+      runProgressError,
+      runProgressStale,
     },
     actions: {
       creation: {
@@ -843,10 +904,11 @@ export function useNativeConversationController(params: NativeConversationParams
       },
       refresh: () => refreshRef.current(),
       retryRun: async () => {
-        if (!runQuery) return;
+        if (!runQuery && !progressQuery) return;
         const cache = getResourceCache();
         try {
-          if (cache?.read(runQuery).error) await cache.retry(runQuery);
+          if (runQuery && cache?.read(runQuery).error) await cache.retry(runQuery);
+          if (progressQuery && cache?.read(progressQuery).error) await cache.retry(progressQuery);
           if (alive.current) await refreshRef.current();
         } catch (cause) {
           if (alive.current && currentStorageKey.current === storageKey) setError(message(cause));
