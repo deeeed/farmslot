@@ -1,0 +1,1 @@
+- Advertise `supportsAttachments` on execution node native session declarations for multimodal chat attachment staging and turn delivery.

@@ -2,6 +2,7 @@ import { type ComponentRef, memo, useRef } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import {
+  type NativeChatAttachmentRef,
   type NativeSessionPlan,
   type NativeSessionTool,
   type NativeTurnUsage,
@@ -33,6 +34,7 @@ import { NativeTurnChangesList } from '../../native-files/NativeTurnChanges';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 import { NativeCopyableCard, NativeCopyButton, NativeLinkedText } from './NativeMessageActions';
+import { NativeMessageAttachments } from './NativeMessageAttachments';
 import { NativeThinkingCard } from './NativeThinkingCard';
 
 interface NativeTimelineCardProps {
@@ -59,6 +61,8 @@ interface NativeTimelineCardProps {
   workspace?: NativeWorkspaceTarget;
   /** Present when this account can read a turn's diffs. */
   turnDiffs?: NativeWorkspaceTarget;
+  /** Local image preview URIs for attachments uploaded during this session. */
+  attachmentPreviewUris?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -78,6 +82,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   implementing = false,
   workspace,
   turnDiffs,
+  attachmentPreviewUris,
 }: NativeTimelineCardProps) {
   const [expanded, setExpanded] = useViewChoice(
     entry.kind === 'tool'
@@ -164,15 +169,23 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
           ) : undefined
         }
       >
-        <NativeMessageText
-          choiceId={String(entry.key)}
-          text={entry.text}
-          preview={preview}
-          muted={entry.kind === 'status'}
-          markdown={entry.kind === 'assistant'}
-          workspace={workspace}
-          onDisclosure={onDisclosure}
-        />
+        {entry.kind === 'user' ? (
+          <NativeMessageAttachments
+            attachments={entry.event.attachments}
+            previewUris={attachmentPreviewUris}
+          />
+        ) : null}
+        {entry.text ? (
+          <NativeMessageText
+            choiceId={String(entry.key)}
+            text={entry.text}
+            preview={preview}
+            muted={entry.kind === 'status'}
+            markdown={entry.kind === 'assistant'}
+            workspace={workspace}
+            onDisclosure={onDisclosure}
+          />
+        ) : null}
       </NativeCopyableCard>
     );
   }
@@ -433,11 +446,15 @@ function NativePlanBody({
 /** A message sent from here that the conversation does not show yet, with its delivery state. */
 export function NativePendingMessageCard({
   text,
+  attachments,
+  attachmentPreviewUris,
   delivery,
   onDisclosure,
   edit,
 }: {
   text: string;
+  attachments?: readonly NativeChatAttachmentRef[];
+  attachmentPreviewUris?: Readonly<Record<string, string>>;
   delivery: string;
   onDisclosure: () => void;
   /** A queued message the host can still remove: Edit takes it back into the composer. */
@@ -465,11 +482,14 @@ export function NativePendingMessageCard({
         ) : undefined
       }
     >
-      <NativeMessageText
-        text={text}
-        preview={nativeMessagePreview(text)}
-        onDisclosure={onDisclosure}
-      />
+      <NativeMessageAttachments attachments={attachments} previewUris={attachmentPreviewUris} />
+      {text ? (
+        <NativeMessageText
+          text={text}
+          preview={nativeMessagePreview(text)}
+          onDisclosure={onDisclosure}
+        />
+      ) : null}
     </NativeCopyableCard>
   );
 }

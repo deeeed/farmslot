@@ -1,0 +1,1 @@
+- Add OTA-compatible multimodal attachment support (clipboard image/text paste, camera photo capture, audio clip recording, markdown/JSON notes, preview chips, capability gating, and sent attachment badges) to Companion native chat.

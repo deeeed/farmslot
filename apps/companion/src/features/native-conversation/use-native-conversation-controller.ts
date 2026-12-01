@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Methods,
+  type NativeChatAttachmentRef,
+  nativeMultimodalCapabilities,
   type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionListResult,
@@ -45,6 +47,11 @@ import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { currentFarmConnection } from '../../lib/connection-authority';
 import { takeCompanionCopilotDraftEntry } from '../../lib/copilot-ops-dock';
 import {
+  type CompanionDraftAttachment,
+  createCompanionDraftAttachment,
+  uploadCompanionAttachment,
+} from '../../lib/native-attachments';
+import {
   type ConversationDraftRequest,
   mergeIncomingConversationDraft,
   nativeConversationWritable,
@@ -79,6 +86,7 @@ import { canOpenNativeConversation, workspaceAllowsMethod } from '../../lib/work
 import { useConnectionStore } from '../../store/connection';
 import { useHeldConnection } from '../../store/held-connection';
 
+import type { NativeAttachmentPayloadInput } from './components/NativeAttachmentBar';
 import { nativeConversationError } from './native-conversation-error';
 import { useNativeSessionResume } from './use-native-session-resume';
 import { useNativeSessionSetup } from './use-native-session-setup';
@@ -93,7 +101,10 @@ export interface NativeConversationParams {
   draft?: string;
   draftRequest?: ConversationDraftRequest;
 }
-type PendingCommand = NativeSessionSendParams & { generation: string };
+type PendingCommand = NativeSessionSendParams & {
+  generation: string;
+  attachmentRefs?: NativeChatAttachmentRef[];
+};
 /** The last timeline built for a conversation, so the next one can reuse its unchanged parts. */
 interface NativeTimelineMemo {
   session?: string;
@@ -122,6 +133,9 @@ export function useNativeConversationController(params: NativeConversationParams
   /** Reported by the screen, which owns scrolling; read only by the dev proof frame. */
   const followProof = useRef<NativeFollowProof | undefined>(undefined);
   const [draft, setDraft] = useState(params.draft ?? '');
+  const [attachments, setAttachments] = useState<CompanionDraftAttachment[]>([]);
+  const attachmentsRef = useRef<CompanionDraftAttachment[]>([]);
+  const [sentAttachmentPreviews, setSentAttachmentPreviews] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<PendingCommand>();
   const [responses, setResponses] = useState<string[]>([]);
   const [error, setError] = useState('');
@@ -269,6 +283,8 @@ export function useNativeConversationController(params: NativeConversationParams
     responsesRef.current = [];
     setDraft(params.draft ?? '');
     draftRef.current = params.draft ?? '';
+    setAttachments([]);
+    attachmentsRef.current = [];
     void (async () => {
       try {
         const saved = await conversationStorage.read(storageKey);
@@ -442,6 +458,15 @@ export function useNativeConversationController(params: NativeConversationParams
   }, [caughtUp, snapshot, ready, persist]);
 
   const session = snapshot?.session;
+  const multimodal = useMemo(
+    () =>
+      nativeMultimodalCapabilities(
+        session?.runner,
+        session?.observedModel ?? session?.model,
+        session?.capabilities,
+      ),
+    [session?.runner, session?.observedModel, session?.model, session?.capabilities],
+  );
   const workerControl = worker && nativeWorkerViewControl(worker, session);
   const writable = nativeConversationWritable({
     allowed,
@@ -545,21 +570,104 @@ export function useNativeConversationController(params: NativeConversationParams
       }
     }
   };
+  const updateAttachment = useCallback(
+    (attachmentId: string, patch: Partial<CompanionDraftAttachment>) => {
+      const next = attachmentsRef.current.map((item) =>
+        item.attachmentId === attachmentId ? { ...item, ...patch } : item,
+      );
+      attachmentsRef.current = next;
+      if (alive.current) setAttachments(next);
+    },
+    [],
+  );
+
+  const uploadOneAttachment = useCallback(
+    async (attachmentId: string): Promise<NativeChatAttachmentRef | undefined> => {
+      const current = attachmentsRef.current.find((item) => item.attachmentId === attachmentId);
+      if (!current || !client || !params.sessionId) return undefined;
+      if (current.status === 'uploaded' && current.ref) return current.ref;
+      const keyAtStart = currentStorageKey.current;
+      updateAttachment(attachmentId, { status: 'uploading', progress: 0, error: undefined });
+      try {
+        const ref = await uploadCompanionAttachment(
+          (method, payload, timeoutMs) => client.request(method, payload, timeoutMs),
+          target,
+          current,
+          (progress) => {
+            if (currentStorageKey.current === keyAtStart) {
+              updateAttachment(attachmentId, { progress });
+            }
+          },
+        );
+        if (currentStorageKey.current === keyAtStart) {
+          updateAttachment(attachmentId, { status: 'uploaded', progress: 1, ref });
+        }
+        return ref;
+      } catch (cause) {
+        if (currentStorageKey.current === keyAtStart) {
+          updateAttachment(attachmentId, { status: 'error', error: message(cause) });
+        }
+        return undefined;
+      }
+    },
+    [client, params.sessionId, target, updateAttachment],
+  );
+
+  const addAttachment = useCallback(
+    (payload: NativeAttachmentPayloadInput) => {
+      const created = createCompanionDraftAttachment({
+        ...payload,
+        existingCount: attachmentsRef.current.length,
+        capabilities: multimodal,
+      });
+      if (created.error || !created.attachment) {
+        setError(created.error ?? 'Could not attach file.');
+        return;
+      }
+      setError('');
+      const next = [...attachmentsRef.current, created.attachment];
+      attachmentsRef.current = next;
+      setAttachments(next);
+      void uploadOneAttachment(created.attachment.attachmentId);
+    },
+    [multimodal, uploadOneAttachment],
+  );
+
+  const removeAttachment = useCallback((attachmentId: string) => {
+    const next = attachmentsRef.current.filter((item) => item.attachmentId !== attachmentId);
+    attachmentsRef.current = next;
+    setAttachments(next);
+  }, []);
+
+  const retryAttachment = useCallback(
+    (attachmentId: string) => {
+      void uploadOneAttachment(attachmentId);
+    },
+    [uploadOneAttachment],
+  );
+
   /** `steer`: the message joins the running turn when the host can take it there. */
   /** A message for a session: its target, generation and a new command ID. */
   const newCommand = (
     to: NativeSessionTargetParams,
     generation: string,
     text: string,
+    attachmentRefs?: NativeChatAttachmentRef[],
   ): PendingCommand => ({
     ...to,
     generation,
     commandId: `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     text,
+    ...(attachmentRefs?.length
+      ? {
+          attachments: attachmentRefs.map((ref) => ({ attachmentId: ref.attachmentId })),
+          attachmentRefs,
+        }
+      : {}),
   });
   /** Sends a message already kept as its conversation's pending one. */
   const deliver = (command: PendingCommand, delivery?: 'steer') => {
-    const { generation: _, ...request } = command;
+    const { generation: _, attachmentRefs: _refs, ...request } = command;
     return client!.request(
       Methods.NATIVE_SESSION_SEND,
       { ...request, ...(delivery ? { delivery } : {}) },
@@ -568,13 +676,43 @@ export function useNativeConversationController(params: NativeConversationParams
   };
   const send = (delivery?: 'steer') =>
     mutate(async () => {
-      if (!session || !nativeSendLabel(session.state) || pendingRef.current || !draft.trim())
+      const trimmed = draft.trim();
+      const currentAttachments = attachmentsRef.current;
+      if (
+        !session ||
+        !nativeSendLabel(session.state) ||
+        pendingRef.current ||
+        (!trimmed && !currentAttachments.length)
+      )
         return;
-      const command = newCommand(target, session.generation, draft.trim());
+      if (currentAttachments.some((item) => item.status === 'uploading')) {
+        throw new Error('Wait for attachments to finish uploading before sending.');
+      }
+      const uploadedRefs: NativeChatAttachmentRef[] = [];
+      for (const item of currentAttachments) {
+        const ref =
+          item.status === 'uploaded' && item.ref
+            ? item.ref
+            : await uploadOneAttachment(item.attachmentId);
+        if (!ref) {
+          throw new Error(`Attachment "${item.filename}" failed to upload. Retry or remove it.`);
+        }
+        uploadedRefs.push(ref);
+      }
+      const command = newCommand(target, session.generation, trimmed, uploadedRefs);
       pendingRef.current = command;
       setPending(command);
       draftRef.current = '';
       setDraft('');
+      const previewPatch: Record<string, string> = {};
+      for (const item of currentAttachments) {
+        if (item.previewUri) previewPatch[item.attachmentId] = item.previewUri;
+      }
+      if (Object.keys(previewPatch).length) {
+        setSentAttachmentPreviews((prev) => ({ ...prev, ...previewPatch }));
+      }
+      attachmentsRef.current = [];
+      setAttachments([]);
       let issued = false;
       try {
         await persist('', command, responsesRef.current);
@@ -586,9 +724,11 @@ export function useNativeConversationController(params: NativeConversationParams
         if (!issued) {
           pendingRef.current = undefined;
           draftRef.current = command.text;
+          attachmentsRef.current = currentAttachments;
           if (alive.current) {
             setPending(undefined);
             setDraft(command.text);
+            setAttachments(currentAttachments);
           }
           try {
             await persist(command.text, undefined, responsesRef.current);
@@ -714,7 +854,14 @@ export function useNativeConversationController(params: NativeConversationParams
   /** The pending message, until the conversation shows it. */
   const pendingText =
     pending && !nativeMessageShown(transcript.events, pending.commandId) ? pending.text : undefined;
-  const canSend = writable && !!sendLabel && !pending && !busy && !!draft.trim();
+  const uploadingAttachments = attachments.some((item) => item.status === 'uploading');
+  const canSend =
+    writable &&
+    !!sendLabel &&
+    !pending &&
+    !busy &&
+    !uploadingAttachments &&
+    (!!draft.trim() || attachments.length > 0);
   const proof = useRef({
     focused,
     observation: runObservation,
@@ -789,8 +936,12 @@ export function useNativeConversationController(params: NativeConversationParams
       requests: snapshot?.pendingRequests ?? NO_REQUESTS,
       responses,
       draft,
+      attachments,
+      multimodal,
+      sentAttachmentPreviews,
       pending,
       pendingText,
+      pendingAttachments: pending?.attachmentRefs,
       receipt,
       canRetry: nativeRetryAvailable(receipt),
       canEdit: nativeMessageCancelable(session, receipt),
@@ -921,6 +1072,9 @@ export function useNativeConversationController(params: NativeConversationParams
         }
       },
       send,
+      addAttachment,
+      removeAttachment,
+      retryAttachment,
       retry,
       edit,
       respond,

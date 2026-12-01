@@ -1,0 +1,1 @@
+- Add multimodal attachment support (file picker, clipboard paste, drag-and-drop, preview chips with upload progress, runner/model capability gating, and sent message attachment pills/thumbnails) to Command Center native chat.

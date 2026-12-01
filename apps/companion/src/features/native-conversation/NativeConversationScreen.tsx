@@ -14,7 +14,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { type NativeSessionInfo, viewToggleMapField } from '@farmslot/protocol';
+import {
+  NATIVE_ATTACHMENT_MAX_COUNT,
+  nativeMultimodalSummary,
+  type NativeSessionInfo,
+  viewToggleMapField,
+} from '@farmslot/protocol';
 import {
   NATIVE_FOLLOW_LATEST,
   nativeDeliveryLabel,
@@ -48,6 +53,10 @@ import {
 import type { LabelledReadObservation } from '../../lib/resource-read-status';
 import { colors } from '../../lib/theme';
 
+import {
+  NativeAttachmentPickerModal,
+  NativeAttachmentPreviewStrip,
+} from './components/NativeAttachmentBar';
 import { NativeProfilePicker } from './components/NativeProfilePicker';
 import { NativeRequestCard } from './components/NativeRequestCard';
 import { NativeRunProgressStrip } from './components/NativeRunProgressStrip';
@@ -216,6 +225,7 @@ export function NativeConversationScreen({
               onImplement={implement ? implementPlan : undefined}
               workspace={vm.workspace}
               turnDiffs={vm.turnDiffs}
+              attachmentPreviewUris={vm.sentAttachmentPreviews}
             />
           );
         }
@@ -225,6 +235,8 @@ export function NativeConversationScreen({
               // Keyed: a recycled cell never keeps another message's state.
               key={item.commandId}
               text={vm.pendingText ?? ''}
+              attachments={vm.pendingAttachments}
+              attachmentPreviewUris={vm.sentAttachmentPreviews}
               delivery={delivery}
               onDisclosure={disclose}
               edit={
@@ -267,7 +279,9 @@ export function NativeConversationScreen({
       vm.implementing,
       vm.workspace,
       vm.turnDiffs,
+      vm.sentAttachmentPreviews,
       vm.pendingText,
+      vm.pendingAttachments,
       delivery,
       vm.canEdit,
       vm.writable,
@@ -280,6 +294,7 @@ export function NativeConversationScreen({
   );
   const jumpLabel = selected ? nativeFollowLabel(follow) : undefined;
   const [showUnavailable, setShowUnavailable] = useState(false);
+  const [attachOpen, setAttachOpen] = useState(false);
   const readObservations = useMemo<LabelledReadObservation[]>(() => {
     const reads: LabelledReadObservation[] = [];
     if (selected) {
@@ -295,6 +310,7 @@ export function NativeConversationScreen({
       resolveNativeComposerState({
         sessionState: vm.session?.state,
         draft: vm.draft,
+        hasAttachments: (vm.attachments?.length ?? 0) > 0,
         canSend: vm.canSend,
         canSteer: vm.canSteer,
         canStop: vm.canStop,
@@ -306,6 +322,7 @@ export function NativeConversationScreen({
       vm.session?.state,
       vm.session?.capabilities.interrupt,
       vm.draft,
+      vm.attachments?.length,
       vm.canSend,
       vm.canSteer,
       vm.canStop,
@@ -661,7 +678,53 @@ export function NativeConversationScreen({
               Interruption unavailable for this session.
             </Text>
           ) : null}
+          {vm.attachments?.length ? (
+            <NativeAttachmentPreviewStrip
+              attachments={vm.attachments}
+              onRemove={actions.removeAttachment}
+              onRetry={actions.retryAttachment}
+            />
+          ) : null}
+          {vm.multimodal && !vm.multimodal.supported && vm.session ? (
+            <Text testID="companion-native-attach-unsupported" style={styles.composerNote}>
+              {vm.multimodal.reason ?? 'Attachments unavailable for this model.'}
+            </Text>
+          ) : null}
+          <NativeAttachmentPickerModal
+            visible={attachOpen}
+            capabilities={vm.multimodal}
+            onClose={() => setAttachOpen(false)}
+            onAttach={actions.addAttachment}
+          />
           <View style={styles.composerRow}>
+            <Pressable
+              testID="companion-native-attach-button"
+              accessibilityRole="button"
+              accessibilityLabel={
+                vm.multimodal?.supported
+                  ? `Attach file (${nativeMultimodalSummary(vm.multimodal)})`
+                  : (vm.multimodal?.reason ?? 'Attachments unavailable')
+              }
+              disabled={
+                !vm.writable ||
+                vm.busy ||
+                Boolean(vm.pending) ||
+                !vm.multimodal?.supported ||
+                (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT
+              }
+              style={[
+                styles.composerAttachButton,
+                (!vm.writable ||
+                  vm.busy ||
+                  Boolean(vm.pending) ||
+                  !vm.multimodal?.supported ||
+                  (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT) &&
+                  styles.disabled,
+              ]}
+              onPress={() => setAttachOpen(true)}
+            >
+              <Text style={styles.composerAttachButtonText}>+</Text>
+            </Pressable>
             <TextInput
               testID="companion-native-draft"
               accessibilityLabel="Message to agent"

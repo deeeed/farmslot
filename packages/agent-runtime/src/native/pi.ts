@@ -13,6 +13,7 @@ import type {
 import { PI_THINKING_LEVELS } from '@farmslot/protocol/contracts/runs';
 
 import { acpObject as piObject } from './acp-rpc.js';
+import { buildPiPromptPayload } from './attachment-delivery.js';
 import { type PiRecord, PiRpc } from './pi-rpc.js';
 import { NativeRequestRefused } from './process.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
@@ -492,13 +493,20 @@ export const piNativeAdapter: NativeAdapter = {
       async setApprovalMode() {
         if (command) throw new Error('Wait for the current turn before changing approvals');
       },
-      async send(text, id) {
+      async send(text, id, attachments) {
         if (closed) throw new Error('Pi session is closed');
         if (command) throw new Error('Pi turn is still active');
+        const payload = buildPiPromptPayload(text, attachments);
         command = { id, turnId: randomUUID(), text, accepted: false };
         let data: PiRecord;
         try {
-          data = piObject(await request({ type: 'prompt', message: text }));
+          data = piObject(
+            await request({
+              type: 'prompt',
+              message: payload.message,
+              ...(payload.images ? { images: payload.images } : {}),
+            }),
+          );
         } catch (error) {
           command = undefined;
           throw error;
@@ -511,12 +519,17 @@ export const piNativeAdapter: NativeAdapter = {
         }
       },
       // Pi delivers the message after the running turn's tool calls, before its next model call.
-      async steer(text, id) {
+      async steer(text, id, attachments) {
         if (closed) throw new Error('Pi session is closed');
         if (!command)
           throw new NativeRequestRefused('Pi has no running turn to add the message to');
         const turnId = command.turnId;
-        await request({ type: 'steer', message: text });
+        const payload = buildPiPromptPayload(text, attachments);
+        await request({
+          type: 'steer',
+          message: payload.message,
+          ...(payload.images ? { images: payload.images } : {}),
+        });
         publish({ type: 'command.accepted', commandId: id, turnId, text });
       },
       async respond() {

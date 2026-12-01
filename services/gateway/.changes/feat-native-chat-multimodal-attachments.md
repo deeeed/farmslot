@@ -1,0 +1,1 @@
+- Route `native.session.attachment.upload` and `native.session.send` attachment references through authorized native session and pinned worker paths with execution-node capability gating.

@@ -55,6 +55,12 @@ mock.module('./components/NativeSessionSetup', {
 mock.module('./components/NativeTimelineCard', {
   namedExports: { NativePendingMessageCard: () => null, NativeTimelineCard: () => null },
 });
+mock.module('./components/NativeAttachmentBar', {
+  namedExports: {
+    NativeAttachmentPickerModal: () => null,
+    NativeAttachmentPreviewStrip: () => null,
+  },
+});
 
 type ScreenProps = ComponentProps<typeof NativeConversationScreen>;
 
@@ -152,8 +158,12 @@ async function renderConversation(
     requests: [],
     responses: [],
     draft: '',
+    attachments: [],
+    multimodal: { supported: true, kinds: ['image', 'document'] },
+    sentAttachmentPreviews: {},
     pending: undefined,
     pendingText: undefined,
+    pendingAttachments: undefined,
     receipt: undefined,
     canRetry: false,
     canEdit: false,
@@ -220,6 +230,9 @@ async function renderConversation(
     refresh: noAsyncAction,
     retryRun: noAsyncAction,
     send: noAsyncAction,
+    addAttachment: noAction,
+    removeAttachment: noAction,
+    retryAttachment: noAction,
     retry: noAsyncAction,
     edit: noAsyncAction,
     respond: noAsyncAction,
@@ -369,4 +382,17 @@ test('compact native header omits empty history notice and renders contextual co
   });
   assert.match(withHistoryNotice, /companion-native-history-notice/);
   assert.match(withHistoryNotice, /companion-native-history-open/);
+  assert.match(withHistoryNotice, /companion-native-attach-button/);
+  assert.doesNotMatch(withHistoryNotice, /companion-native-attach-unsupported/);
+
+  const unsupportedMultimodal = await renderConversation('idle', {
+    multimodal: {
+      supported: false,
+      kinds: [],
+      reason: 'Model "deepseek-v4" is text-only and does not support multimodal attachments.',
+    },
+  });
+  assert.match(unsupportedMultimodal, /companion-native-attach-button/);
+  assert.match(unsupportedMultimodal, /companion-native-attach-unsupported/);
+  assert.match(unsupportedMultimodal, /text-only/);
 });

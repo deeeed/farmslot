@@ -15,6 +15,7 @@ import {
   PIPELINE_VISUAL_RESULT_SCHEMA,
 } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
+import { buildClaudeUserContent } from './attachment-delivery.js';
 import { claudeHeadlessDisallowedTools, claudeHeadlessEnvironment } from './claude-headless.js';
 import { JsonLineProcess } from './process.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
@@ -135,6 +136,7 @@ export const claudeNativeAdapter: NativeAdapter = {
     contextCompaction: true,
     structuredResultSchemas: [PIPELINE_VISUAL_RESULT_SCHEMA, PIPELINE_REPAIR_VISUAL_RESULT_SCHEMA],
     resumeAcrossWorkspaces: true,
+    attachments: ['image', 'document'],
   },
   workspaceResumeUnavailableReason: (version) => {
     const parsed = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(version);
@@ -650,17 +652,18 @@ export const claudeNativeAdapter: NativeAdapter = {
           }
         });
       },
-      async send(text, id) {
+      async send(text, id, attachments) {
         if (pendingCompaction) throw new Error('Compaction must finish before task delivery');
-        if (!text) throw new Error('Claude prompt must not be empty');
+        if (!text && !attachments?.length) throw new Error('Claude prompt must not be empty');
+        const payload = buildClaudeUserContent(text, attachments);
         // Correlation is assigned before writing. Native replay may arrive after
         // tool requests and streamed output, so send must not wait for that replay.
         commandId = id;
-        pendingCommands.set(text, id);
+        pendingCommands.set(payload.correlationText, id);
         try {
-          process.write({ type: 'user', message: { role: 'user', content: text } });
+          process.write({ type: 'user', message: { role: 'user', content: payload.content } });
         } catch (error) {
-          pendingCommands.delete(text);
+          pendingCommands.delete(payload.correlationText);
           commandId = undefined;
           throw error;
         }

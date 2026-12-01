@@ -22,6 +22,7 @@ const BOOLEAN_CAPABILITIES: Record<BooleanCapability, true> = {
   supportsStructuredResults: true,
   supportsHostRefresh: true,
   supportsSessionArchive: true,
+  supportsAttachments: true,
 };
 
 export function nativeNodeDeclaration(

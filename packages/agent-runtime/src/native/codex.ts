@@ -19,6 +19,7 @@ import {
   PIPELINE_VISUAL_RESULT_SCHEMA,
 } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
+import { buildCodexTurnInput } from './attachment-delivery.js';
 import { modelQuestionsOffByRunner } from './model-questions.js';
 import { nativeChecklist } from './plan.js';
 import { JsonLineProcess, NativeRequestRefused } from './process.js';
@@ -163,6 +164,7 @@ export const codexNativeAdapter: NativeAdapter = {
     structuredResultSchemas: [PIPELINE_VISUAL_RESULT_SCHEMA, PIPELINE_REPAIR_VISUAL_RESULT_SCHEMA],
     resumeAcrossWorkspaces: true,
     steer: true,
+    attachments: ['image', 'document'],
   },
   async start(options, emit) {
     let effort = DEFAULT_CODEX_EFFORT;
@@ -450,7 +452,7 @@ export const codexNativeAdapter: NativeAdapter = {
         if (mode === 'ask' && !gitRoot) gitRoot = await gitWritableRoot(options.cwd, options.env);
         approvalMode = mode;
       },
-      async send(text, id) {
+      async send(text, id, attachments) {
         commandId = id;
         structuredResult = undefined;
         structuredResultError = undefined;
@@ -458,7 +460,7 @@ export const codexNativeAdapter: NativeAdapter = {
         const result = wireObject(
           await (startingTurn = process.request('turn/start', {
             threadId: nativeSessionId,
-            input: [{ type: 'text', text }],
+            input: buildCodexTurnInput(text, attachments),
             ...(options.approvalMode !== undefined
               ? {
                   approvalPolicy: approvalMode === 'bypass' ? 'never' : 'untrusted',
@@ -501,13 +503,13 @@ export const codexNativeAdapter: NativeAdapter = {
         });
       },
       // Joins the running turn. Its events stay stamped with the turn's own command.
-      async steer(text, id) {
+      async steer(text, id, attachments) {
         if (!turnId)
           throw new NativeRequestRefused('Codex has no running turn to add the message to');
         const result = wireObject(
           await process.request('turn/steer', {
             threadId: nativeSessionId,
-            input: [{ type: 'text', text }],
+            input: buildCodexTurnInput(text, attachments),
             expectedTurnId: turnId,
             clientUserMessageId: id,
           }),

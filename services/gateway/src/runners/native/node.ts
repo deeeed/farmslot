@@ -13,6 +13,7 @@ import {
   NATIVE_WORKER_STATE,
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_TRANSFER,
+  NATIVE_WORKER_UPLOAD_ATTACHMENT,
 } from '@farmslot/agent-runtime/native';
 import {
   NATIVE_HOST_START_TIMEOUT_MS,
@@ -384,6 +385,16 @@ export async function routeNativeExecution(
     throw new GatewayMethodError(
       'NATIVE_SESSION_ERROR',
       'Native execution node upgrade required for idempotent creation; existing sessions remain available',
+    );
+  if (
+    (method === Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD ||
+      method === NATIVE_WORKER_UPLOAD_ATTACHMENT ||
+      (Array.isArray(params.attachments) && params.attachments.length > 0)) &&
+    !node.nativeSessions.supportsAttachments
+  )
+    throw new GatewayMethodError(
+      'NATIVE_SESSION_ERROR',
+      'Execution node upgrade required for multimodal chat attachments',
     );
   if (worker && !node.nativeSessions.supportsWorkers)
     throw new GatewayMethodError(

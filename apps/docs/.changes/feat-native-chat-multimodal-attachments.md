@@ -1,0 +1,1 @@
+- Regenerate gateway API reference docs with `native.session.attachment.upload`.

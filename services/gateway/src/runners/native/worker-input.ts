@@ -4,6 +4,7 @@ import {
   NATIVE_WORKER_RESPOND,
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STEER,
+  NATIVE_WORKER_UPLOAD_ATTACHMENT,
 } from '@farmslot/agent-runtime/native';
 import { nativeSendDelivery } from '@farmslot/agent-runtime/native/service';
 import {
@@ -28,6 +29,7 @@ import { cancelNativeWorkerContext } from './worker.js';
 import { isNativeWorkerInstructionCommandId } from './worker-control.js';
 
 export const NATIVE_WORKER_INPUT_METHODS: readonly string[] = [
+  Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD,
   Methods.NATIVE_SESSION_SEND,
   Methods.NATIVE_SESSION_RESPOND,
   Methods.NATIVE_SESSION_INTERRUPT,
@@ -198,13 +200,28 @@ async function routePinnedWorkerInput(
     if (run.slotId) await ensureWorkerContinuationReady(run.slotId, run.id);
     current();
   }
+  if (method === Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD) {
+    return routeNativeExecution(binding.ownerPrincipalId, NATIVE_WORKER_UPLOAD_ATTACHMENT, {
+      ...nativeTarget,
+      attachment: {
+        attachmentId: params.attachmentId,
+        filename: params.filename,
+        mimeType: params.mimeType,
+        byteLength: params.byteLength,
+        chunkIndex: params.chunkIndex,
+        chunkCount: params.chunkCount,
+        contentBase64: params.contentBase64,
+      },
+    });
+  }
   if (method === Methods.NATIVE_SESSION_SEND) {
     if (run.reviewWorkspace?.retainedAt && run.reviewResult && context.role === 'review') {
+      const hasAttachments = Array.isArray(params.attachments) && params.attachments.length > 0;
       if (
         typeof params.commandId !== 'string' ||
         !params.commandId.trim() ||
         typeof params.text !== 'string' ||
-        !params.text.trim()
+        (!params.text.trim() && !hasAttachments)
       )
         throw new GatewayMethodError(
           'INVALID_PARAMS',
@@ -217,7 +234,12 @@ async function routePinnedWorkerInput(
     return routeNativeExecution(
       binding.ownerPrincipalId,
       steer ? NATIVE_WORKER_STEER : NATIVE_WORKER_SEND,
-      { ...nativeTarget, commandId: params.commandId, text: params.text },
+      {
+        ...nativeTarget,
+        commandId: params.commandId,
+        text: params.text,
+        ...(params.attachments !== undefined ? { attachments: params.attachments } : {}),
+      },
     );
   }
   if (method === Methods.NATIVE_SESSION_RESPOND)

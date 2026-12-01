@@ -1,5 +1,7 @@
 import type {
   NativeApprovalMode,
+  NativeAttachmentKind,
+  NativeAttachmentMime,
   NativeContextCompactionEvidence,
   NativeResultSchema,
   NativeSessionCapabilities,
@@ -7,6 +9,16 @@ import type {
   NativeSessionResponse,
   SafetyTier,
 } from '@farmslot/protocol';
+
+export interface NativeAdapterAttachment {
+  attachmentId: string;
+  filename: string;
+  mimeType: NativeAttachmentMime;
+  kind: NativeAttachmentKind;
+  byteLength: number;
+  storedPath: string;
+  sha256: string;
+}
 
 import type { ProcessIdentity } from './process-tree.js';
 import type { NativeProcessSandbox } from './review-sandbox.js';
@@ -42,13 +54,13 @@ export interface NativeAdapterSession {
   /** Effective model ID confirmed by the native protocol, when reported. */
   model?: string;
   capabilities?: NativeSessionCapabilities;
-  send(text: string, commandId: string): Promise<void>;
+  send(text: string, commandId: string, attachments?: NativeAdapterAttachment[]): Promise<void>;
   /** No ordinary turn, task signal or source inspection is permitted during maintenance. */
   compact?(focus: string): Promise<NativeContextCompactionEvidence>;
   /** Changes only the next idle standalone turn. Never grants worker authority. */
   setApprovalMode?(mode: NativeApprovalMode): Promise<void>;
   /** Adds input to the running turn (`capabilities.steer`); rejects when the runner refuses it. */
-  steer?(text: string, commandId: string): Promise<void>;
+  steer?(text: string, commandId: string, attachments?: NativeAdapterAttachment[]): Promise<void>;
   respond(requestId: string, response: NativeSessionResponse): Promise<void>;
   interrupt(): Promise<void>;
   close(): Promise<void>;

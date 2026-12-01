@@ -17,6 +17,7 @@ import {
   NATIVE_WORKER_STATE,
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_TRANSFER,
+  NATIVE_WORKER_UPLOAD_ATTACHMENT,
 } from './worker-launch.js';
 
 /** Private execution-node operation. The gateway derives launch settings from its run/slot config. */
@@ -59,6 +60,8 @@ export async function routeNativeWorkerSession(
       resumeCommandId: params.resumeCommandId,
       commandId: params.commandId,
       text: params.text,
+      attachments: params.attachments,
+      attachment: params.attachment,
       compaction: params.compaction,
       requestId: params.requestId,
       response: params.response,
@@ -110,6 +113,7 @@ export async function routeNativeWorkerSession(
     if (
       request.method === NATIVE_WORKER_SEND ||
       request.method === NATIVE_WORKER_STEER ||
+      request.method === NATIVE_WORKER_UPLOAD_ATTACHMENT ||
       request.method === NATIVE_WORKER_CANCEL_COMMAND ||
       request.method === NATIVE_WORKER_CLOSE ||
       request.method === NATIVE_WORKER_CONFIRM_STOPPED ||
@@ -122,9 +126,23 @@ export async function routeNativeWorkerSession(
         leaseId: request.leaseId,
       };
       if (request.method === NATIVE_WORKER_SEND)
-        return await client.sendWorker(owner, target, request.commandId, request.text);
+        return await client.sendWorker(
+          owner,
+          target,
+          request.commandId,
+          request.text,
+          request.attachments,
+        );
       if (request.method === NATIVE_WORKER_STEER)
-        return await client.steerWorker(owner, target, request.commandId, request.text);
+        return await client.steerWorker(
+          owner,
+          target,
+          request.commandId,
+          request.text,
+          request.attachments,
+        );
+      if (request.method === NATIVE_WORKER_UPLOAD_ATTACHMENT)
+        return await client.uploadAttachmentWorker(owner, target, request.attachment);
       if (request.method === NATIVE_WORKER_CANCEL_COMMAND)
         return { receipt: await client.cancelCommandWorker(owner, target, request.commandId) };
       if (request.method === NATIVE_WORKER_CLOSE)
