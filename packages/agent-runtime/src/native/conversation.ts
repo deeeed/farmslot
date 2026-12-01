@@ -8,7 +8,7 @@ import type {
   NativeSessionEvent,
   NativeSessionReadResult,
 } from '@farmslot/protocol';
-import { appendToolOutputTail, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
+import { applyToolOutputDelta, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
 const MAX_FRAME = 1024 * 1024;
@@ -161,20 +161,13 @@ export class NativeConversationJournal {
               continue;
             if (candidate.event.type === 'tool.completed') break;
             if (candidate.event.type !== 'tool.started') continue;
-            const currentOutput = candidate.event.tool?.output;
-            if (currentOutput === undefined || typeof currentOutput === 'string') {
-              const nextOutput = appendToolOutputTail(
-                currentOutput ?? '',
-                event.chunk,
-                MAX_TOOL_OUTPUT_DELTA_BYTES,
-              );
-              const updated: NativeSessionEvent = {
-                ...candidate.event,
-                tool: {
-                  ...(candidate.event.tool ?? { name: 'Tool' }),
-                  output: nextOutput,
-                },
-              };
+            const updatedTool = applyToolOutputDelta(
+              candidate.event.tool,
+              event.chunk,
+              MAX_TOOL_OUTPUT_DELTA_BYTES,
+            );
+            if (updatedTool) {
+              const updated: NativeSessionEvent = { ...candidate.event, tool: updatedTool };
               const nextBytes = encodedBytes(updated);
               this.projectionBytes += nextBytes - candidate.bytes;
               candidate.event = updated;

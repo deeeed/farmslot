@@ -37,3 +37,24 @@ test('ACP forwards agent_thought_chunk as thinking.delta and in-progress tool up
     f.cleanup();
   }
 });
+
+test('ACP computes cumulative stdout and stderr deltas separately without duplication', async () => {
+  const [, adapter] = acpAdapters[0];
+  const f = setup();
+  const events: NativeEventInput[] = [];
+  const session = await adapter.start(f, (event) => events.push(event));
+  try {
+    await session.send('stream-stdout-stderr', 'c-streams');
+    await until(() => events.some((event) => event.type === 'turn.completed'));
+    const deltas = events
+      .filter((event) => event.commandId === 'c-streams' && event.type === 'tool.output.delta')
+      .map((event) => ({ nativeId: event.nativeId, stream: event.stream, chunk: event.chunk }));
+    assert.deepEqual(deltas, [
+      { nativeId: 'cmd2', stream: 'stdout', chunk: 'out2\n' },
+      { nativeId: 'cmd2', stream: 'stderr', chunk: 'err2\n' },
+    ]);
+  } finally {
+    await session.close();
+    f.cleanup();
+  }
+});

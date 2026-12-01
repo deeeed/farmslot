@@ -1181,3 +1181,78 @@ test('reduceNativeConversation coalesces thinking.delta, bounds tool.output.delt
     local: true,
   });
 });
+
+test('reduceNativeConversation preserves structured initial tool output when tool.output.delta arrives', () => {
+  const customDelta = (
+    sequence: number,
+    event: Partial<Extract<NativeSessionDeltaPayload, { kind: 'delta' }>['page']['events'][number]>,
+  ): Extract<NativeSessionDeltaPayload, { kind: 'delta' }> => ({
+    subscriptionId: 'subscription',
+    kind: 'delta',
+    cursor: { ...cursor, sequence },
+    page: {
+      cursor: sequence,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence,
+          at: '2026-11-07T00:00:00Z',
+          commandId: 'command',
+          type: 'text.delta',
+          ...event,
+        },
+      ],
+    },
+  });
+
+  let snapshot = reduceNativeConversation(undefined, initial);
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(1, {
+      type: 'tool.started',
+      nativeId: 'acp-1',
+      tool: {
+        name: 'Run build',
+        kind: 'command',
+        command: 'yarn build',
+        status: 'in_progress',
+        output: { stdout: 'init\n', stderr: '' },
+      },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(2, {
+      type: 'tool.output.delta',
+      nativeId: 'acp-1',
+      chunk: 'step 2\n',
+      stream: 'stdout',
+    }),
+  );
+  assert.equal(snapshot.events[0].tool?.output, 'init\nstep 2\n');
+
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(3, {
+      type: 'tool.started',
+      nativeId: 'acp-2',
+      tool: {
+        name: 'Run lint',
+        kind: 'command',
+        command: 'yarn lint',
+        status: 'in_progress',
+        output: [{ type: 'text', text: 'checking\n' }],
+      },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(4, {
+      type: 'tool.output.delta',
+      nativeId: 'acp-2',
+      chunk: 'done\n',
+    }),
+  );
+  assert.equal(snapshot.events[1].tool?.output, 'checking\ndone\n');
+});

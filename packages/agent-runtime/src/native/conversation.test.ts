@@ -13,6 +13,7 @@ import {
   NativeConversationSubscription,
   splitNativeText,
 } from './conversation.js';
+import { compactEventDiagnostics } from './manager.js';
 
 const session: NativeSessionReadResult['session'] = {
   id: 'session',
@@ -397,4 +398,78 @@ test('journal coalesces thinking.delta, bounds tool.output.delta in projection, 
     assert.equal(reset.snapshot.events[2].usage?.tokensPerSecond, 42.5);
     assert.equal(reset.snapshot.events[2].usage?.local, true);
   }
+});
+
+test('journal preserves structured initial tool output when tool.output.delta chunks arrive', () => {
+  const journal = new NativeConversationJournal('host');
+  journal.commit(
+    page([
+      {
+        ...event(1),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: 'acp-1',
+        tool: {
+          name: 'Run tests',
+          kind: 'command',
+          command: 'yarn test',
+          status: 'in_progress',
+          output: { stdout: 'starting\n', stderr: '' },
+        },
+      },
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(2),
+        type: 'tool.output.delta',
+        text: undefined,
+        nativeId: 'acp-1',
+        chunk: 'done\n',
+        stream: 'stdout',
+      },
+    ]),
+  );
+  const reset = journal.resume();
+  assert.equal(reset.kind, 'reset');
+  if (reset.kind === 'reset') {
+    assert.equal(reset.snapshot.events[0].tool?.output, 'starting\ndone\n');
+  }
+});
+
+test('compactEventDiagnostics bounds oversized inline tool.diffs under the frame budget with an explicit notice', () => {
+  const hugeDiffText = 'x'.repeat(1_200_000);
+  const compacted = compactEventDiagnostics({
+    type: 'tool.completed',
+    commandId: 'c1',
+    nativeId: 'w1',
+    tool: {
+      name: 'write',
+      kind: 'file-edit',
+      paths: ['big.txt'],
+      input: { path: 'big.txt', content: hugeDiffText },
+      diffs: [{ path: 'big.txt', oldText: null, newText: hugeDiffText }],
+      status: 'completed',
+    },
+  });
+  assert.equal(compacted.tool?.diffs, undefined);
+  assert.match(String(compacted.data?.diffsOmitted), /native tool diffs omitted: .* bytes/);
+  assert.match(String(compacted.tool?.output), /native tool diffs omitted: .* bytes/);
+  assert.ok(Buffer.byteLength(JSON.stringify(compacted)) < 64 * 1024);
+
+  // Bounded event commits into the journal and resets cleanly under the 1 MiB frame cap.
+  const journal = new NativeConversationJournal('host');
+  journal.commit(
+    page([
+      {
+        ...event(1),
+        ...compacted,
+        text: undefined,
+      },
+    ]),
+  );
+  const reset = journal.resume();
+  assert.equal(reset.kind, 'reset');
+  assert.ok(Buffer.byteLength(JSON.stringify(reset)) < 1024 * 1024);
 });

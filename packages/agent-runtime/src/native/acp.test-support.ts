@@ -76,6 +76,13 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
    update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Built.'}});
    return result(prompt,{stopReason:'end_turn'});
   }
+  if(text==='stream-stdout-stderr'){
+   update({sessionUpdate:'tool_call',toolCallId:'cmd2',title:'Run check',kind:'execute',status:'in_progress',rawInput:{command:'yarn check'},rawOutput:{stdout:'out1\\n',stderr:'err1\\n'}});
+   update({sessionUpdate:'tool_call_update',toolCallId:'cmd2',status:'in_progress',rawOutput:{stdout:'out1\\nout2\\n',stderr:'err1\\n'}});
+   update({sessionUpdate:'tool_call_update',toolCallId:'cmd2',status:'in_progress',rawOutput:{stdout:'out1\\nout2\\n',stderr:'err1\\nerr2\\n'}});
+   update({sessionUpdate:'tool_call_update',toolCallId:'cmd2',status:'completed',rawOutput:{stdout:'out1\\nout2\\n',stderr:'err1\\nerr2\\n'}});
+   return result(prompt,{stopReason:'end_turn'});
+  }
   send({method:'session/update',params:{sessionId:'other-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'FOREIGN'}}}});
   if(text==='permission')return send({id:71,method:'session/request_permission',params:{sessionId:session,toolCall:{title:'Write fixture',rawInput:{path:'fixture'}},options:[{optionId:'allow-once',kind:'allow_once'},{optionId:'deny-once',kind:'reject_once'}]}});
   if(text==='unknown')return send({id:72,method:'fs/read_text_file',params:{path:'/private'}});

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type {
@@ -29,7 +31,40 @@ const piString = (value: unknown) => (typeof value === 'string' ? value : undefi
 const piNumber = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 
-const LOCAL_MODEL_PATTERN = /^(?:localsparks|omlx)\//;
+const LOCAL_PROVIDERS = new Set(['localsparks', 'omlx', 'ollama', 'lmstudio', 'sparks']);
+const MAX_WRITE_BEFORE_BYTES = 128 * 1024;
+
+type PiWriteBefore = { kind: 'new' } | { kind: 'existing'; text: string } | { kind: 'unknown' };
+
+function isLocalPiProvider(
+  messageProvider: string | undefined,
+  requestedModel: string | undefined,
+  sessionProvider: string | undefined,
+): boolean {
+  const requestedProvider =
+    requestedModel && requestedModel.includes('/')
+      ? requestedModel.slice(0, requestedModel.indexOf('/'))
+      : undefined;
+  const resolved = (messageProvider ?? requestedProvider ?? sessionProvider)?.trim().toLowerCase();
+  return resolved !== undefined && LOCAL_PROVIDERS.has(resolved);
+}
+
+function captureWriteBefore(cwd: string, args: unknown): PiWriteBefore {
+  const input = args && typeof args === 'object' && !Array.isArray(args) ? (args as PiRecord) : {};
+  const path = piString(input.path);
+  if (!path) return { kind: 'unknown' };
+  const target = resolve(cwd, path);
+  try {
+    const info = statSync(target);
+    if (!info.isFile() || info.size > MAX_WRITE_BEFORE_BYTES) return { kind: 'unknown' };
+    const buffer = readFileSync(target);
+    if (buffer.includes(0)) return { kind: 'unknown' };
+    return { kind: 'existing', text: buffer.toString('utf8') };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'new' };
+    return { kind: 'unknown' };
+  }
+}
 
 // Records that belong to the running agent loop; queue, retry and extension notices do not
 // show that Pi took the prompt.
@@ -56,7 +91,11 @@ const PI_TOOL_KINDS: Record<string, NativeToolKind> = {
   ls: 'search',
 };
 
-function piToolDiffs(name: string, input: PiRecord): NativeToolDiff[] | undefined {
+function piToolDiffs(
+  name: string,
+  input: PiRecord,
+  writeBefore?: PiWriteBefore,
+): NativeToolDiff[] | undefined {
   const path = piString(input.path);
   if (!path) return undefined;
   if (name === 'edit') {
@@ -79,7 +118,10 @@ function piToolDiffs(name: string, input: PiRecord): NativeToolDiff[] | undefine
   }
   if (name === 'write') {
     const content = piString(input.content);
-    if (content !== undefined) return [{ path, oldText: null, newText: content }];
+    if (content === undefined) return undefined;
+    if (writeBefore?.kind === 'new') return [{ path, oldText: null, newText: content }];
+    if (writeBefore?.kind === 'existing')
+      return [{ path, oldText: writeBefore.text, newText: content }];
   }
   return undefined;
 }
@@ -117,11 +159,15 @@ function incrementalOutputDelta(previous: string, next: string): string {
   return next;
 }
 
-function piTool(name: string, args: unknown): NativeSessionTool {
+function piTool(
+  name: string,
+  args: unknown,
+  options?: { applied?: boolean; writeBefore?: PiWriteBefore },
+): NativeSessionTool {
   const input = args && typeof args === 'object' ? (args as PiRecord) : {};
   const kind = Object.hasOwn(PI_TOOL_KINDS, name) ? PI_TOOL_KINDS[name] : 'other';
   const path = piString(input.path);
-  const diffs = piToolDiffs(name, input);
+  const diffs = options?.applied ? piToolDiffs(name, input, options.writeBefore) : undefined;
   return {
     name,
     input: args,
@@ -152,6 +198,7 @@ export const piNativeAdapter: NativeAdapter = {
   async start(options, emit) {
     if ((options.mode ?? 'default') !== 'default') throw new Error('Unsupported Pi mode');
     let nativeSessionId = '';
+    let sessionProvider: string | undefined;
     let command:
       | {
           id: string;
@@ -166,6 +213,7 @@ export const piNativeAdapter: NativeAdapter = {
     // Pi sends a tool's arguments only when it starts, and sends cumulative snapshots on updates.
     const toolArgs = new Map<string, unknown>();
     const toolPartialText = new Map<string, string>();
+    const writeBefore = new Map<string, PiWriteBefore>();
     const publish = (event: NativeEventInput) =>
       emit({ commandId: command?.id, turnId: command?.turnId, ...event });
     // The prompt reply and the run's first event can arrive in either order.
@@ -269,7 +317,11 @@ export const piNativeAdapter: NativeAdapter = {
                     ...(costUsd !== undefined ? { costUsd } : {}),
                     ...(tokensPerSecond !== undefined ? { tokensPerSecond } : {}),
                     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
-                    local: LOCAL_MODEL_PATTERN.test(options.model ?? ''),
+                    local: isLocalPiProvider(
+                      piString(final.provider),
+                      options.model,
+                      sessionProvider,
+                    ),
                   };
                   publish({ type: 'turn.usage', usage });
                 }
@@ -279,12 +331,20 @@ export const piNativeAdapter: NativeAdapter = {
           }
           case 'tool_execution_start': {
             const toolCallId = piString(message.toolCallId);
+            const toolName = String(message.toolName);
             toolArgs.set(String(message.toolCallId), message.args);
-            if (toolCallId) toolPartialText.delete(toolCallId);
+            if (toolCallId) {
+              toolPartialText.delete(toolCallId);
+              if (toolName === 'write') {
+                writeBefore.set(toolCallId, captureWriteBefore(options.cwd, message.args));
+              } else {
+                writeBefore.delete(toolCallId);
+              }
+            }
             publish({
               type: 'tool.started',
               nativeId: toolCallId,
-              tool: { ...piTool(String(message.toolName), message.args), status: 'in_progress' },
+              tool: { ...piTool(toolName, message.args), status: 'in_progress' },
             });
             break;
           }
@@ -306,14 +366,22 @@ export const piNativeAdapter: NativeAdapter = {
           }
           case 'tool_execution_end': {
             const toolCallId = piString(message.toolCallId);
-            if (toolCallId) toolPartialText.delete(toolCallId);
+            const before = toolCallId ? writeBefore.get(toolCallId) : undefined;
+            if (toolCallId) {
+              toolPartialText.delete(toolCallId);
+              writeBefore.delete(toolCallId);
+            }
+            const failed = message.isError === true;
             publish({
               type: 'tool.completed',
               nativeId: toolCallId,
               tool: {
-                ...piTool(String(message.toolName), toolArgs.get(String(message.toolCallId))),
+                ...piTool(String(message.toolName), toolArgs.get(String(message.toolCallId)), {
+                  applied: !failed,
+                  writeBefore: before,
+                }),
                 output: message.result,
-                status: message.isError === true ? 'failed' : 'completed',
+                status: failed ? 'failed' : 'completed',
               },
             });
             break;
@@ -330,6 +398,7 @@ export const piNativeAdapter: NativeAdapter = {
             command = undefined;
             toolArgs.clear();
             toolPartialText.clear();
+            writeBefore.clear();
             break;
         }
       },
@@ -355,14 +424,15 @@ export const piNativeAdapter: NativeAdapter = {
       if (!nativeSessionId) throw new Error('Pi did not report its session');
       if (options.resumeSessionId && nativeSessionId !== options.resumeSessionId)
         throw new Error('Pi loaded a different native session');
+      const stateModel = state.model === undefined ? {} : piObject(state.model);
+      sessionProvider = piString(stateModel.provider);
       // Set the exact requested model, never a silent fallback. A bare ID leaves the
       // provider to Pi, and a `:<thinking>` suffix sets the level, as Pi's own `--model` does.
       if (options.model) {
         const requested = options.model.replace(PI_THINKING, '');
-        const model = state.model === undefined ? {} : piObject(state.model);
         const selected = requested.includes('/')
-          ? `${String(model.provider)}/${String(model.id)}`
-          : model.id;
+          ? `${String(stateModel.provider)}/${String(stateModel.id)}`
+          : stateModel.id;
         if (selected !== requested) throw new Error(`Pi model is unavailable: ${options.model}`);
       }
       publish({

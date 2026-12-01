@@ -23,7 +23,7 @@ import type { ResourceChangedPayload } from '../transport/events.js';
 
 import { canonicalResourceJson } from './keys.js';
 import {
-  appendToolOutputTail,
+  applyToolOutputDelta,
   MAX_TOOL_OUTPUT_DELTA_BYTES,
   storedNativeHistoryMatches,
 } from './native-history.js';
@@ -219,20 +219,13 @@ export function reduceNativeConversation(
             continue;
           if (candidate.type === 'tool.completed') break;
           if (candidate.type !== 'tool.started') continue;
-          const currentOutput = candidate.tool?.output;
-          if (currentOutput === undefined || typeof currentOutput === 'string') {
-            const nextOutput = appendToolOutputTail(
-              currentOutput ?? '',
-              event.chunk,
-              MAX_TOOL_OUTPUT_DELTA_BYTES,
-            );
-            const updated = {
-              ...candidate,
-              tool: {
-                ...(candidate.tool ?? { name: 'Tool' }),
-                output: nextOutput,
-              },
-            };
+          const updatedTool = applyToolOutputDelta(
+            candidate.tool,
+            event.chunk,
+            MAX_TOOL_OUTPUT_DELTA_BYTES,
+          );
+          if (updatedTool) {
+            const updated = { ...candidate, tool: updatedTool };
             retainedBytes += bytes(updated) - bytes(candidate);
             events[idx] = updated;
           }
