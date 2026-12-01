@@ -133,7 +133,10 @@ export function renderSlotViewSidebarActions(view: SlotView) {
   // Release, Refresh, Recycle, Cleanup) plus configured slot_actions —
   // including their live output streaming. Same component is used by the
   // fleet-view actions modal so behavior stays consistent.
-  return html`<slot-actions-panel slot-id=${view.slotId}></slot-actions-panel>`;
+  return html`<slot-actions-panel
+    slot-id=${view.slotId}
+    .disabled=${view._isMutationBlocked}
+  ></slot-actions-panel>`;
 }
 
 export function renderSlotViewSidebarTask(view: SlotView) {
@@ -671,7 +674,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
                                 .run=${view._linkedRun}
                                 .allowReplay=${canReplayRunSteps(
                                   view._linkedRun,
-                                  view._isRecoveryBlocked,
+                                  view._isMutationBlocked,
                                 )}
                                 @inspector-close=${() => {
                                   view._runPanelSelectedStep = null;

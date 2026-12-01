@@ -19,6 +19,7 @@ import type {
   TaskProgressResult,
   TaskProgressStructured,
 } from '@farmslot/protocol';
+import { Methods } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 import type { ChecklistProgressStep } from '@farmslot/review-dispatch';
 
@@ -315,6 +316,8 @@ export abstract class SlotViewState extends LitElement {
         this._recoveryPhase = 'live';
         this._recoveryMessage = '';
       }
+      const branchError = this._workspaceReads?.errorFor(Methods.GIT_BRANCH_DIFF);
+      if (branchError && !this._branchDiffLoading) this._branchDiffError = branchError;
     },
     () => this._linkedRun?.id,
     () => {
@@ -379,12 +382,14 @@ export abstract class SlotViewState extends LitElement {
     return this._isLive && !this._workspaceReads.hasData && this._recoveryPhase !== 'live';
   }
 
+  /** Live-slot mutations require current workspace reads even when browsing is unblocked. */
+  get _isMutationBlocked(): boolean {
+    return this._isRecoveryBlocked || (this._isLive && !this._workspaceReads.ready);
+  }
+
   get _runActionsBlocked(): boolean {
     return (
-      this._isRecoveryBlocked ||
-      !this._workspaceReads.ready ||
-      !this._linkedRunCurrent ||
-      gateway.connectionState !== 'connected'
+      this._isMutationBlocked || !this._linkedRunCurrent || gateway.connectionState !== 'connected'
     );
   }
 

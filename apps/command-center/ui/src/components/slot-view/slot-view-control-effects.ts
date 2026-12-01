@@ -52,7 +52,7 @@ export function switchSlotViewRelativeSlot(view: SlotView, direction: -1 | 1) {
 }
 
 export async function toggleSlotViewManualMode(view: SlotView, toManual: boolean) {
-  if (!view.slotId || view._manualToggling || view._isRecoveryBlocked) return;
+  if (!view.slotId || view._manualToggling || view._isMutationBlocked) return;
   view._manualToggling = true;
   try {
     await gateway.request(Methods.CONFIG_SLOT_UPDATE, {

@@ -126,6 +126,18 @@ export class WorkspaceReads implements ReactiveController {
       )?.state.error?.message ?? ''
     );
   }
+  /** First real read failure among open reads for `method`, or empty string. */
+  errorFor(method: string): string {
+    return (
+      [...this.reads.values()].find(
+        (r) =>
+          r.method === method &&
+          r.state.error &&
+          !isExpectedReadAbsence(r.state) &&
+          !isSupersededRead(r.state.error),
+      )?.state.error?.message ?? ''
+    );
+  }
   get status() {
     if (this.error) return this.error;
     if (this.settledOrUnavailable || this.reads.size === 0) return '';

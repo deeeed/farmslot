@@ -234,6 +234,12 @@ export async function loadSlotViewBranchDiff(view: SlotView) {
   // Dropped before this read opens, so it can only retire the previous base or slot.
   if (previous) view._workspaceReads.drop(Methods.GIT_BRANCH_DIFF, previous.request);
   view._branchDiffLoading = true;
+  let branchesLoaded = false;
+  const ensureBranchList = () => {
+    if (branchesLoaded || !isCurrent()) return;
+    branchesLoaded = true;
+    if (view._branchDiffBranches.length === 0) view._loadBranchList();
+  };
   try {
     await view._workspaceReads.read<GitBranchDiffResult>(
       Methods.GIT_BRANCH_DIFF,
@@ -247,6 +253,7 @@ export async function loadSlotViewBranchDiff(view: SlotView) {
         view._branchDiffTotalAdd = result.totalAdditions;
         view._branchDiffTotalDel = result.totalDeletions;
         view._branchDiffError = null;
+        ensureBranchList();
       },
     );
   } catch (err) {
@@ -280,9 +287,7 @@ export async function loadSlotViewBranchDiff(view: SlotView) {
   }
 
   // Load branch list for the dropdown (only once per slot)
-  if (isCurrent() && view._branchDiffBranches.length === 0) {
-    view._loadBranchList();
-  }
+  ensureBranchList();
 }
 
 export async function loadSlotViewBranchList(view: SlotView) {

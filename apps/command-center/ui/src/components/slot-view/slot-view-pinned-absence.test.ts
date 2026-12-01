@@ -83,18 +83,43 @@ test('a same-workspace superseded probe cannot cancel its replacement or paint a
   assert.equal(drop.mock.callCount(), 0, 'The replacing probe still owns its query');
 });
 
-test('an expected read absence during task-folder probing stays neutral without setting an error', async (t) => {
+test('an expected read absence during task-folder probing stays neutral and pins when probe recovers', async (t) => {
   installFakeGateway(t);
   const { WorkspaceReads, WorkspaceReadUnavailableError } =
     await import('../workspace/workspace-reads.js');
   const { autoPinSlotViewTaskFolder } = await import('./slot-view-pinned-effects.js');
   const view = fixture(new WorkspaceReads(new FakeControllerHost()));
-  t.mock.method(view._workspaceReads, 'read', () =>
-    Promise.reject(new WorkspaceReadUnavailableError('Run no longer owns this slot workspace')),
+  const applyByPath = new Map<string, (value: { entries: unknown[] }) => void>();
+  t.mock.method(
+    view._workspaceReads,
+    'read',
+    (_method: string, params: { path: string }, apply: (value: { entries: unknown[] }) => void) => {
+      applyByPath.set(params.path, apply);
+      return Promise.reject(
+        new WorkspaceReadUnavailableError('The local file watches are still arming.'),
+      );
+    },
   );
   const drop = t.mock.method(view._workspaceReads, 'drop');
+  let saved = 0;
+  let loaded = 0;
+  view._saveLayout = () => saved++;
+  view._loadPinnedEntries = async () => {
+    loaded++;
+  };
   await autoPinSlotViewTaskFolder(view);
   assert.equal(view._wsError, '');
   assert.equal(view._pinnedFolder, '');
-  assert.equal(drop.mock.callCount(), 1);
+  assert.equal(drop.mock.callCount(), 0, 'Unavailable probes stay subscribed for recovery');
+
+  const [firstPath, applyFirst] = [...applyByPath.entries()][0];
+  applyFirst({ entries: [{ name: 'TASK.md', path: `${firstPath}/TASK.md`, type: 'file' }] });
+  assert.equal(view._pinnedFolder, firstPath);
+  assert.equal(saved, 1);
+  assert.equal(loaded, 1);
+  assert.equal(
+    drop.mock.callCount(),
+    applyByPath.size - 1,
+    'Sibling unavailable probes are dropped once one candidate recovers',
+  );
 });

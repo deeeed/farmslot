@@ -143,7 +143,7 @@ type DecisionOutcome =
 export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState {
   readonly _queries = new ReadyWorkspaceQueries(this);
   // Slot diffs are shared observations, unpinned because gate slots may drop currentRunId.
-  readonly _reads = new WorkspaceReads(this);
+  readonly _reads = new WorkspaceReads(this, () => this._onWorkspaceReadsChanged());
   private _commandRequest: object | undefined;
   private _fileDiffRequest?: object;
   /** The package's retained diff, listed while the slot diff cannot be read. */
@@ -182,6 +182,29 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
 
   _sharedWorkspaceQueriesChanged(): void {
     this.requestUpdate();
+  }
+
+  private _onWorkspaceReadsChanged(): void {
+    const branchError = this._reads?.errorFor?.(Methods.GIT_BRANCH_DIFF);
+    if (branchError && !this._diffLoading && this._heldDiff === undefined) {
+      if (this._payload?.prPackage) {
+        if (!this._diffError) {
+          this._diffFiles = [];
+          this._diffTestPatterns = null;
+          this._selectedFile = '';
+          this._fileDiff = '';
+          this._diffError =
+            'Live slot diff is unavailable. Review the immutable package snapshot and artifacts above; retry diff after the slot is reachable.';
+        }
+      } else {
+        this._recoveryPhase = 'error';
+        this._recoveryMessage = 'Ready workspace failed to recover — retry when ready.';
+      }
+    }
+    const fileError = this._reads?.errorFor?.(Methods.GIT_DIFF);
+    if (fileError && !this._fileDiffLoading && !this._fileDiff && this._heldDiff === undefined) {
+      this._fileDiffError = fileError;
+    }
   }
 
   _retireWorkspaceCommands(): void {
@@ -816,6 +839,18 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
       epoch === this._recoveryEpoch &&
       isRecoveryEpochCurrent(epoch);
     this._reads.releaseMethods([Methods.GIT_BRANCH_DIFF]);
+    let deferredInit = false;
+    const selectInitialFile = () => {
+      const selected = visibleDiffSelection(this._diffSplit().visible, this._selectedFile);
+      if (selected) {
+        this._selectFile(selected);
+      } else {
+        // Nothing visible: drop the previous selection and its diff so showing
+        // tests fetches this branch's file instead of reusing a stale one.
+        this._selectedFile = '';
+        this._fileDiff = '';
+      }
+    };
     try {
       const held = await this._showPackageDiff(false);
       if (!current()) return;
@@ -830,7 +865,19 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
         (next) => {
           if (!current()) return;
           if (this._heldDiff === undefined) this._diffFiles = next.files;
+          this._diffError = '';
+          this._branchDiffLoaded = true;
           this._diffTestPatterns = next.testFilePatterns ?? null;
+          if (this._recoveryPhase === 'error') {
+            this._recoveryPhase = 'live';
+            this._recoveryMessage = '';
+          }
+          if (deferredInit && this._heldDiff === undefined) {
+            deferredInit = false;
+            if (!this._selectedFile || (!this._fileDiff && !this._fileDiffLoading)) {
+              selectInitialFile();
+            }
+          }
         },
       );
       if (!current()) return;
@@ -838,19 +885,12 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
       this._diffError = '';
       this._branchDiffLoaded = true;
       this._diffTestPatterns = result.testFilePatterns ?? null;
-      const selected = visibleDiffSelection(this._diffSplit().visible, this._selectedFile);
-      if (selected) {
-        this._selectFile(selected);
-      } else {
-        // Nothing visible: drop the previous selection and its diff so showing
-        // tests fetches this branch's file instead of reusing a stale one.
-        this._selectedFile = '';
-        this._fileDiff = '';
-      }
+      selectInitialFile();
     } catch (err) {
       if (!current()) return;
       if (err instanceof WorkspaceReadCancelledError) return;
       if (err instanceof WorkspaceReadUnavailableError) {
+        deferredInit = true;
         if (this._payload?.prPackage) {
           await this._showPackageDiff();
           if (!current()) return;
@@ -961,7 +1001,10 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
           this._payload?.prPackage?.reviewSnapshot,
         ),
         (next) => {
-          if (current()) show(next.diff);
+          if (current()) {
+            this._fileDiffError = '';
+            show(next.diff);
+          }
         },
       );
       if (!current()) return;

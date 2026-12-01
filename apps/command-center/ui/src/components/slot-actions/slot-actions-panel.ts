@@ -56,6 +56,8 @@ export class SlotActionsPanel extends LitElement {
   @property({ attribute: 'slot-id' }) slotId = '';
   /** Hide the output panel when an embedding view (e.g. slot-view) renders its own. */
   @property({ type: Boolean }) hideOutput = false;
+  /** Disable all mutating slot actions (e.g. while slot workspace reads are not current). */
+  @property({ type: Boolean }) disabled = false;
   /**
    * Override displayed slot facts for dev harness lifecycle examples.
    * Commands still require the current shared fleet observation.
@@ -229,6 +231,7 @@ export class SlotActionsPanel extends LitElement {
     actionId: string,
     timeoutMs = SLOT_OPERATION_TIMEOUT_MS,
   ): Promise<T | null> {
+    if (this.disabled) return null;
     // Pre-allocate the requestId UI-side so the strict event matchers in
     // connectedCallback know the key BEFORE any script.output frames arrive.
     // Methods that recognise `requestId` in their params (slot.refresh)
@@ -264,6 +267,7 @@ export class SlotActionsPanel extends LitElement {
   }
 
   private _confirm(actionId: string, fn: () => void) {
+    if (this.disabled) return;
     this._confirmTimer.confirm(actionId, fn);
   }
 
@@ -321,6 +325,7 @@ export class SlotActionsPanel extends LitElement {
       label?: string;
     } = {},
   ): Promise<void> {
+    if (this.disabled) return;
     const reqId = `prepare-${crypto.randomUUID()}`;
     this._output = [];
     this._prepareSteps = [];
@@ -353,6 +358,7 @@ export class SlotActionsPanel extends LitElement {
   // ── Configured project.json slot_actions ──
 
   private _runConfiguredAction(actionId: string) {
+    if (this.disabled) return;
     const action = this._slotActions.find((a) => a.id === actionId);
     if (!action || this._runningSlotActionIds.includes(actionId)) return;
     const exec = () => {
@@ -493,7 +499,7 @@ export class SlotActionsPanel extends LitElement {
   }
 
   private _isDisabled(id: string): boolean {
-    if (this._running || !isFleetCurrent()) return true;
+    if (this.disabled || this._running || !isFleetCurrent()) return true;
     const a = this._actionAvailability(id as Parameters<typeof this._actionAvailability>[0]);
     return !a.available;
   }
@@ -672,7 +678,7 @@ export class SlotActionsPanel extends LitElement {
           .runBranch=${this._prepareBranch}
           .slotBranch=${this._slot?.branch ?? ''}
           .slotHealth=${this._slot?.health ?? null}
-          .disabled=${this._running}
+          .disabled=${this.disabled || this._running}
           .showForce=${false}
           @prepare-options-change=${(event: CustomEvent<SlotPrepareOptionsChangeDetail>) => {
             this._prepareProfile = event.detail.prepareProfile;
@@ -683,12 +689,12 @@ export class SlotActionsPanel extends LitElement {
           class="sap-prepare-input"
           .value=${this._prepareBranch}
           placeholder="branch (optional — keep current: ${this._slot?.branch ?? 'main'})"
-          ?disabled=${this._running}
+          ?disabled=${this.disabled || this._running}
           @input=${(e: Event) => (this._prepareBranch = (e.target as HTMLInputElement).value)}
         />
         <button
           class="sap-btn ${confirming ? 'confirming' : ''} ${running ? 'running' : ''}"
-          ?disabled=${this._running || !isFleetCurrent()}
+          ?disabled=${this.disabled || this._running || !isFleetCurrent()}
           @click=${this._prepare}
         >
           ${prepareLabel}
@@ -992,7 +998,8 @@ export class SlotActionsPanel extends LitElement {
                 (action) => html`
                   <button
                     class=${`sap-btn ${this._copiedSlotActionId === action.id ? 'confirming' : (action.style ?? '')}`}
-                    ?disabled=${!isFleetCurrent() ||
+                    ?disabled=${this.disabled ||
+                    !isFleetCurrent() ||
                     this._runningSlotActionIds.includes(action.id) ||
                     this._running}
                     title=${action.description ?? ''}
@@ -1020,7 +1027,7 @@ export class SlotActionsPanel extends LitElement {
                     <button
                       class="sap-btn danger"
                       style="margin-top:8px"
-                      ?disabled=${!isFleetCurrent()}
+                      ?disabled=${this.disabled || !isFleetCurrent()}
                       @click=${() => this._recycle(true)}
                     >
                       Force Reset
@@ -1034,7 +1041,7 @@ export class SlotActionsPanel extends LitElement {
                       class=${this._btnClass('refresh-force', 'danger')}
                       style="margin-top:8px"
                       title="Discard local changes and reset to default @ origin"
-                      ?disabled=${!isFleetCurrent()}
+                      ?disabled=${this.disabled || !isFleetCurrent()}
                       @click=${() => this._refresh(true)}
                     >
                       ${this._label('refresh-force', 'Force Refresh', 'Confirm Force Refresh?')}

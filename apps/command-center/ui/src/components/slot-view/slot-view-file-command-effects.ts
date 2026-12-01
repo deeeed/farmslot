@@ -70,7 +70,7 @@ export async function saveSlotViewFile(view: SlotView): Promise<void> {
       activeFile: path,
       isLive: view._isLive,
       saveFeedback: view._saveFeedback,
-      recoveryBlocked: view._isRecoveryBlocked,
+      recoveryBlocked: view._isMutationBlocked,
       activeTabType: tab?.type,
       editable: slotViewEditable(view, path),
     })

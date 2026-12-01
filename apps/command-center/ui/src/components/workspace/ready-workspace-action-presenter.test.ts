@@ -631,19 +631,32 @@ test('retiring a workspace clears the prior owner curation and file contents', (
   assert.equal(view._selectedFile, '');
 });
 
-test('expected read absence during ready branch diff stays neutral and unblocks recovery', async (t) => {
+test('expected read absence during ready branch diff stays neutral, selects first file on recovery, and surfaces late real failures', async (t) => {
   const { WorkspaceReadUnavailableError } = await import('./workspace-reads.js');
   const consoleError = t.mock.method(console, 'error', () => {});
-  branchDiffReply = () =>
-    Promise.reject(new WorkspaceReadUnavailableError('Run no longer owns this slot workspace'));
-  t.after(() => {
-    branchDiffReply = undefined;
-  });
   const view = makePresenter({
     decision: gateDecision(),
     _activeTab: 'diff',
     _recoveryPhase: 'rehydrating',
     _recoveryMessage: 'Refreshing ready workspace from gateway…',
+  });
+  let applyBranch!: (next: { files: GitBranchDiffFile[]; testFilePatterns?: string[] }) => void;
+  let lateBranchError = '';
+  Object.assign(view._reads, {
+    read: async (
+      method: string,
+      params: { slotId: string; path?: string },
+      apply: (value: unknown) => void,
+    ) => {
+      if (method === Methods.GIT_BRANCH_DIFF) {
+        applyBranch = apply as typeof applyBranch;
+        throw new WorkspaceReadUnavailableError('The local file watches are still arming.');
+      }
+      const value = { diff: `diff for ${params.path}` };
+      apply(value);
+      return value;
+    },
+    errorFor: (method: string) => (method === Methods.GIT_BRANCH_DIFF ? lateBranchError : ''),
   });
   view.updated(new Map());
   view._initialized = true;
@@ -653,4 +666,24 @@ test('expected read absence during ready branch diff stays neutral and unblocks 
   assert.equal(view._diffLoading, false);
   assert.equal(view._diffError, '');
   assert.equal(consoleError.mock.callCount(), 0);
+
+  // A real error arriving later on the still-observed read surfaces recovery error state.
+  lateBranchError = 'EACCES: permission denied';
+  Reflect.get(view, '_onWorkspaceReadsChanged').call(view);
+  assert.equal(view._recoveryPhase, 'error');
+  assert.match(view._recoveryMessage, /retry when ready/i);
+
+  // First successful observation recovers and selects the initial visible file once.
+  lateBranchError = '';
+  applyBranch({ files: [codeFile, testFile] });
+  await flush();
+  assert.equal(view._recoveryPhase, 'live');
+  assert.equal(view._selectedFile, codeFile.path);
+  assert.equal(view._fileDiff, `diff for ${codeFile.path}`);
+
+  // Subsequent branch diff updates do not reset a user's file selection.
+  await view._selectFile(testFile.path);
+  applyBranch({ files: [codeFile, testFile] });
+  await flush();
+  assert.equal(view._selectedFile, testFile.path);
 });

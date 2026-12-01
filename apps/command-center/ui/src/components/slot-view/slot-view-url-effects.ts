@@ -1,6 +1,7 @@
 import type { GitDiffResult } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
 
+import { isExpectedReadAbsence } from '../../utils/resource-read-status.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { browserViewState } from '../../utils/view-state.js';
 import type { ResourcePanel } from '../resources/resource-panel.js';
@@ -199,7 +200,15 @@ export async function openSlotViewFileFromUrl(view: SlotView, file: string): Pro
         );
         if (!result.diff.trim()) {
           const loaded = await loadSlotViewGitFileContent(view, cacheKey, path, head);
-          if (!loaded) return;
+          if (!loaded) {
+            const state = view._workspaceReads.stateOf?.(Methods.GIT_SHOW, {
+              slotId: view.slotId,
+              ref: head,
+              path,
+            });
+            if (state && isExpectedReadAbsence(state)) view._openFile(cacheKey, 'file', true);
+            return;
+          }
           view._openFile(cacheKey, 'file');
           view._pinFile(cacheKey);
           return;
@@ -208,11 +217,11 @@ export async function openSlotViewFileFromUrl(view: SlotView, file: string): Pro
         next.set(cacheKey, result.diff);
         view._liveDiffContents = next;
       } catch (err) {
-        if (
-          err instanceof WorkspaceReadCancelledError ||
-          err instanceof WorkspaceReadUnavailableError
-        )
+        if (err instanceof WorkspaceReadCancelledError) return;
+        if (err instanceof WorkspaceReadUnavailableError) {
+          view._openBranchDiffFile(path, cacheKey);
           return;
+        }
         const next = new Map(view._liveDiffContents);
         next.set(cacheKey, `Error: ${err instanceof Error ? err.message : 'Failed to load diff'}`);
         view._liveDiffContents = next;
@@ -223,5 +232,15 @@ export async function openSlotViewFileFromUrl(view: SlotView, file: string): Pro
   }
 
   await view._handleFileSelect(file);
+  if (!view._openFiles.some((tab) => tab.path === file) && view._isLive) {
+    const state = view._workspaceReads.stateOf?.(Methods.FS_READ, {
+      slotId: view.slotId,
+      path: file,
+    });
+    if (state && isExpectedReadAbsence(state)) {
+      view._openFile(file, 'file', true);
+      return;
+    }
+  }
   view._pinFile(file);
 }

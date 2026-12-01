@@ -74,6 +74,7 @@ export abstract class ReviewWorkspaceState extends LitElement {
   @state() _commentFileContent = '';
   @state() _commentFileLoading = false;
   @state() _commentFileError = '';
+  @state() _commentFileUnavailable = false;
   @state() _revealLine = 0;
   @state() _recoveryPhase: RecoveryPhase = 'live';
   @state() _recoveryMessage = '';

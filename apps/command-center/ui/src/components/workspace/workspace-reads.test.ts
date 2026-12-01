@@ -367,6 +367,7 @@ test(
         err.message === 'Run no longer owns this slot workspace',
     );
     assert.equal(reads.error, '');
+    assert.equal(reads.errorFor('fs.list'), '');
     assert.equal(reads.status, '');
     assert.equal(reads.ready, false);
     assert.equal(reads.hasData, false);
@@ -384,5 +385,73 @@ test(
     );
     assert.equal(nativeReads.ready, false);
     assert.match(nativeReads.error, /saved authenticated reader/i);
+    assert.match(
+      nativeReads.errorFor('native.session.workspace.changes'),
+      /saved authenticated reader/i,
+    );
+    assert.equal(nativeReads.errorFor('fs.list'), '');
+  },
+);
+
+test(
+  'a real read failure arriving after an initial expected absence surfaces through errorFor and changed',
+  { timeout: 5000 },
+  async (t) => {
+    let failWith: Error = Object.assign(new Error('The local file watches are still arming.'), {
+      code: 'RESOURCE_OBSERVATION_UNAVAILABLE',
+    });
+    const transport: ResourceCacheTransport = {
+      getConnection: () => ({
+        id: 1,
+        connected: true,
+        authMode: 'none',
+        scope: { gatewayUrl: 'ws://late-error.test' },
+        capabilities: {
+          httpBearerAuth: true,
+          voiceInstructionFormatting: false,
+          resourceChanges: {
+            version: 1,
+            epoch: 'late-error',
+            versionLists: false,
+            observedReads: 1,
+            workspaceReads: 1,
+          },
+        },
+      }),
+      resynchronize() {},
+      onConnectionChange: () => () => {},
+      onResourceChanged: () => () => {},
+      request: () => Promise.reject(failWith),
+    };
+    const ownedCache = createGatewayResourceCache({ transport });
+    cache = ownedCache;
+    owner = 'late-error-owner';
+    const host = new FakeControllerHost();
+    const seenErrors: string[] = [];
+    const reads = new WorkspaceReads(host, () => {
+      const err = reads.errorFor('git.branchDiff');
+      if (err) seenErrors.push(err);
+    });
+    host.connect();
+    t.after(async () => {
+      host.disconnect();
+      await ownedCache.dispose();
+      cache = undefined;
+      owner = 'first-owner';
+    });
+
+    await assert.rejects(
+      reads.read('git.branchDiff', { slotId: 'slot-1', base: 'main' }, () => {}),
+      WorkspaceReadUnavailableError,
+    );
+    assert.equal(reads.errorFor('git.branchDiff'), '');
+    assert.deepEqual(seenErrors, []);
+
+    failWith = Object.assign(new Error('EACCES: permission denied'), {
+      code: 'RESOURCE_OBSERVATION_UNAVAILABLE',
+    });
+    await reads.retry();
+    assert.match(reads.errorFor('git.branchDiff'), /EACCES/);
+    assert.ok(seenErrors.some((msg) => /EACCES/.test(msg)));
   },
 );
