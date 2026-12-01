@@ -46,12 +46,12 @@ import { type AppState, getState, isHydrating, subscribe } from '../../state.js'
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { listPinnedSlots, listPinnedWorkspaces } from '../../utils/pinned-slots.js';
 import { hashParams } from '../../utils/url-state.js';
+import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
   encodeWorkerTerminalRef,
   filterSlotsByGlobalFilters,
-  filterStandaloneNativeSessions,
   isCopilotSessionActive,
   isFarmslotWatchEntry,
   isFarmslotWorker,
@@ -65,6 +65,7 @@ import {
   parseWatchItems,
   parseWorkerRefs,
   parseWorkerRouteParam,
+  partitionStandaloneNativeSessions,
   reconcileTerminalWatchlist,
   resolveLocalGatewayMachine,
   RUN_PANES_KEY,
@@ -76,6 +77,7 @@ import {
   sessionsEmptyMessage,
   type SessionTransportFilter,
   shouldRenderWorkerTerminal,
+  SHOW_CLOSED_NATIVE_FIELD,
   STORAGE_KEY,
   type TerminalPane,
   watchEntryDescription,
@@ -112,9 +114,20 @@ export class TerminalSplitView extends LitElement {
   @state() private _endSessionError = '';
   @state() private _workerPaneFilter: WorkerPaneFilter = 'adhoc';
   @state() private _transportFilter: SessionTransportFilter = 'all';
+  @state() private _showClosedNative = false;
   @state() private _nativeSessions: NativeSessionInfo[] = [];
   @state() private _copilotSession: CopilotRuntimeSession | null = null;
   @state() private _localGatewayMachine?: string;
+
+  private readonly displayChoices = new ViewStateBindings(this, [
+    viewBinding(
+      SHOW_CLOSED_NATIVE_FIELD,
+      () => this._showClosedNative,
+      (value) => {
+        this._showClosedNative = value;
+      },
+    ),
+  ]);
 
   private _unsubState?: () => void;
   private _unsubResourceCache?: () => void;
@@ -1099,12 +1112,15 @@ export class TerminalSplitView extends LitElement {
       (worker) => !watched.has(encodeWorkerTerminalRef(worker.ref)),
     );
     const copilotActive = isCopilotSessionActive(this._copilotSession);
-    const standaloneNative = filterStandaloneNativeSessions(
+    const { active: activeNative, closed: closedNative } = partitionStandaloneNativeSessions(
       this._nativeSessions,
       this._globalFilters,
       this._copilotSession,
       this._localGatewayMachine,
     );
+    const standaloneNative = this._showClosedNative
+      ? [...activeNative, ...closedNative]
+      : activeNative;
     const matchingNative = standaloneNative.filter((session) =>
       this._matchesSearch(nativeSessionSearchText(session)),
     );
@@ -1175,6 +1191,21 @@ export class TerminalSplitView extends LitElement {
               </button>
             `,
           )}
+          ${showNative && closedNative.length > 0
+            ? html`
+                <button
+                  class="worker-filter-btn ${this._showClosedNative ? 'active' : ''}"
+                  data-testid="sessions-toggle-closed"
+                  @click=${() => {
+                    this._showClosedNative = !this._showClosedNative;
+                  }}
+                >
+                  ${this._showClosedNative
+                    ? `Hide closed (${closedNative.length})`
+                    : `Show closed (${closedNative.length})`}
+                </button>
+              `
+            : nothing}
           ${showTmux
             ? (['adhoc', 'farmslot', 'all'] as WorkerPaneFilter[]).map(
                 (filter) => html`

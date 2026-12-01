@@ -69,10 +69,12 @@ export interface CopilotMonitoringPaths {
   copilotRuntimeDir: string;
   projectsDir: string;
   poolDir: string;
+  gatewayRpc?: string;
 }
 
 export interface CopilotBootstrapInput {
   generatedAt: string;
+  gatewayPort?: string | number;
   runtime: {
     runner: string;
     model: string;
@@ -214,6 +216,51 @@ function section(title: string, value: unknown, maxChars = MAX_SECTION_CHARS): s
       ? serialized
       : `${serialized.slice(0, maxChars)}\n... [truncated ${serialized.length - maxChars} chars; query gateway RPC or Monitoring paths for full history]`;
   return `## ${title}\n${body}`;
+}
+
+function formatCompactSlotHealth(health: SlotHealth | string): string {
+  if (typeof health === 'string') return health.trim() || 'unknown';
+  const parts = Object.entries(health)
+    .filter(([, value]) => typeof value === 'string' && value.length > 0 && value !== '-')
+    .map(([key, value]) => `${key}:${value}`);
+  return parts.length > 0 ? parts.join(' ') : 'unknown';
+}
+
+function formatCompactSlot(slot: CopilotProjectTopology['slots'][number]): string {
+  return [
+    slot.slot,
+    `@${slot.machine}`,
+    `[${slot.branch}]`,
+    ...(slot.repo ? [slot.repo] : []),
+    formatCompactSlotHealth(slot.health),
+  ].join(' ');
+}
+
+function compactProjectsTopology(projects: readonly CopilotProjectTopology[]) {
+  const seen = new Set<string>();
+  const compacted = [];
+  for (const project of projects) {
+    if (seen.has(project.name)) continue;
+    seen.add(project.name);
+    compacted.push({
+      ...project,
+      slots: project.slots.map(formatCompactSlot),
+    });
+  }
+  return compacted;
+}
+
+function resolveGatewayPort(port: string | number | undefined): string {
+  return String(port ?? process.env.GATEWAY_PORT ?? '7777').trim() || '7777';
+}
+
+function buildGatewayRpcCommand(
+  home: string | undefined,
+  port: string | number | undefined,
+): string {
+  const resolvedPort = resolveGatewayPort(port);
+  const envPrefix = home ? `env -u GW_URL FARMSLOT_HOME=${home} ` : 'env -u GW_URL ';
+  return `${envPrefix}farmslot --url ws://localhost:${resolvedPort} --json rpc <method> '<json>'`;
 }
 
 export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string {
@@ -411,6 +458,14 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     'Use run.get RPC or gateway logs to inspect full prepare step outputs.',
   );
 
+  const resolvedPort = resolveGatewayPort(input.gatewayPort);
+  const gatewayRpcCommand =
+    input.monitoringPaths?.gatewayRpc ??
+    buildGatewayRpcCommand(input.monitoringPaths?.home, resolvedPort);
+  const monitoringPaths = input.monitoringPaths
+    ? { ...input.monitoringPaths, gatewayRpc: gatewayRpcCommand }
+    : undefined;
+
   return [
     '# Gateway Co-Pilot Agent Runtime Bootstrap',
     `Generated deterministically at ${input.generatedAt}. This is context, not authorization.`,
@@ -437,19 +492,37 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     section('Checkout state', input.checkout),
     section('Orchestrator diagnostic playbook', {
       role: 'Always-on Farmslot orchestrator monitoring projects, runs, slots, logs, and farm configuration.',
+      gatewayRpc: {
+        command: gatewayRpcCommand,
+        localUrl: `ws://localhost:${resolvedPort}`,
+        readOnlyMethods: [
+          'fleet.status',
+          'run.list',
+          'run.get',
+          'decision.list',
+          'backlog.list',
+          'gateway.doctor',
+          'copilot.status',
+        ],
+        coldBootRule:
+          'On initial boot, read this brief once, reply with a single brief ready line (e.g. "Co-Pilot ready."), and wait for the operator — zero proactive scans or wasted tokens.',
+        sandboxedAccess:
+          'When the operator asks about any run, decision, log, or slot across any configured machine, prefer typed read-only gateway RPCs (which route over WebSocket node-link and work across all configured slots without SSH or dangerous mode), and inspect local configs, logs, or slot repos read-only using the exact paths in Monitoring and log paths and Farm and project monitoring map. Note: health.ssh in fleet.status is a legacy field name indicating node reachability over node-link — never shell out to manual ssh probes.',
+      },
       workflow: [
+        'On initial boot, read this brief once, reply with a single brief ready line, and wait for operator input without running extra tool calls or RPC probes.',
         'Use the Farm and project monitoring map below to locate each project repo, slot worktrees, pack source root, and project.json config path before guessing paths.',
-        'When diagnosing failing runs, stalled workers, or unhealthy slots, correlate run status with worker task directories, gateway/node logs under Monitoring paths, and health checks.',
+        'When diagnosing failing runs, stalled workers, or unhealthy slots across any machine, use typed read-only gateway RPCs over node-link (fleet.status, run.list, run.get, decision.list, backlog.list, gateway.doctor, copilot.status) and correlate with local logs under Monitoring and log paths; never run manual ssh probes.',
         'When diagnosing misconfigured projects, packs, or readiness failures, inspect the project configPath (project.json), pool files under poolDir, and gateway.doctor output, citing exact file paths and keys.',
         'Keep status reports concise and actionable across both desktop (Command Center) and mobile (Companion).',
       ],
     }),
-    ...(input.monitoringPaths ? [section('Monitoring and log paths', input.monitoringPaths)] : []),
+    ...(monitoringPaths ? [section('Monitoring and log paths', monitoringPaths)] : []),
     ...(input.projectsTopology
       ? [
           section(
             'Farm and project monitoring map',
-            input.projectsTopology,
+            compactProjectsTopology(input.projectsTopology),
             MAX_TOPOLOGY_SECTION_CHARS,
           ),
         ]
@@ -498,7 +571,11 @@ export async function buildLiveCopilotBootstrapBrief(input: {
       .filter(([resourceId]) => /dev-server|vite|metro/i.test(resourceId))
       .map(([resourceId, pointer]) => ({ slotId: slot.slot, resourceId, ...pointer })),
   );
-  const projectsTopology: CopilotProjectTopology[] = projects.map((project) => {
+  const seenProjects = new Set<string>();
+  const projectsTopology: CopilotProjectTopology[] = [];
+  for (const project of projects) {
+    if (seenProjects.has(project.name)) continue;
+    seenProjects.add(project.name);
     const packRoot = observedProjectPackRoot(project.name);
     const repoIdentity = sanitizeRepoIdentity(project.repoUrl);
     const slots = (fleet?.slots ?? [])
@@ -510,7 +587,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
         branch: slot.branch,
         health: slot.health,
       }));
-    return {
+    projectsTopology.push({
       name: project.name,
       ...(repoIdentity ? { repoIdentity } : {}),
       defaultBranch: project.defaultBranch,
@@ -522,8 +599,9 @@ export async function buildLiveCopilotBootstrapBrief(input: {
       slots,
       healthChecks: Object.keys(project.health ?? {}),
       defaults: project.defaults,
-    };
-  });
+    });
+  }
+  const gatewayPort = process.env.GATEWAY_PORT || '7777';
   const monitoringPaths: CopilotMonitoringPaths = {
     home: farmPaths.home,
     logsDir: farmPaths.state.logs,
@@ -532,9 +610,11 @@ export async function buildLiveCopilotBootstrapBrief(input: {
     copilotRuntimeDir: farmPaths.state.copilotRuntime,
     projectsDir: farmPaths.projects,
     poolDir: farmPaths.pool,
+    gatewayRpc: buildGatewayRpcCommand(farmPaths.home, gatewayPort),
   };
   return buildCopilotBootstrapBrief({
     generatedAt: new Date().toISOString(),
+    gatewayPort,
     runtime: input.runtime,
     checkout: input.checkout,
     operator,

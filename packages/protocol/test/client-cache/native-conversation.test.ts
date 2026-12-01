@@ -279,6 +279,19 @@ test('a typed tool reads as what it does; an untyped one keeps the runner name',
   );
   assert.equal(nativeToolLabel({ name: 'Grep', kind: 'search', paths: ['src'] }), 'Search src');
   assert.equal(nativeToolLabel({ name: 'Glob', kind: 'search', paths: ['/w/src/'] }), 'Search src');
+  assert.equal(
+    nativeToolLabel({
+      name: 'grep',
+      kind: 'search',
+      title: 'grep copilotStatus',
+      paths: ['services/gateway/src'],
+    }),
+    'grep copilotStatus',
+  );
+  assert.equal(
+    nativeToolLabel({ name: 'grep', kind: 'search', title: 'grep onlyPattern' }),
+    'grep onlyPattern',
+  );
   // No subject, no kind, or a kind without a verb: the runner's own name.
   assert.equal(nativeToolLabel({ name: 'Bash', kind: 'command' }), 'Bash');
   assert.equal(nativeToolLabel({ name: 'WebFetch', kind: 'web' }), 'WebFetch');

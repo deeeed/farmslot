@@ -13,6 +13,7 @@ import {
   hasUnsettledRunExecution,
   refreshTmuxWorkerWatchItem,
   tmuxWorkerWatchId,
+  viewToggleField,
 } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
@@ -47,6 +48,7 @@ export const WORKER_PANES_KEY = 'farmslot:split-view:worker-panes';
 export const RUN_PANES_KEY = 'farmslot:split-view:run-panes';
 export const WORKER_FILTER_KEY = 'farmslot:terminal-worker-filter';
 export const SESSION_TRANSPORT_FILTER_KEY = 'farmslot:sessions-transport-filter';
+export const SHOW_CLOSED_NATIVE_FIELD = viewToggleField('panels', 'sessions-show-closed', false);
 
 export type TerminalPane =
   | { type: 'worker'; ref: TmuxWorkerRef }
@@ -266,17 +268,24 @@ export function resolveLocalGatewayMachine(
   return slots?.find((slot) => slot.health.ssh === 'LOCAL')?.machine;
 }
 
+export function isLiveNativeSession(session: Pick<NativeSessionInfo, 'state'>): boolean {
+  return session.state !== 'closed' && session.state !== 'failed';
+}
+
 export function filterStandaloneNativeSessions(
   sessions: readonly NativeSessionInfo[],
   filters: GlobalFilters,
   copilot?: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null,
   localGatewayMachine?: string,
+  options?: { includeClosed?: boolean },
 ): NativeSessionInfo[] {
+  const includeClosed = options?.includeClosed ?? false;
   const copilotTarget = isCopilotSessionActive(copilot) ? copilot?.nativeSession : undefined;
   const copilotNode = copilotTarget?.executionNodeId ?? 'local';
   return sessions
     .filter((session) => {
       if (session.workerManaged) return false;
+      if (!includeClosed && !isLiveNativeSession(session)) return false;
       if (
         copilotTarget &&
         session.id === copilotTarget.sessionId &&
@@ -295,6 +304,24 @@ export function filterStandaloneNativeSessions(
     })
     .slice()
     .reverse();
+}
+
+export function partitionStandaloneNativeSessions(
+  sessions: readonly NativeSessionInfo[],
+  filters: GlobalFilters,
+  copilot?: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null,
+  localGatewayMachine?: string,
+): { active: NativeSessionInfo[]; closed: NativeSessionInfo[] } {
+  const all = filterStandaloneNativeSessions(sessions, filters, copilot, localGatewayMachine, {
+    includeClosed: true,
+  });
+  const active: NativeSessionInfo[] = [];
+  const closed: NativeSessionInfo[] = [];
+  for (const session of all) {
+    if (isLiveNativeSession(session)) active.push(session);
+    else closed.push(session);
+  }
+  return { active, closed };
 }
 
 export function nativeSessionHref(

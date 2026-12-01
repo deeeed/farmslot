@@ -20,6 +20,7 @@ import {
   isCopilotSessionActive,
   isFarmslotWatchEntry,
   isFarmslotWorker,
+  isLiveNativeSession,
   isSessionTransportFilter,
   isWorkerPaneFilter,
   meaningfulPaneTitle,
@@ -29,6 +30,7 @@ import {
   parseWatchItems,
   parseWorkerRefs,
   parseWorkerRouteParam,
+  partitionStandaloneNativeSessions,
   reconcileTerminalWatchlist,
   resolveLocalGatewayMachine,
   selectActiveRunSlotIds,
@@ -37,6 +39,7 @@ import {
   selectWorkspaceRuns,
   sessionsEmptyMessage,
   shouldRenderWorkerTerminal,
+  SHOW_CLOSED_NATIVE_FIELD,
   slotHasActiveRunTerminal,
   tmuxRefTitle,
   watchEntryDescription,
@@ -627,4 +630,66 @@ test('unified Sessions helpers filter standalone native sessions, deduplicate ac
   assert.equal(sessionsEmptyMessage('native'), 'No native sessions match these filters.');
   assert.equal(sessionsEmptyMessage('tmux'), 'No tmux sessions match these filters.');
   assert.equal(sessionsEmptyMessage('all'), 'No native or tmux sessions match these filters.');
+
+  // Closed and failed standalone native sessions are hidden by default and opt-in via includeClosed.
+  assert.equal(isLiveNativeSession({ state: 'running' }), true);
+  assert.equal(isLiveNativeSession({ state: 'idle' }), true);
+  assert.equal(isLiveNativeSession({ state: 'waiting' }), true);
+  assert.equal(isLiveNativeSession({ state: 'closed' }), false);
+  assert.equal(isLiveNativeSession({ state: 'failed' }), false);
+
+  const mixed = [
+    ...sessions,
+    makeNative('closed-old', { state: 'closed', executionNodeId: 'local' }),
+    makeNative('failed-old', { state: 'failed', executionNodeId: 'mini' }),
+    makeNative('active-live', { state: 'running', executionNodeId: 'local' }),
+  ];
+
+  const liveOnly = filterStandaloneNativeSessions(
+    mixed,
+    { projects: [], machines: [] },
+    copilotActive,
+    localGatewayMachine,
+  );
+  assert.deepEqual(
+    liveOnly.map((s) => s.id),
+    ['active-live', 'newest', 'older'],
+  );
+
+  const withClosed = filterStandaloneNativeSessions(
+    mixed,
+    { projects: [], machines: [] },
+    copilotActive,
+    localGatewayMachine,
+    { includeClosed: true },
+  );
+  assert.deepEqual(
+    withClosed.map((s) => s.id),
+    ['active-live', 'failed-old', 'closed-old', 'newest', 'older'],
+  );
+
+  const partitioned = partitionStandaloneNativeSessions(
+    mixed,
+    { projects: [], machines: [] },
+    copilotActive,
+    localGatewayMachine,
+  );
+  assert.deepEqual(
+    partitioned.active.map((s) => s.id),
+    ['active-live', 'newest', 'older'],
+  );
+  assert.deepEqual(
+    partitioned.closed.map((s) => s.id),
+    ['failed-old', 'closed-old'],
+  );
+
+  // Show closed toggle persists in URL view state when true and omits default false.
+  const params = new URLSearchParams();
+  assert.equal(SHOW_CLOSED_NATIVE_FIELD.read(params), false);
+  SHOW_CLOSED_NATIVE_FIELD.write(params, true);
+  assert.equal(params.get('panels'), 'sessions-show-closed');
+  assert.equal(SHOW_CLOSED_NATIVE_FIELD.read(params), true);
+  SHOW_CLOSED_NATIVE_FIELD.write(params, false);
+  assert.equal(params.has('panels'), false);
+  assert.equal(SHOW_CLOSED_NATIVE_FIELD.read(params), false);
 });

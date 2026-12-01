@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   collectTcpMetrics,
   formatTcpSnapshotDetail,
+  parseDarwinLsofTcpMetrics,
   parseTcpMetrics,
 } from '../../src/node/tcp-metrics.js';
 
@@ -108,4 +109,125 @@ test('snapshot detail includes counts and owners, with an explicit unavailable f
     formatTcpSnapshotDetail({ ...sample, topProcesses: [] }),
     '1 connections (1 ESTABLISHED + 0 TIME_WAIT), ephemeral range 10; top owners: unavailable',
   );
+});
+
+test('parseDarwinLsofTcpMetrics validates header, deduplicates shared socket descriptors, and ranks top processes', () => {
+  const sample = parseDarwinLsofTcpMetrics(
+    '40000\n40009\n',
+    `
+COMMAND     PID   USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+node        101 deeeed   14u  IPv4 0x1111111111111111      0t0  TCP 127.0.0.1:40001->127.0.0.1:7777 (ESTABLISHED)
+node        101 deeeed   15u  IPv4 0x1111111111111111      0t0  TCP 127.0.0.1:40001->127.0.0.1:7777 (ESTABLISHED)
+node        101 deeeed   16u  IPv4 0x2222222222222222      0t0  TCP 127.0.0.1:40002->127.0.0.1:7777 (ESTABLISHED)
+ssh         202 deeeed    3u  IPv4 0x3333333333333333      0t0  TCP 10.0.0.1:40003->10.0.0.2:22 (ESTABLISHED)
+ssh-child   203 deeeed    3u  IPv4 0x3333333333333333      0t0  TCP 10.0.0.1:40003->10.0.0.2:22 (ESTABLISHED)
+curl        303 deeeed    5u  IPv4 0x4444444444444444      0t0  TCP 10.0.0.1:40004->10.0.0.2:443 (TIME_WAIT)
+rapportd    404 deeeed   13u  IPv4 0x5555555555555555      0t0  TCP *:49277 (LISTEN)
+ssh         202 deeeed    6u  IPv6 0x6666666666666666      0t0  TCP [::1]:40005->[::1]:22 (TIME_WAIT)
+`,
+  );
+  // Duplicate FDs for the same socket handle (within PID 101 and shared across PID 202/203) count once in total.
+  assert.equal(sample.established, 3);
+  assert.equal(sample.timeWait, 2);
+  assert.equal(sample.total, 5);
+  assert.equal(sample.ephemeralCapacity, 10);
+  assert.equal(sample.warningThreshold, 5);
+  assert.equal(sample.criticalThreshold, 8);
+  assert.equal(sample.severity, 'warning');
+  assert.deepEqual(sample.topProcesses, [
+    { pid: 101, command: 'node', connections: 2 },
+    { pid: 202, command: 'ssh', connections: 2 },
+    { pid: 203, command: 'ssh-child', connections: 1 },
+    { pid: 303, command: 'curl', connections: 1 },
+  ]);
+
+  assert.throws(() => parseDarwinLsofTcpMetrics('bad', 'COMMAND PID USER NAME\n'), /port range/);
+  assert.throws(
+    () => parseDarwinLsofTcpMetrics('40000 50000', ''),
+    /TCP socket table is unreadable/,
+  );
+  assert.throws(
+    () => parseDarwinLsofTcpMetrics('40000 50000', 'permission denied\n'),
+    /TCP socket table is unreadable/,
+  );
+});
+
+test('darwin collectTcpMetrics uses lsof fallback without falsely reporting ok on partial data', async () => {
+  const calls: string[] = [];
+  // Below threshold: partial lsof subset stays severity: 'unknown' (never falsely reports 'ok').
+  const belowThreshold = await collectTcpMetrics(
+    'darwin',
+    async (command, args) => {
+      calls.push([command, ...args].join(' '));
+      if (command === '/usr/sbin/sysctl') return '49152\n65535\n';
+      if (command === '/usr/sbin/netstat') return '';
+      if (command === '/bin/ps') return '101 node\n';
+      if (command === '/usr/sbin/lsof') {
+        return [
+          'COMMAND     PID   USER   FD   TYPE DEVICE SIZE/OFF NODE NAME',
+          'node        101 deeeed   14u  IPv4 0x1    0t0      TCP 127.0.0.1:49200->127.0.0.1:7777 (ESTABLISHED)',
+          'node        101 deeeed   15u  IPv4 0x2    0t0      TCP 127.0.0.1:49201->127.0.0.1:7777 (TIME_WAIT)',
+          'ssh         202 deeeed    3u  IPv4 0x3    0t0      TCP 127.0.0.1:22 (LISTEN)',
+        ].join('\n');
+      }
+      throw new Error(`unexpected command: ${command}`);
+    },
+    1_000_000,
+  );
+  assert.equal(belowThreshold.severity, 'unknown');
+  if (belowThreshold.severity === 'unknown') {
+    assert.equal(belowThreshold.partial, true);
+    assert.equal(belowThreshold.established, 1);
+    assert.equal(belowThreshold.timeWait, 1);
+    assert.equal(belowThreshold.total, 2);
+    assert.deepEqual(belowThreshold.topProcesses, [{ pid: 101, command: 'node', connections: 2 }]);
+    assert.match(
+      belowThreshold.error,
+      /Partial TCP census via lsof \(2 observed: 1 ESTABLISHED \+ 1 TIME_WAIT.*partial top owners: node pid 101: 2\)/,
+    );
+  }
+  assert.equal(
+    calls.some((call) => call === '/usr/sbin/lsof -nP -iTCP'),
+    true,
+  );
+
+  // Above warning threshold: partial lsof subset already proves pressure, so surface 'warning'.
+  const aboveWarning = await collectTcpMetrics(
+    'darwin',
+    async (command) => {
+      if (command === '/usr/sbin/sysctl') return '40000\n40003\n';
+      if (command === '/usr/sbin/netstat') return '';
+      if (command === '/bin/ps') return '';
+      if (command === '/usr/sbin/lsof') {
+        return [
+          'COMMAND     PID   USER   FD   TYPE DEVICE SIZE/OFF NODE NAME',
+          'node        101 deeeed   14u  IPv4 0x1    0t0      TCP 127.0.0.1:40000->127.0.0.1:7777 (ESTABLISHED)',
+          'node        101 deeeed   15u  IPv4 0x2    0t0      TCP 127.0.0.1:40001->127.0.0.1:7777 (ESTABLISHED)',
+        ].join('\n');
+      }
+      throw new Error(`unexpected command: ${command}`);
+    },
+    1_100_000,
+  );
+  assert.equal(aboveWarning.severity, 'warning');
+  if (aboveWarning.severity !== 'unknown') {
+    assert.equal(aboveWarning.established, 2);
+    assert.equal(aboveWarning.total, 2);
+    assert.deepEqual(aboveWarning.topProcesses, [{ pid: 101, command: 'node', connections: 2 }]);
+  }
+
+  // Both netstat and lsof failing: fail closed with severity: 'unknown'.
+  const bothFailed = await collectTcpMetrics(
+    'darwin',
+    async (command) => {
+      if (command === '/usr/sbin/sysctl') return '49152\n65535\n';
+      if (command === '/usr/sbin/netstat') return '';
+      if (command === '/bin/ps') return '';
+      if (command === '/usr/sbin/lsof') throw new Error('lsof denied');
+      throw new Error(`unexpected command: ${command}`);
+    },
+    1_200_000,
+  );
+  assert.equal(bothFailed.severity, 'unknown');
+  if (bothFailed.severity === 'unknown') assert.match(bothFailed.error, /lsof denied/);
 });

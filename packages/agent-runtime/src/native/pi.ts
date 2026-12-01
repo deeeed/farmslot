@@ -159,6 +159,45 @@ function incrementalOutputDelta(previous: string, next: string): string {
   return next;
 }
 
+const PI_TOOL_CMD_TITLE_CHARS = 72;
+const PI_TOOL_SEARCH_TITLE_CHARS = 60;
+
+function truncateToolTitle(text: string, maxChars: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${trimmed.slice(0, maxChars - 1)}…`;
+}
+
+/** Concise, scannable title for a Pi tool invocation (`read bootstrap.md`, `$ yarn test`, `grep foo`). */
+export function piToolTitle(name: string, args: unknown): string | undefined {
+  const lower = name.trim().toLowerCase();
+  const input = args && typeof args === 'object' && !Array.isArray(args) ? (args as PiRecord) : {};
+  if (lower === 'read' || lower === 'write' || lower === 'edit') {
+    const rawPath = piString(input.path) ?? piString(input.file_path);
+    const trimmed = rawPath?.trim();
+    if (!trimmed) return undefined;
+    const base = trimmed.replace(/\/+$/, '').split('/').at(-1) || trimmed;
+    return `${lower} ${base}`;
+  }
+  if (lower === 'bash' || lower === 'shell' || lower === 'exec') {
+    const rawCommand = piString(input.command) ?? piString(input.cmd);
+    const firstLine = rawCommand?.trim().split(/\r?\n/)[0]?.trim();
+    if (!firstLine) return undefined;
+    return `$ ${truncateToolTitle(firstLine, PI_TOOL_CMD_TITLE_CHARS)}`;
+  }
+  if (lower === 'grep' || lower === 'search' || lower === 'glob' || lower === 'find') {
+    const rawQuery =
+      piString(input.pattern) ??
+      piString(input.query) ??
+      piString(input.glob) ??
+      piString(input.path);
+    const firstLine = rawQuery?.trim().split(/\r?\n/)[0]?.trim();
+    if (!firstLine) return undefined;
+    return `${lower} ${truncateToolTitle(firstLine, PI_TOOL_SEARCH_TITLE_CHARS)}`;
+  }
+  return undefined;
+}
+
 function piTool(
   name: string,
   args: unknown,
@@ -167,9 +206,11 @@ function piTool(
   const input = args && typeof args === 'object' ? (args as PiRecord) : {};
   const kind = Object.hasOwn(PI_TOOL_KINDS, name) ? PI_TOOL_KINDS[name] : 'other';
   const path = piString(input.path);
+  const title = piToolTitle(name, args);
   const diffs = options?.applied ? piToolDiffs(name, input, options.writeBefore) : undefined;
   return {
     name,
+    ...(title ? { title } : {}),
     input: args,
     kind,
     ...(kind === 'command' && typeof input.command === 'string' ? { command: input.command } : {}),

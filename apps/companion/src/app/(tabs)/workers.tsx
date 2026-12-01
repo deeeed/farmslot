@@ -31,10 +31,10 @@ import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-c
 import {
   buildCopilotCardModel,
   buildSessionListItems,
-  filterStandaloneNativeSessions,
   nativeSessionRouteParams,
   nativeSessionStateTone,
   nativeSessionTitle,
+  partitionStandaloneNativeSessions,
   resolveLocalGatewayMachine,
   type SessionListItem,
   sessionsEmptyText,
@@ -113,6 +113,7 @@ function WorkersScreen() {
   const localGatewayMachine = useFleetStore((s) => resolveLocalGatewayMachine(s.fleet?.slots));
   const [transportFilter, setTransportFilter] = useState<SessionTransportFilter>('all');
   const [workerFilter, setWorkerFilter] = useState<WorkerPaneFilter>('adhoc');
+  const [showClosedNative, setShowClosedNative] = useState(false);
   const query = useMemo(
     () => resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, {}),
     [],
@@ -257,15 +258,20 @@ function WorkersScreen() {
     () => buildCopilotCardModel(copilotVm.runtime, copilotVm.connected, copilotVm.loading),
     [copilotVm.connected, copilotVm.loading, copilotVm.runtime],
   );
-  const nativeSessions = useMemo(
+  const { active: activeNativeSessions, closed: closedNativeSessions } = useMemo(
     () =>
-      filterStandaloneNativeSessions(
+      partitionStandaloneNativeSessions(
         nativeObservation.data?.sessions ?? [],
         filters,
         copilotVm.runtime,
         localGatewayMachine,
       ),
     [copilotVm.runtime, filters, localGatewayMachine, nativeObservation.data?.sessions],
+  );
+  const nativeSessions = useMemo(
+    () =>
+      showClosedNative ? [...activeNativeSessions, ...closedNativeSessions] : activeNativeSessions,
+    [activeNativeSessions, closedNativeSessions, showClosedNative],
   );
   const transportCounts = useMemo(
     () =>
@@ -286,10 +292,18 @@ function WorkersScreen() {
         transportFilter,
         copilotCard,
         nativeSessions,
+        closedNativeCount: closedNativeSessions.length,
         watchEntries,
         workerRows,
       }),
-    [copilotCard, nativeSessions, transportFilter, watchEntries, workerRows],
+    [
+      closedNativeSessions.length,
+      copilotCard,
+      nativeSessions,
+      transportFilter,
+      watchEntries,
+      workerRows,
+    ],
   );
 
   const openCopilot = useCallback(() => {
@@ -403,7 +417,7 @@ function WorkersScreen() {
       if (item.type === 'native-header') {
         return (
           <View style={styles.watchHeader}>
-            <View>
+            <View style={styles.nativeHeaderText}>
               <Text style={styles.watchTitle}>Native sessions</Text>
               <Text style={styles.watchHint}>
                 {item.count === 0
@@ -411,13 +425,33 @@ function WorkersScreen() {
                   : 'Tap a conversation to continue.'}
               </Text>
             </View>
-            <Pressable
-              testID="sessions-new-native"
-              style={styles.refreshButton}
-              onPress={openNativeSessions}
-            >
-              <Text style={styles.refreshText}>+ New</Text>
-            </Pressable>
+            <View style={styles.nativeHeaderActions}>
+              {closedNativeSessions.length > 0 ? (
+                <Pressable
+                  testID="sessions-toggle-closed"
+                  style={[styles.refreshButton, showClosedNative && styles.filterButtonActive]}
+                  onPress={() => setShowClosedNative((prev) => !prev)}
+                >
+                  <Text
+                    style={[
+                      styles.filterButtonText,
+                      showClosedNative && styles.filterButtonTextActive,
+                    ]}
+                  >
+                    {showClosedNative
+                      ? `Hide closed (${closedNativeSessions.length})`
+                      : `Show closed (${closedNativeSessions.length})`}
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                testID="sessions-new-native"
+                style={styles.refreshButton}
+                onPress={openNativeSessions}
+              >
+                <Text style={styles.refreshText}>+ New</Text>
+              </Pressable>
+            </View>
           </View>
         );
       }
@@ -654,12 +688,14 @@ function WorkersScreen() {
       );
     },
     [
+      closedNativeSessions.length,
       openCopilot,
       openNativeSession,
       openNativeSessions,
       openWorker,
       openWorkerRef,
       removeWatchedEntry,
+      showClosedNative,
       toggleSession,
       toggleWatchedWorker,
       watchItems,
@@ -833,10 +869,13 @@ const styles = StyleSheet.create({
   watchHeader: {
     alignItems: 'center',
     flexDirection: 'row',
+    gap: spacing.xs,
     justifyContent: 'space-between',
     paddingBottom: spacing.xs,
     paddingTop: spacing.sm,
   },
+  nativeHeaderText: { flex: 1 },
+  nativeHeaderActions: { alignItems: 'center', flexDirection: 'row', gap: spacing.xs },
   watchTitle: { color: colors.textPrimary, fontWeight: '600', fontSize: 14 },
   watchHint: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
   watchCount: {

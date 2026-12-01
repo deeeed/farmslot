@@ -14,9 +14,11 @@ import {
   buildSessionListItems,
   filterStandaloneNativeSessions,
   isCopilotSessionActive,
+  isLiveNativeSession,
   nativeSessionRouteParams,
   nativeSessionStateTone,
   nativeSessionTitle,
+  partitionStandaloneNativeSessions,
   resolveLocalGatewayMachine,
   sessionsEmptyText,
   sessionTransportCounts,
@@ -148,6 +150,57 @@ test('filterStandaloneNativeSessions excludes workers and pinned Co-Pilot and ap
   assert.deepEqual(
     filteredGatewayHost.map((session) => session.id),
     ['s2'],
+  );
+
+  // Closed and failed standalone native sessions are hidden by default and opt-in via includeClosed.
+  const mixed = [
+    ...sessions,
+    makeNativeSession('closed-1', { state: 'closed', executionNodeId: 'local' }),
+    makeNativeSession('failed-1', { state: 'failed', executionNodeId: 'mini' }),
+    makeNativeSession('running-1', { state: 'running', executionNodeId: 'local' }),
+  ];
+  assert.equal(isLiveNativeSession({ state: 'running' }), true);
+  assert.equal(isLiveNativeSession({ state: 'idle' }), true);
+  assert.equal(isLiveNativeSession({ state: 'waiting' }), true);
+  assert.equal(isLiveNativeSession({ state: 'closed' }), false);
+  assert.equal(isLiveNativeSession({ state: 'failed' }), false);
+
+  const defaultOnlyLive = filterStandaloneNativeSessions(
+    mixed,
+    { projects: [], machines: [] },
+    runtime,
+    localGatewayMachine,
+  );
+  assert.deepEqual(
+    defaultOnlyLive.map((session) => session.id),
+    ['running-1', 's2', 's1'],
+  );
+
+  const includingClosed = filterStandaloneNativeSessions(
+    mixed,
+    { projects: [], machines: [] },
+    runtime,
+    localGatewayMachine,
+    { includeClosed: true },
+  );
+  assert.deepEqual(
+    includingClosed.map((session) => session.id),
+    ['running-1', 'failed-1', 'closed-1', 's2', 's1'],
+  );
+
+  const partitioned = partitionStandaloneNativeSessions(
+    mixed,
+    { projects: [], machines: [] },
+    runtime,
+    localGatewayMachine,
+  );
+  assert.deepEqual(
+    partitioned.active.map((session) => session.id),
+    ['running-1', 's2', 's1'],
+  );
+  assert.deepEqual(
+    partitioned.closed.map((session) => session.id),
+    ['failed-1', 'closed-1'],
   );
 });
 
