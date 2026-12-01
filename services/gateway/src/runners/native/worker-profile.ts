@@ -11,7 +11,7 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { selectAgentContext } from '../../agents/contexts.js';
 import { type SlotVars } from '../../core/config.js';
-import { isLocal } from '../../core/exec.js';
+import { executionNodeMatchesSlot, isLocal } from '../../core/locality.js';
 import { loadPoolConfigs } from '../../fleet/state.js';
 
 import { createRunnerAuthRequiredError } from './auth-preflight.js';
@@ -25,7 +25,19 @@ export function nativeWorkerProfileForRunner(run: Run, runner: string) {
   return inherited?.runner === runner ? inherited : undefined;
 }
 
-export function assertNativeProfileSlot(profile: NativeProfileReference, vars: SlotVars): void {
+export function assertNativeProfileSlot(
+  profile: NativeProfileReference,
+  vars: SlotVars,
+  recordedExecutionNodeId?: string,
+): void {
+  if (recordedExecutionNodeId !== undefined) {
+    if (
+      profile.executionNodeId !== recordedExecutionNodeId ||
+      !executionNodeMatchesSlot(vars, recordedExecutionNodeId)
+    )
+      throw new Error('Selected native profile belongs to another execution node');
+    return;
+  }
   const executionNodeId = isLocal(vars.host, vars.machine) ? 'local' : vars.machine;
   if (profile.executionNodeId !== executionNodeId)
     throw new Error('Selected native profile belongs to another execution node');

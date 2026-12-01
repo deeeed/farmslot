@@ -56,6 +56,7 @@ export {
   expandTemplate,
   renderFixtureTemplate,
 } from './hooks.js';
+export { executionNodeMatchesSlot } from './locality.js';
 export { GatewayMethodError } from './method-error.js';
 export { isPathInside } from './path.js';
 export {

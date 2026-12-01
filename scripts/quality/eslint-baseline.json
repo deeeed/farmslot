@@ -82,10 +82,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/fleet/farm-paths.ts:@typescript-eslint/no-restricted-imports",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/fleet/node-health.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
@@ -491,10 +487,6 @@
     },
     {
       "key": "services/gateway/src/runners/native/worker-parking.ts:@typescript-eslint/no-restricted-imports",
-      "count": 1
-    },
-    {
-      "key": "services/gateway/src/runners/native/worker-profile.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
     {
