@@ -93,13 +93,103 @@ export interface CopilotBootstrapInput {
   monitoringPaths?: CopilotMonitoringPaths;
 }
 
-function section(title: string, value: unknown): string {
+const MAX_ROLE_INVENTORY = 30;
+const MAX_PR_REVIEW_STATE = 25;
+const MAX_STEP_ACTIVITY = 20;
+const MAX_ERROR_CHARS = 240;
+const MAX_ROADMAP_CHARS = 4_000;
+const MAX_SECTION_CHARS = 24_000;
+const MAX_TOPOLOGY_SECTION_CHARS = 64_000;
+
+const TERMINAL_RUN_STATUSES = new Set(['done', 'failed', 'cancelled', 'aborted', 'archived']);
+const TERMINAL_CONTEXT_STATUSES = new Set([
+  'done',
+  'completed',
+  'stopped',
+  'closed',
+  'failed',
+  'cancelled',
+]);
+
+function truncateText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars)}… [truncated ${text.length - maxChars} chars]`;
+}
+
+function runRecencyKey(run: Run): string {
+  return run.completedAt ?? run.startedAt ?? run.createdAt ?? '';
+}
+
+function compareRunsByPriority(a: Run, b: Run): number {
+  const aActive = !TERMINAL_RUN_STATUSES.has(a.status);
+  const bActive = !TERMINAL_RUN_STATUSES.has(b.status);
+  if (aActive !== bActive) return aActive ? -1 : 1;
+  const aFailed = a.status === 'failed';
+  const bFailed = b.status === 'failed';
+  if (aFailed !== bFailed) return aFailed ? -1 : 1;
+  return runRecencyKey(b).localeCompare(runRecencyKey(a));
+}
+
+function boundedList<T>(
+  all: readonly T[],
+  limit: number,
+  queryHint: string,
+): { total: number; omitted: number; items: T[]; hint?: string } {
+  const items = all.slice(0, limit);
+  const omitted = Math.max(0, all.length - items.length);
+  return {
+    total: all.length,
+    omitted,
+    items,
+    ...(omitted > 0 ? { hint: queryHint } : {}),
+  };
+}
+
+function summarizePublishGate(gate: unknown): unknown {
+  if (!gate || typeof gate !== 'object') return undefined;
+  const record = gate as Record<string, unknown>;
+  const summary: Record<string, unknown> = {};
+  for (const key of ['state', 'status', 'decision', 'mode', 'reason', 'summary', 'updatedAt']) {
+    const val = record[key];
+    if (typeof val === 'string') summary[key] = truncateText(val, MAX_ERROR_CHARS);
+    else if (typeof val === 'boolean' || typeof val === 'number') summary[key] = val;
+  }
+  return Object.keys(summary).length > 0 ? summary : { present: true };
+}
+
+function summarizeStep(run: Run, step: Run['steps'][number]) {
+  return {
+    runId: run.id,
+    flowType: run.flowType,
+    name: step.name,
+    status: step.status,
+    ...(step.startedAt ? { startedAt: step.startedAt } : {}),
+    ...(step.completedAt ? { completedAt: step.completedAt } : {}),
+    ...(typeof step.durationMs === 'number' ? { durationMs: step.durationMs } : {}),
+    ...(typeof step.detail === 'string' && step.detail
+      ? { detail: truncateText(step.detail, MAX_ERROR_CHARS) }
+      : {}),
+  };
+}
+
+function isActiveStep(status: string | undefined): boolean {
+  return status === 'running' || status === 'in_progress' || status === 'waiting';
+}
+
+function section(title: string, value: unknown, maxChars = MAX_SECTION_CHARS): string {
   const redacted = redactCopilotValue(value);
-  return `## ${title}\n${typeof redacted === 'string' ? redacted : JSON.stringify(redacted, null, 2)}`;
+  const serialized = typeof redacted === 'string' ? redacted : JSON.stringify(redacted, null, 2);
+  const body =
+    serialized.length <= maxChars
+      ? serialized
+      : `${serialized.slice(0, maxChars)}\n... [truncated ${serialized.length - maxChars} chars; query gateway RPC or Monitoring paths for full history]`;
+  return `## ${title}\n${body}`;
 }
 
 export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string {
-  const roleInventory = input.runs.flatMap((run) =>
+  const orderedRuns = [...input.runs].sort(compareRunsByPriority);
+
+  const allRoleInventory = orderedRuns.flatMap((run) =>
     (run.agentContexts ?? []).map((context) => ({
       runId: run.id,
       flowType: run.flowType,
@@ -112,26 +202,77 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
       model: context.model,
     })),
   );
-  const prReviewState = input.runs
-    .filter((run) => run.prNumber || run.flowType === 'review-pr')
-    .map((run) => ({
-      runId: run.id,
-      flowType: run.flowType,
-      prNumber: run.prNumber,
-      prState: run.prState,
-      reviewMode: run.reviewMode,
-      reviewValidationDepth: run.reviewValidationDepth,
-      publishGate: run.engineState?.publishGate,
-    }));
-  const recipeActivity = input.runs.flatMap((run) =>
-    run.steps
-      .filter((step) => step.name.toLowerCase().includes('recipe'))
-      .map((step) => ({ runId: run.id, flowType: run.flowType, ...step })),
+  allRoleInventory.sort((a, b) => {
+    const aActive = !TERMINAL_CONTEXT_STATUSES.has(a.status);
+    const bActive = !TERMINAL_CONTEXT_STATUSES.has(b.status);
+    if (aActive !== bActive) return aActive ? -1 : 1;
+    return 0;
+  });
+  const roleInventory = boundedList(
+    allRoleInventory,
+    MAX_ROLE_INVENTORY,
+    'Use run.list / run.get RPC to inspect older agent contexts.',
   );
-  const prepareActivity = input.runs.flatMap((run) =>
-    run.steps
+
+  const allPrReviewState = orderedRuns
+    .filter((run) => run.prNumber || run.flowType === 'review-pr')
+    .map((run) => {
+      const publishGate = summarizePublishGate(run.engineState?.publishGate);
+      return {
+        runId: run.id,
+        flowType: run.flowType,
+        status: run.status,
+        prNumber: run.prNumber,
+        prState: run.prState,
+        reviewMode: run.reviewMode,
+        reviewValidationDepth: run.reviewValidationDepth,
+        ...(publishGate !== undefined ? { publishGate } : {}),
+      };
+    });
+  const prReviewState = boundedList(
+    allPrReviewState,
+    MAX_PR_REVIEW_STATE,
+    'Use run.list / pr.list RPC to inspect older PR review runs.',
+  );
+
+  const allRecipeActivity = orderedRuns.flatMap((run) =>
+    (run.steps ?? [])
+      .filter((step) => step.name.toLowerCase().includes('recipe'))
+      .map((step) => summarizeStep(run, step)),
+  );
+  allRecipeActivity.sort((a, b) => {
+    const aActive = isActiveStep(a.status);
+    const bActive = isActiveStep(b.status);
+    if (aActive !== bActive) return aActive ? -1 : 1;
+    const aFailed = a.status === 'failed';
+    const bFailed = b.status === 'failed';
+    if (aFailed !== bFailed) return aFailed ? -1 : 1;
+    return 0;
+  });
+  const recipeActivity = boundedList(
+    allRecipeActivity,
+    MAX_STEP_ACTIVITY,
+    'Use run.get RPC or runArchiveDir to inspect full recipe step outputs.',
+  );
+
+  const allPrepareActivity = orderedRuns.flatMap((run) =>
+    (run.steps ?? [])
       .filter((step) => step.name.toLowerCase().includes('prepare'))
-      .map((step) => ({ runId: run.id, flowType: run.flowType, ...step })),
+      .map((step) => summarizeStep(run, step)),
+  );
+  allPrepareActivity.sort((a, b) => {
+    const aActive = isActiveStep(a.status);
+    const bActive = isActiveStep(b.status);
+    if (aActive !== bActive) return aActive ? -1 : 1;
+    const aFailed = a.status === 'failed';
+    const bFailed = b.status === 'failed';
+    if (aFailed !== bFailed) return aFailed ? -1 : 1;
+    return 0;
+  });
+  const prepareActivity = boundedList(
+    allPrepareActivity,
+    MAX_STEP_ACTIVITY,
+    'Use run.get RPC or gateway logs to inspect full prepare step outputs.',
   );
 
   return [
@@ -169,7 +310,13 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     }),
     ...(input.monitoringPaths ? [section('Monitoring and log paths', input.monitoringPaths)] : []),
     ...(input.projectsTopology
-      ? [section('Farm and project monitoring map', input.projectsTopology)]
+      ? [
+          section(
+            'Farm and project monitoring map',
+            input.projectsTopology,
+            MAX_TOPOLOGY_SECTION_CHARS,
+          ),
+        ]
       : []),
     section(
       'Current Command Center screen evidence',
@@ -182,7 +329,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     section('Fleet and host workload pressure', input.workload),
     section('Pending decisions', input.operator.pendingDecisions),
     section('Backlog and dispatch queue', input.backlog),
-    section('Roadmap', input.roadmap),
+    section('Roadmap', truncateText(input.roadmap, MAX_ROADMAP_CHARS)),
     section('PR and review state', prReviewState),
     section('Recipe executions', recipeActivity),
     section('Prepare and dev-server activity', {
@@ -261,7 +408,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
     runs: getAllRuns(),
     workload: input.workload,
     backlog: { queue: listItems() },
-    roadmap: roadmap.slice(0, 40_000),
+    roadmap: roadmap.slice(0, MAX_ROADMAP_CHARS),
     cadence: {
       resourcePoll: 'gateway configured interval',
       conversations: 'native journal subscription; no transcript polling',

@@ -169,3 +169,98 @@ test('bootstrap brief includes farm project topology and monitoring log paths wh
   assert.doesNotMatch(brief, /supersecret/);
   assert.match(brief, /\/home\/operator\/\.farmslot\/state\/logs/);
 });
+
+test('bootstrap brief bounds historical runs, strips bulky step outputs, and prioritizes active runs', () => {
+  const hugeOutput = 'X'.repeat(20_000);
+  const doneRuns = Array.from({ length: 120 }, (_, i) => ({
+    id: `run-done-${String(i).padStart(3, '0')}`,
+    flowType: 'review-pr',
+    status: 'done',
+    prNumber: 1000 + i,
+    prState: 'merged',
+    startedAt: `2026-11-01T00:00:${String(i % 60).padStart(2, '0')}.000Z`,
+    completedAt: `2026-11-01T01:00:${String(i % 60).padStart(2, '0')}.000Z`,
+    steps: [
+      { name: 'prepare', status: 'done', durationMs: 500, outputs: { rawLog: hugeOutput } },
+      { name: 'recipe', status: 'done', durationMs: 900, outputs: { transcript: hugeOutput } },
+    ],
+    agentContexts: [{ role: 'review', status: 'done', slotId: 'slot-1', runner: 'codex' }],
+    engineState: {
+      publishGate: {
+        status: 'approved',
+        summary: 'All gates green',
+        findings: [{ detail: hugeOutput }],
+      },
+    },
+  }));
+  const activeRun = {
+    id: 'run-active-now',
+    flowType: 'review-pr',
+    status: 'working',
+    prNumber: 9999,
+    prState: 'open',
+    startedAt: '2026-12-01T00:00:00.000Z',
+    steps: [
+      { name: 'prepare', status: 'running', outputs: { rawLog: hugeOutput } },
+      { name: 'recipe', status: 'running', outputs: { transcript: hugeOutput } },
+    ],
+    agentContexts: [{ role: 'implementer', status: 'working', slotId: 'slot-live', runner: 'pi' }],
+    engineState: {
+      publishGate: {
+        status: 'pending',
+        summary: 'Waiting on live check',
+        findings: [{ detail: hugeOutput }],
+      },
+    },
+  };
+
+  const brief = buildCopilotBootstrapBrief({
+    generatedAt: '2026-12-01T02:00:00.000Z',
+    runtime: {
+      runner: 'pi',
+      model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+      safetyTier: 'dangerous',
+    },
+    checkout: testCheckout('/operator/farmslot'),
+    operator: {
+      generatedAt: '2026-12-01T02:00:00.000Z',
+      sources: {},
+      counts: {
+        totalSlots: 1,
+        readySlots: 0,
+        busySlots: 1,
+        heldSlots: 0,
+        activeRuns: 1,
+        queuedItems: 0,
+        pendingDecisions: 0,
+        recentEvents: 0,
+      },
+      fleet: {},
+      machines: [],
+      activeRuns: [],
+      queue: [],
+      pendingDecisions: [],
+      recentEvents: [],
+    } as unknown as OperatorSnapshotResult,
+    screenEvidence: null,
+    observerEvidence: [],
+    savedMemory: 'M'.repeat(40_000),
+    runs: [...doneRuns, activeRun] as unknown as Run[],
+    workload: testWorkload(true),
+    backlog: { queue: [] },
+    roadmap: 'R'.repeat(30_000),
+    cadence: { watch: '30s' },
+  });
+
+  // Huge historical payload (>7 MB raw) is compacted dramatically.
+  assert.ok(brief.length < 96_000, `expected bounded brief < 96 KB, got ${brief.length} chars`);
+  assert.doesNotMatch(brief, /X{100}/);
+  // Active run, active agent context, and compact publishGate summary are prioritized and retained.
+  assert.match(brief, /run-active-now/);
+  assert.match(brief, /slot-live/);
+  assert.match(brief, /Waiting on live check/);
+  // Omission counts and truncation markers are explicitly surfaced.
+  assert.match(brief, /"total": 121/);
+  assert.match(brief, /"omitted": 91/);
+  assert.match(brief, /truncated/);
+});

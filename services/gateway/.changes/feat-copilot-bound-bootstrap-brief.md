@@ -1,0 +1,1 @@
+- Bound historical run, PR/review, role inventory, prepare/recipe step outputs, and per-section sizes in `bootstrap.md` so Always-On Co-Pilot starts cleanly without reading megabytes of historical logs.
