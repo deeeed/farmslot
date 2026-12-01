@@ -1,7 +1,8 @@
 import {
   type DecisionAction,
   type DecisionListResult,
-  isTerminalRunStatus,
+  type FleetStatusResult,
+  isActiveListRun,
   Methods,
   type PendingDecision,
   type RunListResult,
@@ -9,7 +10,11 @@ import {
   type RunStatus,
   type RunStep,
 } from '@farmslot/protocol';
-import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cache';
+import {
+  type ResourceQuery,
+  resourceQuery,
+  type ResourceQueryStatus,
+} from '@farmslot/protocol/client-cache';
 import { evidenceOnlyDecisionIds, isResultDecision } from '@farmslot/review-dispatch';
 
 export const MAX_COPILOT_OPS_DOCK_RUNS = 5;
@@ -38,7 +43,13 @@ const ATTENTION_RUN_STATUS_RANK: Partial<Record<RunStatus, number>> = {
   'human-gating': 1,
   blocked: 2,
   'review-failed': 3,
+  failed: 4,
 };
+
+export interface CopilotOpsDockFilters {
+  projects: readonly string[];
+  machines: readonly string[];
+}
 
 export interface CopilotOpsDockQuickAction {
   id: string;
@@ -74,11 +85,16 @@ export interface CopilotOpsDockRunItem {
   askPrompt: string;
 }
 
+export type CopilotOpsDockReadState = 'ready' | 'loading' | 'error';
+
 export interface CopilotOpsDockState {
   pendingDecisions: CopilotOpsDockDecisionItem[];
   activeRuns: CopilotOpsDockRunItem[];
   totalActiveRuns: number;
   overflowRunCount: number;
+  filteredOutDecisionCount: number;
+  filteredOutRunCount: number;
+  readState: CopilotOpsDockReadState;
   hasAttention: boolean;
   isEmpty: boolean;
   summaryLabel: string;
@@ -92,6 +108,14 @@ export interface CopilotOpsDockInput {
   runs: readonly RunListRow[];
   decisions: readonly CopilotOpsDecisionInput[];
   workspaceAccess: 'farm' | 'native' | 'none';
+  runsStatus?: ResourceQueryStatus;
+  runsHasData?: boolean;
+  runsError?: boolean;
+  decisionsStatus?: ResourceQueryStatus;
+  decisionsHasData?: boolean;
+  decisionsError?: boolean;
+  filters?: CopilotOpsDockFilters;
+  slotProjectMap?: ReadonlyMap<string, string>;
 }
 
 /** Shared cached query for active runs; matches state.ts cache identity with zero duplicate reads. */
@@ -108,6 +132,17 @@ export function copilotOpsDecisionsQuery(
     ...resourceQuery<DecisionListResult>(Methods.DECISION_LIST),
     rereadIntervalMs: { decisions: 30_000 },
   };
+}
+
+/** Shared cached query for fleet slot-to-project mapping; matches state.ts cache identity. */
+export function copilotOpsFleetQuery(
+  enabled: boolean,
+): ResourceQuery<FleetStatusResult> | undefined {
+  return enabled ? resourceQuery<FleetStatusResult>(Methods.FLEET_STATUS) : undefined;
+}
+
+function slotMachine(slotId: string): string {
+  return slotId.split('-')[0] ?? '';
 }
 
 function humanizeTypeSuffix(value: string): string {
@@ -236,12 +271,44 @@ export function buildCopilotOpsDockState({
   runs,
   decisions,
   workspaceAccess,
+  runsStatus = 'ready',
+  runsHasData = runsStatus === 'ready',
+  runsError = runsStatus === 'error' || runsStatus === 'unsupported',
+  decisionsStatus = 'ready',
+  decisionsHasData = decisionsStatus === 'ready',
+  decisionsError = decisionsStatus === 'error' || decisionsStatus === 'unsupported',
+  filters,
+  slotProjectMap,
 }: CopilotOpsDockInput): CopilotOpsDockState | null {
   if (workspaceAccess !== 'farm') return null;
 
+  const filterProjects = filters?.projects ?? [];
+  const filterMachines = filters?.machines ?? [];
+
+  const resolvedSlotProjects = new Map<string, string>(slotProjectMap ?? []);
+  for (const run of runs) {
+    if (run.slotId && run.project && !resolvedSlotProjects.has(run.slotId)) {
+      resolvedSlotProjects.set(run.slotId, run.project);
+    }
+  }
+
   const evidenceOnly = evidenceOnlyDecisionIds(decisions);
-  const pendingDecisions: CopilotOpsDockDecisionItem[] = decisions
-    .filter((decision) => !decision.resolvedAt && !evidenceOnly.has(decision.id))
+  const actionableDecisions = decisions.filter(
+    (decision) => !decision.resolvedAt && !evidenceOnly.has(decision.id),
+  );
+  const matchingDecisions = actionableDecisions.filter((decision) => {
+    if (filterProjects.length > 0 && decision.slotId) {
+      const project = resolvedSlotProjects.get(decision.slotId);
+      if (project && !filterProjects.includes(project)) return false;
+    }
+    if (filterMachines.length > 0 && decision.slotId) {
+      if (!filterMachines.includes(slotMachine(decision.slotId))) return false;
+    }
+    return true;
+  });
+  const filteredOutDecisionCount = actionableDecisions.length - matchingDecisions.length;
+
+  const pendingDecisions: CopilotOpsDockDecisionItem[] = matchingDecisions
     .slice()
     .sort((a, b) => timestampMs(b.createdAt) - timestampMs(a.createdAt))
     .map((decision) => ({
@@ -258,15 +325,22 @@ export function buildCopilotOpsDockState({
       askPrompt: buildCopilotDecisionAskPrompt(decision),
     }));
 
-  const sortedActiveRuns = runs
-    .filter((run) => !isTerminalRunStatus(run.status) && !run.archivedAt)
-    .slice()
-    .sort((a, b) => {
-      const rankA = ATTENTION_RUN_STATUS_RANK[a.status] ?? 99;
-      const rankB = ATTENTION_RUN_STATUS_RANK[b.status] ?? 99;
-      if (rankA !== rankB) return rankA - rankB;
-      return timestampMs(b.updatedAt || b.createdAt) - timestampMs(a.updatedAt || a.createdAt);
-    });
+  const allActiveRuns = runs.filter((run) => isActiveListRun(run));
+  const matchingActiveRuns = allActiveRuns.filter((run) => {
+    if (filterProjects.length > 0 && !filterProjects.includes(run.project)) return false;
+    if (filterMachines.length > 0 && run.slotId) {
+      if (!filterMachines.includes(slotMachine(run.slotId))) return false;
+    }
+    return true;
+  });
+  const filteredOutRunCount = allActiveRuns.length - matchingActiveRuns.length;
+
+  const sortedActiveRuns = matchingActiveRuns.slice().sort((a, b) => {
+    const rankA = ATTENTION_RUN_STATUS_RANK[a.status] ?? 99;
+    const rankB = ATTENTION_RUN_STATUS_RANK[b.status] ?? 99;
+    if (rankA !== rankB) return rankA - rankB;
+    return timestampMs(b.updatedAt || b.createdAt) - timestampMs(a.updatedAt || a.createdAt);
+  });
 
   const totalActiveRuns = sortedActiveRuns.length;
   const overflowRunCount = Math.max(0, totalActiveRuns - MAX_COPILOT_OPS_DOCK_RUNS);
@@ -288,21 +362,45 @@ export function buildCopilotOpsDockState({
       };
     });
 
+  const runsUnavailable =
+    (runsStatus === 'error' || runsStatus === 'unsupported' || runsError) && !runsHasData;
+  const decisionsUnavailable =
+    (decisionsStatus === 'error' || decisionsStatus === 'unsupported' || decisionsError) &&
+    !decisionsHasData;
+  const bothSucceeded =
+    runsStatus === 'ready' && decisionsStatus === 'ready' && !runsError && !decisionsError;
+
+  const readState: CopilotOpsDockReadState =
+    runsUnavailable || decisionsUnavailable ? 'error' : bothSucceeded ? 'ready' : 'loading';
+
   const isEmpty = pendingDecisions.length === 0 && totalActiveRuns === 0;
   const hasAttention = pendingDecisions.length > 0 || activeRuns.some((run) => run.needsAttention);
   const decisionPillLabel = pluralize(pendingDecisions.length, 'decision', 'decisions');
   const runPillLabel = pluralize(totalActiveRuns, 'active run', 'active runs');
-  const summaryLabel = isEmpty
-    ? 'All clear · 0 active runs'
-    : pendingDecisions.length > 0
-      ? `${decisionPillLabel} · ${runPillLabel}`
-      : runPillLabel;
+  const hiddenTotal = filteredOutDecisionCount + filteredOutRunCount;
+
+  let summaryLabel: string;
+  if (!isEmpty) {
+    summaryLabel =
+      pendingDecisions.length > 0 ? `${decisionPillLabel} · ${runPillLabel}` : runPillLabel;
+  } else if (readState === 'error') {
+    summaryLabel = 'Status unavailable';
+  } else if (readState === 'loading') {
+    summaryLabel = 'Checking…';
+  } else if (hiddenTotal > 0) {
+    summaryLabel = `All clear in filter · ${hiddenTotal} hidden`;
+  } else {
+    summaryLabel = 'All clear · 0 active runs';
+  }
 
   return {
     pendingDecisions,
     activeRuns,
     totalActiveRuns,
     overflowRunCount,
+    filteredOutDecisionCount,
+    filteredOutRunCount,
+    readState,
     hasAttention,
     isEmpty,
     summaryLabel,

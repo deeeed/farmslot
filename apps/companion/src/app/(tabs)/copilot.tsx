@@ -11,14 +11,14 @@ function CopilotRoute() {
   const { draft } = useLocalSearchParams<{ draft?: string | string[] }>();
   const pendingDraft = firstRouteParam(draft)?.trim();
   const screen = useCopilotController();
-  const activeDraft = screen.viewModel.draftRequest?.text || pendingDraft;
   return (
     <CopilotScreen
       {...screen}
       draft={pendingDraft}
-      openNative={() =>
-        router.push({ pathname: '/native', params: activeDraft ? { draft: activeDraft } : {} })
-      }
+      openNative={() => {
+        screen.actions.prepareNativeHandoff(pendingDraft);
+        router.push({ pathname: '/native' });
+      }}
       openDecision={(decision) =>
         router.push({
           pathname: '/decision/[id]',

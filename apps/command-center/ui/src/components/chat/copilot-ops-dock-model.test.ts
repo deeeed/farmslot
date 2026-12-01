@@ -6,6 +6,7 @@ import type { PendingDecision, RunListRow } from '@farmslot/protocol';
 import {
   buildCopilotOpsDockState,
   copilotOpsDecisionsQuery,
+  copilotOpsFleetQuery,
   copilotOpsRunsQuery,
   MAX_COPILOT_OPS_DOCK_RUNS,
 } from './copilot-ops-dock-model.js';
@@ -49,6 +50,7 @@ function makeDecision(overrides: Partial<PendingDecision> & { id: string }): Pen
 test('ops dock queries are only active when enabled and match shared cache identities', () => {
   assert.equal(copilotOpsRunsQuery(false), undefined);
   assert.equal(copilotOpsDecisionsQuery(false), undefined);
+  assert.equal(copilotOpsFleetQuery(false), undefined);
 
   const runsQuery = copilotOpsRunsQuery(true);
   assert.equal(runsQuery?.method, 'run.list');
@@ -57,6 +59,9 @@ test('ops dock queries are only active when enabled and match shared cache ident
   const decisionsQuery = copilotOpsDecisionsQuery(true);
   assert.equal(decisionsQuery?.method, 'decision.list');
   assert.deepEqual(decisionsQuery?.rereadIntervalMs, { decisions: 30_000 });
+
+  const fleetQuery = copilotOpsFleetQuery(true);
+  assert.equal(fleetQuery?.method, 'fleet.status');
 });
 
 test('buildCopilotOpsDockState returns null outside farm workspace access', () => {
@@ -70,24 +75,96 @@ test('buildCopilotOpsDockState returns null outside farm workspace access', () =
   );
 });
 
-test('empty farm state produces compact All clear summary with zero attention', () => {
-  const state = buildCopilotOpsDockState({
+test('loading and error read states never falsely report All clear', () => {
+  const loading = buildCopilotOpsDockState({
+    runs: [],
+    decisions: [],
+    workspaceAccess: 'farm',
+    runsStatus: 'loading',
+    runsHasData: false,
+    decisionsStatus: 'loading',
+    decisionsHasData: false,
+  });
+  assert.ok(loading);
+  assert.equal(loading.readState, 'loading');
+  assert.equal(loading.summaryLabel, 'Checking…');
+
+  const partialLoading = buildCopilotOpsDockState({
+    runs: [],
+    decisions: [],
+    workspaceAccess: 'farm',
+    runsStatus: 'ready',
+    runsHasData: true,
+    decisionsStatus: 'loading',
+    decisionsHasData: false,
+  });
+  assert.ok(partialLoading);
+  assert.equal(partialLoading.readState, 'loading');
+  assert.equal(partialLoading.summaryLabel, 'Checking…');
+
+  const errored = buildCopilotOpsDockState({
+    runs: [],
+    decisions: [],
+    workspaceAccess: 'farm',
+    runsStatus: 'error',
+    runsHasData: false,
+    runsError: true,
+    decisionsStatus: 'ready',
+    decisionsHasData: true,
+  });
+  assert.ok(errored);
+  assert.equal(errored.readState, 'error');
+  assert.equal(errored.summaryLabel, 'Status unavailable');
+});
+
+test('empty farm state reserves All clear for two successful reads and keeps unarchived failed runs visible', () => {
+  const archivedOnly = buildCopilotOpsDockState({
     runs: [
       makeRun({ id: 'run-done', status: 'done' }),
-      makeRun({ id: 'run-failed', status: 'failed' }),
       makeRun({ id: 'run-cancelled', status: 'cancelled' }),
-      makeRun({ id: 'run-archived', status: 'monitoring', archivedAt: '2026-12-01T02:00:00Z' }),
+      makeRun({
+        id: 'run-failed-archived',
+        status: 'failed',
+        archivedAt: '2026-12-01T02:00:00Z',
+      }),
     ],
     decisions: [],
     workspaceAccess: 'farm',
+    runsStatus: 'ready',
+    runsHasData: true,
+    decisionsStatus: 'ready',
+    decisionsHasData: true,
   });
-  assert.ok(state);
-  assert.equal(state.isEmpty, true);
-  assert.equal(state.hasAttention, false);
-  assert.equal(state.summaryLabel, 'All clear · 0 active runs');
-  assert.equal(state.pendingDecisions.length, 0);
-  assert.equal(state.activeRuns.length, 0);
-  assert.equal(state.overflowRunCount, 0);
+  assert.ok(archivedOnly);
+  assert.equal(archivedOnly.readState, 'ready');
+  assert.equal(archivedOnly.isEmpty, true);
+  assert.equal(archivedOnly.hasAttention, false);
+  assert.equal(archivedOnly.summaryLabel, 'All clear · 0 active runs');
+
+  // Unarchived failed run stays visible via isActiveListRun and triggers attention.
+  const withFailed = buildCopilotOpsDockState({
+    runs: [
+      makeRun({
+        id: 'run-failed-live',
+        status: 'failed',
+        ticketOrPr: 'FS-500',
+        steps: [{ name: 'worker-run', status: 'failed' }],
+      }),
+    ],
+    decisions: [],
+    workspaceAccess: 'farm',
+    runsStatus: 'ready',
+    runsHasData: true,
+    decisionsStatus: 'ready',
+    decisionsHasData: true,
+  });
+  assert.ok(withFailed);
+  assert.equal(withFailed.isEmpty, false);
+  assert.equal(withFailed.hasAttention, true);
+  assert.equal(withFailed.summaryLabel, '1 active run');
+  assert.equal(withFailed.activeRuns[0]?.id, 'run-failed-live');
+  assert.equal(withFailed.activeRuns[0]?.needsAttention, true);
+  assert.equal(withFailed.activeRuns[0]?.activeStep, 'worker-run');
 });
 
 test('decisions exclude evidence-only and resolved items, sort newest first, and restrict quick actions safely', () => {
@@ -185,7 +262,50 @@ test('decisions exclude evidence-only and resolved items, sort newest first, and
   assert.deepEqual(state.pendingDecisions[2]!.quickActions, []);
 });
 
-test('active runs prioritize attention statuses, cap at 5 with overflow, and capture active steps', () => {
+test('global project and machine filters keep dock entries aligned with #decisions and #runs', () => {
+  const slotProjectMap = new Map([
+    ['macpro-1', 'alpha'],
+    ['mini-1', 'beta'],
+  ]);
+  const state = buildCopilotOpsDockState({
+    runs: [
+      makeRun({ id: 'run-alpha', project: 'alpha', slotId: 'macpro-1' }),
+      makeRun({ id: 'run-beta', project: 'beta', slotId: 'mini-1' }),
+    ],
+    decisions: [
+      makeDecision({ id: 'dec-alpha', slotId: 'macpro-1' }),
+      makeDecision({ id: 'dec-beta', slotId: 'mini-1' }),
+    ],
+    workspaceAccess: 'farm',
+    filters: { projects: ['alpha'], machines: [] },
+    slotProjectMap,
+  });
+
+  assert.ok(state);
+  assert.deepEqual(
+    state.pendingDecisions.map((d) => d.id),
+    ['dec-alpha'],
+  );
+  assert.deepEqual(
+    state.activeRuns.map((r) => r.id),
+    ['run-alpha'],
+  );
+  assert.equal(state.filteredOutDecisionCount, 1);
+  assert.equal(state.filteredOutRunCount, 1);
+
+  const emptyInFilter = buildCopilotOpsDockState({
+    runs: [makeRun({ id: 'run-beta', project: 'beta', slotId: 'mini-1' })],
+    decisions: [makeDecision({ id: 'dec-beta', slotId: 'mini-1' })],
+    workspaceAccess: 'farm',
+    filters: { projects: ['alpha'], machines: [] },
+    slotProjectMap,
+  });
+  assert.ok(emptyInFilter);
+  assert.equal(emptyInFilter.isEmpty, true);
+  assert.equal(emptyInFilter.summaryLabel, 'All clear in filter · 2 hidden');
+});
+
+test('active runs prioritize attention statuses including unarchived failed runs, cap at 5 with overflow, and capture active steps', () => {
   const runs: RunListRow[] = [
     makeRun({
       id: 'run-working-old',
@@ -198,6 +318,12 @@ test('active runs prioritize attention statuses, cap at 5 with overflow, and cap
       status: 'reviewing',
       updatedAt: '2026-12-01T06:00:00Z',
       steps: [{ name: 'review-code', status: 'running' }],
+    }),
+    makeRun({
+      id: 'run-failed',
+      status: 'failed',
+      updatedAt: '2026-12-01T00:45:00Z',
+      steps: [{ name: 'verify', status: 'failed' }],
     }),
     makeRun({
       id: 'run-blocked',
@@ -217,7 +343,7 @@ test('active runs prioritize attention statuses, cap at 5 with overflow, and cap
       updatedAt: '2026-12-01T04:00:00Z',
     }),
     makeRun({
-      id: 'run-extra-6',
+      id: 'run-extra-7',
       status: 'dispatching',
       updatedAt: '2026-12-01T00:30:00Z',
     }),
@@ -231,17 +357,18 @@ test('active runs prioritize attention statuses, cap at 5 with overflow, and cap
 
   assert.ok(state);
   assert.equal(state.activeRuns.length, MAX_COPILOT_OPS_DOCK_RUNS);
-  assert.equal(state.totalActiveRuns, 6);
-  assert.equal(state.overflowRunCount, 1);
-  assert.equal(state.summaryLabel, '1 decision · 6 active runs');
+  assert.equal(state.totalActiveRuns, 7);
+  assert.equal(state.overflowRunCount, 2);
+  assert.equal(state.summaryLabel, '1 decision · 7 active runs');
   assert.deepEqual(
     state.activeRuns.map((r) => r.id),
-    ['run-needs-decision', 'run-human-gating', 'run-blocked', 'run-working-new', 'run-working-old'],
+    ['run-needs-decision', 'run-human-gating', 'run-blocked', 'run-failed', 'run-working-new'],
   );
   assert.equal(state.activeRuns[0]!.needsAttention, true);
   assert.equal(state.activeRuns[0]!.runHref, '#runs?run=run-needs-decision');
   assert.match(state.activeRuns[0]!.askPrompt, /run-needs-decision/);
   assert.equal(state.activeRuns[2]!.activeStep, 'prepare');
-  assert.equal(state.activeRuns[3]!.activeStep, 'review-code');
-  assert.equal(state.activeRuns[3]!.needsAttention, false);
+  assert.equal(state.activeRuns[3]!.needsAttention, true);
+  assert.equal(state.activeRuns[3]!.activeStep, 'verify');
+  assert.equal(state.activeRuns[4]!.needsAttention, false);
 });

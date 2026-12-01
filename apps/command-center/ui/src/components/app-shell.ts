@@ -2076,7 +2076,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
       case 'onboarding':
         return this.renderOnboardingScreen();
       case 'copilot':
-        return html`<chat-panel open></chat-panel>`;
+        return html`<chat-panel open .globalFilters=${this.globalFilters}></chat-panel>`;
       case 'native':
         return html`<native-session-view
           .initialSessionId=${this.nativeSessionParam}

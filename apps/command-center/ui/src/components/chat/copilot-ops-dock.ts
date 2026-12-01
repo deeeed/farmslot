@@ -281,22 +281,16 @@ export class CopilotOpsDock extends LitElement {
     prompt: string,
     options: { runId?: string; stepName?: string; targetKind: 'decision' | 'run' },
   ): void {
+    // Always stage dock Ask prompts as unsent drafts so the operator reviews before sending
+    // (never auto-submit into a potentially dangerous Co-Pilot session).
     this.dispatchEvent(
-      new CustomEvent('copilot-prompt-request', {
+      new CustomEvent('copilot-draft-request', {
         detail: {
           prompt,
-          intent: 'diagnostic-readonly',
           ...(options.runId ? { runId: options.runId } : {}),
           ...(options.stepName ? { stepName: options.stepName } : {}),
           sourceSurface: 'copilot-ops-dock',
-          contextOverride: {
-            ...(options.runId ? { selectedRunId: options.runId } : {}),
-            ...(options.stepName ? { selectedStepName: options.stepName } : {}),
-            surfaceId: 'copilot-ops-dock',
-            affordances: [
-              options.targetKind === 'decision' ? 'decision-triage' : 'active-run-diagnosis',
-            ],
-          },
+          targetKind: options.targetKind,
         },
         bubbles: true,
         composed: true,
@@ -489,7 +483,15 @@ export class CopilotOpsDock extends LitElement {
               ? html`<div class="dock-error" role="alert">${this.resolveError}</div>`
               : nothing}
             ${dock.isEmpty
-              ? html`<div class="dock-empty">No pending decisions or active runs right now.</div>`
+              ? html`<div class="dock-empty">
+                  ${dock.readState === 'error'
+                    ? 'Unable to load active runs or decisions right now.'
+                    : dock.readState === 'loading'
+                      ? 'Checking active runs and decisions…'
+                      : dock.filteredOutDecisionCount + dock.filteredOutRunCount > 0
+                        ? `No matching decisions or active runs in the current filter (${dock.filteredOutDecisionCount + dock.filteredOutRunCount} hidden by global filters).`
+                        : 'No pending decisions or active runs right now.'}
+                </div>`
               : nothing}
             ${dock.pendingDecisions.length > 0
               ? html`<div class="dock-section" aria-label="Pending decisions">

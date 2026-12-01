@@ -124,6 +124,15 @@ test('secondary fallback target uses the shared review-dispatch-picker with save
 test('the Co-Pilot panel wires cached runs and decisions into copilot-ops-dock', () => {
   const panel = new ChatPanel();
   panel.open = true;
+
+  // Before both reads finish, the dock reports Checking… rather than All clear.
+  const initialDock = litBindings(panel.render(), '.dockState=')[0] as {
+    readState: string;
+    summaryLabel: string;
+  };
+  assert.equal(initialDock.readState, 'loading');
+  assert.equal(initialDock.summaryLabel, 'Checking…');
+
   const opsRuns = Reflect.get(panel, 'opsRunsQuery');
   const opsDecisions = Reflect.get(panel, 'opsDecisionsQuery');
   opsRuns.state = {

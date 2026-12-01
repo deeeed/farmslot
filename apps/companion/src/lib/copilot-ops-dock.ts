@@ -1,5 +1,5 @@
 import {
-  isTerminalRunStatus,
+  isActiveListRun,
   type PendingDecision,
   type RunListRow,
   type RunStatus,
@@ -14,7 +14,33 @@ const ATTENTION_RUN_STATUS_RANK: Partial<Record<RunStatus, number>> = {
   'human-gating': 1,
   blocked: 2,
   'review-failed': 3,
+  failed: 4,
 };
+
+let pendingNativeDraft: { text: string; scope: string } | undefined;
+
+/**
+ * Keeps a one-shot Co-Pilot Ask draft in memory (never in route URL params) until an
+ * operator opens a native conversation in the same authority scope.
+ */
+export function queueCompanionCopilotDraft(text: string, scope = ''): void {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  pendingNativeDraft = { text: trimmed, scope };
+}
+
+/** Consumes the queued Ask draft once if it matches the current authority scope. */
+export function takeCompanionCopilotDraft(scope = ''): string | undefined {
+  if (!pendingNativeDraft) return undefined;
+  const current = pendingNativeDraft;
+  pendingNativeDraft = undefined;
+  return current.scope === scope ? current.text : undefined;
+}
+
+/** Clears any queued Ask draft (e.g. on account or authority epoch change). */
+export function clearCompanionCopilotDraft(): void {
+  pendingNativeDraft = undefined;
+}
 
 export interface CompanionOpsDockDecisionItem {
   id: string;
@@ -170,7 +196,7 @@ export function buildCompanionCopilotOpsDock({
     });
 
   const sortedActiveRuns = runs
-    .filter((run) => !isTerminalRunStatus(run.status) && !run.archivedAt)
+    .filter((run) => isActiveListRun(run))
     .slice()
     .sort((a, b) => {
       const rankA = ATTENTION_RUN_STATUS_RANK[a.status] ?? 99;
