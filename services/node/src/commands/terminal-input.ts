@@ -30,6 +30,7 @@ export function requireInputSequence(value: unknown): TerminalInputSequence {
 /** Streams remembered per pane, and panes remembered, besides the record on each pane. */
 const MAX_STREAMS_PER_PANE = 16;
 const MAX_PANES = 512;
+const MAX_STREAM_BINDINGS = MAX_PANES * MAX_STREAMS_PER_PANE;
 
 /** tmux 3.0 added pane options, where the record is kept. */
 export function tmuxKeepsPaneOptions(version: string): boolean {
@@ -75,6 +76,12 @@ function isNotInModeError(error: unknown): boolean {
   return NOT_IN_MODE_RE.test(errorTextWithStderr(error));
 }
 
+async function resolvePaneId(run: RunTmux, target: string): Promise<string> {
+  const raw = (await run(['display-message', '-p', '-t', target, '#{pane_id}'])).trim();
+  const candidate = raw.split('\t')[0]?.trim();
+  return candidate && /^%\d+$/u.test(candidate) ? candidate : target;
+}
+
 async function probePaneMode(
   run: RunTmux,
   target: string,
@@ -85,6 +92,11 @@ async function probePaneMode(
   const [resolvedPaneId, inMode] = raw.split('\t');
   const paneId = resolvedPaneId && /^%\d+$/u.test(resolvedPaneId) ? resolvedPaneId : target;
   return { paneId, inMode: inMode === '1' };
+}
+
+async function isPaneInMode(run: RunTmux, paneId: string): Promise<boolean> {
+  const raw = (await run(['display-message', '-p', '-t', paneId, '#{pane_in_mode}'])).trim();
+  return raw === '1';
 }
 
 async function cancelCopyModeOnPane(run: RunTmux, paneId: string): Promise<void> {
@@ -230,15 +242,31 @@ export async function writeLiteralTerminalInput(
 export function createTerminalInputWriter(run: RunTmux, now: () => number = Date.now) {
   const chains = new Map<string, Promise<unknown>>();
   const typed = new Map<string, Map<string, number>>();
+  const streamBindings = new Map<string, { paneId: string; lastSeq: number }>();
 
-  function remember(pane: string, seq: TerminalInputSequence): void {
-    const streams = typed.get(pane) ?? new Map<string, number>();
-    typed.delete(pane);
-    typed.set(pane, streams);
+  function streamBindingKey(target: string, stream: string): string {
+    return `${target}\0${stream}`;
+  }
+
+  function remember(target: string, paneId: string, seq: TerminalInputSequence): void {
+    const streams = typed.get(paneId) ?? new Map<string, number>();
+    typed.delete(paneId);
+    typed.set(paneId, streams);
     streams.delete(seq.stream);
     streams.set(seq.stream, seq.n);
     if (streams.size > MAX_STREAMS_PER_PANE) streams.delete(streams.keys().next().value!);
     if (typed.size > MAX_PANES) typed.delete(typed.keys().next().value!);
+
+    const key = streamBindingKey(target, seq.stream);
+    const previous = streamBindings.get(key);
+    streamBindings.delete(key);
+    streamBindings.set(key, {
+      paneId: previous?.paneId ?? paneId,
+      lastSeq: Math.max(previous?.lastSeq ?? -1, seq.n),
+    });
+    if (streamBindings.size > MAX_STREAM_BINDINGS) {
+      streamBindings.delete(streamBindings.keys().next().value!);
+    }
   }
 
   async function typeOnce(
@@ -250,18 +278,32 @@ export function createTerminalInputWriter(run: RunTmux, now: () => number = Date
   ): Promise<boolean> {
     if (literal && enter)
       throw new Error('Raw terminal input supplies Enter as a byte, not a named key');
-    const { paneId, inMode } = await probePaneMode(run, pane);
-    if ((typed.get(paneId)?.get(seq.stream) ?? -1) >= seq.n) return false;
+    const binding = streamBindings.get(streamBindingKey(pane, seq.stream));
+    // Already delivered in memory on this stream's original pane: acknowledge idempotently
+    // without re-resolving or typing onto a different active pane.
+    if (binding && binding.lastSeq >= seq.n) return false;
+    const paneId = await resolvePaneId(run, pane);
+    if (binding && binding.paneId !== paneId) {
+      throw new Error(`Terminal target pane changed from ${binding.paneId} to ${paneId}`);
+    }
+    if ((typed.get(paneId)?.get(seq.stream) ?? -1) >= seq.n) {
+      remember(pane, paneId, seq);
+      return false;
+    }
     const option = terminalInputRecordOption(seq.stream);
     const recorded = parseTerminalInputRecord(
       await run(['show-options', '-pqv', '-t', paneId, option]),
     );
-    if (recorded !== null && recorded >= seq.n) return false;
-    if (inMode) await cancelCopyModeOnPane(run, paneId);
+    if (recorded !== null && recorded >= seq.n) {
+      remember(pane, paneId, { stream: seq.stream, n: recorded });
+      return false;
+    }
+    // Check copy-mode AFTER receipt lookup, right before delivering bytes to the pinned pane.
+    if (await isPaneInMode(run, paneId)) await cancelCopyModeOnPane(run, paneId);
     if (literal)
       await writeLiteralTerminalInput(run, paneId, text, now, { skipCopyModeExit: true });
     else await run(['send-keys', '-t', paneId, text, ...(enter ? ['Enter'] : [])]);
-    remember(paneId, seq);
+    remember(pane, paneId, seq);
     try {
       await run([
         'set-option',

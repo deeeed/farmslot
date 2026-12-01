@@ -78,8 +78,8 @@ test('scroll up resolves stable pane_id, enters copy-mode -e once, and uses send
   const tmux = fakeTmux({ 'slot-1:0.0': '%42' });
   const scroll = createTerminalScroller(tmux.run);
 
-  assert.deepEqual(await scroll('slot-1:0.0', 'up', 5), { scrolled: true });
-  assert.deepEqual(await scroll('%42', 'up', 3), { scrolled: true });
+  assert.deepEqual(await scroll('slot-1:0.0', 'up', 5), { scrolled: true, paneId: '%42' });
+  assert.deepEqual(await scroll('%42', 'up', 3), { scrolled: true, paneId: '%42' });
 
   assert.deepEqual(tmux.calls, [
     ['display-message', '-p', '-t', 'slot-1:0.0', '#{pane_id}'],
@@ -98,7 +98,7 @@ test('scroll down when not in copy-mode is a safe no-op', async () => {
   const tmux = fakeTmux();
   const scroll = createTerminalScroller(tmux.run);
 
-  assert.deepEqual(await scroll('%42', 'down', 4), { scrolled: false });
+  assert.deepEqual(await scroll('%42', 'down', 4), { scrolled: false, paneId: '%42' });
   assert.deepEqual(tmux.calls, [
     ['display-message', '-p', '-t', '%42', '#{pane_id}'],
     ['display-message', '-p', '-t', '%42', '#{pane_in_mode}'],
@@ -111,10 +111,10 @@ test('scroll down while in copy-mode scrolls down and exits copy-mode at bottom'
   const scroll = createTerminalScroller(tmux.run);
 
   await scroll('%42', 'up', 6);
-  assert.deepEqual(await scroll('%42', 'down', 6), { scrolled: true });
+  assert.deepEqual(await scroll('%42', 'down', 6), { scrolled: true, paneId: '%42' });
   assert.equal(tmux.inMode.get('%42'), false);
   // Subsequent scroll down at bottom is a no-op again.
-  assert.deepEqual(await scroll('%42', 'down', 3), { scrolled: false });
+  assert.deepEqual(await scroll('%42', 'down', 3), { scrolled: false, paneId: '%42' });
 });
 
 test('concurrent scrolls across aliases resolving to the same pane_id serialize cleanly', async () => {
@@ -132,7 +132,10 @@ test('concurrent scrolls across aliases resolving to the same pane_id serialize 
   const first = scroll('session:dev.0', 'up', 4);
   const second = scroll('session:0.0', 'up', 2);
   releaseCopyMode();
-  assert.deepEqual(await Promise.all([first, second]), [{ scrolled: true }, { scrolled: true }]);
+  assert.deepEqual(await Promise.all([first, second]), [
+    { scrolled: true, paneId: '%7' },
+    { scrolled: true, paneId: '%7' },
+  ]);
 
   const copyModeCalls = tmux.calls.filter((call) => call[0] === 'copy-mode');
   assert.equal(copyModeCalls.length, 1);
@@ -166,7 +169,7 @@ test('scroll down tolerates copy-mode exiting concurrently between probe and sen
     throw new Error(`unexpected ${args.join(' ')}`);
   };
   const scroll = createTerminalScroller(run);
-  assert.deepEqual(await scroll('%9', 'down', 3), { scrolled: false });
+  assert.deepEqual(await scroll('%9', 'down', 3), { scrolled: false, paneId: '%9' });
 });
 
 test('exitCopyModeIfActive cancels copy-mode before live input and ignores benign not-in-mode races', async () => {
@@ -191,12 +194,16 @@ test('exitCopyModeIfActive cancels copy-mode before live input and ignores benig
   assert.equal(racePane, '%12');
 });
 
-test('createTerminalInputWriter resolves alias once and uses pinned pane_id for lookup, cancel, write, and receipt', async () => {
+test('createTerminalInputWriter resolves pane_id, checks receipt BEFORE copy-mode probe, and pins retries to original pane', async () => {
   const calls: string[][] = [];
+  let activePane = '%42';
   let inMode = true;
   const run = async (args: string[]): Promise<string> => {
     calls.push([...args]);
-    if (args[0] === 'display-message') return `%42\t${inMode ? '1' : '0'}\n`;
+    if (args[0] === 'display-message' && args.at(-1) === '#{pane_id}') return `${activePane}\n`;
+    if (args[0] === 'display-message' && args.at(-1) === '#{pane_in_mode}') {
+      return inMode ? '1\n' : '0\n';
+    }
     if (args[0] === 'send-keys' && args.includes('-X')) {
       inMode = false;
       return '';
@@ -205,14 +212,19 @@ test('createTerminalInputWriter resolves alias once and uses pinned pane_id for 
     return '';
   };
   const sendOnce = createTerminalInputWriter(run, () => 1_000);
-  assert.equal(await sendOnce('slot-1:0.0', 'hi\r', false, { stream: 'q1', n: 1 }, true), true);
+  assert.equal(await sendOnce('slot-1', 'hi\r', false, { stream: 'q1', n: 1 }, true), true);
 
-  assert.equal(
-    calls.filter((c) => c[0] === 'display-message').length,
-    1,
-    'must probe pane_id and mode once',
+  // Verify receipt lookup ran BEFORE the copy-mode probe.
+  const showIdx = calls.findIndex((c) => c[0] === 'show-options' && c.includes('-pqv'));
+  const modeIdx = calls.findIndex(
+    (c) => c[0] === 'display-message' && c.at(-1) === '#{pane_in_mode}',
   );
-  // Every tmux call after the initial probe targets the pinned pane_id %42, never the alias.
+  assert.ok(
+    showIdx !== -1 && modeIdx !== -1 && showIdx < modeIdx,
+    'receipt lookup must precede copy-mode check',
+  );
+
+  // Every tmux call after the initial pane_id resolution targets pinned %42.
   for (const call of calls.slice(1)) {
     const tIndex = call.indexOf('-t');
     if (tIndex !== -1) {
@@ -226,6 +238,23 @@ test('createTerminalInputWriter resolves alias once and uses pinned pane_id for 
   assert.ok(
     calls.some((c) => c[0] === 'set-option' && c.includes('%42')),
     'must record input receipt on the same pinned pane',
+  );
+
+  // P1: Active pane on bare session alias switches %42 -> %43 before retry and next seq.
+  activePane = '%43';
+  const callsBeforeRetry = calls.length;
+  // Retry of seq=1 returns idempotent duplicate immediately and NEVER touches %43.
+  assert.equal(await sendOnce('slot-1', 'hi\r', false, { stream: 'q1', n: 1 }, true), false);
+  assert.equal(calls.length, callsBeforeRetry);
+
+  // New seq=2 on the same stream must refuse rather than typing into %43.
+  await assert.rejects(
+    sendOnce('slot-1', 'next\r', false, { stream: 'q1', n: 2 }, true),
+    /Terminal target pane changed from %42 to %43/,
+  );
+  assert.equal(
+    calls.slice(callsBeforeRetry).some((c) => c[0] === 'paste-buffer' || c[0] === 'send-keys'),
+    false,
   );
 });
 
@@ -315,14 +344,14 @@ test('real tmux scrolls copy-mode with zero stdin bytes and exits copy-mode when
     const scroll = createTerminalScroller(tmux);
 
     // 1. Scroll down at live prompt is a no-op.
-    assert.deepEqual(await scroll(pane, 'down', 5), { scrolled: false });
+    assert.deepEqual(await scroll(pane, 'down', 5), { scrolled: false, paneId: pane });
     assert.equal(
       (await tmux(['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim(),
       '0',
     );
 
     // 2. Scroll up via session alias resolves stable pane_id, enters copy-mode -e, and scrolls up.
-    assert.deepEqual(await scroll(session, 'up', 10), { scrolled: true });
+    assert.deepEqual(await scroll(session, 'up', 10), { scrolled: true, paneId: pane });
     assert.equal(
       (await tmux(['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim(),
       '1',
@@ -333,7 +362,7 @@ test('real tmux scrolls copy-mode with zero stdin bytes and exits copy-mode when
     assert.ok(posAfterFirstUp >= 10, `expected scroll_position >= 10, got ${posAfterFirstUp}`);
 
     // 3. Second scroll up moves further up while staying in copy-mode.
-    assert.deepEqual(await scroll(pane, 'up', 5), { scrolled: true });
+    assert.deepEqual(await scroll(pane, 'up', 5), { scrolled: true, paneId: pane });
     const posAfterSecondUp = Number(
       (await tmux(['display-message', '-p', '-t', pane, '#{scroll_position}'])).trim(),
     );
@@ -343,14 +372,14 @@ test('real tmux scrolls copy-mode with zero stdin bytes and exits copy-mode when
     );
 
     // 4. Scroll down back to the bottom exits copy-mode cleanly because of `-e`.
-    assert.deepEqual(await scroll(pane, 'down', 25), { scrolled: true });
+    assert.deepEqual(await scroll(pane, 'down', 25), { scrolled: true, paneId: pane });
     assert.equal(
       (await tmux(['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim(),
       '0',
     );
 
     // 5. Scroll down again at live prompt is still a no-op.
-    assert.deepEqual(await scroll(pane, 'down', 5), { scrolled: false });
+    assert.deepEqual(await scroll(pane, 'down', 5), { scrolled: false, paneId: pane });
     assert.equal(
       (await tmux(['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim(),
       '0',
@@ -367,7 +396,7 @@ test('real tmux scrolls copy-mode with zero stdin bytes and exits copy-mode when
 
     // 7. Scroll up into copy-mode again, then deliver live input via tmux.send path:
     //    must exit copy-mode (pane_in_mode === '0') AND deliver the keystroke to the live pane!
-    assert.deepEqual(await scroll(pane, 'up', 12), { scrolled: true });
+    assert.deepEqual(await scroll(pane, 'up', 12), { scrolled: true, paneId: pane });
     assert.equal(
       (await tmux(['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim(),
       '1',

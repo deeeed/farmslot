@@ -38,12 +38,14 @@ import {
 import {
   assertTmuxExitCopyModeResult,
   clearTerminalScrolled,
-  consumeTerminalScrolled,
+  clearTerminalScrolledScope,
+  hasScrolledPanes,
   isUnknownNodeMethodError,
   markTerminalScrolled,
   parseTerminalScrollRequest,
   parseTmuxScrollShellResult,
   runScrollInOrder,
+  type TerminalScrollOutcome,
   tmuxExitCopyModeShellCommand,
   tmuxScrollShellCommand,
 } from '../runtime/terminal-scroll.js';
@@ -132,32 +134,28 @@ async function workerInputLanding(
   if (hasPty(key) && !usesNodeLink(worker.nodeId)) {
     const ptyOptions = await resolveWorkerPtyOptions(worker);
     const local = !ptyOptions.sshTarget;
-    const scrollKey = `worker:${key}`;
+    const scrollScope = `worker:${key}`;
     // The worker pane keeps its own record of typed input, on the worker's machine.
     return {
       write: async () => {
-        if (consumeTerminalScrolled(scrollKey)) {
-          try {
-            const command = tmuxExitCopyModeShellCommand(worker.target);
-            const exitResult = ptyOptions.sshTarget
-              ? await execFileArgv(
-                  [
-                    'ssh',
-                    '-o',
-                    'BatchMode=yes',
-                    '-o',
-                    'ConnectTimeout=5',
-                    ptyOptions.sshTarget,
-                    command,
-                  ],
-                  { timeout: 5_000 },
-                )
-              : await execLocal(command, { timeout: 5_000 });
-            assertTmuxExitCopyModeResult(exitResult, worker.target);
-          } catch (error) {
-            markTerminalScrolled(scrollKey);
-            throw error;
-          }
+        if (hasScrolledPanes(scrollScope)) {
+          const command = tmuxExitCopyModeShellCommand(worker.target);
+          const exitResult = ptyOptions.sshTarget
+            ? await execFileArgv(
+                [
+                  'ssh',
+                  '-o',
+                  'BatchMode=yes',
+                  '-o',
+                  'ConnectTimeout=5',
+                  ptyOptions.sshTarget,
+                  command,
+                ],
+                { timeout: 5_000 },
+              )
+            : await execLocal(command, { timeout: 5_000 });
+          assertTmuxExitCopyModeResult(exitResult, worker.target);
+          clearTerminalScrolledScope(scrollScope);
         }
         writePty(key, data);
       },
@@ -204,7 +202,7 @@ async function execWorkerScrollFallback(
   worker: TmuxWorkerRef,
   direction: TerminalScrollDirection,
   lines: number,
-): Promise<TerminalScrollResult> {
+): Promise<TerminalScrollOutcome> {
   const ptyOptions = await resolveWorkerPtyOptions(worker);
   const command = tmuxScrollShellCommand(worker.target, direction, lines);
   const result = ptyOptions.sshTarget
@@ -227,9 +225,10 @@ export async function terminalWorkerScroll(
   }
   const { direction, lines } = parseTerminalScrollRequest(params);
   const key = terminalWorkerSubscriptionKey(params);
-  return runScrollInOrder(`worker:${key}`, async () => {
+  const scrollScope = `worker:${key}`;
+  return runScrollInOrder(scrollScope, async () => {
     await assertTmuxWorkerControlAllowed(params.worker);
-    let outcome: TerminalScrollResult;
+    let outcome: TerminalScrollOutcome;
     if (getNode(params.worker.nodeId)) {
       try {
         outcome = await scrollWorkerTerminal(params.worker, direction, lines);
@@ -248,9 +247,10 @@ export async function terminalWorkerScroll(
     } else {
       outcome = await execWorkerScrollFallback(params.worker, direction, lines);
     }
-    if (direction === 'up' && outcome.scrolled) markTerminalScrolled(`worker:${key}`);
-    else if (direction === 'down' && !outcome.scrolled) clearTerminalScrolled(`worker:${key}`);
-    return outcome;
+    const paneKey = outcome.paneId ?? params.worker.target;
+    if (direction === 'up' && outcome.scrolled) markTerminalScrolled(scrollScope, paneKey);
+    else if (direction === 'down' && !outcome.scrolled) clearTerminalScrolled(scrollScope, paneKey);
+    return { scrolled: outcome.scrolled };
   });
 }
 

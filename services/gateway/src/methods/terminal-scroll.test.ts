@@ -27,6 +27,10 @@ let connectedNode: symbol | undefined = Symbol('node');
 let nodeLinkEnabled = false;
 let workerControlAllowedError: Error | null = null;
 let nodeScrollBehavior: 'ok' | 'noop' | 'unknown' | 'error' = 'ok';
+let nodeScrollPaneId: string | undefined = '%10';
+let resolvedSlotTarget: string | null = null;
+const ptyKeys = new Set<string>();
+const ptyWrites: Array<{ key: string; data: string }> = [];
 const nodeScrollCalls: Array<{ worker: TmuxWorkerRef; direction: string; lines: number }> = [];
 const nativeRequestCalls: Array<{
   owner: string;
@@ -99,6 +103,18 @@ mock.module('../fleet/state.js', {
   namedExports: { ...fleetModule, loadPoolConfigs: async () => [pool] },
 });
 
+const nodeRpcModule = await import('../fleet/node-rpc.js');
+mock.module('../fleet/node-rpc.js', {
+  namedExports: {
+    ...nodeRpcModule,
+    getSlotLocality: async () => ({
+      isLocal: poolLocal,
+      sshTarget: poolLocal ? undefined : `${pool.sshUser}@${pool.host}`,
+      machine: pool.machine,
+    }),
+  },
+});
+
 const registryModule = await import('../fleet/machine-registry.js');
 mock.module('../fleet/machine-registry.js', {
   namedExports: {
@@ -115,12 +131,23 @@ mock.module('../fleet/node-link-policy.js', {
   },
 });
 
+const ptyStreamModule = await import('../runtime/pty-stream.js');
+mock.module('../runtime/pty-stream.js', {
+  namedExports: {
+    ...ptyStreamModule,
+    hasPty: (key: string) => ptyKeys.has(key),
+    writePty: (key: string, data: string) => {
+      ptyWrites.push({ key, data });
+    },
+  },
+});
+
 const contextsModule = await import('../agents/contexts.js');
 mock.module('../agents/contexts.js', {
   namedExports: {
     ...contextsModule,
     resolveAgentTarget: async (slotId: string) => ({
-      target: slotId,
+      target: resolvedSlotTarget ?? slotId,
       session: slotId,
     }),
   },
@@ -138,7 +165,10 @@ mock.module('../runtime/worker-terminal-stream.js', {
       nodeScrollCalls.push({ worker, direction, lines });
       if (nodeScrollBehavior === 'unknown') throw new Error('Unknown method: tmux.scroll');
       if (nodeScrollBehavior === 'error') throw new Error('tmux server unreachable');
-      return { scrolled: nodeScrollBehavior !== 'noop' };
+      return {
+        scrolled: nodeScrollBehavior !== 'noop',
+        ...(nodeScrollPaneId ? { paneId: nodeScrollPaneId } : {}),
+      };
     },
   },
 });
@@ -202,7 +232,7 @@ mock.module('./tmux-workers.js', {
   },
 });
 
-const { terminalScroll } = await import('./terminal.js');
+const { terminalInput, terminalScroll } = await import('./terminal.js');
 const { terminalWorkerScroll } = await import('./terminal-worker.js');
 
 function makeWorkspaceRun(overrides: {
@@ -236,14 +266,18 @@ function resetFixtures() {
   nodeScrollCalls.length = 0;
   nativeRequestCalls.length = 0;
   nativeExecCalls.length = 0;
+  ptyKeys.clear();
+  ptyWrites.length = 0;
   fixtureRuns.clear();
-  nextExecResult = { stdout: 'scrolled\n', stderr: '', exitCode: 0 };
+  nextExecResult = { stdout: 'scrolled\t%10\n', stderr: '', exitCode: 0 };
   connectedNode = Symbol('node');
   nodeLinkEnabled = false;
   poolLocal = false;
   workerControlAllowedError = null;
   nativeOwnerError = null;
   nodeScrollBehavior = 'ok';
+  nodeScrollPaneId = '%10';
+  resolvedSlotTarget = null;
   nativeRequestBehavior = 'ok';
   onNativeRequestBeforeThrow = null;
 }
@@ -516,4 +550,62 @@ test('tmuxExitCopyModeShellCommand continues outer script on benign not-in-a-mod
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('direct slot PTY matches scrolled state by stable pane_id and cancels copy-mode over SSH when node is disconnected', async () => {
+  resetFixtures();
+  nodeScrollPaneId = '%77';
+  // Scroll via bare session alias `slot-1`, which resolves to stable pane_id `%77`.
+  assert.deepEqual(await terminalScroll({ slotId: 'slot-1', direction: 'up', lines: 5 }), {
+    scrolled: true,
+  });
+
+  // Disconnect node daemon and attach direct SSH PTY; type via `%77` target.
+  connectedNode = undefined;
+  ptyKeys.add('slot-1');
+  resolvedSlotTarget = '%77';
+  execCalls.length = 0;
+  nextExecResult = { stdout: '', stderr: '', exitCode: 0 };
+
+  await terminalInput({ slotId: 'slot-1', data: 'ls\r' });
+
+  // Must cancel copy-mode directly over SSH (not execOnSlot / node daemon), targeting %77, then writePty.
+  assert.equal(execCalls.length, 1);
+  assert.equal(execCalls[0]?.kind, 'argv');
+  assert.equal(execCalls[0]?.argv?.[0], 'ssh');
+  assert.match(execCalls[0]?.command ?? '', /display-message -p -t '%77' '#\{pane_id\}'/);
+  assert.match(execCalls[0]?.command ?? '', /send-keys -t "\$pane_id" -X cancel/);
+  assert.deepEqual(ptyWrites, [{ key: 'slot-1', data: 'ls\r' }]);
+
+  // Subsequent keystroke pays zero extra probes because scrolled state was cleared.
+  execCalls.length = 0;
+  await terminalInput({ slotId: 'slot-1', data: 'pwd\r' });
+  assert.equal(execCalls.length, 0);
+  assert.equal(ptyWrites.length, 2);
+});
+
+test('review workspace PTY input cancels copy-mode before reserving/forwarding and aborts on cancel failure', async () => {
+  resetFixtures();
+  poolLocal = true;
+  const run = makeWorkspaceRun({ id: 'run-pty-cancel', executionNodeId: 'local' });
+  fixtureRuns.set('run-pty-cancel', run);
+  ptyKeys.add('workspace:run-pty-cancel');
+
+  // Scroll up puts the review workspace into copy-mode.
+  assert.deepEqual(await terminalScroll({ runId: 'run-pty-cancel', direction: 'up', lines: 4 }), {
+    scrolled: true,
+  });
+
+  // If copy-mode exit fails, terminalInput must reject BEFORE writePty (and before follow-up reservation).
+  nextExecResult = { stdout: '', stderr: 'tmux cancel failed', exitCode: 1 };
+  await assert.rejects(
+    terminalInput({ slotId: '', runId: 'run-pty-cancel', data: 'hello\r' }),
+    /tmux exit copy-mode .* failed: tmux cancel failed/,
+  );
+  assert.equal(ptyWrites.length, 0);
+
+  // Once copy-mode exit succeeds, the retry cancels cleanly and writes to the PTY.
+  nextExecResult = { stdout: '', stderr: '', exitCode: 0 };
+  await terminalInput({ slotId: '', runId: 'run-pty-cancel', data: 'hello\r' });
+  assert.deepEqual(ptyWrites, [{ key: 'workspace:run-pty-cancel', data: 'hello\r' }]);
 });

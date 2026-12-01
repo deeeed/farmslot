@@ -56,16 +56,16 @@ export function createTerminalScroller(run: RunTmux) {
     paneId: string,
     direction: TerminalScrollDirection,
     lines: number,
-  ): Promise<TerminalScrollResult> {
+  ): Promise<TerminalScrollResult & { paneId: string }> {
     const inMode = (await run(['display-message', '-p', '-t', paneId, '#{pane_in_mode}'])).trim();
     if (direction === 'down') {
-      if (inMode !== '1') return { scrolled: false };
+      if (inMode !== '1') return { scrolled: false, paneId };
       try {
         await run(['send-keys', '-t', paneId, '-X', '-N', String(lines), 'scroll-down']);
-        return { scrolled: true };
+        return { scrolled: true, paneId };
       } catch (error) {
         // The operator may have exited copy-mode between display-message and send-keys -X.
-        if (NOT_IN_MODE_RE.test(errorText(error))) return { scrolled: false };
+        if (NOT_IN_MODE_RE.test(errorText(error))) return { scrolled: false, paneId };
         throw error;
       }
     }
@@ -73,14 +73,14 @@ export function createTerminalScroller(run: RunTmux) {
       await run(['copy-mode', '-e', '-t', paneId]);
     }
     await run(['send-keys', '-t', paneId, '-X', '-N', String(lines), 'scroll-up']);
-    return { scrolled: true };
+    return { scrolled: true, paneId };
   }
 
   return async function scrollPane(
     rawTarget: string,
     rawDirection: unknown,
     rawLines: unknown,
-  ): Promise<TerminalScrollResult> {
+  ): Promise<TerminalScrollResult & { paneId: string }> {
     const target = validatePaneTarget(rawTarget);
     const { direction, lines } = validateTerminalScrollParams(rawDirection, rawLines);
     const paneId = await resolveStablePaneId(target);

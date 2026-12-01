@@ -145,7 +145,7 @@ export async function scrollWorkspaceTerminal(
   session: string,
   direction: TerminalScrollDirection,
   lines: number,
-): Promise<TerminalScrollResult> {
+): Promise<TerminalScrollResult & { paneId?: string }> {
   const { current, workspace } = assertCurrentWorkspaceScrollAuthority(run, session);
   if (workspace.executionNodeId === 'local') {
     const result = await execFileArgv(
@@ -165,8 +165,15 @@ export async function scrollWorkspaceTerminal(
       'tmux.scroll',
       { session, direction, lines },
       5_000,
-    )) as { scrolled?: unknown } | undefined;
-    return { scrolled: payload?.scrolled !== false };
+    )) as { scrolled?: unknown; paneId?: unknown } | undefined;
+    const paneId =
+      typeof payload?.paneId === 'string' && /^%\d+$/u.test(payload.paneId)
+        ? payload.paneId
+        : undefined;
+    return {
+      scrolled: payload?.scrolled !== false,
+      ...(paneId ? { paneId } : {}),
+    };
   } catch (error) {
     if (!isUnknownNodeMethodError(error)) throw error;
     // Recheck ownership and transfer state after awaiting the rejected RPC before fallback exec.
