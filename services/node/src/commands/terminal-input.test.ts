@@ -263,7 +263,7 @@ test('node-link raw input delivers control keys, key names, delimiters and Unico
   );
 });
 
-test('writeLiteralTerminalInput keeps bracketed clipboard pastes on sanitized paste-buffer -d -r -p and preserves separate coalesced pastes', async () => {
+test('writeLiteralTerminalInput delivers coalesced bracketed pastes and raw keys in one atomic sanitized write', async () => {
   const calls: Array<{ args: string[]; input?: string }> = [];
   await writeLiteralTerminalInput(
     async (args, input?: string) => {
@@ -271,19 +271,32 @@ test('writeLiteralTerminalInput keeps bracketed clipboard pastes on sanitized pa
       return '';
     },
     '%9',
-    '\x1b[200~hello\x03\x15\x1b[201~world\nline2\x1b[201~\x1b[200~second\x1b[201~\r',
+    '\x1b[200~hello\x03\x15\x1b[200~world\nline2\x1b[201~\x1b[200~second\x7f\x1b[201~\r\x03',
   );
-  const loads = calls.filter((call) => call.args[0] === 'load-buffer');
-  const pastes = calls.filter((call) => call.args[0] === 'paste-buffer');
-  assert.deepEqual(
-    loads.map((call) => call.input),
-    ['hello^C^U^[[201~world\nline2', 'second', '\r'],
+  // Entire coalesced batch lands in ONE load-buffer + ONE paste-buffer -d -r -S write.
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]!.args[0], 'load-buffer');
+  assert.equal(
+    calls[0]!.input,
+    '\x1b[200~hello[200~world\nline2\x1b[201~\x1b[200~second\x1b[201~\r\x03',
   );
-  assert.equal(pastes.length, 3);
-  // First two segments are sanitized bracketed pastes (-p, no -S); trailing Enter is raw (-S, no -p).
-  assert.ok(pastes[0]!.args.includes('-p') && !pastes[0]!.args.includes('-S'));
-  assert.ok(pastes[1]!.args.includes('-p') && !pastes[1]!.args.includes('-S'));
-  assert.ok(pastes[2]!.args.includes('-S') && !pastes[2]!.args.includes('-p'));
+  assert.equal(calls[1]!.args[0], 'paste-buffer');
+  assert.ok(calls[1]!.args.includes('-d'));
+  assert.ok(calls[1]!.args.includes('-r'));
+  assert.ok(calls[1]!.args.includes('-S'));
+  assert.ok(!calls[1]!.args.includes('-p'));
+
+  // Unclosed trailing bracketed paste sanitizes the remainder rather than passing raw control bytes.
+  calls.length = 0;
+  await writeLiteralTerminalInput(
+    async (args, input?: string) => {
+      calls.push({ args, input });
+      return '';
+    },
+    '%9',
+    '\x1b[200~partial\x03\x15\x1b[A',
+  );
+  assert.equal(calls[0]!.input, '\x1b[200~partial[A');
 });
 
 test('writeLiteralTerminalInput cleans up the temp buffer if load-buffer fails uncertainly', async () => {
@@ -359,7 +372,7 @@ test('real tmux writeLiteralTerminalInput delivers raw keys and sanitized pastes
     t.skip('needs the test runner tmux sandbox (FARMSLOT_TMUX_SANDBOX)');
     return;
   }
-  const { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } = await import('node:fs');
+  const { mkdtempSync, readFileSync, rmSync, existsSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const path = await import('node:path');
   const tmux = async (args: string[], input?: string): Promise<string> => {
@@ -396,22 +409,20 @@ test('real tmux writeLiteralTerminalInput delivers raw keys and sanitized pastes
   const targetReady = path.join(tempDir, 'target.ready');
   const targetOut = path.join(tempDir, 'target.bin');
   const siblingReady = path.join(tempDir, 'sibling.ready');
-  const siblingStop = path.join(tempDir, 'sibling.stop');
   const siblingOut = path.join(tempDir, 'sibling.bin');
 
   const rawPayload = 'hi\x00\x15\x7f\x03\r\n\x1b[A\x1b[Z\x1bUp;Enter;é';
-  const bracketedPaste = '\x1b[200~clip\x03\x15\x1b[201~ok\nend\x1b[201~';
+  const bracketedPaste = '\x1b[200~clip\x03\x15ok\nend\x1b[201~\r';
   const expectedTarget = Buffer.concat([
     Buffer.from(rawPayload, 'utf8'),
-    Buffer.from('\x1b[200~clip^C^U^[[201~ok\nend\x1b[201~', 'utf8'),
+    Buffer.from('\x1b[200~clipok\nend\x1b[201~\r', 'utf8'),
   ]);
+  const siblingSentinel = `__SIBLING_DRAIN_${process.pid}__`;
 
   const makeReaderScript = (
     readyFile: string,
     outputFile: string,
-    expectedBytes: number,
-    stopFile: string | null,
-    maxWaitMs: number,
+    options: { expectedBytes?: number; drainMarker?: string; maxWaitMs: number },
   ) =>
     [
       'const fs = require("node:fs");',
@@ -430,13 +441,11 @@ test('real tmux writeLiteralTerminalInput delivers raw keys and sanitized pastes
       'process.stdin.on("data", (chunk) => {',
       '  chunks.push(chunk);',
       '  total += chunk.length;',
-      `  if (${expectedBytes} > 0 && total >= ${expectedBytes}) finish();`,
-      `  if (${expectedBytes} === 0 && total > 0) finish();`,
+      options.expectedBytes
+        ? `  if (total >= ${options.expectedBytes}) finish();`
+        : `  if (Buffer.concat(chunks).includes(${JSON.stringify(options.drainMarker ?? '')})) finish();`,
       '});',
-      stopFile
-        ? `const poll = setInterval(() => { if (fs.existsSync(${JSON.stringify(stopFile)})) { clearInterval(poll); finish(); } }, 20);`
-        : '',
-      `setTimeout(finish, ${maxWaitMs});`,
+      `setTimeout(finish, ${options.maxWaitMs});`,
       `setTimeout(() => fs.writeFileSync(${JSON.stringify(readyFile)}, "ok"), 50);`,
     ].join(' ');
 
@@ -454,7 +463,10 @@ test('real tmux writeLiteralTerminalInput delivers raw keys and sanitized pastes
           session,
           process.execPath,
           '-e',
-          makeReaderScript(targetReady, targetOut, expectedTarget.length, null, 5000),
+          makeReaderScript(targetReady, targetOut, {
+            expectedBytes: expectedTarget.length,
+            maxWaitMs: 5000,
+          }),
         ])
       ).trim();
       for (let wait = 0; wait < 50 && !existsSync(targetReady); wait++) {
@@ -467,14 +479,22 @@ test('real tmux writeLiteralTerminalInput delivers raw keys and sanitized pastes
     }
   }
 
-  await tmux([
-    'split-window',
-    '-t',
-    targetPane,
-    process.execPath,
-    '-e',
-    makeReaderScript(siblingReady, siblingOut, 0, siblingStop, 10_000),
-  ]);
+  const siblingPane = (
+    await tmux([
+      'split-window',
+      '-t',
+      targetPane,
+      '-P',
+      '-F',
+      '#{pane_id}',
+      process.execPath,
+      '-e',
+      makeReaderScript(siblingReady, siblingOut, {
+        drainMarker: siblingSentinel,
+        maxWaitMs: 5000,
+      }),
+    ])
+  ).trim();
   for (let wait = 0; wait < 50 && !existsSync(siblingReady); wait++) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -489,16 +509,16 @@ test('real tmux writeLiteralTerminalInput delivers raw keys and sanitized pastes
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   assert.ok(existsSync(targetOut), 'target reader should flush received bytes');
-  // Signal the sibling reader only after both writes landed in the target pane.
-  writeFileSync(siblingStop, 'stop');
+  // Drain the sibling pane with a unique sentinel to prove it received zero bytes from target writes.
+  await writeLiteralTerminalInput(tmux, siblingPane, siblingSentinel);
   for (let wait = 0; wait < 150 && !existsSync(siblingOut); wait++) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  assert.ok(existsSync(siblingOut), 'sibling reader should flush received bytes');
+  assert.ok(existsSync(siblingOut), 'sibling reader should flush drain sentinel');
   assert.deepEqual(readFileSync(targetOut), expectedTarget);
   assert.deepEqual(
     readFileSync(siblingOut),
-    Buffer.alloc(0),
-    'synchronized sibling pane must stay untouched',
+    Buffer.from(siblingSentinel, 'utf8'),
+    'synchronized sibling pane must receive only its own drain sentinel',
   );
 });

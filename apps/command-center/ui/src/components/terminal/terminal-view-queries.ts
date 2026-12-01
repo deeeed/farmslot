@@ -56,22 +56,23 @@ const SILENCED_OSC_COLOR_QUERIES = [4, 10, 11, 12] as const;
 const MAX_OSC_DYNAMIC_COLOR_CODE = 12;
 const MAX_CARRY_BYTES = 4096;
 
-// Matches complete DECSET (\x1b[?<params>h) and OSC 4/10/11/12 (\x1b]<code>;<data><BEL|ST>) in stream order.
+// Matches complete 7-bit (\x1b[, \x1b]) and 8-bit C1 (\x9b, \x9d) DECSET and OSC 4/10/11/12
+// sequences (terminated by BEL \x07, 7-bit ST \x1b\\, or C1 ST \x9c) in exact stream order.
 const STREAM_FILTER_RE = new RegExp(
-  '\\x1b\\[\\?([0-9;:]*)h|\\x1b\\](4|1[012]);([^\\x07\\x1b]*)(\\x07|\\x1b\\\\)',
+  '(\\x1b\\[|\\x9b)\\?([0-9;:]*)h|(\\x1b\\]|\\x9d)(4|1[012]);([^\\x07\\x1b\\x9c]*)(\\x07|\\x1b\\\\|\\x9c)',
   'g',
 );
 
-// Trailing incomplete prefix of DECSET or OSC 4/10/11/12 split across two stream chunks.
+// Trailing incomplete prefix of 7-bit or C1 DECSET / OSC 4/10/11/12 split across stream chunks.
 const TRAILING_PARTIAL_SEQ_RE = new RegExp(
-  '\\x1b(?:\\[(?:\\?[0-9;:]*)?|\\](?:(?:4|1[012]?)(?:;[^\\x07\\x1b]*\\x1b?)?)?)?$',
+  '(?:\\x1b(?:\\[(?:\\?[0-9;:]*)?|\\](?:(?:4|1[012]?)(?:;[^\\x07\\x1b\\x9c]*\\x1b?)?)?)?|\\x9b(?:\\?[0-9;:]*)?|\\x9d(?:(?:4|1[012]?)(?:;[^\\x07\\x1b\\x9c]*\\x1b?)?)?)$',
 );
 
 // Strips C0/DEL control bytes other than TAB (\x09), LF (\x0a), and CR (\x0d) from clipboard text
 // so pasted payloads cannot execute Ctrl+C / Ctrl+U / ESC sequences in the remote terminal.
 const UNSAFE_PASTE_CONTROL_RE = new RegExp('[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]', 'g');
 
-function rewriteDecsetInStream(rawParams: string, match: string): string {
+function rewriteDecsetInStream(introducer: string, rawParams: string, match: string): string {
   if (!rawParams) return match;
   const tokens = rawParams.split(';');
   const kept: string[] = [];
@@ -88,10 +89,11 @@ function rewriteDecsetInStream(rawParams: string, match: string): string {
     }
   }
   if (!blockedAny) return match;
-  return kept.length > 0 ? `\x1b[?${kept.join(';')}h` : '';
+  return kept.length > 0 ? `${introducer}?${kept.join(';')}h` : '';
 }
 
 function rewriteOscColorInStream(
+  introducer: string,
   code: number,
   data: string,
   terminator: string,
@@ -106,25 +108,26 @@ function rewriteOscColorInStream(
       const spec = parts[index + 1]!;
       if (spec !== '?') kept.push(slot, spec);
     }
-    return kept.length > 0 ? `\x1b]4;${kept.join(';')}${terminator}` : '';
+    return kept.length > 0 ? `${introducer}4;${kept.join(';')}${terminator}` : '';
   }
   let rewritten = '';
   for (let offset = 0; offset < parts.length; offset++) {
     const targetCode = code + offset;
     if (targetCode > MAX_OSC_DYNAMIC_COLOR_CODE) break;
     const spec = parts[offset]!;
-    if (spec && spec !== '?') rewritten += `\x1b]${targetCode};${spec}${terminator}`;
+    if (spec && spec !== '?') rewritten += `${introducer}${targetCode};${spec}${terminator}`;
   }
   return rewritten;
 }
 
 /**
  * Pre-filters PTY output chunks in exact stream order BEFORE `terminal.write(...)` so:
- * - Mixed DECSET sequences (e.g. `\x1b[?1049;1000h`) strip blocked tracking modes on pane-directed
- *   terminals while keeping allowed display modes (and their `:` subparameters) at the exact byte
- *   offset in the stream.
- * - Mixed OSC 4/10/11/12 color queries strip `?` queries while preserving color setters in stream
- *   order, capping chained dynamic color slots at OSC 12.
+ * - Mixed DECSET sequences (e.g. `\x1b[?1049;1000h` or C1 `\x9b?1049;1000h`) strip blocked
+ *   tracking modes on pane-directed terminals while keeping allowed display modes (and their
+ *   `:` subparameters) at the exact byte offset in the stream.
+ * - Mixed OSC 4/10/11/12 color queries (7-bit `\x1b]` or C1 `\x9d`, terminated by BEL `\x07`,
+ *   7-bit ST `\x1b\\`, or C1 ST `\x9c`) strip `?` queries while preserving color setters in
+ *   stream order, capping chained dynamic color slots at OSC 12.
  * - Sequences split across WebSocket/PTY chunk boundaries are carried into the next chunk.
  */
 export function createTerminalOutputFilter(
@@ -135,7 +138,12 @@ export function createTerminalOutputFilter(
     filter(chunk: string): string {
       const combined = carry ? carry + chunk : chunk;
       carry = '';
-      if (!combined || !combined.includes('\x1b')) return combined;
+      if (
+        !combined ||
+        (!combined.includes('\x1b') && !combined.includes('\x9b') && !combined.includes('\x9d'))
+      ) {
+        return combined;
+      }
 
       let processable = combined;
       const partial = TRAILING_PARTIAL_SEQ_RE.exec(combined);
@@ -150,16 +158,29 @@ export function createTerminalOutputFilter(
         STREAM_FILTER_RE,
         (
           match,
+          csiIntroducer?: string,
           decsetParams?: string,
+          oscIntroducer?: string,
           oscCodeRaw?: string,
           oscData?: string,
           oscTerminator?: string,
         ) => {
-          if (decsetParams !== undefined) {
-            return paneDirected ? rewriteDecsetInStream(decsetParams, match) : match;
+          if (csiIntroducer !== undefined && decsetParams !== undefined) {
+            return paneDirected ? rewriteDecsetInStream(csiIntroducer, decsetParams, match) : match;
           }
-          if (oscCodeRaw !== undefined && oscData !== undefined && oscTerminator !== undefined) {
-            return rewriteOscColorInStream(Number(oscCodeRaw), oscData, oscTerminator, match);
+          if (
+            oscIntroducer !== undefined &&
+            oscCodeRaw !== undefined &&
+            oscData !== undefined &&
+            oscTerminator !== undefined
+          ) {
+            return rewriteOscColorInStream(
+              oscIntroducer,
+              Number(oscCodeRaw),
+              oscData,
+              oscTerminator,
+              match,
+            );
           }
           return match;
         },

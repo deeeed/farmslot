@@ -71,70 +71,66 @@ function isMissingBufferError(error: unknown): boolean {
 }
 
 function sanitizeBracketedPasteBody(body: string): string {
-  return body.replace(UNSAFE_PASTE_CONTROL_RE, (char) => {
-    const code = char.charCodeAt(0);
-    return code === 0x7f ? '^?' : `^${String.fromCharCode(code + 0x40)}`;
-  });
+  return body.replace(UNSAFE_PASTE_CONTROL_RE, '');
 }
 
-type TerminalInputSegment = { kind: 'raw' | 'paste'; text: string };
-
 /**
- * Splits a raw terminal batch into ordered raw-keystroke and bracketed-paste segments so
- * coalesced batches containing multiple pastes (`\x1b[200~a\x1b[201~\x1b[200~b\x1b[201~`) or
- * pastes followed by keys (`\x1b[200~a\x1b[201~\r`) preserve separate paste boundaries while
- * keeping embedded `\x1b[201~` breakout sequences inside a single paste sanitized.
+ * Prepares a raw terminal input batch for a single atomic pane write:
+ * - Non-paste keystrokes (including `\r`, `\x03`, `\x15`, `\x7f`, `\x1b[A`, etc.) pass untouched.
+ * - Inside every `\x1b[200~...\x1b[201~` bracketed clipboard paste (and any unclosed trailing
+ *   `\x1b[200~...` fragment), C0/DEL/ESC bytes other than `\t`, `\r`, `\n` are stripped so
+ *   clipboard text can never act as live control keys or escape sequences even under `-S`, while
+ *   keeping the outer bracketed-paste framing and multiple coalesced pastes intact in one write.
  */
-function splitTerminalInputSegments(text: string): TerminalInputSegment[] {
-  if (!text.includes(BRACKETED_PASTE_START)) return [{ kind: 'raw', text }];
-  const segments: TerminalInputSegment[] = [];
+function prepareLiteralTerminalPayload(text: string): string {
+  if (!text.includes(BRACKETED_PASTE_START)) return text;
+  let result = '';
   let cursor = 0;
   while (cursor < text.length) {
     const start = text.indexOf(BRACKETED_PASTE_START, cursor);
     if (start === -1) {
-      segments.push({ kind: 'raw', text: text.slice(cursor) });
+      result += text.slice(cursor);
       break;
     }
     if (start > cursor) {
-      segments.push({ kind: 'raw', text: text.slice(cursor, start) });
+      result += text.slice(cursor, start);
     }
     const bodyStart = start + BRACKETED_PASTE_START.length;
-    const nextStart = text.indexOf(BRACKETED_PASTE_START, bodyStart);
-    const searchLimit = nextStart === -1 ? text.length : nextStart;
-    const end =
-      searchLimit >= bodyStart + BRACKETED_PASTE_END.length
-        ? text.lastIndexOf(BRACKETED_PASTE_END, searchLimit - BRACKETED_PASTE_END.length)
-        : -1;
-    if (end < bodyStart) {
-      // Unclosed bracketed paste split across batches: keep untouched as raw bytes.
-      segments.push({ kind: 'raw', text: text.slice(start, searchLimit) });
-      cursor = searchLimit;
-      continue;
+    const end = text.indexOf(BRACKETED_PASTE_END, bodyStart);
+    if (end === -1) {
+      result += BRACKETED_PASTE_START + sanitizeBracketedPasteBody(text.slice(bodyStart));
+      break;
     }
-    segments.push({ kind: 'paste', text: text.slice(bodyStart, end) });
+    result +=
+      BRACKETED_PASTE_START +
+      sanitizeBracketedPasteBody(text.slice(bodyStart, end)) +
+      BRACKETED_PASTE_END;
     cursor = end + BRACKETED_PASTE_END.length;
   }
-  return segments;
+  return result;
 }
 
-async function writeBufferSegment(
+/**
+ * Delivers one raw terminal input batch as a single atomic pane write via `load-buffer` +
+ * `paste-buffer -d -r -S` (falling back to `-d -r` on tmux < 3.7 where `-S` does not exist and
+ * raw bytes pass unchanged):
+ * - Confined strictly to `-t target-pane` even when `synchronize-panes` is enabled.
+ * - Never reinterprets key names (`Up`, `Enter`), command separators (`;`), or flags.
+ * - Preserves control keys (`\x15`, `\x7f`, `\x03`, `\x1b[A`) verbatim while sanitizing control
+ *   characters inside bracketed clipboard pastes (`\x1b[200~...\x1b[201~`) in-memory first.
+ */
+export async function writeLiteralTerminalInput(
   run: RunTmux,
   pane: string,
-  segment: TerminalInputSegment,
-  now: () => number,
+  text: string,
+  now: () => number = Date.now,
 ): Promise<void> {
-  const payload =
-    segment.kind === 'paste' ? sanitizeBracketedPasteBody(segment.text) : segment.text;
+  if (!text) return;
+  const payload = prepareLiteralTerminalPayload(text);
   if (!payload) return;
   const buffer = `farmslot-input-${randomUUID()}`;
   try {
     await run(['load-buffer', '-b', buffer, '-'], payload);
-    if (segment.kind === 'paste') {
-      // -r preserves LF bytes; -p re-wraps in bracketed paste when the pane requested ?2004h;
-      // omitting -S keeps tmux's vis(3) control-character sanitization active.
-      await run(['paste-buffer', '-d', '-r', '-p', '-b', buffer, '-t', pane]);
-      return;
-    }
     const cached = pasteFlagSupport.get(run);
     const shouldTryUnsanitized =
       !cached || cached.supported || now() - cached.checkedAt >= LEGACY_PASTE_FLAG_REPROBE_MS;
@@ -158,30 +154,6 @@ async function writeBufferSegment(
       }
     }
     throw error;
-  }
-}
-
-/**
- * Delivers one raw terminal input batch into the target pane without triggering
- * `synchronize-panes` broadcasts and without reinterpreting key names (`Up`, `Enter`) or
- * command separators (`;`).
- *
- * - Bracketed clipboard pastes (`\x1b[200~...\x1b[201~`) stay on the sanitized `paste-buffer -d -r -p`
- *   path (never `-S`) so pasted control characters cannot execute as live control keys or break
- *   out of bracketed paste.
- * - Interactive keystrokes and control sequences use `paste-buffer -d -r -S` (falling back to
- *   `paste-buffer -d -r` on tmux < 3.7 where `-S` does not exist and raw bytes pass unchanged)
- *   so `\x15`, `\x7f`, `\x03`, `\x1b[A`, etc. are delivered verbatim as a single atomic pane write.
- */
-export async function writeLiteralTerminalInput(
-  run: RunTmux,
-  pane: string,
-  text: string,
-  now: () => number = Date.now,
-): Promise<void> {
-  if (!text) return;
-  for (const segment of splitTerminalInputSegments(text)) {
-    await writeBufferSegment(run, pane, segment, now);
   }
 }
 

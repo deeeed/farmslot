@@ -101,6 +101,17 @@ test('createTerminalOutputFilter rewrites mixed DECSET and OSC 4/10/11/12 in exa
   );
   assert.equal(output.filter('\x1b]10;?\x07\x1b]11;?\x1b\\'), '');
 
+  // C1 terminators (\x9c ST) and C1 introducers (\x9b CSI, \x9d OSC) are handled without stalling prompts.
+  assert.equal(output.filter('\x1b]10;?\x9c$ '), '$ ');
+  assert.equal(
+    output.filter('\x9d10;rgb:aa/bb/cc;?;rgb:11/22/33;rgb:99/99/99\x9c$ '),
+    '\x9d10;rgb:aa/bb/cc\x9c\x9d12;rgb:11/22/33\x9c$ ',
+  );
+  paneDirected = true;
+  assert.equal(output.filter('\x9b?1049;1000;25hHello\x9b?1049l'), '\x9b?1049;25hHello\x9b?1049l');
+  assert.equal(output.filter('hi\x9b?1049;'), 'hi');
+  assert.equal(output.filter('1000hnext'), '\x9b?1049hnext');
+
   // Sequences split across chunk boundaries are buffered and rewritten cleanly.
   paneDirected = true;
   assert.equal(output.filter('start\x1b[?1049;'), 'start');
