@@ -75,6 +75,7 @@ export interface NativeConversationParams {
   leaseId?: string;
   generation?: string;
   draft?: string;
+  draftRequest?: { text: string; seq: number };
 }
 type PendingCommand = NativeSessionSendParams & { generation: string };
 /** The last timeline built for a conversation, so the next one can reuse its unchanged parts. */
@@ -116,6 +117,7 @@ export function useNativeConversationController(params: NativeConversationParams
   const alive = useRef(true);
   const mutation = useRef(false);
   const draftRef = useRef(draft);
+  const appliedDraftSeqRef = useRef<number | undefined>(undefined);
   const pendingRef = useRef(pending);
   const responsesRef = useRef(responses);
   const refreshRef = useRef<() => Promise<void>>(async () => undefined);
@@ -199,8 +201,13 @@ export function useNativeConversationController(params: NativeConversationParams
             pending?: PendingCommand;
             responses?: string[];
           };
-          draftRef.current = value.draft ?? params.draft ?? '';
-          setDraft(draftRef.current);
+          if (
+            params.draftRequest?.seq === undefined ||
+            appliedDraftSeqRef.current !== params.draftRequest.seq
+          ) {
+            draftRef.current = value.draft ?? params.draft ?? '';
+            setDraft(draftRef.current);
+          }
           setPending(value.pending);
           pendingRef.current = value.pending;
           setResponses(value.responses ?? []);
@@ -225,6 +232,18 @@ export function useNativeConversationController(params: NativeConversationParams
     },
     [storageKey],
   );
+
+  useEffect(() => {
+    const request = params.draftRequest;
+    if (!request || request.seq === appliedDraftSeqRef.current) return;
+    appliedDraftSeqRef.current = request.seq;
+    draftRef.current = request.text;
+    setDraft(request.text);
+    void persist(request.text, pendingRef.current, responsesRef.current).catch((cause) => {
+      if (alive.current && currentStorageKey.current === storageKey)
+        setError(`Cannot save draft: ${message(cause)}`);
+    });
+  }, [params.draftRequest, persist, storageKey]);
 
   const historyOwner = getResourceNativeOwnerId();
   const historyQuery = useMemo(

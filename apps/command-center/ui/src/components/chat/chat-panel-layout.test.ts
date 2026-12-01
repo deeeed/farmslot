@@ -3,6 +3,7 @@ import { mock, test } from 'node:test';
 
 import { litBindings, litText } from '../../testing/lit-text.js';
 
+mock.module('./copilot-ops-dock.js', { namedExports: {} });
 mock.module('./native-session-view.js', { namedExports: {} });
 mock.module('./chat-message.js', { namedExports: {} });
 mock.module('../shared/review-dispatch-picker.js', { namedExports: {} });
@@ -118,4 +119,63 @@ test('secondary fallback target uses the shared review-dispatch-picker with save
     true,
     'fallback target should render through the shared review-dispatch-picker',
   );
+});
+
+test('the Co-Pilot panel wires cached runs and decisions into copilot-ops-dock', () => {
+  const panel = new ChatPanel();
+  panel.open = true;
+  const opsRuns = Reflect.get(panel, 'opsRunsQuery');
+  const opsDecisions = Reflect.get(panel, 'opsDecisionsQuery');
+  opsRuns.state = {
+    status: 'ready',
+    data: {
+      runs: [
+        {
+          id: 'run-alpha-1234',
+          familyId: 'fam-1',
+          lane: 'production',
+          flowType: 'fix-bug',
+          status: 'monitoring',
+          project: 'farmslot-farm',
+          ticketOrPr: 'FS-77',
+          slotId: 'macpro-1',
+          branch: 'feat/dock',
+          taskFile: null,
+          steps: [{ name: 'worker-run', status: 'running' }],
+          decisions: [],
+          metrics: {},
+          createdAt: '2026-12-01T00:00:00Z',
+          updatedAt: '2026-12-01T01:00:00Z',
+        },
+      ],
+    },
+  };
+  opsDecisions.state = {
+    status: 'ready',
+    data: {
+      decisions: [
+        {
+          id: 'dec-alpha',
+          type: 'plan_confirmation',
+          slotId: 'macpro-1',
+          title: 'Confirm rollout plan',
+          description: 'Verify before starting.',
+          context: {},
+          actions: [{ id: 'approve', label: 'Approve', style: 'primary' }],
+          createdAt: '2026-12-01T02:00:00Z',
+        },
+      ],
+    },
+  };
+  const rendered = panel.render();
+  const dockStates = litBindings(rendered, '.dockState=');
+  assert.equal(dockStates.length, 1);
+  const dock = dockStates[0] as {
+    summaryLabel: string;
+    pendingDecisions: Array<{ id: string }>;
+    activeRuns: Array<{ id: string }>;
+  };
+  assert.equal(dock.summaryLabel, '1 decision · 1 active run');
+  assert.equal(dock.pendingDecisions[0]?.id, 'dec-alpha');
+  assert.equal(dock.activeRuns[0]?.id, 'run-alpha-1234');
 });

@@ -15,8 +15,10 @@ import {
   type CopilotStatusResult,
   type CopilotStopResult,
   type CopilotUnavailablePolicy,
+  type DecisionListResult,
   Methods,
   type NativeSessionInfo,
+  type RunListResult,
   viewChoiceField,
   viewTextField,
   viewToggleField,
@@ -24,12 +26,17 @@ import {
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
+import './copilot-ops-dock.js';
 import './native-session-view.js';
 import './chat-message.js';
 import '../shared/review-dispatch-picker.js';
 
 import { gateway } from '../../gateway-client.js';
-import { getResourceCache, getResourceWorkspaceKey } from '../../resource-cache.js';
+import {
+  getResourceCache,
+  getResourceWorkspaceAccess,
+  getResourceWorkspaceKey,
+} from '../../resource-cache.js';
 import { hashParams, navigateHash } from '../../utils/url-state.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -47,6 +54,11 @@ import {
   matchesLocalSparksPreset,
   nextSafetyTierOnAutostartToggle,
 } from './chat-panel-runtime-model.js';
+import {
+  buildCopilotOpsDockState,
+  copilotOpsDecisionsQuery,
+  copilotOpsRunsQuery,
+} from './copilot-ops-dock-model.js';
 import { observeNativeArchiveResource } from './native-session-observation.js';
 import type { NativeSessionView } from './native-session-view.js';
 
@@ -137,6 +149,8 @@ export class ChatPanel extends LitElement {
     ),
   ]);
   private readonly archives = new ResourceQueryController<ChatSessionsResult>(this);
+  private readonly opsRunsQuery = new ResourceQueryController<RunListResult>(this);
+  private readonly opsDecisionsQuery = new ResourceQueryController<DecisionListResult>(this);
   private readonly picker = new ReviewDispatchViewModel({ context: { allowedActions: ['chat'] } });
   private readonly fallbackPicker = new ReviewDispatchViewModel({
     context: { allowedActions: ['chat'] },
@@ -202,7 +216,10 @@ export class ChatPanel extends LitElement {
   }
   protected override willUpdate(changed: PropertyValues) {
     super.willUpdate(changed);
-    this.runtimeQuery.setQuery(copilotStatusQuery(this.open && this.targetChoice === 'copilot'));
+    const observeCopilot = this.open && this.targetChoice === 'copilot';
+    this.runtimeQuery.setQuery(copilotStatusQuery(observeCopilot));
+    this.opsRunsQuery.setQuery(copilotOpsRunsQuery(observeCopilot));
+    this.opsDecisionsQuery.setQuery(copilotOpsDecisionsQuery(observeCopilot));
     this.archives.setQuery(
       this.open && this.settings && this.targetChoice === 'copilot'
         ? resourceQuery<ChatSessionsResult>(Methods.CHAT_SESSIONS, {})
@@ -389,6 +406,36 @@ export class ChatPanel extends LitElement {
     this.phrase = '';
     this.dangerous = true;
   }
+  private readonly resolveOpsDecision = async (
+    decisionId: string,
+    actionId: string,
+  ): Promise<void> => {
+    const { resolveInboxDecision } = await import('../decisions/decision-inbox-actions.js');
+    await resolveInboxDecision(decisionId, actionId);
+  };
+
+  private handleOpsPromptRequest(
+    event: CustomEvent<{
+      prompt?: string;
+      runId?: string;
+      stepName?: string;
+      sourceSurface?: string;
+      intent?: ChatSendIntent;
+      contextOverride?: Partial<ChatClientContext>;
+    }>,
+  ): void {
+    const detail = event.detail;
+    if (!detail?.prompt) return;
+    event.stopPropagation();
+    const contextOverride: Partial<ChatClientContext> = {
+      ...(detail.contextOverride ?? {}),
+      ...(detail.runId ? { selectedRunId: detail.runId } : {}),
+      ...(detail.stepName ? { selectedStepName: detail.stepName } : {}),
+      ...(detail.sourceSurface ? { surfaceId: detail.sourceSurface } : {}),
+    };
+    void this.submitPrompt(detail.prompt, contextOverride, detail.intent ?? 'general');
+  }
+
   private get nativeCopilotSupported(): boolean {
     return gateway.authenticatedConnection?.capabilities.conversationStreaming === 1;
   }
@@ -400,6 +447,14 @@ export class ChatPanel extends LitElement {
     const disabled = this.busy || !this.runtimeQuery.actable || !this.nativeCopilotSupported;
     const statusBadge = copilotRuntimeStatusBadge(runtime);
     const localSparksSelected = matchesLocalSparksPreset(this.picker.selection ?? {});
+    const opsDock =
+      this.targetChoice === 'copilot'
+        ? buildCopilotOpsDockState({
+            runs: this.opsRunsQuery.state.data?.runs ?? [],
+            decisions: this.opsDecisionsQuery.state.data?.decisions ?? [],
+            workspaceAccess: getResourceWorkspaceAccess(),
+          })
+        : null;
     return html`<style>
         /* When the controls above the conversation leave too little height (short window,
            settings open), the panel scrolls as a whole so the conversation, its approvals and the
@@ -610,6 +665,23 @@ export class ChatPanel extends LitElement {
             </button>`
           : nothing}
       </div>
+      ${opsDock
+        ? html`<copilot-ops-dock
+            .dockState=${opsDock}
+            .canAct=${this.opsDecisionsQuery.actable}
+            .onResolveDecision=${this.resolveOpsDecision}
+            @copilot-prompt-request=${(
+              event: CustomEvent<{
+                prompt?: string;
+                runId?: string;
+                stepName?: string;
+                sourceSurface?: string;
+                intent?: ChatSendIntent;
+                contextOverride?: Partial<ChatClientContext>;
+              }>,
+            ) => this.handleOpsPromptRequest(event)}
+          ></copilot-ops-dock>`
+        : nothing}
       <div class="copilot-notice" role="status">
         ${this.targetChoice === 'copilot' &&
         gateway.authenticatedConnection &&

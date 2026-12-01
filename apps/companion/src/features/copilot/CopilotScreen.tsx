@@ -2,6 +2,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import type {
+  CompanionOpsDockDecisionItem,
+  CompanionOpsDockRunItem,
+} from '../../lib/copilot-ops-dock';
 import { baseStyles, colors, spacing } from '../../lib/theme';
 import { NativeConversation } from '../native-conversation/NativeConversation';
 
@@ -9,6 +13,7 @@ import {
   CopilotAlwaysOnControls,
   CopilotStatusPillBadge,
 } from './components/CopilotAlwaysOnControls';
+import { CopilotOpsDock } from './components/CopilotOpsDock';
 import { copilotStyles as styles } from './styles/copilot.styles';
 import { copilotStatusLine } from './copilot-status';
 import type { useCopilotController } from './use-copilot-controller';
@@ -18,12 +23,17 @@ export function CopilotScreen({
   actions,
   draft,
   openNative,
+  openDecision,
+  openRun,
 }: ReturnType<typeof useCopilotController> & {
   draft?: string;
   openNative: () => void;
+  openDecision?: (decision: CompanionOpsDockDecisionItem) => void;
+  openRun?: (run: CompanionOpsDockRunItem) => void;
 }) {
   const insets = useSafeAreaInsets();
   const native = vm.runtime?.nativeSession;
+  const effectiveDraft = vm.draftRequest?.text || draft;
   if (native)
     return (
       <View testID="companion-screen-copilot" style={baseStyles.container}>
@@ -50,6 +60,18 @@ export function CopilotScreen({
             </Text>
           </Pressable>
         </View>
+        {vm.opsDock && !vm.opsDock.isEmpty ? (
+          <CopilotOpsDock
+            embedded
+            dock={vm.opsDock}
+            expanded={vm.opsDockOpen}
+            onToggle={actions.toggleOpsDock}
+            onOpenDecision={(decision) => openDecision?.(decision)}
+            onAskDecision={actions.askAboutDecision}
+            onOpenRun={(run) => openRun?.(run)}
+            onAskRun={actions.askAboutRun}
+          />
+        ) : null}
         {vm.controlsOpen ? (
           <CopilotAlwaysOnControls
             embedded
@@ -69,6 +91,7 @@ export function CopilotScreen({
             sessionId: native.sessionId,
             executionNodeId: native.executionNodeId,
             ...(draft ? { draft } : {}),
+            ...(vm.draftRequest ? { draftRequest: vm.draftRequest } : {}),
           }}
         />
       </View>
@@ -92,6 +115,18 @@ export function CopilotScreen({
         Start the configured Co-Pilot in Command Center, then follow its native conversation here.
         Existing terminals remain on the Sessions page.
       </Text>
+      {vm.opsDock && !vm.opsDock.isEmpty ? (
+        <CopilotOpsDock
+          embedded={false}
+          dock={vm.opsDock}
+          expanded={vm.opsDockOpen}
+          onToggle={actions.toggleOpsDock}
+          onOpenDecision={(decision) => openDecision?.(decision)}
+          onAskDecision={actions.askAboutDecision}
+          onOpenRun={(run) => openRun?.(run)}
+          onAskRun={actions.askAboutRun}
+        />
+      ) : null}
       {vm.runtime ? (
         <CopilotAlwaysOnControls
           state={vm.alwaysOn}
@@ -104,10 +139,10 @@ export function CopilotScreen({
           onSelectUnavailablePolicy={actions.setUnavailablePolicy}
         />
       ) : null}
-      {draft ? (
+      {effectiveDraft ? (
         <View style={styles.pendingDraft}>
           <Text style={styles.pendingDraftLabel}>Pending instruction</Text>
-          <Text style={styles.pendingDraftText}>{draft}</Text>
+          <Text style={styles.pendingDraftText}>{effectiveDraft}</Text>
         </View>
       ) : null}
       {vm.saved ? (

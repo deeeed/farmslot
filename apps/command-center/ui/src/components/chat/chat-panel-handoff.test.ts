@@ -8,6 +8,7 @@ const gateway = {
   connectionState: 'connected',
   authenticatedConnection: { capabilities: { conversationStreaming: 1 as number | undefined } },
 };
+mock.module('./copilot-ops-dock.js', { namedExports: {} });
 mock.module('./native-session-view.js', { namedExports: {} });
 mock.module('./chat-message.js', { namedExports: {} });
 mock.module('../shared/review-dispatch-picker.js', { namedExports: {} });
