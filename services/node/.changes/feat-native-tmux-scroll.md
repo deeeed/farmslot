@@ -1,0 +1,1 @@
+- Added `tmux.scroll` command (`createTerminalScroller`) that serializes native tmux copy-mode scrolling per pane (`#{pane_in_mode}` probe + `copy-mode -e` + `send-keys -X -N <lines> scroll-up/scroll-down`, returning a safe no-op on `down` when already at the live prompt) so zero bytes or escape sequences ever reach the foreground application.

@@ -1,0 +1,1 @@
+- Regenerated the gateway API reference (`gateway-api.generated.md`) with the new `terminal.scroll` and `terminal.worker.scroll` RPC methods.

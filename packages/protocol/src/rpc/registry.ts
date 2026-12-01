@@ -128,6 +128,7 @@ export const Methods = {
   TERMINAL_SEND: 'terminal.send',
   TERMINAL_SNAPSHOT: 'terminal.snapshot',
   TERMINAL_INPUT: 'terminal.input',
+  TERMINAL_SCROLL: 'terminal.scroll',
   TERMINAL_RESIZE: 'terminal.resize',
   TERMINAL_REINIT: 'terminal.reinit',
   TERMINAL_ATTACHMENT_UPLOAD: 'terminal.attachment.upload',
@@ -136,6 +137,7 @@ export const Methods = {
   TERMINAL_WORKER_SUBSCRIBE: 'terminal.worker.subscribe',
   TERMINAL_WORKER_UNSUBSCRIBE: 'terminal.worker.unsubscribe',
   TERMINAL_WORKER_INPUT: 'terminal.worker.input',
+  TERMINAL_WORKER_SCROLL: 'terminal.worker.scroll',
   TERMINAL_WORKER_RESIZE: 'terminal.worker.resize',
   TERMINAL_WORKER_SNAPSHOT: 'terminal.worker.snapshot',
 

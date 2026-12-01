@@ -74,6 +74,7 @@ import {
   requireInputSequence,
   tmuxKeepsPaneOptions,
 } from './commands/terminal-input.js';
+import { createTerminalScroller } from './commands/terminal-scroll.js';
 import * as tmux from './commands/tmux.js';
 import { startTmuxWorkerWatch, stopTmuxWorkerWatch } from './commands/tmux-worker-watch.js';
 import {
@@ -107,6 +108,7 @@ const farmPaths = nodeReportedFarmPaths(
 const nativeSessions = new NativeNodeSessions(MACHINE_NAME);
 const sources = new NodeSources(MACHINE_NAME);
 const sendTerminalInputOnce = createTerminalInputWriter(tmux.tmuxOutput);
+const scrollTerminalPane = createTerminalScroller(tmux.tmuxOutput);
 
 const execConnections = new Map<WebSocket, ExecRequests>();
 const nodeLinkEnabled = configuredNodeLinkEnabled(MACHINE_NAME, resolveExecPoolDir());
@@ -767,6 +769,13 @@ async function handleRequest(
         const rows = requireNumber(params, 'rows');
         await tmux.resizePane(target, cols, rows);
         sendResponse(frame.id, true, { resized: true });
+        break;
+      }
+
+      case 'tmux.scroll': {
+        const session = requireString(params, 'session');
+        const result = await scrollTerminalPane(session, params.direction, params.lines);
+        sendResponse(frame.id, true, result);
         break;
       }
 

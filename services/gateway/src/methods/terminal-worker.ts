@@ -3,15 +3,19 @@
 import {
   stripClientTerminalReports,
   type TerminalInputDelivery,
+  type TerminalScrollDirection,
+  type TerminalScrollResult,
   type TerminalWorkerInputParams,
   type TerminalWorkerResizeParams,
+  type TerminalWorkerScrollParams,
   type TerminalWorkerSnapshotParams,
   type TerminalWorkerSnapshotResult,
   type TerminalWorkerSubscribeParams,
   type TmuxWorkerRef,
 } from '@farmslot/protocol';
 
-import { isLocal } from '../core/exec.js';
+import { execFileArgv, execLocal, isLocal } from '../core/exec.js';
+import { GatewayMethodError } from '../core/method-error.js';
 import { resolveMachinePoolConfig } from '../fleet/machine-pool.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
@@ -32,8 +36,24 @@ import {
   writeSequencedInput,
 } from '../runtime/terminal-input-sequence.js';
 import {
+  assertTmuxExitCopyModeResult,
+  clearTerminalScrolled,
+  clearTerminalScrolledScope,
+  hasScrolledPanes,
+  isUnknownNodeMethodError,
+  markTerminalScrolled,
+  parseTerminalScrollRequest,
+  parseTmuxScrollShellResult,
+  remoteSshShellArgv,
+  runScrollInOrder,
+  type TerminalScrollOutcome,
+  tmuxExitCopyModeShellCommand,
+  tmuxScrollShellCommand,
+} from '../runtime/terminal-scroll.js';
+import {
   captureWorkerTerminal,
   resizeWorkerTerminal,
+  scrollWorkerTerminal,
   sendWorkerTerminalInput,
   workerNodeTypesInputOnce,
 } from '../runtime/worker-terminal-stream.js';
@@ -113,10 +133,26 @@ async function workerInputLanding(
   { worker, data, seq }: TerminalWorkerInputParams,
 ): Promise<InputLanding> {
   if (hasPty(key) && !usesNodeLink(worker.nodeId)) {
-    const local = !(await resolveWorkerPtyOptions(worker)).sshTarget;
+    const ptyOptions = await resolveWorkerPtyOptions(worker);
+    const local = !ptyOptions.sshTarget;
+    const scrollScope = `worker:${key}`;
     // The worker pane keeps its own record of typed input, on the worker's machine.
     return {
-      write: () => writePty(key, data),
+      write: async () => {
+        await runScrollInOrder(scrollScope, async () => {
+          if (hasScrolledPanes(scrollScope)) {
+            const command = tmuxExitCopyModeShellCommand(worker.target);
+            const exitResult = ptyOptions.sshTarget
+              ? await execFileArgv(remoteSshShellArgv(ptyOptions.sshTarget, command), {
+                  timeout: 5_000,
+                })
+              : await execLocal(command, { timeout: 5_000 });
+            assertTmuxExitCopyModeResult(exitResult, worker.target);
+            clearTerminalScrolledScope(scrollScope);
+          }
+          writePty(key, data);
+        });
+      },
       record: machinePaneInputRecord(worker.target, worker.nodeId, local),
     };
   }
@@ -154,6 +190,59 @@ export async function terminalWorkerSnapshot(
     lines: await captureWorkerTerminal(params.worker, params.lines ?? 200),
     timestamp: Date.now(),
   };
+}
+
+async function execWorkerScrollFallback(
+  worker: TmuxWorkerRef,
+  direction: TerminalScrollDirection,
+  lines: number,
+): Promise<TerminalScrollOutcome> {
+  const ptyOptions = await resolveWorkerPtyOptions(worker);
+  const command = tmuxScrollShellCommand(worker.target, direction, lines);
+  const result = ptyOptions.sshTarget
+    ? await execFileArgv(remoteSshShellArgv(ptyOptions.sshTarget, command), { timeout: 5_000 })
+    : await execLocal(command, { timeout: 5_000 });
+  return parseTmuxScrollShellResult(result, worker.target);
+}
+
+export async function terminalWorkerScroll(
+  params: TerminalWorkerScrollParams,
+): Promise<TerminalScrollResult> {
+  if (!params?.worker?.nodeId || !params.worker.session || !params.worker.target) {
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      'worker ref with nodeId, session, and target is required',
+    );
+  }
+  const { direction, lines } = parseTerminalScrollRequest(params);
+  const key = terminalWorkerSubscriptionKey(params);
+  const scrollScope = `worker:${key}`;
+  return runScrollInOrder(scrollScope, async () => {
+    await assertTmuxWorkerControlAllowed(params.worker);
+    let outcome: TerminalScrollOutcome;
+    if (getNode(params.worker.nodeId)) {
+      try {
+        outcome = await scrollWorkerTerminal(params.worker, direction, lines);
+      } catch (error) {
+        if (!isUnknownNodeMethodError(error)) throw error;
+        if (usesNodeLink(params.worker.nodeId)) {
+          throw new GatewayMethodError(
+            'UNSUPPORTED_OPERATION',
+            `Node ${params.worker.nodeId} does not support native tmux.scroll`,
+          );
+        }
+        outcome = await execWorkerScrollFallback(params.worker, direction, lines);
+      }
+    } else if (usesNodeLink(params.worker.nodeId)) {
+      throw new Error(`node ${params.worker.nodeId} is not connected`);
+    } else {
+      outcome = await execWorkerScrollFallback(params.worker, direction, lines);
+    }
+    const paneKey = outcome.paneId ?? params.worker.target;
+    if (direction === 'up' && outcome.scrolled) markTerminalScrolled(scrollScope, paneKey);
+    else if (direction === 'down' && !outcome.scrolled) clearTerminalScrolled(scrollScope, paneKey);
+    return { scrolled: outcome.scrolled };
+  });
 }
 
 export type { PtyDataHandler as WorkerTerminalPtyHandler } from '../runtime/pty-stream.js';

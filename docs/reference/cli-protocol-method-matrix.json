@@ -1464,6 +1464,10 @@
       "surface": "na",
       "note": "Web terminal PTY surface (Command Center)."
     },
+    "terminal.scroll": {
+      "surface": "na",
+      "note": "Web terminal PTY surface (Command Center and Companion)."
+    },
     "terminal.send": {
       "surface": "na",
       "note": "Web terminal PTY surface (Command Center)."
@@ -1487,6 +1491,10 @@
     "terminal.worker.resize": {
       "surface": "na",
       "note": "Web terminal PTY surface (Command Center)."
+    },
+    "terminal.worker.scroll": {
+      "surface": "na",
+      "note": "Web terminal PTY surface (Command Center and Companion)."
     },
     "terminal.worker.snapshot": {
       "surface": "na",

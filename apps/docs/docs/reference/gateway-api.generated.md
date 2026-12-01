@@ -403,12 +403,14 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `terminal.input`                        | terminal         | bounded-write | —                         | —                         | Terminal Input gateway method.                        |
 | `terminal.reinit`                       | terminal         | bounded-write | —                         | —                         | Terminal Reinit gateway method.                       |
 | `terminal.resize`                       | terminal         | bounded-write | —                         | —                         | Terminal Resize gateway method.                       |
+| `terminal.scroll`                       | terminal         | bounded-write | —                         | —                         | Terminal Scroll gateway method.                       |
 | `terminal.send`                         | terminal         | bounded-write | —                         | —                         | Terminal Send gateway method.                         |
 | `terminal.snapshot`                     | terminal         | bounded-write | —                         | —                         | Terminal Snapshot gateway method.                     |
 | `terminal.subscribe`                    | terminal         | bounded-write | —                         | —                         | Terminal Subscribe gateway method.                    |
 | `terminal.unsubscribe`                  | terminal         | bounded-write | —                         | —                         | Terminal Unsubscribe gateway method.                  |
 | `terminal.worker.input`                 | terminal         | bounded-write | —                         | —                         | Terminal Worker Input gateway method.                 |
 | `terminal.worker.resize`                | terminal         | bounded-write | —                         | —                         | Terminal Worker Resize gateway method.                |
+| `terminal.worker.scroll`                | terminal         | bounded-write | —                         | —                         | Terminal Worker Scroll gateway method.                |
 | `terminal.worker.snapshot`              | terminal         | bounded-write | —                         | —                         | Terminal Worker Snapshot gateway method.              |
 | `terminal.worker.subscribe`             | terminal         | bounded-write | —                         | —                         | Terminal Worker Subscribe gateway method.             |
 | `terminal.worker.unsubscribe`           | terminal         | bounded-write | —                         | —                         | Terminal Worker Unsubscribe gateway method.           |

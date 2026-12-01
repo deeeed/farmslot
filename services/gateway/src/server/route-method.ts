@@ -196,11 +196,13 @@ import {
   type TerminalInputParams,
   type TerminalReinitParams,
   type TerminalResizeParams,
+  type TerminalScrollParams,
   type TerminalSendParams,
   type TerminalSnapshotParams,
   type TerminalSubscribeParams,
   type TerminalWorkerInputParams,
   type TerminalWorkerResizeParams,
+  type TerminalWorkerScrollParams,
   type TerminalWorkerSnapshotParams,
   type TerminalWorkerSubscribeParams,
   type TerminalWorkerUnsubscribeParams,
@@ -543,6 +545,7 @@ import {
   terminalKey,
   terminalReinit,
   terminalResize,
+  terminalScroll,
   terminalSend,
   terminalSnapshot,
   terminalSubscribe,
@@ -556,6 +559,7 @@ import { withTerminalBackpressure } from '../methods/terminal-frame.js';
 import {
   terminalWorkerInput,
   terminalWorkerResize,
+  terminalWorkerScroll,
   terminalWorkerSnapshot,
   terminalWorkerSubscribe,
   terminalWorkerUnsubscribeKey,
@@ -1273,6 +1277,8 @@ async function routeAuthorizedMethod(
     case Methods.TERMINAL_RESIZE:
       terminalRedraws.afterResize(state, await terminalResize(p as TerminalResizeParams));
       return { resized: true };
+    case Methods.TERMINAL_SCROLL:
+      return terminalScroll(p as TerminalScrollParams);
     case Methods.TERMINAL_REINIT:
       return terminalReinit(p as TerminalReinitParams);
     case Methods.TERMINAL_SNAPSHOT:
@@ -1339,6 +1345,8 @@ async function routeAuthorizedMethod(
         await terminalWorkerResize(p as TerminalWorkerResizeParams),
       );
       return { resized: true };
+    case Methods.TERMINAL_WORKER_SCROLL:
+      return terminalWorkerScroll(p as TerminalWorkerScrollParams);
     case Methods.TERMINAL_WORKER_SNAPSHOT:
       return terminalWorkerSnapshot(p as TerminalWorkerSnapshotParams);
     case Methods.WORKER_SESSION_HISTORY_GET:

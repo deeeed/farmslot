@@ -21,7 +21,9 @@ mock.module('../fleet/state.js', {
     loadFleetStatus: async () => ({ slots: [] }),
   },
 });
-mock.module('../runs/store.js', { namedExports: { ...realRunStore, getAllRuns: () => [] } });
+mock.module('../runs/store.js', {
+  namedExports: { ...realRunStore, getAllRuns: () => [], getCorrelationRuns: () => [] },
+});
 const { registerNode, unregisterByWs } = await import('../fleet/machine-registry.js');
 const { handleNodeResponse } = await import('../fleet/node-rpc.js');
 const { rememberNodeTmuxPaneSnapshot, tmuxWorkerEndSession } =

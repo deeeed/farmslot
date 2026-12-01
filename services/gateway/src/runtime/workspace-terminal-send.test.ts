@@ -92,6 +92,9 @@ mock.module('../runners/native/node.js', {
       } else nativeCommands.push(argv.join(' '));
       return { exitCode: 0, stdout: '[]', stderr: '' };
     },
+    requestNativeNode: async () => {
+      throw new Error('Unexpected native node request');
+    },
   },
 });
 mock.module('../runners/review-tmux.js', {

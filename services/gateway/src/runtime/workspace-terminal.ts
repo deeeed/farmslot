@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto';
 
-import type { Run, SlotAgentTargetParams } from '@farmslot/protocol';
+import type {
+  Run,
+  SlotAgentTargetParams,
+  TerminalScrollDirection,
+  TerminalScrollResult,
+} from '@farmslot/protocol';
 
 import { execFileArgv, isLocal } from '../core/exec.js';
 import { withSlotCommandExecutor } from '../core/exec-scope.js';
+import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote } from '../core/tmux.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import { resolveReviewWorkspacePool } from '../review-workspaces/pool.js';
-import { execNativeNodeArgv } from '../runners/native/node.js';
+import * as nativeNode from '../runners/native/node.js';
 import {
   assertRunnerPromptSent,
   captureRunnerPromptAcceptanceBaseline,
@@ -21,6 +27,13 @@ import { getRun } from '../runs/store.js';
 import { assertNativeRunOwner } from '../security/native-worker-owner.js';
 
 import { type PaneInputRecord, tmuxPaneInputRecord } from './terminal-input-sequence.js';
+import {
+  assertTmuxExitCopyModeResult,
+  isUnknownNodeMethodError,
+  parseTmuxScrollShellResult,
+  tmuxExitCopyModeShellCommand,
+  tmuxScrollShellCommand,
+} from './terminal-scroll.js';
 
 export function isWorkspaceTerminal(
   params: Pick<SlotAgentTargetParams, 'slotId' | 'runId'>,
@@ -90,6 +103,117 @@ else if(input.action==='send'){
 }
 `;
 
+function assertCurrentWorkspaceScrollAuthority(run: Run, session: string) {
+  assertNativeRunOwner(run);
+  const current = getRun(run.id) ?? run;
+  assertNativeRunOwner(current);
+  const holder = current.reviewWorkspace?.transferredTo;
+  if (holder) {
+    throw new GatewayMethodError(
+      'STALE_AUTHORITY',
+      `Review workspace belongs to run ${holder.runId}`,
+    );
+  }
+  const workspace = current.reviewWorkspace;
+  if (
+    !workspace ||
+    workspace.cleanedAt ||
+    workspace.retirement ||
+    workspace.workspaceId !== run.reviewWorkspace?.workspaceId ||
+    workspace.machine !== run.reviewWorkspace?.machine ||
+    workspace.executionNodeId !== run.reviewWorkspace?.executionNodeId
+  ) {
+    throw new GatewayMethodError('STALE_AUTHORITY', 'Review workspace is no longer available');
+  }
+  const expectedSession =
+    current.transport === 'tmux'
+      ? reviewTmuxSession(current)
+      : reviewWorkspaceShellSession(current);
+  if (expectedSession !== session) {
+    throw new GatewayMethodError('STALE_AUTHORITY', 'Review workspace terminal changed');
+  }
+  return { current, workspace };
+}
+
+/**
+ * Scrolls a review workspace terminal via the workspace's recorded execution node and owner-bound
+ * executor. Refuses transferred or cleaned workspaces before mutating tmux (including before any
+ * fallback dispatch).
+ */
+export async function scrollWorkspaceTerminal(
+  run: Run,
+  session: string,
+  direction: TerminalScrollDirection,
+  lines: number,
+): Promise<TerminalScrollResult & { paneId?: string }> {
+  const { current, workspace } = assertCurrentWorkspaceScrollAuthority(run, session);
+  if (workspace.executionNodeId === 'local') {
+    const result = await execFileArgv(
+      ['bash', '-c', tmuxScrollShellCommand(session, direction, lines)],
+      { timeout: 5_000 },
+    );
+    return parseTmuxScrollShellResult(result, session);
+  }
+  const owner = current.nativeOwnerPrincipalId;
+  if (!owner) {
+    throw new GatewayMethodError('AUTH_FORBIDDEN', 'Remote review workspace has no owner');
+  }
+  try {
+    const payload = (await nativeNode.requestNativeNode(
+      owner,
+      workspace.machine,
+      'tmux.scroll',
+      { session, direction, lines },
+      5_000,
+    )) as { scrolled?: unknown; paneId?: unknown } | undefined;
+    const paneId =
+      typeof payload?.paneId === 'string' && /^%\d+$/u.test(payload.paneId)
+        ? payload.paneId
+        : undefined;
+    return {
+      scrolled: payload?.scrolled !== false,
+      ...(paneId ? { paneId } : {}),
+    };
+  } catch (error) {
+    if (!isUnknownNodeMethodError(error)) throw error;
+    // Recheck ownership and transfer state after awaiting the rejected RPC before fallback exec.
+    const refreshed = assertCurrentWorkspaceScrollAuthority(run, session);
+    const refreshedOwner = refreshed.current.nativeOwnerPrincipalId;
+    if (!refreshedOwner) {
+      throw new GatewayMethodError('AUTH_FORBIDDEN', 'Remote review workspace has no owner');
+    }
+    const result = await nativeNode.execNativeNodeArgv(
+      refreshedOwner,
+      refreshed.workspace.machine,
+      ['bash', '-c', tmuxScrollShellCommand(session, direction, lines)],
+      5_000,
+    );
+    return parseTmuxScrollShellResult(result, session);
+  }
+}
+
+/** Exits copy-mode on a review workspace terminal before forwarding direct PTY input. */
+export async function exitWorkspaceCopyModeIfActive(run: Run, session: string): Promise<void> {
+  const { current, workspace } = assertCurrentWorkspaceScrollAuthority(run, session);
+  const command = tmuxExitCopyModeShellCommand(session);
+  if (workspace.executionNodeId === 'local') {
+    const result = await execFileArgv(['bash', '-c', command], { timeout: 5_000 });
+    assertTmuxExitCopyModeResult(result, session);
+    return;
+  }
+  const owner = current.nativeOwnerPrincipalId;
+  if (!owner) {
+    throw new GatewayMethodError('AUTH_FORBIDDEN', 'Remote review workspace has no owner');
+  }
+  const result = await nativeNode.execNativeNodeArgv(
+    owner,
+    workspace.machine,
+    ['bash', '-c', command],
+    5_000,
+  );
+  assertTmuxExitCopyModeResult(result, session);
+}
+
 /** The review shell pane's input record, read and written through the run owner's node. */
 export function workspacePaneInputRecord(run: Run, session: string): PaneInputRecord {
   assertNativeRunOwner(run);
@@ -97,7 +221,7 @@ export function workspacePaneInputRecord(run: Run, session: string): PaneInputRe
   return tmuxPaneInputRecord(session, (command) =>
     workspace.executionNodeId === 'local'
       ? execFileArgv(['bash', '-c', command], { timeout: 5_000 })
-      : execNativeNodeArgv(
+      : nativeNode.execNativeNodeArgv(
           run.nativeOwnerPrincipalId!,
           workspace.machine,
           ['bash', '-c', command],
@@ -140,7 +264,12 @@ export function withReviewWorkspaceExecutor<T>(
       if (executionNodeId === 'local') return execFileArgv(['bash', '-c', command], options);
       const body = `cd ${shellQuote(options.cwd ?? target.remoteRepo)} && ${command}`;
       if (!owner) throw new Error('Remote review workspace has no owner');
-      return execNativeNodeArgv(owner, machine, ['bash', '-c', body], options.timeout ?? 10000);
+      return nativeNode.execNativeNodeArgv(
+        owner,
+        machine,
+        ['bash', '-c', body],
+        options.timeout ?? 10000,
+      );
     },
     () => operation(assertCurrent),
   );
@@ -228,7 +357,12 @@ export async function workspaceTerminalOperation(
   const result =
     workspace.executionNodeId === 'local'
       ? await execFileArgv([process.execPath, ...argv.slice(1)], { timeout: 10000 })
-      : await execNativeNodeArgv(run.nativeOwnerPrincipalId!, workspace.machine, argv, 10000);
+      : await nativeNode.execNativeNodeArgv(
+          run.nativeOwnerPrincipalId!,
+          workspace.machine,
+          argv,
+          10000,
+        );
   if (result.exitCode !== 0) throw new Error(result.stderr || 'Review shell operation failed');
   if (semanticSend) {
     const vars = await reviewWorkspaceRunnerVars(run);

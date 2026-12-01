@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 
 import {
+  type TerminalRemoteScrollEvent,
   type TerminalSize,
   XtermTerminalView,
   type XtermTerminalViewHandle,
@@ -22,7 +23,7 @@ import { terminalHistoryTextFromText } from '../../../lib/terminal-tail';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 
 export type TerminalViewMode = 'tmux' | 'history';
-export type { TerminalSize, XtermTerminalViewHandle };
+export type { TerminalRemoteScrollEvent, TerminalSize, XtermTerminalViewHandle };
 
 const TERMINAL_HISTORY_VIEWER_LINES = 1000;
 
@@ -131,12 +132,22 @@ export const TerminalViewSurface = forwardRef<
     initialText: string;
     mode: TerminalViewMode;
     onInput: (data: string) => void;
+    onRemoteScroll?: (event: TerminalRemoteScrollEvent) => void;
     onResize: (size: TerminalSize) => void;
     rawHistoryText: string;
     readOnlyReason?: string | null;
   }
 >(function TerminalViewSurface(
-  { directInput, initialText, mode, onInput, onResize, rawHistoryText, readOnlyReason },
+  {
+    directInput,
+    initialText,
+    mode,
+    onInput,
+    onRemoteScroll,
+    onResize,
+    rawHistoryText,
+    readOnlyReason,
+  },
   ref,
 ) {
   if (mode === 'history') return <TerminalHistoryPanel rawText={rawHistoryText} />;
@@ -146,6 +157,7 @@ export const TerminalViewSurface = forwardRef<
       directInput={directInput}
       initialText={initialText}
       onInput={onInput}
+      onRemoteScroll={onRemoteScroll}
       onResize={onResize}
       readOnlyReason={readOnlyReason}
     />

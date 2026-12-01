@@ -148,6 +148,9 @@
     "terminal.resize": {
       "reason": "Web terminal PTY surface (Command Center)."
     },
+    "terminal.scroll": {
+      "reason": "Web terminal PTY surface (Command Center and Companion)."
+    },
     "terminal.send": {
       "reason": "Web terminal PTY surface (Command Center)."
     },
@@ -165,6 +168,9 @@
     },
     "terminal.worker.resize": {
       "reason": "Web terminal PTY surface (Command Center)."
+    },
+    "terminal.worker.scroll": {
+      "reason": "Web terminal PTY surface (Command Center and Companion)."
     },
     "terminal.worker.snapshot": {
       "reason": "Web terminal PTY surface (Command Center)."

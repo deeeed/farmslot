@@ -71,6 +71,10 @@ import {
   type TerminalMode,
   type TmuxActionMethod,
 } from './terminal-view-renderers.js';
+import {
+  createTerminalWheelScrollController,
+  resolveBoundScrollTarget,
+} from './terminal-view-scroll.js';
 import { TerminalViewState } from './terminal-view-state.js';
 import { syncTerminalRunnerAccent, terminalViewStyles } from './terminal-view-styles.js';
 import { readTerminalRunSummary } from './terminal-view-summary.js';
@@ -464,6 +468,38 @@ export class TerminalView extends TerminalViewState {
     void this._enqueueAttachments(candidates);
   }
 
+  private readonly _onWheelCapture = (event: WheelEvent) => {
+    this._wheelScrollController?.handleWheel(event);
+  };
+
+  private _terminalLineHeightPx(): number {
+    const row = this._termContainer?.querySelector('.xterm-rows > div');
+    if (row) {
+      const height = row.getBoundingClientRect().height;
+      if (height > 0) return height;
+    }
+    const viewport = this._termContainer?.querySelector('.xterm-viewport');
+    if (viewport && this._terminal && this._terminal.rows > 0) {
+      return Math.max(1, viewport.clientHeight / this._terminal.rows);
+    }
+    return 16;
+  }
+
+  private _boundScrollTarget() {
+    return resolveBoundScrollTarget({
+      activeIdentity: this._activeSubscribeIdentity,
+      activePostmortem: this._activeSubscribePostmortem,
+      currentIdentity: {
+        slotId: this.slotId,
+        runId: this.runId,
+        role: this.role,
+        contextId: this.contextId,
+        workerRefJson: this.workerRefJson,
+      },
+      currentPostmortem: this._postmortem || this.bareSession,
+    });
+  }
+
   private _initTerminal() {
     const runtime = createTerminalRuntime(
       this._termContainer,
@@ -476,6 +512,36 @@ export class TerminalView extends TerminalViewState {
     this._terminal = runtime.terminal;
     this._fitAddon = runtime.fitAddon;
     this._resizeObserver = runtime.resizeObserver;
+    this._wheelScrollController?.dispose();
+    this._wheelScrollController = createTerminalWheelScrollController({
+      isPaneDirectedInput: () => this._paneDirectedInput,
+      getTerminal: () => this._terminal,
+      getLineHeight: () => this._terminalLineHeightPx(),
+      canSend: () =>
+        this._ptyInputBound &&
+        this._paneDirectedInput &&
+        gateway.connectionState === 'connected' &&
+        this._boundScrollTarget() !== null,
+      send: async ({ direction, lines }) => {
+        if (
+          !this._ptyInputBound ||
+          !this._paneDirectedInput ||
+          gateway.connectionState !== 'connected'
+        )
+          return;
+        const bound = this._boundScrollTarget();
+        if (!bound) return;
+        await gateway.request(bound.method, { ...bound.params, direction, lines });
+      },
+      onError: (err) => this._warn('terminal scroll', err),
+    });
+    if (!this._wheelCaptureBound && this._termContainer) {
+      this._termContainer.addEventListener('wheel', this._onWheelCapture, {
+        passive: false,
+        capture: true,
+      });
+      this._wheelCaptureBound = true;
+    }
   }
 
   private _setPaneDirectedInput(paneDirected: boolean) {
@@ -581,8 +647,21 @@ export class TerminalView extends TerminalViewState {
       // shorter UI-side race here would discard a slow-but-successful subscribe
       // without cancelling it, leaving the gateway with an orphan pty handler
       // and the UI stuck on the failure banner.
+      const subscribeIdentity = {
+        slotId: this.slotId,
+        runId: this.runId,
+        role: this.role,
+        contextId: this.contextId,
+        workerRefJson,
+      };
+      const subscribePostmortem = this._postmortem || this.bareSession;
       const params = {
-        ...this._targetParams(),
+        ...terminalTargetParams(
+          terminalTargetStateFromIdentity(subscribeIdentity, {
+            postmortem: subscribePostmortem,
+            worker,
+          }),
+        ),
         cols: this._terminal?.cols,
         rows: this._terminal?.rows,
       };
@@ -613,14 +692,8 @@ export class TerminalView extends TerminalViewState {
         this._setupPtyMode();
         this._startTmuxPoll();
       }
-      this._activeSubscribeIdentity = {
-        slotId: this.slotId,
-        runId: this.runId,
-        role: this.role,
-        contextId: this.contextId,
-        workerRefJson,
-      };
-      this._activeSubscribePostmortem = this._postmortem || this.bareSession;
+      this._activeSubscribeIdentity = subscribeIdentity;
+      this._activeSubscribePostmortem = subscribePostmortem;
       this._lastSubscribeError = '';
       this._retiredTarget = false;
       this._subscribeOkAt = Date.now();
@@ -1014,6 +1087,7 @@ export class TerminalView extends TerminalViewState {
     this._ptyInputBound = false;
     this._paneDirectedInput = false;
     this._outputFilter.reset();
+    this._wheelScrollController?.reset();
     this._unsubData?.();
     this._unsubSlot?.();
     this._unsubMode?.();
@@ -1040,6 +1114,12 @@ export class TerminalView extends TerminalViewState {
     clearTimeout(this._selectionCopyTimer);
     clearTimeout(this._copyToastTimer);
     this._attachmentQueue?.clear();
+    if (this._wheelCaptureBound && this._termContainer) {
+      this._termContainer.removeEventListener('wheel', this._onWheelCapture, true);
+      this._wheelCaptureBound = false;
+    }
+    this._wheelScrollController?.dispose();
+    this._wheelScrollController = undefined;
     this._resizeObserver?.disconnect();
     this._terminal?.dispose();
     this._terminal = undefined;

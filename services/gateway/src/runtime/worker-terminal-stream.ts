@@ -5,6 +5,8 @@ import {
   stripClientTerminalReports,
   type TerminalData,
   type TerminalInputSequence,
+  type TerminalScrollDirection,
+  type TerminalScrollResult,
   type TmuxWorkerRef,
 } from '@farmslot/protocol';
 
@@ -98,6 +100,27 @@ export async function resizeWorkerTerminal(
     { target: worker.target, cols, rows },
     { timeout: 5_000 },
   );
+}
+
+export async function scrollWorkerTerminal(
+  worker: TmuxWorkerRef,
+  direction: TerminalScrollDirection,
+  lines: number,
+): Promise<TerminalScrollResult & { paneId?: string }> {
+  const payload = (await sendNodeRequest(
+    requireNode(worker),
+    'tmux.scroll',
+    { session: worker.target, direction, lines },
+    { timeout: 5_000 },
+  )) as { scrolled?: unknown; paneId?: unknown } | undefined;
+  const paneId =
+    typeof payload?.paneId === 'string' && /^%\d+$/u.test(payload.paneId)
+      ? payload.paneId
+      : undefined;
+  return {
+    scrolled: payload?.scrolled !== false,
+    ...(paneId ? { paneId } : {}),
+  };
 }
 
 export function subscribeWorkerTerminal(

@@ -9,7 +9,7 @@ import {
 import { loadSlotVars } from '../core/config.js';
 import { readSlotRow } from '../core/state.js';
 import { runNeedsExecutionStorage } from '../review-workspaces/storage-use.js';
-import { getAllRuns, getRun } from '../runs/store.js';
+import * as runStore from '../runs/store.js';
 
 import { isAdminPrincipal } from './authorization.js';
 import { assertNativeRunOwner } from './native-worker-owner.js';
@@ -66,13 +66,32 @@ export async function assertNativeWorkerRpcAccess(method: string, value: unknown
   const machines = ids(records, 'machine', 'machines');
   const cleanup = method === Methods.RUN_CLEANUP;
   if (!runIds.size && !slotIds.size && !machines.size && !cleanup) return;
-  const runs =
-    slotIds.size || machines.size || cleanup
-      ? getAllRuns()
-      : [...runIds].flatMap((id) => {
-          const run = getRun(id);
-          return run ? [run] : [];
-        });
+  let runs: Run[];
+  if (machines.size || cleanup) {
+    runs = runStore.getAllRuns();
+  } else if (slotIds.size) {
+    if (typeof runStore.getNativeRunsForSlot === 'function') {
+      const seen = new Map<string, Run>();
+      const add = (run: Run | undefined) => {
+        if (run) seen.set(run.id, run);
+      };
+      for (const id of runIds) add(runStore.getRun(id));
+      for (const slotId of slotIds) {
+        for (const run of runStore.getNativeRunsForSlot(slotId)) add(run);
+        const slot = await readSlotRow(slotId);
+        if (typeof slot?.current_run_id === 'string') add(runStore.getRun(slot.current_run_id));
+        if (typeof slot?.handoff_run_id === 'string') add(runStore.getRun(slot.handoff_run_id));
+      }
+      runs = [...seen.values()];
+    } else {
+      runs = runStore.getAllRuns();
+    }
+  } else {
+    runs = [...runIds].flatMap((id) => {
+      const run = runStore.getRun(id);
+      return run ? [run] : [];
+    });
+  }
   for (const run of runs) {
     if (
       run.transport !== 'native' &&
