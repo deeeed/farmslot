@@ -35,7 +35,9 @@ let signatureError: string | null;
 let remoteHead: string;
 let probeHead: string;
 let prViewOverride: Record<string, unknown> | null;
+let prViewThrows: boolean;
 let driftDuringMarkReady: boolean;
+let driftDuringPrEdit: boolean;
 let onFilesProbe: (() => void) | null;
 const commands: string[] = [];
 const substeps: Array<{ name?: string; detail?: string }> = [];
@@ -185,14 +187,19 @@ mock.module('../integrations/github-client.js', {
       },
       prEdit: async () => {
         mutations.push('prEdit');
+        if (driftDuringPrEdit) remoteHead = unrelatedHead;
         return '';
       },
       prReady: async () => {
         mutations.push('prReady');
         if (driftDuringMarkReady) remoteHead = unrelatedHead;
       },
-      prView: async () =>
-        prViewOverride ?? { state: 'OPEN', isDraft: true, mergedAt: null, title: '', body: '' },
+      prView: async () => {
+        if (prViewThrows) throw new Error('GitHub 502 Bad Gateway');
+        return (
+          prViewOverride ?? { state: 'OPEN', isDraft: true, mergedAt: null, title: '', body: '' }
+        );
+      },
       prComment: async () => '',
       rest: async () => [],
       graphql: async () => ({}),
@@ -263,7 +270,9 @@ beforeEach(() => {
   remoteHead = approvedHead;
   probeHead = approvedHead;
   prViewOverride = null;
+  prViewThrows = false;
   driftDuringMarkReady = false;
+  driftDuringPrEdit = false;
   onFilesProbe = null;
   commands.length = 0;
   substeps.length = 0;
@@ -336,6 +345,65 @@ test('remote head drift during markPRReady refuses recording published_ready', a
 
   assert.equal(mutations.includes('prReady'), true);
   assert.equal(mutations.includes('record'), false);
+});
+
+test('pre-ready remote head check runs even when no post_pr_create hook is configured', async () => {
+  postPrCreateHook = undefined;
+  driftDuringPrEdit = true;
+
+  await assert.rejects(
+    publishCompletionPackage(run.id, makeApprovedPackage(), {
+      publicationTarget: 'ready',
+      emit: (_event, payload) => substeps.push(payload),
+    }),
+    /Publication remote HEAD mismatch/,
+  );
+
+  assert.ok(substeps.some((step) => step.name === 'verify-head-before-ready'));
+  assert.equal(
+    mutations.includes('prReady'),
+    false,
+    'must refuse draft -> ready promotion when origin drifted during PR edit',
+  );
+  assert.equal(mutations.includes('record'), false);
+});
+
+test('transient prView failure during unbound pending-draft ownership check fails retryably without editing draft or skipping hook', async () => {
+  const pkg = makeApprovedPackage();
+  existingPrNumber = 4321;
+  prViewThrows = true;
+  run = makeRun({
+    flowType: 'dev',
+    slotId: 'core-1',
+    branch,
+    prNumber: undefined,
+    taskFile: undefined,
+    engineState: {
+      publishGate: {
+        publicationStatus: 'pending_publish',
+        postPrCreateHook: {
+          status: 'pending',
+          approvedHeadSha: approvedHead,
+        },
+      },
+    },
+  });
+
+  await assert.rejects(
+    publishCompletionPackage(run.id, pkg, {
+      publicationTarget: 'ready',
+    }),
+    /Cannot verify ownership of PR #4321.*GitHub 502 Bad Gateway/,
+  );
+
+  assert.equal(
+    mutations.includes('prEdit'),
+    false,
+    'must NOT overwrite placeholder draft title/body',
+  );
+  assert.equal(mutations.includes('prReady'), false);
+  assert.equal(run.engineState?.publishGate?.postPrCreateHook?.status, 'pending');
+  assert.equal(run.engineState?.publishGate?.postPrCreateHook?.completedAt, undefined);
 });
 
 test('post_pr_create refuses adoption and fails closed BEFORE markPRReady when hook pushes non-changelog files', async () => {

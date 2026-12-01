@@ -1559,22 +1559,23 @@ async function isPendingDraftOwnedByPackage(
   prNumber: number,
   prPackage: ReadyGatePrPackage,
 ): Promise<boolean> {
+  let view: Record<string, unknown>;
   try {
-    const view = await github.prView(ciRepo, prNumber, ['isDraft', 'title', 'body']);
-    const title = typeof view.title === 'string' ? view.title : '';
-    const body = typeof view.body === 'string' ? view.body : '';
-    return (
-      Boolean(view.isDraft) &&
-      title === pendingPublicationTitle(prPackage) &&
-      body.includes(`Farmslot is preparing publication package ${prPackage.id}.`)
-    );
+    view = await github.prView(ciRepo, prNumber, ['isDraft', 'title', 'body']);
   } catch (err) {
-    // Conservative: if draft ownership cannot be verified, do not bind post_pr_create to an unverified PR.
-    console.warn(
-      `[run-completion] could not verify ownership of PR #${prNumber} for package ${prPackage.id}: ${err instanceof Error ? err.message : String(err)}`,
+    // Transient GitHub read error must abort retryably before editing the draft PR so
+    // the placeholder title/body stay intact and replay can still resume post_pr_create.
+    throw new Error(
+      `Cannot verify ownership of PR #${prNumber} for pending post_pr_create hook before editing the PR; retry finalize once GitHub is reachable: ${err instanceof Error ? err.message : String(err)}`,
     );
-    return false;
   }
+  const title = typeof view.title === 'string' ? view.title : '';
+  const body = typeof view.body === 'string' ? view.body : '';
+  return (
+    Boolean(view.isDraft) &&
+    title === pendingPublicationTitle(prPackage) &&
+    body.includes(`Farmslot is preparing publication package ${prPackage.id}.`)
+  );
 }
 
 async function applyApprovedPrTitle(
@@ -1831,7 +1832,6 @@ export async function publishCompletionPackage(
       }
     }
 
-    let postPrHookRan = false;
     if (
       (prCreated || resumePendingHook) &&
       approvedPackage.headSha &&
@@ -1846,7 +1846,6 @@ export async function publishCompletionPackage(
         },
         true,
       );
-      postPrHookRan = true;
       const hookOutcome = await runPostPrCreateHook(
         run,
         pv,
@@ -1976,15 +1975,14 @@ export async function publishCompletionPackage(
     }
 
     if (target === 'ready') {
-      if (postPrHookRan) {
-        // Verify origin matches the expected published HEAD BEFORE promoting a draft
-        // PR to ready, so a rejected hook commit pushed to origin can never become Ready.
-        emit('substep', {
-          name: 'verify-head-before-ready',
-          detail: `Checking origin matches ${approvedPackage.branch} before marking PR #${prNumber} ready`,
-        });
-        await assertPublicationRemoteHead(run, publishedHeadSha, approvedPackage.branch);
-      }
+      // Verify origin matches the expected published HEAD BEFORE every draft -> ready
+      // promotion, so neither a rejected hook commit nor a concurrent push during
+      // artifact upload / PR body edit can ever be promoted to Ready.
+      emit('substep', {
+        name: 'verify-head-before-ready',
+        detail: `Checking origin matches ${approvedPackage.branch} before marking PR #${prNumber} ready`,
+      });
+      await assertPublicationRemoteHead(run, publishedHeadSha, approvedPackage.branch);
       emit('substep', {
         name: 'mark-pr-ready',
         detail: `Marking PR #${prNumber} ready for review`,

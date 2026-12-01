@@ -373,7 +373,7 @@ test('a slow push records its base refetch as its own phase', async () => {
   ]);
 });
 
-test('local-first publication of an existing PR checks origin after the push and after PR mutation only', async () => {
+test('local-first publication of an existing PR checks origin after the push, before ready promotion, and after PR mutation', async () => {
   run.flowType = 'dev';
   const phases: string[] = [];
   await publishCompletionPackage(
@@ -383,7 +383,7 @@ test('local-first publication of an existing PR checks origin after the push and
   );
   assert.equal(
     commands.filter((command) => command.includes('ls-remote --exit-code origin')).length,
-    2,
+    3,
   );
   assert.equal(commands.filter((command) => command.includes('CONFLICT_EXIT:')).length, 1);
   for (const phase of [
@@ -391,6 +391,7 @@ test('local-first publication of an existing PR checks origin after the push and
     'push-branch',
     'verify-pushed-head',
     'record-pr',
+    'verify-head-before-ready',
     'verify-published-head',
     'record-publication',
   ])
