@@ -29,6 +29,7 @@ import { execOnSlot } from '../core/exec.js';
 import { execLocal } from '../core/index.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote } from '../core/tmux.js';
+import { runPostPrCreateHook } from '../host-services/post-pr-create-hook.js';
 import { github } from '../integrations/github-client.js';
 import {
   findPRNumber,
@@ -1683,9 +1684,11 @@ export async function publishCompletionPackage(
       excludeMerged: true,
       publicationHeadSha: approvedPackage.headSha,
     });
+    let prCreated = false;
     if (!prNumber) {
       emit('substep', { name: 'create-pr', detail: `Creating draft PR on ${ciRepo}` });
       prNumber = await createPrFromApprovedPackage(run, ciRepo, publicationPackage, emit);
+      prCreated = Boolean(prNumber);
     } else {
       await pushPublicationBranch(
         run,
@@ -1702,6 +1705,22 @@ export async function publishCompletionPackage(
       detail: `Recording PR #${prNumber} and the worker report`,
     });
     await persistRunPrNumber(runId, prNumber);
+
+    const publishedHeadSha =
+      prCreated && approvedPackage.headSha && approvedPackage.branch
+        ? await runPostPrCreateHook(
+            run,
+            pv,
+            {
+              prNumber,
+              ciRepo,
+              branch: approvedPackage.branch,
+              baseBranch,
+              headSha: approvedPackage.headSha,
+            },
+            emit,
+          )
+        : approvedPackage.headSha;
 
     const latestRun = getRun(runId) ?? run;
     const reportArtifact = await readWorkerReportArtifact(latestRun);
@@ -1809,8 +1828,8 @@ export async function publishCompletionPackage(
       name: 'verify-published-head',
       detail: `Checking origin still has the published ${approvedPackage.branch}`,
     });
-    await assertPublicationRemoteHead(run, approvedPackage.headSha, approvedPackage.branch);
-    flags.publishedHeadSha = approvedPackage.headSha;
+    await assertPublicationRemoteHead(run, publishedHeadSha, approvedPackage.branch);
+    flags.publishedHeadSha = publishedHeadSha;
     emit('substep', {
       name: 'record-publication',
       detail: `Recording PR #${prNumber} as published`,

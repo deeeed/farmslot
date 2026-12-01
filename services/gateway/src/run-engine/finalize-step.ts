@@ -571,14 +571,14 @@ export async function executeFinalizeStep(
     publishedPrNumber = published.prNumber;
     publishPackageHash = published.packageHash;
     publishBodyPostProcessed = published.bodyPostProcessed;
-    publishedHeadSha = approvedPackage.headSha;
+    publishedHeadSha = published.publishedHeadSha ?? approvedPackage.headSha;
     publishedBranch = approvedPackage.branch;
     // ADR-039 Amendment 10: the published commit is the graded output and the PR head.
-    recordPrHead(runId, approvedPackage.headSha);
+    recordPrHead(runId, publishedHeadSha);
     void recordGradedOutputOnSlot({
       runId,
       source: 'committed',
-      ref: approvedPackage.headSha ?? null,
+      ref: publishedHeadSha ?? null,
     });
     emitWithBroadcast('substep', { name: 'refresh-links', detail: 'Refreshing PR run links' });
     await refreshRunLinks(runId);

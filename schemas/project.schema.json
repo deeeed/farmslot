@@ -1537,6 +1537,10 @@
         "recipe_harness_cleanup": {
           "type": "string",
           "description": "Command used by eval replay to remove the injected recipe harness before product diff capture."
+        },
+        "post_pr_create": {
+          "type": "string",
+          "description": "Optional shell command executed on the slot right after publication creates a new PR and records its number. Receives {{pr_number}}/{{PR_NUMBER}}, {{branch}}/{{BRANCH}}, {{base_branch}}/{{BASE_BRANCH}}, {{ci_repo}}/{{CI_REPO}}, {{repo}}/{{REPO}}, and normal slot/project variables. If the hook advances HEAD to a descendant commit on the branch, publication adopts that HEAD before verifying origin."
         }
       },
       "additionalProperties": false

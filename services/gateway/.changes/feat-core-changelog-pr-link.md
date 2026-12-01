@@ -1,0 +1,1 @@
+- Add optional `hooks.post_pr_create` lifecycle hook executed on the slot immediately after publication opens a new PR, expanding `{{PR_NUMBER}}`, `{{BRANCH}}`, `{{BASE_BRANCH}}`, `{{CI_REPO}}`, and `{{REPO}}`, adopting any descendant commit pushed by the hook before remote HEAD verification, and warning without orphaning the PR if the hook fails.
