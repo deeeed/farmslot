@@ -450,6 +450,21 @@ export class NodeLinkCommands {
     }
   }
 
+  /** True only when this command key is neither active nor retained on disk. */
+  async isUnadmitted(commandId: string): Promise<boolean> {
+    if (this.active.has(commandId)) return false;
+    if (!(await this.hasNoRetainedReceipt(commandId))) return false;
+    return !this.active.has(commandId);
+  }
+
+  private async hasNoRetainedReceipt(commandId: string): Promise<boolean> {
+    try {
+      return (await this.read(commandId)) === undefined;
+    } catch {
+      return false;
+    }
+  }
+
   private async run(
     command: NodeLinkCommand,
     digest: string,
@@ -457,7 +472,20 @@ export class NodeLinkCommands {
   ): Promise<NodeLinkReceipt> {
     try {
       if (held.cancelRequested) await this.authorizeCloseout(command);
-      else await this.executor.authorize(command);
+      else {
+        try {
+          await this.executor.authorize(command);
+        } catch (error) {
+          if (
+            error instanceof NodeLinkFailure &&
+            (error.code === 'STALE_AUTHORITY' || error.code === 'POLICY_REFUSED') &&
+            error.details?.admitted === undefined &&
+            (await this.hasNoRetainedReceipt(command.commandId))
+          )
+            throw new NodeLinkFailure(error.code, error.message, { admitted: false });
+          throw error;
+        }
+      }
       await mkdir(this.root, { recursive: true, mode: 0o700 });
       const stored = await this.read(command.commandId);
       if (stored) {

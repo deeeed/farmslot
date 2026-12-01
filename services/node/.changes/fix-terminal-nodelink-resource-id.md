@@ -1,0 +1,1 @@
+- Marked pre-admission `STALE_AUTHORITY` and `POLICY_REFUSED` rejections on `node.link.command` with `{ admitted: false }` only after confirming the command key is neither active/pending nor retained on disk, so gateway callers surface the real refusal instead of misclassifying it as an unconfirmed closeout timeout.

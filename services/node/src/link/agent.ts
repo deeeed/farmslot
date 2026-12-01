@@ -158,7 +158,20 @@ export class NodeLinkAgent {
         throw new NodeLinkFailure('INVALID_PARAMS', 'Invalid node link command.');
       this.pruneStreams(false);
       const command = parseNodeLinkOperation(rawCommand);
-      this.executor.authorize(command);
+      try {
+        this.executor.authorize(command);
+      } catch (error) {
+        if (
+          error instanceof NodeLinkFailure &&
+          (error.code === 'STALE_AUTHORITY' || error.code === 'POLICY_REFUSED') &&
+          error.details?.admitted === undefined &&
+          !this.pending.has(command.commandId) &&
+          (await this.executor.commands.isUnadmitted(command.commandId)) &&
+          !this.pending.has(command.commandId)
+        )
+          throw new NodeLinkFailure(error.code, error.message, { admitted: false });
+        throw error;
+      }
       const boundGrantRevision = this.executor.grantRevisionFor(command);
       const previous = this.pending.get(command.commandId);
       if (previous) {

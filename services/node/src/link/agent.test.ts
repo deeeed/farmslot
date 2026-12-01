@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import type { NodeLinkCommand, NodeLinkGrant } from '@farmslot/protocol';
+import { type NodeLinkCommand, NodeLinkFailure, type NodeLinkGrant } from '@farmslot/protocol';
 
 import { NodeLinkAgent } from './agent.js';
 
@@ -373,4 +373,92 @@ test('large streamed process output (> 256 KB) stays byte-exact in order under d
     'streamed chunks must reassemble in exact byte order without interleaving',
   );
   assert.equal(reassembled, payloadText);
+});
+
+test('pre-admission STALE_AUTHORITY and POLICY_REFUSED set admitted:false only when command was never admitted', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-preadmit-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const agent = new NodeLinkAgent(
+    path.join(root, 'receipts'),
+    'fixture',
+    principal,
+    () => true,
+    () => true,
+  );
+  t.after(() => agent.retire());
+
+  // 1. Grant evicted before command admission -> STALE_AUTHORITY with details.admitted === false.
+  const firstPolicy = grant(root, 'grant-evicted');
+  await agent.handle('node.link.authorize', firstPolicy);
+  await agent.handle('node.link.authorize', {
+    ...firstPolicy,
+    authority: {
+      ...firstPolicy.authority,
+      grantId: 'grant-replacement',
+      lease: { runId: 'run-2', contextId: 'workspace', leaseId: 'lease-2', generation: '2' },
+    },
+  });
+  const unadmittedCmd: NodeLinkCommand = {
+    commandId: 'never-admitted-stale',
+    operation: 'file.write',
+    target: firstPolicy.target,
+    authority: firstPolicy.authority,
+    expiresAt: firstPolicy.expiresAt,
+    input: { root, relPath: 'nope.txt', content: 'no', expectedHash: null },
+  };
+  await assert.rejects(agent.handle('node.link.command', unadmittedCmd), (error: unknown) => {
+    assert(error instanceof NodeLinkFailure);
+    assert.equal(error.code, 'STALE_AUTHORITY');
+    assert.equal(error.details?.admitted, false);
+    return true;
+  });
+
+  // 2. Policy mismatch before admission -> POLICY_REFUSED with details.admitted === false.
+  const policyGrant = grant(root, 'grant-policy');
+  await agent.handle('node.link.authorize', policyGrant);
+  await assert.rejects(
+    agent.handle('node.link.command', {
+      commandId: 'never-admitted-policy',
+      operation: 'file.write',
+      target: policyGrant.target,
+      authority: policyGrant.authority,
+      expiresAt: policyGrant.expiresAt,
+      input: { root: '/', relPath: 'escape.txt', content: 'no', expectedHash: null },
+    }),
+    (error: unknown) => {
+      assert(error instanceof NodeLinkFailure);
+      assert.equal(error.code, 'POLICY_REFUSED');
+      assert.equal(error.details?.admitted, false);
+      return true;
+    },
+  );
+
+  // 3. Command that WAS already admitted on disk must NOT claim admitted:false on a later STALE_AUTHORITY.
+  const admittedGrant = grant(root, 'grant-admitted');
+  await agent.handle('node.link.authorize', admittedGrant);
+  const admittedCmd: NodeLinkCommand = {
+    commandId: 'already-admitted-cmd',
+    operation: 'file.write',
+    target: admittedGrant.target,
+    authority: admittedGrant.authority,
+    expiresAt: admittedGrant.expiresAt,
+    input: { root, relPath: 'written.txt', content: 'yes', expectedHash: null },
+  };
+  const receipt = (await agent.handle('node.link.command', admittedCmd)) as { state: string };
+  assert.equal(receipt.state, 'completed');
+  // Evict the grant, then re-send the already-admitted commandId.
+  await agent.handle('node.link.authorize', {
+    ...admittedGrant,
+    authority: {
+      ...admittedGrant.authority,
+      grantId: 'grant-after-admitted',
+      lease: { runId: 'run-3', contextId: 'workspace', leaseId: 'lease-3', generation: '3' },
+    },
+  });
+  await assert.rejects(agent.handle('node.link.command', admittedCmd), (error: unknown) => {
+    assert(error instanceof NodeLinkFailure);
+    assert.equal(error.code, 'STALE_AUTHORITY');
+    assert.notEqual(error.details?.admitted, false);
+    return true;
+  });
 });

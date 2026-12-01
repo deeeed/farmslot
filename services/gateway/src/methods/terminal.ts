@@ -365,24 +365,32 @@ export async function terminalSubscribe(
     };
     const ptyOpts: PtyAttachOptions = {};
     if (usesNodeLink(machine)) {
-      const row = await readSlotRow(params.slotId);
-      const fence = terminalSlotFence(row);
-      const runId = typeof row?.current_run_id === 'string' ? row.current_run_id : undefined;
       ptyOpts.nodeId = machine;
-      if (runId && typeof row?.slot_epoch === 'number')
-        ptyOpts.lease = {
-          runId,
-          contextId: contextId ?? 'primary',
-          leaseId: `workspace:${params.slotId}:${row.slot_epoch}`,
-          generation: String(row.slot_epoch),
+      if (bare) {
+        ptyOpts.assertCurrent = async () => {
+          const current = await resolveAgentOrBareTarget(params.slotId, params);
+          if (current.session !== resolved.session || current.target !== target)
+            throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal execution target changed');
         };
-      ptyOpts.assertCurrent = async () => {
-        if (terminalSlotFence(await readSlotRow(params.slotId)) !== fence)
-          throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal slot lease changed');
-        const current = await resolveAgentOrBareTarget(params.slotId, params);
-        if (current.session !== resolved.session || current.target !== target)
-          throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal execution target changed');
-      };
+      } else {
+        const row = await readSlotRow(params.slotId);
+        const fence = terminalSlotFence(row);
+        const runId = typeof row?.current_run_id === 'string' ? row.current_run_id : undefined;
+        if (runId && typeof row?.slot_epoch === 'number')
+          ptyOpts.lease = {
+            runId,
+            contextId: contextId ?? 'primary',
+            leaseId: `workspace:${params.slotId}:${row.slot_epoch}`,
+            generation: String(row.slot_epoch),
+          };
+        ptyOpts.assertCurrent = async () => {
+          if (terminalSlotFence(await readSlotRow(params.slotId)) !== fence)
+            throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal slot lease changed');
+          const current = await resolveAgentOrBareTarget(params.slotId, params);
+          if (current.session !== resolved.session || current.target !== target)
+            throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal execution target changed');
+        };
+      }
     } else if (sshTarget) ptyOpts.sshTarget = sshTarget;
     if (target !== resolved.session) ptyOpts.selectTarget = target;
     const { joined } = await subscribePty(
