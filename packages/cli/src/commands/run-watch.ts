@@ -2,6 +2,7 @@ import { type EventFrame, Events, isRecord, TERMINAL_RUN_STATUSES } from '@farms
 import type { TaskRunLifecycle } from '@farmslot/recipe-cli/harness';
 
 import type { GatewayConnection } from '../gateway-client.js';
+import { onStdoutClosed } from '../output.js';
 
 interface RunLifecycleFields {
   id: string;
@@ -77,6 +78,7 @@ export async function watchRunLifecycle(
   };
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
+  const offStdoutClosed = onStdoutClosed(interrupt);
   try {
     const observed = revision;
     const { run } = await connection.call<{ run: RunLifecycleFields }>('run.get', { runId });
@@ -88,6 +90,7 @@ export async function watchRunLifecycle(
   } catch (error) {
     if (!interrupted) throw error;
   } finally {
+    offStdoutClosed();
     off();
     offClose();
     process.off('SIGINT', interrupt);

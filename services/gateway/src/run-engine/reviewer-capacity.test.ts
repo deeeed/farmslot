@@ -23,10 +23,17 @@ await import('../runtime/mock-pty.test-support.js');
 const { makeRun } = await import('./test-fixtures.js');
 const {
   isRecoverableReviewInfrastructureError,
+  isRecoverableReviewStartupError,
   isReviewerCapacityError,
   ReviewerExitedError,
+  ReviewerProviderFailureError,
+  ReviewerStartupError,
   ReviewSnapshotUnavailableError,
 } = await import('../review/terminal-result.js');
+const { GatewayMethodError } = await import('../core/method-error.js');
+const { ACP_AUTH_REQUIRED_CODE, NativeRunnerAuthError } =
+  await import('@farmslot/agent-runtime/native/auth-error');
+const { PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES } = await import('@farmslot/protocol');
 const { NodeTransportUnavailableError } = await import('../fleet/node-rpc.js');
 let run: Run;
 let failure: Error;
@@ -394,4 +401,138 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
       assert.equal(reviewOutputs?.nativeWorkerOperationUncertainLeaseId, 'lease-dest-1');
     }
   }
+});
+
+test('structured reviewer startup, auth, and launch-gate errors hold in review-failed without matching arbitrary prose', async () => {
+  const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
+  const { NodeExecUnconfirmedError } = await import('../fleet/node-rpc.js');
+  const { ResultDecisionHoldError } = await import('../run-completion/result-decision.js');
+
+  const acpAuthError = Object.assign(new Error('ACP request failed (-32000): auth required'), {
+    code: ACP_AUTH_REQUIRED_CODE,
+  });
+
+  const recoverableStartupErrors: Error[] = [
+    new ReviewerStartupError('Missing environment variable: CODEX_LB_API_KEY'),
+    new ReviewerStartupError(
+      'Native reviewer stopped without a valid terminal signal (Missing environment variable: CODEX_LB_API_KEY)',
+    ),
+    new ReviewerStartupError('Proxy response error 502 from codex-lb'),
+    new ReviewerStartupError('runner initialization failed'),
+    new ReviewerProviderFailureError('HTTP 503 cooling down', { httpStatusCode: 503 }),
+    new ReviewerProviderFailureError('upstream failed', {
+      code: 'httpConnectionFailed',
+      httpStatusCode: 502,
+    }),
+    new NativeRunnerAuthError({
+      runner: 'codex',
+      node: 'macpro',
+      detail: 'CLI is not signed in',
+    }),
+    new GatewayMethodError(
+      PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.runnerAuthRequired,
+      'Native runner codex on macpro requires authentication.',
+      { userAction: 'Run codex login' },
+    ),
+    new GatewayMethodError(
+      PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.gitProbeFailed,
+      'Cannot verify the slot worktree before review: git status failed',
+      { userAction: 'Repair git state' },
+    ),
+    new GatewayMethodError(
+      PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.launchRejected,
+      'Review launch refused: the slot has a dirty tree',
+      { userAction: 'Commit changes' },
+    ),
+    acpAuthError,
+  ];
+
+  for (const startupErr of recoverableStartupErrors) {
+    assert.equal(
+      isRecoverableReviewStartupError(startupErr),
+      true,
+      `expected recoverable startup error: ${startupErr.message}`,
+    );
+    setup();
+    failure = startupErr;
+    await startRun(run.id);
+    assert.equal(run.status, 'review-failed', `expected review-failed for: ${startupErr.message}`);
+    assert.equal(run.engineState?.publishGate?.reviewRecovery?.status, 'operator-required');
+    assert.equal(run.steps.find((step) => step.name === S.REVIEW)?.status, 'failed');
+    assert.equal(run.slotId, 'owned-slot');
+    assert.equal(run.completedAt, undefined);
+    assert.notEqual(run.metrics.outcome, 'failure');
+  }
+
+  // Arbitrary Error prose (including ResultDecisionHoldError finding prose mentioning
+  // env vars, 502, or rate limits), non-startup ReviewerExitedError, permanent snapshot
+  // errors, unconfirmed writes, and uncertain operations must NOT classify as startup errors.
+  const policyRefused = new NodeLinkFailure('POLICY_REFUSED', 'Denied by policy');
+  const findingProseHold = new ResultDecisionHoldError(
+    'Review found 1 issue: Missing environment variable: CODEX_LB_API_KEY and HTTP 502 rate limit handling',
+    { validationDepth: 'static-code' },
+    { verdict: 'issues' },
+  );
+  for (const nonStartup of [
+    undefined,
+    'Missing environment variable: CODEX_LB_API_KEY',
+    findingProseHold,
+    new Error('Missing environment variable: CODEX_LB_API_KEY'),
+    new Error('Proxy response error 502'),
+    new Error('Authentication failed: invalid API key'),
+    new ReviewerExitedError('Missing environment variable: CODEX_LB_API_KEY'),
+    new Error('Invalid reviewer artifact'),
+    new Error('terminated'),
+    policyRefused,
+    new ReviewSnapshotUnavailableError('slot-exec-error', policyRefused.message, policyRefused),
+    new ReviewSnapshotUnavailableError('diff-artifact-too-large', 'maxBuffer exceeded'),
+    new NodeExecUnconfirmedError('mini', 'cmd-write-1', 'timeout'),
+    new NodeTransportUnavailableError('mini', 'disconnected', 'Node disconnected'),
+    new GatewayMethodError(
+      PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.roundLimitReached,
+      'The review round budget is spent.',
+    ),
+    new NativeWorkerOperationUncertainError(
+      'launch',
+      'Missing environment variable: CODEX_LB_API_KEY',
+      new Error('lost reply'),
+    ),
+    new AggregateError(
+      [
+        new ReviewerStartupError('Missing environment variable: CODEX_LB_API_KEY'),
+        new NativeWorkerOperationUncertainError(
+          'stop',
+          'reviewer process cleanup is unconfirmed',
+          new Error('timeout'),
+        ),
+      ],
+      'Missing environment variable: CODEX_LB_API_KEY; reviewer process cleanup is unconfirmed',
+    ),
+  ]) {
+    assert.equal(
+      isRecoverableReviewStartupError(nonStartup),
+      false,
+      `must NOT classify as recoverable startup error: ${String(nonStartup)}`,
+    );
+  }
+
+  // Combined AggregateError with an uncertain stop MUST still route to reconciling.
+  setup();
+  failure = new AggregateError(
+    [
+      new ReviewerStartupError('Missing environment variable: CODEX_LB_API_KEY'),
+      new NativeWorkerOperationUncertainError(
+        'stop',
+        'reviewer process cleanup is unconfirmed',
+        new Error('timeout'),
+      ),
+    ],
+    'Missing environment variable: CODEX_LB_API_KEY; reviewer process cleanup is unconfirmed',
+  );
+  await startRun(run.id);
+  assert.equal(run.status, 'reconciling');
+  assert.equal(
+    run.steps.find((step) => step.name === S.REVIEW)?.outputs?.nativeWorkerOperationUncertain,
+    'stop',
+  );
 });

@@ -12,6 +12,185 @@ export class ReviewerExitedError extends Error {
   }
 }
 
+/**
+ * Structured exit error for a reviewer that failed during launch/startup before
+ * starting its review turn. Extends {@link ReviewerExitedError} so confirmed-exit
+ * invariants stay intact while letting orchestration hold the run in `review-failed`
+ * without relying on free-form message matching.
+ */
+export class ReviewerStartupError extends ReviewerExitedError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'ReviewerStartupError';
+  }
+}
+
+/**
+ * Structured error for a retryable provider, proxy, or missing-credential failure
+ * observed on a native reviewer command (including after `turn.started`), such as
+ * HTTP 429/502/503/504, provider cooling down / unavailable, or missing env keys.
+ * Constructed strictly at the native command-failure boundary so completed review
+ * finding prose (such as `ResultDecisionHoldError`) can never be misclassified.
+ */
+export class ReviewerProviderFailureError extends ReviewerExitedError {
+  readonly code?: string;
+  readonly httpStatusCode?: number;
+
+  constructor(
+    message: string,
+    options?: ErrorOptions & { code?: string; httpStatusCode?: number },
+  ) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = 'ReviewerProviderFailureError';
+    if (options?.code) this.code = options.code;
+    if (options?.httpStatusCode !== undefined) this.httpStatusCode = options.httpStatusCode;
+  }
+}
+
+const RETRYABLE_PROVIDER_HTTP_STATUS_CODES = new Set([401, 403, 408, 429, 500, 502, 503, 504, 529]);
+
+const RETRYABLE_PROVIDER_ERROR_CODES = new Set([
+  'usageLimitExceeded',
+  'httpConnectionFailed',
+  'responseStreamDisconnected',
+  'responseTooManyFailedAttempts',
+  'unauthorized',
+  'internalServerError',
+  'serverOverloaded',
+  'rateLimitExceeded',
+  'serviceUnavailable',
+  'overloaded_error',
+  'rate_limit_error',
+  'api_error',
+  'service_unavailable',
+  'authentication_error',
+  'authentication_failed',
+  'rate_limit',
+  'server_error',
+  'overloaded',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.runnerAuthRequired,
+  String(ACP_AUTH_REQUIRED_CODE),
+]);
+
+function extractRetryableProviderMetadata(
+  value: unknown,
+  seen: Set<unknown> = new Set(),
+  depth = 0,
+): { code?: string; httpStatusCode?: number } | undefined {
+  if (!value || typeof value !== 'object' || seen.has(value) || depth > 5) return undefined;
+  seen.add(value);
+  const record = value as Record<string, unknown>;
+
+  for (const key of ['httpStatusCode', 'statusCode', 'status'] as const) {
+    const raw = record[key];
+    if (typeof raw === 'number' && RETRYABLE_PROVIDER_HTTP_STATUS_CODES.has(raw)) {
+      return { httpStatusCode: raw };
+    }
+  }
+
+  for (const key of ['codexErrorInfo', 'code', 'errorCode', 'type'] as const) {
+    const raw = record[key];
+    if (raw === ACP_AUTH_REQUIRED_CODE) {
+      return { code: String(ACP_AUTH_REQUIRED_CODE) };
+    }
+    if (typeof raw === 'string' && RETRYABLE_PROVIDER_ERROR_CODES.has(raw)) {
+      return { code: raw };
+    }
+    if (raw && typeof raw === 'object') {
+      for (const nestedKey of Object.keys(raw as Record<string, unknown>)) {
+        if (RETRYABLE_PROVIDER_ERROR_CODES.has(nestedKey)) {
+          const nested = extractRetryableProviderMetadata(
+            (raw as Record<string, unknown>)[nestedKey],
+            seen,
+            depth + 1,
+          );
+          return {
+            code: nestedKey,
+            ...(nested?.httpStatusCode ? { httpStatusCode: nested.httpStatusCode } : {}),
+          };
+        }
+      }
+      const nested = extractRetryableProviderMetadata(raw, seen, depth + 1);
+      if (nested) return nested;
+    }
+  }
+
+  for (const nestedKey of ['error', 'cause', 'data', 'details'] as const) {
+    if (record[nestedKey] !== undefined) {
+      const nested = extractRetryableProviderMetadata(record[nestedKey], seen, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  if (Array.isArray(record.errors)) {
+    for (const entry of record.errors) {
+      const nested = extractRetryableProviderMetadata(entry, seen, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Classify a native reviewer command/session failure (including mid-turn after
+ * `turn.started`) into a structured {@link ReviewerProviderFailureError} strictly
+ * from structured runner error fields (`httpStatusCode`/`statusCode`/`status`,
+ * `codexErrorInfo`/`code`/`errorCode`/`type` excluding policy refusals, or
+ * `RUNNER_AUTH_REQUIRED`/ACP `-32000`) — never from free-form error or stderr prose.
+ */
+export function classifyNativeReviewerProviderFailure(
+  failure: Error | undefined,
+  snapshot: NativeSessionReadResult,
+): ReviewerProviderFailureError | undefined {
+  const metadata =
+    extractRetryableProviderMetadata(failure?.cause) ??
+    extractRetryableProviderMetadata(failure) ??
+    (snapshot.session.errorCode
+      ? extractRetryableProviderMetadata({ errorCode: snapshot.session.errorCode })
+      : undefined);
+  if (!metadata) return undefined;
+  const candidateMessage =
+    failure?.message?.trim() ||
+    snapshot.session.error?.trim() ||
+    formatTerminalDiagnostics(snapshot.session.stderrTail) ||
+    '';
+  return new ReviewerProviderFailureError(
+    candidateMessage || 'Native reviewer failed with a retryable provider error',
+    { cause: failure, ...metadata },
+  );
+}
+
+/**
+ * Shared classifier for a failed native reviewer command or stopped session,
+ * used by both the live review monitor and completion re-ask paths.
+ */
+export function classifyNativeReviewerCommandFailure(
+  failure: Error | undefined,
+  snapshot: NativeSessionReadResult,
+  options?: { startup?: boolean; fallbackMessage?: string },
+): Error {
+  const reason =
+    options?.fallbackMessage ??
+    snapshot.session.error ??
+    'Native reviewer stopped without a valid terminal signal';
+  const authOrExitError = reviewerExitForNativeSnapshot(snapshot, failure, {
+    startup: options?.startup,
+    fallbackMessage: options?.fallbackMessage,
+  });
+  if (authOrExitError instanceof GatewayMethodError) return authOrExitError;
+  if (authOrExitError instanceof ReviewerStartupError) return authOrExitError;
+  const providerError = classifyNativeReviewerProviderFailure(failure, snapshot);
+  if (providerError) return providerError;
+  if (authOrExitError) return authOrExitError;
+  if (options?.startup) {
+    return new ReviewerStartupError(failure?.message ?? reason, { cause: failure });
+  }
+  return failure ?? new Error(reason);
+}
+
 export class ReviewSnapshotUnavailableError extends Error {
   readonly missingReason?: string;
   readonly detail?: string;
@@ -33,6 +212,7 @@ export class ReviewSnapshotUnavailableError extends Error {
 export function reviewerExitForNativeSnapshot(
   snapshot: NativeSessionReadResult,
   cause?: unknown,
+  options?: { startup?: boolean; fallbackMessage?: string },
 ): ReviewerExitedError | GatewayMethodError | undefined {
   const session = snapshot.session;
   if (
@@ -51,12 +231,12 @@ export function reviewerExitForNativeSnapshot(
   });
   if (authError) return authError;
   const diagnostic = formatTerminalDiagnostics(session.stderrTail);
-  const message =
-    session.error ??
-    (diagnostic
-      ? `Native reviewer stopped without a valid terminal signal (${diagnostic})`
-      : 'Native reviewer stopped without a valid terminal signal');
-  return new ReviewerExitedError(message, { cause });
+  const fallback =
+    options?.fallbackMessage ?? 'Native reviewer stopped without a valid terminal signal';
+  const message = session.error ?? (diagnostic ? `${fallback} (${diagnostic})` : fallback);
+  return options?.startup
+    ? new ReviewerStartupError(message, { cause })
+    : new ReviewerExitedError(message, { cause });
 }
 
 /** An uncertain dispatch becomes an exit only after an ownership-checked stop observation. */
@@ -75,7 +255,8 @@ export async function nativeReviewerFailure(
       new AggregateError([error, observationError], 'Native reviewer launch observation failed'),
     );
   }
-  return reviewerExitForNativeSnapshot(snapshot, error) ?? error;
+  const startup = error.operation === 'launch' || error.operation === 'delivery';
+  return reviewerExitForNativeSnapshot(snapshot, error, { startup }) ?? error;
 }
 
 /** The launch or delivery outcome is unknown, so the reviewer may still be running. */
@@ -215,6 +396,82 @@ function matchesRecoverableReviewInfrastructureError(error: unknown, seen: Set<u
   return false;
 }
 
+const RECOVERABLE_REVIEW_LAUNCH_GATE_CODES = new Set<string>([
+  PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.launchRejected,
+  PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.gitProbeFailed,
+  PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.runnerAuthRequired,
+]);
+
+/**
+ * A structured reviewer startup, auth, or launch-gate failure during the review
+ * step did not invalidate the worker's committed implementation. Hold the run in
+ * `review-failed` (retaining its slot) so the operator can fix the environment or
+ * provider and retry review in one click instead of failing the run and tearing
+ * down the slot.
+ *
+ * Classification is strictly structural (typed errors and protocol codes) — never
+ * regex-matched against arbitrary error text so completed review finding prose
+ * (such as `ResultDecisionHoldError`) can never be hijacked.
+ *
+ * Snapshot capture errors and node-link/transport admission errors remain
+ * strictly governed by {@link isRecoverableReviewInfrastructureError}, and
+ * uncertain native operations remain routed to `reconciling`.
+ */
+export function isRecoverableReviewStartupError(
+  error: unknown,
+  seen: Set<unknown> = new Set(),
+): boolean {
+  if (!error || typeof error !== 'object' || seen.has(error)) return false;
+  if (findUncertainReviewerOperation(error)) return false;
+  return matchesRecoverableReviewStartupError(error, seen);
+}
+
+function matchesRecoverableReviewStartupError(error: unknown, seen: Set<unknown>): boolean {
+  if (!error || typeof error !== 'object' || seen.has(error)) return false;
+  seen.add(error);
+  if (
+    error instanceof ReviewSnapshotUnavailableError ||
+    error instanceof TerminalReviewArtifactError ||
+    error instanceof NodeLinkFailure ||
+    error instanceof NodeExecUnconfirmedError ||
+    error instanceof NodeTransportUnavailableError ||
+    (error instanceof Error && error.name === 'ResultDecisionHoldError')
+  ) {
+    return false;
+  }
+  if (error instanceof ReviewerStartupError || error instanceof ReviewerProviderFailureError) {
+    return true;
+  }
+  if (isNativeRunnerAuthError(error)) return true;
+  if (error instanceof GatewayMethodError && RECOVERABLE_REVIEW_LAUNCH_GATE_CODES.has(error.code)) {
+    return true;
+  }
+  if (
+    error instanceof Error &&
+    'code' in error &&
+    (error as { code?: unknown }).code === ACP_AUTH_REQUIRED_CODE
+  ) {
+    return true;
+  }
+  if (error instanceof AggregateError) {
+    if ('cause' in error && error.cause !== undefined) {
+      return matchesRecoverableReviewStartupError(error.cause, seen);
+    }
+    return error.errors.some((entry) => matchesRecoverableReviewStartupError(entry, seen));
+  }
+  if (error instanceof ReviewerExitedError) return false;
+  if (
+    error instanceof Error &&
+    'cause' in error &&
+    error.cause !== undefined &&
+    !(error.cause instanceof NativeWorkerOperationUncertainError) &&
+    !(error.cause instanceof PromptDeliveryUncertainError)
+  ) {
+    return matchesRecoverableReviewStartupError(error.cause, seen);
+  }
+  return false;
+}
+
 export function isSuccessfulTerminalReviewSignal(
   signal: { status: string } | null | undefined,
 ): boolean {
@@ -232,10 +489,15 @@ export function terminalReviewArtifactErrorForCompletion(
 }
 import path from 'node:path';
 
-import { formatTerminalDiagnostics } from '@farmslot/agent-runtime/native/auth-error';
+import {
+  ACP_AUTH_REQUIRED_CODE,
+  formatTerminalDiagnostics,
+  isNativeRunnerAuthError,
+} from '@farmslot/agent-runtime/native/auth-error';
 import {
   type NativeSessionReadResult,
   NodeLinkFailure,
+  PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES,
   type ReviewAttempt,
   type ReviewStatus,
 } from '@farmslot/protocol';

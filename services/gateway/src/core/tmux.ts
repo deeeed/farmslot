@@ -10,7 +10,7 @@ import { loadPoolConfigs } from '../fleet/state.js';
 import { loadSlotVars } from './config.js';
 import { execOnSlot } from './exec.js';
 import { splitTmuxFields, tmuxFieldFormat } from './tmux-fields.js';
-import { writeTmuxLaunchScript } from './tmux-launch-script.js';
+import { resolveRemoteLaunchCommand, writeTmuxLaunchScript } from './tmux-launch-script.js';
 
 // Remote node RPC under load often exceeds 3s. Discovery is runner-agnostic
 // (Claude/Codex/Grok/Cursor all call resolveTmuxSession). A timeout must miss
@@ -424,16 +424,18 @@ export async function respawnTmuxWindowWithCommand(
   command: string,
   options?: TmuxWindowRespawnOptions,
 ): Promise<void> {
+  const resolvedCommand = await resolveRemoteLaunchCommand(vars, command);
   const launchCommand = await writeTmuxLaunchScript(
     vars,
     target,
     buildTmuxRespawnLaunchCommand(
-      command,
+      resolvedCommand,
       vars.remoteRepo,
       options?.preserveWindowAfterExit,
       Boolean(options?.blindEnvironment),
     ),
     options?.blindEnvironment,
+    { resolved: true },
   );
   await options?.beforeRespawn?.();
   const respawned = await execOnSlot(
@@ -468,16 +470,18 @@ export async function respawnTmuxPaneWithCommand(
   options?: TmuxPaneRespawnOptions,
 ): Promise<void> {
   if (!/^%\d+$/.test(paneId)) throw new Error(`Invalid exact tmux pane id: ${paneId}`);
+  const resolvedCommand = await resolveRemoteLaunchCommand(vars, command);
   const launchCommand = await writeTmuxLaunchScript(
     vars,
     paneId,
     buildTmuxRespawnLaunchCommand(
-      command,
+      resolvedCommand,
       vars.remoteRepo,
       options?.preservePaneAfterExit,
       Boolean(options?.blindEnvironment),
     ),
     options?.blindEnvironment,
+    { resolved: true },
   );
   await options?.beforeRespawn?.();
   const respawned = await execOnSlot(

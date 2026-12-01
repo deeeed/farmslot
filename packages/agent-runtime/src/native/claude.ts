@@ -176,6 +176,7 @@ export const claudeNativeAdapter: NativeAdapter = {
     const pendingRequests = new Map<string, JsonRecord>();
     const activeTools = new Set<string>();
     const publish = (event: NativeEventInput) => emit({ commandId, turnId, ...event });
+    let turnAssistantError: unknown;
     const finishTurn = (data: JsonRecord = {}, structuredResult?: NativeStructuredResult) => {
       if (!turnStarted && !commandId) return;
       publish({
@@ -194,6 +195,7 @@ export const claudeNativeAdapter: NativeAdapter = {
       turnId = undefined;
       interruptedCommandId = undefined;
       turnStarted = false;
+      turnAssistantError = undefined;
       commandId = undefined;
       activeTools.clear();
     };
@@ -434,6 +436,9 @@ export const claudeNativeAdapter: NativeAdapter = {
 
       if (message.type === 'assistant') {
         startTurn();
+        if (message.error !== undefined && message.error !== null) {
+          turnAssistantError = message.error;
+        }
         const assistant = record(message.message);
         for (const tool of toolUseBlocks(assistant.content)) {
           const toolId = typeof tool.id === 'string' ? tool.id : undefined;
@@ -455,17 +460,55 @@ export const claudeNativeAdapter: NativeAdapter = {
       }
 
       if (message.type === 'result') {
+        let errorMetadata: JsonRecord | undefined;
         if (message.is_error === true) {
           const errors = Array.isArray(message.errors)
             ? message.errors.filter((error): error is string => typeof error === 'string')
             : [];
+          const structuredErrors = Array.isArray(message.errors)
+            ? message.errors.filter((entry) => entry && typeof entry === 'object')
+            : [];
+          const rawError = message.error ?? turnAssistantError;
+          const statusCode =
+            typeof message.http_status_code === 'number'
+              ? message.http_status_code
+              : typeof message.httpStatusCode === 'number'
+                ? message.httpStatusCode
+                : typeof message.status_code === 'number'
+                  ? message.status_code
+                  : typeof message.statusCode === 'number'
+                    ? message.statusCode
+                    : typeof message.status === 'number'
+                      ? message.status
+                      : undefined;
+          const code =
+            typeof message.error_code === 'string'
+              ? message.error_code
+              : typeof message.errorCode === 'string'
+                ? message.errorCode
+                : typeof message.code === 'string' || typeof message.code === 'number'
+                  ? message.code
+                  : typeof message.error_type === 'string'
+                    ? message.error_type
+                    : typeof message.errorType === 'string'
+                      ? message.errorType
+                      : typeof rawError === 'string'
+                        ? rawError
+                        : undefined;
+          errorMetadata = {
+            subtype: message.subtype,
+            ...(statusCode !== undefined ? { httpStatusCode: statusCode } : {}),
+            ...(code !== undefined ? { code } : {}),
+            ...(rawError !== undefined ? { error: rawError } : {}),
+            ...(structuredErrors.length ? { errors: structuredErrors } : {}),
+          };
           publish({
             type: 'error',
             text:
               (typeof message.result === 'string' && message.result) ||
               errors.join('\n') ||
               'Native runner reported a failed turn',
-            data: { subtype: message.subtype },
+            data: errorMetadata,
           });
         }
         const result =
@@ -476,6 +519,7 @@ export const claudeNativeAdapter: NativeAdapter = {
           {
             subtype: message.subtype,
             isError: message.is_error,
+            ...(errorMetadata ?? {}),
             ...(options.resultSchema && !result
               ? { structuredResultError: 'Native result did not satisfy its bound schema' }
               : {}),

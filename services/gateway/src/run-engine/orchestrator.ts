@@ -61,6 +61,7 @@ import type { PrepareCommandError } from '../methods/slot/shared.js';
 import {
   findUncertainReviewerOperation,
   isRecoverableReviewInfrastructureError,
+  isRecoverableReviewStartupError,
   isReviewerCapacityError,
 } from '../review/terminal-result.js';
 import {
@@ -1072,7 +1073,10 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
       const reviewRecoveryHold =
         stepName === S.REVIEW &&
         !uncertainOperation &&
-        (isReviewerCapacityError(err) || isRecoverableReviewInfrastructureError(err));
+        !(err instanceof ResultDecisionHoldError) &&
+        (isReviewerCapacityError(err) ||
+          isRecoverableReviewInfrastructureError(err) ||
+          isRecoverableReviewStartupError(err));
       if (isTerminalReviewArtifactError(err) || reviewRecoveryHold) {
         console.warn(
           `[run-engine] run ${runId.slice(0, 8)} step ${stepName} requires operator review: ${msg}`,

@@ -40,7 +40,7 @@ import {
 } from '../runners/native/stop-unconfirmed.js';
 import { cancelNativeWorkerContext, dispatchNativeWorker } from '../runners/native/worker.js';
 import {
-  readNativeWorkerCommandError,
+  readNativeWorkerCommandFailureSummary,
   readNativeWorkerSnapshot,
 } from '../runners/native/worker-control.js';
 import {
@@ -149,12 +149,13 @@ import {
 } from './snapshots.js';
 import { expandReviewTemplate } from './templates.js';
 import {
+  classifyNativeReviewerCommandFailure,
   isRecoverableReviewInfrastructureError,
+  isRecoverableReviewStartupError,
   isReviewerCapacityError,
   isTerminalReviewArtifactError,
   isUncertainReviewerOperation,
   nativeReviewerFailure,
-  reviewerExitForNativeSnapshot,
   ReviewSnapshotUnavailableError,
   TerminalReviewArtifactError,
   terminalReviewArtifactErrorForCompletion,
@@ -1040,13 +1041,42 @@ async function runNativeReviewAttempt(
         completion !== 'deferred' &&
         (['closed', 'failed'].includes(snapshot.session.state) || command?.outcome === 'failed')
       ) {
-        const failure =
-          command?.outcome === 'failed'
-            ? await readNativeWorkerCommandError(runId, 'review', contextId)
-            : undefined;
-        const reason =
-          snapshot.session.error ?? 'Native reviewer stopped without a valid terminal signal';
-        throw reviewerExitForNativeSnapshot(snapshot, failure) ?? failure ?? new Error(reason);
+        let failure: Error | undefined;
+        let turnStartIndeterminate = false;
+        if (command?.outcome === 'failed') {
+          try {
+            const summary = await readNativeWorkerCommandFailureSummary(runId, 'review', contextId);
+            failure = summary.failure;
+            turnStarted = turnStarted || summary.turnStarted;
+          } catch {
+            // Never let a diagnostic history-page read error replace the reviewer failure.
+            turnStartIndeterminate = !turnStarted;
+          }
+        } else if (!turnStarted && snapshot.hasMore) {
+          try {
+            const summary = await readNativeWorkerCommandFailureSummary(
+              runId,
+              'review',
+              contextId,
+              undefined,
+              {
+                startCursor: snapshot.cursor,
+                maxPages: 2,
+                stopOnTurnStart: true,
+              },
+            );
+            turnStarted = turnStarted || summary.turnStarted;
+            if (!turnStarted && summary.truncated) {
+              turnStartIndeterminate = true;
+            }
+          } catch {
+            // Never let a diagnostic history-page read error replace the reviewer failure.
+            turnStartIndeterminate = !turnStarted;
+          }
+        }
+        throw classifyNativeReviewerCommandFailure(failure, snapshot, {
+          startup: !turnStarted && !turnStartIndeterminate,
+        });
       }
       // Drain this lease's history before judging silence; later pages can hold
       // activity that happened while the gateway was offline.
@@ -1309,7 +1339,9 @@ async function runNativeReviewAttempt(
       !claimedRetained &&
       !recovering &&
       !context?.nativeSession &&
-      (isRecoverableReviewInfrastructureError(failure) || isReviewerCapacityError(failure));
+      (isRecoverableReviewInfrastructureError(failure) ||
+        isReviewerCapacityError(failure) ||
+        isRecoverableReviewStartupError(failure));
     if (!preserveUntouchedRetained) {
       invalidateWarmReviewerSessions(runId, runner, lineage);
     }

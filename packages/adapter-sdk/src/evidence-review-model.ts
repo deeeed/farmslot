@@ -353,8 +353,9 @@ export interface EvidenceReviewModel {
   /** Whether a criterion row has anything behind its "More" toggle; both clients ask this
    * instead of each listing the parts. */
   claimHasDetails(id: string, offers?: EvidenceReviewClaimOffers): boolean;
-  /** The file a criterion's Review evidence opens: its selected proof, else its first evidence
-   * file. None while the evidence is pending: a working run has retained nothing to open. */
+  /** The file a criterion's Review evidence opens: its selected proof, else its measured
+   * clip video, else its first evidence file. None while the evidence is pending: a working
+   * run has retained nothing to open. */
   claimFocusPath(id: string): string | undefined;
   readonly context: EvidenceReviewContext;
   readonly summary: AcceptanceStatusSummary;
@@ -1441,8 +1442,13 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
     },
     claimFocusPath(id) {
       if (input.evidencePending) return undefined;
+      const display = claimDisplay(id);
+      const clipPath =
+        display.clip && !errors.length
+          ? `${input.artifactPrefix ?? ''}${display.clip.videoPath}`
+          : undefined;
       return (
-        claimDisplay(id).selected[0]?.artifactPath ?? byClaim.get(id)?.evidence[0]?.artifactPath
+        display.selected[0]?.artifactPath ?? clipPath ?? byClaim.get(id)?.evidence[0]?.artifactPath
       );
     },
     judgmentRows(principal) {

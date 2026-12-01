@@ -58,6 +58,7 @@ let relaunchPaneId: string | undefined;
 let paneIdMisses = 0;
 mock.module('../core/tmux-launch-script.js', {
   namedExports: {
+    resolveRemoteLaunchCommand: async (_vars: unknown, command: string) => command,
     writeTmuxLaunchScript: async (_vars: unknown, _target: string, command: string) => {
       stagedLaunch = command;
       return "bash '/tmp/synthetic-review-launch.sh'";

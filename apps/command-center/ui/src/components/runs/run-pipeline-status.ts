@@ -149,6 +149,7 @@ export function pipelineStepTone(
   // A spent fix budget stops automated rework. The review can have found issues
   // or stopped for the operator even if the engine records the step as failed.
   if (step.name === 'review' && step.status === 'failed') {
+    if (opts?.run?.status === 'review-failed') return 'warn';
     if (verdictLower === 'issues' || verdictLower === 'blocked')
       return publicationReviewVerdictTone(verdictLower);
     // Slim list rows can omit the rejection body, but keep the decision's stopped step.

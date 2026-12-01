@@ -279,16 +279,46 @@ export function spawnScriptStreaming(
   const { bin: invokeBin, args: spawnArgs } = resolveLeafInvoke(bin, directArgs);
   recordCommandStage(spawnOptions.stage ?? path.basename(isNodeScript ? args[0] : script));
   const signal = spawnOptions.signal ?? recipeExecutionSignal();
+  const forwardToStdout = spawnOptions.forward === 'original';
+  let stdoutClosedByEpipe = false;
+  let stdoutWriteError: NodeJS.ErrnoException | undefined;
+  let stdoutAbort: AbortController | undefined;
+  let detachStdoutListeners = () => {};
+  if (forwardToStdout) {
+    stdoutAbort = new AbortController();
+    const markStdoutEpipe = () => {
+      if (stdoutClosedByEpipe) return;
+      stdoutClosedByEpipe = true;
+      stdoutAbort?.abort('EPIPE');
+    };
+    const onStdoutError = (err: NodeJS.ErrnoException) => {
+      if (err?.code === 'EPIPE' || (stdoutClosedByEpipe && err?.code === 'ERR_STREAM_DESTROYED')) {
+        markStdoutEpipe();
+        return;
+      }
+      stdoutWriteError ??= err;
+      stdoutAbort?.abort(err);
+    };
+    if (process.stdout.destroyed || process.stdout.writableEnded) {
+      markStdoutEpipe();
+    } else {
+      process.stdout.on('error', onStdoutError);
+      detachStdoutListeners = () => {
+        process.stdout.off('error', onStdoutError);
+      };
+    }
+  }
   let forwardedParentSignal: NodeJS.Signals | undefined;
   const captured = new OperationOutputTail();
   let spawnError: NodeJS.ErrnoException | undefined;
   const decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
   return withRecipeSignals(
-    (scoped) =>
-      runOwnedRecipeProcess(invokeBin, spawnArgs, {
+    (scoped) => {
+      const processSignal = stdoutAbort ? AbortSignal.any([scoped, stdoutAbort.signal]) : scoped;
+      return runOwnedRecipeProcess(invokeBin, spawnArgs, {
         cwd,
         env: spawnOptions.env ? { ...process.env, ...spawnOptions.env } : process.env,
-        signal: scoped,
+        signal: processSignal,
         timeoutMs: spawnOptions.timeoutMs,
         stdin: spawnOptions.stdin,
         capture: false,
@@ -302,14 +332,16 @@ export function spawnScriptStreaming(
           // only a leaf whose output is captured and never printed needs this.
           if (spawnOptions.forward === 'none') recordCommandOutput(chunk);
           if (spawnOptions.forward !== 'none') {
-            (stream === 'stdout' && spawnOptions.forward === 'original'
-              ? process.stdout
-              : process.stderr
-            ).write(chunk);
+            if (stream === 'stdout' && forwardToStdout) {
+              if (!stdoutClosedByEpipe && !stdoutWriteError) process.stdout.write(chunk);
+            } else {
+              process.stderr.write(chunk);
+            }
           }
         },
       })
         .then((result) => {
+          if (stdoutWriteError) throw stdoutWriteError;
           if (spawnOptions.capture !== false) {
             captured.append(decoders.stdout.end());
             captured.append(decoders.stderr.end());
@@ -328,19 +360,25 @@ export function spawnScriptStreaming(
           };
         })
         .catch((error: NodeJS.ErrnoException) => {
+          if (stdoutWriteError) throw stdoutWriteError;
           if (signal?.aborted) throw error;
           if (scoped.aborted) {
             forwardedParentSignal = scoped.reason as NodeJS.Signals;
             return { status: 1, output: captured.toString() };
+          }
+          if (stdoutClosedByEpipe) {
+            return { status: 0, output: captured.toString() };
           }
           if (error !== spawnError) throw error;
           const leaf = isNodeScript ? path.basename(args[0]) : path.basename(script);
           const message = leafStartFailureMessage(leaf, error.code ?? 'ESPAWN');
           if (spawnOptions.forward !== 'none') process.stderr.write(`${message}\n`);
           return { status: 1, output: message, error };
-        }),
+        });
+    },
     signal ?? (process.platform === 'win32' ? new AbortController().signal : undefined),
   ).finally(() => {
+    detachStdoutListeners();
     if (forwardedParentSignal) process.kill(process.pid, forwardedParentSignal);
   });
 }

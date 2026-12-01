@@ -32,6 +32,7 @@ const commands: string[] = [];
 const launchScripts: string[] = [];
 mock.module('../core/tmux-launch-script.js', {
   namedExports: {
+    resolveRemoteLaunchCommand: async (_vars: SlotVars, command: string) => command,
     writeTmuxLaunchScript: async (_vars: SlotVars, _target: string, command: string) => {
       launchScripts.push(command);
       return "bash '/tmp/synthetic-launch.sh'";

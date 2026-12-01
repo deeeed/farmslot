@@ -1,0 +1,1 @@
+- Show amber `Review failed` / `impl: fixed` badges, attribute review-step failures to the current failed reviewer attempt instead of the implementation runner, and surface direct `Retry review` actions on `review-failed` runs when the `review` step failed.

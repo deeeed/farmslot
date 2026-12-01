@@ -154,6 +154,164 @@ export async function readNativeWorkerSnapshot(
   return snapshot;
 }
 
+const TURN_ACTIVITY_EVENT_TYPES = new Set([
+  'turn.started',
+  'text.delta',
+  'tool.started',
+  'tool.completed',
+]);
+
+function extractStructuredEventErrorMessage(value: unknown, fallbackText?: string): string {
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    if (typeof record.message === 'string' && record.message.trim()) return record.message.trim();
+    if (typeof record.error === 'string' && record.error.trim()) return record.error.trim();
+  }
+  return fallbackText?.trim() ?? '';
+}
+
+function mergeCommandFailureCause(prior: unknown, next: unknown): unknown {
+  if (prior === undefined || prior === null) return next;
+  if (next === undefined || next === null) return prior;
+  if (
+    typeof prior === 'object' &&
+    typeof next === 'object' &&
+    !Array.isArray(prior) &&
+    !Array.isArray(next)
+  ) {
+    const priorRecord = prior as Record<string, unknown>;
+    const nextRecord = next as Record<string, unknown>;
+    const priorError = priorRecord.error;
+    const nextError = nextRecord.error;
+    const mergedError =
+      priorError &&
+      typeof priorError === 'object' &&
+      !Array.isArray(priorError) &&
+      nextError &&
+      typeof nextError === 'object' &&
+      !Array.isArray(nextError)
+        ? { ...(priorError as Record<string, unknown>), ...(nextError as Record<string, unknown>) }
+        : (nextError ?? priorError);
+    return {
+      ...priorRecord,
+      ...nextRecord,
+      ...(mergedError !== undefined ? { error: mergedError } : {}),
+    };
+  }
+  return next;
+}
+
+export interface NativeWorkerCommandFailureSummary {
+  failure: Error | undefined;
+  turnStarted: boolean;
+  truncated?: boolean;
+}
+
+export interface ReadNativeWorkerCommandFailureOptions {
+  /** Resume scanning after this cursor instead of from the beginning of the lease. */
+  startCursor?: number;
+  /** Cap the number of history pages scanned (used for bounded turn-start probes). */
+  maxPages?: number;
+  /** Stop scanning once turn activity is observed (for turn-start-only probes). */
+  stopOnTurnStart?: boolean;
+}
+
+/**
+ * Single-pass scan over the exact command's history pages to collect both its
+ * normalized failure error (merging structured `error` and `turn.completed`
+ * metadata without bleeding transient `willRetry: true` errors into a later
+ * terminal failure) and whether a turn started.
+ */
+export async function readNativeWorkerCommandFailureSummary(
+  runId: string,
+  role: AgentRole,
+  contextId: string,
+  read = readNativeWorkerSnapshot,
+  options?: ReadNativeWorkerCommandFailureOptions,
+): Promise<NativeWorkerCommandFailureSummary> {
+  const { binding } = workerBinding(runId, role, contextId);
+  const commandId = binding.commandId;
+  let after: number | undefined = options?.startCursor;
+  let failure: Error | undefined;
+  let retryableFallbackFailure: Error | undefined;
+  let turnStarted = false;
+  let pagesRead = 0;
+  while (true) {
+    const snapshot = await read(runId, role, contextId, { after, limit: 500 });
+    pagesRead += 1;
+    if (workerBinding(runId, role, contextId).binding.commandId !== commandId)
+      throw new Error('Native worker command changed during failure observation');
+    for (const event of snapshot.events) {
+      if (
+        event.sessionId !== binding.sessionId ||
+        event.generation !== binding.generation ||
+        event.commandId !== commandId
+      )
+        continue;
+      if (TURN_ACTIVITY_EVENT_TYPES.has(event.type)) {
+        turnStarted = true;
+      }
+      if (event.type === 'error') {
+        const message = extractStructuredEventErrorMessage(
+          event.data?.error ?? event.data,
+          event.text,
+        );
+        if (event.text || event.data?.error !== undefined) {
+          if (event.data?.willRetry === true) {
+            // Transient error that the runner will retry: keep only as a fallback
+            // if the command later dies without any distinct terminal error event.
+            retryableFallbackFailure = new Error(
+              event.text || message || 'Native worker command failed',
+              { cause: event.data },
+            );
+          } else {
+            failure = new Error(event.text || message || 'Native worker command failed', {
+              cause: mergeCommandFailureCause(failure?.cause, event.data),
+            });
+          }
+        }
+      } else if (event.type === 'turn.completed' && event.status === 'failed') {
+        const turnError = event.data?.error;
+        if (turnError !== undefined && turnError !== null) {
+          const message = extractStructuredEventErrorMessage(turnError, event.text);
+          if (typeof turnError === 'object') {
+            failure = new Error(message || failure?.message || 'Native worker turn failed', {
+              cause: mergeCommandFailureCause(failure?.cause, event.data),
+            });
+          } else if (!failure && message) {
+            failure = new Error(message, { cause: event.data });
+          }
+        }
+      }
+    }
+    if (options?.stopOnTurnStart && turnStarted) {
+      return {
+        failure: failure ?? retryableFallbackFailure,
+        turnStarted,
+        truncated: false,
+      };
+    }
+    if (!snapshot.hasMore) {
+      return {
+        failure: failure ?? retryableFallbackFailure,
+        turnStarted,
+        truncated: false,
+      };
+    }
+    if (options?.maxPages !== undefined && pagesRead >= options.maxPages) {
+      return {
+        failure: failure ?? retryableFallbackFailure,
+        turnStarted,
+        truncated: true,
+      };
+    }
+    if (snapshot.cursor <= (after ?? 0))
+      throw new Error('Native worker failure history cursor did not advance');
+    after = snapshot.cursor;
+  }
+}
+
 /** Read the normalized error for the exact failed command, including earlier event pages. */
 export async function readNativeWorkerCommandError(
   runId: string,
@@ -161,29 +319,7 @@ export async function readNativeWorkerCommandError(
   contextId: string,
   read = readNativeWorkerSnapshot,
 ): Promise<Error | undefined> {
-  const { binding } = workerBinding(runId, role, contextId);
-  const commandId = binding.commandId;
-  let after: number | undefined;
-  let failure: Error | undefined;
-  while (true) {
-    const snapshot = await read(runId, role, contextId, { after, limit: 500 });
-    if (workerBinding(runId, role, contextId).binding.commandId !== commandId)
-      throw new Error('Native worker command changed during failure observation');
-    for (const event of snapshot.events) {
-      if (
-        event.sessionId === binding.sessionId &&
-        event.generation === binding.generation &&
-        event.commandId === commandId &&
-        event.type === 'error' &&
-        event.text
-      )
-        failure = new Error(event.text, { cause: event.data });
-    }
-    if (!snapshot.hasMore) return failure;
-    if (snapshot.cursor <= (after ?? 0))
-      throw new Error('Native worker failure history cursor did not advance');
-    after = snapshot.cursor;
-  }
+  return (await readNativeWorkerCommandFailureSummary(runId, role, contextId, read)).failure;
 }
 
 /** Later native workers of the same role that accepted their task. */

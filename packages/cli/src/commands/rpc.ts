@@ -9,6 +9,7 @@ import {
 } from '@farmslot/protocol';
 
 import { resolveContext } from '../context.js';
+import { onStdoutClosed } from '../output.js';
 
 import { followNativeSession } from './native-session-follow.js';
 
@@ -77,12 +78,14 @@ export function registerRpcCommand(program: Command): void {
         const stop = () => controller.abort();
         process.once('SIGINT', stop);
         process.once('SIGTERM', stop);
+        const offStdoutClosed = onStdoutClosed(stop);
         try {
           await followNativeSession(client, params, controller.signal, async (frame, signal) => {
             if (!process.stdout.write(JSON.stringify(frame) + '\n'))
               await once(process.stdout, 'drain', { signal });
           });
         } finally {
+          offStdoutClosed();
           process.removeListener('SIGINT', stop);
           process.removeListener('SIGTERM', stop);
         }

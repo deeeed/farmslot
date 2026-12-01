@@ -1686,18 +1686,21 @@ export class MediaLightbox extends MediaLightboxState {
       {
         evidenceModel: model,
         evidenceHref: (path) => item.resolveArtifactUrl?.(path) ?? '',
-        openEvidence: ({ criterion, evidence, index }) => {
+        openEvidence: ({ criterion, evidence, index, initialTraceIndex, initialTracePhase }) => {
           if (!item.resolveArtifactUrl) return;
           model.selectClaim(criterion.id, evidence[index]);
           this._replaceGallery(
             [
               item,
-              ...evidence.map((path) => ({
+              ...evidence.map((path, itemIndex) => ({
                 path,
                 purpose: 'evidence',
                 url: item.resolveArtifactUrl!(path),
                 evidenceModel: model,
                 resolveArtifactUrl: item.resolveArtifactUrl,
+                ...(itemIndex === index && initialTraceIndex !== undefined
+                  ? { initialTraceIndex, initialTracePhase }
+                  : {}),
               })),
             ],
             index + 1,

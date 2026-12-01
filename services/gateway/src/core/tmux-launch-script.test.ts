@@ -19,7 +19,7 @@ import {
   respawnTmuxWindowWithCommand,
   shellQuote,
 } from './tmux.js';
-import { writeTmuxLaunchScript } from './tmux-launch-script.js';
+import { resolveRemoteLaunchCommand, writeTmuxLaunchScript } from './tmux-launch-script.js';
 import { syntheticPiLaunch } from './tmux-launch-script.test-support.js';
 
 const commands: string[] = [];
@@ -274,4 +274,52 @@ test('window and pane ownership fences run after remote publication and before r
     );
     assert.deepEqual(calls.slice(3, 5), ['fence', 'respawn']);
   }
+});
+
+test('respawn launch resolves ${HOME} farm helpers before wrapping in bash -lc while keeping single-quoted literals', async (t) => {
+  const { remapRemoteFarmRefs } = await import('../node-support/remote-command.js');
+  const vars = makeVars({
+    host: 'remote.invalid',
+    machine: 'synthetic-remote',
+    remoteRepo: '/slots/repo',
+  });
+  const innerBody =
+    'node "${HOME}/farmslot-node/scripts/install-runner-observability.mjs" && ' +
+    "runner --prompt 'Keep ${HOME}/farmslot-node/scripts/literal.mjs literal'";
+  let seenCommand = '';
+  t.mock.module('../node-support/remote-command.js', {
+    namedExports: {
+      resolveRemoteFarmCommand: async (_receivedVars: unknown, command: string) => {
+        seenCommand = command;
+        return remapRemoteFarmRefs(command, '/selected/support', ['scripts'], '~/farmslot-node');
+      },
+    },
+  });
+  const resolvedBody = await resolveRemoteLaunchCommand(vars, innerBody);
+  assert.equal(seenCommand, innerBody);
+  assert.equal(
+    resolvedBody,
+    'node "/selected/support/scripts/install-runner-observability.mjs" && ' +
+      "runner --prompt 'Keep ${HOME}/farmslot-node/scripts/literal.mjs literal'",
+  );
+
+  let staged: unknown;
+  const io = {
+    ...vars,
+    nodeRequest: async (method: string, params: unknown) => {
+      if (method === 'fs.writeChunk') staged = params;
+      return { ok: true };
+    },
+  };
+  const wrapped = buildTmuxRespawnLaunchCommand(resolvedBody, vars.remoteRepo);
+  await writeTmuxLaunchScript(io, 'fixture:dev', wrapped, undefined, { resolved: true });
+  assert.ok(
+    staged &&
+      typeof staged === 'object' &&
+      'content' in staged &&
+      typeof staged.content === 'string',
+  );
+  const scriptContent = Buffer.from(staged.content, 'base64').toString();
+  assert.ok(scriptContent.includes('/selected/support/scripts/install-runner-observability.mjs'));
+  assert.ok(scriptContent.includes('${HOME}/farmslot-node/scripts/literal.mjs'));
 });

@@ -2076,3 +2076,44 @@ test('a pending run lists its steps so far with their own files, before any pack
   // Without a pending trace, standalone recordings never borrow trace artifacts as files.
   assert.deepEqual(runEvidenceView(createEvidenceReviewModel({ evidencePending: true })).steps, []);
 });
+
+test('claimFocusPath prefers selected proof, then a playable measured clip, then first evidence', () => {
+  const source = qaPackage(2);
+  const model = createEvidenceReviewModel({
+    package: source,
+    artifactPrefix: 'artifacts/selected/',
+  });
+  assert.deepEqual(model.errors, []);
+  const claim = model.claims.find((row) => row.id === 'check-1');
+  assert.ok(claim);
+  assert.equal(model.claimDisplay('check-1').selected.length, 0);
+  assert.ok(model.claimDisplay('check-1').clip);
+  // Even when a raw supporting still precedes the video in claim.evidence, focus opens the measured clip.
+  assert.equal(model.claimFocusPath('check-1'), 'artifacts/selected/video.mp4');
+
+  // An explicit publication selection still wins over the clip.
+  const selected = createEvidenceReviewModel({
+    package: source,
+    artifactPrefix: 'artifacts/selected/',
+    gateDecision: recordedGate(['artifacts/selected/stills/1.png']),
+  });
+  assert.equal(selected.claimFocusPath('check-1'), 'artifacts/selected/stills/1.png');
+
+  // Pending evidence never returns a focus path.
+  const pending = createEvidenceReviewModel({
+    package: source,
+    artifactPrefix: 'artifacts/selected/',
+    evidencePending: true,
+  });
+  assert.equal(pending.claimFocusPath('check-1'), undefined);
+
+  // When package errors disable seeking, focus does not claim a playable clip.
+  const errored = createEvidenceReviewModel({
+    package: source,
+    artifactPrefix: 'artifacts/selected/',
+    readErrors: ['Digest mismatch.'],
+  });
+  assert.ok(errored.errors.length > 0);
+  assert.equal(errored.claimDisplay('check-1').clip, null);
+  assert.equal(errored.claimFocusPath('check-1'), 'artifacts/selected/stills/1.png');
+});

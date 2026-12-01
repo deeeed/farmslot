@@ -6,7 +6,12 @@ import { isHeldForResultDecision, isTerminalRunStatus } from '@farmslot/protocol
 import { colors } from '../../styles/theme-tokens.js';
 
 import { isInteractiveCompletionAwaitingOperator } from './run-detail-model.js';
-import { formatDuration } from './run-utils.js';
+import {
+  formatDuration,
+  formatEngineIdentifier,
+  isReviewStepOnlyFailure,
+  resolveReviewStepEngine,
+} from './run-utils.js';
 
 export interface PipelineControlHandlers {
   pause: () => void | Promise<void>;
@@ -17,9 +22,18 @@ export interface PipelineControlHandlers {
 export function renderReviewRecoveryStatus(run: Run) {
   const recovery = run.engineState?.publishGate?.reviewRecovery;
   if (!recovery || recovery.status === 'recovered') return nothing;
+  const isReviewFailed = run.status === 'review-failed';
+  const reviewer = isReviewFailed ? formatEngineIdentifier(resolveReviewStepEngine(run)) : '';
+  const summaryText = isReviewFailed
+    ? `Review step failed${reviewer ? ` (${reviewer})` : ''} — slot held for retry${recovery.lastError ? `: ${recovery.lastError}` : ''}`
+    : `Review recovery: ${recovery.status}${recovery.lastError ? ` — ${recovery.lastError}` : ''}`;
   return html`
-    <div class="review-recovery ${recovery.status}" role="status">
-      Review recovery: ${recovery.status}${recovery.lastError ? ` — ${recovery.lastError}` : ''}
+    <div
+      class="review-recovery ${isReviewFailed ? 'review-failed' : recovery.status}"
+      role="status"
+      data-testid="review-recovery-status"
+    >
+      ${summaryText}
     </div>
   `;
 }
@@ -62,34 +76,93 @@ export function renderPipelineControls(
   `;
 }
 
-export function renderRunPipelineSummary(run: Run) {
+export interface RunPipelineSummaryModel {
+  tone: 'ok' | 'warn' | 'fail' | 'muted';
+  icon: string;
+  label: string;
+  duration: string;
+  cost: string;
+  engineLabel: string;
+  nudgeCount: number;
+}
+
+/**
+ * Pure presentation model for the summary strip under the pipeline graph.
+ *
+ * - Non-terminal continuing runs show no terminal summary banner (never red `X FAILURE`).
+ * - `review-failed` (held on its slot) and review-step-only failures show an amber
+ *   `Review step failed` warning attributed to the reviewer rather than blaming
+ *   the implementation runner (`run.metrics.runner/model`).
+ */
+export function runPipelineSummaryModel(run: Run): RunPipelineSummaryModel | null {
   const isTerminal = isTerminalRunStatus(run.status);
-  if (!isTerminal) return nothing;
+  const reviewOnlyFailure = isReviewStepOnlyFailure(run);
+  if (!isTerminal && run.status !== 'review-failed') return null;
 
   const m = run.metrics;
-  const duration = m.durationMs ? formatDuration(m.durationMs) : '';
   const cost = m.costEstimate ? `$${m.costEstimate.toFixed(2)}` : '';
+
+  if (reviewOnlyFailure) {
+    const reviewStep = run.steps.find((step) => step.name === 'review');
+    const durationMs =
+      run.status === 'review-failed' ? (reviewStep?.durationMs ?? m.durationMs) : m.durationMs;
+    const reviewer = formatEngineIdentifier(resolveReviewStepEngine(run));
+    return {
+      tone: 'warn',
+      icon: '!',
+      label: 'Review step failed',
+      duration: durationMs ? formatDuration(durationMs) : '',
+      cost,
+      engineLabel: reviewer ? `reviewer: ${reviewer}` : '',
+      nudgeCount: m.nudgeCount,
+    };
+  }
+
+  const duration = m.durationMs ? formatDuration(m.durationMs) : '';
   const model = m.model ?? '';
   const runner = m.runner ?? '';
   const outcome = m.outcome ?? run.status;
+  const tone: RunPipelineSummaryModel['tone'] =
+    outcome === 'success' ? 'ok' : outcome === 'failure' ? 'fail' : 'muted';
+  return {
+    tone,
+    icon: outcome === 'success' ? 'v' : outcome === 'failure' ? 'x' : '-',
+    label: outcome,
+    duration,
+    cost,
+    engineLabel: model ? `${runner}/${model}` : '',
+    nudgeCount: m.nudgeCount,
+  };
+}
+
+export function renderRunPipelineSummary(run: Run) {
+  const summary = runPipelineSummaryModel(run);
+  if (!summary) return nothing;
+
   const outcomeColor =
-    outcome === 'success'
+    summary.tone === 'ok'
       ? colors.statusOk
-      : outcome === 'failure'
-        ? colors.statusFail
-        : colors.textMuted;
+      : summary.tone === 'warn'
+        ? colors.statusWarn
+        : summary.tone === 'fail'
+          ? colors.statusFail
+          : colors.textMuted;
 
   return html`
-    <div class="run-summary">
+    <div class="run-summary" data-testid="run-pipeline-summary" data-tone=${summary.tone}>
       <span class="summary-outcome" style="color: ${outcomeColor}">
-        ${outcome === 'success' ? 'v' : outcome === 'failure' ? 'x' : '-'} ${outcome}
+        ${summary.icon} ${summary.label}
       </span>
-      ${duration ? html`<span class="summary-item">${duration}</span>` : nothing}
-      ${cost ? html`<span class="summary-item summary-cost">${cost}</span>` : nothing}
-      ${model ? html`<span class="summary-item">${runner}/${model}</span>` : nothing}
-      ${run.metrics.nudgeCount > 0
+      ${summary.duration ? html`<span class="summary-item">${summary.duration}</span>` : nothing}
+      ${summary.cost
+        ? html`<span class="summary-item summary-cost">${summary.cost}</span>`
+        : nothing}
+      ${summary.engineLabel
+        ? html`<span class="summary-item">${summary.engineLabel}</span>`
+        : nothing}
+      ${summary.nudgeCount > 0
         ? html`<span class="summary-item summary-warn"
-            >${run.metrics.nudgeCount} nudge${run.metrics.nudgeCount > 1 ? 's' : ''}</span
+            >${summary.nudgeCount} nudge${summary.nudgeCount > 1 ? 's' : ''}</span
           >`
         : nothing}
     </div>

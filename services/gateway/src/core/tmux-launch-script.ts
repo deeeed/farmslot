@@ -13,6 +13,22 @@ import { shellExpressionForRemotePath } from './remote-paths.js';
 import { slotMkdir, slotWriteFileAtomic } from './slot-io.js';
 
 /**
+ * Resolve remote farm script references on an unwrapped launch command before it
+ * is wrapped in `bash -lc '...'` or written to a launch script file.
+ */
+export async function resolveRemoteLaunchCommand(vars: SlotVars, command: string): Promise<string> {
+  if (
+    !currentSlotCommandExecutor() &&
+    (!isLocal(vars.host, vars.machine) || usesNodeLink(vars.machine)) &&
+    commandIncludesFarmPath(command, vars)
+  ) {
+    const { resolveRemoteFarmCommand } = await import('../node-support/remote-command.js');
+    return resolveRemoteFarmCommand(vars, command);
+  }
+  return command;
+}
+
+/**
  * Keep launch bytes out of tmux's size-limited client command transport.
  * A blind trial's body (blindLaunchScript) passes the names its worker may receive.
  */
@@ -21,17 +37,13 @@ export async function writeTmuxLaunchScript(
   target: string,
   command: string,
   blindEnvironment?: readonly string[],
+  options?: { resolved?: boolean },
 ): Promise<string> {
   // execOnSlot can no longer see farm references hidden inside the file.
   // Preserve its remote support selection before publishing the launch bytes;
   // owned executors already supply their complete execution contract.
-  if (
-    !currentSlotCommandExecutor() &&
-    (!isLocal(vars.host, vars.machine) || usesNodeLink(vars.machine)) &&
-    commandIncludesFarmPath(command, vars)
-  ) {
-    const { resolveRemoteFarmCommand } = await import('../node-support/remote-command.js');
-    command = await resolveRemoteFarmCommand(vars, command);
+  if (!options?.resolved) {
+    command = await resolveRemoteLaunchCommand(vars, command);
   }
   // Transport files belong to the slot's default runtime, independent of task
   // evidence or project runtime overrides. Hash exact window/pane targets so

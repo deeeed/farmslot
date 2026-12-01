@@ -393,6 +393,15 @@ export const runDetailStyles = css`
     font-size: 12px;
     color: ${unsafeCSS(colors.statusFail)};
   }
+  .error-box.error-box-warn {
+    background: ${unsafeCSS(colors.statusWarn)}15;
+    border-color: ${unsafeCSS(colors.statusWarn)}55;
+    color: ${unsafeCSS(colors.statusWarn)};
+  }
+  .error-box-heading {
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
   .empty {
     color: ${unsafeCSS(colors.textMuted)};
     font-size: ${unsafeCSS(fonts.sizeSm)};
