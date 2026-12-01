@@ -93,45 +93,322 @@ export interface CopilotBootstrapInput {
   monitoringPaths?: CopilotMonitoringPaths;
 }
 
-function section(title: string, value: unknown): string {
+const MAX_ROLE_INVENTORY = 30;
+const MAX_PR_REVIEW_STATE = 25;
+const MAX_STEP_ACTIVITY = 20;
+const MAX_ERROR_CHARS = 240;
+const MAX_ROADMAP_CHARS = 4_000;
+const MAX_SECTION_CHARS = 24_000;
+const MAX_TOPOLOGY_SECTION_CHARS = 64_000;
+
+const TERMINAL_RUN_STATUSES = new Set(['done', 'failed', 'cancelled', 'aborted', 'archived']);
+
+function redactAndTruncate(text: string, maxChars: number): string {
+  const safe = String(redactCopilotValue(text));
+  if (safe.length <= maxChars) return safe;
+  return `${safe.slice(0, maxChars)}… [truncated ${safe.length - maxChars} chars]`;
+}
+
+function runRecencyKey(run: Run): string {
+  return run.completedAt ?? run.startedAt ?? run.createdAt ?? '';
+}
+
+function runPriorityTier(run: Run): number {
+  if (!TERMINAL_RUN_STATUSES.has(run.status)) return 0;
+  if (run.status === 'failed') return 1;
+  return 2;
+}
+
+function compareRunsByPriority(a: Run, b: Run): number {
+  const tierDiff = runPriorityTier(a) - runPriorityTier(b);
+  if (tierDiff !== 0) return tierDiff;
+  return runRecencyKey(b).localeCompare(runRecencyKey(a));
+}
+
+function rolePriorityTier(status: string | undefined): number {
+  if (status === 'launching' || status === 'working' || status === 'waiting') return 0;
+  if (status === 'failed') return 1;
+  return 2;
+}
+
+function stepPriorityTier(status: string | undefined): number {
+  if (status === 'running' || status === 'in_progress' || status === 'waiting') return 0;
+  if (status === 'failed') return 1;
+  return 2;
+}
+
+/** Insert into a bounded sorted top-K list in O(K) without retaining or sorting discarded tail items. */
+function insertTopK<T>(bucket: T[], item: T, limit: number, compare: (a: T, b: T) => number): void {
+  if (limit <= 0) return;
+  if (bucket.length === limit && compare(item, bucket[bucket.length - 1]!) >= 0) return;
+  let pos = bucket.length;
+  while (pos > 0 && compare(item, bucket[pos - 1]!) < 0) {
+    pos -= 1;
+  }
+  bucket.splice(pos, 0, item);
+  if (bucket.length > limit) bucket.pop();
+}
+
+function summarizePublishGate(
+  gate: NonNullable<Run['engineState']>['publishGate'],
+): Record<string, unknown> | undefined {
+  if (!gate) return undefined;
+  const latestReview = gate.reviews?.length ? gate.reviews[gate.reviews.length - 1] : undefined;
+  const summary: Record<string, unknown> = {
+    ...(gate.publicationStatus ? { publicationStatus: gate.publicationStatus } : {}),
+    ...(gate.publicationTarget ? { publicationTarget: gate.publicationTarget } : {}),
+    ...(gate.approvedAt ? { approvedAt: gate.approvedAt } : {}),
+    ...(gate.prNumber !== undefined ? { prNumber: gate.prNumber } : {}),
+    ...(gate.gateSummary?.headline
+      ? { headline: redactAndTruncate(gate.gateSummary.headline, MAX_ERROR_CHARS) }
+      : {}),
+    ...(gate.gateSummary?.worker?.outcome
+      ? { workerOutcome: gate.gateSummary.worker.outcome }
+      : {}),
+    ...(gate.reviews?.length ? { reviewCount: gate.reviews.length } : {}),
+    ...(latestReview
+      ? {
+          latestReview: {
+            ...(latestReview.runner ? { runner: latestReview.runner } : {}),
+            ...(latestReview.model ? { model: latestReview.model } : {}),
+            ...(latestReview.mode ? { mode: latestReview.mode } : {}),
+            ...(latestReview.verdict ? { verdict: latestReview.verdict } : {}),
+          },
+        }
+      : {}),
+    ...(gate.reviewRecovery
+      ? {
+          reviewRecovery: {
+            status: gate.reviewRecovery.status,
+            attempts: gate.reviewRecovery.attempts,
+            ...(gate.reviewRecovery.lastError
+              ? { lastError: redactAndTruncate(gate.reviewRecovery.lastError, MAX_ERROR_CHARS) }
+              : {}),
+          },
+        }
+      : {}),
+  };
+  return Object.keys(summary).length > 0 ? summary : { present: true };
+}
+
+function summarizeStep(run: Run, step: Run['steps'][number]) {
+  return {
+    runId: run.id,
+    flowType: run.flowType,
+    name: step.name,
+    status: step.status,
+    ...(step.startedAt ? { startedAt: step.startedAt } : {}),
+    ...(step.completedAt ? { completedAt: step.completedAt } : {}),
+    ...(typeof step.durationMs === 'number' ? { durationMs: step.durationMs } : {}),
+    ...(typeof step.detail === 'string' && step.detail
+      ? { detail: redactAndTruncate(step.detail, MAX_ERROR_CHARS) }
+      : {}),
+  };
+}
+
+function section(title: string, value: unknown, maxChars = MAX_SECTION_CHARS): string {
   const redacted = redactCopilotValue(value);
-  return `## ${title}\n${typeof redacted === 'string' ? redacted : JSON.stringify(redacted, null, 2)}`;
+  const serialized = typeof redacted === 'string' ? redacted : JSON.stringify(redacted, null, 2);
+  const body =
+    serialized.length <= maxChars
+      ? serialized
+      : `${serialized.slice(0, maxChars)}\n... [truncated ${serialized.length - maxChars} chars; query gateway RPC or Monitoring paths for full history]`;
+  return `## ${title}\n${body}`;
 }
 
 export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string {
-  const roleInventory = input.runs.flatMap((run) =>
-    (run.agentContexts ?? []).map((context) => ({
-      runId: run.id,
-      flowType: run.flowType,
-      reviewValidationDepth: run.reviewValidationDepth,
-      role: context.role,
-      status: context.status,
-      hostSlot: context.slotId,
-      target: context.target?.target,
-      runner: context.runner,
-      model: context.model,
-    })),
+  // Single linear pass selecting only bounded top-K items per projection (never copying or sorting full history).
+  type RoleCandidate = {
+    tier: number;
+    runTier: number;
+    recency: string;
+    row: {
+      runId: string;
+      flowType: Run['flowType'];
+      reviewValidationDepth: Run['reviewValidationDepth'];
+      role: string;
+      status: string;
+      hostSlot?: string | null;
+      target?: string;
+      runner?: string | null;
+      model?: string | null;
+    };
+  };
+  type StepCandidate = {
+    tier: number;
+    runTier: number;
+    recency: string;
+    row: ReturnType<typeof summarizeStep>;
+  };
+
+  const compareRole = (a: RoleCandidate, b: RoleCandidate): number => {
+    if (a.tier !== b.tier) return a.tier - b.tier;
+    if (a.runTier !== b.runTier) return a.runTier - b.runTier;
+    return b.recency.localeCompare(a.recency);
+  };
+  const compareStep = (a: StepCandidate, b: StepCandidate): number => {
+    if (a.tier !== b.tier) return a.tier - b.tier;
+    if (a.runTier !== b.runTier) return a.runTier - b.runTier;
+    return b.recency.localeCompare(a.recency);
+  };
+
+  const topRoles: RoleCandidate[] = [];
+  let totalRoles = 0;
+
+  const topPrRuns: Run[] = [];
+  let totalPrRuns = 0;
+
+  const topRecipeSteps: StepCandidate[] = [];
+  let totalRecipeSteps = 0;
+
+  const topPrepareSteps: StepCandidate[] = [];
+  let totalPrepareSteps = 0;
+
+  for (const run of input.runs) {
+    const runTier = runPriorityTier(run);
+    const recency = runRecencyKey(run);
+
+    if (run.prNumber || run.flowType === 'review-pr') {
+      totalPrRuns += 1;
+      insertTopK(topPrRuns, run, MAX_PR_REVIEW_STATE, compareRunsByPriority);
+    }
+
+    for (const context of run.agentContexts ?? []) {
+      totalRoles += 1;
+      const tier = rolePriorityTier(context.status);
+      // Fast reject before allocating row when bucket is already full of strictly higher priority items.
+      const tail =
+        topRoles.length === MAX_ROLE_INVENTORY ? topRoles[topRoles.length - 1] : undefined;
+      if (
+        tail &&
+        (tier > tail.tier ||
+          (tier === tail.tier && runTier > tail.runTier) ||
+          (tier === tail.tier &&
+            runTier === tail.runTier &&
+            recency.localeCompare(tail.recency) <= 0))
+      ) {
+        continue;
+      }
+      insertTopK(
+        topRoles,
+        {
+          tier,
+          runTier,
+          recency,
+          row: {
+            runId: run.id,
+            flowType: run.flowType,
+            reviewValidationDepth: run.reviewValidationDepth,
+            role: context.role,
+            status: context.status,
+            hostSlot: context.slotId,
+            target: context.target?.target,
+            runner: context.runner,
+            model: context.model,
+          },
+        },
+        MAX_ROLE_INVENTORY,
+        compareRole,
+      );
+    }
+
+    for (const step of run.steps ?? []) {
+      const lower = step.name.toLowerCase();
+      const isRecipe = lower.includes('recipe');
+      const isPrepare = lower.includes('prepare');
+      if (!isRecipe && !isPrepare) continue;
+      const tier = stepPriorityTier(step.status);
+      if (isRecipe) {
+        totalRecipeSteps += 1;
+        const tail =
+          topRecipeSteps.length === MAX_STEP_ACTIVITY
+            ? topRecipeSteps[topRecipeSteps.length - 1]
+            : undefined;
+        if (
+          !tail ||
+          tier < tail.tier ||
+          (tier === tail.tier && runTier < tail.runTier) ||
+          (tier === tail.tier &&
+            runTier === tail.runTier &&
+            recency.localeCompare(tail.recency) > 0)
+        ) {
+          insertTopK(
+            topRecipeSteps,
+            { tier, runTier, recency, row: summarizeStep(run, step) },
+            MAX_STEP_ACTIVITY,
+            compareStep,
+          );
+        }
+      }
+      if (isPrepare) {
+        totalPrepareSteps += 1;
+        const tail =
+          topPrepareSteps.length === MAX_STEP_ACTIVITY
+            ? topPrepareSteps[topPrepareSteps.length - 1]
+            : undefined;
+        if (
+          !tail ||
+          tier < tail.tier ||
+          (tier === tail.tier && runTier < tail.runTier) ||
+          (tier === tail.tier &&
+            runTier === tail.runTier &&
+            recency.localeCompare(tail.recency) > 0)
+        ) {
+          insertTopK(
+            topPrepareSteps,
+            { tier, runTier, recency, row: summarizeStep(run, step) },
+            MAX_STEP_ACTIVITY,
+            compareStep,
+          );
+        }
+      }
+    }
+  }
+
+  const wrapBounded = <T>(total: number, items: T[], hint: string) => {
+    const omitted = Math.max(0, total - items.length);
+    return {
+      total,
+      omitted,
+      items,
+      ...(omitted > 0 ? { hint } : {}),
+    };
+  };
+
+  const roleInventory = wrapBounded(
+    totalRoles,
+    topRoles.map((entry) => entry.row),
+    'Use run.list / run.get RPC to inspect older agent contexts.',
   );
-  const prReviewState = input.runs
-    .filter((run) => run.prNumber || run.flowType === 'review-pr')
-    .map((run) => ({
-      runId: run.id,
-      flowType: run.flowType,
-      prNumber: run.prNumber,
-      prState: run.prState,
-      reviewMode: run.reviewMode,
-      reviewValidationDepth: run.reviewValidationDepth,
-      publishGate: run.engineState?.publishGate,
-    }));
-  const recipeActivity = input.runs.flatMap((run) =>
-    run.steps
-      .filter((step) => step.name.toLowerCase().includes('recipe'))
-      .map((step) => ({ runId: run.id, flowType: run.flowType, ...step })),
+
+  const prReviewState = wrapBounded(
+    totalPrRuns,
+    topPrRuns.map((run) => {
+      const publishGate = summarizePublishGate(run.engineState?.publishGate);
+      return {
+        runId: run.id,
+        flowType: run.flowType,
+        status: run.status,
+        prNumber: run.prNumber,
+        prState: run.prState,
+        reviewMode: run.reviewMode,
+        reviewValidationDepth: run.reviewValidationDepth,
+        ...(publishGate !== undefined ? { publishGate } : {}),
+      };
+    }),
+    'Use run.list / pr.list RPC to inspect older PR review runs.',
   );
-  const prepareActivity = input.runs.flatMap((run) =>
-    run.steps
-      .filter((step) => step.name.toLowerCase().includes('prepare'))
-      .map((step) => ({ runId: run.id, flowType: run.flowType, ...step })),
+
+  const recipeActivity = wrapBounded(
+    totalRecipeSteps,
+    topRecipeSteps.map((entry) => entry.row),
+    'Use run.get RPC or runArchiveDir to inspect full recipe step outputs.',
+  );
+
+  const prepareActivity = wrapBounded(
+    totalPrepareSteps,
+    topPrepareSteps.map((entry) => entry.row),
+    'Use run.get RPC or gateway logs to inspect full prepare step outputs.',
   );
 
   return [
@@ -169,7 +446,13 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     }),
     ...(input.monitoringPaths ? [section('Monitoring and log paths', input.monitoringPaths)] : []),
     ...(input.projectsTopology
-      ? [section('Farm and project monitoring map', input.projectsTopology)]
+      ? [
+          section(
+            'Farm and project monitoring map',
+            input.projectsTopology,
+            MAX_TOPOLOGY_SECTION_CHARS,
+          ),
+        ]
       : []),
     section(
       'Current Command Center screen evidence',
@@ -182,7 +465,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     section('Fleet and host workload pressure', input.workload),
     section('Pending decisions', input.operator.pendingDecisions),
     section('Backlog and dispatch queue', input.backlog),
-    section('Roadmap', input.roadmap),
+    section('Roadmap', redactAndTruncate(input.roadmap, MAX_ROADMAP_CHARS)),
     section('PR and review state', prReviewState),
     section('Recipe executions', recipeActivity),
     section('Prepare and dev-server activity', {
@@ -261,7 +544,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
     runs: getAllRuns(),
     workload: input.workload,
     backlog: { queue: listItems() },
-    roadmap: roadmap.slice(0, 40_000),
+    roadmap,
     cadence: {
       resourcePoll: 'gateway configured interval',
       conversations: 'native journal subscription; no transcript polling',
