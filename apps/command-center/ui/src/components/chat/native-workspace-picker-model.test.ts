@@ -11,6 +11,7 @@ import {
   NativeWorkspacePicker,
 } from './native-workspace-picker.js';
 import {
+  expandCustomFolderPath,
   extractNativePickerNodes,
   filterWorkspaceChoices,
   formatWorkspaceTriggerSummary,
@@ -394,4 +395,131 @@ test('NativeWorkspacePicker renders node filter pills on multi-node and supports
       cwd: '/Users/work/any-directory',
     },
   ]);
+});
+
+test('tilde paths expand against selected node home directory and reject unknown home or relative paths', () => {
+  const catalog = multiNodeCatalog();
+  const choices = nativeLaunchChoices(catalog, { projects: [], machines: [] });
+  const nodes = extractNativePickerNodes(choices, catalog.executionNodes);
+
+  assert.deepEqual(validateCustomFolderSelection('~', 'macwork', nodes), {
+    ok: true,
+    executionNodeId: 'macwork',
+    cwd: '/Users/work',
+    key: 'custom:macwork',
+  });
+  assert.deepEqual(validateCustomFolderSelection('~/scratch/demo/', 'macwork', nodes), {
+    ok: true,
+    executionNodeId: 'macwork',
+    cwd: '/Users/work/scratch/demo',
+    key: 'custom:macwork',
+  });
+
+  const relative = validateCustomFolderSelection('scratch/demo', 'macwork', nodes);
+  assert.equal(relative.ok, false);
+  assert.match(relative.error ?? '', /absolute/i);
+
+  const unknownHome = expandCustomFolderPath('~/scratch', '');
+  assert.equal(unknownHome.path, '');
+  assert.match(unknownHome.error ?? '', /absolute/i);
+});
+
+test('global machine filters exclude filtered-out nodes from picker and custom folder targets', () => {
+  const catalog = multiNodeCatalog();
+  // Global filter limits choices to macpro only; catalogNodes still lists all machines.
+  const filteredChoices = nativeLaunchChoices(catalog, { projects: [], machines: ['macpro'] });
+  const nodes = extractNativePickerNodes(filteredChoices, catalog.executionNodes);
+  assert.deepEqual(
+    nodes.map((n) => n.id),
+    ['macpro'],
+  );
+  const state = resolveNativeNodeSelectionState(nodes);
+  assert.equal(state.showNodePills, false);
+  assert.equal(state.autoSelectedNodeId, 'macpro');
+  assert.equal(state.customTargetNodeId, 'macpro');
+
+  // If a node lacks an eligible custom choice, customAllowed must be false.
+  const workspaceOnlyChoices = filteredChoices.filter((c) => c.kind === 'workspace');
+  const workspaceOnlyNodes = extractNativePickerNodes(workspaceOnlyChoices, catalog.executionNodes);
+  assert.equal(workspaceOnlyNodes[0]?.customAllowed, false);
+  const rejected = validateCustomFolderSelection('/Users/arthur/tmp', 'macpro', workspaceOnlyNodes);
+  assert.equal(rejected.ok, false);
+});
+
+test('workspace node filter drives inferred custom target for direct-path launch and preserves bound node if it goes offline', async () => {
+  const catalog = multiNodeCatalog();
+  const { picker, emitted } = createPickerHarness(catalog);
+  await picker.openModal();
+
+  // Filter Workspaces tab to macwork (node B) — workspace rows expose data-choice-value
+  picker.nodeFilter = 'macwork';
+  assert.match(litText(picker.render()), /data-choice-value=/);
+
+  // Then type ~/adhoc to use direct-path CTA targeting macwork
+  picker.query = '~/adhoc';
+  const html = litText(picker.render());
+  assert.match(html, /on macwork/);
+  assert.match(html, /data-no-listbox-enter/);
+
+  // Enter while focused on a data-no-listbox-enter CTA must not hijack and pick a workspace
+  let prevented = false;
+  (Reflect.get(picker, 'onWorkspaceKeydown') as (event: unknown) => void).call(picker, {
+    key: 'Enter',
+    target: { hasAttribute: (name: string) => name === 'data-no-listbox-enter' },
+    preventDefault: () => {
+      prevented = true;
+    },
+    stopPropagation: () => undefined,
+  });
+  assert.equal(prevented, false);
+  assert.equal(emitted.length, 0);
+
+  // Direct-path confirm targets macwork (not macpro) and expands ~/adhoc against macwork's home
+  (Reflect.get(picker, 'confirmCustomFolder') as (override?: string) => void).call(
+    picker,
+    picker.query,
+  );
+  assert.deepEqual(emitted, [
+    {
+      key: 'custom:macwork',
+      kind: 'custom',
+      executionNodeId: 'macwork',
+      cwd: '/Users/work/adhoc',
+    },
+  ]);
+
+  // Now open custom tab on macwork, type a draft path, and simulate macwork going offline
+  await picker.openModal('workspaces');
+  picker.nodeFilter = 'macwork';
+  (Reflect.get(picker, 'switchTab') as (next: 'workspaces' | 'custom') => void).call(
+    picker,
+    'custom',
+  );
+  assert.equal(picker.customNodeId, 'macwork');
+  picker.customPath = '/Users/work/private-draft';
+
+  const offlineCatalog: NativeSessionCatalogResult = {
+    ...catalog,
+    executionNodes: [
+      { executionNodeId: 'macpro', label: 'macpro', homeDirectory: '/Users/arthur' },
+      {
+        executionNodeId: 'macwork',
+        label: 'macwork',
+        homeDirectory: '/Users/work',
+        unavailableReason: 'Disconnected',
+      },
+    ],
+  };
+  Object.assign(picker, {
+    choices: nativeLaunchChoices(offlineCatalog, { projects: [], machines: [] }),
+    catalogNodes: offlineCatalog.executionNodes ?? [],
+  });
+
+  // Bound draft must NOT silently rebind to macpro; confirm fails with offline error and pills stay visible
+  const offlineHtml = litText(picker.render());
+  assert.match(offlineHtml, /Disconnected/);
+  assert.match(offlineHtml, /native-custom-node-pills/);
+  (Reflect.get(picker, 'confirmCustomFolder') as () => void).call(picker);
+  assert.equal(emitted.length, 1, 'must not confirm onto another node while bound node is offline');
+  assert.match(picker.customError, /Disconnected/);
 });

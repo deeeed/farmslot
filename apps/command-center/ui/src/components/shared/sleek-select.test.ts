@@ -11,6 +11,7 @@ import {
   resolveInitialActiveIndex,
   resolveSelectedOption,
   type SleekPickerOption,
+  trapModalTabKey,
 } from './sleek-picker-model.js';
 import { SleekSelect } from './sleek-select.js';
 
@@ -177,10 +178,12 @@ test('SleekSelect renders dark trigger closed and sleek modal with pills, search
   assert.match(openHtml, /✓/);
   assert.doesNotMatch(openHtml, /<select\b/i);
 
-  // Filter pill narrows rendered listbox to macpro only
+  // Filter pill narrows rendered listbox to macpro only and preserves data-choice-value for CDP proofs
   (Reflect.get(picker, 'onFilterPillClick') as (pillId: string) => void).call(picker, 'macpro');
   const filteredHtml = litText(picker.render());
   assert.match(filteredHtml, /data-option-value=ws-1/);
+  assert.match(filteredHtml, /data-choice-value=ws-1/);
+  assert.match(filteredHtml, /data-choice-label=farmslot-1/);
   assert.doesNotMatch(filteredHtml, /data-option-value=ws-2/);
   assert.match(filteredHtml, /1 option/);
 
@@ -229,4 +232,43 @@ test('SleekSelect supports popover mode without modal backdrop', () => {
   assert.match(html, /sleek-select-popover/);
   assert.doesNotMatch(html, /sleek-select-backdrop/);
   assert.doesNotMatch(html, /<select\b/i);
+});
+
+test('trapModalTabKey keeps Tab and Shift+Tab focus contained inside open modal dialogs', () => {
+  const focused: string[] = [];
+  const first = { focus: () => focused.push('first') };
+  const middle = { focus: () => focused.push('middle') };
+  const last = { focus: () => focused.push('last') };
+  const container = { querySelectorAll: () => [first, middle, last] };
+
+  let prevented = 0;
+  let stopped = 0;
+  const makeEvent = (shiftKey: boolean) => ({
+    key: 'Tab',
+    shiftKey,
+    preventDefault: () => {
+      prevented += 1;
+    },
+    stopPropagation: () => {
+      stopped += 1;
+    },
+  });
+
+  // Tab from last wraps to first
+  assert.equal(trapModalTabKey(container, makeEvent(false), last), true);
+  assert.deepEqual(focused, ['first']);
+  assert.equal(prevented, 1);
+  assert.equal(stopped, 1);
+
+  // Shift+Tab from first wraps to last
+  assert.equal(trapModalTabKey(container, makeEvent(true), first), true);
+  assert.deepEqual(focused, ['first', 'last']);
+
+  // Tab from middle lets browser move naturally
+  assert.equal(trapModalTabKey(container, makeEvent(false), middle), false);
+  assert.deepEqual(focused, ['first', 'last']);
+
+  // Tab when focus escaped outside modal pulls focus back to first
+  assert.equal(trapModalTabKey(container, makeEvent(false), { focus: () => undefined }), true);
+  assert.deepEqual(focused, ['first', 'last', 'first']);
 });

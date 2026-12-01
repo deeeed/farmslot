@@ -26,6 +26,8 @@ export interface NativeNodeSelectionState {
   availableNodes: NativePickerNode[];
   /** True only when 2+ nodes are available (or 2+ nodes exist when none are available). */
   showNodePills: boolean;
+  /** True when the Custom Folder tab should show node selector pills. */
+  showCustomNodePills: boolean;
   /** Set when exactly 1 available node exists (or 1 total node), skipping the node picker. */
   autoSelectedNodeId: string | null;
   /** Active filter id ('all' or a node id) applied to workspace rows. */
@@ -90,6 +92,38 @@ export function looksLikeDirectoryPath(query: string): boolean {
   return trimmed.startsWith('/') || trimmed === '~' || trimmed.startsWith('~/');
 }
 
+export function expandCustomFolderPath(
+  rawPath: string,
+  homeDirectory: string,
+): { path: string; error?: string } {
+  const trimmed = rawPath.trim();
+  if (!trimmed) {
+    return { path: '', error: 'Enter a folder path to start a session there.' };
+  }
+  if (trimmed === '~' || trimmed.startsWith('~/')) {
+    const home = normalizePath(homeDirectory);
+    if (!home) {
+      return {
+        path: '',
+        error: 'Home directory is unknown for this node; enter an absolute folder path.',
+      };
+    }
+    if (trimmed === '~') {
+      return { path: home };
+    }
+    const rest = trimmed.slice(2).replace(/^\/+/, '');
+    if (!rest) {
+      return { path: home };
+    }
+    const joined = home === '/' ? `/${rest}` : `${home}/${rest}`;
+    return { path: normalizePath(joined) };
+  }
+  if (!/^(?:\/|[A-Za-z]:[\\/])/.test(trimmed)) {
+    return { path: '', error: 'Enter an absolute folder path (starting with / or ~/).' };
+  }
+  return { path: normalizePath(trimmed) };
+}
+
 export function extractNativePickerNodes(
   choices: readonly NativeLaunchChoice[],
   catalogNodes: readonly NativeCatalogNode[] = [],
@@ -98,9 +132,13 @@ export function extractNativePickerNodes(
   const unavailableSet = new Set(unavailableNodes.map((node) => node.executionNodeId));
   const catalogById = new Map(catalogNodes.map((node) => [node.executionNodeId, node]));
   const ids = new Set<string>();
-  for (const node of catalogNodes) ids.add(node.executionNodeId);
-  for (const choice of choices) ids.add(choice.executionNodeId);
-  for (const node of unavailableNodes) ids.add(node.executionNodeId);
+  if (choices.length > 0) {
+    // Respect global filters already applied to launchChoices: only surface nodes present in choices.
+    for (const choice of choices) ids.add(choice.executionNodeId);
+  } else {
+    for (const node of catalogNodes) ids.add(node.executionNodeId);
+    for (const node of unavailableNodes) ids.add(node.executionNodeId);
+  }
 
   const nodes: NativePickerNode[] = [];
   for (const id of ids) {
@@ -114,7 +152,10 @@ export function extractNativePickerNodes(
     const nodeUnavailableReason =
       catalogNode?.unavailableReason ?? (unavailableSet.has(id) ? 'Node unavailable' : null);
     const customUnavailableReason =
-      nodeUnavailableReason ?? customChoice?.unavailableReason ?? null;
+      nodeUnavailableReason ??
+      (!customChoice
+        ? 'Custom folders are unavailable on this node.'
+        : (customChoice.unavailableReason ?? null));
     nodes.push({
       id,
       label: catalogNode?.label || id,
@@ -122,7 +163,7 @@ export function extractNativePickerNodes(
       workspaceCount,
       available: nodeUnavailableReason === null,
       unavailableReason: nodeUnavailableReason,
-      customAllowed: customUnavailableReason === null,
+      customAllowed: Boolean(customChoice) && customUnavailableReason === null,
       customUnavailableReason,
     });
   }
@@ -144,18 +185,28 @@ export function resolveNativeNodeSelectionState(
 ): NativeNodeSelectionState {
   const availableNodes = nodes.filter((node) => node.available);
   const totalWorkspaces = nodes.reduce((sum, node) => sum + node.workspaceCount, 0);
+  const explicitCustomNodeId = options.requestedCustomNodeId?.trim() || '';
+  const explicitCustomNode = explicitCustomNodeId
+    ? nodes.find((node) => node.id === explicitCustomNodeId)
+    : undefined;
+  const explicitCustomUnavailable =
+    Boolean(explicitCustomNodeId) &&
+    (!explicitCustomNode || !explicitCustomNode.available || !explicitCustomNode.customAllowed);
 
   // Single-node smart default: skip node picker completely when exactly 1 node is available.
   if (availableNodes.length === 1) {
     const single = availableNodes[0];
+    // Preserve an explicitly bound custom-folder node even if it went offline while editing.
+    const customTargetNodeId = explicitCustomNodeId || single.id;
     return {
       nodes: [...nodes],
       availableNodes,
       showNodePills: false,
+      showCustomNodePills: explicitCustomUnavailable && nodes.length >= 2,
       autoSelectedNodeId: single.id,
       effectiveNodeFilter: single.id,
       filterPills: [],
-      customTargetNodeId: single.id,
+      customTargetNodeId,
     };
   }
 
@@ -176,23 +227,31 @@ export function resolveNativeNodeSelectionState(
       })),
     ];
 
+    const eligibleCustomIds = new Set(
+      availableNodes.filter((node) => node.customAllowed).map((node) => node.id),
+    );
     const availableIdSet = new Set(availableNodes.map((node) => node.id));
-    const customTargetNodeId =
-      (options.requestedCustomNodeId && availableIdSet.has(options.requestedCustomNodeId)
-        ? options.requestedCustomNodeId
+    const inferredCustomTargetNodeId =
+      (effectiveNodeFilter !== 'all' && eligibleCustomIds.has(effectiveNodeFilter)
+        ? effectiveNodeFilter
         : null) ??
       (effectiveNodeFilter !== 'all' && availableIdSet.has(effectiveNodeFilter)
         ? effectiveNodeFilter
         : null) ??
-      (options.currentExecutionNodeId && availableIdSet.has(options.currentExecutionNodeId)
+      (options.currentExecutionNodeId && eligibleCustomIds.has(options.currentExecutionNodeId)
         ? options.currentExecutionNodeId
         : null) ??
+      availableNodes.find((node) => node.customAllowed)?.id ??
       availableNodes[0].id;
+
+    // Keep an explicitly chosen custom node bound even if it goes offline while open.
+    const customTargetNodeId = explicitCustomNodeId || inferredCustomTargetNodeId;
 
     return {
       nodes: [...nodes],
       availableNodes,
       showNodePills: true,
+      showCustomNodePills: true,
       autoSelectedNodeId: null,
       effectiveNodeFilter,
       filterPills: pillCandidates,
@@ -226,10 +285,12 @@ export function resolveNativeNodeSelectionState(
     nodes: [...nodes],
     availableNodes: [],
     showNodePills,
+    showCustomNodePills: showNodePills,
     autoSelectedNodeId,
     effectiveNodeFilter,
     filterPills,
-    customTargetNodeId: options.currentExecutionNodeId || nodes[0]?.id || '',
+    customTargetNodeId:
+      explicitCustomNodeId || options.currentExecutionNodeId || nodes[0]?.id || '',
   };
 }
 
@@ -342,40 +403,43 @@ export function validateCustomFolderSelection(
   targetNodeId: string,
   nodes: readonly NativePickerNode[],
 ): CustomFolderValidationResult {
-  const cwd = path.trim();
+  const trimmed = path.trim();
   const node = nodes.find((entry) => entry.id === targetNodeId);
   if (!targetNodeId || !node) {
     return {
       ok: false,
       executionNodeId: targetNodeId,
-      cwd,
-      key: '',
-      error: 'No execution node available for a custom folder.',
+      cwd: trimmed,
+      key: targetNodeId ? `custom:${targetNodeId}` : '',
+      error: targetNodeId
+        ? `${targetNodeId} is no longer available. Choose another node.`
+        : 'No execution node available for a custom folder.',
     };
   }
   if (!node.available || !node.customAllowed) {
     return {
       ok: false,
       executionNodeId: targetNodeId,
-      cwd,
+      cwd: trimmed,
       key: `custom:${targetNodeId}`,
       error:
         node.customUnavailableReason ?? node.unavailableReason ?? `${node.label} is unavailable.`,
     };
   }
-  if (!cwd) {
+  const expanded = expandCustomFolderPath(trimmed, node.homeDirectory);
+  if (expanded.error || !expanded.path) {
     return {
       ok: false,
       executionNodeId: targetNodeId,
       cwd: '',
       key: `custom:${targetNodeId}`,
-      error: 'Enter a folder path to start a session there.',
+      error: expanded.error ?? 'Enter a folder path to start a session there.',
     };
   }
   return {
     ok: true,
     executionNodeId: targetNodeId,
-    cwd,
+    cwd: expanded.path,
     key: `custom:${targetNodeId}`,
   };
 }

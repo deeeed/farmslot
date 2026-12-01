@@ -161,3 +161,49 @@ export function handleSleekPickerKeydown(
   }
   return { handled: false, activeIndex };
 }
+
+const MODAL_FOCUSABLE_SELECTOR =
+  'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"]):not(:disabled)';
+
+export interface FocusableLike {
+  focus(): void;
+}
+
+export interface FocusContainerLike {
+  querySelectorAll(selector: string): Iterable<FocusableLike>;
+}
+
+/**
+ * Traps Tab / Shift+Tab focus within an open modal dialog container.
+ * Returns true when focus was wrapped or intercepted.
+ */
+export function trapModalTabKey(
+  container: FocusContainerLike | null | undefined,
+  event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'preventDefault' | 'stopPropagation'>,
+  activeElement: unknown,
+): boolean {
+  if (event.key !== 'Tab' || !container) return false;
+  const focusables = [...container.querySelectorAll(MODAL_FOCUSABLE_SELECTOR)];
+  if (focusables.length === 0) {
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+  const index = focusables.indexOf(activeElement as FocusableLike);
+  if (event.shiftKey) {
+    if (index <= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      focusables[focusables.length - 1].focus();
+      return true;
+    }
+    return false;
+  }
+  if (index === -1 || index >= focusables.length - 1) {
+    event.preventDefault();
+    event.stopPropagation();
+    focusables[0].focus();
+    return true;
+  }
+  return false;
+}

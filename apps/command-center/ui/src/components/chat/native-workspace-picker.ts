@@ -9,6 +9,7 @@ import {
   handleSleekPickerKeydown,
   resolveInitialActiveIndex,
   type SleekPickerOption,
+  trapModalTabKey,
 } from '../shared/sleek-picker-model.js';
 
 import {
@@ -55,11 +56,26 @@ export class NativeWorkspacePicker extends LitElement {
   private readonly listboxId = `native-ws-list-${Math.random().toString(36).slice(2, 9)}`;
 
   private readonly onDocumentKeydown = (event: KeyboardEvent) => {
-    if (!this.opened || event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    this.closeModal(true);
+    if (!this.opened) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeModal(true);
+      return;
+    }
+    if (event.key === 'Tab') {
+      this.trapModalFocus(event);
+    }
   };
+
+  private trapModalFocus(event: KeyboardEvent): void {
+    const modal = this.renderRoot.querySelector<HTMLElement>('.modal');
+    const active =
+      this.renderRoot instanceof ShadowRoot
+        ? this.renderRoot.activeElement
+        : document.activeElement;
+    trapModalTabKey(modal, event, active);
+  }
 
   static override styles = css`
     :host {
@@ -619,22 +635,31 @@ export class NativeWorkspacePicker extends LitElement {
 
   public async openModal(initialTab?: 'workspaces' | 'custom'): Promise<void> {
     if (this.disabled) return;
-    const state = this.nodeState;
     this.query = '';
     this.customError = '';
+    this.customNodeId = '';
+    const state = this.nodeState;
     this.nodeFilter = state.showNodePills ? 'all' : (state.autoSelectedNodeId ?? 'all');
-    this.customNodeId = state.customTargetNodeId;
     this.tab = initialTab ?? (this.customCwd ? 'custom' : 'workspaces');
-    const customNode = state.nodes.find((node) => node.id === this.customNodeId);
-    this.customPath =
-      this.customCwd && this.executionNodeId === this.customNodeId && this.cwd
-        ? this.cwd
-        : (customNode?.homeDirectory ?? '');
+    if (this.tab === 'custom') {
+      // Bind custom-folder drafts to their chosen node so an offline transition never reassigns them.
+      this.customNodeId = this.customCwd ? this.executionNodeId : state.customTargetNodeId;
+      const customNode = state.nodes.find((node) => node.id === this.customNodeId);
+      this.customPath =
+        this.customCwd && this.executionNodeId === this.customNodeId && this.cwd
+          ? this.cwd
+          : (customNode?.homeDirectory ?? '');
+    } else {
+      this.customPath = '';
+    }
     this.opened = true;
     const workspaceOptions = this.toPickerOptions(this.visibleWorkspaces);
     this.activeIndex = resolveInitialActiveIndex(workspaceOptions, this.value);
     await this.updateComplete;
     this.focusActiveTabInput();
+    if (this.tab === 'workspaces') {
+      this.scrollActiveWorkspaceIntoView();
+    }
   }
 
   public closeModal(restoreFocus = true): void {
@@ -642,9 +667,18 @@ export class NativeWorkspacePicker extends LitElement {
     this.opened = false;
     this.query = '';
     this.customError = '';
+    this.customNodeId = '';
     if (restoreFocus) {
       this.renderRoot.querySelector<HTMLButtonElement>('.trigger')?.focus();
     }
+  }
+
+  private scrollActiveWorkspaceIntoView(): void {
+    if (this.activeIndex < 0) return;
+    const activeEl = this.renderRoot.querySelector<HTMLElement>(
+      `[data-workspace-index="${this.activeIndex}"]`,
+    );
+    activeEl?.scrollIntoView?.({ block: 'nearest' });
   }
 
   private focusActiveTabInput(): void {
@@ -712,12 +746,13 @@ export class NativeWorkspacePicker extends LitElement {
     this.tab = next;
     this.customError = '';
     if (next === 'custom') {
+      const previousNodeId = this.customNodeId;
       const state = this.nodeState;
       this.customNodeId = state.customTargetNodeId;
       const targetNode = state.nodes.find((node) => node.id === this.customNodeId);
       if (prefillPath) {
         this.customPath = prefillPath.trim();
-      } else if (!this.customPath) {
+      } else if (!this.customPath || (previousNodeId && previousNodeId !== this.customNodeId)) {
         this.customPath = targetNode?.homeDirectory ?? '';
       }
     }
@@ -728,7 +763,7 @@ export class NativeWorkspacePicker extends LitElement {
     const state = this.nodeState;
     const previousNode = state.nodes.find((node) => node.id === this.customNodeId);
     const nextNode = state.nodes.find((node) => node.id === nodeId);
-    if (!nextNode || !nextNode.available) return;
+    if (!nextNode || !nextNode.available || !nextNode.customAllowed) return;
     this.customNodeId = nodeId;
     this.customError = '';
     if (!this.customPath || this.customPath === previousNode?.homeDirectory) {
@@ -737,6 +772,17 @@ export class NativeWorkspacePicker extends LitElement {
   }
 
   private onWorkspaceKeydown(event: KeyboardEvent): void {
+    const target = event.target as {
+      hasAttribute?: (name: string) => boolean;
+      closest?: (selector: string) => unknown;
+    } | null;
+    if (
+      event.key === 'Enter' &&
+      (target?.hasAttribute?.('data-no-listbox-enter') ||
+        Boolean(target?.closest?.('[data-no-listbox-enter]')))
+    ) {
+      return;
+    }
     const workspaces = this.visibleWorkspaces;
     const options = this.toPickerOptions(workspaces);
     const result = handleSleekPickerKeydown(options, this.activeIndex, event.key);
@@ -751,7 +797,9 @@ export class NativeWorkspacePicker extends LitElement {
     }
     if (result.close) {
       this.closeModal(true);
+      return;
     }
+    void this.updateComplete.then(() => this.scrollActiveWorkspaceIntoView());
   }
 
   private renderBadge(label?: string, tone?: 'default' | 'accent' | 'warn' | 'fail') {
@@ -773,9 +821,20 @@ export class NativeWorkspacePicker extends LitElement {
     const groupedWorkspaces = this.opened ? groupWorkspaceChoices(visibleWorkspaces) : [];
     const indexByKey = new Map(visibleWorkspaces.map((choice, index) => [choice.key, index]));
     const customTargetNode = state.nodes.find((node) => node.id === state.customTargetNodeId);
-    const customRoots = this.opened
-      ? suggestCustomFolderRoots(this.choices, state.nodes, this.sessions, state.customTargetNodeId)
-      : [];
+    const customRoots =
+      this.opened && this.tab === 'custom'
+        ? suggestCustomFolderRoots(
+            this.choices,
+            state.nodes,
+            this.sessions,
+            state.customTargetNodeId,
+          )
+        : [];
+    const customUnavailableNotice =
+      customTargetNode?.customUnavailableReason ??
+      (!customTargetNode && state.customTargetNodeId
+        ? `${state.customTargetNodeId} is no longer available. Choose another node.`
+        : '');
     const showDirectPathAction =
       this.tab === 'workspaces' &&
       looksLikeDirectoryPath(this.query) &&
@@ -816,6 +875,9 @@ export class NativeWorkspacePicker extends LitElement {
               role="dialog"
               aria-modal="true"
               aria-label="Choose workspace or folder"
+              @keydown=${(event: KeyboardEvent) => {
+                if (event.key === 'Tab') this.trapModalFocus(event);
+              }}
             >
               <div class="modal-header">
                 <div class="modal-heading">
@@ -947,6 +1009,7 @@ export class NativeWorkspacePicker extends LitElement {
                             type="button"
                             class="direct-path-cta"
                             data-testid="native-direct-custom-path"
+                            data-no-listbox-enter
                             @click=${() => this.confirmCustomFolder(this.query)}
                           >
                             <span>
@@ -964,6 +1027,7 @@ export class NativeWorkspacePicker extends LitElement {
                             <button
                               type="button"
                               class="btn btn--link"
+                              data-no-listbox-enter
                               @click=${() =>
                                 this.switchTab(
                                   'custom',
@@ -987,7 +1051,10 @@ export class NativeWorkspacePicker extends LitElement {
                                     class="option"
                                     role="option"
                                     tabindex="-1"
+                                    data-workspace-index=${index}
                                     data-workspace-key=${choice.key}
+                                    data-choice-value=${choice.key}
+                                    data-choice-label=${choice.label}
                                     data-active=${String(isActive)}
                                     aria-selected=${String(isSelected)}
                                     ?disabled=${unavailable}
@@ -1031,7 +1098,7 @@ export class NativeWorkspacePicker extends LitElement {
                   `
                 : html`
                     <div class="custom-body" data-testid="native-custom-folder-panel">
-                      ${state.showNodePills
+                      ${state.showCustomNodePills
                         ? html`<div class="field">
                             <span class="field-label">Target node</span>
                             <div
@@ -1122,9 +1189,9 @@ export class NativeWorkspacePicker extends LitElement {
                             </div>
                           </div>`
                         : nothing}
-                      ${this.customError || customTargetNode?.customUnavailableReason
+                      ${this.customError || customUnavailableNotice
                         ? html`<div class="error-banner" role="alert">
-                            ${this.customError || customTargetNode?.customUnavailableReason}
+                            ${this.customError || customUnavailableNotice}
                           </div>`
                         : nothing}
                     </div>

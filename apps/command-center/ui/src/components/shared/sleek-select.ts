@@ -13,6 +13,7 @@ import {
   type SleekPickerBadgeTone,
   type SleekPickerFilterPill,
   type SleekPickerOption,
+  trapModalTabKey,
 } from './sleek-picker-model.js';
 
 export interface SleekSelectChangeDetail {
@@ -82,8 +83,21 @@ export class SleekSelect extends LitElement {
       event.preventDefault();
       event.stopPropagation();
       this.closePicker(true);
+      return;
+    }
+    if (event.key === 'Tab' && this.mode === 'modal') {
+      this.trapDialogFocus(event);
     }
   };
+
+  private trapDialogFocus(event: KeyboardEvent): void {
+    const dialog = this.renderRoot.querySelector<HTMLElement>('.dialog');
+    const active =
+      this.renderRoot instanceof ShadowRoot
+        ? this.renderRoot.activeElement
+        : document.activeElement;
+    trapModalTabKey(dialog, event, active);
+  }
 
   static override styles = css`
     :host {
@@ -759,6 +773,8 @@ export class SleekSelect extends LitElement {
                       tabindex="-1"
                       data-option-index=${optionIndex}
                       data-option-value=${option.value}
+                      data-choice-value=${option.value}
+                      data-choice-label=${option.label}
                       data-active=${String(isActive)}
                       aria-selected=${String(isSelected)}
                       ?disabled=${Boolean(option.disabled)}
@@ -837,6 +853,9 @@ export class SleekSelect extends LitElement {
                 role="dialog"
                 aria-modal="true"
                 aria-label=${this.ariaLabel || this.heading}
+                @keydown=${(event: KeyboardEvent) => {
+                  if (event.key === 'Tab') this.trapDialogFocus(event);
+                }}
               >
                 ${this.renderPanelContents(visible)}
               </section>
