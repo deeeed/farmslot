@@ -9,6 +9,10 @@ import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/clien
 
 import { isRecoveryEpochCurrent } from '../../utils/reconnect.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
+import {
+  WorkspaceReadCancelledError,
+  WorkspaceReadUnavailableError,
+} from '../workspace/workspace-reads.js';
 
 import type { SlotView } from './slot-view.js';
 import {
@@ -230,6 +234,12 @@ export async function loadSlotViewBranchDiff(view: SlotView) {
   // Dropped before this read opens, so it can only retire the previous base or slot.
   if (previous) view._workspaceReads.drop(Methods.GIT_BRANCH_DIFF, previous.request);
   view._branchDiffLoading = true;
+  let branchesLoaded = false;
+  const ensureBranchList = () => {
+    if (branchesLoaded || !isCurrent()) return;
+    branchesLoaded = true;
+    if (view._branchDiffBranches.length === 0) view._loadBranchList();
+  };
   try {
     await view._workspaceReads.read<GitBranchDiffResult>(
       Methods.GIT_BRANCH_DIFF,
@@ -243,12 +253,22 @@ export async function loadSlotViewBranchDiff(view: SlotView) {
         view._branchDiffTotalAdd = result.totalAdditions;
         view._branchDiffTotalDel = result.totalDeletions;
         view._branchDiffError = null;
+        ensureBranchList();
       },
     );
   } catch (err) {
     // Expected transient failures (node reconnecting, gateway restart). The
     // error is surfaced in the panel; the shared query exposes Retry.
-    if (!isCurrent()) return;
+    if (!isCurrent() || err instanceof WorkspaceReadCancelledError) return;
+    if (err instanceof WorkspaceReadUnavailableError) {
+      view._branchDiffFiles = [];
+      view._branchDiffTestPatterns = null;
+      view._branchDiffHead = '';
+      view._branchDiffTotalAdd = 0;
+      view._branchDiffTotalDel = 0;
+      view._branchDiffError = null;
+      return;
+    }
     const message = err instanceof Error ? err.message : String(err);
     console.warn('[slot-view] branch diff files load failed:', message);
     view._branchDiffFiles = [];
@@ -267,9 +287,7 @@ export async function loadSlotViewBranchDiff(view: SlotView) {
   }
 
   // Load branch list for the dropdown (only once per slot)
-  if (isCurrent() && view._branchDiffBranches.length === 0) {
-    view._loadBranchList();
-  }
+  ensureBranchList();
 }
 
 export async function loadSlotViewBranchList(view: SlotView) {

@@ -10,6 +10,7 @@ import type {
   GitBranchDiffFile,
   GitBranchDiffResult,
   GitDiffResult,
+  GitShowBatchResult,
   GitShowResult,
   GitStatusResult,
   ReviewGatePayload,
@@ -100,7 +101,11 @@ import {
   dedupeWorkspaceEvidenceArtifacts,
   renderWorkspaceEvidencePreview,
 } from './workspace-evidence-preview.js';
-import { WorkspaceReads } from './workspace-reads.js';
+import {
+  WorkspaceReadCancelledError,
+  WorkspaceReads,
+  WorkspaceReadUnavailableError,
+} from './workspace-reads.js';
 import {
   parseReviewWorkspaceHashState,
   type ReviewWorkspaceTab,
@@ -117,7 +122,8 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
   readonly _queries = new ReviewWorkspaceQueries(this);
   // Live slot sources are shared observations. Review-gate slots may drop currentRunId after
   // handoff, so these reads stay unpinned like their former requests; commands check the slot.
-  private readonly _reads = new WorkspaceReads(this);
+  private readonly _reads = new WorkspaceReads(this, () => this._onWorkspaceReadsChanged());
+  private _branchStatusPending = false;
   private _commandRequest?: object;
   private _recoveryRequest?: object;
   private _restoreReviewSource = false;
@@ -135,9 +141,48 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
     this.requestUpdate();
   }
 
+  private _onWorkspaceReadsChanged(): void {
+    const branchError =
+      this._reads?.errorFor?.(Methods.GIT_BRANCH_DIFF) ||
+      this._reads?.errorFor?.(Methods.GIT_STATUS);
+    if (branchError && !this._diffLoading && this._heldDiff === undefined) {
+      if (this.workspaceView) {
+        this._diffError = branchError;
+        this._diffFiles = [];
+        this._diffTestPatterns = null;
+        this._fileDiff = '';
+      } else {
+        this._recoveryPhase = 'error';
+        this._recoveryMessage = 'Review workspace failed to recover — retry when ready.';
+      }
+    }
+    const fileError = this._reads?.errorFor?.(Methods.GIT_DIFF);
+    if (
+      fileError &&
+      this._selectedFile &&
+      this._selectedCommentIdx < 0 &&
+      !this._fileDiffLoading &&
+      !this._fileDiff &&
+      this._heldDiff === undefined
+    ) {
+      this._selectedFileDiffError = fileError;
+    }
+    const showError = this._reads?.errorFor?.(Methods.GIT_SHOW);
+    if (
+      showError &&
+      this._selectedCommentIdx >= 0 &&
+      !this._commentFileLoading &&
+      !this._commentFileContent
+    ) {
+      this._commentFileUnavailable = false;
+      this._commentFileError = showError;
+    }
+  }
+
   _retireReviewScope(): void {
     this._commandRequest = undefined;
     this._reads.clear();
+    this._branchStatusPending = false;
     this._heldDiff = undefined;
     this._recoveryRequest = undefined;
     this._posting = false;
@@ -159,9 +204,11 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
     this._diffFiles = [];
     this._fileDiff = '';
     this._fileDiffLoading = false;
+    this._selectedFileDiffError = '';
     this._diffLoading = false;
     this._commentFileContent = '';
     this._commentFileError = '';
+    this._commentFileUnavailable = false;
     this._commentFileLoading = false;
     this._diffModalOpen = false;
     this._diffModalRequest++;
@@ -315,6 +362,8 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
         this._sourceLoadEpoch++;
         this._selectedCommentIdx = -1;
         this._commentFileLoading = false;
+        this._commentFileUnavailable = false;
+        this._reads.releaseMethods([Methods.GIT_SHOW]);
         this._commentFileError =
           'This finding is unavailable in the current saved review. Open a finding from its recorded review.';
         return;
@@ -507,10 +556,13 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
         this._sourceLoadEpoch++;
         this._commentFileContent = '';
         this._commentFileError = '';
+        this._commentFileUnavailable = false;
         this._commentFileLoading = false;
         this._fileDiff = '';
         this._fileDiffLoading = false;
+        this._selectedFileDiffError = '';
         this._selectedCommentIdx = -1;
+        this._reads.releaseMethods([Methods.GIT_SHOW, Methods.GIT_DIFF]);
         this._lightboxOpen = false;
         this._artifactLightboxItems = null;
         this._normalizeActiveTab();
@@ -593,16 +645,20 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
 
   private async _loadBranchDiff(
     epoch = this._recoveryEpoch || currentRecoveryEpoch(),
-    opts: { forceRefreshSlotBranch?: boolean } = {},
+    opts: { forceRefreshSlotBranch?: boolean; knownSlotBranch?: string } = {},
   ) {
     if (!this.slotId && !this.workspaceView) return;
     const captured = this._queries.capture();
     const current = () =>
       captured.current() && epoch === this._recoveryEpoch && isRecoveryEpochCurrent(epoch);
+    this._branchStatusPending = false;
     this._diffLoading = true;
     this._diffError = '';
+    this._selectedFileDiffError = '';
     this._branchMismatch = false;
     const t0 = performance.now();
+    let waitingForBranchStatus = false;
+    let deferredInit = false;
     try {
       // Check current branch — only if we have an expected branch to compare against.
       // Reuse slotBranch from slot-view's _liveGitData when provided to skip the
@@ -612,13 +668,16 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
       // can lag a checkout by hundreds of ms, which would otherwise leave the
       // diff view stuck on a stale mismatch banner.
       if (this.slotId && this.branch && !this._payload?.reviewSnapshot?.headSha) {
-        let currentBranch = opts.forceRefreshSlotBranch ? '' : this.slotBranch;
+        let currentBranch =
+          opts.knownSlotBranch ?? (opts.forceRefreshSlotBranch ? '' : this.slotBranch);
         if (!currentBranch) {
+          waitingForBranchStatus = true;
           const status = await this._reads.read<GitStatusResult>(
             Methods.GIT_STATUS,
             { slotId: this.slotId },
             (next) => this._slotStatusChanged(next.branch),
           );
+          waitingForBranchStatus = false;
           if (!current()) return;
           currentBranch = status.branch;
         }
@@ -648,8 +707,18 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
             ),
             (next) => {
               if (!current()) return;
+              this._heldDiff = undefined;
               this._diffFiles = next.files;
               this._diffTestPatterns = next.testFilePatterns ?? null;
+              this._diffError = '';
+              if (this._recoveryPhase === 'error') {
+                this._recoveryPhase = 'live';
+                this._recoveryMessage = '';
+              }
+              if (deferredInit) {
+                deferredInit = false;
+                if (!this._selectedFile) void this._selectListedFile(next.files);
+              }
             },
           );
       if (!current()) return;
@@ -659,6 +728,16 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
       await this._selectListedFile(result.files);
     } catch (err) {
       if (!current()) return;
+      if (err instanceof WorkspaceReadCancelledError) return;
+      if (err instanceof WorkspaceReadUnavailableError) {
+        if (waitingForBranchStatus) this._branchStatusPending = true;
+        else deferredInit = true;
+        if (await this._showReviewDiff(true)) return;
+        if (!current()) return;
+        this._recoveryPhase = 'live';
+        this._recoveryMessage = '';
+        return;
+      }
       console.error('[review-workspace] branch diff failed:', err);
       if (await this._showReviewDiff(true)) return;
       if (!current()) return;
@@ -708,11 +787,25 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
     return readGitSource(getResourceCache, { slotId: '', runId, ref, path });
   }
 
-  /** A newer slot status settles a branch mismatch, including after a checkout. */
+  /** A newer slot status settles a pending branch check or mismatch, including after a checkout. */
   private _slotStatusChanged(branch: string) {
     this._slotBranch = branch;
+    if (this._branchStatusPending) {
+      this._branchStatusPending = false;
+      if (branch !== this.branch && !branch.endsWith(this.branch)) {
+        this._branchMismatch = true;
+        this._recoveryPhase = 'live';
+        this._recoveryMessage = '';
+        return;
+      }
+      this._branchMismatch = false;
+      this._recoveryPhase = 'live';
+      this._recoveryMessage = '';
+      void this._loadBranchDiff(undefined, { knownSlotBranch: branch });
+      return;
+    }
     if (this._branchMismatch && (branch === this.branch || branch.endsWith(this.branch)))
-      void this._loadBranchDiff();
+      void this._loadBranchDiff(undefined, { knownSlotBranch: branch });
   }
 
   private async _checkoutBranch() {
@@ -754,9 +847,12 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
       // pane shows the all-hidden state instead of a diff the tabs no longer list.
       this._selectedFile = '';
       this._fileDiff = '';
+      this._selectedFileDiffError = '';
       this._selectedCommentIdx = -1;
       this._commentFileContent = '';
       this._commentFileError = '';
+      this._commentFileUnavailable = false;
+      this._reads.releaseMethods([Methods.GIT_SHOW, Methods.GIT_DIFF]);
       this._sourceLoadEpoch++;
       this._revealLine = 0;
       this._syncSourceToHash();
@@ -772,10 +868,13 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
     this._commentFileContent = '';
     this._commentFileLoading = false;
     this._commentFileError = '';
+    this._commentFileUnavailable = false;
+    this._reads.releaseMethods([Methods.GIT_SHOW]);
     this._revealLine = 0;
     if (syncHash) this._syncSourceToHash();
     this._fileDiffLoading = true;
     this._fileDiff = '';
+    this._selectedFileDiffError = '';
     const current = () => captured.current() && epoch === this._sourceLoadEpoch;
     if (this._heldDiff !== undefined) {
       this._fileDiff = heldFileDiff(this._heldDiff, path) ?? '';
@@ -795,18 +894,24 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
               this._payload?.reviewSnapshot,
             ),
             (next) => {
-              if (current()) this._fileDiff = next.diff;
+              if (current()) {
+                this._diffError = '';
+                this._selectedFileDiffError = '';
+                this._fileDiff = next.diff;
+              }
             },
           );
       if (current()) this._fileDiff = result.diff;
     } catch (err) {
       if (!current()) return;
+      if (err instanceof WorkspaceReadCancelledError) return;
       // The file's section of the review diff stands in for an unreadable source.
       const held = await this._reviewDiffText(true);
       const section = typeof held === 'string' ? heldFileDiff(held, path) : undefined;
       if (!current()) return;
       this._fileDiff = section ?? '';
-      if (section === undefined) this._diffError = err instanceof Error ? err.message : String(err);
+      if (section === undefined && !(err instanceof WorkspaceReadUnavailableError))
+        this._selectedFileDiffError = err instanceof Error ? err.message : String(err);
     } finally {
       if (captured.ownsView() && epoch === this._sourceLoadEpoch) this._fileDiffLoading = false;
     }
@@ -1410,6 +1515,8 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
     this._revealLine = 0;
     this._commentFileContent = '';
     this._commentFileError = '';
+    this._commentFileUnavailable = false;
+    this._selectedFileDiffError = '';
     this._commentFileLoading = true;
     this._fileDiffLoading = false;
     this._reads.releaseMethods([Methods.GIT_SHOW]);
@@ -1439,26 +1546,62 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
       return;
     }
     const keep = openedContentKeeper('gate');
+    let keepSubscribed = false;
     try {
       const result = this.workspaceView
         ? await this._readSavedSource(reviewedHead, c.path)
-        : // The reviewed head is immutable; later workspace notices carry the same content.
+        : // Keep an expected-absence observer open so a late read hydrates this finding's source.
           await readGitSource(
             getResourceCache,
             { slotId: this.slotId, ref: reviewedHead, path: c.path },
-            (params) => this._reads.read(Methods.GIT_SHOW, params, () => {}),
+            (params) =>
+              this._reads.read<GitShowBatchResult>(Methods.GIT_SHOW, params, (next) => {
+                if (!keepSubscribed || !captured.current() || epoch !== this._sourceLoadEpoch)
+                  return;
+                keepSubscribed = false;
+                this._reads.releaseMethods([Methods.GIT_SHOW]);
+                void readGitSource(
+                  getResourceCache,
+                  { slotId: this.slotId, ref: reviewedHead, path: c.path },
+                  async () => next,
+                  id,
+                ).then(
+                  (verified) => {
+                    if (!captured.current() || epoch !== this._sourceLoadEpoch) return;
+                    keep(blobKey(verified.content), verified.content);
+                    this._commentFileError = '';
+                    this._commentFileUnavailable = false;
+                    show(verified.content);
+                  },
+                  (lateErr) => {
+                    if (!captured.current() || epoch !== this._sourceLoadEpoch) return;
+                    this._commentFileUnavailable = false;
+                    this._commentFileError =
+                      lateErr instanceof Error
+                        ? lateErr.message
+                        : 'Reviewed source is unavailable.';
+                  },
+                );
+              }),
             id,
           );
       if (!captured.current() || epoch !== this._sourceLoadEpoch) return;
       keep(blobKey(result.content), result.content);
+      this._commentFileUnavailable = false;
       show(result.content);
     } catch (error) {
-      if (captured.current() && epoch === this._sourceLoadEpoch)
-        this._commentFileError =
-          error instanceof Error ? error.message : 'Reviewed source is unavailable.';
+      if (captured.current() && epoch === this._sourceLoadEpoch) {
+        if (error instanceof WorkspaceReadUnavailableError) {
+          keepSubscribed = true;
+          this._commentFileUnavailable = true;
+        } else if (!(error instanceof WorkspaceReadCancelledError)) {
+          this._commentFileError =
+            error instanceof Error ? error.message : 'Reviewed source is unavailable.';
+        }
+      }
     } finally {
       if (captured.ownsView() && epoch === this._sourceLoadEpoch) {
-        this._reads.releaseMethods([Methods.GIT_SHOW]);
+        if (!keepSubscribed) this._reads.releaseMethods([Methods.GIT_SHOW]);
         this._commentFileLoading = false;
       }
     }
@@ -1507,6 +1650,21 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
 
     if (this._commentFileError) return html`${sourceHeader}${sourceError}`;
 
+    if (comment && this._commentFileUnavailable && !this._commentFileContent) {
+      return html`${sourceHeader}
+        <div class="rw-source-context" role="status">
+          Reviewed source is temporarily unavailable.
+          ${reviewedHead
+            ? html`<button
+                class="rw-panel-toggle"
+                @click=${() => this._navigateToComment(comment, this._selectedCommentIdx)}
+              >
+                Retry source
+              </button>`
+            : nothing}
+        </div>`;
+    }
+
     if (comment && this._commentFileLoading) {
       return html`${sourceHeader}
         <div class="rw-diff-loading">Loading file...</div>`;
@@ -1515,6 +1673,17 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
     // Default: show diff
     if (this._fileDiffLoading) {
       return html`<div class="rw-diff-loading">Loading diff...</div>`;
+    }
+    if (this._selectedFileDiffError && this._selectedFile) {
+      return html`<div class="rw-source-context" role="alert">
+        ${this._selectedFileDiffError}
+        <button
+          class="rw-panel-toggle"
+          @click=${() => void this._selectFile(this._selectedFile, false)}
+        >
+          Retry diff
+        </button>
+      </div>`;
     }
     if (!this._fileDiff) {
       return html`<div class="rw-diff-empty">

@@ -70,10 +70,12 @@ export abstract class ReviewWorkspaceState extends LitElement {
   @state() _selectedFile = '';
   @state() _fileDiff = '';
   @state() _fileDiffLoading = false;
+  @state() _selectedFileDiffError = '';
   @state() _selectedCommentIdx = -1;
   @state() _commentFileContent = '';
   @state() _commentFileLoading = false;
   @state() _commentFileError = '';
+  @state() _commentFileUnavailable = false;
   @state() _revealLine = 0;
   @state() _recoveryPhase: RecoveryPhase = 'live';
   @state() _recoveryMessage = '';

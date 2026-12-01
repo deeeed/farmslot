@@ -12,7 +12,11 @@ import { Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 import { getResourceCache } from '../../resource-cache.js';
-import { retainOpenedChildren, WorkspaceReadCancelledError } from '../workspace/workspace-reads.js';
+import {
+  retainOpenedChildren,
+  WorkspaceReadCancelledError,
+  WorkspaceReadUnavailableError,
+} from '../workspace/workspace-reads.js';
 
 import type { SlotView } from './slot-view.js';
 import {
@@ -70,6 +74,7 @@ export async function initSlotViewLive(view: SlotView, epoch: number) {
   view._liveFileHashes = new Map();
   view._liveDiffContents = new Map();
 
+  let unavailable = false;
   try {
     const [fsResult, gitResult] = await Promise.all([
       view._workspaceReads.read<FsListResult>(
@@ -107,12 +112,19 @@ export async function initSlotViewLive(view: SlotView, epoch: number) {
   } catch (err) {
     if (err instanceof WorkspaceReadCancelledError || !isCurrentLiveResult(view, epoch, version))
       return;
-    view._wsError = err instanceof Error ? err.message : 'Failed to load workspace';
-    view._recoveryPhase = 'error';
-    view._recoveryMessage = 'Workspace recovery failed — retry to continue';
+    if (err instanceof WorkspaceReadUnavailableError) {
+      unavailable = true;
+    } else {
+      view._wsError = err instanceof Error ? err.message : 'Failed to load workspace';
+      view._recoveryPhase = 'error';
+      view._recoveryMessage = 'Workspace recovery failed — retry to continue';
+    }
   } finally {
     if (isCurrentLiveResult(view, epoch, version) && view._recoveryPhase !== 'error') {
-      view._recoveryPhase = view._workspaceReads.ready ? 'live' : 'stale';
+      view._recoveryPhase =
+        unavailable || view._workspaceReads.ready || view._workspaceReads.settledOrUnavailable
+          ? 'live'
+          : 'stale';
       view._recoveryMessage = '';
     }
     if (view._recoveryEpoch === epoch) view._wsLoading = false;
@@ -158,6 +170,7 @@ export async function refreshSlotViewGitStatus(view: SlotView) {
   } catch (error) {
     if (
       !(error instanceof WorkspaceReadCancelledError) &&
+      !(error instanceof WorkspaceReadUnavailableError) &&
       isCurrentLiveResult(view, epoch, version)
     )
       view._wsError = error instanceof Error ? error.message : String(error);
@@ -187,7 +200,11 @@ export async function loadSlotViewDirectory(view: SlotView, dirPath: string) {
     if (!isCurrentLiveResult(view, epoch, version) || !view._workspaceReads.owns(result)) return;
     view._liveEntries = updateSlotViewTreeChildren(view._liveEntries, dirPath, result.entries);
   } catch (err) {
-    if (err instanceof WorkspaceReadCancelledError || !isCurrentLiveResult(view, epoch, version))
+    if (
+      err instanceof WorkspaceReadCancelledError ||
+      err instanceof WorkspaceReadUnavailableError ||
+      !isCurrentLiveResult(view, epoch, version)
+    )
       return;
     view._wsError = err instanceof Error ? err.message : 'Failed to load directory';
     view._recoveryPhase = 'error';
@@ -214,7 +231,8 @@ export async function reloadSlotViewTree(view: SlotView) {
     );
     view._liveEntries = retainOpenedChildren(view._liveEntries, result.entries);
   } catch (err) {
-    if (err instanceof WorkspaceReadCancelledError) return;
+    if (err instanceof WorkspaceReadCancelledError || err instanceof WorkspaceReadUnavailableError)
+      return;
     console.warn(
       '[slot-view] reload tree failed:',
       err instanceof Error ? err.message : String(err),
@@ -276,7 +294,11 @@ export async function loadSlotViewFileContent(
     if (!result.held) noteSlotViewReadAccess(view, path, true);
     return true;
   } catch (err) {
-    if (err instanceof WorkspaceReadCancelledError || !isCurrentLiveResult(view, epoch, version))
+    if (
+      err instanceof WorkspaceReadCancelledError ||
+      err instanceof WorkspaceReadUnavailableError ||
+      !isCurrentLiveResult(view, epoch, version)
+    )
       return false;
     noteSlotViewReadAccess(view, path, false);
     const message = err instanceof Error ? err.message : String(err);
@@ -351,7 +373,11 @@ export async function loadSlotViewDiffContent(
     view._liveDiffContents = next;
     return true;
   } catch (err) {
-    if (err instanceof WorkspaceReadCancelledError || !isCurrentLiveResult(view, epoch, version))
+    if (
+      err instanceof WorkspaceReadCancelledError ||
+      err instanceof WorkspaceReadUnavailableError ||
+      !isCurrentLiveResult(view, epoch, version)
+    )
       return false;
     if (options.warnLabel) {
       console.warn(
@@ -402,7 +428,11 @@ export async function loadSlotViewGitFileContent(
     view._liveFileContents = next;
     return true;
   } catch (err) {
-    if (err instanceof WorkspaceReadCancelledError || !isCurrentLiveResult(view, epoch, version))
+    if (
+      err instanceof WorkspaceReadCancelledError ||
+      err instanceof WorkspaceReadUnavailableError ||
+      !isCurrentLiveResult(view, epoch, version)
+    )
       return false;
     const next = new Map(view._liveFileContents);
     next.set(cacheKey, `Error: ${err instanceof Error ? err.message : 'Failed to read file'}`);

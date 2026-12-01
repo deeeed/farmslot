@@ -1,10 +1,14 @@
 import type { GitDiffResult } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
 
+import { isExpectedReadAbsence } from '../../utils/resource-read-status.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { browserViewState } from '../../utils/view-state.js';
 import type { ResourcePanel } from '../resources/resource-panel.js';
-import { WorkspaceReadCancelledError } from '../workspace/workspace-reads.js';
+import {
+  WorkspaceReadCancelledError,
+  WorkspaceReadUnavailableError,
+} from '../workspace/workspace-reads.js';
 
 import type { SlotView } from './slot-view.js';
 import { committedReviewFileDiffRequest } from './slot-view-branch-model.js';
@@ -184,28 +188,62 @@ export async function openSlotViewFileFromUrl(view: SlotView, file: string): Pro
     view._branchDiffBase = base;
     const cacheKey = branchDiffKey(base, head, path);
     if (view._isLive && !view._liveDiffContents.has(cacheKey)) {
+      const openAsFileTab = () => {
+        if (view._openFiles.some((f) => f.path === cacheKey && f.type !== 'file')) {
+          view._openFiles = view._openFiles.map((f) =>
+            f.path === cacheKey ? { ...f, type: 'file', pinned: true } : f,
+          );
+          view._activeFile = cacheKey;
+          return;
+        }
+        view._openFile(cacheKey, 'file');
+        view._pinFile(cacheKey);
+      };
+      const openEmptyBranchDiffAsSource = async () => {
+        const loaded = await loadSlotViewGitFileContent(view, cacheKey, path, head);
+        if (!loaded) {
+          const state = view._workspaceReads.stateOf?.(Methods.GIT_SHOW, {
+            slotId: view.slotId,
+            ref: head,
+            path,
+          });
+          if (state && isExpectedReadAbsence(state)) openAsFileTab();
+          return;
+        }
+        openAsFileTab();
+      };
+      const version = view._workspaceReads.version;
+      let settled = false;
       try {
         const result = await view._workspaceReads.read<GitDiffResult>(
           Methods.GIT_DIFF,
           parsed.head
             ? { slotId: view.slotId, path, base, head, target: 'head' }
             : committedReviewFileDiffRequest(view.slotId, path, base, reviewSnapshot),
-          (result) => {
-            view._liveDiffContents = new Map(view._liveDiffContents).set(cacheKey, result.diff);
+          (next) => {
+            if (version !== view._workspaceReads.version) return;
+            if (!next.diff.trim()) {
+              if (settled) void openEmptyBranchDiffAsSource();
+              return;
+            }
+            view._liveDiffContents = new Map(view._liveDiffContents).set(cacheKey, next.diff);
           },
         );
+        settled = true;
         if (!result.diff.trim()) {
-          const loaded = await loadSlotViewGitFileContent(view, cacheKey, path, head);
-          if (!loaded) return;
-          view._openFile(cacheKey, 'file');
-          view._pinFile(cacheKey);
+          await openEmptyBranchDiffAsSource();
           return;
         }
         const next = new Map(view._liveDiffContents);
         next.set(cacheKey, result.diff);
         view._liveDiffContents = next;
       } catch (err) {
+        settled = true;
         if (err instanceof WorkspaceReadCancelledError) return;
+        if (err instanceof WorkspaceReadUnavailableError) {
+          view._openBranchDiffFile(path, cacheKey);
+          return;
+        }
         const next = new Map(view._liveDiffContents);
         next.set(cacheKey, `Error: ${err instanceof Error ? err.message : 'Failed to load diff'}`);
         view._liveDiffContents = next;
@@ -216,5 +254,15 @@ export async function openSlotViewFileFromUrl(view: SlotView, file: string): Pro
   }
 
   await view._handleFileSelect(file);
+  if (!view._openFiles.some((tab) => tab.path === file) && view._isLive) {
+    const state = view._workspaceReads.stateOf?.(Methods.FS_READ, {
+      slotId: view.slotId,
+      path: file,
+    });
+    if (state && isExpectedReadAbsence(state)) {
+      view._openFile(file, 'file', true);
+      return;
+    }
+  }
   view._pinFile(file);
 }

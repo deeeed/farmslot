@@ -2,7 +2,10 @@ import type { FsListResult } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
 
 import { isRecoveryEpochCurrent } from '../../utils/reconnect.js';
-import { WorkspaceReadCancelledError } from '../workspace/workspace-reads.js';
+import {
+  WorkspaceReadCancelledError,
+  WorkspaceReadUnavailableError,
+} from '../workspace/workspace-reads.js';
 
 import type { SlotView } from './slot-view.js';
 import {
@@ -54,11 +57,40 @@ export async function autoPinSlotViewTaskFolder(view: AutoPinTaskFolderView) {
     ...(directPinned ? [directPinned] : []),
     ...slotViewPinnedFolderCandidates(taskRelPath),
   ];
+  const unavailableCandidates: string[] = [];
+  let winner = '';
+  const dropProbe = (path: string) => {
+    view._workspaceReads.drop(Methods.FS_LIST, {
+      slotId: view.slotId,
+      path,
+      includeIgnored: true,
+    });
+  };
+  const dropOtherProbes = (winningPath: string) => {
+    for (const path of unavailableCandidates) {
+      if (path !== winningPath) dropProbe(path);
+    }
+  };
+  const applyMatch = (candidate: string, entries: FsListResult['entries']): boolean => {
+    if (entries.length === 0) return false;
+    if (winner || view._pinnedFolder) {
+      if (winner !== candidate && view._pinnedFolder !== candidate) dropProbe(candidate);
+      return true;
+    }
+    winner = candidate;
+    view._pinnedFolder = candidate;
+    view._autoPinProbedFor = taskRelPath;
+    dropOtherProbes(candidate);
+    view._saveLayout();
+    view._loadPinnedEntries();
+    return true;
+  };
   for (const candidate of candidates) {
-    if (view._pinnedFolder === candidate) {
-      view._autoPinProbedFor = taskRelPath;
+    if (winner || view._pinnedFolder) {
+      if (view._pinnedFolder === candidate) view._autoPinProbedFor = taskRelPath;
       return;
     }
+    let settled = false;
     try {
       const result = await view._workspaceReads.read<FsListResult>(
         Methods.FS_LIST,
@@ -67,25 +99,34 @@ export async function autoPinSlotViewTaskFolder(view: AutoPinTaskFolderView) {
           path: candidate,
           includeIgnored: true,
         },
-        () => {},
+        (next) => {
+          if (!settled || version !== view._workspaceReads.version) return;
+          if (winner || view._pinnedFolder) {
+            if (winner !== candidate && view._pinnedFolder !== candidate) dropProbe(candidate);
+            return;
+          }
+          applyMatch(candidate, next.entries);
+        },
       );
+      settled = true;
       if (version !== view._workspaceReads.version) return;
-      if (result.entries.length > 0) {
-        view._pinnedFolder = candidate;
-        view._autoPinProbedFor = taskRelPath;
-        view._saveLayout();
-        view._loadPinnedEntries();
+      if (winner || view._pinnedFolder) {
+        if (winner !== candidate && view._pinnedFolder !== candidate) dropProbe(candidate);
         return;
       }
+      if (applyMatch(candidate, result.entries)) return;
+      dropProbe(candidate);
     } catch (error) {
+      settled = true;
       // A replacement workspace owns its own probes and error state.
       if (version !== view._workspaceReads.version || error instanceof WorkspaceReadCancelledError)
         return;
-      view._workspaceReads.drop(Methods.FS_LIST, {
-        slotId: view.slotId,
-        path: candidate,
-        includeIgnored: true,
-      });
+      if (error instanceof WorkspaceReadUnavailableError) {
+        // Keep the probe observation alive so a recovering workspace can pin automatically.
+        unavailableCandidates.push(candidate);
+        continue;
+      }
+      dropProbe(candidate);
       if (!(error instanceof Error && /ENOENT|not found|no such file/i.test(error.message))) {
         view._wsError = error instanceof Error ? error.message : String(error);
         return;
@@ -93,6 +134,9 @@ export async function autoPinSlotViewTaskFolder(view: AutoPinTaskFolderView) {
       // An unused candidate is absent; no failed opened-directory query is retained.
     }
   }
+
+  // If any probe hit expected absence, wait for observer recovery rather than pinning a fallback.
+  if (unavailableCandidates.length > 0) return;
 
   // None found — use first candidate as fallback and stop probing for this taskRelPath.
   if (!view._pinnedFolder || !candidates.includes(view._pinnedFolder)) {
@@ -137,6 +181,11 @@ export async function loadSlotViewPinnedEntries(view: SlotView) {
     if (!isCurrentPinnedResult(view, epoch)) return;
     view._pinnedEntries = result.entries;
   } catch (err) {
+    if (err instanceof WorkspaceReadCancelledError) return;
+    if (err instanceof WorkspaceReadUnavailableError) {
+      if (isCurrentPinnedResult(view, epoch)) view._pinnedEntries = [];
+      return;
+    }
     console.warn(
       '[slot-view] pinned entries load failed:',
       err instanceof Error ? err.message : String(err),
@@ -174,6 +223,8 @@ export async function loadSlotViewPinnedSubdir(view: SlotView, dirPath: string) 
     if (!isCurrentPinnedResult(view, epoch)) return;
     view._pinnedEntries = updateSlotViewTreeChildren(view._pinnedEntries, dirPath, result.entries);
   } catch (err) {
+    if (err instanceof WorkspaceReadCancelledError || err instanceof WorkspaceReadUnavailableError)
+      return;
     console.warn(
       '[slot-view] load pinned subdir failed:',
       err instanceof Error ? err.message : String(err),

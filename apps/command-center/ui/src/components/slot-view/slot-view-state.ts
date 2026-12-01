@@ -19,6 +19,7 @@ import type {
   TaskProgressResult,
   TaskProgressStructured,
 } from '@farmslot/protocol';
+import { Methods } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 import type { ChecklistProgressStep } from '@farmslot/review-dispatch';
 
@@ -308,7 +309,15 @@ export abstract class SlotViewState extends LitElement {
         this._recoveryPhase = 'live';
         this._recoveryMessage = '';
         this._wsError = '';
+      } else if (
+        this._workspaceReads?.settledOrUnavailable &&
+        this._recoveryPhase === 'rehydrating'
+      ) {
+        this._recoveryPhase = 'live';
+        this._recoveryMessage = '';
       }
+      const branchError = this._workspaceReads?.errorFor(Methods.GIT_BRANCH_DIFF);
+      if (branchError && !this._branchDiffLoading) this._branchDiffError = branchError;
     },
     () => this._linkedRun?.id,
     () => {
@@ -373,12 +382,28 @@ export abstract class SlotViewState extends LitElement {
     return this._isLive && !this._workspaceReads.hasData && this._recoveryPhase !== 'live';
   }
 
+  /** Core slot workspace reads (`fs.list` on `.` and `git.status`) are current and ready. */
+  get _coreWorkspaceReadsReady(): boolean {
+    if (!this.slotId) return false;
+    const fsReady =
+      this._workspaceReads.stateOf(Methods.FS_LIST, {
+        slotId: this.slotId,
+        path: '.',
+        includeIgnored: this._showIgnored,
+      })?.status === 'ready';
+    const gitReady =
+      this._workspaceReads.stateOf(Methods.GIT_STATUS, { slotId: this.slotId })?.status === 'ready';
+    return fsReady && gitReady;
+  }
+
+  /** Live-slot mutations require current core workspace reads even when browsing is unblocked. */
+  get _isMutationBlocked(): boolean {
+    return this._isRecoveryBlocked || (this._isLive && !this._coreWorkspaceReadsReady);
+  }
+
   get _runActionsBlocked(): boolean {
     return (
-      this._isRecoveryBlocked ||
-      !this._workspaceReads.ready ||
-      !this._linkedRunCurrent ||
-      gateway.connectionState !== 'connected'
+      this._isMutationBlocked || !this._linkedRunCurrent || gateway.connectionState !== 'connected'
     );
   }
 

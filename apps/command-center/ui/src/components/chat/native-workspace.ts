@@ -21,7 +21,11 @@ import { diffSelectionHandOff } from '../../utils/diff-test-filter.js';
 import { renderChatMarkdown } from '../../utils/markdown.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
-import { WorkspaceReads } from '../workspace/workspace-reads.js';
+import {
+  WorkspaceReadCancelledError,
+  WorkspaceReads,
+  WorkspaceReadUnavailableError,
+} from '../workspace/workspace-reads.js';
 
 /** Commands a native view sends. Its reads come from the shared resource cache. */
 export type NativeSessionCommand =
@@ -296,6 +300,7 @@ export class NativeWorkspace extends LitElement {
     const executionNodeId = this.executionNodeId;
     this.loading = true;
     this.error = '';
+    let restoreSelected = false;
     try {
       if (this.tab === 'files') {
         const result = await this.reads.read<NativeWorkspaceListResult>(
@@ -327,12 +332,18 @@ export class NativeWorkspace extends LitElement {
         this.changes = result;
         this.error = '';
       }
-      if (this.selected)
-        await this.openFile(this.selected, this.display, sessionId, executionNodeId);
+      restoreSelected = true;
     } catch (error) {
-      if (revision === this.revision) this.error = (error as Error).message;
+      if (error instanceof WorkspaceReadUnavailableError) {
+        restoreSelected = true;
+      } else if (revision === this.revision && !(error instanceof WorkspaceReadCancelledError)) {
+        this.error = (error as Error).message;
+      }
     } finally {
       if (revision === this.revision) this.loading = false;
+    }
+    if (restoreSelected && revision === this.revision && this.selected) {
+      await this.openFile(this.selected, this.display, sessionId, executionNodeId);
     }
   }
 
@@ -406,7 +417,12 @@ export class NativeWorkspace extends LitElement {
         }
       }
     } catch (error) {
-      if (revision === this.revision) this.error = (error as Error).message;
+      if (
+        revision === this.revision &&
+        !(error instanceof WorkspaceReadCancelledError) &&
+        !(error instanceof WorkspaceReadUnavailableError)
+      )
+        this.error = (error as Error).message;
     } finally {
       if (revision === this.revision) this.loading = false;
     }

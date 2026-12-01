@@ -136,3 +136,31 @@ test('a file link opens its file in the Files tab at its line, listing its direc
   await view.openFile('src/lib/other.ts', 'source');
   assert.equal(view.line, 0);
 });
+
+test('expected read absence clears native-workspace loading without painting an error', async () => {
+  const { WorkspaceReadUnavailableError } = await import('../workspace/workspace-reads.js');
+  const view = makeWorkspace(() =>
+    Promise.reject(new WorkspaceReadUnavailableError('Native workspace node disconnected')),
+  );
+  await view.openFile('src/app.ts', 'source');
+  assert.equal(view.loading, false);
+  assert.equal(Reflect.get(view, 'error'), '');
+});
+
+test('refresh still restores a URL-selected file when changes/listing read hits expected absence', async () => {
+  const { WorkspaceReadUnavailableError } = await import('../workspace/workspace-reads.js');
+  const methods: string[] = [];
+  const view = makeWorkspace(async (method) => {
+    methods.push(method);
+    if (method === 'native.session.workspace.changes') {
+      throw new WorkspaceReadUnavailableError('Native workspace node disconnected');
+    }
+    return { path: 'src/selected.ts', diff: '+restored' };
+  });
+  view.selected = 'src/selected.ts';
+  await Reflect.get(view, 'refresh').call(view);
+  assert.deepEqual(methods, ['native.session.workspace.changes', 'native.session.workspace.diff']);
+  assert.equal(view.diff?.diff, '+restored');
+  assert.equal(view.loading, false);
+  assert.equal(Reflect.get(view, 'error'), '');
+});

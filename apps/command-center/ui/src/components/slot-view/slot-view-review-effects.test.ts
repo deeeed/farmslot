@@ -592,3 +592,43 @@ test('a cleared workspace opens the same branch again', async () => {
   await reopened;
   assert.deepEqual(view._branchDiffFiles, [{ path: 'fresh.ts' }]);
 });
+
+test('expected read absence clears branch-diff loading without surfacing an error and loads branches on recovery', async () => {
+  const { WorkspaceReadUnavailableError } = await import('../workspace/workspace-reads.js');
+  const view = makeView();
+  let branchLoads = 0;
+  view._loadBranchList = () => {
+    branchLoads++;
+    view._branchDiffBranches = ['main', 'feat/x'];
+  };
+  const load = loadSlotViewBranchDiff(asView(view));
+  pending
+    .shift()
+    ?.reject(new WorkspaceReadUnavailableError('Run no longer owns this slot workspace'));
+  await load;
+  assert.equal(view._branchDiffLoading, false);
+  assert.equal(view._branchDiffError, null);
+  assert.deepEqual(view._branchDiffFiles, []);
+  assert.equal(branchLoads, 0);
+
+  // First successful observation runs one-time branch-list setup.
+  view._workspaceReads.publish({
+    base: 'main',
+    head: 'feat/x',
+    files: [{ path: 'recovered.ts' }],
+    totalAdditions: 1,
+    totalDeletions: 0,
+  });
+  assert.equal(branchLoads, 1);
+  assert.deepEqual(view._branchDiffFiles, [{ path: 'recovered.ts' }]);
+
+  // Subsequent updates do not redundantly re-run one-time branch-list setup.
+  view._workspaceReads.publish({
+    base: 'main',
+    head: 'feat/x',
+    files: [{ path: 'recovered.ts' }, { path: 'second.ts' }],
+    totalAdditions: 2,
+    totalDeletions: 0,
+  });
+  assert.equal(branchLoads, 1);
+});

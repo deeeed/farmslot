@@ -123,9 +123,11 @@ export function renderSlotViewHeader(
                 ? html`
                     <button
                       style="background:${colors.lifecycleManual}22; color:${colors.lifecycleManual}; border:1px solid ${colors.lifecycleManual}44; padding:2px 8px; border-radius:4px; font-size:11px; font-family:${fonts.mono}; cursor:pointer; margin-left:4px"
-                      ?disabled=${view._isRecoveryBlocked}
+                      ?disabled=${view._isMutationBlocked}
                       @click=${() => view._toggleManual(true)}
-                      title="Reserve this slot for manual work — prevents auto-dispatch"
+                      title=${view._isMutationBlocked
+                        ? AVAILABLE_AFTER_REFRESH
+                        : 'Reserve this slot for manual work — prevents auto-dispatch'}
                     >
                       Hold for manual work
                     </button>
@@ -134,9 +136,11 @@ export function renderSlotViewHeader(
                   ? html`
                       <button
                         style="background:${colors.lifecycleReady}22; color:${colors.lifecycleReady}; border:1px solid ${colors.lifecycleReady}44; padding:2px 8px; border-radius:4px; font-size:11px; font-family:${fonts.mono}; cursor:pointer; margin-left:4px"
-                        ?disabled=${view._isRecoveryBlocked}
+                        ?disabled=${view._isMutationBlocked}
                         @click=${() => view._toggleManual(false)}
-                        title="Make this slot available for dispatch again"
+                        title=${view._isMutationBlocked
+                          ? AVAILABLE_AFTER_REFRESH
+                          : 'Make this slot available for dispatch again'}
                       >
                         Release to pool
                       </button>
@@ -220,9 +224,9 @@ export function renderSlotViewHeader(
                   <button
                     class="sv-slot-action-btn ${action.style} ${failed ? 'failed' : ''}"
                     ?disabled=${view._runningSlotActionIds.includes(action.id) ||
-                    view._isRecoveryBlocked}
+                    view._isMutationBlocked}
                     @click=${() => view._runConfiguredSlotAction(action.id)}
-                    title=${view._isRecoveryBlocked
+                    title=${view._isMutationBlocked
                       ? AVAILABLE_AFTER_REFRESH
                       : failed
                         ? `Failed: ${view._failedSlotActionMsg}`

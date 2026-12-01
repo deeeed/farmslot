@@ -24,7 +24,7 @@ export function runConfiguredSlotViewAction(view: SlotView, actionId: string): v
     !canRunSlotViewAction({
       action,
       runningActionIds: view._runningSlotActionIds,
-      recoveryBlocked: view._isRecoveryBlocked,
+      recoveryBlocked: view._isMutationBlocked,
     }) ||
     !action
   ) {
