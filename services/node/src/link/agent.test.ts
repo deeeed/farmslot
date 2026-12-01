@@ -461,4 +461,27 @@ test('pre-admission STALE_AUTHORITY and POLICY_REFUSED set admitted:false only w
     assert.notEqual(error.details?.admitted, false);
     return true;
   });
+
+  // 4. Unreadable/corrupt receipt store withholds admitted:false and preserves read failure cause.
+  const corruptCmdId = 'corrupt-receipt-cmd';
+  const corruptReceiptPath = path.join(
+    root,
+    'receipts',
+    `${createHash('sha256').update(corruptCmdId).digest('hex')}.json`,
+  );
+  await writeFile(corruptReceiptPath, '{corrupt json', 'utf8');
+  await assert.rejects(
+    agent.handle('node.link.command', {
+      ...admittedCmd,
+      commandId: corruptCmdId,
+    }),
+    (error: unknown) => {
+      assert(error instanceof NodeLinkFailure);
+      assert.equal(error.code, 'STALE_AUTHORITY');
+      assert.notEqual(error.details?.admitted, false);
+      assert.match(error.message, /could not verify non-admission from receipt store/u);
+      assert(error.cause instanceof Error, 'expected receipt read failure preserved on cause');
+      return true;
+    },
+  );
 });

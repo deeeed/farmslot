@@ -80,14 +80,32 @@ const { makeVars } = await import('../runners/test-fixtures.js');
 async function linkedSlotNode(t: TestContext, root: string, machine: string, slotId: string) {
   const repoDir = path.join(root, slotId);
   await mkdir(repoDir, { recursive: true });
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>((resolve) => server.once('listening', resolve));
+  let server: WebSocketServer | undefined;
+  let nodeSocket: WebSocket | undefined;
+  let gatewaySocket: WebSocket | undefined;
+  let agent: NodeLinkAgent | undefined;
+  t.after(async () => {
+    try {
+      await agent?.retire();
+    } finally {
+      if (gatewaySocket) unregisterByWs(gatewaySocket);
+      nodeSocket?.terminate();
+      gatewaySocket?.terminate();
+      if (server) {
+        const closing = server;
+        await new Promise<void>((resolve) => closing.close(() => resolve()));
+      }
+    }
+  });
+
+  server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise<void>((resolve) => server!.once('listening', resolve));
   const address = server.address();
   assert(address && typeof address !== 'string');
-  const accepted = new Promise<WebSocket>((resolve) => server.once('connection', resolve));
-  const nodeSocket = new WebSocket(`ws://127.0.0.1:${address.port}`);
-  const gatewaySocket = await accepted;
-  await new Promise<void>((resolve) => nodeSocket.once('open', resolve));
+  const accepted = new Promise<WebSocket>((resolve) => server!.once('connection', resolve));
+  nodeSocket = new WebSocket(`ws://127.0.0.1:${address.port}`);
+  gatewaySocket = await accepted;
+  await new Promise<void>((resolve) => nodeSocket!.once('open', resolve));
 
   await writeFile(
     path.join(suiteRoot, 'pool', `${machine}.json`),
@@ -95,7 +113,7 @@ async function linkedSlotNode(t: TestContext, root: string, machine: string, slo
       machine,
       project: 'fixture-project',
       platform: 'cli',
-      os: 'darwin',
+      os: process.platform === 'darwin' ? 'darwin' : 'linux',
       host: 'remote.invalid',
       ssh_user: 'fixture',
       env: { FARMSLOT_NODE_LINK_ENABLED: '1' },
@@ -104,36 +122,28 @@ async function linkedSlotNode(t: TestContext, root: string, machine: string, slo
   );
 
   const principal = { principalId: `node-${machine}`, generation: 0 };
-  const agent = new NodeLinkAgent(
+  const connectedNodeSocket = nodeSocket;
+  const connectedGatewaySocket = gatewaySocket;
+  agent = new NodeLinkAgent(
     path.join(root, 'receipts'),
     machine,
     principal,
-    () => nodeSocket.readyState === WebSocket.OPEN,
+    () => connectedNodeSocket.readyState === WebSocket.OPEN,
     (frame) => {
-      nodeSocket.send(JSON.stringify(frame));
+      connectedNodeSocket.send(JSON.stringify(frame));
       return true;
     },
   );
+  const activeAgent = agent;
   const grants: NodeLinkGrant[] = [];
 
-  t.after(async () => {
-    try {
-      await agent.retire();
-    } finally {
-      unregisterByWs(gatewaySocket);
-      nodeSocket.terminate();
-      gatewaySocket.terminate();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  });
-
-  nodeSocket.on('message', async (raw) => {
+  connectedNodeSocket.on('message', async (raw) => {
     const frame = JSON.parse(raw.toString()) as { id: string; method: string; params: unknown };
     if (frame.method === 'node.link.authorize') {
       grants.push(frame.params as NodeLinkGrant);
     }
     try {
-      let payload = await agent.handle(frame.method, frame.params);
+      let payload = await activeAgent.handle(frame.method, frame.params);
       // Substitute the fake tmux binary for `system.which` so node-pty spawns our fixture.
       if (
         frame.method === 'node.link.command' &&
@@ -153,9 +163,9 @@ async function linkedSlotNode(t: TestContext, root: string, machine: string, slo
           },
         };
       }
-      nodeSocket.send(JSON.stringify({ type: 'res', id: frame.id, ok: true, payload }));
+      connectedNodeSocket.send(JSON.stringify({ type: 'res', id: frame.id, ok: true, payload }));
     } catch (error) {
-      nodeSocket.send(
+      connectedNodeSocket.send(
         JSON.stringify({
           type: 'res',
           id: frame.id,
@@ -172,7 +182,7 @@ async function linkedSlotNode(t: TestContext, root: string, machine: string, slo
     }
   });
 
-  gatewaySocket.on('message', (raw) => {
+  connectedGatewaySocket.on('message', (raw) => {
     const frame = JSON.parse(raw.toString());
     if (frame.type === 'res') {
       handleNodeResponse(
@@ -181,18 +191,18 @@ async function linkedSlotNode(t: TestContext, root: string, machine: string, slo
         frame.payload,
         frame.error?.message,
         frame.error?.code,
-        gatewaySocket,
+        connectedGatewaySocket,
         frame.error?.details,
       );
     } else if (frame.event === 'node.link.stream') {
-      acceptNodeLinkStream(gatewaySocket, frame.payload);
+      acceptNodeLinkStream(connectedGatewaySocket, frame.payload);
     }
   });
 
   registerNode(
     machine,
     process.pid,
-    gatewaySocket,
+    connectedGatewaySocket,
     PROTOCOL_VERSION,
     PROTOCOL_VERSION,
     undefined,
@@ -205,7 +215,7 @@ async function linkedSlotNode(t: TestContext, root: string, machine: string, slo
     true,
     {
       node: { protocolVersion: PROTOCOL_VERSION },
-      nodeLink: nodeLinkCapabilities(agent.capabilities),
+      nodeLink: nodeLinkCapabilities(activeAgent.capabilities),
       nodePrincipal: principal,
     },
   );
@@ -218,7 +228,7 @@ async function linkedSlotNode(t: TestContext, root: string, machine: string, slo
     remoteRepo: repoDir,
   });
 
-  return { agent, grants, principal, repoDir, vars };
+  return { agent: activeAgent, grants, principal, repoDir, vars };
 }
 
 test(
@@ -319,7 +329,7 @@ test(
       (g) => g.operations.includes('process.run') && g.process?.terminal !== undefined,
     );
     assert(ptyGrant, 'expected a linked PTY grant');
-    assert.equal(ptyGrant.target.resourceId, `terminal:${slotId}`);
+    assert.equal(ptyGrant.target.resourceId, `terminal:${slotId}:bare`);
     assert.equal(
       ptyGrant.authority.lease,
       undefined,
@@ -350,7 +360,97 @@ test(
       cols: 110,
       rows: 34,
     });
-    assert.equal(resizedKey, slotId);
+    assert.equal(resizedKey, `${slotId}:bare`);
+  },
+);
+
+test(
+  'switching from leased primary to bareSession within linger opens a separate unfenced bare PTY',
+  { timeout: 30_000 },
+  async (t) => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'nl-term-switch-')));
+    const machine = 'nl-term-switch-node';
+    const slotId = 'nl-term-switch-slot-1';
+    const { grants } = await linkedSlotNode(t, root, machine, slotId);
+    t.after(() => rm(root, { recursive: true, force: true }));
+
+    await writeFile(
+      process.env.FARMSLOT_TEST_STATUS_FILE!,
+      JSON.stringify({
+        slots: [{ slot: slotId, slot_epoch: 10, current_run_id: 'run-before-postmortem' }],
+      }),
+    );
+
+    // 1. Attach run-bound primary PTY and unsubscribe (enters the 8s linger window).
+    const primarySub = await terminalSubscribe(
+      { slotId, interactive: true, cols: 100, rows: 30 },
+      () => undefined,
+    );
+    assert.equal(primarySub.key, slotId);
+    await terminalUnsubscribe(
+      { slotId, interactive: true },
+      primarySub.handler,
+      primarySub.ptyHandler,
+    );
+
+    // 2. Immediately switch to bareSession: true within the linger window.
+    let sawBareOutput!: () => void;
+    const bareOutputReady = new Promise<void>((resolve) => {
+      sawBareOutput = resolve;
+    });
+    const bareSub = await terminalSubscribe(
+      { slotId, bareSession: true, interactive: true, cols: 90, rows: 28 },
+      (event, payload) => {
+        if (
+          event === 'terminal.data' &&
+          payload &&
+          typeof payload === 'object' &&
+          'json' in payload &&
+          typeof payload.json === 'string' &&
+          payload.json.includes('FAKE_TMUX_ATTACHED')
+        ) {
+          sawBareOutput();
+        }
+      },
+    );
+    t.after(async () => {
+      await terminalUnsubscribe(
+        { slotId, bareSession: true, interactive: true },
+        bareSub.handler,
+        bareSub.ptyHandler,
+      );
+    });
+    await bareOutputReady;
+
+    assert.equal(bareSub.key, `${slotId}:bare`);
+    assert.equal(
+      bareSub.joined,
+      false,
+      'bare postmortem attach must not reuse the lingering leased primary PTY',
+    );
+    const ptyGrants = grants.filter(
+      (g) => g.operations.includes('process.run') && g.process?.terminal !== undefined,
+    );
+    assert.equal(ptyGrants.length, 2);
+    assert.equal(ptyGrants[0]!.target.resourceId, `terminal:${slotId}`);
+    assert.equal(ptyGrants[0]!.authority.lease?.runId, 'run-before-postmortem');
+    assert.equal(ptyGrants[1]!.target.resourceId, `terminal:${slotId}:bare`);
+    assert.equal(ptyGrants[1]!.authority.lease, undefined);
+
+    // 3. Slot epoch / current_run_id changes: the separate bare PTY survives and resizes cleanly.
+    await writeFile(
+      process.env.FARMSLOT_TEST_STATUS_FILE!,
+      JSON.stringify({
+        slots: [{ slot: slotId, slot_epoch: 11, current_run_id: null }],
+      }),
+    );
+    const resizedKey = await terminalResize({
+      slotId,
+      bareSession: true,
+      cols: 115,
+      rows: 35,
+    });
+    assert.equal(resizedKey, `${slotId}:bare`);
   },
 );
 

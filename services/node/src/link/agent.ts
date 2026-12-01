@@ -165,11 +165,22 @@ export class NodeLinkAgent {
           error instanceof NodeLinkFailure &&
           (error.code === 'STALE_AUTHORITY' || error.code === 'POLICY_REFUSED') &&
           error.details?.admitted === undefined &&
-          !this.pending.has(command.commandId) &&
-          (await this.executor.commands.isUnadmitted(command.commandId)) &&
           !this.pending.has(command.commandId)
-        )
-          throw new NodeLinkFailure(error.code, error.message, { admitted: false });
+        ) {
+          const check = await this.executor.commands.checkUnadmitted(command.commandId);
+          if (check.unadmitted && !this.pending.has(command.commandId))
+            throw new NodeLinkFailure(error.code, error.message, { admitted: false });
+          if (!check.unadmitted && check.readError !== undefined) {
+            const detail =
+              check.readError instanceof Error ? check.readError.message : String(check.readError);
+            const failure = new NodeLinkFailure(
+              error.code,
+              `${error.message} (could not verify non-admission from receipt store: ${detail})`,
+            );
+            failure.cause = check.readError;
+            throw failure;
+          }
+        }
         throw error;
       }
       const boundGrantRevision = this.executor.grantRevisionFor(command);
