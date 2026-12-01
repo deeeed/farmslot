@@ -27,6 +27,7 @@ let slotVarsThrows: boolean;
 let hookResultHead: string;
 let hookIsDescendant: boolean;
 let hookChangedFiles: string[];
+let hookDiffExitCode: number;
 let hookAdvancesRemote: boolean;
 let signatureError: string | null;
 let remoteHead: string;
@@ -35,6 +36,7 @@ const commands: string[] = [];
 const substeps: Array<{ name?: string; detail?: string }> = [];
 const mutations: string[] = [];
 const signatureChecks: Array<{ baseRef: string; headRef: string }> = [];
+const persistedStates: Array<unknown> = [];
 
 const ok = (stdout = '') => ({ stdout, stderr: '', exitCode: 0 });
 
@@ -91,10 +93,12 @@ mock.module('../core/exec.js', {
         return ok('updated changelog');
       }
       if (command.includes('FILES_BEGIN')) {
-        const lines = [`LOCAL=${hookResultHead}`, `REMOTE=${remoteHead}`];
-        if (hookIsDescendant && hookResultHead !== approvedHead) lines.push('ANCESTOR=1');
-        lines.push('FILES_BEGIN', ...hookChangedFiles, 'FILES_END');
-        return ok(`${lines.join('\n')}\n`);
+        const header = [`LOCAL=${hookResultHead}`, `REMOTE=${remoteHead}`];
+        if (hookIsDescendant && hookResultHead !== approvedHead) header.push('ANCESTOR=1');
+        const payload = hookChangedFiles.length > 0 ? `${hookChangedFiles.join('\0')}\0` : '';
+        return ok(
+          `${header.join('\n')}\nFILES_BEGIN\n${payload}\nFILES_END\nDIFF_EXIT=${hookDiffExitCode}\n`,
+        );
       }
       if (command.includes('rev-parse HEAD')) return ok(probeHead);
       if (command.includes('push -u origin')) {
@@ -114,6 +118,14 @@ mock.module('../runs/store.js', {
     ...store,
     getRun: () => run,
     updateRun: (_id: string, patch: Partial<Run>) => (run = { ...run, ...patch }),
+    persistRunNow: async (targetRun: Run, reason?: string) => {
+      if (reason === 'post-pr-create-hook') {
+        persistedStates.push(structuredClone(targetRun.engineState?.publishGate?.postPrCreateHook));
+        mutations.push(
+          `persistHook:${targetRun.engineState?.publishGate?.postPrCreateHook?.status}`,
+        );
+      }
+    },
     updateRunStep: () => {},
   },
 });
@@ -220,6 +232,7 @@ beforeEach(() => {
   hookResultHead = hookHead;
   hookIsDescendant = true;
   hookChangedFiles = ['packages/perps-controller/CHANGELOG.md'];
+  hookDiffExitCode = 0;
   hookAdvancesRemote = true;
   signatureError = null;
   remoteHead = approvedHead;
@@ -228,9 +241,10 @@ beforeEach(() => {
   substeps.length = 0;
   mutations.length = 0;
   signatureChecks.length = 0;
+  persistedStates.length = 0;
 });
 
-test('post_pr_create passes shell-quoted env vars, verifies changelog-only signed commit on branch ref, and persists durable state', async () => {
+test('post_pr_create persists pending intent before prCreate, passes shell-quoted env vars, verifies --no-renames -z diff, and completes', async () => {
   branch = "feat/$(id)-'quoted';echo";
   run = makeRun({
     flowType: 'dev',
@@ -250,6 +264,10 @@ test('post_pr_create passes shell-quoted env vars, verifies changelog-only signe
   assert.equal(result.publicationStatus, 'published_ready');
   assert.ok(substeps.some((step) => step.name === 'post-pr-create-hook'));
 
+  // Durable pending state must be flushed BEFORE prCreate.
+  assert.ok(mutations.indexOf('persistHook:pending') >= 0);
+  assert.ok(mutations.indexOf('persistHook:pending') < mutations.indexOf('prCreate'));
+
   const hookCommand = commands.find((command) => command.includes('link-changelog-pr.mjs'));
   assert.ok(hookCommand, 'expected post_pr_create hook to execute');
   assert.ok(hookCommand.includes("FARMSLOT_PR_NUMBER='4321'"));
@@ -261,13 +279,15 @@ test('post_pr_create passes shell-quoted env vars, verifies changelog-only signe
 
   const probeCommand = commands.find((command) => command.includes('FILES_BEGIN'));
   assert.ok(probeCommand?.includes('refs/heads/'));
+  assert.ok(probeCommand?.includes('diff --no-renames --name-only -z'));
   assert.ok(signatureChecks.some((c) => c.baseRef === approvedHead && c.headRef === hookHead));
+  assert.equal(run.engineState?.publishGate?.postPrCreateHook?.status, 'completed');
   assert.equal(run.engineState?.publishGate?.postPrCreateHook?.prNumber, 4321);
   assert.equal(run.engineState?.publishGate?.postPrCreateHook?.adoptedHeadSha, hookHead);
   assert.ok(run.engineState?.publishGate?.postPrCreateHook?.completedAt);
 });
 
-test('post_pr_create refuses adoption and fails closed when hook pushes non-changelog files', async () => {
+test('post_pr_create refuses adoption and fails closed BEFORE markPRReady when hook pushes non-changelog files', async () => {
   hookChangedFiles = [
     'packages/perps-controller/CHANGELOG.md',
     'packages/perps-controller/src/index.ts',
@@ -278,20 +298,61 @@ test('post_pr_create refuses adoption and fails closed when hook pushes non-chan
 
   await assert.rejects(
     publishCompletionPackage(run.id, makeApprovedPackage(), {
-      publicationTarget: 'draft',
+      publicationTarget: 'ready',
     }),
     /Publication remote HEAD mismatch/,
   );
 
+  assert.equal(
+    mutations.includes('prReady'),
+    false,
+    'must never promote draft to ready on rejected push',
+  );
   assert.ok(
     warnings.some((line) =>
-      line.includes('non-changelog file(s): packages/perps-controller/src/index.ts'),
+      line.includes('non-changelog file(s): "packages/perps-controller/src/index.ts"'),
     ),
   );
   assert.equal(run.engineState?.publishGate?.postPrCreateHook?.adoptedHeadSha, undefined);
 });
 
-test('post_pr_create refuses adoption and fails closed when hook pushes an unsigned commit', async () => {
+test('post_pr_create refuses trailing-whitespace path tricks and non-zero git diff exit', async () => {
+  hookChangedFiles = ['packages/perps-controller/CHANGELOG.md '];
+  hookAdvancesRemote = true;
+  const warnings: string[] = [];
+  mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args.join(' ')));
+
+  const whitespaceOutcome = await postPrHookExports.verifyAdoptedPostPrCreateHead(
+    vars,
+    branch,
+    approvedHead,
+    { verifySignatures: async () => {} },
+  );
+  // First simulate hook advancing remote.
+  remoteHead = hookHead;
+  const wsChecked = await postPrHookExports.verifyAdoptedPostPrCreateHead(
+    vars,
+    branch,
+    approvedHead,
+    { verifySignatures: async () => {} },
+  );
+  assert.equal(whitespaceOutcome.adopted, false);
+  assert.equal(wsChecked.adopted, false);
+  assert.match(wsChecked.reason ?? '', /non-changelog file\(s\)/);
+
+  hookChangedFiles = ['packages/perps-controller/CHANGELOG.md'];
+  hookDiffExitCode = 128;
+  const diffFail = await postPrHookExports.verifyAdoptedPostPrCreateHead(
+    vars,
+    branch,
+    approvedHead,
+    { verifySignatures: async () => {} },
+  );
+  assert.equal(diffFail.adopted, false);
+  assert.match(diffFail.reason ?? '', /git diff failed.*128/);
+});
+
+test('post_pr_create refuses adoption and fails closed BEFORE markPRReady when hook pushes an unsigned commit', async () => {
   signatureError = 'Unsigned outgoing commit(s): cccccccccccc';
   hookAdvancesRemote = true;
   const warnings: string[] = [];
@@ -299,11 +360,16 @@ test('post_pr_create refuses adoption and fails closed when hook pushes an unsig
 
   await assert.rejects(
     publishCompletionPackage(run.id, makeApprovedPackage(), {
-      publicationTarget: 'draft',
+      publicationTarget: 'ready',
     }),
     /Publication remote HEAD mismatch/,
   );
 
+  assert.equal(
+    mutations.includes('prReady'),
+    false,
+    'must never promote draft to ready on unsigned push',
+  );
   assert.ok(warnings.some((line) => line.includes('signature verification failed')));
   assert.equal(run.engineState?.publishGate?.postPrCreateHook?.adoptedHeadSha, undefined);
 });
@@ -332,6 +398,7 @@ test('runPostPrCreateHook catches loadSlotVars errors non-fatally', async () => 
     branch,
     baseBranch: 'main',
     headSha: approvedHead,
+    verifySignatures: async () => {},
   });
 
   assert.equal(outcome.headSha, approvedHead);
@@ -353,6 +420,7 @@ test('post_pr_create expansion error is caught non-fatally and does not orphan t
   assert.equal(result.publishedHeadSha, approvedHead);
   assert.equal(result.publicationStatus, 'published_ready');
   assert.ok(warnings.some((line) => line.includes('post_pr_create hook failed for PR #4321')));
+  assert.equal(run.engineState?.publishGate?.postPrCreateHook?.status, 'pending');
   assert.equal(run.engineState?.publishGate?.postPrCreateHook?.completedAt, undefined);
   assert.ok(mutations.includes('prReady'));
   assert.ok(mutations.includes('record'));
@@ -372,13 +440,52 @@ test('post_pr_create failure warns and leaves hook state pending for replay with
   assert.equal(result.publishedHeadSha, approvedHead);
   assert.equal(result.publicationStatus, 'published_ready');
   assert.ok(warnings.some((line) => line.includes('post_pr_create hook exited 1')));
+  assert.equal(run.engineState?.publishGate?.postPrCreateHook?.status, 'pending');
   assert.equal(run.engineState?.publishGate?.postPrCreateHook?.prNumber, 4321);
   assert.equal(run.engineState?.publishGate?.postPrCreateHook?.completedAt, undefined);
   assert.ok(mutations.includes('prReady'));
 });
 
-test('finalize replay resumes pending post_pr_create after crash between PR creation and hook completion', async () => {
+test('finalize replay resumes pending post_pr_create even after crash right after prCreate before prNumber was recorded', async () => {
   existingPrNumber = 4321;
+  hookResultHead = approvedHead;
+  run = makeRun({
+    flowType: 'dev',
+    slotId: 'core-1',
+    branch,
+    prNumber: undefined,
+    taskFile: undefined,
+    engineState: {
+      publishGate: {
+        publicationStatus: 'pending_publish',
+        postPrCreateHook: {
+          status: 'pending',
+          approvedHeadSha: approvedHead,
+        },
+      },
+    },
+  });
+
+  // When hook runs, simulate it advancing branch/remote to hookHead.
+  let hookRan = false;
+  const prevExec = commands;
+  void prevExec;
+  hookResultHead = approvedHead;
+  const firstResult = await publishCompletionPackage(run.id, makeApprovedPackage(), {
+    publicationTarget: 'ready',
+  });
+  hookRan = commands.some((command) => command.includes('link-changelog-pr.mjs'));
+  assert.equal(hookRan, true);
+  assert.equal(firstResult.prNumber, 4321);
+  assert.equal(run.engineState?.publishGate?.postPrCreateHook?.status, 'completed');
+  assert.equal(run.engineState?.publishGate?.postPrCreateHook?.prNumber, 4321);
+});
+
+test('finalize replay reconciles a changelog-only commit already pushed while postPrCreateHook was still pending', async () => {
+  existingPrNumber = 4321;
+  probeHead = hookHead;
+  remoteHead = hookHead;
+  hookResultHead = hookHead;
   run = makeRun({
     flowType: 'dev',
     slotId: 'core-1',
@@ -389,6 +496,7 @@ test('finalize replay resumes pending post_pr_create after crash between PR crea
       publishGate: {
         publicationStatus: 'publish_failed',
         postPrCreateHook: {
+          status: 'pending',
           prNumber: 4321,
           approvedHeadSha: approvedHead,
         },
@@ -403,9 +511,44 @@ test('finalize replay resumes pending post_pr_create after crash between PR crea
   assert.equal(result.prNumber, 4321);
   assert.equal(result.publishedHeadSha, hookHead);
   assert.equal(result.publicationStatus, 'published_ready');
-  assert.ok(commands.some((command) => command.includes('link-changelog-pr.mjs')));
+  assert.equal(
+    commands.some((command) => command.includes('link-changelog-pr.mjs')),
+    false,
+    'already-pushed verified commit should reconcile without re-running hook',
+  );
+  assert.equal(run.engineState?.publishGate?.postPrCreateHook?.status, 'completed');
   assert.equal(run.engineState?.publishGate?.postPrCreateHook?.adoptedHeadSha, hookHead);
-  assert.ok(run.engineState?.publishGate?.postPrCreateHook?.completedAt);
+});
+
+test('already-published replay returns recorded adoptedHeadSha instead of falling back to approvedHead', async () => {
+  run = makeRun({
+    flowType: 'dev',
+    slotId: 'core-1',
+    branch,
+    prNumber: 4321,
+    taskFile: undefined,
+    engineState: {
+      publishGate: {
+        publicationStatus: 'published_ready',
+        prNumber: 4321,
+        postPrCreateHook: {
+          status: 'completed',
+          prNumber: 4321,
+          approvedHeadSha: approvedHead,
+          completedAt: '2026-12-01T00:00:00.000Z',
+          adoptedHeadSha: hookHead,
+        },
+      },
+    },
+  });
+
+  const result = await publishCompletionPackage(run.id, makeApprovedPackage(), {
+    publicationTarget: 'ready',
+  });
+
+  assert.equal(result.prNumber, 4321);
+  assert.equal(result.publishedHeadSha, hookHead);
+  assert.equal(commands.length, 0);
 });
 
 test('finalize replay reuses verified adoptedHeadSha without re-running completed post_pr_create', async () => {
@@ -422,6 +565,7 @@ test('finalize replay reuses verified adoptedHeadSha without re-running complete
       publishGate: {
         publicationStatus: 'publish_failed',
         postPrCreateHook: {
+          status: 'completed',
           prNumber: 4321,
           approvedHeadSha: approvedHead,
           completedAt: '2026-12-01T00:00:00.000Z',

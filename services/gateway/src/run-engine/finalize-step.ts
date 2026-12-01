@@ -49,7 +49,13 @@ import { recordGradedOutputOnSlot, recordPrHead } from '../run-traces/output.js'
 import { workspaceSessionUsageArgv } from '../runners/native-session-usage-command.js';
 import { getRunnerSessionUsageProvider } from '../runners/registry.js';
 import { resolveRunnerSessionForRun } from '../runners/session-process.js';
-import { commitRunPublication, getRun, updateRun, updateRunStep } from '../runs/store.js';
+import {
+  commitRunPublication,
+  getRun,
+  persistRunNow,
+  updateRun,
+  updateRunStep,
+} from '../runs/store.js';
 import { isNoCodeTerminalDisposition } from '../tasks/worker-signals.js';
 
 import {
@@ -177,7 +183,7 @@ export async function executeFinalizeStep(
     probeRetryDelayMs,
     stepPartialIO,
   } = context;
-  const current = getRun(runId)!;
+  let current = getRun(runId)!;
   const generation = current.engineState?.generation ?? 0;
   if (!current.slotId) throw new Error('No slot assigned');
   const noCodeDisposition = isNoCodeTerminalDisposition(current.metrics.disposition);
@@ -532,21 +538,46 @@ export async function executeFinalizeStep(
     if (
       !headMatchesApprovedOrAdopted &&
       postPrHookState?.approvedHeadSha === preparedPackage.headSha &&
-      postPrHookState.adoptedHeadSha &&
-      head === postPrHookState.adoptedHeadSha &&
-      preparedPackage.branch
+      preparedPackage.branch &&
+      ((postPrHookState.status === 'completed' &&
+        postPrHookState.adoptedHeadSha &&
+        head === postPrHookState.adoptedHeadSha) ||
+        postPrHookState.status === 'pending')
     ) {
       const verified = await verifyAdoptedPostPrCreateHead(
         vars,
         preparedPackage.branch,
         preparedPackage.headSha,
         {
-          expectedHead: postPrHookState.adoptedHeadSha,
+          expectedHead:
+            postPrHookState.status === 'completed' ? postPrHookState.adoptedHeadSha : head,
           verifySignatures: (slotVars, baseRef, headRef) =>
             assertCommitSignatures(slotVars, baseRef, headRef),
         },
       );
-      headMatchesApprovedOrAdopted = verified.adopted;
+      if (verified.adopted) {
+        headMatchesApprovedOrAdopted = true;
+        if (postPrHookState.status === 'pending') {
+          const reconciled = updateRun(runId, {
+            engineState: {
+              ...current.engineState,
+              publishGate: {
+                ...current.engineState?.publishGate,
+                postPrCreateHook: {
+                  ...postPrHookState,
+                  status: 'completed',
+                  completedAt: new Date().toISOString(),
+                  adoptedHeadSha: verified.headSha,
+                },
+              },
+            },
+          });
+          if (reconciled) {
+            current = reconciled;
+            await persistRunNow(reconciled, 'post-pr-create-hook-reconcile');
+          }
+        }
+      }
     }
     if (!headMatchesApprovedOrAdopted) {
       assertLiveHeadMatchesPackage(runId, preparedPackage.headSha, head);

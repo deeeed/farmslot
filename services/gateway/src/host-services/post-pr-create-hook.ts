@@ -11,7 +11,10 @@ import { withProjectMachineEnv } from '../core/project-env.js';
 import { shellQuote } from '../core/tmux.js';
 
 const FULL_SHA_RE = /^[0-9a-f]{40}$/i;
-const CHANGELOG_FILE_RE = /(^|\/)CHANGELOG\.md$/i;
+// Exact path matcher (no /s flag, no trimming) so embedded newlines or trailing spaces fail closed.
+const CHANGELOG_FILE_RE = /^(?:[^\n]*\/)?CHANGELOG\.md$/i;
+const FILES_BEGIN_MARKER = 'FILES_BEGIN\n';
+const FILES_END_MARKER = '\nFILES_END\n';
 
 export type PostPrCreateSignatureVerifier = (
   vars: SlotVars,
@@ -25,7 +28,7 @@ export interface PostPrCreateHookContext {
   branch: string;
   baseBranch: string;
   headSha: string;
-  verifySignatures?: PostPrCreateSignatureVerifier;
+  verifySignatures: PostPrCreateSignatureVerifier;
 }
 
 export interface PostPrCreateHookResult {
@@ -47,8 +50,9 @@ export type PostPrCreateSubstepEmitter = (
 
 /**
  * Verify that `refs/heads/<branch>` on the slot (and on `origin`) advanced
- * from `approvedHead` solely via changelog-only descendant commit(s) that also
- * satisfy the publication signature policy.
+ * from `approvedHead` solely via changelog-only descendant commit(s) (checked
+ * with `--no-renames --name-only -z` so renames/deletes cannot slip past) that
+ * also pass commit signature verification when commit signing is enabled.
  */
 export async function verifyAdoptedPostPrCreateHead(
   vars: SlotVars,
@@ -56,15 +60,15 @@ export async function verifyAdoptedPostPrCreateHead(
   approvedHead: string,
   options: {
     expectedHead?: string;
-    verifySignatures?: PostPrCreateSignatureVerifier;
-  } = {},
+    verifySignatures: PostPrCreateSignatureVerifier;
+  },
 ): Promise<PostPrCreateHeadVerification> {
   const repo = shellQuote(vars.remoteRepo);
   const ref = `refs/heads/${branch}`;
   const quotedRef = shellQuote(ref);
   const approved = shellQuote(approvedHead);
 
-  // Batch local branch ref, origin ls-remote, ancestry, and changed-file diff
+  // Batch local branch ref, origin ls-remote, ancestry, and NUL-delimited non-rename diff
   // into one slot command so verification stays fast and never reads detached HEAD.
   const probe = await execOnSlot(
     vars,
@@ -75,23 +79,34 @@ export async function verifyAdoptedPostPrCreateHead(
         `if [ -n "$local_sha" ] && [ "$local_sha" != ${approved} ]; then ` +
         `if git -C ${repo} merge-base --is-ancestor ${approved} "$local_sha" 2>/dev/null; then printf 'ANCESTOR=1\\n'; fi; ` +
         `printf 'FILES_BEGIN\\n'; ` +
-        `git -C ${repo} diff --name-only ${approved} "$local_sha" 2>/dev/null || true; ` +
-        `printf 'FILES_END\\n'; ` +
+        `git -C ${repo} diff --no-renames --name-only -z ${approved} "$local_sha"; ` +
+        `diff_exit=$?; ` +
+        `printf '\\nFILES_END\\nDIFF_EXIT=%s\\n' "$diff_exit"; ` +
         `fi`,
     ),
     { timeout: 30_000 },
   );
 
-  const lines = probe.stdout.split('\n');
-  const localSha = lines
+  if (probe.exitCode !== 0) {
+    return {
+      adopted: false,
+      headSha: approvedHead,
+      reason: `branch probe exited ${probe.exitCode}`,
+    };
+  }
+
+  const filesBegin = probe.stdout.indexOf(FILES_BEGIN_MARKER);
+  const headerText = filesBegin >= 0 ? probe.stdout.slice(0, filesBegin) : probe.stdout;
+  const headerLines = headerText.split('\n');
+  const localSha = headerLines
     .find((line) => line.startsWith('LOCAL='))
     ?.slice('LOCAL='.length)
     .trim();
-  const remoteSha = lines
+  const remoteSha = headerLines
     .find((line) => line.startsWith('REMOTE='))
     ?.slice('REMOTE='.length)
     .trim();
-  const isDescendant = lines.includes('ANCESTOR=1');
+  const isDescendant = headerLines.includes('ANCESTOR=1');
 
   if (!localSha || !FULL_SHA_RE.test(localSha)) {
     return {
@@ -125,41 +140,59 @@ export async function verifyAdoptedPostPrCreateHead(
     };
   }
 
-  const filesBegin = lines.indexOf('FILES_BEGIN');
-  const filesEnd = lines.indexOf('FILES_END', filesBegin + 1);
-  const changedFiles =
-    filesBegin >= 0 && filesEnd > filesBegin
-      ? lines
-          .slice(filesBegin + 1, filesEnd)
-          .map((line) => line.trim())
-          .filter(Boolean)
-      : [];
-  if (changedFiles.length === 0) {
+  const filesEnd = filesBegin >= 0 ? probe.stdout.lastIndexOf(FILES_END_MARKER) : -1;
+  if (filesBegin < 0 || filesEnd < filesBegin + FILES_BEGIN_MARKER.length) {
+    return {
+      adopted: false,
+      headSha: approvedHead,
+      reason: `diff output missing for commit ${localSha.slice(0, 12)}`,
+    };
+  }
+
+  const trailer = probe.stdout.slice(filesEnd + FILES_END_MARKER.length);
+  const diffExitRaw = trailer
+    .split('\n')
+    .find((line) => line.startsWith('DIFF_EXIT='))
+    ?.slice('DIFF_EXIT='.length)
+    .trim();
+  if (diffExitRaw !== '0') {
+    return {
+      adopted: false,
+      headSha: approvedHead,
+      reason: `git diff failed for ${localSha.slice(0, 12)} (exit ${diffExitRaw || 'unknown'})`,
+    };
+  }
+
+  const rawFiles = probe.stdout.slice(filesBegin + FILES_BEGIN_MARKER.length, filesEnd);
+  if (rawFiles.length === 0) {
     return {
       adopted: false,
       headSha: approvedHead,
       reason: `commit ${localSha.slice(0, 12)} has no changelog file diff`,
     };
   }
+  // Drop only the single trailing empty token produced after the final NUL byte;
+  // never trim paths so leading/trailing whitespace or embedded newlines cannot slip through.
+  const changedFiles = rawFiles.endsWith('\0')
+    ? rawFiles.slice(0, -1).split('\0')
+    : rawFiles.split('\0');
   const nonChangelog = changedFiles.filter((file) => !CHANGELOG_FILE_RE.test(file));
   if (nonChangelog.length > 0) {
     return {
       adopted: false,
       headSha: approvedHead,
-      reason: `commit ${localSha.slice(0, 12)} modified non-changelog file(s): ${nonChangelog.join(', ')}`,
+      reason: `commit ${localSha.slice(0, 12)} modified non-changelog file(s): ${nonChangelog.map((p) => JSON.stringify(p)).join(', ')}`,
     };
   }
 
-  if (options.verifySignatures) {
-    try {
-      await options.verifySignatures(vars, approvedHead, localSha);
-    } catch (err) {
-      return {
-        adopted: false,
-        headSha: approvedHead,
-        reason: `signature verification failed for ${localSha.slice(0, 12)}: ${err instanceof Error ? err.message : String(err)}`,
-      };
-    }
+  try {
+    await options.verifySignatures(vars, approvedHead, localSha);
+  } catch (err) {
+    return {
+      adopted: false,
+      headSha: approvedHead,
+      reason: `signature verification failed for ${localSha.slice(0, 12)}: ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
 
   return { adopted: true, headSha: localSha, reason: null };

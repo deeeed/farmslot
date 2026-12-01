@@ -1540,7 +1540,7 @@
         },
         "post_pr_create": {
           "type": "string",
-          "description": "Optional shell command executed on the slot right after publication creates a new PR and records its number. Publication metadata is passed via shell-quoted environment variables (FARMSLOT_PR_NUMBER, FARMSLOT_BRANCH, FARMSLOT_BASE_BRANCH, FARMSLOT_CI_REPO, FARMSLOT_REPO). If the hook advances refs/heads/<branch> (and origin) to a signed descendant commit whose diff from the approved HEAD touches only CHANGELOG.md files, publication adopts that HEAD."
+          "description": "Optional shell command executed on the slot right after publication creates a new PR and records its number. Publication metadata is passed via shell-quoted environment variables (FARMSLOT_PR_NUMBER, FARMSLOT_BRANCH, FARMSLOT_BASE_BRANCH, FARMSLOT_CI_REPO, FARMSLOT_REPO). If the hook advances refs/heads/<branch> (and origin) to a descendant commit whose non-rename diff from the approved HEAD touches only CHANGELOG.md files (and passes commit signature verification when commit signing is enabled), publication adopts that HEAD."
         }
       },
       "additionalProperties": false

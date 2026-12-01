@@ -3532,10 +3532,12 @@ export interface RunTaskExecution {
 
 /** Durable execution and adopted-commit state for the optional `hooks.post_pr_create` hook. */
 export interface PostPrCreateHookState {
-  /** PR number opened by this publication flow (distinguishes newly created PRs on replay). */
-  prNumber: number;
-  /** Approved package HEAD SHA the hook ran against. */
+  /** Durable execution status across crashes and finalize replays. */
+  status: 'pending' | 'completed';
+  /** Approved package HEAD SHA the hook runs against. */
   approvedHeadSha: string;
+  /** PR number opened by this publication flow once assigned. */
+  prNumber?: number;
   /** ISO timestamp once `hooks.post_pr_create` finished for this PR creation. */
   completedAt?: string;
   /** Verified changelog-only descendant commit adopted from the hook, if the branch advanced. */
