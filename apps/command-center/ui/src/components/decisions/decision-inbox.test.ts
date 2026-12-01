@@ -176,6 +176,7 @@ test('decision-inbox renders Ask Co-Pilot under farm access and dispatches copil
     });
     Reflect.get(inbox, '_askCopilot').call(inbox, decision);
     assert.equal(events.length, 1);
+    assert.equal(events[0]?.detail.submit, false);
     assert.equal(events[0]?.detail.sourceSurface, 'decisions');
     assert.equal(events[0]?.detail.runId, 'run-xyz999');
     assert.match(events[0]?.detail.prompt ?? '', /dec-ask-1/);

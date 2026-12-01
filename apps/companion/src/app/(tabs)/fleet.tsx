@@ -23,8 +23,9 @@ import { CancelledRunSlotRelease } from '../../features/workspace-shared/Cancell
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import {
   buildCompanionMachineCopilotDraft,
+  buildFleetMachineSections,
+  companionCopilotWorkspaceKey,
   copilotHandoffRoute,
-  isCompanionMachineUnhealthy,
 } from '../../lib/copilot-handoff';
 import { nativeFleetQuery } from '../../lib/gateway-run-sync';
 import { usePersistentFlag } from '../../lib/held-connection';
@@ -179,31 +180,10 @@ function FleetScreen() {
     return filterSlots(fleet.slots, filters);
   }, [fleet, filters]);
 
-  const machineHealthByName = useMemo(
-    () => new Map((fleet?.machines ?? []).map((machine) => [machine.machine, machine] as const)),
-    [fleet?.machines],
+  const sections = useMemo(
+    () => buildFleetMachineSections(filteredSlots, fleet?.machines, hasFilters),
+    [filteredSlots, fleet?.machines, hasFilters],
   );
-
-  const sections = useMemo(() => {
-    const grouped = new Map<string, SlotStatus[]>();
-    for (const slot of filteredSlots) {
-      const machine = slot.machine || 'unknown';
-      if (!grouped.has(machine)) grouped.set(machine, []);
-      grouped.get(machine)!.push(slot);
-    }
-    if (!hasFilters) {
-      for (const machine of fleet?.machines ?? []) {
-        if (!grouped.has(machine.machine) && isCompanionMachineUnhealthy(machine)) {
-          grouped.set(machine.machine, []);
-        }
-      }
-    }
-    return Array.from(grouped.entries()).map(([title, data]) => ({
-      title,
-      data,
-      machineHealth: machineHealthByName.get(title),
-    }));
-  }, [filteredSlots, fleet?.machines, hasFilters, machineHealthByName]);
 
   const runBySlot = useMemo(() => latestRunBySlot(runs), [runs]);
   const runById = useMemo(() => new Map(runs.map((run) => [run.id, run] as const)), [runs]);
@@ -230,7 +210,12 @@ function FleetScreen() {
 
   const openMachineCopilot = useCallback(
     (machine: MachineHealth) => {
-      router.push(copilotHandoffRoute(buildCompanionMachineCopilotDraft(machine)));
+      router.push(
+        copilotHandoffRoute(
+          buildCompanionMachineCopilotDraft(machine),
+          companionCopilotWorkspaceKey(useConnectionStore.getState()),
+        ),
+      );
     },
     [router],
   );

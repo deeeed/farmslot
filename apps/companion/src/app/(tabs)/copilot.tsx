@@ -3,14 +3,22 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { withViewState } from '../../components/view-state';
 import { CopilotScreen } from '../../features/copilot/CopilotScreen';
 import { useCopilotController } from '../../features/copilot/use-copilot-controller';
+import { useCopilotHandoffDraft } from '../../features/copilot/use-copilot-handoff';
 import { firstRouteParam } from '../../lib/tmux-workers';
 import { decisionWorkspaceRouteParams } from '../../lib/workspace-navigation';
 
 function CopilotRoute() {
   const router = useRouter();
-  const { draft } = useLocalSearchParams<{ draft?: string | string[] }>();
-  const pendingDraft = firstRouteParam(draft)?.trim();
+  const { draft, handoffId } = useLocalSearchParams<{
+    draft?: string | string[];
+    handoffId?: string | string[];
+  }>();
   const screen = useCopilotController();
+  const pendingDraft = useCopilotHandoffDraft({
+    handoffId: firstRouteParam(handoffId),
+    legacyDraft: firstRouteParam(draft),
+    nativeSession: screen.viewModel.runtime?.nativeSession,
+  });
   return (
     <CopilotScreen
       {...screen}

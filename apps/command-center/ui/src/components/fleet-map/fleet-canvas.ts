@@ -157,6 +157,8 @@ export class FleetCanvas extends LitElement {
   /** Machines with an explicit live seat probe in flight. */
   @state() private providerAccountsRefreshing = new Set<string>();
   @state() private providerAccountsRefreshError = '';
+  private _slotsByIdSource?: SlotStatus[];
+  private _slotsByIdCache: Map<string, SlotStatus> = new Map();
   private _resourceFetched = false;
   private _resourcePressureFetchEpoch = 0;
   private _machinePauseFetchEpoch = 0;
@@ -1531,6 +1533,14 @@ export class FleetCanvas extends LitElement {
     );
   }
 
+  private get slotsById(): Map<string, SlotStatus> {
+    if (this._slotsByIdSource !== this.slots) {
+      this._slotsByIdSource = this.slots;
+      this._slotsByIdCache = new Map(this.slots.map((slot) => [slot.slot, slot]));
+    }
+    return this._slotsByIdCache;
+  }
+
   private renderResourceView() {
     if (this.bootstrapFailed && this.slots.length === 0) {
       return renderFleetSkeleton('Fleet unavailable', () => gateway.reconnect());
@@ -1675,7 +1685,7 @@ export class FleetCanvas extends LitElement {
                   .label=${g.label}
                   .entries=${g.entries}
                   .onlineMachines=${this.onlineMachines}
-                  .slotsById=${new Map(this.slots.map((slot) => [slot.slot, slot]))}
+                  .slotsById=${this.slotsById}
                   @refresh-resources=${() => this.fetchResourceData()}
                 ></resource-overview>
               `,

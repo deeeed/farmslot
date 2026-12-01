@@ -6,9 +6,11 @@ import type {
   Run,
   RunDecision,
   RunListRow,
+  SlotStatus,
 } from '@farmslot/protocol';
 
 export const MAX_COMPANION_COPILOT_DRAFT_LENGTH = 600;
+const MAX_QUEUED_HANDOFFS = 16;
 
 export type CompanionRunCopilotInput = Pick<
   Run | RunListRow,
@@ -27,11 +29,31 @@ export interface CompanionDecisionCopilotInput {
   slotId?: string | null;
   runMeta?: PendingDecision['runMeta'];
   actions?: ReadonlyArray<Pick<DecisionAction, 'id' | 'label'>>;
+  resolvedAt?: string | null;
+  resolvedAction?: string | null;
 }
 
 export interface CopilotHandoffRoute {
   pathname: '/(tabs)/copilot';
-  params: { draft: string };
+  params: { handoffId: string };
+}
+
+export interface CompanionWorkspaceIdentity {
+  profileId?: string | null;
+  activeProfileId?: string | null;
+  gatewayUrl?: string | null;
+  principalId?: string | null;
+}
+
+export interface FleetMachineSection {
+  title: string;
+  data: SlotStatus[];
+  machineHealth?: MachineHealth;
+}
+
+export interface AsyncDraftStorageLike {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
 }
 
 const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> = [
@@ -57,10 +79,26 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
   },
   {
     pattern:
-      /\b(api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|secret|password|passwd|authorization)\s*([=:])\s*(?:"[^"]*"|'[^']*'|\S+)/gi,
-    replacement: '$1$2[REDACTED]',
+      /(["']?\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|authorization|credential|cookie|private[_-]?key)\b["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"',}\]]+)/gi,
+    replacement: '$1[REDACTED]',
   },
 ];
+
+interface QueuedHandoffEntry {
+  workspaceKey: string;
+  draft: string;
+}
+
+const pendingHandoffs = new Map<string, QueuedHandoffEntry>();
+let nextHandoffSeq = 1;
+
+export function companionCopilotWorkspaceKey(identity: CompanionWorkspaceIdentity): string {
+  return JSON.stringify([
+    identity.profileId ?? identity.activeProfileId ?? '',
+    identity.gatewayUrl ?? '',
+    identity.principalId ?? '',
+  ]);
+}
 
 export function sanitizeCompanionDraftText(text: string): string {
   let sanitized = text.replace(/\r\n?/g, '\n');
@@ -106,19 +144,47 @@ export function isCompanionMachineUnhealthy(machine: MachineHealth | undefined):
   return false;
 }
 
+export function buildFleetMachineSections(
+  slots: readonly SlotStatus[],
+  machines: readonly MachineHealth[] | undefined,
+  hasFilters: boolean,
+): FleetMachineSection[] {
+  const healthByName = new Map(
+    (machines ?? []).map((machine) => [machine.machine, machine] as const),
+  );
+  const grouped = new Map<string, SlotStatus[]>();
+  for (const slot of slots) {
+    const machine = slot.machine || 'unknown';
+    const list = grouped.get(machine);
+    if (list) list.push(slot);
+    else grouped.set(machine, [slot]);
+  }
+  if (!hasFilters) {
+    for (const machine of machines ?? []) {
+      if (!grouped.has(machine.machine) && isCompanionMachineUnhealthy(machine)) {
+        grouped.set(machine.machine, []);
+      }
+    }
+  }
+  return Array.from(grouped.entries()).map(([title, data]) => ({
+    title,
+    data,
+    machineHealth: healthByName.get(title),
+  }));
+}
+
 export function buildCompanionRunCopilotDraft(run: CompanionRunCopilotInput): string {
   const failedSteps = run.steps
     .filter((step) => step.status === 'failed')
     .map((step) => step.name)
     .slice(0, 4);
-  const errorText = compactField(run.error, 140);
   const summaryText = compactField(run.summary, 100);
   const lines = [
     `Inspect run ${run.id} (${run.flowType}, status: ${run.status}) for ${run.ticketOrPr}.`,
     run.slotId ? `Slot: ${run.slotId}` : '',
     summaryText ? `Summary: ${summaryText}` : '',
     failedSteps.length > 0 ? `Failed steps: ${failedSteps.join(', ')}` : '',
-    errorText ? `Error: ${errorText}` : '',
+    run.error ? 'Run reported an error; inspect gateway run details before proposing fixes.' : '',
     'Explain what is happening and recommend the safest next action.',
   ].filter(Boolean);
 
@@ -130,13 +196,24 @@ export function buildCompanionDecisionCopilotDraft(
 ): string {
   const runId = decision.runId ?? decision.runMeta?.runId ?? null;
   const title = compactField(decision.title, 120) ?? decision.id;
-  const description = compactField(decision.description, 140);
+  const resolved = Boolean(decision.resolvedAt || decision.resolvedAction);
   const actions = (decision.actions ?? []).map((action) => action.id).filter(Boolean);
+
+  if (resolved) {
+    const lines = [
+      `Review resolved decision ${decision.id} (${decision.type}): ${title}`,
+      runId ? `Run: ${runId}` : '',
+      decision.slotId ? `Slot: ${decision.slotId}` : '',
+      decision.resolvedAction ? `Resolved action: ${decision.resolvedAction}` : '',
+      'Explain what happened and review the recorded outcome.',
+    ].filter(Boolean);
+    return capCompanionDraft(lines.join('\n'));
+  }
+
   const lines = [
-    `Diagnose decision ${decision.id} (${decision.type}): ${title}`,
+    `Diagnose pending decision ${decision.id} (${decision.type}): ${title}`,
     runId ? `Run: ${runId}` : '',
     decision.slotId ? `Slot: ${decision.slotId}` : '',
-    description ? `Detail: ${description}` : '',
     actions.length > 0 ? `Actions: ${actions.join(', ')}` : '',
     'Explain what happened and recommend which action to take.',
   ].filter(Boolean);
@@ -146,30 +223,29 @@ export function buildCompanionDecisionCopilotDraft(
 
 export function buildCompanionMachineCopilotDraft(machine: MachineHealth): string {
   const providerIssues = failingProviderCli(machine.providerCliHealth).map((entry) => {
-    const reason = compactField(entry.confirmedMismatch?.reason ?? entry.reason, 80);
-    return `${entry.packageName || entry.root} (${entry.status ?? 'mismatch'}${reason ? `: ${reason}` : ''})`;
+    const name = compactField(entry.packageName || entry.root, 60) ?? 'provider-cli';
+    const expected = compactField(entry.expectedVersion, 32) ?? 'unknown';
+    const reason = compactField(entry.confirmedMismatch?.reason ?? entry.reason, 70);
+    return `${name} (${entry.status ?? 'mismatch'}, expected ${expected}${reason ? `: ${reason}` : ''})`;
   });
   const tcp = machine.system?.tcp;
   const tcpWarning =
     tcp && tcp.severity !== 'ok'
       ? tcp.severity === 'unknown'
-        ? `unknown (${compactField(tcp.error, 80) ?? 'unreadable'})`
+        ? 'unknown (socket metrics unreadable)'
         : `${tcp.severity}: ${tcp.total} conns (${tcp.established} est, ${tcp.timeWait} tw)`
       : null;
   const sys = machine.system;
   const metrics = sys
     ? `CPU ${sys.cpuPercent}%, MEM ${sys.memoryPercent}%, DSK ${sys.diskPercent}%`
     : null;
-  const workerIssue =
-    machine.workerCliHealth && !machine.workerCliHealth.ok
-      ? (compactField(machine.workerCliHealth.reason, 80) ?? 'unhealthy')
-      : null;
+  const workerUnhealthy = Boolean(machine.workerCliHealth && !machine.workerCliHealth.ok);
 
   const lines = [
     `Diagnose machine ${machine.machine} (${machine.online ? 'online' : 'offline'}, headroom: ${machine.headroom}).`,
     metrics ? `Metrics: ${metrics}` : '',
     providerIssues.length > 0 ? `Provider CLI: ${providerIssues.join('; ')}` : '',
-    workerIssue ? `Worker CLI: ${workerIssue}` : '',
+    workerUnhealthy ? 'Worker CLI: unhealthy' : '',
     tcpWarning ? `TCP: ${tcpWarning}` : '',
     'Explain what is causing this warning and recommend safe remediation.',
   ].filter(Boolean);
@@ -177,9 +253,79 @@ export function buildCompanionMachineCopilotDraft(machine: MachineHealth): strin
   return capCompanionDraft(lines.join('\n'));
 }
 
-export function copilotHandoffRoute(draft: string): CopilotHandoffRoute {
+export function queueCompanionCopilotDraft(
+  workspaceKey: string | null | undefined,
+  draft: string,
+): string {
+  const id = `ch-${nextHandoffSeq++}-${Math.random().toString(36).slice(2, 8)}`;
+  pendingHandoffs.set(id, {
+    workspaceKey: workspaceKey ?? '',
+    draft: capCompanionDraft(draft),
+  });
+  while (pendingHandoffs.size > MAX_QUEUED_HANDOFFS) {
+    const oldest = pendingHandoffs.keys().next().value;
+    if (oldest === undefined) break;
+    pendingHandoffs.delete(oldest);
+  }
+  return id;
+}
+
+export function peekCompanionCopilotDraft(
+  handoffId: string | null | undefined,
+  workspaceKey: string | null | undefined,
+): string | undefined {
+  if (!handoffId) return undefined;
+  const entry = pendingHandoffs.get(handoffId);
+  if (!entry || entry.workspaceKey !== (workspaceKey ?? '')) return undefined;
+  return entry.draft;
+}
+
+export function consumeCompanionCopilotDraft(
+  handoffId: string | null | undefined,
+  workspaceKey: string | null | undefined,
+): string | undefined {
+  const draft = peekCompanionCopilotDraft(handoffId, workspaceKey);
+  if (draft !== undefined && handoffId) pendingHandoffs.delete(handoffId);
+  return draft;
+}
+
+export function clearCompanionCopilotDrafts(): void {
+  pendingHandoffs.clear();
+}
+
+/**
+ * Native conversation restore treats a saved empty string `draft: ""` as authoritative
+ * (`value.draft ?? params.draft`). Removing only an empty saved draft before passing the
+ * handoff draft lets the new draft appear while preserving any non-empty user draft.
+ */
+export async function prepareStoredDraftForHandoff(
+  storage: AsyncDraftStorageLike,
+  storageKey: string,
+): Promise<boolean> {
+  const raw = await storage.getItem(storageKey);
+  if (!raw) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  const record = parsed as Record<string, unknown>;
+  if (typeof record.draft !== 'string' || record.draft.trim().length > 0) return false;
+  const next = { ...record };
+  delete next.draft;
+  await storage.setItem(storageKey, JSON.stringify(next));
+  return true;
+}
+
+export function copilotHandoffRoute(
+  draft: string,
+  workspaceKey?: string | null,
+): CopilotHandoffRoute {
+  const handoffId = queueCompanionCopilotDraft(workspaceKey, draft);
   return {
     pathname: '/(tabs)/copilot' as const,
-    params: { draft: capCompanionDraft(draft) },
+    params: { handoffId },
   };
 }

@@ -568,7 +568,10 @@ export class MachinePressureOverview extends LitElement {
       capacity: machine.capacity,
     };
     dispatchCopilotPromptRequest(this, {
-      prompt: buildMachineCopilotPrompt(health),
+      prompt: buildMachineCopilotPrompt(health, {
+        pressureSeverity: machine.severity,
+        pressureConcerns: machine.concerns.map((concern) => concern.reason),
+      }),
       intent: 'diagnostic-readonly',
       sourceSurface: 'fleet',
       contextOverride: {

@@ -74,7 +74,11 @@ import {
 } from '../../lib/artifact-url';
 import { requestClaimUntestableOverride } from '../../lib/claim-overrides';
 import { currentFarmConnection } from '../../lib/connection-authority';
-import { buildCompanionDecisionCopilotDraft, copilotHandoffRoute } from '../../lib/copilot-handoff';
+import {
+  buildCompanionDecisionCopilotDraft,
+  companionCopilotWorkspaceKey,
+  copilotHandoffRoute,
+} from '../../lib/copilot-handoff';
 import {
   type DecisionDocumentContent,
   decisionDocumentSelection,
@@ -1817,12 +1821,14 @@ export default function DecisionDetailScreen({
                     id: decision.id,
                     type: decision.type,
                     title: decision.title,
-                    description: decision.description,
                     runId: sourceRunId,
                     slotId: decision.slotId ?? sourceRun?.slotId ?? null,
                     runMeta: decisionWithRunContext?.runMeta,
                     actions: presentation.actions,
+                    resolvedAt: decision.resolvedAt,
+                    resolvedAction: decision.resolvedAction,
                   }),
+                  companionCopilotWorkspaceKey(useConnectionStore.getState()),
                 ),
               )
             }

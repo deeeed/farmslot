@@ -8,7 +8,10 @@ import {
   buildMachineCopilotPrompt,
   buildSlotCopilotPrompt,
   collectSlotFailingHealthChecks,
+  type CopilotDraftTargetView,
+  type CopilotPanelHost,
   type CopilotPromptRequestDetail,
+  deliverCopilotPromptToPanel,
   dispatchCopilotPromptRequest,
   isMachineUnhealthy,
   isSlotUnhealthy,
@@ -22,7 +25,7 @@ function sampleDecision(overrides: Partial<PendingDecision> = {}): PendingDecisi
     type: 'ci_ci_failed',
     slotId: 'macwork-slot-1',
     title: 'CI checks failed on PR #901',
-    description: 'Two unit test jobs failed after rebase.',
+    description: 'Raw blob with "api_key": "never-echo-raw-description"',
     context: {},
     actions: [
       { id: 'retry-ci', label: 'Retry CI', style: 'primary' },
@@ -85,13 +88,15 @@ function sampleSlot(overrides: Partial<SlotStatus> = {}): SlotStatus {
   };
 }
 
-test('sanitizeCopilotPromptText redacts tokens, bearer credentials, and inline secrets', () => {
+test('sanitizeCopilotPromptText redacts tokens, bearer credentials, and quoted JSON secrets', () => {
   const input = [
     'Authorization: Bearer supersecretvalue123456',
     'ghp_1234567890abcdef1234567890',
     'sk-ant-1234567890abcdefghij',
     'api_key=my_secret_key_value',
     'token: "another-secret"',
+    '{"api_key": "raw-secret-value", "author": "alice"}',
+    "{'password': 'p4ss'}",
     'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789',
   ].join('\n');
 
@@ -101,11 +106,14 @@ test('sanitizeCopilotPromptText redacts tokens, bearer credentials, and inline s
   assert.doesNotMatch(sanitized, /sk-ant-1234567890/);
   assert.doesNotMatch(sanitized, /my_secret_key_value/);
   assert.doesNotMatch(sanitized, /another-secret/);
+  assert.doesNotMatch(sanitized, /raw-secret-value/);
+  assert.doesNotMatch(sanitized, /p4ss/);
   assert.doesNotMatch(sanitized, /eyJhbGciOiJIUzI1NiJ9/);
+  assert.match(sanitized, /"author": "alice"/);
   assert.match(sanitized, /\[REDACTED\]/);
 });
 
-test('buildDecisionCopilotPrompt includes decision details, run ID, and action IDs, and caps length', () => {
+test('buildDecisionCopilotPrompt uses allowlisted fields, omits raw description blobs, and caps length', () => {
   const prompt = buildDecisionCopilotPrompt(sampleDecision());
   assert.match(prompt, /dec-42/);
   assert.match(prompt, /ci_ci_failed/);
@@ -113,20 +121,21 @@ test('buildDecisionCopilotPrompt includes decision details, run ID, and action I
   assert.match(prompt, /Run ID: run-abc123/);
   assert.match(prompt, /Available actions: retry-ci, abort/);
   assert.match(prompt, /recommend which action to take/i);
+  assert.doesNotMatch(prompt, /never-echo-raw-description/);
   assert.ok(prompt.length <= MAX_COPILOT_PROMPT_LENGTH);
 
   const withoutRun = buildDecisionCopilotPrompt(
     sampleDecision({
       runMeta: undefined,
-      description: 'Bearer tok_very_secret_token_99999 ' + 'x'.repeat(2500),
+      title: 'Fix "api_key": "raw-secret-value" ' + 'x'.repeat(2500),
     }),
   );
   assert.doesNotMatch(withoutRun, /Run ID:/);
-  assert.doesNotMatch(withoutRun, /tok_very_secret_token_99999/);
+  assert.doesNotMatch(withoutRun, /raw-secret-value/);
   assert.ok(withoutRun.length <= MAX_COPILOT_PROMPT_LENGTH);
 });
 
-test('buildMachineCopilotPrompt includes headroom, provider CLI mismatches, and TCP warning detail', () => {
+test('buildMachineCopilotPrompt includes headroom, provider CLI mismatches, TCP warning, and pressure concerns', () => {
   const machine = sampleMachine({
     headroom: 'red',
     providerCliHealth: [
@@ -136,7 +145,7 @@ test('buildMachineCopilotPrompt includes headroom, provider CLI mismatches, and 
         expectedVersion: '1.2.3',
         ok: false,
         status: 'version-mismatch',
-        reason: 'found 1.1.0 with api_key=secret_cli_key',
+        reason: 'found 1.1.0 with "api_key": "secret_cli_key"',
         checkedAt: '2026-12-01T00:00:00.000Z',
         binaries: [],
       },
@@ -191,15 +200,52 @@ test('buildMachineCopilotPrompt includes headroom, provider CLI mismatches, and 
   assert.match(prompt, /TCP warning: critical: 12300 connections/);
   assert.match(prompt, /node pid 412: 9400/);
   assert.ok(prompt.length <= MAX_COPILOT_PROMPT_LENGTH);
+
+  const greenWithPressureConcerns = buildMachineCopilotPrompt(sampleMachine(), {
+    pressureSeverity: 'warn',
+    pressureConcerns: [
+      '3 stale simulator processes eligible for cleanup',
+      'Retained Metro bundler holding 1.4 GB RSS',
+    ],
+  });
+  assert.match(greenWithPressureConcerns, /headroom: green/);
+  assert.match(greenWithPressureConcerns, /Pressure severity: warn/);
+  assert.match(
+    greenWithPressureConcerns,
+    /Pressure concerns: 3 stale simulator processes eligible for cleanup/,
+  );
 });
 
-test('buildSlotCopilotPrompt includes slot identity, repo/branch, and failing health checks', () => {
-  const healthy = sampleSlot();
-  assert.equal(isSlotUnhealthy(healthy), false);
-  assert.deepEqual(collectSlotFailingHealthChecks(healthy), []);
+test('collectSlotFailingHealthChecks recognizes real probe failures without falsely flagging cold idle slots', () => {
+  const coldIdle = sampleSlot({
+    lifecycle: 'ready',
+    dispatchable: true,
+    health: { ssh: 'LOCAL', device: 'sim:OFF', devserver: 'OFF', cdp: 'OFF', fixtures: '3/3' },
+  });
+  assert.equal(isSlotUnhealthy(coldIdle), false);
+  assert.deepEqual(collectSlotFailingHealthChecks(coldIdle), []);
 
+  const incompleteFixtures = sampleSlot({
+    health: { ssh: 'LOCAL', device: 'sim:OK', devserver: 'OK', cdp: 'Wallet', fixtures: '1/4' },
+  });
+  assert.equal(isSlotUnhealthy(incompleteFixtures), true);
+  assert.deepEqual(collectSlotFailingHealthChecks(incompleteFixtures), ['fixtures=1/4']);
+
+  const busyWithOffDevserver = sampleSlot({
+    lifecycle: 'busy',
+    phase: 'working',
+    health: { ssh: 'LOCAL', device: 'sim:OFF', devserver: 'OFF', cdp: 'Wallet', fixtures: 'OK' },
+  });
+  assert.equal(isSlotUnhealthy(busyWithOffDevserver), true);
+  assert.deepEqual(collectSlotFailingHealthChecks(busyWithOffDevserver), [
+    'device=sim:OFF',
+    'devserver=OFF',
+  ]);
+});
+
+test('buildSlotCopilotPrompt includes slot identity, repo/branch, and structured failing health checks', () => {
   const broken = sampleSlot({
-    health: { ssh: 'FAIL', device: 'sim:OK', devserver: 'OK', cdp: 'FAIL', fixtures: 'OK' },
+    health: { ssh: 'FAIL', device: 'sim:OK', devserver: 'OK', cdp: 'FAIL', fixtures: '2/3' },
     repoBlocker: 'dirty worktree with token=ghp_abcdefghijklmnop1234',
     prHealth: {
       pr: 444,
@@ -220,13 +266,15 @@ test('buildSlotCopilotPrompt includes slot identity, repo/branch, and failing he
   assert.match(prompt, /Repo\/Branch: \/Users\/dev\/slots\/slot-2 @ feat\/fix-perps/);
   assert.match(prompt, /ssh=FAIL/);
   assert.match(prompt, /cdp=FAIL/);
+  assert.match(prompt, /fixtures=2\/3/);
+  assert.match(prompt, /repoBlocker present/);
   assert.match(prompt, /PR #444 merge conflict/);
   assert.match(prompt, /PR #444 CI failed \(2\)/);
   assert.doesNotMatch(prompt, /ghp_abcdefghijklmnop1234/);
   assert.ok(prompt.length <= MAX_COPILOT_PROMPT_LENGTH);
 });
 
-test('dispatchCopilotPromptRequest emits a bubbling composed copilot-prompt-request event', () => {
+test('dispatchCopilotPromptRequest defaults submit to false on bubbling composed event', () => {
   const target = new EventTarget();
   const events: Array<CustomEvent<CopilotPromptRequestDetail>> = [];
   target.addEventListener('copilot-prompt-request', (event) => {
@@ -244,5 +292,89 @@ test('dispatchCopilotPromptRequest emits a bubbling composed copilot-prompt-requ
   assert.equal(events.length, 1);
   assert.equal(events[0]?.bubbles, true);
   assert.equal(events[0]?.composed, true);
-  assert.deepEqual(events[0]?.detail, detail);
+  assert.equal(events[0]?.detail.submit, false);
+  assert.equal(events[0]?.detail.prompt, detail.prompt);
+});
+
+test('deliverCopilotPromptToPanel prepares an unsent draft when submit is false without auto-submitting', async () => {
+  let workspaceKey = 'scope-a';
+  const prepared: string[] = [];
+  const submitted: string[] = [];
+  let mountedView: CopilotDraftTargetView | null = null;
+  let triggerMount: (() => void) | undefined;
+
+  const panel: CopilotPanelHost = {
+    querySelector: () => mountedView,
+    submitPrompt: (prompt) => {
+      submitted.push(prompt);
+    },
+  };
+
+  // Cold mount: view appears asynchronously after runtime loads.
+  const cancel = deliverCopilotPromptToPanel(
+    panel,
+    { prompt: 'Draft for review', submit: false, sourceSurface: 'decisions' },
+    { surfaceId: 'decisions' },
+    {
+      expectedWorkspaceKey: workspaceKey,
+      getWorkspaceKey: () => workspaceKey,
+      observePanel: (_host, onChange) => {
+        triggerMount = onChange;
+        return () => {
+          triggerMount = undefined;
+        };
+      },
+    },
+  );
+  assert.equal(submitted.length, 0);
+  assert.equal(prepared.length, 0);
+
+  mountedView = {
+    isConnected: true,
+    updateComplete: Promise.resolve(true),
+    prepareUnsentDraft: (text) => {
+      prepared.push(text);
+    },
+  };
+  triggerMount?.();
+  await Promise.resolve();
+  assert.deepEqual(prepared, ['Draft for review']);
+  assert.equal(submitted.length, 0);
+  cancel();
+
+  // Workspace switch before mount drops the draft safely.
+  mountedView = null;
+  deliverCopilotPromptToPanel(
+    panel,
+    { prompt: 'Must not cross workspace', submit: false },
+    {},
+    {
+      expectedWorkspaceKey: 'scope-a',
+      getWorkspaceKey: () => workspaceKey,
+      observePanel: (_host, onChange) => {
+        triggerMount = onChange;
+        return () => undefined;
+      },
+    },
+  );
+  workspaceKey = 'scope-b';
+  mountedView = {
+    isConnected: true,
+    updateComplete: Promise.resolve(true),
+    prepareUnsentDraft: (text) => {
+      prepared.push(text);
+    },
+  };
+  triggerMount?.();
+  await Promise.resolve();
+  assert.deepEqual(prepared, ['Draft for review']);
+
+  // Explicit submit: true (or omitted) still calls submitPrompt for legacy callers.
+  deliverCopilotPromptToPanel(
+    panel,
+    { prompt: 'Auto-submit legacy caller' },
+    { surfaceId: 'run-detail' },
+    { expectedWorkspaceKey: workspaceKey, getWorkspaceKey: () => workspaceKey },
+  );
+  assert.deepEqual(submitted, ['Auto-submit legacy caller']);
 });
