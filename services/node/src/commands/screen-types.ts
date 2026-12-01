@@ -1,8 +1,27 @@
-import type { ChildProcess } from 'node:child_process';
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import type { WriteStream } from 'node:fs';
+import type { Readable, Writable } from 'node:stream';
 
 import type { H264FrameSplitter } from '@farmslot/capabilities/screen-h264';
 import type { BrowserContextParams } from '@farmslot/protocol';
+
+export interface CaptureChildProcess {
+  readonly pid?: number | undefined;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  readonly stdin: Writable | null;
+  readonly stdout: Readable | null;
+  readonly stderr: Readable | null;
+  kill(signal?: NodeJS.Signals | number): boolean;
+  on(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
+  on(event: 'error', listener: (err: Error) => void): this;
+}
+
+export type CaptureProcessSpawner = (
+  command: string,
+  args: readonly string[],
+  options: SpawnOptions,
+) => CaptureChildProcess;
 
 export interface ScreenCaptureConfig extends BrowserContextParams {
   slotId: string;
@@ -92,18 +111,24 @@ export interface MacWindowSession {
   lastKeyFrame: boolean;
 }
 
+export interface PendingAddWaiter {
+  resolve: (session: MacWindowSession) => void;
+  reject: (err: Error) => void;
+}
+
 export interface PendingAdd {
   targetKey: string;
   selector: TargetSelector;
   firstSink: CaptureSink;
   key: string;
   slotId: string;
-  resolve: () => void;
+  resolve: (session: MacWindowSession) => void;
   reject: (err: Error) => void;
+  waiters: PendingAddWaiter[];
 }
 
 export interface MachineCapture {
-  proc: ChildProcess;
+  proc: CaptureChildProcess;
   maxFps: number;
   maxSize: number;
   sessions: Map<string, MacWindowSession>;
@@ -113,6 +138,13 @@ export interface MachineCapture {
   pendingAdd: PendingAdd | null;
   addQueue: Array<PendingAdd & { config: ScreenCaptureConfig }>;
   nextSessionOrdinal: number;
+  disposed: boolean;
+  exited: boolean;
+  exitPromise: Promise<void>;
+  resolveExit: () => void;
+  rejectExit: (err: Error) => void;
+  retireError: Error | null;
+  killTimer: ReturnType<typeof setTimeout> | null;
 }
 
 export interface StartRecordingParams {
