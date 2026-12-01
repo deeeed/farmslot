@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import {
   companionCopilotWorkspaceKey,
@@ -7,16 +7,19 @@ import {
 import { useConnectionStore } from '../../store/connection';
 
 /**
- * Consumes a one-shot opaque `handoffId` scoped to the active workspace and routes it
- * through `useCopilotController.actions.applyDraftRequest`, which uses the restore-safe
- * `draftRequest` barrier inside `useNativeConversationController`.
+ * Consumes a one-shot opaque `handoffId` scoped to the active workspace (or a legacy `draft`
+ * route param once per distinct value) and routes it through `applyDraftRequest` with
+ * `preserveExisting: true`, using the restore-safe `draftRequest` barrier inside
+ * `useNativeConversationController`.
  */
 export function useCopilotHandoffDraft({
   handoffId,
+  legacyDraft,
   applyDraftRequest,
 }: {
   handoffId?: string;
-  applyDraftRequest: (text: string) => void;
+  legacyDraft?: string;
+  applyDraftRequest: (text: string, options?: { preserveExisting?: boolean }) => void;
 }): void {
   const profileId = useConnectionStore((state) => state.activeProfileId);
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
@@ -26,10 +29,21 @@ export function useCopilotHandoffDraft({
     () => companionCopilotWorkspaceKey({ profileId, gatewayUrl, principalId, authorityEpoch }),
     [authorityEpoch, gatewayUrl, principalId, profileId],
   );
+  const lastAppliedLegacyRef = useRef<{ workspaceKey: string; draft: string } | null>(null);
 
   useEffect(() => {
-    if (!handoffId) return;
-    const queued = consumeCompanionCopilotDraft(handoffId, workspaceKey);
-    if (queued) applyDraftRequest(queued);
-  }, [applyDraftRequest, handoffId, workspaceKey]);
+    if (handoffId) {
+      const queued = consumeCompanionCopilotDraft(handoffId, workspaceKey);
+      if (queued) {
+        applyDraftRequest(queued, { preserveExisting: true });
+        return;
+      }
+    }
+    const normalizedLegacy = legacyDraft?.trim();
+    if (!normalizedLegacy) return;
+    const prev = lastAppliedLegacyRef.current;
+    if (prev && prev.workspaceKey === workspaceKey && prev.draft === normalizedLegacy) return;
+    lastAppliedLegacyRef.current = { workspaceKey, draft: normalizedLegacy };
+    applyDraftRequest(normalizedLegacy, { preserveExisting: true });
+  }, [applyDraftRequest, handoffId, legacyDraft, workspaceKey]);
 }

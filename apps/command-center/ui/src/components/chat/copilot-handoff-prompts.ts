@@ -44,6 +44,7 @@ export interface CopilotSlotPromptInput {
   branch?: string | null;
   lifecycle?: SlotStatus['lifecycle'];
   phase?: SlotStatus['phase'];
+  warm?: boolean;
   dispatchable?: boolean;
   health?: Partial<SlotHealth> | null;
   repoBlocker?: string | null;
@@ -99,9 +100,10 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
     replacement: '$1[REDACTED]',
   },
   {
-    // Unquoted keys (plain key=value / key: value): redact quoted strings or full non-whitespace values.
+    // Unquoted keys (plain key=value / key: value): redact quoted strings or full non-whitespace
+    // values while stopping before delimiters that introduce another key=value assignment.
     pattern: new RegExp(
-      `(\\b(?:${SECRET_KEY_NAMES})\\b\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|[^\\s"']+)`,
+      `(\\b(?:${SECRET_KEY_NAMES})\\b\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?:(?![,;&]\\s*["']?[A-Za-z0-9_.-]+["']?\\s*[:=])[^\\s"'])+)`,
       'gi',
     ),
     replacement: '$1[REDACTED]',
@@ -202,7 +204,8 @@ export function collectSlotFailingHealthChecks(slot: CopilotSlotPromptInput): st
   }
   const phase = String(slot.phase ?? '');
   const expectActiveProbes =
-    slot.lifecycle === 'busy' && phase !== 'releasing' && phase !== 'cleanup';
+    (slot.lifecycle === 'busy' && phase !== 'releasing' && phase !== 'cleanup') ||
+    slot.warm === true;
   if (slot.health) {
     const entries: Array<[string, string | undefined]> = [
       ['ssh', slot.health.ssh],

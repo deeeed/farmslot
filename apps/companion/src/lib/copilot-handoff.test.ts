@@ -16,6 +16,7 @@ import {
   isCompanionMachineUnhealthy,
   MAX_COMPANION_COPILOT_DRAFT_LENGTH,
   peekCompanionCopilotDraft,
+  pruneCompanionCopilotDraftsForAuthority,
   queueCompanionCopilotDraft,
   sanitizeCompanionDraftText,
 } from './copilot-handoff';
@@ -105,12 +106,16 @@ function sampleSlot(overrides: Partial<SlotStatus> = {}): SlotStatus {
   };
 }
 
-test('sanitizeCompanionDraftText redacts quoted JSON credentials and full unquoted values with punctuation', () => {
+test('sanitizeCompanionDraftText redacts quoted JSON credentials, adjacent assignments, and unquoted punctuation', () => {
   const raw = [
     '{"api_key": "raw-secret", "author": "alice"}',
     "{'password': 'p4ss'}",
     'password=abc,def]123 trailing-ok',
     'token=part1,part2]part3',
+    'password=abc,api_key="adjacent-secret-1"',
+    "password=abc;token='adjacent-secret-2'",
+    'token=adjA&secret=adjB',
+    'password=abc&api_key="adjacent-secret-3"',
     'Bearer abcdef12345678',
   ].join(' ');
   const sanitized = sanitizeCompanionDraftText(raw);
@@ -118,6 +123,8 @@ test('sanitizeCompanionDraftText redacts quoted JSON credentials and full unquot
   assert.doesNotMatch(sanitized, /p4ss/);
   assert.doesNotMatch(sanitized, /abc,def|def\]123|123/);
   assert.doesNotMatch(sanitized, /part1|part2|part3/);
+  assert.doesNotMatch(sanitized, /adjacent-secret-1|adjacent-secret-2|adjacent-secret-3/);
+  assert.doesNotMatch(sanitized, /adjA|adjB/);
   assert.doesNotMatch(sanitized, /abcdef12345678/);
   assert.match(sanitized, /"author": "alice"/);
   assert.match(sanitized, /trailing-ok/);
@@ -257,6 +264,33 @@ test('copilotHandoffRoute passes only an opaque workspace- and authority-scoped 
 
   const id2 = queueCompanionCopilotDraft(wsA, 'Second draft');
   assert.equal(consumeCompanionCopilotDraft(id2, wsA), 'Second draft');
+});
+
+test('pruneCompanionCopilotDraftsForAuthority preserves pre-mount handoffs for current epoch and drops prior-epoch handoffs', () => {
+  clearCompanionCopilotDrafts();
+  const epoch1Key = companionCopilotWorkspaceKey({
+    activeProfileId: 'prof-a',
+    gatewayUrl: 'https://gw.example',
+    principalId: 'user-a',
+    authorityEpoch: 1,
+  });
+  const epoch2Key = companionCopilotWorkspaceKey({
+    activeProfileId: 'prof-a',
+    gatewayUrl: 'https://gw.example',
+    principalId: 'user-a',
+    authorityEpoch: 2,
+  });
+
+  const staleId = queueCompanionCopilotDraft(epoch1Key, 'Stale epoch-1 handoff');
+  const freshId = queueCompanionCopilotDraft(epoch2Key, 'Fresh epoch-2 handoff before mount');
+
+  // Initial mount at authorityEpoch=2 prunes epoch-1 while preserving epoch-2 for consumption.
+  pruneCompanionCopilotDraftsForAuthority(2);
+  assert.equal(peekCompanionCopilotDraft(staleId, epoch1Key), undefined);
+  assert.equal(
+    consumeCompanionCopilotDraft(freshId, epoch2Key),
+    'Fresh epoch-2 handoff before mount',
+  );
 });
 
 test('buildFleetMachineSections appends slotless unhealthy machines only when unfiltered', () => {

@@ -87,7 +87,7 @@ function sampleSlot(overrides: Partial<SlotStatus> = {}): SlotStatus {
   };
 }
 
-test('sanitizeCopilotPromptText redacts tokens, quoted JSON credentials, and full unquoted values with punctuation', () => {
+test('sanitizeCopilotPromptText redacts tokens, quoted JSON credentials, adjacent assignments, and unquoted punctuation', () => {
   const input = [
     'Authorization: Bearer supersecretvalue123456',
     'ghp_1234567890abcdef1234567890',
@@ -98,6 +98,10 @@ test('sanitizeCopilotPromptText redacts tokens, quoted JSON credentials, and ful
     "{'password': 'p4ss'}",
     'password=abc,def]123 trailing-ok',
     'token=part1,part2]part3',
+    'password=abc,api_key="adjacent-secret-1"',
+    "password=abc;token='adjacent-secret-2'",
+    'token=adjA&secret=adjB',
+    'password=abc&api_key="adjacent-secret-3"',
     'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456ghi789',
   ].join('\n');
 
@@ -111,6 +115,8 @@ test('sanitizeCopilotPromptText redacts tokens, quoted JSON credentials, and ful
   assert.doesNotMatch(sanitized, /p4ss/);
   assert.doesNotMatch(sanitized, /abc,def|def\]123|123/);
   assert.doesNotMatch(sanitized, /part1|part2|part3/);
+  assert.doesNotMatch(sanitized, /adjacent-secret-1|adjacent-secret-2|adjacent-secret-3/);
+  assert.doesNotMatch(sanitized, /adjA|adjB/);
   assert.doesNotMatch(sanitized, /eyJhbGciOiJIUzI1NiJ9/);
   assert.match(sanitized, /"author": "alice"/);
   assert.match(sanitized, /trailing-ok/);
@@ -221,32 +227,44 @@ test('buildMachineCopilotPrompt includes headroom, provider CLI mismatches, TCP 
   );
 });
 
-test('collectSlotFailingHealthChecks distinguishes active failures from stopped idle and releasing probes', () => {
+test('collectSlotFailingHealthChecks distinguishes active and keep-warm failures from stopped cold idle and releasing probes', () => {
   const coldIdle = sampleSlot({
     lifecycle: 'ready',
+    warm: false,
     dispatchable: true,
     health: { ssh: 'LOCAL', device: 'sim:OFF', devserver: 'OFF', cdp: 'OFF', fixtures: '3/3' },
   });
   assert.equal(isSlotUnhealthy(coldIdle), false);
   assert.deepEqual(collectSlotFailingHealthChecks(coldIdle), []);
 
-  // After idle cleanup stops a dev server, OFF + dispatchable: false is expected, not a failure.
+  // After idle cleanup stops a dev server, OFF + dispatchable: false on a cold slot is expected.
   const idleNonDispatchable = sampleSlot({
     lifecycle: 'ready',
+    warm: false,
     dispatchable: false,
     health: { ssh: 'LOCAL', device: 'sim:OFF', devserver: 'OFF', cdp: 'OFF', fixtures: 'OK' },
   });
   assert.equal(isSlotUnhealthy(idleNonDispatchable), false);
   assert.deepEqual(collectSlotFailingHealthChecks(idleNonDispatchable), []);
 
-  // Releasing slots are shutting down, so OFF probes are expected.
+  // Releasing cold slots are shutting down, so OFF probes are expected.
   const busyReleasing = sampleSlot({
     lifecycle: 'busy',
+    warm: false,
     phase: 'releasing',
     health: { ssh: 'LOCAL', device: 'sim:OFF', devserver: 'OFF', cdp: 'OFF', fixtures: 'OK' },
   });
   assert.equal(isSlotUnhealthy(busyReleasing), false);
   assert.deepEqual(collectSlotFailingHealthChecks(busyReleasing), []);
+
+  // Keep-warm ready slots whose devserver crashed must still offer diagnosis.
+  const crashedKeepWarm = sampleSlot({
+    lifecycle: 'ready',
+    warm: true,
+    health: { ssh: 'LOCAL', device: 'sim:OK', devserver: 'OFF', cdp: 'Wallet', fixtures: 'OK' },
+  });
+  assert.equal(isSlotUnhealthy(crashedKeepWarm), true);
+  assert.deepEqual(collectSlotFailingHealthChecks(crashedKeepWarm), ['devserver=OFF']);
 
   const incompleteFixtures = sampleSlot({
     health: { ssh: 'LOCAL', device: 'sim:OK', devserver: 'OK', cdp: 'Wallet', fixtures: '1/4' },
@@ -256,6 +274,7 @@ test('collectSlotFailingHealthChecks distinguishes active failures from stopped 
 
   const busyWorkingWithOff = sampleSlot({
     lifecycle: 'busy',
+    warm: false,
     phase: 'working',
     health: { ssh: 'LOCAL', device: 'sim:OFF', devserver: 'OFF', cdp: 'Wallet', fixtures: 'OK' },
   });

@@ -13,18 +13,18 @@ function CopilotRoute() {
     draft?: string | string[];
     handoffId?: string | string[];
   }>();
-  const pendingDraft = firstRouteParam(draft)?.trim();
+  const legacyDraft = firstRouteParam(draft)?.trim();
   const screen = useCopilotController();
   useCopilotHandoffDraft({
     handoffId: firstRouteParam(handoffId),
+    legacyDraft,
     applyDraftRequest: screen.actions.applyDraftRequest,
   });
   return (
     <CopilotScreen
       {...screen}
-      draft={pendingDraft}
       openNative={() => {
-        screen.actions.prepareNativeHandoff(pendingDraft);
+        screen.actions.prepareNativeHandoff(legacyDraft);
         router.push({ pathname: '/native' });
       }}
       openDecision={(decision) =>

@@ -118,6 +118,21 @@ export interface SavedConversationControls<TPending = unknown> {
 export interface ConversationDraftRequest {
   text: string;
   seq: number;
+  /** When true, preserve any existing non-empty unsent text rather than overwriting it. */
+  preserveExisting?: boolean;
+}
+
+export function mergeIncomingConversationDraft(
+  existingDraft: string | undefined,
+  incomingText: string,
+  preserveExisting = false,
+): string {
+  const incoming = incomingText.trim();
+  if (!preserveExisting) return incomingText;
+  const existing = (existingDraft ?? '').trim();
+  if (!existing) return incoming;
+  if (!incoming || existing === incoming || existing.includes(incoming)) return existing;
+  return `${existing}\n\n${incoming}`;
 }
 
 export interface RestoredConversationControls<TPending = unknown> {
@@ -163,7 +178,11 @@ export function resolveRestoredConversationControls<TPending>(input: {
   const request = input.pendingRequest;
   if (request && request.seq !== input.lastAppliedSeq) {
     return {
-      draft: request.text,
+      draft: mergeIncomingConversationDraft(
+        input.saved?.draft,
+        request.text,
+        request.preserveExisting,
+      ),
       pending,
       responses,
       appliedSeq: request.seq,

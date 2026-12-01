@@ -19,7 +19,7 @@ import {
   copilotAlwaysOnState,
   type CopilotAutostartSafetyTier,
 } from '../../lib/copilot-always-on';
-import { clearCompanionCopilotDrafts } from '../../lib/copilot-handoff';
+import { pruneCompanionCopilotDraftsForAuthority } from '../../lib/copilot-handoff';
 import {
   buildCompanionCopilotOpsDock,
   buildOpsDockAskPrompt,
@@ -54,20 +54,23 @@ export function useCopilotController(enabled = true) {
   const [configError, setConfigError] = useState('');
   const [controlsOpen, setControlsOpen] = useState(false);
   const [opsDockOpen, setOpsDockOpen] = useState(false);
-  const [draftRequest, setDraftRequest] = useState<{ text: string; seq: number } | undefined>(
-    undefined,
-  );
+  const [draftRequest, setDraftRequest] = useState<
+    { text: string; seq: number; preserveExisting?: boolean } | undefined
+  >(undefined);
   const draftSeqRef = useRef(0);
   const pendingRef = useRef<symbol | null>(null);
+  const prevAuthorityEpochRef = useRef(authorityEpoch);
 
   useEffect(() => {
+    pruneCompanionCopilotDraftsForAuthority(authorityEpoch);
+    if (prevAuthorityEpochRef.current === authorityEpoch) return;
+    prevAuthorityEpochRef.current = authorityEpoch;
     pendingRef.current = null;
     setSaving(false);
     setConfigError('');
     setOpsDockOpen(false);
     setDraftRequest(undefined);
     clearCompanionCopilotDraft();
-    clearCompanionCopilotDrafts();
   }, [authorityEpoch]);
 
   const runtime = state.data?.session ?? null;
@@ -132,13 +135,20 @@ export function useCopilotController(enabled = true) {
   const toggleOpsDock = useCallback(() => {
     setOpsDockOpen((open) => !open);
   }, []);
-  const applyDraftRequest = useCallback((text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    const seq = ++draftSeqRef.current;
-    setDraftRequest({ text: trimmed, seq });
-    setOpsDockOpen(false);
-  }, []);
+  const applyDraftRequest = useCallback(
+    (text: string, options?: { preserveExisting?: boolean }) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const seq = ++draftSeqRef.current;
+      setDraftRequest({
+        text: trimmed,
+        seq,
+        ...(options?.preserveExisting ? { preserveExisting: true } : {}),
+      });
+      setOpsDockOpen(false);
+    },
+    [],
+  );
   const askAboutDecision = useCallback((decision: CompanionOpsDockDecisionItem) => {
     const seq = ++draftSeqRef.current;
     setDraftRequest({

@@ -85,9 +85,10 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
     replacement: '$1[REDACTED]',
   },
   {
-    // Unquoted keys (plain key=value / key: value): redact quoted strings or full non-whitespace values.
+    // Unquoted keys (plain key=value / key: value): redact quoted strings or full non-whitespace
+    // values while stopping before delimiters that introduce another key=value assignment.
     pattern: new RegExp(
-      `(\\b(?:${SECRET_KEY_NAMES})\\b\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|[^\\s"']+)`,
+      `(\\b(?:${SECRET_KEY_NAMES})\\b\\s*[:=]\\s*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?:(?![,;&]\\s*["']?[A-Za-z0-9_.-]+["']?\\s*[:=])[^\\s"'])+)`,
       'gi',
     ),
     replacement: '$1[REDACTED]',
@@ -96,11 +97,25 @@ const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> =
 
 interface QueuedHandoffEntry {
   workspaceKey: string;
+  authorityEpoch?: string;
   draft: string;
 }
 
 const pendingHandoffs = new Map<string, QueuedHandoffEntry>();
 let nextHandoffSeq = 1;
+
+function authorityEpochFromWorkspaceKey(workspaceKey: string): string | undefined {
+  if (!workspaceKey) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(workspaceKey);
+    if (Array.isArray(parsed) && parsed.length >= 4 && parsed[3] !== '' && parsed[3] != null) {
+      return String(parsed[3]);
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 
 export function companionCopilotWorkspaceKey(identity: CompanionWorkspaceIdentity): string {
   return JSON.stringify([
@@ -269,8 +284,10 @@ export function queueCompanionCopilotDraft(
   draft: string,
 ): string {
   const id = `ch-${nextHandoffSeq++}-${Math.random().toString(36).slice(2, 8)}`;
+  const normalizedWorkspaceKey = workspaceKey ?? '';
   pendingHandoffs.set(id, {
-    workspaceKey: workspaceKey ?? '',
+    workspaceKey: normalizedWorkspaceKey,
+    authorityEpoch: authorityEpochFromWorkspaceKey(normalizedWorkspaceKey),
     draft: capCompanionDraft(draft),
   });
   while (pendingHandoffs.size > MAX_QUEUED_HANDOFFS) {
@@ -302,6 +319,21 @@ export function consumeCompanionCopilotDraft(
 
 export function clearCompanionCopilotDrafts(): void {
   pendingHandoffs.clear();
+}
+
+/**
+ * Drops queued handoffs belonging to any other authority epoch while preserving entries queued
+ * for `currentAuthorityEpoch` (e.g., queued right before the Co-Pilot tab first mounts).
+ */
+export function pruneCompanionCopilotDraftsForAuthority(
+  currentAuthorityEpoch: number | string,
+): void {
+  const expected = String(currentAuthorityEpoch);
+  for (const [id, entry] of pendingHandoffs.entries()) {
+    if (entry.authorityEpoch !== undefined && entry.authorityEpoch !== expected) {
+      pendingHandoffs.delete(id);
+    }
+  }
 }
 
 export function copilotHandoffRoute(

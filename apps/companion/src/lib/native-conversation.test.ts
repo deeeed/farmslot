@@ -9,6 +9,7 @@ import type {
 import { nativeTimeline, nativeTimelineRows } from '@farmslot/protocol/client-cache';
 
 import {
+  mergeIncomingConversationDraft,
   nativeAwayFromEnd,
   nativeConversationWritable,
   nativeRetryAvailable,
@@ -280,4 +281,33 @@ test('a queued one-shot Ask draft overrides an existing empty saved draft while 
     appliedSeq: undefined,
     shouldPersist: false,
   });
+});
+
+test('preserveExisting Ask Co-Pilot handoffs keep non-empty unsent user text while overriding empty saved drafts', () => {
+  // Empty saved draft after a prior send is replaced cleanly.
+  const afterSend = resolveRestoredConversationControls({
+    saved: { draft: '', responses: ['req-1'] },
+    pendingRequest: { text: 'Diagnose decision dec-99', seq: 3, preserveExisting: true },
+  });
+  assert.equal(afterSend.draft, 'Diagnose decision dec-99');
+  assert.equal(afterSend.shouldPersist, true);
+  assert.deepEqual(afterSend.responses, ['req-1']);
+
+  // Existing non-empty user text is preserved non-destructively with the incoming handoff appended.
+  const merged = resolveRestoredConversationControls({
+    saved: { draft: 'My in-progress note', responses: ['req-1'] },
+    pendingRequest: { text: 'Diagnose decision dec-99', seq: 4, preserveExisting: true },
+  });
+  assert.equal(merged.draft, 'My in-progress note\n\nDiagnose decision dec-99');
+  assert.equal(merged.shouldPersist, true);
+
+  // Duplicate incoming handoff does not append twice.
+  assert.equal(
+    mergeIncomingConversationDraft(
+      'My in-progress note\n\nDiagnose decision dec-99',
+      'Diagnose decision dec-99',
+      true,
+    ),
+    'My in-progress note\n\nDiagnose decision dec-99',
+  );
 });
