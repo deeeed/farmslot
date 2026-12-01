@@ -215,6 +215,91 @@ function matchesRecoverableReviewInfrastructureError(error: unknown, seen: Set<u
   return false;
 }
 
+const RECOVERABLE_REVIEW_LAUNCH_GATE_CODES = new Set<string>([
+  PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.launchRejected,
+  PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.gitProbeFailed,
+  PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.runnerAuthRequired,
+]);
+
+const RECOVERABLE_REVIEW_STARTUP_PATTERNS: readonly RegExp[] = [
+  // Missing environment variables, API keys, or credentials at reviewer launch.
+  /\bmissing environment variable\b/iu,
+  /\b(?:missing|unset|required)\s+(?:api[\s_-]?key|env(?:ironment)?\s+var(?:iable)?|credentials?|auth(?:entication)?(?:\s+token)?)\b/iu,
+  /\b(?:api[\s_-]?key|access[\s_-]?token|auth(?:entication)?\s+token)\s+(?:is\s+)?(?:missing|not\s+set|required|invalid|expired)\b/iu,
+  // Runner / provider authentication failures.
+  /\b(?:authentication\s+failed|unauthorized|not\s+logged\s+in|requires\s+authentication|invalid\s+api[\s_-]?key|401\s+unauthorized|403\s+forbidden)\b/iu,
+  // Provider / proxy / gateway launch & transient availability errors.
+  /\b(?:proxy\s+response\s+error|bad\s+gateway|service\s+unavailable|rate\s+limit|too\s+many\s+requests|overloaded|cooling\s+down|connection\s+refused|no\s+route\s+to\s+host|econnrefused|econnreset|etimedout|enotfound)\b/iu,
+  /\b(?:http\s+)?(?:429|502|503|504)\b/iu,
+  // Reviewer process startup / binary launch failures.
+  /\b(?:failed\s+to\s+(?:spawn|start|launch)|runner\s+initialization\s+failed|executable\s+not\s+found|command\s+not\s+found|enoent)\b/iu,
+];
+
+/**
+ * A reviewer startup, environment, auth, or provider-launch error during the
+ * review step did not invalidate the worker's committed implementation. Hold
+ * the run in `review-failed` (retaining its slot) so the operator can fix the
+ * environment/provider and retry review in one click instead of failing the run
+ * and tearing down the slot.
+ *
+ * Snapshot capture errors and node-link/transport admission errors remain
+ * strictly governed by {@link isRecoverableReviewInfrastructureError}, and
+ * uncertain native operations remain routed to `reconciling`.
+ */
+export function isRecoverableReviewStartupError(
+  error: unknown,
+  seen: Set<unknown> = new Set(),
+): boolean {
+  if (!error || typeof error !== 'object' || seen.has(error)) return false;
+  if (findUncertainReviewerOperation(error)) return false;
+  return matchesRecoverableReviewStartupError(error, seen);
+}
+
+function matchesRecoverableReviewStartupError(error: unknown, seen: Set<unknown>): boolean {
+  if (!error || typeof error !== 'object' || seen.has(error)) return false;
+  seen.add(error);
+  if (
+    error instanceof ReviewSnapshotUnavailableError ||
+    error instanceof TerminalReviewArtifactError ||
+    error instanceof NodeLinkFailure ||
+    error instanceof NodeExecUnconfirmedError ||
+    error instanceof NodeTransportUnavailableError
+  ) {
+    return false;
+  }
+  if (isNativeRunnerAuthError(error)) return true;
+  if (error instanceof GatewayMethodError && RECOVERABLE_REVIEW_LAUNCH_GATE_CODES.has(error.code)) {
+    return true;
+  }
+  if (
+    error instanceof Error &&
+    'code' in error &&
+    (error as { code?: unknown }).code === ACP_AUTH_REQUIRED_CODE
+  ) {
+    return true;
+  }
+  if (error instanceof AggregateError) {
+    if ('cause' in error && error.cause !== undefined) {
+      return matchesRecoverableReviewStartupError(error.cause, seen);
+    }
+    return error.errors.some((entry) => matchesRecoverableReviewStartupError(entry, seen));
+  }
+  if (error instanceof Error) {
+    if (RECOVERABLE_REVIEW_STARTUP_PATTERNS.some((pattern) => pattern.test(error.message))) {
+      return true;
+    }
+    if (
+      'cause' in error &&
+      error.cause !== undefined &&
+      !(error.cause instanceof NativeWorkerOperationUncertainError) &&
+      !(error.cause instanceof PromptDeliveryUncertainError)
+    ) {
+      return matchesRecoverableReviewStartupError(error.cause, seen);
+    }
+  }
+  return false;
+}
+
 export function isSuccessfulTerminalReviewSignal(
   signal: { status: string } | null | undefined,
 ): boolean {
@@ -232,10 +317,15 @@ export function terminalReviewArtifactErrorForCompletion(
 }
 import path from 'node:path';
 
-import { formatTerminalDiagnostics } from '@farmslot/agent-runtime/native/auth-error';
+import {
+  ACP_AUTH_REQUIRED_CODE,
+  formatTerminalDiagnostics,
+  isNativeRunnerAuthError,
+} from '@farmslot/agent-runtime/native/auth-error';
 import {
   type NativeSessionReadResult,
   NodeLinkFailure,
+  PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES,
   type ReviewAttempt,
   type ReviewStatus,
 } from '@farmslot/protocol';

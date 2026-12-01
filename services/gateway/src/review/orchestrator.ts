@@ -158,6 +158,7 @@ import {
 import { expandReviewFixTemplate, getReviewConfig, resolveWorkerTaskDir } from './templates.js';
 import {
   isRecoverableReviewInfrastructureError,
+  isRecoverableReviewStartupError,
   isReviewerCapacityError,
 } from './terminal-result.js';
 import { UncommittedReviewFixError } from './uncommitted-fix-error.js';
@@ -799,7 +800,9 @@ async function executeOwnedReview(
     // untouched non-busy session so replay can continue the validated baseline.
     if (!shouldRetainCompletedReviewer(hasReusableReviewResult)) {
       const preserveUntouchedRetained =
-        isRecoverableReviewInfrastructureError(reviewError) || isReviewerCapacityError(reviewError);
+        isRecoverableReviewInfrastructureError(reviewError) ||
+        isReviewerCapacityError(reviewError) ||
+        isRecoverableReviewStartupError(reviewError);
       invalidateWarmReviewerSessions(
         runId,
         reviewRunner,

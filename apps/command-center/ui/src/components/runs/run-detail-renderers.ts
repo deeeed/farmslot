@@ -77,11 +77,13 @@ import { renderRunCost } from './run-detail-cost.js';
 import {
   canLaunchComparisonSibling,
   canReplayRunSteps,
+  canRetryReviewStep,
   INTERACTIVE_DEV_ACTIONS,
   isActiveInteractiveDevRun,
   isInteractiveCompletionAwaitingOperator,
   reviewTerminalUnavailableReason,
   RUN_OUTPUT_SCOPE,
+  runDetailHeaderBadges,
   runDetailHeaderModel,
 } from './run-detail-model.js';
 import type { RunDetailPanelId } from './run-detail-panels.js';
@@ -93,20 +95,20 @@ import { renderReviewProcess, renderRunReviewResult } from './run-review-result-
 import { renderRunSlotPreparePopover } from './run-slot-prepare-popover.js';
 import {
   collectRunEvidenceArtifacts,
-  dispositionColor,
-  dispositionLabel,
   formatDuration,
+  formatEngineIdentifier,
   GRADE_COLORS,
   isEvalCandidateRun,
+  isReviewStepOnlyFailure,
   pickComparisonPartner,
   prLinkForRun,
+  resolveReviewStepEngine,
   resolveRunEngine,
   routeForRun,
   runChainedModeDrift,
   runDisplayLabel,
   runDisplayTitle,
   runModeLabel,
-  runStatusColor,
   runTemplateFileName,
   variantNamesOtherEngine,
 } from './run-utils.js';
@@ -1282,39 +1284,67 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
             </details>`
           : nothing}
         ${r.error && !r.output
-          ? html`
-              <div class="error-box">
-                <div>${r.error}</div>
-                ${r.flowType === 'review-pr' &&
-                !r.reviewWorkspace &&
-                (r.status === 'blocked' || r.status === 'done' || r.status === 'failed') &&
-                r.steps.some((step) => step.detail === 'stale-review')
-                  ? html`
-                      <button
-                        class="gate-action-btn"
-                        data-testid="run-rereview-latest-head"
-                        ?disabled=${ctx._rereviewInFlight}
-                        style="margin-top:${spacing.sm}; padding:4px 12px; font-size:11px"
-                        title="Start a new review round on the PR's current head, resuming this reviewer session when it is still available"
-                        @click=${() => ctx._rereviewLatestHead(r)}
-                      >
-                        Re-review on latest head
-                      </button>
-                    `
-                  : nothing}
-                ${r.status === 'failed'
-                  ? html`
-                      <button
-                        class="gate-action-btn"
-                        style="margin-top:${spacing.sm}; border-color:${colors.statusFail}; color:${colors.statusFail}; padding:4px 12px; font-size:11px"
-                        @click=${() => ctx._requestCopilotRunDiagnosis(r)}
-                      >
-                        Ask Co-Pilot why
-                      </button>
-                    `
-                  : nothing}
-              </div>
-            `
+          ? (() => {
+              const reviewOnlyFailure = isReviewStepOnlyFailure(r);
+              const reviewerLabel = reviewOnlyFailure
+                ? formatEngineIdentifier(resolveReviewStepEngine(r))
+                : '';
+              return html`
+                <div
+                  class="error-box ${reviewOnlyFailure ? 'error-box-warn' : ''}"
+                  data-testid="run-error-box"
+                >
+                  ${reviewOnlyFailure
+                    ? html`<div class="error-box-heading">
+                        Review step failed${reviewerLabel ? ` (${reviewerLabel})` : ''}
+                      </div>`
+                    : nothing}
+                  <div>${r.error}</div>
+                  ${canRetryReviewStep(r, actionsBlocked)
+                    ? html`
+                        <button
+                          class="gate-action-btn"
+                          data-testid="run-error-retry-review"
+                          style="margin-top:${spacing.sm}; border-color:${colors.statusWarn}; color:${colors.statusWarn}; padding:4px 12px; font-size:11px"
+                          title="Retry the failed review step on the retained slot"
+                          ?disabled=${actionsBlocked}
+                          @click=${() => void ctx._onReplayStep('review')}
+                        >
+                          Retry review
+                        </button>
+                      `
+                    : nothing}
+                  ${r.flowType === 'review-pr' &&
+                  !r.reviewWorkspace &&
+                  (r.status === 'blocked' || r.status === 'done' || r.status === 'failed') &&
+                  r.steps.some((step) => step.detail === 'stale-review')
+                    ? html`
+                        <button
+                          class="gate-action-btn"
+                          data-testid="run-rereview-latest-head"
+                          ?disabled=${ctx._rereviewInFlight}
+                          style="margin-top:${spacing.sm}; padding:4px 12px; font-size:11px"
+                          title="Start a new review round on the PR's current head, resuming this reviewer session when it is still available"
+                          @click=${() => ctx._rereviewLatestHead(r)}
+                        >
+                          Re-review on latest head
+                        </button>
+                      `
+                    : nothing}
+                  ${r.status === 'failed'
+                    ? html`
+                        <button
+                          class="gate-action-btn"
+                          style="margin-top:${spacing.sm}; border-color:${colors.statusFail}; color:${colors.statusFail}; padding:4px 12px; font-size:11px"
+                          @click=${() => ctx._requestCopilotRunDiagnosis(r)}
+                        >
+                          Ask Co-Pilot why
+                        </button>
+                      `
+                    : nothing}
+                </div>
+              `;
+            })()
           : nothing}
         ${renderReviewChain(r)}
         ${ctx.siblings.length
@@ -1413,14 +1443,16 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
  * action is disabled until the detail is ready and acts on the detail.
  */
 function renderRunDetailHeader(ctx: RunDetailViewContext, r: RunListRow, detail: Run | null) {
-  const sc = runStatusColor(r.status);
-  const activityLabel = runDetailHeaderModel(r).activityLabel;
+  const badges = runDetailHeaderBadges(r);
   const progress = runProgressSummary(r);
-  const disposition = dispositionLabel(r.metrics.disposition);
   const actionsBlocked = ctx._actionsBlocked() || !detail;
   const ticketUrl = ticketUrlForRun(r.ticketOrPr, r, ctx.siblings);
   const isTerminal = isTerminalRunStatus(r.status);
   const boundSlotId = resolveRunSlotId(r);
+  const showHeaderRetryReview =
+    r.status === 'review-failed' &&
+    r.steps.some((step) => step.name === 'review') &&
+    Boolean(boundSlotId);
   return html`
     <source-status-panel
       .context=${{ target: { scope: 'run', targetId: r.id }, actions: ['pin', 'unpin'] }}
@@ -1460,19 +1492,32 @@ function renderRunDetailHeader(ctx: RunDetailViewContext, r: RunListRow, detail:
       </h2>
       ${renderEvalRunBadge(r, isEvalCandidateRun(r))}
       <span
-        class="status-badge ${activityLabel ? 'run-activity-label' : ''}"
-        style="border:1px solid ${sc}; color:${sc}"
-        title=${activityLabel ?? nothing}
-        >${activityLabel ?? r.status}</span
+        class="status-badge ${badges.isActivityLabel ? 'run-activity-label' : ''}"
+        style="border:1px solid ${badges.statusColor}; color:${badges.statusColor}"
+        title=${badges.statusTitle ?? nothing}
+        >${badges.statusLabel}</span
       >
-      ${disposition
+      ${badges.dispositionLabel
         ? html`<span
             class="status-badge"
-            style="border:1px solid ${dispositionColor(
-              r.metrics.disposition,
-            )}; color:${dispositionColor(r.metrics.disposition)}"
-            >${disposition}</span
+            style="border:1px solid ${badges.dispositionColor}; color:${badges.dispositionColor}"
+            title=${badges.dispositionTitle ?? nothing}
+            >${badges.dispositionLabel}</span
           >`
+        : nothing}
+      ${showHeaderRetryReview
+        ? html`
+            <button
+              class="gate-action-btn"
+              data-testid="run-retry-review"
+              style="border-color:${colors.statusWarn}; color:${colors.statusWarn}; padding:4px 12px; font-size:11px"
+              title="Retry the failed review step on the retained slot"
+              ?disabled=${actionsBlocked || !detail || !canRetryReviewStep(detail, actionsBlocked)}
+              @click=${() => detail && void ctx._onReplayStep('review')}
+            >
+              Retry review
+            </button>
+          `
         : nothing}
       ${isPrLinkageMissing(r)
         ? html`

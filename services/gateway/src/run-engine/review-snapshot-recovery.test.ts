@@ -70,6 +70,7 @@ const { NodeExecUnconfirmedError, NodeTransportUnavailableError } =
   await import('../fleet/node-rpc.js');
 
 let injectedDiffError: Error | null = null;
+let injectedReviewError: Error | null = null;
 let failFirstBaseVerify = false;
 let baseVerifyCalls = 0;
 let refreshCalls = 0;
@@ -125,7 +126,8 @@ mock.module('../methods/dispatch/slot-file-write.js', {
 });
 
 const { captureReviewSnapshot } = await import('../review/snapshots.js');
-const { ReviewSnapshotUnavailableError } = await import('../review/terminal-result.js');
+const { ReviewerExitedError, ReviewSnapshotUnavailableError } =
+  await import('../review/terminal-result.js');
 const { loadSlotVars } = await import('../core/config.js');
 const { readSlotField, updateSlotStatus } = await import('../core/state.js');
 const store = await import('../runs/store.js');
@@ -134,6 +136,7 @@ let capturedSnapshots = 0;
 mock.module('./post-dispatch-steps.js', {
   namedExports: {
     executeReviewStep: async () => {
+      if (injectedReviewError) throw injectedReviewError;
       const vars = await loadSlotVars(slotId);
       const captured = await captureReviewSnapshot(vars, path.join(root, 'task'), 1, null, {
         mode: 'cold',
@@ -2593,4 +2596,77 @@ test('overlapping stop reconciliation, partial handoff source cleanup, and marke
     'not-attempted',
     'sendNativeWorkerInstruction must refuse new instructions while stopUnconfirmedAt is set',
   );
+});
+
+test('reviewer missing env var startup failure holds slot in review-failed and 1-click replay succeeds', async () => {
+  const run = store.createRun(
+    {
+      project: 'snapshot-proj',
+      flowType: 'dev',
+      mode: 'autonomous',
+      ticketOrPr: 'SNAP-99',
+    },
+    { deferBackgroundPersist: true },
+  );
+  const reviewIndex = FLOW_STEPS.dev.indexOf(S.REVIEW);
+  const taskDir = path.join(root, 'task');
+  await mkdir(taskDir, { recursive: true });
+  const taskFile = path.join(taskDir, 'TASK.md');
+  await writeFile(taskFile, '# Env startup recovery fixture\n');
+
+  await updateSlotStatus(slotId, {
+    status: 'busy',
+    phase: 'reviewing',
+    branch: 'feat/snapshot-recovery',
+    current_run_id: run.id,
+  });
+  store.updateRun(run.id, {
+    status: 'reviewing',
+    slotId,
+    taskFile,
+    engineState: { generation: 1 },
+    metrics: {
+      ...run.metrics,
+      runner: 'claude',
+      model: 'opus',
+      disposition: 'fixed',
+    },
+    steps: FLOW_STEPS.dev.map((name, index) => ({
+      name,
+      status: index < reviewIndex ? 'done' : 'pending',
+      ...(name === S.WRITE_TASK ? { outputs: { skipped: true } } : {}),
+    })),
+  });
+
+  capturedSnapshots = 0;
+  injectedDiffError = null;
+  injectedReviewError = new ReviewerExitedError('Missing environment variable: CODEX_LB_API_KEY');
+  try {
+    await startRun(run.id);
+  } finally {
+    injectedReviewError = null;
+  }
+
+  const held = store.getRun(run.id)!;
+  assert.equal(held.status, 'review-failed');
+  assert.equal(held.slotId, slotId, 'slot must remain owned across reviewer startup failure');
+  assert.equal(await readSlotField(slotId, 'current_run_id'), run.id);
+  assert.equal(held.engineState?.publishGate?.reviewRecovery?.status, 'operator-required');
+  assert.equal(isPublicationReviewRecoveryHeld(held), true);
+  assert.equal(held.completedAt, undefined);
+  assert.notEqual(held.metrics.outcome, 'failure');
+
+  let replayEngineDone: Promise<void> | undefined;
+  await runReplayStep({ runId: run.id, stepName: S.REVIEW }, () => {}, {
+    startEngine: async (id) => {
+      replayEngineDone = startRun(id);
+      await replayEngineDone;
+    },
+  });
+  await replayEngineDone;
+
+  const replayed = store.getRun(run.id)!;
+  assert.equal(capturedSnapshots, 1, '1-click review replay succeeded on the retained slot');
+  assert.equal(replayed.engineState?.publishGate?.reviewRecovery, undefined);
+  assert.equal(replayed.steps.find((step) => step.name === S.REVIEW)?.status, 'done');
 });

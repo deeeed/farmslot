@@ -150,6 +150,7 @@ import {
 import { expandReviewTemplate } from './templates.js';
 import {
   isRecoverableReviewInfrastructureError,
+  isRecoverableReviewStartupError,
   isReviewerCapacityError,
   isTerminalReviewArtifactError,
   isUncertainReviewerOperation,
@@ -1309,7 +1310,9 @@ async function runNativeReviewAttempt(
       !claimedRetained &&
       !recovering &&
       !context?.nativeSession &&
-      (isRecoverableReviewInfrastructureError(failure) || isReviewerCapacityError(failure));
+      (isRecoverableReviewInfrastructureError(failure) ||
+        isReviewerCapacityError(failure) ||
+        isRecoverableReviewStartupError(failure));
     if (!preserveUntouchedRetained) {
       invalidateWarmReviewerSessions(runId, runner, lineage);
     }

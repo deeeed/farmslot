@@ -20,12 +20,15 @@ import {
   familyCompletionLabel,
   familyLedgerTurnLabel,
   formatCompletionPercent,
+  formatEngineIdentifier,
   isCIWatchWorkerFixActive,
   isEvalCandidateRun,
+  isReviewStepOnlyFailure,
   isSameFamilyComparisonPair,
   pickComparisonPartner,
   pickFamilyComparePair,
   prLinkForRun,
+  resolveReviewStepEngine,
   resolveRunEngine,
   routeForRun,
   runChainedModeDrift,
@@ -128,6 +131,7 @@ function makeRun(overrides: Partial<Run> = {}): Run {
     error: overrides.error,
     monitorState: overrides.monitorState,
     engineState: overrides.engineState,
+    agentContexts: overrides.agentContexts,
   };
 }
 
@@ -840,4 +844,80 @@ test('a lane tag warns only when it names a runner or model other than the dispa
   // With the model unknown, only another runner's name warns.
   assert.equal(variantNamesOtherEngine('claude-opus', { runner: 'claude', model: null }), false);
   assert.equal(variantNamesOtherEngine('codex-luna', { runner: 'claude', model: null }), true);
+});
+
+test('isReviewStepOnlyFailure and resolveReviewStepEngine distinguish reviewer failures from worker failures', () => {
+  const reviewFailed = makeRun({
+    status: 'review-failed',
+    metrics: { nudgeCount: 0, runner: 'claude', model: 'opus', disposition: 'fixed' },
+    steps: [
+      { name: 'dispatch', status: 'done' },
+      { name: 'monitor', status: 'done' },
+      {
+        name: 'review',
+        status: 'failed',
+        inputs: { reviewSelection: { runner: 'codex', model: 'gpt-6.2-sol' } },
+      },
+    ],
+  });
+  assert.equal(isReviewStepOnlyFailure(reviewFailed), true);
+  assert.equal(formatEngineIdentifier(resolveReviewStepEngine(reviewFailed)), 'codex/gpt-6.2-sol');
+
+  assert.equal(
+    isReviewStepOnlyFailure(makeRun({ ...reviewFailed, status: 'failed' })),
+    true,
+    'terminal failed run after monitor done and review failed is a review-only failure',
+  );
+  assert.equal(
+    isReviewStepOnlyFailure(
+      makeRun({
+        status: 'failed',
+        steps: [
+          { name: 'dispatch', status: 'done' },
+          { name: 'monitor', status: 'failed' },
+          { name: 'review', status: 'skipped' },
+        ],
+      }),
+    ),
+    false,
+  );
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          agentContexts: [
+            {
+              id: 'rev-1',
+              role: 'review',
+              label: 'Review',
+              status: 'failed',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'codex',
+              model: 'gpt-6.2-sol',
+            },
+          ],
+          steps: [{ name: 'review', status: 'failed' }],
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          steps: [{ name: 'review', status: 'failed' }],
+          engineState: {
+            publishGate: {
+              reviewSequence: [
+                { runner: 'codex', model: 'gpt-6.2-sol', effort: null, mode: 'cold' },
+              ],
+            },
+          },
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
 });

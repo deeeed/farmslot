@@ -357,6 +357,100 @@ export function resolveRunEngine(run: Pick<Run, 'metrics' | 'steps'>): {
   return { runner, model };
 }
 
+/**
+ * True when only the review step failed after the implementation succeeded
+ * (either held in `review-failed` or terminally `failed` on the `review` step).
+ */
+export function isReviewStepOnlyFailure(run: Pick<RunListRow, 'status' | 'steps'>): boolean {
+  if (run.status === 'review-failed') return true;
+  if (run.status !== 'failed') return false;
+  const reviewIdx = run.steps.findIndex((step) => step.name === 'review');
+  if (reviewIdx < 0 || run.steps[reviewIdx]?.status !== 'failed') return false;
+  const priorSteps = run.steps.slice(0, reviewIdx);
+  if (priorSteps.some((step) => step.status === 'failed')) return false;
+  return priorSteps.some(
+    (step) => (step.name === 'monitor' || step.name === 'dispatch') && step.status === 'done',
+  );
+}
+
+/** Format a runner/model pair for display without dangling slashes. */
+export function formatEngineIdentifier(engine: {
+  runner: string | null;
+  model: string | null;
+}): string {
+  const runner = engine.runner?.trim() ?? '';
+  const model = engine.model?.trim() ?? '';
+  if (runner && model) return `${runner}/${model}`;
+  return runner || model;
+}
+
+/**
+ * Resolve the reviewer runner/model for a run's review step, so review-step
+ * failures attribute to the reviewer rather than blaming the implementation worker.
+ */
+export function resolveReviewStepEngine(
+  run: Pick<Run, 'steps' | 'agentContexts' | 'engineState'>,
+): { runner: string | null; model: string | null } {
+  const reviewContexts = (run.agentContexts ?? []).filter(
+    (context) => context.role === 'review' && (context.runner?.trim() || context.model?.trim()),
+  );
+  const failedContext = [...reviewContexts]
+    .reverse()
+    .find((context) => context.status === 'failed');
+  const preferredContext = failedContext ?? reviewContexts.at(-1);
+  if (preferredContext) {
+    return {
+      runner: preferredContext.runner?.trim() || null,
+      model: preferredContext.model?.trim() || null,
+    };
+  }
+
+  const reviewStep = run.steps.find((step) => step.name === 'review');
+  const outputRunner = recordString(reviewStep?.outputs, 'runner')?.trim() || null;
+  const outputModel = recordString(reviewStep?.outputs, 'model')?.trim() || null;
+  if (outputRunner || outputModel) {
+    return { runner: outputRunner, model: outputModel };
+  }
+
+  const selection = isRecord(reviewStep?.inputs) ? reviewStep.inputs.reviewSelection : undefined;
+  const selRunner = recordString(selection, 'runner')?.trim() || null;
+  const selModel = recordString(selection, 'model')?.trim() || null;
+  if (selRunner || selModel) {
+    return { runner: selRunner, model: selModel };
+  }
+
+  const publishReviews = run.engineState?.publishGate?.reviews ?? [];
+  const latestReview = [...publishReviews]
+    .reverse()
+    .find((review) => review.runner?.trim() || review.model?.trim());
+  if (latestReview) {
+    return {
+      runner: latestReview.runner?.trim() || null,
+      model: latestReview.model?.trim() || null,
+    };
+  }
+
+  const planned = run.engineState?.publishGate?.reviewSequence?.find(
+    (entry) => entry.runner?.trim() || entry.model?.trim(),
+  );
+  if (planned) {
+    return {
+      runner: planned.runner?.trim() || null,
+      model: planned.model?.trim() || null,
+    };
+  }
+
+  const evalExperiment = run.engineState?.evalExperiment;
+  if (evalExperiment?.reviewRunner?.trim() || evalExperiment?.reviewModel?.trim()) {
+    return {
+      runner: evalExperiment.reviewRunner?.trim() || null,
+      model: evalExperiment.reviewModel?.trim() || null,
+    };
+  }
+
+  return { runner: null, model: null };
+}
+
 export function runDisplayColor(run: EvalRunDisplayInput): string {
   return isEvalCandidateRun(run) ? colors.accent : flowColor(run.flowType);
 }
