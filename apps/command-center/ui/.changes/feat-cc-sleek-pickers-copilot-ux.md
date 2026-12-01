@@ -1,0 +1,1 @@
+- Replace native `<select>` dropdowns on `#copilot` and native session views with a reusable dark-themed `<sleek-select>` modal picker, fix `#copilot` dark-mode link and control contrast, and add a smart `<native-workspace-picker>` modal with single-node auto-selection, multi-node filter pills, and first-class arbitrary custom folder support.

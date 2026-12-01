@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { mock, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { litBindings, litText } from '../../testing/lit-text.js';
 
@@ -187,4 +190,37 @@ test('the Co-Pilot panel wires cached runs and decisions into copilot-ops-dock',
   assert.equal(dock.summaryLabel, '1 decision · 1 active run');
   assert.equal(dock.pendingDecisions[0]?.id, 'dec-alpha');
   assert.equal(dock.activeRuns[0]?.id, 'run-alpha-1234');
+});
+
+test('chat-panel and chat components use sleek pickers with zero raw <select> elements and themed link contrast', () => {
+  const panel = new ChatPanel();
+  panel.open = true;
+  Reflect.set(panel, 'settings', true);
+  Reflect.set(panel, 'unavailablePolicy', 'fallback');
+  const rendered = litText(panel.render());
+
+  assert.doesNotMatch(
+    rendered,
+    /<select\b/i,
+    'chat-panel must not render native <select> elements',
+  );
+  assert.match(rendered, /<sleek-select\b/i, 'chat-panel should render sleek-select pickers');
+  assert.match(
+    rendered,
+    /chat-panel a,\s*chat-panel a:visited/,
+    'chat-panel must style links and visited links for dark contrast',
+  );
+
+  const chatDir = dirname(fileURLToPath(import.meta.url));
+  const sourceFiles = readdirSync(chatDir).filter(
+    (name) => name.endsWith('.ts') && !name.endsWith('.test.ts'),
+  );
+  for (const file of sourceFiles) {
+    const content = readFileSync(join(chatDir, file), 'utf8');
+    assert.doesNotMatch(
+      content,
+      /<select(?:\s|>|$)/im,
+      `${file} must not contain raw native <select> HTML elements`,
+    );
+  }
 });

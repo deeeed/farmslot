@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing } from 'lit';
+import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
@@ -13,7 +13,7 @@ import {
   type ResourceQueryError,
 } from '@farmslot/protocol/client-cache';
 
-import '../shared/choice-picker.js';
+import '../shared/sleek-select.js';
 
 import { gateway } from '../../gateway-client.js';
 import {
@@ -21,6 +21,7 @@ import {
   getResourceNativeOwnerId,
   subscribeResourceCache,
 } from '../../resource-cache.js';
+import { colors, radii } from '../../styles/theme-tokens.js';
 
 import { observeNativeResource } from './native-session-observation.js';
 import type { NativeSessionApi } from './native-workspace.js';
@@ -75,33 +76,51 @@ export class NativeProfiles extends LitElement {
       display: block;
       margin: 12px 0;
       font: inherit;
+      color: ${unsafeCSS(colors.textPrimary)};
     }
     label {
       display: grid;
       gap: 6px;
       margin: 8px 0;
+      color: ${unsafeCSS(colors.textPrimary)};
     }
     input,
-    select,
     button {
-      color: inherit;
-      background: #171720;
-      border: 1px solid #353545;
-      border-radius: 4px;
-      padding: 7px;
+      color: ${unsafeCSS(colors.textPrimary)};
+      background: ${unsafeCSS(colors.bgInput)};
+      border: 1px solid #323252;
+      border-radius: ${unsafeCSS(radii.md)};
+      padding: 7px 10px;
       font: inherit;
     }
-    select,
+    input::placeholder {
+      color: ${unsafeCSS(colors.textSecondary)};
+      opacity: 0.72;
+    }
     input {
       width: 100%;
       box-sizing: border-box;
     }
     button {
+      background: ${unsafeCSS(colors.bgCard)};
       cursor: pointer;
+    }
+    button:hover:not(:disabled) {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.bgCardHover)};
+    }
+    button:focus-visible,
+    input:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid ${unsafeCSS(colors.accentHover)};
+      outline-offset: 2px;
     }
     button:disabled {
       opacity: 0.5;
-      cursor: default;
+      cursor: not-allowed;
+    }
+    sleek-select {
+      width: 100%;
     }
     .row {
       display: flex;
@@ -385,27 +404,49 @@ export class NativeProfiles extends LitElement {
     const error = typeof this.error === 'string' ? this.error : this.error.message;
     const issue = nativeProfileReadIssue(typeof this.error === 'string' ? undefined : this.error);
     return html` <label
-        >Account profile<choice-picker
-          overlay
+        >Account profile<sleek-select
+          block
+          mode="modal"
+          heading="Account profile"
+          description=${`Choose which account profile to run on ${this.executionNodeId}.`}
+          ?searchable=${this.profiles.length >= 4}
           data-testid="native-profile"
           .value=${this.selected}
           ?disabled=${this.disabled || this.mutating}
           @change=${(event: Event) =>
             this.chooseAfterNavigation((event.target as HTMLElement & { value: string }).value)}
         >
-          <option value="" .selected=${!this.selected}>Node default account</option>
+          <option
+            value=""
+            data-subtitle="Use the default account configured on this node"
+            .selected=${!this.selected}
+          >
+            Node default account
+          </option>
           ${this.selected && !profile
-            ? html`<option value=${this.selected} .selected=${true} disabled>
+            ? html`<option
+                value=${this.selected}
+                data-badge="Unavailable"
+                data-badge-tone="fail"
+                .selected=${true}
+                disabled
+              >
                 ${this.selected} · unavailable
               </option>`
             : nothing}
           ${this.profiles.map(
             (item) =>
-              html`<option value=${item.id} .selected=${item.id === this.selected}>
+              html`<option
+                value=${item.id}
+                data-subtitle=${item.directory}
+                data-badge=${item.state === 'retiring' ? 'Retiring' : item.runner}
+                data-badge-tone=${item.state === 'retiring' ? 'warn' : 'accent'}
+                .selected=${item.id === this.selected}
+              >
                 ${item.id} · ${item.runner}${item.state === 'retiring' ? ' · retiring' : ''}
               </option>`,
           )}
-        </choice-picker></label
+        </sleek-select></label
       >
       <div class="row">
         ${profile
