@@ -92,14 +92,20 @@ export interface MacWindowSession {
   lastKeyFrame: boolean;
 }
 
+export interface PendingAddWaiter {
+  resolve: (session: MacWindowSession) => void;
+  reject: (err: Error) => void;
+}
+
 export interface PendingAdd {
   targetKey: string;
   selector: TargetSelector;
   firstSink: CaptureSink;
   key: string;
   slotId: string;
-  resolve: () => void;
+  resolve: (session: MacWindowSession) => void;
   reject: (err: Error) => void;
+  waiters: PendingAddWaiter[];
 }
 
 export interface MachineCapture {
@@ -113,6 +119,9 @@ export interface MachineCapture {
   pendingAdd: PendingAdd | null;
   addQueue: Array<PendingAdd & { config: ScreenCaptureConfig }>;
   nextSessionOrdinal: number;
+  disposed: boolean;
+  exited: boolean;
+  killTimer: ReturnType<typeof setTimeout> | null;
 }
 
 export interface StartRecordingParams {
