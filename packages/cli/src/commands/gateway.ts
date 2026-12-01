@@ -469,21 +469,40 @@ export function registerServiceSubcommands(
       const { command, args } = service.logsCommand(lines, opts.follow === true);
       const child = spawn(command, args, { stdio: ['inherit', 'pipe', 'inherit'] });
       let stoppedByStdoutClose = false;
+      let drainListener: (() => void) | undefined;
+      const clearDrainListener = () => {
+        if (drainListener) {
+          process.stdout.off('drain', drainListener);
+          drainListener = undefined;
+        }
+      };
       const offStdoutClosed = onStdoutClosed(() => {
         stoppedByStdoutClose = true;
+        clearDrainListener();
         child.kill('SIGTERM');
       });
       child.stdout?.on('data', (chunk: Buffer) => {
-        if (!stoppedByStdoutClose && !isStdoutClosed()) {
-          process.stdout.write(chunk);
+        if (stoppedByStdoutClose || isStdoutClosed()) return;
+        if (!process.stdout.write(chunk) && child.stdout && !stoppedByStdoutClose) {
+          child.stdout.pause();
+          clearDrainListener();
+          drainListener = () => {
+            drainListener = undefined;
+            if (!stoppedByStdoutClose && !isStdoutClosed()) {
+              child.stdout?.resume();
+            }
+          };
+          process.stdout.once('drain', drainListener);
         }
       });
       child.once('error', (error) => {
+        clearDrainListener();
         offStdoutClosed();
         output.error(`tail failed to start: ${error.message}`);
         process.exitCode = 1;
       });
       child.once('exit', (code, signal) => {
+        clearDrainListener();
         offStdoutClosed();
         if (stoppedByStdoutClose || signal === 'SIGPIPE') {
           process.exitCode = 0;
