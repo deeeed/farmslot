@@ -39,6 +39,7 @@ import {
   selectWorkspaceRuns,
   sessionsEmptyMessage,
   shouldRenderWorkerTerminal,
+  SHOW_CLOSED_NATIVE_FIELD,
   slotHasActiveRunTerminal,
   tmuxRefTitle,
   watchEntryDescription,
@@ -681,4 +682,14 @@ test('unified Sessions helpers filter standalone native sessions, deduplicate ac
     partitioned.closed.map((s) => s.id),
     ['failed-old', 'closed-old'],
   );
+
+  // Show closed toggle persists in URL view state when true and omits default false.
+  const params = new URLSearchParams();
+  assert.equal(SHOW_CLOSED_NATIVE_FIELD.read(params), false);
+  SHOW_CLOSED_NATIVE_FIELD.write(params, true);
+  assert.equal(params.get('panels'), 'sessions-show-closed');
+  assert.equal(SHOW_CLOSED_NATIVE_FIELD.read(params), true);
+  SHOW_CLOSED_NATIVE_FIELD.write(params, false);
+  assert.equal(params.has('panels'), false);
+  assert.equal(SHOW_CLOSED_NATIVE_FIELD.read(params), false);
 });

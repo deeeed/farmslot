@@ -1213,6 +1213,10 @@ const NATIVE_TOOL_VERBS: Partial<Record<NativeToolKind, string>> = {
  */
 export function nativeToolLabel(tool: NativeSessionTool | undefined): string {
   if (!tool) return 'Tool';
+  const title = tool.title?.trim();
+  if (tool.kind === 'search' && title) {
+    return nativeClip(title, NATIVE_TOOL_LABEL_CHARS);
+  }
   const names = (tool.paths ?? []).map(
     (path) => path.replace(/\/+$/, '').split('/').at(-1) || path,
   );
@@ -1223,7 +1227,6 @@ export function nativeToolLabel(tool: NativeSessionTool | undefined): string {
   const verb = tool.kind && NATIVE_TOOL_VERBS[tool.kind];
   const subject = tool.kind === 'command' ? tool.command?.trim().split(/\r?\n/)[0] : files;
   if (!verb || !subject) {
-    const title = tool.title?.trim();
     return title ? nativeClip(title, NATIVE_TOOL_LABEL_CHARS) : tool.name;
   }
   return nativeClip(`${verb} ${subject}`, NATIVE_TOOL_LABEL_CHARS);

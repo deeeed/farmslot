@@ -219,11 +219,11 @@ function section(title: string, value: unknown, maxChars = MAX_SECTION_CHARS): s
 }
 
 function formatCompactSlotHealth(health: SlotHealth | string): string {
-  if (typeof health === 'string') return health;
+  if (typeof health === 'string') return health.trim() || 'unknown';
   const parts = Object.entries(health)
     .filter(([, value]) => typeof value === 'string' && value.length > 0 && value !== '-')
     .map(([key, value]) => `${key}:${value}`);
-  return parts.length > 0 ? parts.join(' ') : 'ok';
+  return parts.length > 0 ? parts.join(' ') : 'unknown';
 }
 
 function formatCompactSlot(slot: CopilotProjectTopology['slots'][number]): string {
@@ -250,13 +250,13 @@ function compactProjectsTopology(projects: readonly CopilotProjectTopology[]) {
   return compacted;
 }
 
-function buildGatewayRpcCommand(
-  home: string | undefined,
-  port: string | number | undefined,
-): string {
-  const resolvedPort = String(port ?? process.env.GATEWAY_PORT ?? '7777').trim() || '7777';
+function resolveGatewayPort(port: string | number | undefined): string {
+  return String(port ?? process.env.GATEWAY_PORT ?? '7777').trim() || '7777';
+}
+
+function buildGatewayRpcCommand(home: string | undefined): string {
   const homePrefix = home ? `FARMSLOT_HOME=${home} ` : '';
-  return `${homePrefix}farmslot --url ws://127.0.0.1:${resolvedPort} --json rpc <method> '<json>'`;
+  return `${homePrefix}farmslot --json rpc <method> '<json>'`;
 }
 
 export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string {
@@ -454,9 +454,9 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     'Use run.get RPC or gateway logs to inspect full prepare step outputs.',
   );
 
+  const resolvedPort = resolveGatewayPort(input.gatewayPort);
   const gatewayRpcCommand =
-    input.monitoringPaths?.gatewayRpc ??
-    buildGatewayRpcCommand(input.monitoringPaths?.home, input.gatewayPort);
+    input.monitoringPaths?.gatewayRpc ?? buildGatewayRpcCommand(input.monitoringPaths?.home);
   const monitoringPaths = input.monitoringPaths
     ? { ...input.monitoringPaths, gatewayRpc: gatewayRpcCommand }
     : undefined;
@@ -489,6 +489,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
       role: 'Always-on Farmslot orchestrator monitoring projects, runs, slots, logs, and farm configuration.',
       gatewayRpc: {
         command: gatewayRpcCommand,
+        localUrl: `ws://localhost:${resolvedPort}`,
         readOnlyMethods: [
           'fleet.status',
           'run.list',
@@ -496,7 +497,6 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
           'decision.list',
           'backlog.list',
           'gateway.doctor',
-          'slot.check',
           'copilot.status',
         ],
         coldBootRule:
@@ -507,7 +507,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
       workflow: [
         'On initial boot, read this brief once, reply with a single brief ready line, and wait for operator input without running extra tool calls or RPC probes.',
         'Use the Farm and project monitoring map below to locate each project repo, slot worktrees, pack source root, and project.json config path before guessing paths.',
-        'When diagnosing failing runs, stalled workers, or unhealthy slots across any machine, use typed read-only gateway RPCs over node-link (fleet.status, run.list, run.get, decision.list, backlog.list, gateway.doctor, slot.check) and correlate with local logs under Monitoring and log paths; never run manual ssh probes.',
+        'When diagnosing failing runs, stalled workers, or unhealthy slots across any machine, use typed read-only gateway RPCs over node-link (fleet.status, run.list, run.get, decision.list, backlog.list, gateway.doctor, copilot.status) and correlate with local logs under Monitoring and log paths; never run manual ssh probes.',
         'When diagnosing misconfigured projects, packs, or readiness failures, inspect the project configPath (project.json), pool files under poolDir, and gateway.doctor output, citing exact file paths and keys.',
         'Keep status reports concise and actionable across both desktop (Command Center) and mobile (Companion).',
       ],
@@ -605,7 +605,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
     copilotRuntimeDir: farmPaths.state.copilotRuntime,
     projectsDir: farmPaths.projects,
     poolDir: farmPaths.pool,
-    gatewayRpc: buildGatewayRpcCommand(farmPaths.home, gatewayPort),
+    gatewayRpc: buildGatewayRpcCommand(farmPaths.home),
   };
   return buildCopilotBootstrapBrief({
     generatedAt: new Date().toISOString(),

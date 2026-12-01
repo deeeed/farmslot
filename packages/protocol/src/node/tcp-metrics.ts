@@ -134,10 +134,14 @@ export function parseTcpMetrics(
 export function parseDarwinLsofTcpMetrics(range: string, lsofOutput: string): NodeTcpSnapshot {
   const [ephemeralFirst, ephemeralLast] = parseEphemeralRange(range);
   const owners = new Map<number, { pid: number; command: string; connections: number }>();
+  const seenSockets = new Set<string>();
+  const seenOwnerSockets = new Set<string>();
   let established = 0;
   let timeWait = 0;
   let headerFound = false;
   let pidColumn = 1;
+  let deviceColumn = -1;
+  let nameColumn = -1;
   for (const line of lsofOutput.split('\n')) {
     const trimmed = line.trim();
     if (!trimmed) continue;
@@ -145,15 +149,30 @@ export function parseDarwinLsofTcpMetrics(range: string, lsofOutput: string): No
     if (!headerFound) {
       if (fields[0] === 'COMMAND' && fields.includes('PID') && fields.includes('NAME')) {
         pidColumn = fields.indexOf('PID');
+        deviceColumn = fields.indexOf('DEVICE');
+        nameColumn = fields.indexOf('NAME');
         headerFound = true;
       }
       continue;
     }
-    if (/\(ESTABLISHED\)\s*$/.test(trimmed)) established++;
-    else if (/\(TIME_WAIT\)\s*$/.test(trimmed)) timeWait++;
-    else continue;
+    const isEstablished = /\(ESTABLISHED\)\s*$/.test(trimmed);
+    const isTimeWait = !isEstablished && /\(TIME_WAIT\)\s*$/.test(trimmed);
+    if (!isEstablished && !isTimeWait) continue;
+    const rawDevice = deviceColumn >= 0 ? fields[deviceColumn] : undefined;
+    const socketKey =
+      rawDevice && /^0x[0-9a-f]+$/i.test(rawDevice)
+        ? rawDevice.toLowerCase()
+        : fields.slice(nameColumn >= 0 ? nameColumn : 0).join(' ');
+    if (!seenSockets.has(socketKey)) {
+      seenSockets.add(socketKey);
+      if (isEstablished) established++;
+      else timeWait++;
+    }
     const pid = Number(fields[pidColumn]);
     if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+    const ownerSocketKey = `${pid}:${socketKey}`;
+    if (seenOwnerSockets.has(ownerSocketKey)) continue;
+    seenOwnerSockets.add(ownerSocketKey);
     const command = fields[0] || 'unknown';
     const owner = owners.get(pid) ?? { pid, command, connections: 0 };
     owner.connections++;
@@ -203,7 +222,18 @@ export function collectTcpMetrics(
           }
         }
         const lsofOutput = await runner('/usr/sbin/lsof', ['-nP', '-iTCP']);
-        return parseDarwinLsofTcpMetrics(range, lsofOutput);
+        const partial = parseDarwinLsofTcpMetrics(range, lsofOutput);
+        // Unprivileged lsof only sees open current-user descriptors (missing kernel TIME_WAIT and
+        // other users' sockets). Surface pressure alerts if the subset already breaches thresholds,
+        // otherwise stay unknown rather than reporting a false healthy 'ok'.
+        if (partial.severity === 'warning' || partial.severity === 'critical') {
+          return partial;
+        }
+        return {
+          severity: 'unknown',
+          error: `Partial TCP census via lsof (${partial.established} established); kernel TIME_WAIT table unavailable without elevated privileges`,
+          collectedAt: partial.collectedAt,
+        };
       }
       const [range, sockets] = await Promise.all([
         runner('cat', ['/proc/sys/net/ipv4/ip_local_port_range']),

@@ -46,6 +46,7 @@ import { type AppState, getState, isHydrating, subscribe } from '../../state.js'
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { listPinnedSlots, listPinnedWorkspaces } from '../../utils/pinned-slots.js';
 import { hashParams } from '../../utils/url-state.js';
+import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
@@ -76,6 +77,7 @@ import {
   sessionsEmptyMessage,
   type SessionTransportFilter,
   shouldRenderWorkerTerminal,
+  SHOW_CLOSED_NATIVE_FIELD,
   STORAGE_KEY,
   type TerminalPane,
   watchEntryDescription,
@@ -116,6 +118,16 @@ export class TerminalSplitView extends LitElement {
   @state() private _nativeSessions: NativeSessionInfo[] = [];
   @state() private _copilotSession: CopilotRuntimeSession | null = null;
   @state() private _localGatewayMachine?: string;
+
+  private readonly displayChoices = new ViewStateBindings(this, [
+    viewBinding(
+      SHOW_CLOSED_NATIVE_FIELD,
+      () => this._showClosedNative,
+      (value) => {
+        this._showClosedNative = value;
+      },
+    ),
+  ]);
 
   private _unsubState?: () => void;
   private _unsubResourceCache?: () => void;

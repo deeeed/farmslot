@@ -291,6 +291,26 @@ test('bootstrap brief bounds historical runs, strips bulky step outputs, and pri
 });
 
 test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, and embeds typed gateway RPC command', () => {
+  const operator: OperatorSnapshotResult = {
+    generatedAt: '2026-12-01T03:00:00.000Z',
+    sources: {},
+    counts: {
+      totalSlots: 2,
+      readySlots: 2,
+      busySlots: 0,
+      heldSlots: 0,
+      activeRuns: 0,
+      queuedItems: 0,
+      pendingDecisions: 0,
+      recentEvents: 0,
+    },
+    fleet: {},
+    machines: [],
+    activeRuns: [],
+    queue: [],
+    pendingDecisions: [],
+    recentEvents: [],
+  };
   const brief = buildCopilotBootstrapBrief({
     generatedAt: '2026-12-01T03:00:00.000Z',
     gatewayPort: '8844',
@@ -300,26 +320,7 @@ test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, a
       safetyTier: 'dangerous',
     },
     checkout: testCheckout('/operator/farmslot'),
-    operator: {
-      generatedAt: '2026-12-01T03:00:00.000Z',
-      sources: {},
-      counts: {
-        totalSlots: 2,
-        readySlots: 2,
-        busySlots: 0,
-        heldSlots: 0,
-        activeRuns: 0,
-        queuedItems: 0,
-        pendingDecisions: 0,
-        recentEvents: 0,
-      },
-      fleet: {},
-      machines: [],
-      activeRuns: [],
-      queue: [],
-      pendingDecisions: [],
-      recentEvents: [],
-    } as unknown as OperatorSnapshotResult,
+    operator,
     screenEvidence: null,
     observerEvidence: [],
     savedMemory: '',
@@ -357,6 +358,19 @@ test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, a
               fixtures: 'OK',
             },
           },
+          {
+            slot: 'macpro-al-2',
+            machine: 'macpro',
+            repo: '/Volumes/FD/farm/audiolab-2',
+            branch: 'main',
+            health: {
+              ssh: '-',
+              device: '-',
+              devserver: '-',
+              cdp: '-',
+              fixtures: '-',
+            },
+          },
         ],
         healthChecks: ['devserver'],
         defaults: {},
@@ -382,13 +396,16 @@ test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, a
     brief,
     /"macpro-al-1 @macpro \[main\] \/Volumes\/FD\/farm\/audiolab-1 ssh:OK devserver:OFF fixtures:OK"/,
   );
+  assert.match(brief, /"macpro-al-2 @macpro \[main\] \/Volumes\/FD\/farm\/audiolab-2 unknown"/);
   assert.doesNotMatch(brief, /"devserver": "OFF"/);
 
-  // Typed gateway RPC command, core read methods, and cold-boot rule are embedded.
+  // Typed gateway RPC command targets the active authenticated profile (not hardcoded 127.0.0.1).
   assert.match(
     brief,
-    /FARMSLOT_HOME=\/home\/operator\/\.farmslot farmslot --url ws:\/\/127\.0\.0\.1:8844 --json rpc <method> '<json>'/,
+    /FARMSLOT_HOME=\/home\/operator\/\.farmslot farmslot --json rpc <method> '<json>'/,
   );
+  assert.match(brief, /"localUrl": "ws:\/\/localhost:8844"/);
+  assert.doesNotMatch(brief, /--url ws:\/\/127\.0\.0\.1/);
   for (const method of [
     'fleet.status',
     'run.list',
@@ -396,11 +413,11 @@ test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, a
     'decision.list',
     'backlog.list',
     'gateway.doctor',
-    'slot.check',
     'copilot.status',
   ]) {
     assert.match(brief, new RegExp(`"${method.replace('.', '\\.')}"`));
   }
+  assert.doesNotMatch(brief, /slot\.check/);
   assert.match(
     brief,
     /On initial boot, read this brief once, reply with a single brief ready line/,
