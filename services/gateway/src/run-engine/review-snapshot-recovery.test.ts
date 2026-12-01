@@ -126,7 +126,7 @@ mock.module('../methods/dispatch/slot-file-write.js', {
 });
 
 const { captureReviewSnapshot } = await import('../review/snapshots.js');
-const { ReviewerExitedError, ReviewSnapshotUnavailableError } =
+const { ReviewerStartupError, ReviewSnapshotUnavailableError } =
   await import('../review/terminal-result.js');
 const { loadSlotVars } = await import('../core/config.js');
 const { readSlotField, updateSlotStatus } = await import('../core/state.js');
@@ -2640,7 +2640,7 @@ test('reviewer missing env var startup failure holds slot in review-failed and 1
 
   capturedSnapshots = 0;
   injectedDiffError = null;
-  injectedReviewError = new ReviewerExitedError('Missing environment variable: CODEX_LB_API_KEY');
+  injectedReviewError = new ReviewerStartupError('Missing environment variable: CODEX_LB_API_KEY');
   try {
     await startRun(run.id);
   } finally {

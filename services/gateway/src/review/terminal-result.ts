@@ -12,6 +12,19 @@ export class ReviewerExitedError extends Error {
   }
 }
 
+/**
+ * Structured exit error for a reviewer that failed during launch/startup before
+ * starting its review turn. Extends {@link ReviewerExitedError} so confirmed-exit
+ * invariants stay intact while letting orchestration hold the run in `review-failed`
+ * without relying on free-form message matching.
+ */
+export class ReviewerStartupError extends ReviewerExitedError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'ReviewerStartupError';
+  }
+}
+
 export class ReviewSnapshotUnavailableError extends Error {
   readonly missingReason?: string;
   readonly detail?: string;
@@ -33,6 +46,7 @@ export class ReviewSnapshotUnavailableError extends Error {
 export function reviewerExitForNativeSnapshot(
   snapshot: NativeSessionReadResult,
   cause?: unknown,
+  options?: { startup?: boolean },
 ): ReviewerExitedError | GatewayMethodError | undefined {
   const session = snapshot.session;
   if (
@@ -56,7 +70,9 @@ export function reviewerExitForNativeSnapshot(
     (diagnostic
       ? `Native reviewer stopped without a valid terminal signal (${diagnostic})`
       : 'Native reviewer stopped without a valid terminal signal');
-  return new ReviewerExitedError(message, { cause });
+  return options?.startup
+    ? new ReviewerStartupError(message, { cause })
+    : new ReviewerExitedError(message, { cause });
 }
 
 /** An uncertain dispatch becomes an exit only after an ownership-checked stop observation. */
@@ -75,7 +91,8 @@ export async function nativeReviewerFailure(
       new AggregateError([error, observationError], 'Native reviewer launch observation failed'),
     );
   }
-  return reviewerExitForNativeSnapshot(snapshot, error) ?? error;
+  const startup = error.operation === 'launch' || error.operation === 'delivery';
+  return reviewerExitForNativeSnapshot(snapshot, error, { startup }) ?? error;
 }
 
 /** The launch or delivery outcome is unknown, so the reviewer may still be running. */
@@ -221,26 +238,16 @@ const RECOVERABLE_REVIEW_LAUNCH_GATE_CODES = new Set<string>([
   PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES.runnerAuthRequired,
 ]);
 
-const RECOVERABLE_REVIEW_STARTUP_PATTERNS: readonly RegExp[] = [
-  // Missing environment variables, API keys, or credentials at reviewer launch.
-  /\bmissing environment variable\b/iu,
-  /\b(?:missing|unset|required)\s+(?:api[\s_-]?key|env(?:ironment)?\s+var(?:iable)?|credentials?|auth(?:entication)?(?:\s+token)?)\b/iu,
-  /\b(?:api[\s_-]?key|access[\s_-]?token|auth(?:entication)?\s+token)\s+(?:is\s+)?(?:missing|not\s+set|required|invalid|expired)\b/iu,
-  // Runner / provider authentication failures.
-  /\b(?:authentication\s+failed|unauthorized|not\s+logged\s+in|requires\s+authentication|invalid\s+api[\s_-]?key|401\s+unauthorized|403\s+forbidden)\b/iu,
-  // Provider / proxy / gateway launch & transient availability errors.
-  /\b(?:proxy\s+response\s+error|bad\s+gateway|service\s+unavailable|rate\s+limit|too\s+many\s+requests|overloaded|cooling\s+down|connection\s+refused|no\s+route\s+to\s+host|econnrefused|econnreset|etimedout|enotfound)\b/iu,
-  /\b(?:http\s+)?(?:429|502|503|504)\b/iu,
-  // Reviewer process startup / binary launch failures.
-  /\b(?:failed\s+to\s+(?:spawn|start|launch)|runner\s+initialization\s+failed|executable\s+not\s+found|command\s+not\s+found|enoent)\b/iu,
-];
-
 /**
- * A reviewer startup, environment, auth, or provider-launch error during the
- * review step did not invalidate the worker's committed implementation. Hold
- * the run in `review-failed` (retaining its slot) so the operator can fix the
- * environment/provider and retry review in one click instead of failing the run
- * and tearing down the slot.
+ * A structured reviewer startup, auth, or launch-gate failure during the review
+ * step did not invalidate the worker's committed implementation. Hold the run in
+ * `review-failed` (retaining its slot) so the operator can fix the environment or
+ * provider and retry review in one click instead of failing the run and tearing
+ * down the slot.
+ *
+ * Classification is strictly structural (typed errors and protocol codes) — never
+ * regex-matched against arbitrary error text so completed review finding prose
+ * (such as `ResultDecisionHoldError`) can never be hijacked.
  *
  * Snapshot capture errors and node-link/transport admission errors remain
  * strictly governed by {@link isRecoverableReviewInfrastructureError}, and
@@ -263,10 +270,12 @@ function matchesRecoverableReviewStartupError(error: unknown, seen: Set<unknown>
     error instanceof TerminalReviewArtifactError ||
     error instanceof NodeLinkFailure ||
     error instanceof NodeExecUnconfirmedError ||
-    error instanceof NodeTransportUnavailableError
+    error instanceof NodeTransportUnavailableError ||
+    (error instanceof Error && error.name === 'ResultDecisionHoldError')
   ) {
     return false;
   }
+  if (error instanceof ReviewerStartupError) return true;
   if (isNativeRunnerAuthError(error)) return true;
   if (error instanceof GatewayMethodError && RECOVERABLE_REVIEW_LAUNCH_GATE_CODES.has(error.code)) {
     return true;
@@ -284,18 +293,15 @@ function matchesRecoverableReviewStartupError(error: unknown, seen: Set<unknown>
     }
     return error.errors.some((entry) => matchesRecoverableReviewStartupError(entry, seen));
   }
-  if (error instanceof Error) {
-    if (RECOVERABLE_REVIEW_STARTUP_PATTERNS.some((pattern) => pattern.test(error.message))) {
-      return true;
-    }
-    if (
-      'cause' in error &&
-      error.cause !== undefined &&
-      !(error.cause instanceof NativeWorkerOperationUncertainError) &&
-      !(error.cause instanceof PromptDeliveryUncertainError)
-    ) {
-      return matchesRecoverableReviewStartupError(error.cause, seen);
-    }
+  if (error instanceof ReviewerExitedError) return false;
+  if (
+    error instanceof Error &&
+    'cause' in error &&
+    error.cause !== undefined &&
+    !(error.cause instanceof NativeWorkerOperationUncertainError) &&
+    !(error.cause instanceof PromptDeliveryUncertainError)
+  ) {
+    return matchesRecoverableReviewStartupError(error.cause, seen);
   }
   return false;
 }

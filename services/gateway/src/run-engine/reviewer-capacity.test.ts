@@ -26,10 +26,12 @@ const {
   isRecoverableReviewStartupError,
   isReviewerCapacityError,
   ReviewerExitedError,
+  ReviewerStartupError,
   ReviewSnapshotUnavailableError,
 } = await import('../review/terminal-result.js');
 const { GatewayMethodError } = await import('../core/method-error.js');
-const { NativeRunnerAuthError } = await import('@farmslot/agent-runtime/native/auth-error');
+const { ACP_AUTH_REQUIRED_CODE, NativeRunnerAuthError } =
+  await import('@farmslot/agent-runtime/native/auth-error');
 const { PUBLICATION_REVIEW_LAUNCH_REJECTION_CODES } = await import('@farmslot/protocol');
 const { NodeTransportUnavailableError } = await import('../fleet/node-rpc.js');
 let run: Run;
@@ -400,16 +402,22 @@ test('recoverable review snapshot and node-link failures hold as review-failed w
   }
 });
 
-test('reviewer startup, env, auth, and provider-launch errors hold in review-failed without releasing the slot', async () => {
+test('structured reviewer startup, auth, and launch-gate errors hold in review-failed without matching arbitrary prose', async () => {
   const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
   const { NodeExecUnconfirmedError } = await import('../fleet/node-rpc.js');
+  const { ResultDecisionHoldError } = await import('../run-completion/result-decision.js');
+
+  const acpAuthError = Object.assign(new Error('ACP request failed (-32000): auth required'), {
+    code: ACP_AUTH_REQUIRED_CODE,
+  });
 
   const recoverableStartupErrors: Error[] = [
-    new ReviewerExitedError('Missing environment variable: CODEX_LB_API_KEY'),
-    new ReviewerExitedError(
+    new ReviewerStartupError('Missing environment variable: CODEX_LB_API_KEY'),
+    new ReviewerStartupError(
       'Native reviewer stopped without a valid terminal signal (Missing environment variable: CODEX_LB_API_KEY)',
     ),
-    new Error('Missing environment variable: OPENAI_API_KEY'),
+    new ReviewerStartupError('Proxy response error 502 from codex-lb'),
+    new ReviewerStartupError('runner initialization failed'),
     new NativeRunnerAuthError({
       runner: 'codex',
       node: 'macpro',
@@ -430,12 +438,7 @@ test('reviewer startup, env, auth, and provider-launch errors hold in review-fai
       'Review launch refused: the slot has a dirty tree',
       { userAction: 'Commit changes' },
     ),
-    new ReviewerExitedError('Proxy response error 502 from codex-lb'),
-    new ReviewerExitedError('HTTP 503 cooling down'),
-    new ReviewerExitedError('ECONNREFUSED 127.0.0.1:2455'),
-    new ReviewerExitedError('runner initialization failed'),
-    new Error('Failed to spawn codex reviewer: ENOENT'),
-    new Error('Authentication failed: invalid API key'),
+    acpAuthError,
   ];
 
   for (const startupErr of recoverableStartupErrors) {
@@ -455,12 +458,23 @@ test('reviewer startup, env, auth, and provider-launch errors hold in review-fai
     assert.notEqual(run.metrics.outcome, 'failure');
   }
 
-  // Permanent snapshot errors, unconfirmed writes, non-startup errors, and uncertain operations
-  // must NOT be classified as recoverable review startup errors.
+  // Arbitrary Error prose (including ResultDecisionHoldError finding prose mentioning
+  // env vars, 502, or rate limits), non-startup ReviewerExitedError, permanent snapshot
+  // errors, unconfirmed writes, and uncertain operations must NOT classify as startup errors.
   const policyRefused = new NodeLinkFailure('POLICY_REFUSED', 'Denied by policy');
+  const findingProseHold = new ResultDecisionHoldError(
+    'Review found 1 issue: Missing environment variable: CODEX_LB_API_KEY and HTTP 502 rate limit handling',
+    { validationDepth: 'static-code' },
+    { verdict: 'issues' },
+  );
   for (const nonStartup of [
     undefined,
     'Missing environment variable: CODEX_LB_API_KEY',
+    findingProseHold,
+    new Error('Missing environment variable: CODEX_LB_API_KEY'),
+    new Error('Proxy response error 502'),
+    new Error('Authentication failed: invalid API key'),
+    new ReviewerExitedError('Missing environment variable: CODEX_LB_API_KEY'),
     new Error('Invalid reviewer artifact'),
     new Error('terminated'),
     policyRefused,
@@ -479,7 +493,7 @@ test('reviewer startup, env, auth, and provider-launch errors hold in review-fai
     ),
     new AggregateError(
       [
-        new ReviewerExitedError('Missing environment variable: CODEX_LB_API_KEY'),
+        new ReviewerStartupError('Missing environment variable: CODEX_LB_API_KEY'),
         new NativeWorkerOperationUncertainError(
           'stop',
           'reviewer process cleanup is unconfirmed',
@@ -500,7 +514,7 @@ test('reviewer startup, env, auth, and provider-launch errors hold in review-fai
   setup();
   failure = new AggregateError(
     [
-      new ReviewerExitedError('Missing environment variable: CODEX_LB_API_KEY'),
+      new ReviewerStartupError('Missing environment variable: CODEX_LB_API_KEY'),
       new NativeWorkerOperationUncertainError(
         'stop',
         'reviewer process cleanup is unconfirmed',

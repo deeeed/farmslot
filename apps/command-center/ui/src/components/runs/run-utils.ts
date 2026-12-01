@@ -385,27 +385,16 @@ export function formatEngineIdentifier(engine: {
 }
 
 /**
- * Resolve the reviewer runner/model for a run's review step, so review-step
- * failures attribute to the reviewer rather than blaming the implementation worker.
+ * Resolve the reviewer runner/model for a run's current review step, so review-step
+ * failures attribute to the current failed reviewer attempt rather than blaming the
+ * implementation worker or a stale historical reviewer context from an earlier attempt.
  */
 export function resolveReviewStepEngine(
   run: Pick<Run, 'steps' | 'agentContexts' | 'engineState'>,
 ): { runner: string | null; model: string | null } {
-  const reviewContexts = (run.agentContexts ?? []).filter(
-    (context) => context.role === 'review' && (context.runner?.trim() || context.model?.trim()),
-  );
-  const failedContext = [...reviewContexts]
-    .reverse()
-    .find((context) => context.status === 'failed');
-  const preferredContext = failedContext ?? reviewContexts.at(-1);
-  if (preferredContext) {
-    return {
-      runner: preferredContext.runner?.trim() || null,
-      model: preferredContext.model?.trim() || null,
-    };
-  }
-
   const reviewStep = run.steps.find((step) => step.name === 'review');
+  const stepStartedAt = reviewStep?.startedAt?.trim() || null;
+
   const outputRunner = recordString(reviewStep?.outputs, 'runner')?.trim() || null;
   const outputModel = recordString(reviewStep?.outputs, 'model')?.trim() || null;
   if (outputRunner || outputModel) {
@@ -415,14 +404,53 @@ export function resolveReviewStepEngine(
   const selection = isRecord(reviewStep?.inputs) ? reviewStep.inputs.reviewSelection : undefined;
   const selRunner = recordString(selection, 'runner')?.trim() || null;
   const selModel = recordString(selection, 'model')?.trim() || null;
+
+  const matchesCurrentAttempt = (startedAt?: string, updatedAt?: string): boolean => {
+    if (!stepStartedAt) return true;
+    const candidateAt = startedAt?.trim() || updatedAt?.trim() || null;
+    if (!candidateAt) return false;
+    return candidateAt >= stepStartedAt;
+  };
+
+  const currentReviewContexts = (run.agentContexts ?? []).filter(
+    (context) =>
+      context.role === 'review' &&
+      (context.runner?.trim() || context.model?.trim()) &&
+      matchesCurrentAttempt(context.startedAt, context.updatedAt),
+  );
+  const failedContext = [...currentReviewContexts]
+    .reverse()
+    .find((context) => context.status === 'failed');
+  const preferredContext = failedContext ?? currentReviewContexts.at(-1);
+
   if (selRunner || selModel) {
-    return { runner: selRunner, model: selModel };
+    // Prefer the failed review step's own recorded selection; only enrich a missing
+    // model from a current-attempt context for the same runner.
+    const matchingContextModel =
+      !selModel &&
+      selRunner &&
+      preferredContext?.runner?.trim() === selRunner &&
+      preferredContext.model?.trim()
+        ? preferredContext.model.trim()
+        : null;
+    return { runner: selRunner, model: selModel || matchingContextModel };
+  }
+
+  if (preferredContext) {
+    return {
+      runner: preferredContext.runner?.trim() || null,
+      model: preferredContext.model?.trim() || null,
+    };
   }
 
   const publishReviews = run.engineState?.publishGate?.reviews ?? [];
   const latestReview = [...publishReviews]
     .reverse()
-    .find((review) => review.runner?.trim() || review.model?.trim());
+    .find(
+      (review) =>
+        (review.runner?.trim() || review.model?.trim()) &&
+        matchesCurrentAttempt(review.completedAt, review.completedAt),
+    );
   if (latestReview) {
     return {
       runner: latestReview.runner?.trim() || null,

@@ -156,6 +156,7 @@ import {
   isUncertainReviewerOperation,
   nativeReviewerFailure,
   reviewerExitForNativeSnapshot,
+  ReviewerStartupError,
   ReviewSnapshotUnavailableError,
   TerminalReviewArtifactError,
   terminalReviewArtifactErrorForCompletion,
@@ -1047,7 +1048,14 @@ async function runNativeReviewAttempt(
             : undefined;
         const reason =
           snapshot.session.error ?? 'Native reviewer stopped without a valid terminal signal';
-        throw reviewerExitForNativeSnapshot(snapshot, failure) ?? failure ?? new Error(reason);
+        const exitError = reviewerExitForNativeSnapshot(snapshot, failure, {
+          startup: !turnStarted,
+        });
+        if (exitError) throw exitError;
+        if (!turnStarted) {
+          throw new ReviewerStartupError(failure?.message ?? reason, { cause: failure });
+        }
+        throw failure ?? new Error(reason);
       }
       // Drain this lease's history before judging silence; later pages can hold
       // activity that happened while the gateway was offline.

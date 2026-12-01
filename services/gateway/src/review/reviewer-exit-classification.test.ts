@@ -9,9 +9,12 @@ import { NativeWorkerOperationUncertainError } from '../runners/native/worker-er
 import {
   findUncertainReviewerOperation,
   isRecoverableReviewInfrastructureError,
+  isRecoverableReviewStartupError,
   isUncertainReviewerOperation,
   nativeReviewerFailure,
   ReviewerExitedError,
+  reviewerExitForNativeSnapshot,
+  ReviewerStartupError,
   TerminalReviewArtifactError,
 } from './terminal-result.js';
 
@@ -313,5 +316,13 @@ test('unauthenticated stopped native reviewer surfaces RUNNER_AUTH_REQUIRED and 
   response.session.stderrTail = ['Helper script is not logged in'];
   const nonAuth = await nativeReviewerFailure(original, read);
   assert.ok(nonAuth instanceof ReviewerExitedError);
+  assert.ok(nonAuth instanceof ReviewerStartupError);
+  assert.equal(isRecoverableReviewStartupError(nonAuth), true);
   assert.match(nonAuth.message, /Helper script is not logged in/);
+
+  // A post-startup exit (no `{ startup: true }`) stays plain ReviewerExitedError and is not startup-classified.
+  const midTurnExit = reviewerExitForNativeSnapshot(response);
+  assert.ok(midTurnExit instanceof ReviewerExitedError);
+  assert.equal(midTurnExit instanceof ReviewerStartupError, false);
+  assert.equal(isRecoverableReviewStartupError(midTurnExit), false);
 });

@@ -183,3 +183,22 @@ test('run detail renders Review failed + impl: fixed badges, amber error box wit
   errorBoxRetryClick!();
   assert.deepEqual(replayedSteps, ['review', 'review']);
 });
+
+test('run detail omits Retry review when review-failed occurred at publication gate after review step succeeded', () => {
+  const pubGateReviewFailed: Run = {
+    ...makeReviewFailedRun(),
+    steps: [
+      { name: 'dispatch', status: 'done' },
+      { name: 'monitor', status: 'done' },
+      { name: 'review', status: 'done' },
+      { name: 'human-gate', status: 'failed', detail: 'Publication review failed' },
+      { name: 'complete', status: 'skipped' },
+    ],
+  };
+  const replayedSteps: string[] = [];
+  const tpl = renderRunDetailView(makeViewContext(pubGateReviewFailed, replayedSteps));
+  const text = litText(tpl);
+
+  assert.doesNotMatch(text, /data-testid="run-retry-review"/);
+  assert.doesNotMatch(text, /data-testid="run-error-retry-review"/);
+});

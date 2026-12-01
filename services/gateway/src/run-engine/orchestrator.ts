@@ -1073,6 +1073,7 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
       const reviewRecoveryHold =
         stepName === S.REVIEW &&
         !uncertainOperation &&
+        !(err instanceof ResultDecisionHoldError) &&
         (isReviewerCapacityError(err) ||
           isRecoverableReviewInfrastructureError(err) ||
           isRecoverableReviewStartupError(err));

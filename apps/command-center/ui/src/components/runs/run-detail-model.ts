@@ -161,7 +161,7 @@ export function canReplayRunSteps(
   );
 }
 
-/** True when a run held in `review-failed` can retry its review step directly on its retained slot. */
+/** True when a run held in `review-failed` can retry its failed `review` step directly on its retained slot. */
 export function canRetryReviewStep(
   run:
     | Pick<
@@ -175,7 +175,7 @@ export function canRetryReviewStep(
   if (!run || actionsBlocked) return false;
   if (run.status !== 'review-failed') return false;
   if (run.engineState?.operatorForceCompleted || run.output?.closedAt) return false;
-  if (!run.steps.some((step) => step.name === 'review')) return false;
+  if (!run.steps.some((step) => step.name === 'review' && step.status === 'failed')) return false;
   return !!resolveRunSlotId(run) && !run.decisions.some((decision) => !decision.resolvedAt);
 }
 

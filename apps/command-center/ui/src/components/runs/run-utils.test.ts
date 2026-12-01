@@ -920,4 +920,70 @@ test('isReviewStepOnlyFailure and resolveReviewStepEngine distinguish reviewer f
     ),
     'codex/gpt-6.2-sol',
   );
+
+  // Replay switched reviewer to codex/gpt-6.2-sol and failed preflight before upsertAgentContext:
+  // must prefer the failed review step's own reviewSelection over a stale historical context.
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          agentContexts: [
+            {
+              id: 'rev-prior',
+              role: 'review',
+              label: 'Review',
+              status: 'failed',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'claude',
+              model: 'opus',
+              startedAt: '2026-12-01T10:00:00.000Z',
+            },
+          ],
+          steps: [
+            {
+              name: 'review',
+              status: 'failed',
+              startedAt: '2026-12-01T10:15:00.000Z',
+              inputs: { reviewSelection: { runner: 'codex', model: 'gpt-6.2-sol' } },
+            },
+          ],
+        }),
+      ),
+    ),
+    'codex/gpt-6.2-sol',
+  );
+
+  // Replay without reviewSelection that failed preflight before creating a context must NOT
+  // falsely attribute the failure to a stale historical reviewer context from an earlier attempt.
+  assert.equal(
+    formatEngineIdentifier(
+      resolveReviewStepEngine(
+        makeRun({
+          agentContexts: [
+            {
+              id: 'rev-prior',
+              role: 'review',
+              label: 'Review',
+              status: 'failed',
+              runId: 'run-1',
+              slotId: 'slot-1',
+              runner: 'claude',
+              model: 'opus',
+              startedAt: '2026-12-01T10:00:00.000Z',
+              updatedAt: '2026-12-01T10:01:00.000Z',
+            },
+          ],
+          steps: [
+            {
+              name: 'review',
+              status: 'failed',
+              startedAt: '2026-12-01T10:15:00.000Z',
+            },
+          ],
+        }),
+      ),
+    ),
+    '',
+  );
 });

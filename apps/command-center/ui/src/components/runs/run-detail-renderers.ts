@@ -1451,7 +1451,7 @@ function renderRunDetailHeader(ctx: RunDetailViewContext, r: RunListRow, detail:
   const boundSlotId = resolveRunSlotId(r);
   const showHeaderRetryReview =
     r.status === 'review-failed' &&
-    r.steps.some((step) => step.name === 'review') &&
+    r.steps.some((step) => step.name === 'review' && step.status === 'failed') &&
     Boolean(boundSlotId);
   return html`
     <source-status-panel
