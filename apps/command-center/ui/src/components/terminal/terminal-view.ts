@@ -60,6 +60,7 @@ import {
   terminalTeardownTarget,
 } from './terminal-view-model.js';
 import {
+  deliverSanitizedCommandPaste,
   DISABLE_CLIENT_TRACKING_MODES_SEQ,
   filterOutgoingTerminalInput,
   sanitizeClipboardPasteText,
@@ -396,23 +397,22 @@ export class TerminalView extends TerminalViewState {
 
   /**
    * Cmd+V path: the keydown handler consumes the event, so read the clipboard directly.
-   * Route text through `terminal.paste()` after stripping unsafe control bytes so bracketed
-   * paste mode (?2004h) and newline normalization match Ctrl+V / context-menu paste.
+   * Re-checks `isStillCurrent()` after each async clipboard read so switching workers or slots
+   * while clipboard access is pending never pastes into the replacement terminal.
    */
-  private async _handleCommandPaste(send: (data: string) => void) {
+  private async _handleCommandPaste(send: (data: string) => void, isStillCurrent: () => boolean) {
     const images = this._attachmentsSupported() ? await this._readClipboardImagesOrWarn() : [];
+    if (!isStillCurrent()) return;
     if (images.length > 0) {
       await this._enqueueAttachments(images);
       return;
     }
-    const text = await navigator.clipboard.readText();
-    const sanitized = sanitizeClipboardPasteText(text);
-    if (!sanitized) return;
-    if (this._terminal) {
-      this._terminal.paste(sanitized);
-      return;
-    }
-    send(sanitized);
+    await deliverSanitizedCommandPaste({
+      readText: () => navigator.clipboard.readText(),
+      isStillCurrent,
+      pasteToTerminal: this._terminal ? (text) => this._terminal?.paste(text) : undefined,
+      sendRaw: send,
+    });
   }
 
   /**
@@ -681,7 +681,8 @@ export class TerminalView extends TerminalViewState {
           const preview = data.data.substring(0, 80).replace(/\x1b/g, 'ESC');
           this._log('data', `#${this._dataCount} len=${data.data.length} "${preview}"`);
         }
-        this._terminal?.write(this._interceptOsc52(data.data));
+        const sanitized = this._outputFilter.filter(this._interceptOsc52(data.data));
+        if (sanitized) this._terminal?.write(sanitized);
       }
     });
 
@@ -780,6 +781,18 @@ export class TerminalView extends TerminalViewState {
 
     const subscribeSeq = this._subscribeSeq;
     const workerRefJson = this.workerRefJson;
+    const slotId = this.slotId;
+    const runId = this.runId;
+    const role = this.role;
+    const contextId = this.contextId;
+    const isStillCurrent = () =>
+      this._ptyInputBound &&
+      this._subscribeSeq === subscribeSeq &&
+      this.workerRefJson === workerRefJson &&
+      this.slotId === slotId &&
+      this.runId === runId &&
+      this.role === role &&
+      this.contextId === contextId;
     const send = (data: string) => {
       const worker = this._workerRef();
       // A custom key handler or async paste can outlive the worker subscription.
@@ -833,7 +846,9 @@ export class TerminalView extends TerminalViewState {
           case 'v': {
             // Cmd+V: images become attachments, everything else keeps the existing
             // read-clipboard-text-and-send-to-PTY behavior.
-            this._handleCommandPaste(send).catch((err) => this._warn('clipboard paste', err));
+            this._handleCommandPaste(send, isStillCurrent).catch((err) =>
+              this._warn('clipboard paste', err),
+            );
             e.preventDefault();
             return false;
           }
@@ -998,6 +1013,7 @@ export class TerminalView extends TerminalViewState {
     this._xtermDataDisposable = undefined;
     this._ptyInputBound = false;
     this._paneDirectedInput = false;
+    this._outputFilter.reset();
     this._unsubData?.();
     this._unsubSlot?.();
     this._unsubMode?.();

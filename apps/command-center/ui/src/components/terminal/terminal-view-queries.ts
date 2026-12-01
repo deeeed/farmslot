@@ -1,7 +1,6 @@
 import { stripClientTerminalReports } from '@farmslot/protocol';
 
 export interface TerminalQueryParserTarget {
-  write(data: string): void;
   parser: {
     registerCsiHandler(
       id: { prefix?: string; intermediates?: string; final: string },
@@ -16,6 +15,11 @@ export interface TerminalQueryParserTarget {
       callback: (data: string) => boolean | Promise<boolean>,
     ): unknown;
   };
+}
+
+export interface TerminalOutputFilter {
+  filter(chunk: string): string;
+  reset(): void;
 }
 
 /**
@@ -49,21 +53,51 @@ const SILENCED_CSI_QUERIES: ReadonlyArray<{
 ];
 
 const SILENCED_OSC_COLOR_QUERIES = [4, 10, 11, 12] as const;
+const MAX_OSC_DYNAMIC_COLOR_CODE = 12;
+const MAX_CARRY_BYTES = 4096;
+
+// Matches complete DECSET (\x1b[?<params>h) and OSC 4/10/11/12 (\x1b]<code>;<data><BEL|ST>) in stream order.
+const STREAM_FILTER_RE = new RegExp(
+  '\\x1b\\[\\?([0-9;:]*)h|\\x1b\\](4|1[012]);([^\\x07\\x1b]*)(\\x07|\\x1b\\\\)',
+  'g',
+);
+
+// Trailing incomplete prefix of DECSET or OSC 4/10/11/12 split across two stream chunks.
+const TRAILING_PARTIAL_SEQ_RE = new RegExp(
+  '\\x1b(?:\\[(?:\\?[0-9;:]*)?|\\](?:(?:4|1[012]?)(?:;[^\\x07\\x1b]*\\x1b?)?)?)?$',
+);
 
 // Strips C0/DEL control bytes other than TAB (\x09), LF (\x0a), and CR (\x0d) from clipboard text
 // so pasted payloads cannot execute Ctrl+C / Ctrl+U / ESC sequences in the remote terminal.
 const UNSAFE_PASTE_CONTROL_RE = new RegExp('[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]', 'g');
 
-function formatCsiParam(param: number | number[]): string {
-  return Array.isArray(param) ? param.join(':') : String(param);
+function rewriteDecsetInStream(rawParams: string, match: string): string {
+  if (!rawParams) return match;
+  const tokens = rawParams.split(';');
+  const kept: string[] = [];
+  let blockedAny = false;
+  for (const token of tokens) {
+    // Subparameters (`mode:sub1:sub2`) remain attached to their parent mode token.
+    const colon = token.indexOf(':');
+    const modeRaw = colon === -1 ? token : token.slice(0, colon);
+    const mode = modeRaw ? Number(modeRaw) : Number.NaN;
+    if (Number.isInteger(mode) && CLIENT_TRACKING_MODES.has(mode)) {
+      blockedAny = true;
+    } else {
+      kept.push(token);
+    }
+  }
+  if (!blockedAny) return match;
+  return kept.length > 0 ? `\x1b[?${kept.join(';')}h` : '';
 }
 
-/**
- * Splits a mixed OSC 4 (`index;spec;index;spec...`) or OSC 10/11/12 (`spec;spec...`) payload that
- * contains `?` queries, returning OSC setter sequences for every non-query entry while dropping
- * every `?` query entry so xterm emits no automatic color replies.
- */
-function oscSettersWithoutQueries(code: number, data: string): string[] {
+function rewriteOscColorInStream(
+  code: number,
+  data: string,
+  terminator: string,
+  match: string,
+): string {
+  if (!data.includes('?')) return match;
   const parts = data.split(';');
   if (code === 4) {
     const kept: string[] = [];
@@ -72,25 +106,75 @@ function oscSettersWithoutQueries(code: number, data: string): string[] {
       const spec = parts[index + 1]!;
       if (spec !== '?') kept.push(slot, spec);
     }
-    return kept.length > 0 ? [`\x1b]4;${kept.join(';')}\x07`] : [];
+    return kept.length > 0 ? `\x1b]4;${kept.join(';')}${terminator}` : '';
   }
-  const setters: string[] = [];
+  let rewritten = '';
   for (let offset = 0; offset < parts.length; offset++) {
+    const targetCode = code + offset;
+    if (targetCode > MAX_OSC_DYNAMIC_COLOR_CODE) break;
     const spec = parts[offset]!;
-    if (spec && spec !== '?') setters.push(`\x1b]${code + offset};${spec}\x07`);
+    if (spec && spec !== '?') rewritten += `\x1b]${targetCode};${spec}${terminator}`;
   }
-  return setters;
+  return rewritten;
+}
+
+/**
+ * Pre-filters PTY output chunks in exact stream order BEFORE `terminal.write(...)` so:
+ * - Mixed DECSET sequences (e.g. `\x1b[?1049;1000h`) strip blocked tracking modes on pane-directed
+ *   terminals while keeping allowed display modes (and their `:` subparameters) at the exact byte
+ *   offset in the stream.
+ * - Mixed OSC 4/10/11/12 color queries strip `?` queries while preserving color setters in stream
+ *   order, capping chained dynamic color slots at OSC 12.
+ * - Sequences split across WebSocket/PTY chunk boundaries are carried into the next chunk.
+ */
+export function createTerminalOutputFilter(
+  isPaneDirectedInput: () => boolean,
+): TerminalOutputFilter {
+  let carry = '';
+  return {
+    filter(chunk: string): string {
+      const combined = carry ? carry + chunk : chunk;
+      carry = '';
+      if (!combined || !combined.includes('\x1b')) return combined;
+
+      let processable = combined;
+      const partial = TRAILING_PARTIAL_SEQ_RE.exec(combined);
+      if (partial && partial[0].length > 0 && partial[0].length <= MAX_CARRY_BYTES) {
+        carry = partial[0];
+        processable = combined.slice(0, partial.index);
+      }
+      if (!processable) return '';
+
+      const paneDirected = isPaneDirectedInput();
+      return processable.replace(
+        STREAM_FILTER_RE,
+        (
+          match,
+          decsetParams?: string,
+          oscCodeRaw?: string,
+          oscData?: string,
+          oscTerminator?: string,
+        ) => {
+          if (decsetParams !== undefined) {
+            return paneDirected ? rewriteDecsetInStream(decsetParams, match) : match;
+          }
+          if (oscCodeRaw !== undefined && oscData !== undefined && oscTerminator !== undefined) {
+            return rewriteOscColorInStream(Number(oscCodeRaw), oscData, oscTerminator, match);
+          }
+          return match;
+        },
+      );
+    },
+    reset(): void {
+      carry = '';
+    },
+  };
 }
 
 /**
  * Silences automatic terminal-capability query responses (DA1/DA2/DA3, DSR/CPR, DECRQM,
- * XTVERSION, DECRQSS, OSC 4/10/11/12) that tmux emits on attach. Replies arriving over a slow
- * relay or pane-directed writer (`tmux.send`) leak verbatim into the foreground prompt, while
- * tmux falls back cleanly to `TERM=xterm-256color` when left unanswered.
- *
- * When `isPaneDirectedInput()` returns true, also blocks client-tracking DECSET modes
- * (`?1000/?1002/?1003/?1004/?1005/?1006/?1015/?1016`) — including stripping tracking params
- * out of mixed DECSET sequences while re-applying non-tracking display/editing modes.
+ * XTVERSION, DECRQSS, OSC 4/10/11/12) inside xterm's parser as defense-in-depth alongside
+ * `createTerminalOutputFilter`, without re-emitting sequences out of stream order.
  */
 export function installTerminalQuerySilencer(
   terminal: TerminalQueryParserTarget,
@@ -100,34 +184,26 @@ export function installTerminalQuerySilencer(
   for (const id of SILENCED_CSI_QUERIES) {
     terminal.parser.registerCsiHandler(id, handled);
   }
+  // Backup DECSET guard for direct `terminal.write()` calls: in xterm's CSI params, an array
+  // element holds subparameters of the preceding main parameter rather than a standalone mode.
   terminal.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
     if (!isPaneDirectedInput() || params.length === 0) return false;
-    const allowed: Array<number | number[]> = [];
-    let blockedAny = false;
+    let sawMode = false;
+    let lastModeBlocked = false;
     for (const param of params) {
-      const code = Array.isArray(param) ? param[0] : param;
-      if (code !== undefined && CLIENT_TRACKING_MODES.has(code)) {
-        blockedAny = true;
-      } else {
-        allowed.push(param);
+      if (Array.isArray(param)) {
+        if (!sawMode || !lastModeBlocked) return false;
+        continue;
       }
+      sawMode = true;
+      lastModeBlocked = CLIENT_TRACKING_MODES.has(param);
+      if (!lastModeBlocked) return false;
     }
-    if (!blockedAny) return false;
-    if (allowed.length > 0) {
-      // Re-emit only the non-tracking modes; that replay has no blocked params and passes through.
-      terminal.write(`\x1b[?${allowed.map(formatCsiParam).join(';')}h`);
-    }
-    return true;
+    return sawMode;
   });
   terminal.parser.registerDcsHandler({ intermediates: '$', final: 'q' }, handled);
   for (const code of SILENCED_OSC_COLOR_QUERIES) {
-    terminal.parser.registerOscHandler(code, (data) => {
-      if (!data.includes('?')) return false;
-      for (const setter of oscSettersWithoutQueries(code, data)) {
-        terminal.write(setter);
-      }
-      return true;
-    });
+    terminal.parser.registerOscHandler(code, (data) => data.includes('?'));
   }
 }
 
@@ -143,4 +219,24 @@ export function filterOutgoingTerminalInput(data: string, paneDirectedInput: boo
 export function sanitizeClipboardPasteText(text: string): string {
   if (!text) return '';
   return text.replace(UNSAFE_PASTE_CONTROL_RE, '');
+}
+
+/**
+ * Completes an async Cmd+V text read only if the originating terminal subscription is still
+ * active after `readText()` resolves, preventing a slow clipboard read from pasting into a
+ * replacement worker or slot.
+ */
+export async function deliverSanitizedCommandPaste(options: {
+  readText: () => Promise<string>;
+  isStillCurrent: () => boolean;
+  pasteToTerminal?: (text: string) => void;
+  sendRaw: (text: string) => void;
+}): Promise<boolean> {
+  const text = await options.readText();
+  if (!options.isStillCurrent()) return false;
+  const sanitized = sanitizeClipboardPasteText(text);
+  if (!sanitized) return false;
+  if (options.pasteToTerminal) options.pasteToTerminal(sanitized);
+  else options.sendRaw(sanitized);
+  return true;
 }
