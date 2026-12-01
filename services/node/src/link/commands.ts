@@ -450,6 +450,31 @@ export class NodeLinkCommands {
     }
   }
 
+  /** Verifies this command key is neither active nor retained on disk. */
+  async checkUnadmitted(
+    commandId: string,
+  ): Promise<{ unadmitted: true } | { unadmitted: false; readError?: unknown }> {
+    if (this.active.has(commandId)) return { unadmitted: false };
+    const receiptCheck = await this.checkNoRetainedReceipt(commandId);
+    if (!receiptCheck.absent) {
+      return receiptCheck.readError !== undefined
+        ? { unadmitted: false, readError: receiptCheck.readError }
+        : { unadmitted: false };
+    }
+    if (this.active.has(commandId)) return { unadmitted: false };
+    return { unadmitted: true };
+  }
+
+  private async checkNoRetainedReceipt(
+    commandId: string,
+  ): Promise<{ absent: true } | { absent: false; readError?: unknown }> {
+    try {
+      return (await this.read(commandId)) === undefined ? { absent: true } : { absent: false };
+    } catch (readError) {
+      return { absent: false, readError };
+    }
+  }
+
   private async run(
     command: NodeLinkCommand,
     digest: string,
@@ -457,7 +482,34 @@ export class NodeLinkCommands {
   ): Promise<NodeLinkReceipt> {
     try {
       if (held.cancelRequested) await this.authorizeCloseout(command);
-      else await this.executor.authorize(command);
+      else {
+        try {
+          await this.executor.authorize(command);
+        } catch (error) {
+          if (
+            error instanceof NodeLinkFailure &&
+            (error.code === 'STALE_AUTHORITY' || error.code === 'POLICY_REFUSED') &&
+            error.details?.admitted === undefined
+          ) {
+            const receiptCheck = await this.checkNoRetainedReceipt(command.commandId);
+            if (receiptCheck.absent)
+              throw new NodeLinkFailure(error.code, error.message, { admitted: false });
+            if (receiptCheck.readError !== undefined) {
+              const detail =
+                receiptCheck.readError instanceof Error
+                  ? receiptCheck.readError.message
+                  : String(receiptCheck.readError);
+              const failure = new NodeLinkFailure(
+                error.code,
+                `${error.message} (could not verify non-admission from receipt store: ${detail})`,
+              );
+              failure.cause = receiptCheck.readError;
+              throw failure;
+            }
+          }
+          throw error;
+        }
+      }
       await mkdir(this.root, { recursive: true, mode: 0o700 });
       const stored = await this.read(command.commandId);
       if (stored) {

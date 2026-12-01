@@ -105,8 +105,12 @@ export function terminalKey(params: {
   role?: string;
   contextId?: string;
   target?: string;
+  bareSession?: boolean;
 }): string {
   if (isWorkspaceTerminal(params)) return workspaceTerminalKey(params.runId!);
+  // Keep bare/postmortem sessions separate from run-bound primary PTYs so switching
+  // between them within the linger window never shares a leased or unfenced PTY.
+  if (params.bareSession === true) return `${params.slotId}:bare`;
   // 'primary' role uses bare slotId — same key as legacy (no dedicated window).
   // This prevents key collisions between legacy bare-slotId PTYs and new primary-role PTYs.
   if (params.contextId && params.contextId !== 'primary')
@@ -128,10 +132,9 @@ export function parseTerminalKey(key: string): {
   const slotId = separator === -1 ? key : key.slice(0, separator);
   const contextId = separator === -1 ? undefined : key.slice(separator + 1);
   if (!contextId) return { slotId };
-  // 'primary' role uses bare slotId as key (see terminalKey) — treat 'slot:primary'
-  // the same as bare 'slot' so the round-trip is consistent and exit events route
-  // to the correct client identity lookup instead of falling into the broadcast path.
-  if (contextId === 'primary') return { slotId };
+  // 'primary' and 'bare' do not carry an external contextId on exit events — map both
+  // back to `{ slotId }` so fallback broadcasts match the emitted terminal identity.
+  if (contextId === 'primary' || contextId === 'bare') return { slotId };
   const role = TERMINAL_KEY_ROLES.has(contextId as AgentRole)
     ? (contextId as AgentRole)
     : undefined;
@@ -391,24 +394,32 @@ export async function terminalSubscribe(
     };
     const ptyOpts: PtyAttachOptions = {};
     if (usesNodeLink(machine)) {
-      const row = await readSlotRow(params.slotId);
-      const fence = terminalSlotFence(row);
-      const runId = typeof row?.current_run_id === 'string' ? row.current_run_id : undefined;
       ptyOpts.nodeId = machine;
-      if (runId && typeof row?.slot_epoch === 'number')
-        ptyOpts.lease = {
-          runId,
-          contextId: contextId ?? 'primary',
-          leaseId: `workspace:${params.slotId}:${row.slot_epoch}`,
-          generation: String(row.slot_epoch),
+      if (bare) {
+        ptyOpts.assertCurrent = async () => {
+          const current = await resolveAgentOrBareTarget(params.slotId, params);
+          if (current.session !== resolved.session || current.target !== target)
+            throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal execution target changed');
         };
-      ptyOpts.assertCurrent = async () => {
-        if (terminalSlotFence(await readSlotRow(params.slotId)) !== fence)
-          throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal slot lease changed');
-        const current = await resolveAgentOrBareTarget(params.slotId, params);
-        if (current.session !== resolved.session || current.target !== target)
-          throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal execution target changed');
-      };
+      } else {
+        const row = await readSlotRow(params.slotId);
+        const fence = terminalSlotFence(row);
+        const runId = typeof row?.current_run_id === 'string' ? row.current_run_id : undefined;
+        if (runId && typeof row?.slot_epoch === 'number')
+          ptyOpts.lease = {
+            runId,
+            contextId: contextId ?? 'primary',
+            leaseId: `workspace:${params.slotId}:${row.slot_epoch}`,
+            generation: String(row.slot_epoch),
+          };
+        ptyOpts.assertCurrent = async () => {
+          if (terminalSlotFence(await readSlotRow(params.slotId)) !== fence)
+            throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal slot lease changed');
+          const current = await resolveAgentOrBareTarget(params.slotId, params);
+          if (current.session !== resolved.session || current.target !== target)
+            throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal execution target changed');
+        };
+      }
     } else if (sshTarget) ptyOpts.sshTarget = sshTarget;
     if (target !== resolved.session) ptyOpts.selectTarget = target;
     const { joined } = await subscribePty(

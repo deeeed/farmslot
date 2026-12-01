@@ -493,7 +493,7 @@ async function attachLinkedPty(
     let closed = false;
     const ptyProcess = await openLinkedPty({
       nodeId: opts.nodeId!,
-      resourceId: key,
+      resourceId: `terminal:${key}`,
       session,
       selectTarget: opts.selectTarget,
       ...(opts.workerPaneId ? { workerPaneId: opts.workerPaneId } : {}),
