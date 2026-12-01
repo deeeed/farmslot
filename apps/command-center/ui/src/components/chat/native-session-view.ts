@@ -89,9 +89,11 @@ import {
 } from '@farmslot/review-dispatch';
 
 import '../shared/review-dispatch-picker.js';
+import '../shared/sleek-select.js';
 import './chat-message.js';
 import '../diff-viewer/pierre-views.js';
 import './native-workspace.js';
+import './native-workspace-picker.js';
 import './native-profiles.js';
 
 import { gateway } from '../../gateway-client.js';
@@ -155,6 +157,7 @@ import {
   type NativeWorkerViewTarget,
 } from './native-worker-target.js';
 import { type NativeSessionApi } from './native-workspace.js';
+import type { NativeWorkspacePickDetail } from './native-workspace-picker.js';
 
 type LocalCommand = {
   sessionId: string;
@@ -319,6 +322,44 @@ export class NativeSessionView extends LitElement {
       this.profileNodeId = this.executionNodeId;
     }
     this.syncLaunchUrl();
+  }
+  private chooseCustomLaunch(executionNodeId: string, cwd: string) {
+    const previousNode = this.executionNodeId;
+    const choice = this.launchChoices.find(
+      (entry) => entry.kind === 'custom' && entry.executionNodeId === executionNodeId,
+    );
+    if (!choice || choice.unavailableReason) return;
+    this.customCwd = true;
+    this.executionNodeId = choice.executionNodeId;
+    this.cwd = cwd.trim() || choice.cwd;
+    this.error = '';
+    if (previousNode !== this.executionNodeId) {
+      this.profile = undefined;
+      this.profileReady = true;
+      this.profileNodeId = this.executionNodeId;
+    }
+    this.syncLaunchUrl();
+  }
+  private renderLaunchSummaryText() {
+    const selected = this.launchChoices.find((choice) => choice.key === this.launchSelectionKey);
+    const unavailableNode = this.catalog?.executionNodes?.find(
+      (node) => node.executionNodeId === this.executionNodeId && node.unavailableReason,
+    );
+    const summaryParts = [
+      selected ? `${selected.label} · ${selected.cwd}` : '',
+      unavailableNode ? `${unavailableNode.executionNodeId} · Unavailable` : '',
+    ].filter(Boolean);
+    if (summaryParts.length === 0) {
+      const first = this.launchChoices[0];
+      if (first) {
+        summaryParts.push(
+          `${first.label} · ${first.cwd}${first.unavailableReason ? ' · Unavailable' : ''}`,
+        );
+      }
+    }
+    return summaryParts.length
+      ? html`<span class="sr-only">${summaryParts.join(' — ')}</span>`
+      : nothing;
   }
   private syncLaunchUrl() {
     if (
@@ -2041,8 +2082,11 @@ ${JSON.stringify(
     const pending = session?.approvalModePending;
     const selected = pending ?? session?.approvalMode ?? this.approvalMode;
     return html`<label
-        >Tool approvals<choice-picker
-          overlay
+        >Tool approvals<sleek-select
+          compact
+          mode="modal"
+          heading="Tool approvals"
+          description="Control whether native tools ask for approval before running."
           data-testid="native-approval-mode"
           .value=${live(selected)}
           ?disabled=${session
@@ -2060,9 +2104,18 @@ ${JSON.stringify(
             }
           }}
         >
-          <option value="ask">Ask</option>
-          <option value="bypass">Bypass / yolo</option>
-        </choice-picker></label
+          <option value="ask" data-subtitle="Prompt before running shell or file-modifying tools">
+            Ask
+          </option>
+          <option
+            value="bypass"
+            data-subtitle="Run tools automatically without confirmation prompts"
+            data-badge="Yolo"
+            data-badge-tone="warn"
+          >
+            Bypass / yolo
+          </option>
+        </sleek-select></label
       >
       ${session && pending && !this.currentApprovalAcknowledgement
         ? html`<span class="meta">Approval change unconfirmed. Retry before sending.</span>
@@ -2706,44 +2759,33 @@ ${JSON.stringify(
               ? nothing
               : html`<div class="launch-controls">
                     <label
-                      >Where to run<choice-picker
-                        overlay
+                      >Where to run<native-workspace-picker
                         data-testid="native-context"
+                        .choices=${this.launchChoices}
+                        .catalogNodes=${this.catalog?.executionNodes ?? []}
+                        .unavailableNodes=${this.unavailableNodes}
+                        .sessions=${this.sessions}
                         .value=${this.launchSelectionKey}
-                        placeholder="Choose where to run"
+                        .executionNodeId=${this.executionNodeId}
+                        .cwd=${this.cwd}
+                        .customCwd=${this.customCwd}
                         ?disabled=${this.busy}
-                        @change=${(event: Event) =>
-                          this.chooseLaunch(
-                            (event.target as HTMLElement & { value: string }).value,
-                          )}
+                        @change=${(event: Event) => {
+                          const detail = (event as CustomEvent<NativeWorkspacePickDetail | null>)
+                            .detail;
+                          if (detail?.kind === 'custom' && detail.executionNodeId) {
+                            this.chooseCustomLaunch(detail.executionNodeId, detail.cwd);
+                            return;
+                          }
+                          const value =
+                            detail?.key ??
+                            (event.target as (HTMLElement & { value?: string }) | null)?.value ??
+                            '';
+                          this.chooseLaunch(value);
+                        }}
                       >
-                        ${this.launchChoices.map(
-                          (context, index, choices) =>
-                            html` ${index === 0 ||
-                              choices[index - 1].kind !== context.kind ||
-                              choices[index - 1].project !== context.project ||
-                              choices[index - 1].executionNodeId !== context.executionNodeId
-                                ? html`<option disabled value=${`group:${index}`}>
-                                    ${context.kind === 'custom'
-                                      ? 'Custom directories'
-                                      : (context.project ?? 'Workspaces')}
-                                    · ${context.executionNodeId}
-                                  </option>`
-                                : nothing}
-                              <option
-                                value=${context.key}
-                                ?disabled=${Boolean(context.unavailableReason)}
-                              >
-                                ${context.label} ·
-                                ${context.cwd}${context.unavailableReason ||
-                                this.unavailableNodes.some(
-                                  (node) => node.executionNodeId === context.executionNodeId,
-                                )
-                                  ? ' · Unavailable'
-                                  : ''}
-                              </option>`,
-                        )}
-                      </choice-picker></label
+                        ${this.renderLaunchSummaryText()}
+                      </native-workspace-picker></label
                     >
                     ${this.customCwd
                       ? html`<label
@@ -2808,8 +2850,11 @@ ${JSON.stringify(
                         )
                       : nothing}
                     <label
-                      >Interaction mode<choice-picker
-                        overlay
+                      >Interaction mode<sleek-select
+                        block
+                        mode="modal"
+                        heading="Interaction mode"
+                        description="Choose whether the runner starts in default execution or planning mode."
                         data-testid="native-mode"
                         .value=${this.mode}
                         ?disabled=${this.busy}
@@ -2827,11 +2872,19 @@ ${JSON.stringify(
                             ?.modes ?? []
                         ).map(
                           (mode) =>
-                            html`<option value=${mode} .selected=${mode === this.mode}>
+                            html`<option
+                              value=${mode}
+                              data-subtitle=${mode === 'plan'
+                                ? 'Draft an implementation plan before editing files'
+                                : 'Standard interactive coding session'}
+                              .selected=${mode === 'plan'
+                                ? this.mode === 'plan'
+                                : this.mode === 'default'}
+                            >
                               ${mode === 'plan' ? 'Plan' : 'Default'}
                             </option>`,
                         )}
-                      </choice-picker></label
+                      </sleek-select></label
                     >
                   </details>`}
             <div>

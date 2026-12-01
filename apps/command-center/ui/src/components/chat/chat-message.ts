@@ -28,7 +28,9 @@ const markdownCss = `
   chat-message .cm-markdown p { margin: 0 0 ${spacing.sm}; }
   chat-message .cm-markdown ul,
   chat-message .cm-markdown ol { margin: ${spacing.sm} 0; padding-left: 20px; }
-  chat-message .cm-markdown a { color: ${colors.accent}; }
+  chat-message .cm-markdown a,
+  chat-message .cm-markdown a:visited { color: ${colors.accentHover}; text-decoration: underline; text-underline-offset: 2px; }
+  chat-message .cm-markdown a:hover { color: ${colors.textPrimary}; }
   chat-message .cm-markdown code {
     background: ${colors.bgSidebar};
     padding: 1px 4px;
@@ -80,7 +82,8 @@ const markdownCss = `
   chat-message .cm-copy-message:focus-visible { outline: 2px solid ${colors.accent}; }
   chat-message .cm-code pre { margin: 0; border-radius: 0; background: transparent !important; }
   chat-message .cm-code[data-wrap='true'] pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-  chat-message .cm-markdown a.cm-file {
+  chat-message .cm-markdown a.cm-file,
+  chat-message .cm-markdown a.cm-file:visited {
     display: inline-flex;
     align-items: center;
     gap: 2px;
@@ -88,7 +91,7 @@ const markdownCss = `
     border: 1px solid ${colors.bgCardHover};
     border-radius: ${radii.sm};
     background: ${colors.bgSurface};
-    color: ${colors.accent};
+    color: ${colors.accentHover};
     text-decoration: none;
     cursor: pointer;
   }

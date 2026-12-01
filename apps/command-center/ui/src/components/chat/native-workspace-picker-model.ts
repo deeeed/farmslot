@@ -1,0 +1,441 @@
+import type { NativeSessionCatalogResult, NativeSessionInfo } from '@farmslot/protocol';
+import type { NativeLaunchChoice } from '@farmslot/review-dispatch';
+
+export type NativeCatalogNode = NonNullable<NativeSessionCatalogResult['executionNodes']>[number];
+
+export interface NativePickerNode {
+  id: string;
+  label: string;
+  homeDirectory: string;
+  workspaceCount: number;
+  available: boolean;
+  unavailableReason: string | null;
+  customAllowed: boolean;
+  customUnavailableReason: string | null;
+}
+
+export interface NativeNodeFilterPill {
+  id: string;
+  label: string;
+  count: number;
+  available: boolean;
+}
+
+export interface NativeNodeSelectionState {
+  nodes: NativePickerNode[];
+  availableNodes: NativePickerNode[];
+  /** True only when 2+ nodes are available (or 2+ nodes exist when none are available). */
+  showNodePills: boolean;
+  /** Set when exactly 1 available node exists (or 1 total node), skipping the node picker. */
+  autoSelectedNodeId: string | null;
+  /** Active filter id ('all' or a node id) applied to workspace rows. */
+  effectiveNodeFilter: string;
+  /** Node pills shown at top of workspace picker when multi-node. */
+  filterPills: NativeNodeFilterPill[];
+  /** Target node used by the Custom Folder tab. */
+  customTargetNodeId: string;
+}
+
+export interface NativeWorkspaceGroup {
+  name: string;
+  choices: NativeLaunchChoice[];
+}
+
+export interface CustomFolderRootSuggestion {
+  path: string;
+  label: string;
+  kind: 'home' | 'root' | 'recent';
+}
+
+export interface CustomFolderValidationResult {
+  ok: boolean;
+  executionNodeId: string;
+  cwd: string;
+  key: string;
+  error?: string;
+}
+
+export interface WorkspaceTriggerSummary {
+  title: string;
+  subtitle: string;
+  badge?: string;
+  badgeTone?: 'default' | 'accent' | 'warn' | 'fail';
+  isPlaceholder: boolean;
+}
+
+function normalizePath(path: string): string {
+  const trimmed = path.trim();
+  if (trimmed.length > 1 && trimmed.endsWith('/')) {
+    return trimmed.slice(0, -1);
+  }
+  return trimmed;
+}
+
+function parentDirectory(path: string): string | null {
+  const normalized = normalizePath(path);
+  const slash = normalized.lastIndexOf('/');
+  if (slash <= 0) return null;
+  return normalized.slice(0, slash);
+}
+
+function pathBasename(path: string): string {
+  const normalized = normalizePath(path);
+  if (normalized === '/') return '/';
+  const slash = normalized.lastIndexOf('/');
+  return slash >= 0 ? normalized.slice(slash + 1) : normalized;
+}
+
+export function looksLikeDirectoryPath(query: string): boolean {
+  const trimmed = query.trim();
+  return trimmed.startsWith('/') || trimmed === '~' || trimmed.startsWith('~/');
+}
+
+export function extractNativePickerNodes(
+  choices: readonly NativeLaunchChoice[],
+  catalogNodes: readonly NativeCatalogNode[] = [],
+  unavailableNodes: readonly { executionNodeId: string }[] = [],
+): NativePickerNode[] {
+  const unavailableSet = new Set(unavailableNodes.map((node) => node.executionNodeId));
+  const catalogById = new Map(catalogNodes.map((node) => [node.executionNodeId, node]));
+  const ids = new Set<string>();
+  for (const node of catalogNodes) ids.add(node.executionNodeId);
+  for (const choice of choices) ids.add(choice.executionNodeId);
+  for (const node of unavailableNodes) ids.add(node.executionNodeId);
+
+  const nodes: NativePickerNode[] = [];
+  for (const id of ids) {
+    const catalogNode = catalogById.get(id);
+    const customChoice = choices.find(
+      (choice) => choice.kind === 'custom' && choice.executionNodeId === id,
+    );
+    const workspaceCount = choices.filter(
+      (choice) => choice.kind === 'workspace' && choice.executionNodeId === id,
+    ).length;
+    const nodeUnavailableReason =
+      catalogNode?.unavailableReason ?? (unavailableSet.has(id) ? 'Node unavailable' : null);
+    const customUnavailableReason =
+      nodeUnavailableReason ?? customChoice?.unavailableReason ?? null;
+    nodes.push({
+      id,
+      label: catalogNode?.label || id,
+      homeDirectory: catalogNode?.homeDirectory || customChoice?.cwd || '',
+      workspaceCount,
+      available: nodeUnavailableReason === null,
+      unavailableReason: nodeUnavailableReason,
+      customAllowed: customUnavailableReason === null,
+      customUnavailableReason,
+    });
+  }
+
+  nodes.sort((a, b) => {
+    if (a.available !== b.available) return a.available ? -1 : 1;
+    return a.label.localeCompare(b.label);
+  });
+  return nodes;
+}
+
+export function resolveNativeNodeSelectionState(
+  nodes: readonly NativePickerNode[],
+  options: {
+    requestedNodeFilter?: string;
+    requestedCustomNodeId?: string;
+    currentExecutionNodeId?: string;
+  } = {},
+): NativeNodeSelectionState {
+  const availableNodes = nodes.filter((node) => node.available);
+  const totalWorkspaces = nodes.reduce((sum, node) => sum + node.workspaceCount, 0);
+
+  // Single-node smart default: skip node picker completely when exactly 1 node is available.
+  if (availableNodes.length === 1) {
+    const single = availableNodes[0];
+    return {
+      nodes: [...nodes],
+      availableNodes,
+      showNodePills: false,
+      autoSelectedNodeId: single.id,
+      effectiveNodeFilter: single.id,
+      filterPills: [],
+      customTargetNodeId: single.id,
+    };
+  }
+
+  // Multi-node: display All + per-node filter pills for 1-click workspace filtering.
+  if (availableNodes.length >= 2) {
+    const requestedFilter = options.requestedNodeFilter ?? 'all';
+    const filterValid =
+      requestedFilter === 'all' || nodes.some((node) => node.id === requestedFilter);
+    const effectiveNodeFilter = filterValid ? requestedFilter : 'all';
+
+    const pillCandidates = [
+      { id: 'all', label: 'All', count: totalWorkspaces, available: true },
+      ...nodes.map((node) => ({
+        id: node.id,
+        label: node.label,
+        count: node.workspaceCount,
+        available: node.available,
+      })),
+    ];
+
+    const availableIdSet = new Set(availableNodes.map((node) => node.id));
+    const customTargetNodeId =
+      (options.requestedCustomNodeId && availableIdSet.has(options.requestedCustomNodeId)
+        ? options.requestedCustomNodeId
+        : null) ??
+      (effectiveNodeFilter !== 'all' && availableIdSet.has(effectiveNodeFilter)
+        ? effectiveNodeFilter
+        : null) ??
+      (options.currentExecutionNodeId && availableIdSet.has(options.currentExecutionNodeId)
+        ? options.currentExecutionNodeId
+        : null) ??
+      availableNodes[0].id;
+
+    return {
+      nodes: [...nodes],
+      availableNodes,
+      showNodePills: true,
+      autoSelectedNodeId: null,
+      effectiveNodeFilter,
+      filterPills: pillCandidates,
+      customTargetNodeId,
+    };
+  }
+
+  // Zero available nodes (all offline or empty catalog): surface nodes cleanly without crashing.
+  const showNodePills = nodes.length >= 2;
+  const autoSelectedNodeId = nodes.length === 1 ? nodes[0].id : null;
+  const requestedFilter = options.requestedNodeFilter ?? 'all';
+  const effectiveNodeFilter =
+    autoSelectedNodeId ??
+    (requestedFilter === 'all' || nodes.some((node) => node.id === requestedFilter)
+      ? requestedFilter
+      : 'all');
+
+  const filterPills = showNodePills
+    ? [
+        { id: 'all', label: 'All', count: totalWorkspaces, available: false },
+        ...nodes.map((node) => ({
+          id: node.id,
+          label: node.label,
+          count: node.workspaceCount,
+          available: false,
+        })),
+      ]
+    : [];
+
+  return {
+    nodes: [...nodes],
+    availableNodes: [],
+    showNodePills,
+    autoSelectedNodeId,
+    effectiveNodeFilter,
+    filterPills,
+    customTargetNodeId: options.currentExecutionNodeId || nodes[0]?.id || '',
+  };
+}
+
+export function filterWorkspaceChoices(
+  choices: readonly NativeLaunchChoice[],
+  nodeState: NativeNodeSelectionState,
+  query = '',
+): NativeLaunchChoice[] {
+  const needle = query.trim().toLowerCase();
+  const workspaces = choices.filter((choice) => choice.kind === 'workspace');
+  return workspaces.filter((choice) => {
+    if (nodeState.showNodePills) {
+      if (
+        nodeState.effectiveNodeFilter !== 'all' &&
+        choice.executionNodeId !== nodeState.effectiveNodeFilter
+      ) {
+        return false;
+      }
+    } else if (nodeState.autoSelectedNodeId) {
+      if (choice.executionNodeId !== nodeState.autoSelectedNodeId) {
+        return false;
+      }
+    }
+    if (!needle) return true;
+    const haystack = [
+      choice.label,
+      choice.cwd,
+      choice.project,
+      choice.slotId,
+      choice.executionNodeId,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(needle);
+  });
+}
+
+export function groupWorkspaceChoices(
+  choices: readonly NativeLaunchChoice[],
+): NativeWorkspaceGroup[] {
+  const groups: NativeWorkspaceGroup[] = [];
+  const byName = new Map<string, NativeWorkspaceGroup>();
+  for (const choice of choices) {
+    const name = choice.project?.trim() || 'Workspaces';
+    let group = byName.get(name);
+    if (!group) {
+      group = { name, choices: [] };
+      byName.set(name, group);
+      groups.push(group);
+    }
+    group.choices.push(choice);
+  }
+  return groups;
+}
+
+export function suggestCustomFolderRoots(
+  choices: readonly NativeLaunchChoice[],
+  nodes: readonly NativePickerNode[],
+  sessions: readonly Pick<NativeSessionInfo, 'cwd' | 'executionNodeId'>[],
+  targetNodeId: string,
+): CustomFolderRootSuggestion[] {
+  if (!targetNodeId) return [];
+  const seen = new Set<string>();
+  const suggestions: CustomFolderRootSuggestion[] = [];
+  const add = (rawPath: string, label: string, kind: CustomFolderRootSuggestion['kind']) => {
+    const path = normalizePath(rawPath);
+    if (!path || seen.has(path)) return;
+    seen.add(path);
+    suggestions.push({ path, label, kind });
+  };
+
+  const node = nodes.find((entry) => entry.id === targetNodeId);
+  if (node?.homeDirectory) {
+    add(node.homeDirectory, 'Home', 'home');
+  }
+
+  // Known project parent roots derived from workspace slots on this node.
+  const parentCounts = new Map<string, number>();
+  for (const choice of choices) {
+    if (choice.kind !== 'workspace' || choice.executionNodeId !== targetNodeId) continue;
+    const parent = parentDirectory(choice.cwd);
+    if (parent && parent !== node?.homeDirectory) {
+      parentCounts.set(parent, (parentCounts.get(parent) ?? 0) + 1);
+    }
+  }
+  const rankedParents = [...parentCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 3);
+  for (const [parent] of rankedParents) {
+    add(parent, pathBasename(parent), 'root');
+  }
+
+  // Recent session working directories on this node.
+  let recentCount = 0;
+  for (const session of sessions) {
+    if (recentCount >= 4) break;
+    if ((session.executionNodeId ?? 'local') !== targetNodeId || !session.cwd) continue;
+    const normalized = normalizePath(session.cwd);
+    if (seen.has(normalized)) continue;
+    add(normalized, pathBasename(normalized), 'recent');
+    recentCount += 1;
+  }
+
+  return suggestions;
+}
+
+export function validateCustomFolderSelection(
+  path: string,
+  targetNodeId: string,
+  nodes: readonly NativePickerNode[],
+): CustomFolderValidationResult {
+  const cwd = path.trim();
+  const node = nodes.find((entry) => entry.id === targetNodeId);
+  if (!targetNodeId || !node) {
+    return {
+      ok: false,
+      executionNodeId: targetNodeId,
+      cwd,
+      key: '',
+      error: 'No execution node available for a custom folder.',
+    };
+  }
+  if (!node.available || !node.customAllowed) {
+    return {
+      ok: false,
+      executionNodeId: targetNodeId,
+      cwd,
+      key: `custom:${targetNodeId}`,
+      error:
+        node.customUnavailableReason ?? node.unavailableReason ?? `${node.label} is unavailable.`,
+    };
+  }
+  if (!cwd) {
+    return {
+      ok: false,
+      executionNodeId: targetNodeId,
+      cwd: '',
+      key: `custom:${targetNodeId}`,
+      error: 'Enter a folder path to start a session there.',
+    };
+  }
+  return {
+    ok: true,
+    executionNodeId: targetNodeId,
+    cwd,
+    key: `custom:${targetNodeId}`,
+  };
+}
+
+export function formatWorkspaceTriggerSummary(
+  choices: readonly NativeLaunchChoice[],
+  nodeState: NativeNodeSelectionState,
+  selection: {
+    value: string;
+    executionNodeId: string;
+    cwd: string;
+    customCwd: boolean;
+  },
+): WorkspaceTriggerSummary {
+  const currentNode = nodeState.nodes.find((node) => node.id === selection.executionNodeId);
+  if (currentNode && !currentNode.available) {
+    return {
+      title: `${currentNode.label} · Unavailable`,
+      subtitle: currentNode.unavailableReason ?? 'Execution node is offline',
+      badge: 'Unavailable',
+      badgeTone: 'fail',
+      isPlaceholder: false,
+    };
+  }
+  if (selection.customCwd) {
+    const title = selection.cwd ? pathBasename(selection.cwd) : 'Custom folder';
+    const subtitle = selection.cwd || currentNode?.homeDirectory || 'Choose a folder path';
+    return {
+      title: `Custom · ${title}`,
+      subtitle,
+      badge: nodeState.showNodePills ? (currentNode?.label ?? selection.executionNodeId) : 'Folder',
+      badgeTone: 'accent',
+      isPlaceholder: false,
+    };
+  }
+  const matched = choices.find(
+    (choice) =>
+      choice.key === selection.value ||
+      (choice.kind === 'workspace' &&
+        choice.executionNodeId === selection.executionNodeId &&
+        choice.cwd === selection.cwd),
+  );
+  if (matched) {
+    return {
+      title: matched.label,
+      subtitle: matched.cwd,
+      badge: matched.unavailableReason
+        ? 'Unavailable'
+        : nodeState.showNodePills
+          ? matched.executionNodeId
+          : (matched.project ?? undefined),
+      badgeTone: matched.unavailableReason ? 'fail' : 'default',
+      isPlaceholder: false,
+    };
+  }
+  return {
+    title: 'Choose workspace or folder',
+    subtitle: nodeState.showNodePills
+      ? `${nodeState.availableNodes.length} nodes connected`
+      : (nodeState.availableNodes[0]?.label ?? 'Select where to run'),
+    isPlaceholder: true,
+  };
+}

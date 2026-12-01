@@ -205,7 +205,8 @@ export class CopilotOpsDock extends LitElement {
     }
 
     .dock-btn,
-    .dock-link {
+    .dock-link,
+    .dock-link:visited {
       display: inline-flex;
       align-items: center;
       padding: 3px 8px;
@@ -261,7 +262,8 @@ export class CopilotOpsDock extends LitElement {
       background: rgba(255, 68, 68, 0.08);
     }
 
-    .dock-overflow {
+    .dock-overflow,
+    .dock-overflow:visited {
       font-size: 11px;
       color: ${unsafeCSS(colors.accentHover)};
       text-decoration: none;

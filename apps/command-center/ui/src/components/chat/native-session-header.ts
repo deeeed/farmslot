@@ -4,7 +4,7 @@ import type { NativeSessionInfo } from '@farmslot/protocol';
 import type { NativeWork, ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import './native-read-status-view.js';
-import '../shared/choice-picker.js';
+import '../shared/sleek-select.js';
 
 import type { NativeReadStatusRowContext } from './native-read-status-view.js';
 import type { NativeWorkerViewTarget } from './native-worker-target.js';
@@ -54,8 +54,13 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
           ? html`<strong data-testid="native-worker-label">${ctx.worker.label}</strong>
               <a href=${`#run/${ctx.worker.runId}`}>Task controls</a>`
           : html`<label class="inline"
-                >Sessions<choice-picker
-                  overlay
+                >Sessions<sleek-select
+                  compact
+                  searchable
+                  mode="modal"
+                  heading="Switch native session"
+                  description="Resume an existing session or start a new one."
+                  searchPlaceholder="Search sessions by runner, folder, or node…"
                   data-testid="native-session-select"
                   @change=${(e: Event) => {
                     const value = (e.target as HTMLElement & { value: string }).value;
@@ -67,7 +72,13 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                     ? ctx.sessionChoice({ id: ctx.selectedId, executionNodeId: ctx.selectedNodeId })
                     : ''}
                 >
-                  <option value="" .selected=${!ctx.selectedId}>Existing sessions</option>
+                  <option
+                    value=""
+                    data-subtitle="Start a new native session"
+                    .selected=${!ctx.selectedId}
+                  >
+                    Existing sessions
+                  </option>
                   ${ctx.selectedId &&
                   !ctx.sessions.some(
                     (item) =>
@@ -75,6 +86,8 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                   )
                     ? html`<option
                         .selected=${true}
+                        data-badge="Unavailable"
+                        data-badge-tone="fail"
                         value=${ctx.sessionChoice({
                           id: ctx.selectedId,
                           executionNodeId: ctx.selectedNodeId,
@@ -87,6 +100,13 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                     (item) =>
                       html`<option
                         value=${ctx.sessionChoice(item)}
+                        data-subtitle=${`${item.cwd} · ${item.executionNodeId} · ${item.profileId ?? 'node default'}`}
+                        data-badge=${item.state}
+                        data-badge-tone=${item.state === 'idle'
+                          ? 'ok'
+                          : item.state === 'failed'
+                            ? 'fail'
+                            : 'accent'}
                         .selected=${item.id === ctx.selectedId &&
                         item.executionNodeId === ctx.selectedNodeId}
                       >
@@ -95,7 +115,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                         ${item.id.slice(0, 8)} · ${item.state}
                       </option>`,
                   )}
-                </choice-picker></label
+                </sleek-select></label
               >
               ${session
                 ? html`<button

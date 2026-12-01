@@ -1,6 +1,6 @@
 import { css, unsafeCSS } from 'lit';
 
-import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+import { colors, fonts } from '../../styles/theme-tokens.js';
 
 export const nativeSessionStyles = css`
   :host {
@@ -25,49 +25,106 @@ export const nativeSessionStyles = css`
   * {
     box-sizing: border-box;
   }
+  a,
+  a:visited {
+    color: ${unsafeCSS(colors.accentHover)};
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    font-weight: 500;
+  }
+  a:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  a:focus-visible {
+    outline: 2px solid ${unsafeCSS(colors.accentHover)};
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
   button,
   input,
-  select,
   textarea {
     font: inherit;
-    color: inherit;
+    color: ${unsafeCSS(colors.textPrimary)};
     background: ${unsafeCSS(colors.bgCard)};
-    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-    border-radius: 4px;
-    padding: 6px 9px;
+    border: 1px solid #323252;
+    border-radius: 6px;
+    padding: 6px 10px;
+  }
+  input,
+  textarea {
+    background: ${unsafeCSS(colors.bgInput)};
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: ${unsafeCSS(colors.textSecondary)};
+    opacity: 0.72;
   }
   button {
     cursor: pointer;
+    transition:
+      border-color 0.14s ease,
+      background 0.14s ease,
+      color 0.14s ease;
+  }
+  button:hover:not(:disabled) {
+    background: ${unsafeCSS(colors.bgCardHover)};
+    border-color: ${unsafeCSS(colors.accent)};
   }
   button:focus-visible,
   input:focus-visible,
-  select:focus-visible,
   textarea:focus-visible,
   summary:focus-visible {
-    outline: 2px solid ${unsafeCSS(colors.accent)};
+    outline: 2px solid ${unsafeCSS(colors.accentHover)};
     outline-offset: 2px;
   }
   button:disabled,
   input:disabled,
-  select:disabled,
   textarea:disabled {
-    opacity: 0.5;
-    cursor: default;
+    opacity: 0.48;
+    cursor: not-allowed;
   }
   button.primary,
   button[aria-pressed='true'] {
-    color: ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(colors.textPrimary)};
+    background: rgba(99, 102, 241, 0.24);
     border-color: ${unsafeCSS(colors.accent)};
+    font-weight: 600;
+  }
+  button.primary:hover:not(:disabled),
+  button[aria-pressed='true']:hover:not(:disabled) {
+    background: rgba(99, 102, 241, 0.36);
   }
   .bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    padding: ${unsafeCSS(spacing.sm)};
-    border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    padding: 6px 10px;
+    background: ${unsafeCSS(colors.bgSurface)};
+    border-bottom: 1px solid #262640;
   }
-  .bar select {
+  .bar a,
+  .bar a:visited {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid #2f2f4d;
+    background: ${unsafeCSS(colors.bgCard)};
+    color: ${unsafeCSS(colors.accentHover)};
+    text-decoration: none;
+    transition:
+      border-color 0.14s ease,
+      background 0.14s ease,
+      color 0.14s ease;
+  }
+  .bar a:hover {
+    border-color: ${unsafeCSS(colors.accent)};
+    background: ${unsafeCSS(colors.bgCardHover)};
+    color: ${unsafeCSS(colors.textPrimary)};
+    text-decoration: none;
+  }
+  .bar sleek-select {
     max-width: min(480px, 70vw);
   }
   native-read-status {
@@ -114,7 +171,7 @@ export const nativeSessionStyles = css`
   }
   .meta {
     font-size: ${unsafeCSS(fonts.sizeXs)};
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(colors.textSecondary)};
     overflow-wrap: anywhere;
   }
   .identity {
@@ -366,7 +423,7 @@ export const nativeSessionStyles = css`
   }
   .empty {
     padding: 24px;
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(colors.textSecondary)};
   }
   @media (max-width: 1000px) {
     .layout {
@@ -406,12 +463,14 @@ export const nativeSessionStyles = css`
   }
   .launch-advanced summary {
     cursor: pointer;
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(colors.textSecondary)};
   }
   .launch-advanced > label {
     margin-top: 12px;
   }
-  choice-picker {
+  choice-picker,
+  sleek-select,
+  native-workspace-picker {
     min-width: 0;
     max-width: 100%;
   }
