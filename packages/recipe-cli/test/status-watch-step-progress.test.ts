@@ -98,5 +98,5 @@ test('status --watch shows flow progress and the steps that just finished', asyn
 
   // Without a live flow or progress fields the line renders as before.
   assert.match(legacyRendered, /▶ run · submit-order: ui\.press · /u);
-  assert.doesNotMatch(legacyRendered, /\d\/\d|· open-home/u);
+  assert.doesNotMatch(legacyRendered, /\] \d+\/\d+|step \d|· open-home/u);
 });
