@@ -194,15 +194,6 @@ export async function runStatusWatch(
         }
       })
     : undefined;
-  // The flow of the run a live operation is bound to; nothing is scanned or guessed.
-  const liveFlow = (view: TaskView): RecipeFlowUpdate | undefined => {
-    const runDir = view.operations
-      .filter((operation) => operation.status === 'running' && operation.ownerAlive)
-      .map(readOperationRunDir)
-      .filter((dir): dir is string => dir !== undefined)
-      .at(-1);
-    return runDir ? readLiveRecipeFlow(runDir) : undefined;
-  };
   // The newest run of the task this watch shows, served live: the task it was asked for or
   // sees in progress, else the writer's binding. Retained history never stands in for it.
   const openEvidence = async (view: TaskView): Promise<{ text: string; ok: boolean }> => {
@@ -318,7 +309,7 @@ export async function runStatusWatch(
               ]
             : [];
         deps.write(
-          `${deps.isTty && options.watch ? CLEAR_SCREEN : ''}${[...renderTaskView(view, title, options.taskDir !== undefined, deps.isTty && options.watch ? process.stdout.columns : undefined, liveFlow(view)), ...footer].join('\n')}\n`,
+          `${deps.isTty && options.watch ? CLEAR_SCREEN : ''}${[...renderTaskView(view, title, options.taskDir !== undefined, deps.isTty && options.watch ? process.stdout.columns : undefined, liveRecipeFlowFor), ...footer].join('\n')}\n`,
         );
       }
 
@@ -405,11 +396,12 @@ let pendingFlowCache:
  * the whole expanded flow, nested recipes included) there until the run ends. Read again only
  * when the file changes; a missing, oversized or invalid file means no flow.
  */
-export function readLiveRecipeFlow(runDir: string): RecipeFlowUpdate | undefined {
+export function readLiveRecipeFlow(runDir: string, notBeforeMs = 0): RecipeFlowUpdate | undefined {
   const file = path.join(runDir, RECIPE_PENDING_FLOW_FILE);
   try {
     const { mtimeMs, size } = fs.statSync(file);
-    if (size > MAX_PENDING_FLOW_BYTES) return undefined;
+    // A flow written before the operation started belongs to an earlier attempt in that folder.
+    if (size > MAX_PENDING_FLOW_BYTES || mtimeMs < notBeforeMs) return undefined;
     const cached = pendingFlowCache;
     if (cached?.file === file && cached.mtimeMs === mtimeMs && cached.size === size)
       return cached.flow;
@@ -420,6 +412,14 @@ export function readLiveRecipeFlow(runDir: string): RecipeFlowUpdate | undefined
   } catch {
     return undefined;
   }
+}
+
+/** The live flow of the run an operation is bound to, written since that operation started. */
+export function liveRecipeFlowFor(
+  operation: TaskView['operations'][number],
+): RecipeFlowUpdate | undefined {
+  const runDir = readOperationRunDir(operation);
+  return runDir ? readLiveRecipeFlow(runDir, Date.parse(operation.startedAt)) : undefined;
 }
 
 const BAR_WIDTH = 20;
@@ -444,7 +444,7 @@ export function renderTaskView(
   title: string,
   explicitTask = false,
   width?: number,
-  flow?: RecipeFlowUpdate,
+  flowFor?: (operation: TaskView['operations'][number]) => RecipeFlowUpdate | undefined,
 ): string[] {
   const out = (style: string, text: string) => color(style, text, { stream: process.stdout });
   // Details of a task that is not in progress are history; they would read as
@@ -544,7 +544,7 @@ export function renderTaskView(
           `  prepare ${out('info', view.prepare.step)} · ${view.prepare.completed}/${view.prepare.total} steps · ${formatDuration(view.prepare.elapsedMs)}`,
         ]
       : []),
-    ...renderOperations(view, out, flow),
+    ...renderOperations(view, out, flowFor),
   ];
   // A step that runs many harness commands without ticking a row is still live;
   // the journal is the proof, so show it.
@@ -853,7 +853,7 @@ function joinParts(parts: Array<string | false | undefined>, separator = ' · ')
 function renderOperations(
   view: TaskView,
   out: (style: string, text: string) => string,
-  flow?: RecipeFlowUpdate,
+  flowFor?: (operation: TaskView['operations'][number]) => RecipeFlowUpdate | undefined,
 ): string[] {
   const active = view.operations.filter(
     (operation) => operation.status === 'running' && operation.ownerAlive,
@@ -873,6 +873,13 @@ function renderOperations(
   const innermost =
     active.find((operation) => !active.some((other) => other.parentId === operation.id)) ??
     active.at(-1)!;
+  // The flow of the highlighted operation's own run: itself, else the nearest ancestor bound to one.
+  let owner: (typeof active)[number] | undefined = innermost;
+  for (let hops = 0; owner && readOperationRunDir(owner) === undefined; hops += 1) {
+    const parentId: string | undefined = hops < view.operations.length ? owner.parentId : undefined;
+    owner = parentId ? view.operations.find((operation) => operation.id === parentId) : undefined;
+  }
+  const flow = owner ? flowFor?.(owner) : undefined;
   const lines: string[] = [];
   for (const operation of active) {
     if (operation === innermost) continue;

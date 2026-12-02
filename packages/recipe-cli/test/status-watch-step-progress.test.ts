@@ -15,6 +15,7 @@ import {
 } from '../src/harness/command-journal.js';
 import {
   evidencePageTemplate,
+  liveRecipeFlowFor,
   readLiveRecipeFlow,
   renderFlowProgress,
   renderTaskView,
@@ -77,14 +78,33 @@ test('status --watch shows flow progress and the steps that just finished', asyn
       }
       recordCommandRunDir(runDir);
       const view = collectTaskView(target, undefined, Date.now());
-      // The watch reads the folder the operation is bound to, never the newest one on disk.
-      const bound = readOperationRunDir(view.operations[0]);
-      assert.equal(bound, runDir);
-      const live = readLiveRecipeFlow(bound);
-      assert.equal(live?.recipeRunId, 'run-1');
-      rendered = stripAnsi(
-        renderTaskView(view, 'status --watch', false, undefined, live).join('\n'),
-      );
+      const run = view.operations[0];
+      assert.equal(readOperationRunDir(run), runDir);
+      // The runner rewrites its flow while the operation runs; the leftover in staleDir predates it.
+      const started = Date.parse(run.startedAt) / 1000;
+      fs.utimesSync(path.join(runDir, RECIPE_PENDING_FLOW_FILE), started + 1, started + 1);
+      fs.utimesSync(path.join(staleDir, RECIPE_PENDING_FLOW_FILE), started - 60, started - 60);
+      const render = (operations: typeof view.operations) =>
+        stripAnsi(
+          renderTaskView(
+            { ...view, operations },
+            'status --watch',
+            false,
+            undefined,
+            liveRecipeFlowFor,
+          ).join('\n'),
+        );
+      rendered = render(view.operations);
+      // A second run still in preflight, bound to a folder holding an older attempt's flow, takes neither line.
+      const later = new Date(Date.parse(run.startedAt) + 1_000).toISOString();
+      const second = { ...run, id: 'second', startedAt: later, runDir: staleDir };
+      assert.equal(liveRecipeFlowFor(second), undefined);
+      assert.match(render([run, second]), /▶ run · \[█{4}░{16}\] 4\/15 · smoke › submit-order/u);
+      // An unrelated live call is the highlighted line and gets no run's progress.
+      const call = { ...run, id: 'call', command: 'call', stage: 'app.status', runDir: undefined };
+      assert.doesNotMatch(render([call, run]), /\d+\/15|step \d/u);
+      // A call nested in the run shows that run's position.
+      assert.match(render([run, { ...call, parentId: run.id }]), /▶ call · \[█{4}░{16}\] 4\/15/u);
       // A record written before progress existed: same operation without the new fields.
       const legacy = {
         ...view,
