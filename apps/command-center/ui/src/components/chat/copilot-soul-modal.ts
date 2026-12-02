@@ -30,6 +30,7 @@ export class CopilotSoulModal extends LitElement {
   @state() private notice = '';
   @state() private restartHint = false;
   @state() private loaded?: CopilotSoulGetResult;
+  private previousFocus: HTMLElement | null = null;
 
   private readonly soulQuery = new ResourceQueryController<CopilotSoulGetResult>(this, (state) => {
     const data = state.data;
@@ -52,29 +53,87 @@ export class CopilotSoulModal extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener('keydown', this.onWindowKeydown);
+    this.restoreFocus();
   }
 
   protected override willUpdate(changed: PropertyValues): void {
     super.willUpdate(changed);
     if (changed.has('open')) {
+      const wasOpen = Boolean(changed.get('open'));
       if (this.open) {
+        if (!wasOpen) {
+          this.previousFocus =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }
         this.dirty = false;
         this.error = '';
         this.notice = '';
         this.restartHint = false;
         if (this.loaded) this.draft = this.loaded.content;
+      } else if (wasOpen) {
+        this.restoreFocus();
       }
       this.soulQuery.setQuery(copilotSoulQuery(this.open));
     }
   }
 
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    if (changed.has('open') && this.open) {
+      this.focusInitialElement();
+    }
+  }
+
+  private focusableElements(): HTMLElement[] {
+    const dialog = this.querySelector<HTMLElement>('.csm-dialog');
+    if (!dialog) return [];
+    return [
+      ...dialog.querySelectorAll<HTMLElement>(
+        'textarea:not(:disabled), button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ),
+    ];
+  }
+
+  private focusInitialElement(): void {
+    const editor = this.querySelector<HTMLTextAreaElement>('.csm-editor:not(:disabled)');
+    const closeBtn = this.querySelector<HTMLButtonElement>('[data-testid="copilot-soul-close"]');
+    (editor ?? closeBtn ?? this.focusableElements()[0])?.focus();
+  }
+
+  private restoreFocus(): void {
+    const target = this.previousFocus;
+    this.previousFocus = null;
+    if (target?.isConnected) target.focus();
+  }
+
   private readonly onWindowKeydown = (event: KeyboardEvent) => {
-    if (!this.open || event.key !== 'Escape') return;
-    event.stopPropagation();
-    this.close();
+    if (!this.open) return;
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      this.close();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const focusable = this.focusableElements();
+      if (focusable.length === 0) return;
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const inside = Boolean(active && this.querySelector('.csm-dialog')?.contains(active));
+      if (event.shiftKey) {
+        if (!inside || active === first) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!inside || active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
   };
 
   private close(): void {
+    this.restoreFocus();
     this.dispatchEvent(new CustomEvent('close', { bubbles: true, composed: true }));
   }
 

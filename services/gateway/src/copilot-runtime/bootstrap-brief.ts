@@ -47,6 +47,7 @@ export interface CopilotMonitoringPaths {
 export interface CopilotBootstrapInput {
   generatedAt: string;
   gatewayPort?: string | number;
+  gatewayUrl?: string;
   soul?: string;
   runtime: {
     runner: string;
@@ -91,7 +92,7 @@ function formatProjectsIndex(projects: readonly CopilotProjectIndexEntry[]): str
 }
 
 export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string {
-  const localGatewayUrl = copilotLocalGatewayUrl(input.gatewayPort);
+  const localGatewayUrl = input.gatewayUrl ?? copilotLocalGatewayUrl(input.gatewayPort);
   const checkoutPath = input.checkout.path?.trim();
   const copilotSkillPath = checkoutPath
     ? path.join(checkoutPath, '.agents/skills/fs-copilot/SKILL.md')
@@ -184,8 +185,12 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
           usage: 'Inspect recipe executions and captured evidence metadata for a run.',
         },
         slotDiffs: {
-          command: `farmslot rpc git.branchDiff '{"slotId":"<slot>"}'`,
-          usage: 'Inspect branch diff summary for a slot worktree.',
+          commands: [
+            `farmslot rpc git.status '{"slotId":"<slot>"}'`,
+            `farmslot rpc git.branchDiff '{"slotId":"<slot>","base":"refs/remotes/origin/main"}'`,
+          ],
+          usage:
+            'Inspect local slot status and branch diff strictly read-only without running `git fetch`. Always pass a full `refs/...` base (e.g. `refs/remotes/origin/main`) to `git.branchDiff` so active worker checkouts are never mutated.',
         },
         nativeSessions: {
           command: "farmslot rpc native.session.list '{}'",
@@ -403,7 +408,6 @@ export async function buildLiveCopilotBootstrapBrief(input: {
       ...(repoIdentity ? { repoIdentity } : {}),
     });
   }
-  const gatewayPort = process.env.GATEWAY_PORT || '7777';
   const monitoringPaths: CopilotMonitoringPaths = {
     home: farmPaths.home,
     logsDir: farmPaths.state.logs,
@@ -416,7 +420,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
   };
   return buildCopilotBootstrapBrief({
     generatedAt: new Date().toISOString(),
-    gatewayPort,
+    gatewayUrl: copilotLocalGatewayUrl(),
     soul: soul.content,
     runtime: input.runtime,
     checkout: input.checkout,

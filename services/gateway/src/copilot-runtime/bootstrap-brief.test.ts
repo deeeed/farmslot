@@ -93,7 +93,8 @@ test('slim CLI-first bootstrap brief includes soul, CLI directory, cards, and ex
   assert.match(brief, /farmslot rpc prRules\.list '\{\}'/);
   assert.match(brief, /farmslot rpc pr\.list '\{\}'/);
   assert.match(brief, /farmslot rpc run\.recipeRunsForRun/);
-  assert.match(brief, /farmslot rpc git\.branchDiff/);
+  assert.match(brief, /farmslot rpc git\.status/);
+  assert.match(brief, /farmslot rpc git\.branchDiff.*refs\/remotes\/origin\/main/);
   assert.match(brief, /farmslot rpc native\.session\.list '\{\}'/);
   assert.match(brief, /farmslot rpc gateway\.doctor '\{\}'/);
   assert.match(brief, /farmslot rpc node\.health\.all '\{\}'/);

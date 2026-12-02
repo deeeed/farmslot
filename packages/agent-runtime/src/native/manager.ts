@@ -757,6 +757,7 @@ export class NativeSessionManager {
     workerLaunch?: NativeWorkerLaunch,
     requester?: NativeSessionRequester,
     trustedExecutable?: string,
+    sessionEnvironmentOverrides?: Readonly<Record<string, string>>,
   ): Promise<NativeSessionInfo> {
     if (
       typeof params.sessionId !== 'string' ||
@@ -775,6 +776,7 @@ export class NativeSessionManager {
         undefined,
         requester,
         trustedExecutable,
+        sessionEnvironmentOverrides,
       ),
     );
   }
@@ -808,6 +810,7 @@ export class NativeSessionManager {
     relocation?: NativeWorkerResumeParams['relocation'],
     requester?: NativeSessionRequester,
     trustedExecutable?: string,
+    sessionEnvironmentOverrides?: Readonly<Record<string, string>>,
   ): Promise<NativeSessionInfo> {
     assertResumeCurrent?.();
     if (workerLaunch && params.approvalMode !== undefined)
@@ -912,7 +915,11 @@ export class NativeSessionManager {
     }
     if (!transport.adapter.capabilities.modes.includes(mode))
       throw new Error('Native runner does not support this interaction mode');
-    const baseEnvironment = workerLaunch ? nativeWorkerEnvironment(workerLaunch) : process.env;
+    const baseEnvironment = workerLaunch
+      ? nativeWorkerEnvironment(workerLaunch)
+      : sessionEnvironmentOverrides
+        ? { ...process.env, ...sessionEnvironmentOverrides }
+        : process.env;
     const environment = profile
       ? nativeProfileEnvironment(profile, baseEnvironment)
       : baseEnvironment;

@@ -43,6 +43,7 @@ import {
 import { buildLiveCopilotBootstrapBrief } from './bootstrap-brief.js';
 import {
   COPILOT_TMUX_SESSION,
+  copilotCliEnvironment,
   type CopilotProviderProbe,
   type CopilotTmuxAdapter,
   envCopilotAutostartEnabled,
@@ -140,6 +141,16 @@ export class CopilotRuntimeController {
   private legacyOwned = false;
   private legacyCandidates: string[] = [];
   private stopSequence = 0;
+  private bootstrapQueue: Promise<void> = Promise.resolve();
+
+  private enqueueBootstrapWrite<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.bootstrapQueue.then(task, task);
+    this.bootstrapQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
 
   constructor(options: CopilotRuntimeControllerOptions = {}) {
     this.store = options.store ?? new CopilotRuntimeStore();
@@ -584,12 +595,14 @@ export class CopilotRuntimeController {
     this.watchNative(owner);
     await this.persist();
     this.emitRuntime();
-    const brief = await this.buildBootstrap({
-      runtime: { runner, model, safetyTier, nativeSession: session.nativeSession },
-      checkout: session.checkout,
-      store: this.store,
+    await this.enqueueBootstrapWrite(async () => {
+      const brief = await this.buildBootstrap({
+        runtime: { runner, model, safetyTier, nativeSession: session.nativeSession },
+        checkout: session.checkout,
+        store: this.store,
+      });
+      await this.store.writeBootstrap(brief);
     });
-    await this.store.writeBootstrap(brief);
     const originator = currentSessionOriginator();
     const requester: NativeSessionRequester | undefined =
       originator.kind === 'principal'
@@ -617,6 +630,7 @@ export class CopilotRuntimeController {
         },
         requester,
         trustedExecutable,
+        copilotCliEnvironment(),
       ));
     if (
       info.workerManaged ||
@@ -749,30 +763,39 @@ export class CopilotRuntimeController {
   ): Promise<CopilotSoulSetResult> {
     await this.initialize();
     authorize();
-    const result = await writeCopilotSoul(this.store, params);
-    const session = this.persisted?.session;
-    const checkout = session?.checkout ?? (await this.inspectCheckout(this.checkout));
-    const resolved = session
-      ? { runner: session.runner, model: session.model }
-      : resolveCopilotRunner();
-    const brief = await this.buildBootstrap({
-      runtime: {
-        runner: resolved.runner,
-        model: resolved.model,
-        safetyTier: session?.safetyTier ?? initialSafetyTier(),
-        ...(session?.nativeSession ? { nativeSession: session.nativeSession } : {}),
-      },
-      checkout,
-      store: this.store,
+    return this.enqueueBootstrapWrite(async () => {
+      const result = await writeCopilotSoul(this.store, params);
+      resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
+      await this.audit('soul-update', {
+        reset: Boolean(params.reset),
+        isCustom: result.isCustom,
+        bytes: Buffer.byteLength(result.content, 'utf8'),
+      });
+      try {
+        const session = this.persisted?.session;
+        const checkout = session?.checkout ?? (await this.inspectCheckout(this.checkout));
+        const resolved = session
+          ? { runner: session.runner, model: session.model }
+          : resolveCopilotRunner();
+        const brief = await this.buildBootstrap({
+          runtime: {
+            runner: resolved.runner,
+            model: resolved.model,
+            safetyTier: session?.safetyTier ?? initialSafetyTier(),
+            ...(session?.nativeSession ? { nativeSession: session.nativeSession } : {}),
+          },
+          checkout,
+          store: this.store,
+        });
+        await this.store.writeBootstrap(brief);
+      } catch (error) {
+        console.warn(
+          '[copilot] SOUL.md saved, but failed to refresh bootstrap.md:',
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+      return result;
     });
-    await this.store.writeBootstrap(brief);
-    resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
-    await this.audit('soul-update', {
-      reset: Boolean(params.reset),
-      isCustom: result.isCustom,
-      bytes: Buffer.byteLength(result.content, 'utf8'),
-    });
-    return result;
   }
   private backgroundFailed(error: unknown): void {
     // Stop the failed observer. The next status read persists/reports this failure and

@@ -53,7 +53,7 @@ export function currentRuntimeBuild(): string {
 }
 
 const RUNTIME_ENV_FINGERPRINT_KEY =
-  /^(?:CODEX_.*|OPENAI_.*|ANTHROPIC_.*|LITELLM_.*|GEMINI_.*|GOOGLE_.*|CLAUDE_.*|PI_.*|FARMSLOT_HOME|FARMSLOT_URL|SECURITYSESSIONID|LaunchInstanceID|__CF_USER_TEXT_ENCODING|XPC_SERVICE_NAME)$/;
+  /^(?:CODEX_.*|OPENAI_.*|ANTHROPIC_.*|LITELLM_.*|GEMINI_.*|GOOGLE_.*|CLAUDE_.*|PI_.*|FARMSLOT_HOME|SECURITYSESSIONID|LaunchInstanceID|__CF_USER_TEXT_ENCODING|XPC_SERVICE_NAME)$/;
 
 /**
  * SHA-256 digest of provider and macOS GUI-session environment variables inherited by the

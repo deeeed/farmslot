@@ -14,6 +14,7 @@ import {
   profileCredential,
   profileForUrl,
   profilesPath,
+  resolveEnvGatewayUrl,
   resolveGatewayTarget,
   saveProfiles,
 } from './gateway-profiles.js';
@@ -414,4 +415,17 @@ test('resolveGatewayTarget honors FARMSLOT_URL ahead of GW_URL, reuses matching 
     () => resolveGatewayTarget({}, { FARMSLOT_URL: 'wss://unknown.example:7777' }, profiles),
     /No stored gateway profile matches FARMSLOT_URL/,
   );
+  // Shared env precedence helper matches resolveGatewayTarget and login.
+  assert.deepEqual(
+    resolveEnvGatewayUrl({
+      FARMSLOT_URL: 'ws://localhost:7777',
+      GW_URL: 'wss://remote.example:7777',
+    }),
+    { name: 'FARMSLOT_URL', url: 'ws://localhost:7777' },
+  );
+  assert.deepEqual(resolveEnvGatewayUrl({ GW_URL: 'wss://remote.example:7777' }), {
+    name: 'GW_URL',
+    url: 'wss://remote.example:7777',
+  });
+  assert.equal(resolveEnvGatewayUrl({}), undefined);
 });

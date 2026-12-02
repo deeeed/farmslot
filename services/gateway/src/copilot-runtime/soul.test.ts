@@ -119,3 +119,59 @@ test('controller getSoul and setSoul persist SOUL.md and refresh bootstrap.md', 
   assert.doesNotMatch(refreshedBootstrap, /Lead with slot health\./);
   assert.match(refreshedBootstrap, /# Farmslot Co-Pilot Soul/);
 });
+
+test('controller setSoul serializes overlapping saves and preserves committed SOUL.md when bootstrap refresh fails', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-soul-race-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const store = new CopilotRuntimeStore(home);
+  let releaseFirst!: () => void;
+  let callCount = 0;
+  const { controller, native } = testController({
+    home,
+    checkout: '/operator/farmslot',
+    buildBootstrap: async ({ runtime, checkout }) => {
+      callCount += 1;
+      if (callCount === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      if (callCount === 3) {
+        throw new Error('simulated bootstrap render error');
+      }
+      return buildCopilotBootstrapBrief({
+        generatedAt: '2026-12-02T00:00:00.000Z',
+        soul: (await readCopilotSoul(store)).content,
+        runtime,
+        checkout,
+        savedMemory: '',
+      });
+    },
+  });
+
+  // Start overlapping saves: second save must wait for first and win in both SOUL.md and bootstrap.md.
+  const first = controller.setSoul({ content: '# First Soul\n- Older version.\n' });
+  const second = controller.setSoul({ content: '# Second Soul\n- Latest version.\n' });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  releaseFirst();
+  await Promise.all([first, second]);
+
+  const soulAfterRace = await readCopilotSoul(store);
+  assert.match(soulAfterRace.content, /Latest version\./);
+  const bootstrapAfterRace = await readFile(store.bootstrapPath, 'utf8');
+  assert.match(bootstrapAfterRace, /Latest version\./);
+  assert.doesNotMatch(bootstrapAfterRace, /Older version\./);
+
+  // If bootstrap refresh throws after SOUL.md is durably written, setSoul still succeeds.
+  const third = await controller.setSoul({
+    content: '# Third Soul\n- Durable even on brief error.\n',
+  });
+  assert.equal(third.isCustom, true);
+  assert.match((await readCopilotSoul(store)).content, /Durable even on brief error\./);
+
+  // Co-Pilot start injects scoped FARMSLOT_HOME and FARMSLOT_URL into native ensure only.
+  await controller.start();
+  assert.equal(native.requests.length, 1);
+  assert.ok(native.requests[0]?.environment?.FARMSLOT_HOME);
+  assert.match(native.requests[0]?.environment?.FARMSLOT_URL ?? '', /^ws:\/\//);
+});

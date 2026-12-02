@@ -11,7 +11,9 @@ import {
   type CopilotUnavailablePolicy,
   type SafetyTier,
 } from '@farmslot/protocol';
+import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import { getGatewayListenSnapshot, isLoopbackGatewayHost } from '../core/listen-address.js';
 import { farmslotRoot } from '../projects/repo-root.js';
 import {
   DEFAULT_COPILOT_RUNNER,
@@ -201,11 +203,38 @@ export function resolveOperatorCheckout(): string {
   return path.resolve(process.env.FARMSLOT_OPERATOR_CHECKOUT?.trim() || farmslotRoot());
 }
 
-export function copilotLocalGatewayUrl(
-  port: string | number | undefined = process.env.GATEWAY_PORT,
-): string {
-  const resolvedPort = String(port ?? '7777').trim() || '7777';
-  return `ws://localhost:${resolvedPort}`;
+function formatCliGatewayHost(rawHost: string | undefined): string {
+  const trimmed = rawHost?.trim();
+  if (!trimmed) return 'localhost';
+  const unbracketed = trimmed.replace(/^\[|\]$/gu, '');
+  if (unbracketed === '0.0.0.0' || unbracketed === '::' || isLoopbackGatewayHost(unbracketed)) {
+    return 'localhost';
+  }
+  return unbracketed.includes(':') ? `[${unbracketed}]` : unbracketed;
+}
+
+/**
+ * Resolve the gateway WebSocket URL Co-Pilot's CLI commands should target.
+ * Prefers the gateway's actual bound listen address (host + port) when known, normalizing
+ * wildcard and loopback addresses to `localhost` while preserving specific non-loopback binds.
+ */
+export function copilotLocalGatewayUrl(port?: string | number, host?: string): string {
+  const snapshot = port === undefined && host === undefined ? getGatewayListenSnapshot() : null;
+  const resolvedPort =
+    String(snapshot?.port ?? port ?? process.env.GATEWAY_PORT ?? '7777').trim() || '7777';
+  const resolvedHost = formatCliGatewayHost(snapshot?.host ?? host ?? process.env.GATEWAY_HOST);
+  return `ws://${resolvedHost}:${resolvedPort}`;
+}
+
+/** Non-secret CLI routing environment scoped strictly to Co-Pilot native launches. */
+export function copilotCliEnvironment(
+  home = currentFarmPaths('gateway').home,
+  gatewayUrl = copilotLocalGatewayUrl(),
+): Record<string, string> {
+  return {
+    FARMSLOT_HOME: home,
+    FARMSLOT_URL: gatewayUrl,
+  };
 }
 
 export function resolveCopilotRunner(input?: {

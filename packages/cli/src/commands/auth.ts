@@ -26,6 +26,7 @@ import {
   loadProfiles,
   loadProfilesOrExit,
   profileForUrl,
+  resolveEnvGatewayUrl,
   saveProfiles,
   storedProfileCredential,
 } from '../gateway-profiles.js';
@@ -86,12 +87,12 @@ export function resolveLoginProfileName(
   }
   const explicit = profileArg ?? globals.gateway;
   if (explicit) return explicit;
-  const envGatewayUrl = env.GW_URL?.trim();
-  if (envGatewayUrl && profiles) {
-    const matched = profileForUrl(envGatewayUrl, profiles, { exactOnly: true });
+  const envUrl = resolveEnvGatewayUrl(env);
+  if (envUrl && profiles) {
+    const matched = profileForUrl(envUrl.url, profiles, { exactOnly: true });
     if (!matched) {
       throw new Error(
-        `No stored gateway profile matches GW_URL (${envGatewayUrl}). Add one with \`farmslot gateway add <name> <ws-url>\`, or pass a profile name explicitly.`,
+        `No stored gateway profile matches ${envUrl.name} (${envUrl.url}). Add one with \`farmslot gateway add <name> <ws-url>\`, or pass a profile name explicitly.`,
       );
     }
     return matched.name;

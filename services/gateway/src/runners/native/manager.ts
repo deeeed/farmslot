@@ -46,9 +46,10 @@ class GatewayNativeSessions extends NativeSessionClient {
     params: NativeSessionEnsureParams,
     requester?: NativeSessionRequester,
     executable?: string,
+    environment?: Readonly<Record<string, string>>,
   ) {
     validateNativeRunner(params.runner, params.model, params.effort);
-    return super.ensure(owner, params, requester, executable);
+    return super.ensure(owner, params, requester, executable, environment);
   }
   override create(
     owner: string,

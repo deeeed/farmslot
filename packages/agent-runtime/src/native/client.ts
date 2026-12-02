@@ -826,6 +826,7 @@ export class NativeSessionClient {
     params: NativeSessionEnsureParams,
     requester?: NativeSessionRequester,
     executable?: string,
+    environment?: Readonly<Record<string, string>>,
   ) {
     if (params.executionNodeId !== undefined && params.executionNodeId !== this.executionNodeId)
       throw new Error('Native session targets another execution node');
@@ -835,6 +836,9 @@ export class NativeSessionClient {
       params,
       requester,
       ...(executable ? { executable } : {}),
+      ...(environment && Object.keys(environment).length > 0
+        ? { environment: { ...environment } }
+        : {}),
     });
   }
   ensureWorker(owner: string, params: NativeSessionEnsureParams, launch: NativeWorkerLaunch) {
