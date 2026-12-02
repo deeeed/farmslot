@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 
 import type { Metafile, Plugin, PluginBuild } from 'esbuild';
 
-import type { ActionExecutionContext } from '@farmslot/recipe-runner';
+import { type ActionExecutionContext, RecipeExecutionError } from '@farmslot/recipe-runner';
 import { runOwnedRecipeProcess } from '@farmslot/recipe-runner/adapters/core';
 
 import { DiscoveryError } from '../discovery-error.js';
@@ -678,6 +678,13 @@ export async function runLiveAdapterScript({
       if (Array.isArray(failureOutput?.artifacts)) {
         for (const artifact of failureOutput.artifacts) context.registerArtifact(artifact);
       }
+      const coded = liveAdapterCodedFailure(failureOutput);
+      if (coded) {
+        throw new RecipeExecutionError('unknown', coded.message, {
+          code: coded.code,
+          details: { source: LIVE_ADAPTER_FAILURE_SOURCE, userAction: coded.userAction },
+        });
+      }
       throw new Error(
         `Live adapter ${script} exited ${result.exitCode}: ${result.stderr || result.stdout}`,
       );
@@ -694,6 +701,29 @@ export async function runLiveAdapterScript({
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+}
+
+export const LIVE_ADAPTER_FAILURE_SOURCE = 'live-adapter';
+
+export interface LiveAdapterCodedFailure {
+  code: string;
+  message: string;
+  userAction: string;
+}
+
+/**
+ * The failure a live adapter declared in its output before a non-zero exit:
+ * `{ "error": { "code", "message", "userAction" } }`, with an upper-case code
+ * and non-empty strings. Any other shape is not a coded failure.
+ */
+export function liveAdapterCodedFailure(output: unknown): LiveAdapterCodedFailure | null {
+  const error = isRecord(output) ? output.error : undefined;
+  if (!isRecord(error)) return null;
+  const { code, message, userAction } = error;
+  if (typeof code !== 'string' || !/^[A-Z][A-Z0-9_]+$/u.test(code)) return null;
+  if (typeof message !== 'string' || message.trim() === '') return null;
+  if (typeof userAction !== 'string' || userAction.trim() === '') return null;
+  return { code, message, userAction };
 }
 
 export function liveAdapterProcessTimeoutMs(node: Record<string, unknown>): number {

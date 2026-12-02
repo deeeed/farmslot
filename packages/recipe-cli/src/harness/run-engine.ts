@@ -63,6 +63,7 @@ import {
   recipeEnvName,
   withRecipeCleanup,
 } from './host.js';
+import { LIVE_ADAPTER_FAILURE_SOURCE, liveAdapterCodedFailure } from './live-adapter-contract.js';
 import { type CliOptions, isRecord, optionString, shellQuoteArg } from './parse-args.js';
 import { harnessExecutable, recipeOutputRoots, recipeRuntimePath } from './paths.js';
 import {
@@ -952,9 +953,36 @@ export function runHealViolation(
 ): HealBoundViolation | null {
   if (result.status === 'pass' || result.status === 'unknown') return null;
   const interruption = loneCaptureInterruption(result);
-  return interruption
-    ? captureInterruptedViolation(interruption)
-    : checkHealBounds(target, readRunFailureText(result), state);
+  if (interruption) return captureInterruptedViolation(interruption);
+  return (
+    codedLiveAdapterViolation(result) ?? checkHealBounds(target, readRunFailureText(result), state)
+  );
+}
+
+// A failed step whose live adapter declared its failure: its code and next
+// step are the run's, with no classification of the failure text.
+export function codedLiveAdapterViolation(
+  result: Pick<RecipeRunResult, 'tracePath'>,
+): HealBoundViolation | null {
+  const entries = (readRunTraceEntries(result.tracePath) ?? []) as Array<Record<string, unknown>>;
+  for (const entry of entries) {
+    if (!entry || entry.ok !== false || !isRecord(entry.error_details)) continue;
+    const { source, userAction } = entry.error_details;
+    if (source !== LIVE_ADAPTER_FAILURE_SOURCE) continue;
+    const coded = liveAdapterCodedFailure({
+      error: { code: entry.error_code, message: entry.error, userAction },
+    });
+    if (coded) {
+      return {
+        code: coded.code,
+        exitCode: EXIT.runtime,
+        message: coded.message,
+        userAction: coded.userAction,
+        originalError: coded.message,
+      };
+    }
+  }
+  return null;
 }
 
 /** Evidence an action produced through a fallback provider (artifact `metadata.fallbackFrom`). */

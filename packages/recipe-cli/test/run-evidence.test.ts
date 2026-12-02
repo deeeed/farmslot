@@ -26,6 +26,7 @@ import {
   currentSourceWitness,
   PreparedSourceWitness,
   type RecipeArtifactFinalization,
+  RecipeExecutionError,
   type RecipeRunResult,
   type SummaryDocument,
   withPreparedSourceWitness,
@@ -66,6 +67,7 @@ import {
   writeRunReport,
   writeViolationReport,
 } from '../src/harness/index.js';
+import { codedLiveAdapterViolation } from '../src/harness/run-engine.js';
 
 const DEFAULT_HOST = harnessHost();
 const SHOP_HOST = {
@@ -1935,6 +1937,76 @@ describe('live adapter scripts', () => {
       }),
       null,
     );
+  });
+
+  test('a live adapter that declares its failure fails with that code and next step', async () => {
+    const root = tempRoot('live-adapter-coded-');
+    const libraryRoot = path.join(root, 'live');
+    const script = path.join(libraryRoot, 'web', 'team', 'fail.mjs');
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(
+      script,
+      [
+        "import { readFileSync, writeFileSync } from 'node:fs';",
+        "const error = JSON.parse(readFileSync(process.env.SHOP_RECIPE_ADAPTER_INPUT, 'utf8')).node.error;",
+        'writeFileSync(process.env.SHOP_RECIPE_ADAPTER_OUTPUT, JSON.stringify({ error }));',
+        "process.stderr.write('raw stderr detail');",
+        'process.exit(1);',
+      ].join('\n'),
+    );
+    process.env.SHOP_RECIPE_LIVE_ADAPTER_DIR = libraryRoot;
+    const run = (error: unknown) =>
+      runLiveAdapterScript({
+        platform: 'web',
+        action: 'shop.team.fail',
+        namespace: 'shop',
+        node: { error },
+        context: context(root),
+      });
+    const declared = {
+      code: 'SHOP_SERVER_DOWN',
+      message: 'The shop server is down.',
+      userAction: 'shop start',
+    };
+    await assert.rejects(run(declared), (error: unknown) => {
+      assert.ok(error instanceof RecipeExecutionError);
+      assert.equal(error.code, 'SHOP_SERVER_DOWN');
+      assert.equal(error.message, 'The shop server is down.');
+      assert.deepEqual(error.details, { source: 'live-adapter', userAction: 'shop start' });
+      return true;
+    });
+    // Any other shape fails as before, with the process output.
+    for (const malformed of [
+      { ...declared, code: 'shop_down' },
+      { ...declared, message: '' },
+      { code: 'SHOP_SERVER_DOWN', message: 'down' },
+      'SHOP_SERVER_DOWN',
+    ]) {
+      await assert.rejects(run(malformed), (error: unknown) => {
+        assert.ok(!(error instanceof RecipeExecutionError));
+        assert.match((error as Error).message, /exited 1: raw stderr detail$/u);
+        return true;
+      });
+    }
+  });
+
+  test('a run reports a declared live adapter failure by its code and next step', () => {
+    const tracePath = path.join(tempRoot('coded-trace-'), 'trace.json');
+    const entry = {
+      node: 'launch',
+      ok: false,
+      error: 'The shop server is down.',
+      error_code: 'SHOP_SERVER_DOWN',
+      error_details: { source: 'live-adapter', userAction: 'shop start' },
+    };
+    fs.writeFileSync(tracePath, JSON.stringify([entry]));
+    assert.deepEqual(codedLiveAdapterViolation({ tracePath }), {
+      code: 'SHOP_SERVER_DOWN',
+      exitCode: 1,
+      message: 'The shop server is down.',
+      userAction: 'shop start',
+      originalError: 'The shop server is down.',
+    });
   });
 
   test('bundles with the exact esbuild and es-module-lexer the package pins', async () => {
