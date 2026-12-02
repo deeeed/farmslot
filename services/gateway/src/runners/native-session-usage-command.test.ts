@@ -945,6 +945,49 @@ test('accounting subprocess resolves verified CLI snapshot modules and rejects u
     assert.match(result.stdout, /cost_usd=0\.0010000000/);
   }
 
+  // Layout 2 with a shared shell shim on PATH: FARMSLOT_HOME/code/bin/farmslot resolves first.
+  const shimFarmHome = path.join(f.root, 'farm-home-shim');
+  const shimRev = 'c'.repeat(40);
+  const shimSnap = path.join(shimFarmHome, 'code', 'cli', shimRev);
+  const shimCli = path.join(shimSnap, 'packages', 'cli', 'bin', 'farmslot.mjs');
+  const shimMod = path.join(shimSnap, 'packages', 'slot-config', 'src', 'session-usage.js');
+  const shimDirectBin = path.join(shimFarmHome, 'code', 'bin');
+  const shimPathBin = path.join(f.root, 'bin-shell-shim');
+  await mkdir(path.dirname(shimCli), { recursive: true });
+  await mkdir(path.dirname(shimMod), { recursive: true });
+  await mkdir(shimDirectBin, { recursive: true });
+  await mkdir(shimPathBin, { recursive: true });
+  await writeFile(shimCli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(path.join(shimSnap, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: shimRev }));
+  await writeFile(
+    path.join(shimSnap, 'packages', 'cli', 'PREBUILT.json'),
+    JSON.stringify({ revision: shimRev, files: 1 }),
+  );
+  await writeFile(shimMod, stubSource);
+  await symlink(shimCli, path.join(shimDirectBin, 'farmslot'));
+  await writeFile(
+    path.join(shimPathBin, 'farmslot'),
+    '#!/bin/sh\nexec "${FARMSLOT_HOME}/code/bin/farmslot" "$@"\n',
+    { mode: 0o755 },
+  );
+  const shimResult = await execute(
+    process.execPath,
+    forcedSessionUsageArgv('slot-shim', 'pi', transcript, undefined).slice(1),
+    {
+      cwd: f.cwd,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        HOME: f.root,
+        FARMSLOT_HOME: shimFarmHome,
+        PATH: shimPathBin,
+        FORCE_COLOR: '0',
+      },
+    },
+  );
+  assert.match(shimResult.stdout, /total_tokens=15/);
+  assert.match(shimResult.stdout, /cost_usd=0\.0010000000/);
+
   const assertRejected = async (
     cwd: string,
     pathEnv: string,
@@ -986,7 +1029,8 @@ test('accounting subprocess resolves verified CLI snapshot modules and rejects u
 
   // (b) Relative PATH entry (e.g. ./bin) must be ignored even with valid snapshot markers.
   const relWork = path.join(f.root, 'rel-path-work');
-  const relSnap = path.join(relWork, 'cli-root', rev);
+  const relFarmHome = path.join(relWork, 'farm-home');
+  const relSnap = path.join(relFarmHome, 'code', 'cli', rev);
   const relCli = path.join(relSnap, 'packages', 'cli', 'bin', 'farmslot.mjs');
   const relBin = path.join(relWork, 'bin');
   const relMod = path.join(relSnap, 'packages', 'slot-config', 'src', 'session-usage.js');
@@ -1001,7 +1045,7 @@ test('accounting subprocess resolves verified CLI snapshot modules and rejects u
   );
   await writeFile(relMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
   await symlink(relCli, path.join(relBin, 'farmslot'));
-  await assertRejected(relWork, './bin', { FARMSLOT_CLI_ROOT: path.join(relWork, 'cli-root') });
+  await assertRejected(relWork, './bin', { FARMSLOT_HOME: relFarmHome });
 
   // (c) Forged checkout outside any configured CLI root must be rejected even with matching markers.
   const forgedRoot = path.join(f.root, 'arbitrary-checkout', rev);
@@ -1022,8 +1066,8 @@ test('accounting subprocess resolves verified CLI snapshot modules and rejects u
   await assertRejected(f.cwd, forgedBin);
 
   // (d) Mismatched DEPLOYED-REVISION.json / PREBUILT.json markers inside a trusted CLI root must be rejected.
-  const badMarkerCliRoot = path.join(f.root, 'bad-marker-cli-root');
-  const badMarkerRoot = path.join(badMarkerCliRoot, rev);
+  const badMarkerHome = path.join(f.root, 'bad-marker-home');
+  const badMarkerRoot = path.join(badMarkerHome, 'code', 'cli', rev);
   const badMarkerCli = path.join(badMarkerRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
   const badMarkerBin = path.join(f.root, 'bin-bad-marker');
   const badMarkerMod = path.join(
@@ -1044,11 +1088,11 @@ test('accounting subprocess resolves verified CLI snapshot modules and rejects u
   );
   await writeFile(badMarkerMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
   await symlink(badMarkerCli, path.join(badMarkerBin, 'farmslot'));
-  await assertRejected(f.cwd, badMarkerBin, { FARMSLOT_CLI_ROOT: badMarkerCliRoot });
+  await assertRejected(f.cwd, badMarkerBin, { FARMSLOT_HOME: badMarkerHome });
 
   // (e) Candidate symlink escaping snapshotRoot inside a trusted CLI root must be rejected.
-  const escapeCliRoot = path.join(f.root, 'escape-cli-root');
-  const escapeRoot = path.join(escapeCliRoot, rev);
+  const escapeHome = path.join(f.root, 'escape-home');
+  const escapeRoot = path.join(escapeHome, 'code', 'cli', rev);
   const escapeCli = path.join(escapeRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
   const escapeBin = path.join(f.root, 'bin-escape');
   const outsideMod = path.join(f.root, 'outside-session-usage.js');
@@ -1065,17 +1109,18 @@ test('accounting subprocess resolves verified CLI snapshot modules and rejects u
   await writeFile(outsideMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
   await symlink(outsideMod, escapeMod);
   await symlink(escapeCli, path.join(escapeBin, 'farmslot'));
-  await assertRejected(f.cwd, escapeBin, { FARMSLOT_CLI_ROOT: escapeCliRoot });
+  await assertRejected(f.cwd, escapeBin, { FARMSLOT_HOME: escapeHome });
 
   const localModule = resolveLocalSessionUsageModulePath();
   assert.ok(localModule && /session-usage\.(js|ts)$/.test(localModule), String(localModule));
 });
 
-test('native Pi request endpoint binding prevents cross-endpoint mispricing and preserves verified quotes', async (t) => {
+test('native Pi accounting with empty liteLlmPrices keeps verified quotes and leaves legacy SDK totals unpriced', async (t) => {
   const f = await fixture(t);
-  const quotedPath = path.join(f.root, 'native-quoted-a.jsonl');
-  const unquotedPath = path.join(f.root, 'native-unquoted-a.jsonl');
-  const makeTranscript = (cost: Record<string, unknown> | null, total: number) =>
+  const quotedPath = path.join(f.root, 'native-quoted.jsonl');
+  const legacyPath = path.join(f.root, 'native-legacy.jsonl');
+  await writeFile(
+    quotedPath,
     [
       { type: 'session', id: 'conversation-pi', cwd: f.cwd },
       { type: 'message', id: 'u1', parentId: null, message: { role: 'user' } },
@@ -1086,9 +1131,8 @@ test('native Pi request endpoint binding prevents cross-endpoint mispricing and 
         parentId: 'u1',
         data: {
           provider: 'litellm',
-          model: 'shared-model',
-          cost,
-          endpoint: 'sha256:endpoint-a',
+          model: 'deepseek-v4p1-flash',
+          cost: { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: 0 },
         },
       },
       {
@@ -1098,43 +1142,72 @@ test('native Pi request endpoint binding prevents cross-endpoint mispricing and 
         message: {
           role: 'assistant',
           provider: 'litellm',
-          model: 'shared-model',
+          model: 'deepseek-v4p1-flash',
           stopReason: 'stop',
-          usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total } },
+          usage: {
+            input: 1000,
+            output: 100,
+            cacheRead: 0,
+            cacheWrite: 0,
+            cost: { total: 0.000286, totalFromProvider: false },
+          },
         },
       },
     ]
       .map((row) => JSON.stringify(row))
-      .join('\n') + '\n';
-  await writeFile(
-    quotedPath,
-    makeTranscript({ input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, 0.0012),
+      .join('\n') + '\n',
   );
-  await writeFile(unquotedPath, makeTranscript(null, 0));
+  await writeFile(
+    legacyPath,
+    [
+      { type: 'session', id: 'conversation-pi', cwd: f.cwd },
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        data: { provider: 'litellm', model: 'deepseek-v4p1-flash' },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          stopReason: 'stop',
+          usage: {
+            input: 1000,
+            output: 100,
+            cacheRead: 0,
+            cacheWrite: 0,
+            cost: { total: 0.0176, totalFromProvider: false },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
 
-  const endpointBRates: NativeSessionUsageRequest['liteLlmPrices'] = [
-    ['shared-model', { input: 10, output: 20, cacheRead: null, cacheWrite: null }],
-  ];
-  const [quotedRow, unquotedRow] = await f.run([
+  const [quotedRow, legacyRow] = await f.run([
     {
       ...f.request('pi'),
       key: 'quoted',
       nativeSession: undefined,
       sessionPath: quotedPath,
-      liteLlmPrices: endpointBRates,
-      liteLlmEndpointId: 'sha256:endpoint-b',
+      liteLlmPrices: [],
     },
     {
       ...f.request('pi'),
-      key: 'unquoted',
+      key: 'legacy',
       nativeSession: undefined,
-      sessionPath: unquotedPath,
-      liteLlmPrices: endpointBRates,
-      liteLlmEndpointId: 'sha256:endpoint-b',
+      sessionPath: legacyPath,
+      liteLlmPrices: [],
     },
   ]);
   assert.ok('output' in quotedRow && typeof quotedRow.output === 'string');
-  assert.match(quotedRow.output, /cost_usd=0\.0012000000/);
-  assert.ok('output' in unquotedRow && typeof unquotedRow.output === 'string');
-  assert.doesNotMatch(unquotedRow.output, /cost_usd=/);
+  assert.match(quotedRow.output, /cost_usd=0\.0002860000/);
+  assert.ok('output' in legacyRow && typeof legacyRow.output === 'string');
+  assert.doesNotMatch(legacyRow.output, /cost_usd=/);
 });

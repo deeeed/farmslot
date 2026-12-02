@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import os from 'node:os';
@@ -10,7 +11,6 @@ import {
   loadLiteLlmRoutePrices,
   parseLiteLlmPrices,
   readPiAssistantUsage,
-  resolveLiteLlmBaseUrl,
   runSessionUsage,
 } from './session-usage.js';
 
@@ -384,187 +384,14 @@ test('deepseek-v4p1-flash prices cleanly when cache_creation_input_token_cost is
   assert.doesNotMatch(unpriced, /cost_usd=/);
 });
 
-test('loadLiteLlmPrices falls back to Pi models.json baseUrl while honoring explicit disables', async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-pi-models-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const piDir = path.join(root, '.pi', 'agent');
-  const cacheDir = path.join(root, 'cache');
-  await mkdir(piDir, { recursive: true });
-  await writeFile(
-    path.join(piDir, 'models.json'),
-    JSON.stringify({
-      providers: {
-        litellm: {
-          baseUrl: 'https://models-fallback.invalid/v1',
-          apiKey: '${LITELLM_CUSTOM_API_KEY}',
-        },
-      },
-    }),
-  );
-  let calls = 0;
-  const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
-    calls++;
-    assert.equal(String(url), 'https://models-fallback.invalid/v1/model/info');
-    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer resolved-from-env');
-    return Response.json(payload);
-  };
-  const env = { HOME: root, LITELLM_CUSTOM_API_KEY: 'resolved-from-env' };
-  assert.equal(await resolveLiteLlmBaseUrl(env), 'https://models-fallback.invalid/v1');
-  const route = await loadLiteLlmRoutePrices({ environment: env, cacheDir, fetchImpl });
-  assert.equal(route?.prices.get('fixture-sonnet')?.input, 2);
-  assert.equal(calls, 1);
-
-  // Disallowed env-var names ($GH_TOKEN, ${GH_TOKEN}, GH_TOKEN) must never resolve or leak secrets.
-  for (const disallowed of ['$GH_TOKEN', '${GH_TOKEN}', 'GH_TOKEN', '${OPENAI_API_KEY}']) {
-    await writeFile(
-      path.join(piDir, 'models.json'),
-      JSON.stringify({
-        providers: {
-          litellm: {
-            baseUrl: 'https://models-fallback.invalid/v1',
-            apiKey: disallowed,
-          },
-        },
-      }),
-    );
-    assert.equal(
-      (
-        await loadLiteLlmPrices({
-          environment: { HOME: root, GH_TOKEN: 'ghp_secret', OPENAI_API_KEY: 'sk-openai' },
-          cacheDir,
-          fetchImpl,
-        })
-      ).size,
-      0,
-      `disallowed env ref ${disallowed} must not resolve`,
-    );
-  }
-  assert.equal(calls, 1);
-
-  // Explicit disable via allowPiModelsFallback: false or empty LITELLM_URL suppresses fallback.
-  assert.equal(await resolveLiteLlmBaseUrl(env, { allowPiModelsFallback: false }), undefined);
-  assert.equal(
-    (
-      await loadLiteLlmPrices({
-        environment: env,
-        allowPiModelsFallback: false,
-        cacheDir,
-        fetchImpl,
-      })
-    ).size,
-    0,
-  );
-  assert.equal(
-    (
-      await loadLiteLlmPrices({
-        environment: { ...env, LITELLM_URL: '' },
-        cacheDir,
-        fetchImpl,
-      })
-    ).size,
-    0,
-  );
-  assert.equal(calls, 1);
-});
-
-test('models.json supports JSONC comments, trailing commas, and keeps credentials bound to their endpoint', async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-jsonc-bound-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const piDir = path.join(root, '.pi', 'agent');
-  const cacheDir = path.join(root, 'cache');
-  await mkdir(piDir, { recursive: true });
-  await writeFile(
-    path.join(piDir, 'models.json'),
-    [
-      '// Pi models.json with JSONC comments and trailing commas',
-      '{',
-      '  /* block comment */',
-      '  "providers": {',
-      '    "litellm": {',
-      '      "baseUrl": "https://endpoint-b.invalid/v1", // inline comment after URL',
-      '      "apiKey": "sk-endpoint-b-literal",',
-      '    },',
-      '  },',
-      '}',
-    ].join('\n'),
-  );
-  const seen: Array<{ url: string; auth: string | null }> = [];
-  const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
-    seen.push({ url: String(url), auth: new Headers(init?.headers).get('Authorization') });
-    return Response.json(payload);
-  };
-
-  // Cross-endpoint rejection 1: env URL (endpoint A) without key must NEVER use endpoint B's key from models.json.
-  assert.equal(
-    (
-      await loadLiteLlmPrices({
-        environment: { HOME: root, LITELLM_URL: 'https://endpoint-a.invalid/v1' },
-        cacheDir,
-        fetchImpl,
-      })
-    ).size,
-    0,
-  );
-  assert.equal(seen.length, 0);
-
-  // Matching canonical endpoint (with or without /v1) accepts the bound key from JSONC models.json.
-  const matched = await loadLiteLlmPrices({
-    environment: { HOME: root, LITELLM_URL: 'https://endpoint-b.invalid' },
-    cacheDir,
-    fetchImpl,
-  });
-  assert.equal(matched.get('fixture-sonnet')?.input, 2);
-  assert.deepEqual(seen, [
-    { url: 'https://endpoint-b.invalid/v1/model/info', auth: 'Bearer sk-endpoint-b-literal' },
-  ]);
-
-  // Explicit LITELLM_API_KEY opt-out prevents using models.json's key even for the matching endpoint.
-  assert.equal(
-    (
-      await loadLiteLlmPrices({
-        environment: { HOME: root, LITELLM_URL: 'https://endpoint-b.invalid', LITELLM_API_KEY: '' },
-        cacheDir,
-        fetchImpl,
-      })
-    ).size,
-    0,
-  );
-  assert.equal(seen.length, 1);
-
-  // Cross-endpoint rejection 2: models.json without apiKey must NEVER pair its baseUrl with an unrelated env LITELLM_API_KEY.
-  await writeFile(
-    path.join(piDir, 'models.json'),
-    JSON.stringify({ providers: { litellm: { baseUrl: 'https://endpoint-c.invalid/v1' } } }),
-  );
-  assert.equal(
-    (
-      await loadLiteLlmPrices({
-        environment: { HOME: root, LITELLM_API_KEY: 'sk-unrelated-env-key' },
-        cacheDir,
-        fetchImpl,
-      })
-    ).size,
-    0,
-  );
-  assert.equal(seen.length, 1);
-});
-
-test('models.json fallback prices do not overwrite or misprice turns served by another endpoint', async (t) => {
+test('explicit LiteLLM env rates do not overwrite or misprice turns recorded from another endpoint', async (t) => {
   const { liteLlmEndpointId } =
     await import('@farmslot/agent-runtime/scripts/litellm-endpoint.cjs');
   const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-endpoint-match-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const piDir = path.join(root, '.pi', 'agent');
   const cacheDir = path.join(root, 'cache');
-  await mkdir(piDir, { recursive: true });
   const endpointA = 'https://endpoint-a.invalid/v1';
   const endpointB = 'https://endpoint-b.invalid/v1';
-  await writeFile(
-    path.join(piDir, 'models.json'),
-    JSON.stringify({
-      providers: { litellm: { baseUrl: endpointB, apiKey: '$LITELLM_API_KEY' } },
-    }),
-  );
   // Endpoint B quotes 10x higher prices for the same model id.
   t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
     assert.equal(String(url), `${endpointB}/model/info`);
@@ -579,12 +406,12 @@ test('models.json fallback prices do not overwrite or misprice turns served by a
   });
 
   const env = {
-    HOME: root,
-    LITELLM_API_KEY: 'fallback-key',
+    LITELLM_URL: endpointB,
+    LITELLM_API_KEY: 'endpoint-b-key',
     FARMSLOT_LITELLM_PRICING_CACHE_DIR: cacheDir,
   };
 
-  // Turn served by endpoint A with a verified quote: endpoint B fallback must NOT override it.
+  // Turn served by endpoint A with a verified quote: endpoint B env must NOT override it.
   const quotedFile = path.join(root, 'quoted-a.jsonl');
   await writeFile(
     quotedFile,
@@ -630,7 +457,7 @@ test('models.json fallback prices do not overwrite or misprice turns served by a
     /cost_usd=0\.0012000000/,
   );
 
-  // Turn served by endpoint A with cost: null: endpoint B fallback must NOT misprice it.
+  // Turn served by endpoint A with cost: null: endpoint B env must NOT misprice it.
   const unquotedAFile = path.join(root, 'unquoted-a.jsonl');
   await writeFile(
     unquotedAFile,
@@ -676,7 +503,7 @@ test('models.json fallback prices do not overwrite or misprice turns served by a
     /cost_usd=/,
   );
 
-  // Turn served by endpoint B (matching models.json): priced cleanly at endpoint B rates (0.012).
+  // Turn served by endpoint B (matching env): priced cleanly at endpoint B rates (0.012).
   const matchedBFile = path.join(root, 'matched-b.jsonl');
   await writeFile(
     matchedBFile,
@@ -721,107 +548,6 @@ test('models.json fallback prices do not overwrite or misprice turns served by a
     }),
     /cost_usd=0\.0120000000/,
   );
-
-  // Uniform endpoint binding: explicit env LITELLM_URL for endpoint B must also refuse to misprice
-  // an unquoted (cost: null) turn recorded from endpoint A.
-  assert.doesNotMatch(
-    await runSessionUsage({
-      repo: '',
-      slotId: 'unquoted-a-env-url',
-      action: 'total',
-      forcedPath: unquotedAFile,
-      forcedRunner: 'pi',
-      environment: {
-        LITELLM_URL: endpointB,
-        LITELLM_API_KEY: 'fallback-key',
-        FARMSLOT_LITELLM_PRICING_CACHE_DIR: cacheDir,
-      },
-    }),
-    /cost_usd=/,
-  );
-});
-
-test('malformed and unreadable models.json warn without leaking secrets and keep token accounting working', async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-bad-models-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const piDir = path.join(root, '.pi', 'agent');
-  await mkdir(piDir, { recursive: true });
-  const modelsPath = path.join(piDir, 'models.json');
-  const secret = 'sk-secret-do-not-leak-999';
-  await writeFile(modelsPath, `{ "providers": { "litellm": { "apiKey": "${secret}" `);
-  const warnings: string[] = [];
-  t.mock.method(console, 'warn', (...args: unknown[]) => {
-    warnings.push(args.map(String).join(' '));
-  });
-
-  const transcript = path.join(root, 'quoted.jsonl');
-  await writeFile(
-    transcript,
-    [
-      {
-        type: 'custom',
-        customType: 'farmslot-model-request',
-        id: 'r1',
-        data: {
-          provider: 'litellm',
-          model: 'deepseek-v4p1-flash',
-          cost: { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: 0 },
-        },
-      },
-      {
-        type: 'message',
-        id: 'a1',
-        parentId: 'r1',
-        message: {
-          role: 'assistant',
-          provider: 'litellm',
-          model: 'deepseek-v4p1-flash',
-          usage: {
-            input: 1000,
-            output: 100,
-            cacheRead: 0,
-            cacheWrite: 0,
-            cost: { total: 0.000286 },
-          },
-        },
-      },
-    ]
-      .map((row) => JSON.stringify(row))
-      .join('\n') + '\n',
-  );
-
-  const malformedOut = await runSessionUsage({
-    repo: '',
-    slotId: 'malformed-models',
-    action: 'total',
-    forcedPath: transcript,
-    forcedRunner: 'pi',
-    environment: { HOME: root },
-  });
-  assert.match(malformedOut, /total_tokens=1100/);
-  assert.match(malformedOut, /cost_usd=0\.0002860000/);
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /Ignoring malformed JSONC in Pi models\.json/);
-  assert.equal(warnings[0].includes(secret), false, 'warning must never leak file contents');
-
-  // Unreadable models.json (EACCES) also degrades gracefully without breaking accounting.
-  if (process.getuid?.() !== 0) {
-    await chmod(modelsPath, 0o000);
-    t.after(() => chmod(modelsPath, 0o600).catch(() => {}));
-    const unreadableOut = await runSessionUsage({
-      repo: '',
-      slotId: 'unreadable-models',
-      action: 'total',
-      forcedPath: transcript,
-      forcedRunner: 'pi',
-      environment: { HOME: root },
-    });
-    assert.match(unreadableOut, /total_tokens=1100/);
-    assert.match(unreadableOut, /cost_usd=0\.0002860000/);
-    assert.equal(warnings.length, 2);
-    assert.match(warnings[1], /Unreadable Pi models\.json/);
-    assert.equal(warnings[1].includes(secret), false);
-  }
 });
 
 test('loadLiteLlmRoutePrices rejects redirected /v1/model/info responses', async (t) => {
@@ -849,70 +575,15 @@ test('loadLiteLlmRoutePrices rejects redirected /v1/model/info responses', async
   assert.equal(direct?.prices.get('fixture-sonnet')?.input, 2);
 });
 
-test('ambient models.json fallback requires recorded endpoint evidence and verified quotes survive partial gateway tables', async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-historical-and-partial-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const piDir = path.join(root, '.pi', 'agent');
-  const cacheDir = path.join(root, 'cache');
-  await mkdir(piDir, { recursive: true });
-  await writeFile(
-    path.join(piDir, 'models.json'),
-    JSON.stringify({
-      providers: {
-        litellm: {
-          baseUrl: 'https://ambient-models.invalid/v1',
-          apiKey: '$LITELLM_API_KEY',
-        },
-      },
-    }),
-  );
-  t.mock.method(globalThis, 'fetch', async () =>
-    Response.json({
-      data: [
-        {
-          model_name: 'historical-model',
-          model_info: { input_cost_per_token: 0.00001, output_cost_per_token: 0.00002 },
-        },
-      ],
-    }),
-  );
-
-  // Old unquoted turn with NO farmslot-model-request endpoint must NOT be retroactively priced by ambient models.json.
-  const historicalFile = path.join(root, 'historical.jsonl');
-  await writeFile(
-    historicalFile,
-    JSON.stringify({
-      type: 'message',
-      id: 'a1',
-      timestamp: '2026-11-01T00:00:00.000Z',
-      message: {
-        role: 'assistant',
-        provider: 'litellm',
-        model: 'historical-model',
-        usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
-      },
-    }) + '\n',
-  );
-  const historicalOut = await runSessionUsage({
-    repo: '',
-    slotId: 'historical',
-    action: 'total',
-    forcedPath: historicalFile,
-    forcedRunner: 'pi',
-    environment: {
-      HOME: root,
-      LITELLM_API_KEY: 'ambient-key',
-      FARMSLOT_LITELLM_PRICING_CACHE_DIR: cacheDir,
-    },
-  });
-  assert.doesNotMatch(historicalOut, /cost_usd=/);
-
-  // Verified farmslot-model-request quote survives when a non-empty gateway table omits the model or a used category.
+test('empty or partial gateway tables preserve verified request quotes while rejecting unverified legacy SDK totals', () => {
   const requestPrices = new Map([
     [
       JSON.stringify(['litellm', 'deepseek-v4p1-flash']),
       { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: 0 },
     ],
+  ]);
+  const legacyPrices = new Map<string, 'legacy'>([
+    [JSON.stringify(['litellm', 'deepseek-v4p1-flash']), 'legacy'],
   ]);
   const turn = {
     type: 'message',
@@ -929,14 +600,119 @@ test('ambient models.json fallback requires recorded endpoint evidence and verif
       },
     },
   };
+  const emptyTable = new Map();
   const missingModelTable = new Map([
     ['other-model', { input: 1, output: 2, cacheRead: null, cacheWrite: null }],
   ]);
   const missingCacheRateTable = new Map([
     ['deepseek-v4p1-flash', { input: 0.22, output: 0.66, cacheRead: null, cacheWrite: null }],
   ]);
+  // Verified farmslot-model-request quote survives when gateway pricing is empty or partial.
+  assert.equal(readPiAssistantUsage(turn, requestPrices, emptyTable)?.costUsd, 0.000293);
   assert.equal(readPiAssistantUsage(turn, requestPrices, missingModelTable)?.costUsd, 0.000293);
   assert.equal(readPiAssistantUsage(turn, requestPrices, missingCacheRateTable)?.costUsd, 0.000293);
+  // Unverified legacy SDK totals (no recorded rates or legacy entry without rates) stay unpriced.
+  assert.equal(readPiAssistantUsage(turn, undefined, emptyTable)?.costUsd, null);
+  assert.equal(readPiAssistantUsage(turn, legacyPrices, emptyTable)?.costUsd, null);
+  // Strict route-bound mode disables verified-quote fallback when disallowed.
+  assert.equal(readPiAssistantUsage(turn, requestPrices, emptyTable, false)?.costUsd, null);
+});
+
+test('read-only or unreadable price cache directories still return live prices and preserve verified quotes', async (t) => {
+  if (process.getuid?.() === 0) return;
+  const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-cache-resilience-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const roCache = path.join(root, 'readonly-cache');
+  await mkdir(roCache, { mode: 0o500 });
+  t.after(() => chmod(roCache, 0o700).catch(() => {}));
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => {
+    warnings.push(args.map(String).join(' '));
+  });
+
+  // Read-only cache directory cannot write the cache file, but live fetched prices are still returned.
+  const baseUrl = 'https://cache-resilience.invalid/v1';
+  const apiKey = 'sk-do-not-log-cache-secret';
+  const route = await loadLiteLlmRoutePrices({
+    baseUrl,
+    apiKey,
+    cacheDir: roCache,
+    fetchImpl: async () => Response.json(payload),
+  });
+  assert.equal(route?.prices.get('fixture-sonnet')?.input, 2);
+  assert.ok(warnings.some((line) => /Failed to write LiteLLM price cache/.test(line)));
+  assert.equal(
+    warnings.some((line) => line.includes(apiKey)),
+    false,
+    'cache warnings must never leak API keys',
+  );
+
+  // Unreadable cache file + unreachable server still preserves token totals and verified quotes.
+  const unreadableDir = path.join(root, 'unreadable-cache');
+  await mkdir(unreadableDir, { recursive: true });
+  const cacheFile = path.join(
+    unreadableDir,
+    `${createHash('sha256').update(`${baseUrl}\n${apiKey}`).digest('hex')}-direct.json`,
+  );
+  await writeFile(cacheFile, '{}', { mode: 0o000 });
+  t.after(() => chmod(cacheFile, 0o600).catch(() => {}));
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('ECONNREFUSED');
+  });
+  const transcript = path.join(root, 'quoted.jsonl');
+  await writeFile(
+    transcript,
+    [
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        data: {
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          cost: { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: 0 },
+        },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          usage: {
+            input: 1000,
+            output: 100,
+            cacheRead: 0,
+            cacheWrite: 0,
+            cost: { total: 0.000286, totalFromProvider: false },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const out = await runSessionUsage({
+    repo: '',
+    slotId: 'unreadable-cache',
+    action: 'total',
+    forcedPath: transcript,
+    forcedRunner: 'pi',
+    environment: {
+      LITELLM_URL: baseUrl,
+      LITELLM_API_KEY: apiKey,
+      FARMSLOT_LITELLM_PRICING_CACHE_DIR: unreadableDir,
+    },
+  });
+  assert.match(out, /total_tokens=1100/);
+  assert.match(out, /cost_usd=0\.0002860000/);
+  assert.ok(warnings.some((line) => /Ignoring unreadable LiteLLM price cache/.test(line)));
+  assert.equal(
+    warnings.some((line) => line.includes(apiKey)),
+    false,
+  );
 });
 
 test('Pi checklist step breakdown uses verified gateway turn costs rather than raw SDK zero', async (t) => {

@@ -49,8 +49,6 @@ export interface NativeSessionUsageRequest {
   nativeSession?: NativeSessionUsageIdentity;
   /** Normalized rates only. Provider credentials never enter host command arguments. */
   liteLlmPrices?: Array<[string, PiModelCostMetadata]>;
-  /** Canonical LiteLLM endpoint digest that `liteLlmPrices` were loaded from. */
-  liteLlmEndpointId?: string;
   /** Explicit pool node for terminal sessions, which have no native host binding. */
   executionNodeId?: string;
   usageWindow?: SessionUsageWindow;
@@ -92,15 +90,10 @@ const tryResolveFrom = async (anchor) => {
 const trustedCliRoots = async () => {
   const home = process.env.HOME || homedir();
   const candidates = [
-    process.env.FARMSLOT_CLI_ROOT && path.isAbsolute(process.env.FARMSLOT_CLI_ROOT)
-      ? process.env.FARMSLOT_CLI_ROOT
-      : null,
     process.env.FARMSLOT_HOME && path.isAbsolute(process.env.FARMSLOT_HOME)
       ? path.join(process.env.FARMSLOT_HOME, 'code', 'cli')
       : null,
-    process.env.XDG_DATA_HOME && path.isAbsolute(process.env.XDG_DATA_HOME)
-      ? path.join(process.env.XDG_DATA_HOME, 'farmslot-cli')
-      : null,
+    home && path.isAbsolute(home) ? path.join(home, '.farmslot', 'code', 'cli') : null,
     home && path.isAbsolute(home) ? path.join(home, '.local', 'share', 'farmslot-cli') : null,
   ].filter(Boolean);
   const resolved = new Set();
@@ -137,11 +130,18 @@ const isVerifiedSnapshot = async (cli, snapshotRootReal, cliRoots) => {
 };
 if (!modulePath) {
   let cliRoots;
+  const launchers = [];
+  if (process.env.FARMSLOT_HOME && path.isAbsolute(process.env.FARMSLOT_HOME)) {
+    // Check Layout-2 instance direct link before PATH so a shared shell shim on PATH never shadows it.
+    launchers.push(path.join(process.env.FARMSLOT_HOME, 'code', 'bin', 'farmslot'));
+  }
   for (const directory of (process.env.PATH || '').split(path.delimiter)) {
-    if (!directory || !path.isAbsolute(directory)) continue;
+    if (directory && path.isAbsolute(directory)) launchers.push(path.join(directory, 'farmslot'));
+  }
+  for (const launcher of launchers) {
     let cli;
     try {
-      cli = await realpath(path.join(directory, 'farmslot'));
+      cli = await realpath(launcher);
     } catch (error) {
       if (!ignorableResolveError(error)) throw error;
       continue;
@@ -422,10 +422,10 @@ for (const request of input) {
     usageWindow = context.usageWindow || request.usageWindow;
     capturedLeaseIds = context.capturedLeaseIds;
     const file = await locate(request, context);
-    const key = JSON.stringify([request.provider, request.runnerSessionId, file, request.liteLlmPrices, request.liteLlmEndpointId, usageWindow, request.checklistMarks]);
+    const key = JSON.stringify([request.provider, request.runnerSessionId, file, request.liteLlmPrices, usageWindow, request.checklistMarks]);
     let output = measured.get(key);
     if (!output) {
-      output = await runSessionUsage({ repo: '', slotId: request.slotId, action: 'total', forcedPath: file, forcedRunner: request.runner, usageWindow, checklistMarks: request.checklistMarks, ...(request.liteLlmPrices ? { liteLlmPrices: new Map(request.liteLlmPrices), ...(request.liteLlmEndpointId ? { liteLlmEndpointId: request.liteLlmEndpointId } : {}) } : { environment: {} }) });
+      output = await runSessionUsage({ repo: '', slotId: request.slotId, action: 'total', forcedPath: file, forcedRunner: request.runner, usageWindow, checklistMarks: request.checklistMarks, ...(request.liteLlmPrices ? { liteLlmPrices: new Map(request.liteLlmPrices) } : { environment: {} }) });
       if (usageWindow && !output.split('\n').includes('usage_window=' + JSON.stringify(usageWindow)))
         throw Error('Installed accounting module did not apply the requested run usage window');
       measured.set(key, output);

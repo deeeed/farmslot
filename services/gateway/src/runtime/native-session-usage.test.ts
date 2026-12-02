@@ -253,30 +253,17 @@ test('retained native accounting with literal domain settings does not require a
   assert.equal(slotReads.length, before);
 });
 
-test('local native accounting passes local module path without PATH and prices Pi via models.json fallback', async (t) => {
+test('local native accounting passes local module path without PATH and prices Pi from explicit LiteLLM env', async (t) => {
   const { mkdir, mkdtemp, rm, writeFile } = await import('node:fs/promises');
   const os = await import('node:os');
   const path = await import('node:path');
   const root = await mkdtemp(path.join(os.tmpdir(), 'native-local-usage-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const piDir = path.join(root, '.pi', 'agent');
   const cacheDir = path.join(root, 'cache');
   const stateDir = path.join(root, 'native', 'workers', 'owner', 'host-local');
   const sessionsDir = path.join(root, 'native', 'sessions');
-  await mkdir(piDir, { recursive: true });
   await mkdir(stateDir, { recursive: true });
   await mkdir(sessionsDir, { recursive: true });
-  await writeFile(
-    path.join(piDir, 'models.json'),
-    JSON.stringify({
-      providers: {
-        litellm: {
-          baseUrl: 'https://litellm-local-models.invalid/v1',
-          apiKey: '$LITELLM_API_KEY',
-        },
-      },
-    }),
-  );
   await writeFile(
     path.join(sessionsDir, 'host-local.journal'),
     JSON.stringify({
@@ -318,21 +305,23 @@ test('local native accounting passes local module path without PATH and prices P
       .join('\n') + '\n',
   );
   const previousProject = projectJson;
+  const previousPool = poolEnvironment;
   const previousEnv = { ...process.env };
   projectJson = {};
+  poolEnvironment = { LITELLM_URL: 'https://litellm-local-pool.invalid/v1' };
   delete process.env.LITELLM_URL;
   delete process.env.LITELLM_BASE_URL;
-  process.env.LITELLM_API_KEY = 'local-fallback-key';
-  process.env.PI_CODING_AGENT_DIR = piDir;
+  process.env.LITELLM_API_KEY = 'local-explicit-key';
   process.env.FARMSLOT_LITELLM_PRICING_CACHE_DIR = cacheDir;
   // Empty PATH proves local native accounting never relies on PATH/farmslot.
   process.env.PATH = '';
   t.after(() => {
     projectJson = previousProject;
+    poolEnvironment = previousPool;
     process.env = previousEnv;
   });
   t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
-    assert.equal(String(input), 'https://litellm-local-models.invalid/v1/model/info');
+    assert.equal(String(input), 'https://litellm-local-pool.invalid/v1/model/info');
     return Response.json({
       data: [
         {
@@ -365,30 +354,16 @@ test('local native accounting passes local module path without PATH and prices P
   assert.ok(usage.costUsd != null && Math.abs(usage.costUsd - expected) < 1e-10);
 });
 
-test('native accounting honors explicit LITELLM_API_KEY unset and preserves verified quotes when no rates load', async (t) => {
+test('native accounting sends empty liteLlmPrices when unset and preserves verified quotes without leaking legacy totals', async (t) => {
   const { mkdir, mkdtemp, rm, writeFile } = await import('node:fs/promises');
   const os = await import('node:os');
   const path = await import('node:path');
   const root = await mkdtemp(path.join(os.tmpdir(), 'native-unset-key-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const piDir = path.join(root, '.pi', 'agent');
   const stateDir = path.join(root, 'native', 'workers', 'owner', 'host-unset');
   const sessionsDir = path.join(root, 'native', 'sessions');
-  await mkdir(piDir, { recursive: true });
   await mkdir(stateDir, { recursive: true });
   await mkdir(sessionsDir, { recursive: true });
-  // models.json holds a literal key for the exact pool endpoint; explicit LITELLM_API_KEY unset must block it.
-  await writeFile(
-    path.join(piDir, 'models.json'),
-    JSON.stringify({
-      providers: {
-        litellm: {
-          baseUrl: 'https://unset-key-endpoint.invalid/v1',
-          apiKey: 'sk-models-literal',
-        },
-      },
-    }),
-  );
   await writeFile(
     path.join(sessionsDir, 'host-unset.journal'),
     JSON.stringify({
@@ -444,7 +419,6 @@ test('native accounting honors explicit LITELLM_API_KEY unset and preserves veri
   const previousEnv = { ...process.env };
   projectJson = { command_env: { unset: ['LITELLM_API_KEY'] } };
   poolEnvironment = { LITELLM_URL: 'https://unset-key-endpoint.invalid/v1' };
-  process.env.PI_CODING_AGENT_DIR = piDir;
   process.env.LITELLM_API_KEY = 'sk-ambient-process-key';
   t.after(() => {
     projectJson = previousProject;
@@ -457,7 +431,7 @@ test('native accounting honors explicit LITELLM_API_KEY unset and preserves veri
     return Response.json({ data: [] });
   });
 
-  // Remote request omits liteLlmPrices when no rates load (does not send empty []).
+  // Remote request sends explicit empty liteLlmPrices: [] when no rates load so unverified legacy SDK totals stay unpriced.
   const before = calls.length;
   await extractNativeAgentSessionUsage({
     vars: { slotId: 'unset-slot', remoteRepo: root, projectName: 'fixture' },
@@ -467,12 +441,8 @@ test('native accounting honors explicit LITELLM_API_KEY unset and preserves veri
   });
   assert.equal(calls.length, before + 1);
   const remoteRequest = JSON.parse(calls.at(-1)!.argv.at(-2)!)[0];
-  assert.equal(Object.hasOwn(remoteRequest, 'liteLlmPrices'), false);
-  assert.equal(
-    fetchCalls,
-    0,
-    'explicit LITELLM_API_KEY unset must not query models.json literal key',
-  );
+  assert.deepEqual(remoteRequest.liteLlmPrices, []);
+  assert.equal(fetchCalls, 0);
 
   // Local native accounting preserves the verified farmslot-model-request quote when no gateway rates load.
   const localUsage = await extractNativeAgentSessionUsage({

@@ -34,8 +34,7 @@ import {
 import {
   nativeRunUsageWindow,
   resolveNativeAgentSessionUsage,
-  type UsageLiteLlmPricingEnvironment,
-  usageLiteLlmPricingEnvironment,
+  usageLiteLlmEnvironment,
 } from './native-session-usage.js';
 import {
   parseSessionUsageOutput,
@@ -71,28 +70,11 @@ interface LaunchPricing {
 const REMOTE_USAGE_COMMAND_BYTES = 96 * 1024;
 
 /** The environment a static review's launch runs with: its set values, then its unset names. */
-async function launchEnvironment(launch: LaunchPricing): Promise<UsageLiteLlmPricingEnvironment> {
+async function launchEnvironment(launch: LaunchPricing): Promise<NodeJS.ProcessEnv> {
   const mutation = await launch.environment();
   const environment: NodeJS.ProcessEnv = { ...process.env, ...mutation.set };
   for (const name of mutation.unset) delete environment[name];
-  const explicitlyUnsetUrl =
-    (mutation.unset.includes('LITELLM_URL') || mutation.unset.includes('LITELLM_BASE_URL')) &&
-    !environment.LITELLM_URL &&
-    !environment.LITELLM_BASE_URL;
-  const explicitlyUnsetApiKey =
-    mutation.unset.includes('LITELLM_API_KEY') && !environment.LITELLM_API_KEY;
-  if (explicitlyUnsetUrl) {
-    environment.LITELLM_URL = '';
-    environment.LITELLM_BASE_URL = '';
-  }
-  if (explicitlyUnsetApiKey) {
-    environment.LITELLM_API_KEY = '';
-  }
-  return {
-    environment,
-    allowPiModelsUrlFallback: !explicitlyUnsetUrl,
-    allowPiModelsApiKeyFallback: !explicitlyUnsetApiKey,
-  };
+  return environment;
 }
 
 /** Local tmux accounting environment, preserving launch/project overrides and explicit LiteLLM opt-outs. */
@@ -101,11 +83,11 @@ async function localLiteLlmEnvironment(
   launchPricing?: LaunchPricing,
 ): Promise<NodeJS.ProcessEnv> {
   if (launchPricing) {
-    return (await launchEnvironment(launchPricing)).environment;
+    return launchEnvironment(launchPricing);
   }
   if (vars?.projectName) {
     try {
-      return (await usageLiteLlmPricingEnvironment(vars, vars.machine)).environment;
+      return await usageLiteLlmEnvironment(vars, vars.machine);
     } catch (error) {
       // Synthetic local test slots may reference a project name without a fixture on disk.
       if (!isMissingProjectConfigError(error)) throw error;
@@ -144,18 +126,12 @@ async function safeLocalLiteLlmEnvironment(
  * that endpoint. Undefined when the gateway has no endpoint or prices: those turns are unpriced.
  */
 async function piLiteLlmRoute(
-  environment: () => Promise<UsageLiteLlmPricingEnvironment>,
+  environment: () => Promise<NodeJS.ProcessEnv>,
   slotId: string,
 ): Promise<LiteLlmRouteRates | undefined> {
   try {
-    const resolved = await environment();
     const route = await loadLiteLlmRoutePrices({
-      environment: resolved.environment,
-      // Remote worker env must never redirect the gateway's local models.json lookup path.
-      piModelsEnvironment: process.env,
-      requireDirectResponse: true,
-      allowPiModelsUrlFallback: resolved.allowPiModelsUrlFallback,
-      allowPiModelsApiKeyFallback: resolved.allowPiModelsApiKeyFallback,
+      environment: await environment(),
     });
     return route ? { endpointId: route.endpointId, prices: [...route.prices] } : undefined;
   } catch (error) {
@@ -208,7 +184,7 @@ export async function extractRunnerSessionUsage({
           ? await piLiteLlmRoute(
               launchPricing
                 ? () => launchEnvironment(launchPricing)
-                : () => usageLiteLlmPricingEnvironment(vars, vars.machine),
+                : () => usageLiteLlmEnvironment(vars, vars.machine),
               slotId,
             )
           : undefined;
@@ -299,7 +275,7 @@ async function archivedSessionUsage(
   const slotId = run.slotId ?? run.id;
   const route =
     remotePi && vars
-      ? await piLiteLlmRoute(() => usageLiteLlmPricingEnvironment(vars, vars.machine), slotId)
+      ? await piLiteLlmRoute(() => usageLiteLlmEnvironment(vars, vars.machine), slotId)
       : undefined;
   return parseSessionUsageOutput(
     await runSessionUsage({

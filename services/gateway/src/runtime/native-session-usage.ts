@@ -9,7 +9,11 @@ import {
   type Run,
   type RunnerSessionUsage,
 } from '@farmslot/protocol';
-import { loadLiteLlmRoutePrices, type SessionUsageWindow } from '@farmslot/slot-config';
+import {
+  loadLiteLlmRoutePrices,
+  type PiModelCostMetadata,
+  type SessionUsageWindow,
+} from '@farmslot/slot-config';
 
 import {
   loadMachinePool,
@@ -108,22 +112,16 @@ interface NativeAgentUsageResolution {
   verifiedLeaseIds?: string[];
 }
 
-export interface UsageLiteLlmPricingEnvironment {
-  environment: NodeJS.ProcessEnv;
-  allowPiModelsUrlFallback: boolean;
-  allowPiModelsApiKeyFallback: boolean;
-}
-
 /**
  * The gateway-side environment a session's commands run with, for its LiteLLM prices: this process,
  * the project's command env and the machine's pool env. The execution node itself may hold no
  * LiteLLM credentials.
  */
-export async function usageLiteLlmPricingEnvironment(
+export async function usageLiteLlmEnvironment(
   vars: NativeSessionUsageVars,
   machine: string,
   commandEnvOptions?: ProjectCommandEnvOptions,
-): Promise<UsageLiteLlmPricingEnvironment> {
+): Promise<NodeJS.ProcessEnv> {
   const poolEnv =
     'machine' in vars && vars.machine === machine && vars.machineEnv !== undefined
       ? vars.machineEnv
@@ -136,8 +134,6 @@ export async function usageLiteLlmPricingEnvironment(
             throw error;
           });
   const environment = { ...process.env };
-  let unsetLiteLlmUrl = false;
-  let unsetLiteLlmApiKey = false;
   if (vars.projectName) {
     const project = await loadProjectVars(vars.projectName);
     const domainEnvironment = vars.domain
@@ -159,34 +155,9 @@ export async function usageLiteLlmPricingEnvironment(
     const mutation = resolveProjectCommandEnv(project.projectJson, options);
     for (const name of mutation.unset) delete environment[name];
     Object.assign(environment, mutation.set);
-    unsetLiteLlmUrl =
-      mutation.unset.includes('LITELLM_URL') || mutation.unset.includes('LITELLM_BASE_URL');
-    unsetLiteLlmApiKey = mutation.unset.includes('LITELLM_API_KEY');
   }
   Object.assign(environment, machineShellEnv({ machineEnv: poolEnv }));
-  const explicitlyUnsetUrl =
-    unsetLiteLlmUrl && !environment.LITELLM_URL && !environment.LITELLM_BASE_URL;
-  const explicitlyUnsetApiKey = unsetLiteLlmApiKey && !environment.LITELLM_API_KEY;
-  if (explicitlyUnsetUrl) {
-    environment.LITELLM_URL = '';
-    environment.LITELLM_BASE_URL = '';
-  }
-  if (explicitlyUnsetApiKey) {
-    environment.LITELLM_API_KEY = '';
-  }
-  return {
-    environment,
-    allowPiModelsUrlFallback: !explicitlyUnsetUrl,
-    allowPiModelsApiKeyFallback: !explicitlyUnsetApiKey,
-  };
-}
-
-export async function usageLiteLlmEnvironment(
-  vars: NativeSessionUsageVars,
-  machine: string,
-  commandEnvOptions?: ProjectCommandEnvOptions,
-): Promise<NodeJS.ProcessEnv> {
-  return (await usageLiteLlmPricingEnvironment(vars, machine, commandEnvOptions)).environment;
+  return environment;
 }
 
 export async function extractNativeAgentSessionUsage(
@@ -231,17 +202,22 @@ export async function resolveNativeAgentSessionUsage(
   try {
     const local = nativeSession.executionNodeId === 'local';
     const machine = local ? os.hostname().split('.')[0] : nativeSession.executionNodeId;
-    const pricingEnv = await usageLiteLlmPricingEnvironment(vars, machine, input.commandEnvOptions);
-    const loadedLiteLlmRoute = await loadLiteLlmRoutePrices({
-      environment: pricingEnv.environment,
-      ...(local ? {} : { piModelsEnvironment: process.env }),
-      allowPiModelsUrlFallback: pricingEnv.allowPiModelsUrlFallback,
-      allowPiModelsApiKeyFallback: pricingEnv.allowPiModelsApiKeyFallback,
-    });
-    if (loadedLiteLlmRoute) {
-      request.liteLlmPrices = [...loadedLiteLlmRoute.prices];
-      request.liteLlmEndpointId = loadedLiteLlmRoute.endpointId;
+    const pricingEnvironment = await usageLiteLlmEnvironment(
+      vars,
+      machine,
+      input.commandEnvOptions,
+    );
+    let loadedPrices: Array<[string, PiModelCostMetadata]> = [];
+    try {
+      const route = await loadLiteLlmRoutePrices({ environment: pricingEnvironment });
+      if (route) loadedPrices = [...route.prices];
+    } catch (error) {
+      // Pricing errors must never prevent native transcript token extraction or verified quotes.
+      console.warn(
+        `[native-session-usage] LiteLLM prices unavailable for ${vars.slotId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
+    request.liteLlmPrices = loadedPrices;
     if (local) request.parentChecklistMarks = input.parentChecklistMarks;
     const argv = nativeSessionUsageArgv(
       [request],

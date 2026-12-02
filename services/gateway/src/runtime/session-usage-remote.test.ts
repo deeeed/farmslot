@@ -332,127 +332,29 @@ test('successful limited receipts keep fresh totals and skip stored detail and a
   assert.equal(archive.mock.callCount(), 0);
 });
 
-test('remote tmux Pi pricing uses gateway models.json and ignores remote worker PI_CODING_AGENT_DIR', async (t) => {
-  const gatewayRoot = mkdtempSync(path.join(tmpdir(), 'litellm-remote-gw-models-'));
-  const workerRoot = mkdtempSync(path.join(tmpdir(), 'litellm-remote-worker-models-'));
-  t.after(() => {
-    rmSync(gatewayRoot, { recursive: true, force: true });
-    rmSync(workerRoot, { recursive: true, force: true });
-  });
-  const modelsUrl = 'https://models-route.invalid/v1';
-  const workerUrl = 'https://worker-models-ignored.invalid/v1';
-  const apiKey = 'models-key';
-  writeFileSync(
-    path.join(gatewayRoot, 'models.json'),
-    JSON.stringify({
-      providers: {
-        litellm: {
-          baseUrl: modelsUrl,
-          apiKey: '$LITELLM_API_KEY',
-        },
-      },
-    }),
-  );
-  writeFileSync(
-    path.join(workerRoot, 'models.json'),
-    JSON.stringify({
-      providers: {
-        litellm: {
-          baseUrl: workerUrl,
-          apiKey: 'sk-worker-ignored',
-        },
-      },
-    }),
-  );
+test('remote and local tmux Pi accounting honor explicit LITELLM_API_KEY unset over ambient env', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'litellm-tmux-unset-key-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const endpointUrl = 'https://unset-tmux.invalid/v1';
+  const ambientKey = 'sk-ambient-key';
   writeFileSync(
     path.join(
-      gatewayRoot,
-      `${createHash('sha256').update(`${modelsUrl}\n${apiKey}`).digest('hex')}-direct.json`,
+      root,
+      `${createHash('sha256').update(`${endpointUrl}\n${ambientKey}`).digest('hex')}-direct.json`,
     ),
     JSON.stringify({
       fetchedAt: Date.now(),
       data: [
         {
           model_name: 'deepseek-v4p1-flash',
-          model_info: {
-            input_cost_per_token: 2.2e-7,
-            output_cost_per_token: 6.6e-7,
-            cache_read_input_token_cost: 7e-9,
-            cache_creation_input_token_cost: null,
-          },
+          model_info: { input_cost_per_token: 2.2e-7, output_cost_per_token: 6.6e-7 },
         },
       ],
     }),
   );
   const previousEnv = { ...process.env };
-  delete process.env.LITELLM_URL;
-  delete process.env.LITELLM_BASE_URL;
-  process.env.PI_CODING_AGENT_DIR = gatewayRoot;
-  t.after(() => {
-    process.env = previousEnv;
-  });
-  calls.length = 0;
-  result = { stdout: 'turns=1\ntotal_tokens=10\n', stderr: '', exitCode: 0 };
-  await extractRunnerSessionUsage({
-    slotId: 'slot-models',
-    vars: makeVars({
-      host: 'remote.example',
-      machine: 'remote-test',
-      projectName: '',
-      machineEnv: {
-        // Remote worker's PI_CODING_AGENT_DIR must never redirect the gateway's local models.json read.
-        PI_CODING_AGENT_DIR: workerRoot,
-        LITELLM_API_KEY: apiKey,
-        FARMSLOT_LITELLM_PRICING_CACHE_DIR: gatewayRoot,
-      },
-    }),
-    runner: 'pi',
-    runnerSessionPath: '/worker/pi.jsonl',
-  });
-  const payload = JSON.parse(
-    String(calls[0][1])
-      .match(/'(\{"slotId".*\})'/)![1]
-      .replaceAll("'\\''", "'"),
-  );
-  assert.equal(payload.liteLlmRoute.endpointId, liteLlmEndpointId(modelsUrl));
-  assert.deepEqual(payload.liteLlmRoute.prices, [
-    ['deepseek-v4p1-flash', { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: null }],
-  ]);
-});
-
-test('remote and local tmux Pi accounting honor explicit LITELLM_API_KEY unset over models.json', async (t) => {
-  const root = mkdtempSync(path.join(tmpdir(), 'litellm-tmux-unset-key-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const modelsUrl = 'https://unset-tmux.invalid/v1';
-  const literalKey = 'sk-models-literal-key';
-  writeFileSync(
-    path.join(root, 'models.json'),
-    JSON.stringify({
-      providers: { litellm: { baseUrl: modelsUrl, apiKey: literalKey } },
-    }),
-  );
-  // Seed both direct and legacy caches so fallback would immediately price if it weren't blocked.
-  for (const suffix of ['-direct', '']) {
-    writeFileSync(
-      path.join(
-        root,
-        `${createHash('sha256').update(`${modelsUrl}\n${literalKey}`).digest('hex')}${suffix}.json`,
-      ),
-      JSON.stringify({
-        fetchedAt: Date.now(),
-        data: [
-          {
-            model_name: 'deepseek-v4p1-flash',
-            model_info: { input_cost_per_token: 2.2e-7, output_cost_per_token: 6.6e-7 },
-          },
-        ],
-      }),
-    );
-  }
-  const previousEnv = { ...process.env };
-  process.env.PI_CODING_AGENT_DIR = root;
-  process.env.LITELLM_URL = modelsUrl;
-  process.env.LITELLM_API_KEY = 'sk-ambient-key';
+  process.env.LITELLM_URL = endpointUrl;
+  process.env.LITELLM_API_KEY = ambientKey;
   process.env.FARMSLOT_LITELLM_PRICING_CACHE_DIR = root;
   t.after(() => {
     process.env = previousEnv;
@@ -461,11 +363,11 @@ test('remote and local tmux Pi accounting honor explicit LITELLM_API_KEY unset o
   const launchPricing = {
     environment: async () => ({
       unset: ['LITELLM_API_KEY'],
-      set: { LITELLM_URL: modelsUrl },
+      set: { LITELLM_URL: endpointUrl },
     }),
   };
 
-  // Remote tmux Pi: explicit LITELLM_API_KEY unset suppresses models.json literal key -> no route.
+  // Remote tmux Pi: explicit LITELLM_API_KEY unset removes ambient key -> no route.
   calls.length = 0;
   result = { stdout: 'turns=1\ntotal_tokens=10\n', stderr: '', exitCode: 0 };
   await extractRunnerSessionUsage({
@@ -483,7 +385,7 @@ test('remote and local tmux Pi accounting honor explicit LITELLM_API_KEY unset o
   assert.deepEqual(remotePayload.liteLlmPrices, []);
   assert.equal(Object.hasOwn(remotePayload, 'liteLlmRoute'), false);
 
-  // Local tmux Pi: explicit LITELLM_API_KEY unset suppresses models.json fallback -> unquoted turn stays unpriced.
+  // Local tmux Pi: explicit LITELLM_API_KEY unset leaves unquoted turn unpriced.
   const transcript = path.join(root, 'pi-local-unset.jsonl');
   writeFileSync(
     transcript,
@@ -504,7 +406,7 @@ test('remote and local tmux Pi accounting honor explicit LITELLM_API_KEY unset o
       host: 'localhost',
       machine: 'localhost',
       projectName: '',
-      machineEnv: { LITELLM_URL: modelsUrl, FARMSLOT_LITELLM_PRICING_CACHE_DIR: root },
+      machineEnv: { LITELLM_URL: endpointUrl, FARMSLOT_LITELLM_PRICING_CACHE_DIR: root },
     }),
     runner: 'pi',
     runnerSessionPath: transcript,
@@ -520,11 +422,11 @@ test('local tmux static review uses launchPricing set overrides rather than ambi
   const ambientUrl = 'https://ambient-litellm.invalid/v1';
   const launchUrl = 'https://launch-override.invalid/v1';
   const apiKey = 'sk-launch-key';
-  // Cache distinct prices for launchUrl vs ambientUrl so the quoted USD proves which endpoint was used.
+  // Cache distinct direct prices for launchUrl vs ambientUrl so the quoted USD proves which endpoint was used.
   writeFileSync(
     path.join(
       root,
-      `${createHash('sha256').update(`${ambientUrl}\n${apiKey}`).digest('hex')}.json`,
+      `${createHash('sha256').update(`${ambientUrl}\n${apiKey}`).digest('hex')}-direct.json`,
     ),
     JSON.stringify({
       fetchedAt: Date.now(),
@@ -537,7 +439,10 @@ test('local tmux static review uses launchPricing set overrides rather than ambi
     }),
   );
   writeFileSync(
-    path.join(root, `${createHash('sha256').update(`${launchUrl}\n${apiKey}`).digest('hex')}.json`),
+    path.join(
+      root,
+      `${createHash('sha256').update(`${launchUrl}\n${apiKey}`).digest('hex')}-direct.json`,
+    ),
     JSON.stringify({
       fetchedAt: Date.now(),
       data: [

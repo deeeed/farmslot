@@ -683,8 +683,6 @@ export function parseLiteLlmPrices(payload: unknown): Map<string, PiModelCostMet
 
 interface LiteLlmPricingOptions {
   environment?: NodeJS.ProcessEnv;
-  /** Environment used to locate Pi's models.json (defaults to `environment`). */
-  piModelsEnvironment?: NodeJS.ProcessEnv;
   baseUrl?: string;
   apiKey?: string;
   cacheDir?: string;
@@ -692,161 +690,21 @@ interface LiteLlmPricingOptions {
   fetchImpl?: typeof fetch;
   /** Require a direct pricing response and isolate its cache from legacy lookups. */
   requireDirectResponse?: boolean;
-  /** Allow falling back to Pi's models.json when LITELLM_URL/LITELLM_BASE_URL is unset. */
-  allowPiModelsFallback?: boolean;
-  /** Fine-grained opt-out when a launch/project explicitly unset LiteLLM URL variables. */
-  allowPiModelsUrlFallback?: boolean;
-  /** Fine-grained opt-out when a launch/project explicitly unset LITELLM_API_KEY. */
-  allowPiModelsApiKeyFallback?: boolean;
 }
 
-interface ResolvedLiteLlmConfig {
-  baseUrl?: string;
-  apiKey?: string;
-  fromPiModels?: boolean;
+function errorCode(error: unknown): string {
+  return object(error) && typeof error.code === 'string' ? error.code : 'UNKNOWN';
 }
 
-function stripJsonc(text: string): string {
-  const withoutComments = text.replace(
-    /"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
-    (match) => (match[0] === '"' ? match : ''),
-  );
-  return withoutComments.replace(/"(?:\\.|[^"\\])*"|,(\s*[}\]])/g, (match, closing?: string) =>
-    closing === undefined ? match : closing,
-  );
-}
-
-const ALLOWED_LITELLM_ENV_VAR = /^LITELLM_(?:[A-Z0-9_]+_)?(?:API_KEY|KEY|TOKEN)$/;
-
-function resolvePiModelsApiKey(raw: unknown, environment: NodeJS.ProcessEnv): string | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.startsWith('!')) return undefined;
-  const braceMatch = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(trimmed);
-  if (braceMatch) {
-    const name = braceMatch[1];
-    return ALLOWED_LITELLM_ENV_VAR.test(name) ? environment[name]?.trim() || undefined : undefined;
-  }
-  if (trimmed.startsWith('$')) {
-    const name = trimmed.slice(1);
-    return ALLOWED_LITELLM_ENV_VAR.test(name) ? environment[name]?.trim() || undefined : undefined;
-  }
-  if (ALLOWED_LITELLM_ENV_VAR.test(trimmed)) return environment[trimmed]?.trim() || undefined;
-  // Refuse unrelated ALL-CAPS env-var identifiers so they are neither expanded nor sent as literals.
-  if (/^[A-Z][A-Z0-9_]*$/.test(trimmed)) return undefined;
-  return trimmed;
-}
-
-async function readPiModelsLiteLlmConfig(
-  modelsEnvironment: NodeJS.ProcessEnv,
-  credentialEnvironment: NodeJS.ProcessEnv = modelsEnvironment,
-): Promise<ResolvedLiteLlmConfig> {
-  const configuredDir = modelsEnvironment.PI_CODING_AGENT_DIR?.trim();
-  const home = modelsEnvironment.HOME?.trim();
-  const agentDir = configuredDir
-    ? configuredDir.replace(/^~(?=\/|$)/, home || os.homedir())
-    : home
-      ? path.join(home, '.pi', 'agent')
-      : undefined;
-  if (!agentDir) return {};
-  const modelsPath = path.join(agentDir, 'models.json');
-  let raw: string;
-  try {
-    raw = await readFile(modelsPath, 'utf8');
-  } catch (error) {
-    // Absent Pi configuration is expected on machines without a local models.json.
-    if (object(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return {};
-    // Unreadable models.json must not abort token accounting or discard verified quotes.
-    const code = object(error) && typeof error.code === 'string' ? error.code : 'UNKNOWN';
-    console.warn(`[session-usage] Unreadable Pi models.json at ${modelsPath} (${code})`);
-    return {};
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stripJsonc(raw));
-  } catch {
-    // Never log JSON.parse error.message, which can echo raw file excerpts containing literal keys.
-    console.warn(`[session-usage] Ignoring malformed JSONC in Pi models.json at ${modelsPath}`);
-    return {};
-  }
-  if (!object(parsed) || !object(parsed.providers) || !object(parsed.providers.litellm)) return {};
-  const entry = parsed.providers.litellm;
-  const rawUrl = typeof entry.baseUrl === 'string' ? entry.baseUrl.trim() : '';
-  const baseUrl =
-    rawUrl && URL.canParse(rawUrl) && ['http:', 'https:'].includes(new URL(rawUrl).protocol)
-      ? rawUrl.replace(/\/+$/, '')
-      : undefined;
-  const apiKey = resolvePiModelsApiKey(entry.apiKey, credentialEnvironment);
-  return { baseUrl, apiKey, fromPiModels: true };
-}
-
-async function resolveLiteLlmConfig(
+function explicitLiteLlmConfig(
   environment: NodeJS.ProcessEnv,
-  options: Pick<
-    LiteLlmPricingOptions,
-    | 'piModelsEnvironment'
-    | 'baseUrl'
-    | 'apiKey'
-    | 'allowPiModelsFallback'
-    | 'allowPiModelsUrlFallback'
-    | 'allowPiModelsApiKeyFallback'
-  > = {},
-): Promise<ResolvedLiteLlmConfig> {
-  const modelsEnv = options.piModelsEnvironment ?? environment;
-  const envUrl = (environment.LITELLM_URL || environment.LITELLM_BASE_URL)?.trim();
-  const envKey = environment.LITELLM_API_KEY?.trim();
-  const explicitUrl = options.baseUrl?.trim();
-  const explicitKey = options.apiKey?.trim();
-  const configuredUrl = (explicitUrl || envUrl)?.replace(/\/+$/, '');
-  const configuredKey = explicitKey || envKey;
-  const urlDisabled =
-    options.allowPiModelsFallback === false ||
-    options.allowPiModelsUrlFallback === false ||
-    environment.LITELLM_URL === '' ||
-    environment.LITELLM_BASE_URL === '';
-  const keyDisabled =
-    options.allowPiModelsFallback === false ||
-    options.allowPiModelsApiKeyFallback === false ||
-    environment.LITELLM_API_KEY === '';
-
-  // 1. Explicit/env supplies a complete bound pair.
-  if (configuredUrl && configuredKey) {
-    return { baseUrl: configuredUrl, apiKey: configuredKey, fromPiModels: false };
-  }
-
-  // 2. Explicit/env supplies a baseUrl without an apiKey: only accept a models.json key
-  // when models.json declares the exact same canonical LiteLLM endpoint.
-  if (configuredUrl) {
-    if (keyDisabled) return { baseUrl: configuredUrl, apiKey: undefined, fromPiModels: false };
-    const fallback = await readPiModelsLiteLlmConfig(modelsEnv, environment);
-    const configuredEndpoint = liteLlmEndpointId(configuredUrl);
-    const fallbackEndpoint = fallback.baseUrl ? liteLlmEndpointId(fallback.baseUrl) : undefined;
-    const matchedKey =
-      configuredEndpoint && fallbackEndpoint === configuredEndpoint ? fallback.apiKey : undefined;
-    return { baseUrl: configuredUrl, apiKey: matchedKey, fromPiModels: false };
-  }
-
-  // 3. Explicit/env supplies no baseUrl: use models.json strictly as a bound pair (never
-  // combining models.json's baseUrl with an unrelated environment LITELLM_API_KEY).
-  if (urlDisabled) return { baseUrl: undefined, apiKey: undefined, fromPiModels: false };
-  const fallback = await readPiModelsLiteLlmConfig(modelsEnv, environment);
-  if (!fallback.baseUrl) return { baseUrl: undefined, apiKey: undefined, fromPiModels: false };
-  return {
-    baseUrl: fallback.baseUrl,
-    apiKey: keyDisabled ? undefined : fallback.apiKey,
-    fromPiModels: true,
-  };
-}
-
-/** Resolve the LiteLLM base URL from environment, falling back to Pi's models.json when allowed. */
-export async function resolveLiteLlmBaseUrl(
-  environment: NodeJS.ProcessEnv = process.env,
-  options: Pick<
-    LiteLlmPricingOptions,
-    'allowPiModelsFallback' | 'allowPiModelsUrlFallback' | 'allowPiModelsApiKeyFallback'
-  > = {},
-): Promise<string | undefined> {
-  return (await resolveLiteLlmConfig(environment, options)).baseUrl;
+  options: Pick<LiteLlmPricingOptions, 'baseUrl' | 'apiKey'> = {},
+): { baseUrl?: string; apiKey?: string } {
+  const baseUrl = (options.baseUrl ?? (environment.LITELLM_URL || environment.LITELLM_BASE_URL))
+    ?.trim()
+    .replace(/\/+$/, '');
+  const apiKey = (options.apiKey ?? environment.LITELLM_API_KEY)?.trim();
+  return { baseUrl: baseUrl || undefined, apiKey: apiKey || undefined };
 }
 
 async function fetchOrReadLiteLlmPrices(
@@ -875,8 +733,12 @@ async function fetchOrReadLiteLlmPrices(
     )
       return parseLiteLlmPrices(cached);
   } catch (error) {
-    // Missing or damaged caches are rebuilt from the gateway. Other I/O errors are surfaced.
-    if (!(error instanceof SyntaxError) && !(object(error) && error.code === 'ENOENT')) throw error;
+    // Missing or damaged caches are rebuilt from the gateway; unreadable caches fall back to live fetch.
+    if (!(error instanceof SyntaxError) && !(object(error) && error.code === 'ENOENT')) {
+      console.warn(
+        `[session-usage] Ignoring unreadable LiteLLM price cache at ${file} (${errorCode(error)})`,
+      );
+    }
   }
   let payload: unknown;
   try {
@@ -908,15 +770,22 @@ async function fetchOrReadLiteLlmPrices(
         )
       : {},
   }));
-  await mkdir(cacheDir, { recursive: true, mode: 0o700 });
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  await writeFile(temporary, JSON.stringify({ fetchedAt: now, data }), { mode: 0o600 });
-  await rename(temporary, file);
+  try {
+    await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    await writeFile(temporary, JSON.stringify({ fetchedAt: now, data }), { mode: 0o600 });
+    await rename(temporary, file);
+  } catch (error) {
+    // A read-only or unwritable cache directory must never discard live fetched prices.
+    console.warn(
+      `[session-usage] Failed to write LiteLLM price cache at ${file} (${errorCode(error)})`,
+    );
+  }
   return prices;
 }
 
 /**
- * Resolve the bound LiteLLM endpoint and load its prices in one atomic config read.
+ * Resolve the explicit LiteLLM endpoint and load its prices in one atomic config read.
  * Always enforces direct (non-redirected) pricing responses so redirected endpoints cannot
  * be labeled under the configured endpoint's digest.
  */
@@ -924,7 +793,7 @@ export async function loadLiteLlmRoutePrices(
   options: LiteLlmPricingOptions = {},
 ): Promise<LiteLlmRoutePrices | undefined> {
   const environment = options.environment ?? process.env;
-  const { baseUrl, apiKey } = await resolveLiteLlmConfig(environment, options);
+  const { baseUrl, apiKey } = explicitLiteLlmConfig(environment, options);
   if (!baseUrl || !apiKey) return undefined;
   const endpointId = liteLlmEndpointId(baseUrl);
   if (!endpointId) return undefined;
@@ -940,7 +809,7 @@ export async function loadLiteLlmPrices(
   options: LiteLlmPricingOptions = {},
 ): Promise<Map<string, PiModelCostMetadata>> {
   const environment = options.environment ?? process.env;
-  const { baseUrl, apiKey } = await resolveLiteLlmConfig(environment, options);
+  const { baseUrl, apiKey } = explicitLiteLlmConfig(environment, options);
   if (!baseUrl || !apiKey) return new Map();
   return fetchOrReadLiteLlmPrices(baseUrl, apiKey, environment, options);
 }
@@ -1087,6 +956,7 @@ export function readPiAssistantUsage(
   record: Record<string, unknown>,
   prices?: ReadonlyMap<string, PiRequestCost>,
   gatewayPrices?: ReadonlyMap<string, PiModelCostMetadata>,
+  allowVerifiedQuoteFallback = true,
 ): PiAssistantUsage | null {
   const message = record.message;
   if (record.type !== 'message' || !message || typeof message !== 'object') return null;
@@ -1168,11 +1038,12 @@ export function readPiAssistantUsage(
             piNumber('cacheWrite1h' in usage ? usage.cacheWrite1h : null) ?? 0,
           )
         : null;
-    // Keep a verified farmslot-model-request quote when a non-empty gateway table omits the model
-    // or a used token category; an empty Map (strict unrouted remote tmux) still forces unpriced.
+    // When not under strict route-binding, preserve a verified farmslot-model-request quote
+    // if gateway prices are empty or omit the turn's model/category, while still rejecting
+    // unverified legacy SDK totals.
     costUsd =
       quoted ??
-      (gatewayPrices.size > 0 && verifiedRequestQuote !== null ? verifiedRequestQuote : null);
+      (allowVerifiedQuoteFallback && verifiedRequestQuote !== null ? verifiedRequestQuote : null);
   }
   if (
     provider &&
@@ -1226,7 +1097,6 @@ async function summarizePi(
   liteLlmPrices?: ReadonlyMap<string, PiModelCostMetadata>,
   window?: ParsedSessionUsageWindow,
   liteLlmRoute?: LiteLlmRoutePrices,
-  expectedEndpointId?: string,
   captureToolStream = false,
 ): Promise<{ totals: SessionTotals; toolStream?: ToolUsageStream }> {
   const totals = emptyTotals();
@@ -1234,8 +1104,7 @@ async function summarizePi(
   let completeCost = true;
   const prices = new Map<string, PiRequestCost>();
   let gatewayPrices = liteLlmPrices;
-  let gatewayEndpointId = expectedEndpointId;
-  let requireRequestEndpoint = false;
+  let gatewayEndpointId: string | undefined;
   let triedGatewayPrices = false;
   const routes = new Map<string, PiRequestRoute>();
   const seen = new Set<string>();
@@ -1264,34 +1133,16 @@ async function summarizePi(
       message.provider === 'litellm'
     ) {
       triedGatewayPrices = true;
-      const resolved = await resolveLiteLlmConfig(environment);
-      if (resolved.baseUrl && resolved.apiKey) {
-        const endpointId = liteLlmEndpointId(resolved.baseUrl);
-        if (resolved.fromPiModels) {
-          const loaded = endpointId
-            ? await fetchOrReadLiteLlmPrices(resolved.baseUrl, resolved.apiKey, environment, {
-                requireDirectResponse: true,
-              })
-            : new Map<string, PiModelCostMetadata>();
-          if (loaded.size > 0 && endpointId) {
-            gatewayPrices = loaded;
-            gatewayEndpointId = endpointId;
-            // Ambient models.json fallback inside summarizePi requires recorded endpoint evidence
-            // so historical turns without an endpoint are never retroactively priced by it.
-            requireRequestEndpoint = true;
-          }
-        } else {
-          const loaded = await fetchOrReadLiteLlmPrices(
-            resolved.baseUrl,
-            resolved.apiKey,
-            environment,
-            {},
-          );
-          if (loaded.size > 0) {
-            gatewayPrices = loaded;
-            gatewayEndpointId = endpointId;
-          }
+      try {
+        const loaded = await loadLiteLlmRoutePrices({ environment });
+        if (loaded) {
+          gatewayPrices = loaded.prices;
+          gatewayEndpointId = loaded.endpointId;
         }
+      } catch (error) {
+        console.warn(
+          `[session-usage] LiteLLM prices unavailable: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
     let turnGatewayPrices: ReadonlyMap<string, PiModelCostMetadata> | undefined;
@@ -1307,15 +1158,15 @@ async function summarizePi(
           message.provider === parentRoute.provider &&
           message.model === parentRoute.model;
         // Rates loaded for endpoint B never overwrite a verified quote or misprice a turn
-        // recorded from endpoint A, regardless of whether rates came from env or models.json.
+        // recorded from endpoint A.
         turnGatewayPrices = matchesEndpoint ? gatewayPrices : undefined;
       } else {
-        turnGatewayPrices = requireRequestEndpoint ? undefined : gatewayPrices;
+        turnGatewayPrices = gatewayPrices;
       }
     } else {
       turnGatewayPrices = gatewayPrices;
     }
-    const usage = readPiAssistantUsage(record, prices, turnGatewayPrices);
+    const usage = readPiAssistantUsage(record, prices, turnGatewayPrices, !liteLlmRoute);
     if (piParser) {
       if (usage && object(message) && object(message.usage)) {
         // Feed the exact verified/priced turn cost (or null when unpriced) into checklist breakdown.
@@ -1547,22 +1398,13 @@ async function summarize(
   liteLlmPrices?: ReadonlyMap<string, PiModelCostMetadata>,
   window?: SessionUsageWindow,
   liteLlmRoute?: LiteLlmRoutePrices,
-  liteLlmEndpointId?: string,
 ): Promise<SessionTotals> {
   const parsed = window && parseUsageWindow(window);
   if (runner === 'claude') return summarizeClaude(sessionPath, parsed);
   if (runner === 'codex') return summarizeCodex(sessionPath, parsed);
   if (runner === 'pi')
-    return (
-      await summarizePi(
-        sessionPath,
-        environment,
-        liteLlmPrices,
-        parsed,
-        liteLlmRoute,
-        liteLlmEndpointId,
-      )
-    ).totals;
+    return (await summarizePi(sessionPath, environment, liteLlmPrices, parsed, liteLlmRoute))
+      .totals;
   if (runner === 'antigravity') return summarizeAntigravity(sessionPath, parsed);
   if (window) throw new Error('Runner has no run-window accounting provider');
   if (runner === 'grok') return summarizeGrok(sessionPath, home);
@@ -2101,8 +1943,6 @@ export async function runSessionUsage(params: {
   environment?: NodeJS.ProcessEnv;
   /** Credential-free prices resolved through the owning worker's environment. */
   liteLlmPrices?: ReadonlyMap<string, PiModelCostMetadata>;
-  /** Canonical LiteLLM endpoint digest that `liteLlmPrices` were loaded from. */
-  liteLlmEndpointId?: string;
   /**
    * Endpoint-bound gateway prices for a remote tmux Pi receipt. When set, `liteLlmPrices`
    * and the environment's LiteLLM lookup are not used for that receipt.
@@ -2146,7 +1986,6 @@ export async function runSessionUsage(params: {
       params.liteLlmPrices,
       undefined,
       params.liteLlmRoute,
-      params.liteLlmEndpointId,
     );
     const data: SnapshotData = { runner, session: name, path: sessionFile, totals };
     await writeFile(snapshotFile, JSON.stringify(data), 'utf-8');
@@ -2173,7 +2012,6 @@ export async function runSessionUsage(params: {
       params.liteLlmPrices,
       undefined,
       params.liteLlmRoute,
-      params.liteLlmEndpointId,
     );
     const base = snapData.totals;
     const header = [
@@ -2226,7 +2064,6 @@ export async function runSessionUsage(params: {
         params.liteLlmPrices,
         window && parseUsageWindow(window),
         params.liteLlmRoute,
-        params.liteLlmEndpointId,
         true,
       );
       current = pi.totals;
@@ -2240,7 +2077,6 @@ export async function runSessionUsage(params: {
         params.liteLlmPrices,
         window,
         params.liteLlmRoute,
-        params.liteLlmEndpointId,
       );
     }
     const lines = journal ? journal.lines : await sessionLineCount(sessionFile);
