@@ -1,1 +1,0 @@
-- feat: render collapsible live thinking cards with auto-collapse, ANSI-stripped streaming tool output tails, inline compact tool diffs, enriched read/search work fold labels, and per-turn telemetry pills in Companion native conversations
