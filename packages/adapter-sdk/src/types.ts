@@ -127,7 +127,9 @@ export interface AdapterReadiness {
   captureProviders?: readonly string[];
   // doctor --fix repairs: apply returns true when it changed something.
   // A fix that takes long can return a promise, so the host's stage heartbeat
-  // keeps ticking while it works; a synchronous one blocks it.
+  // keeps ticking while it works; a synchronous one blocks it. A fix that throws
+  // is reported by its error's `publicMessage` string only; without one the
+  // reason is withheld, since a raw message may carry a secret.
   fixes?: ReadonlyArray<{ id: string; apply(target: string): boolean | Promise<boolean> }>;
   // A runtime state doctor --fix reports as failed, with its next step.
   runtimeBlock?(

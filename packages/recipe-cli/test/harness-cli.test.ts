@@ -543,6 +543,26 @@ describe('createHarnessCli', () => {
     );
   });
 
+  test('names the slot port of an adapter a library registers later without looking it up', async () => {
+    const runtime = path.join(process.cwd(), 'temp/recipe/runtime');
+    fs.mkdirSync(runtime, { recursive: true });
+    fs.writeFileSync(
+      path.join(runtime, 'agentic-runtime.json'),
+      JSON.stringify({ platform: 'kiosk', slotId: 'shop-2', watcherPort: 9012 }),
+    );
+    const options = cliOptions();
+    const { result, stdout } = await capture(() =>
+      createHarnessCli({ ...options, help: { ...options.help, slotAdapter: () => 'kiosk' } }).main([
+        '--help',
+      ]),
+    );
+    assert.deepEqual(result, { exitCode: 0, exit: 'now' });
+    assert.match(
+      stdout,
+      /\n\nSLOT — this checkout is a prepared slot: slot shop-2 · dev server :9012\n/u,
+    );
+  });
+
   test('prints the host version as one line, and the recipe-cli it runs on with --verbose', async () => {
     const cli = createHarnessCli(cliOptions());
     for (const flag of ['--version', '-v']) {
@@ -597,14 +617,25 @@ describe('createHarnessCli', () => {
     );
   });
 
-  test('surfaces a context path it cannot read for any other reason', async () => {
+  test('leaves the slot line out for a context path it cannot read', async () => {
     fs.mkdirSync(path.join(process.cwd(), 'temp/recipe/runtime/agentic-runtime.json'), {
       recursive: true,
     });
-    await assert.rejects(
-      capture(() => createHarnessCli(cliOptions()).main([])),
-      /EISDIR/u,
+    const { result, stdout } = await capture(() => createHarnessCli(cliOptions()).main([]));
+    assert.deepEqual(result, { exitCode: 0, exit: 'now' });
+    assert.doesNotMatch(stdout, /SLOT/u);
+  });
+
+  test('prints only string and port fields of the context', async () => {
+    const runtime = path.join(process.cwd(), 'temp/recipe/runtime');
+    fs.mkdirSync(runtime, { recursive: true });
+    fs.writeFileSync(
+      path.join(runtime, 'agentic-runtime.json'),
+      '{"platform":"web-extension","slotId":"shop-3","watcherPort":{"toString":null},"gitBranch":{"toString":null}}',
     );
+    const { result, stdout } = await capture(() => createHarnessCli(cliOptions()).main([]));
+    assert.deepEqual(result, { exitCode: 0, exit: 'now' });
+    assert.match(stdout, /\n\nSLOT — this checkout is a prepared slot: slot shop-3\n/u);
   });
 
   test('prints a command help text and its aliases resolve to it', async () => {
