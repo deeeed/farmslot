@@ -305,16 +305,16 @@ for (const platform of ['Darwin', 'Linux']) {
         assert.ok(pathEntries.includes('/home/node-validation/.local/bin'));
         assert.ok(pathEntries.includes('/home/node-validation/.npm-global/bin'));
         // The bundled capture-helper floor. A deployed lockfile keeps whatever
-        // satisfied the previous range (0.2.1 was observed pinned on a live node
-        // while the operator binary was 0.2.6), and 0.2.1 rejects the node's
-        // `+match <app>\t<window>` probe as a structured error, so screen probes
-        // never start. Only a raised range makes a repeated install upgrade.
+        // satisfied the previous range; 0.4.1 is required for the parallel
+        // capture broker (`parallel_sessions_v1`), WindowServer session guard,
+        // and bounded SCK discovery. Only a raised range makes repeated
+        // installs upgrade an older lockfile.
         const standalone = JSON.parse(
           fs.readFileSync(path.join(output, 'standalone-package.json'), 'utf8'),
         );
         assert.equal(
           standalone.dependencies['@siteed/capture-helper'],
-          platform === 'Darwin' ? '^0.2.6' : undefined,
+          platform === 'Darwin' ? '^0.4.1' : undefined,
           'macOS nodes bundle capture-helper at the supported floor; Linux nodes bundle none',
         );
         for (const name of ['adapter-sdk', 'recipe-runner']) {
