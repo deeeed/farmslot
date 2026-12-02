@@ -15,7 +15,11 @@ import {
 } from '../core/artifact-copy-policy.js';
 import { buildRunRecord } from '../runs/store.js';
 
-import { isTicketMarkerCommit, markerBaselineVerifier } from './baseline-debug-marker.js';
+import {
+  fileDeclaresConsoleBinding,
+  isTicketMarkerCommit,
+  markerBaselineVerifier,
+} from './baseline-debug-marker.js';
 
 const base = 'a'.repeat(40);
 const marker = 'b'.repeat(40);
@@ -311,4 +315,66 @@ test('retained marker admission requires a gateway-owned receipt pinned to this 
   );
   assert.equal(isGatewayOwnedArtifactMirrorEntry(BASELINE_MARKER_DIR), true);
   assert.equal(isGatewayOwnedArtifactPath(`artifacts/${relative}`), true);
+});
+
+test('console markers reject files where the surrounding base source shadows or imports console', async () => {
+  const consolePatch = `${marker}\0${base}\0debug(${ticket}): add reproduction marker\0\n${`diff --git a/src/perps/order.tsx b/src/perps/order.tsx
+index 123abcd..456abcd 100644
+--- a/src/perps/order.tsx
++++ b/src/perps/order.tsx
+@@ -12,0 +13 @@
++  console.warn('[${ticket}] BUG_MARKER: size field cleared before submit');
+`}`;
+
+  const cleanTsx = `
+import React from 'react';
+export function OrderView({ label }: { label: string }) {
+  const meta = { console: label };
+  return <div>{meta.console}</div>;
+}
+`;
+  assert.equal(await fileDeclaresConsoleBinding(cleanTsx, 'src/perps/order.tsx'), false);
+  assert.equal(
+    await isTicketMarkerCommit(consolePatch, base, marker, ticket, async (file) => {
+      assert.equal(file, 'src/perps/order.tsx');
+      return cleanTsx;
+    }),
+    true,
+  );
+
+  // Unreadable base file fails closed.
+  assert.equal(
+    await isTicketMarkerCommit(consolePatch, base, marker, ticket, async () => null),
+    false,
+  );
+
+  for (const [label, source] of [
+    ['default import console', `import console from './tracker';\nexport const x = 1;\n`],
+    [
+      'named import as console',
+      `import { track as console } from './tracker';\nexport const x = 1;\n`,
+    ],
+    ['namespace import console', `import * as console from './tracker';\nexport const x = 1;\n`],
+    ['const console', `const console = { warn: () => {} };\nexport const x = 1;\n`],
+    [
+      'destructured console',
+      `export function run(obj: any) { const { logger: console } = obj; }\n`,
+    ],
+    ['parameter named console', `export function run(console: any) { return console; }\n`],
+    ['catch binding console', `try { run(); } catch (console) {}\n`],
+    ['function named console', `function console() {}\n`],
+    ['with statement', `export function run(env: any) { with (env) { return 1; } }\n`],
+    ['syntax error fails closed', `export const broken = (`],
+  ] as const) {
+    assert.equal(
+      await fileDeclaresConsoleBinding(source, 'src/perps/order.tsx'),
+      true,
+      `fileDeclaresConsoleBinding should flag: ${label}`,
+    );
+    assert.equal(
+      await isTicketMarkerCommit(consolePatch, base, marker, ticket, async () => source),
+      false,
+      `isTicketMarkerCommit should reject: ${label}`,
+    );
+  }
 });

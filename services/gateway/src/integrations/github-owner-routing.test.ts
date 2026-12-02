@@ -39,6 +39,7 @@ const { github } = await import('./github-client.js');
 const { githubAmbientGraphQL } = await import('./github-graphql.js');
 const { resetGitHubConditionalCacheForTests } = await import('./github-operations.js');
 const { resetGitHubTokensForTests } = await import('./github-transport.js');
+const { resolveReviewGatePublicationAccount } = await import('../pr-monitoring/github-account.js');
 
 let route: GitHubFixtureHandler = () => ({ body: {} });
 let fixture: Awaited<ReturnType<typeof startGitHubFixture>>;
@@ -195,6 +196,100 @@ test('invalid github-accounts.json surfaces a clean error without leaking secret
         assert.ok(!error.message.includes(secret), 'must never leak token');
         return true;
       },
+    );
+  } finally {
+    rmSync(routingFile, { force: true });
+  }
+});
+
+test('paginated operation pins its routed login once at start even if github-accounts.json changes mid-flight', async () => {
+  authCalls.length = 0;
+  resetGitHubTokensForTests();
+  resetGitHubConditionalCacheForTests();
+  const routingFile = path.join(homeDir, GITHUB_ACCOUNTS_ROUTING_FILENAME);
+  writeFileSync(routingFile, JSON.stringify({ MetaMask: 'abretonc7s' }));
+
+  const pageAuths: string[] = [];
+  route = (req) => {
+    pageAuths.push(String(req.headers.authorization ?? ''));
+    if (req.url.includes('page=2')) {
+      return { body: [{ id: 2 }] };
+    }
+    // Mutate github-accounts.json mid-pagination: page 2 MUST stay pinned to page 1's account.
+    writeFileSync(routingFile, JSON.stringify({ MetaMask: 'deeeed' }));
+    return {
+      headers: {
+        link: `<https://api.github.com/repos/MetaMask/metamask-mobile/issues?per_page=100&page=2>; rel="next"`,
+      },
+      body: [{ id: 1 }],
+    };
+  };
+
+  try {
+    const pages = await github.rest<Array<{ id: number }>>(
+      'GET',
+      'repos/MetaMask/metamask-mobile/issues',
+      { paginate: true, force: true },
+    );
+    assert.deepEqual(pages, [{ id: 1 }, { id: 2 }]);
+    assert.deepEqual(
+      pageAuths,
+      ['token tok-work', 'token tok-work'],
+      'all pages of one operation stay pinned to the login resolved at operation start',
+    );
+
+    // A subsequent new operation picks up the updated mapping.
+    pageAuths.length = 0;
+    route = (req) => {
+      pageAuths.push(String(req.headers.authorization ?? ''));
+      return { body: [{ id: 3 }] };
+    };
+    await github.rest('GET', 'repos/MetaMask/metamask-mobile/issues', { force: true });
+    assert.deepEqual(pageAuths, ['token tok-personal']);
+  } finally {
+    rmSync(routingFile, { force: true });
+  }
+});
+
+test('review-gate publication account fails closed for mapped repos and falls back only for unmapped repos', async () => {
+  resetGitHubTokensForTests();
+  resetGitHubConditionalCacheForTests();
+  const routingFile = path.join(homeDir, GITHUB_ACCOUNTS_ROUTING_FILENAME);
+  writeFileSync(routingFile, JSON.stringify({ 'consensys-vertical-apps': 'abretonc7s' }));
+
+  try {
+    // 1. Mapped repo whose /user verification fails -> MUST reject (fail closed).
+    route = () => ({ status: 401, body: { message: 'Bad credentials' } });
+    await assert.rejects(
+      resolveReviewGatePublicationAccount('owner-1', 'consensys-vertical-apps/va-mmcx-terminal'),
+      /Bad credentials|401|GitHub/,
+    );
+
+    // 2. Mapped repo whose /user returns the wrong login -> MUST reject (fail closed).
+    route = () => ({ body: { login: 'deeeed' } });
+    await assert.rejects(
+      resolveReviewGatePublicationAccount('owner-1', 'consensys-vertical-apps/va-mmcx-terminal'),
+      /does not match the selected account/,
+    );
+
+    // 3. Mapped repo whose /user matches -> returns verified account binding.
+    route = () => ({ body: { login: 'abretonc7s' } });
+    const verified = await resolveReviewGatePublicationAccount(
+      'owner-1',
+      'consensys-vertical-apps/va-mmcx-terminal',
+    );
+    assert.equal(verified?.account.login, 'abretonc7s');
+
+    // 4. Unmapped repo whose /user fails -> falls back to undefined (optional Viewed).
+    route = () => ({ status: 401, body: { message: 'Bad credentials' } });
+    const unmapped = await resolveReviewGatePublicationAccount('owner-1', 'other-org/repo');
+    assert.equal(unmapped, undefined);
+
+    // 5. Corrupt github-accounts.json -> MUST reject with GitHubAccountRoutingError (fail closed).
+    writeFileSync(routingFile, '{"consensys-vertical-apps":');
+    await assert.rejects(
+      resolveReviewGatePublicationAccount('owner-1', 'consensys-vertical-apps/va-mmcx-terminal'),
+      GitHubAccountRoutingError,
     );
   } finally {
     rmSync(routingFile, { force: true });

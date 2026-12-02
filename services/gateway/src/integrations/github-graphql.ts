@@ -75,7 +75,11 @@ async function classifiedGraphQL<T>(
   caller: string | undefined,
 ): Promise<T> {
   const owner = typeof variables.owner === 'string' ? variables.owner : undefined;
-  const routedLogin = !account && owner ? resolveLocalGitHubAccountForOwner(owner) : undefined;
+  const routedLogin = account
+    ? undefined
+    : owner
+      ? (resolveLocalGitHubAccountForOwner(owner) ?? null)
+      : null;
   const quotaKey = account
     ? githubRequestCacheKey([], { ...account, scope: 'query-budget' })
     : routedLogin
@@ -102,7 +106,7 @@ async function classifiedGraphQL<T>(
           'POST',
           graphqlEndpoint(host),
           { body: { query: metered, variables } },
-          owner && !ctx.owner ? { ...ctx, owner } : ctx,
+          ctx,
         );
         queryBudget.observe(quotaKey, result?.data?.rateLimit);
         if (result?.errors?.length || !result?.data) {
@@ -118,7 +122,7 @@ async function classifiedGraphQL<T>(
         }
         return { data: result.data, headers, graphqlCost: rateLimitCost(result.data.rateLimit) };
       },
-      { account, signal, caller },
+      { account, signal, caller, routedLogin },
     );
   } catch (error) {
     // Traversals persist each completed page. Cancellation is an expected partial

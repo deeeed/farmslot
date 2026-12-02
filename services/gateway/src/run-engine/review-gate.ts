@@ -26,7 +26,7 @@ import { fetchGitHubPR, fetchPRDiffFiles } from '../external/github.js';
 import { github } from '../integrations/github-client.js';
 import { findPRNumber, persistRunPrNumber } from '../integrations/pr-linkage.js';
 import { auditEvidenceQuality } from '../intelligence/engine.js';
-import { resolveDefaultPublicationAccount } from '../pr-monitoring/github-account.js';
+import { resolveReviewGatePublicationAccount } from '../pr-monitoring/github-account.js';
 import { loadRecipeQualityEvaluation } from '../quality/recipe-quality.js';
 import { assertReviewCommentLines } from '../review-publication/validate-comments.js';
 import {
@@ -418,18 +418,10 @@ export async function executeReviewGate(runId: string, stepGeneration?: number):
     }
 
     const commentsToPost = acceptedReview.lineComments;
-    let publicationAccount:
-      | Awaited<ReturnType<typeof resolveDefaultPublicationAccount>>
-      | undefined;
-    try {
-      publicationAccount = await resolveDefaultPublicationAccount(
-        current.createdByPrincipalId ?? runId,
-        ciRepo,
-      );
-    } catch {
-      // Viewed is optional. An unavailable credential snapshot preserves the existing poster.
-      publicationAccount = undefined;
-    }
+    const publicationAccount = await resolveReviewGatePublicationAccount(
+      current.createdByPrincipalId ?? runId,
+      ciRepo,
+    );
     const saveViewedFiles = async (viewedFiles: ReviewViewedFilesResult) => {
       const latest = getRun(runId);
       if (!latest || !resolvedDecision) throw new Error('Review gate is unavailable');

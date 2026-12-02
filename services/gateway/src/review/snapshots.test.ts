@@ -711,3 +711,39 @@ test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error 
     'readPersistedReviewSnapshot OUTCOME_UNKNOWN must classify as recoverable read-only error',
   );
 });
+
+test('captureCurrentReviewSnapshot records mergeBaseProven true on git merge-base and false on tip fallback', async () => {
+  const head = 'a'.repeat(40);
+  const mergeBase = 'b'.repeat(40);
+  const tipFallback = 'c'.repeat(40);
+
+  const runCapture = async (baseStdout: string) =>
+    captureCurrentReviewSnapshot(
+      makeVars(),
+      { baseRef: 'main' },
+      {
+        resolveContext: async () => ({ baseRef: 'origin/main', pathspecs: ['.'] }),
+        exec: async (_vars, command) => {
+          if (command === 'git rev-parse HEAD')
+            return { exitCode: 0, stdout: `${head}\n`, stderr: '' };
+          if (command.startsWith('git merge-base')) {
+            return { exitCode: 0, stdout: baseStdout, stderr: '' };
+          }
+          if (command.startsWith('git rev-parse --abbrev-ref HEAD')) {
+            return { exitCode: 0, stdout: 'feat/test\n', stderr: '' };
+          }
+          return { exitCode: 0, stdout: '', stderr: '' };
+        },
+      },
+    );
+
+  const proven = await runCapture(`${mergeBase}\n`);
+  assert.equal(proven.snapshot.source, 'local-git');
+  assert.equal(proven.snapshot.baseSha, mergeBase);
+  assert.equal(proven.snapshot.mergeBaseProven, true);
+
+  const fallback = await runCapture(`FARMSLOT_MERGE_BASE_TIP_FALLBACK\n${tipFallback}\n`);
+  assert.equal(fallback.snapshot.source, 'local-git');
+  assert.equal(fallback.snapshot.baseSha, tipFallback);
+  assert.equal(fallback.snapshot.mergeBaseProven, false);
+});

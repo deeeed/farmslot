@@ -1126,6 +1126,7 @@ test('the marker hatch admits a repro-marker baseline on the frozen publication 
     source: 'local-git',
     baseRef: 'origin/main',
     baseSha: mergeBase,
+    mergeBaseProven: true,
     headSha: f.headSha,
     capturedAt: '2026-12-02T03:00:00.000Z',
   };
@@ -1142,9 +1143,11 @@ test('the marker hatch admits a repro-marker baseline on the frozen publication 
   );
   assert.ok(inventory.some((entry) => entry.path === `artifacts/${f.baselineRoot}/proof.png`));
 
-  // Negative checks: stale comparison head, non-origin baseRef, unavailable comparison,
-  // unrelated commit, dirty tree, and standalone/after roles must all still be rejected.
+  // Negative checks: unproven/tip-fallback merge base, stale comparison head, non-origin baseRef,
+  // unavailable comparison, unrelated commit, dirty tree, and standalone/after roles must all be rejected.
   for (const invalid of [
+    { ...comparison, mergeBaseProven: false },
+    { ...comparison, mergeBaseProven: undefined },
     { ...comparison, headSha: 'e'.repeat(40) },
     { ...comparison, baseRef: null },
     { ...comparison, source: 'unavailable' as const },

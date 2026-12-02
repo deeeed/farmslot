@@ -277,18 +277,12 @@ function attachTypedSharedSignal<T>(entry: TypedInFlightEntry, signal?: AbortSig
 
 type TypedOpFn<T> = (ctx: GhCommandContext) => Promise<GitHubOpResult<T>>;
 
-interface LocalOwnerRouting {
-  owner?: string;
-  login?: string;
-}
-
 function resolveLocalOwnerRouting(
   owner: string | undefined,
   account?: GhRequestOpts['account'],
-): LocalOwnerRouting | undefined {
-  if (account || !owner) return undefined;
-  const login = resolveLocalGitHubAccountForOwner(owner);
-  return login ? { owner, login } : { owner };
+): string | null | undefined {
+  if (account) return undefined;
+  return owner ? (resolveLocalGitHubAccountForOwner(owner) ?? null) : null;
 }
 
 /**
@@ -301,7 +295,7 @@ async function runTypedOp<T>(
   isWrite: boolean,
   fn: TypedOpFn<T>,
   opts?: ServiceOpts,
-  routing?: LocalOwnerRouting,
+  routedLogin?: string | null,
 ): Promise<T> {
   const force = opts?.force === true || isWrite;
   const signal = opts?.signal;
@@ -322,7 +316,7 @@ async function runTypedOp<T>(
       controller.signal,
       opts?.account,
       caller,
-      routing,
+      routedLogin,
     ).finally(() => {
       typedInFlight.delete(cacheKey);
     });
@@ -331,12 +325,15 @@ async function runTypedOp<T>(
     return attachTypedSharedSignal<T>(entry, signal);
   }
 
-  return execTypedOp(cacheKey, opName, fn, signal, opts?.account, caller, routing);
+  return execTypedOp(cacheKey, opName, fn, signal, opts?.account, caller, routedLogin);
 }
 
 const GRAPHQL_OPS = new Set([GH_OP_PR_VIEW, GH_OP_PR_LIST, GH_OP_PR_CHECKS, GH_OP_GRAPHQL]);
 
-function quotaKeyForRequest(account?: GhRequestOpts['account'], routedLogin?: string): string {
+function quotaKeyForRequest(
+  account?: GhRequestOpts['account'],
+  routedLogin?: string | null,
+): string {
   if (account) return githubRequestCacheKey([], { ...account, scope: 'query-budget' });
   return routedLogin ? JSON.stringify(['local-route', routedLogin, []]) : githubRequestCacheKey([]);
 }
@@ -348,7 +345,7 @@ async function execTypedOp<T>(
   signal?: AbortSignal,
   account?: GhRequestOpts['account'],
   caller = 'graphql',
-  routing?: LocalOwnerRouting,
+  routedLogin?: string | null,
 ): Promise<T> {
   await acquire();
   try {
@@ -357,9 +354,9 @@ async function execTypedOp<T>(
       const retryAt = githubQueryBudget.anyReserved();
       if (retryAt) throw new GitHubQueryBudgetError(retryAt);
     }
-    const quotaKey = quotaKeyForRequest(account, routing?.login);
+    const quotaKey = quotaKeyForRequest(account, routedLogin);
     const previousRemaining = githubQueryBudget.peek(quotaKey)?.remaining;
-    const ctx: GhCommandContext = { signal, account, owner: routing?.owner };
+    const ctx: GhCommandContext = { signal, account, routedLogin };
     const result = await fn(ctx);
     if (result.headers) {
       updateQuotaFromHeaders(result.headers, quotaKey);
@@ -381,7 +378,7 @@ async function execTypedOp<T>(
     if (!(err instanceof Error)) throw err;
     if (err instanceof GitHubHttpError && err.headers) {
       // A 403/429 carries the exhausted quota: fence later queries before rejecting.
-      const quotaKey = quotaKeyForRequest(account, routing?.login);
+      const quotaKey = quotaKeyForRequest(account, routedLogin);
       updateQuotaFromHeaders(err.headers, quotaKey);
       githubQueryBudget.observeHeaders(quotaKey, err.headers);
     }
@@ -399,7 +396,7 @@ function typedOpKey(
   opName: string,
   params: unknown[],
   account?: GhRequestOpts['account'],
-  routedLogin?: string,
+  routedLogin?: string | null,
 ): string {
   return JSON.stringify([
     account
@@ -423,12 +420,12 @@ function defaultHost(opts?: { host?: string; account?: GhRequestOpts['account'] 
 /** Default `GitHubService` instance used by all callers in the gateway. */
 export const github: GitHubService = {
   prView(repo, prNumber, fields, opts) {
-    const routing = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
     const key = typedOpKey(
       GH_OP_PR_VIEW,
       [repo, prNumber, fields.slice().sort()],
       opts?.account,
-      routing?.login,
+      routedLogin,
     );
     return runTypedOp(
       key,
@@ -436,30 +433,30 @@ export const github: GitHubService = {
       false,
       (ctx) => githubPrViewOp(repo, prNumber, fields, ctx),
       opts,
-      routing,
+      routedLogin,
     );
   },
 
   prList(repo, filters, opts) {
-    const routing = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
-    const key = typedOpKey(GH_OP_PR_LIST, [repo, filters], opts?.account, routing?.login);
+    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const key = typedOpKey(GH_OP_PR_LIST, [repo, filters], opts?.account, routedLogin);
     return runTypedOp(
       key,
       GH_OP_PR_LIST,
       false,
       (ctx) => githubPrListOp(repo, filters, ctx),
       opts,
-      routing,
+      routedLogin,
     );
   },
 
   prListFields(repo, fields, filters, opts) {
-    const routing = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
     const key = typedOpKey(
       GH_OP_PR_LIST,
       [repo, fields.slice().sort(), filters],
       opts?.account,
-      routing?.login,
+      routedLogin,
     );
     return runTypedOp(
       key,
@@ -467,17 +464,17 @@ export const github: GitHubService = {
       false,
       (ctx) => githubPrListFieldsOp(repo, fields, filters, ctx),
       opts,
-      routing,
+      routedLogin,
     );
   },
 
   prChecks(repo, prNumber, fields, opts) {
-    const routing = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
     const key = typedOpKey(
       GH_OP_PR_CHECKS,
       [repo, prNumber, fields.slice().sort()],
       opts?.account,
-      routing?.login,
+      routedLogin,
     );
     return runTypedOp(
       key,
@@ -485,17 +482,17 @@ export const github: GitHubService = {
       false,
       (ctx) => githubPrChecksOp(repo, prNumber, fields, ctx),
       opts,
-      routing,
+      routedLogin,
     );
   },
 
   prCreate(repo, params, opts) {
-    const routing = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
     const key = typedOpKey(
       GH_OP_PR_CREATE,
       [repo, params.head, params.base, params.title],
       opts?.account,
-      routing?.login,
+      routedLogin,
     );
     return runTypedOp(
       key,
@@ -503,59 +500,59 @@ export const github: GitHubService = {
       true,
       (ctx) => githubPrCreateOp(repo, params, ctx),
       opts,
-      routing,
+      routedLogin,
     );
   },
 
   prEdit(repo, prNumber, params, opts) {
-    const routing = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
-    const key = typedOpKey(GH_OP_PR_EDIT, [repo, prNumber], opts?.account, routing?.login);
+    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const key = typedOpKey(GH_OP_PR_EDIT, [repo, prNumber], opts?.account, routedLogin);
     return runTypedOp(
       key,
       GH_OP_PR_EDIT,
       true,
       (ctx) => githubPrEditOp(repo, prNumber, params, ctx),
       opts,
-      routing,
+      routedLogin,
     );
   },
 
   prComment(repo, prNumber, body, opts) {
-    const routing = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
-    const key = typedOpKey(GH_OP_PR_COMMENT, [repo, prNumber], opts?.account, routing?.login);
+    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const key = typedOpKey(GH_OP_PR_COMMENT, [repo, prNumber], opts?.account, routedLogin);
     return runTypedOp(
       key,
       GH_OP_PR_COMMENT,
       true,
       (ctx) => githubPrCommentOp(repo, prNumber, body, ctx),
       opts,
-      routing,
+      routedLogin,
     );
   },
 
   prReady(repo, prNumber, opts) {
-    const routing = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
-    const key = typedOpKey(GH_OP_PR_READY, [repo, prNumber], opts?.account, routing?.login);
+    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const key = typedOpKey(GH_OP_PR_READY, [repo, prNumber], opts?.account, routedLogin);
     return runTypedOp(
       key,
       GH_OP_PR_READY,
       true,
       (ctx) => githubPrReadyOp(repo, prNumber, ctx),
       opts,
-      routing,
+      routedLogin,
     );
   },
 
   repoView(repo, opts) {
-    const routing = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
-    const key = typedOpKey(GH_OP_REPO_VIEW, [repo], opts?.account, routing?.login);
+    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const key = typedOpKey(GH_OP_REPO_VIEW, [repo], opts?.account, routedLogin);
     return runTypedOp(
       key,
       GH_OP_REPO_VIEW,
       false,
       (ctx) => githubRepoViewOp(repo, ctx),
       opts,
-      routing,
+      routedLogin,
     );
   },
 
@@ -568,15 +565,15 @@ export const github: GitHubService = {
     const owner =
       (opts?.repo ? extractGitHubOwnerFromRepo(opts.repo) : undefined) ??
       (typeof variables.owner === 'string' ? variables.owner : undefined);
-    const routing = resolveLocalOwnerRouting(owner, opts?.account);
-    const key = typedOpKey(GH_OP_GRAPHQL, [host, query, variables], opts?.account, routing?.login);
+    const routedLogin = resolveLocalOwnerRouting(owner, opts?.account);
+    const key = typedOpKey(GH_OP_GRAPHQL, [host, query, variables], opts?.account, routedLogin);
     return runTypedOp<T>(
       key,
       GH_OP_GRAPHQL,
       false,
       (ctx) => githubGraphQLOp<T>(host, query, variables, ctx),
       opts,
-      routing,
+      routedLogin,
     );
   },
 
@@ -591,12 +588,15 @@ export const github: GitHubService = {
       body: opts?.body,
       raw: opts?.raw,
     };
-    const routing = resolveLocalOwnerRouting(extractGitHubOwnerFromRestPath(path), opts?.account);
+    const routedLogin = resolveLocalOwnerRouting(
+      extractGitHubOwnerFromRestPath(path),
+      opts?.account,
+    );
     const key = typedOpKey(
       GH_OP_REST,
       [host, method.toUpperCase(), path, isWrite ? Date.now() : restOpts],
       opts?.account,
-      routing?.login,
+      routedLogin,
     );
     return runTypedOp<T>(
       key,
@@ -604,10 +604,15 @@ export const github: GitHubService = {
       isWrite,
       (ctx) => githubRestOp<T>(host, method, path, restOpts, ctx),
       opts,
-      routing,
+      routedLogin,
     );
   },
 };
+
+export interface GraphQLExchangeOpts extends ServiceOpts {
+  /** Pre-resolved node-local login so callers avoid resolving routing twice. */
+  routedLogin?: string | null;
+}
 
 /**
  * A GraphQL exchange whose envelope the caller classifies inside `exchange` (githubGraphQL),
@@ -618,17 +623,20 @@ export function runGitHubGraphQLExchange<T>(
   document: string,
   variables: Record<string, string | number | null>,
   exchange: (ctx: GhCommandContext) => Promise<GitHubOpResult<T>>,
-  opts?: ServiceOpts,
+  opts?: GraphQLExchangeOpts,
 ): Promise<T> {
   const owner = typeof variables.owner === 'string' ? variables.owner : undefined;
-  const routing = resolveLocalOwnerRouting(owner, opts?.account);
+  const routedLogin =
+    opts?.routedLogin !== undefined
+      ? opts.routedLogin
+      : resolveLocalOwnerRouting(owner, opts?.account);
   const key = typedOpKey(
     GH_OP_GRAPHQL,
     [host, 'envelope', document, variables],
     opts?.account,
-    routing?.login,
+    routedLogin,
   );
-  return runTypedOp<T>(key, GH_OP_GRAPHQL, false, exchange, opts, routing);
+  return runTypedOp<T>(key, GH_OP_GRAPHQL, false, exchange, opts, routedLogin);
 }
 
 function updateQuotaFromHeaders(headers: Map<string, string>, credentialKey: string): void {

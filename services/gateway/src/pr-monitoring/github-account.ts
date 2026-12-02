@@ -16,11 +16,39 @@ export async function resolvePRSourceAccount(
   return (await resolveAccount(ownerId, account)).binding;
 }
 
-/** Freeze the slot poster's existing default gh credential (or local owner mapping) without switching accounts. */
-export function resolveDefaultPublicationAccount(ownerId: string, repo?: string) {
+/** Resolve the node-local mapped account for `repo` (if any); propagates routing config errors. */
+export function resolveMappedGitHubAccountForRepo(repo?: string): PRSourceAccount | undefined {
   const owner = extractGitHubOwnerFromRepo(repo);
   const login = owner ? resolveLocalGitHubAccountForOwner(owner) : undefined;
-  return resolveAccount(ownerId, login ? { host: defaultGitHubHost(), login } : undefined);
+  return login ? { host: defaultGitHubHost(), login } : undefined;
+}
+
+/** Freeze the slot poster's existing default gh credential (or local owner mapping) without switching accounts. */
+export function resolveDefaultPublicationAccount(ownerId: string, repo?: string) {
+  return resolveAccount(ownerId, resolveMappedGitHubAccountForRepo(repo));
+}
+
+/**
+ * Resolve the review-gate publication account:
+ * - When the repo has a local owner mapping (or invalid routing config), fail closed if `/user`
+ *   verification or keyring resolution fails so formal review and inline comments never mix identities.
+ * - When the repo is unmapped, preserve the optional-Viewed ambient fallback.
+ */
+export async function resolveReviewGatePublicationAccount(
+  ownerId: string,
+  repo?: string,
+  resolveFn: typeof resolveDefaultPublicationAccount = resolveDefaultPublicationAccount,
+): Promise<Awaited<ReturnType<typeof resolveDefaultPublicationAccount>> | undefined> {
+  const mapped = resolveMappedGitHubAccountForRepo(repo);
+  if (mapped) {
+    return resolveFn(ownerId, repo);
+  }
+  try {
+    return await resolveFn(ownerId, repo);
+  } catch {
+    // Viewed is optional when no local account mapping pins this repo; preserve the existing poster.
+    return undefined;
+  }
 }
 
 async function resolveAccount(ownerId: string, account?: PRSourceAccount) {

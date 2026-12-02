@@ -926,10 +926,12 @@ export function preWorkBaseSeed(
 /**
  * ADR-062: before-only evidence may also use the merge base of the exact selected head and
  * its publication base, from the frozen local comparison. Publication admission and review
- * guidance accept the same identity.
+ * guidance accept the same identity. A known tip-fallback snapshot (`mergeBaseProven === false`)
+ * is never admitted as a merge base.
  */
 export function publicationMergeBase(comparison?: ReviewDiffSnapshot): string | undefined {
   return comparison?.source === 'local-git' &&
+    comparison.mergeBaseProven !== false &&
     comparison.baseRef?.startsWith('origin/') &&
     typeof comparison.baseSha === 'string' &&
     /^[a-f0-9]{40}$/iu.test(comparison.baseSha) &&
@@ -937,6 +939,14 @@ export function publicationMergeBase(comparison?: ReviewDiffSnapshot): string | 
     /^[a-f0-9]{40}$/iu.test(comparison.headSha)
     ? comparison.baseSha
     : undefined;
+}
+
+/**
+ * A publication merge base explicitly proven by `git merge-base` (never a ref-tip fallback from
+ * a shallow checkout or unrelated history). Required before admitting a marker commit on it.
+ */
+export function publicationProvenMergeBase(comparison?: ReviewDiffSnapshot): string | undefined {
+  return comparison?.mergeBaseProven === true ? publicationMergeBase(comparison) : undefined;
 }
 
 export function publicationBaselineContext(
@@ -1204,9 +1214,9 @@ export async function assertPublicationManifestOwnership(
               ).length > 0;
             // The templates have the worker commit a BUG_MARKER before it
             // records the baseline, so the baseline legitimately sits one
-            // commit past a recorded base (or the verified publication merge base).
-            // Each candidate gets the hatch: the marker's parent is whichever
-            // unchanged base the worker actually started on.
+            // commit past a recorded base (or a proven publication merge base).
+            // Pass all eligible parent bases together so capture inspects each
+            // marker commit on the slot at most once.
             let markerBaseline = false;
             if (
               beforeOnly &&
@@ -1216,19 +1226,14 @@ export async function assertPublicationManifestOwnership(
               provenance.dirty === false &&
               (!baseline?.branch ||
                 provenance.branch === baseline.branch ||
-                provenance.branch === 'detached')
+                provenance.branch === 'detached') &&
+              baseline?.markerBaseline
             ) {
-              for (const base of beforeBases) {
-                if (await baseline?.markerBaseline?.(provenance.git_ref, base, io, artifactsDir)) {
-                  markerBaseline = true;
-                  break;
-                }
-              }
+              const markerCandidateBases = [...beforeBases];
+              const provenMergeBase = publicationProvenMergeBase(comparison);
               if (
-                !markerBaseline &&
-                mergeBase !== undefined &&
-                !beforeBases.includes(mergeBase) &&
-                baseline?.markerBaseline &&
+                provenMergeBase !== undefined &&
+                !markerCandidateBases.includes(provenMergeBase) &&
                 headSha !== null
               ) {
                 let verifiedHeadSha: string | undefined;
@@ -1243,13 +1248,17 @@ export async function assertPublicationManifestOwnership(
                   )
                     throw error;
                 }
-                if (
-                  verifiedHeadSha &&
-                  comparison?.headSha === verifiedHeadSha &&
-                  (await baseline.markerBaseline(provenance.git_ref, mergeBase, io, artifactsDir))
-                ) {
-                  markerBaseline = true;
+                if (verifiedHeadSha && comparison?.headSha === verifiedHeadSha) {
+                  markerCandidateBases.push(provenMergeBase);
                 }
+              }
+              if (markerCandidateBases.length > 0) {
+                markerBaseline = await baseline.markerBaseline(
+                  provenance.git_ref,
+                  markerCandidateBases,
+                  io,
+                  artifactsDir,
+                );
               }
             }
             const gitRefInvalid = beforeOnly

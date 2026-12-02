@@ -43,8 +43,17 @@ export interface GhAccount {
 export interface GhCommandContext {
   signal?: AbortSignal;
   account?: GhAccount;
-  /** Repository owner/org for node-local owner -> account routing when no explicit account is bound. */
-  owner?: string;
+  /**
+   * Node-local GitHub login pinned once at operation start.
+   * `null` means local routing was evaluated and resolved to the ambient account.
+   */
+  routedLogin?: string | null;
+}
+
+function pinContextRouting(ctx: GhCommandContext, owner: string | undefined): GhCommandContext {
+  if (ctx.account || ctx.routedLogin !== undefined) return ctx;
+  const login = owner ? resolveLocalGitHubAccountForOwner(owner) : undefined;
+  return { ...ctx, routedLogin: login ?? null };
 }
 
 const GH_DEFAULT_ACCEPT =
@@ -126,13 +135,8 @@ async function send(
   host: string,
   request: SendRequest,
   context: GhCommandContext,
-  owner?: string,
 ): Promise<GitHubHttpResponse> {
-  const effectiveOwner = owner ?? context.owner;
-  const routedLogin =
-    !context.account && effectiveOwner
-      ? resolveLocalGitHubAccountForOwner(effectiveOwner)
-      : undefined;
+  const routedLogin = !context.account && context.routedLogin ? context.routedLogin : undefined;
   let token = context.account?.token ?? (await resolveGitHubToken(host, routedLogin));
   for (let attempt = 0; ; attempt++) {
     const key =
@@ -311,10 +315,7 @@ async function porcelainGraphQL<T>(
   variables: Params,
   context: GhCommandContext,
   state: PorcelainState,
-  owner?: string,
 ): Promise<T> {
-  const resolvedOwner =
-    owner ?? context.owner ?? (typeof variables.owner === 'string' ? variables.owner : undefined);
   const response = await send(
     host,
     {
@@ -328,7 +329,6 @@ async function porcelainGraphQL<T>(
       body: JSON.stringify({ query, variables }),
     },
     context,
-    resolvedOwner,
   );
   state.headers = response.headers;
   state.graphqlCost += graphqlCostOf(response.body) || 1;
@@ -347,9 +347,7 @@ async function porcelainRest(
   body: Params | undefined,
   context: GhCommandContext,
   state: PorcelainState,
-  owner?: string,
 ): Promise<JsonObject> {
-  const resolvedOwner = owner ?? context.owner ?? extractGitHubOwnerFromRestPath(path);
   const response = await send(
     host,
     {
@@ -359,7 +357,6 @@ async function porcelainRest(
       body: body ? JSON.stringify(body) : undefined,
     },
     context,
-    resolvedOwner,
   );
   state.headers = response.headers;
   if (response.status > 299)
@@ -614,17 +611,19 @@ export async function githubPrViewOp(
   ctx: GhCommandContext,
 ): Promise<GitHubOpResult<JsonObject>> {
   const ref = parseRepo(repo, ctx);
+  const opCtx = pinContextRouting(ctx, ref.owner);
   const state: PorcelainState = { graphqlCost: 0 };
   const data = await porcelainGraphQL<{ repository?: { pullRequest?: JsonObject } }>(
     ref.host,
     `query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {repository(owner: $owner, name: $repo) {pullRequest(number: $pr_number) {id,${prFieldQuery(fields)}}} rateLimit{cost}}`,
     { owner: ref.owner, repo: ref.name, pr_number: prNumber },
-    ctx,
+    opCtx,
     state,
   );
   const pr = data.repository?.pullRequest;
   if (!pr) throw new GhFailure(`no pull requests found for number ${prNumber}`);
-  if (fields.includes('reviews')) pr.reviews = await preloadReviews(ref, prNumber, pr, ctx, state);
+  if (fields.includes('reviews'))
+    pr.reviews = await preloadReviews(ref, prNumber, pr, opCtx, state);
   return { data: exportPR(pr, fields), headers: state.headers, graphqlCost: state.graphqlCost };
 }
 
@@ -664,6 +663,7 @@ export async function githubPrListOp(
   ctx: GhCommandContext,
 ): Promise<GitHubOpResult<JsonObject[]>> {
   const ref = parseRepo(repo, ctx);
+  const opCtx = pinContextRouting(ctx, ref.owner);
   const limit = filters.limit ?? 30;
   if (!Number.isInteger(limit) || limit < 1) throw new GhFailure(`invalid limit: ${limit}`);
   const states = PR_LIST_STATES[filters.state ?? 'open'];
@@ -685,7 +685,7 @@ export async function githubPrListOp(
           pageInfo?: { hasNextPage?: boolean; endCursor?: string };
         };
       };
-    }>(ref.host, query, variables, ctx, state);
+    }>(ref.host, query, variables, opCtx, state);
     const page = data.repository?.pullRequests;
     let done = false;
     for (const pr of page?.nodes ?? []) {
@@ -713,6 +713,7 @@ export async function githubPrListFieldsOp(
   ctx: GhCommandContext,
 ): Promise<GitHubOpResult<JsonObject[]>> {
   const ref = parseRepo(repo, ctx);
+  const opCtx = pinContextRouting(ctx, ref.owner);
   const limit = filters.limit ?? 30;
   if (!Number.isInteger(limit) || limit < 1) throw new GhFailure(`invalid limit: ${limit}`);
   const states = PR_LIST_STATES[filters.state ?? 'open'];
@@ -735,7 +736,7 @@ export async function githubPrListFieldsOp(
           pageInfo?: { hasNextPage?: boolean; endCursor?: string };
         };
       };
-    }>(ref.host, query, variables, ctx, state);
+    }>(ref.host, query, variables, opCtx, state);
     const page = data.repository?.pullRequests;
     let done = false;
     for (const pr of page?.nodes ?? []) {
@@ -764,6 +765,7 @@ export async function githubPrChecksOp(
   for (const field of fields)
     if (!CHECK_FIELDS.has(field)) throw new GhFailure(`Unknown JSON field: "${field}"`);
   const ref = parseRepo(repo, ctx);
+  const opCtx = pinContextRouting(ctx, ref.owner);
   const state: PorcelainState = { graphqlCost: 0 };
   const variables: Params = { owner: ref.owner, repo: ref.name, pr_number: prNumber };
   const contexts: CheckContextNode[] = [];
@@ -787,7 +789,7 @@ export async function githubPrChecksOp(
           };
         } | null;
       };
-    }>(ref.host, PR_CHECKS_QUERY, variables, ctx, state);
+    }>(ref.host, PR_CHECKS_QUERY, variables, opCtx, state);
     const pr = data.repository?.pullRequest;
     if (!pr) throw new GhFailure(`no pull requests found for number ${prNumber}`);
     headRefName = pr.headRefName ?? '';
@@ -812,6 +814,7 @@ export async function githubPrCreateOp(
   ctx: GhCommandContext,
 ): Promise<GitHubOpResult<string>> {
   const ref = parseRepo(repo, ctx);
+  const opCtx = pinContextRouting(ctx, ref.owner);
   const prefix = `repos/${ref.owner}/${ref.name}`;
   const state: PorcelainState = { graphqlCost: 0 };
   const created = await porcelainRest(
@@ -825,7 +828,7 @@ export async function githubPrCreateOp(
       body: params.body,
       draft: params.draft === true,
     },
-    ctx,
+    opCtx,
     state,
   );
   return { data: `${asString(created.html_url)}\n`, headers: state.headers };
@@ -838,6 +841,7 @@ export async function githubPrEditOp(
   ctx: GhCommandContext,
 ): Promise<GitHubOpResult<string>> {
   const ref = parseRepo(repo, ctx);
+  const opCtx = pinContextRouting(ctx, ref.owner);
   const prefix = `repos/${ref.owner}/${ref.name}`;
   const state: PorcelainState = { graphqlCost: 0 };
   const update: Params = {};
@@ -849,7 +853,7 @@ export async function githubPrEditOp(
     'PATCH',
     `${prefix}/pulls/${prNumber}`,
     update,
-    ctx,
+    opCtx,
     state,
   );
   return { data: `${asString(edited.html_url)}\n`, headers: state.headers };
@@ -862,6 +866,7 @@ export async function githubPrCommentOp(
   ctx: GhCommandContext,
 ): Promise<GitHubOpResult<string>> {
   const ref = parseRepo(repo, ctx);
+  const opCtx = pinContextRouting(ctx, ref.owner);
   const prefix = `repos/${ref.owner}/${ref.name}`;
   const state: PorcelainState = { graphqlCost: 0 };
   const comment = await porcelainRest(
@@ -869,7 +874,7 @@ export async function githubPrCommentOp(
     'POST',
     `${prefix}/issues/${prNumber}/comments`,
     { body },
-    ctx,
+    opCtx,
     state,
   );
   return { data: `${asString(comment.html_url)}\n`, headers: state.headers };
@@ -881,6 +886,7 @@ export async function githubPrReadyOp(
   ctx: GhCommandContext,
 ): Promise<GitHubOpResult<void>> {
   const ref = parseRepo(repo, ctx);
+  const opCtx = pinContextRouting(ctx, ref.owner);
   const prefix = `repos/${ref.owner}/${ref.name}`;
   const state: PorcelainState = { graphqlCost: 0 };
   const pr = await porcelainRest(
@@ -888,7 +894,7 @@ export async function githubPrReadyOp(
     'GET',
     `${prefix}/pulls/${prNumber}`,
     undefined,
-    ctx,
+    opCtx,
     state,
   );
   if (pr.state === 'closed')
@@ -900,9 +906,8 @@ export async function githubPrReadyOp(
     ref.host,
     'mutation PullRequestReadyForReview($id: ID!) {markPullRequestReadyForReview(input: {pullRequestId: $id}) {clientMutationId}}',
     { id: asString(pr.node_id) },
-    ctx,
+    opCtx,
     state,
-    ref.owner,
   );
   return { data: undefined, headers: state.headers, graphqlCost: state.graphqlCost };
 }
@@ -912,13 +917,14 @@ export async function githubRepoViewOp(
   ctx: GhCommandContext,
 ): Promise<GitHubOpResult<{ nameWithOwner: string }>> {
   const ref = parseRepo(repo, ctx);
+  const opCtx = pinContextRouting(ctx, ref.owner);
   const state: PorcelainState = { graphqlCost: 0 };
   const data = await porcelainRest(
     ref.host,
     'GET',
     `repos/${ref.owner}/${ref.name}`,
     undefined,
-    ctx,
+    opCtx,
     state,
   );
   return { data: { nameWithOwner: asString(data.full_name) }, headers: state.headers };
@@ -930,8 +936,10 @@ export async function githubGraphQLOp<T>(
   variables: Record<string, string | number | null>,
   ctx: GhCommandContext,
 ): Promise<GitHubOpResult<T>> {
+  const owner = typeof variables.owner === 'string' ? variables.owner : undefined;
+  const opCtx = pinContextRouting(ctx, owner);
   const state: PorcelainState = { graphqlCost: 0 };
-  const data = await porcelainGraphQL<T>(host, query, variables as Params, ctx, state);
+  const data = await porcelainGraphQL<T>(host, query, variables as Params, opCtx, state);
   return { data, headers: state.headers, graphqlCost: state.graphqlCost };
 }
 
@@ -954,10 +962,10 @@ export async function githubRestOp<T>(
     ...opts.headers,
   };
   const body = opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
-  const owner = ctx.owner ?? extractGitHubOwnerFromRestPath(path);
+  const opCtx = pinContextRouting(ctx, extractGitHubOwnerFromRestPath(path));
 
   if (!opts.paginate) {
-    const response = await send(host, { method: methodUpper, url, headers, body }, ctx, owner);
+    const response = await send(host, { method: methodUpper, url, headers, body }, opCtx);
     if (response.status > 299)
       throw new GitHubHttpError(response.status, httpErrorMessage(response), response.headers);
     if (opts.raw) return { data: response.body as T, headers: response.headers };
@@ -973,8 +981,7 @@ export async function githubRestOp<T>(
     const response = await send(
       host,
       { method: methodUpper, url, headers, body: pageCount === 0 ? body : undefined },
-      ctx,
-      owner,
+      opCtx,
     );
     lastHeaders = response.headers;
     if (response.status > 299)

@@ -20,14 +20,83 @@ interface MarkerBaselineReceipt {
   markerSha: string;
 }
 
+export type BaseFileSourceReader = (filePath: string) => Promise<string | null>;
+
+function hasParseError(tsMod: typeof ts, node: ts.Node): boolean {
+  return (
+    Boolean(node.flags & tsMod.NodeFlags.ThisNodeHasError) ||
+    Boolean(tsMod.forEachChild(node, (child) => hasParseError(tsMod, child)))
+  );
+}
+
+function bindingNameDeclares(tsMod: typeof ts, name: ts.BindingName, identifier: string): boolean {
+  if (tsMod.isIdentifier(name)) return name.text === identifier;
+  for (const element of name.elements) {
+    if (!tsMod.isOmittedExpression(element) && bindingNameDeclares(tsMod, element.name, identifier))
+      return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true if the surrounding file declares or imports any runtime binding named `console`
+ * (or uses `with (...)`, or fails to parse cleanly), which could shadow global `console`.
+ */
+export async function fileDeclaresConsoleBinding(
+  sourceText: string,
+  filePath: string,
+): Promise<boolean> {
+  const tsMod = await import('typescript');
+  const source = tsMod.createSourceFile(filePath, sourceText, tsMod.ScriptTarget.Latest, true);
+  if (hasParseError(tsMod, source)) return true;
+
+  const visit = (node: ts.Node): boolean => {
+    if (tsMod.isWithStatement(node)) return true;
+    if (tsMod.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      if (clause && clause.phaseModifier !== tsMod.SyntaxKind.TypeKeyword) {
+        if (clause.name?.text === 'console') return true;
+        if (clause.namedBindings) {
+          if (tsMod.isNamespaceImport(clause.namedBindings)) {
+            if (clause.namedBindings.name.text === 'console') return true;
+          } else {
+            for (const element of clause.namedBindings.elements) {
+              if (!element.isTypeOnly && element.name.text === 'console') return true;
+            }
+          }
+        }
+      }
+    } else if (tsMod.isImportEqualsDeclaration(node)) {
+      if (!node.isTypeOnly && node.name.text === 'console') return true;
+    } else if (tsMod.isVariableDeclaration(node) || tsMod.isParameter(node)) {
+      if (bindingNameDeclares(tsMod, node.name, 'console')) return true;
+    } else if (
+      tsMod.isFunctionDeclaration(node) ||
+      tsMod.isFunctionExpression(node) ||
+      tsMod.isClassDeclaration(node) ||
+      tsMod.isClassExpression(node) ||
+      tsMod.isEnumDeclaration(node) ||
+      tsMod.isModuleDeclaration(node)
+    ) {
+      if (node.name && tsMod.isIdentifier(node.name) && node.name.text === 'console') return true;
+    } else if (tsMod.isCatchClause(node) && node.variableDeclaration) {
+      if (bindingNameDeclares(tsMod, node.variableDeclaration.name, 'console')) return true;
+    }
+    return Boolean(tsMod.forEachChild(node, visit));
+  };
+
+  return visit(source);
+}
+
 /** Only added diagnostic statements qualify, never a subject that labels a product edit as debug. */
 export async function isTicketMarkerCommit(
   output: string,
   baseSha: string,
   markerSha: string,
   ticket: string,
+  readBaseFile?: BaseFileSourceReader,
 ): Promise<boolean> {
-  const ts = await import('typescript');
+  const tsMod = await import('typescript');
   const [sha, parents, subject, patch] = output.split('\0');
   if (
     sha !== markerSha ||
@@ -39,6 +108,7 @@ export async function isTicketMarkerCommit(
   let added: string[] = [];
   let files = 0;
   let markers = 0;
+  let currentFile: string | undefined;
   /** Logger objects the worker templates prescribe for a marker, and nothing else. */
   const loggerObjects = new Set(['DevLogger', 'Logger', 'console']);
   /** Diagnostic methods admitted on the global `console` only, never an import bound as `console`. */
@@ -48,20 +118,24 @@ export async function isTicketMarkerCommit(
   const loggedThrough = new Set<string>();
   /** Non-`log` console diagnostic calls are admitted for the global console only, never an import bound as `console`. */
   let loggedGlobalConsoleMethod = false;
+  /** Files whose added marker statements invoke `console.*`, checked against base file source for shadowing. */
+  const filesUsingConsole = new Set<string>();
   const finishHunk = () => {
     if (!added.length) return true;
-    const source = ts.createSourceFile('marker.ts', added.join('\n'), ts.ScriptTarget.Latest, true);
+    const source = tsMod.createSourceFile(
+      'marker.ts',
+      added.join('\n'),
+      tsMod.ScriptTarget.Latest,
+      true,
+    );
     added = [];
-    const hasParseError = (node: ts.Node): boolean =>
-      Boolean(node.flags & ts.NodeFlags.ThisNodeHasError) ||
-      Boolean(ts.forEachChild(node, hasParseError));
-    if (hasParseError(source) || !source.statements.length) return false;
+    if (hasParseError(tsMod, source) || !source.statements.length) return false;
     const onlyLogs = (statement: ts.Statement): boolean => {
       // A file that does not already import its logger needs the import to log
       // at all, which is why a template-conformant marker commit adds one. Only
       // a plain value import binding a name, and only when that name is what
       // the marker logs through — checked once the whole patch is read.
-      if (ts.isImportDeclaration(statement)) {
+      if (tsMod.isImportDeclaration(statement)) {
         const clause = statement.importClause;
         // No import clause at all is a side-effect-only import, which runs
         // module code; a phase modifier is `type` (binds nothing) or `defer`.
@@ -72,13 +146,13 @@ export async function isTicketMarkerCommit(
         // else behind a logger name — and a namespace import called `console`
         // shadowed the global for the rest of the file.
         if (
-          !ts.isStringLiteralLike(statement.moduleSpecifier) ||
+          !tsMod.isStringLiteralLike(statement.moduleSpecifier) ||
           !/(?:^|\/)(?:dev-?)?logger$/iu.test(
             statement.moduleSpecifier.text.replace(/\.[jt]sx?$/u, ''),
           )
         )
           return false;
-        if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) return false;
+        if (clause.namedBindings && tsMod.isNamespaceImport(clause.namedBindings)) return false;
         const bound: string[] = [];
         // A default import binds the module's own export under the name the
         // marker logs through; a named one must not rename, so the name in the
@@ -93,22 +167,22 @@ export async function isTicketMarkerCommit(
         for (const name of bound) importedBindings.add(name);
         return true;
       }
-      if (ts.isIfStatement(statement)) {
+      if (tsMod.isIfStatement(statement)) {
         if (statement.elseStatement || writesValue(statement.expression)) return false;
-        return ts.isBlock(statement.thenStatement)
+        return tsMod.isBlock(statement.thenStatement)
           ? statement.thenStatement.statements.length > 0 &&
               statement.thenStatement.statements.every(onlyLogs)
           : onlyLogs(statement.thenStatement);
       }
-      if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression))
+      if (!tsMod.isExpressionStatement(statement) || !tsMod.isCallExpression(statement.expression))
         return false;
       const call = statement.expression;
       // Mobile logs through DevLogger or Logger, Terminal and Extension through
       // console; the gate used to admit only the first, so no template could
       // ever produce a marker it accepted.
       const loggerObject =
-        ts.isPropertyAccessExpression(call.expression) &&
-        ts.isIdentifier(call.expression.expression) &&
+        tsMod.isPropertyAccessExpression(call.expression) &&
+        tsMod.isIdentifier(call.expression.expression) &&
         (call.expression.name.text === 'log' ||
           (call.expression.expression.text === 'console' &&
             globalConsoleMethods.has(call.expression.name.text)))
@@ -118,16 +192,16 @@ export async function isTicketMarkerCommit(
       const message = call.arguments[0];
       const prefix =
         message &&
-        (ts.isStringLiteralLike(message)
+        (tsMod.isStringLiteralLike(message)
           ? message.text
-          : ts.isTemplateExpression(message)
+          : tsMod.isTemplateExpression(message)
             ? message.head.text
             : undefined);
       if (!prefix?.startsWith(`[${ticket}] BUG_MARKER:`) || call.arguments.some(writesValue))
         return false;
       loggedThrough.add(loggerObject);
       if (
-        ts.isPropertyAccessExpression(call.expression) &&
+        tsMod.isPropertyAccessExpression(call.expression) &&
         globalConsoleMethods.has(call.expression.name.text)
       )
         loggedGlobalConsoleMethod = true;
@@ -139,26 +213,26 @@ export async function isTicketMarkerCommit(
 
   function writesValue(node: ts.Node): boolean {
     if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      tsMod.isBinaryExpression(node) &&
+      node.operatorToken.kind >= tsMod.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= tsMod.SyntaxKind.LastAssignment
     )
       return true;
     if (
-      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken ||
-        node.operator === ts.SyntaxKind.MinusMinusToken)
+      (tsMod.isPrefixUnaryExpression(node) || tsMod.isPostfixUnaryExpression(node)) &&
+      (node.operator === tsMod.SyntaxKind.PlusPlusToken ||
+        node.operator === tsMod.SyntaxKind.MinusMinusToken)
     )
       return true;
     if (
-      ts.isDeleteExpression(node) ||
-      ts.isAwaitExpression(node) ||
-      ts.isNewExpression(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isFunctionExpression(node)
+      tsMod.isDeleteExpression(node) ||
+      tsMod.isAwaitExpression(node) ||
+      tsMod.isNewExpression(node) ||
+      tsMod.isArrowFunction(node) ||
+      tsMod.isFunctionExpression(node)
     )
       return true;
-    return Boolean(ts.forEachChild(node, writesValue));
+    return Boolean(tsMod.forEachChild(node, writesValue));
   }
 
   /**
@@ -170,9 +244,14 @@ export async function isTicketMarkerCommit(
     const justified =
       [...importedBindings].every((name) => loggedThrough.has(name)) &&
       !(loggedGlobalConsoleMethod && importedBindings.has('console'));
+    if (justified && loggedThrough.has('console')) {
+      if (!currentFile) return false;
+      filesUsingConsole.add(currentFile);
+    }
     importedBindings.clear();
     loggedThrough.clear();
     loggedGlobalConsoleMethod = false;
+    currentFile = undefined;
     return justified;
   };
 
@@ -182,96 +261,151 @@ export async function isTicketMarkerCommit(
       files += 1;
     } else if (line.startsWith('@@ ')) {
       if (!finishHunk()) return false;
-    } else if (line.startsWith('+++ b/') || line.startsWith('--- a/')) {
+    } else if (line.startsWith('+++ b/')) {
+      currentFile = line.slice('+++ b/'.length);
+    } else if (line.startsWith('--- a/')) {
       continue;
     } else if (line.startsWith('+')) added.push(line.slice(1));
     else if (line.startsWith('index ')) {
       if (!/^index [a-f0-9]+\.\.[a-f0-9]+ 100(?:644|755)$/u.test(line)) return false;
     } else if (line !== '') return false; // Deletions, renames, modes, binary data and context all refuse.
   }
-  return finishHunk() && closeFile() && files > 0 && markers > 0;
+  if (!(finishHunk() && closeFile() && files > 0 && markers > 0)) return false;
+
+  if (filesUsingConsole.size > 0 && readBaseFile) {
+    for (const filePath of filesUsingConsole) {
+      const baseSource = await readBaseFile(filePath);
+      if (baseSource === null || (await fileDeclaresConsoleBinding(baseSource, filePath)))
+        return false;
+    }
+  }
+  return true;
 }
 
-/** Capture verifies Git once; retained readers admit only the exact gateway-owned, pinned receipt. */
+/** Capture verifies Git once per marker commit; retained readers admit only the exact gateway-owned, pinned receipt. */
 export function markerBaselineVerifier(run: Run, inventory: readonly ArtifactRef[] | null) {
   const checks = new Map<string, Promise<boolean>>();
+  const commitShows = new Map<string, Promise<string | null>>();
+  const baseFiles = new Map<string, Promise<string | null>>();
   return (
     markerSha: string,
-    baseSha: string,
+    baseShas: string | readonly string[],
     io: PublicationManifestReadIO,
     artifactsDir: string,
   ): Promise<boolean> => {
-    const key = `${baseSha}/${markerSha}`;
+    const candidates = [
+      ...new Set(
+        (typeof baseShas === 'string' ? [baseShas] : baseShas).filter((sha) =>
+          /^[a-f0-9]{40}$/u.test(sha),
+        ),
+      ),
+    ];
+    if (!candidates.length) return Promise.resolve(false);
+    const key = `${markerSha}:${candidates.join(',')}`;
     let pending = checks.get(key);
     if (!pending) {
-      pending = verify(markerSha, baseSha, io, artifactsDir);
+      pending = verify(markerSha, candidates, io, artifactsDir);
       checks.set(key, pending);
     }
     return pending;
   };
   async function verify(
     markerSha: string,
-    baseSha: string,
+    candidates: readonly string[],
     io: PublicationManifestReadIO,
     artifactsDir: string,
   ): Promise<boolean> {
-    if (
-      run.flowType !== 'fix-bug' ||
-      !run.taskFile ||
-      !/^[a-f0-9]{40}$/u.test(markerSha) ||
-      !/^[a-f0-9]{40}$/u.test(baseSha)
-    )
+    if (run.flowType !== 'fix-bug' || !run.taskFile || !/^[a-f0-9]{40}$/u.test(markerSha))
       return false;
-    const relative = `${BASELINE_MARKER_DIR}/${baseSha}-${markerSha}.json`;
-    const expected: MarkerBaselineReceipt = {
-      version: 1,
-      runId: run.id,
-      ticket: run.ticketOrPr,
-      baseSha,
-      markerSha,
-    };
     if (inventory !== null) {
-      const digest = inventory
-        .find((entry) => entry.path === `artifacts/${relative}`)
-        ?.sha256?.replace(/^sha256:/u, '');
-      if (!digest) return false;
-      const bytes = await io.readText(path.join(artifactsDir, relative));
-      if (!bytes || createHash('sha256').update(bytes).digest('hex') !== digest) return false;
-      let receipt: unknown;
-      try {
-        receipt = JSON.parse(bytes);
-      } catch {
-        return false;
-      } // Malformed retained metadata grants no admission.
-      return (
-        isRecord(receipt) &&
-        Object.entries(expected).every(([key, value]) => receipt[key] === value)
-      );
+      for (const baseSha of candidates) {
+        const relative = `${BASELINE_MARKER_DIR}/${baseSha}-${markerSha}.json`;
+        const expected: MarkerBaselineReceipt = {
+          version: 1,
+          runId: run.id,
+          ticket: run.ticketOrPr,
+          baseSha,
+          markerSha,
+        };
+        const digest = inventory
+          .find((entry) => entry.path === `artifacts/${relative}`)
+          ?.sha256?.replace(/^sha256:/u, '');
+        if (!digest) continue;
+        const bytes = await io.readText(path.join(artifactsDir, relative));
+        if (!bytes || createHash('sha256').update(bytes).digest('hex') !== digest) continue;
+        let receipt: unknown;
+        try {
+          receipt = JSON.parse(bytes);
+        } catch {
+          continue;
+        } // Malformed retained metadata grants no admission.
+        if (
+          isRecord(receipt) &&
+          Object.entries(expected).every(([key, value]) => receipt[key] === value)
+        )
+          return true;
+      }
+      return false;
     }
     if (!run.slotId) return false;
     const vars = await loadSlotVars(run.slotId);
     if (vars.projectName !== run.project) return false;
-    const result = await execArgvOnSlot(
-      vars,
-      [
-        'git',
-        '--no-replace-objects',
-        'show',
-        '--format=%H%x00%P%x00%s%x00',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--no-renames',
-        '--unified=0',
-        markerSha,
-        '--',
-      ],
-      { timeout: 10_000, maxBuffer: 1024 * 1024 },
-    );
+    let showPromise = commitShows.get(markerSha);
+    if (!showPromise) {
+      showPromise = execArgvOnSlot(
+        vars,
+        [
+          'git',
+          '--no-replace-objects',
+          'show',
+          '--format=%H%x00%P%x00%s%x00',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
+          '--unified=0',
+          markerSha,
+          '--',
+        ],
+        { timeout: 10_000, maxBuffer: 1024 * 1024 },
+      ).then((result) => (result.exitCode === 0 ? result.stdout : null));
+      commitShows.set(markerSha, showPromise);
+    }
+    const showStdout = await showPromise;
+    if (showStdout === null) return false;
+    const parents = showStdout.split('\0')[1] ?? '';
+    const matchedBase = candidates.find((base) => base === parents);
+    if (!matchedBase) return false;
+    const readBaseFile: BaseFileSourceReader = (filePath) => {
+      const cacheKey = `${matchedBase}:${filePath}`;
+      let pending = baseFiles.get(cacheKey);
+      if (!pending) {
+        pending = execArgvOnSlot(
+          vars,
+          ['git', '--no-replace-objects', 'show', `${matchedBase}:${filePath}`],
+          { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 },
+        ).then((result) => (result.exitCode === 0 ? result.stdout : null));
+        baseFiles.set(cacheKey, pending);
+      }
+      return pending;
+    };
     if (
-      result.exitCode !== 0 ||
-      !(await isTicketMarkerCommit(result.stdout, baseSha, markerSha, run.ticketOrPr))
+      !(await isTicketMarkerCommit(
+        showStdout,
+        matchedBase,
+        markerSha,
+        run.ticketOrPr,
+        readBaseFile,
+      ))
     )
       return false;
+    const relative = `${BASELINE_MARKER_DIR}/${matchedBase}-${markerSha}.json`;
+    const expected: MarkerBaselineReceipt = {
+      version: 1,
+      runId: run.id,
+      ticket: run.ticketOrPr,
+      baseSha: matchedBase,
+      markerSha,
+    };
     await writeAtomicJSON(path.join(path.dirname(run.taskFile), 'artifacts', relative), expected);
     return true;
   }
