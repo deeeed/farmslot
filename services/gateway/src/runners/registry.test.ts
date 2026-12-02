@@ -2349,7 +2349,7 @@ describe('buildLaunchCommand', () => {
         /-e '\/tmp\/\.farmslot-runtime\/repo\/\.agent\/\.observability\/bin\/pi-farmslot-observability\.ts'/,
       );
       assert.match(cmd, /--thinking high/);
-      assert.match(cmd, /--model xai\/grok-4\.7/);
+      assert.match(cmd, /--model litellm\/deepseek-v4p1-flash/);
       assert.doesNotMatch(cmd, /(^|[\s])-p([\s]|$)/);
       assert.doesNotMatch(cmd, /--mode json/);
       assert.doesNotMatch(cmd, /Read TASK/);
