@@ -147,10 +147,10 @@ Unselected provider configuration and keys remain absent. Blind discovery uses
 `FARMSLOT_MODEL` to restrict sources, including default Ollama discovery, and
 never falls back from the router key to the LiteLLM key.
 
-Pi's default and unqualified `grok-*` models resolve to `xai/…` through its shared
-model adapter. Custom providers that require another environment name must add
-an exact capability entry and a regression test. Prefer the runner's own config
-for custom provider authentication.
+Pi's default model (`litellm/deepseek-v4p1-flash`) resolves to `litellm/…` and unqualified `grok-*`
+models resolve to `xai/…` through its shared model adapter. Custom providers that require another
+environment name must add an exact capability entry and a regression test. Prefer the runner's own
+config for custom provider authentication.
 
 ## Node pool
 

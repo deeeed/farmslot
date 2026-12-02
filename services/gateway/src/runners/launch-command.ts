@@ -284,7 +284,7 @@ export function resolvePiBinary(preferred?: string | null): string {
 export function resolvePiModel(model?: string | null): string {
   model = model && model !== 'unknown' ? model : DEFAULT_PI_MODEL;
   if (model.includes('/')) return model;
-  if (model === DEFAULT_PI_MODEL || model.startsWith('grok-')) return `xai/${model}`;
+  if (model.startsWith('grok-')) return `xai/${model}`;
   return model;
 }
 
