@@ -92,7 +92,7 @@ const DISPATCH_CARD: InteractiveDispatchCard = {
   title: 'Dispatch PR review run',
   detail: 'Review or adjust runner, model, effort, and target before confirming or launching.',
   project: 'farmslot-farm',
-  task: 'PR #2658',
+  task: 'deeeed/farmslot#2658',
   flow: 'review-pr',
   machine: 'macpro',
   runner: 'codex',

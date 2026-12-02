@@ -618,14 +618,31 @@ export function parseInteractiveCardBlock<TExtra extends InteractiveCardEnvelope
   }
 }
 
-const OPEN_FENCE_RE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/;
+const OPEN_FENCE_RE = /^([ \t]*)(`{3,}|~{3,})([^\r\n]*)$/;
 
-function isClosingFence(lineContent: string, fenceChar: '`' | '~', minLen: number): boolean {
+function isTopLevelIndent(indent: string): boolean {
+  return !indent.includes('\t') && indent.length <= 3;
+}
+
+function isClosingFence(
+  lineContent: string,
+  fenceChar: '`' | '~',
+  minLen: number,
+  allowDeepIndent: boolean,
+): boolean {
   let index = 0;
   let leadingSpaces = 0;
-  while (index < lineContent.length && lineContent[index] === ' ' && leadingSpaces < 3) {
-    index += 1;
-    leadingSpaces += 1;
+  while (index < lineContent.length) {
+    const ch = lineContent[index];
+    if (ch === ' ') {
+      if (!allowDeepIndent && leadingSpaces >= 3) break;
+      leadingSpaces += 1;
+      index += 1;
+    } else if (allowDeepIndent && ch === '\t') {
+      index += 1;
+    } else {
+      break;
+    }
   }
   let count = 0;
   while (index < lineContent.length && lineContent[index] === fenceChar) {
@@ -689,11 +706,12 @@ export function parseInteractiveCards<TExtra extends InteractiveCardEnvelope = n
     if (fence.kind === 'none') {
       const match = OPEN_FENCE_RE.exec(rawLine);
       if (!match) continue;
-      const marker = match[1]!;
-      const info = match[2]!.trim();
+      const indent = match[1]!;
+      const marker = match[2]!;
+      const info = match[3]!.trim();
       const fenceChar = marker[0] as '`' | '~';
       if (fenceChar === '`' && info.includes('`')) continue;
-      if (fenceChar === '`' && info === INTERACTIVE_CARD_FENCE_TAG) {
+      if (isTopLevelIndent(indent) && fenceChar === '`' && info === INTERACTIVE_CARD_FENCE_TAG) {
         fence = {
           kind: 'card',
           fenceLen: marker.length,
@@ -711,14 +729,14 @@ export function parseInteractiveCards<TExtra extends InteractiveCardEnvelope = n
     }
 
     if (fence.kind === 'other') {
-      if (isClosingFence(rawLine, fence.fenceChar, fence.fenceLen)) {
+      if (isClosingFence(rawLine, fence.fenceChar, fence.fenceLen, true)) {
         fence = { kind: 'none' };
       }
       continue;
     }
 
     // Inside a farmslot-card fence.
-    if (isClosingFence(rawLine, '`', fence.fenceLen)) {
+    if (isClosingFence(rawLine, '`', fence.fenceLen, false)) {
       const body = text.slice(fence.bodyStart, lineStart);
       const card = extraKinds
         ? parseInteractiveCardBlock(body, extraKinds)

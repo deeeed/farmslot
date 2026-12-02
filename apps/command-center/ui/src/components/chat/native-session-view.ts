@@ -30,7 +30,6 @@ import {
   type NativeWorkerHistoryScope,
   parseInteractiveCards,
   reconcileQueuedCardReceipt,
-  resolveSupersededCardEntryKeys,
   type RunCreateParams,
   type RunCreateResult,
   type RunGetResult,
@@ -181,6 +180,63 @@ import {
 } from './native-worker-target.js';
 import { type NativeSessionApi } from './native-workspace.js';
 import type { NativeWorkspacePickDetail } from './native-workspace-picker.js';
+
+const INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY = 'farmslot:interactive-card-receipts:v1';
+const MAX_PERSISTED_CARD_RECEIPTS = 200;
+
+function isPersistedCardReceipt(value: unknown): value is InteractiveCardReceipt {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (record.phase === 'dismissed') return true;
+  if (record.phase === 'submitted') return typeof record.summary === 'string';
+  if (record.phase === 'dispatched') {
+    return typeof record.runId === 'string' && typeof record.summary === 'string';
+  }
+  return false;
+}
+
+function loadPersistedCardReceipts(): Map<string, InteractiveCardReceipt> {
+  const out = new Map<string, InteractiveCardReceipt>();
+  try {
+    const raw = safeLsGet(INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY);
+    if (!raw) return out;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return out;
+    for (const item of parsed) {
+      if (!Array.isArray(item) || item.length !== 2) continue;
+      const [key, receipt] = item;
+      if (typeof key === 'string' && isPersistedCardReceipt(receipt)) {
+        out.set(key, receipt);
+      }
+    }
+  } catch {
+    // Storage unavailable or malformed: degrade cleanly to empty in-memory map.
+  }
+  return out;
+}
+
+function savePersistedCardReceipt(key: string, receipt: InteractiveCardReceipt): void {
+  if (
+    receipt.phase !== 'submitted' &&
+    receipt.phase !== 'dispatched' &&
+    receipt.phase !== 'dismissed'
+  ) {
+    return;
+  }
+  try {
+    const persisted = loadPersistedCardReceipts();
+    persisted.delete(key);
+    persisted.set(key, receipt);
+    while (persisted.size > MAX_PERSISTED_CARD_RECEIPTS) {
+      const oldestKey = persisted.keys().next().value;
+      if (oldestKey === undefined) break;
+      persisted.delete(oldestKey);
+    }
+    safeLsSet(INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY, JSON.stringify([...persisted.entries()]));
+  } catch {
+    // Ignore storage quota/availability errors.
+  }
+}
 
 type LocalCommand = {
   sessionId: string;
@@ -492,8 +548,9 @@ export class NativeSessionView extends LitElement {
   @state() private expandedToolDiffs = new Set<number>();
   /** Activity groups (consecutive reads/searches) explicitly expanded, keyed by first entry key. */
   @state() private expandedActivityGroups = new Set<number>();
-  /** Explicit operator decision receipts for interactive cards, keyed by `${entryKey}:${cardIndex}`. */
-  @state() private cardReceipts = new Map<string, InteractiveCardReceipt>();
+  /** Explicit operator decision receipts for interactive cards, persisted across reloads per session/card key. */
+  @state() private cardReceipts = loadPersistedCardReceipts();
+  private supersededCardsCache?: { entries: readonly NativeTimelineEntry[]; keys: Set<number> };
   /** The proposed plan last copied, by entry key, and whether the copy worked. */
   @state() private planCopy?: { key: number; copied: boolean };
   /** Turn file diffs fetched, by `sequence:path`; a diff never changes, so each is fetched once. */
@@ -924,6 +981,11 @@ export class NativeSessionView extends LitElement {
     safeLsSet(this.sessionKey(`draft:${this.selectedId}`), this.draft);
   }
 
+  private recordCardReceipt(cardKey: string, receipt: InteractiveCardReceipt) {
+    this.cardReceipts = new Map(this.cardReceipts).set(cardKey, receipt);
+    savePersistedCardReceipt(cardKey, receipt);
+  }
+
   private reconcileQueuedCardReceipts(extraReceipts?: readonly NativeCommandReceipt[]) {
     if (!this.cardReceipts?.size) return;
     const commands = extraReceipts ? [...this.receipts, ...extraReceipts] : this.receipts;
@@ -934,8 +996,12 @@ export class NativeSessionView extends LitElement {
       const reconciled = reconcileQueuedCardReceipt(receipt, commands, this.transcript.events);
       if (reconciled !== receipt) {
         changed = true;
-        if (reconciled) next.set(key, reconciled);
-        else next.delete(key);
+        if (reconciled) {
+          next.set(key, reconciled);
+          savePersistedCardReceipt(key, reconciled);
+        } else {
+          next.delete(key);
+        }
       }
     }
     if (changed) this.cardReceipts = next;
@@ -1141,6 +1207,28 @@ export class NativeSessionView extends LitElement {
     return next;
   }
 
+  private resolveSupersededCards(entries: readonly NativeTimelineEntry[]): Set<number> {
+    if (this.supersededCardsCache?.entries === entries) {
+      return this.supersededCardsCache.keys;
+    }
+    const keys = new Set<number>();
+    let seenLaterTurnOrCard = false;
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = entries[i]!;
+      if (
+        entry.kind === 'assistant' &&
+        this.cachedAssistantSegments(entry).segments.some((segment) => segment.type === 'card')
+      ) {
+        if (seenLaterTurnOrCard) keys.add(entry.key);
+        seenLaterTurnOrCard = true;
+      } else if (entry.kind === 'user') {
+        seenLaterTurnOrCard = true;
+      }
+    }
+    this.supersededCardsCache = { entries, keys };
+    return keys;
+  }
+
   private renderAssistantContent(entry: NativeTimelineEntry, supersededCard: boolean) {
     const cached = this.cachedAssistantSegments(entry);
     if (!cached.segments.some((segment) => segment.type === 'card')) {
@@ -1164,6 +1252,7 @@ export class NativeSessionView extends LitElement {
       const cardKey = `${sessionScope}:${entry.key}:${segment.index}`;
       return html`<native-interactive-card
         .card=${segment.card}
+        .cardKey=${cardKey}
         .receipt=${this.cardReceipts.get(cardKey)}
         ?superseded=${supersededCard}
         ?disabled=${!this.canSend}
@@ -1176,7 +1265,7 @@ export class NativeSessionView extends LitElement {
           ? (params: RunCreateParams) => this.handleInteractiveCardDispatch(cardKey, params)
           : undefined}
         @card-dismiss=${() => {
-          this.cardReceipts = new Map(this.cardReceipts).set(cardKey, { phase: 'dismissed' });
+          this.recordCardReceipt(cardKey, { phase: 'dismissed' });
         }}
       ></native-interactive-card>`;
     });
@@ -2218,7 +2307,8 @@ ${JSON.stringify(
     this.thinkingOpen = new Map();
     this.expandedToolDiffs = new Set();
     this.expandedActivityGroups = new Set();
-    this.cardReceipts = new Map();
+    this.cardReceipts = loadPersistedCardReceipts();
+    this.supersededCardsCache = undefined;
     this.planCopy = undefined;
     this.turnDiffs = new Map();
     this.openTurnFiles = new Set(addressed ? browserViewState.get(disclosureFields.files) : []);
@@ -2756,17 +2846,27 @@ ${JSON.stringify(
     }
     if (typeof outcome === 'object' && outcome.status === 'queued') {
       if (this.cardReceipts.get(cardKey)?.phase !== 'dispatched') {
-        this.cardReceipts = new Map(this.cardReceipts).set(cardKey, {
+        const queuedReceipt: InteractiveCardReceipt = {
           phase: 'queued',
           commandId: outcome.commandId,
           summary: detail.summary,
-        });
+        };
+        const reconciled = reconcileQueuedCardReceipt(
+          queuedReceipt,
+          this.receipts,
+          this.transcript.events,
+        );
+        if (!reconciled) {
+          return { status: 'failed' };
+        }
+        this.recordCardReceipt(cardKey, reconciled);
+        return reconciled.phase === 'submitted' ? { status: 'submitted' } : outcome;
       }
       return outcome;
     }
     if (outcome === true || (typeof outcome === 'object' && outcome.status === 'submitted')) {
       if (this.cardReceipts.get(cardKey)?.phase !== 'dispatched') {
-        this.cardReceipts = new Map(this.cardReceipts).set(cardKey, {
+        this.recordCardReceipt(cardKey, {
           phase: 'submitted',
           summary: detail.summary,
         });
@@ -2784,9 +2884,6 @@ ${JSON.stringify(
     const originSessionId = this.session?.id;
     const result = await gateway.request<RunCreateResult>(Methods.RUN_CREATE, params);
     const runId = result.run.id;
-    if (this.revision !== originRevision || this.session?.id !== originSessionId) {
-      return { runId };
-    }
     const summary = [
       params.project,
       params.ticketOrPr,
@@ -2795,11 +2892,18 @@ ${JSON.stringify(
     ]
       .filter(Boolean)
       .join(' · ');
-    this.cardReceipts = new Map(this.cardReceipts).set(cardKey, {
+    const dispatchedReceipt: InteractiveCardReceipt = {
       phase: 'dispatched',
       runId,
       summary,
-    });
+    };
+    // Always persist dispatched receipt under the originating session-scoped cardKey so navigating
+    // away and returning never allows a duplicate dispatch.
+    savePersistedCardReceipt(cardKey, dispatchedReceipt);
+    if (this.revision !== originRevision || this.session?.id !== originSessionId) {
+      return { runId };
+    }
+    this.cardReceipts = new Map(this.cardReceipts).set(cardKey, dispatchedReceipt);
     return { runId };
   }
 
@@ -3064,7 +3168,7 @@ ${JSON.stringify(
     const rows = implementable || (session && !this.creating) ? this.timelineRows() : [];
     const displayRows = buildNativeDisplayRows(rows, { expandedMessages: this.expandedMessages });
     const turnUsageByEntryKey = resolveTurnUsageByEntryKey(rows);
-    const supersededCardKeys = resolveSupersededCardEntryKeys(this.timeline());
+    const supersededCardKeys = this.resolveSupersededCards(this.timeline());
     this.implementKey =
       session && implementable
         ? nativeImplementableKey(session, rows, this.requests, Boolean(this.localCommand))

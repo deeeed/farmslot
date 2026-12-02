@@ -1527,6 +1527,7 @@ test('in Co-Pilot a request the operator has not seen scrolls its answer control
 });
 
 test('interactive card segment cache preserves object identity, card drop preserves composer draft, and queued/session-scoped receipts stay isolated', async () => {
+  stored.clear();
   const view = new NativeSessionView();
   const cardText = [
     'Pick a strategy:',
@@ -1602,7 +1603,34 @@ test('interactive card segment cache preserves object identity, card drop preser
   assert.equal(first, second);
   assert.equal(first.segments[1]?.card, second.segments[1]?.card);
 
-  // 2. Dropping a card-originated queued command must NEVER overwrite the operator's composer draft.
+  // 2. Memoized supersession is O(1) across repeated renders with the same entries array reference.
+  const entries = [entry];
+  const sup1 = Reflect.get(view, 'resolveSupersededCards').call(view, entries);
+  const sup2 = Reflect.get(view, 'resolveSupersededCards').call(view, entries);
+  assert.equal(sup1, sup2);
+  assert.equal(sup1.has(10), false);
+  const entriesAfterUserTurn = [
+    entry,
+    {
+      key: 11,
+      kind: 'user' as const,
+      text: 'Do something else',
+      event: {
+        sessionId: 'session-a',
+        generation: 'gen-a',
+        sequence: 11,
+        at: '2026-12-02T00:01:00Z',
+        type: 'command.submitted' as const,
+        commandId: 'u-11',
+        text: 'Do something else',
+      },
+    },
+  ];
+  const sup3 = Reflect.get(view, 'resolveSupersededCards').call(view, entriesAfterUserTurn);
+  assert.notEqual(sup3, sup1);
+  assert.equal(sup3.has(10), true);
+
+  // 3. Dropping a card-originated queued command must NEVER overwrite the operator's composer draft.
   Reflect.set(view, 'draft', 'My active composer draft');
   Reflect.set(view, 'localCommand', {
     sessionId: 'session-a',
@@ -1631,14 +1659,16 @@ test('interactive card segment cache preserves object identity, card drop preser
   // And the queued card receipt is unlocked cleanly back to open!
   assert.equal(Reflect.get(view, 'cardReceipts').has('local:session-a:10:0'), false);
 
-  // 3. Queued send result records queued phase, and session switch mid-flight never writes to another session.
+  // 4. Queued send result records queued phase, and session switch mid-flight never writes to another session.
   let resolveSend!: (value: unknown) => void;
-  view.api = {
-    request: () =>
-      new Promise((resolve) => {
+  const inflightApi: NativeSessionApi = {
+    async request<T>(): Promise<T> {
+      return (await new Promise<unknown>((resolve) => {
         resolveSend = resolve;
-      }),
-  } as unknown as NativeSessionApi;
+      })) as T;
+    },
+  };
+  view.api = inflightApi;
   const inflight = Reflect.get(view, 'handleInteractiveCardSubmit').call(
     view,
     'local:session-a:10:0',
@@ -1659,4 +1689,125 @@ test('interactive card segment cache preserves object identity, card drop preser
   });
   await inflight;
   assert.equal(Reflect.get(view, 'cardReceipts').size, 0);
+});
+
+test('interactive card receipts persist across navigation/reload and reconcile queued replies immediately', async () => {
+  stored.clear();
+  const sessionA = {
+    id: 'session-persist',
+    executionNodeId: 'local',
+    generation: 'gen-p',
+    runner: 'codex',
+    state: 'running' as const,
+    cwd: '/tmp/p',
+    nativeSessionId: 'nat-p',
+    ownerPrincipalId: 'owner',
+    accountContextId: 'acct',
+    hostPid: 1,
+    executable: 'codex',
+    version: '1',
+    mode: 'default' as const,
+    accountMode: 'native' as const,
+    capabilities: {
+      modes: ['default' as const],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+
+  const view = new NativeSessionView();
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'selectedId', 'session-persist');
+  Reflect.set(view, 'selectedNodeId', 'local');
+  Reflect.set(view, 'session', sessionA);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'fixture', {
+    catalog: async () => ({ runners: [], contexts: [] }),
+    list: async () => ({ sessions: [] }),
+    read: async () => ({
+      session: sessionA,
+      cursor: 2,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+      events: [],
+    }),
+  });
+
+  // Fast transcript event already landed before RPC resolved -> queued reply immediately reconciles to submitted!
+  Reflect.set(view, 'transcript', {
+    cursor: 2,
+    events: [
+      {
+        sessionId: 'session-persist',
+        generation: 'gen-p',
+        sequence: 2,
+        at: '2026-12-02T00:02:00Z',
+        type: 'command.submitted',
+        commandId: 'cmd-fast-1',
+        text: 'Selection — Fast',
+      },
+    ],
+  });
+  const fastApi: NativeSessionApi = {
+    async request<T>(): Promise<T> {
+      return {
+        commandId: 'cmd-fast-1',
+        queued: true,
+        submitted: false,
+        accepted: false,
+        state: 'pending',
+      } as T;
+    },
+  };
+  view.api = fastApi;
+
+  const outcome = await Reflect.get(view, 'handleInteractiveCardSubmit').call(
+    view,
+    'local:session-persist:10:0',
+    {
+      card: {
+        kind: 'choice',
+        title: 'Fast',
+        questions: [{ id: 'q', prompt: 'Q', options: [{ label: 'Yes' }] }],
+      },
+      replyText: 'Selection — Fast',
+      summary: 'Yes',
+    },
+  );
+  assert.deepEqual(outcome, { status: 'submitted' });
+  assert.deepEqual(Reflect.get(view, 'cardReceipts').get('local:session-persist:10:0'), {
+    phase: 'submitted',
+    summary: 'Yes',
+  });
+
+  // Record a dispatched receipt and verify it survives session switch AND a fresh NativeSessionView mount.
+  Reflect.get(view, 'recordCardReceipt').call(view, 'local:session-persist:11:0', {
+    phase: 'dispatched',
+    runId: 'run-4242',
+    summary: 'farmslot-farm · review-pr',
+  });
+  Reflect.get(view, 'select').call(view, 'other-session', 'local');
+  Reflect.get(view, 'select').call(view, 'session-persist', 'local');
+  assert.deepEqual(Reflect.get(view, 'cardReceipts').get('local:session-persist:11:0'), {
+    phase: 'dispatched',
+    runId: 'run-4242',
+    summary: 'farmslot-farm · review-pr',
+  });
+
+  // Fresh mount (page reload / navigate to #run/run-4242 and Back).
+  const reloaded = new NativeSessionView();
+  assert.deepEqual(Reflect.get(reloaded, 'cardReceipts').get('local:session-persist:11:0'), {
+    phase: 'dispatched',
+    runId: 'run-4242',
+    summary: 'farmslot-farm · review-pr',
+  });
+  assert.deepEqual(Reflect.get(reloaded, 'cardReceipts').get('local:session-persist:10:0'), {
+    phase: 'submitted',
+    summary: 'Yes',
+  });
 });

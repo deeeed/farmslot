@@ -644,3 +644,28 @@ test('resolves every semantic card target to valid Command Center and Companion 
     assert.deepEqual(resolveCompanionCardTarget(item.target), item.companion);
   }
 });
+
+test('keeps farmslot-card examples inside list-indented outer code fences as inert markdown', () => {
+  const indentedOuterFence = [
+    '- How to emit a dispatch card:',
+    '',
+    '    ````markdown',
+    '  ```farmslot-card',
+    JSON.stringify({
+      kind: 'dispatch',
+      title: 'Example inside list item',
+      project: 'farmslot-farm',
+      task: 'deeeed/farmslot#1234',
+      flow: 'review-pr',
+    }),
+    '  ```',
+    '    ````',
+    '',
+    'That block above is documentation, not a live card.',
+  ].join('\n');
+
+  assert.equal(hasInteractiveCards(indentedOuterFence), false);
+  assert.deepEqual(parseInteractiveCards(indentedOuterFence), [
+    { type: 'markdown', text: indentedOuterFence },
+  ]);
+});

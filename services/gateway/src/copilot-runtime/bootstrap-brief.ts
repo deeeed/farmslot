@@ -554,7 +554,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
           title: 'Dispatch PR review',
           detail: 'Review or adjust runner, model, effort, and target before launching.',
           project: 'farmslot-farm',
-          task: 'PR #1234',
+          task: 'deeeed/farmslot#1234',
           flow: 'review-pr',
           machine: 'macpro',
           slot: '',
@@ -586,7 +586,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
       constraints: [
         'Always emit strict JSON inside a closed ```farmslot-card ... ``` fence; invalid JSON or unknown fields fall back to plain markdown.',
         'Choice cards support 1..6 questions and 1..12 unique option labels per question.',
-        'Dispatch cards prefill live runner/model/effort pickers; omit unknown fields rather than guessing.',
+        'Dispatch cards prefill live runner/model/effort pickers; use canonical task refs accepted by run.create (for review-pr: PR number like "1234", "owner/repo#1234", PR URL, or branch; for dev/fix-bug: Jira key or GitHub issue ref) and omit unknown fields rather than guessing.',
       ],
     }),
     ...(monitoringPaths ? [section('Monitoring and log paths', monitoringPaths)] : []),

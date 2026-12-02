@@ -1,6 +1,87 @@
+import type { InteractiveCardReceipt } from '@farmslot/protocol';
+
 interface ConversationStorage {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
+}
+
+const INTERACTIVE_CARD_RECEIPTS_KEY = '@farmslot:interactive-card-receipts:v1';
+const INTERACTIVE_CARD_RECEIPTS_MAX_ENTRIES = 200;
+
+function isSettledCardReceipt(value: unknown): value is InteractiveCardReceipt {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!('phase' in value)) return false;
+  if (value.phase === 'dismissed') return true;
+  if (value.phase === 'submitted' && 'summary' in value && typeof value.summary === 'string') {
+    return true;
+  }
+  if (
+    value.phase === 'dispatched' &&
+    'runId' in value &&
+    typeof value.runId === 'string' &&
+    'summary' in value &&
+    typeof value.summary === 'string'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function parsePersistedCardReceipts(
+  raw: string | null,
+): Record<string, InteractiveCardReceipt> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return {};
+    const receipts: Record<string, InteractiveCardReceipt> = {};
+    for (const item of parsed) {
+      if (!Array.isArray(item) || item.length !== 2) continue;
+      const [key, receipt] = item;
+      if (typeof key === 'string' && key && isSettledCardReceipt(receipt)) {
+        receipts[key] = receipt;
+      }
+    }
+    return receipts;
+  } catch {
+    return {};
+  }
+}
+
+export function createInteractiveCardReceiptStore(
+  storage: ConversationStorage,
+  maxEntries = INTERACTIVE_CARD_RECEIPTS_MAX_ENTRIES,
+) {
+  let queue: Promise<void> = Promise.resolve();
+  return {
+    async load(): Promise<Record<string, InteractiveCardReceipt>> {
+      try {
+        await queue;
+        return parsePersistedCardReceipts(await storage.getItem(INTERACTIVE_CARD_RECEIPTS_KEY));
+      } catch {
+        return {};
+      }
+    },
+    save(cardKey: string, receipt: InteractiveCardReceipt): Promise<void> {
+      if (!cardKey || !isSettledCardReceipt(receipt)) return Promise.resolve();
+      const next = queue.then(async () => {
+        try {
+          const current = parsePersistedCardReceipts(
+            await storage.getItem(INTERACTIVE_CARD_RECEIPTS_KEY),
+          );
+          const entries = Object.entries(current).filter(([key]) => key !== cardKey);
+          entries.push([cardKey, receipt]);
+          const trimmed =
+            entries.length > maxEntries ? entries.slice(entries.length - maxEntries) : entries;
+          await storage.setItem(INTERACTIVE_CARD_RECEIPTS_KEY, JSON.stringify(trimmed));
+        } catch {
+          // Ignore storage unavailability or quota failures.
+        }
+      });
+      queue = next.catch(() => undefined);
+      return next;
+    },
+  };
 }
 
 interface ConversationControlTransition {

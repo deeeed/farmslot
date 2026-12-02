@@ -15,12 +15,10 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
-  type InteractiveCardReceipt,
   type InteractiveCardTarget,
   NATIVE_ATTACHMENT_MAX_COUNT,
   nativeMultimodalSummary,
   type NativeSessionInfo,
-  reconcileQueuedCardReceipt,
   resolveSupersededCardEntryKeys,
   viewToggleMapField,
 } from '@farmslot/protocol';
@@ -112,35 +110,14 @@ export function NativeConversationScreen({
   const [foldOpen, setFoldOpen] = useViewChoice(viewToggleMapField('folds'));
   /** Manual expand/collapse toggles for thinking entries, keyed by entry sequence. */
   const [thinkingOverrides, setThinkingOverrides] = useState<Record<string, boolean>>({});
-  /** Explicit operator receipts for interactive cards, keyed by `${sessionScope}:${entryKey}:${cardIndex}`. */
-  const [cardReceipts, setCardReceipts] = useState<Record<string, InteractiveCardReceipt>>({});
   const cardSessionScope = `${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`;
-  const cardSessionScopeRef = useRef(cardSessionScope);
-  cardSessionScopeRef.current = cardSessionScope;
   const entryCount = useRef(vm.entries.length);
   useEffect(() => {
     entryCount.current = vm.entries.length;
     watchedTools.current = new Set();
     setThinkingOverrides({});
-    setCardReceipts({});
     setFollow(NATIVE_FOLLOW_LATEST);
   }, [cardSessionScope]);
-  useEffect(() => {
-    setCardReceipts((current) => {
-      let changed = false;
-      const next: Record<string, InteractiveCardReceipt> = {};
-      for (const [key, receipt] of Object.entries(current)) {
-        if (receipt.phase !== 'queued') {
-          next[key] = receipt;
-          continue;
-        }
-        const reconciled = reconcileQueuedCardReceipt(receipt, vm.commands, vm.events);
-        if (reconciled !== receipt) changed = true;
-        if (reconciled) next[key] = reconciled;
-      }
-      return changed ? next : current;
-    });
-  }, [vm.commands, vm.events]);
   const live = vm.historyObservation.status === 'ready';
   useEffect(() => {
     nativeWatchTools(vm.rows, watchedTools.current, live);
@@ -196,27 +173,13 @@ export function NativeConversationScreen({
       if (session) onSelect(session);
     });
   }, []);
-  const submitCard = useCallback(async (cardKey: string, replyText: string, summary: string) => {
-    const originScope = cardSessionScopeRef.current;
-    const outcome = await latest.current.actions.sendText(replyText);
-    if (cardSessionScopeRef.current !== originScope) {
-      return { status: 'failed' as const };
-    }
-    if (outcome.status === 'queued') {
-      setCardReceipts((current) => ({
-        ...current,
-        [cardKey]: { phase: 'queued', commandId: outcome.commandId, summary },
-      }));
-    } else if (outcome.status === 'submitted') {
-      setCardReceipts((current) => ({
-        ...current,
-        [cardKey]: { phase: 'submitted', summary },
-      }));
-    }
-    return outcome;
-  }, []);
+  const submitCard = useCallback(
+    (cardKey: string, replyText: string, summary: string) =>
+      latest.current.actions.submitCard(cardKey, replyText, summary),
+    [],
+  );
   const dismissCard = useCallback((cardKey: string) => {
-    setCardReceipts((current) => ({ ...current, [cardKey]: { phase: 'dismissed' } }));
+    latest.current.actions.dismissCard(cardKey);
   }, []);
   const reportFollow = (state: NativeFollow) =>
     latest.current.actions.reportFollow({
@@ -281,7 +244,7 @@ export function NativeConversationScreen({
               supersededCard={supersededCardKeys.has(item.key)}
               canSubmitCard={vm.canSendInput}
               cardSessionScope={cardSessionScope}
-              cardReceipts={cardReceipts}
+              cardReceipts={vm.cardReceipts}
               onSubmitCard={submitCard}
               onDismissCard={dismissCard}
               onNavigateCard={onNavigateCard}
@@ -336,7 +299,7 @@ export function NativeConversationScreen({
       turnUsageByEntryKey,
       supersededCardKeys,
       cardSessionScope,
-      cardReceipts,
+      vm.cardReceipts,
       submitCard,
       dismissCard,
       onNavigateCard,

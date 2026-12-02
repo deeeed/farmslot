@@ -146,14 +146,36 @@ export function NativeInteractiveCard({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const mountedKeyRef = useRef<string | null>(cardKey);
-  mountedKeyRef.current = cardKey;
+  const cardSignature = useMemo(() => JSON.stringify(card), [card]);
+  const cardIdentity = `${cardKey}::${cardSignature}`;
+  const cardRef = useRef(card);
+  cardRef.current = card;
+
+  const mountedIdentityRef = useRef<string | null>(cardIdentity);
+  mountedIdentityRef.current = cardIdentity;
   useEffect(() => {
-    mountedKeyRef.current = cardKey;
+    mountedIdentityRef.current = cardIdentity;
     return () => {
-      mountedKeyRef.current = null;
+      mountedIdentityRef.current = null;
     };
-  }, [cardKey]);
+  }, [cardIdentity]);
+
+  const seededIdentityRef = useRef(cardIdentity);
+  useEffect(() => {
+    if (seededIdentityRef.current === cardIdentity) return;
+    seededIdentityRef.current = cardIdentity;
+    const currentCard = cardRef.current;
+    setLocalReceipt(undefined);
+    setSelectedOptions(new Map());
+    setCustomInputs(new Map());
+    setProject(currentCard.kind === 'dispatch' ? (currentCard.project ?? '') : '');
+    setTask(currentCard.kind === 'dispatch' ? (currentCard.task ?? '') : '');
+    setFlow(currentCard.kind === 'dispatch' ? (currentCard.flow ?? '') : '');
+    setMachine(currentCard.kind === 'dispatch' ? (currentCard.machine ?? '') : '');
+    setSlot(currentCard.kind === 'dispatch' ? (currentCard.slot ?? '') : '');
+    setSubmitting(false);
+    setError('');
+  }, [cardIdentity]);
 
   const previousReceiptPhaseRef = useRef(receipt?.phase);
   useEffect(() => {
@@ -163,10 +185,12 @@ export function NativeInteractiveCard({
     previousReceiptPhaseRef.current = receipt?.phase;
   }, [receipt]);
 
-  const dispatchPicker = useMemo(
-    () => (card.kind === 'dispatch' ? createSeededDispatchPicker(card, modelCatalog) : undefined),
-    [card, modelCatalog],
-  );
+  const dispatchPicker = useMemo(() => {
+    const currentCard = cardRef.current;
+    return currentCard.kind === 'dispatch'
+      ? createSeededDispatchPicker(currentCard, modelCatalog)
+      : undefined;
+  }, [cardIdentity, modelCatalog]);
 
   const effectiveReceipt = receipt ?? localReceipt;
   const phase = deriveInteractiveCardPhase({
@@ -184,14 +208,14 @@ export function NativeInteractiveCard({
 
   const emitReply = async (replyText: string, summary: string) => {
     if (locked) return;
-    const originKey = cardKey;
+    const originIdentity = cardIdentity;
     setSubmitting(true);
     setError('');
     try {
       let nextReceipt: InteractiveCardReceipt = { phase: 'submitted', summary };
       if (onSubmitReply) {
         const outcome = await onSubmitReply(replyText, summary);
-        if (mountedKeyRef.current !== originKey) return;
+        if (mountedIdentityRef.current !== originIdentity) return;
         if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
           setError('Could not send selection. Check session status and try again.');
           return;
@@ -200,14 +224,14 @@ export function NativeInteractiveCard({
           nextReceipt = { phase: 'queued', commandId: outcome.commandId, summary };
         }
       }
-      if (mountedKeyRef.current !== originKey) return;
+      if (mountedIdentityRef.current !== originIdentity) return;
       setLocalReceipt(nextReceipt);
     } catch (cause) {
-      if (mountedKeyRef.current === originKey) {
+      if (mountedIdentityRef.current === originIdentity) {
         setError(cause instanceof Error ? cause.message : String(cause));
       }
     } finally {
-      if (mountedKeyRef.current === originKey) {
+      if (mountedIdentityRef.current === originIdentity) {
         setSubmitting(false);
       }
     }

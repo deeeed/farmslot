@@ -249,6 +249,7 @@ function createSeededDispatchPicker(
 @customElement('native-interactive-card')
 export class NativeInteractiveCardElement extends LitElement {
   @property({ attribute: false }) card?: NativeInteractiveCard;
+  @property() cardKey = '';
   @property({ type: Boolean }) disabled = false;
   @property({ type: Boolean }) superseded = false;
   @property() disabledReason = '';
@@ -280,7 +281,11 @@ export class NativeInteractiveCardElement extends LitElement {
   @state() private machine = '';
   @state() private targetSlot = '';
   private dispatchPicker?: ReviewDispatchViewModel;
-  private seededCardRef?: NativeInteractiveCard;
+  private seededCardIdentity = '';
+
+  private currentCardIdentity(): string {
+    return this.card ? `${this.cardKey}::${JSON.stringify(this.card)}` : '';
+  }
 
   static override styles = css`
     :host {
@@ -699,22 +704,25 @@ export class NativeInteractiveCardElement extends LitElement {
         this.localReceipt = undefined;
       }
     }
-    if (changed.has('card') && this.card !== this.seededCardRef) {
-      this.seededCardRef = this.card;
-      this.selectedOptions = new Map();
-      this.customInputs = new Map();
-      this.localReceipt = undefined;
-      this.localNotifiedChat = false;
-      this.error = '';
-      if (this.card?.kind === 'dispatch') {
-        this.project = this.card.project ?? '';
-        this.task = this.card.task ?? '';
-        this.flow = this.card.flow ?? '';
-        this.machine = this.card.machine ?? '';
-        this.targetSlot = this.card.slot ?? '';
-        this.dispatchPicker = createSeededDispatchPicker(this.card, this.modelCatalog);
-      } else {
-        this.dispatchPicker = undefined;
+    if (changed.has('card') || changed.has('cardKey')) {
+      const nextIdentity = this.currentCardIdentity();
+      if (nextIdentity !== this.seededCardIdentity) {
+        this.seededCardIdentity = nextIdentity;
+        this.selectedOptions = new Map();
+        this.customInputs = new Map();
+        this.localReceipt = undefined;
+        this.localNotifiedChat = false;
+        this.error = '';
+        if (this.card?.kind === 'dispatch') {
+          this.project = this.card.project ?? '';
+          this.task = this.card.task ?? '';
+          this.flow = this.card.flow ?? '';
+          this.machine = this.card.machine ?? '';
+          this.targetSlot = this.card.slot ?? '';
+          this.dispatchPicker = createSeededDispatchPicker(this.card, this.modelCatalog);
+        } else {
+          this.dispatchPicker = undefined;
+        }
       }
     } else if (changed.has('modelCatalog') && this.modelCatalog && this.dispatchPicker) {
       this.dispatchPicker.setCatalog(this.modelCatalog);
@@ -828,14 +836,14 @@ export class NativeInteractiveCardElement extends LitElement {
 
   private async emitSubmit(detail: NativeInteractiveCardSubmitDetail): Promise<void> {
     if (this.locked) return;
-    const originCard = this.card;
+    const originIdentity = this.currentCardIdentity();
     this.submitting = true;
     this.error = '';
     try {
       let nextReceipt: InteractiveCardReceipt = { phase: 'submitted', summary: detail.summary };
       if (this.onSubmitReply) {
         const outcome = await this.onSubmitReply(detail);
-        if (this.card !== originCard) return;
+        if (this.currentCardIdentity() !== originIdentity) return;
         if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
           this.error = 'Could not send selection. Check session status and retry.';
           return;
@@ -848,7 +856,7 @@ export class NativeInteractiveCardElement extends LitElement {
           };
         }
       }
-      if (this.card !== originCard) return;
+      if (this.currentCardIdentity() !== originIdentity) return;
       this.localReceipt = nextReceipt;
       this.dispatchEvent(
         new CustomEvent<NativeInteractiveCardSubmitDetail>('card-submit', {
@@ -858,11 +866,11 @@ export class NativeInteractiveCardElement extends LitElement {
         }),
       );
     } catch (cause) {
-      if (this.card === originCard) {
+      if (this.currentCardIdentity() === originIdentity) {
         this.error = cause instanceof Error ? cause.message : String(cause);
       }
     } finally {
-      if (this.card === originCard) {
+      if (this.currentCardIdentity() === originIdentity) {
         this.submitting = false;
       }
     }
@@ -886,7 +894,7 @@ export class NativeInteractiveCardElement extends LitElement {
 
   private async triggerDirectDispatch(card: InteractiveDispatchCard): Promise<void> {
     if (this.locked || !this.onDispatch) return;
-    const originCard = this.card;
+    const originIdentity = this.currentCardIdentity();
     const selection = this.currentDispatchSelection();
     const evaluated = evaluateDispatchCardRunCreate(selection);
     if (!evaluated.ok) {
@@ -897,7 +905,7 @@ export class NativeInteractiveCardElement extends LitElement {
     this.error = '';
     try {
       const result = await this.onDispatch(evaluated.params);
-      if (this.card !== originCard) return;
+      if (this.currentCardIdentity() !== originIdentity) return;
       const runId = result.runId;
       const summary = summarizeDispatchSelection(selection);
       this.localReceipt = { phase: 'dispatched', runId, summary };
@@ -909,11 +917,11 @@ export class NativeInteractiveCardElement extends LitElement {
         }),
       );
     } catch (cause) {
-      if (this.card === originCard) {
+      if (this.currentCardIdentity() === originIdentity) {
         this.error = cause instanceof Error ? cause.message : String(cause);
       }
     } finally {
-      if (this.card === originCard) {
+      if (this.currentCardIdentity() === originIdentity) {
         this.dispatching = false;
       }
     }
@@ -924,20 +932,20 @@ export class NativeInteractiveCardElement extends LitElement {
     runId: string,
   ): Promise<void> {
     if (this.disabled || this.localNotifiedChat || this.submitting) return;
-    const originCard = this.card;
+    const originIdentity = this.currentCardIdentity();
     const replyText = `Dispatched run ${runId} for "${card.title}" (${this.project.trim()} / ${this.task.trim()}).`;
     const summary = `Dispatched ${runId}`;
     this.submitting = true;
     try {
       if (this.onSubmitReply) {
         const outcome = await this.onSubmitReply({ card, replyText, summary });
-        if (this.card !== originCard) return;
+        if (this.currentCardIdentity() !== originIdentity) return;
         if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
           this.error = 'Could not notify chat.';
           return;
         }
       }
-      if (this.card !== originCard) return;
+      if (this.currentCardIdentity() !== originIdentity) return;
       this.localNotifiedChat = true;
       this.dispatchEvent(
         new CustomEvent<NativeInteractiveCardSubmitDetail>('card-submit', {
@@ -947,11 +955,11 @@ export class NativeInteractiveCardElement extends LitElement {
         }),
       );
     } catch (cause) {
-      if (this.card === originCard) {
+      if (this.currentCardIdentity() === originIdentity) {
         this.error = cause instanceof Error ? cause.message : String(cause);
       }
     } finally {
-      if (this.card === originCard) {
+      if (this.currentCardIdentity() === originIdentity) {
         this.submitting = false;
       }
     }

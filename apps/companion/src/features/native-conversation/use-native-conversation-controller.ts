@@ -3,6 +3,7 @@ import { useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  type InteractiveCardReceipt,
   Methods,
   type NativeChatAttachmentRef,
   type NativeCommandReceipt,
@@ -14,6 +15,7 @@ import {
   type NativeSessionSendParams,
   type NativeSessionSendResult,
   type NativeSessionTargetParams,
+  reconcileQueuedCardReceipt,
   type RunGetResult,
   type TaskProgressResult,
 } from '@farmslot/protocol';
@@ -64,6 +66,7 @@ import {
   type SavedConversationControls,
 } from '../../lib/native-conversation';
 import {
+  createInteractiveCardReceiptStore,
   createNativeConversationStorage,
   nativeConversationStorageKey,
 } from '../../lib/native-conversation-storage';
@@ -125,6 +128,7 @@ const NO_REQUESTS: NativeSessionEvent[] = [];
 const NO_COMMANDS: NativeCommandReceipt[] = [];
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const conversationStorage = createNativeConversationStorage(AsyncStorage);
+const cardReceiptStore = createInteractiveCardReceiptStore(AsyncStorage);
 
 export function useNativeConversationController(params: NativeConversationParams) {
   const focused = useIsFocused();
@@ -148,6 +152,7 @@ export function useNativeConversationController(params: NativeConversationParams
   const [sentAttachmentPreviews, setSentAttachmentPreviews] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<PendingCommand>();
   const [responses, setResponses] = useState<string[]>([]);
+  const [cardReceipts, setCardReceipts] = useState<Record<string, InteractiveCardReceipt>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   /** Implement runs from a session's start until it opens: one at a time. */
@@ -470,6 +475,87 @@ export function useNativeConversationController(params: NativeConversationParams
   }, [caughtUp, snapshot, ready, persist]);
 
   const session = snapshot?.session;
+  const cardReceiptsRef = useRef(cardReceipts);
+  cardReceiptsRef.current = cardReceipts;
+  const updateCardReceipts = useCallback(
+    (
+      updater: (
+        current: Record<string, InteractiveCardReceipt>,
+      ) => Record<string, InteractiveCardReceipt>,
+    ) => {
+      setCardReceipts((current) => {
+        const next = updater(current);
+        cardReceiptsRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+  const cardSessionScope = `${session?.executionNodeId ?? ''}:${session?.id ?? ''}`;
+  const cardSessionScopeRef = useRef(cardSessionScope);
+  cardSessionScopeRef.current = cardSessionScope;
+  const latestCommandsRef = useRef<readonly NativeCommandReceipt[]>(NO_COMMANDS);
+  latestCommandsRef.current = snapshot?.commands ?? NO_COMMANDS;
+  const latestEventsRef = useRef<readonly NativeSessionEvent[]>(NO_EVENTS);
+  latestEventsRef.current = transcript.events;
+  const historyTargetRef = useRef(historyTarget);
+  historyTargetRef.current = historyTarget;
+
+  useEffect(() => {
+    let active = true;
+    // Drop transient queued receipts when switching sessions while keeping settled receipts hydrated.
+    updateCardReceipts((current) => {
+      let changed = false;
+      const next: Record<string, InteractiveCardReceipt> = {};
+      for (const [key, item] of Object.entries(current)) {
+        if (item.phase === 'queued') {
+          changed = true;
+          continue;
+        }
+        next[key] = item;
+      }
+      return changed ? next : current;
+    });
+    void cardReceiptStore.load().then((persisted) => {
+      if (!active || !alive.current) return;
+      const entries = Object.entries(persisted);
+      if (entries.length === 0) return;
+      updateCardReceipts((current) => ({ ...persisted, ...current }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [cardSessionScope, updateCardReceipts]);
+
+  useEffect(() => {
+    const commands = snapshot?.commands ?? NO_COMMANDS;
+    const events = transcript.events;
+    const current = cardReceiptsRef.current;
+    let changed = false;
+    const next: Record<string, InteractiveCardReceipt> = {};
+    const newlySettled: Array<[string, InteractiveCardReceipt]> = [];
+    for (const [key, item] of Object.entries(current)) {
+      if (item.phase !== 'queued') {
+        next[key] = item;
+        continue;
+      }
+      const reconciled = reconcileQueuedCardReceipt(item, commands, events);
+      if (reconciled !== item) changed = true;
+      if (reconciled) {
+        next[key] = reconciled;
+        if (reconciled.phase === 'submitted') {
+          newlySettled.push([key, reconciled]);
+        }
+      }
+    }
+    if (!changed) return;
+    cardReceiptsRef.current = next;
+    setCardReceipts(next);
+    for (const [key, settled] of newlySettled) {
+      void cardReceiptStore.save(key, settled);
+    }
+  }, [snapshot?.commands, transcript.events]);
+
   const multimodal = useMemo(
     () =>
       nativeMultimodalCapabilities(
@@ -784,6 +870,60 @@ export function useNativeConversationController(params: NativeConversationParams
     }, 'current');
     return outcome;
   };
+  const sendTextRef = useRef(sendText);
+  sendTextRef.current = sendText;
+  const submitCard = useCallback(
+    async (cardKey: string, replyText: string, summary: string): Promise<NativeCardSendOutcome> => {
+      const originScope = cardSessionScopeRef.current;
+      const outcome = await sendTextRef.current(replyText);
+      const sameScope = alive.current && cardSessionScopeRef.current === originScope;
+      if (outcome.status === 'submitted') {
+        const nextReceipt: InteractiveCardReceipt = { phase: 'submitted', summary };
+        void cardReceiptStore.save(cardKey, nextReceipt);
+        if (sameScope) {
+          updateCardReceipts((current) => ({ ...current, [cardKey]: nextReceipt }));
+        }
+        return sameScope ? outcome : { status: 'failed' };
+      }
+      if (outcome.status === 'queued') {
+        const cachedData = historyTargetRef.current
+          ? getResourceCache()?.conversations?.read(historyTargetRef.current)?.data
+          : undefined;
+        const commands = cachedData?.commands ?? latestCommandsRef.current;
+        const events = cachedData?.events ?? latestEventsRef.current;
+        const queuedReceipt: InteractiveCardReceipt = {
+          phase: 'queued',
+          commandId: outcome.commandId,
+          summary,
+        };
+        const reconciled = reconcileQueuedCardReceipt(queuedReceipt, commands, events);
+        if (!reconciled) {
+          return { status: 'failed' };
+        }
+        if (reconciled.phase === 'submitted') {
+          void cardReceiptStore.save(cardKey, reconciled);
+          if (sameScope) {
+            updateCardReceipts((current) => ({ ...current, [cardKey]: reconciled }));
+          }
+          return sameScope ? { status: 'submitted' } : { status: 'failed' };
+        }
+        if (sameScope) {
+          updateCardReceipts((current) => ({ ...current, [cardKey]: reconciled }));
+        }
+        return sameScope ? outcome : { status: 'failed' };
+      }
+      return outcome;
+    },
+    [updateCardReceipts],
+  );
+  const dismissCard = useCallback(
+    (cardKey: string) => {
+      const dismissed: InteractiveCardReceipt = { phase: 'dismissed' };
+      updateCardReceipts((current) => ({ ...current, [cardKey]: dismissed }));
+      void cardReceiptStore.save(cardKey, dismissed);
+    },
+    [updateCardReceipts],
+  );
   const retry = () =>
     mutate(async () => {
       const command = pendingRef.current;
@@ -978,6 +1118,7 @@ export function useNativeConversationController(params: NativeConversationParams
       turnDiffs,
       requests: snapshot?.pendingRequests ?? NO_REQUESTS,
       responses,
+      cardReceipts,
       draft,
       attachments,
       multimodal,
@@ -1117,6 +1258,8 @@ export function useNativeConversationController(params: NativeConversationParams
       },
       send,
       sendText,
+      submitCard,
+      dismissCard,
       addAttachment,
       removeAttachment,
       retryAttachment,

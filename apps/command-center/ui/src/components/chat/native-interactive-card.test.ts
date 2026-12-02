@@ -298,3 +298,52 @@ test('navigate card resolves real semantic targets to Command Center hash routes
   assert.match(markup, /#devices\?devicePanes=macwork-1%3Aios-sim-1/);
   assert.match(markup, /Dismiss/);
 });
+
+test('fresh cloned card object with identical content preserves user edits and in-flight submit', async () => {
+  const card: InteractiveChoiceCard = {
+    kind: 'choice',
+    title: 'Streaming prose after closed fence',
+    questions: [
+      {
+        id: 'mode',
+        prompt: 'Mode',
+        options: [{ label: 'Fast' }, { label: 'Thorough' }],
+      },
+    ],
+  };
+
+  let resolveSubmit!: (value: { status: 'submitted' }) => void;
+  const el = new NativeInteractiveCardElement();
+  el.cardKey = 'local:session-a:12:0';
+  el.card = card;
+  el.onSubmitReply = () =>
+    new Promise((resolve) => {
+      resolveSubmit = resolve;
+    });
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  // User selects an option and edits custom input.
+  Reflect.get(el, 'toggleOption').call(el, card.questions[0], 'Thorough');
+
+  // Assistant streams more prose after the closed fence -> reparsing produces a new object with identical content.
+  const clonedCard: InteractiveChoiceCard = structuredClone(card);
+  el.card = clonedCard;
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', card]]));
+
+  // Selection must remain intact.
+  const selectedAfterStream: Map<string, string[]> = Reflect.get(el, 'selectedOptions');
+  assert.deepEqual(selectedAfterStream.get('mode'), ['Thorough']);
+
+  // Start submitting, then stream another prose delta (another fresh clone) while submit is in flight.
+  const pending = Reflect.get(el, 'submitChoice').call(el, clonedCard);
+  const clonedCard2: InteractiveChoiceCard = structuredClone(card);
+  el.card = clonedCard2;
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', clonedCard]]));
+
+  resolveSubmit({ status: 'submitted' });
+  await pending;
+
+  const sentMarkup = litText(el.render());
+  assert.match(sentMarkup, /Sent/);
+  assert.match(sentMarkup, /Thorough/);
+});
