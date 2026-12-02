@@ -252,3 +252,212 @@ test('retained native accounting with literal domain settings does not require a
   assert.equal(usage.totalTokens, 30);
   assert.equal(slotReads.length, before);
 });
+
+test('local native accounting passes local module path without PATH and prices Pi from explicit LiteLLM env', async (t) => {
+  const { mkdir, mkdtemp, rm, writeFile } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'native-local-usage-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cacheDir = path.join(root, 'cache');
+  const stateDir = path.join(root, 'native', 'workers', 'owner', 'host-local');
+  const sessionsDir = path.join(root, 'native', 'sessions');
+  await mkdir(stateDir, { recursive: true });
+  await mkdir(sessionsDir, { recursive: true });
+  await writeFile(
+    path.join(sessionsDir, 'host-local.journal'),
+    JSON.stringify({
+      context: { home: root },
+      info: {
+        id: 'host-local',
+        nativeSessionId: 'local-pi-session',
+        ownerPrincipalId: 'owner',
+        executionNodeId: 'local',
+        runner: 'pi',
+        cwd: root,
+      },
+    }) + '\n',
+  );
+  const transcript = path.join(root, 'pi-local-review.jsonl');
+  await writeFile(
+    transcript,
+    [
+      { type: 'session', id: 'local-pi-session', cwd: root },
+      {
+        type: 'message',
+        id: 'm1',
+        timestamp: '2026-12-02T05:40:09.000Z',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          usage: {
+            input: 9765,
+            output: 133,
+            cacheRead: 16682,
+            cacheWrite: 0,
+            cost: { total: 0, totalFromProvider: false },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const previousProject = projectJson;
+  const previousPool = poolEnvironment;
+  const previousEnv = { ...process.env };
+  projectJson = {};
+  poolEnvironment = { LITELLM_URL: 'https://litellm-local-pool.invalid/v1' };
+  delete process.env.LITELLM_URL;
+  delete process.env.LITELLM_BASE_URL;
+  process.env.LITELLM_API_KEY = 'local-explicit-key';
+  process.env.FARMSLOT_LITELLM_PRICING_CACHE_DIR = cacheDir;
+  // Empty PATH proves local native accounting never relies on PATH/farmslot.
+  process.env.PATH = '';
+  t.after(() => {
+    projectJson = previousProject;
+    poolEnvironment = previousPool;
+    process.env = previousEnv;
+  });
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    assert.equal(String(input), 'https://litellm-local-pool.invalid/v1/model/info');
+    return Response.json({
+      data: [
+        {
+          model_name: 'deepseek-v4p1-flash',
+          model_info: {
+            input_cost_per_token: 2.2e-7,
+            output_cost_per_token: 6.6e-7,
+            cache_read_input_token_cost: 7e-9,
+            cache_creation_input_token_cost: null,
+          },
+        },
+      ],
+    });
+  });
+  const usage = await extractNativeAgentSessionUsage({
+    vars: { slotId: 'local-slot', remoteRepo: root, projectName: 'fixture' },
+    runner: 'pi',
+    runnerSessionId: 'local-pi-session',
+    runnerSessionPath: transcript,
+    nativeSession: {
+      sessionId: 'host-local',
+      ownerPrincipalId: 'owner',
+      executionNodeId: 'local',
+      stateDirectory: stateDir,
+    },
+  });
+  assert.equal(usage.source, 'runner-transcript', usage.error);
+  assert.equal(usage.totalTokens, 26580);
+  const expected = (9765 * 0.22 + 133 * 0.66 + 16682 * 0.007) / 1_000_000;
+  assert.ok(usage.costUsd != null && Math.abs(usage.costUsd - expected) < 1e-10);
+});
+
+test('native accounting sends empty liteLlmPrices when unset and preserves verified quotes without leaking legacy totals', async (t) => {
+  const { mkdir, mkdtemp, rm, writeFile } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'native-unset-key-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const stateDir = path.join(root, 'native', 'workers', 'owner', 'host-unset');
+  const sessionsDir = path.join(root, 'native', 'sessions');
+  await mkdir(stateDir, { recursive: true });
+  await mkdir(sessionsDir, { recursive: true });
+  await writeFile(
+    path.join(sessionsDir, 'host-unset.journal'),
+    JSON.stringify({
+      context: { home: root },
+      info: {
+        id: 'host-unset',
+        nativeSessionId: 'local-quoted-pi',
+        ownerPrincipalId: 'owner',
+        executionNodeId: 'local',
+        runner: 'pi',
+        cwd: root,
+      },
+    }) + '\n',
+  );
+  const transcript = path.join(root, 'pi-quoted.jsonl');
+  await writeFile(
+    transcript,
+    [
+      { type: 'session', id: 'local-quoted-pi', cwd: root },
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        data: {
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          cost: { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: 0 },
+        },
+      },
+      {
+        type: 'message',
+        id: 'm1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          usage: {
+            input: 1000,
+            output: 100,
+            cacheRead: 0,
+            cacheWrite: 0,
+            cost: { total: 0.000286, totalFromProvider: false },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const previousProject = projectJson;
+  const previousPool = poolEnvironment;
+  const previousEnv = { ...process.env };
+  projectJson = { command_env: { unset: ['LITELLM_API_KEY'] } };
+  poolEnvironment = { LITELLM_URL: 'https://unset-key-endpoint.invalid/v1' };
+  process.env.LITELLM_API_KEY = 'sk-ambient-process-key';
+  t.after(() => {
+    projectJson = previousProject;
+    poolEnvironment = previousPool;
+    process.env = previousEnv;
+  });
+  let fetchCalls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    fetchCalls++;
+    return Response.json({ data: [] });
+  });
+
+  // Remote request sends explicit empty liteLlmPrices: [] when no rates load so unverified legacy SDK totals stay unpriced.
+  const before = calls.length;
+  await extractNativeAgentSessionUsage({
+    vars: { slotId: 'unset-slot', remoteRepo: root, projectName: 'fixture' },
+    runner: 'pi',
+    runnerSessionId: 'conversation',
+    nativeSession: { sessionId: 'host', ownerPrincipalId: 'owner', executionNodeId: 'owning-node' },
+  });
+  assert.equal(calls.length, before + 1);
+  const remoteRequest = JSON.parse(calls.at(-1)!.argv.at(-2)!)[0];
+  assert.deepEqual(remoteRequest.liteLlmPrices, []);
+  assert.equal(fetchCalls, 0);
+
+  // Local native accounting preserves the verified farmslot-model-request quote when no gateway rates load.
+  const localUsage = await extractNativeAgentSessionUsage({
+    vars: { slotId: 'unset-slot', remoteRepo: root, projectName: 'fixture' },
+    runner: 'pi',
+    runnerSessionId: 'local-quoted-pi',
+    runnerSessionPath: transcript,
+    nativeSession: {
+      sessionId: 'host-unset',
+      ownerPrincipalId: 'owner',
+      executionNodeId: 'local',
+      stateDirectory: stateDir,
+    },
+  });
+  assert.equal(localUsage.source, 'runner-transcript', localUsage.error);
+  assert.ok(localUsage.costUsd != null && Math.abs(localUsage.costUsd - 0.000286) < 1e-10);
+  assert.equal(fetchCalls, 0);
+});

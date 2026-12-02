@@ -1,8 +1,37 @@
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
 import type { ChecklistMark } from '@farmslot/agent-runtime/tool-usage';
 import type { NativeWorkerSessionBinding } from '@farmslot/protocol';
 import type { PiModelCostMetadata, SessionUsageWindow } from '@farmslot/slot-config';
 
 export const REMOTE_USAGE_DETAIL_NOTE = 'Checklist breakdown exceeds the remote receipt limit';
+
+const localRequire = createRequire(import.meta.url);
+
+const IGNORABLE_RESOLVE_CODES = new Set([
+  'ENOENT',
+  'ENOTDIR',
+  'MODULE_NOT_FOUND',
+  'ERR_PACKAGE_PATH_NOT_EXPORTED',
+]);
+
+/** Resolve this process's own `@farmslot/slot-config` session-usage module without relying on PATH. */
+export function resolveLocalSessionUsageModulePath(): string | undefined {
+  try {
+    const entry = localRequire.resolve('@farmslot/slot-config');
+    const sibling = path.join(path.dirname(entry), 'session-usage' + path.extname(entry));
+    if (existsSync(sibling)) return sibling;
+    const source = path.resolve(path.dirname(entry), '..', 'src', 'session-usage.ts');
+    if (existsSync(source)) return source;
+  } catch (error) {
+    // Expected only when running outside an installed workspace; subprocess discovery handles fallback.
+    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+    if (!IGNORABLE_RESOLVE_CODES.has(code)) throw error;
+  }
+  return undefined;
+}
 
 export type NativeSessionUsageIdentity = Pick<
   NativeWorkerSessionBinding,
@@ -44,23 +73,110 @@ export interface TmuxPiReceiptPricing {
 }
 
 const SESSION_USAGE_MODULE = String.raw`
-import { access, realpath } from 'node:fs/promises';
+import { access, readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 let modulePath = process.argv[2];
-if (!modulePath) {
-  for (const directory of (process.env.PATH || '').split(path.delimiter)) {
+const ignorableResolveError = (error) =>
+  ['ENOENT', 'ENOTDIR', 'MODULE_NOT_FOUND', 'ERR_PACKAGE_PATH_NOT_EXPORTED'].includes(error.code);
+const tryResolveFrom = async (anchor) => {
+  const entry = createRequire(anchor).resolve('@farmslot/slot-config');
+  const candidate = path.join(path.dirname(entry), 'session-usage' + path.extname(entry));
+  await access(candidate);
+  return candidate;
+};
+const trustedCliRoots = async () => {
+  const home = process.env.HOME || homedir();
+  const candidates = [
+    process.env.FARMSLOT_HOME && path.isAbsolute(process.env.FARMSLOT_HOME)
+      ? path.join(process.env.FARMSLOT_HOME, 'code', 'cli')
+      : null,
+    home && path.isAbsolute(home) ? path.join(home, '.farmslot', 'code', 'cli') : null,
+    home && path.isAbsolute(home) ? path.join(home, '.local', 'share', 'farmslot-cli') : null,
+  ].filter(Boolean);
+  const resolved = new Set();
+  for (const root of candidates) {
     try {
-      const cli = await realpath(path.join(directory, 'farmslot'));
-      const entry = createRequire(cli).resolve('@farmslot/slot-config');
-      const candidate = path.join(path.dirname(entry), 'session-usage' + path.extname(entry));
-      await access(candidate);
-      modulePath = candidate;
+      resolved.add(await realpath(root));
+    } catch (error) {
+      if (!ignorableResolveError(error)) throw error;
+    }
+  }
+  return resolved;
+};
+const isVerifiedSnapshot = async (cli, snapshotRootReal, cliRoots) => {
+  if (!cliRoots.has(path.dirname(snapshotRootReal))) return false;
+  const revisionDir = path.basename(snapshotRootReal);
+  if (!/^[0-9a-f]{40,64}$/.test(revisionDir)) return false;
+  const expectedLauncher = path.join(snapshotRootReal, 'packages', 'cli', 'bin', 'farmslot.mjs');
+  if (cli !== expectedLauncher) return false;
+  let deployed;
+  let prebuilt;
+  try {
+    deployed = JSON.parse(await readFile(path.join(snapshotRootReal, 'DEPLOYED-REVISION.json'), 'utf8'));
+    prebuilt = JSON.parse(await readFile(path.join(snapshotRootReal, 'packages', 'cli', 'PREBUILT.json'), 'utf8'));
+  } catch (error) {
+    if (error instanceof SyntaxError || ignorableResolveError(error)) return false;
+    throw error;
+  }
+  return Boolean(
+    deployed && typeof deployed === 'object' && !Array.isArray(deployed) &&
+    prebuilt && typeof prebuilt === 'object' && !Array.isArray(prebuilt) &&
+    typeof deployed.sha === 'string' && deployed.sha === revisionDir &&
+    typeof prebuilt.revision === 'string' && prebuilt.revision === revisionDir
+  );
+};
+if (!modulePath) {
+  let cliRoots;
+  const launchers = [];
+  if (process.env.FARMSLOT_HOME && path.isAbsolute(process.env.FARMSLOT_HOME)) {
+    // Check Layout-2 instance direct link before PATH so a shared shell shim on PATH never shadows it.
+    launchers.push(path.join(process.env.FARMSLOT_HOME, 'code', 'bin', 'farmslot'));
+  }
+  for (const directory of (process.env.PATH || '').split(path.delimiter)) {
+    if (directory && path.isAbsolute(directory)) launchers.push(path.join(directory, 'farmslot'));
+  }
+  for (const launcher of launchers) {
+    let cli;
+    try {
+      cli = await realpath(launcher);
+    } catch (error) {
+      if (!ignorableResolveError(error)) throw error;
+      continue;
+    }
+    try {
+      modulePath = await tryResolveFrom(cli);
       break;
     } catch (error) {
-      if (!['ENOENT', 'MODULE_NOT_FOUND', 'ERR_PACKAGE_PATH_NOT_EXPORTED'].includes(error.code)) throw error;
+      if (!ignorableResolveError(error)) throw error;
     }
+    let snapshotRootReal;
+    try {
+      snapshotRootReal = await realpath(path.resolve(path.dirname(cli), '..', '..', '..'));
+    } catch (error) {
+      if (!ignorableResolveError(error)) throw error;
+      continue;
+    }
+    cliRoots ??= await trustedCliRoots();
+    if (!(await isVerifiedSnapshot(cli, snapshotRootReal, cliRoots))) continue;
+    const rootPrefix = snapshotRootReal.endsWith(path.sep) ? snapshotRootReal : snapshotRootReal + path.sep;
+    for (const candidate of [
+      path.join(snapshotRootReal, 'packages', 'slot-config', 'dist', 'session-usage.js'),
+      path.join(snapshotRootReal, 'packages', 'slot-config', 'src', 'session-usage.js'),
+    ]) {
+      try {
+        const candidateReal = await realpath(candidate);
+        if (!candidateReal.startsWith(rootPrefix)) continue;
+        await access(candidateReal);
+        modulePath = candidateReal;
+        break;
+      } catch (error) {
+        if (!ignorableResolveError(error)) throw error;
+      }
+    }
+    if (modulePath) break;
   }
 }
 if (!modulePath) throw Error('Installed CLI accounting module is unavailable');
@@ -177,7 +293,6 @@ export const NATIVE_SESSION_USAGE_PROGRAM =
 import { readdir } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { homedir } from 'node:os';
 const input = JSON.parse(process.argv[1]);
 function record(line, label) {
   try { const value = JSON.parse(line); if (value && typeof value === 'object' && !Array.isArray(value)) return value; }
@@ -310,7 +425,7 @@ for (const request of input) {
     const key = JSON.stringify([request.provider, request.runnerSessionId, file, request.liteLlmPrices, usageWindow, request.checklistMarks]);
     let output = measured.get(key);
     if (!output) {
-      output = await runSessionUsage({ repo: '', slotId: request.slotId, action: 'total', forcedPath: file, forcedRunner: request.runner, usageWindow, checklistMarks: request.checklistMarks, ...(request.liteLlmPrices ? { liteLlmPrices: new Map(request.liteLlmPrices) } : {}) });
+      output = await runSessionUsage({ repo: '', slotId: request.slotId, action: 'total', forcedPath: file, forcedRunner: request.runner, usageWindow, checklistMarks: request.checklistMarks, ...(request.liteLlmPrices ? { liteLlmPrices: new Map(request.liteLlmPrices) } : { environment: {} }) });
       if (usageWindow && !output.split('\n').includes('usage_window=' + JSON.stringify(usageWindow)))
         throw Error('Installed accounting module did not apply the requested run usage window');
       measured.set(key, output);

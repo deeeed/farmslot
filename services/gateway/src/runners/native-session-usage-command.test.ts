@@ -16,6 +16,7 @@ import {
   forcedSessionUsageArgv,
   nativeSessionUsageArgv,
   type NativeSessionUsageRequest,
+  resolveLocalSessionUsageModulePath,
 } from './native-session-usage-command.js';
 
 const execute = promisify(execFile);
@@ -876,4 +877,337 @@ test('native Antigravity accounting reads the bound host journal within its task
   const [foreign] = await f.run([{ ...request, runnerSessionId: 'another-conversation' }]);
   assert.ok('error' in foreign);
   assert.match(String(foreign.error), /does not bind the recorded conversation/);
+});
+
+test('accounting subprocess resolves verified CLI snapshot modules and rejects untrusted paths', async (t) => {
+  const { symlink } = await import('node:fs/promises');
+  const f = await fixture(t);
+  const transcript = path.join(f.root, 'pi-snapshot.jsonl');
+  await writeFile(
+    transcript,
+    [
+      { type: 'session', id: 'conversation-pi', cwd: f.cwd },
+      {
+        type: 'message',
+        id: 'a1',
+        message: {
+          role: 'assistant',
+          model: 'fixture-model',
+          usage: { input: 10, output: 5, cost: { total: 0.001 } },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const stubSource = `export async function runSessionUsage() { return 'turns=1\\ntotal_tokens=15\\ncost_usd=0.0010000000\\n'; }\n`;
+  const rev = 'a'.repeat(40);
+  const rev2 = 'b'.repeat(40);
+
+  // Verified deploy-node.sh --refresh-cli layouts under configured CLI roots (Layout 1 & Layout 2).
+  for (const { label, rootEnv, snapshotRoot, relativeModule } of [
+    {
+      label: 'layout1-src',
+      rootEnv: { HOME: f.root },
+      snapshotRoot: path.join(f.root, '.local', 'share', 'farmslot-cli', rev),
+      relativeModule: ['packages', 'slot-config', 'src', 'session-usage.js'],
+    },
+    {
+      label: 'layout2-dist',
+      rootEnv: { HOME: f.root, FARMSLOT_HOME: path.join(f.root, 'farm-home') },
+      snapshotRoot: path.join(f.root, 'farm-home', 'code', 'cli', rev2),
+      relativeModule: ['packages', 'slot-config', 'dist', 'session-usage.js'],
+    },
+  ]) {
+    const sha = path.basename(snapshotRoot);
+    const cliEntry = path.join(snapshotRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
+    const pathBin = path.join(f.root, 'bin-' + label);
+    const moduleFile = path.join(snapshotRoot, ...relativeModule);
+    await mkdir(path.dirname(cliEntry), { recursive: true });
+    await mkdir(pathBin, { recursive: true });
+    await mkdir(path.dirname(moduleFile), { recursive: true });
+    await writeFile(cliEntry, '#!/usr/bin/env node\n', { mode: 0o755 });
+    await writeFile(path.join(snapshotRoot, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha }));
+    await writeFile(
+      path.join(snapshotRoot, 'packages', 'cli', 'PREBUILT.json'),
+      JSON.stringify({ revision: sha, files: 1 }),
+    );
+    await writeFile(moduleFile, stubSource);
+    await symlink(cliEntry, path.join(pathBin, 'farmslot'));
+
+    const argv = forcedSessionUsageArgv('slot-snapshot', 'pi', transcript, undefined);
+    const result = await execute(process.execPath, argv.slice(1), {
+      cwd: f.cwd,
+      encoding: 'utf8',
+      env: { ...process.env, ...rootEnv, PATH: pathBin, FORCE_COLOR: '0' },
+    });
+    assert.match(result.stdout, /total_tokens=15/);
+    assert.match(result.stdout, /cost_usd=0\.0010000000/);
+  }
+
+  // Layout 2 with a shared shell shim on PATH: FARMSLOT_HOME/code/bin/farmslot resolves first.
+  const shimFarmHome = path.join(f.root, 'farm-home-shim');
+  const shimRev = 'c'.repeat(40);
+  const shimSnap = path.join(shimFarmHome, 'code', 'cli', shimRev);
+  const shimCli = path.join(shimSnap, 'packages', 'cli', 'bin', 'farmslot.mjs');
+  const shimMod = path.join(shimSnap, 'packages', 'slot-config', 'src', 'session-usage.js');
+  const shimDirectBin = path.join(shimFarmHome, 'code', 'bin');
+  const shimPathBin = path.join(f.root, 'bin-shell-shim');
+  await mkdir(path.dirname(shimCli), { recursive: true });
+  await mkdir(path.dirname(shimMod), { recursive: true });
+  await mkdir(shimDirectBin, { recursive: true });
+  await mkdir(shimPathBin, { recursive: true });
+  await writeFile(shimCli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(path.join(shimSnap, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: shimRev }));
+  await writeFile(
+    path.join(shimSnap, 'packages', 'cli', 'PREBUILT.json'),
+    JSON.stringify({ revision: shimRev, files: 1 }),
+  );
+  await writeFile(shimMod, stubSource);
+  await symlink(shimCli, path.join(shimDirectBin, 'farmslot'));
+  await writeFile(
+    path.join(shimPathBin, 'farmslot'),
+    '#!/bin/sh\nexec "${FARMSLOT_HOME}/code/bin/farmslot" "$@"\n',
+    { mode: 0o755 },
+  );
+  const shimResult = await execute(
+    process.execPath,
+    forcedSessionUsageArgv('slot-shim', 'pi', transcript, undefined).slice(1),
+    {
+      cwd: f.cwd,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        HOME: f.root,
+        FARMSLOT_HOME: shimFarmHome,
+        PATH: shimPathBin,
+        FORCE_COLOR: '0',
+      },
+    },
+  );
+  assert.match(shimResult.stdout, /total_tokens=15/);
+  assert.match(shimResult.stdout, /cost_usd=0\.0010000000/);
+
+  const assertRejected = async (
+    cwd: string,
+    pathEnv: string,
+    extraEnv: Record<string, string> = {},
+  ) => {
+    const argv = forcedSessionUsageArgv('slot-untrusted', 'pi', transcript, undefined);
+    await assert.rejects(
+      execute(process.execPath, argv.slice(1), {
+        cwd,
+        encoding: 'utf8',
+        env: { ...process.env, HOME: f.root, ...extraEnv, PATH: pathEnv, FORCE_COLOR: '0' },
+      }),
+      (error: unknown) => {
+        const stderr =
+          error && typeof error === 'object' && 'stderr' in error ? String(error.stderr) : '';
+        assert.match(stderr, /Installed CLI accounting module is unavailable/);
+        assert.doesNotMatch(stderr, /UNTRUSTED_CODE_EXECUTED/);
+        return true;
+      },
+    );
+  };
+
+  // (a) Untrusted cwd with node_modules/@farmslot/slot-config must never execute.
+  const untrustedCwd = path.join(f.root, 'untrusted-pr-checkout');
+  const planted = path.join(
+    untrustedCwd,
+    'node_modules',
+    '@farmslot',
+    'slot-config',
+    'dist',
+    'session-usage.js',
+  );
+  await mkdir(path.dirname(planted), { recursive: true });
+  await writeFile(planted, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
+  const emptyBin = path.join(f.root, 'empty-cli-bin');
+  await mkdir(emptyBin, { recursive: true });
+  await writeFile(path.join(emptyBin, 'farmslot'), '#!/usr/bin/env node\n', { mode: 0o755 });
+  await assertRejected(untrustedCwd, emptyBin);
+
+  // (b) Relative PATH entry (e.g. ./bin) must be ignored even with valid snapshot markers.
+  const relWork = path.join(f.root, 'rel-path-work');
+  const relFarmHome = path.join(relWork, 'farm-home');
+  const relSnap = path.join(relFarmHome, 'code', 'cli', rev);
+  const relCli = path.join(relSnap, 'packages', 'cli', 'bin', 'farmslot.mjs');
+  const relBin = path.join(relWork, 'bin');
+  const relMod = path.join(relSnap, 'packages', 'slot-config', 'src', 'session-usage.js');
+  await mkdir(path.dirname(relCli), { recursive: true });
+  await mkdir(relBin, { recursive: true });
+  await mkdir(path.dirname(relMod), { recursive: true });
+  await writeFile(relCli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(path.join(relSnap, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: rev }));
+  await writeFile(
+    path.join(relSnap, 'packages', 'cli', 'PREBUILT.json'),
+    JSON.stringify({ revision: rev }),
+  );
+  await writeFile(relMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
+  await symlink(relCli, path.join(relBin, 'farmslot'));
+  await assertRejected(relWork, './bin', { FARMSLOT_HOME: relFarmHome });
+
+  // (c) Forged checkout outside any configured CLI root must be rejected even with matching markers.
+  const forgedRoot = path.join(f.root, 'arbitrary-checkout', rev);
+  const forgedCli = path.join(forgedRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
+  const forgedBin = path.join(f.root, 'bin-forged');
+  const forgedMod = path.join(forgedRoot, 'packages', 'slot-config', 'src', 'session-usage.js');
+  await mkdir(path.dirname(forgedCli), { recursive: true });
+  await mkdir(forgedBin, { recursive: true });
+  await mkdir(path.dirname(forgedMod), { recursive: true });
+  await writeFile(forgedCli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(path.join(forgedRoot, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: rev }));
+  await writeFile(
+    path.join(forgedRoot, 'packages', 'cli', 'PREBUILT.json'),
+    JSON.stringify({ revision: rev }),
+  );
+  await writeFile(forgedMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
+  await symlink(forgedCli, path.join(forgedBin, 'farmslot'));
+  await assertRejected(f.cwd, forgedBin);
+
+  // (d) Mismatched DEPLOYED-REVISION.json / PREBUILT.json markers inside a trusted CLI root must be rejected.
+  const badMarkerHome = path.join(f.root, 'bad-marker-home');
+  const badMarkerRoot = path.join(badMarkerHome, 'code', 'cli', rev);
+  const badMarkerCli = path.join(badMarkerRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
+  const badMarkerBin = path.join(f.root, 'bin-bad-marker');
+  const badMarkerMod = path.join(
+    badMarkerRoot,
+    'packages',
+    'slot-config',
+    'src',
+    'session-usage.js',
+  );
+  await mkdir(path.dirname(badMarkerCli), { recursive: true });
+  await mkdir(badMarkerBin, { recursive: true });
+  await mkdir(path.dirname(badMarkerMod), { recursive: true });
+  await writeFile(badMarkerCli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(path.join(badMarkerRoot, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: rev }));
+  await writeFile(
+    path.join(badMarkerRoot, 'packages', 'cli', 'PREBUILT.json'),
+    JSON.stringify({ revision: rev2 }),
+  );
+  await writeFile(badMarkerMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
+  await symlink(badMarkerCli, path.join(badMarkerBin, 'farmslot'));
+  await assertRejected(f.cwd, badMarkerBin, { FARMSLOT_HOME: badMarkerHome });
+
+  // (e) Candidate symlink escaping snapshotRoot inside a trusted CLI root must be rejected.
+  const escapeHome = path.join(f.root, 'escape-home');
+  const escapeRoot = path.join(escapeHome, 'code', 'cli', rev);
+  const escapeCli = path.join(escapeRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
+  const escapeBin = path.join(f.root, 'bin-escape');
+  const outsideMod = path.join(f.root, 'outside-session-usage.js');
+  const escapeMod = path.join(escapeRoot, 'packages', 'slot-config', 'src', 'session-usage.js');
+  await mkdir(path.dirname(escapeCli), { recursive: true });
+  await mkdir(escapeBin, { recursive: true });
+  await mkdir(path.dirname(escapeMod), { recursive: true });
+  await writeFile(escapeCli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(path.join(escapeRoot, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: rev }));
+  await writeFile(
+    path.join(escapeRoot, 'packages', 'cli', 'PREBUILT.json'),
+    JSON.stringify({ revision: rev }),
+  );
+  await writeFile(outsideMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
+  await symlink(outsideMod, escapeMod);
+  await symlink(escapeCli, path.join(escapeBin, 'farmslot'));
+  await assertRejected(f.cwd, escapeBin, { FARMSLOT_HOME: escapeHome });
+
+  const localModule = resolveLocalSessionUsageModulePath();
+  assert.ok(localModule && /session-usage\.(js|ts)$/.test(localModule), String(localModule));
+});
+
+test('native Pi accounting with empty liteLlmPrices keeps verified quotes and leaves legacy SDK totals unpriced', async (t) => {
+  const f = await fixture(t);
+  const quotedPath = path.join(f.root, 'native-quoted.jsonl');
+  const legacyPath = path.join(f.root, 'native-legacy.jsonl');
+  await writeFile(
+    quotedPath,
+    [
+      { type: 'session', id: 'conversation-pi', cwd: f.cwd },
+      { type: 'message', id: 'u1', parentId: null, message: { role: 'user' } },
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        parentId: 'u1',
+        data: {
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          cost: { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: 0 },
+        },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          stopReason: 'stop',
+          usage: {
+            input: 1000,
+            output: 100,
+            cacheRead: 0,
+            cacheWrite: 0,
+            cost: { total: 0.000286, totalFromProvider: false },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  await writeFile(
+    legacyPath,
+    [
+      { type: 'session', id: 'conversation-pi', cwd: f.cwd },
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        data: { provider: 'litellm', model: 'deepseek-v4p1-flash' },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          stopReason: 'stop',
+          usage: {
+            input: 1000,
+            output: 100,
+            cacheRead: 0,
+            cacheWrite: 0,
+            cost: { total: 0.0176, totalFromProvider: false },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+
+  const [quotedRow, legacyRow] = await f.run([
+    {
+      ...f.request('pi'),
+      key: 'quoted',
+      nativeSession: undefined,
+      sessionPath: quotedPath,
+      liteLlmPrices: [],
+    },
+    {
+      ...f.request('pi'),
+      key: 'legacy',
+      nativeSession: undefined,
+      sessionPath: legacyPath,
+      liteLlmPrices: [],
+    },
+  ]);
+  assert.ok('output' in quotedRow && typeof quotedRow.output === 'string');
+  assert.match(quotedRow.output, /cost_usd=0\.0002860000/);
+  assert.ok('output' in legacyRow && typeof legacyRow.output === 'string');
+  assert.doesNotMatch(legacyRow.output, /cost_usd=/);
 });

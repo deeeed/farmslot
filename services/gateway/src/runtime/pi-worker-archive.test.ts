@@ -122,7 +122,7 @@ test('archived tmux Pi usage preserves local pricing and the remote provider sub
   await mkdir(cacheDir, { recursive: true });
   const cacheKey = createHash('sha256').update(`${endpoint}\n${apiKey}`).digest('hex');
   await writeFile(
-    path.join(cacheDir, `${cacheKey}.json`),
+    path.join(cacheDir, `${cacheKey}-direct.json`),
     JSON.stringify({
       fetchedAt: Date.now(),
       data: [{ model_name: 'glm', model_info: { input_cost_per_token: 0.00001 } }],

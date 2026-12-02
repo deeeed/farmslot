@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import { liteLlmEndpointId } from '@farmslot/agent-runtime/scripts/litellm-endpoint.cjs';
 import {
   type ChecklistMark,
   checklistMarks,
@@ -8,7 +7,12 @@ import {
   type ToolUsage,
 } from '@farmslot/agent-runtime/tool-usage';
 import type { AgentContext, Run, RunnerSessionUsage } from '@farmslot/protocol';
-import { loadLiteLlmPrices, runSessionUsage, type SessionUsageWindow } from '@farmslot/slot-config';
+import {
+  isMissingProjectConfigError,
+  loadLiteLlmRoutePrices,
+  runSessionUsage,
+  type SessionUsageWindow,
+} from '@farmslot/slot-config';
 
 import { loadSlotVars, type SlotVars } from '../core/config.js';
 import { execOnSlot, isLocal } from '../core/exec.js';
@@ -73,6 +77,49 @@ async function launchEnvironment(launch: LaunchPricing): Promise<NodeJS.ProcessE
   return environment;
 }
 
+/** Local tmux accounting environment, preserving launch/project overrides and explicit LiteLLM opt-outs. */
+async function localLiteLlmEnvironment(
+  vars: SlotVars | undefined,
+  launchPricing?: LaunchPricing,
+): Promise<NodeJS.ProcessEnv> {
+  if (launchPricing) {
+    return launchEnvironment(launchPricing);
+  }
+  if (vars?.projectName) {
+    try {
+      return await usageLiteLlmEnvironment(vars, vars.machine);
+    } catch (error) {
+      // Synthetic local test slots may reference a project name without a fixture on disk.
+      if (!isMissingProjectConfigError(error)) throw error;
+    }
+  }
+  return { ...process.env, ...vars?.machineEnv };
+}
+
+/** Local transcript accounting must never fail because optional Pi pricing config cannot load. */
+async function safeLocalLiteLlmEnvironment(
+  runner: string | null | undefined,
+  vars: SlotVars | undefined,
+  slotId: string,
+  launchPricing?: LaunchPricing,
+): Promise<NodeJS.ProcessEnv> {
+  if (runner && runner !== 'pi') return { ...process.env, ...vars?.machineEnv };
+  try {
+    return await localLiteLlmEnvironment(vars, launchPricing);
+  } catch (error) {
+    console.warn(
+      `[session-usage] Local LiteLLM pricing env unavailable for ${slotId}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return {
+      ...process.env,
+      ...vars?.machineEnv,
+      LITELLM_URL: '',
+      LITELLM_BASE_URL: '',
+      LITELLM_API_KEY: '',
+    };
+  }
+}
+
 /**
  * The gateway's LiteLLM prices for a tmux Pi receipt, bound to the endpoint they are loaded from.
  * The receipt quotes them only for turns whose Pi request entry recorded a successful answer from
@@ -83,14 +130,10 @@ async function piLiteLlmRoute(
   slotId: string,
 ): Promise<LiteLlmRouteRates | undefined> {
   try {
-    const resolved = await environment();
-    // The endpoint the pricing loader queries, in its own precedence.
-    const endpointId = liteLlmEndpointId(resolved.LITELLM_URL || resolved.LITELLM_BASE_URL);
-    if (!endpointId) return undefined;
-    const prices = [
-      ...(await loadLiteLlmPrices({ environment: resolved, requireDirectResponse: true })),
-    ];
-    return prices.length ? { endpointId, prices } : undefined;
+    const route = await loadLiteLlmRoutePrices({
+      environment: await environment(),
+    });
+    return route ? { endpointId: route.endpointId, prices: [...route.prices] } : undefined;
   } catch (error) {
     // Prices are optional evidence: without them the receipt keeps its tokens and its LiteLLM
     // cost is unpriced, so a pricing failure never costs the run its usage totals.
@@ -192,7 +235,7 @@ export async function extractRunnerSessionUsage({
       action: 'total',
       forcedPath: runnerSessionPath,
       forcedRunner: runner ?? null,
-      environment: { ...process.env, ...vars?.machineEnv },
+      environment: await safeLocalLiteLlmEnvironment(runner, vars, slotId, launchPricing),
       checklistMarks,
     });
     return parseSessionUsageOutput(output, {
@@ -241,7 +284,9 @@ async function archivedSessionUsage(
       action: 'total',
       forcedPath: archived,
       forcedRunner: run.metrics.runner,
-      environment: { ...process.env, ...vars?.machineEnv },
+      environment: remotePi
+        ? { ...process.env, ...vars?.machineEnv }
+        : await safeLocalLiteLlmEnvironment(run.metrics.runner, vars, slotId),
       usageWindow: nativeUsageWindow,
       checklistMarks: marks,
       ...(remotePi ? { liteLlmPrices: new Map() } : {}),

@@ -289,6 +289,8 @@ try {
       { type: 'session', id: 'native-conversation' },
       {
         type: 'message',
+        id: 'native-answer-1',
+        timestamp: '2026-01-01T00:00:05.000Z',
         message: {
           role: 'assistant',
           provider: 'litellm',
@@ -346,6 +348,35 @@ try {
       environment: { RECIPE_LIBRARY_PATH: 'trading={{support}}/libraries/trading' },
     },
   };
+  const slotlessStateDir = path.join(fixture, 'native/workers/fixture-owner/fixture-host');
+  await mkdir(slotlessStateDir, { recursive: true });
+  await mkdir(path.join(fixture, 'native/sessions'), { recursive: true });
+  await writeFile(
+    path.join(fixture, 'native/sessions/fixture-host.journal'),
+    [
+      {
+        context: { home: fixture },
+        info: {
+          id: 'fixture-host',
+          nativeSessionId: 'native-conversation',
+          ownerPrincipalId: 'fixture-owner',
+          executionNodeId: 'local',
+          runner: 'pi',
+          cwd: fixture,
+        },
+      },
+      {
+        commands: [{ leaseId: 'fixture-lease', commandId: 'fixture-command' }],
+        event: {
+          type: 'command.submitted',
+          commandId: 'fixture-command',
+          at: '2026-01-01T00:00:00.000Z',
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
   slotless.agentContexts = [
     {
       id: 'review',
@@ -358,14 +389,15 @@ try {
       runnerSessionPath: transcript,
       status: 'complete',
       startedAt: now,
-      completedAt: now,
+      completedAt: '2026-01-01T00:01:00.000Z',
       nativeSession: {
         sessionId: 'fixture-host',
+        stateDirectory: slotlessStateDir,
         ownerPrincipalId: 'fixture-owner',
         executionNodeId: 'local',
         leaseId: 'fixture-lease',
         commandId: 'fixture-command',
-        releasedAt: now,
+        releasedAt: '2026-01-01T00:01:00.000Z',
       },
     },
   ];
@@ -378,7 +410,7 @@ try {
       source: 'unavailable',
       measuredAt: now,
       startedAt: now,
-      completedAt: now,
+      completedAt: '2026-01-01T00:01:00.000Z',
       nativeSession: slotless.agentContexts[0].nativeSession,
     },
   ];

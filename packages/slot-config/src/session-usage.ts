@@ -19,6 +19,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 
+import { liteLlmEndpointId } from '@farmslot/agent-runtime/scripts/litellm-endpoint.cjs';
 import {
   antigravityToolUsageStream,
   type ChecklistMark,
@@ -691,17 +692,27 @@ interface LiteLlmPricingOptions {
   requireDirectResponse?: boolean;
 }
 
-/** A failed refresh leaves work explicitly unpriced, rather than silently using expired prices. */
-export async function loadLiteLlmPrices(
-  options: LiteLlmPricingOptions = {},
+function errorCode(error: unknown): string {
+  return object(error) && typeof error.code === 'string' ? error.code : 'UNKNOWN';
+}
+
+function explicitLiteLlmConfig(
+  environment: NodeJS.ProcessEnv,
+  options: Pick<LiteLlmPricingOptions, 'baseUrl' | 'apiKey'> = {},
+): { baseUrl?: string; apiKey?: string } {
+  const baseUrl = (options.baseUrl ?? (environment.LITELLM_URL || environment.LITELLM_BASE_URL))
+    ?.trim()
+    .replace(/\/+$/, '');
+  const apiKey = (options.apiKey ?? environment.LITELLM_API_KEY)?.trim();
+  return { baseUrl: baseUrl || undefined, apiKey: apiKey || undefined };
+}
+
+async function fetchOrReadLiteLlmPrices(
+  baseUrl: string,
+  apiKey: string,
+  environment: NodeJS.ProcessEnv,
+  options: LiteLlmPricingOptions,
 ): Promise<Map<string, PiModelCostMetadata>> {
-  const environment = options.environment ?? process.env;
-  const baseUrl = (
-    options.baseUrl ??
-    (environment.LITELLM_URL || environment.LITELLM_BASE_URL)
-  )?.replace(/\/+$/, '');
-  const apiKey = options.apiKey ?? environment.LITELLM_API_KEY;
-  if (!baseUrl || !apiKey) return new Map();
   const cacheDir =
     options.cacheDir ??
     environment.FARMSLOT_LITELLM_PRICING_CACHE_DIR ??
@@ -722,8 +733,12 @@ export async function loadLiteLlmPrices(
     )
       return parseLiteLlmPrices(cached);
   } catch (error) {
-    // Missing or damaged caches are rebuilt from the gateway. Other I/O errors are surfaced.
-    if (!(error instanceof SyntaxError) && !(object(error) && error.code === 'ENOENT')) throw error;
+    // Missing or damaged caches are rebuilt from the gateway; unreadable caches fall back to live fetch.
+    if (!(error instanceof SyntaxError) && !(object(error) && error.code === 'ENOENT')) {
+      console.warn(
+        `[session-usage] Ignoring unreadable LiteLLM price cache at ${file} (${errorCode(error)})`,
+      );
+    }
   }
   let payload: unknown;
   try {
@@ -735,7 +750,8 @@ export async function loadLiteLlmPrices(
     });
     if (
       !response.ok ||
-      (options.requireDirectResponse && (response.redirected || response.url !== new URL(url).href))
+      (options.requireDirectResponse &&
+        (response.redirected || (response.url !== '' && response.url !== new URL(url).href)))
     )
       return new Map();
     payload = await response.json();
@@ -754,11 +770,48 @@ export async function loadLiteLlmPrices(
         )
       : {},
   }));
-  await mkdir(cacheDir, { recursive: true, mode: 0o700 });
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  await writeFile(temporary, JSON.stringify({ fetchedAt: now, data }), { mode: 0o600 });
-  await rename(temporary, file);
+  try {
+    await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    await writeFile(temporary, JSON.stringify({ fetchedAt: now, data }), { mode: 0o600 });
+    await rename(temporary, file);
+  } catch (error) {
+    // A read-only or unwritable cache directory must never discard live fetched prices.
+    console.warn(
+      `[session-usage] Failed to write LiteLLM price cache at ${file} (${errorCode(error)})`,
+    );
+  }
   return prices;
+}
+
+/**
+ * Resolve the explicit LiteLLM endpoint and load its prices in one atomic config read.
+ * Always enforces direct (non-redirected) pricing responses so redirected endpoints cannot
+ * be labeled under the configured endpoint's digest.
+ */
+export async function loadLiteLlmRoutePrices(
+  options: LiteLlmPricingOptions = {},
+): Promise<LiteLlmRoutePrices | undefined> {
+  const environment = options.environment ?? process.env;
+  const { baseUrl, apiKey } = explicitLiteLlmConfig(environment, options);
+  if (!baseUrl || !apiKey) return undefined;
+  const endpointId = liteLlmEndpointId(baseUrl);
+  if (!endpointId) return undefined;
+  const prices = await fetchOrReadLiteLlmPrices(baseUrl, apiKey, environment, {
+    ...options,
+    requireDirectResponse: true,
+  });
+  return prices.size ? { endpointId, prices } : undefined;
+}
+
+/** A failed refresh leaves work explicitly unpriced, rather than silently using expired prices. */
+export async function loadLiteLlmPrices(
+  options: LiteLlmPricingOptions = {},
+): Promise<Map<string, PiModelCostMetadata>> {
+  const environment = options.environment ?? process.env;
+  const { baseUrl, apiKey } = explicitLiteLlmConfig(environment, options);
+  if (!baseUrl || !apiKey) return new Map();
+  return fetchOrReadLiteLlmPrices(baseUrl, apiKey, environment, options);
 }
 
 type PiRequestCost = PiModelCostMetadata | null | 'legacy';
@@ -903,6 +956,7 @@ export function readPiAssistantUsage(
   record: Record<string, unknown>,
   prices?: ReadonlyMap<string, PiRequestCost>,
   gatewayPrices?: ReadonlyMap<string, PiModelCostMetadata>,
+  allowVerifiedQuoteFallback = true,
 ): PiAssistantUsage | null {
   const message = record.message;
   if (record.type !== 'message' || !message || typeof message !== 'object') return null;
@@ -964,6 +1018,10 @@ export function readPiAssistantUsage(
     )
       costUsd = null;
   }
+  const verifiedRequestQuote =
+    !providerCharge && pricing !== undefined && pricing !== null && pricing !== 'legacy'
+      ? costUsd
+      : null;
   if (
     provider === 'litellm' &&
     gatewayPrices === undefined &&
@@ -972,7 +1030,7 @@ export function readPiAssistantUsage(
   )
     costUsd = null;
   if (provider === 'litellm' && gatewayPrices !== undefined && !providerCharge) {
-    costUsd =
+    const quoted =
       inputTokens + outputTokens + cacheCreation + cacheRead > 0
         ? piQuotedCost(
             gatewayPrices.get(model ?? '') ?? null,
@@ -980,6 +1038,12 @@ export function readPiAssistantUsage(
             piNumber('cacheWrite1h' in usage ? usage.cacheWrite1h : null) ?? 0,
           )
         : null;
+    // When not under strict route-binding, preserve a verified farmslot-model-request quote
+    // if gateway prices are empty or omit the turn's model/category, while still rejecting
+    // unverified legacy SDK totals.
+    costUsd =
+      quoted ??
+      (allowVerifiedQuoteFallback && verifiedRequestQuote !== null ? verifiedRequestQuote : null);
   }
   if (
     provider &&
@@ -1030,23 +1094,27 @@ function piRoutePrices(
 async function summarizePi(
   filePath: string,
   environment: NodeJS.ProcessEnv,
-  liteLlmPrices?: Map<string, PiModelCostMetadata>,
+  liteLlmPrices?: ReadonlyMap<string, PiModelCostMetadata>,
   window?: ParsedSessionUsageWindow,
   liteLlmRoute?: LiteLlmRoutePrices,
-): Promise<SessionTotals> {
+  captureToolStream = false,
+): Promise<{ totals: SessionTotals; toolStream?: ToolUsageStream }> {
   const totals = emptyTotals();
   let cost = 0;
   let completeCost = true;
   const prices = new Map<string, PiRequestCost>();
   let gatewayPrices = liteLlmPrices;
+  let gatewayEndpointId: string | undefined;
+  let triedGatewayPrices = false;
   const routes = new Map<string, PiRequestRoute>();
   const seen = new Set<string>();
+  const piParser = captureToolStream ? toolUsageAdapter('pi')?.parser?.() : undefined;
   for await (const record of safeJsonLines(filePath)) {
     const quote = piRequestCost(record);
     if (quote) {
       prices.set(quote.key, quote.cost);
       const data = record.data;
-      if (liteLlmRoute && typeof record.id === 'string' && object(data))
+      if (typeof record.id === 'string' && object(data))
         routes.set(record.id, {
           provider: String(data.provider),
           model: String(data.model),
@@ -1057,20 +1125,65 @@ async function summarizePi(
     const message = record.message;
     if (
       !liteLlmRoute &&
+      !triedGatewayPrices &&
+      gatewayPrices === undefined &&
       message &&
       typeof message === 'object' &&
       'provider' in message &&
-      message.provider === 'litellm' &&
-      (environment.LITELLM_URL || environment.LITELLM_BASE_URL)
-    )
-      gatewayPrices ??= await loadLiteLlmPrices({
-        environment,
-      });
-    const usage = readPiAssistantUsage(
-      record,
-      prices,
-      liteLlmRoute ? piRoutePrices(record, routes, liteLlmRoute) : gatewayPrices,
-    );
+      message.provider === 'litellm'
+    ) {
+      triedGatewayPrices = true;
+      try {
+        const loaded = await loadLiteLlmRoutePrices({ environment });
+        if (loaded) {
+          gatewayPrices = loaded.prices;
+          gatewayEndpointId = loaded.endpointId;
+        }
+      } catch (error) {
+        console.warn(
+          `[session-usage] LiteLLM prices unavailable: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    let turnGatewayPrices: ReadonlyMap<string, PiModelCostMetadata> | undefined;
+    if (liteLlmRoute) {
+      turnGatewayPrices = piRoutePrices(record, routes, liteLlmRoute);
+    } else if (gatewayPrices && gatewayEndpointId) {
+      const parentRoute =
+        typeof record.parentId === 'string' ? routes.get(record.parentId) : undefined;
+      if (parentRoute?.endpoint) {
+        const matchesEndpoint =
+          parentRoute.endpoint === gatewayEndpointId &&
+          object(message) &&
+          message.provider === parentRoute.provider &&
+          message.model === parentRoute.model;
+        // Rates loaded for endpoint B never overwrite a verified quote or misprice a turn
+        // recorded from endpoint A.
+        turnGatewayPrices = matchesEndpoint ? gatewayPrices : undefined;
+      } else {
+        turnGatewayPrices = gatewayPrices;
+      }
+    } else {
+      turnGatewayPrices = gatewayPrices;
+    }
+    const usage = readPiAssistantUsage(record, prices, turnGatewayPrices, !liteLlmRoute);
+    if (piParser) {
+      if (usage && object(message) && object(message.usage)) {
+        // Feed the exact verified/priced turn cost (or null when unpriced) into checklist breakdown.
+        piParser.push({
+          ...record,
+          message: {
+            ...message,
+            usage: {
+              ...message.usage,
+              cost: { total: usage.costUsd },
+            },
+          },
+        });
+      } else {
+        piParser.push(record);
+      }
+    }
     if (!usage) continue;
     if (window) {
       if (typeof record.id !== 'string') throw new Error('Run usage requires Pi entry ids');
@@ -1100,7 +1213,7 @@ async function summarizePi(
   if (totals.turns === 0 && !window)
     throw new Error('ERROR: Pi transcript contains no assistant usage');
   totals.cost_usd = completeCost ? cost : null;
-  return totals;
+  return { totals, ...(piParser ? { toolStream: piParser.stream() } : {}) };
 }
 
 // ─── Grok summarizer ──────────────────────────────────────────────────────────
@@ -1282,7 +1395,7 @@ async function summarize(
   sessionPath: string,
   home: string,
   environment: NodeJS.ProcessEnv,
-  liteLlmPrices?: Map<string, PiModelCostMetadata>,
+  liteLlmPrices?: ReadonlyMap<string, PiModelCostMetadata>,
   window?: SessionUsageWindow,
   liteLlmRoute?: LiteLlmRoutePrices,
 ): Promise<SessionTotals> {
@@ -1290,7 +1403,8 @@ async function summarize(
   if (runner === 'claude') return summarizeClaude(sessionPath, parsed);
   if (runner === 'codex') return summarizeCodex(sessionPath, parsed);
   if (runner === 'pi')
-    return summarizePi(sessionPath, environment, liteLlmPrices, parsed, liteLlmRoute);
+    return (await summarizePi(sessionPath, environment, liteLlmPrices, parsed, liteLlmRoute))
+      .totals;
   if (runner === 'antigravity') return summarizeAntigravity(sessionPath, parsed);
   if (window) throw new Error('Runner has no run-window accounting provider');
   if (runner === 'grok') return summarizeGrok(sessionPath, home);
@@ -1828,7 +1942,7 @@ export async function runSessionUsage(params: {
   /** Worker pool environment for in-process pricing; never written to the transcript. */
   environment?: NodeJS.ProcessEnv;
   /** Credential-free prices resolved through the owning worker's environment. */
-  liteLlmPrices?: Map<string, PiModelCostMetadata>;
+  liteLlmPrices?: ReadonlyMap<string, PiModelCostMetadata>;
   /**
    * Endpoint-bound gateway prices for a remote tmux Pi receipt. When set, `liteLlmPrices`
    * and the environment's LiteLLM lookup are not used for that receipt.
@@ -1939,17 +2053,32 @@ export async function runSessionUsage(params: {
     // One native journal snapshot supplies the totals, line count and step split, so a turn
     // appended while the receipt is assembled cannot reach only some of them.
     const journal = runner === 'antigravity' ? await readNativeJournal(sessionFile) : undefined;
-    const current = journal
-      ? summarizeAntigravityJournal(journal, window && parseUsageWindow(window))
-      : await summarize(
-          runner,
-          sessionFile,
-          home,
-          environment,
-          params.liteLlmPrices,
-          window,
-          params.liteLlmRoute,
-        );
+    let piToolStream: ToolUsageStream | undefined;
+    let current: SessionTotals;
+    if (journal) {
+      current = summarizeAntigravityJournal(journal, window && parseUsageWindow(window));
+    } else if (runner === 'pi') {
+      const pi = await summarizePi(
+        sessionFile,
+        environment,
+        params.liteLlmPrices,
+        window && parseUsageWindow(window),
+        params.liteLlmRoute,
+        true,
+      );
+      current = pi.totals;
+      piToolStream = pi.toolStream;
+    } else {
+      current = await summarize(
+        runner,
+        sessionFile,
+        home,
+        environment,
+        params.liteLlmPrices,
+        window,
+        params.liteLlmRoute,
+      );
+    }
     const lines = journal ? journal.lines : await sessionLineCount(sessionFile);
     const header = [`Session:  ${name}`, `Runner:   ${runner}`, `Lines:    ${lines}`, `---`];
     return (
@@ -1963,7 +2092,7 @@ export async function runSessionUsage(params: {
           home,
           window,
           params.checklistMarks,
-          journal && antigravityToolUsageStream(journal),
+          (journal && antigravityToolUsageStream(journal)) ?? piToolStream,
         )),
       ].join('\n') + '\n'
     );

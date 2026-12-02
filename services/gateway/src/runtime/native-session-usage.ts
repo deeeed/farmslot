@@ -9,7 +9,11 @@ import {
   type Run,
   type RunnerSessionUsage,
 } from '@farmslot/protocol';
-import { loadLiteLlmPrices, type SessionUsageWindow } from '@farmslot/slot-config';
+import {
+  loadLiteLlmRoutePrices,
+  type PiModelCostMetadata,
+  type SessionUsageWindow,
+} from '@farmslot/slot-config';
 
 import {
   loadMachinePool,
@@ -28,6 +32,7 @@ import {
   nativeSessionUsageArgv,
   type NativeSessionUsageIdentity,
   type NativeSessionUsageRequest,
+  resolveLocalSessionUsageModulePath,
 } from '../runners/native-session-usage-command.js';
 import { getRunnerSessionUsageProvider } from '../runners/registry.js';
 
@@ -195,20 +200,28 @@ export async function resolveNativeAgentSessionUsage(
     },
   };
   try {
-    const machine =
-      nativeSession.executionNodeId === 'local'
-        ? os.hostname().split('.')[0]
-        : nativeSession.executionNodeId;
-    request.liteLlmPrices = [
-      ...(await loadLiteLlmPrices({
-        environment: await usageLiteLlmEnvironment(vars, machine, input.commandEnvOptions),
-      })),
-    ];
     const local = nativeSession.executionNodeId === 'local';
+    const machine = local ? os.hostname().split('.')[0] : nativeSession.executionNodeId;
+    const pricingEnvironment = await usageLiteLlmEnvironment(
+      vars,
+      machine,
+      input.commandEnvOptions,
+    );
+    let loadedPrices: Array<[string, PiModelCostMetadata]> = [];
+    try {
+      const route = await loadLiteLlmRoutePrices({ environment: pricingEnvironment });
+      if (route) loadedPrices = [...route.prices];
+    } catch (error) {
+      // Pricing errors must never prevent native transcript token extraction or verified quotes.
+      console.warn(
+        `[native-session-usage] LiteLLM prices unavailable for ${vars.slotId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    request.liteLlmPrices = loadedPrices;
     if (local) request.parentChecklistMarks = input.parentChecklistMarks;
     const argv = nativeSessionUsageArgv(
       [request],
-      undefined,
+      local ? resolveLocalSessionUsageModulePath() : undefined,
       local ? LOCAL_NATIVE_RECEIPT_BYTES : undefined,
     );
     const result = local

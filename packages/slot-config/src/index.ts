@@ -20,6 +20,7 @@ export {
 export type {
   IncrementalSessionUsageResult,
   IncrementalSessionUsageState,
+  LiteLlmRoutePrices,
   PiModelCostMetadata,
   SessionAction,
   SessionUsageWindow,
@@ -32,6 +33,7 @@ export {
   INCREMENTAL_SESSION_USAGE_MAX_BYTES_PER_SAMPLE,
   INCREMENTAL_SESSION_USAGE_MAX_OVERSIZED_BYTES,
   loadLiteLlmPrices,
+  loadLiteLlmRoutePrices,
   pinnedIncrementalSessionUsageState,
   readPiAssistantUsage,
   runSessionUsage,
