@@ -23,6 +23,7 @@ import { cacheRecordPath, readCacheRecord, writeCacheRecord } from './cache.js';
 import { countCallWork } from './call-timings.js';
 import { trackCheckoutChild } from './checkout-lock.js';
 import { recordCommandOutput } from './command-journal.js';
+import { HEAL_BOUND_CODES } from './heal-bounds.js';
 import { harnessHost, recipeEnvName } from './host.js';
 import { isRecord, shellQuoteArg } from './parse-args.js';
 
@@ -680,9 +681,10 @@ export async function runLiveAdapterScript({
       }
       const coded = liveAdapterCodedFailure(failureOutput);
       if (coded) {
+        // The code travels in the details, never as the step's trace error_code,
+        // which the runner and recorder reserve for their own failures.
         throw new RecipeExecutionError('unknown', coded.message, {
-          code: coded.code,
-          details: { source: LIVE_ADAPTER_FAILURE_SOURCE, userAction: coded.userAction },
+          details: { source: LIVE_ADAPTER_FAILURE_SOURCE, ...coded },
         });
       }
       throw new Error(
@@ -713,14 +715,19 @@ export interface LiveAdapterCodedFailure {
 
 /**
  * The failure a live adapter declared in its output before a non-zero exit:
- * `{ "error": { "code", "message", "userAction" } }`, with an upper-case code
- * and non-empty strings. Any other shape is not a coded failure.
+ * `{ "error": { "code", "message", "userAction", "public": true } }`. `public`
+ * is the adapter's statement that message and userAction carry no secret: they
+ * are printed and kept in the trace, where the raw output never goes. The code
+ * is upper-case and not one the run classification reports itself. Any other
+ * shape is not a declared failure.
  */
 export function liveAdapterCodedFailure(output: unknown): LiveAdapterCodedFailure | null {
   const error = isRecord(output) ? output.error : undefined;
-  if (!isRecord(error)) return null;
+  if (!isRecord(error) || error.public !== true) return null;
   const { code, message, userAction } = error;
-  if (typeof code !== 'string' || !/^[A-Z][A-Z0-9_]+$/u.test(code)) return null;
+  if (typeof code !== 'string' || !/^[A-Z][A-Z0-9_]+$/u.test(code) || HEAL_BOUND_CODES.has(code)) {
+    return null;
+  }
   if (typeof message !== 'string' || message.trim() === '') return null;
   if (typeof userAction !== 'string' || userAction.trim() === '') return null;
   return { code, message, userAction };

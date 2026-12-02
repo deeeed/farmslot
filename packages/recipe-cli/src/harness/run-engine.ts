@@ -917,18 +917,11 @@ export async function prepareHeal(
 }
 
 // Failure text to classify. A capture interruption is reported on its own (captureInterruptedViolation).
-function readRunFailureText(result: RecipeRunResult): string {
-  const entries = (readRunTraceEntries(result.tracePath) ?? []) as Array<{
-    ok?: boolean;
-    error?: unknown;
-  }>;
+function runFailureText(entries: readonly Record<string, unknown>[]): string {
   return entries
     .filter(
       (entry) =>
-        entry &&
-        entry.ok === false &&
-        typeof entry.error === 'string' &&
-        !isCaptureInterruptedEntry(entry),
+        entry.ok === false && typeof entry.error === 'string' && !isCaptureInterruptedEntry(entry),
     )
     .map((entry) => entry.error as string)
     .join('\n')
@@ -947,38 +940,34 @@ export async function executeWithHealBounds<T extends RecipeRunResult>(
 
 /** Classification is shared with pre-publication report generation; it never changes run facts. */
 export function runHealViolation(
-  result: RecipeRunResult,
+  result: Pick<RecipeRunResult, 'status' | 'tracePath' | 'captureInterruption'>,
   target: string,
   state: HealState,
 ): HealBoundViolation | null {
   if (result.status === 'pass' || result.status === 'unknown') return null;
   const interruption = loneCaptureInterruption(result);
   if (interruption) return captureInterruptedViolation(interruption);
+  const entries = (readRunTraceEntries(result.tracePath) ?? []).filter(isRecord);
   return (
-    codedLiveAdapterViolation(result) ?? checkHealBounds(target, readRunFailureText(result), state)
+    declaredLiveAdapterViolation(entries) ?? checkHealBounds(target, runFailureText(entries), state)
   );
 }
 
-// A failed step whose live adapter declared its failure: its code and next
-// step are the run's, with no classification of the failure text.
-export function codedLiveAdapterViolation(
-  result: Pick<RecipeRunResult, 'tracePath'>,
+// A failed step whose live adapter declared its failure: its code, message and
+// next step are the run's, with no classification of the failure text.
+function declaredLiveAdapterViolation(
+  entries: readonly Record<string, unknown>[],
 ): HealBoundViolation | null {
-  const entries = (readRunTraceEntries(result.tracePath) ?? []) as Array<Record<string, unknown>>;
   for (const entry of entries) {
-    if (!entry || entry.ok !== false || !isRecord(entry.error_details)) continue;
-    const { source, userAction } = entry.error_details;
-    if (source !== LIVE_ADAPTER_FAILURE_SOURCE) continue;
-    const coded = liveAdapterCodedFailure({
-      error: { code: entry.error_code, message: entry.error, userAction },
-    });
-    if (coded) {
+    if (entry.ok !== false || !isRecord(entry.error_details)) continue;
+    if (entry.error_details.source !== LIVE_ADAPTER_FAILURE_SOURCE) continue;
+    const declared = liveAdapterCodedFailure({ error: { ...entry.error_details, public: true } });
+    if (declared) {
       return {
-        code: coded.code,
+        code: declared.code,
         exitCode: EXIT.runtime,
-        message: coded.message,
-        userAction: coded.userAction,
-        originalError: coded.message,
+        message: declared.message,
+        userAction: declared.userAction,
       };
     }
   }
