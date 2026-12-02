@@ -9,6 +9,11 @@ import { type HostIdentity, requestHost } from './ipc.js';
 import { currentRuntimeBuild, currentRuntimeEnvFingerprint } from './runtime-build.js';
 import { readJson, type RecordedProcess, recordedProcessAlive } from './storage.js';
 
+export interface NativeHostRuntimeCheckOptions {
+  /** Compare inherited provider and GUI-session env fingerprint (default: true). */
+  compareEnv?: boolean;
+}
+
 /**
  * New launches refused by a host on another runtime. `busy` names the live sessions that keep
  * it running; `refreshes` says when the refusing service refreshes it on its own.
@@ -17,10 +22,13 @@ export function nativeHostVersionSkew(
   host: HostIdentity,
   busy: readonly string[] = [],
   refreshes = 'It is refreshed when its service next starts, once every runner has stopped.',
+  options: NativeHostRuntimeCheckOptions = {},
 ) {
+  const compareEnv = options.compareEnv ?? true;
   const currentBuild = currentRuntimeBuild();
   const currentEnv = currentRuntimeEnvFingerprint();
   const envDrifted =
+    compareEnv &&
     host.runtimeVersion === RUNTIME_VERSION &&
     host.runtimeBuild === currentBuild &&
     host.runtimeEnvFingerprint !== undefined &&
@@ -43,14 +51,20 @@ export function nativeHostVersionSkew(
 }
 
 /**
- * The host runs this installed runtime: the same version, built code, and inherited provider/GUI
- * session environment fingerprint (legacy hosts without a recorded fingerprint stay compatible).
+ * The host runs this installed runtime: the same version, built code, and (unless `compareEnv` is
+ * false) inherited provider/GUI session environment fingerprint (legacy hosts without a recorded
+ * fingerprint stay compatible).
  */
-export function nativeHostRunsCurrentRuntime(host: HostIdentity): boolean {
+export function nativeHostRunsCurrentRuntime(
+  host: HostIdentity,
+  options: NativeHostRuntimeCheckOptions = {},
+): boolean {
+  const compareEnv = options.compareEnv ?? true;
   return (
     host.runtimeVersion === RUNTIME_VERSION &&
     host.runtimeBuild === currentRuntimeBuild() &&
-    (host.runtimeEnvFingerprint === undefined ||
+    (!compareEnv ||
+      host.runtimeEnvFingerprint === undefined ||
       host.runtimeEnvFingerprint === currentRuntimeEnvFingerprint())
   );
 }

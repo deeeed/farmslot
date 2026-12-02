@@ -16,6 +16,7 @@ import {
   nativeIdleStopCleanupMs,
 } from './host-runtime.js';
 import { type HostIdentity, requestHost } from './ipc.js';
+import { nativeRunnerDefinitions } from './registry.js';
 import {
   currentRuntimeBuild,
   currentRuntimeEnvFingerprint,
@@ -287,9 +288,24 @@ test('runtimeEnvFingerprint tracks provider and GUI session env without storing 
   assert.notEqual(base, sessionChanged);
   assert.match(base, /^[a-f0-9]{64}$/);
   assert.ok(!base.includes('secret-one'));
+
+  // Every runner credential/config env var from the shared runner definitions is tracked.
+  const empty = currentRuntimeEnvFingerprint({});
+  const runnerKeys = new Set(
+    Object.values(nativeRunnerDefinitions).flatMap((definition) => definition.account.unset),
+  );
+  assert.ok(runnerKeys.has('CURSOR_API_KEY'));
+  assert.ok(runnerKeys.has('XAI_API_KEY'));
+  for (const key of runnerKeys) {
+    assert.notEqual(
+      currentRuntimeEnvFingerprint({ [key]: 'probe-value' }),
+      empty,
+      `expected ${key} from nativeRunnerDefinitions to affect runtimeEnvFingerprint`,
+    );
+  }
 });
 
-test('nativeHostRunsCurrentRuntime checks runtimeEnvFingerprint and keeps legacy hosts compatible', () => {
+test('nativeHostRunsCurrentRuntime checks runtimeEnvFingerprint, supports build-only checks, and keeps legacy hosts compatible', () => {
   const hostBase: HostIdentity = {
     runtimeVersion: RUNTIME_VERSION,
     runtimeBuild: currentRuntimeBuild(),
@@ -308,7 +324,7 @@ test('nativeHostRunsCurrentRuntime checks runtimeEnvFingerprint and keeps legacy
   };
   assert.equal(nativeHostRunsCurrentRuntime(matching), true);
 
-  // Different runtimeEnvFingerprint fails and mentions env hash in skew error.
+  // Different runtimeEnvFingerprint fails by default and mentions env hash in skew error.
   const drifted: HostIdentity = {
     ...hostBase,
     runtimeEnvFingerprint: '0'.repeat(64),
@@ -316,6 +332,13 @@ test('nativeHostRunsCurrentRuntime checks runtimeEnvFingerprint and keeps legacy
   assert.equal(nativeHostRunsCurrentRuntime(drifted), false);
   const skew = nativeHostVersionSkew(drifted);
   assert.match(skew.message, /env 000000000000/);
+
+  // Build-only checks (e.g. manual CLI refresh from an operator shell) ignore env drift.
+  assert.equal(nativeHostRunsCurrentRuntime(drifted, { compareEnv: false }), true);
+  assert.doesNotMatch(
+    nativeHostVersionSkew(drifted, [], undefined, { compareEnv: false }).message,
+    /env 000000000000/,
+  );
 });
 
 test('warm refreshes an idle host when CODEX_LB_API_KEY or SECURITYSESSIONID drifts', async () => {

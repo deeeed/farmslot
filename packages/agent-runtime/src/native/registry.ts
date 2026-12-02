@@ -31,6 +31,7 @@ import {
   type NativeProcessSandbox,
   type NativeReviewRuntimeAccess,
 } from './review-sandbox.js';
+import { NATIVE_RUNNER_UNSET_ENV } from './runner-env.js';
 import type { NativeAdapter } from './types.js';
 
 const { grokProfileEnvironment, canResumeGrokProfileContext } = createRequire(import.meta.url)(
@@ -137,7 +138,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     account: {
       standardDirectory: workspaceTrust.codexHome,
       environment: (directory) => ({ CODEX_HOME: directory }),
-      unset: ['OPENAI_API_KEY', 'CODEX_API_KEY'],
+      unset: NATIVE_RUNNER_UNSET_ENV.codex,
       loginArgs: ['login'],
       observe: observeCodexAccount,
     },
@@ -156,13 +157,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     account: {
       standardDirectory: claudeDirectory,
       environment: claudeProfileEnvironment,
-      unset: [
-        'ANTHROPIC_API_KEY',
-        'ANTHROPIC_AUTH_TOKEN',
-        'CLAUDE_CODE_OAUTH_TOKEN',
-        'CLAUDE_CONFIG_DIR',
-        'CLAUDE_SECURESTORAGE_CONFIG_DIR',
-      ],
+      unset: NATIVE_RUNNER_UNSET_ENV.claude,
       loginArgs: ['auth', 'login'],
       observe: observeClaudeAccount,
     },
@@ -177,14 +172,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     account: {
       standardDirectory: (env) => env.HOME || homedir(),
       environment: cursorProfileEnvironment,
-      unset: [
-        'CURSOR_API_KEY',
-        'CURSOR_AUTH_TOKEN',
-        'CURSOR_CONFIG_DIR',
-        'CURSOR_DATA_DIR',
-        'XDG_CONFIG_HOME',
-        'XDG_DATA_HOME',
-      ],
+      unset: NATIVE_RUNNER_UNSET_ENV.cursor,
       loginArgs: ['login'],
       observe: observeCursorAccount,
     },
@@ -207,7 +195,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     account: {
       standardDirectory: workspaceTrust.grokHome,
       environment: grokProfileEnvironment,
-      unset: ['GROK_API_KEY', 'XAI_API_KEY'],
+      unset: NATIVE_RUNNER_UNSET_ENV.grok,
       loginArgs: ['login'],
       observe: observeGrokAccount,
     },
@@ -224,7 +212,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     account: {
       standardDirectory: (env) => env.XDG_DATA_HOME || join(env.HOME || homedir(), '.local/share'),
       environment: opencodeProfileEnvironment,
-      unset: ['OPENCODE_AUTH_CONTENT'],
+      unset: NATIVE_RUNNER_UNSET_ENV.opencode,
       loginArgs: ['auth', 'login'],
       observe: observeOpenCodeAccount,
     },
@@ -243,7 +231,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
       standardDirectory: (env) =>
         env.PI_CODING_AGENT_DIR || join(env.HOME || homedir(), '.pi/agent'),
       environment: piProfileEnvironment,
-      unset: [],
+      unset: NATIVE_RUNNER_UNSET_ENV.pi,
       // Pi signs in from its own `/login` command.
       loginArgs: [],
       observe: observePiAccount,
@@ -261,7 +249,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     account: {
       standardDirectory: (env) => env.HOME || homedir(),
       environment: antigravityProfileEnvironment,
-      unset: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+      unset: NATIVE_RUNNER_UNSET_ENV.antigravity,
       loginArgs: ['acp', '--login'],
       observe: observeAntigravityAccount,
     },

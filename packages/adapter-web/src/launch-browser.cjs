@@ -340,7 +340,7 @@ function runLaunch(opts, acquireLock) {
             stdio: ['ignore', logFd, logFd],
           });
         } catch (error) {
-          clearLaunchMarkersIfProfileUnused();
+          if (isConfirmedOpenRejection(error)) clearLaunchMarkersIfProfileUnused();
           throw error;
         }
         // `open` can return before the browser shows up in ps.
@@ -357,9 +357,24 @@ function runLaunch(opts, acquireLock) {
           clearLaunchMarkersIfProfileUnused();
           throw error;
         }
+        // Attach an error handler so an async spawn failure (e.g. EACCES, ENOENT) never
+        // becomes an unhandled EventEmitter error after this synchronous launcher returns.
+        if (typeof child.once === 'function') child.once('error', () => {});
+        if (!child.pid) {
+          clearLaunchMarkersIfProfileUnused();
+          let detail = 'process did not start';
+          try {
+            fs.accessSync(opts.chromeBin, fs.constants.X_OK);
+          } catch (accessError) {
+            detail = accessError.code ?? accessError.message;
+          }
+          throw new Error(
+            `Could not start ${path.basename(opts.chromeBin)}: ${detail}. Next: check permissions for ${opts.chromeBin}, then ${rerun}`,
+          );
+        }
         child.unref();
         // spawn returns after exec, so the browser is in ps at once.
-        browserPid = awaitOwnedListener({ extraPids: child.pid ? [child.pid] : [] }, 0);
+        browserPid = awaitOwnedListener({ extraPids: [child.pid] }, 0);
       }
       if (loadsOverCdp)
         cdpLoad = loadExtensionOverCdp(opts, browserPid, initialUrl, clearLaunchMarkers);
@@ -570,6 +585,13 @@ function beginDetachedLaunch(port, profile, activeLease) {
     }
     throw error;
   }
+}
+
+function isConfirmedOpenRejection(error) {
+  if (!error || typeof error !== 'object') return false;
+  if (error.signal != null || error.code === 'ETIMEDOUT') return false;
+  if (typeof error.status === 'number' && error.status !== 0) return true;
+  return error.code === 'ENOENT' || error.code === 'EACCES';
 }
 
 function macApplicationForExecutable(executable) {

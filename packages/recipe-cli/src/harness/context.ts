@@ -1285,6 +1285,10 @@ export interface ResolveSshHostOptions {
 
 const VALID_SSH_HOSTNAME = /^[a-zA-Z0-9.-]+$/u;
 const VALID_SSH_HOST_ALIAS = /^[a-zA-Z0-9._-]+$/u;
+const MAX_SSH_INCLUDE_DEPTH = 8;
+const MAX_SSH_INCLUDE_FILES = 64;
+const RECOVERABLE_SSH_STDERR =
+  /no user exists for uid|getpwuid|unknown user|cannot determine (?:your )?user name|operation not permitted/iu;
 
 function invalidSshHostError(host: string): ProjectBindingError {
   return new ProjectBindingError(
@@ -1292,6 +1296,25 @@ function invalidSshHostError(host: string): ProjectBindingError {
     `Cannot resolve SSH repository host ${host}.`,
     'check the operator SSH host configuration',
   );
+}
+
+function isRecoverableSshFallbackError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as NodeJS.ErrnoException & {
+    stderr?: string | Buffer;
+    signal?: string | null;
+    killed?: boolean;
+  };
+  if (err.code === 'ENOENT' || err.code === 'EPERM' || err.code === 'EACCES') return true;
+  if (err.code === 'ETIMEDOUT' || err.signal != null || err.killed === true) return false;
+  const stderr =
+    typeof err.stderr === 'string'
+      ? err.stderr
+      : Buffer.isBuffer(err.stderr)
+        ? err.stderr.toString('utf8')
+        : '';
+  const detail = stderr || (typeof err.message === 'string' ? err.message : '');
+  return RECOVERABLE_SSH_STDERR.test(detail);
 }
 
 function sshPatternMatches(host: string, pattern: string): boolean {
@@ -1314,8 +1337,106 @@ function sshHostBlockMatches(host: string, patterns: readonly string[]): boolean
   return matched;
 }
 
-function parseSshConfigHostName(config: string, host: string): string | undefined {
-  let inMatchingBlock = false;
+function splitSshTokens(rest: string): string[] {
+  const tokens: string[] = [];
+  for (const match of rest.matchAll(/"([^"]*)"|(\S+)/gu)) {
+    const token = match[1] ?? match[2];
+    if (token) tokens.push(token);
+  }
+  return tokens;
+}
+
+function globSegmentRegex(pattern: string): RegExp {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/gu, '\\$&');
+  return new RegExp(`^${escaped.replace(/\*/gu, '.*').replace(/\?/gu, '.')}$`, 'u');
+}
+
+function expandSshIncludePattern(rawPattern: string, baseDir: string): string[] {
+  let expanded = rawPattern;
+  if (expanded === '~' || expanded.startsWith('~/')) {
+    try {
+      expanded = path.join(os.homedir(), expanded.slice(2));
+    } catch {
+      return [];
+    }
+  }
+  const resolved = path.isAbsolute(expanded)
+    ? path.normalize(expanded)
+    : path.resolve(baseDir, expanded);
+  if (!/[*?]/u.test(resolved)) return [resolved];
+
+  const parsed = path.parse(resolved);
+  const segments = resolved.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  let candidates = [parsed.root];
+  for (const segment of segments) {
+    if (!/[*?]/u.test(segment)) {
+      candidates = candidates.map((dir) => path.join(dir, segment));
+      continue;
+    }
+    const regex = globSegmentRegex(segment);
+    const next: string[] = [];
+    for (const dir of candidates) {
+      let entries: string[];
+      try {
+        entries = fs.readdirSync(dir).sort();
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entry.startsWith('.') && !segment.startsWith('.')) continue;
+        if (regex.test(entry)) next.push(path.join(dir, entry));
+      }
+    }
+    candidates = next;
+    if (candidates.length === 0) break;
+  }
+  return candidates;
+}
+
+function readOptionalSshConfigFile(
+  filePath: string,
+  reader: (configPath: string) => string,
+): string | undefined {
+  try {
+    return reader(filePath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (
+      code === 'ENOENT' ||
+      code === 'EACCES' ||
+      code === 'EPERM' ||
+      code === 'ENOTDIR' ||
+      code === 'EISDIR'
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+interface SshConfigParseContext {
+  baseDir: string;
+  reader: (configPath: string) => string;
+  activeStack: Set<string>;
+  includedCount: number;
+}
+
+function canonicalConfigKey(filePath: string): string {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    return path.resolve(filePath);
+  }
+}
+
+function parseSshConfigHostName(
+  config: string,
+  host: string,
+  ctx: SshConfigParseContext,
+  depth = 0,
+  initialBlockState: 'global' | 'matched' = 'global',
+): string | undefined {
+  let blockState: 'global' | 'matched' | 'unmatched' = initialBlockState;
   for (const rawLine of config.split(/\r?\n/u)) {
     const trimmed = rawLine.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
@@ -1324,15 +1445,35 @@ function parseSshConfigHostName(config: string, host: string): string | undefine
     const keyword = match[1]!.toLowerCase();
     const rest = match[2]!.trim();
     if (keyword === 'host') {
-      const patterns = rest.split(/\s+/u).map((token) => token.replace(/^"(.*)"$/u, '$1'));
-      inMatchingBlock = sshHostBlockMatches(host, patterns);
+      blockState = sshHostBlockMatches(host, splitSshTokens(rest)) ? 'matched' : 'unmatched';
       continue;
     }
     if (keyword === 'match') {
-      inMatchingBlock = false;
+      blockState = 'unmatched';
       continue;
     }
-    if (keyword === 'hostname' && inMatchingBlock) {
+    if (keyword === 'include' && blockState !== 'unmatched' && depth < MAX_SSH_INCLUDE_DEPTH) {
+      const childInitialState = blockState === 'matched' ? 'matched' : 'global';
+      for (const pattern of splitSshTokens(rest)) {
+        for (const includePath of expandSshIncludePattern(pattern, ctx.baseDir)) {
+          if (ctx.includedCount >= MAX_SSH_INCLUDE_FILES) return undefined;
+          const key = canonicalConfigKey(includePath);
+          if (ctx.activeStack.has(key)) continue;
+          const included = readOptionalSshConfigFile(includePath, ctx.reader);
+          if (included === undefined) continue;
+          ctx.includedCount += 1;
+          ctx.activeStack.add(key);
+          try {
+            const found = parseSshConfigHostName(included, host, ctx, depth + 1, childInitialState);
+            if (found) return found;
+          } finally {
+            ctx.activeStack.delete(key);
+          }
+        }
+      }
+      continue;
+    }
+    if (keyword === 'hostname' && blockState === 'matched') {
       const value = rest.replace(/^"(.*)"$/u, '$1').trim();
       if (value) return value === '%h' ? host : value;
     }
@@ -1340,7 +1481,10 @@ function parseSshConfigHostName(config: string, host: string): string | undefine
   return undefined;
 }
 
-function readFallbackSshConfig(options: ResolveSshHostOptions): string | undefined {
+function resolveFallbackSshConfigHostName(
+  host: string,
+  options: ResolveSshHostOptions,
+): string | undefined {
   let configPath = options.sshConfigPath;
   if (!configPath) {
     try {
@@ -1350,15 +1494,15 @@ function readFallbackSshConfig(options: ResolveSshHostOptions): string | undefin
     }
   }
   const reader = options.readSshConfig ?? ((file: string) => fs.readFileSync(file, 'utf8'));
-  try {
-    return reader(configPath);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (code === 'ENOENT' || code === 'EACCES' || code === 'EPERM' || code === 'ENOTDIR') {
-      return undefined;
-    }
-    throw error;
-  }
+  const sshConfig = readOptionalSshConfigFile(configPath, reader);
+  if (sshConfig === undefined) return undefined;
+  const ctx: SshConfigParseContext = {
+    baseDir: path.dirname(configPath),
+    reader,
+    activeStack: new Set([canonicalConfigKey(configPath)]),
+    includedCount: 0,
+  };
+  return parseSshConfigHostName(sshConfig, host, ctx);
 }
 
 export function resolveSshHost(host: string, options: ResolveSshHostOptions = {}): string {
@@ -1367,7 +1511,7 @@ export function resolveSshHost(host: string, options: ResolveSshHostOptions = {}
     ((target: string) =>
       execFileSync('ssh', ['-G', '--', target], {
         encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
+        stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 1000,
       }));
   try {
@@ -1376,10 +1520,9 @@ export function resolveSshHost(host: string, options: ResolveSshHostOptions = {}
     if (!resolved) throw invalidSshHostError(host);
     return resolved.toLowerCase();
   } catch (error) {
-    if (error instanceof ProjectBindingError) throw error;
+    if (error instanceof ProjectBindingError || !isRecoverableSshFallbackError(error)) throw error;
     if (!VALID_SSH_HOST_ALIAS.test(host) || host.startsWith('-')) throw invalidSshHostError(host);
-    const sshConfig = readFallbackSshConfig(options);
-    const configured = sshConfig ? parseSshConfigHostName(sshConfig, host) : undefined;
+    const configured = resolveFallbackSshConfigHostName(host, options);
     const candidate = configured ?? host;
     if (!VALID_SSH_HOSTNAME.test(candidate) || candidate.startsWith('-')) {
       throw invalidSshHostError(host);

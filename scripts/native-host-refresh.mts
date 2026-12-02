@@ -41,16 +41,19 @@ if (!live) {
   process.exit(0);
 }
 const host = JSON.parse(readFileSync(hostFile, 'utf8'));
+// Operator shells often lack service provider env (e.g. CODEX_LB_API_KEY), so manual CLI checks
+// compare runtime version and build without flagging a healthy service host as stale.
+const hostCurrent = nativeHostRunsCurrentRuntime(host, { compareEnv: false });
 console.log(
   `Host pid ${host.pid}: runtime ${host.runtimeVersion ?? 'unknown (legacy)'}, ` +
     `build ${String(host.runtimeBuild ?? 'unknown').slice(0, 12)}; this checkout runs ${RUNTIME_VERSION}.` +
-    (nativeHostRunsCurrentRuntime(host) ? ' It is current.' : ' It needs a refresh.'),
+    (hostCurrent ? ' It is current.' : ' It needs a refresh.'),
 );
 for (const session of live)
   console.log(
     `  live ${session.id} ${session.state} ${session.runner} owner=${session.ownerPrincipalId} cwd=${session.cwd}`,
   );
-if (!values.refresh || nativeHostRunsCurrentRuntime(host)) process.exit(0);
+if (!values.refresh || hostCurrent) process.exit(0);
 // --stop-idle keeps no session, so idle runners are stopped with the host; busy ones still hold it.
 if (values['stop-idle']) client.setRefreshPolicy(async () => new Map<string, string>());
 const { refreshed, busy } = await client.refreshStaleHost();

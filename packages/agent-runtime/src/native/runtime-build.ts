@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { NATIVE_RUNNER_CREDENTIAL_ENV_KEYS } from './runner-env.js';
+
 // The tree this module runs from (src/ or dist/), the scripts the host loads, and the manifest.
 // The client starts the supervisor from its own tree, so both hash the same files.
 const moduleRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -61,7 +63,11 @@ const RUNTIME_ENV_FINGERPRINT_KEY =
 export function currentRuntimeEnvFingerprint(env: NodeJS.ProcessEnv = process.env): string {
   const hash = createHash('sha256');
   const keys = Object.keys(env)
-    .filter((key) => RUNTIME_ENV_FINGERPRINT_KEY.test(key) && env[key] !== undefined)
+    .filter(
+      (key) =>
+        env[key] !== undefined &&
+        (NATIVE_RUNNER_CREDENTIAL_ENV_KEYS.has(key) || RUNTIME_ENV_FINGERPRINT_KEY.test(key)),
+    )
     .sort();
   for (const key of keys) {
     hash.update(key).update('\0').update(env[key]!).update('\0');
