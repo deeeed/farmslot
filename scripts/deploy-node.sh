@@ -639,9 +639,10 @@ rsync -a --exclude='deploy-node.sh' "$REPO_ROOT/scripts/" "${RSYNC_PREFIX}$REMOT
 sync_pack_files
 
 # --- Install deps (before protocol rsync — yarn wipes unmanaged packages) ---
-# Bundled capture-helper floor: a deployed lockfile kept 0.2.1, which rejects the
-# node's `+match <app>\t<window>` probe; 0.2.6 is the known-compatible release.
-# Raising the range is what makes a repeated install upgrade an old lock.
+# Bundled capture-helper floor: 0.4.1 adds the single-owner parallel broker
+# (`parallel_sessions_v1`), WindowServer session guard, 10s SCK discovery
+# timeout, and leak-proof disconnect cleanup. Raising the range makes repeated
+# installs upgrade an older deployed lockfile.
 echo "[deploy] writing standalone package.json..."
 standalone_package_json="$(node - "$REPO_ROOT" "$REMOTE_OS" "$FARMSLOT_DEPS" <<'PKGJSON'
 const fs = require('node:fs');
@@ -657,7 +658,7 @@ for (const pkg of [read('services/node/package.json'),
     dependencies[name] ??= version;
   }
 }
-if (platform === 'Darwin') dependencies['@siteed/capture-helper'] = '^0.2.6';
+if (platform === 'Darwin') dependencies['@siteed/capture-helper'] = '^0.4.1';
 console.log(JSON.stringify({name: '@farmslot/node-standalone', version: '0.1.0',
   private: true, type: 'module', dependencies}, null, 2));
 PKGJSON
