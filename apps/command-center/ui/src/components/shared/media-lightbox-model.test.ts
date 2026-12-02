@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 
 import { createEvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
@@ -10,6 +11,7 @@ import {
   lightboxReportArtifactResolver,
   mediaLightboxFileType,
   mediaLightboxFileTypeBadge,
+  verifyExpectedDiffBytes,
 } from './media-lightbox-model.js';
 import type { LightboxItem } from './media-lightbox-types.js';
 
@@ -99,4 +101,16 @@ test('media lightbox media predicates mirror file type shortcuts', () => {
   assert.equal(isVideoLightboxItem({ path: 'movie.mov', purpose: 'artifact' }), true);
   assert.equal(isImageLightboxItem({ path: 'notes.md', purpose: 'artifact' }), false);
   assert.equal(isVideoLightboxItem({ path: 'notes.md', purpose: 'artifact' }), false);
+});
+
+test('verifyExpectedDiffBytes verifies saved gate diffs and fails closed on mismatch', () => {
+  const diffText = 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n';
+  const bytes = new TextEncoder().encode(diffText);
+  const sha = createHash('sha256').update(bytes).digest('hex');
+
+  assert.equal(verifyExpectedDiffBytes(bytes, sha), diffText);
+  assert.throws(
+    () => verifyExpectedDiffBytes(new TextEncoder().encode('tampered diff'), sha),
+    /doesn't match its saved package/i,
+  );
 });

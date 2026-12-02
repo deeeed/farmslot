@@ -274,7 +274,12 @@ export default function DiffViewerScreen() {
       }
     : undefined;
   const diffUrl =
-    !diffPin.unavailableReason && !diffPin.loading && !gateDiffActive && runId && effectiveDiffEntry
+    !diffPin.unavailableReason &&
+    !diffPin.loading &&
+    !gateDiffActive &&
+    runId &&
+    effectiveDiffEntry &&
+    (!diffPin.pinnedActive || Boolean(effectiveDiffEntry.bundleDigest))
       ? artifactUrlForEntry(gatewayUrl, runId, effectiveDiffEntry)
       : null;
   const canLoadWorkspaceDiff = Boolean(

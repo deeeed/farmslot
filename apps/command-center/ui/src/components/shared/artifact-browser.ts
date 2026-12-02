@@ -428,6 +428,11 @@ export class ArtifactBrowser extends LitElement {
           url: this.artifactHref?.(index) ?? '',
           path: artifact.path,
           purpose: artifact.purpose,
+          ...(artifact.sha256 ? { sha256: artifact.sha256 } : {}),
+          ...(artifact.expectedDiffHash ? { expectedDiffHash: artifact.expectedDiffHash } : {}),
+          ...(artifact.expectedDiffUntrackedFiles
+            ? { expectedDiffUntrackedFiles: artifact.expectedDiffUntrackedFiles }
+            : {}),
         })),
       };
     return this.previewItems.items;

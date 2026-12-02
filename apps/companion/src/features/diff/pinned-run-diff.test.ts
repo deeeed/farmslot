@@ -358,3 +358,97 @@ test('resolveRunDiffPinContext blocks unpinned reads while run is still loading 
   assert.deepEqual(byBundle.pinnedManifest, []);
   assert.equal(byBundle.unavailableReason, null);
 });
+
+test('resolveRunDiffPinContext fails closed for a decision-only ready pin without a retained bundle', () => {
+  const gatewayDigest = 'e'.repeat(64);
+  const run: RunEvidenceSource = {
+    id: 'run-diff-unbundled',
+    decisions: [
+      decisionFixture(
+        'dec-unbundled',
+        {
+          kind: 'ready',
+          prNumber: 77,
+          repo: 'deeeed/farmslot',
+          workerReport: '',
+          branch: 'feat/unbundled',
+          diffStat: { files: 1, additions: 2, deletions: 0 },
+          prPackage: {
+            id: 'pkg-unbundled',
+            packageHash: 'pkg-unbundled-hash',
+            artifactPath: 'artifacts/pr-package.json',
+            evidenceManifest: [{ path: 'artifacts/saved.patch', purpose: 'diff' }],
+            branch: 'feat/unbundled',
+            diffStat: { files: 1, additions: 2, deletions: 0 },
+            draftTitle: 'Saved PR',
+            draftBody: '',
+            reviewArtifactIds: [],
+            gatePolicy: { owner: 'human', publishAuthority: 'human', reason: 'test' },
+            publicationTarget: 'ready',
+            publicationStatus: 'not_published',
+            createdAt: '2026-12-01T00:00:00Z',
+          },
+        },
+        '2026-12-01T01:00:00Z',
+      ),
+    ],
+    output: {
+      capturedAt: '2026-12-02T00:00:00Z',
+      workerFinished: true,
+      manifestDigest: 'manifest-current',
+      artifactManifest: [{ path: 'artifacts/current.patch', purpose: 'diff' }],
+    },
+  };
+
+  // While gateway has not resolved a retained bundle yet: stay loading with empty manifest.
+  const waiting = resolveRunDiffPinContext({
+    run,
+    requestedDecisionId: 'dec-unbundled',
+    requestedBundleDigest: null,
+    recordedEvidence: null,
+    recipeLoaded: false,
+  });
+  assert.equal(waiting.pinnedActive, true);
+  assert.equal(waiting.loading, true);
+  assert.equal(waiting.allowLiveWorkspaceDiff, false);
+  assert.deepEqual(waiting.pinnedManifest, []);
+  assert.equal(waiting.unavailableReason, null);
+
+  // Once gateway finishes and still has no retained bundle: fail closed, never expose unpinned artifacts.
+  const unavailable = resolveRunDiffPinContext({
+    run,
+    requestedDecisionId: 'dec-unbundled',
+    requestedBundleDigest: null,
+    recordedEvidence: null,
+    recipeLoaded: true,
+  });
+  assert.equal(unavailable.loading, false);
+  assert.equal(unavailable.allowLiveWorkspaceDiff, false);
+  assert.deepEqual(unavailable.pinnedManifest, []);
+  assert.match(unavailable.unavailableReason ?? '', /no retained artifact bundle/i);
+
+  // If gateway resolves the retained bundle digest, stamp it on every manifest entry.
+  const resolved = resolveRunDiffPinContext({
+    run,
+    requestedDecisionId: 'dec-unbundled',
+    requestedBundleDigest: null,
+    recordedEvidence: {
+      report: {
+        artifactBundle: bundleRef(gatewayDigest, 'manifest-saved'),
+        artifactManifest: [{ path: 'artifacts/saved.patch', purpose: 'diff' }],
+      },
+    },
+    recipeLoaded: true,
+  });
+  assert.equal(resolved.loading, false);
+  assert.equal(resolved.unavailableReason, null);
+  assert.equal(resolved.pinnedBundleDigest, gatewayDigest);
+  assert.deepEqual(resolved.pinnedManifest, [
+    {
+      path: 'artifacts/saved.patch',
+      purpose: 'diff',
+      recipeRunId: 'current-artifacts',
+      bundleDigest: gatewayDigest,
+    },
+  ]);
+});

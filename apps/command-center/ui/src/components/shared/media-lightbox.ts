@@ -44,6 +44,7 @@ import {
   lightboxReportArtifactResolver,
   mediaLightboxFileType,
   mediaLightboxFileTypeBadge,
+  verifyExpectedDiffBytes,
 } from './media-lightbox-model.js';
 import {
   formatLightboxTextPreview,
@@ -1583,29 +1584,41 @@ export class MediaLightbox extends MediaLightboxState {
     `;
   }
 
-  private _ensureTextPreview(url: string, kind: MediaLightboxTextPreviewKind): void {
-    const cached = this._mdCache.get(url);
+  private _ensureTextPreview(
+    url: string,
+    kind: MediaLightboxTextPreviewKind,
+    cacheKey = url,
+  ): void {
+    const cached = this._mdCache.get(cacheKey);
     const refreshHtml =
-      kind === 'html' && cached?.status === 'ok' && this._htmlKeys.get(url) !== this._shellViewKey;
+      kind === 'html' &&
+      cached?.status === 'ok' &&
+      this._htmlKeys.get(cacheKey) !== this._shellViewKey;
     if (cached && !refreshHtml) return;
-    if (kind === 'html' && this._htmlPending.has(url)) return;
-    if (!cached) putCapped(this._mdCache, url, { status: 'loading' }, MD_CACHE_LIMIT);
-    if (kind === 'html') this._htmlPending.add(url);
+    if (kind === 'html' && this._htmlPending.has(cacheKey)) return;
+    if (!cached) putCapped(this._mdCache, cacheKey, { status: 'loading' }, MD_CACHE_LIMIT);
+    if (kind === 'html') this._htmlPending.add(cacheKey);
     const previewGeneration = this._previewGeneration;
     const previewItems = [...this.items];
     const document = previewItems.find((item) => item.url === url);
+    const expectedDiffHash = document?.expectedDiffHash;
+    const expectedDiffUntrackedFiles = document?.expectedDiffUntrackedFiles;
     const retained =
-      (kind === 'html' ? this._htmlBodies.get(url) : undefined) ?? document?.verifiedText;
+      (kind === 'html' ? this._htmlBodies.get(cacheKey) : undefined) ?? document?.verifiedText;
     (retained !== undefined
       ? Promise.resolve(retained)
-      : gatewayHttpFetch(url).then((r) => {
+      : gatewayHttpFetch(url).then(async (r) => {
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          if (expectedDiffHash) {
+            const bytes = new Uint8Array(await r.arrayBuffer());
+            return verifyExpectedDiffBytes(bytes, expectedDiffHash, expectedDiffUntrackedFiles);
+          }
           return r.text();
         })
     )
       .then(async (text) => {
         if (previewGeneration !== this._previewGeneration) return;
-        if (kind === 'html') putCapped(this._htmlBodies, url, text, MD_CACHE_LIMIT);
+        if (kind === 'html') putCapped(this._htmlBodies, cacheKey, text, MD_CACHE_LIMIT);
         const byPath = new Map(previewItems.map((item) => [item.path, item.url]));
         const content =
           kind === 'markdown'
@@ -1618,7 +1631,7 @@ export class MediaLightbox extends MediaLightboxState {
                 ),
               )
             : text;
-        let media = this._mediaDocuments.get(url);
+        let media = this._mediaDocuments.get(cacheKey);
         if (kind === 'html' || kind === 'markdown') {
           if (!media && this._mediaDocuments.size >= MD_CACHE_LIMIT) {
             const oldest = this._mediaDocuments.keys().next().value;
@@ -1631,7 +1644,7 @@ export class MediaLightbox extends MediaLightboxState {
             }
           }
           media ??= new GatewayMediaDocument();
-          this._mediaDocuments.set(url, media);
+          this._mediaDocuments.set(cacheKey, media);
         }
         let rendered: string;
         let shellKey: string;
@@ -1647,10 +1660,10 @@ export class MediaLightbox extends MediaLightboxState {
           if (media) rendered = await media.html(rendered);
           if (previewGeneration !== this._previewGeneration) return;
         } while (kind === 'html' && shellKey !== this._shellViewKey);
-        if (kind === 'html') putCapped(this._htmlKeys, url, shellKey, MD_CACHE_LIMIT);
+        if (kind === 'html') putCapped(this._htmlKeys, cacheKey, shellKey, MD_CACHE_LIMIT);
         putCapped(
           this._mdCache,
-          url,
+          cacheKey,
           {
             status: 'ok',
             data: rendered,
@@ -1661,17 +1674,17 @@ export class MediaLightbox extends MediaLightboxState {
       })
       .catch((err: Error) => {
         if (previewGeneration !== this._previewGeneration) return;
-        this._mediaDocuments.get(url)?.dispose();
-        this._mediaDocuments.delete(url);
-        putCapped(this._mdCache, url, { status: 'err', error: err.message }, MD_CACHE_LIMIT);
+        this._mediaDocuments.get(cacheKey)?.dispose();
+        this._mediaDocuments.delete(cacheKey);
+        putCapped(this._mdCache, cacheKey, { status: 'err', error: err.message }, MD_CACHE_LIMIT);
         this._mdCacheVersion += 1;
       })
       .finally(() => {
         if (kind === 'html' && previewGeneration === this._previewGeneration) {
-          this._htmlPending.delete(url);
+          this._htmlPending.delete(cacheKey);
           if (
-            this._mdCache.get(url)?.status === 'ok' &&
-            this._htmlKeys.get(url) !== this._shellViewKey
+            this._mdCache.get(cacheKey)?.status === 'ok' &&
+            this._htmlKeys.get(cacheKey) !== this._shellViewKey
           )
             this.requestUpdate();
         }
@@ -1886,8 +1899,11 @@ ${this._logText || (this._logError ? '' : this._logLoading ? 'Loading…' : 'Log
 
   private _renderDiffItem(item: LightboxItem) {
     void this._mdCacheVersion;
-    this._ensureTextPreview(item.url, 'diff');
-    const entry = this._mdCache.get(item.url);
+    const cacheKey = item.expectedDiffHash
+      ? `${item.url}\0diff:${item.expectedDiffHash}`
+      : item.url;
+    this._ensureTextPreview(item.url, 'diff', cacheKey);
+    const entry = this._mdCache.get(cacheKey);
     const text = entry?.status === 'ok' ? entry.data : '';
     if (this._diffSplit?.text !== text) {
       this._diffSplit = { text, split: splitUnifiedDiff(text) };
@@ -1899,9 +1915,15 @@ ${this._logText || (this._logError ? '' : this._logLoading ? 'Loading…' : 'Log
         <div class="ml-toolbar ml-md-toolbar">
           <span class="ml-count">${item.path}</span>
           ${this._testFilter.renderControls(split.summary)}
-          <a class="ml-btn" href=${gatewayMediaSrc(item.url)} target="_blank" rel="noopener"
-            >Open raw</a
-          >
+          ${!item.expectedDiffHash || entry?.status === 'ok'
+            ? html`<a
+                class="ml-btn"
+                href=${gatewayMediaSrc(item.url)}
+                target="_blank"
+                rel="noopener"
+                >Open raw</a
+              >`
+            : nothing}
         </div>
         <div class="ml-diff-body">
           ${entry?.status === 'loading' || !entry

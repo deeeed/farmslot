@@ -149,14 +149,47 @@ export function resolveRunDiffPinContext(input: {
     ? (readyPayload.prPackage?.evidenceManifest ?? readyPayload.artifactManifest ?? null)
     : null;
   const readyReviewSnapshot = readyPayload?.prPackage?.reviewSnapshot;
+  const hasVerifiedGateDiff = Boolean(
+    readyReviewSnapshot?.diffPath && readyReviewSnapshot.diffHash,
+  );
   const gateDiffDecision: RunDecision | null =
     readyPayload && pin.status === 'decision' ? pin.decision : null;
   const allowOpenGateDiff = Boolean(
     readyPayload && pin.status === 'decision' && !pin.decision.resolvedAt,
   );
+  const resolvedBundleDigest = pinnedBundleDigest ?? loadedReportBundleDigest;
 
-  if (readyDecisionManifest || (readyReviewSnapshot?.diffPath && readyReviewSnapshot.diffHash)) {
-    const manifestEntries = [...(readyDecisionManifest ?? [])];
+  if (readyDecisionManifest || hasVerifiedGateDiff) {
+    // A decision-only pin without a retained bundleDigest must never fall back to unpinned
+    // current-run artifact URLs. Wait for gateway to supply a retained bundle, or allow only a
+    // `diffHash`-verified gate diff; otherwise fail closed as unavailable.
+    if (!resolvedBundleDigest && !hasVerifiedGateDiff) {
+      if (input.recipeError) {
+        return {
+          pin,
+          pinnedActive: true,
+          gateDiffDecision: null,
+          allowOpenGateDiff: false,
+          allowLiveWorkspaceDiff: false,
+          pinnedManifest: [],
+          loading: false,
+          unavailableReason: input.recipeError,
+        };
+      }
+      return {
+        pin,
+        pinnedActive: true,
+        gateDiffDecision: null,
+        allowOpenGateDiff: false,
+        allowLiveWorkspaceDiff: false,
+        pinnedManifest: [],
+        loading: !input.recipeLoaded,
+        unavailableReason: input.recipeLoaded
+          ? 'The pinned diff snapshot has no retained artifact bundle.'
+          : null,
+      };
+    }
+    const manifestEntries = resolvedBundleDigest ? [...(readyDecisionManifest ?? [])] : [];
     if (
       readyReviewSnapshot?.diffPath &&
       !manifestEntries.some((entry) => entry.path === readyReviewSnapshot.diffPath)
@@ -169,11 +202,11 @@ export function resolveRunDiffPinContext(input: {
     return {
       pin,
       pinnedActive: true,
-      pinnedBundleDigest,
+      pinnedBundleDigest: resolvedBundleDigest,
       gateDiffDecision,
       allowOpenGateDiff,
       allowLiveWorkspaceDiff: false,
-      pinnedManifest: stampPinnedTaskRelative(manifestEntries, pinnedBundleDigest),
+      pinnedManifest: stampPinnedTaskRelative(manifestEntries, resolvedBundleDigest),
       loading: false,
       unavailableReason: null,
     };
@@ -211,6 +244,18 @@ export function resolveRunDiffPinContext(input: {
 
   const effectiveDigest =
     pinnedBundleDigest ?? normalizeEvidenceBundleDigest(report.artifactBundle?.bundleDigest);
+  if (!effectiveDigest) {
+    return {
+      pin,
+      pinnedActive: true,
+      gateDiffDecision: null,
+      allowOpenGateDiff: false,
+      allowLiveWorkspaceDiff: false,
+      pinnedManifest: [],
+      loading: false,
+      unavailableReason: 'The pinned diff snapshot has no retained artifact bundle.',
+    };
+  }
   return {
     pin,
     pinnedActive: true,

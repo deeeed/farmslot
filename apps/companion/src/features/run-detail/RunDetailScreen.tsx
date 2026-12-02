@@ -835,6 +835,7 @@ export default function RunDetailScreen() {
                   runId: run.id,
                   ...targetRouteContext('recipe'),
                   recipeRun: recipeTarget,
+                  ...pinnedEvidenceParams,
                   filter: artifactFilterParamForWorkspaceNav('recipe'),
                   ...(shouldPreserveArtifactForRecipeContext(recipeTarget, focusedArtifactPath)
                     ? { artifact: focusedArtifactPath }

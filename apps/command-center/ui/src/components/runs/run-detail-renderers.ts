@@ -51,6 +51,7 @@ import { navigateHash } from '../../utils/url-state.js';
 import { viewDetails } from '../../utils/view-state.js';
 import type { AcceptanceEvidenceOpen } from '../progress-tracker/acceptance-panel.js';
 import type {
+  ArtifactBrowserItem,
   ArtifactBrowserView,
   ArtifactBrowserViewChange,
 } from '../shared/artifact-browser-model.js';
@@ -496,7 +497,10 @@ export interface RunArtifactExplorerRenderContext {
   artifactView?: ArtifactBrowserView;
   onArtifactViewChange?: (change: ArtifactBrowserViewChange) => void;
   /** Explicit pinned-snapshot artifact list; replaces current-run mirrored artifacts when set. */
-  artifacts?: FamilyObservabilityArtifact[];
+  artifacts?: Array<
+    FamilyObservabilityArtifact &
+      Pick<ArtifactBrowserItem, 'expectedDiffHash' | 'expectedDiffUntrackedFiles'>
+  >;
   /** Non-empty when a pinned snapshot cannot be loaded or mismatches. */
   unavailableReason?: string | null;
   /** True while waiting for a pinned snapshot's artifact manifest. */

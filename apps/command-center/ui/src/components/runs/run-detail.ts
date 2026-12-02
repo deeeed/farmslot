@@ -359,6 +359,9 @@ export class RunDetail extends RunDetailState {
         report: this._recordedEvidence?.report,
         reportSnapshot: output?.payload?.kind === 'output-review' ? output.payload : undefined,
       });
+      if (this.run && linkedRunEvidencePin(this.run) && this._recordedEvidence?.report) {
+        this._applyEvidenceArtifactFromHash(true);
+      }
     }
   }
   static styles = [runDetailStyles, evalRunBadgeStyles];
@@ -1187,9 +1190,6 @@ export class RunDetail extends RunDetailState {
     this._recordedEvidence = result.recordedEvidence;
     this._evidenceGroupId = result.selectedRecipeRunId;
     this._evidenceTaskRelative = Boolean(outputDecision) || !result.recordedEvidence?.input;
-    if (linkedRunEvidencePin(run) && result.recordedEvidence?.report) {
-      this._applyEvidenceArtifactFromHash(true);
-    }
     const desired = runDetailDesiredRecipeRunId({
       recipeRuns: result.recipeRuns,
       pendingRecipeRunId: this._pendingRecipeRunSelectionId,
@@ -1306,15 +1306,33 @@ export class RunDetail extends RunDetailState {
       this._openInGateReview(selection.criterionId, selection.items[selection.index])
     )
       return;
-    this._evidenceLightboxItems = selection.items;
+    const pin = this.run ? linkedRunEvidencePin(this.run) : undefined;
+    const readySnapshot =
+      pin?.status === 'ready' && pin.decision.payload?.kind === 'ready'
+        ? pin.decision.payload.prPackage?.reviewSnapshot
+        : undefined;
+    const readyDiffPath = readySnapshot?.diffPath;
+    const readyDiffHash = readySnapshot?.diffHash;
+    this._evidenceLightboxItems =
+      readyDiffPath && readyDiffHash
+        ? selection.items.map((item) =>
+            item.path === readyDiffPath
+              ? {
+                  ...item,
+                  expectedDiffHash: readyDiffHash,
+                  ...(readySnapshot?.untrackedFiles?.length
+                    ? { expectedDiffUntrackedFiles: readySnapshot.untrackedFiles }
+                    : {}),
+                }
+              : item,
+          )
+        : selection.items;
     this._evidenceLightboxIndex = selection.index;
     this._evidenceLightboxScope = selection.scope;
     this._evidenceLightboxCriterionId = selection.criterionId;
     this._evidenceGallery = gallery;
     this._evidenceArtifactUnavailable = null;
-    this._evidenceLightboxPinKey = this.run
-      ? this._snapshotPinKey(linkedRunEvidencePin(this.run))
-      : '';
+    this._evidenceLightboxPinKey = this._snapshotPinKey(pin);
     this._evidenceLightboxOpen = true;
     if (writeHash) this._updateEvidenceArtifactHash(selection.items[selection.index] ?? null);
   }
@@ -1421,6 +1439,22 @@ export class RunDetail extends RunDetailState {
         familyId: this.run!.familyId,
         source: 'artifact-manifest',
       }));
+      const readyReviewDiffPath =
+        pin.status === 'ready' && pin.decision.payload?.kind === 'ready'
+          ? (pin.decision.payload.prPackage?.reviewSnapshot?.diffPath ?? null)
+          : null;
+      if (
+        readyReviewDiffPath &&
+        !linkableArtifacts.some((entry) => entry.path === readyReviewDiffPath)
+      ) {
+        linkableArtifacts.unshift({
+          path: readyReviewDiffPath,
+          purpose: 'diff',
+          runId: this.runId,
+          familyId: this.run!.familyId,
+          source: 'artifact-manifest',
+        });
+      }
       resolveUrl = (entry) =>
         frozenGateArtifactUrl(entry.runId, entry.path, {
           bundleDigest: pinnedDigest,
@@ -2479,17 +2513,29 @@ export class RunDetail extends RunDetailState {
             pin.status === 'ready' || pin.status === 'output-review' || pin.status === 'review'
               ? pin.decision.id
               : undefined;
-          const pinnedArtifacts: FamilyObservabilityArtifact[] =
-            this._recordedEvidence.report.artifactManifest.map((artifact) => ({
+          const readySnapshot =
+            pin.status === 'ready' && pin.decision.payload?.kind === 'ready'
+              ? pin.decision.payload.prPackage?.reviewSnapshot
+              : undefined;
+          const readyReviewDiffPath = readySnapshot?.diffPath ?? null;
+          const readyDiffMeta =
+            readySnapshot?.diffPath && readySnapshot.diffHash
+              ? {
+                  expectedDiffHash: readySnapshot.diffHash,
+                  ...(readySnapshot.untrackedFiles?.length
+                    ? { expectedDiffUntrackedFiles: readySnapshot.untrackedFiles }
+                    : {}),
+                }
+              : undefined;
+          const pinnedArtifacts = this._recordedEvidence.report.artifactManifest.map(
+            (artifact) => ({
               ...artifact,
               runId: run.id,
               familyId: run.familyId,
-              source: 'artifact-manifest',
-            }));
-          const readyReviewDiffPath =
-            pin.status === 'ready' && pin.decision.payload?.kind === 'ready'
-              ? (pin.decision.payload.prPackage?.reviewSnapshot?.diffPath ?? null)
-              : null;
+              source: 'artifact-manifest' as const,
+              ...(readyDiffMeta && artifact.path === readyReviewDiffPath ? readyDiffMeta : {}),
+            }),
+          );
           if (
             readyReviewDiffPath &&
             !pinnedArtifacts.some((artifact) => artifact.path === readyReviewDiffPath)
@@ -2499,7 +2545,8 @@ export class RunDetail extends RunDetailState {
               purpose: 'diff',
               runId: run.id,
               familyId: run.familyId,
-              source: 'artifact-manifest',
+              source: 'artifact-manifest' as const,
+              ...(readyDiffMeta ?? {}),
             });
           }
           const diffRequested = runDetailRequestsDiffTab(location.hash);
