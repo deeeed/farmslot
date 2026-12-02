@@ -1075,13 +1075,17 @@ export class RunDetail extends RunDetailState {
 
   private _bindRecipeRuns(run: Run): void {
     const pin = linkedRunEvidencePin(run);
-    if (pin?.status === 'unavailable') {
+    if (pin?.status === 'unavailable' || (pin?.status === 'review' && !pin.bundleDigest)) {
       this.recipeQuery.setQuery(undefined);
       this._recipeRuns = [];
       this._recordedEvidence = {
         artifactPrefix: 'artifacts/',
         contractVersion: run.recordedEvidenceContractVersion ?? 0,
-        errors: [pin.reason],
+        errors: [
+          pin.status === 'unavailable'
+            ? pin.reason
+            : 'The pinned review snapshot has no retained artifact bundle.',
+        ],
       };
       return;
     }

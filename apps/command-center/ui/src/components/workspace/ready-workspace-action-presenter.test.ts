@@ -749,3 +749,56 @@ test('pinned ?tab=diff&snapshotDecision on an open ready gate verifies diffHash 
   assert.deepEqual(view._diffFiles, []);
   assert.match(view._diffError, /unavailable/i);
 });
+
+test('navigating from an unpinned open gate Diff tab to a pinned snapshot URL invalidates live reads and reloads', async (t) => {
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const loc = { hash: '#run/run-1?tab=diff' };
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: loc,
+  });
+  t.after(() => {
+    if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation);
+    else Reflect.deleteProperty(globalThis, 'location');
+  });
+
+  let resolveLiveDiff!: (value: { files: GitBranchDiffFile[] }) => void;
+  branchDiffReply = () =>
+    new Promise((resolve) => {
+      resolveLiveDiff = resolve;
+    });
+  t.after(() => {
+    branchDiffReply = undefined;
+  });
+
+  const view = makePresenter({
+    decision: packageDecision('open-pkg'),
+    _activeTab: 'diff',
+  });
+  let updateRequested = false;
+  view.requestUpdate = () => {
+    updateRequested = true;
+  };
+  view._packageDiffText = async () => undefined;
+  view.updated(new Map());
+  view._initialized = true;
+
+  // Start an in-flight live GIT_BRANCH_DIFF read while unpinned.
+  const inFlightLive = view._loadBranchDiff();
+  await flush();
+
+  // Navigate to a pinned snapshot URL for the same gate while the live read is in flight.
+  loc.hash = '#run/run-1?tab=diff&snapshotDecision=dec-open';
+  view._readViewStateFromHash();
+  assert.equal(updateRequested, true);
+
+  // Trigger updated() reconciliation: clears live diff state and triggers pinned reload.
+  view.updated(new Map());
+  // Late live GIT_BRANCH_DIFF completion is ignored because sourceIdentity & _branchRead changed.
+  resolveLiveDiff({ files: [codeFile] });
+  await inFlightLive;
+  await flush();
+
+  assert.deepEqual(view._diffFiles, []);
+  assert.match(view._diffError, /unavailable/i);
+});

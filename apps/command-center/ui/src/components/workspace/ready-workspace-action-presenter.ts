@@ -289,12 +289,21 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
 
   private _branchRead?: symbol;
   private _loadedSourceIdentity?: string;
+  private _snapshotPinKey(): string {
+    const hashParams = parseHashRoute(typeof location === 'undefined' ? '' : location.hash).params;
+    return JSON.stringify([
+      hashParams.get('snapshotDecision') ?? '',
+      hashParams.get('snapshotBundle') ?? '',
+    ]);
+  }
+
   private get sourceIdentity(): string {
     return JSON.stringify([
       this.runId,
       this.slotId,
       this._gateDecision?.id,
       this._payload?.prPackage?.packageHash,
+      this._snapshotPinKey(),
     ]);
   }
 
@@ -445,6 +454,15 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
       this._lightboxRecipeRunId = hashState.lightboxRecipeRunId ?? null;
       if (hashState.recipePackageEvidenceCollapsed !== undefined) {
         this._recipePackageEvidenceCollapsed = hashState.recipePackageEvidenceCollapsed;
+      }
+      if (
+        this._loadedSourceIdentity !== undefined &&
+        this._loadedSourceIdentity !== this.sourceIdentity
+      ) {
+        // Navigating between an unpinned open gate and a pinned snapshot URL must invalidate any
+        // in-flight live Git diff read and re-run source reconciliation in updated().
+        this._branchRead = undefined;
+        this.requestUpdate();
       }
     } finally {
       this._suppressHashSync = false;
