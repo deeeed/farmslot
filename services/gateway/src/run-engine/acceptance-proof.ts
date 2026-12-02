@@ -9,7 +9,9 @@ import {
   isAuthorizedOverride,
   isRecord,
   type ProjectVisualClaimReviewPolicy,
+  type RecipeClaimEvidence,
   type RecordedEvidencePackageInput,
+  type RecordedEvidenceState,
   type Run,
   type RunGatePrerequisiteReason,
 } from '@farmslot/protocol';
@@ -28,6 +30,131 @@ import {
   selectedSourceInputs,
 } from './claim-reviews.js';
 import type { GateAcceptanceRead } from './gate-prerequisites.js';
+
+const DEFAULT_CLAIM_VERDICT_MESSAGE = 'Recorded claim verdicts do not satisfy publication policy.';
+const MAX_LISTED_CLAIM_IDS = 4;
+
+function isRecordingStatusSatisfied(status: RecordedEvidenceState['status']): boolean {
+  return status === 'complete' || status === 'not-required';
+}
+
+function pluralize(count: number, singular: string, plural = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function formatClaimIdList(ids: readonly string[]): string {
+  if (ids.length === 0) return '';
+  if (ids.length <= MAX_LISTED_CLAIM_IDS) return ` (${ids.join(', ')})`;
+  const shown = ids.slice(0, MAX_LISTED_CLAIM_IDS).join(', ');
+  return ` (${shown}, +${ids.length - MAX_LISTED_CLAIM_IDS} more)`;
+}
+
+export interface DescribeUnsatisfiedClaimVerdictPolicyInput {
+  inputs: readonly RecordedEvidencePackageInput[];
+  reviewed: readonly (readonly RecipeClaimEvidence[])[];
+  sources?: (input: RecordedEvidencePackageInput) => readonly RecordedEvidencePackageInput[];
+  isClaimSatisfied?: (input: RecordedEvidencePackageInput, claim: RecipeClaimEvidence) => boolean;
+}
+
+/**
+ * Explain specifically why `claim-verdict` publication policy is unsatisfied so
+ * operators immediately see whether claims are merely awaiting review, video
+ * recording was disabled/incomplete, or recorded claims actually failed/missing.
+ */
+export function describeUnsatisfiedClaimVerdictPolicy({
+  inputs,
+  reviewed,
+  sources = (input) => [input],
+  isClaimSatisfied = (_input, claim) => claim.verdict === 'proven',
+}: DescribeUnsatisfiedClaimVerdictPolicyInput): string {
+  if (inputs.length === 0) return DEFAULT_CLAIM_VERDICT_MESSAGE;
+
+  const recordingStatuses = new Set<RecordedEvidenceState['status']>();
+  const failedIds = new Set<string>();
+  const missingIds = new Set<string>();
+  const weakIds = new Set<string>();
+  const untestableIds = new Set<string>();
+  const visualAwaitingIds = new Set<string>();
+  const reviewAwaitingIds = new Set<string>();
+  const otherAwaitingIds = new Set<string>();
+
+  for (const [index, input] of inputs.entries()) {
+    if (!input.claims) return DEFAULT_CLAIM_VERDICT_MESSAGE;
+    for (const source of sources(input)) {
+      if (!source.claims) return DEFAULT_CLAIM_VERDICT_MESSAGE;
+      const status = source.claims.recording.status;
+      if (!isRecordingStatusSatisfied(status)) recordingStatuses.add(status);
+    }
+    for (const claim of reviewed[index] ?? []) {
+      if (isClaimSatisfied(input, claim)) continue;
+      if (claim.verdict === 'awaiting-review') {
+        if (claim.proofMode === 'visual' || claim.proofMode === 'mixed') {
+          visualAwaitingIds.add(claim.id);
+        } else if (claim.proofMode === 'review') {
+          reviewAwaitingIds.add(claim.id);
+        } else {
+          otherAwaitingIds.add(claim.id);
+        }
+      } else if (claim.verdict === 'failed') {
+        failedIds.add(claim.id);
+      } else if (claim.verdict === 'missing') {
+        missingIds.add(claim.id);
+      } else if (claim.verdict === 'weak') {
+        weakIds.add(claim.id);
+      } else if (claim.verdict === 'untestable') {
+        untestableIds.add(claim.id);
+      }
+    }
+  }
+
+  const claimClauses: string[] = [];
+  if (failedIds.size > 0)
+    claimClauses.push(
+      `${pluralize(failedIds.size, 'recorded claim')} failed${formatClaimIdList([...failedIds])}`,
+    );
+  if (missingIds.size > 0)
+    claimClauses.push(
+      `${pluralize(missingIds.size, 'recorded claim')} missing${formatClaimIdList([...missingIds])}`,
+    );
+  if (weakIds.size > 0)
+    claimClauses.push(
+      `${pluralize(weakIds.size, 'recorded claim')} ${weakIds.size === 1 ? 'has' : 'have'} weak evidence${formatClaimIdList([...weakIds])}`,
+    );
+  if (untestableIds.size > 0)
+    claimClauses.push(
+      `${pluralize(untestableIds.size, 'untestable claim')} ${untestableIds.size === 1 ? 'lacks' : 'lack'} an override${formatClaimIdList([...untestableIds])}`,
+    );
+  if (visualAwaitingIds.size > 0)
+    claimClauses.push(
+      `${pluralize(visualAwaitingIds.size, 'visual claim')} awaiting human or vision review${formatClaimIdList([...visualAwaitingIds])}`,
+    );
+  if (reviewAwaitingIds.size > 0)
+    claimClauses.push(
+      `${pluralize(reviewAwaitingIds.size, 'review claim')} awaiting code review${formatClaimIdList([...reviewAwaitingIds])}`,
+    );
+  if (otherAwaitingIds.size > 0)
+    claimClauses.push(
+      `${pluralize(otherAwaitingIds.size, 'claim')} awaiting review${formatClaimIdList([...otherAwaitingIds])}`,
+    );
+
+  const badRecordings = [...recordingStatuses];
+  if (claimClauses.length === 0) {
+    if (badRecordings.length === 0) return DEFAULT_CLAIM_VERDICT_MESSAGE;
+    if (badRecordings.length === 1 && badRecordings[0] === 'explicit-off')
+      return 'Video recording was turned off (explicit-off); recording is required for publication.';
+    return `Video recording is ${badRecordings.join(', ')}; complete recording is required for publication.`;
+  }
+
+  if (badRecordings.length > 0) {
+    claimClauses.push(
+      badRecordings.length === 1 && badRecordings[0] === 'explicit-off'
+        ? 'video recording was turned off (explicit-off)'
+        : `video recording is ${badRecordings.join(', ')}`,
+    );
+  }
+
+  return `${claimClauses.join('; ')}.`;
+}
 
 interface RecordedAcceptanceContext {
   run: Run;
@@ -185,43 +312,43 @@ export function assessRecordedAcceptance(context: RecordedAcceptanceContext): {
       (selectedRaw(input, claimId)?.recipeNodes.length ?? 0) > 0
     );
   };
+  const isClaimSatisfied = (input: RecordedEvidencePackageInput, claim: RecipeClaimEvidence) =>
+    Boolean(
+      context.qualifiedInheritedCriterionIds?.includes(claim.id) ||
+      !judged(input, claim.id) ||
+      claim.verdict === 'proven' ||
+      // An output review retains unreviewed visual claims for its
+      // reviewer. Completing execution never approves those claims.
+      (qaOutput &&
+        claim.verdict === 'awaiting-review' &&
+        ['visual', 'mixed'].includes(claim.proofMode)) ||
+      // Without a publication package no code review certifies a review
+      // claim, so that output review judges those as well.
+      (outputReview && claim.verdict === 'awaiting-review') ||
+      acceptance.criteria.some(
+        (criterion) =>
+          criterion.id === claim.id &&
+          input.claims?.recipeRunId === rowExecution(claim.id) &&
+          input.claims &&
+          acceptance.ledger?.criteria.some(
+            (row) =>
+              row.id === criterion.id &&
+              isAuthorizedOverride(
+                row,
+                selectedRaw(input, claim.id)!,
+                overrideAuthority(input, claim.id),
+              ),
+          ) &&
+          acceptance.issues.length === 0,
+      ),
+    );
   const claimsSatisfied = inputs.every(
     (input, index) =>
-      input.claims &&
+      Boolean(input.claims) &&
       sources(input).every(
-        (source) =>
-          source.claims && ['complete', 'not-required'].includes(source.claims.recording.status),
+        (source) => source.claims && isRecordingStatusSatisfied(source.claims.recording.status),
       ) &&
-      reviewed[index]!.every(
-        (claim) =>
-          context.qualifiedInheritedCriterionIds?.includes(claim.id) ||
-          !judged(input, claim.id) ||
-          claim.verdict === 'proven' ||
-          // An output review retains unreviewed visual claims for its
-          // reviewer. Completing execution never approves those claims.
-          (qaOutput &&
-            claim.verdict === 'awaiting-review' &&
-            ['visual', 'mixed'].includes(claim.proofMode)) ||
-          // Without a publication package no code review certifies a review
-          // claim, so that output review judges those as well.
-          (outputReview && claim.verdict === 'awaiting-review') ||
-          acceptance.criteria.some(
-            (criterion) =>
-              criterion.id === claim.id &&
-              input.claims?.recipeRunId === rowExecution(claim.id) &&
-              input.claims &&
-              acceptance.ledger?.criteria.some(
-                (row) =>
-                  row.id === criterion.id &&
-                  isAuthorizedOverride(
-                    row,
-                    selectedRaw(input, claim.id)!,
-                    overrideAuthority(input, claim.id),
-                  ),
-              ) &&
-              acceptance.issues.length === 0,
-          ),
-      ),
+      reviewed[index]!.every((claim) => isClaimSatisfied(input, claim)),
   );
   const bound = acceptance.criteria.every((criterion) =>
     inputs.some(
@@ -267,7 +394,14 @@ export function assessRecordedAcceptance(context: RecordedAcceptanceContext): {
       [
         'claim-verdict',
         claimsSatisfied,
-        'Recorded claim verdicts do not satisfy publication policy.',
+        claimsSatisfied
+          ? DEFAULT_CLAIM_VERDICT_MESSAGE
+          : describeUnsatisfiedClaimVerdictPolicy({
+              inputs,
+              reviewed,
+              sources,
+              isClaimSatisfied,
+            }),
       ],
       ['criterion-binding', bound, 'Recorded claims do not bind all registered criteria.'],
     ];
