@@ -256,6 +256,8 @@ export function runInventoryHashFromDetail(hash: string = location.hash): string
     ARTIFACT_VIEW_PARAM,
     'artifactTrace',
     'artifactPhase',
+    'snapshotDecision',
+    'snapshotBundle',
     ...ARTIFACT_BROWSER_PARAMS,
   ]) {
     params.delete(key);

@@ -137,6 +137,8 @@ export function useArtifactViewerController() {
   // Keep explicit snapshot pins (`evidenceDecision` / `bundleDigest`) separate from Gate tab `decisionId`.
   const explicitDecisionId = routeParamString(evidenceDecision).trim();
   const explicitBundleDigest = routeParamString(bundleDigest).trim();
+  const hasExplicitPin = Boolean(explicitDecisionId || explicitBundleDigest);
+  const awaitingPinnedRun = Boolean(hasExplicitPin && !run);
   const evidencePin = useMemo(
     () => resolveRunEvidencePin(run, explicitDecisionId || null, explicitBundleDigest || null),
     [explicitBundleDigest, explicitDecisionId, run],
@@ -188,7 +190,7 @@ export function useArtifactViewerController() {
   const frozenDecisionId = frozenDecision?.id;
   const recipeQuery = useMemo(
     () =>
-      runId && evidencePin.status !== 'unavailable'
+      runId && !awaitingPinnedRun && evidencePin.status !== 'unavailable'
         ? resourceQuery<RunRecipeRunsForRunResult>('run.recipeRunsForRun', {
             runId,
             includeRecordedEvidence: true,
@@ -202,6 +204,7 @@ export function useArtifactViewerController() {
           })
         : undefined,
     [
+      awaitingPinnedRun,
       evidencePin.status,
       requestedRecipeRunId,
       runId,
@@ -218,14 +221,21 @@ export function useArtifactViewerController() {
   const loadedReportBundleDigest = normalizeEvidenceBundleDigest(
     recordedEvidence?.report?.artifactBundle?.bundleDigest,
   );
+  const resolvedPinnedBundleDigest = pinnedBundleDigest ?? loadedReportBundleDigest;
   const pinnedBundleMismatchError =
     pinnedBundleDigest &&
     loadedReportBundleDigest &&
     loadedReportBundleDigest !== pinnedBundleDigest
       ? 'The loaded evidence snapshot does not match the pinned bundle.'
       : null;
+  const pinnedMissingBundleError =
+    pinnedActive && recipeRunGroupsLoaded && !resolvedPinnedBundleDigest
+      ? 'The pinned evidence snapshot has no retained artifact bundle.'
+      : null;
   const pinnedUnavailableError =
-    (evidencePin.status === 'unavailable' ? evidencePin.reason : null) ?? pinnedBundleMismatchError;
+    (evidencePin.status === 'unavailable' ? evidencePin.reason : null) ??
+    pinnedBundleMismatchError ??
+    pinnedMissingBundleError;
   const scopeKey = JSON.stringify([
     workspaceKey,
     runId,
@@ -303,14 +313,19 @@ export function useArtifactViewerController() {
       ? DECISION_EVIDENCE_RECIPE_RUN_PARAM
       : selectedRecipeRunId;
   const manifest = useMemo(() => {
-    if (pinnedUnavailableError || awaitingRequestedRecipeRun) return [];
+    if (pinnedUnavailableError || awaitingPinnedRun || awaitingRequestedRecipeRun) return [];
+    // Never expose unbundled `/current-artifacts` URLs for a pinned saved decision; wait for
+    // gateway to supply a validated bundleDigest (or fail closed once loaded).
+    if (pinnedActive && !resolvedPinnedBundleDigest) return [];
     const stampPinnedTaskRelative = (
       entries: readonly ArtifactManifestEntry[],
     ): ArtifactManifestEntry[] =>
       entries.map((entry) => ({
         ...entry,
         recipeRunId: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
-        ...(pinnedBundleDigest && !entry.bundleDigest ? { bundleDigest: pinnedBundleDigest } : {}),
+        ...(resolvedPinnedBundleDigest && !entry.bundleDigest
+          ? { bundleDigest: resolvedPinnedBundleDigest }
+          : {}),
       }));
     if (frozenDecision?.payload?.kind === 'ready') {
       const readyManifest =
@@ -329,12 +344,13 @@ export function useArtifactViewerController() {
     if (selectedRecipeRun) return artifactsForRecipeRun(selectedRecipeRun);
     return run ? extractRunArtifactManifest(run) : [];
   }, [
+    awaitingPinnedRun,
     awaitingRequestedRecipeRun,
     frozenDecision,
     pinnedActive,
-    pinnedBundleDigest,
     pinnedUnavailableError,
     recordedEvidence?.report?.artifactManifest,
+    resolvedPinnedBundleDigest,
     run,
     selectedRecipeRun,
   ]);
@@ -368,14 +384,14 @@ export function useArtifactViewerController() {
           ? {
               ...entry,
               recipeRunId: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
-              ...(pinnedBundleDigest && !entry.bundleDigest
-                ? { bundleDigest: pinnedBundleDigest }
+              ...(resolvedPinnedBundleDigest && !entry.bundleDigest
+                ? { bundleDigest: resolvedPinnedBundleDigest }
                 : {}),
             }
           : entry,
         artifactMirrorEpoch,
       ),
-    [artifactMirrorEpoch, gatewayUrl, pinnedActive, pinnedBundleDigest, runId],
+    [artifactMirrorEpoch, gatewayUrl, pinnedActive, resolvedPinnedBundleDigest, runId],
   );
   const evidenceModel = useMemo(
     () =>

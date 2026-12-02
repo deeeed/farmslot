@@ -377,3 +377,15 @@ test('navigateHash replace-route updates location via replaceState and notifies 
   assert.deepEqual(replaced, ['#slot/slot-1?tab=diff&runId=run-1']);
   assert.deepEqual(events, ['hashchange']);
 });
+
+test('leaving a run or switching run rows clears snapshotDecision and snapshotBundle', async () => {
+  const { runsHashWithState } = await import('../../state-url-state.js');
+  const digest = 'a'.repeat(64);
+  const pinnedRunHash = `#runs?status=done&run=run-1&tab=diff&snapshotDecision=dec-1&snapshotBundle=${digest}`;
+
+  const backToRuns = runInventoryHashFromDetail(pinnedRunHash);
+  assert.equal(backToRuns, '#runs?status=done');
+
+  const switchedRun = runsHashWithState({ status: 'done', run: 'run-2' }, pinnedRunHash);
+  assert.equal(switchedRun, '#runs?status=done&run=run-2');
+});

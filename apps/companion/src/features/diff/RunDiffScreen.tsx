@@ -240,6 +240,9 @@ export default function DiffViewerScreen() {
   const requestedOtherDiffArtifact =
     requestedPathIsDiffArtifact &&
     (!pinnedGateDiffPath || requestedDiffPath !== pinnedGateDiffPath);
+  const pinnedGateDiffStrict = Boolean(
+    pinnedGateDiffPath && !selectedRecipeRun && !requestedOtherDiffArtifact && diffPin.pinnedActive,
+  );
   // An open gate (or an explicitly pinned ready gate, open or resolved) shows its retained
   // package diff verified by `diffHash`, before any inferred diff artifact.
   const gateDiff = useGateDiffContent(
@@ -249,7 +252,7 @@ export default function DiffViewerScreen() {
     diffPin.gateDiffDecision ?? undefined,
   );
   const gateDiffText = gateDiff.status === 'ready' ? gateDiff.text : '';
-  const gateDiffActive = !gateDiffFallsBack(gateDiff);
+  const gateDiffActive = pinnedGateDiffStrict || !gateDiffFallsBack(gateDiff);
   // Dev-only recipe evidence: this screen renders its gate's package diff.
   const d12Frame = useRef<RunDiffFrame>({ runId: '', packageDiff: false });
   d12Frame.current = { runId, packageDiff: Boolean(gateDiffText) };
@@ -460,8 +463,12 @@ export default function DiffViewerScreen() {
           <Text style={styles.emptyText}>The gate package has no changes.</Text>
         ) : gateDiff.status === 'mismatch' ? (
           <Text style={styles.errorText}>This diff doesn't match its package.</Text>
-        ) : gateDiffActive ? (
+        ) : gateDiff.status === 'loading' ? (
           <Text style={styles.emptyText}>Loading gate package diff…</Text>
+        ) : gateDiffActive ? (
+          <Text testID="companion-pinned-diff-unavailable" style={styles.errorText}>
+            The pinned gate package diff could not be verified.
+          </Text>
         ) : diffUrl ? (
           <MobileDiffViewer
             title={diffArtifactPath.split('/').pop() ?? 'Diff'}
