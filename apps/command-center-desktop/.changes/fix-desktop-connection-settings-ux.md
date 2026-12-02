@@ -1,0 +1,1 @@
+- Auto-normalize `https://` and `http://` Gateway URLs to `wss://.../ws` and `ws://.../ws` in Desktop Connection Settings, surface a top-of-page Development UI recovery callout with a one-click "Use bundled UI" switch, and show inline connecting status while keeping the submit button responsive.

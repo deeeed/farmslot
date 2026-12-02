@@ -2,9 +2,40 @@ const form = document.querySelector('#connection-form');
 const gatewayUrl = document.querySelector('#gateway-url');
 const auth = document.querySelector('#auth-mode');
 const secret = document.querySelector('#secret');
+const connectionStatus = document.querySelector('#connection-status');
 const error = document.querySelector('#error');
 const rememberMe = document.querySelector('#remember-me');
 const button = form.querySelector('button');
+
+function normalizeGatewayUrl(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return trimmed;
+  }
+  try {
+    const url = new URL(trimmed);
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      return trimmed;
+    }
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    if (url.pathname === '/' || url.pathname === '') {
+      url.pathname = '/ws';
+    }
+    url.search = '';
+    url.hash = '';
+    return url.href;
+  } catch {
+    return trimmed;
+  }
+}
+
+let hasSavedConnection = false;
 
 function updateAuth() {
   secret.hidden = auth.value !== 'token';
@@ -21,6 +52,7 @@ button.disabled = true;
 try {
   const connection = await window.farmslotDesktop.loadConnection();
   if (connection) {
+    hasSavedConnection = true;
     gatewayUrl.value = connection.url;
     rememberMe.checked = connection.rememberMe !== false;
     auth.value = connection.token ? 'token' : 'none';
@@ -39,34 +71,90 @@ button.disabled = false;
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   error.textContent = '';
+  connectionStatus.textContent = 'Connecting...';
   button.disabled = true;
   try {
+    const normalizedUrl = normalizeGatewayUrl(gatewayUrl.value);
+    gatewayUrl.value = normalizedUrl;
     const connection = {
-      url: gatewayUrl.value.trim(),
+      url: normalizedUrl,
       rememberMe: rememberMe.checked,
       pending: true,
     };
     if (auth.value === 'token') connection.token = secret.value;
     await window.farmslotDesktop.saveConnection(connection);
+    hasSavedConnection = true;
     await window.farmslotDesktop.openUi();
   } catch (cause) {
+    connectionStatus.textContent = '';
     error.textContent = cause.message;
+  } finally {
     button.disabled = false;
   }
 });
+
+const developmentBanner = document.querySelector('#development-banner');
+const developmentBannerTitle = document.querySelector('#development-banner-title');
+const developmentBannerMessage = document.querySelector('#development-banner-message');
+const developmentBannerBundled = document.querySelector('#development-banner-bundled');
+const developmentBannerRetry = document.querySelector('#development-banner-retry');
+const developmentBannerStatus = document.querySelector('#development-banner-status');
 
 const desktopForm = document.querySelector('#desktop-form');
 const shortcut = document.querySelector('#shortcut');
 const shortcutStatus = document.querySelector('#shortcut-status');
 const shortcutButton = desktopForm.querySelector('button');
+const developmentForm = document.querySelector('#development-form');
+const developmentEnabled = document.querySelector('#development-enabled');
+const developmentUrl = document.querySelector('#development-url');
+const developmentStatus = document.querySelector('#development-status');
+const developmentRecovery = document.querySelector('#development-recovery');
+const isDevelopmentUnavailable = new URLSearchParams(location.search).has('developmentUnavailable');
+
+function updateDevelopmentBanner(preferences) {
+  const supportsDevelopment = Boolean(preferences?.supportsDevelopment);
+  const devEnabled = Boolean(preferences?.development?.enabled);
+  const showBanner = isDevelopmentUnavailable || (supportsDevelopment && devEnabled);
+  developmentBanner.hidden = !showBanner;
+  if (!showBanner) return;
+
+  const devTarget = preferences?.development?.url || developmentUrl.value.trim();
+  if (isDevelopmentUnavailable) {
+    developmentBanner.className = 'callout callout-alert';
+    developmentBannerTitle.textContent = 'Development UI server is unavailable';
+    developmentBannerMessage.textContent = devTarget
+      ? `Could not reach the local Vite dev server at ${devTarget}. Start it and retry, or switch to the bundled UI to connect right away.`
+      : 'Could not reach the local Vite dev server. Start it and retry, or switch to the bundled UI to connect right away.';
+    developmentBannerRetry.hidden = false;
+  } else {
+    developmentBanner.className = 'callout callout-info';
+    developmentBannerTitle.textContent = 'Development UI is enabled';
+    developmentBannerMessage.textContent = devTarget
+      ? `This dev build loads Command Center from ${devTarget}. If Vite is not running, switch to the bundled UI.`
+      : 'This dev build loads Command Center from a local Vite dev server. If Vite is not running, switch to the bundled UI.';
+    developmentBannerRetry.hidden = true;
+  }
+}
+
+let loadedPreferences = null;
+let savedDevelopmentUrl = '';
 shortcutButton.disabled = true;
 try {
-  const preferences = await window.farmslotDesktop.loadPreferences();
-  shortcut.value = preferences.shortcut;
-  document.title = `${preferences.profile} settings`;
-  shortcutStatus.textContent = preferences.shortcutError;
+  loadedPreferences = await window.farmslotDesktop.loadPreferences();
+  shortcut.value = loadedPreferences.shortcut;
+  document.title = `${loadedPreferences.profile} settings`;
+  shortcutStatus.textContent = loadedPreferences.shortcutError;
+  developmentForm.hidden = !loadedPreferences.supportsDevelopment;
+  developmentEnabled.checked = loadedPreferences.development.enabled;
+  savedDevelopmentUrl = loadedPreferences.development.url;
+  developmentUrl.value = loadedPreferences.development.url;
+  developmentRecovery.hidden = !isDevelopmentUnavailable;
+  updateDevelopmentBanner(loadedPreferences);
 } catch (cause) {
   shortcutStatus.textContent = cause.message;
+  error.textContent = cause.message;
+  developmentRecovery.hidden = !isDevelopmentUnavailable;
+  updateDevelopmentBanner(null);
 }
 shortcutButton.disabled = false;
 desktopForm.addEventListener('submit', async (event) => {
@@ -91,36 +179,44 @@ document.querySelector('#cancel').addEventListener('click', async (event) => {
   }
 });
 
-const developmentForm = document.querySelector('#development-form');
-const developmentEnabled = document.querySelector('#development-enabled');
-const developmentUrl = document.querySelector('#development-url');
-const developmentStatus = document.querySelector('#development-status');
-try {
-  const preferences = await window.farmslotDesktop.loadPreferences();
-  developmentForm.hidden = !preferences.supportsDevelopment;
-  developmentEnabled.checked = preferences.development.enabled;
-  developmentUrl.value = preferences.development.url;
-  document.querySelector('#development-recovery').hidden = !new URLSearchParams(
-    location.search,
-  ).has('developmentUnavailable');
-} catch (cause) {
-  error.textContent = cause.message;
-}
-async function openDevelopment(enabled) {
-  const buttons = developmentForm.querySelectorAll('button');
-  buttons.forEach((button) => {
-    button.disabled = true;
+async function openDevelopment(enabled, { useSavedUrl = false } = {}) {
+  const buttons = [
+    ...developmentForm.querySelectorAll('button'),
+    developmentBannerBundled,
+    developmentBannerRetry,
+  ].filter(Boolean);
+  buttons.forEach((btn) => {
+    btn.disabled = true;
   });
-  developmentStatus.textContent = '';
+  const statusText = enabled ? 'Opening development UI...' : 'Switching to bundled UI...';
+  developmentStatus.textContent = statusText;
+  developmentBannerStatus.textContent = statusText;
   try {
-    await window.farmslotDesktop.saveDevelopment({ enabled, url: developmentUrl.value.trim() });
+    const targetDevUrl = (useSavedUrl ? savedDevelopmentUrl : developmentUrl.value).trim();
+    const payload = targetDevUrl ? { enabled, url: targetDevUrl } : { enabled };
+    await window.farmslotDesktop.saveDevelopment(payload);
+    if (targetDevUrl) {
+      savedDevelopmentUrl = targetDevUrl;
+    }
     developmentEnabled.checked = enabled;
+    if (!enabled) {
+      developmentBanner.hidden = true;
+      developmentRecovery.hidden = true;
+      if (!hasSavedConnection) {
+        connectionStatus.textContent =
+          'Switched to bundled UI — enter your Gateway URL and token below.';
+        developmentStatus.textContent = 'Switched to bundled UI.';
+        developmentBannerStatus.textContent = '';
+        return;
+      }
+    }
     await window.farmslotDesktop.openUi();
   } catch (cause) {
     developmentStatus.textContent = cause.message;
+    developmentBannerStatus.textContent = cause.message;
   } finally {
-    buttons.forEach((button) => {
-      button.disabled = false;
+    buttons.forEach((btn) => {
+      btn.disabled = false;
     });
   }
 }
@@ -132,7 +228,13 @@ document.querySelector('#development-retry').addEventListener('click', () => {
   void openDevelopment(true);
 });
 document.querySelector('#development-bundled').addEventListener('click', () => {
-  void openDevelopment(false);
+  void openDevelopment(false, { useSavedUrl: true });
+});
+developmentBannerRetry.addEventListener('click', () => {
+  void openDevelopment(true, { useSavedUrl: true });
+});
+developmentBannerBundled.addEventListener('click', () => {
+  void openDevelopment(false, { useSavedUrl: true });
 });
 
 const buildSummary = document.querySelector('#build-summary');
@@ -196,11 +298,8 @@ function renderAppUpdate(appUpdate) {
   }
 }
 
-try {
-  const preferences = await window.farmslotDesktop.loadPreferences();
-  renderBuildAndUpdateState(preferences);
-} catch {
-  // Initial preferences failure is already surfaced in the main settings sections.
+if (loadedPreferences) {
+  renderBuildAndUpdateState(loadedPreferences);
 }
 
 checkUiUpdateButton.addEventListener('click', async () => {
