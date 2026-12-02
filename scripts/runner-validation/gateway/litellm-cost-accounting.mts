@@ -337,8 +337,9 @@ try {
   native.sessionUsage = [{ ...usage, role: 'dev' }];
   runs.push(native);
 
-  // Proof of Pi models.json JSONC fallback: LITELLM_URL/LITELLM_API_KEY omitted from env and pool,
-  // supplied solely via PI_CODING_AGENT_DIR/models.json pointing at the synthetic pricing server.
+  // Proof of Pi models.json JSONC fallback through real captureRunSessionUsage:
+  // seed an unpriced native review whose project/pool have no LiteLLM vars and whose endpoint/key
+  // come solely from PI_CODING_AGENT_DIR/models.json, then verify captureRunSessionUsage + run.get.
   const piModelsDir = path.join(fixture, 'pi-models-agent');
   await mkdir(piModelsDir, { recursive: true });
   await writeFile(
@@ -349,7 +350,7 @@ try {
       '  "providers": {',
       '    "litellm": {',
       `      "baseUrl": "http://127.0.0.1:${address.port}/v1",`,
-      '      "apiKey": "$MODELS_FALLBACK_KEY",',
+      '      "apiKey": "${LITELLM_FALLBACK_KEY}",',
       '    },',
       '  },',
       '}',
@@ -362,6 +363,8 @@ try {
       { type: 'session', id: 'models-fallback-conversation' },
       {
         type: 'message',
+        id: 'models-answer-1',
+        timestamp: '2026-01-01T00:00:05.000Z',
         message: {
           role: 'assistant',
           provider: 'litellm',
@@ -376,52 +379,87 @@ try {
   const expectedModelsCost = Number(
     ((5800 * 0.22 + 612 * 0.66 + 21046 * 0.007) / 1_000_000).toFixed(10),
   );
-  const previousModelsEnv = {
-    LITELLM_URL: process.env.LITELLM_URL,
-    LITELLM_BASE_URL: process.env.LITELLM_BASE_URL,
-    LITELLM_API_KEY: process.env.LITELLM_API_KEY,
-    PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
-    MODELS_FALLBACK_KEY: process.env.MODELS_FALLBACK_KEY,
-    FARMSLOT_LITELLM_PRICING_CACHE_DIR: process.env.FARMSLOT_LITELLM_PRICING_CACHE_DIR,
+  const modelsStateDir = path.join(fixture, 'native/workers/fixture-owner/fixture-models-host');
+  await mkdir(modelsStateDir, { recursive: true });
+  await mkdir(path.join(fixture, 'native/sessions'), { recursive: true });
+  await writeFile(
+    path.join(fixture, 'native/sessions/fixture-models-host.journal'),
+    [
+      {
+        context: { home: fixture },
+        info: {
+          id: 'fixture-models-host',
+          nativeSessionId: 'models-fallback-conversation',
+          ownerPrincipalId: 'fixture-owner',
+          executionNodeId: 'local',
+          runner: 'pi',
+          cwd: fixture,
+        },
+      },
+      {
+        commands: [{ leaseId: 'models-lease', commandId: 'models-command' }],
+        event: {
+          type: 'command.submitted',
+          commandId: 'models-command',
+          at: '2026-01-01T00:00:00.000Z',
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const modelsFallbackRun = run('native-models-fallback');
+  modelsFallbackRun.project = '';
+  modelsFallbackRun.flowType = 'review-pr';
+  modelsFallbackRun.transport = 'native';
+  modelsFallbackRun.nativeOwnerPrincipalId = 'fixture-owner';
+  modelsFallbackRun.metrics.model = 'litellm/deepseek-v4p1-flash';
+  modelsFallbackRun.reviewWorkspaceTarget = { machine };
+  modelsFallbackRun.reviewWorkspace = {
+    workspaceId: modelsFallbackRun.id,
+    machine,
+    executionNodeId: 'local',
+    checkoutPath: fixture,
+    taskPath: path.join(fixture, 'task-models'),
+    artifactPath: path.join(fixture, 'task-models/artifacts'),
   };
-  delete process.env.LITELLM_URL;
-  delete process.env.LITELLM_BASE_URL;
-  delete process.env.LITELLM_API_KEY;
-  process.env.PI_CODING_AGENT_DIR = piModelsDir;
-  process.env.MODELS_FALLBACK_KEY = 'synthetic-models-key';
-  process.env.FARMSLOT_LITELLM_PRICING_CACHE_DIR = path.join(fixture, 'prices-models');
-  let modelsFallbackUsage: RunnerSessionUsage;
-  try {
-    modelsFallbackUsage = await extractNativeAgentSessionUsage({
-      vars: {
-        slotId: 'fixture-models-fallback',
-        remoteRepo: fixture,
-        projectName: '',
-        machine,
-        machineEnv: {},
-      } as Parameters<typeof extractNativeAgentSessionUsage>[0]['vars'],
+  modelsFallbackRun.agentContexts = [
+    {
+      id: 'review',
+      role: 'review',
+      label: 'Review',
+      runId: modelsFallbackRun.id,
+      slotId: null,
       runner: 'pi',
       runnerSessionId: 'models-fallback-conversation',
       runnerSessionPath: modelsTranscript,
+      status: 'complete',
+      startedAt: now,
+      completedAt: '2026-01-01T00:01:00.000Z',
       nativeSession: {
         sessionId: 'fixture-models-host',
+        stateDirectory: modelsStateDir,
         ownerPrincipalId: 'fixture-owner',
         executionNodeId: 'local',
+        leaseId: 'models-lease',
+        commandId: 'models-command',
+        releasedAt: '2026-01-01T00:01:00.000Z',
       },
-    });
-  } finally {
-    for (const [key, value] of Object.entries(previousModelsEnv)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-  assert.equal(modelsFallbackUsage.source, 'runner-transcript', modelsFallbackUsage.error);
-  assert.equal(modelsFallbackUsage.totalTokens, 27458);
-  assert.equal(modelsFallbackUsage.costUsd, expectedModelsCost);
-  assert.equal(requests, 2, 'models.json fallback fetches metadata once without inference');
-  const modelsFallbackRun = run('native-models-fallback');
-  modelsFallbackRun.metrics.model = 'litellm/deepseek-v4p1-flash';
-  modelsFallbackRun.sessionUsage = [{ ...modelsFallbackUsage, role: 'review' }];
+    },
+  ];
+  modelsFallbackRun.sessionUsage = [
+    {
+      runner: 'pi',
+      runnerSessionId: 'models-fallback-conversation',
+      runnerSessionPath: modelsTranscript,
+      role: 'review',
+      source: 'unavailable',
+      measuredAt: now,
+      startedAt: now,
+      completedAt: '2026-01-01T00:01:00.000Z',
+      nativeSession: modelsFallbackRun.agentContexts[0].nativeSession,
+    },
+  ];
   runs.push(modelsFallbackRun);
   const slotless = run('native-slotless-review');
   slotless.flowType = 'review-pr';
@@ -521,7 +559,50 @@ try {
   assert.equal(slotlessUsage?.source, 'runner-transcript', slotlessUsage?.error);
   assert.equal(slotlessUsage.totalTokens, 38203);
   assert.equal(slotlessUsage.costUsd, 0.007687);
-  assert.equal(requests, 2, 'slotless native review reuses the cached metadata without inference');
+  assert.equal(
+    requests,
+    1,
+    'slotless native review reuses the cached pool metadata without inference',
+  );
+
+  // Remove pool LiteLLM vars temporarily and capture native-models-fallback through models.json only.
+  const poolFile = path.join(fixture, `pool/${machine}.json`);
+  const poolWithLiteLlm = await import('node:fs/promises').then((fs) =>
+    fs.readFile(poolFile, 'utf8'),
+  );
+  const previousModelsEnv = {
+    LITELLM_URL: process.env.LITELLM_URL,
+    LITELLM_BASE_URL: process.env.LITELLM_BASE_URL,
+    LITELLM_API_KEY: process.env.LITELLM_API_KEY,
+    PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
+    LITELLM_FALLBACK_KEY: process.env.LITELLM_FALLBACK_KEY,
+    FARMSLOT_LITELLM_PRICING_CACHE_DIR: process.env.FARMSLOT_LITELLM_PRICING_CACHE_DIR,
+  };
+  await writeJson(poolFile, { ...JSON.parse(poolWithLiteLlm), env: {} });
+  delete process.env.LITELLM_URL;
+  delete process.env.LITELLM_BASE_URL;
+  delete process.env.LITELLM_API_KEY;
+  process.env.PI_CODING_AGENT_DIR = piModelsDir;
+  process.env.LITELLM_FALLBACK_KEY = 'synthetic-models-key';
+  process.env.FARMSLOT_LITELLM_PRICING_CACHE_DIR = path.join(fixture, 'prices-models');
+  try {
+    await captureRunSessionUsage(modelsFallbackRun.id);
+  } finally {
+    await writeFile(poolFile, poolWithLiteLlm);
+    for (const [key, value] of Object.entries(previousModelsEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  const modelsFallbackUsage = getRun(modelsFallbackRun.id)?.sessionUsage?.[0];
+  assert.equal(modelsFallbackUsage?.source, 'runner-transcript', modelsFallbackUsage?.error);
+  assert.equal(modelsFallbackUsage.totalTokens, 27458);
+  assert.equal(modelsFallbackUsage.costUsd, expectedModelsCost);
+  assert.equal(
+    requests,
+    2,
+    'models.json fallback fetches metadata once without inference after cached pool review',
+  );
   const port = await freePort();
   const url = `ws://127.0.0.1:${port}`;
   const credentials = new CredentialStoreWriter(

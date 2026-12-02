@@ -9,7 +9,7 @@ import {
   type Run,
   type RunnerSessionUsage,
 } from '@farmslot/protocol';
-import { loadLiteLlmPrices, type SessionUsageWindow } from '@farmslot/slot-config';
+import { loadLiteLlmRoutePrices, type SessionUsageWindow } from '@farmslot/slot-config';
 
 import {
   loadMachinePool,
@@ -234,14 +234,15 @@ export async function resolveNativeAgentSessionUsage(
         ? os.hostname().split('.')[0]
         : nativeSession.executionNodeId;
     const pricingEnv = await usageLiteLlmPricingEnvironment(vars, machine, input.commandEnvOptions);
-    const loadedLiteLlmPrices = [
-      ...(await loadLiteLlmPrices({
-        environment: pricingEnv.environment,
-        allowPiModelsUrlFallback: pricingEnv.allowPiModelsUrlFallback,
-        allowPiModelsApiKeyFallback: pricingEnv.allowPiModelsApiKeyFallback,
-      })),
-    ];
-    if (loadedLiteLlmPrices.length > 0) request.liteLlmPrices = loadedLiteLlmPrices;
+    const loadedLiteLlmRoute = await loadLiteLlmRoutePrices({
+      environment: pricingEnv.environment,
+      allowPiModelsUrlFallback: pricingEnv.allowPiModelsUrlFallback,
+      allowPiModelsApiKeyFallback: pricingEnv.allowPiModelsApiKeyFallback,
+    });
+    if (loadedLiteLlmRoute) {
+      request.liteLlmPrices = [...loadedLiteLlmRoute.prices];
+      request.liteLlmEndpointId = loadedLiteLlmRoute.endpointId;
+    }
     const local = nativeSession.executionNodeId === 'local';
     if (local) request.parentChecklistMarks = input.parentChecklistMarks;
     const argv = nativeSessionUsageArgv(

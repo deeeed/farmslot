@@ -49,6 +49,8 @@ export interface NativeSessionUsageRequest {
   nativeSession?: NativeSessionUsageIdentity;
   /** Normalized rates only. Provider credentials never enter host command arguments. */
   liteLlmPrices?: Array<[string, PiModelCostMetadata]>;
+  /** Canonical LiteLLM endpoint digest that `liteLlmPrices` were loaded from. */
+  liteLlmEndpointId?: string;
   /** Explicit pool node for terminal sessions, which have no native host binding. */
   executionNodeId?: string;
   usageWindow?: SessionUsageWindow;
@@ -73,7 +75,7 @@ export interface TmuxPiReceiptPricing {
 }
 
 const SESSION_USAGE_MODULE = String.raw`
-import { access, realpath } from 'node:fs/promises';
+import { access, readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -86,9 +88,28 @@ const tryResolveFrom = async (anchor) => {
   await access(candidate);
   return candidate;
 };
+const isVerifiedSnapshot = async (cli, snapshotRootReal) => {
+  const expectedLauncher = path.join(snapshotRootReal, 'packages', 'cli', 'bin', 'farmslot.mjs');
+  if (cli !== expectedLauncher) return false;
+  let deployed;
+  let prebuilt;
+  try {
+    deployed = JSON.parse(await readFile(path.join(snapshotRootReal, 'DEPLOYED-REVISION.json'), 'utf8'));
+    prebuilt = JSON.parse(await readFile(path.join(snapshotRootReal, 'packages', 'cli', 'PREBUILT.json'), 'utf8'));
+  } catch (error) {
+    if (error instanceof SyntaxError || ignorableResolveError(error)) return false;
+    throw error;
+  }
+  return Boolean(
+    deployed && typeof deployed === 'object' && !Array.isArray(deployed) &&
+    prebuilt && typeof prebuilt === 'object' && !Array.isArray(prebuilt) &&
+    typeof deployed.sha === 'string' && deployed.sha.length > 0 &&
+    typeof prebuilt.revision === 'string' && deployed.sha === prebuilt.revision
+  );
+};
 if (!modulePath) {
   for (const directory of (process.env.PATH || '').split(path.delimiter)) {
-    if (!directory) continue;
+    if (!directory || !path.isAbsolute(directory)) continue;
     let cli;
     try {
       cli = await realpath(path.join(directory, 'farmslot'));
@@ -102,14 +123,24 @@ if (!modulePath) {
     } catch (error) {
       if (!ignorableResolveError(error)) throw error;
     }
-    const snapshotRoot = path.resolve(path.dirname(cli), '..', '..', '..');
+    let snapshotRootReal;
+    try {
+      snapshotRootReal = await realpath(path.resolve(path.dirname(cli), '..', '..', '..'));
+    } catch (error) {
+      if (!ignorableResolveError(error)) throw error;
+      continue;
+    }
+    if (!(await isVerifiedSnapshot(cli, snapshotRootReal))) continue;
+    const rootPrefix = snapshotRootReal.endsWith(path.sep) ? snapshotRootReal : snapshotRootReal + path.sep;
     for (const candidate of [
-      path.join(snapshotRoot, 'packages', 'slot-config', 'dist', 'session-usage.js'),
-      path.join(snapshotRoot, 'packages', 'slot-config', 'src', 'session-usage.js'),
+      path.join(snapshotRootReal, 'packages', 'slot-config', 'dist', 'session-usage.js'),
+      path.join(snapshotRootReal, 'packages', 'slot-config', 'src', 'session-usage.js'),
     ]) {
       try {
-        await access(candidate);
-        modulePath = candidate;
+        const candidateReal = await realpath(candidate);
+        if (!candidateReal.startsWith(rootPrefix)) continue;
+        await access(candidateReal);
+        modulePath = candidateReal;
         break;
       } catch (error) {
         if (!ignorableResolveError(error)) throw error;
@@ -362,10 +393,10 @@ for (const request of input) {
     usageWindow = context.usageWindow || request.usageWindow;
     capturedLeaseIds = context.capturedLeaseIds;
     const file = await locate(request, context);
-    const key = JSON.stringify([request.provider, request.runnerSessionId, file, request.liteLlmPrices, usageWindow, request.checklistMarks]);
+    const key = JSON.stringify([request.provider, request.runnerSessionId, file, request.liteLlmPrices, request.liteLlmEndpointId, usageWindow, request.checklistMarks]);
     let output = measured.get(key);
     if (!output) {
-      output = await runSessionUsage({ repo: '', slotId: request.slotId, action: 'total', forcedPath: file, forcedRunner: request.runner, usageWindow, checklistMarks: request.checklistMarks, ...(request.liteLlmPrices ? { liteLlmPrices: new Map(request.liteLlmPrices) } : { environment: {} }) });
+      output = await runSessionUsage({ repo: '', slotId: request.slotId, action: 'total', forcedPath: file, forcedRunner: request.runner, usageWindow, checklistMarks: request.checklistMarks, ...(request.liteLlmPrices ? { liteLlmPrices: new Map(request.liteLlmPrices), ...(request.liteLlmEndpointId ? { liteLlmEndpointId: request.liteLlmEndpointId } : {}) } : { environment: {} }) });
       if (usageWindow && !output.split('\n').includes('usage_window=' + JSON.stringify(usageWindow)))
         throw Error('Installed accounting module did not apply the requested run usage window');
       measured.set(key, output);

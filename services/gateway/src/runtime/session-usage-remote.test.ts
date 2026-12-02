@@ -93,7 +93,7 @@ test('a tmux Pi receipt carries gateway LiteLLM prices bound to their endpoint',
   const launchUrl = 'https://litellm-launch.example';
   cachePrices(poolUrl, 'pool-model');
   cachePrices(launchUrl, 'launch-model');
-  cachePrices(poolUrl, 'launch-model', '');
+  cachePrices(launchUrl, 'launch-model', '');
   const vars = makeVars({
     host: 'remote.example',
     machine: 'remote-test',
@@ -494,4 +494,104 @@ test('remote and local tmux Pi accounting honor explicit LITELLM_API_KEY unset o
   });
   assert.equal(localUsage.totalTokens, 1100);
   assert.equal(localUsage.costUsd, null);
+});
+
+test('local tmux static review uses launchPricing set overrides rather than ambient LiteLLM env', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'litellm-local-launch-override-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ambientUrl = 'https://ambient-litellm.invalid/v1';
+  const launchUrl = 'https://launch-override.invalid/v1';
+  const apiKey = 'sk-launch-key';
+  // Cache distinct prices for launchUrl vs ambientUrl so the quoted USD proves which endpoint was used.
+  writeFileSync(
+    path.join(
+      root,
+      `${createHash('sha256').update(`${ambientUrl}\n${apiKey}`).digest('hex')}.json`,
+    ),
+    JSON.stringify({
+      fetchedAt: Date.now(),
+      data: [
+        {
+          model_name: 'override-model',
+          model_info: { input_cost_per_token: 0.00001, output_cost_per_token: 0.00002 },
+        },
+      ],
+    }),
+  );
+  writeFileSync(
+    path.join(root, `${createHash('sha256').update(`${launchUrl}\n${apiKey}`).digest('hex')}.json`),
+    JSON.stringify({
+      fetchedAt: Date.now(),
+      data: [
+        {
+          model_name: 'override-model',
+          model_info: { input_cost_per_token: 0.000001, output_cost_per_token: 0.000002 },
+        },
+      ],
+    }),
+  );
+  const previousEnv = { ...process.env };
+  process.env.LITELLM_URL = ambientUrl;
+  process.env.LITELLM_API_KEY = apiKey;
+  process.env.FARMSLOT_LITELLM_PRICING_CACHE_DIR = root;
+  t.after(() => {
+    process.env = previousEnv;
+  });
+
+  const transcript = path.join(root, 'pi-launch-override.jsonl');
+  writeFileSync(
+    transcript,
+    [
+      { type: 'message', id: 'u1', parentId: null, message: { role: 'user' } },
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        parentId: 'u1',
+        data: {
+          provider: 'litellm',
+          model: 'override-model',
+          cost: null,
+          endpoint: liteLlmEndpointId(launchUrl),
+        },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'override-model',
+          usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const usage = await extractRunnerSessionUsage({
+    slotId: 'slot-local-override',
+    vars: makeVars({
+      host: 'localhost',
+      machine: 'localhost',
+      projectName: '',
+      machineEnv: { LITELLM_URL: ambientUrl, LITELLM_API_KEY: apiKey },
+    }),
+    runner: 'pi',
+    runnerSessionPath: transcript,
+    launchPricing: {
+      environment: async () => ({
+        unset: ['LITELLM_URL'],
+        set: {
+          LITELLM_BASE_URL: launchUrl,
+          LITELLM_API_KEY: apiKey,
+          FARMSLOT_LITELLM_PRICING_CACHE_DIR: root,
+        },
+      }),
+    },
+  });
+  assert.equal(usage.totalTokens, 1100);
+  // 1000 * $1/M + 100 * $2/M = $0.0012 (launchUrl), NOT $0.012 (ambientUrl).
+  assert.equal(usage.costUsd, 0.0012);
 });

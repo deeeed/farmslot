@@ -521,4 +521,22 @@ test('captureRunSessionUsage with remeasureUnpriced refreshes a settled unpriced
   assert.equal(refreshed.status, 'blocked', 'run status/gate is untouched');
   assert.equal(refreshed.sessionUsage![0].costStatus, 'estimated');
   assert.ok(Math.abs((refreshed.sessionUsage![0].costUsd ?? 0) - 0.000286) < 1e-10);
+
+  // If a previously measured unpriced receipt's transcript was pruned, remeasureUnpriced preserves its tokens.
+  await rm(transcript, { force: true });
+  updateRun(run.id, {
+    sessionUsage: [
+      {
+        ...refreshed.sessionUsage![0],
+        costStatus: 'unpriced',
+        costUsd: null,
+        totalTokens: 1100,
+      },
+    ],
+  });
+  await captureRunSessionUsage(run.id, { remeasureUnpriced: true });
+  const preserved = getRun(run.id)!.sessionUsage![0];
+  assert.equal(preserved.source, 'runner-transcript');
+  assert.equal(preserved.totalTokens, 1100);
+  assert.equal(preserved.error, undefined);
 });

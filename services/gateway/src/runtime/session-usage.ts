@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import { liteLlmEndpointId } from '@farmslot/agent-runtime/scripts/litellm-endpoint.cjs';
 import {
   type ChecklistMark,
   checklistMarks,
@@ -10,8 +9,7 @@ import {
 import type { AgentContext, Run, RunnerSessionUsage } from '@farmslot/protocol';
 import {
   isMissingProjectConfigError,
-  loadLiteLlmPrices,
-  resolveLiteLlmBaseUrl,
+  loadLiteLlmRoutePrices,
   runSessionUsage,
   type SessionUsageWindow,
 } from '@farmslot/slot-config';
@@ -97,39 +95,23 @@ async function launchEnvironment(launch: LaunchPricing): Promise<UsageLiteLlmPri
   };
 }
 
-/** Local tmux accounting environment, honoring explicit LiteLLM opt-outs from launch or project config. */
+/** Local tmux accounting environment, preserving launch/project overrides and explicit LiteLLM opt-outs. */
 async function localLiteLlmEnvironment(
   vars: SlotVars | undefined,
   launchPricing?: LaunchPricing,
 ): Promise<NodeJS.ProcessEnv> {
-  const environment: NodeJS.ProcessEnv = { ...process.env, ...vars?.machineEnv };
   if (launchPricing) {
-    const launch = await launchEnvironment(launchPricing);
-    if (!launch.allowPiModelsUrlFallback) {
-      environment.LITELLM_URL = '';
-      environment.LITELLM_BASE_URL = '';
-    }
-    if (!launch.allowPiModelsApiKeyFallback) {
-      environment.LITELLM_API_KEY = '';
-    }
-    return environment;
+    return (await launchEnvironment(launchPricing)).environment;
   }
   if (vars?.projectName) {
     try {
-      const resolved = await usageLiteLlmPricingEnvironment(vars, vars.machine);
-      if (!resolved.allowPiModelsUrlFallback) {
-        environment.LITELLM_URL = '';
-        environment.LITELLM_BASE_URL = '';
-      }
-      if (!resolved.allowPiModelsApiKeyFallback) {
-        environment.LITELLM_API_KEY = '';
-      }
+      return (await usageLiteLlmPricingEnvironment(vars, vars.machine)).environment;
     } catch (error) {
       // Synthetic local test slots may reference a project name without a fixture on disk.
       if (!isMissingProjectConfigError(error)) throw error;
     }
   }
-  return environment;
+  return { ...process.env, ...vars?.machineEnv };
 }
 
 /**
@@ -143,22 +125,13 @@ async function piLiteLlmRoute(
 ): Promise<LiteLlmRouteRates | undefined> {
   try {
     const resolved = await environment();
-    // The endpoint the pricing loader queries, in its own precedence (including Pi's models.json).
-    const baseUrl = await resolveLiteLlmBaseUrl(resolved.environment, {
+    const route = await loadLiteLlmRoutePrices({
+      environment: resolved.environment,
+      requireDirectResponse: true,
       allowPiModelsUrlFallback: resolved.allowPiModelsUrlFallback,
       allowPiModelsApiKeyFallback: resolved.allowPiModelsApiKeyFallback,
     });
-    const endpointId = liteLlmEndpointId(baseUrl);
-    if (!endpointId) return undefined;
-    const prices = [
-      ...(await loadLiteLlmPrices({
-        environment: resolved.environment,
-        requireDirectResponse: true,
-        allowPiModelsUrlFallback: resolved.allowPiModelsUrlFallback,
-        allowPiModelsApiKeyFallback: resolved.allowPiModelsApiKeyFallback,
-      })),
-    ];
-    return prices.length ? { endpointId, prices } : undefined;
+    return route ? { endpointId: route.endpointId, prices: [...route.prices] } : undefined;
   } catch (error) {
     // Prices are optional evidence: without them the receipt keeps its tokens and its LiteLLM
     // cost is unpriced, so a pricing failure never costs the run its usage totals.

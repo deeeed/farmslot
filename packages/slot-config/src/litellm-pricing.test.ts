@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import {
   loadLiteLlmPrices,
+  loadLiteLlmRoutePrices,
   parseLiteLlmPrices,
   readPiAssistantUsage,
   resolveLiteLlmBaseUrl,
@@ -395,7 +396,7 @@ test('loadLiteLlmPrices falls back to Pi models.json baseUrl while honoring expl
       providers: {
         litellm: {
           baseUrl: 'https://models-fallback.invalid/v1',
-          apiKey: '$CUSTOM_LITELLM_KEY',
+          apiKey: '${LITELLM_CUSTOM_API_KEY}',
         },
       },
     }),
@@ -407,10 +408,37 @@ test('loadLiteLlmPrices falls back to Pi models.json baseUrl while honoring expl
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer resolved-from-env');
     return Response.json(payload);
   };
-  const env = { HOME: root, CUSTOM_LITELLM_KEY: 'resolved-from-env' };
+  const env = { HOME: root, LITELLM_CUSTOM_API_KEY: 'resolved-from-env' };
   assert.equal(await resolveLiteLlmBaseUrl(env), 'https://models-fallback.invalid/v1');
-  const prices = await loadLiteLlmPrices({ environment: env, cacheDir, fetchImpl });
-  assert.equal(prices.get('fixture-sonnet')?.input, 2);
+  const route = await loadLiteLlmRoutePrices({ environment: env, cacheDir, fetchImpl });
+  assert.equal(route?.prices.get('fixture-sonnet')?.input, 2);
+  assert.equal(calls, 1);
+
+  // Disallowed env-var names ($GH_TOKEN, ${GH_TOKEN}, GH_TOKEN) must never resolve or leak secrets.
+  for (const disallowed of ['$GH_TOKEN', '${GH_TOKEN}', 'GH_TOKEN', '${OPENAI_API_KEY}']) {
+    await writeFile(
+      path.join(piDir, 'models.json'),
+      JSON.stringify({
+        providers: {
+          litellm: {
+            baseUrl: 'https://models-fallback.invalid/v1',
+            apiKey: disallowed,
+          },
+        },
+      }),
+    );
+    assert.equal(
+      (
+        await loadLiteLlmPrices({
+          environment: { HOME: root, GH_TOKEN: 'ghp_secret', OPENAI_API_KEY: 'sk-openai' },
+          cacheDir,
+          fetchImpl,
+        })
+      ).size,
+      0,
+      `disallowed env ref ${disallowed} must not resolve`,
+    );
+  }
   assert.equal(calls, 1);
 
   // Explicit disable via allowPiModelsFallback: false or empty LITELLM_URL suppresses fallback.
@@ -693,4 +721,105 @@ test('models.json fallback prices do not overwrite or misprice turns served by a
     }),
     /cost_usd=0\.0120000000/,
   );
+
+  // Uniform endpoint binding: explicit env LITELLM_URL for endpoint B must also refuse to misprice
+  // an unquoted (cost: null) turn recorded from endpoint A.
+  assert.doesNotMatch(
+    await runSessionUsage({
+      repo: '',
+      slotId: 'unquoted-a-env-url',
+      action: 'total',
+      forcedPath: unquotedAFile,
+      forcedRunner: 'pi',
+      environment: {
+        LITELLM_URL: endpointB,
+        LITELLM_API_KEY: 'fallback-key',
+        FARMSLOT_LITELLM_PRICING_CACHE_DIR: cacheDir,
+      },
+    }),
+    /cost_usd=/,
+  );
+});
+
+test('malformed and unreadable models.json warn without leaking secrets and keep token accounting working', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-bad-models-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const piDir = path.join(root, '.pi', 'agent');
+  await mkdir(piDir, { recursive: true });
+  const modelsPath = path.join(piDir, 'models.json');
+  const secret = 'sk-secret-do-not-leak-999';
+  await writeFile(modelsPath, `{ "providers": { "litellm": { "apiKey": "${secret}" `);
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => {
+    warnings.push(args.map(String).join(' '));
+  });
+
+  const transcript = path.join(root, 'quoted.jsonl');
+  await writeFile(
+    transcript,
+    [
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        data: {
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          cost: { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: 0 },
+        },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          usage: {
+            input: 1000,
+            output: 100,
+            cacheRead: 0,
+            cacheWrite: 0,
+            cost: { total: 0.000286 },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+
+  const malformedOut = await runSessionUsage({
+    repo: '',
+    slotId: 'malformed-models',
+    action: 'total',
+    forcedPath: transcript,
+    forcedRunner: 'pi',
+    environment: { HOME: root },
+  });
+  assert.match(malformedOut, /total_tokens=1100/);
+  assert.match(malformedOut, /cost_usd=0\.0002860000/);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /Ignoring malformed JSONC in Pi models\.json/);
+  assert.equal(warnings[0].includes(secret), false, 'warning must never leak file contents');
+
+  // Unreadable models.json (EACCES) also degrades gracefully without breaking accounting.
+  if (process.getuid?.() !== 0) {
+    await chmod(modelsPath, 0o000);
+    t.after(() => chmod(modelsPath, 0o600).catch(() => {}));
+    const unreadableOut = await runSessionUsage({
+      repo: '',
+      slotId: 'unreadable-models',
+      action: 'total',
+      forcedPath: transcript,
+      forcedRunner: 'pi',
+      environment: { HOME: root },
+    });
+    assert.match(unreadableOut, /total_tokens=1100/);
+    assert.match(unreadableOut, /cost_usd=0\.0002860000/);
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[1], /Unreadable Pi models\.json/);
+    assert.equal(warnings[1].includes(secret), false);
+  }
 });

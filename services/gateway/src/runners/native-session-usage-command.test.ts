@@ -879,7 +879,8 @@ test('native Antigravity accounting reads the bound host journal within its task
   assert.match(String(foreign.error), /does not bind the recorded conversation/);
 });
 
-test('accounting subprocess resolves trusted CLI snapshot modules and never loads from untrusted cwd', async (t) => {
+test('accounting subprocess resolves verified CLI snapshot modules and rejects untrusted paths', async (t) => {
+  const { symlink } = await import('node:fs/promises');
   const f = await fixture(t);
   const transcript = path.join(f.root, 'pi-snapshot.jsonl');
   await writeFile(
@@ -900,9 +901,9 @@ test('accounting subprocess resolves trusted CLI snapshot modules and never load
       .join('\n') + '\n',
   );
   const stubSource = `export async function runSessionUsage() { return 'turns=1\\ntotal_tokens=15\\ncost_usd=0.0010000000\\n'; }\n`;
+  const rev = 'a'.repeat(40);
 
-  // Simulate deploy-node.sh --refresh-cli: ~/.local/bin/farmslot -> <snapshot>/packages/cli/bin/farmslot.mjs
-  // with prebuilt <snapshot>/packages/slot-config/src/session-usage.js (and no dist/ or node_modules).
+  // Verified deploy-node.sh --refresh-cli layout: matching DEPLOYED-REVISION.json + PREBUILT.json.
   for (const relativeModule of [
     ['packages', 'slot-config', 'src', 'session-usage.js'],
     ['packages', 'slot-config', 'dist', 'session-usage.js'],
@@ -915,8 +916,15 @@ test('accounting subprocess resolves trusted CLI snapshot modules and never load
     await mkdir(pathBin, { recursive: true });
     await mkdir(path.dirname(moduleFile), { recursive: true });
     await writeFile(cliEntry, '#!/usr/bin/env node\n', { mode: 0o755 });
+    await writeFile(
+      path.join(snapshotRoot, 'DEPLOYED-REVISION.json'),
+      JSON.stringify({ sha: rev }),
+    );
+    await writeFile(
+      path.join(snapshotRoot, 'packages', 'cli', 'PREBUILT.json'),
+      JSON.stringify({ revision: rev, files: 1 }),
+    );
     await writeFile(moduleFile, stubSource);
-    const { symlink } = await import('node:fs/promises');
     await symlink(cliEntry, path.join(pathBin, 'farmslot'));
 
     const argv = forcedSessionUsageArgv('slot-snapshot', 'pi', transcript, undefined);
@@ -929,7 +937,25 @@ test('accounting subprocess resolves trusted CLI snapshot modules and never load
     assert.match(result.stdout, /cost_usd=0\.0010000000/);
   }
 
-  // Negative security check: an untrusted checkout cwd containing @farmslot/slot-config must NEVER execute.
+  const assertRejected = async (cwd: string, pathEnv: string) => {
+    const argv = forcedSessionUsageArgv('slot-untrusted', 'pi', transcript, undefined);
+    await assert.rejects(
+      execute(process.execPath, argv.slice(1), {
+        cwd,
+        encoding: 'utf8',
+        env: { ...process.env, PATH: pathEnv, HOME: f.root, FORCE_COLOR: '0' },
+      }),
+      (error: unknown) => {
+        const stderr =
+          error && typeof error === 'object' && 'stderr' in error ? String(error.stderr) : '';
+        assert.match(stderr, /Installed CLI accounting module is unavailable/);
+        assert.doesNotMatch(stderr, /UNTRUSTED_CODE_EXECUTED/);
+        return true;
+      },
+    );
+  };
+
+  // (a) Untrusted cwd with node_modules/@farmslot/slot-config must never execute.
   const untrustedCwd = path.join(f.root, 'untrusted-pr-checkout');
   const planted = path.join(
     untrustedCwd,
@@ -940,27 +966,145 @@ test('accounting subprocess resolves trusted CLI snapshot modules and never load
     'session-usage.js',
   );
   await mkdir(path.dirname(planted), { recursive: true });
-  await writeFile(planted, `throw new Error('UNTRUSTED_CWD_CODE_EXECUTED');\n`);
+  await writeFile(planted, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
   const emptyBin = path.join(f.root, 'empty-cli-bin');
   await mkdir(emptyBin, { recursive: true });
   await writeFile(path.join(emptyBin, 'farmslot'), '#!/usr/bin/env node\n', { mode: 0o755 });
+  await assertRejected(untrustedCwd, emptyBin);
 
-  const argv = forcedSessionUsageArgv('slot-untrusted', 'pi', transcript, undefined);
-  await assert.rejects(
-    execute(process.execPath, argv.slice(1), {
-      cwd: untrustedCwd,
-      encoding: 'utf8',
-      env: { ...process.env, PATH: emptyBin, HOME: f.root, FORCE_COLOR: '0' },
-    }),
-    (error: unknown) => {
-      const stderr =
-        error && typeof error === 'object' && 'stderr' in error ? String(error.stderr) : '';
-      assert.match(stderr, /Installed CLI accounting module is unavailable/);
-      assert.doesNotMatch(stderr, /UNTRUSTED_CWD_CODE_EXECUTED/);
-      return true;
-    },
+  // (b) Relative PATH entry (e.g. ./bin) must be ignored even with valid snapshot markers.
+  const relWork = path.join(f.root, 'rel-path-work');
+  const relCli = path.join(relWork, 'snap', 'packages', 'cli', 'bin', 'farmslot.mjs');
+  const relBin = path.join(relWork, 'bin');
+  const relMod = path.join(relWork, 'snap', 'packages', 'slot-config', 'src', 'session-usage.js');
+  await mkdir(path.dirname(relCli), { recursive: true });
+  await mkdir(relBin, { recursive: true });
+  await mkdir(path.dirname(relMod), { recursive: true });
+  await writeFile(relCli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(
+    path.join(relWork, 'snap', 'DEPLOYED-REVISION.json'),
+    JSON.stringify({ sha: rev }),
   );
+  await writeFile(
+    path.join(relWork, 'snap', 'packages', 'cli', 'PREBUILT.json'),
+    JSON.stringify({ revision: rev }),
+  );
+  await writeFile(relMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
+  await symlink(relCli, path.join(relBin, 'farmslot'));
+  await assertRejected(relWork, './bin');
+
+  // (c) Mismatched DEPLOYED-REVISION.json / PREBUILT.json markers must be rejected.
+  const badMarkerRoot = path.join(f.root, 'bad-marker');
+  const badMarkerCli = path.join(badMarkerRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
+  const badMarkerBin = path.join(f.root, 'bin-bad-marker');
+  const badMarkerMod = path.join(
+    badMarkerRoot,
+    'packages',
+    'slot-config',
+    'src',
+    'session-usage.js',
+  );
+  await mkdir(path.dirname(badMarkerCli), { recursive: true });
+  await mkdir(badMarkerBin, { recursive: true });
+  await mkdir(path.dirname(badMarkerMod), { recursive: true });
+  await writeFile(badMarkerCli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(path.join(badMarkerRoot, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: rev }));
+  await writeFile(
+    path.join(badMarkerRoot, 'packages', 'cli', 'PREBUILT.json'),
+    JSON.stringify({ revision: 'b'.repeat(40) }),
+  );
+  await writeFile(badMarkerMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
+  await symlink(badMarkerCli, path.join(badMarkerBin, 'farmslot'));
+  await assertRejected(f.cwd, badMarkerBin);
+
+  // (d) Candidate symlink escaping snapshotRoot must be rejected.
+  const escapeRoot = path.join(f.root, 'escape-snap');
+  const escapeCli = path.join(escapeRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
+  const escapeBin = path.join(f.root, 'bin-escape');
+  const outsideMod = path.join(f.root, 'outside-session-usage.js');
+  const escapeMod = path.join(escapeRoot, 'packages', 'slot-config', 'src', 'session-usage.js');
+  await mkdir(path.dirname(escapeCli), { recursive: true });
+  await mkdir(escapeBin, { recursive: true });
+  await mkdir(path.dirname(escapeMod), { recursive: true });
+  await writeFile(escapeCli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(path.join(escapeRoot, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: rev }));
+  await writeFile(
+    path.join(escapeRoot, 'packages', 'cli', 'PREBUILT.json'),
+    JSON.stringify({ revision: rev }),
+  );
+  await writeFile(outsideMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
+  await symlink(outsideMod, escapeMod);
+  await symlink(escapeCli, path.join(escapeBin, 'farmslot'));
+  await assertRejected(f.cwd, escapeBin);
 
   const localModule = resolveLocalSessionUsageModulePath();
   assert.ok(localModule && /session-usage\.(js|ts)$/.test(localModule), String(localModule));
+});
+
+test('native Pi request endpoint binding prevents cross-endpoint mispricing and preserves verified quotes', async (t) => {
+  const f = await fixture(t);
+  const quotedPath = path.join(f.root, 'native-quoted-a.jsonl');
+  const unquotedPath = path.join(f.root, 'native-unquoted-a.jsonl');
+  const makeTranscript = (cost: Record<string, unknown> | null, total: number) =>
+    [
+      { type: 'session', id: 'conversation-pi', cwd: f.cwd },
+      { type: 'message', id: 'u1', parentId: null, message: { role: 'user' } },
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        parentId: 'u1',
+        data: {
+          provider: 'litellm',
+          model: 'shared-model',
+          cost,
+          endpoint: 'sha256:endpoint-a',
+        },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'shared-model',
+          stopReason: 'stop',
+          usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total } },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n';
+  await writeFile(
+    quotedPath,
+    makeTranscript({ input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, 0.0012),
+  );
+  await writeFile(unquotedPath, makeTranscript(null, 0));
+
+  const endpointBRates: NativeSessionUsageRequest['liteLlmPrices'] = [
+    ['shared-model', { input: 10, output: 20, cacheRead: null, cacheWrite: null }],
+  ];
+  const [quotedRow, unquotedRow] = await f.run([
+    {
+      ...f.request('pi'),
+      key: 'quoted',
+      nativeSession: undefined,
+      sessionPath: quotedPath,
+      liteLlmPrices: endpointBRates,
+      liteLlmEndpointId: 'sha256:endpoint-b',
+    },
+    {
+      ...f.request('pi'),
+      key: 'unquoted',
+      nativeSession: undefined,
+      sessionPath: unquotedPath,
+      liteLlmPrices: endpointBRates,
+      liteLlmEndpointId: 'sha256:endpoint-b',
+    },
+  ]);
+  assert.ok('output' in quotedRow && typeof quotedRow.output === 'string');
+  assert.match(quotedRow.output, /cost_usd=0\.0012000000/);
+  assert.ok('output' in unquotedRow && typeof unquotedRow.output === 'string');
+  assert.doesNotMatch(unquotedRow.output, /cost_usd=/);
 });

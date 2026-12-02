@@ -204,8 +204,6 @@ const pending = new Map<string, Promise<void>>();
 export interface CaptureRunSessionUsageOptions {
   /** Re-measure receipts whose cost is currently unpriced (`costUsd == null`). */
   remeasureUnpriced?: boolean;
-  /** Re-measure all non-request session receipts, even already-settled ones. */
-  force?: boolean;
 }
 
 /** Awaited at lifecycle settlement/cleanup. Stored source identity outlives its context. */
@@ -251,10 +249,9 @@ export function captureRunSessionUsage(
         const completedAt =
           key && nativeCompletion.has(key) ? nativeCompletion.get(key) : row.completedAt;
         // Only a settled measurement covering all observed leases can skip the read.
-        const shouldRemeasure =
-          options?.force === true || (options?.remeasureUnpriced === true && row.costUsd == null);
+        const shouldRemeasureUnpriced = options?.remeasureUnpriced === true && row.costUsd == null;
         if (
-          !shouldRemeasure &&
+          !shouldRemeasureUnpriced &&
           !pendingSessionUsageLeaseIds(row).length &&
           row.source !== 'unavailable' &&
           !row.error &&
@@ -263,6 +260,14 @@ export function captureRunSessionUsage(
         )
           continue;
         const measured = await measure(run, { ...row, completedAt });
+        // Preserve an already-measured unpriced receipt if re-measurement fails on a pruned transcript.
+        if (
+          shouldRemeasureUnpriced &&
+          row.source !== 'unavailable' &&
+          !row.error &&
+          (measured.source === 'unavailable' || Boolean(measured.error))
+        )
+          continue;
         recordRunSessionUsage(runId, measured);
       }
       const latest = getRun(runId);
