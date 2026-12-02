@@ -466,7 +466,7 @@ function renderOutputReviewDecisionSection(
       : html`<p class="gate-description">${decision.description}</p>`}
     <p>
       ${isResolved
-        ? `Recorded ${run.metrics.outcome ?? 'unknown'} output review snapshot.`
+        ? 'Recorded output review snapshot.'
         : `Read the report, then close execution when no more work is planned. The recorded ${run.metrics.outcome ?? 'unknown'} result and any gaps remain unchanged.`}
     </p>
     <p>Report snapshot ${decision.payload.manifestDigest}</p>

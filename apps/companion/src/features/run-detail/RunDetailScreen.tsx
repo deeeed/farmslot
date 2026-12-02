@@ -253,6 +253,7 @@ export default function RunDetailScreen() {
   );
 
   const evidencePending = run ? runEvidencePending(run) : false;
+  const hasExplicitPin = Boolean(requestedDecisionId || requestedBundleDigest);
   const pinnedActive = evidencePin.status === 'decision' || evidencePin.status === 'run-output';
   const pinnedBundleDigest = pinnedActive ? evidencePin.bundleDigest : undefined;
   const loadedReportBundleDigest = normalizeEvidenceBundleDigest(
@@ -842,7 +843,7 @@ export default function RunDetailScreen() {
               });
             }}
             onOpenDiff={() =>
-              !pinnedActive && activeDiffValue === '-' && run.slotId
+              !hasExplicitPin && activeDiffValue === '-' && run.slotId
                 ? router.push({
                     pathname: '/workspace/slot/[slotId]/diff',
                     params: {
@@ -981,7 +982,7 @@ export default function RunDetailScreen() {
               });
             }}
             onOpenDiff={() =>
-              !pinnedActive && activeDiffValue === '-' && run.slotId
+              !hasExplicitPin && activeDiffValue === '-' && run.slotId
                 ? router.push({
                     pathname: '/workspace/slot/[slotId]/diff',
                     params: { slotId: run.slotId, ...diffRouteContext },

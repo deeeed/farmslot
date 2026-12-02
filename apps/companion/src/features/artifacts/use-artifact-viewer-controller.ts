@@ -145,9 +145,9 @@ export function useArtifactViewerController() {
     () =>
       evidencePin.status === 'decision'
         ? evidencePin.decision
-        : evidencePin.status === 'unavailable'
-          ? undefined
-          : selectArtifactWorkspaceDecision(run, routeParamString(recipeRun), explicitDecisionId),
+        : evidencePin.status === 'default'
+          ? selectArtifactWorkspaceDecision(run, routeParamString(recipeRun), explicitDecisionId)
+          : undefined,
     [evidencePin, explicitDecisionId, recipeRun, run],
   );
   const frozenHash =
@@ -158,6 +158,11 @@ export function useArtifactViewerController() {
         : frozenDecision?.payload?.kind === 'output-review'
           ? frozenDecision.payload.manifestDigest
           : undefined;
+  const pinnedBundleDigest =
+    evidencePin.status === 'decision' || evidencePin.status === 'run-output'
+      ? evidencePin.bundleDigest
+      : undefined;
+  const pinnedActive = evidencePin.status === 'decision' || evidencePin.status === 'run-output';
   const acceptanceViewer = useAcceptanceEvidenceViewer({
     client,
     run,
@@ -167,6 +172,8 @@ export function useArtifactViewerController() {
     ),
     criterionId: routeParamString(ac).trim(),
     decisionId: frozenDecision?.id,
+    bundleDigest: pinnedBundleDigest,
+    disabled: evidencePin.status === 'unavailable',
     evidencePath: routeParamString(evidence).trim(),
     gatewayUrl,
     authHeaders: artifactAuthHeaders,
@@ -179,11 +186,6 @@ export function useArtifactViewerController() {
     ? requestedFilterParam
     : null;
   const frozenDecisionId = frozenDecision?.id;
-  const pinnedBundleDigest =
-    evidencePin.status === 'decision' || evidencePin.status === 'run-output'
-      ? evidencePin.bundleDigest
-      : undefined;
-  const pinnedActive = evidencePin.status === 'decision' || evidencePin.status === 'run-output';
   const recipeQuery = useMemo(
     () =>
       runId && evidencePin.status !== 'unavailable'

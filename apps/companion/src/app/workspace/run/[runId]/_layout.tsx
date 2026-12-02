@@ -1,9 +1,10 @@
 import { useLocalSearchParams } from 'expo-router';
 
+import { resolveRunEvidencePin } from '../../../../features/run-detail/run-evidence';
+import { useRunDetailRun } from '../../../../features/run-detail/use-run-detail-run';
 import { routeParamString } from '../../../../features/workspace-shared/route-params';
 import { WorkspaceTabsLayout } from '../../../../features/workspace-shared/WorkspaceTabsLayout';
 import { selectReviewWorkspaceDecision } from '../../../../lib/workspace-decisions';
-import { useRunStore } from '../../../../store/runs';
 
 export default function RunWorkspaceTabsLayout() {
   const {
@@ -26,19 +27,25 @@ export default function RunWorkspaceTabsLayout() {
     bundleDigest?: string | string[];
   }>();
   const resolvedRunId = routeParamString(runId);
-  const run = useRunStore((state) =>
-    state.runs.find((candidate) => candidate.id === resolvedRunId),
-  );
+  const { run, row } = useRunDetailRun(resolvedRunId);
   // Keep explicit snapshot pins (`evidenceDecision` / `bundleDigest`) strictly separate from the
   // Gate tab's `decisionId` so switching tabs from a normal Gate (such as a No-change gate) never
   // promotes it into an evidence pin, and bundle-only pins never mount an unrelated Gate tab.
   const explicitEvidenceDecision = routeParamString(evidenceDecision).trim();
   const explicitGateDecision = routeParamString(decisionId).trim();
   const explicitBundleDigest = routeParamString(bundleDigest).trim();
-  const gateDecisionId =
-    explicitEvidenceDecision ||
-    explicitGateDecision ||
-    (!explicitBundleDigest ? selectReviewWorkspaceDecision(run)?.id || '' : '');
+  const hasExplicitPin = Boolean(explicitEvidenceDecision || explicitBundleDigest);
+  const resolvedPin =
+    hasExplicitPin && run
+      ? resolveRunEvidencePin(run, explicitEvidenceDecision || null, explicitBundleDigest || null)
+      : undefined;
+  // Validate explicit snapshot pins against the loaded full run before promoting them to the Gate tab:
+  // an unavailable/mismatched, still-loading, or bundle-only pin must never mount an actionable or unrelated gate.
+  const gateDecisionId = hasExplicitPin
+    ? resolvedPin?.status === 'decision'
+      ? resolvedPin.decision.id
+      : ''
+    : explicitGateDecision || selectReviewWorkspaceDecision(run ?? row)?.id || '';
   const sharedParams = {
     runId: resolvedRunId,
     ...(routeParamString(recipeRun) ? { recipeRun: routeParamString(recipeRun) } : {}),

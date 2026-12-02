@@ -18,7 +18,7 @@ import {
   verifyResourceContent,
 } from '@farmslot/protocol/client-cache';
 
-import { artifactUrl, CURRENT_ARTIFACTS_RECIPE_RUN_PARAM } from './artifact-url';
+import { artifactUrl } from './artifact-url';
 import { gatewayFetch, type GatewayHttpAuthHeaders } from './gateway-http-auth';
 
 export interface GateDiffSource extends ContentPrefetchArtifact {
@@ -53,7 +53,7 @@ export async function fetchArtifactBytes(
   return new Uint8Array(await response.arrayBuffer());
 }
 
-/** `/api/run-artifact` with the retained bundle digest and explicit task-relative selector. */
+/** `/api/run-artifact` with the retained bundle digest. */
 export function fetchRunArtifactBytes(
   gatewayUrl: string,
   headers: GatewayHttpAuthHeaders,
@@ -61,14 +61,7 @@ export function fetchRunArtifactBytes(
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   return fetchArtifactBytes(
-    artifactUrl(
-      gatewayUrl,
-      runId,
-      path,
-      bundleDigest ? CURRENT_ARTIFACTS_RECIPE_RUN_PARAM : undefined,
-      undefined,
-      bundleDigest,
-    ),
+    artifactUrl(gatewayUrl, runId, path, undefined, undefined, bundleDigest),
     headers,
     signal,
   );

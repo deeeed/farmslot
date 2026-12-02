@@ -85,7 +85,12 @@ const NO_PROGRESS_SURFACE = 'the run has no slot or review workspace to read the
 export function useRunAcceptance(
   client: GatewayClient | null,
   run: RunAcceptanceSource | null,
-  options: { recipeRunId?: string; reportSnapshot?: OutputReviewPayload; decisionId?: string } = {},
+  options: {
+    recipeRunId?: string;
+    reportSnapshot?: OutputReviewPayload;
+    decisionId?: string;
+    bundleDigest?: string;
+  } = {},
 ): RunAcceptance {
   const runId = run?.id;
   const fullRunQuery = useMemo(
@@ -104,6 +109,10 @@ export function useRunAcceptance(
       : gate?.payload?.kind === 'output-review'
         ? gate.payload.manifestDigest
         : undefined;
+  const normalizedBundleDigest = options.bundleDigest
+    ?.trim()
+    .toLowerCase()
+    .replace(/^sha256:/, '');
   const evidenceQuery = useMemo(
     () =>
       runId
@@ -111,9 +120,10 @@ export function useRunAcceptance(
             runId,
             options.decisionId ? { id: options.decisionId, evidenceSnapshotHash } : undefined,
             options.recipeRunId,
+            normalizedBundleDigest,
           )
         : undefined,
-    [runId, options.decisionId, options.recipeRunId, evidenceSnapshotHash],
+    [runId, options.decisionId, options.recipeRunId, evidenceSnapshotHash, normalizedBundleDigest],
   );
   const evidenceObservation = useResourceQuery(evidenceQuery);
   const evidence = evidenceObservation.data ?? null;
@@ -143,43 +153,59 @@ export function useRunAcceptance(
     const acceptanceStatus = data?.acceptanceStatus ?? null;
     const acceptanceCriteria = data?.acceptanceCriteria ?? null;
     const acceptanceEvidenceLinks = data?.acceptanceEvidenceLinks ?? null;
+    const loadedReportBundleDigest =
+      evidence?.recordedEvidence?.report?.artifactBundle?.bundleDigest
+        ?.trim()
+        .toLowerCase()
+        .replace(/^sha256:/, '');
+    const bundleMismatchError =
+      normalizedBundleDigest &&
+      loadedReportBundleDigest &&
+      loadedReportBundleDigest !== normalizedBundleDigest
+        ? 'The loaded evidence snapshot does not match the pinned bundle.'
+        : null;
+    const pinnedSnapshot = Boolean(options.decisionId || normalizedBundleDigest);
     const error =
+      bundleMismatchError ??
       (noSurface ? NO_PROGRESS_SURFACE : null) ??
       requestError ??
       data?.acceptanceStatusError ??
       (!acceptanceStatus ? (data?.acceptanceEvidenceLinksError ?? null) : null);
     const ledger = acceptanceStatus ?? { schemaVersion: 1 as const, criteria: [] };
-    const evidenceModel = data
-      ? createEvidenceReviewModel({
-          context: 'gate',
-          gateDecision: gate,
-          artifacts:
-            gate?.payload?.kind === 'ready'
-              ? gate.payload.artifactManifest
-              : run?.output?.artifactManifest,
-          comparisonSnapshot:
-            gate?.payload?.kind === 'ready'
-              ? gate.payload.prPackage?.reviewSnapshot
-              : evidence?.recordedEvidence?.comparisonSnapshot,
-          criterionSourceUrl: run?.links?.find((link) => link.label === 'Jira')?.url,
-          ledger: acceptanceStatus,
-          criteria: acceptanceCriteria ?? undefined,
-          evidenceLinks: acceptanceEvidenceLinks ?? undefined,
-          package: evidence?.recordedEvidence?.input,
-          contractVersion: evidence?.recordedEvidence?.contractVersion,
-          claimOverrideAuthority: evidence?.recordedEvidence?.claimOverrideAuthority,
-          visualReviewAuthority: evidence?.recordedEvidence?.visualReviewAuthority,
-          visualReviewContext: evidence?.recordedEvidence?.visualReviewContext,
-          readErrors:
-            evidence?.recordedEvidence?.errors ??
-            (evidenceRequestError ? [evidenceRequestError] : undefined),
-          evidencePending,
-          artifactPrefix: evidence?.recordedEvidence?.artifactPrefix,
-          packagePath: evidence?.recordedEvidence?.packagePath,
-          report: evidence?.recordedEvidence?.report,
-          reportSnapshot: options.reportSnapshot,
-        })
-      : null;
+    const evidenceModel =
+      data && !bundleMismatchError
+        ? createEvidenceReviewModel({
+            context: 'gate',
+            gateDecision: gate,
+            artifacts:
+              gate?.payload?.kind === 'ready'
+                ? (gate.payload.prPackage?.evidenceManifest ?? gate.payload.artifactManifest)
+                : pinnedSnapshot
+                  ? (evidence?.recordedEvidence?.report?.artifactManifest ?? [])
+                  : run?.output?.artifactManifest,
+            comparisonSnapshot:
+              gate?.payload?.kind === 'ready'
+                ? gate.payload.prPackage?.reviewSnapshot
+                : evidence?.recordedEvidence?.comparisonSnapshot,
+            criterionSourceUrl: run?.links?.find((link) => link.label === 'Jira')?.url,
+            ledger: acceptanceStatus,
+            criteria: acceptanceCriteria ?? undefined,
+            evidenceLinks: acceptanceEvidenceLinks ?? undefined,
+            package: evidence?.recordedEvidence?.input,
+            contractVersion: evidence?.recordedEvidence?.contractVersion,
+            claimOverrideAuthority: evidence?.recordedEvidence?.claimOverrideAuthority,
+            visualReviewAuthority: evidence?.recordedEvidence?.visualReviewAuthority,
+            visualReviewContext: evidence?.recordedEvidence?.visualReviewContext,
+            readErrors:
+              evidence?.recordedEvidence?.errors ??
+              (evidenceRequestError ? [evidenceRequestError] : undefined),
+            evidencePending,
+            artifactPrefix: evidence?.recordedEvidence?.artifactPrefix,
+            packagePath: evidence?.recordedEvidence?.packagePath,
+            report: evidence?.recordedEvidence?.report,
+            reportSnapshot: options.reportSnapshot,
+          })
+        : null;
     return {
       commandsReady:
         client?.connectionState === 'connected' &&
@@ -245,6 +271,8 @@ export function useRunAcceptance(
     run?.links,
     evidencePending,
     gate,
+    options.decisionId,
     options.reportSnapshot,
+    normalizedBundleDigest,
   ]);
 }

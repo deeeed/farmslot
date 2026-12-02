@@ -314,7 +314,13 @@ export class RunDetail extends RunDetailState {
         'acceptanceEvidenceLinks',
       ].some((key) => changed.has(key))
     ) {
-      const output = pendingOutputReview(this.run);
+      const pin = this.run ? linkedRunEvidencePin(this.run) : undefined;
+      const output =
+        pin?.status === 'output-review'
+          ? pin.decision
+          : pin
+            ? undefined
+            : pendingOutputReview(this.run);
       const scope = JSON.stringify([
         this.run?.id,
         this._recordedEvidence?.input?.claims?.recipeRunId,
@@ -439,16 +445,18 @@ export class RunDetail extends RunDetailState {
     this.requestUpdate();
   }
 
-  /** Sync the open explorer's mirror while the run works; never while it is collapsed. */
+  /** Sync the open explorer's mirror while the run works; never while it is collapsed or snapshot-pinned. */
   private _syncLiveArtifacts(): void {
     const run = this.run?.id === this.runId ? this.run : null;
+    const pinnedSnapshot = Boolean(run && linkedRunEvidencePin(run));
     this._liveArtifacts.update({
       runId: this.runId,
-      active: liveArtifactRefreshActive(run),
+      active: !pinnedSnapshot && liveArtifactRefreshActive(run),
       open: this._artifactPanelOpen(),
       unavailable:
         this.mockData ||
         !run ||
+        pinnedSnapshot ||
         !runHasTaskSource(run) ||
         Boolean(runMirrorRefreshUnavailableReason(run, this._fleetSlots)),
     });
@@ -1073,7 +1081,6 @@ export class RunDetail extends RunDetailState {
           ? undefined
           : pendingOutputReview(run);
     const readyDecision = pin?.status === 'ready' ? pin.decision : undefined;
-    const reviewDecision = pin?.status === 'review' ? pin.decision : undefined;
     const recipeRunId = this._recipeRequestedId;
     const recordedRecipeRunId = this._recipeRuns.find(
       (group) => group.id === recipeRunId,
@@ -1083,6 +1090,8 @@ export class RunDetail extends RunDetailState {
       includeRecordedEvidence: true,
       ...(recipeRunId ? { recipeRunId } : {}),
       ...(pin?.bundleDigest ? { bundleDigest: pin.bundleDigest } : {}),
+      // Only `output-review` and `ready` decisions carry frozen recorded-evidence packages;
+      // retained `review` decisions read their recorded recipes via `bundleDigest` above.
       ...(outputDecision
         ? {
             decisionId: outputDecision.id,
@@ -1098,12 +1107,7 @@ export class RunDetail extends RunDetailState {
                   ? readyDecision.payload.prPackage?.packageHash
                   : undefined,
             }
-          : reviewDecision
-            ? {
-                decisionId: reviewDecision.id,
-                ...(recordedRecipeRunId ? { recordedRecipeRunId } : {}),
-              }
-            : {}),
+          : {}),
     };
     this.recipeQuery.setQuery(resourceQuery(Methods.RUN_RECIPE_RUNS_FOR_RUN, params));
   }
