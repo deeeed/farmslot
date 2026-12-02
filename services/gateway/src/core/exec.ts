@@ -15,6 +15,7 @@ import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { nodeExec, nodeExecArgv } from '../fleet/node-rpc.js';
 import { executionKind, measureManagedOperation } from '../observability/performance.js';
 
+import { androidPlatformToolsDirs, resolveAdbBinary } from './adb-path.js';
 import { assertCleanupCurrent, cleanupSignal, trackCleanupCommand } from './cleanup-scope.js';
 import type { SlotVars } from './config.js';
 import { currentSlotCommandExecutor } from './exec-scope.js';
@@ -29,7 +30,6 @@ const loadRemoteCommand = lazyImport(() => import('../node-support/remote-comman
 const loadNodeLinkProcess = lazyImport(() => import('../fleet/node-link-process.js'));
 
 // Put asdf shims first in PATH so .tool-versions in cwd is respected.
-const SHIMS_DIR = path.join(os.homedir(), '.asdf', 'shims');
 // Strip FORCE_COLOR (inherited from concurrently/yarn dev wrapping the gateway).
 // node `--print` honours FORCE_COLOR even when stdout is a pipe, wrapping output
 // in ANSI escapes. That breaks shell scripts that match command output verbatim —
@@ -41,13 +41,48 @@ const SHIMS_DIR = path.join(os.homedir(), '.asdf', 'shims');
 // needs colour they can set it back per-call (no current caller does).
 const { FORCE_COLOR: _droppedForceColor, ...PROCESS_ENV_NO_FORCE_COLOR } = process.env;
 void _droppedForceColor;
-const LOCAL_ENV = { ...PROCESS_ENV_NO_FORCE_COLOR, PATH: `${SHIMS_DIR}:${process.env.PATH}` };
+
+export { androidPlatformToolsDirs, resolveAdbBinary };
+
+export function buildLocalCommandPath(
+  basePath: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+  homeDir: string = os.homedir(),
+): string {
+  const entries: string[] = [];
+  const seen = new Set<string>();
+  const add = (dir: string | undefined) => {
+    if (!dir || seen.has(dir)) return;
+    seen.add(dir);
+    entries.push(dir);
+  };
+
+  add(path.join(homeDir, '.asdf', 'shims'));
+  for (const dir of (basePath ?? '').split(path.delimiter)) {
+    add(dir);
+  }
+  for (const dir of androidPlatformToolsDirs(env, homeDir)) {
+    add(dir);
+  }
+  return entries.join(path.delimiter);
+}
+
+const LOCAL_ENV = {
+  ...PROCESS_ENV_NO_FORCE_COLOR,
+  PATH: buildLocalCommandPath(PROCESS_ENV_NO_FORCE_COLOR.PATH, PROCESS_ENV_NO_FORCE_COLOR),
+};
 
 /** In-process task libraries inherit the same boot-time environment as local commands. */
 export function localCommandEnvironment(): NodeJS.ProcessEnv {
   const paths = currentFarmPaths('gateway');
+  const sdkLookupEnv: NodeJS.ProcessEnv = {
+    ...LOCAL_ENV,
+    ...(process.env.ANDROID_HOME ? { ANDROID_HOME: process.env.ANDROID_HOME } : {}),
+    ...(process.env.ANDROID_SDK_ROOT ? { ANDROID_SDK_ROOT: process.env.ANDROID_SDK_ROOT } : {}),
+  };
   return {
     ...LOCAL_ENV,
+    PATH: buildLocalCommandPath(LOCAL_ENV.PATH, sdkLookupEnv),
     FARMSLOT_HOME: paths.home,
     FARMSLOT_POOL_DIR: paths.pool,
     FARMSLOT_PROJECTS_DIR: paths.projects,

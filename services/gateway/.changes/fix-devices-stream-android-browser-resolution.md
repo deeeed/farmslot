@@ -1,0 +1,1 @@
+- Fix Devices-wall streaming resolution for physical Android (`android-device`) slots, multi-resource `:browser` panes (deriving `web`/`chrome-extension` capture platform without sending Simulator window targets), direct Android `adb` binary lookup + spawn error handling, and local resource health hook `PATH` augmentation for Android SDK `platform-tools` under launchd.

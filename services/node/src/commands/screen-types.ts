@@ -1,4 +1,4 @@
-import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import type { SpawnOptions } from 'node:child_process';
 import type { WriteStream } from 'node:fs';
 import type { Readable, Writable } from 'node:stream';
 
@@ -36,7 +36,7 @@ export interface ScreenCaptureConfig extends BrowserContextParams {
 }
 
 export interface AndroidCapture {
-  proc: ChildProcess;
+  proc: CaptureChildProcess;
   slotId: string;
   width: number;
   height: number;

@@ -5,6 +5,8 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
+import { resolveAdbBinary } from './adb-path.js';
+
 /**
  * Run a capture tool without blocking the node's event loop. These calls used
  * `execSync`: an iOS screenshot of a simulator that is not booted hangs until
@@ -67,7 +69,9 @@ export async function screenshotForSlot(params: Record<string, unknown>): Promis
   if (platform === 'android') {
     const serial = params.androidSerial as string;
     if (!serial) throw new Error('No androidSerial for thumbnail');
-    pngBuf = await run('adb', ['-s', serial, 'exec-out', 'screencap', '-p'], { timeout: 10_000 });
+    pngBuf = await run(resolveAdbBinary(), ['-s', serial, 'exec-out', 'screencap', '-p'], {
+      timeout: 10_000,
+    });
   } else if (platform === 'chrome-extension' || platform === 'web') {
     let pid = params.browserPid as number | undefined;
     // Resolve PID locally if not provided by gateway (remote slots)

@@ -6,12 +6,13 @@
 // Windows are added/removed dynamically via stdin commands — zero disruption to existing streams.
 // Android: per-slot adb screenrecord (unchanged).
 
-import { type ChildProcess, spawn, type SpawnOptions } from 'node:child_process';
+import { spawn, type SpawnOptions } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 
 import { encodeNodeFrame } from '@farmslot/capabilities/screen-frame';
 import { createH264FrameSplitter } from '@farmslot/capabilities/screen-h264';
 
+import { resolveAdbBinary } from './adb-path.js';
 import { captureHelperPath } from './capture-helper-path.js';
 import { ensureLiveBrowserPid } from './screen-browser-pid.js';
 import {
@@ -38,6 +39,7 @@ import type {
   StartRecordingParams,
   TargetSelector,
 } from './screen-types.js';
+export { resolveAdbBinary } from './adb-path.js';
 export { screenshotForSlot } from './screen-screenshot.js';
 export type { ScreenCaptureConfig, StartProbeParams, StartRecordingParams };
 
@@ -60,6 +62,7 @@ interface ScreenCaptureTestHooks {
   spawn?: CaptureProcessSpawner;
   ensureLiveBrowserPid?: typeof ensureLiveBrowserPid;
   captureHelperPath?: () => string;
+  resolveAdbBinary?: () => string;
   killGraceMs?: number;
   postKillGraceMs?: number;
   waitTimeoutMs?: number;
@@ -235,7 +238,7 @@ function wireMacOsStderr(proc: CaptureChildProcess, mc: MachineCapture): void {
   });
 }
 
-function wireAndroidStderr(proc: ChildProcess, cap: AndroidCapture): void {
+function wireAndroidStderr(proc: CaptureChildProcess, cap: AndroidCapture): void {
   let stderrBuf = '';
   proc.stderr!.on('data', (chunk: Buffer) => {
     stderrBuf += chunk.toString();
@@ -979,10 +982,15 @@ function spawnAndroid(
   if (!androidSerial) throw new Error(`No Android serial for slot ${slotId}`);
 
   const sizeArg = `${maxSize}x${maxSize}`;
-  log('spawn-android', slotId, `serial=${androidSerial} size=${maxSize} restart=${restartCount}`);
+  const adbBin = testHooks.resolveAdbBinary ? testHooks.resolveAdbBinary() : resolveAdbBinary();
+  log(
+    'spawn-android',
+    slotId,
+    `adb=${adbBin} serial=${androidSerial} size=${maxSize} restart=${restartCount}`,
+  );
 
-  const proc = spawn(
-    'adb',
+  const proc = spawnProcess(
+    adbBin,
     [
       '-s',
       androidSerial,
@@ -1016,6 +1024,14 @@ function spawnAndroid(
   proc.stdout!.on('data', (chunk: Buffer) => cap.h264.push(chunk));
 
   wireAndroidStderr(proc, cap);
+
+  proc.on('error', (err) => {
+    log('error', slotId, `adb spawn error: ${err.message}`);
+    const key = captureKey(config);
+    if (androidCaptures.get(key) === cap) {
+      androidCaptures.delete(key);
+    }
+  });
 
   proc.on('exit', (code) => {
     const current = androidCaptures.get(captureKey(config));

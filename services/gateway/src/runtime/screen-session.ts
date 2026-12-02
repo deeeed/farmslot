@@ -11,6 +11,7 @@ import {
 } from '@farmslot/capabilities/screen-h264';
 import type { BrowserContextParams, ResourceRelaunchedPayload } from '@farmslot/protocol';
 
+import { resolveAdbBinary } from '../core/adb-path.js';
 import { loadProjectVars, loadSlotVars } from '../core/config.js';
 import { SSH_CONNECT_OPTIONS } from '../core/ssh-options.js';
 import { type ConnectedNode, getNode } from '../fleet/machine-registry.js';
@@ -77,6 +78,20 @@ function log(action: string, sessionKey: string, detail?: string) {
   console.log(parts.join(' '));
 }
 
+export function resolveCapturePlatform(
+  slotPlatform: string,
+  platformOverride?: string,
+  resourceId?: string,
+): string {
+  if (platformOverride) return platformOverride;
+  if (resourceId === 'browser' || resourceId === 'browser-cdp') {
+    return slotPlatform === 'chrome-extension' ? 'chrome-extension' : 'web';
+  }
+  if (resourceId === 'ios-sim') return 'ios';
+  if (resourceId === 'android-device' || resourceId === 'android-emu') return 'android';
+  return slotPlatform;
+}
+
 function resolveSlotInfo(slotId: string): { platform: string; ssh?: string } {
   const fleet = getCachedFleet();
   if (fleet) {
@@ -132,7 +147,7 @@ function spawnAndroid(
     );
   } else {
     // Local: run adb directly
-    proc = spawn('adb', adbArgs, {
+    proc = spawn(resolveAdbBinary(), adbArgs, {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   }
@@ -156,6 +171,13 @@ function spawnAndroid(
   proc.stdout!.on('data', (chunk: Buffer) => ss.h264!.push(chunk));
 
   wireStderrLogs(proc, ss);
+
+  proc.on('error', (err) => {
+    log('error', sessionKey, `adb spawn error: ${err.message}`);
+    if (sessions.get(sessionKey) === ss) {
+      sessions.delete(sessionKey);
+    }
+  });
 
   // screenrecord has a 180s limit — restart on exit if handlers still active
   proc.on('exit', (code) => {
@@ -315,8 +337,8 @@ export async function subscribeScreen(
   resourceId?: string,
 ): Promise<void> {
   const info = resolveSlotInfo(slotId);
-  const devInfo = await resolveSlotStreamAsync(slotId);
-  const platform = platformOverride ?? info.platform;
+  const platform = resolveCapturePlatform(info.platform, platformOverride, resourceId);
+  const devInfo = await resolveSlotStreamAsync(slotId, resourceId);
   const key = `${slotId}:${resourceId ?? platform}`;
 
   let ss = sessions.get(key);
@@ -350,8 +372,8 @@ export async function subscribeScreen(
         maxFps,
         maxSize,
         windowAppName: platform === 'ios' ? 'Simulator' : undefined,
-        iosWindowName: devInfo.iosWindowName,
-        androidSerial: devInfo.androidSerial,
+        iosWindowName: platform === 'ios' ? devInfo.iosWindowName : undefined,
+        androidSerial: platform === 'android' ? devInfo.androidSerial : undefined,
         browserPid,
         cdpPort: ctx.cdpPort,
         repo: ctx.repo,
@@ -557,7 +579,6 @@ async function rebindBrowserSessions(payload: ResourceRelaunchedPayload): Promis
     if (!node) continue;
 
     try {
-      const devInfo = await resolveSlotStreamAsync(slotId);
       const ctx = await resolveBrowserContext(node, slotId);
       log('node-rebind', key, `oldPid=${payload.oldPid} newPid=${newPid}`);
       await sendNodeRequest(
@@ -569,8 +590,6 @@ async function rebindBrowserSessions(payload: ResourceRelaunchedPayload): Promis
           platform: ss.platform,
           maxFps: 15,
           maxSize: 720,
-          iosWindowName: devInfo.iosWindowName,
-          androidSerial: devInfo.androidSerial,
           browserPid: newPid,
           cdpPort: ctx.cdpPort,
           repo: ctx.repo,
@@ -631,7 +650,7 @@ export async function resubscribeAgentScreenSessions(machine: string): Promise<v
     const resourceId = ss.resourceId;
 
     try {
-      const devInfo = await resolveSlotStreamAsync(slotId);
+      const devInfo = await resolveSlotStreamAsync(slotId, resourceId);
       let browserPid: number | null = null;
       let ctx: BrowserContextParams = { browserPid: null };
       if (platform === 'chrome-extension' || platform === 'web') {
@@ -656,8 +675,8 @@ export async function resubscribeAgentScreenSessions(machine: string): Promise<v
           maxFps: 15,
           maxSize: 720,
           windowAppName: platform === 'ios' ? 'Simulator' : undefined,
-          iosWindowName: devInfo.iosWindowName,
-          androidSerial: devInfo.androidSerial,
+          iosWindowName: platform === 'ios' ? devInfo.iosWindowName : undefined,
+          androidSerial: platform === 'android' ? devInfo.androidSerial : undefined,
           browserPid,
           cdpPort: ctx.cdpPort,
           repo: ctx.repo,

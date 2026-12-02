@@ -15,6 +15,10 @@ export interface SlotStreamInfo {
 
 let poolCache: Awaited<ReturnType<typeof loadPoolConfigs>> | null = null;
 
+export function resetStreamResolveCacheForTests(): void {
+  poolCache = null;
+}
+
 async function getPoolSlot(slotId: string) {
   if (!poolCache) poolCache = await loadPoolConfigs();
   for (const pool of poolCache) {
@@ -24,7 +28,25 @@ async function getPoolSlot(slotId: string) {
   return null;
 }
 
-export async function resolveSlotStreamAsync(slotId: string): Promise<SlotStreamInfo> {
+export function resolveAndroidSerialFromResources(
+  resources: Record<string, Record<string, unknown>> | undefined,
+  resourceId?: string,
+): string {
+  const emuSerial = (resources?.['android-emu']?.adb_serial as string) || '';
+  const deviceSerial = (resources?.['android-device']?.adb_serial as string) || '';
+  if (resourceId === 'android-device') {
+    return deviceSerial || emuSerial;
+  }
+  if (resourceId === 'android-emu') {
+    return emuSerial || deviceSerial;
+  }
+  return emuSerial || deviceSerial;
+}
+
+export async function resolveSlotStreamAsync(
+  slotId: string,
+  resourceId?: string,
+): Promise<SlotStreamInfo> {
   const fleet = getCachedFleet();
   const slot = fleet?.slots.find((s) => s.slot === slotId);
   const poolResult = await getPoolSlot(slotId);
@@ -54,7 +76,7 @@ export async function resolveSlotStreamAsync(slotId: string): Promise<SlotStream
     const iosSim = (resources['ios-sim']?.simulator as string) || '';
     if (iosSim) iosWindowName = iosSim;
 
-    const adbSerial = (resources['android-emu']?.adb_serial as string) || '';
+    const adbSerial = resolveAndroidSerialFromResources(resources, resourceId);
     if (adbSerial) androidSerial = adbSerial;
   }
 

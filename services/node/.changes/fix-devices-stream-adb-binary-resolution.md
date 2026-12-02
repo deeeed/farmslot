@@ -1,0 +1,1 @@
+- Resolve the `adb` binary across `PATH`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, standard macOS/Linux Android SDK directories, and Homebrew paths in `screen` and `screen-screenshot`, and handle `spawnAndroid` process errors cleanly so launchd nodes without `platform-tools` on `PATH` do not crash or hang on `ENOENT`.

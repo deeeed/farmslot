@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -9,6 +9,7 @@ import { test } from 'node:test';
 
 import {
   getMacOsCaptureOwnerStatus,
+  resolveAdbBinary,
   setScreenCaptureHooksForTests,
   startCapture,
   startMacOsProbe,
@@ -1048,4 +1049,141 @@ test('real child process that traps SIGTERM is force-killed with SIGKILL on add_
   });
   assert.equal(child.signalCode, 'SIGKILL');
   assert.equal(getMacOsCaptureOwnerStatus().helperPid, null);
+});
+
+test('resolveAdbBinary finds adb across ANDROID_HOME, ANDROID_SDK_ROOT, and standard macOS/Linux SDK paths', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'farmslot-adb-resolve-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const makeExec = (filePath: string) => {
+    mkdirSync(path.dirname(filePath), { recursive: true });
+    writeFileSync(filePath, '#!/bin/sh\nexit 0\n');
+    chmodSync(filePath, 0o755);
+  };
+
+  // Standard macOS ~/Library/Android/sdk/platform-tools/adb when PATH is minimal launchd PATH
+  const macAdb = path.join(root, 'home-mac', 'Library', 'Android', 'sdk', 'platform-tools', 'adb');
+  makeExec(macAdb);
+  assert.equal(
+    resolveAdbBinary({
+      env: { PATH: '/usr/bin:/bin' },
+      homeDir: path.join(root, 'home-mac'),
+    }),
+    macAdb,
+  );
+
+  // ANDROID_HOME takes precedence over ~/Library/Android/sdk
+  const envHomeAdb = path.join(root, 'sdk-home', 'platform-tools', 'adb');
+  makeExec(envHomeAdb);
+  assert.equal(
+    resolveAdbBinary({
+      env: { PATH: '/usr/bin:/bin', ANDROID_HOME: path.join(root, 'sdk-home') },
+      homeDir: path.join(root, 'home-mac'),
+    }),
+    envHomeAdb,
+  );
+
+  // ANDROID_SDK_ROOT works when ANDROID_HOME is unset
+  const sdkRootAdb = path.join(root, 'sdk-root', 'platform-tools', 'adb');
+  makeExec(sdkRootAdb);
+  assert.equal(
+    resolveAdbBinary({
+      env: { PATH: '/usr/bin:/bin', ANDROID_SDK_ROOT: path.join(root, 'sdk-root') },
+      homeDir: path.join(root, 'empty-home'),
+    }),
+    sdkRootAdb,
+  );
+
+  // Standard Linux ~/Android/Sdk/platform-tools/adb
+  const linuxAdb = path.join(root, 'home-linux', 'Android', 'Sdk', 'platform-tools', 'adb');
+  makeExec(linuxAdb);
+  assert.equal(
+    resolveAdbBinary({
+      env: { PATH: '/usr/bin:/bin' },
+      homeDir: path.join(root, 'home-linux'),
+    }),
+    linuxAdb,
+  );
+
+  // Explicit PATH entry wins over SDK directories
+  const pathAdb = path.join(root, 'custom-bin', 'adb');
+  makeExec(pathAdb);
+  assert.equal(
+    resolveAdbBinary({
+      env: {
+        PATH: `${path.join(root, 'custom-bin')}:/usr/bin:/bin`,
+        ANDROID_HOME: path.join(root, 'sdk-home'),
+      },
+      homeDir: path.join(root, 'home-mac'),
+    }),
+    pathAdb,
+  );
+
+  // Non-executable file is skipped
+  const nonExecAdb = path.join(root, 'non-exec', 'platform-tools', 'adb');
+  mkdirSync(path.dirname(nonExecAdb), { recursive: true });
+  writeFileSync(nonExecAdb, '#!/bin/sh\nexit 0\n');
+  chmodSync(nonExecAdb, 0o644);
+  assert.equal(
+    resolveAdbBinary({
+      env: { PATH: '/usr/bin:/bin', ANDROID_HOME: path.join(root, 'non-exec') },
+      homeDir: path.join(root, 'home-mac'),
+    }),
+    macAdb,
+  );
+});
+
+test('spawnAndroid uses resolved adb binary and handles ENOENT spawn errors cleanly without unhandled crash or restart loop', async (t) => {
+  const spawned: Array<{ command: string; args: readonly string[]; proc: FakeCaptureHelper }> = [];
+
+  setScreenCaptureHooksForTests({
+    resolveAdbBinary: () => '/Users/deeeed/Library/Android/sdk/platform-tools/adb',
+    spawn: (command, args) => {
+      const proc = new FakeCaptureHelper(undefined);
+      spawned.push({ command, args, proc });
+      return proc;
+    },
+  });
+
+  t.after(() => {
+    stopAllCaptures();
+    setScreenCaptureHooksForTests();
+  });
+
+  const config = {
+    slotId: 'macpro-mm-pixel6',
+    resourceId: 'android-device',
+    platform: 'android',
+    androidSerial: '49011FDKD0012X',
+    maxSize: 720,
+  };
+
+  await startCapture(config, () => {});
+  assert.equal(spawned.length, 1);
+  assert.equal(spawned[0]!.command, '/Users/deeeed/Library/Android/sdk/platform-tools/adb');
+  assert.deepEqual(spawned[0]!.args, [
+    '-s',
+    '49011FDKD0012X',
+    'exec-out',
+    'screenrecord',
+    '--output-format=h264',
+    '--size',
+    '720x720',
+    '--bit-rate',
+    '500000',
+    '-',
+  ]);
+
+  // Simulate ENOENT from child_process.spawn: must be handled, remove the
+  // capture entry, and never spawn a restart even if exit fires afterward.
+  const enoent = Object.assign(new Error('spawn adb ENOENT'), { code: 'ENOENT' });
+  assert.doesNotThrow(() => {
+    spawned[0]!.proc.emit('error', enoent);
+  });
+  spawned[0]!.proc.finish(1);
+  assert.equal(spawned.length, 1, 'spawn error must not trigger a restart loop');
+
+  // Entry was already cleaned up so stopCapture should not attempt to kill it.
+  stopCapture(config);
+  assert.deepEqual(spawned[0]!.proc.signals, []);
 });
