@@ -2150,13 +2150,14 @@ test('compact tiles omit Implement/Resume to prevent target drift, share Co-Pilo
   await Reflect.get(compactView, 'implement').call(compactView, '1. Fix all review findings');
   assert.equal(createCalls, 0);
 
-  // 2. Compact tile with workspace open renders a Close workspace button so file links are reversible.
+  // 2. Compact tile with workspace open renders a Close workspace button and isolates workspace URL sync.
   Reflect.set(compactView, 'workspace', true);
   const workspaceMarkup = litText(compactView.render());
   assert.match(workspaceMarkup, /data-testid="native-compact-workspace-close"/);
   assert.match(workspaceMarkup, /Close workspace/);
+  assert.match(workspaceMarkup, /<native-workspace[\s\S]*disableUrlSync/);
 
-  // 3. Compact Co-Pilot tile (compact + fixedTarget) shares the exact farmslot-copilot draft and delivery lock keys.
+  // 3. Session-scoped draft & delivery lock keys stay stable across fixedTarget transitions (before & after copilot.status loads).
   const fullCopilot = new NativeSessionView();
   fullCopilot.fixedTarget = true;
   Reflect.set(fullCopilot, 'storageScope', 'ws-shared');
@@ -2165,7 +2166,7 @@ test('compact tiles omit Implement/Resume to prevent target drift, share Co-Pilo
 
   const compactCopilot = new NativeSessionView();
   compactCopilot.compact = true;
-  compactCopilot.fixedTarget = true;
+  compactCopilot.fixedTarget = false;
   Reflect.set(compactCopilot, 'storageScope', 'ws-shared');
   Reflect.set(compactCopilot, 'selectedId', 'copilot-sess-1');
   Reflect.set(compactCopilot, 'selectedNodeId', 'local');
@@ -2174,12 +2175,12 @@ test('compact tiles omit Implement/Resume to prevent target drift, share Co-Pilo
     fullCopilot,
     'draft:copilot-sess-1',
   );
-  const compactDraftKey = Reflect.get(compactCopilot, 'sessionKey').call(
+  const preStatusDraftKey = Reflect.get(compactCopilot, 'sessionKey').call(
     compactCopilot,
     'draft:copilot-sess-1',
   );
-  assert.equal(fullDraftKey, 'farmslot-copilot:ws-shared:draft:copilot-sess-1');
-  assert.equal(compactDraftKey, fullDraftKey);
+  assert.equal(fullDraftKey, 'farmslot-native:ws-shared:draft:copilot-sess-1');
+  assert.equal(preStatusDraftKey, fullDraftKey);
 
   const lockPayload = JSON.stringify({
     sessionId: 'copilot-sess-1',
@@ -2189,8 +2190,18 @@ test('compact tiles omit Implement/Resume to prevent target drift, share Co-Pilo
     text: 'Check status',
   });
   stored.set(fullDraftKey, 'Draft typed in full Co-Pilot');
-  stored.set('farmslot-copilot:ws-shared:command:copilot-sess-1', lockPayload);
+  stored.set('farmslot-native:ws-shared:command:copilot-sess-1', lockPayload);
+  // Load before copilot.status arrives (fixedTarget === false), then transition to fixedTarget === true.
   Reflect.get(compactCopilot, 'loadLocal').call(compactCopilot);
   assert.equal(Reflect.get(compactCopilot, 'draft'), 'Draft typed in full Co-Pilot');
+  assert.equal(Reflect.get(compactCopilot, 'localCommand')?.commandId, 'cmd-shared-1');
+
+  compactCopilot.fixedTarget = true;
+  const postStatusCommandKey = Reflect.get(compactCopilot, 'sessionKey').call(
+    compactCopilot,
+    'command:copilot-sess-1',
+  );
+  assert.equal(postStatusCommandKey, 'farmslot-native:ws-shared:command:copilot-sess-1');
+  Reflect.get(compactCopilot, 'loadLocal').call(compactCopilot);
   assert.equal(Reflect.get(compactCopilot, 'localCommand')?.commandId, 'cmd-shared-1');
 });

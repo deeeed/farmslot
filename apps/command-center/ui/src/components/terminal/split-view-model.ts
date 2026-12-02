@@ -46,6 +46,36 @@ const ACTIVE_RUN_SLOT_LIMIT = 8;
 
 export type LayoutMode = 'auto' | '1x1' | '2x1' | '2x2' | '3x2' | '4x2';
 
+export function layoutCapacity(layout: LayoutMode): number {
+  switch (layout) {
+    case 'auto':
+      return 8;
+    case '1x1':
+      return 1;
+    case '2x1':
+      return 2;
+    case '2x2':
+      return 4;
+    case '3x2':
+      return 6;
+    case '4x2':
+      return 8;
+  }
+}
+
+export function ensureLayoutFitsPanes(layout: LayoutMode, requiredCount: number): LayoutMode {
+  return requiredCount > layoutCapacity(layout) ? 'auto' : layout;
+}
+
+export function isSessionsRoute(route: string): boolean {
+  return (
+    route === 'terminal' ||
+    route === 'sessions' ||
+    route.startsWith('terminal/') ||
+    route.startsWith('sessions/')
+  );
+}
+
 export const STORAGE_KEY = 'farmslot:split-view:slots';
 export const LAYOUT_KEY = 'farmslot:split-view:layout';
 export const WORKER_WATCHLIST_KEY = 'farmslot:terminal-watchlist:v1';

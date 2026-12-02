@@ -51,7 +51,7 @@ import {
   listPinnedSlots,
   listPinnedWorkspaces,
 } from '../../utils/pinned-slots.js';
-import { hashParams } from '../../utils/url-state.js';
+import { hashParams, parseHashRoute } from '../../utils/url-state.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
@@ -59,13 +59,16 @@ import {
   encodeNativePaneKey,
   encodeNativePaneUrlEntry,
   encodeWorkerTerminalRef,
+  ensureLayoutFitsPanes,
   filterSlotsByGlobalFilters,
   isCopilotSessionActive,
   isFarmslotWatchEntry,
   isFarmslotWorker,
+  isSessionsRoute,
   isSessionTransportFilter,
   isWorkerPaneFilter,
   LAYOUT_KEY,
+  layoutCapacity,
   type LayoutMode,
   NATIVE_PANES_FIELD,
   NATIVE_PANES_KEY,
@@ -140,6 +143,12 @@ export class TerminalSplitView extends LitElement {
 
   private _nativePanesRestoredFromUrl = false;
 
+  private _isOnSessionsRoute(): boolean {
+    if (typeof location === 'undefined') return true;
+    const { route, params } = parseHashRoute();
+    return isSessionsRoute(route) && params.get('view') !== 'new';
+  }
+
   private readonly displayChoices = new ViewStateBindings(this, [
     viewBinding(
       SHOW_CLOSED_NATIVE_FIELD,
@@ -152,6 +161,7 @@ export class TerminalSplitView extends LitElement {
       let previous = '';
       return {
         restore: (values) => {
+          if (!this._isOnSessionsRoute()) return false;
           const entries = values.get(NATIVE_PANES_FIELD);
           const next = reconcileNativePanesFromUrl(entries, this._selectedNativeSessions);
           const nextSnapshot = JSON.stringify(next.map(encodeNativePaneUrlEntry));
@@ -159,7 +169,10 @@ export class TerminalSplitView extends LitElement {
             JSON.stringify(this._selectedNativeSessions.map(encodeNativePaneUrlEntry)) !==
             nextSnapshot;
           previous = nextSnapshot;
-          if (entries.length > 0) this._nativePanesRestoredFromUrl = true;
+          if (entries.length > 0) {
+            this._nativePanesRestoredFromUrl = true;
+            this._layout = ensureLayoutFitsPanes(this._layout, next.length);
+          }
           if (changed) {
             this._selectedNativeSessions = next;
             localStorage.setItem(NATIVE_PANES_KEY, JSON.stringify(next));
@@ -168,6 +181,7 @@ export class TerminalSplitView extends LitElement {
           return changed;
         },
         persist: (values) => {
+          if (!this._isOnSessionsRoute()) return;
           const encoded = this._selectedNativeSessions.map(encodeNativePaneUrlEntry);
           const snapshot = JSON.stringify(encoded);
           if (snapshot !== previous) {
@@ -695,12 +709,18 @@ export class TerminalSplitView extends LitElement {
 
   updated(changed: Map<string, unknown>) {
     if (changed.has('initialRun') && this.initialRun) {
+      const preserveNativePanes =
+        this._nativePanesRestoredFromUrl || NATIVE_PANES_FIELD.read(hashParams()).length > 0;
       this._selectedRuns = [this.initialRun];
       this._selectedSlots = [];
       this._selectedWorkers = [];
-      this._selectedNativeSessions = [];
+      if (!preserveNativePanes) {
+        this._selectedNativeSessions = [];
+      }
       this._expandedPane = null;
-      this._layout = '1x1';
+      this._layout = preserveNativePanes
+        ? ensureLayoutFitsPanes(this._layout, 1 + this._selectedNativeSessions.length)
+        : '1x1';
       this._save();
     }
     if (
@@ -738,7 +758,10 @@ export class TerminalSplitView extends LitElement {
       resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, { includeDisconnected: true }),
     );
     this._syncNativeAndCopilotQueries();
-    this._unsubResourceCache = subscribeResourceCache(() => this._syncNativeAndCopilotQueries());
+    this._unsubResourceCache = subscribeResourceCache(() => {
+      this._syncNativeAndCopilotQueries();
+      this.requestUpdate();
+    });
     const initial = getState();
     this._globalFilters = initial.globalFilters;
     this._localGatewayMachine = resolveLocalGatewayMachine(initial.fleet?.slots);
@@ -794,7 +817,7 @@ export class TerminalSplitView extends LitElement {
         this._selectedNativeSessions = parseNativeSessionPanes(
           localStorage.getItem(NATIVE_PANES_KEY),
         );
-        if (this._selectedNativeSessions.length > 0) {
+        if (this._selectedNativeSessions.length > 0 && this._isOnSessionsRoute()) {
           browserViewState.set(
             NATIVE_PANES_FIELD,
             this._selectedNativeSessions.map(encodeNativePaneUrlEntry),
@@ -811,6 +834,9 @@ export class TerminalSplitView extends LitElement {
       const validLayouts: LayoutMode[] = ['auto', '1x1', '2x1', '2x2', '3x2', '4x2'];
       if (validLayouts.includes(layout as LayoutMode)) {
         this._layout = layout as LayoutMode;
+      }
+      if (this._selectedNativeSessions.length > 0) {
+        this._layout = ensureLayoutFitsPanes(this._layout, this._selectedNativeSessions.length);
       }
     } catch (err) {
       // Local terminal layout preferences are recoverable. Clear only the
@@ -833,15 +859,22 @@ export class TerminalSplitView extends LitElement {
   }
 
   private _applyRouteWorker() {
-    const routeWorker = parseWorkerRouteParam(hashParams().get('worker'));
+    const params = hashParams();
+    const routeWorker = parseWorkerRouteParam(params.get('worker'));
     if (!routeWorker) return;
+    const preserveNativePanes =
+      this._nativePanesRestoredFromUrl || NATIVE_PANES_FIELD.read(params).length > 0;
     this._selectedRuns = [];
     this._selectedSlots = [];
     this._selectedWorkers = [routeWorker];
-    this._selectedNativeSessions = [];
+    if (!preserveNativePanes) {
+      this._selectedNativeSessions = [];
+    }
     this._workerPaneFilter = 'all';
     this._transportFilter = 'all';
-    this._layout = '1x1';
+    this._layout = preserveNativePanes
+      ? ensureLayoutFitsPanes(this._layout, 1 + this._selectedNativeSessions.length)
+      : '1x1';
     this._save();
   }
 
@@ -969,20 +1002,7 @@ export class TerminalSplitView extends LitElement {
   }
 
   private _maxSlots(): number {
-    switch (this._layout) {
-      case 'auto':
-        return 8;
-      case '1x1':
-        return 1;
-      case '2x1':
-        return 2;
-      case '2x2':
-        return 4;
-      case '3x2':
-        return 6;
-      case '4x2':
-        return 8;
-    }
+    return layoutCapacity(this._layout);
   }
 
   private async _showActiveRuns() {
@@ -1023,7 +1043,7 @@ export class TerminalSplitView extends LitElement {
       );
       this._selectedSlots = pinned.slice(0, 8 - this._selectedRuns.length);
       this._selectedNativeSessions = selectPinnedNativeSessionPanes(
-        listPinnedNativeSessions(),
+        listPinnedNativeSessions(getResourceWorkspaceKey()),
         this._globalFilters,
         this._copilotSession,
         this._localGatewayMachine,
@@ -1298,6 +1318,7 @@ export class TerminalSplitView extends LitElement {
               <workspace-pin
                 .nativeSessionId=${target.sessionId}
                 .executionNodeId=${target.executionNodeId}
+                .workspaceScope=${getResourceWorkspaceKey() ?? ''}
                 .label=${'Co-Pilot'}
               ></workspace-pin>`
           : nothing}
@@ -1337,6 +1358,7 @@ export class TerminalSplitView extends LitElement {
         <workspace-pin
           .nativeSessionId=${session.id}
           .executionNodeId=${session.executionNodeId}
+          .workspaceScope=${getResourceWorkspaceKey() ?? ''}
           .label=${pinLabel}
         ></workspace-pin>
         <a class="worker-chip-btn" href=${nativeSessionHref(session)}>Open full</a>
@@ -1362,6 +1384,7 @@ export class TerminalSplitView extends LitElement {
           <workspace-pin
             .nativeSessionId=${ref.sessionId}
             .executionNodeId=${ref.executionNodeId}
+            .workspaceScope=${getResourceWorkspaceKey() ?? ''}
             .label=${info.pinLabel}
           ></workspace-pin>
           <button

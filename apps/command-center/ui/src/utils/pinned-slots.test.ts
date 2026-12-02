@@ -160,3 +160,40 @@ test('defaultNativeSessionPinLabel formats Co-Pilot and standalone native sessio
     'claude · abcdef12',
   );
 });
+
+test('native session pins stay isolated per signed-in workspace scope', () => {
+  pinSlot('slot-shared');
+  togglePinnedWorkspace(
+    { nativeSessionId: 'sess-1', executionNodeId: 'local', workspaceScope: 'gw-a|alice' },
+    'Alice session',
+  );
+  togglePinnedWorkspace(
+    { nativeSessionId: 'sess-1', executionNodeId: 'local', workspaceScope: 'gw-a|bob' },
+    'Bob session',
+  );
+
+  assert.deepEqual(
+    listPinnedNativeSessions('gw-a|alice').map((pin) => pin.label),
+    ['Alice session'],
+  );
+  assert.deepEqual(
+    listPinnedNativeSessions('gw-a|bob').map((pin) => pin.label),
+    ['Bob session'],
+  );
+  assert.deepEqual(listPinnedNativeSessions('gw-b|carol'), []);
+  // Scoped workspace listing keeps slot pins alongside the matching operator's native pins only.
+  assert.equal(listPinnedWorkspaces('gw-a|alice').length, 2);
+  assert.equal(listPinnedWorkspaces('gw-b|carol').length, 1);
+
+  // Unpinning Alice's session does not affect Bob's pin for the same session ID.
+  unpinWorkspace({
+    nativeSessionId: 'sess-1',
+    executionNodeId: 'local',
+    workspaceScope: 'gw-a|alice',
+  });
+  assert.deepEqual(listPinnedNativeSessions('gw-a|alice'), []);
+  assert.deepEqual(
+    listPinnedNativeSessions('gw-a|bob').map((pin) => pin.label),
+    ['Bob session'],
+  );
+});

@@ -17,6 +17,7 @@ import {
   encodeNativePaneUrlEntry,
   encodeWorkerRouteParam,
   encodeWorkerTerminalRef,
+  ensureLayoutFitsPanes,
   filterSlotsByGlobalFilters,
   filterStandaloneNativeSessions,
   isActiveRunTerminalSlot,
@@ -25,8 +26,10 @@ import {
   isFarmslotWorker,
   isLiveNativeSession,
   isNativeSessionPaneRef,
+  isSessionsRoute,
   isSessionTransportFilter,
   isWorkerPaneFilter,
+  layoutCapacity,
   meaningfulPaneTitle,
   NATIVE_PANES_FIELD,
   nativeSessionHref,
@@ -870,4 +873,21 @@ test('inline native session grid panes parse, toggle, remove, cap, and resolve l
     reconcileNativePanesFromUrl(['local:sess-a', 'local:sess-a', 'mini:sess-b', 'bad'], [paneA]),
     [paneA, { executionNodeId: 'mini', sessionId: 'sess-b' }],
   );
+
+  // Route guard and layout capacity helpers protect saved tiles on navigation and fit multi-pane URLs.
+  assert.equal(isSessionsRoute('terminal'), true);
+  assert.equal(isSessionsRoute('sessions'), true);
+  assert.equal(isSessionsRoute('terminal/mm-1'), true);
+  assert.equal(isSessionsRoute('sessions/mm-1'), true);
+  assert.equal(isSessionsRoute('native'), false);
+  assert.equal(isSessionsRoute('copilot'), false);
+  assert.equal(isSessionsRoute('fleet'), false);
+
+  assert.equal(layoutCapacity('1x1'), 1);
+  assert.equal(layoutCapacity('2x1'), 2);
+  assert.equal(layoutCapacity('2x2'), 4);
+  assert.equal(ensureLayoutFitsPanes('1x1', 1), '1x1');
+  assert.equal(ensureLayoutFitsPanes('1x1', 2), 'auto');
+  assert.equal(ensureLayoutFitsPanes('2x1', 3), 'auto');
+  assert.equal(ensureLayoutFitsPanes('2x2', 3), '2x2');
 });

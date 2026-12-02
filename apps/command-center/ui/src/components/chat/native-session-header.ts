@@ -48,6 +48,7 @@ interface NativeSessionHeaderContext {
   fixedTarget?: boolean;
   copilotTarget?: NativeSessionCopilotTarget;
   pinAllowed?: boolean;
+  workspaceScope?: string;
   sessions: NativeSessionInfo[];
   selectedId: string;
   selectedNodeId: string;
@@ -199,6 +200,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
             data-testid="native-session-pin"
             .nativeSessionId=${session.id}
             .executionNodeId=${session.executionNodeId}
+            .workspaceScope=${ctx.workspaceScope ?? ''}
             .label=${pinLabel}
           ></workspace-pin>`
         : nothing}

@@ -900,9 +900,6 @@ export class NativeSessionView extends LitElement {
       ) {
         this.syncRunProgressObservation();
         this.syncCopilotObservation();
-        if (changed.has('fixedTarget') && this.compact) {
-          this.loadLocal();
-        }
       }
       if (!changed.has('worker') || !this.isConnected) return;
       const previous = changed.get('worker') as NativeWorkerViewTarget | undefined;
@@ -1115,6 +1112,7 @@ export class NativeSessionView extends LitElement {
     const command = this.localCommand;
     const text = command?.text;
     safeLsRemove(this.sessionKey(`command:${this.selectedId}`));
+    safeLsRemove(this.legacyCopilotSessionKey(`command:${this.selectedId}`));
     this.localCommand = undefined;
     this.reconcileQueuedCardReceipts(receipt ? [receipt] : undefined);
     if (!text || !nativeMessageDropped(receipt) || command?.origin === 'card') return;
@@ -2117,13 +2115,23 @@ ${JSON.stringify(
     return `${this.fixedTarget ? 'farmslot-copilot' : 'farmslot-native'}:${this.storageScope}:${suffix}`;
   }
 
+  /** Session-scoped storage key (drafts, delivery locks, response locks), invariant across Co-Pilot/native view modes. */
   private sessionKey(suffix: string) {
-    if (this.worker) return this.key(`worker:${nativeWorkerViewKey(this.worker)}:${suffix}`);
-    return this.key(
+    if (this.worker)
+      return `farmslot-native:${this.storageScope}:worker:${nativeWorkerViewKey(this.worker)}:${suffix}`;
+    const scopedSuffix =
       this.selectedNodeId === 'local'
         ? suffix
-        : `node:${encodeURIComponent(this.selectedNodeId)}:${suffix}`,
-    );
+        : `node:${encodeURIComponent(this.selectedNodeId)}:${suffix}`;
+    return `farmslot-native:${this.storageScope}:${scopedSuffix}`;
+  }
+
+  private legacyCopilotSessionKey(suffix: string) {
+    const scopedSuffix =
+      this.selectedNodeId === 'local'
+        ? suffix
+        : `node:${encodeURIComponent(this.selectedNodeId)}:${suffix}`;
+    return `farmslot-copilot:${this.storageScope}:${scopedSuffix}`;
   }
 
   private sessionChoice(session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) {
@@ -2206,7 +2214,12 @@ ${JSON.stringify(
   }
 
   private loadLocal() {
-    this.draft = safeLsGet(this.sessionKey(`draft:${this.selectedId}`)) ?? '';
+    this.draft =
+      safeLsGet(this.sessionKey(`draft:${this.selectedId}`)) ??
+      (this.fixedTarget
+        ? safeLsGet(this.legacyCopilotSessionKey(`draft:${this.selectedId}`))
+        : null) ??
+      '';
     if (!this.selectedId) this.prompt = safeLsGet(this.key('new-prompt')) ?? '';
     // Terminal text the reader added to this conversation before it opened: taken only once the
     // view reads the worker's own session (connect() first loads the standalone selection).
@@ -2219,7 +2232,11 @@ ${JSON.stringify(
       this.draft = draftWithContext(this.draft, context);
       safeLsSet(this.sessionKey(`draft:${this.selectedId}`), this.draft);
     }
-    const raw = safeLsGet(this.sessionKey(`command:${this.selectedId}`));
+    const raw =
+      safeLsGet(this.sessionKey(`command:${this.selectedId}`)) ??
+      (this.fixedTarget
+        ? safeLsGet(this.legacyCopilotSessionKey(`command:${this.selectedId}`))
+        : null);
     this.localCommand = undefined;
     this.invalidDelivery = false;
     if (raw) {
@@ -3466,6 +3483,7 @@ ${JSON.stringify(
       fixedTarget: this.fixedTarget,
       copilotTarget: this.resolvedCopilotTarget(),
       pinAllowed: this.hasFarmWorkspaceAccess,
+      workspaceScope: this.storageScope || getResourceWorkspaceKey() || '',
       sessions: this.sessions,
       selectedId: this.selectedId,
       selectedNodeId: this.selectedNodeId,
@@ -4103,6 +4121,7 @@ ${JSON.stringify(
                           </button>
                         </div>
                         <native-workspace
+                          disableUrlSync
                           .sessionId=${session.id}
                           .executionNodeId=${session.executionNodeId}
                           .api=${this.api}

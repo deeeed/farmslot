@@ -16,6 +16,7 @@ export class WorkspacePin extends LitElement {
   @property() runId = '';
   @property() nativeSessionId = '';
   @property() executionNodeId = '';
+  @property() workspaceScope = '';
   @property() label = '';
   private readonly changed = () => this.requestUpdate();
 
@@ -47,12 +48,17 @@ export class WorkspacePin extends LitElement {
     super.disconnectedCallback();
   }
   render() {
+    const workspaceScope = this.workspaceScope.trim() || undefined;
     const target: WorkspacePinTarget | null = this.slotId
       ? { slotId: this.slotId }
       : this.runId
         ? { runId: this.runId }
         : this.nativeSessionId && this.executionNodeId
-          ? { nativeSessionId: this.nativeSessionId, executionNodeId: this.executionNodeId }
+          ? {
+              nativeSessionId: this.nativeSessionId,
+              executionNodeId: this.executionNodeId,
+              ...(workspaceScope ? { workspaceScope } : {}),
+            }
           : null;
     if (!target) return nothing;
     const pinned = isWorkspacePinned(target);

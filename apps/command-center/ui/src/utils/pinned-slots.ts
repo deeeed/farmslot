@@ -21,6 +21,7 @@ export interface PinnedRunPreference {
 export interface PinnedNativeSessionPreference {
   nativeSessionId: string;
   executionNodeId: string;
+  workspaceScope?: string;
   createdAt: string;
   updatedAt: string;
   label?: string;
@@ -33,7 +34,7 @@ export type PinnedWorkspacePreference =
 export type WorkspacePinTarget =
   | { slotId: string }
   | { runId: string }
-  | { nativeSessionId: string; executionNodeId: string };
+  | { nativeSessionId: string; executionNodeId: string; workspaceScope?: string };
 
 export function defaultNativeSessionPinLabel(
   session: { id: string; runner: string; cwd?: string },
@@ -44,13 +45,25 @@ export function defaultNativeSessionPinLabel(
   return `${session.runner} · ${folder}`;
 }
 
+export function matchesPinWorkspaceScope(
+  pin: PinnedWorkspacePreference,
+  workspaceScope?: string | null,
+): boolean {
+  if (!('nativeSessionId' in pin)) return true;
+  if (workspaceScope === undefined) return true;
+  const activeScope = workspaceScope?.trim() ?? '';
+  const pinScope = pin.workspaceScope?.trim() ?? '';
+  return pinScope === activeScope;
+}
+
 function sameTarget(pin: WorkspacePinTarget, target: WorkspacePinTarget): boolean {
   if ('slotId' in target) return 'slotId' in pin && pin.slotId === target.slotId;
   if ('runId' in target) return 'runId' in pin && pin.runId === target.runId;
   return (
     'nativeSessionId' in pin &&
     pin.nativeSessionId === target.nativeSessionId &&
-    pin.executionNodeId === target.executionNodeId
+    pin.executionNodeId === target.executionNodeId &&
+    (pin.workspaceScope?.trim() ?? '') === (target.workspaceScope?.trim() ?? '')
   );
 }
 
@@ -94,6 +107,7 @@ function isPinnedNativeSessionPreference(entry: unknown): entry is PinnedNativeS
     entry.executionNodeId.trim().length > 0 &&
     !('slotId' in entry) &&
     !('runId' in entry) &&
+    (!('workspaceScope' in entry) || typeof entry.workspaceScope === 'string') &&
     (!('label' in entry) || typeof entry.label === 'string')
   );
 }
@@ -126,12 +140,17 @@ export function listPinnedSlots(): PinnedSlotPreference[] {
   return readRaw().filter((pin): pin is PinnedSlotPreference => 'slotId' in pin);
 }
 
-export function listPinnedNativeSessions(): PinnedNativeSessionPreference[] {
-  return readRaw().filter((pin): pin is PinnedNativeSessionPreference => 'nativeSessionId' in pin);
+export function listPinnedNativeSessions(
+  workspaceScope?: string | null,
+): PinnedNativeSessionPreference[] {
+  return readRaw().filter(
+    (pin): pin is PinnedNativeSessionPreference =>
+      'nativeSessionId' in pin && matchesPinWorkspaceScope(pin, workspaceScope),
+  );
 }
 
-export function listPinnedWorkspaces(): PinnedWorkspacePreference[] {
-  return readRaw();
+export function listPinnedWorkspaces(workspaceScope?: string | null): PinnedWorkspacePreference[] {
+  return readRaw().filter((pin) => matchesPinWorkspaceScope(pin, workspaceScope));
 }
 
 export function isWorkspacePinned(target: WorkspacePinTarget): boolean {
@@ -160,6 +179,9 @@ export function togglePinnedWorkspace(target: WorkspacePinTarget, label?: string
           ? {
               nativeSessionId: target.nativeSessionId.trim(),
               executionNodeId: target.executionNodeId.trim(),
+              ...(target.workspaceScope?.trim()
+                ? { workspaceScope: target.workspaceScope.trim() }
+                : {}),
             }
           : null;
   if (!normalizedTarget) return false;

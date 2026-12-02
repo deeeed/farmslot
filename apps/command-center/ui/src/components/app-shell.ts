@@ -421,7 +421,7 @@ export class FarmApp extends LitElement {
     window.addEventListener('copilot-prompt-request', this.onCopilotPromptRequest as EventListener);
     window.addEventListener(PINNED_SLOTS_CHANGED, this.onPinnedSlotsChanged as EventListener);
     window.addEventListener(ALPHA_FEATURES_CHANGED, this.onAlphaFeaturesChanged as EventListener);
-    this.pinnedSlots = listPinnedSlotPreferences();
+    this.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
     this.bindWorkerInventory();
     this.bindPinnedNativeInventory();
     this.updateQuery.setQuery(resourceQuery<GatewayStatusResult>(Methods.GATEWAY_STATUS));
@@ -429,6 +429,8 @@ export class FarmApp extends LitElement {
     this.unsub = subscribe((s) => this.syncState(s));
     this.unsubResourceCache = subscribeResourceCache(() => {
       this.parseHash();
+      this.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
+      this.bindWorkerInventory();
       this.bindPinnedNativeInventory();
       this.requestUpdate();
     });
@@ -463,7 +465,7 @@ export class FarmApp extends LitElement {
   }
 
   private onPinnedSlotsChanged = () => {
-    this.pinnedSlots = listPinnedSlotPreferences();
+    this.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
     this.bindWorkerInventory();
     this.bindPinnedNativeInventory();
   };
