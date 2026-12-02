@@ -110,10 +110,7 @@ import {
   STATUS_PILLS,
 } from './run-list-state.js';
 import { runListStyles } from './run-list-styles.js';
-import {
-  renderRunCleanupPreview,
-  renderRunListAnalyticsStrip,
-} from './run-list-summary-renderers.js';
+import { renderRunCleanupPreview } from './run-list-summary-renderers.js';
 import {
   canCompareRuns,
   dispositionColor,
@@ -254,9 +251,7 @@ export class RunList extends RunListState {
     this.runs = s.runs;
     this.runsObservation = s.runsObservation;
     this.prs = s.prs;
-    this.runSummaryMeta = s.runSummaryMeta;
     this.runFamilySummaries = s.runFamilySummaries;
-    this.runProjectAnalytics = s.runProjectAnalytics;
     this.queueItems = s.queueItems;
     this.globalFilters = s.globalFilters;
     this.fleet = s.fleet;
@@ -271,9 +266,7 @@ export class RunList extends RunListState {
         this.archiveErrors = new Map();
       }
       this.prs = s.prs;
-      this.runSummaryMeta = s.runSummaryMeta;
       this.runFamilySummaries = s.runFamilySummaries;
-      this.runProjectAnalytics = s.runProjectAnalytics;
       this.queueItems = s.queueItems;
       this.globalFilters = s.globalFilters;
       this.fleet = s.fleet;
@@ -782,7 +775,7 @@ export class RunList extends RunListState {
             deleteSelected: () => this.deleteSelected(),
           })
         : nothing}
-      ${this.renderAnalyticsStrip()} ${this.cleanupPreview ? this.renderCleanupPreview() : nothing}
+      ${this.cleanupPreview ? this.renderCleanupPreview() : nothing}
       ${this.archiveErrors.size
         ? html`<div class="rehydrating-banner" role="alert" data-archive-errors>
             ${[...this.archiveErrors].map(
@@ -873,10 +866,6 @@ export class RunList extends RunListState {
               });
             })()}
     `;
-  }
-
-  private renderAnalyticsStrip() {
-    return renderRunListAnalyticsStrip(this.runSummaryMeta, this.runProjectAnalytics);
   }
 
   private readinessForFamily(familyId: string): RunFamilyReadinessSummary | null {

@@ -442,17 +442,56 @@ test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, a
   assert.match(brief, /"localUrl": "ws:\/\/localhost:8844"/);
   assert.doesNotMatch(brief, /other-farm\.example/);
   assert.doesNotMatch(brief, /--url ws:\/\/127\.0\.0\.1/);
-  for (const method of [
+  const expectedMethods = [
+    'operator.snapshot',
+    'run.contextBundle',
+    'run.recoveryProposal',
     'fleet.status',
     'run.list',
     'run.get',
     'decision.list',
     'backlog.list',
+    'dispatch.queue.list',
     'gateway.doctor',
+    'node.health.all',
     'copilot.status',
-  ]) {
-    assert.match(brief, new RegExp(`"${method.replace('.', '\\.')}"`));
+  ];
+  const readOnlySectionMatch = brief.match(/"readOnlyMethods": (\[[\s\S]*?\])/);
+  assert.ok(readOnlySectionMatch, 'expected readOnlyMethods array in bootstrap brief');
+  const readOnlyMethods = JSON.parse(readOnlySectionMatch[1]!) as string[];
+  for (const method of expectedMethods) {
+    assert.ok(
+      readOnlyMethods.includes(method),
+      `expected ${method} in readOnlyMethods, got ${JSON.stringify(readOnlyMethods)}`,
+    );
   }
+  const fleetStatusIdx = readOnlyMethods.indexOf('fleet.status');
+  assert.ok(fleetStatusIdx >= 0, 'expected fleet.status in readOnlyMethods');
+  for (const fastMethod of ['operator.snapshot', 'run.contextBundle', 'run.recoveryProposal']) {
+    const idx = readOnlyMethods.indexOf(fastMethod);
+    assert.ok(idx >= 0, `expected ${fastMethod} in readOnlyMethods`);
+    assert.ok(
+      idx < fleetStatusIdx,
+      `expected ${fastMethod} (index ${idx}) before fleet.status (index ${fleetStatusIdx})`,
+    );
+  }
+  assert.match(brief, /"fastPathRecipes": \{/);
+  assert.match(brief, /"fleetAndActiveRunsOverview": \{/);
+  assert.match(brief, /activeRuns is capped at 50/);
+  assert.match(brief, /fleet\.checkedAt/);
+  assert.match(brief, /"singleRunDeepDive": \{/);
+  assert.match(brief, /gateway-local files under the farm root tasks dirs/);
+  assert.match(brief, /"blockedOrFailedRunRecovery": \{/);
+  assert.match(brief, /Use ONLY when diagnosing a blocked or failed run/);
+  assert.match(brief, /"slotHostAndProviderHealth": \{/);
+  assert.match(brief, /node\.health\.all/);
+  assert.match(brief, /copilot\.status/);
+  assert.match(brief, /\.fleet\.slots\[\]/);
+  assert.match(brief, /"speedGuardrails": \[/);
+  assert.match(brief, /NEVER run `find` across `~\/dev\/\*`/);
+  assert.match(brief, /NEVER dump unfiltered `run\.list` or `fleet\.status` to stdout/);
+  assert.match(brief, /Keep overview turns to 1-2 RPC calls \(<10s\)/);
+  assert.match(brief, /"path": "\/operator\/farmslot\/\.agents\/skills\/fs-copilot\/SKILL\.md"/);
   assert.doesNotMatch(brief, /slot\.check/);
   assert.match(
     brief,
@@ -460,4 +499,45 @@ test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, a
   );
   assert.match(brief, /health\.ssh in fleet\.status is a legacy field name/);
   assert.match(brief, /WebSocket node-link/);
+});
+
+test('bootstrap brief falls back to relative fs-copilot skill path when checkout path is empty', () => {
+  const brief = buildCopilotBootstrapBrief({
+    generatedAt: '2026-12-02T00:00:00.000Z',
+    runtime: {
+      runner: 'pi',
+      model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+      safetyTier: 'sandboxed',
+    },
+    checkout: { ...testCheckout(''), path: '' },
+    operator: {
+      generatedAt: '2026-12-02T00:00:00.000Z',
+      sources: {},
+      counts: {
+        totalSlots: 0,
+        readySlots: 0,
+        busySlots: 0,
+        heldSlots: 0,
+        activeRuns: 0,
+        queuedItems: 0,
+        pendingDecisions: 0,
+        recentEvents: 0,
+      },
+      fleet: {},
+      machines: [],
+      activeRuns: [],
+      queue: [],
+      pendingDecisions: [],
+      recentEvents: [],
+    } as unknown as OperatorSnapshotResult,
+    screenEvidence: null,
+    observerEvidence: [],
+    savedMemory: '',
+    runs: [],
+    workload: testWorkload(true),
+    backlog: { queue: [] },
+    roadmap: '',
+    cadence: { watch: '30s' },
+  });
+  assert.match(brief, /"path": "\.agents\/skills\/fs-copilot\/SKILL\.md"/);
 });

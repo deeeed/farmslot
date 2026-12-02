@@ -145,8 +145,8 @@ test("Pi's native picker offers its provider-qualified default unless an operato
   });
   const pi = getRunnerDefinition('pi').nativeChoices!;
   const picker = nativeModelPreferences('pi', pi.models, pi.defaultModel);
-  assert.equal(picker.defaultModel, `xai/${DEFAULT_PI_MODEL}`);
-  assert.ok(!picker.models.includes(DEFAULT_PI_MODEL), 'no bare terminal default');
+  assert.equal(picker.defaultModel, DEFAULT_PI_MODEL);
+  assert.deepEqual(picker.models, [DEFAULT_PI_MODEL]);
   // An operator's saved default still wins.
   await writeFile(
     path.join(home, 'runner-visible-models.json'),

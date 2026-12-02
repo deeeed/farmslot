@@ -178,7 +178,7 @@ export function nativeNodeModels(
 
 /**
  * A saved visible set replaces the native seed, but a new session's default model stays selectable.
- * The native default wins unless an operator saved one: Pi's terminal default is a bare ID.
+ * The native default wins unless an operator saved one.
  */
 export function nativeModelPreferences(
   runner: string,

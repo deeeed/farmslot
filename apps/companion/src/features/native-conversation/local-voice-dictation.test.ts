@@ -7,6 +7,7 @@ import {
   canStopAndSendDictation,
   DICTATION_TEMP_FILE_PREFIX,
   formatDictationElapsed,
+  formatStartRecordingError,
   isAbandonedDictationAudioFile,
   isMissingFileError,
   isVoiceDictationActive,
@@ -758,4 +759,100 @@ test('mounting a second composer never sweeps a WAV owned by another actively re
   assert.deepEqual(composerB.deletedFiles, ['file:///docs/farmslot-voice-dictation-1000-99.wav']);
 
   await composerA.session.dispose();
+});
+
+test('formatStartRecordingError maps audio-studio v4 StartRecordingErrorCode values to clear user messages', () => {
+  assert.match(formatStartRecordingError('ONGOING_CALL'), /active phone call/i);
+  assert.match(formatStartRecordingError('ALREADY_RECORDING'), /already in progress/i);
+  assert.match(formatStartRecordingError('FILE_CREATION_FAILED'), /temporary dictation audio/i);
+  assert.match(formatStartRecordingError('PERMISSION_DENIED'), /Microphone permission/i);
+  assert.match(formatStartRecordingError('AUDIO_FOCUS_ERROR'), /holding the microphone/i);
+  assert.equal(
+    formatStartRecordingError('START_FAILED', 'hardware busy'),
+    'Could not start dictation: hardware busy',
+  );
+  assert.equal(formatStartRecordingError('START_FAILED', ''), 'Could not start dictation.');
+});
+
+test('dictation configures Android voiceRecognition audioSource, maps v4 start errors, and handles AppState transitions cleanly', async () => {
+  const h = createHarness();
+  await h.session.initialize();
+  await h.session.start();
+  assert.deepEqual(h.startedConfigs[0]!.android, { audioSource: 'voiceRecognition' });
+
+  // AppState 'inactive' while actively recording (e.g. Control Center / lock screen) cancels immediately.
+  h.session.handleAppStateChange('inactive');
+  await Promise.resolve();
+  assert.equal(h.session.getState().phase, 'idle');
+  assert.equal(h.getStopCount(), 1);
+  assert.equal(h.deletedFiles.length, 1);
+
+  // AppState 'background' also cancels active recording and blocks new starts.
+  h.session.handleAppStateChange('active');
+  await h.session.start();
+  assert.equal(h.session.getState().phase, 'recording');
+  h.session.handleAppStateChange('background');
+  await Promise.resolve();
+  assert.equal(h.session.getState().phase, 'idle');
+  assert.equal(h.getStopCount(), 2);
+
+  await h.session.start();
+  assert.equal(h.startedConfigs.length, 2);
+
+  // iOS microphone permission alert sets AppState='inactive' while phase==='preparing':
+  // must NOT cancel so tapping Allow proceeds straight into recording.
+  const permGate = createDeferred<{ granted: boolean }>();
+  const firstUse = createHarness({
+    deps: {
+      ensurePermission: () => permGate.promise,
+    },
+  });
+  await firstUse.session.initialize();
+  const startPromise = firstUse.session.start();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(firstUse.session.getState().phase, 'preparing');
+
+  firstUse.session.handleAppStateChange('inactive');
+  assert.equal(firstUse.session.getState().phase, 'preparing');
+
+  firstUse.session.handleAppStateChange('active');
+  permGate.resolve({ granted: true });
+  await startPromise;
+  assert.equal(firstUse.session.getState().phase, 'recording');
+  assert.equal(firstUse.startedConfigs.length, 1);
+  await firstUse.session.dispose();
+
+  // Typed v4 ONGOING_CALL rejection surfaces clear message without crashing.
+  const callBlocked = createHarness({
+    deps: {
+      classifyStartRecordingError: () => 'ONGOING_CALL',
+      getRecorder: () => ({
+        startRecording: async () => {
+          throw Object.assign(new Error('Phone call active'), { code: 'ONGOING_CALL' });
+        },
+        stopRecording: async () => null,
+      }),
+    },
+  });
+  await callBlocked.session.initialize();
+  await callBlocked.session.start();
+  assert.equal(callBlocked.session.getState().phase, 'error');
+  assert.match(callBlocked.session.getState().statusMessage ?? '', /active phone call/i);
+
+  // Typed v4 PERMISSION_DENIED rejection transitions to permission_denied phase.
+  const permDenied = createHarness({
+    deps: {
+      classifyStartRecordingError: () => 'PERMISSION_DENIED',
+      getRecorder: () => ({
+        startRecording: async () => {
+          throw Object.assign(new Error('Denied'), { code: 'PERMISSION_DENIED' });
+        },
+        stopRecording: async () => null,
+      }),
+    },
+  });
+  await permDenied.session.initialize();
+  await permDenied.session.start();
+  assert.equal(permDenied.session.getState().phase, 'permission_denied');
+  assert.match(permDenied.session.getState().statusMessage ?? '', /Microphone permission/i);
 });

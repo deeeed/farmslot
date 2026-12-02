@@ -1,0 +1,1 @@
+- Change `DEFAULT_PI_MODEL` from `'grok-4.7'` to `'litellm/deepseek-v4p1-flash'` (Consensys LiteLLM DeepSeek V4.1 Flash) while leaving `DEFAULT_GROK_MODEL` unchanged at `'grok-4.7'`.

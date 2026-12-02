@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useAudioRecorder } from '@siteed/audio-studio';
+import { startRecordingErrorCode, useAudioRecorder } from '@siteed/audio-studio';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 
 import { ensureMicrophonePermission } from '../../lib/audio-permissions';
 import {
@@ -28,10 +29,17 @@ import {
 } from './local-voice-dictation';
 import {
   createLocalVoiceDictationSession,
+  type DictationAppState,
   type LocalVoiceDictationContext,
   type LocalVoiceDictationSession,
   type LocalVoiceDictationSessionState,
 } from './local-voice-dictation-session';
+
+function normalizeAppState(state: string | null | undefined): DictationAppState {
+  if (!state || state === 'active') return 'active';
+  if (state === 'inactive') return 'inactive';
+  return 'background';
+}
 
 export interface UseLocalVoiceDictationOptions {
   sessionScope: string;
@@ -101,6 +109,9 @@ export function useLocalVoiceDictation({
 
   const [sessionState, setSessionState] =
     useState<LocalVoiceDictationSessionState>(INITIAL_SESSION_STATE);
+  const [appState, setAppState] = useState<DictationAppState>(() =>
+    normalizeAppState(AppState.currentState),
+  );
 
   const buildContext = useCallback(
     (): LocalVoiceDictationContext => ({
@@ -109,6 +120,7 @@ export function useLocalVoiceDictation({
       editable,
       composerVisible,
       focused,
+      appState,
       canSendInput,
       hasUploadingAttachments,
       attachModalOpen,
@@ -127,6 +139,7 @@ export function useLocalVoiceDictation({
       editable,
       composerVisible,
       focused,
+      appState,
       canSendInput,
       hasUploadingAttachments,
       attachModalOpen,
@@ -138,6 +151,7 @@ export function useLocalVoiceDictation({
     sessionRef.current = createLocalVoiceDictationSession(buildContext(), {
       getRecorder: () => audioRecorderRef.current,
       getCurrentSessionScope: () => sessionScopeRef.current,
+      classifyStartRecordingError: startRecordingErrorCode,
       getRuntimeState: getVoiceCopilotRuntimeState,
       resolveSelectedModelId: async (currentModelId) => {
         const configuredModelId = getConfiguredSherpaAsrModelId();
@@ -179,7 +193,15 @@ export function useLocalVoiceDictation({
   useEffect(() => {
     const session = sessionRef.current!;
     void session.initialize();
+    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      const normalized = normalizeAppState(nextState);
+      setAppState(normalized);
+      // ADR-033 foreground-only audio: release microphone on background/lock, while keeping
+      // an in-progress OS microphone permission alert ('inactive' during 'preparing') alive.
+      session.handleAppStateChange(normalized);
+    });
     return () => {
+      subscription.remove();
       void session.dispose();
     };
   }, []);

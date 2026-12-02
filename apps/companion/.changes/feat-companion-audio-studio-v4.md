@@ -1,0 +1,1 @@
+- Upgrade `@siteed/audio-studio` to `4.0.0-beta.1`, configure Android `voiceRecognition` audio source and typed `startRecordingErrorCode` error messaging for Co-Pilot local voice dictation, cancel active dictation on `AppState` backgrounding, and disable Send/Steer while transcription is in progress.
