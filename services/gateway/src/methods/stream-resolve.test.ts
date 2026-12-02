@@ -24,13 +24,10 @@ mock.module('../fleet/state.js', {
   },
 });
 
-const {
-  resetStreamResolveCacheForTests,
-  resolveAndroidSerialFromResources,
-  resolveSlotStreamAsync,
-} = await import('./stream-resolve.js');
+const { resolveAndroidSerialFromResources, resolveSlotStreamAsync } =
+  await import('./stream-resolve.js');
 
-test('resolveAndroidSerialFromResources resolves physical android-device and android-emu', () => {
+test('resolveAndroidSerialFromResources strictly matches explicit resourceId and falls back only when omitted', () => {
   assert.equal(
     resolveAndroidSerialFromResources({ 'android-device': { adb_serial: 'PIXEL6SERIAL' } }),
     'PIXEL6SERIAL',
@@ -59,6 +56,22 @@ test('resolveAndroidSerialFromResources resolves physical android-device and and
     ),
     'emulator-5554',
   );
+  // Strict explicit resourceId: never silently cross over to the other Android resource.
+  assert.equal(
+    resolveAndroidSerialFromResources(
+      { 'android-emu': { adb_serial: 'emulator-5554' } },
+      'android-device',
+    ),
+    '',
+  );
+  assert.equal(
+    resolveAndroidSerialFromResources(
+      { 'android-device': { adb_serial: 'PIXEL6SERIAL' } },
+      'android-emu',
+    ),
+    '',
+  );
+  // Omitted resourceId falls back android-emu -> android-device.
   assert.equal(
     resolveAndroidSerialFromResources({
       'android-emu': { adb_serial: 'emulator-5554' },
@@ -69,11 +82,10 @@ test('resolveAndroidSerialFromResources resolves physical android-device and and
   assert.equal(resolveAndroidSerialFromResources(undefined), '');
 });
 
-test('resolveSlotStreamAsync resolves physical android-device serial from pool resources', async (t) => {
+test('resolveSlotStreamAsync resolves physical android-device serial and reflects live pool reassignments', async (t) => {
   t.after(() => {
     mockPools = [];
     mockFleet = null;
-    resetStreamResolveCacheForTests();
   });
 
   mockFleet = { slots: [{ slot: 'macpro-mm-pixel6' }] };
@@ -92,23 +104,45 @@ test('resolveSlotStreamAsync resolves physical android-device serial from pool r
       ],
     },
   ];
-  resetStreamResolveCacheForTests();
 
   const resolved = await resolveSlotStreamAsync('macpro-mm-pixel6', 'android-device');
   assert.equal(resolved.androidSerial, '1A051FDF600ABC');
 
   const resolvedWithoutResourceId = await resolveSlotStreamAsync('macpro-mm-pixel6');
   assert.equal(resolvedWithoutResourceId.androidSerial, '1A051FDF600ABC');
+
+  // Reassigning the physical device in pool config takes effect immediately without gateway restart.
+  mockPools = [
+    {
+      machine: 'macpro',
+      project: 'metamask-mobile-farm',
+      slots: [
+        {
+          id: 'macpro-mm-pixel6',
+          repo: '/tmp/pixel6',
+          resources: {
+            'android-device': { adb_serial: '29071JEGR99999' },
+          },
+        },
+      ],
+    },
+  ];
+  const reassigned = await resolveSlotStreamAsync('macpro-mm-pixel6', 'android-device');
+  assert.equal(reassigned.androidSerial, '29071JEGR99999');
 });
 
-test('resolveSlotStreamAsync selects matching serial when a slot has both android-emu and android-device', async (t) => {
+test('resolveSlotStreamAsync selects exact resource serial and does not fall back to wrong resource or fleet deviceName', async (t) => {
   t.after(() => {
     mockPools = [];
     mockFleet = null;
-    resetStreamResolveCacheForTests();
   });
 
-  mockFleet = { slots: [{ slot: 'macpro-dual-1' }] };
+  mockFleet = {
+    slots: [
+      { slot: 'macpro-dual-1', deviceName: 'emulator-5560' },
+      { slot: 'macpro-emu-only', deviceName: 'emulator-5562' },
+    ],
+  };
   mockPools = [
     {
       machine: 'macpro',
@@ -122,10 +156,16 @@ test('resolveSlotStreamAsync selects matching serial when a slot has both androi
             'android-device': { adb_serial: '49011FDKD0012X' },
           },
         },
+        {
+          id: 'macpro-emu-only',
+          repo: '/tmp/emu-only',
+          resources: {
+            'android-emu': { avd: 'emu-only', adb_serial: 'emulator-5562' },
+          },
+        },
       ],
     },
   ];
-  resetStreamResolveCacheForTests();
 
   assert.equal(
     (await resolveSlotStreamAsync('macpro-dual-1', 'android-device')).androidSerial,
@@ -136,4 +176,14 @@ test('resolveSlotStreamAsync selects matching serial when a slot has both androi
     'emulator-5560',
   );
   assert.equal((await resolveSlotStreamAsync('macpro-dual-1')).androidSerial, 'emulator-5560');
+
+  // Requesting android-device on an emulator-only slot must not return the emulator serial.
+  assert.equal(
+    (await resolveSlotStreamAsync('macpro-emu-only', 'android-device')).androidSerial,
+    '',
+  );
+  assert.equal(
+    (await resolveSlotStreamAsync('macpro-emu-only', 'android-emu')).androidSerial,
+    'emulator-5562',
+  );
 });

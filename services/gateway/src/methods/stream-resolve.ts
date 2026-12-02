@@ -13,15 +13,9 @@ export interface SlotStreamInfo {
   browserPid: number | null;
 }
 
-let poolCache: Awaited<ReturnType<typeof loadPoolConfigs>> | null = null;
-
-export function resetStreamResolveCacheForTests(): void {
-  poolCache = null;
-}
-
 async function getPoolSlot(slotId: string) {
-  if (!poolCache) poolCache = await loadPoolConfigs();
-  for (const pool of poolCache) {
+  const pools = await loadPoolConfigs();
+  for (const pool of pools) {
     const slot = pool.slots.find((s) => s.id === slotId);
     if (slot) return { poolSlot: slot, pool };
   }
@@ -35,10 +29,10 @@ export function resolveAndroidSerialFromResources(
   const emuSerial = (resources?.['android-emu']?.adb_serial as string) || '';
   const deviceSerial = (resources?.['android-device']?.adb_serial as string) || '';
   if (resourceId === 'android-device') {
-    return deviceSerial || emuSerial;
+    return deviceSerial;
   }
   if (resourceId === 'android-emu') {
-    return emuSerial || deviceSerial;
+    return emuSerial;
   }
   return emuSerial || deviceSerial;
 }
@@ -77,7 +71,11 @@ export async function resolveSlotStreamAsync(
     if (iosSim) iosWindowName = iosSim;
 
     const adbSerial = resolveAndroidSerialFromResources(resources, resourceId);
-    if (adbSerial) androidSerial = adbSerial;
+    if (resourceId === 'android-device' || resourceId === 'android-emu') {
+      androidSerial = adbSerial;
+    } else if (adbSerial) {
+      androidSerial = adbSerial;
+    }
   }
 
   return { iosWindowName, androidSerial, browserPid: null };

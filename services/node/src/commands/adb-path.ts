@@ -1,6 +1,27 @@
-import { accessSync, constants as fsConstants, statSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+
+export function androidPlatformToolsDirs(
+  env: NodeJS.ProcessEnv = process.env,
+  homeDir: string = homedir(),
+): string[] {
+  const dirs: string[] = [];
+  const seen = new Set<string>();
+  for (const sdkRoot of [
+    env.ANDROID_HOME,
+    env.ANDROID_SDK_ROOT,
+    path.join(homeDir, 'Library', 'Android', 'sdk'),
+    path.join(homeDir, 'Android', 'Sdk'),
+  ]) {
+    if (!sdkRoot) continue;
+    const platformTools = path.join(sdkRoot, 'platform-tools');
+    if (seen.has(platformTools)) continue;
+    seen.add(platformTools);
+    if (existsSync(platformTools)) dirs.push(platformTools);
+  }
+  return dirs;
+}
 
 function isExecutableFile(candidate: string): boolean {
   try {

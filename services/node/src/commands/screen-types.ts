@@ -13,6 +13,7 @@ export interface CaptureChildProcess {
   readonly stdout: Readable | null;
   readonly stderr: Readable | null;
   kill(signal?: NodeJS.Signals | number): boolean;
+  on(event: 'spawn', listener: () => void): this;
   on(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
   on(event: 'error', listener: (err: Error) => void): this;
 }
@@ -38,6 +39,7 @@ export interface ScreenCaptureConfig extends BrowserContextParams {
 export interface AndroidCapture {
   proc: CaptureChildProcess;
   slotId: string;
+  frameKey: string;
   width: number;
   height: number;
   h264: H264FrameSplitter;
@@ -63,6 +65,7 @@ export interface StreamSink {
   key: string;
   sinkType: 'stream';
   slotId: string;
+  frameKey: string;
   onFrame: (frame: Buffer) => void;
   stats: SinkStats;
 }

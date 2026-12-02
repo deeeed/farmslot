@@ -7,6 +7,8 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 
+import { decodeNodeFrame } from '@farmslot/capabilities/screen-frame';
+
 import {
   getMacOsCaptureOwnerStatus,
   resolveAdbBinary,
@@ -1133,7 +1135,7 @@ test('resolveAdbBinary finds adb across ANDROID_HOME, ANDROID_SDK_ROOT, and stan
   );
 });
 
-test('spawnAndroid uses resolved adb binary and handles ENOENT spawn errors cleanly without unhandled crash or restart loop', async (t) => {
+test('spawnAndroid uses resolved adb binary, rejects on ENOENT without restart loop, and encodes resource-qualified frames', async (t) => {
   const spawned: Array<{ command: string; args: readonly string[]; proc: FakeCaptureHelper }> = [];
 
   setScreenCaptureHooksForTests({
@@ -1158,7 +1160,8 @@ test('spawnAndroid uses resolved adb binary and handles ENOENT spawn errors clea
     maxSize: 720,
   };
 
-  await startCapture(config, () => {});
+  // 1) ENOENT before spawn must reject startCapture cleanly and never trigger a restart loop.
+  const failingStart = startCapture(config, () => {});
   assert.equal(spawned.length, 1);
   assert.equal(spawned[0]!.command, '/Users/deeeed/Library/Android/sdk/platform-tools/adb');
   assert.deepEqual(spawned[0]!.args, [
@@ -1174,16 +1177,91 @@ test('spawnAndroid uses resolved adb binary and handles ENOENT spawn errors clea
     '-',
   ]);
 
-  // Simulate ENOENT from child_process.spawn: must be handled, remove the
-  // capture entry, and never spawn a restart even if exit fires afterward.
   const enoent = Object.assign(new Error('spawn adb ENOENT'), { code: 'ENOENT' });
-  assert.doesNotThrow(() => {
-    spawned[0]!.proc.emit('error', enoent);
-  });
+  spawned[0]!.proc.emit('error', enoent);
+  await assert.rejects(failingStart, /ENOENT/);
+
   spawned[0]!.proc.finish(1);
   assert.equal(spawned.length, 1, 'spawn error must not trigger a restart loop');
 
   // Entry was already cleaned up so stopCapture should not attempt to kill it.
   stopCapture(config);
   assert.deepEqual(spawned[0]!.proc.signals, []);
+
+  // 2) Successful spawn resolves startCapture and encodes resource-qualified frameKey.
+  const receivedFrames: Buffer[] = [];
+  const okStart = startCapture(config, (frame) => receivedFrames.push(frame));
+  assert.equal(spawned.length, 2);
+  spawned[1]!.proc.pid = 51_000;
+  spawned[1]!.proc.emit('spawn');
+  await okStart;
+
+  // Emit Annex B SPS + IDR + next frame boundary so the H.264 splitter flushes a frame.
+  spawned[1]!.proc.stdout.write(
+    Buffer.from([
+      0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84,
+      0x00, 0x00, 0x00, 0x01, 0x41, 0x9a,
+    ]),
+  );
+  assert.ok(receivedFrames.length >= 1, 'expected at least one decoded H.264 frame');
+  const decoded = decodeNodeFrame(receivedFrames[0]!);
+  assert.ok(decoded);
+  assert.equal(decoded.slotId, 'macpro-mm-pixel6:android-device');
+});
+
+test('concurrent macOS streams on the same slot encode distinct resource-qualified frame keys', async (t) => {
+  const { procs } = setupFakeHelper(t, {
+    ensureLiveBrowserPid: async () => 77_001,
+  });
+
+  const browserFrames: Buffer[] = [];
+  const simFrames: Buffer[] = [];
+  const legacyFrames: Buffer[] = [];
+
+  const browserStart = startCapture(
+    { slotId: 'macpro-audiolab-1', resourceId: 'browser', platform: 'web', browserPid: 77_001 },
+    (frame) => browserFrames.push(frame),
+  );
+  const proc = await waitForProc(procs, 0);
+  await waitForCommands(proc, 1);
+  proc.emitStderrJson({ type: 'added', index: 0, width: 1280, height: 720 });
+  await browserStart;
+
+  const simStart = startCapture(
+    {
+      slotId: 'macpro-audiolab-1',
+      resourceId: 'ios-sim',
+      platform: 'ios',
+      windowAppName: 'Simulator',
+      iosWindowName: 'audiolab-1',
+    },
+    (frame) => simFrames.push(frame),
+  );
+  await waitForCommands(proc, 2);
+  proc.emitStderrJson({ type: 'added', index: 1, width: 390, height: 844 });
+  await simStart;
+
+  const legacyStart = startCapture(
+    {
+      slotId: 'macpro-legacy-1',
+      platform: 'ios',
+      windowAppName: 'Simulator',
+      iosWindowName: 'legacy-1',
+    },
+    (frame) => legacyFrames.push(frame),
+  );
+  await waitForCommands(proc, 3);
+  proc.emitStderrJson({ type: 'added', index: 2, width: 390, height: 844 });
+  await legacyStart;
+
+  proc.emitFramedVideo(0, new Uint8Array([0x01, 0x02]), true);
+  proc.emitFramedVideo(1, new Uint8Array([0x03, 0x04]), true);
+  proc.emitFramedVideo(2, new Uint8Array([0x05, 0x06]), true);
+
+  assert.equal(browserFrames.length, 1);
+  assert.equal(simFrames.length, 1);
+  assert.equal(legacyFrames.length, 1);
+  assert.equal(decodeNodeFrame(browserFrames[0]!)?.slotId, 'macpro-audiolab-1:browser');
+  assert.equal(decodeNodeFrame(simFrames[0]!)?.slotId, 'macpro-audiolab-1:ios-sim');
+  assert.equal(decodeNodeFrame(legacyFrames[0]!)?.slotId, 'macpro-legacy-1');
 });

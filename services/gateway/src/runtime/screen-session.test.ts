@@ -15,6 +15,7 @@ type SentNodeRequest = {
 let mockFleet: { slots: MockSlot[] } | null = null;
 let mockLocality: { machine: string; isLocal: boolean } = { machine: 'macpro', isLocal: true };
 let mockNode: { machine: string } | undefined = { machine: 'macpro' };
+let mockAdbBinary: string | undefined;
 let mockSlotVars: {
   remoteRepo: string;
   projectName: string;
@@ -33,6 +34,14 @@ let mockStreamInfoResult = {
 };
 let mockExecStdout = '54321\n';
 const sentRequests: SentNodeRequest[] = [];
+
+const realAdbPath = await import('../core/adb-path.js');
+mock.module('../core/adb-path.js', {
+  namedExports: {
+    ...realAdbPath,
+    resolveAdbBinary: () => mockAdbBinary ?? realAdbPath.resolveAdbBinary(),
+  },
+});
 
 const realConfig = await import('../core/config.js');
 mock.module('../core/config.js', {
@@ -103,8 +112,13 @@ mock.module('../methods/stream-resolve.js', {
   },
 });
 
-const { resolveCapturePlatform, subscribeScreen, unsubscribeScreen } =
-  await import('./screen-session.js');
+const {
+  hasScreenSession,
+  ingestNodeFrame,
+  resolveCapturePlatform,
+  subscribeScreen,
+  unsubscribeScreen,
+} = await import('./screen-session.js');
 
 test('resolveCapturePlatform derives effective capture platform from resourceId when platformOverride is unset', () => {
   assert.equal(resolveCapturePlatform('ios', undefined, 'browser'), 'web');
@@ -168,6 +182,7 @@ test('multi-resource ios slot subscribing to ios-sim keeps Simulator capture tar
   sentRequests.length = 0;
   mockStreamInfoByCall = [];
   mockFleet = { slots: [{ slot: 'macpro-audiolab-1', platform: 'ios' }] };
+  mockNode = { machine: 'macpro' };
   mockStreamInfoResult = {
     iosWindowName: 'audiolab-1',
     androidSerial: '',
@@ -194,6 +209,7 @@ test('physical android-device subscription passes resourceId and resolved androi
   sentRequests.length = 0;
   mockStreamInfoByCall = [];
   mockFleet = { slots: [{ slot: 'macpro-audiolab-4', platform: 'android' }] };
+  mockNode = { machine: 'macpro' };
   mockStreamInfoResult = {
     iosWindowName: 'audiolab-4',
     androidSerial: '49011FDKD0012X',
@@ -226,4 +242,96 @@ test('physical android-device subscription passes resourceId and resolved androi
   assert.equal(subscribeCall.params.androidSerial, '49011FDKD0012X');
   assert.equal(subscribeCall.params.windowAppName, undefined);
   assert.equal(subscribeCall.params.iosWindowName, undefined);
+});
+
+test('ingestNodeFrame routes resource-qualified frames only to their matching pane on multi-resource slots', async (t) => {
+  sentRequests.length = 0;
+  mockFleet = { slots: [{ slot: 'macpro-audiolab-1', platform: 'ios' }] };
+  mockNode = { machine: 'macpro' };
+  mockStreamInfoResult = {
+    iosWindowName: 'audiolab-1',
+    androidSerial: '',
+    browserPid: null,
+  };
+
+  const browserFrames: Uint8Array[] = [];
+  const simFrames: Uint8Array[] = [];
+  const browserHandler = (payload: Uint8Array) => browserFrames.push(payload);
+  const simHandler = (payload: Uint8Array) => simFrames.push(payload);
+
+  t.after(() => {
+    unsubscribeScreen('macpro-audiolab-1:browser', browserHandler);
+    unsubscribeScreen('macpro-audiolab-1:ios-sim', simHandler);
+  });
+
+  await subscribeScreen(
+    'macpro-audiolab-1',
+    '',
+    browserHandler,
+    15,
+    720,
+    undefined,
+    undefined,
+    'browser',
+  );
+  await subscribeScreen(
+    'macpro-audiolab-1',
+    '',
+    simHandler,
+    15,
+    720,
+    undefined,
+    undefined,
+    'ios-sim',
+  );
+
+  const browserPayload = new Uint8Array([0x01, 0x02, 0x03]);
+  const simPayload = new Uint8Array([0x0a, 0x0b, 0x0c]);
+
+  ingestNodeFrame('macpro-audiolab-1:browser', browserPayload, true, 1280, 720);
+  ingestNodeFrame('macpro-audiolab-1:ios-sim', simPayload, true, 390, 844);
+
+  assert.deepEqual(browserFrames, [browserPayload]);
+  assert.deepEqual(simFrames, [simPayload]);
+
+  // Late frames for an unsubscribed resource must never bleed into sibling panes.
+  unsubscribeScreen('macpro-audiolab-1:browser', browserHandler);
+  ingestNodeFrame('macpro-audiolab-1:browser', new Uint8Array([0x99]), true, 1280, 720);
+  assert.deepEqual(simFrames, [simPayload]);
+
+  // Legacy bare slotId frames (older nodes without resource qualification) still route.
+  const legacyPayload = new Uint8Array([0x77]);
+  ingestNodeFrame('macpro-audiolab-1', legacyPayload, true, 390, 844);
+  assert.deepEqual(simFrames, [simPayload, legacyPayload]);
+});
+
+test('direct Android fallback rejects subscribeScreen when adb fails to spawn with ENOENT', async (t) => {
+  mockFleet = { slots: [{ slot: 'macpro-mm-pixel6', platform: 'android' }] };
+  mockNode = undefined;
+  mockAdbBinary = '/nonexistent/farmslot-missing-adb-binary';
+  mockStreamInfoResult = {
+    iosWindowName: 'mm-pixel6',
+    androidSerial: '49011FDKD0012X',
+    browserPid: null,
+  };
+
+  t.after(() => {
+    mockAdbBinary = undefined;
+    mockNode = { machine: 'macpro' };
+  });
+
+  await assert.rejects(
+    subscribeScreen(
+      'macpro-mm-pixel6',
+      '',
+      () => {},
+      15,
+      720,
+      undefined,
+      undefined,
+      'android-device',
+    ),
+    /ENOENT/,
+  );
+  assert.equal(hasScreenSession('macpro-mm-pixel6:android-device'), false);
 });

@@ -118,6 +118,10 @@ function captureKey(
   return `${config.slotId}:${config.resourceId ?? config.platform}`;
 }
 
+function frameRoutingKey(config: Pick<ScreenCaptureConfig, 'slotId' | 'resourceId'>): string {
+  return config.resourceId ? `${config.slotId}:${config.resourceId}` : config.slotId;
+}
+
 // --- Framed stdout parser (capture-helper --framed) ---
 // Format: [4B len BE][1B flags][1B windowIndex][payload]
 const FRAMED_HEADER_SIZE = 6;
@@ -338,7 +342,13 @@ function emitMacSessionFrame(
   session.lastKeyFrame = keyFrame;
   for (const sink of session.sinks.values()) {
     if (sink.sinkType === 'stream') {
-      const frame = encodeNodeFrame(sink.slotId, payload, keyFrame, session.width, session.height);
+      const frame = encodeNodeFrame(
+        sink.frameKey,
+        payload,
+        keyFrame,
+        session.width,
+        session.height,
+      );
       trackSinkFrame(sink, frame.length);
       sink.onFrame(frame);
       continue;
@@ -357,7 +367,7 @@ function replayBootstrapFrame(session: MacWindowSession, sink: CaptureSink): voi
   const payload = session.lastPayload;
   if (sink.sinkType === 'stream') {
     const frame = encodeNodeFrame(
-      sink.slotId,
+      sink.frameKey,
       payload,
       session.lastKeyFrame,
       session.width,
@@ -977,10 +987,14 @@ function spawnAndroid(
   config: ScreenCaptureConfig,
   onFrame: (frame: Buffer) => void,
   restartCount = 0,
-): AndroidCapture {
+): Promise<AndroidCapture> {
   const { slotId, maxSize = 720, androidSerial } = config;
-  if (!androidSerial) throw new Error(`No Android serial for slot ${slotId}`);
+  if (!androidSerial) {
+    return Promise.reject(new Error(`No Android serial for slot ${slotId}`));
+  }
 
+  const key = captureKey(config);
+  const frameKey = frameRoutingKey(config);
   const sizeArg = `${maxSize}x${maxSize}`;
   const adbBin = testHooks.resolveAdbBinary ? testHooks.resolveAdbBinary() : resolveAdbBinary();
   log(
@@ -1009,12 +1023,13 @@ function spawnAndroid(
   const cap: AndroidCapture = {
     proc,
     slotId,
+    frameKey,
     width: 0,
     height: 0,
     // Shared H.264 splitter (@farmslot/capabilities) encodes each frame and hands it off.
     // width/height are read live — they arrive on stderr after the first frames.
     h264: createH264FrameSplitter((payload, keyFrame) =>
-      cap.onFrame(encodeNodeFrame(cap.slotId, payload, keyFrame, cap.width, cap.height)),
+      cap.onFrame(encodeNodeFrame(cap.frameKey, payload, keyFrame, cap.width, cap.height)),
     ),
     onFrame,
     restartCount,
@@ -1025,30 +1040,56 @@ function spawnAndroid(
 
   wireAndroidStderr(proc, cap);
 
-  proc.on('error', (err) => {
-    log('error', slotId, `adb spawn error: ${err.message}`);
-    const key = captureKey(config);
-    if (androidCaptures.get(key) === cap) {
-      androidCaptures.delete(key);
-    }
-  });
+  androidCaptures.set(key, cap);
 
-  proc.on('exit', (code) => {
-    const current = androidCaptures.get(captureKey(config));
-    if (current === cap) {
-      const next = restartCount + 1;
-      if (next >= 3) {
-        log('error', slotId, `screenrecord exited code=${code}, max restarts reached`);
-        androidCaptures.delete(captureKey(config));
+  return new Promise<AndroidCapture>((resolve, reject) => {
+    let settled = false;
+
+    proc.on('spawn', () => {
+      if (settled) return;
+      settled = true;
+      resolve(cap);
+    });
+
+    proc.on('error', (err) => {
+      log('error', slotId, `adb spawn error: ${err.message}`);
+      if (androidCaptures.get(key) === cap) {
+        androidCaptures.delete(key);
+      }
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    proc.on('exit', (code) => {
+      const current = androidCaptures.get(key);
+      if (!settled) {
+        settled = true;
+        if (current === cap) {
+          androidCaptures.delete(key);
+        }
+        reject(new Error(`adb screenrecord exited before spawn (code=${code ?? 'null'})`));
         return;
       }
-      log('restart', slotId, `screenrecord exited code=${code}, restarting (${next}/3)`);
-      spawnAndroid(config, onFrame, next);
-    }
+      if (current === cap) {
+        const next = restartCount + 1;
+        if (next >= 3) {
+          log('error', slotId, `screenrecord exited code=${code}, max restarts reached`);
+          androidCaptures.delete(key);
+          return;
+        }
+        log('restart', slotId, `screenrecord exited code=${code}, restarting (${next}/3)`);
+        void spawnAndroid(config, onFrame, next).catch((err: unknown) => {
+          log(
+            'error',
+            slotId,
+            `adb restart failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+      }
+    });
   });
-
-  androidCaptures.set(captureKey(config), cap);
-  return cap;
 }
 
 // --- Public API ---
@@ -1061,10 +1102,13 @@ export async function startCapture(
   stopCapture(config);
 
   if (config.platform === 'android') {
-    spawnAndroid(config, onFrame);
+    await spawnAndroid(config, onFrame);
   } else {
     // iOS, chrome-extension, web — all go through shared capture-helper
-    await addMacOsSink(config, buildStreamSink(captureKey(config), config.slotId, onFrame));
+    await addMacOsSink(
+      config,
+      buildStreamSink(captureKey(config), config.slotId, onFrame, frameRoutingKey(config)),
+    );
   }
 }
 

@@ -13,6 +13,8 @@ import {
 } from '@farmslot/protocol';
 import { currentFarmPaths, legacyCliBinDirs } from '@farmslot/protocol/node/farm-paths';
 
+import { androidPlatformToolsDirs } from './adb-path.js';
+
 export type { ExecResult };
 
 export type OutputCallback = (
@@ -48,6 +50,7 @@ export function mergeLoginPath(
   loginPath: string | undefined,
   servicePath: string | undefined,
   userHome = homedir(),
+  sdkEnv: NodeJS.ProcessEnv = process.env,
 ): string {
   const entries: string[] = [];
   const append = (value: string | undefined) => {
@@ -58,6 +61,7 @@ export function mergeLoginPath(
   append(loginPath);
   for (const cliDir of legacyCliBinDirs(userHome)) append(cliDir);
   append(servicePath);
+  for (const sdkDir of androidPlatformToolsDirs(sdkEnv, userHome)) append(sdkDir);
   append(SYSTEM_PATH_FALLBACK);
   return entries.join(path.delimiter);
 }
@@ -68,7 +72,7 @@ export function probeLoginEnvironment(
 ): Promise<NodeJS.ProcessEnv> {
   const fallback = (): NodeJS.ProcessEnv => ({
     ...baseEnv,
-    PATH: mergeLoginPath(baseEnv.PATH, undefined, baseEnv.HOME || homedir()),
+    PATH: mergeLoginPath(baseEnv.PATH, undefined, baseEnv.HOME || homedir(), baseEnv),
   });
   return new Promise((resolve) => {
     const proc = spawn(shell, ['-lc', `printf '\\0${LOGIN_ENV_MARKER}\\0'; env -0`], {
@@ -104,7 +108,10 @@ export function probeLoginEnvironment(
       const userHome = loginEnvironment.HOME || baseEnv.HOME || homedir();
       resolve({
         ...loginEnvironment,
-        PATH: mergeLoginPath(loginEnvironment.PATH, baseEnv.PATH, userHome),
+        PATH: mergeLoginPath(loginEnvironment.PATH, baseEnv.PATH, userHome, {
+          ...baseEnv,
+          ...loginEnvironment,
+        }),
       });
     });
     proc.on('error', () => {

@@ -113,6 +113,31 @@ test('probeLoginEnvironment preserves user CLI bin dirs when a login profile res
   assert.equal(new Set(mergedEntries).size, mergedEntries.length);
 });
 
+test('probeLoginEnvironment and mergeLoginPath append existing Android SDK platform-tools dirs', async (t) => {
+  const fakeHome = await mkdtemp(path.join(tmpdir(), 'node-exec-android-sdk-'));
+  t.after(() => rm(fakeHome, { recursive: true, force: true }));
+  const profileReset = 'export PATH="/usr/bin:/bin"\n';
+  await writeFile(path.join(fakeHome, '.zprofile'), profileReset);
+  await writeFile(path.join(fakeHome, '.bash_profile'), profileReset);
+  await writeFile(path.join(fakeHome, '.profile'), profileReset);
+
+  const macSdkTools = path.join(fakeHome, 'Library', 'Android', 'sdk', 'platform-tools');
+  const envSdkTools = path.join(fakeHome, 'custom-sdk', 'platform-tools');
+  await mkdir(macSdkTools, { recursive: true });
+  await mkdir(envSdkTools, { recursive: true });
+
+  const env = await probeLoginEnvironment({
+    HOME: fakeHome,
+    ZDOTDIR: fakeHome,
+    ANDROID_HOME: path.join(fakeHome, 'custom-sdk'),
+    PATH: '/usr/bin:/bin',
+  });
+  const entries = (env.PATH ?? '').split(path.delimiter);
+  assert.ok(entries.includes(envSdkTools), `expected ${envSdkTools} in ${env.PATH}`);
+  assert.ok(entries.includes(macSdkTools), `expected ${macSdkTools} in ${env.PATH}`);
+  assert.equal(new Set(entries).size, entries.length, 'PATH must be deduplicated');
+});
+
 test('node command exec reuses the cached login PATH without a login shell', async () => {
   const expectedEnvironment = await resolveLoginEnvironment();
   const expectedPath = expectedEnvironment.PATH;
