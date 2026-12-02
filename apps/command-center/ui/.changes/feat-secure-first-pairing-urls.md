@@ -1,1 +1,0 @@
-- Preserve secure-first `wss://` candidate ranking in Command Center, preserve manual target checkbox edits while async candidates load, and enforce loopback-listen checks specifically for `directTls` candidates without breaking older gateways.

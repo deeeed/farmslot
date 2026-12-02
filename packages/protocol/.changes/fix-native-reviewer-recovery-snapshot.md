@@ -1,1 +1,0 @@
-- Add optional `handoffSourceReleasedAt` to `NativeWorkerSessionBinding` so repeated cancellation of a stopped handoff destination converges without re-querying a retired source run.

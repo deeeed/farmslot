@@ -1,1 +1,0 @@
-- Surface direct proof actions and inline screenshot proof thumbnails on Acceptance Criteria rows (`Watch proof · m:ss` seeking straight to timed video clips, clickable authenticated screenshot previews, and direct proof-step navigation for occurrence-only criteria) instead of hiding them behind `More`.

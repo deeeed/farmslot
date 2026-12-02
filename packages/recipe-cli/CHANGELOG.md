@@ -6,6 +6,16 @@ All notable changes to `@farmslot/recipe-cli` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.35.39 - 2026-12-02
+
+- Enable `lintRedactedParams` only on the recorded root recipe in `validateRecipeAdapterAware` so child dependency parameters are not rejected by invocation redaction lint.
+- `status --watch` shows the running recipe's position from the runner's pending flow: a bar and `N/total` when the total is exact, `step N · M done` when the graph branches, and the enclosing recipe calls. It also shows how long the current step has run and the last three finished steps.
+- Hosts can pass their evidence page (`evidenceTemplate`); `status --watch`'s `v` key serves it, so a host shows one page from every entry point.
+- Abort `spawnScriptStreaming` leaves cleanly when `forward: 'original'` hits a closed `stdout` pipe (`EPIPE`), preventing streaming commands like `logs --follow | head` from hanging after the reader exits.
+- Fall back to `~/.ssh/config` alias parsing and hostname validation in `resolveSshHost` when `ssh -G` fails (such as inside macOS Seatbelt reviewer sandboxes), so `mark` and project repository identity resolution keep working without requiring passwd/uid resolution.
+- `doctor --fix` reports why each fix failed: a `reasons` map (fix id to its reason) in `--json` and the `--json-stream` `complete` event, one `  <id>: <reason>` line under the human summary, and the reasons inside `DOCTOR_FIX_INCOMPLETE`'s message, so `prepare`'s step summary shows them too. A thrown fix error is reported only through its `publicMessage` string, in the stage line too; any other error is withheld, since a raw message may carry a secret.
+- `--help` inside a prepared slot never fails on the slot context: a library adapter that has not registered yet shows its port as `dev server :<port>`, and an unreadable context file or a non-string, non-port field gives no slot line or leaves that field out.
+
 ## 0.35.38 - 2026-11-30
 
 - Depend on `@farmslot/adapter-sdk` 0.31.5, so consumers resolve one copy of `@farmslot/protocol` and `@farmslot/recipe-runner`.

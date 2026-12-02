@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-web` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.19.39 - 2026-12-02
+
+- Clear detached browser launch quarantine markers when synchronous `open` or `spawn` fails and no process holds the target profile, preventing permanent profile/port quarantine after transient launch failures such as a locked macOS GUI session.
+
 ## 0.19.38 - 2026-11-30
 
 - Depend on `@farmslot/adapter-sdk` 0.31.5, so consumers resolve one copy of `@farmslot/protocol` and `@farmslot/recipe-runner`.

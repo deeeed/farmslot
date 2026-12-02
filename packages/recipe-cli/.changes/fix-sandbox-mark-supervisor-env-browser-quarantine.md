@@ -1,1 +1,0 @@
-- Fall back to `~/.ssh/config` alias parsing and hostname validation in `resolveSshHost` when `ssh -G` fails (such as inside macOS Seatbelt reviewer sandboxes), so `mark` and project repository identity resolution keep working without requiring passwd/uid resolution.

@@ -1,1 +1,0 @@
-- Register `pausedDevicePanes` in `VIEW_STATE_PARAMETERS` and the repeatable shared-view query parameter allowlist so `#devices` preserves paused pane standby state across reloads and Back/Forward navigation.

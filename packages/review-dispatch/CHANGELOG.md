@@ -4,6 +4,10 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.26.4 - 2026-12-02
+
+- Default omitted effort to `off` (and restrict effort choices to `off`) when a model's catalog `reasoningModes` declares `['off']`, preventing non-reasoning Pi models from inheriting `high` thinking.
+
 ## 0.26.3 - 2026-11-29
 
 - Add Antigravity to the shared runner dispatch catalog and preserve server-declared model display labels in native runner catalogs.

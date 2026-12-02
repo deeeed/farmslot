@@ -6,6 +6,28 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.93.0 - 2026-12-02
+
+- Export `RECIPE_REDACTED_PARAM_KEY_PATTERN`, `RECIPE_PUBLIC_PARAM_KEY_PATTERN`, and `isRedactedRecipeParamKey`, and reject redacted parameter names when `rejectRedactedParamKeys` is enabled in `validateRecipeParamsSchema` or `lintRedactedParams` is enabled in `validateRecipeDocument` / `validateRecipeWithManifest`.
+- feat: add `safetyTier`, `unavailablePolicy` (`skip` | `fallback`), `fallbacks`, `activeFallback`, and `providerStatus` to Co-Pilot runtime contracts
+- Fall back to `/usr/sbin/lsof -nP -iTCP` on macOS when unprivileged `netstat` returns an unreadable or empty socket table, and add optional `title` support on `NativeSessionTool`.
+- Add optional `PostPrCreateHookState` on `RunEngineState.publishGate` to persist `hooks.post_pr_create` completion and verified changelog-only adopted HEAD across finalize replays.
+- Change `DEFAULT_PI_MODEL` from `'grok-4.7'` to `'litellm/deepseek-v4p1-flash'` (Consensys LiteLLM DeepSeek V4.1 Flash) while leaving `DEFAULT_GROK_MODEL` unchanged at `'grok-4.7'`.
+- Register `pausedDevicePanes` in `VIEW_STATE_PARAMETERS` and the repeatable shared-view query parameter allowlist so `#devices` preserves paused pane standby state across reloads and Back/Forward navigation.
+- Add `media`, `diff`, `review-gate`, and `confirm` interactive card kinds to `farmslot-card` v1.1 with strict relative artifact-path validation, clamped diff snippets, `tab: 'diff'` semantic deep-link targets for runs and slots, and unified `formatInteractiveCardResponse` helpers.
+- Add password sign-in exchange params, the unauthenticated `signIn` hint, and one shared reader for a typed password, pairing code or token.
+- Add the `readiness` `gateway.doctor` section id.
+- Add shared multimodal native chat attachment protocol (`native.session.attachment.upload`, MIME/size/count limits, `attachments` on `native.session.send` and session events, and unified runner/model multimodal capability classification).
+- Add shared `farmslot-card` interactive card schema (`choice`, `dispatch`, `navigate`), extensible kind parser registry, typed semantic deep-link resolvers, lifecycle phase helpers, and reply formatters.
+- Register `nativePanes` in `VIEW_STATE_PARAMETERS` and shared view-link repeated query parameters so inline native session tiles in `#sessions` synchronize with shared URL state and browser history.
+- Add `thinking.delta`, `tool.output.delta`, and `turn.usage` native session streaming events, client-cache coalescing and 32 KB live tool output tail bounding, and shared timeline/thinking/usage view helpers.
+- Added `Methods.TERMINAL_SCROLL` (`terminal.scroll`) and `Methods.TERMINAL_WORKER_SCROLL` (`terminal.worker.scroll`) RPC methods, command-method registrations, scroll parameter types (`TerminalScrollDirection`, `TerminalScrollParams`, `TerminalWorkerScrollParams`, `TerminalScrollResult`), and `validateTerminalScrollParams` / `clampTerminalScrollLines` (`1..50`) helpers for native tmux copy-mode scrolling without injecting escape sequences into the pane.
+- Add node/user-local GitHub owner-to-account routing helper (`@farmslot/protocol/node/github-account-routing`) reading `<FARMSLOT_HOME>/github-accounts.json` and `FARMSLOT_GITHUB_ACCOUNTS_BY_OWNER` without storing usernames in shared `project.json` files.
+- Export `MAX_PAIRING_PROFILES` and extend `PairingCandidate` with `kind: 'public'` plus optional `viaProxy`, `directTls`, and `servesUi` metadata to distinguish proxied HTTPS/Tailscale Serve, `/ws`-only mounts, and direct TLS pairing candidates.
+- Add optional `handoffSourceReleasedAt` to `NativeWorkerSessionBinding` so repeated cancellation of a stopped handoff destination converges without re-querying a retired source run.
+- Honor `FARMSLOT_NODE_DIR` and `.farmslot-dev` hints (`FARMSLOT_HOME`/`FARMSLOT_STATE_DIR`) when resolving legacy remote node install directories in `legacyRemoteFarmPaths`, without altering `home` (`slotFarmHome`).
+- Added `stripClientTerminalReports` and optional `TerminalInputDelivery` (`'pty' | 'pane'`) metadata on `TerminalModePayload` and `TerminalWorkerSubscribeResult` so gateways and terminal views can identify pane-directed input streams and strip automatic terminal-client protocol replies (DA1/DA2/DA3, XTVERSION, DECRQSS, DECRPM, CPR/DSR, OSC color queries, DEC 1004 focus events, and SGR/X10/URXVT mouse reports) while preserving user keystrokes and bracketed pastes.
+
 ## 0.92.6 - 2026-11-30
 
 - Add `SlotFixtureOverrides` / `SlotTemplateVars` with shared validators for per-slot `fixture_overrides` and `vars`; `PoolConfig` slots and `SlotConfigUpdate` carry them.

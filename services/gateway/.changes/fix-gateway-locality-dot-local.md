@@ -1,1 +1,0 @@
-- Fix `isLocal()` and local node capacity detection when `os.hostname()` includes a `.local` suffix on macOS so gateway-host pool resolution (including remote-slot PR body rendering) matches the local machine.

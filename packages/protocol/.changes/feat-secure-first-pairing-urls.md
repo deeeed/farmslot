@@ -1,1 +1,0 @@
-- Export `MAX_PAIRING_PROFILES` and extend `PairingCandidate` with `kind: 'public'` plus optional `viaProxy`, `directTls`, and `servesUi` metadata to distinguish proxied HTTPS/Tailscale Serve, `/ws`-only mounts, and direct TLS pairing candidates.

@@ -1,1 +1,0 @@
-- Namespaced linked PTY node-link `resourceId` values under `terminal:${key}` in `pty-stream.ts` so active slot terminals no longer collide with or evict concurrent `execOnSlot`, `git`, `fs`, or snapshot commands sharing the raw `slotId` resource, and stopped attaching stale run leases or slot-lease fences to `bareSession: true` postmortem terminals.

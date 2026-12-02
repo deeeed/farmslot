@@ -1,1 +1,0 @@
-- Add optional `PostPrCreateHookState` on `RunEngineState.publishGate` to persist `hooks.post_pr_create` completion and verified changelog-only adopted HEAD across finalize replays.

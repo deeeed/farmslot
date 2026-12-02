@@ -1,1 +1,0 @@
-- Preserve structured JSON-RPC error codes/data in the ACP native adapter and structured provider error metadata in the Claude stream-json adapter on failed turns.

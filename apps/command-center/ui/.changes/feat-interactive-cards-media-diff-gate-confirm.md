@@ -1,1 +1,0 @@
-- Render `media` (authenticated thumbnail strip + lightbox), `diff` (stats + expandable unified hunks), `review-gate` (claims, cost, thumbnails, and safe chat-reply actions), and `confirm` (severity accent, step checklist, and optional edit note) cards in `<native-interactive-card>` and add all 4 fixtures to `#dev/interactive-cards`.

@@ -1,1 +1,0 @@
-- Add the `readiness` `gateway.doctor` section id.
