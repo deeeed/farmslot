@@ -4,6 +4,14 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.51.8 - 2026-12-02
+
+- Attach concise `tool.title` labels on Pi native `tool.started` and `tool.completed` events for file, command, and search tool calls.
+- Stage chunked native chat attachments (`0600` private storage with hash-derived filenames and session-close cleanup) in `NativeSessionManager` and deliver multimodal content blocks/staged file references to Claude, Codex, Pi, and ACP runners.
+- Forward streaming thinking deltas, bounded live tool output deltas, Pi inline edit/write diffs, and per-turn usage telemetry across native runner adapters (Pi, Claude, Codex, ACP) and the native conversation journal.
+- Preserve structured JSON-RPC error codes/data in the ACP native adapter and structured provider error metadata in the Claude stream-json adapter on failed turns.
+- Record a SHA-256 `runtimeEnvFingerprint` of inherited provider and macOS GUI-session environment variables in native `host.json` so idle supervisors recycle automatically when credentials or the Mach bootstrap session drift.
+
 ## 0.51.7 - 2026-11-30
 
 - Depend on `@farmslot/adapter-sdk` 0.31.5, so consumers resolve one copy of `@farmslot/protocol` and `@farmslot/recipe-runner`.

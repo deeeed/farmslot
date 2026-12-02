@@ -1,1 +1,0 @@
-- Attach concise `tool.title` labels on Pi native `tool.started` and `tool.completed` events for file, command, and search tool calls.

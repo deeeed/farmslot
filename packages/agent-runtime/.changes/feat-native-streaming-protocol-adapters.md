@@ -1,1 +1,0 @@
-- Forward streaming thinking deltas, bounded live tool output deltas, Pi inline edit/write diffs, and per-turn usage telemetry across native runner adapters (Pi, Claude, Codex, ACP) and the native conversation journal.

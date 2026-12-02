@@ -1,1 +1,0 @@
-- Enable `lintRedactedParams` only on the recorded root recipe in `validateRecipeAdapterAware` so child dependency parameters are not rejected by invocation redaction lint.

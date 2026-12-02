@@ -1,1 +1,0 @@
-- Resolve remote provider-account helpers from the connected node's reported checkout directory, dev gateway `FARMSLOT_STATE_DIR`/`FARMSLOT_NODE_DIR` overrides, or a pre-execution node probe (with active gateway checkout fallback for local runs), and keep resolved legacy roots eligible for immutable support-bundle remapping.

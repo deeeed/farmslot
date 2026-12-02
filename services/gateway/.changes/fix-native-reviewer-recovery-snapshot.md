@@ -1,1 +1,0 @@
-- fix(gateway): retry transient `slot-exec-error` review snapshot captures once, surface underlying snapshot failure details, and hold recoverable review infrastructure/snapshot errors in `review-failed` with the slot preserved for clean replay instead of failing the run.

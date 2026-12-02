@@ -1,1 +1,0 @@
-- Resolve `EvidenceReviewModel.claimFocusPath(id)` to a criterion's playable measured clip video before falling back to its first evidence file so timed video proofs stay directly focusable even when no publication screenshot is selected.

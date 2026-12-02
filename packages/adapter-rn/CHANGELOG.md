@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-rn` (published as `@farmslot/expo-reci
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.31.41 - 2026-12-02
+
+- Pass `FARMSLOT_AGENT_DEVICE_SESSION` and `FARMSLOT_AGENT_DEVICE_STATE_DIR` through the recipe run environment (without mutating `process.env`) when running through the agent-device UI transport.
+
 ## 0.31.40 - 2026-11-30
 
 - Depend on `@farmslot/agent-runtime` 0.51.7, so consumers resolve one copy of `@farmslot/protocol` and `@farmslot/recipe-runner`.

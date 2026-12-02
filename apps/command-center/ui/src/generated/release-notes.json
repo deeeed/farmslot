@@ -1,7 +1,11 @@
 {
-  "version": "0.36.14",
-  "date": "2026-11-30",
+  "version": "0.37.0",
+  "date": "2026-12-02",
   "items": [
-    "The pool config page shows each slot's fixture overrides with an Override badge and edits `fixture_overrides` and `vars` in place"
+    "feat: add contextual \"Ask Co-Pilot\" handoff buttons on `#decisions` cards and unhealthy `#fleet` machine, slot, and resource cards using structured sanitized prompts over `copilot-prompt-request`",
+    "Replace native `<select>` dropdowns on `#copilot` and native session views with a reusable dark-themed `<sleek-select>` modal picker, fix `#copilot` dark-mode link and control contrast, and add a smart `<native-workspace-picker>` modal with single-node auto-selection, multi-node filter pills, and first-class arbitrary custom folder support",
+    "feat: add collapsible Live Active Operations & Decision Dock (`<copilot-ops-dock>`) inside Command Center Always-On Co-Pilot, reading cached runs and decisions via `resource-cache` with audited quick-action confirmation, inspect links, and Ask Co-Pilot prompt handoff",
+    "feat: add Always-On Orchestrator Co-Pilot preset button (`Local Sparks · DeepSeek V4.1 Flash`), autostart safety tier selector, offline provider policy and fallback target inputs, and live fallback/skipped status badges",
+    "Hide closed and failed standalone native sessions by default in Sessions and add a compact \"Show closed (N)\" toggle to reveal them on demand"
   ]
 }

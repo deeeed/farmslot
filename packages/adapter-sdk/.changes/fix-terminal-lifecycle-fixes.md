@@ -1,1 +1,0 @@
-- Document that a readiness fix's thrown error reaches `doctor --fix` output only through its `publicMessage` string.

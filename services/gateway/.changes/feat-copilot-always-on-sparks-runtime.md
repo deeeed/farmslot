@@ -1,1 +1,0 @@
-- feat: support opt-in always-on Co-Pilot with configurable safety tier (defaulting to dangerous), local Sparks DeepSeek preset, skip/fallback unavailability policy, and project/log-aware orchestrator bootstrap brief

@@ -1,1 +1,0 @@
-- fix: archive superseded failed runs when closing a backlog item via `backlog.closeShipped`

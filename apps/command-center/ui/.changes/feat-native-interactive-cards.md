@@ -1,1 +1,0 @@
-- Render interactive `choice`, `dispatch`, and `navigate` cards with live Runner/Model/Effort pickers, typed semantic deep links, local Dismiss and derived Replaced states, upgraded blocking `question.requested` cards, and a Dev Harness showcase.

@@ -1,1 +1,0 @@
-- Update Command Center `#devices` so clicking **All Running** opens running device panes in a paused standby state (preserving any panes already streaming) instead of immediately subscribing every pane at once, and add **Stream All** / **Pause All** toolbar controls alongside per-pane Stream/Pause toggles.

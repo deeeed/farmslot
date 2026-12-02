@@ -1,1 +1,0 @@
-- Hide the per-project analytics summary strip on the Command Center Runs page so the runs list renders directly under the filter bar.

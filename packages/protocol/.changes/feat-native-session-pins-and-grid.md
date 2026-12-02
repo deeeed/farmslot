@@ -1,1 +1,0 @@
-- Register `nativePanes` in `VIEW_STATE_PARAMETERS` and shared view-link repeated query parameters so inline native session tiles in `#sessions` synchronize with shared URL state and browser history.

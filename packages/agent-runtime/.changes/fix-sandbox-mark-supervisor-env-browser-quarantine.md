@@ -1,1 +1,0 @@
-- Record a SHA-256 `runtimeEnvFingerprint` of inherited provider and macOS GUI-session environment variables in native `host.json` so idle supervisors recycle automatically when credentials or the Mach bootstrap session drift.
