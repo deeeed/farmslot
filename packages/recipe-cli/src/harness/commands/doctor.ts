@@ -863,8 +863,16 @@ async function runDoctorFix(
   const total = 2 + repairs.length + (fix?.repair ? 1 : 0);
   let index = 0;
   const stage = (name: string) => stages.stage(name, { index: ++index, total });
-  const reason = (id: string, error: unknown) =>
-    (reasons[id] = error instanceof Error ? error.message : String(error));
+  // A fix's error reaches the stage line, the envelope and prepare's report only
+  // through its `publicMessage` string: a raw message may carry a secret.
+  const reason = (id: string, error: unknown): string => {
+    const publicMessage =
+      error instanceof Error && 'publicMessage' in error ? error.publicMessage : undefined;
+    return (reasons[id] =
+      typeof publicMessage === 'string'
+        ? publicMessage
+        : `${id} failed; its error is not marked public. Run the repair by hand to see it.`);
+  };
 
   try {
     const contextStage = stage('runtime-context');

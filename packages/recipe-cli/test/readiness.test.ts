@@ -1042,7 +1042,15 @@ describe('doctor', () => {
             {
               id: 'ports',
               apply: () => {
-                throw new Error('port 8081 is taken');
+                throw Object.assign(new Error('port 8081 is taken'), {
+                  publicMessage: 'port 8081 is taken',
+                });
+              },
+            },
+            {
+              id: 'db',
+              apply: () => {
+                throw new Error('postgres://owner:secret@localhost/db refused');
               },
             },
           ],
@@ -1063,28 +1071,32 @@ describe('doctor', () => {
     const envelope = JSON.parse(result.stdout) as Record<string, unknown>;
     assert.equal('stages' in envelope, false);
     assert.deepEqual(envelope.fixed, ['deps', 'wallet']);
-    // Each failed fix keeps its own error in the envelope and the error message.
+    // A fix's public error is reported; any other error is withheld everywhere.
     assert.deepEqual(envelope.reasons, {
       ports: 'port 8081 is taken',
+      db: 'db failed; its error is not marked public. Run the repair by hand to see it.',
       overlay: 'runtime overlay install failed (exit 1)',
     });
     assert.equal(
       (envelope.error as { message: string }).message,
-      'doctor --fix could not make every required check pass (ports: port 8081 is taken; overlay: runtime overlay install failed (exit 1))',
+      'doctor --fix could not make every required check pass (ports: port 8081 is taken; db: db failed; its error is not marked public. Run the repair by hand to see it.; overlay: runtime overlay install failed (exit 1))',
     );
+    assert.doesNotMatch(`${result.stdout}${lines.join('\n')}`, /secret/u);
     assert.deepEqual(
       lines.map((line) => line.replace(/, \d+s$/u, '')),
       [
-        '[1/5] runtime-context: started',
-        '[1/5] runtime-context: done',
-        '[2/5] deps: started',
-        '[2/5] deps: done, fixed',
-        '[3/5] ports: started',
-        '[3/5] ports: failed, port 8081 is taken',
-        '[4/5] overlay: started',
-        '[4/5] overlay: failed, runtime overlay install failed (exit 1)',
-        '[5/5] host repair: started',
-        '[5/5] host repair: done, fixed wallet',
+        '[1/6] runtime-context: started',
+        '[1/6] runtime-context: done',
+        '[2/6] deps: started',
+        '[2/6] deps: done, fixed',
+        '[3/6] ports: started',
+        '[3/6] ports: failed, port 8081 is taken',
+        '[4/6] db: started',
+        '[4/6] db: failed, db failed; its error is not marked public. Run the repair by hand to see it.',
+        '[5/6] overlay: started',
+        '[5/6] overlay: failed, runtime overlay install failed (exit 1)',
+        '[6/6] host repair: started',
+        '[6/6] host repair: done, fixed wallet',
       ],
     );
   });

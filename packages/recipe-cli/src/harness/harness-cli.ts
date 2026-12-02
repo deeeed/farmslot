@@ -548,29 +548,38 @@ function detectedSlotLine(out: HelpPaint, slotAdapter: HarnessHelp['slotAdapter'
     process.env.RECIPE_RUNTIME_DIR || DEFAULT_RECIPE_RUNTIME_DIR,
     'agentic-runtime.json',
   );
-  let ctx: Record<string, unknown>;
+  // Help never fails on the file: unreadable, torn or odd contents give no
+  // slot line, and only plain strings and port numbers reach the output.
+  let ctx: unknown;
   try {
-    ctx = JSON.parse(fs.readFileSync(ctxPath, 'utf8')) as Record<string, unknown>;
-  } catch (error) {
-    // No context file, or one mid-write: no slot line. Anything else is a bug.
-    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return null;
-    }
-    throw error;
+    ctx = JSON.parse(fs.readFileSync(ctxPath, 'utf8'));
+  } catch {
+    return null;
   }
   if (ctx === null || typeof ctx !== 'object') return null;
-  const platform = typeof ctx.platform === 'string' ? ctx.platform : undefined;
+  const field = (key: string): string | undefined => {
+    const value = (ctx as Record<string, unknown>)[key];
+    return typeof value === 'string' && value !== '' ? value : undefined;
+  };
+  const port = (key: string): number | undefined => {
+    const value = (ctx as Record<string, unknown>)[key];
+    return Number.isInteger(value) && (value as number) > 0 ? (value as number) : undefined;
+  };
+  const platform = field('platform');
   const adapter = (platform ? slotAdapter?.(platform) : undefined) ?? helpAdapter();
   const parts: string[] = [];
-  if (ctx.slotId) parts.push(`slot ${out('ok', String(ctx.slotId))}`);
-  if (ctx.simulator) parts.push(`device ${out('ok', String(ctx.simulator))}`);
-  const devServerPort = ctx.watcherPort ?? ctx.devServerPort ?? ctx.metroPort;
+  const slotId = field('slotId');
+  const simulator = field('simulator');
+  const gitBranch = field('gitBranch');
+  if (slotId) parts.push(`slot ${out('ok', slotId)}`);
+  if (simulator) parts.push(`device ${out('ok', simulator)}`);
+  const devServerPort = port('watcherPort') ?? port('devServerPort') ?? port('metroPort');
   // A library adapter registers only when a command selects it, so help names
   // the port without the adapter's label rather than looking up an absent one.
   const surface = adapter && harnessAdapters().has(adapter) ? harnessAdapter(adapter) : undefined;
   const label = surface ? !surface.headless && surface.devServer.label : adapter && 'dev server';
   if (label && devServerPort) parts.push(`${label} :${out('ok', String(devServerPort))}`);
-  if (ctx.gitBranch) parts.push(`branch ${out('info', String(ctx.gitBranch))}`);
+  if (gitBranch) parts.push(`branch ${out('info', gitBranch)}`);
   if (parts.length === 0) return null;
   return `${out('label', 'SLOT')} — this checkout is a prepared slot: ${parts.join(' · ')}`;
 }
