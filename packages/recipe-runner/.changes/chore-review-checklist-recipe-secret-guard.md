@@ -1,1 +1,0 @@
-- Reuse `@farmslot/protocol`'s `RECIPE_REDACTED_PARAM_KEY_PATTERN` and `RECIPE_PUBLIC_PARAM_KEY_PATTERN` in `redactRecipeParams` so runtime redaction and authoring validation stay in sync.

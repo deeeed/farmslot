@@ -1,1 +1,0 @@
-- Add shared multimodal native chat attachment protocol (`native.session.attachment.upload`, MIME/size/count limits, `attachments` on `native.session.send` and session events, and unified runner/model multimodal capability classification).

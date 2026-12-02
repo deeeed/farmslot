@@ -6,6 +6,10 @@ All notable changes to `@farmslot/skills` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.13.26 - 2026-12-02
+
+- Republish on @farmslot/protocol@0.93.0 and @farmslot/agent-runtime@0.51.8.
+
 ## 0.13.25 - 2026-11-25
 
 - The child-unit example marks the rows done so far in one call (`mark sub perps-review 1-4`) and finishes with `complete --rows`, instead of one call per row.

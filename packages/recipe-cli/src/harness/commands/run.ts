@@ -76,6 +76,7 @@ import {
   type RunFallbackEvidence,
   runHealViolation,
   runRecipe,
+  violationUserAction,
 } from '../run-engine.js';
 import { type RunObservers, startRunObservers } from '../run-observers.js';
 import { recipeRunOptionsFromCli } from '../run-options.js';
@@ -723,9 +724,7 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
           : [],
       );
       if (violation !== null) {
-        const userAction =
-          violation.userAction ??
-          `inspect ${shellQuote(result.summaryPath)} and ${shellQuote(result.tracePath)}; fix the application or recipe failure before retrying`;
+        const userAction = violationUserAction(violation, adapter, result);
         stream.error(healViolationError(violation, userAction));
         if (stream.enabled) {
           stream.complete('fail', violation.exitCode, {
@@ -742,6 +741,7 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
           adapter,
           fallbacks,
           report?.path,
+          userAction,
         );
       }
       if (!report) throw new Error('Recipe run did not finalize its report.');

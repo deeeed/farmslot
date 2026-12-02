@@ -1,1 +1,0 @@
-- Abort `spawnScriptStreaming` leaves cleanly when `forward: 'original'` hits a closed `stdout` pipe (`EPIPE`), preventing streaming commands like `logs --follow | head` from hanging after the reader exits.

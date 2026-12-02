@@ -1,2 +1,0 @@
-- Route gateway GitHub REST, GraphQL, PR publish, and PR discovery requests through node/user-local owner-to-account mappings (`github-accounts.json` / `FARMSLOT_GITHUB_ACCOUNTS_BY_OWNER`) via `gh auth token --user` without changing the global active `gh` account.
-- Align publish-package baseline provenance validation so verified fix-bug `BUG_MARKER` commits directly on top of the frozen publication merge base (and global `console.warn`/`info`/`debug` markers) are admitted as before-only evidence under the same clean selected-head check.

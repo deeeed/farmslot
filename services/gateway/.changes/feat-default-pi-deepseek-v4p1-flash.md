@@ -1,1 +1,0 @@
-- Use provider-qualified `DEFAULT_PI_MODEL` (`litellm/deepseek-v4p1-flash`) as the default Pi model in `resolvePiModel`, Pi runner launches/auth checks, and native pickers while preserving `xai/grok-*` qualification for bare `grok-*` models.

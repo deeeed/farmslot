@@ -1,1 +1,0 @@
-- Expose read-only `/api/ui-bundle/manifest` and `/api/ui-bundle/files/<path>` endpoints so Farmslot Desktop can sync SHA-256-verified Command Center UI bundles from the connected gateway.

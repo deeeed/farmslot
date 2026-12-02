@@ -1,1 +1,0 @@
-- Hold structured reviewer startup, auth, and launch-gate failures during the `review` step in `review-failed` (retaining the slot and untouched warm sessions for 1-click replay) instead of failing the run and releasing its slot.

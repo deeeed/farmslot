@@ -1,1 +1,0 @@
-- Add password sign-in exchange params, the unauthenticated `signIn` hint, and one shared reader for a typed password, pairing code or token.

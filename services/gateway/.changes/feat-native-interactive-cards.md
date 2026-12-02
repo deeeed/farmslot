@@ -1,1 +1,0 @@
-- Document `farmslot-card` choice and dispatch interactive card schemas and proposal-only confirmation rules in the Gateway Co-Pilot bootstrap brief.

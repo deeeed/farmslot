@@ -1,1 +1,0 @@
-- Update Command Center sign-in to exchange passwords and pairing codes for device sessions via one unified credential field and update CDP login helpers to target `.auth-secret`.

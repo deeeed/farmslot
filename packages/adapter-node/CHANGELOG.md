@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-node` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.8.38 - 2026-12-02
+
+- Republish on @farmslot/adapter-sdk@0.31.6 and @farmslot/recipe-runner@0.52.9.
+
 ## 0.8.37 - 2026-11-30
 
 - Depend on `@farmslot/protocol` 0.92.6 and `@farmslot/recipe-runner` 0.52.8, so consumers resolve one copy of each.

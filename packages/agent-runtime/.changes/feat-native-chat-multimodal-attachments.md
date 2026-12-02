@@ -1,1 +1,0 @@
-- Stage chunked native chat attachments (`0600` private storage with hash-derived filenames and session-close cleanup) in `NativeSessionManager` and deliver multimodal content blocks/staged file references to Claude, Codex, Pi, and ACP runners.

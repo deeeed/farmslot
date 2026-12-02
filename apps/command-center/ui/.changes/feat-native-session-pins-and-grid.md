@@ -1,1 +1,0 @@
-- Add independent left-sidebar pinning for standalone native LLM sessions and Co-Pilot, inline compact `<native-session-view compact>` panes in `#sessions` next to tmux terminals under Active Sessions, and Co-Pilot labeling with an Active/All filter in the Switch native session modal.
