@@ -138,9 +138,30 @@ test('linkedRunEvidencePin routes output-review decisions cleanly and enforces a
       },
     },
   };
+  const digestReview = 'd'.repeat(64);
+  const reviewDecision: RunDecision = {
+    id: 'pr-rev-1',
+    type: 'engine_human_gate',
+    title: 'PR review gate',
+    description: 'Review PR findings',
+    actions: [],
+    createdAt: '2026-01-02',
+    resolvedAt: '2026-01-02T01:00:00Z',
+    resolvedAction: 'approve',
+    payload: {
+      kind: 'review',
+      prNumber: 42,
+      artifactBundle: {
+        storeId: 's1',
+        bundleDigest: digestReview,
+        taskKey: 't1',
+        manifestDigest: 'manifest-rev',
+      },
+    } as RunDecision['payload'],
+  };
   const run = {
     id: 'run-1',
-    decisions: [outputReview],
+    decisions: [outputReview, reviewDecision],
     output: {
       capturedAt: '2026-01-03',
       workerFinished: true,
@@ -155,10 +176,10 @@ test('linkedRunEvidencePin routes output-review decisions cleanly and enforces a
     },
   };
 
-  // Explicit output-review pin resolves to output-review (not publication gate unavailable).
+  // Explicit output-review pin via dedicated snapshot params resolves to output-review.
   const outPin = linkedRunEvidencePin(
     run,
-    `#run/run-1?panel=evidence&tab=evidence&reviewDecision=out-rev-1&artifactBundle=${digestA}`,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotDecision=out-rev-1&snapshotBundle=${digestA}`,
   );
   assert.equal(outPin?.status, 'output-review');
   if (outPin?.status === 'output-review') {
@@ -166,35 +187,54 @@ test('linkedRunEvidencePin routes output-review decisions cleanly and enforces a
     assert.equal(outPin.bundleDigest, digestA);
   }
   assert.equal(
-    linkedPublicationGate(run, `#run/run-1?panel=evidence&tab=evidence&reviewDecision=out-rev-1`),
+    linkedPublicationGate(run, `#run/run-1?panel=evidence&tab=evidence&snapshotDecision=out-rev-1`),
     undefined,
+  );
+
+  // Explicit retained PR review decision pin resolves to `review` and does not mount publication gate.
+  const reviewPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotDecision=pr-rev-1&snapshotBundle=${digestReview}`,
+  );
+  assert.equal(reviewPin?.status, 'review');
+  if (reviewPin?.status === 'review') {
+    assert.equal(reviewPin.decision.id, 'pr-rev-1');
+    assert.equal(reviewPin.bundleDigest, digestReview);
+  }
+  assert.equal(
+    linkedPublicationGate(run, `#run/run-1?panel=evidence&tab=evidence&snapshotDecision=pr-rev-1`),
+    null,
   );
 
   // Bundle-only link matching historical output-review binds to that decision.
   const bundleDecisionPin = linkedRunEvidencePin(
     run,
-    `#run/run-1?panel=evidence&tab=evidence&artifactBundle=${digestA}`,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotBundle=${digestA}`,
   );
   assert.equal(bundleDecisionPin?.status, 'output-review');
 
-  // Bundle-only link matching current run output binds to run-output.
+  // Bundle-only link matching current run output binds to run-output and suppresses unrelated publication gate.
   const bundleOutputPin = linkedRunEvidencePin(
     run,
-    `#run/run-1?panel=evidence&tab=evidence&artifactBundle=${digestB}`,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotBundle=${digestB}`,
   );
   assert.deepEqual(bundleOutputPin, { status: 'run-output', bundleDigest: digestB });
+  assert.equal(
+    linkedPublicationGate(run, `#run/run-1?panel=evidence&tab=evidence&snapshotBundle=${digestB}`),
+    null,
+  );
 
   // Stale/unknown bundle digest after recapture is explicitly unavailable (never falls back to latest).
   const missingPin = linkedRunEvidencePin(
     run,
-    `#run/run-1?panel=evidence&tab=evidence&artifactBundle=${digestMissing}`,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotBundle=${digestMissing}`,
   );
   assert.equal(missingPin?.status, 'unavailable');
 
-  // Conflicting decisionId + bundleDigest is explicitly unavailable.
+  // Conflicting snapshotDecision + snapshotBundle is explicitly unavailable.
   const mismatchPin = linkedRunEvidencePin(
     run,
-    `#run/run-1?panel=evidence&tab=evidence&reviewDecision=out-rev-1&artifactBundle=${digestB}`,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotDecision=out-rev-1&snapshotBundle=${digestB}`,
   );
   assert.equal(mismatchPin?.status, 'unavailable');
 });

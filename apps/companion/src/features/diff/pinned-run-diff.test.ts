@@ -148,8 +148,14 @@ test('resolveRunDiffPinContext blocks live workspace and newer gate fallback for
   assert.equal(loaded.unavailableReason, null);
   assert.equal(loaded.allowLiveWorkspaceDiff, false);
   assert.equal(loaded.allowOpenGateDiff, false);
+  assert.equal(loaded.gateDiffDecision, null);
   assert.deepEqual(loaded.pinnedManifest, [
-    { path: 'artifacts/old.patch', purpose: 'diff', bundleDigest: historicalDigest },
+    {
+      path: 'artifacts/old.patch',
+      purpose: 'diff',
+      recipeRunId: 'current-artifacts',
+      bundleDigest: historicalDigest,
+    },
   ]);
 
   // If the gateway returns a different bundle digest, surface an explicit unavailable error.
@@ -213,9 +219,77 @@ test('resolveRunDiffPinContext refuses live fallback for stale bundle pins and a
     recipeLoaded: false,
   });
   assert.equal(openGatePin.allowOpenGateDiff, true);
+  assert.equal(openGatePin.gateDiffDecision?.id, 'dec-open');
   assert.equal(openGatePin.allowLiveWorkspaceDiff, false);
   assert.deepEqual(openGatePin.pinnedManifest, [
-    { path: 'artifacts/open.patch', purpose: 'diff', bundleDigest: openDigest },
+    {
+      path: 'artifacts/open.patch',
+      purpose: 'diff',
+      recipeRunId: 'current-artifacts',
+      bundleDigest: openDigest,
+    },
+  ]);
+
+  // A resolved ready decision binds gateDiffDecision so reviewSnapshot.diffPath/diffHash verifies against the saved bundle.
+  const resolvedDigest = 'e'.repeat(64);
+  const resolvedReadyRun: RunEvidenceSource = {
+    id: 'run-diff-4',
+    decisions: [
+      decisionFixture(
+        'dec-resolved-ready',
+        {
+          kind: 'ready',
+          prNumber: 77,
+          repo: 'deeeed/farmslot',
+          workerReport: '',
+          branch: 'feat/resolved',
+          diffStat: { files: 1, additions: 3, deletions: 1 },
+          prPackage: {
+            id: 'pkg-resolved-id',
+            packageHash: 'pkg-resolved',
+            artifactPath: 'artifacts/pr-package.json',
+            artifactBundle: bundleRef(resolvedDigest, 'manifest-resolved'),
+            evidenceManifest: [],
+            reviewSnapshot: {
+              diffPath: 'artifacts/review-snapshot.diff',
+              diffHash: 'f'.repeat(64),
+              baseSha: '1'.repeat(40),
+              headSha: '2'.repeat(40),
+              capturedAt: '2026-12-01T00:00:00Z',
+              source: 'local-git',
+            },
+            branch: 'feat/resolved',
+            diffStat: { files: 1, additions: 3, deletions: 1 },
+            draftTitle: 'Resolved PR',
+            draftBody: '',
+            reviewArtifactIds: [],
+            gatePolicy: { owner: 'human', publishAuthority: 'human', reason: 'test' },
+            publicationTarget: 'ready',
+            publicationStatus: 'not_published',
+            createdAt: '2026-12-01T00:00:00Z',
+          },
+        },
+        '2026-12-01T01:00:00Z',
+      ),
+    ],
+    output: undefined,
+  };
+  const resolvedPin = resolveRunDiffPinContext({
+    run: resolvedReadyRun,
+    requestedDecisionId: 'dec-resolved-ready',
+    requestedBundleDigest: resolvedDigest,
+    recordedEvidence: null,
+    recipeLoaded: false,
+  });
+  assert.equal(resolvedPin.gateDiffDecision?.id, 'dec-resolved-ready');
+  assert.equal(resolvedPin.allowLiveWorkspaceDiff, false);
+  assert.deepEqual(resolvedPin.pinnedManifest, [
+    {
+      path: 'artifacts/review-snapshot.diff',
+      purpose: 'diff',
+      recipeRunId: 'current-artifacts',
+      bundleDigest: resolvedDigest,
+    },
   ]);
 
   const stalePin = resolveRunDiffPinContext({
@@ -226,6 +300,7 @@ test('resolveRunDiffPinContext refuses live fallback for stale bundle pins and a
     recipeLoaded: true,
   });
   assert.equal(stalePin.allowOpenGateDiff, false);
+  assert.equal(stalePin.gateDiffDecision, null);
   assert.equal(stalePin.allowLiveWorkspaceDiff, false);
   assert.match(stalePin.unavailableReason ?? '', /no longer available/i);
   assert.deepEqual(stalePin.pinnedManifest, []);

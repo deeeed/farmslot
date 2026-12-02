@@ -89,7 +89,6 @@ export function useArtifactViewerController() {
     decisionKind,
     ac,
     evidence,
-    decisionId,
     evidenceDecision,
     evidenceExecution,
     bundleDigest,
@@ -103,7 +102,6 @@ export function useArtifactViewerController() {
     /** Acceptance criterion whose evidence the viewer opens on (with `evidence`). */
     ac?: string | string[];
     evidence?: string | string[];
-    decisionId?: string | string[];
     evidenceDecision?: string | string[];
     /** The execution read within `evidenceDecision`'s snapshot. */
     evidenceExecution?: string | string[];
@@ -136,8 +134,8 @@ export function useArtifactViewerController() {
   const documentAbortRef = useRef<AbortController | null>(null);
   const syncRequestRef = useRef<symbol | undefined>(undefined);
 
-  const explicitDecisionId =
-    routeParamString(evidenceDecision).trim() || routeParamString(decisionId).trim();
+  // Keep explicit snapshot pins (`evidenceDecision` / `bundleDigest`) separate from Gate tab `decisionId`.
+  const explicitDecisionId = routeParamString(evidenceDecision).trim();
   const explicitBundleDigest = routeParamString(bundleDigest).trim();
   const evidencePin = useMemo(
     () => resolveRunEvidencePin(run, explicitDecisionId || null, explicitBundleDigest || null),
@@ -304,25 +302,25 @@ export function useArtifactViewerController() {
       : selectedRecipeRunId;
   const manifest = useMemo(() => {
     if (pinnedUnavailableError || awaitingRequestedRecipeRun) return [];
-    const stampPinnedBundle = (
+    const stampPinnedTaskRelative = (
       entries: readonly ArtifactManifestEntry[],
     ): ArtifactManifestEntry[] =>
-      pinnedBundleDigest
-        ? entries.map((entry) =>
-            entry.bundleDigest ? entry : { ...entry, bundleDigest: pinnedBundleDigest },
-          )
-        : [...entries];
+      entries.map((entry) => ({
+        ...entry,
+        recipeRunId: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+        ...(pinnedBundleDigest && !entry.bundleDigest ? { bundleDigest: pinnedBundleDigest } : {}),
+      }));
     if (frozenDecision?.payload?.kind === 'ready') {
       const readyManifest =
         frozenDecision.payload.prPackage?.evidenceManifest ??
         frozenDecision.payload.artifactManifest ??
         [];
-      return stampPinnedBundle(readyManifest);
+      return pinnedActive ? stampPinnedTaskRelative(readyManifest) : [...readyManifest];
     }
     if (pinnedActive) {
       // Never substitute current `run.output.artifactManifest` for a pinned historical snapshot;
       // wait for the pinned gateway `recordedEvidence.report` manifest.
-      return stampPinnedBundle(recordedEvidence?.report?.artifactManifest ?? []);
+      return stampPinnedTaskRelative(recordedEvidence?.report?.artifactManifest ?? []);
     }
     if (frozenDecision?.payload?.kind === 'output-review')
       return recordedEvidence?.report?.artifactManifest ?? run?.output?.artifactManifest ?? [];
@@ -364,12 +362,18 @@ export function useArtifactViewerController() {
       artifactUrlForEntry(
         gatewayUrl,
         runId ?? '',
-        pinnedBundleDigest && !entry.bundleDigest
-          ? { ...entry, bundleDigest: pinnedBundleDigest }
+        pinnedActive
+          ? {
+              ...entry,
+              recipeRunId: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+              ...(pinnedBundleDigest && !entry.bundleDigest
+                ? { bundleDigest: pinnedBundleDigest }
+                : {}),
+            }
           : entry,
         artifactMirrorEpoch,
       ),
-    [artifactMirrorEpoch, gatewayUrl, pinnedBundleDigest, runId],
+    [artifactMirrorEpoch, gatewayUrl, pinnedActive, pinnedBundleDigest, runId],
   );
   const evidenceModel = useMemo(
     () =>
@@ -625,9 +629,7 @@ export function useArtifactViewerController() {
           ...diffRouteContext,
           ...(path ? { path } : {}),
           ...(workspaceRecipeRunId ? { recipeRun: workspaceRecipeRunId } : {}),
-          ...(frozenDecisionId && pinnedActive
-            ? { decisionId: frozenDecisionId, evidenceDecision: frozenDecisionId }
-            : {}),
+          ...(frozenDecisionId && pinnedActive ? { evidenceDecision: frozenDecisionId } : {}),
           ...(pinnedBundleDigest ? { bundleDigest: pinnedBundleDigest } : {}),
         },
       });

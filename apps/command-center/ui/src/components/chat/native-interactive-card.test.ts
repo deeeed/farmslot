@@ -575,7 +575,7 @@ test('review-gate card displays claims/cost/media and submits reply without call
   assert.match(
     openMarkup,
     new RegExp(
-      `#run/run-2658\\?panel=evidence&tab=evidence&reviewDecision=dec-2658&artifactBundle=${bundleDigest}`,
+      `#run/run-2658\\?panel=evidence&tab=evidence&snapshotDecision=dec-2658&snapshotBundle=${bundleDigest}`,
     ),
   );
 

@@ -62,7 +62,7 @@ export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
     'cmpSort cmpTab diffArtifact diffRun direction evidence evidencePreview family familyId flow flowType focus gate graph intent lane ' +
     'layout lightboxIndex lightboxRecipeRunId machines modal mode model node panel parentRunId pr prDraft prEditor prHistory prHost project projects ' +
     'prPane prScope prSection prSort prTab prTarget publicationReviews q refresh qaInputs qaProfileId repo reviewMachine ' +
-    'reviewValidationDepth round run runner runsTab slot sort start_ref startRef state status step suggestion tab tag ticket tokens trajectory transport ' +
+    'reviewValidationDepth round run runner runsTab slot sort snapshotBundle snapshotDecision start_ref startRef state status step suggestion tab tag ticket tokens trajectory transport ' +
     'validationDepth variant view window worker group promote runnerPicker slotSelector spec workGraphProject wgSort wgDirection sharedView sessionId executionNodeId'
   ).split(' '),
   ...ARTIFACT_BROWSER_PARAMS,

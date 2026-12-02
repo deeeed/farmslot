@@ -36,6 +36,7 @@ import { useRunOutputReport } from '../../hooks/useRunOutputReport';
 import { useRunResourcePosture } from '../../hooks/useRunResourcePosture';
 import {
   artifactsForRecipeRun,
+  CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
   DECISION_EVIDENCE_RECIPE_RUN_PARAM,
   resolveRecipeRunSelection,
 } from '../../lib/artifact-url';
@@ -127,7 +128,6 @@ export default function RunDetailScreen() {
     artifact,
     workspace,
     decisionKind,
-    decisionId,
     evidenceDecision,
     bundleDigest,
   } = useLocalSearchParams<{
@@ -137,13 +137,12 @@ export default function RunDetailScreen() {
     artifact?: string | string[];
     workspace?: string | string[];
     decisionKind?: string | string[];
-    decisionId?: string | string[];
     evidenceDecision?: string | string[];
     bundleDigest?: string | string[];
   }>();
   const resolvedRunId = routeParamString(id) || routeParamString(runId);
-  const requestedDecisionId =
-    routeParamString(evidenceDecision).trim() || routeParamString(decisionId).trim() || null;
+  // Keep explicit snapshot pins (`evidenceDecision` / `bundleDigest`) separate from Gate tab `decisionId`.
+  const requestedDecisionId = routeParamString(evidenceDecision).trim() || null;
   const requestedBundleDigest = routeParamString(bundleDigest).trim() || null;
   const reviewPackageTab = useReviewPackageTab();
   const isTimelineTab = reviewPackageTab === 'timeline';
@@ -175,7 +174,6 @@ export default function RunDetailScreen() {
         ? evidencePin.bundleDigest
         : requestedBundleDigest;
     if (effectiveDecision) {
-      out.decisionId = effectiveDecision;
       out.evidenceDecision = effectiveDecision;
     }
     if (effectiveBundle) out.bundleDigest = effectiveBundle;
@@ -273,9 +271,36 @@ export default function RunDetailScreen() {
   const pinnedAwaitingReport = Boolean(
     pinnedActive &&
     !pinnedUnavailableReason &&
+    !(evidencePin.status === 'decision' && evidencePin.decision.payload?.kind === 'ready') &&
     !recordedEvidence?.report &&
     recipeObservation.status !== 'error',
   );
+  const pinnedManifest = useMemo(() => {
+    if (!pinnedActive || pinnedUnavailableReason) return undefined;
+    const raw =
+      evidencePin.status === 'decision' && evidencePin.decision.payload?.kind === 'ready'
+        ? (evidencePin.decision.payload.prPackage?.evidenceManifest ??
+          evidencePin.decision.payload.artifactManifest ??
+          recordedEvidence?.report?.artifactManifest ??
+          [])
+        : (recordedEvidence?.report?.artifactManifest ?? []);
+    const digest = pinnedBundleDigest ?? loadedReportBundleDigest;
+    return raw.map((entry) => {
+      const existingDigest = 'bundleDigest' in entry ? entry.bundleDigest : undefined;
+      return {
+        ...entry,
+        recipeRunId: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+        ...(digest && !existingDigest ? { bundleDigest: digest } : {}),
+      };
+    });
+  }, [
+    evidencePin,
+    loadedReportBundleDigest,
+    pinnedActive,
+    pinnedBundleDigest,
+    pinnedUnavailableReason,
+    recordedEvidence?.report?.artifactManifest,
+  ]);
   const evidenceModel = useMemo(
     () =>
       createEvidenceReviewModel({
@@ -292,7 +317,7 @@ export default function RunDetailScreen() {
         artifacts: pinnedUnavailableReason
           ? []
           : pinnedActive
-            ? (recordedEvidence?.report?.artifactManifest ?? [])
+            ? (pinnedManifest ?? [])
             : run
               ? extractRunArtifactManifest(run)
               : [],
@@ -315,6 +340,7 @@ export default function RunDetailScreen() {
       evidencePin,
       outputReview,
       pinnedActive,
+      pinnedManifest,
       pinnedUnavailableReason,
       recordedEvidence,
       run?.output,
@@ -603,7 +629,7 @@ export default function RunDetailScreen() {
   ) => {
     if (evidencePin.status === 'unavailable') return;
     const recipeRunParam =
-      pinnedEvidenceParams.decisionId && !recipeRunId
+      pinnedEvidenceParams.evidenceDecision && !recipeRunId
         ? DECISION_EVIDENCE_RECIPE_RUN_PARAM
         : (recipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM);
     if (artifactPath && diffArtifactCandidate([{ path: artifactPath }])) {
@@ -918,6 +944,7 @@ export default function RunDetailScreen() {
         !pinnedAwaitingReport ? (
           <RunReviewWorkspaceSummary
             run={run}
+            artifactManifest={pinnedManifest}
             gates={workspaceGates}
             gatewayUrl={gatewayUrl}
             artifactAuthHeaders={artifactAuthHeaders}

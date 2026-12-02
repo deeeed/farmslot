@@ -61,32 +61,23 @@ import { resolveRunDiffPinContext } from './pinned-run-diff';
 
 const emptyRecipeRuns: RecipeRunArtifactGroup[] = [];
 export default function DiffViewerScreen() {
-  const {
-    runId,
-    path,
-    recipeRun,
-    workspace,
-    decisionKind,
-    decisionId,
-    evidenceDecision,
-    bundleDigest,
-  } = useLocalSearchParams<{
-    runId: string;
-    path?: string;
-    recipeRun?: string;
-    workspace?: string | string[];
-    decisionKind?: string | string[];
-    decisionId?: string | string[];
-    evidenceDecision?: string | string[];
-    bundleDigest?: string | string[];
-  }>();
+  const { runId, path, recipeRun, workspace, decisionKind, evidenceDecision, bundleDigest } =
+    useLocalSearchParams<{
+      runId: string;
+      path?: string;
+      recipeRun?: string;
+      workspace?: string | string[];
+      decisionKind?: string | string[];
+      evidenceDecision?: string | string[];
+      bundleDigest?: string | string[];
+    }>();
   const router = useRouter();
   const focused = useIsFocused();
   const insideReviewPackageTabs = useReviewPackageTab() === 'diff';
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
   const artifactAuthHeaders = useConnectionStore((s) => s.activeProfileHttpAuthHeaders);
-  const requestedDecisionId =
-    routeParamString(evidenceDecision).trim() || routeParamString(decisionId).trim() || null;
+  // Keep explicit snapshot pins (`evidenceDecision` / `bundleDigest`) separate from Gate tab `decisionId`.
+  const requestedDecisionId = routeParamString(evidenceDecision).trim() || null;
   const requestedBundleDigest = routeParamString(bundleDigest).trim() || null;
   const requestedRecipeRunId = typeof recipeRun === 'string' ? recipeRun : null;
   const runQuery = useMemo(
@@ -145,7 +136,6 @@ export default function DiffViewerScreen() {
       diffPin.pin.status === 'decision' ? diffPin.pin.decision.id : requestedDecisionId;
     const effectiveBundle = diffPin.pinnedBundleDigest ?? requestedBundleDigest;
     if (effectiveDecision) {
-      out.decisionId = effectiveDecision;
       out.evidenceDecision = effectiveDecision;
     }
     if (effectiveBundle) out.bundleDigest = effectiveBundle;
@@ -243,12 +233,13 @@ export default function DiffViewerScreen() {
     ? requestedDiffPath
     : (diffArtifact?.path ?? '');
   const focusedFilePath = diffFocusedFilePathFromRequest(requestedDiffPath, manifest);
-  // An open gate shows its retained package diff, held or verified when opened, before any
-  // inferred diff artifact. Without it the screen keeps its artifact and workspace paths.
-  // When explicitly pinned to a historical decision or bundle, only use the open gate diff
-  // when the pin targets that open gate.
+  // An open gate (or an explicitly pinned ready gate, open or resolved) shows its retained
+  // package diff verified by `diffHash`, before any inferred diff artifact.
   const gateDiff = useGateDiffContent(
-    !diffPin.allowOpenGateDiff || selectedRecipeRun || requestedPathIsDiffArtifact ? null : run,
+    diffPin.gateDiffDecision === null || selectedRecipeRun || requestedPathIsDiffArtifact
+      ? null
+      : run,
+    diffPin.gateDiffDecision ?? undefined,
   );
   const gateDiffText = gateDiff.status === 'ready' ? gateDiff.text : '';
   const gateDiffActive = !gateDiffFallsBack(gateDiff);
@@ -269,6 +260,7 @@ export default function DiffViewerScreen() {
           purpose: 'diff',
           ...(recipeRunUrlParam ? { recipeRunId: recipeRunUrlParam } : {}),
         }),
+        ...(diffPin.pinnedActive ? { recipeRunId: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM } : {}),
         ...(diffPin.pinnedBundleDigest && !diffArtifact?.bundleDigest
           ? { bundleDigest: diffPin.pinnedBundleDigest }
           : {}),

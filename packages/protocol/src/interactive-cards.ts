@@ -1791,8 +1791,8 @@ export function resolveCommandCenterCardTarget(target: InteractiveCardTarget): s
       } else if (target.tab === 'diff') {
         params.set('tab', 'diff');
       }
-      if (target.decisionId) params.set('reviewDecision', target.decisionId);
-      if (target.bundleDigest) params.set('artifactBundle', target.bundleDigest);
+      if (target.decisionId) params.set('snapshotDecision', target.decisionId);
+      if (target.bundleDigest) params.set('snapshotBundle', target.bundleDigest);
       const query = params.toString();
       return query ? `${base}?${query}` : base;
     }
@@ -1833,10 +1833,9 @@ export function resolveCompanionCardTarget(target: InteractiveCardTarget): Compa
       const id = encodeURIComponent(target.runId);
       const params: Record<string, string> = {};
       if (target.decisionId) {
-        params.decisionId = target.decisionId;
+        params.evidenceDecision = target.decisionId;
         if (target.tab === 'evidence') {
           params.recipeRun = 'decision-evidence';
-          params.evidenceDecision = target.decisionId;
         }
       }
       if (target.bundleDigest) {

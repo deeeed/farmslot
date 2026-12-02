@@ -96,6 +96,7 @@ import {
 } from '../shared/run-mirror-refresh.js';
 import type { RecipeCompleteDetail } from '../workspace/recipe-output-panel.js';
 import {
+  frozenGateArtifactUrl,
   isWorkspaceDiffArtifact,
   recipeRunArtifactUrl,
   runArtifactUrl,
@@ -532,7 +533,7 @@ export class RunDetail extends RunDetailState {
         Boolean(this._defaultDiffArtifactPath(this.run)),
       );
       if (slotDiffHash && slotDiffHash !== hash) {
-        navigateHash(slotDiffHash, 'replace');
+        navigateHash(slotDiffHash, 'replace-route');
         return;
       }
     }
@@ -1068,10 +1069,11 @@ export class RunDetail extends RunDetailState {
     const outputDecision =
       pin?.status === 'output-review'
         ? pin.decision
-        : pin?.status === 'ready' || pin?.status === 'run-output'
+        : pin?.status === 'ready' || pin?.status === 'review' || pin?.status === 'run-output'
           ? undefined
           : pendingOutputReview(run);
     const readyDecision = pin?.status === 'ready' ? pin.decision : undefined;
+    const reviewDecision = pin?.status === 'review' ? pin.decision : undefined;
     const recipeRunId = this._recipeRequestedId;
     const recordedRecipeRunId = this._recipeRuns.find(
       (group) => group.id === recipeRunId,
@@ -1096,7 +1098,12 @@ export class RunDetail extends RunDetailState {
                   ? readyDecision.payload.prPackage?.packageHash
                   : undefined,
             }
-          : {}),
+          : reviewDecision
+            ? {
+                decisionId: reviewDecision.id,
+                ...(recordedRecipeRunId ? { recordedRecipeRunId } : {}),
+              }
+            : {}),
     };
     this.recipeQuery.setQuery(resourceQuery(Methods.RUN_RECIPE_RUNS_FOR_RUN, params));
   }
@@ -1168,6 +1175,9 @@ export class RunDetail extends RunDetailState {
     this._recordedEvidence = result.recordedEvidence;
     this._evidenceGroupId = result.selectedRecipeRunId;
     this._evidenceTaskRelative = Boolean(outputDecision) || !result.recordedEvidence?.input;
+    if (linkedRunEvidencePin(run) && result.recordedEvidence?.report) {
+      this._applyEvidenceArtifactFromHash(true);
+    }
     const desired = runDetailDesiredRecipeRunId({
       recipeRuns: result.recipeRuns,
       pendingRecipeRunId: this._pendingRecipeRunSelectionId,
@@ -1319,6 +1329,56 @@ export class RunDetail extends RunDetailState {
       return;
     // Re-applied when the run, worker progress or acceptance data updates, so a
     // link that arrives before they load still opens; until then, say so.
+    const pin = linkedRunEvidencePin(this.run);
+    let linkableArtifacts: FamilyObservabilityArtifact[] = this._linkableRunArtifacts(this.run);
+    let resolveUrl: (entry: FamilyObservabilityArtifact) => string = this._artifactUrl;
+    if (pin) {
+      if (pin.status === 'unavailable') {
+        this._evidenceLightboxOpen = false;
+        this._evidenceArtifactUnavailable = { path: artifact, reason: pin.reason };
+        return;
+      }
+      if (!this._recordedEvidence?.report) {
+        if (this._recipeObservation.status === 'error') {
+          this._evidenceLightboxOpen = false;
+          this._evidenceArtifactUnavailable = {
+            path: artifact,
+            reason:
+              readFailureText(this.recipeQuery, this._now) ||
+              'The pinned evidence snapshot could not be loaded.',
+          };
+        }
+        return;
+      }
+      const loadedBundle = this._recordedEvidence.report.artifactBundle?.bundleDigest
+        ?.trim()
+        .toLowerCase()
+        .replace(/^sha256:/, '');
+      if (pin.bundleDigest && loadedBundle && loadedBundle !== pin.bundleDigest) {
+        this._evidenceLightboxOpen = false;
+        this._evidenceArtifactUnavailable = {
+          path: artifact,
+          reason: 'The loaded evidence snapshot does not match the pinned bundle.',
+        };
+        return;
+      }
+      const pinnedDigest = pin.bundleDigest ?? loadedBundle;
+      const pinnedDecisionId =
+        pin.status === 'ready' || pin.status === 'output-review' || pin.status === 'review'
+          ? pin.decision.id
+          : undefined;
+      linkableArtifacts = this._recordedEvidence.report.artifactManifest.map((entry) => ({
+        ...entry,
+        runId: this.runId,
+        familyId: this.run!.familyId,
+        source: 'artifact-manifest',
+      }));
+      resolveUrl = (entry) =>
+        frozenGateArtifactUrl(entry.runId, entry.path, {
+          bundleDigest: pinnedDigest,
+          decisionId: pinnedDecisionId,
+        });
+    }
     const acceptanceRows = runAcceptanceCriterionEvidence(this);
     const selection = resolveEvidenceLightboxLink({
       path: artifact,
@@ -1326,8 +1386,8 @@ export class RunDetail extends RunDetailState {
       acceptanceRows,
       runId: this.runId,
       familyId: this.run.familyId,
-      runArtifacts: this._linkableRunArtifacts(this.run),
-      artifactUrl: this._artifactUrl,
+      runArtifacts: linkableArtifacts,
+      artifactUrl: resolveUrl,
       progress: {
         loaded: Boolean(this.taskProgress?.operations || this.selectedStepProgress?.operations),
         runActive: isRunWorking(this.run),
@@ -1505,16 +1565,21 @@ export class RunDetail extends RunDetailState {
   private _captureEvidenceResolver(pinCurrentGroup = false): (path: string) => string {
     const runId = this.runId;
     const pin = this.run ? linkedRunEvidencePin(this.run) : undefined;
-    const group =
-      this._evidenceTaskRelative || (pin && pin.status !== 'unavailable')
-        ? null
-        : this._recipeRuns.find((group) => group.id === this._evidenceGroupId);
-    const bundleDigest =
-      pin && pin.status !== 'unavailable' && pin.bundleDigest
-        ? pin.bundleDigest
-        : pendingOutputReview(this.run)
-          ? this.run?.output?.artifactBundle?.bundleDigest
+    if (pin && pin.status !== 'unavailable') {
+      const bundleDigest =
+        pin.bundleDigest ?? this._recordedEvidence?.report?.artifactBundle?.bundleDigest;
+      const decisionId =
+        pin.status === 'ready' || pin.status === 'output-review' || pin.status === 'review'
+          ? pin.decision.id
           : undefined;
+      return (path) => frozenGateArtifactUrl(runId, path, { bundleDigest, decisionId });
+    }
+    const group = this._evidenceTaskRelative
+      ? null
+      : this._recipeRuns.find((group) => group.id === this._evidenceGroupId);
+    const bundleDigest = pendingOutputReview(this.run)
+      ? this.run?.output?.artifactBundle?.bundleDigest
+      : undefined;
     return (path) =>
       group
         ? recipeRunArtifactUrl(runId, group, { path }, { pinCurrentGroup })
@@ -2072,7 +2137,7 @@ export class RunDetail extends RunDetailState {
     const pinnedToHistoricalSnapshot = Boolean(
       pin &&
       ((pin.bundleDigest && currentOutputBundle && pin.bundleDigest !== currentOutputBundle) ||
-        ((pin.status === 'ready' || pin.status === 'output-review') &&
+        ((pin.status === 'ready' || pin.status === 'output-review' || pin.status === 'review') &&
           Boolean(pin.decision.resolvedAt))),
     );
     if (pin && !this._recordedEvidence?.report) {
@@ -2289,6 +2354,10 @@ export class RunDetail extends RunDetailState {
           }
           const pinnedDigest =
             pin.bundleDigest ?? this._recordedEvidence.report.artifactBundle?.bundleDigest;
+          const pinnedDecisionId =
+            pin.status === 'ready' || pin.status === 'output-review' || pin.status === 'review'
+              ? pin.decision.id
+              : undefined;
           const pinnedArtifacts: FamilyObservabilityArtifact[] =
             this._recordedEvidence.report.artifactManifest.map((artifact) => ({
               ...artifact,
@@ -2300,10 +2369,10 @@ export class RunDetail extends RunDetailState {
           const hasDiff = pinnedArtifacts.some((artifact) => isWorkspaceDiffArtifact(artifact));
           return renderRunArtifactExplorer(run, {
             artifactUrl: (artifact) =>
-              runArtifactUrl(
-                artifact.runId,
-                pinnedDigest ? { ...artifact, bundleDigest: pinnedDigest } : artifact,
-              ),
+              frozenGateArtifactUrl(artifact.runId, artifact.path, {
+                bundleDigest: pinnedDigest,
+                decisionId: pinnedDecisionId,
+              }),
             onEvidenceArtifactClick: (event) => this._onEvidenceArtifactClick(event),
             syncError: null,
             artifacts: pinnedArtifacts,

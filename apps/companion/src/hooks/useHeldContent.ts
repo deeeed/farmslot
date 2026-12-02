@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ImageSourcePropType } from 'react-native';
 
-import type { GitDiffResult, Run } from '@farmslot/protocol';
+import type { GitDiffResult, Run, RunDecision } from '@farmslot/protocol';
 import { activeRunDiffQuery, type ResourceQuery } from '@farmslot/protocol/client-cache';
 
 import {
@@ -78,12 +78,15 @@ function useStableHeaders<T extends ArtifactHttpHeaders | undefined>(headers: T)
  * The open gate's retained diff, verified by `diffHash`: held content first, then a live read
  * while connected. Unavailable leaves the screen on today's diff path; a mismatch is final.
  */
-export function useGateDiffContent(run: Run | null): GateDiffContent {
+export function useGateDiffContent(
+  run: Run | null,
+  explicitDecision?: RunDecision | null,
+): GateDiffContent {
   const cache = useSyncExternalStore(subscribeResourceCache, getResourceCache, getResourceCache);
   const connected = useConnectedTransport() !== null;
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
   const headers = useStableHeaders(useConnectionStore((s) => s.activeProfileHttpAuthHeaders));
-  const source = useMemo(() => gateDiffSource(run), [run]);
+  const source = useMemo(() => gateDiffSource(run, explicitDecision), [explicitDecision, run]);
   const identity = source ? `${source.runId}\n${source.path}\n${source.key.id}` : '';
   const [resolved, setResolved] = useState<{
     cache: typeof cache;

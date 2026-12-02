@@ -305,11 +305,13 @@ test('run detail ?tab=diff opens the diff artifact view outside publication gate
     liveRunDiffRedirectHash({ id: 'run-1', status: 'done', slotId: 'slot-1' }, hash, false),
     null,
   );
-  // Pinned diff links (reviewDecision / artifactBundle) must never fall back to a live slot diff.
+  // Pinned diff links (snapshotDecision / snapshotBundle / legacy reviewDecision / artifactBundle)
+  // must never fall back to a live slot diff, and snapshot params survive viewer state updates.
+  const pinnedSnapshotHash = `#run/run-1?tab=diff&snapshotDecision=dec-1&snapshotBundle=${'a'.repeat(64)}`;
   assert.equal(
     liveRunDiffRedirectHash(
       { id: 'run-1', status: 'monitoring', slotId: 'slot-1' },
-      '#run/run-1?tab=diff&reviewDecision=dec-1',
+      pinnedSnapshotHash,
       false,
     ),
     null,
@@ -317,9 +319,61 @@ test('run detail ?tab=diff opens the diff artifact view outside publication gate
   assert.equal(
     liveRunDiffRedirectHash(
       { id: 'run-1', status: 'monitoring', slotId: 'slot-1' },
-      `#run/run-1?tab=diff&artifactBundle=${'a'.repeat(64)}`,
+      `#run/run-1?tab=diff&snapshotBundle=${'a'.repeat(64)}`,
       false,
     ),
     null,
   );
+  // Toggling Search contents or clearing the artifact browser must never drop snapshotDecision/snapshotBundle.
+  const afterBrowserClear = runDetailArtifactBrowserHash(
+    'run-1',
+    emptyArtifactBrowserView(),
+    pinnedSnapshotHash,
+  );
+  assert.match(afterBrowserClear, /snapshotDecision=dec-1/);
+  assert.match(afterBrowserClear, new RegExp(`snapshotBundle=${'a'.repeat(64)}`));
+});
+
+test('navigateHash replace-route updates location via replaceState and notifies hashchange listeners', async (t) => {
+  const { navigateHash } = await import('../../utils/url-state.js');
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const previousHistory = Object.getOwnPropertyDescriptor(globalThis, 'history');
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const loc = { hash: '#run/run-1?tab=diff' };
+  const replaced: string[] = [];
+  const events: string[] = [];
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: loc });
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: {
+      replaceState: (_state: unknown, _title: string, next: string) => {
+        replaced.push(next);
+        loc.hash = next;
+      },
+      pushState: () => {},
+    },
+  });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      dispatchEvent: (event: Event) => {
+        events.push(event.type);
+        return true;
+      },
+    },
+  });
+  t.after(() => {
+    for (const [key, descriptor] of [
+      ['location', previousLocation],
+      ['history', previousHistory],
+      ['window', previousWindow],
+    ] as const) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+
+  navigateHash('#slot/slot-1?tab=diff&runId=run-1', 'replace-route');
+  assert.deepEqual(replaced, ['#slot/slot-1?tab=diff&runId=run-1']);
+  assert.deepEqual(events, ['hashchange']);
 });

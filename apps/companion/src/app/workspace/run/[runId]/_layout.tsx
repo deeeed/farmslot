@@ -29,21 +29,23 @@ export default function RunWorkspaceTabsLayout() {
   const run = useRunStore((state) =>
     state.runs.find((candidate) => candidate.id === resolvedRunId),
   );
-  const explicitDecisionId = routeParamString(evidenceDecision) || routeParamString(decisionId);
-  const gateDecisionId = explicitDecisionId || selectReviewWorkspaceDecision(run)?.id || '';
-  const explicitBundleDigest = routeParamString(bundleDigest);
-  // Only carry explicit decision/bundle pins into Evidence/Diff/Timeline/Files tabs.
-  // An inferred active gate belongs exclusively to the Gate tab so ordinary unpinned
-  // run views never inherit an implicit decision pin.
+  // Keep explicit snapshot pins (`evidenceDecision` / `bundleDigest`) strictly separate from the
+  // Gate tab's `decisionId` so switching tabs from a normal Gate (such as a No-change gate) never
+  // promotes it into an evidence pin, and bundle-only pins never mount an unrelated Gate tab.
+  const explicitEvidenceDecision = routeParamString(evidenceDecision).trim();
+  const explicitGateDecision = routeParamString(decisionId).trim();
+  const explicitBundleDigest = routeParamString(bundleDigest).trim();
+  const gateDecisionId =
+    explicitEvidenceDecision ||
+    explicitGateDecision ||
+    (!explicitBundleDigest ? selectReviewWorkspaceDecision(run)?.id || '' : '');
   const sharedParams = {
     runId: resolvedRunId,
     ...(routeParamString(recipeRun) ? { recipeRun: routeParamString(recipeRun) } : {}),
     ...(routeParamString(artifact) ? { artifact: routeParamString(artifact) } : {}),
     ...(routeParamString(workspace) ? { workspace: routeParamString(workspace) } : {}),
     ...(routeParamString(decisionKind) ? { decisionKind: routeParamString(decisionKind) } : {}),
-    ...(explicitDecisionId
-      ? { decisionId: explicitDecisionId, evidenceDecision: explicitDecisionId }
-      : {}),
+    ...(explicitEvidenceDecision ? { evidenceDecision: explicitEvidenceDecision } : {}),
     ...(explicitBundleDigest ? { bundleDigest: explicitBundleDigest } : {}),
   };
   const gateParams = {

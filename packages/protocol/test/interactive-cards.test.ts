@@ -627,12 +627,28 @@ test('resolves every semantic card target to valid Command Center and Companion 
         decisionId: 'dec-2658',
         bundleDigest: 'c'.repeat(64),
       },
-      cc: `#run/run-2658?panel=evidence&tab=evidence&reviewDecision=dec-2658&artifactBundle=${'c'.repeat(64)}`,
+      cc: `#run/run-2658?panel=evidence&tab=evidence&snapshotDecision=dec-2658&snapshotBundle=${'c'.repeat(64)}`,
       companion: {
         pathname: '/workspace/run/run-2658/evidence',
         params: {
-          decisionId: 'dec-2658',
           recipeRun: 'decision-evidence',
+          evidenceDecision: 'dec-2658',
+          bundleDigest: 'c'.repeat(64),
+        },
+      },
+    },
+    {
+      target: {
+        view: 'run' as const,
+        runId: 'run-2658',
+        tab: 'diff' as const,
+        decisionId: 'dec-2658',
+        bundleDigest: 'c'.repeat(64),
+      },
+      cc: `#run/run-2658?tab=diff&snapshotDecision=dec-2658&snapshotBundle=${'c'.repeat(64)}`,
+      companion: {
+        pathname: '/workspace/run/run-2658/diff',
+        params: {
           evidenceDecision: 'dec-2658',
           bundleDigest: 'c'.repeat(64),
         },

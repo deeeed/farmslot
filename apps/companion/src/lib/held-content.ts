@@ -8,6 +8,7 @@ import {
   openHumanGateDecision,
   type ReviewDiffSnapshot,
   type Run,
+  type RunDecision,
 } from '@farmslot/protocol';
 import {
   type ContentKey,
@@ -17,7 +18,7 @@ import {
   verifyResourceContent,
 } from '@farmslot/protocol/client-cache';
 
-import { artifactUrl } from './artifact-url';
+import { artifactUrl, CURRENT_ARTIFACTS_RECIPE_RUN_PARAM } from './artifact-url';
 import { gatewayFetch, type GatewayHttpAuthHeaders } from './gateway-http-auth';
 
 export interface GateDiffSource extends ContentPrefetchArtifact {
@@ -52,7 +53,7 @@ export async function fetchArtifactBytes(
   return new Uint8Array(await response.arrayBuffer());
 }
 
-/** `/api/run-artifact` with the retained bundle digest. */
+/** `/api/run-artifact` with the retained bundle digest and explicit task-relative selector. */
 export function fetchRunArtifactBytes(
   gatewayUrl: string,
   headers: GatewayHttpAuthHeaders,
@@ -60,15 +61,29 @@ export function fetchRunArtifactBytes(
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   return fetchArtifactBytes(
-    artifactUrl(gatewayUrl, runId, path, undefined, undefined, bundleDigest),
+    artifactUrl(
+      gatewayUrl,
+      runId,
+      path,
+      bundleDigest ? CURRENT_ARTIFACTS_RECIPE_RUN_PARAM : undefined,
+      undefined,
+      bundleDigest,
+    ),
     headers,
     signal,
   );
 }
 
-/** The open gate's retained diff (`reviewSnapshot.diffPath`), identified by its `diffHash`. */
-export function gateDiffSource(run: Run | null): GateDiffSource | undefined {
-  const decision = openHumanGateDecision(run);
+/**
+ * A publication gate's retained diff (`reviewSnapshot.diffPath`), identified by its `diffHash`.
+ * When `explicitDecision` is supplied, reads that exact decision (open or resolved) rather than
+ * falling back to the latest open gate.
+ */
+export function gateDiffSource(
+  run: Run | null,
+  explicitDecision?: RunDecision | null,
+): GateDiffSource | undefined {
+  const decision = explicitDecision !== undefined ? explicitDecision : openHumanGateDecision(run);
   const prPackage = decision?.payload?.kind === 'ready' ? decision.payload.prPackage : undefined;
   const snapshot = prPackage?.reviewSnapshot;
   if (!run || !snapshot?.diffPath || !snapshot.diffHash) return undefined;

@@ -2,17 +2,21 @@ import path from 'node:path';
 
 import { validateRecordedEvidencePackage } from '@farmslot/adapter-sdk/evidence';
 import {
+  decisionArtifactBundleRef,
   type ReadyGatePrPackage,
   type RecipeRunArtifactGroup,
   type RecordedEvidencePackageInput,
   RecordedEvidenceReadError,
   type Run,
+  type RunArtifactBundleRef,
   type RunRecordedEvidenceReview,
   TERMINAL_RUN_STATUSES,
 } from '@farmslot/protocol';
 
+import { outputManifestDigest } from '../../run-completion/output.js';
 import {
   readRetainedEvidencePackage,
+  retainedRunArtifactManifest,
   retainedRunBundleRef,
   retainedRunTaskDirectory,
 } from '../../run-completion/retained-artifacts.js';
@@ -34,6 +38,7 @@ export async function readRunRecordedEvidence(
   group: RecipeRunArtifactGroup | undefined,
   frozen?: { decisionId: string; packageHash?: string },
   recordedRecipeRunId?: string,
+  pinnedBundleRef?: RunArtifactBundleRef,
 ): Promise<RunRecordedEvidenceReview> {
   const artifactPrefix = 'artifacts/';
   const contractVersion = run.recordedEvidenceContractVersion ?? 0;
@@ -72,22 +77,52 @@ export async function readRunRecordedEvidence(
           throw new Error('The displayed gate package changed. Refresh the decision.');
         sources =
           captured?.sources ?? (await readGateRecordedEvidenceSources(run, payload.prPackage));
-      } else if (run.output && (payload?.kind === 'output-review' || (captured && !frozen))) {
-        if (
-          (payload?.kind === 'output-review' &&
-            (run.output.manifestDigest !== payload.manifestDigest ||
-              run.output.reportPath !== payload.reportPath)) ||
-          (frozen && frozen.packageHash !== run.output.manifestDigest)
-        )
-          throw new Error('The displayed QA output snapshot changed. Refresh the decision.');
-        sources =
-          captured?.sources ??
-          (await readFrozenRecordedEvidenceSources(
-            run,
-            run.output.artifactManifest,
-            [],
-            run.output.artifactBundle,
-          ));
+      } else if (payload?.kind === 'output-review' || (run.output && captured && !frozen)) {
+        if (payload?.kind === 'output-review') {
+          if (frozen?.packageHash && frozen.packageHash !== payload.manifestDigest)
+            throw new Error('The displayed QA output snapshot changed. Refresh the decision.');
+          const savedBundle = decisionArtifactBundleRef(run, payload) ?? pinnedBundleRef;
+          const isCurrentOutput =
+            Boolean(run.output) &&
+            run.output!.manifestDigest === payload.manifestDigest &&
+            run.output!.reportPath === payload.reportPath &&
+            (!savedBundle?.bundleDigest ||
+              !run.output!.artifactBundle?.bundleDigest ||
+              savedBundle.bundleDigest === run.output!.artifactBundle.bundleDigest);
+          if (isCurrentOutput && run.output) {
+            sources =
+              captured?.sources ??
+              (await readFrozenRecordedEvidenceSources(
+                run,
+                run.output.artifactManifest,
+                [],
+                savedBundle ?? run.output.artifactBundle,
+              ));
+          } else if (savedBundle) {
+            const savedManifest = await retainedRunArtifactManifest(run, savedBundle);
+            const savedDigest = outputManifestDigest(
+              savedManifest.filter((artifact) => artifact.path.startsWith('artifacts/')),
+            );
+            if (payload.manifestDigest && savedDigest !== payload.manifestDigest)
+              throw new Error('The displayed QA output snapshot changed. Refresh the decision.');
+            sources = await readFrozenRecordedEvidenceSources(run, savedManifest, [], savedBundle);
+          } else {
+            throw new Error('The displayed QA output snapshot changed. Refresh the decision.');
+          }
+        } else if (run.output) {
+          if (frozen && frozen.packageHash !== run.output.manifestDigest)
+            throw new Error('The displayed QA output snapshot changed. Refresh the decision.');
+          sources =
+            captured?.sources ??
+            (await readFrozenRecordedEvidenceSources(
+              run,
+              run.output.artifactManifest,
+              [],
+              run.output.artifactBundle,
+            ));
+        } else {
+          throw new Error('The gate has no frozen recipe evidence package.');
+        }
       } else throw new Error('The gate has no frozen recipe evidence package.');
       const retainedRunId =
         recordedRecipeRunId ??
@@ -106,7 +141,11 @@ export async function readRunRecordedEvidence(
                   run,
                   payload?.kind === 'ready'
                     ? payload.prPackage?.artifactBundle
-                    : run.output?.artifactBundle,
+                    : payload?.kind === 'output-review'
+                      ? (decisionArtifactBundleRef(run, payload) ??
+                        pinnedBundleRef ??
+                        run.output?.artifactBundle)
+                      : (pinnedBundleRef ?? run.output?.artifactBundle),
                 ),
                 group.artifactRoot,
               )
@@ -174,7 +213,7 @@ export async function readRunRecordedEvidence(
     const result = await readRetainedEvidencePackage(
       run,
       root,
-      group.artifactBundle ?? retainedRunBundleRef(run),
+      group.artifactBundle ?? pinnedBundleRef ?? retainedRunBundleRef(run),
     );
     const errors = result.checks
       .filter((check) => check.status === 'fail')

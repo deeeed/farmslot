@@ -1,6 +1,9 @@
-import type { RunRecipeRunsForRunResult } from '@farmslot/protocol';
+import type { RunDecision, RunRecipeRunsForRunResult } from '@farmslot/protocol';
 
-import type { ArtifactManifestEntry } from '../../lib/artifact-url';
+import {
+  type ArtifactManifestEntry,
+  CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+} from '../../lib/artifact-url';
 import {
   normalizeEvidenceBundleDigest,
   resolveRunEvidencePin,
@@ -12,6 +15,14 @@ export interface RunDiffPinContext {
   pin: RunEvidencePin;
   pinnedActive: boolean;
   pinnedBundleDigest?: string;
+  /**
+   * Explicit gate decision whose verified `reviewSnapshot.diffPath` / `diffHash` should be read.
+   * - `undefined`: unpinned default (let `useGateDiffContent(run)` select any open gate).
+   * - `RunDecision`: exact pinned `ready` decision (open or resolved) so saved publication packages
+   *   load and verify their exact `reviewSnapshot.diffPath` against `diffHash`.
+   * - `null`: do NOT use `useGateDiffContent`.
+   */
+  gateDiffDecision: RunDecision | null | undefined;
   allowOpenGateDiff: boolean;
   allowLiveWorkspaceDiff: boolean;
   pinnedManifest: ArtifactManifestEntry[] | null;
@@ -19,21 +30,26 @@ export interface RunDiffPinContext {
   unavailableReason: string | null;
 }
 
-function stampBundleDigest(
+function stampPinnedTaskRelative(
   entries: readonly ArtifactManifestEntry[],
   bundleDigest?: string,
 ): ArtifactManifestEntry[] {
-  if (!bundleDigest) return [...entries];
-  return entries.map((entry) => (entry.bundleDigest ? entry : { ...entry, bundleDigest }));
+  return entries.map((entry) => ({
+    ...entry,
+    recipeRunId: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+    ...(bundleDigest && !entry.bundleDigest ? { bundleDigest } : {}),
+  }));
 }
 
 /**
  * Resolve pinned-snapshot rules for Companion's Run Diff screen.
  * When a `decisionId` or `bundleDigest` pin is present:
  * - Never fall back to live slot workspace diff (`allowLiveWorkspaceDiff === false`).
- * - Never use the open-gate diff helper unless the pin itself targets that open gate.
- * - Never fall back to `run.output.artifactManifest`; read strictly from the pinned
- *   decision's manifest or the pinned gateway `recordedEvidence.report.artifactManifest`.
+ * - For `ready` decisions (open OR resolved), bind `gateDiffDecision` to that exact decision so
+ *   `reviewSnapshot.diffPath` is loaded and verified against `diffHash` from the pinned bundle.
+ * - Never fall back to `run.output.artifactManifest`; read strictly from the pinned decision's
+ *   manifest or the pinned gateway `recordedEvidence.report.artifactManifest` with task-relative
+ *   `recipeRunId=current-artifacts`.
  */
 export function resolveRunDiffPinContext(input: {
   run: RunEvidenceSource | null | undefined;
@@ -52,6 +68,7 @@ export function resolveRunDiffPinContext(input: {
     return {
       pin,
       pinnedActive: false,
+      gateDiffDecision: undefined,
       allowOpenGateDiff: true,
       allowLiveWorkspaceDiff: true,
       pinnedManifest: null,
@@ -63,6 +80,7 @@ export function resolveRunDiffPinContext(input: {
     return {
       pin,
       pinnedActive: false,
+      gateDiffDecision: null,
       allowOpenGateDiff: false,
       allowLiveWorkspaceDiff: false,
       pinnedManifest: [],
@@ -84,6 +102,7 @@ export function resolveRunDiffPinContext(input: {
       pin,
       pinnedActive: true,
       pinnedBundleDigest,
+      gateDiffDecision: null,
       allowOpenGateDiff: false,
       allowLiveWorkspaceDiff: false,
       pinnedManifest: [],
@@ -92,27 +111,39 @@ export function resolveRunDiffPinContext(input: {
     };
   }
 
-  const readyDecisionManifest =
+  const readyPayload =
     pin.status === 'decision' && pin.decision.payload?.kind === 'ready'
-      ? (pin.decision.payload.prPackage?.evidenceManifest ??
-        pin.decision.payload.artifactManifest ??
-        null)
-      : null;
-
+      ? pin.decision.payload
+      : undefined;
+  const readyDecisionManifest = readyPayload
+    ? (readyPayload.prPackage?.evidenceManifest ?? readyPayload.artifactManifest ?? null)
+    : null;
+  const readyReviewSnapshot = readyPayload?.prPackage?.reviewSnapshot;
+  const gateDiffDecision: RunDecision | null =
+    readyPayload && pin.status === 'decision' ? pin.decision : null;
   const allowOpenGateDiff = Boolean(
-    pin.status === 'decision' &&
-    !pin.decision.resolvedAt &&
-    (pin.decision.payload?.kind === 'ready' || pin.decision.payload?.kind === 'review'),
+    readyPayload && pin.status === 'decision' && !pin.decision.resolvedAt,
   );
 
-  if (readyDecisionManifest) {
+  if (readyDecisionManifest || (readyReviewSnapshot?.diffPath && readyReviewSnapshot.diffHash)) {
+    const manifestEntries = [...(readyDecisionManifest ?? [])];
+    if (
+      readyReviewSnapshot?.diffPath &&
+      !manifestEntries.some((entry) => entry.path === readyReviewSnapshot.diffPath)
+    ) {
+      manifestEntries.unshift({
+        path: readyReviewSnapshot.diffPath,
+        purpose: 'diff',
+      });
+    }
     return {
       pin,
       pinnedActive: true,
       pinnedBundleDigest,
+      gateDiffDecision,
       allowOpenGateDiff,
       allowLiveWorkspaceDiff: false,
-      pinnedManifest: stampBundleDigest(readyDecisionManifest, pinnedBundleDigest),
+      pinnedManifest: stampPinnedTaskRelative(manifestEntries, pinnedBundleDigest),
       loading: false,
       unavailableReason: null,
     };
@@ -125,6 +156,7 @@ export function resolveRunDiffPinContext(input: {
         pin,
         pinnedActive: true,
         pinnedBundleDigest,
+        gateDiffDecision,
         allowOpenGateDiff,
         allowLiveWorkspaceDiff: false,
         pinnedManifest: [],
@@ -136,6 +168,7 @@ export function resolveRunDiffPinContext(input: {
       pin,
       pinnedActive: true,
       pinnedBundleDigest,
+      gateDiffDecision,
       allowOpenGateDiff,
       allowLiveWorkspaceDiff: false,
       pinnedManifest: [],
@@ -146,17 +179,16 @@ export function resolveRunDiffPinContext(input: {
     };
   }
 
+  const effectiveDigest =
+    pinnedBundleDigest ?? normalizeEvidenceBundleDigest(report.artifactBundle?.bundleDigest);
   return {
     pin,
     pinnedActive: true,
-    pinnedBundleDigest:
-      pinnedBundleDigest ?? normalizeEvidenceBundleDigest(report.artifactBundle?.bundleDigest),
+    pinnedBundleDigest: effectiveDigest,
+    gateDiffDecision,
     allowOpenGateDiff,
     allowLiveWorkspaceDiff: false,
-    pinnedManifest: stampBundleDigest(
-      report.artifactManifest,
-      pinnedBundleDigest ?? normalizeEvidenceBundleDigest(report.artifactBundle?.bundleDigest),
-    ),
+    pinnedManifest: stampPinnedTaskRelative(report.artifactManifest, effectiveDigest),
     loading: false,
     unavailableReason: null,
   };
