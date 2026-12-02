@@ -114,6 +114,30 @@ async function localLiteLlmEnvironment(
   return { ...process.env, ...vars?.machineEnv };
 }
 
+/** Local transcript accounting must never fail because optional Pi pricing config cannot load. */
+async function safeLocalLiteLlmEnvironment(
+  runner: string | null | undefined,
+  vars: SlotVars | undefined,
+  slotId: string,
+  launchPricing?: LaunchPricing,
+): Promise<NodeJS.ProcessEnv> {
+  if (runner && runner !== 'pi') return { ...process.env, ...vars?.machineEnv };
+  try {
+    return await localLiteLlmEnvironment(vars, launchPricing);
+  } catch (error) {
+    console.warn(
+      `[session-usage] Local LiteLLM pricing env unavailable for ${slotId}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return {
+      ...process.env,
+      ...vars?.machineEnv,
+      LITELLM_URL: '',
+      LITELLM_BASE_URL: '',
+      LITELLM_API_KEY: '',
+    };
+  }
+}
+
 /**
  * The gateway's LiteLLM prices for a tmux Pi receipt, bound to the endpoint they are loaded from.
  * The receipt quotes them only for turns whose Pi request entry recorded a successful answer from
@@ -127,6 +151,8 @@ async function piLiteLlmRoute(
     const resolved = await environment();
     const route = await loadLiteLlmRoutePrices({
       environment: resolved.environment,
+      // Remote worker env must never redirect the gateway's local models.json lookup path.
+      piModelsEnvironment: process.env,
       requireDirectResponse: true,
       allowPiModelsUrlFallback: resolved.allowPiModelsUrlFallback,
       allowPiModelsApiKeyFallback: resolved.allowPiModelsApiKeyFallback,
@@ -233,7 +259,7 @@ export async function extractRunnerSessionUsage({
       action: 'total',
       forcedPath: runnerSessionPath,
       forcedRunner: runner ?? null,
-      environment: await localLiteLlmEnvironment(vars, launchPricing),
+      environment: await safeLocalLiteLlmEnvironment(runner, vars, slotId, launchPricing),
       checklistMarks,
     });
     return parseSessionUsageOutput(output, {
@@ -284,7 +310,7 @@ async function archivedSessionUsage(
       forcedRunner: run.metrics.runner,
       environment: remotePi
         ? { ...process.env, ...vars?.machineEnv }
-        : await localLiteLlmEnvironment(vars),
+        : await safeLocalLiteLlmEnvironment(run.metrics.runner, vars, slotId),
       usageWindow: nativeUsageWindow,
       checklistMarks: marks,
       ...(remotePi ? { liteLlmPrices: new Map() } : {}),

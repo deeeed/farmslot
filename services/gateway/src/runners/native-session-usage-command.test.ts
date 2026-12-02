@@ -902,27 +902,35 @@ test('accounting subprocess resolves verified CLI snapshot modules and rejects u
   );
   const stubSource = `export async function runSessionUsage() { return 'turns=1\\ntotal_tokens=15\\ncost_usd=0.0010000000\\n'; }\n`;
   const rev = 'a'.repeat(40);
+  const rev2 = 'b'.repeat(40);
 
-  // Verified deploy-node.sh --refresh-cli layout: matching DEPLOYED-REVISION.json + PREBUILT.json.
-  for (const relativeModule of [
-    ['packages', 'slot-config', 'src', 'session-usage.js'],
-    ['packages', 'slot-config', 'dist', 'session-usage.js'],
+  // Verified deploy-node.sh --refresh-cli layouts under configured CLI roots (Layout 1 & Layout 2).
+  for (const { label, rootEnv, snapshotRoot, relativeModule } of [
+    {
+      label: 'layout1-src',
+      rootEnv: { HOME: f.root },
+      snapshotRoot: path.join(f.root, '.local', 'share', 'farmslot-cli', rev),
+      relativeModule: ['packages', 'slot-config', 'src', 'session-usage.js'],
+    },
+    {
+      label: 'layout2-dist',
+      rootEnv: { HOME: f.root, FARMSLOT_HOME: path.join(f.root, 'farm-home') },
+      snapshotRoot: path.join(f.root, 'farm-home', 'code', 'cli', rev2),
+      relativeModule: ['packages', 'slot-config', 'dist', 'session-usage.js'],
+    },
   ]) {
-    const snapshotRoot = path.join(f.root, 'snapshot-' + relativeModule[2]);
+    const sha = path.basename(snapshotRoot);
     const cliEntry = path.join(snapshotRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
-    const pathBin = path.join(f.root, 'bin-' + relativeModule[2]);
+    const pathBin = path.join(f.root, 'bin-' + label);
     const moduleFile = path.join(snapshotRoot, ...relativeModule);
     await mkdir(path.dirname(cliEntry), { recursive: true });
     await mkdir(pathBin, { recursive: true });
     await mkdir(path.dirname(moduleFile), { recursive: true });
     await writeFile(cliEntry, '#!/usr/bin/env node\n', { mode: 0o755 });
-    await writeFile(
-      path.join(snapshotRoot, 'DEPLOYED-REVISION.json'),
-      JSON.stringify({ sha: rev }),
-    );
+    await writeFile(path.join(snapshotRoot, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha }));
     await writeFile(
       path.join(snapshotRoot, 'packages', 'cli', 'PREBUILT.json'),
-      JSON.stringify({ revision: rev, files: 1 }),
+      JSON.stringify({ revision: sha, files: 1 }),
     );
     await writeFile(moduleFile, stubSource);
     await symlink(cliEntry, path.join(pathBin, 'farmslot'));
@@ -931,19 +939,23 @@ test('accounting subprocess resolves verified CLI snapshot modules and rejects u
     const result = await execute(process.execPath, argv.slice(1), {
       cwd: f.cwd,
       encoding: 'utf8',
-      env: { ...process.env, PATH: pathBin, HOME: f.root, FORCE_COLOR: '0' },
+      env: { ...process.env, ...rootEnv, PATH: pathBin, FORCE_COLOR: '0' },
     });
     assert.match(result.stdout, /total_tokens=15/);
     assert.match(result.stdout, /cost_usd=0\.0010000000/);
   }
 
-  const assertRejected = async (cwd: string, pathEnv: string) => {
+  const assertRejected = async (
+    cwd: string,
+    pathEnv: string,
+    extraEnv: Record<string, string> = {},
+  ) => {
     const argv = forcedSessionUsageArgv('slot-untrusted', 'pi', transcript, undefined);
     await assert.rejects(
       execute(process.execPath, argv.slice(1), {
         cwd,
         encoding: 'utf8',
-        env: { ...process.env, PATH: pathEnv, HOME: f.root, FORCE_COLOR: '0' },
+        env: { ...process.env, HOME: f.root, ...extraEnv, PATH: pathEnv, FORCE_COLOR: '0' },
       }),
       (error: unknown) => {
         const stderr =
@@ -974,27 +986,44 @@ test('accounting subprocess resolves verified CLI snapshot modules and rejects u
 
   // (b) Relative PATH entry (e.g. ./bin) must be ignored even with valid snapshot markers.
   const relWork = path.join(f.root, 'rel-path-work');
-  const relCli = path.join(relWork, 'snap', 'packages', 'cli', 'bin', 'farmslot.mjs');
+  const relSnap = path.join(relWork, 'cli-root', rev);
+  const relCli = path.join(relSnap, 'packages', 'cli', 'bin', 'farmslot.mjs');
   const relBin = path.join(relWork, 'bin');
-  const relMod = path.join(relWork, 'snap', 'packages', 'slot-config', 'src', 'session-usage.js');
+  const relMod = path.join(relSnap, 'packages', 'slot-config', 'src', 'session-usage.js');
   await mkdir(path.dirname(relCli), { recursive: true });
   await mkdir(relBin, { recursive: true });
   await mkdir(path.dirname(relMod), { recursive: true });
   await writeFile(relCli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(path.join(relSnap, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: rev }));
   await writeFile(
-    path.join(relWork, 'snap', 'DEPLOYED-REVISION.json'),
-    JSON.stringify({ sha: rev }),
-  );
-  await writeFile(
-    path.join(relWork, 'snap', 'packages', 'cli', 'PREBUILT.json'),
+    path.join(relSnap, 'packages', 'cli', 'PREBUILT.json'),
     JSON.stringify({ revision: rev }),
   );
   await writeFile(relMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
   await symlink(relCli, path.join(relBin, 'farmslot'));
-  await assertRejected(relWork, './bin');
+  await assertRejected(relWork, './bin', { FARMSLOT_CLI_ROOT: path.join(relWork, 'cli-root') });
 
-  // (c) Mismatched DEPLOYED-REVISION.json / PREBUILT.json markers must be rejected.
-  const badMarkerRoot = path.join(f.root, 'bad-marker');
+  // (c) Forged checkout outside any configured CLI root must be rejected even with matching markers.
+  const forgedRoot = path.join(f.root, 'arbitrary-checkout', rev);
+  const forgedCli = path.join(forgedRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
+  const forgedBin = path.join(f.root, 'bin-forged');
+  const forgedMod = path.join(forgedRoot, 'packages', 'slot-config', 'src', 'session-usage.js');
+  await mkdir(path.dirname(forgedCli), { recursive: true });
+  await mkdir(forgedBin, { recursive: true });
+  await mkdir(path.dirname(forgedMod), { recursive: true });
+  await writeFile(forgedCli, '#!/usr/bin/env node\n', { mode: 0o755 });
+  await writeFile(path.join(forgedRoot, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: rev }));
+  await writeFile(
+    path.join(forgedRoot, 'packages', 'cli', 'PREBUILT.json'),
+    JSON.stringify({ revision: rev }),
+  );
+  await writeFile(forgedMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
+  await symlink(forgedCli, path.join(forgedBin, 'farmslot'));
+  await assertRejected(f.cwd, forgedBin);
+
+  // (d) Mismatched DEPLOYED-REVISION.json / PREBUILT.json markers inside a trusted CLI root must be rejected.
+  const badMarkerCliRoot = path.join(f.root, 'bad-marker-cli-root');
+  const badMarkerRoot = path.join(badMarkerCliRoot, rev);
   const badMarkerCli = path.join(badMarkerRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
   const badMarkerBin = path.join(f.root, 'bin-bad-marker');
   const badMarkerMod = path.join(
@@ -1011,14 +1040,15 @@ test('accounting subprocess resolves verified CLI snapshot modules and rejects u
   await writeFile(path.join(badMarkerRoot, 'DEPLOYED-REVISION.json'), JSON.stringify({ sha: rev }));
   await writeFile(
     path.join(badMarkerRoot, 'packages', 'cli', 'PREBUILT.json'),
-    JSON.stringify({ revision: 'b'.repeat(40) }),
+    JSON.stringify({ revision: rev2 }),
   );
   await writeFile(badMarkerMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
   await symlink(badMarkerCli, path.join(badMarkerBin, 'farmslot'));
-  await assertRejected(f.cwd, badMarkerBin);
+  await assertRejected(f.cwd, badMarkerBin, { FARMSLOT_CLI_ROOT: badMarkerCliRoot });
 
-  // (d) Candidate symlink escaping snapshotRoot must be rejected.
-  const escapeRoot = path.join(f.root, 'escape-snap');
+  // (e) Candidate symlink escaping snapshotRoot inside a trusted CLI root must be rejected.
+  const escapeCliRoot = path.join(f.root, 'escape-cli-root');
+  const escapeRoot = path.join(escapeCliRoot, rev);
   const escapeCli = path.join(escapeRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
   const escapeBin = path.join(f.root, 'bin-escape');
   const outsideMod = path.join(f.root, 'outside-session-usage.js');
@@ -1035,7 +1065,7 @@ test('accounting subprocess resolves verified CLI snapshot modules and rejects u
   await writeFile(outsideMod, `throw new Error('UNTRUSTED_CODE_EXECUTED');\n`);
   await symlink(outsideMod, escapeMod);
   await symlink(escapeCli, path.join(escapeBin, 'farmslot'));
-  await assertRejected(f.cwd, escapeBin);
+  await assertRejected(f.cwd, escapeBin, { FARMSLOT_CLI_ROOT: escapeCliRoot });
 
   const localModule = resolveLocalSessionUsageModulePath();
   assert.ok(localModule && /session-usage\.(js|ts)$/.test(localModule), String(localModule));

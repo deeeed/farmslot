@@ -823,3 +823,190 @@ test('malformed and unreadable models.json warn without leaking secrets and keep
     assert.equal(warnings[1].includes(secret), false);
   }
 });
+
+test('loadLiteLlmRoutePrices rejects redirected /v1/model/info responses', async (t) => {
+  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'litellm-route-redirect-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  let shouldRedirect = true;
+  const server = createServer((req, res) => {
+    if (shouldRedirect && req.url === '/v1/model/info') {
+      res.writeHead(307, { location: '/other/v1/model/info' }).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(payload));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  assert.equal(
+    await loadLiteLlmRoutePrices({ baseUrl, apiKey: 'fixture-key', cacheDir }),
+    undefined,
+  );
+  shouldRedirect = false;
+  const direct = await loadLiteLlmRoutePrices({ baseUrl, apiKey: 'fixture-key', cacheDir });
+  assert.equal(direct?.prices.get('fixture-sonnet')?.input, 2);
+});
+
+test('ambient models.json fallback requires recorded endpoint evidence and verified quotes survive partial gateway tables', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-historical-and-partial-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const piDir = path.join(root, '.pi', 'agent');
+  const cacheDir = path.join(root, 'cache');
+  await mkdir(piDir, { recursive: true });
+  await writeFile(
+    path.join(piDir, 'models.json'),
+    JSON.stringify({
+      providers: {
+        litellm: {
+          baseUrl: 'https://ambient-models.invalid/v1',
+          apiKey: '$LITELLM_API_KEY',
+        },
+      },
+    }),
+  );
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      data: [
+        {
+          model_name: 'historical-model',
+          model_info: { input_cost_per_token: 0.00001, output_cost_per_token: 0.00002 },
+        },
+      ],
+    }),
+  );
+
+  // Old unquoted turn with NO farmslot-model-request endpoint must NOT be retroactively priced by ambient models.json.
+  const historicalFile = path.join(root, 'historical.jsonl');
+  await writeFile(
+    historicalFile,
+    JSON.stringify({
+      type: 'message',
+      id: 'a1',
+      timestamp: '2026-11-01T00:00:00.000Z',
+      message: {
+        role: 'assistant',
+        provider: 'litellm',
+        model: 'historical-model',
+        usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
+      },
+    }) + '\n',
+  );
+  const historicalOut = await runSessionUsage({
+    repo: '',
+    slotId: 'historical',
+    action: 'total',
+    forcedPath: historicalFile,
+    forcedRunner: 'pi',
+    environment: {
+      HOME: root,
+      LITELLM_API_KEY: 'ambient-key',
+      FARMSLOT_LITELLM_PRICING_CACHE_DIR: cacheDir,
+    },
+  });
+  assert.doesNotMatch(historicalOut, /cost_usd=/);
+
+  // Verified farmslot-model-request quote survives when a non-empty gateway table omits the model or a used category.
+  const requestPrices = new Map([
+    [
+      JSON.stringify(['litellm', 'deepseek-v4p1-flash']),
+      { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: 0 },
+    ],
+  ]);
+  const turn = {
+    type: 'message',
+    message: {
+      role: 'assistant',
+      provider: 'litellm',
+      model: 'deepseek-v4p1-flash',
+      usage: {
+        input: 1000,
+        output: 100,
+        cacheRead: 1000,
+        cacheWrite: 0,
+        cost: { total: 0.000293, totalFromProvider: false },
+      },
+    },
+  };
+  const missingModelTable = new Map([
+    ['other-model', { input: 1, output: 2, cacheRead: null, cacheWrite: null }],
+  ]);
+  const missingCacheRateTable = new Map([
+    ['deepseek-v4p1-flash', { input: 0.22, output: 0.66, cacheRead: null, cacheWrite: null }],
+  ]);
+  assert.equal(readPiAssistantUsage(turn, requestPrices, missingModelTable)?.costUsd, 0.000293);
+  assert.equal(readPiAssistantUsage(turn, requestPrices, missingCacheRateTable)?.costUsd, 0.000293);
+});
+
+test('Pi checklist step breakdown uses verified gateway turn costs rather than raw SDK zero', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-checklist-cost-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const transcript = path.join(root, 'pi-checklist.jsonl');
+  await writeFile(
+    transcript,
+    [
+      { type: 'session', id: 'pi-checklist', cwd: root },
+      {
+        type: 'message',
+        id: 'a1',
+        timestamp: '2026-12-02T01:00:05.000Z',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          usage: {
+            input: 5800,
+            output: 612,
+            cacheRead: 21046,
+            cacheWrite: 0,
+            cost: { total: 0, totalFromProvider: false },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const prices = new Map([
+    ['deepseek-v4p1-flash', { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: null }],
+  ]);
+  const expected = (5800 * 0.22 + 612 * 0.66 + 21046 * 0.007) / 1_000_000;
+  const output = await runSessionUsage({
+    repo: '',
+    slotId: 'pi-checklist',
+    action: 'total',
+    forcedPath: transcript,
+    forcedRunner: 'pi',
+    environment: {},
+    liteLlmPrices: prices,
+    checklistMarks: [
+      { stepNumber: 1, label: '1. Implement', checkedAt: '2026-12-02T01:00:10.000Z' },
+    ],
+  });
+  assert.match(output, new RegExp(`cost_usd=${expected.toFixed(10)}`));
+  const toolLine = output.split('\n').find((line) => line.startsWith('tool_usage='));
+  assert.ok(toolLine, 'expected tool_usage line');
+  const toolUsage = JSON.parse(toolLine.slice('tool_usage='.length));
+  assert.ok(toolUsage.steps.length >= 1);
+  assert.ok(Math.abs(toolUsage.steps[0].costUsd - expected) < 1e-12);
+
+  // When unpriced (empty gateway prices), checklist step costUsd is null rather than raw SDK 0.
+  const unpricedOut = await runSessionUsage({
+    repo: '',
+    slotId: 'pi-checklist-unpriced',
+    action: 'total',
+    forcedPath: transcript,
+    forcedRunner: 'pi',
+    environment: {},
+    liteLlmPrices: new Map(),
+    checklistMarks: [
+      { stepNumber: 1, label: '1. Implement', checkedAt: '2026-12-02T01:00:10.000Z' },
+    ],
+  });
+  assert.doesNotMatch(unpricedOut, /cost_usd=/);
+  const unpricedToolLine = unpricedOut.split('\n').find((line) => line.startsWith('tool_usage='));
+  assert.ok(unpricedToolLine);
+  const unpricedToolUsage = JSON.parse(unpricedToolLine.slice('tool_usage='.length));
+  assert.equal(unpricedToolUsage.steps[0].costUsd, null);
+});

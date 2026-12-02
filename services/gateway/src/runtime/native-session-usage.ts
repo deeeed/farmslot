@@ -229,13 +229,12 @@ export async function resolveNativeAgentSessionUsage(
     },
   };
   try {
-    const machine =
-      nativeSession.executionNodeId === 'local'
-        ? os.hostname().split('.')[0]
-        : nativeSession.executionNodeId;
+    const local = nativeSession.executionNodeId === 'local';
+    const machine = local ? os.hostname().split('.')[0] : nativeSession.executionNodeId;
     const pricingEnv = await usageLiteLlmPricingEnvironment(vars, machine, input.commandEnvOptions);
     const loadedLiteLlmRoute = await loadLiteLlmRoutePrices({
       environment: pricingEnv.environment,
+      ...(local ? {} : { piModelsEnvironment: process.env }),
       allowPiModelsUrlFallback: pricingEnv.allowPiModelsUrlFallback,
       allowPiModelsApiKeyFallback: pricingEnv.allowPiModelsApiKeyFallback,
     });
@@ -243,7 +242,6 @@ export async function resolveNativeAgentSessionUsage(
       request.liteLlmPrices = [...loadedLiteLlmRoute.prices];
       request.liteLlmEndpointId = loadedLiteLlmRoute.endpointId;
     }
-    const local = nativeSession.executionNodeId === 'local';
     if (local) request.parentChecklistMarks = input.parentChecklistMarks;
     const argv = nativeSessionUsageArgv(
       [request],

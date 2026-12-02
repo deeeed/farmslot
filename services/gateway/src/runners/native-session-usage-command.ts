@@ -77,6 +77,7 @@ export interface TmuxPiReceiptPricing {
 const SESSION_USAGE_MODULE = String.raw`
 import { access, readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 let modulePath = process.argv[2];
@@ -88,7 +89,34 @@ const tryResolveFrom = async (anchor) => {
   await access(candidate);
   return candidate;
 };
-const isVerifiedSnapshot = async (cli, snapshotRootReal) => {
+const trustedCliRoots = async () => {
+  const home = process.env.HOME || homedir();
+  const candidates = [
+    process.env.FARMSLOT_CLI_ROOT && path.isAbsolute(process.env.FARMSLOT_CLI_ROOT)
+      ? process.env.FARMSLOT_CLI_ROOT
+      : null,
+    process.env.FARMSLOT_HOME && path.isAbsolute(process.env.FARMSLOT_HOME)
+      ? path.join(process.env.FARMSLOT_HOME, 'code', 'cli')
+      : null,
+    process.env.XDG_DATA_HOME && path.isAbsolute(process.env.XDG_DATA_HOME)
+      ? path.join(process.env.XDG_DATA_HOME, 'farmslot-cli')
+      : null,
+    home && path.isAbsolute(home) ? path.join(home, '.local', 'share', 'farmslot-cli') : null,
+  ].filter(Boolean);
+  const resolved = new Set();
+  for (const root of candidates) {
+    try {
+      resolved.add(await realpath(root));
+    } catch (error) {
+      if (!ignorableResolveError(error)) throw error;
+    }
+  }
+  return resolved;
+};
+const isVerifiedSnapshot = async (cli, snapshotRootReal, cliRoots) => {
+  if (!cliRoots.has(path.dirname(snapshotRootReal))) return false;
+  const revisionDir = path.basename(snapshotRootReal);
+  if (!/^[0-9a-f]{40,64}$/.test(revisionDir)) return false;
   const expectedLauncher = path.join(snapshotRootReal, 'packages', 'cli', 'bin', 'farmslot.mjs');
   if (cli !== expectedLauncher) return false;
   let deployed;
@@ -103,11 +131,12 @@ const isVerifiedSnapshot = async (cli, snapshotRootReal) => {
   return Boolean(
     deployed && typeof deployed === 'object' && !Array.isArray(deployed) &&
     prebuilt && typeof prebuilt === 'object' && !Array.isArray(prebuilt) &&
-    typeof deployed.sha === 'string' && deployed.sha.length > 0 &&
-    typeof prebuilt.revision === 'string' && deployed.sha === prebuilt.revision
+    typeof deployed.sha === 'string' && deployed.sha === revisionDir &&
+    typeof prebuilt.revision === 'string' && prebuilt.revision === revisionDir
   );
 };
 if (!modulePath) {
+  let cliRoots;
   for (const directory of (process.env.PATH || '').split(path.delimiter)) {
     if (!directory || !path.isAbsolute(directory)) continue;
     let cli;
@@ -130,7 +159,8 @@ if (!modulePath) {
       if (!ignorableResolveError(error)) throw error;
       continue;
     }
-    if (!(await isVerifiedSnapshot(cli, snapshotRootReal))) continue;
+    cliRoots ??= await trustedCliRoots();
+    if (!(await isVerifiedSnapshot(cli, snapshotRootReal, cliRoots))) continue;
     const rootPrefix = snapshotRootReal.endsWith(path.sep) ? snapshotRootReal : snapshotRootReal + path.sep;
     for (const candidate of [
       path.join(snapshotRootReal, 'packages', 'slot-config', 'dist', 'session-usage.js'),
@@ -263,7 +293,6 @@ export const NATIVE_SESSION_USAGE_PROGRAM =
 import { readdir } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { homedir } from 'node:os';
 const input = JSON.parse(process.argv[1]);
 function record(line, label) {
   try { const value = JSON.parse(line); if (value && typeof value === 'object' && !Array.isArray(value)) return value; }

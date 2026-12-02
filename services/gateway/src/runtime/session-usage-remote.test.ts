@@ -332,13 +332,18 @@ test('successful limited receipts keep fresh totals and skip stored detail and a
   assert.equal(archive.mock.callCount(), 0);
 });
 
-test('remote tmux Pi pricing resolves LiteLLM endpoint from Pi models.json when LITELLM_URL is unset', async (t) => {
-  const root = mkdtempSync(path.join(tmpdir(), 'litellm-remote-models-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+test('remote tmux Pi pricing uses gateway models.json and ignores remote worker PI_CODING_AGENT_DIR', async (t) => {
+  const gatewayRoot = mkdtempSync(path.join(tmpdir(), 'litellm-remote-gw-models-'));
+  const workerRoot = mkdtempSync(path.join(tmpdir(), 'litellm-remote-worker-models-'));
+  t.after(() => {
+    rmSync(gatewayRoot, { recursive: true, force: true });
+    rmSync(workerRoot, { recursive: true, force: true });
+  });
   const modelsUrl = 'https://models-route.invalid/v1';
+  const workerUrl = 'https://worker-models-ignored.invalid/v1';
   const apiKey = 'models-key';
   writeFileSync(
-    path.join(root, 'models.json'),
+    path.join(gatewayRoot, 'models.json'),
     JSON.stringify({
       providers: {
         litellm: {
@@ -349,8 +354,19 @@ test('remote tmux Pi pricing resolves LiteLLM endpoint from Pi models.json when 
     }),
   );
   writeFileSync(
+    path.join(workerRoot, 'models.json'),
+    JSON.stringify({
+      providers: {
+        litellm: {
+          baseUrl: workerUrl,
+          apiKey: 'sk-worker-ignored',
+        },
+      },
+    }),
+  );
+  writeFileSync(
     path.join(
-      root,
+      gatewayRoot,
       `${createHash('sha256').update(`${modelsUrl}\n${apiKey}`).digest('hex')}-direct.json`,
     ),
     JSON.stringify({
@@ -371,6 +387,7 @@ test('remote tmux Pi pricing resolves LiteLLM endpoint from Pi models.json when 
   const previousEnv = { ...process.env };
   delete process.env.LITELLM_URL;
   delete process.env.LITELLM_BASE_URL;
+  process.env.PI_CODING_AGENT_DIR = gatewayRoot;
   t.after(() => {
     process.env = previousEnv;
   });
@@ -383,9 +400,10 @@ test('remote tmux Pi pricing resolves LiteLLM endpoint from Pi models.json when 
       machine: 'remote-test',
       projectName: '',
       machineEnv: {
-        PI_CODING_AGENT_DIR: root,
+        // Remote worker's PI_CODING_AGENT_DIR must never redirect the gateway's local models.json read.
+        PI_CODING_AGENT_DIR: workerRoot,
         LITELLM_API_KEY: apiKey,
-        FARMSLOT_LITELLM_PRICING_CACHE_DIR: root,
+        FARMSLOT_LITELLM_PRICING_CACHE_DIR: gatewayRoot,
       },
     }),
     runner: 'pi',
@@ -594,4 +612,66 @@ test('local tmux static review uses launchPricing set overrides rather than ambi
   assert.equal(usage.totalTokens, 1100);
   // 1000 * $1/M + 100 * $2/M = $0.0012 (launchUrl), NOT $0.012 (ambientUrl).
   assert.equal(usage.costUsd, 0.0012);
+});
+
+test('local transcript reads stay available when optional launchPricing resolution throws', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'local-usage-launch-throw-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const claudeTranscript = path.join(root, 'claude.jsonl');
+  writeFileSync(
+    claudeTranscript,
+    JSON.stringify({
+      type: 'assistant',
+      sessionId: 'claude-local',
+      message: {
+        id: 'm1',
+        model: 'claude-opus-5-5',
+        usage: { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 0 },
+      },
+    }) + '\n',
+  );
+  const piTranscript = path.join(root, 'pi.jsonl');
+  writeFileSync(
+    piTranscript,
+    JSON.stringify({
+      type: 'message',
+      id: 'a1',
+      message: {
+        role: 'assistant',
+        provider: 'litellm',
+        model: 'deepseek-v4p1-flash',
+        usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
+      },
+    }) + '\n',
+  );
+  let launchCalls = 0;
+  const throwingLaunchPricing = {
+    environment: async () => {
+      launchCalls++;
+      throw new Error('removed project config');
+    },
+  };
+  const localVars = makeVars({ host: 'localhost', machine: 'localhost', projectName: '' });
+  const claudeUsage = await extractRunnerSessionUsage({
+    slotId: 'slot-claude',
+    vars: localVars,
+    runner: 'claude',
+    runnerSessionPath: claudeTranscript,
+    launchPricing: throwingLaunchPricing,
+  });
+  assert.equal(claudeUsage.source, 'runner-transcript', claudeUsage.error);
+  assert.equal(claudeUsage.totalTokens, 150);
+  assert.equal(launchCalls, 0, 'non-Pi local transcripts skip LiteLLM launch env resolution');
+
+  const piUsage = await extractRunnerSessionUsage({
+    slotId: 'slot-pi',
+    vars: localVars,
+    runner: 'pi',
+    runnerSessionPath: piTranscript,
+    launchPricing: throwingLaunchPricing,
+  });
+  assert.equal(piUsage.source, 'runner-transcript', piUsage.error);
+  assert.equal(piUsage.totalTokens, 1100);
+  assert.equal(piUsage.costUsd, null);
+  assert.equal(launchCalls, 1);
 });
