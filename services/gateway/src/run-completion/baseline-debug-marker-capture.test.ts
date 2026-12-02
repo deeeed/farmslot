@@ -41,21 +41,53 @@ const dispatchBase = '2'.repeat(40);
 const mergeBase = '7'.repeat(40);
 const markerSha = 'a'.repeat(40);
 
-test('capture inspects a marker commit only once across multiple eligible bases and checks base file for console shadowing', async (t) => {
+function batchOutput(blobs: Array<string | null>): string {
+  return blobs
+    .map((content, index) =>
+      content === null
+        ? `missing-${index} missing\n`
+        : `${String(index + 1).repeat(40)} blob ${Buffer.byteLength(content, 'utf8')}\n${content}\n`,
+    )
+    .join('');
+}
+
+test('capture inspects marker commit once across bases and batches multi-file base blob reads in one slot call', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'marker-capture-once-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const run = buildRunRecord({ project: 'fixture', flowType: 'fix-bug', ticketOrPr: ticket });
   run.slotId = 'slot-1';
   run.taskFile = path.join(dir, 'TASK.md');
 
-  const commitShow = `${markerSha}\0${mergeBase}\0debug(${ticket}): add reproduction marker\0\ndiff --git a/src/order.ts b/src/order.ts\nindex 123abcd..456abcd 100644\n--- a/src/order.ts\n+++ b/src/order.ts\n@@ -10,0 +11 @@\n+  console.warn('[${ticket}] BUG_MARKER: repro');\n`;
+  // Two files with console markers, including one path with spaces (Git trailing `\t`).
+  const commitShow =
+    `${markerSha}\0${mergeBase}\0debug(${ticket}): add reproduction marker\0\n` +
+    `diff --git a/src/my order.ts b/src/my order.ts\n` +
+    `index 123abcd..456abcd 100644\n` +
+    `--- a/src/my order.ts\t\n` +
+    `+++ b/src/my order.ts\t\n` +
+    `@@ -10,0 +11 @@\n` +
+    `+  console.warn('[${ticket}] BUG_MARKER: repro 1');\n` +
+    `diff --git a/src/view.tsx b/src/view.tsx\n` +
+    `index 123abcd..456abcd 100644\n` +
+    `--- a/src/view.tsx\n` +
+    `+++ b/src/view.tsx\n` +
+    `@@ -4,0 +5 @@\n` +
+    `+  console.info('[${ticket}] BUG_MARKER: repro 2');\n`;
 
-  // 1. Clean base file -> single git show for the commit + single base file read, receipt pinned to mergeBase.
+  // 1. Clean base files -> 1 git show for the commit + 1 batched cat-file call for BOTH files.
   execCalls.length = 0;
   execHandler = (argv) => {
     if (argv.includes('--unified=0')) return { exitCode: 0, stdout: commitShow, stderr: '' };
-    if (argv.at(-1) === `${mergeBase}:src/order.ts`) {
-      return { exitCode: 0, stdout: 'export function submit() { return true; }\n', stderr: '' };
+    if (argv[0] === 'sh' && argv[2]?.includes('cat-file --batch')) {
+      assert.deepEqual(argv.slice(4), [mergeBase, 'src/my order.ts', 'src/view.tsx']);
+      return {
+        exitCode: 0,
+        stdout: batchOutput([
+          'export function submit() { return true; }\n',
+          'export function View() { return <div /> }\n',
+        ]),
+        stderr: '',
+      };
     }
     return { exitCode: 1, stdout: '', stderr: 'not found' };
   };
@@ -71,13 +103,15 @@ test('capture inspects a marker commit only once across multiple eligible bases 
     ),
     true,
   );
-  // Second check with a different subset including mergeBase reuses the cached commit show.
+  // Second check with an overlapping candidate list reuses both the commit show and cached blobs.
   assert.equal(await verifier(markerSha, [mergeBase], io, path.join(dir, 'artifacts')), true);
 
   const commitShowCalls = execCalls.filter((argv) => argv.includes('--unified=0'));
-  const baseFileCalls = execCalls.filter((argv) => argv.at(-1) === `${mergeBase}:src/order.ts`);
+  const batchBlobCalls = execCalls.filter(
+    (argv) => argv[0] === 'sh' && argv[2]?.includes('cat-file --batch'),
+  );
   assert.equal(commitShowCalls.length, 1, 'git show for the marker commit must run only once');
-  assert.equal(baseFileCalls.length, 1, 'base file source read must run only once');
+  assert.equal(batchBlobCalls.length, 1, 'multi-file base blobs must be read in one batched call');
 
   const receipt = JSON.parse(
     await readFile(
@@ -89,14 +123,17 @@ test('capture inspects a marker commit only once across multiple eligible bases 
   assert.equal(receipt.markerSha, markerSha);
   assert.equal(receipt.ticket, ticket);
 
-  // 2. Shadowed `console` in the surrounding base file -> rejected even when commit diff looks clean.
+  // 2. Shadowed `console` in the second base file -> rejected in one batched read.
   execCalls.length = 0;
   execHandler = (argv) => {
     if (argv.includes('--unified=0')) return { exitCode: 0, stdout: commitShow, stderr: '' };
-    if (argv.at(-1) === `${mergeBase}:src/order.ts`) {
+    if (argv[0] === 'sh' && argv[2]?.includes('cat-file --batch')) {
       return {
         exitCode: 0,
-        stdout: 'const console = { warn: () => sideEffect() };\nexport function submit() {}\n',
+        stdout: batchOutput([
+          'export function submit() { return true; }\n',
+          'const console = { info: () => sideEffect() };\nexport function View() {}\n',
+        ]),
         stderr: '',
       };
     }
@@ -116,5 +153,10 @@ test('capture inspects a marker commit only once across multiple eligible bases 
     execCalls.filter((argv) => argv.includes('--unified=0')).length,
     1,
     'failed shadowed check still ran commit git show only once',
+  );
+  assert.equal(
+    execCalls.filter((argv) => argv[0] === 'sh' && argv[2]?.includes('cat-file --batch')).length,
+    1,
+    'failed shadowed check read all blobs in one batched slot call',
   );
 });

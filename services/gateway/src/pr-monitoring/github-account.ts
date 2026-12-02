@@ -29,6 +29,30 @@ export function resolveDefaultPublicationAccount(ownerId: string, repo?: string)
 }
 
 /**
+ * Build a clean `gh` CLI child environment for a verified GitHub account binding.
+ * Scrubs all inherited token variables first, sets `GH_HOST`, and sets `GITHUB_TOKEN`
+ * for `github.com` or `GH_ENTERPRISE_TOKEN` for GitHub Enterprise Server hosts so
+ * scripts like `post-review.sh` (which unset `GH_TOKEN`) authenticate on both host kinds.
+ */
+export function ghCliEnvForAccount(
+  baseEnv: NodeJS.ProcessEnv,
+  binding: Pick<NonNullable<GhRequestOpts['account']>, 'host' | 'token'>,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
+  delete env.GH_ENTERPRISE_TOKEN;
+  delete env.GITHUB_ENTERPRISE_TOKEN;
+  env.GH_HOST = binding.host;
+  if (binding.host.toLowerCase() === 'github.com') {
+    env.GITHUB_TOKEN = binding.token;
+  } else {
+    env.GH_ENTERPRISE_TOKEN = binding.token;
+  }
+  return env;
+}
+
+/**
  * Resolve the review-gate publication account:
  * - When the repo has a local owner mapping (or invalid routing config), fail closed if `/user`
  *   verification or keyring resolution fails so formal review and inline comments never mix identities.

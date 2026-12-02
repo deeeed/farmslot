@@ -26,7 +26,10 @@ import { fetchGitHubPR, fetchPRDiffFiles } from '../external/github.js';
 import { github } from '../integrations/github-client.js';
 import { findPRNumber, persistRunPrNumber } from '../integrations/pr-linkage.js';
 import { auditEvidenceQuality } from '../intelligence/engine.js';
-import { resolveReviewGatePublicationAccount } from '../pr-monitoring/github-account.js';
+import {
+  ghCliEnvForAccount,
+  resolveReviewGatePublicationAccount,
+} from '../pr-monitoring/github-account.js';
 import { loadRecipeQualityEvaluation } from '../quality/recipe-quality.js';
 import { assertReviewCommentLines } from '../review-publication/validate-comments.js';
 import {
@@ -493,16 +496,12 @@ export async function executeReviewGate(runId: string, stepGeneration?: number):
                   timeout: 120_000,
                   maxBuffer: 10 * 1024 * 1024,
                   env: {
-                    ...process.env,
+                    ...(publicationAccount
+                      ? ghCliEnvForAccount(process.env, publicationAccount.binding)
+                      : process.env),
                     FARMSLOT_HOME: paths.home,
                     FARMSLOT_POOL_DIR: paths.pool,
                     FARMSLOT_PROJECTS_DIR: paths.projects,
-                    ...(publicationAccount
-                      ? {
-                          GH_HOST: publicationAccount.binding.host,
-                          GITHUB_TOKEN: publicationAccount.binding.token,
-                        }
-                      : {}),
                   },
                 },
                 (err, stdout, stderr) => {

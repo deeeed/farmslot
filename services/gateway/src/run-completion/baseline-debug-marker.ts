@@ -20,7 +20,9 @@ interface MarkerBaselineReceipt {
   markerSha: string;
 }
 
-export type BaseFileSourceReader = (filePath: string) => Promise<string | null>;
+export type BaseFilesSourceReader = (
+  filePaths: readonly string[],
+) => Promise<ReadonlyMap<string, string | null>>;
 
 function hasParseError(tsMod: typeof ts, node: ts.Node): boolean {
   return (
@@ -36,6 +38,112 @@ function bindingNameDeclares(tsMod: typeof ts, name: ts.BindingName, identifier:
       return true;
   }
   return false;
+}
+
+/**
+ * Decode a Git diff `--- ` or `+++ ` path header, stripping any trailing `\t...` suffix
+ * (Git appends `\t` on unquoted paths containing spaces) and unquoting Git C-escaped paths.
+ */
+export function parseGitDiffHeaderPath(
+  line: string,
+  headerPrefix: '+++ ' | '--- ',
+  stripPrefix: 'a/' | 'b/',
+): string | undefined {
+  if (!line.startsWith(headerPrefix)) return undefined;
+  const rest = line.slice(headerPrefix.length);
+  let decoded: string;
+  if (rest.startsWith('"')) {
+    const bytes: number[] = [];
+    let closed = false;
+    let i = 1;
+    while (i < rest.length) {
+      const ch = rest[i];
+      if (ch === '"') {
+        const trailing = rest.slice(i + 1);
+        if (trailing !== '' && !trailing.startsWith('\t')) return undefined;
+        closed = true;
+        break;
+      }
+      if (ch === '\\') {
+        i += 1;
+        if (i >= rest.length) return undefined;
+        const esc = rest[i];
+        if (esc >= '0' && esc <= '7') {
+          const octal = rest.slice(i, i + 3);
+          if (!/^[0-7]{3}$/.test(octal)) return undefined;
+          bytes.push(Number.parseInt(octal, 8));
+          i += 3;
+          continue;
+        }
+        const singleEscapes: Record<string, number> = {
+          a: 0x07,
+          b: 0x08,
+          f: 0x0c,
+          n: 0x0a,
+          r: 0x0d,
+          t: 0x09,
+          v: 0x0b,
+          '"': 0x22,
+          '\\': 0x5c,
+        };
+        const code = singleEscapes[esc];
+        if (code === undefined) return undefined;
+        bytes.push(code);
+        i += 1;
+        continue;
+      }
+      const encoded = Buffer.from(ch, 'utf8');
+      for (const byte of encoded) bytes.push(byte);
+      i += 1;
+    }
+    if (!closed) return undefined;
+    decoded = Buffer.from(bytes).toString('utf8');
+  } else {
+    const tabIndex = rest.indexOf('\t');
+    decoded = tabIndex === -1 ? rest : rest.slice(0, tabIndex);
+  }
+  if (!decoded.startsWith(stripPrefix)) return undefined;
+  const rel = decoded.slice(stripPrefix.length);
+  if (
+    !rel ||
+    rel.startsWith('/') ||
+    rel.includes('\0') ||
+    rel.includes('\n') ||
+    rel.includes('\r') ||
+    rel.split('/').some((segment) => segment === '..')
+  )
+    return undefined;
+  return rel;
+}
+
+/** Parse `git cat-file --batch` stdout using exact UTF-8 byte lengths. */
+export function parseGitCatFileBatchOutput(
+  stdout: string,
+  expectedCount: number,
+): Array<string | null> {
+  const buf = Buffer.from(stdout, 'utf8');
+  const results: Array<string | null> = [];
+  let offset = 0;
+  for (let i = 0; i < expectedCount; i++) {
+    if (offset >= buf.length) return Array.from({ length: expectedCount }, () => null);
+    const newline = buf.indexOf(0x0a, offset);
+    if (newline === -1) return Array.from({ length: expectedCount }, () => null);
+    const header = buf.subarray(offset, newline).toString('utf8');
+    offset = newline + 1;
+    const match = /^[a-f0-9]{40} blob (\d+)$/u.exec(header);
+    if (!match) {
+      results.push(null);
+      continue;
+    }
+    const size = Number.parseInt(match[1], 10);
+    if (!Number.isSafeInteger(size) || size < 0 || offset + size > buf.length) {
+      return Array.from({ length: expectedCount }, () => null);
+    }
+    results.push(buf.subarray(offset, offset + size).toString('utf8'));
+    offset += size;
+    if (buf[offset] === 0x0a) offset += 1;
+  }
+  return results;
 }
 
 /**
@@ -88,13 +196,32 @@ export async function fileDeclaresConsoleBinding(
   return visit(source);
 }
 
+/** Pure read-only formatting/inspection helpers allowed inside marker guards and log arguments. */
+function isAllowedPureDiagnosticCall(tsMod: typeof ts, call: ts.CallExpression): boolean {
+  const callee = call.expression;
+  if (tsMod.isIdentifier(callee)) {
+    return callee.text === 'String' || callee.text === 'Number' || callee.text === 'Boolean';
+  }
+  if (tsMod.isPropertyAccessExpression(callee) && tsMod.isIdentifier(callee.expression)) {
+    const obj = callee.expression.text;
+    const method = callee.name.text;
+    if (obj === 'JSON' && method === 'stringify') return true;
+    if (obj === 'Array' && method === 'isArray') return true;
+    if (obj === 'Object' && (method === 'keys' || method === 'values' || method === 'entries'))
+      return true;
+    if (obj === 'Number' && (method === 'isFinite' || method === 'isNaN' || method === 'isInteger'))
+      return true;
+  }
+  return false;
+}
+
 /** Only added diagnostic statements qualify, never a subject that labels a product edit as debug. */
 export async function isTicketMarkerCommit(
   output: string,
   baseSha: string,
   markerSha: string,
   ticket: string,
-  readBaseFile?: BaseFileSourceReader,
+  readBaseFiles?: BaseFilesSourceReader,
 ): Promise<boolean> {
   const tsMod = await import('typescript');
   const [sha, parents, subject, patch] = output.split('\0');
@@ -224,12 +351,19 @@ export async function isTicketMarkerCommit(
         node.operator === tsMod.SyntaxKind.MinusMinusToken)
     )
       return true;
+    if (tsMod.isCallExpression(node)) {
+      if (!isAllowedPureDiagnosticCall(tsMod, node)) return true;
+      return node.arguments.some(writesValue);
+    }
     if (
       tsMod.isDeleteExpression(node) ||
       tsMod.isAwaitExpression(node) ||
+      tsMod.isYieldExpression(node) ||
       tsMod.isNewExpression(node) ||
+      tsMod.isTaggedTemplateExpression(node) ||
       tsMod.isArrowFunction(node) ||
-      tsMod.isFunctionExpression(node)
+      tsMod.isFunctionExpression(node) ||
+      tsMod.isClassExpression(node)
     )
       return true;
     return Boolean(tsMod.forEachChild(node, writesValue));
@@ -261,9 +395,12 @@ export async function isTicketMarkerCommit(
       files += 1;
     } else if (line.startsWith('@@ ')) {
       if (!finishHunk()) return false;
-    } else if (line.startsWith('+++ b/')) {
-      currentFile = line.slice('+++ b/'.length);
-    } else if (line.startsWith('--- a/')) {
+    } else if (line.startsWith('+++ ')) {
+      const parsed = parseGitDiffHeaderPath(line, '+++ ', 'b/');
+      if (!parsed) return false;
+      currentFile = parsed;
+    } else if (line.startsWith('--- ')) {
+      if (!parseGitDiffHeaderPath(line, '--- ', 'a/')) return false;
       continue;
     } else if (line.startsWith('+')) added.push(line.slice(1));
     else if (line.startsWith('index ')) {
@@ -272,9 +409,11 @@ export async function isTicketMarkerCommit(
   }
   if (!(finishHunk() && closeFile() && files > 0 && markers > 0)) return false;
 
-  if (filesUsingConsole.size > 0 && readBaseFile) {
-    for (const filePath of filesUsingConsole) {
-      const baseSource = await readBaseFile(filePath);
+  if (filesUsingConsole.size > 0 && readBaseFiles) {
+    const targets = [...filesUsingConsole];
+    const sources = await readBaseFiles(targets);
+    for (const filePath of targets) {
+      const baseSource = sources.get(filePath) ?? null;
       if (baseSource === null || (await fileDeclaresConsoleBinding(baseSource, filePath)))
         return false;
     }
@@ -286,7 +425,7 @@ export async function isTicketMarkerCommit(
 export function markerBaselineVerifier(run: Run, inventory: readonly ArtifactRef[] | null) {
   const checks = new Map<string, Promise<boolean>>();
   const commitShows = new Map<string, Promise<string | null>>();
-  const baseFiles = new Map<string, Promise<string | null>>();
+  const baseFiles = new Map<string, string | null>();
   return (
     markerSha: string,
     baseShas: string | readonly string[],
@@ -375,18 +514,42 @@ export function markerBaselineVerifier(run: Run, inventory: readonly ArtifactRef
     const parents = showStdout.split('\0')[1] ?? '';
     const matchedBase = candidates.find((base) => base === parents);
     if (!matchedBase) return false;
-    const readBaseFile: BaseFileSourceReader = (filePath) => {
-      const cacheKey = `${matchedBase}:${filePath}`;
-      let pending = baseFiles.get(cacheKey);
-      if (!pending) {
-        pending = execArgvOnSlot(
-          vars,
-          ['git', '--no-replace-objects', 'show', `${matchedBase}:${filePath}`],
-          { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 },
-        ).then((result) => (result.exitCode === 0 ? result.stdout : null));
-        baseFiles.set(cacheKey, pending);
+    const readBaseFiles: BaseFilesSourceReader = async (filePaths) => {
+      const results = new Map<string, string | null>();
+      const uncached: string[] = [];
+      for (const filePath of filePaths) {
+        const cacheKey = `${matchedBase}:${filePath}`;
+        if (baseFiles.has(cacheKey)) {
+          results.set(filePath, baseFiles.get(cacheKey) ?? null);
+        } else {
+          uncached.push(filePath);
+        }
       }
-      return pending;
+      if (uncached.length > 0) {
+        // Read all needed base blobs in one bounded slot call using positional argv (no shell interpolation).
+        const batchResult = await execArgvOnSlot(
+          vars,
+          [
+            'sh',
+            '-c',
+            'base=$1; shift; for p in "$@"; do printf "%s:%s\\n" "$base" "$p"; done | git --no-replace-objects cat-file --batch',
+            '--',
+            matchedBase,
+            ...uncached,
+          ],
+          { timeout: 10_000, maxBuffer: 8 * 1024 * 1024 },
+        );
+        const parsed =
+          batchResult.exitCode === 0
+            ? parseGitCatFileBatchOutput(batchResult.stdout, uncached.length)
+            : uncached.map(() => null);
+        uncached.forEach((filePath, index) => {
+          const content = parsed[index] ?? null;
+          baseFiles.set(`${matchedBase}:${filePath}`, content);
+          results.set(filePath, content);
+        });
+      }
+      return results;
     };
     if (
       !(await isTicketMarkerCommit(
@@ -394,7 +557,7 @@ export function markerBaselineVerifier(run: Run, inventory: readonly ArtifactRef
         matchedBase,
         markerSha,
         run.ticketOrPr,
-        readBaseFile,
+        readBaseFiles,
       ))
     )
       return false;

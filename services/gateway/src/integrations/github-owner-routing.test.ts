@@ -39,7 +39,9 @@ const { github } = await import('./github-client.js');
 const { githubAmbientGraphQL } = await import('./github-graphql.js');
 const { resetGitHubConditionalCacheForTests } = await import('./github-operations.js');
 const { resetGitHubTokensForTests } = await import('./github-transport.js');
-const { resolveReviewGatePublicationAccount } = await import('../pr-monitoring/github-account.js');
+const { ghCliEnvForAccount, resolveReviewGatePublicationAccount } =
+  await import('../pr-monitoring/github-account.js');
+const { prReviewComments } = await import('../methods/pr/review-comments.js');
 
 let route: GitHubFixtureHandler = () => ({ body: {} });
 let fixture: Awaited<ReturnType<typeof startGitHubFixture>>;
@@ -294,4 +296,81 @@ test('review-gate publication account fails closed for mapped repos and falls ba
   } finally {
     rmSync(routingFile, { force: true });
   }
+});
+
+test('prReviewComments returns viewer.login from the routed GraphQL account rather than ambient /user', async () => {
+  resetGitHubTokensForTests();
+  resetGitHubConditionalCacheForTests();
+  const routingFile = path.join(homeDir, GITHUB_ACCOUNTS_ROUTING_FILENAME);
+  writeFileSync(
+    routingFile,
+    JSON.stringify({
+      'consensys-vertical-apps': 'abretonc7s',
+      deeeed: 'deeeed',
+    }),
+  );
+
+  let restUserCalled = false;
+  route = (req) => {
+    if (req.url.endsWith('/user')) {
+      restUserCalled = true;
+      return { body: { login: 'wrong-ambient-user' } };
+    }
+    if (req.url.endsWith('/graphql')) {
+      const auth = String(req.headers.authorization ?? '');
+      const login = auth === 'token tok-work' ? 'abretonc7s' : 'deeeed';
+      const body = JSON.parse(req.body) as { query?: string };
+      assert.match(body.query ?? '', /\bviewer\s*\{\s*login\s*\}/);
+      return {
+        body: {
+          data: {
+            viewer: { login },
+            repository: { pullRequest: { reviewThreads: { nodes: [] } } },
+            rateLimit: { cost: 1 },
+          },
+        },
+      };
+    }
+    return { body: {} };
+  };
+
+  try {
+    const work = await prReviewComments({
+      pr: 405,
+      repo: 'consensys-vertical-apps/va-mmcx-terminal',
+    });
+    const personal = await prReviewComments({ pr: 2660, repo: 'deeeed/farmslot' });
+    assert.equal(work.currentUser, 'abretonc7s');
+    assert.equal(personal.currentUser, 'deeeed');
+    assert.equal(restUserCalled, false, 'routed viewer.login avoids ambient GET /user');
+  } finally {
+    rmSync(routingFile, { force: true });
+  }
+});
+
+test('ghCliEnvForAccount sets GITHUB_TOKEN on github.com and GH_ENTERPRISE_TOKEN on GHES while scrubbing stale tokens', () => {
+  const baseEnv: NodeJS.ProcessEnv = {
+    PATH: '/usr/bin',
+    GH_TOKEN: 'stale-gh',
+    GITHUB_TOKEN: 'stale-github',
+    GH_ENTERPRISE_TOKEN: 'stale-ghe',
+    GITHUB_ENTERPRISE_TOKEN: 'stale-github-ent',
+  };
+
+  const dotCom = ghCliEnvForAccount(baseEnv, { host: 'github.com', token: 'tok-com' });
+  assert.equal(dotCom.GH_HOST, 'github.com');
+  assert.equal(dotCom.GITHUB_TOKEN, 'tok-com');
+  assert.equal(dotCom.GH_TOKEN, undefined);
+  assert.equal(dotCom.GH_ENTERPRISE_TOKEN, undefined);
+  assert.equal(dotCom.GITHUB_ENTERPRISE_TOKEN, undefined);
+
+  const ghes = ghCliEnvForAccount(baseEnv, {
+    host: 'github.enterprise.internal',
+    token: 'tok-ent',
+  });
+  assert.equal(ghes.GH_HOST, 'github.enterprise.internal');
+  assert.equal(ghes.GH_ENTERPRISE_TOKEN, 'tok-ent');
+  assert.equal(ghes.GITHUB_TOKEN, undefined);
+  assert.equal(ghes.GH_TOKEN, undefined);
+  assert.equal(ghes.GITHUB_ENTERPRISE_TOKEN, undefined);
 });

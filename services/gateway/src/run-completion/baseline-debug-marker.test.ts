@@ -19,12 +19,14 @@ import {
   fileDeclaresConsoleBinding,
   isTicketMarkerCommit,
   markerBaselineVerifier,
+  parseGitCatFileBatchOutput,
+  parseGitDiffHeaderPath,
 } from './baseline-debug-marker.js';
 
 const base = 'a'.repeat(40);
 const marker = 'b'.repeat(40);
 const ticket = 'MANUAL-000180';
-const additions = `+  if (stateNode && !findMeasurableStateNode(target, false, tree)) {
+const additions = `+  if (stateNode && !target.measurable) {
 +    DevLogger.log(
 +      '[MANUAL-000180] BUG_MARKER: viewport query measured an ancestor surrogate',
 +      JSON.stringify({ testId: options.testId }),
@@ -204,6 +206,12 @@ for (const [name, changed] of [
   ['additional product edit', output + '@@ -10,0 +17 @@\n+return fixed;\n'],
   ['assignment in guard', output.replace('stateNode &&', '(stateNode = target) &&')],
   ['assignment in log', output.replace('options.testId', 'options.testId = "changed"')],
+  ['side-effect call in guard', output.replace('!target.measurable', '!mutateState(target)')],
+  ['side-effect call in log argument', output.replace('options.testId', 'mutateState()')],
+  ['method call in log argument', output.replace('options.testId', 'store.set("k", 1)')],
+  ['tagged template in log argument', output.replace('options.testId', 'tag`mutate`')],
+  ['yield in log argument', output.replace('options.testId', 'yield target')],
+  ['new expression in log argument', output.replace('options.testId', 'new Error("x")')],
   ['else behavior', output.replace('+  }', '+  } else { return fixed; }')],
   ['mode change', output + 'old mode 100644\nnew mode 100755\n'],
   ['new file', output.replace('index ', 'new file mode 100644\nindex ')],
@@ -335,16 +343,22 @@ export function OrderView({ label }: { label: string }) {
 `;
   assert.equal(await fileDeclaresConsoleBinding(cleanTsx, 'src/perps/order.tsx'), false);
   assert.equal(
-    await isTicketMarkerCommit(consolePatch, base, marker, ticket, async (file) => {
-      assert.equal(file, 'src/perps/order.tsx');
-      return cleanTsx;
+    await isTicketMarkerCommit(consolePatch, base, marker, ticket, async (files) => {
+      assert.deepEqual(files, ['src/perps/order.tsx']);
+      return new Map([['src/perps/order.tsx', cleanTsx]]);
     }),
     true,
   );
 
   // Unreadable base file fails closed.
   assert.equal(
-    await isTicketMarkerCommit(consolePatch, base, marker, ticket, async () => null),
+    await isTicketMarkerCommit(
+      consolePatch,
+      base,
+      marker,
+      ticket,
+      async (files) => new Map(files.map((file) => [file, null])),
+    ),
     false,
   );
 
@@ -372,9 +386,56 @@ export function OrderView({ label }: { label: string }) {
       `fileDeclaresConsoleBinding should flag: ${label}`,
     );
     assert.equal(
-      await isTicketMarkerCommit(consolePatch, base, marker, ticket, async () => source),
+      await isTicketMarkerCommit(
+        consolePatch,
+        base,
+        marker,
+        ticket,
+        async (files) => new Map(files.map((file) => [file, source])),
+      ),
       false,
       `isTicketMarkerCommit should reject: ${label}`,
     );
   }
+});
+
+test('git diff header paths decode trailing tabs and C-quoted UTF-8 escapes, and cat-file batch respects UTF-8 byte lengths', async () => {
+  assert.equal(parseGitDiffHeaderPath('+++ b/src/order.ts', '+++ ', 'b/'), 'src/order.ts');
+  assert.equal(parseGitDiffHeaderPath('+++ b/src/my order.ts\t', '+++ ', 'b/'), 'src/my order.ts');
+  assert.equal(
+    parseGitDiffHeaderPath('+++ "b/src/caf\\303\\251 \\"file\\".ts"\t', '+++ ', 'b/'),
+    'src/café "file".ts',
+  );
+  assert.equal(parseGitDiffHeaderPath('+++ /dev/null', '+++ ', 'b/'), undefined);
+  assert.equal(parseGitDiffHeaderPath('+++ b/../escape.ts', '+++ ', 'b/'), undefined);
+
+  const spacedPatch = `${marker}\0${base}\0debug(${ticket}): add reproduction marker\0\n${`diff --git a/src/my order.ts b/src/my order.ts
+index 123abcd..456abcd 100644
+--- a/src/my order.ts\t
++++ b/src/my order.ts\t
+@@ -1,0 +2 @@
++  console.warn('[${ticket}] BUG_MARKER: spaced path');
+diff --git "a/src/caf\\303\\251.ts" "b/src/caf\\303\\251.ts"
+index 123abcd..456abcd 100644
+--- "a/src/caf\\303\\251.ts"
++++ "b/src/caf\\303\\251.ts"
+@@ -1,0 +2 @@
++  console.info('[${ticket}] BUG_MARKER: utf8 path');
+`}`;
+
+  let seenBatch: readonly string[] = [];
+  assert.equal(
+    await isTicketMarkerCommit(spacedPatch, base, marker, ticket, async (files) => {
+      seenBatch = files;
+      return new Map(files.map((f) => [f, 'export const ok = true;\n']));
+    }),
+    true,
+  );
+  assert.deepEqual(seenBatch, ['src/my order.ts', 'src/café.ts']);
+
+  const utf8Blob = 'export const café = "☕";\n';
+  const batchStdout =
+    `${'1'.repeat(40)} blob ${Buffer.byteLength(utf8Blob, 'utf8')}\n${utf8Blob}\n` +
+    `${base}:missing.ts missing\n`;
+  assert.deepEqual(parseGitCatFileBatchOutput(batchStdout, 2), [utf8Blob, null]);
 });
