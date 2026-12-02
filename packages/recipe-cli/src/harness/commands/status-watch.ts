@@ -814,20 +814,23 @@ function renderOperations(view: TaskView, out: (style: string, text: string) => 
   const age = innermost.lastOutputAt
     ? `output ${formatDuration(Date.now() - Date.parse(innermost.lastOutputAt))} ago`
     : 'no output yet';
-  // Recent finished steps above the live one, so a watcher sees the run moving.
+  // Recent finished steps above the live one, so a watcher sees the run moving. A finished
+  // step is not a passed one (a failed action is followed by teardown), so the marker is neutral.
   const progress = readOperationProgress(innermost);
   for (const entry of progress?.recentStages ?? []) {
     lines.push(
       out(
         'dim',
-        `    ✓ ${entry.stage} · ${formatDuration(Date.parse(entry.finishedAt) - Date.parse(entry.startedAt))}`,
+        `    · ${entry.stage} · ${formatDuration(Date.parse(entry.finishedAt) - Date.parse(entry.startedAt))}`,
       ),
     );
   }
   const stepLabel = progress ? `step ${progress.stageCount} · ` : '';
-  const stageAge = innermost.stageStartedAt
-    ? ` (${formatDuration(Date.now() - Date.parse(innermost.stageStartedAt))})`
-    : '';
+  // Only records that carry progress get the step age; older records render as before.
+  const stageAge =
+    progress && innermost.stageStartedAt
+      ? ` (${formatDuration(Date.now() - Date.parse(innermost.stageStartedAt))})`
+      : '';
   lines.push(
     `  ${out('accent', '▶')} ${out('bold', innermost.command)} · ${out('dim', stepLabel)}${out('info', innermost.stage ?? 'running')}${out('dim', stageAge)} · ${elapsedOf(innermost)} · ${out('dim', age)}`,
   );
