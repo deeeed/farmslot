@@ -1,1 +1,0 @@
-- feat: render a compact expandable inline run checklist & step progress strip above the native conversation timeline for farm-linked worker runs using cached `run.get` and `task.progress` observations

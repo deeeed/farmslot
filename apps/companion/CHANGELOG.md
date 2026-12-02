@@ -6,6 +6,25 @@ All notable changes to `@farmslot/mobile` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.14.0 - 2026-12-02
+
+- feat: add contextual "Ask Co-Pilot" handoff buttons on Run Detail, Decision Workspace, and warning/offline Fleet machine cards navigating to `/(tabs)/copilot` with sanitized, length-capped drafts
+- Upgrade `@siteed/audio-studio` to `4.0.0-beta.1`, configure Android `voiceRecognition` audio source and typed `startRecordingErrorCode` error messaging for Co-Pilot local voice dictation, cancel active dictation on `AppState` backgrounding, and disable Send/Steer while transcription is in progress.
+- feat: add collapsible Live Active Operations & Decision Dock (`CopilotOpsDock`) inside Mobile Companion Always-On Co-Pilot, reading cached runs and decisions from existing stores with quick links to decision/run workspaces and one-tap Ask prompt drafting into the live Co-Pilot composer
+- feat: add mobile Always-On Orchestrator Co-Pilot controls (autostart switch, Local Sparks · DeepSeek preset pill, autostart safety tier, offline skip/fallback selector, and live fallback/skipped status pill)
+- Add 1-tap on-device local voice dictation directly in the Companion Co-Pilot and native conversation composer (live waveform bar, elapsed timer, Transcribe to draft, Stop & Send, Settings shortcut when no local Sherpa ASR model is downloaded, and safe temp audio cleanup) and upgrade `@siteed/audio-studio` (`3.2.2`), `@siteed/audio-ui` (`1.1.2`), and `@siteed/sherpa-onnx.rn` (`2.0.2`).
+- Hide closed and failed standalone native sessions by default on the Sessions tab and add a compact "Show closed (N)" toggle to reveal them on demand.
+- Render mobile-first `media`, `diff`, `review-gate`, and `confirm` interactive cards in `<NativeInteractiveCard>` using authenticated `ArtifactImage` previews, collapsible diff hunks, safe review-gate reply actions, and `tab: 'diff'` navigation to run and slot diff screens.
+- Add OTA-compatible multimodal attachment support (clipboard image/text paste, camera photo capture, audio clip recording, markdown/JSON notes, preview chips, capability gating, and sent attachment badges) to Companion native chat.
+- Render interactive `choice`, `dispatch`, and `navigate` cards with Runner/Model/Effort pickers, typed semantic deep links, reply delivery, local Dismiss, and derived Replaced states inside native conversations.
+- feat: render a compact expandable inline run checklist & step progress strip above the native conversation timeline for farm-linked worker runs using cached `run.get` and `task.progress` observations
+- feat: render collapsible live thinking cards with auto-collapse, ANSI-stripped streaming tool output tails, inline compact tool diffs, enriched read/search work fold labels, and per-turn telemetry pills in Companion native conversations
+- Added native tmux touch-swipe scrolling in `XtermTerminalView`, `TerminalViewSurface`, and `WorkerTerminalScreen`: batches alternate-screen touch-swipe deltas (`remoteScroll`) and coalesces them through a single-in-flight `terminal.worker.scroll` / `terminal.scroll` queue so swiping scrolls `tmux` copy-mode smoothly on `agy`, `claude`, `codex`, and shells without injecting SGR mouse sequences or arrow keys.
+- feat: rename the Companion Terminals tab and screen to Sessions with All/Native/Tmux filtering, a pinned Co-Pilot card, and standalone native sessions alongside tmux workers
+- Rank `wss://` pairing exchange URLs ahead of plaintext `ws://` URLs (preferring Tailscale within each transport) so Companion redeems pairing codes over TLS whenever available.
+- Tighten Native Chat header and message spacing (replacing per-message Copy buttons with long-press copy), add a state-aware multiline composer (`Send` when idle, `Steer`/`Queue` + compact `Stop` while running), remove empty top status placeholders on Sessions, and align Review tab status colors and labels with Command Center so active review-loop runs never show red `FAILED`.
+- fix: wait for awaited EAS build completion and submit its exact build id when running Companion `release.sh --submit`
+
 ## 0.13.0 - 2026-11-30
 
 - Read the fixture token at execution time in `backlog-review-connect.recipe.json` instead of passing `token` as a recipe parameter.

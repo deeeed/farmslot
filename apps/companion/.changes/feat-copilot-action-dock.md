@@ -1,1 +1,0 @@
-- feat: add collapsible Live Active Operations & Decision Dock (`CopilotOpsDock`) inside Mobile Companion Always-On Co-Pilot, reading cached runs and decisions from existing stores with quick links to decision/run workspaces and one-tap Ask prompt drafting into the live Co-Pilot composer

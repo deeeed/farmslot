@@ -1,1 +1,0 @@
-- feat: add mobile Always-On Orchestrator Co-Pilot controls (autostart switch, Local Sparks · DeepSeek preset pill, autostart safety tier, offline skip/fallback selector, and live fallback/skipped status pill)

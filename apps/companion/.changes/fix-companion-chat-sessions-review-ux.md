@@ -1,1 +1,0 @@
-- Tighten Native Chat header and message spacing (replacing per-message Copy buttons with long-press copy), add a state-aware multiline composer (`Send` when idle, `Steer`/`Queue` + compact `Stop` while running), remove empty top status placeholders on Sessions, and align Review tab status colors and labels with Command Center so active review-loop runs never show red `FAILED`.

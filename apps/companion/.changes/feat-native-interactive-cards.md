@@ -1,1 +1,0 @@
-- Render interactive `choice`, `dispatch`, and `navigate` cards with Runner/Model/Effort pickers, typed semantic deep links, reply delivery, local Dismiss, and derived Replaced states inside native conversations.
