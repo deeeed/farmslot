@@ -1663,15 +1663,11 @@ export class RunDetail extends RunDetailState {
         pin.status === 'ready' || pin.status === 'output-review' || pin.status === 'review'
           ? pin.decision.id
           : undefined;
-      const reportManifest = this._recordedEvidence?.report?.artifactManifest;
       return (path) => {
-        // On a bundle-only / review pin with an active recipe group, keep recipe-relative paths
-        // (such as `artifacts/recording.mp4`) scoped to that group inside the pinned bundle.
-        if (
-          group &&
-          (pin.status === 'run-output' || pin.status === 'review') &&
-          !reportManifest?.some((entry) => entry.path === path)
-        ) {
+        // When the evidence source is a named recipe execution group (`!this._evidenceTaskRelative`),
+        // keep paths scoped to that execution inside the pinned bundle instead of overriding with a
+        // same-named promoted task-root artifact.
+        if (group && (pin.status === 'run-output' || pin.status === 'review')) {
           return recipeRunArtifactUrl(runId, group, { path, bundleDigest }, { pinCurrentGroup });
         }
         return frozenGateArtifactUrl(runId, path, { bundleDigest, decisionId });

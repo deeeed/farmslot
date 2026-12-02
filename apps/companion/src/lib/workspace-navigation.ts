@@ -407,3 +407,45 @@ export function buildRunWorkspaceNavLinks(input: {
     },
   };
 }
+
+/** Build pinned diff/files hrefs from the Decision Workspace while preserving explicit snapshot pins. */
+export function buildDecisionWorkspaceArtifactHref(input: {
+  kind: 'diff' | 'files';
+  runId: string;
+  routeContext: Record<string, string>;
+  path: string;
+  recipeRunId?: string;
+  decisionId?: string;
+  evidenceDecision?: string;
+  bundleDigest?: string;
+}) {
+  const pinDecision = input.evidenceDecision?.trim() || '';
+  const pinBundle = input.bundleDigest?.trim() || '';
+  if (input.kind === 'diff') {
+    return {
+      pathname: '/workspace/run/[runId]/diff' as const,
+      params: {
+        runId: input.runId,
+        ...input.routeContext,
+        ...(pinDecision ? { evidenceDecision: pinDecision } : {}),
+        ...(pinBundle ? { bundleDigest: pinBundle } : {}),
+        path: input.path,
+        recipeRun: input.recipeRunId?.trim() || DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+      },
+    };
+  }
+  return {
+    pathname: '/workspace/run/[runId]/files' as const,
+    params: {
+      runId: input.runId,
+      ...input.routeContext,
+      recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+      evidenceDecision: pinDecision || input.decisionId,
+      ...(pinBundle ? { bundleDigest: pinBundle } : {}),
+      artifact: input.path,
+      filter:
+        artifactFilterParamForArtifactPath(input.path) ??
+        artifactFilterParamForWorkspaceNav('review'),
+    },
+  };
+}

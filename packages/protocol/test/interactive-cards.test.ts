@@ -1147,6 +1147,26 @@ test('validates review-gate cards, bounds claims/media/actions, enforces bundle 
     }),
     null,
   );
+  // Decision-only review-gate thumbnails without an immutable bundleDigest are also rejected.
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'review-gate',
+      title: 'Decision-only thumbnail without bundleDigest',
+      runId: 'run-1',
+      decisionId: 'dec-1',
+      media: [
+        {
+          kind: 'image',
+          label: 'Mutable decision proof',
+          runId: 'run-1',
+          artifactPath: 'artifacts/after.png',
+          decisionId: 'dec-1',
+        },
+      ],
+      actions: [{ id: 'approve', label: 'Approve' }],
+    }),
+    null,
+  );
 
   // Reject missing actions, > 4 actions, duplicate action ids, > 4 media items, unsafe media path, invalid verdict.
   assert.equal(

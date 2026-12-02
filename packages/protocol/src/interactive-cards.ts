@@ -1085,11 +1085,12 @@ const REVIEW_GATE_CARD_KIND: InteractiveCardKindSpec<InteractiveReviewGateCard> 
 
     let media: InteractiveMediaItem[] | undefined;
     if (rawMedia) {
-      // Retained-run-artifacts contract: review-gate thumbnails must pin to a single reviewed bundle or decision snapshot.
-      if (!derivedBundleDigest && !derivedDecisionId) return null;
+      // Retained-run-artifacts contract: review-gate thumbnails must pin to an immutable bundle
+      // digest so refreshing a gate decision cannot swap bytes beneath an earlier card's claims.
+      if (!derivedBundleDigest) return null;
       media = rawMedia.map((item) => ({
         ...item,
-        ...(derivedBundleDigest ? { bundleDigest: derivedBundleDigest } : {}),
+        bundleDigest: derivedBundleDigest,
         ...(derivedDecisionId ? { decisionId: derivedDecisionId } : {}),
       }));
     }
