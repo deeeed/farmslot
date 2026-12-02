@@ -38,8 +38,9 @@ mock.module('../../fleet/node-rpc.js', {
 });
 const { readRunRecordedEvidence, retainedComparisonSnapshot } =
   await import('./evidence-review.js');
-const { runBundleStore, retainedRunTaskDirectory } =
+const { runBundleStore, retainedRunTaskDirectory, retainedRunArtifactManifest } =
   await import('../../run-completion/retained-artifacts.js');
+const { outputManifestDigest } = await import('../../run-completion/output.js');
 const { computeReadyGatePackageHash } = await import('../../run-completion/ready-gate-package.js');
 const { makeReadyGatePackage } = await import('../../run-engine/test-fixtures.js');
 const { certifyingReview, openFindingAtHead, PASSING_REVIEW_RESULT, writeReviewClaimPackage } =
@@ -533,4 +534,63 @@ test('decision-bound and ordinary views certify a review claim only at a clean r
       assert.notEqual(source.visualReviewAuthority.codeReviewCertified, true);
     }
   }
+});
+
+test('historical output-review with recordedRecipeRunId reads the saved bundle after recapture', async (t) => {
+  remote = false;
+  const taskDir = await mkdtemp(path.join(os.tmpdir(), 'gateway-historical-output-review-'));
+  t.after(() => rm(taskDir, { recursive: true, force: true }));
+  await mkdir(path.join(taskDir, 'artifacts/proof'), { recursive: true });
+  const { claims } = await writeReviewClaimPackage(path.join(taskDir, 'artifacts/proof'));
+  assert.ok(claims.recipeRunId);
+  const savedRun: Run = { ...run, id: randomUUID(), taskFile: path.join(taskDir, 'TASK.md') };
+  await retainFixtureTask(taskDir, savedRun, await runBundleStore(true));
+  const savedBundle = savedRun.artifactBundle!;
+  const savedManifest = await retainedRunArtifactManifest(savedRun, savedBundle);
+  const savedDigest = outputManifestDigest(
+    savedManifest.filter((artifact) => artifact.path.startsWith('artifacts/')),
+  );
+  const historicalDecision: RunDecision = {
+    id: 'historical-output-review',
+    type: 'engine_output_review',
+    title: 'Saved output review',
+    description: 'Inspect historical output snapshot',
+    actions: [],
+    createdAt: '2026-10-19T00:00:00Z',
+    resolvedAt: '2026-10-19T01:00:00Z',
+    resolvedAction: 'mark-reviewed',
+    payload: {
+      kind: 'output-review',
+      manifestDigest: savedDigest,
+      reportPath: 'artifacts/proof/summary.json',
+      artifactBundle: savedBundle,
+    },
+  };
+  const recapturedRun: Run = {
+    ...savedRun,
+    output: {
+      capturedAt: '2026-10-20T00:00:00Z',
+      workerFinished: true,
+      artifactManifest: [],
+      manifestDigest: 'newer-recaptured-output',
+      reportPath: 'artifacts/new-report.md',
+      artifactBundle: {
+        ...savedBundle,
+        bundleDigest: 'f'.repeat(64),
+        manifestDigest: 'newer-recaptured-output',
+      },
+    },
+    decisions: [historicalDecision],
+  };
+
+  const historical = await readRunRecordedEvidence(
+    recapturedRun,
+    undefined,
+    { decisionId: historicalDecision.id, packageHash: savedDigest },
+    claims.recipeRunId,
+    savedBundle,
+  );
+  assert.deepEqual(historical.errors, []);
+  assert.equal(historical.input?.claims?.recipeRunId, claims.recipeRunId);
+  assert.equal(historical.artifactPrefix, 'artifacts/proof/');
 });

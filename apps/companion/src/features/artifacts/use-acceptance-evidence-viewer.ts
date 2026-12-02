@@ -58,20 +58,34 @@ export function useAcceptanceEvidenceViewer(input: AcceptanceEvidenceViewerInput
     (decision) => decision.id === input.decisionId && decision.payload?.kind === 'ready',
   )?.id;
   const resolveArtifactUrl = useCallback(
-    (path: string) =>
-      input.bundleDigest
-        ? artifactUrl(
-            gatewayUrl,
-            runId,
-            path,
-            CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
-            undefined,
-            input.bundleDigest,
-          )
-        : acceptance.evidenceModel?.report
-          ? recordedEvidenceArtifactUrl(gatewayUrl, runId, acceptance.evidenceModel, path)
-          : artifactUrl(gatewayUrl, runId, path, acceptance.recipeRunId ?? undefined),
-    [acceptance.evidenceModel, acceptance.recipeRunId, gatewayUrl, input.bundleDigest, runId],
+    (path: string) => {
+      if (input.bundleDigest) {
+        const isTaskRelative = acceptance.evidenceModel?.report?.artifactManifest.some(
+          (entry) => entry.path === path,
+        );
+        return artifactUrl(
+          gatewayUrl,
+          runId,
+          path,
+          isTaskRelative
+            ? CURRENT_ARTIFACTS_RECIPE_RUN_PARAM
+            : (acceptance.recipeRunId ?? input.recipeRunId ?? undefined),
+          undefined,
+          input.bundleDigest,
+        );
+      }
+      return acceptance.evidenceModel?.report
+        ? recordedEvidenceArtifactUrl(gatewayUrl, runId, acceptance.evidenceModel, path)
+        : artifactUrl(gatewayUrl, runId, path, acceptance.recipeRunId ?? undefined);
+    },
+    [
+      acceptance.evidenceModel,
+      acceptance.recipeRunId,
+      gatewayUrl,
+      input.bundleDigest,
+      input.recipeRunId,
+      runId,
+    ],
   );
   const viewer = useMemo(
     () =>

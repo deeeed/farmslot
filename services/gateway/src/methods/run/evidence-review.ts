@@ -65,11 +65,28 @@ export async function readRunRecordedEvidence(
       : { artifactPrefix, contractVersion, errors: [] };
   try {
     if (frozen || recordedRecipeRunId) {
-      const captured = recordedRecipeRunId
-        ? await readVisualReviewSource(run, frozen?.decisionId)
+      const requestedDecision = frozen?.decisionId
+        ? run.decisions.find(({ id }) => id === frozen.decisionId)
         : undefined;
+      const requestedOutputBundle =
+        requestedDecision?.payload?.kind === 'output-review'
+          ? (decisionArtifactBundleRef(run, requestedDecision.payload) ?? pinnedBundleRef)
+          : undefined;
+      const isHistoricalOutputReview = Boolean(
+        requestedDecision?.payload?.kind === 'output-review' &&
+        requestedOutputBundle &&
+        (!run.output ||
+          run.output.manifestDigest !== requestedDecision.payload.manifestDigest ||
+          run.output.reportPath !== requestedDecision.payload.reportPath ||
+          (run.output.artifactBundle?.bundleDigest &&
+            requestedOutputBundle.bundleDigest !== run.output.artifactBundle.bundleDigest)),
+      );
+      const captured =
+        recordedRecipeRunId && !isHistoricalOutputReview
+          ? await readVisualReviewSource(run, frozen?.decisionId)
+          : undefined;
       const decisionId = frozen?.decisionId ?? captured?.decisionId;
-      const decision = run.decisions.find(({ id }) => id === decisionId);
+      const decision = requestedDecision ?? run.decisions.find(({ id }) => id === decisionId);
       const payload = decision?.payload;
       let sources;
       if (payload?.kind === 'ready' && payload.prPackage) {
@@ -197,11 +214,15 @@ export async function readRunRecordedEvidence(
               ),
               // This hint fences a future write. Only the writer qualifies QA
               // registration; missing registration must not hide readable history.
-              visualReviewContext: {
-                snapshotIdentity:
-                  captured?.snapshotIdentity ?? visualReviewSnapshotIdentity(run, decisionId),
-                decisionId,
-              },
+              ...(isHistoricalOutputReview
+                ? {}
+                : {
+                    visualReviewContext: {
+                      snapshotIdentity:
+                        captured?.snapshotIdentity ?? visualReviewSnapshotIdentity(run, decisionId),
+                      decisionId,
+                    },
+                  }),
             }
           : {}),
         packagePath: source.artifactPrefix.replace(/^artifacts\//u, '').replace(/\/$/u, '') || '.',
