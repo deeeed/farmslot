@@ -138,8 +138,10 @@ test('runners without an auth-check capability do not inherit Pi checks', async 
 });
 
 for (const [model, expected] of [
-  [null, 'xai/grok-4.7'],
-  ['unknown', 'xai/grok-4.7'],
+  [null, 'litellm/deepseek-v4p1-flash'],
+  [undefined, 'litellm/deepseek-v4p1-flash'],
+  ['unknown', 'litellm/deepseek-v4p1-flash'],
+  ['grok-4.7', 'xai/grok-4.7'],
   ['grok-4.6', 'xai/grok-4.6'],
   ['anthropic/claude-opus-5-5', 'anthropic/claude-opus-5-5'],
 ] as const) {

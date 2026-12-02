@@ -12,8 +12,12 @@ import type {
 } from '@farmslot/protocol';
 
 import {
+  decodeNativePaneUrlEntry,
+  encodeNativePaneKey,
+  encodeNativePaneUrlEntry,
   encodeWorkerRouteParam,
   encodeWorkerTerminalRef,
+  ensureLayoutFitsPanes,
   filterSlotsByGlobalFilters,
   filterStandaloneNativeSessions,
   isActiveRunTerminalSlot,
@@ -21,19 +25,30 @@ import {
   isFarmslotWatchEntry,
   isFarmslotWorker,
   isLiveNativeSession,
+  isNativeSessionPaneRef,
+  isSessionsRoute,
   isSessionTransportFilter,
   isWorkerPaneFilter,
+  layoutCapacity,
   meaningfulPaneTitle,
+  NATIVE_PANES_FIELD,
   nativeSessionHref,
+  type NativeSessionPaneRef,
   nativeSessionSearchText,
   nativeSessionTitle,
+  parseNativeSessionPanes,
   parseWatchItems,
   parseWorkerRefs,
   parseWorkerRouteParam,
   partitionStandaloneNativeSessions,
+  reconcileNativePanesFromUrl,
   reconcileTerminalWatchlist,
+  removeNativeSessionPane,
   resolveLocalGatewayMachine,
+  resolveNativePaneHeaderInfo,
+  sameNativeSessionPane,
   selectActiveRunSlotIds,
+  selectPinnedNativeSessionPanes,
   selectPinnedSlotIds,
   selectWatchlistTerminalRefs,
   selectWorkspaceRuns,
@@ -42,6 +57,7 @@ import {
   SHOW_CLOSED_NATIVE_FIELD,
   slotHasActiveRunTerminal,
   tmuxRefTitle,
+  toggleNativeSessionPane,
   watchEntryDescription,
   workerDescription,
 } from './split-view-model.js';
@@ -692,4 +708,186 @@ test('unified Sessions helpers filter standalone native sessions, deduplicate ac
   SHOW_CLOSED_NATIVE_FIELD.write(params, false);
   assert.equal(params.has('panels'), false);
   assert.equal(SHOW_CLOSED_NATIVE_FIELD.read(params), false);
+});
+
+test('inline native session grid panes parse, toggle, remove, cap, and resolve live headers cleanly', () => {
+  const paneA: NativeSessionPaneRef = {
+    sessionId: 'sess-a',
+    executionNodeId: 'local',
+    label: 'claude · farmslot',
+  };
+  const paneB: NativeSessionPaneRef = {
+    sessionId: 'sess-b',
+    executionNodeId: 'mini',
+    label: 'codex · mobile',
+  };
+  const paneCopilot: NativeSessionPaneRef = {
+    sessionId: 'sess-cp',
+    executionNodeId: 'local',
+    label: 'Co-Pilot',
+    copilot: true,
+  };
+
+  assert.equal(isNativeSessionPaneRef(paneA), true);
+  assert.equal(isNativeSessionPaneRef({ sessionId: '', executionNodeId: 'local' }), false);
+  assert.equal(isNativeSessionPaneRef({ sessionId: 'sess-a' }), false);
+  assert.equal(encodeNativePaneKey(paneA), 'native:local:sess-a');
+  assert.equal(
+    sameNativeSessionPane(paneA, { sessionId: 'sess-a', executionNodeId: 'local' }),
+    true,
+  );
+  assert.equal(
+    sameNativeSessionPane(paneA, { sessionId: 'sess-a', executionNodeId: 'mini' }),
+    false,
+  );
+
+  // Defensive parsing filters invalid entries and deduplicates by node + sessionId.
+  assert.deepEqual(
+    parseNativeSessionPanes(
+      JSON.stringify([
+        paneA,
+        { sessionId: 'sess-a', executionNodeId: 'local', label: 'dup' },
+        { sessionId: 'bad' },
+        paneCopilot,
+      ]),
+    ),
+    [paneA, paneCopilot],
+  );
+  assert.deepEqual(parseNativeSessionPanes(null), []);
+
+  // Toggle adds, deduplicates/removes, and respects pane cap.
+  let panes = toggleNativeSessionPane([], paneA, 2);
+  assert.deepEqual(panes, [paneA]);
+  panes = toggleNativeSessionPane(panes, paneB, 2);
+  assert.deepEqual(panes, [paneB, paneA]);
+  panes = toggleNativeSessionPane(panes, paneCopilot, 2);
+  assert.deepEqual(panes, [paneCopilot, paneB]);
+  panes = toggleNativeSessionPane(panes, paneCopilot, 2);
+  assert.deepEqual(panes, [paneB]);
+  panes = removeNativeSessionPane(panes, paneB);
+  assert.deepEqual(panes, []);
+
+  // Pinned native sessions map to inline panes respecting global machine filters.
+  const now = '2026-12-02T00:00:00.000Z';
+  const pins = [
+    {
+      nativeSessionId: 'sess-cp',
+      executionNodeId: 'local',
+      label: 'Co-Pilot',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      nativeSessionId: 'sess-b',
+      executionNodeId: 'mini',
+      label: 'codex · mobile',
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  const copilotActive = {
+    status: 'running',
+    runner: 'claude',
+    model: 'opus',
+    nativeSession: { sessionId: 'sess-cp', executionNodeId: 'local' },
+  } as Pick<CopilotRuntimeSession, 'status' | 'runner' | 'model' | 'nativeSession'>;
+  assert.deepEqual(
+    selectPinnedNativeSessionPanes(
+      pins,
+      { projects: [], machines: ['macwork'] },
+      copilotActive,
+      'macwork',
+    ),
+    [{ sessionId: 'sess-cp', executionNodeId: 'local', label: 'Co-Pilot', copilot: true }],
+  );
+  assert.deepEqual(
+    selectPinnedNativeSessionPanes(
+      pins,
+      { projects: ['other-proj'], machines: [] },
+      copilotActive,
+      'macwork',
+    ),
+    [
+      { sessionId: 'sess-cp', executionNodeId: 'local', label: 'Co-Pilot', copilot: true },
+      { sessionId: 'sess-b', executionNodeId: 'mini', label: 'codex · mobile' },
+    ],
+  );
+
+  // Header info resolves live session state, Co-Pilot href, and offline fallback.
+  const liveSession = {
+    id: 'sess-b',
+    executionNodeId: 'mini',
+    runner: 'codex',
+    model: 'gpt-5',
+    cwd: '/Users/me/mobile',
+    state: 'running',
+  } as NativeSessionInfo;
+  const liveHeader = resolveNativePaneHeaderInfo(paneB, [liveSession], copilotActive);
+  assert.equal(liveHeader.badge, 'Native');
+  assert.equal(liveHeader.statusLabel, 'running');
+  assert.equal(liveHeader.href, '#native?sessionId=sess-b&executionNodeId=mini');
+  assert.equal(liveHeader.title, 'codex · gpt-5 · mobile');
+
+  const copilotHeader = resolveNativePaneHeaderInfo(paneCopilot, [liveSession], copilotActive);
+  assert.equal(copilotHeader.badge, 'Co-Pilot');
+  assert.equal(copilotHeader.href, '#copilot');
+  assert.equal(copilotHeader.isCopilot, true);
+  assert.equal(copilotHeader.pinLabel, 'Co-Pilot');
+
+  const offlineHeader = resolveNativePaneHeaderInfo(paneA, [liveSession], null);
+  assert.equal(offlineHeader.statusLabel, 'offline');
+  assert.equal(offlineHeader.title, 'claude · farmslot');
+
+  // A stale persisted tile marked `copilot: true` must NOT route to #copilot after Co-Pilot restarts with a new sessionId.
+  const restartedCopilot = {
+    status: 'running',
+    runner: 'claude',
+    model: 'opus',
+    nativeSession: { sessionId: 'sess-cp-new', executionNodeId: 'local' },
+  } as Pick<CopilotRuntimeSession, 'status' | 'runner' | 'model' | 'nativeSession'>;
+  const staleCopilotHeader = resolveNativePaneHeaderInfo(
+    paneCopilot,
+    [liveSession],
+    restartedCopilot,
+  );
+  assert.equal(staleCopilotHeader.isCopilot, false);
+  assert.equal(staleCopilotHeader.badge, 'Native');
+  assert.equal(staleCopilotHeader.href, '#native?sessionId=sess-cp&executionNodeId=local');
+
+  // Shared URL state (`nativePanes`) round-trips, rejects malformed entries, and preserves existing metadata.
+  const urlParams = new URLSearchParams();
+  assert.deepEqual(NATIVE_PANES_FIELD.read(urlParams), []);
+  NATIVE_PANES_FIELD.write(urlParams, [
+    encodeNativePaneUrlEntry(paneA),
+    encodeNativePaneUrlEntry(paneB),
+  ]);
+  assert.deepEqual(urlParams.getAll('nativePanes'), ['local:sess-a', 'mini:sess-b']);
+  assert.deepEqual(decodeNativePaneUrlEntry('local:sess-a'), {
+    executionNodeId: 'local',
+    sessionId: 'sess-a',
+  });
+  assert.equal(decodeNativePaneUrlEntry('invalid-no-colon'), null);
+  assert.equal(decodeNativePaneUrlEntry(':missing-node'), null);
+  assert.equal(decodeNativePaneUrlEntry('local:%E0%A4%A'), null);
+  assert.deepEqual(
+    reconcileNativePanesFromUrl(['local:sess-a', 'local:sess-a', 'mini:sess-b', 'bad'], [paneA]),
+    [paneA, { executionNodeId: 'mini', sessionId: 'sess-b' }],
+  );
+
+  // Route guard and layout capacity helpers protect saved tiles on navigation and fit multi-pane URLs.
+  assert.equal(isSessionsRoute('terminal'), true);
+  assert.equal(isSessionsRoute('sessions'), true);
+  assert.equal(isSessionsRoute('terminal/mm-1'), true);
+  assert.equal(isSessionsRoute('sessions/mm-1'), true);
+  assert.equal(isSessionsRoute('native'), false);
+  assert.equal(isSessionsRoute('copilot'), false);
+  assert.equal(isSessionsRoute('fleet'), false);
+
+  assert.equal(layoutCapacity('1x1'), 1);
+  assert.equal(layoutCapacity('2x1'), 2);
+  assert.equal(layoutCapacity('2x2'), 4);
+  assert.equal(ensureLayoutFitsPanes('1x1', 1), '1x1');
+  assert.equal(ensureLayoutFitsPanes('1x1', 2), 'auto');
+  assert.equal(ensureLayoutFitsPanes('2x1', 3), 'auto');
+  assert.equal(ensureLayoutFitsPanes('2x2', 3), '2x2');
 });

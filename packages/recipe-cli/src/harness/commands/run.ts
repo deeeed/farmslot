@@ -31,7 +31,7 @@ import {
 } from '../catalog.js';
 import { acquireCheckoutLock } from '../checkout-lock.js';
 import { color } from '../cli-color.js';
-import { recordCommandEvidence } from '../command-journal.js';
+import { recordCommandEvidence, recordCommandRunDir } from '../command-journal.js';
 import { harnessContextField } from '../context-state.js';
 import { runEvidenceViewHint } from '../evidence-view.js';
 import { ProvenanceDriftError } from '../execution-provenance.js';
@@ -603,6 +603,9 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
     ...(librarySources ? { librarySources } : {}),
     ...(validated.selection ? { selection: validated.selection } : {}),
     stdoutIsMachineContract: machine,
+    // Bound when the runner claims the folder exclusively: a run still authorizing, or one
+    // refused because another run owns the folder, never shows that run's flow.
+    onAdmitted: (dir) => recordCommandRunDir(dir),
     onActionEvent: ({ nodeId, action, status }: RecipeNodeEvent) => {
       stream.node(nodeId, action, status);
       observers?.onActionEvent({ nodeId, action, status });

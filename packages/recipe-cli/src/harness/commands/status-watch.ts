@@ -7,12 +7,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { isTerminalWorkerSignalStatus } from '@farmslot/protocol';
+import {
+  isRecipeFlowUpdate,
+  isTerminalWorkerSignalStatus,
+  type RecipeFlowUpdate,
+} from '@farmslot/protocol';
+import { RECIPE_PENDING_FLOW_FILE } from '@farmslot/recipe-runner';
+import {
+  readOperationProgress,
+  readOperationRunDir,
+} from '@farmslot/recipe-runner/runtime/operation';
 
 import { color } from '../cli-color.js';
 import { harnessContext, harnessContextField } from '../context-state.js';
 import { listRunEvidenceHistory } from '../evidence-view.js';
-import { loadRunEvidenceTemplate } from '../evidence-view-page.js';
+import { loadRunEvidenceTemplate, type RunEvidenceTemplate } from '../evidence-view-page.js';
 import { harnessHost, withRecipeSignals } from '../host.js';
 import { EXIT } from '../shared.js';
 import { observeTaskRun, type TaskRunBinding, type TaskRunObserver } from '../task-run.js';
@@ -62,6 +71,14 @@ export interface StatusWatchDeps {
   openUrl?: (url: string) => void;
 }
 
+/** The page `v` serves: the project's declared viewer template, else the host's own page. */
+export async function evidencePageTemplate(dir: string): Promise<RunEvidenceTemplate | undefined> {
+  const project = harnessContext()?.project;
+  return project?.viewer?.template
+    ? loadRunEvidenceTemplate(path.resolve(project.root, project.viewer.template))
+    : harnessHost().evidenceTemplate?.(dir);
+}
+
 export async function handleStatusTaskView(options: StatusWatchOptions): Promise<number> {
   const deps: StatusWatchDeps = {
     now: () => Date.now(),
@@ -95,10 +112,7 @@ export async function handleStatusTaskView(options: StatusWatchOptions): Promise
         }
       : {}),
     serveEvidence: async (dir) => {
-      const project = harnessContext()?.project;
-      const template = project?.viewer?.template
-        ? await loadRunEvidenceTemplate(path.resolve(project.root, project.viewer.template))
-        : undefined;
+      const template = await evidencePageTemplate(dir);
       return serveRunEvidence({ dir, ...(template ? { template } : {}) });
     },
     openUrl: (url) => {
@@ -295,7 +309,7 @@ export async function runStatusWatch(
               ]
             : [];
         deps.write(
-          `${deps.isTty && options.watch ? CLEAR_SCREEN : ''}${[...renderTaskView(view, title, options.taskDir !== undefined, deps.isTty && options.watch ? process.stdout.columns : undefined), ...footer].join('\n')}\n`,
+          `${deps.isTty && options.watch ? CLEAR_SCREEN : ''}${[...renderTaskView(view, title, options.taskDir !== undefined, deps.isTty && options.watch ? process.stdout.columns : undefined, liveRecipeFlowFor), ...footer].join('\n')}\n`,
         );
       }
 
@@ -371,11 +385,66 @@ function defaultServeEvidence(dir: string): Promise<RunEvidenceServer> {
 
 // `explicitTask` is true when the caller named the task directory: its rows are
 // shown even when it is not in progress, because that is what was asked for.
+// A pending flow is a few kilobytes; a larger file is not one the watch should parse every redraw.
+const MAX_PENDING_FLOW_BYTES = 1024 * 1024;
+let pendingFlowCache:
+  | { file: string; mtimeMs: number; size: number; flow: RecipeFlowUpdate | undefined }
+  | undefined;
+
+/**
+ * The live flow of the recipe run in `runDir`: the runner keeps its pending flow (progress over
+ * the whole expanded flow, nested recipes included) there until the run ends. Read again only
+ * when the file changes; a missing, oversized or invalid file means no flow.
+ */
+export function readLiveRecipeFlow(runDir: string, notBeforeMs = 0): RecipeFlowUpdate | undefined {
+  const file = path.join(runDir, RECIPE_PENDING_FLOW_FILE);
+  try {
+    const { mtimeMs, size } = fs.statSync(file);
+    // A flow written before the operation started belongs to an earlier attempt in that folder.
+    if (size > MAX_PENDING_FLOW_BYTES || mtimeMs < notBeforeMs) return undefined;
+    const cached = pendingFlowCache;
+    if (cached?.file === file && cached.mtimeMs === mtimeMs && cached.size === size)
+      return cached.flow;
+    const update: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const flow = isRecipeFlowUpdate(update) ? update : undefined;
+    pendingFlowCache = { file, mtimeMs, size, flow };
+    return flow;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The live flow of the run an operation is bound to, written since that operation started. */
+export function liveRecipeFlowFor(
+  operation: TaskView['operations'][number],
+): RecipeFlowUpdate | undefined {
+  const runDir = readOperationRunDir(operation);
+  return runDir ? readLiveRecipeFlow(runDir, Date.parse(operation.startedAt)) : undefined;
+}
+
+const BAR_WIDTH = 20;
+
+/** `[████████░░░░] 9/15 · smoke-journey › perps.smoke · ` when the flow total is exact. */
+export function renderFlowProgress(flow: RecipeFlowUpdate | undefined): string {
+  if (!flow) return '';
+  const { current, completed, total } = flow.progress;
+  // Enclosing invocations by id; the root and the active node itself are already on the line.
+  const crumbs = (flow.ancestry?.breadcrumbs ?? [])
+    .slice(1, -1)
+    .map((crumb) => crumb.id.split('/').at(-1))
+    .join(' › ');
+  const trail = crumbs ? `${crumbs} › ` : '';
+  if (total === null || total <= 0) return `step ${current} · ${completed} done · ${trail}`;
+  const filled = Math.min(BAR_WIDTH, Math.round((completed / total) * BAR_WIDTH));
+  return `[${'█'.repeat(filled)}${'░'.repeat(BAR_WIDTH - filled)}] ${current}/${total} · ${trail}`;
+}
+
 export function renderTaskView(
   view: TaskView,
   title: string,
   explicitTask = false,
   width?: number,
+  flowFor?: (operation: TaskView['operations'][number]) => RecipeFlowUpdate | undefined,
 ): string[] {
   const out = (style: string, text: string) => color(style, text, { stream: process.stdout });
   // Details of a task that is not in progress are history; they would read as
@@ -475,7 +544,7 @@ export function renderTaskView(
           `  prepare ${out('info', view.prepare.step)} · ${view.prepare.completed}/${view.prepare.total} steps · ${formatDuration(view.prepare.elapsedMs)}`,
         ]
       : []),
-    ...renderOperations(view, out),
+    ...renderOperations(view, out, flowFor),
   ];
   // A step that runs many harness commands without ticking a row is still live;
   // the journal is the proof, so show it.
@@ -781,7 +850,11 @@ function joinParts(parts: Array<string | false | undefined>, separator = ' · ')
   return parts.filter((part): part is string => Boolean(part)).join(separator);
 }
 
-function renderOperations(view: TaskView, out: (style: string, text: string) => string): string[] {
+function renderOperations(
+  view: TaskView,
+  out: (style: string, text: string) => string,
+  flowFor?: (operation: TaskView['operations'][number]) => RecipeFlowUpdate | undefined,
+): string[] {
   const active = view.operations.filter(
     (operation) => operation.status === 'running' && operation.ownerAlive,
   );
@@ -800,6 +873,16 @@ function renderOperations(view: TaskView, out: (style: string, text: string) => 
   const innermost =
     active.find((operation) => !active.some((other) => other.parentId === operation.id)) ??
     active.at(-1)!;
+  // The flow of the highlighted operation's own run: itself, else the nearest ancestor bound to one.
+  const byId = new Map(view.operations.map((operation) => [operation.id, operation]));
+  const seen = new Set<string>();
+  let owner: (typeof active)[number] | undefined = innermost;
+  while (owner && readOperationRunDir(owner) === undefined && !seen.has(owner.id)) {
+    seen.add(owner.id);
+    owner = owner.parentId ? byId.get(owner.parentId) : undefined;
+  }
+  if (owner && readOperationRunDir(owner) === undefined) owner = undefined;
+  const flow = owner ? flowFor?.(owner) : undefined;
   const lines: string[] = [];
   for (const operation of active) {
     if (operation === innermost) continue;
@@ -813,8 +896,27 @@ function renderOperations(view: TaskView, out: (style: string, text: string) => 
   const age = innermost.lastOutputAt
     ? `output ${formatDuration(Date.now() - Date.parse(innermost.lastOutputAt))} ago`
     : 'no output yet';
+  // Recent finished steps above the live one, so a watcher sees the run moving. A finished
+  // step is not a passed one (a failed action is followed by teardown), so the marker is neutral.
+  const progress = readOperationProgress(innermost);
+  for (const entry of progress?.recentStages ?? []) {
+    lines.push(
+      out(
+        'dim',
+        `    · ${entry.stage} · ${formatDuration(Date.parse(entry.finishedAt) - Date.parse(entry.startedAt))}`,
+      ),
+    );
+  }
+  // Position comes from the runner's flow (whole flow, nested recipes expanded), never from
+  // the command's own stage count, which mixes phases, scripts and nodes.
+  const stepLabel = renderFlowProgress(flow);
+  // Only records that carry progress get the step age; older records render as before.
+  const stageAge =
+    progress && innermost.stageStartedAt
+      ? ` (${formatDuration(Date.now() - Date.parse(innermost.stageStartedAt))})`
+      : '';
   lines.push(
-    `  ${out('accent', '▶')} ${out('bold', innermost.command)} · ${out('info', innermost.stage ?? 'running')} · ${elapsedOf(innermost)} · ${out('dim', age)}`,
+    `  ${out('accent', '▶')} ${out('bold', innermost.command)} · ${out('dim', stepLabel)}${out('info', innermost.stage ?? 'running')}${out('dim', stageAge)} · ${elapsedOf(innermost)} · ${out('dim', age)}`,
   );
   const quoted = "'" + innermost.logPath.replace(/'/g, "'\\''") + "'";
   lines.push(out('dim', `    log: tail -n 50 -F ${quoted}`));

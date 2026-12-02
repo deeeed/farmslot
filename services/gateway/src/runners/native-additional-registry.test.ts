@@ -35,7 +35,7 @@ test('Pi and OpenCode run natively while their terminal launches stay as they we
   assert.equal(pi.nativeTransport, 'pi-rpc');
   assert.equal(pi.defaultModel, DEFAULT_PI_MODEL);
   assert.equal(pi.supportsInteractivePrompt, true);
-  assert.equal(pi.nativeChoices?.defaultModel, `xai/${DEFAULT_PI_MODEL}`);
+  assert.equal(pi.nativeChoices?.defaultModel, DEFAULT_PI_MODEL);
   // No seed: each execution node lists its own models.
   assert.deepEqual(pi.nativeChoices?.models, []);
   assert.ok(pi.modelCatalog && 'nodeCommand' in pi.modelCatalog);

@@ -1,0 +1,2 @@
+- `status --watch` shows the running recipe's position from the runner's pending flow: a bar and `N/total` when the total is exact, `step N · M done` when the graph branches, and the enclosing recipe calls. It also shows how long the current step has run and the last three finished steps.
+- Hosts can pass their evidence page (`evidenceTemplate`); `status --watch`'s `v` key serves it, so a host shows one page from every entry point.

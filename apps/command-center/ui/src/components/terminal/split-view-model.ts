@@ -13,11 +13,16 @@ import {
   hasUnsettledRunExecution,
   refreshTmuxWorkerWatchItem,
   tmuxWorkerWatchId,
+  viewListField,
   viewToggleField,
 } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import type { GlobalFilters } from '../../state.js';
+import {
+  defaultNativeSessionPinLabel,
+  type PinnedNativeSessionPreference,
+} from '../../utils/pinned-slots.js';
 
 /** Stable pane ordering when multiple active runs share a slot. */
 const ACTIVE_RUN_TERMINAL_PRIORITY: Partial<Record<RunStatus, number>> = {
@@ -41,16 +46,56 @@ const ACTIVE_RUN_SLOT_LIMIT = 8;
 
 export type LayoutMode = 'auto' | '1x1' | '2x1' | '2x2' | '3x2' | '4x2';
 
+export function layoutCapacity(layout: LayoutMode): number {
+  switch (layout) {
+    case 'auto':
+      return 8;
+    case '1x1':
+      return 1;
+    case '2x1':
+      return 2;
+    case '2x2':
+      return 4;
+    case '3x2':
+      return 6;
+    case '4x2':
+      return 8;
+  }
+}
+
+export function ensureLayoutFitsPanes(layout: LayoutMode, requiredCount: number): LayoutMode {
+  return requiredCount > layoutCapacity(layout) ? 'auto' : layout;
+}
+
+export function isSessionsRoute(route: string): boolean {
+  return (
+    route === 'terminal' ||
+    route === 'sessions' ||
+    route.startsWith('terminal/') ||
+    route.startsWith('sessions/')
+  );
+}
+
 export const STORAGE_KEY = 'farmslot:split-view:slots';
 export const LAYOUT_KEY = 'farmslot:split-view:layout';
 export const WORKER_WATCHLIST_KEY = 'farmslot:terminal-watchlist:v1';
 export const WORKER_PANES_KEY = 'farmslot:split-view:worker-panes';
+export const NATIVE_PANES_KEY = 'farmslot:split-view:native-panes';
 export const RUN_PANES_KEY = 'farmslot:split-view:run-panes';
 export const WORKER_FILTER_KEY = 'farmslot:terminal-worker-filter';
 export const SESSION_TRANSPORT_FILTER_KEY = 'farmslot:sessions-transport-filter';
 export const SHOW_CLOSED_NATIVE_FIELD = viewToggleField('panels', 'sessions-show-closed', false);
+export const NATIVE_PANES_FIELD = viewListField('nativePanes');
+
+export interface NativeSessionPaneRef {
+  sessionId: string;
+  executionNodeId: string;
+  label?: string;
+  copilot?: boolean;
+}
 
 export type TerminalPane =
+  | { type: 'native'; ref: NativeSessionPaneRef }
   | { type: 'worker'; ref: TmuxWorkerRef }
   | { type: 'run'; runId: string }
   | { type: 'slot'; slotId: string; index: number };
@@ -102,6 +147,203 @@ export function isTmuxWorkerRef(value: unknown): value is TmuxWorkerRef {
     typeof (value as TmuxWorkerRef).session === 'string' &&
     typeof (value as TmuxWorkerRef).target === 'string'
   );
+}
+
+export function isNativeSessionPaneRef(value: unknown): value is NativeSessionPaneRef {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.sessionId === 'string' &&
+    candidate.sessionId.trim().length > 0 &&
+    typeof candidate.executionNodeId === 'string' &&
+    candidate.executionNodeId.trim().length > 0 &&
+    (candidate.label === undefined || typeof candidate.label === 'string') &&
+    (candidate.copilot === undefined || typeof candidate.copilot === 'boolean')
+  );
+}
+
+export function encodeNativePaneKey(
+  ref: Pick<NativeSessionPaneRef, 'sessionId' | 'executionNodeId'>,
+): string {
+  return `native:${ref.executionNodeId}:${ref.sessionId}`;
+}
+
+export function encodeNativePaneUrlEntry(
+  ref: Pick<NativeSessionPaneRef, 'sessionId' | 'executionNodeId'>,
+): string {
+  return `${encodeURIComponent(ref.executionNodeId)}:${encodeURIComponent(ref.sessionId)}`;
+}
+
+export function decodeNativePaneUrlEntry(raw: string): NativeSessionPaneRef | null {
+  const at = raw.indexOf(':');
+  if (at <= 0 || at >= raw.length - 1) return null;
+  try {
+    const executionNodeId = decodeURIComponent(raw.slice(0, at)).trim();
+    const sessionId = decodeURIComponent(raw.slice(at + 1)).trim();
+    if (!executionNodeId || !sessionId) return null;
+    return { executionNodeId, sessionId };
+  } catch {
+    return null;
+  }
+}
+
+export function reconcileNativePanesFromUrl(
+  urlEntries: readonly string[],
+  current: readonly NativeSessionPaneRef[],
+): NativeSessionPaneRef[] {
+  const existing = new Map(current.map((item) => [encodeNativePaneKey(item), item]));
+  const seen = new Set<string>();
+  const out: NativeSessionPaneRef[] = [];
+  for (const raw of urlEntries) {
+    const decoded = decodeNativePaneUrlEntry(raw);
+    if (!decoded) continue;
+    const key = encodeNativePaneKey(decoded);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(existing.get(key) ?? decoded);
+  }
+  return out;
+}
+
+export function sameNativeSessionPane(
+  left: Pick<NativeSessionPaneRef, 'sessionId' | 'executionNodeId'>,
+  right: Pick<NativeSessionPaneRef, 'sessionId' | 'executionNodeId'>,
+): boolean {
+  return left.sessionId === right.sessionId && left.executionNodeId === right.executionNodeId;
+}
+
+export function parseNativeSessionPanes(raw: string | null): NativeSessionPaneRef[] {
+  if (!raw) return [];
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) return [];
+  const seen = new Set<string>();
+  const out: NativeSessionPaneRef[] = [];
+  for (const item of parsed) {
+    if (!isNativeSessionPaneRef(item)) continue;
+    const normalized: NativeSessionPaneRef = {
+      sessionId: item.sessionId.trim(),
+      executionNodeId: item.executionNodeId.trim(),
+      ...(item.label?.trim() ? { label: item.label.trim() } : {}),
+      ...(item.copilot ? { copilot: true } : {}),
+    };
+    const key = encodeNativePaneKey(normalized);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(normalized);
+  }
+  return out;
+}
+
+export function toggleNativeSessionPane(
+  current: readonly NativeSessionPaneRef[],
+  target: NativeSessionPaneRef,
+  limit = ACTIVE_RUN_SLOT_LIMIT,
+): NativeSessionPaneRef[] {
+  if (current.some((item) => sameNativeSessionPane(item, target))) {
+    return removeNativeSessionPane(current, target);
+  }
+  return [target, ...current].slice(0, Math.max(1, limit));
+}
+
+export function removeNativeSessionPane(
+  current: readonly NativeSessionPaneRef[],
+  target: Pick<NativeSessionPaneRef, 'sessionId' | 'executionNodeId'>,
+): NativeSessionPaneRef[] {
+  return current.filter((item) => !sameNativeSessionPane(item, target));
+}
+
+export function selectPinnedNativeSessionPanes(
+  pins: readonly PinnedNativeSessionPreference[],
+  filters: GlobalFilters,
+  copilot?: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null,
+  localGatewayMachine?: string,
+  limit = ACTIVE_RUN_SLOT_LIMIT,
+): NativeSessionPaneRef[] {
+  const copilotTarget = isCopilotSessionActive(copilot) ? copilot?.nativeSession : undefined;
+  const copilotNode = copilotTarget?.executionNodeId ?? 'local';
+  return pins
+    .filter((pin) => {
+      if (filters.machines.length === 0) return true;
+      if (filters.machines.includes(pin.executionNodeId)) return true;
+      return (
+        pin.executionNodeId === 'local' &&
+        Boolean(localGatewayMachine && filters.machines.includes(localGatewayMachine))
+      );
+    })
+    .slice(0, Math.max(0, limit))
+    .map((pin) => {
+      const isCopilot = Boolean(
+        copilotTarget &&
+        pin.nativeSessionId === copilotTarget.sessionId &&
+        pin.executionNodeId === copilotNode,
+      );
+      return {
+        sessionId: pin.nativeSessionId,
+        executionNodeId: pin.executionNodeId,
+        ...(pin.label ? { label: pin.label } : {}),
+        ...(isCopilot ? { copilot: true } : {}),
+      };
+    });
+}
+
+export interface NativePaneHeaderInfo {
+  title: string;
+  badge: 'Co-Pilot' | 'Native';
+  statusLabel: string;
+  statusColor: string;
+  href: string;
+  isCopilot: boolean;
+  pinLabel: string;
+}
+
+export function resolveNativePaneHeaderInfo(
+  ref: NativeSessionPaneRef,
+  sessions: readonly NativeSessionInfo[],
+  copilot?: Pick<CopilotRuntimeSession, 'status' | 'runner' | 'model' | 'nativeSession'> | null,
+): NativePaneHeaderInfo {
+  const session = sessions.find(
+    (candidate) =>
+      candidate.id === ref.sessionId && candidate.executionNodeId === ref.executionNodeId,
+  );
+  const copilotActive = isCopilotSessionActive(copilot);
+  const isCopilot = Boolean(
+    copilotActive &&
+    copilot?.nativeSession?.sessionId === ref.sessionId &&
+    (copilot.nativeSession.executionNodeId ?? 'local') === ref.executionNodeId,
+  );
+  const statusLabel = isCopilot
+    ? (session?.state ?? copilot?.status ?? 'running')
+    : (session?.state ?? 'offline');
+  const statusColor =
+    statusLabel === 'running' || statusLabel === 'idle'
+      ? '#00ff88'
+      : statusLabel === 'waiting' || statusLabel === 'starting' || statusLabel === 'reconnecting'
+        ? '#ffcc00'
+        : statusLabel === 'failed'
+          ? '#ff4444'
+          : '#8888a0';
+  const title = isCopilot
+    ? ['Co-Pilot', copilot?.runner, copilot?.model].filter(Boolean).join(' · ')
+    : session
+      ? `${nativeSessionTitle(session)} · ${session.cwd.split('/').filter(Boolean).at(-1) || session.id.slice(0, 8)}`
+      : ref.label || `Native ${ref.sessionId.slice(0, 8)}`;
+  const pinLabel = isCopilot
+    ? 'Co-Pilot'
+    : session
+      ? defaultNativeSessionPinLabel(session, false)
+      : ref.label || `Native ${ref.sessionId.slice(0, 8)}`;
+  const href = isCopilot
+    ? '#copilot'
+    : nativeSessionHref({ id: ref.sessionId, executionNodeId: ref.executionNodeId });
+  return {
+    title,
+    badge: isCopilot ? 'Co-Pilot' : 'Native',
+    statusLabel,
+    statusColor,
+    href,
+    isCopilot,
+    pinLabel,
+  };
 }
 
 /** Window labels and indices describe the pane, but do not address its stream. */

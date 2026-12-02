@@ -19,7 +19,7 @@ import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 import { onHighlighterReady } from '../../utils/code-highlight.js';
 import { diffSelectionHandOff } from '../../utils/diff-test-filter.js';
 import { renderChatMarkdown } from '../../utils/markdown.js';
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import {
   WorkspaceReadCancelledError,
@@ -48,10 +48,22 @@ export interface NativeSessionApi {
 /** Extensions T3 Code previews as rendered Markdown. */
 const isMarkdownPath = (path: string) => /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);
 
+const workspaceFields = {
+  tab: viewChoiceField<'files' | 'changes'>('nativeFilesTab', 'changes', ['files', 'changes']),
+  directory: viewTextField('nativeDirectory', '.'),
+  file: viewTextField('nativeFile'),
+  fileView: viewChoiceField<'source' | 'diff'>('nativeFileView', 'diff', ['source', 'diff']),
+  markdownView: viewChoiceField<'rendered' | 'raw'>('nativeMarkdownView', 'rendered', [
+    'rendered',
+    'raw',
+  ]),
+};
+
 @customElement('native-workspace')
 export class NativeWorkspace extends LitElement {
   @property() sessionId = '';
   @property() executionNodeId = 'local';
+  @property({ type: Boolean }) disableUrlSync = false;
   @property({ attribute: false }) api: NativeSessionApi = gateway;
   @property({ attribute: false }) worker?: NativeWorkerControlTarget;
   @state() private tab: 'files' | 'changes' = 'changes';
@@ -90,43 +102,47 @@ export class NativeWorkspace extends LitElement {
     this,
     [
       viewBinding(
-        viewChoiceField<'files' | 'changes'>('nativeFilesTab', 'changes', ['files', 'changes']),
-        () => this.tab,
+        workspaceFields.tab,
+        () => (this.disableUrlSync ? browserViewState.get(workspaceFields.tab) : this.tab),
         (value) => {
-          this.tab = value;
+          if (!this.disableUrlSync) this.tab = value;
         },
       ),
       viewBinding(
-        viewTextField('nativeDirectory', '.'),
-        () => this.directory,
+        workspaceFields.directory,
+        () =>
+          this.disableUrlSync ? browserViewState.get(workspaceFields.directory) : this.directory,
         (value) => {
-          this.directory = value;
+          if (!this.disableUrlSync) this.directory = value;
         },
       ),
       viewBinding(
-        viewTextField('nativeFile'),
-        () => this.selected,
+        workspaceFields.file,
+        () => (this.disableUrlSync ? browserViewState.get(workspaceFields.file) : this.selected),
         (value) => {
-          this.selected = value;
+          if (!this.disableUrlSync) this.selected = value;
         },
       ),
       viewBinding(
-        viewChoiceField<'source' | 'diff'>('nativeFileView', 'diff', ['source', 'diff']),
-        () => this.display,
+        workspaceFields.fileView,
+        () => (this.disableUrlSync ? browserViewState.get(workspaceFields.fileView) : this.display),
         (value) => {
-          this.display = value;
+          if (!this.disableUrlSync) this.display = value;
         },
       ),
       viewBinding(
-        viewChoiceField<'rendered' | 'raw'>('nativeMarkdownView', 'rendered', ['rendered', 'raw']),
-        () => this.markdownView,
+        workspaceFields.markdownView,
+        () =>
+          this.disableUrlSync
+            ? browserViewState.get(workspaceFields.markdownView)
+            : this.markdownView,
         (value) => {
-          this.markdownView = value;
+          if (!this.disableUrlSync) this.markdownView = value;
         },
       ),
     ],
     () => {
-      if (this.hasUpdated && this.sessionId) void this.refresh();
+      if (!this.disableUrlSync && this.hasUpdated && this.sessionId) void this.refresh();
     },
   );
 
