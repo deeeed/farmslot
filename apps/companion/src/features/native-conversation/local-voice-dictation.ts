@@ -1,3 +1,5 @@
+import type { StartRecordingErrorCode } from '@siteed/audio-studio';
+
 import type { VoiceAsrSetupModelStatus } from '../../lib/voice-asr-models';
 
 export type LocalVoiceDictationPhase =
@@ -310,6 +312,39 @@ export function shouldShowVoiceDictationBar(
   statusMessage: string | null,
 ): boolean {
   return phase !== 'idle' || Boolean(statusMessage?.trim());
+}
+
+/**
+ * Map a typed `@siteed/audio-studio` v4 `StartRecordingErrorCode` to a clear, user-facing message.
+ */
+export function formatStartRecordingError(
+  code: StartRecordingErrorCode,
+  fallbackDetail?: string | null,
+): string {
+  switch (code) {
+    case 'ONGOING_CALL':
+      return 'Microphone is unavailable during an active phone call. Try again after the call ends.';
+    case 'ALREADY_RECORDING':
+      return 'A recording is already in progress. Finish or cancel it before starting dictation.';
+    case 'FILE_CREATION_FAILED':
+      return 'Could not save temporary dictation audio. Check available device storage and try again.';
+    case 'PERMISSION_DENIED':
+      return 'Microphone permission is required for voice dictation.';
+    case 'AUDIO_FOCUS_ERROR':
+      return 'Another app is holding the microphone. Pause audio playback or calls and try again.';
+    case 'INVALID_SETTINGS':
+    case 'INVALID_CONFIG':
+    case 'INITIALIZATION_FAILED':
+    case 'BUFFER_SIZE_ERROR':
+    case 'COMPRESSED_INIT_FAILED':
+    case 'COMPRESSED_START_FAILED':
+    case 'NOTIFICATION_PERMISSION_DENIED':
+    case 'UNEXPECTED_ERROR':
+    case 'START_FAILED': {
+      const detail = fallbackDetail?.trim();
+      return detail ? `Could not start dictation: ${detail}` : 'Could not start dictation.';
+    }
+  }
 }
 
 /**

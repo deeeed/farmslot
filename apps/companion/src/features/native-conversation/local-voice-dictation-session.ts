@@ -1,7 +1,10 @@
+import type { StartRecordingErrorCode } from '@siteed/audio-studio';
+
 import type { VoiceAsrModelSource, VoiceAsrSetupModelStatus } from '../../lib/voice-asr-models';
 
 import {
   buildDictationTempFilename,
+  formatStartRecordingError,
   isAbandonedDictationAudioFile,
   isMissingFileError,
   isVoiceDictationActive,
@@ -37,6 +40,7 @@ export interface DictationRecordingConfig {
   enableProcessing: true;
   keepFullAnalysis: false;
   filename: string;
+  android: { audioSource: 'voiceRecognition' };
   output: { primary: { enabled: true } };
 }
 
@@ -80,6 +84,7 @@ export interface LocalVoiceDictationContext {
   editable: boolean;
   composerVisible: boolean;
   focused: boolean;
+  appActive?: boolean;
   canSendInput: boolean;
   hasUploadingAttachments: boolean;
   attachModalOpen: boolean;
@@ -90,6 +95,7 @@ export interface LocalVoiceDictationContext {
 export interface LocalVoiceDictationSessionDeps {
   getRecorder: () => DictationRecorderAdapter;
   getCurrentSessionScope?: () => string;
+  classifyStartRecordingError?: (error: unknown) => StartRecordingErrorCode;
   getRuntimeState: () => Promise<DictationRuntimeSnapshot>;
   resolveSelectedModelId: (currentModelId: string) => Promise<string>;
   getModelState: (modelId: string) => Promise<DictationModelSnapshot>;
@@ -325,6 +331,7 @@ export function createLocalVoiceDictationSession(
       !context.editable ||
       !context.composerVisible ||
       !context.focused ||
+      context.appActive === false ||
       context.attachModalOpen
     ) {
       return;
@@ -418,6 +425,7 @@ export function createLocalVoiceDictationSession(
         enableProcessing: true,
         keepFullAnalysis: false,
         filename,
+        android: { audioSource: 'voiceRecognition' },
         output: { primary: { enabled: true } },
       };
 
@@ -450,7 +458,20 @@ export function createLocalVoiceDictationSession(
       }
 
       if (startFailure !== null) {
-        throw startFailure;
+        releaseLiveFilename(startedFilename);
+        activeRecordingModelId = null;
+        activeRecordingSessionScope = null;
+        if (opId === operationId && !disposed) {
+          const errorCode: StartRecordingErrorCode = deps.classifyStartRecordingError
+            ? deps.classifyStartRecordingError(startFailure)
+            : 'START_FAILED';
+          setState({
+            phase: errorCode === 'PERMISSION_DENIED' ? 'permission_denied' : 'error',
+            permissionBlocked: false,
+            statusMessage: formatStartRecordingError(errorCode, getErrorMessage(startFailure)),
+          });
+        }
+        return;
       }
       if (!startedAndKept) {
         return;
@@ -619,7 +640,8 @@ export function createLocalVoiceDictationSession(
     context = next;
 
     const sessionChanged = prev.sessionScope !== next.sessionScope;
-    const lostVisibilityOrFocus = !next.focused || !next.composerVisible;
+    const lostVisibilityOrFocus =
+      !next.focused || !next.composerVisible || next.appActive === false;
     const modalOpened = next.attachModalOpen;
     const hasActiveDictation = recording || busy || isVoiceDictationActive(state.phase);
 

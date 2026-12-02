@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useAudioRecorder } from '@siteed/audio-studio';
+import { startRecordingErrorCode, useAudioRecorder } from '@siteed/audio-studio';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 
 import { ensureMicrophonePermission } from '../../lib/audio-permissions';
 import {
@@ -101,6 +102,9 @@ export function useLocalVoiceDictation({
 
   const [sessionState, setSessionState] =
     useState<LocalVoiceDictationSessionState>(INITIAL_SESSION_STATE);
+  const [appActive, setAppActive] = useState<boolean>(
+    () => (AppState.currentState ?? 'active') === 'active',
+  );
 
   const buildContext = useCallback(
     (): LocalVoiceDictationContext => ({
@@ -109,6 +113,7 @@ export function useLocalVoiceDictation({
       editable,
       composerVisible,
       focused,
+      appActive,
       canSendInput,
       hasUploadingAttachments,
       attachModalOpen,
@@ -127,6 +132,7 @@ export function useLocalVoiceDictation({
       editable,
       composerVisible,
       focused,
+      appActive,
       canSendInput,
       hasUploadingAttachments,
       attachModalOpen,
@@ -138,6 +144,7 @@ export function useLocalVoiceDictation({
     sessionRef.current = createLocalVoiceDictationSession(buildContext(), {
       getRecorder: () => audioRecorderRef.current,
       getCurrentSessionScope: () => sessionScopeRef.current,
+      classifyStartRecordingError: startRecordingErrorCode,
       getRuntimeState: getVoiceCopilotRuntimeState,
       resolveSelectedModelId: async (currentModelId) => {
         const configuredModelId = getConfiguredSherpaAsrModelId();
@@ -179,7 +186,16 @@ export function useLocalVoiceDictation({
   useEffect(() => {
     const session = sessionRef.current!;
     void session.initialize();
+    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      const isForeground = nextState === 'active';
+      setAppActive(isForeground);
+      if (!isForeground) {
+        // ADR-033 foreground-only audio: release microphone immediately on background/screen lock.
+        void session.cancel();
+      }
+    });
     return () => {
+      subscription.remove();
       void session.dispose();
     };
   }, []);

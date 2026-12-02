@@ -5125,7 +5125,7 @@ __metadata:
     "@react-native/metro-config": "npm:0.88.1"
     "@shopify/flash-list": "npm:2.3.2"
     "@shopify/react-native-skia": "npm:2.14.0"
-    "@siteed/audio-studio": "npm:3.2.2"
+    "@siteed/audio-studio": "npm:4.0.0-beta.1"
     "@siteed/audio-ui": "npm:1.1.2"
     "@siteed/sherpa-onnx.rn": "npm:2.0.2"
     "@t3tools/mobile-highlights-native": "link:./modules/t3-highlights"
@@ -7278,15 +7278,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@siteed/audio-studio@npm:3.2.2":
-  version: 3.2.2
-  resolution: "@siteed/audio-studio@npm:3.2.2"
+"@siteed/audio-studio@npm:4.0.0-beta.1":
+  version: 4.0.0-beta.1
+  resolution: "@siteed/audio-studio@npm:4.0.0-beta.1"
   peerDependencies:
     "@expo/config-plugins": ">=7.0.0"
     expo: ">=52.0.0"
     react: "*"
     react-native: "*"
-  checksum: 10c0/6955e7d1ed3fd9518772b2b9bddcd098671ff139270c2f936d53203e20b1e6ac008abaaa1afe27d87fde000b7b7d1694e4af3a1508e2edc504cdde1ec88655b1
+  checksum: 10c0/d1371b75ce8757cc36f79c39b9cb94478dfffd1df8c99b5be94ae5856266fe7fb467fe5cfd6ac7da0549622a18e3f871d83a34aeed9d0cb06401f7de801e7586
   languageName: node
   linkType: hard
 

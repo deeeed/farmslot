@@ -559,6 +559,30 @@ test('inline local voice dictation bar renders recording controls, inline downlo
     const downloadingMarkup = await renderConversation('idle');
     assert.match(downloadingMarkup, /companion-native-voice-download-progress/);
     assert.match(downloadingMarkup, /45%/);
+
+    // Transcribing disables Send and Steer buttons so tapping Send cannot race Stop & Send.
+    voiceDictationOverride = {
+      phase: 'transcribing',
+      statusMessage: 'Transcribing locally…',
+      active: true,
+      showBar: true,
+      canStopAndSend: false,
+    };
+    const transcribingIdleMarkup = await renderConversation('idle', {
+      draft: 'Existing prompt',
+      canSend: true,
+    });
+    assert.match(transcribingIdleMarkup, /data-testid="companion-native-send"[^>]*disabled/);
+
+    const transcribingSteerMarkup = await renderConversation('running', {
+      draft: 'Existing prompt',
+      steerable: true,
+      canSend: true,
+      canSteer: true,
+      canStop: true,
+    });
+    assert.match(transcribingSteerMarkup, /data-testid="companion-native-steer"[^>]*disabled/);
+    assert.match(transcribingSteerMarkup, /data-testid="companion-native-send"[^>]*disabled/);
   } finally {
     voiceDictationOverride = {};
     lastVoiceDictationOptions = undefined;
