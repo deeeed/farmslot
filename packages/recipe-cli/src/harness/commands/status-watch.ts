@@ -13,12 +13,15 @@ import {
   type RecipeFlowUpdate,
 } from '@farmslot/protocol';
 import { RECIPE_PENDING_FLOW_FILE } from '@farmslot/recipe-runner';
-import { readOperationProgress } from '@farmslot/recipe-runner/runtime/operation';
+import {
+  readOperationProgress,
+  readOperationRunDir,
+} from '@farmslot/recipe-runner/runtime/operation';
 
 import { color } from '../cli-color.js';
 import { harnessContext, harnessContextField } from '../context-state.js';
 import { listRunEvidenceHistory } from '../evidence-view.js';
-import { loadRunEvidenceTemplate } from '../evidence-view-page.js';
+import { loadRunEvidenceTemplate, type RunEvidenceTemplate } from '../evidence-view-page.js';
 import { harnessHost, withRecipeSignals } from '../host.js';
 import { EXIT } from '../shared.js';
 import { observeTaskRun, type TaskRunBinding, type TaskRunObserver } from '../task-run.js';
@@ -68,6 +71,14 @@ export interface StatusWatchDeps {
   openUrl?: (url: string) => void;
 }
 
+/** The page `v` serves: the project's declared viewer template, else the host's own page. */
+export async function evidencePageTemplate(dir: string): Promise<RunEvidenceTemplate | undefined> {
+  const project = harnessContext()?.project;
+  return project?.viewer?.template
+    ? loadRunEvidenceTemplate(path.resolve(project.root, project.viewer.template))
+    : harnessHost().evidenceTemplate?.(dir);
+}
+
 export async function handleStatusTaskView(options: StatusWatchOptions): Promise<number> {
   const deps: StatusWatchDeps = {
     now: () => Date.now(),
@@ -101,10 +112,7 @@ export async function handleStatusTaskView(options: StatusWatchOptions): Promise
         }
       : {}),
     serveEvidence: async (dir) => {
-      const project = harnessContext()?.project;
-      const template = project?.viewer?.template
-        ? await loadRunEvidenceTemplate(path.resolve(project.root, project.viewer.template))
-        : harnessHost().evidenceTemplate?.(dir);
+      const template = await evidencePageTemplate(dir);
       return serveRunEvidence({ dir, ...(template ? { template } : {}) });
     },
     openUrl: (url) => {
@@ -186,15 +194,14 @@ export async function runStatusWatch(
         }
       })
     : undefined;
-  // The live recipe run's flow, read only while a command is running.
+  // The flow of the run a live operation is bound to; nothing is scanned or guessed.
   const liveFlow = (view: TaskView): RecipeFlowUpdate | undefined => {
-    if (!view.operations.some((operation) => operation.status === 'running')) return undefined;
-    return readLiveRecipeFlow(
-      recipeRunAttemptsRoot(options.target, {
-        ...(options.taskDir ? { explicit: options.taskDir } : {}),
-        ...(view.activity.ongoing && view.taskDir ? { active: view.taskDir } : {}),
-      }),
-    );
+    const runDir = view.operations
+      .filter((operation) => operation.status === 'running' && operation.ownerAlive)
+      .map(readOperationRunDir)
+      .filter((dir): dir is string => dir !== undefined)
+      .at(-1);
+    return runDir ? readLiveRecipeFlow(runDir) : undefined;
   };
   // The newest run of the task this watch shows, served live: the task it was asked for or
   // sees in progress, else the writer's binding. Retained history never stands in for it.
@@ -387,24 +394,29 @@ function defaultServeEvidence(dir: string): Promise<RunEvidenceServer> {
 
 // `explicitTask` is true when the caller named the task directory: its rows are
 // shown even when it is not in progress, because that is what was asked for.
+// A pending flow is a few kilobytes; a larger file is not one the watch should parse every redraw.
+const MAX_PENDING_FLOW_BYTES = 1024 * 1024;
+let pendingFlowCache:
+  | { file: string; mtimeMs: number; size: number; flow: RecipeFlowUpdate | undefined }
+  | undefined;
+
 /**
- * The live flow of the newest recipe run under `root`: the runner keeps its pending flow
- * (progress over the whole expanded flow, nested recipes included) in the run folder until
- * the run ends, so a missing or unreadable file means no live run.
+ * The live flow of the recipe run in `runDir`: the runner keeps its pending flow (progress over
+ * the whole expanded flow, nested recipes included) there until the run ends. Read again only
+ * when the file changes; a missing, oversized or invalid file means no flow.
  */
-export function readLiveRecipeFlow(root: string): RecipeFlowUpdate | undefined {
+export function readLiveRecipeFlow(runDir: string): RecipeFlowUpdate | undefined {
+  const file = path.join(runDir, RECIPE_PENDING_FLOW_FILE);
   try {
-    const newest = fs
-      .readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort()
-      .at(-1);
-    if (!newest) return undefined;
-    const update: unknown = JSON.parse(
-      fs.readFileSync(path.join(root, newest, RECIPE_PENDING_FLOW_FILE), 'utf8'),
-    );
-    return isRecipeFlowUpdate(update) ? update : undefined;
+    const { mtimeMs, size } = fs.statSync(file);
+    if (size > MAX_PENDING_FLOW_BYTES) return undefined;
+    const cached = pendingFlowCache;
+    if (cached?.file === file && cached.mtimeMs === mtimeMs && cached.size === size)
+      return cached.flow;
+    const update: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const flow = isRecipeFlowUpdate(update) ? update : undefined;
+    pendingFlowCache = { file, mtimeMs, size, flow };
+    return flow;
   } catch {
     return undefined;
   }

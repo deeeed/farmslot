@@ -115,9 +115,17 @@ export interface OperationProgress {
   stageCount?: number;
   /** The last finished stages, oldest first, at most RECENT_STAGE_LIMIT. */
   recentStages?: OperationStageEntry[];
+  /** The recipe run folder this operation writes, so an observer reads that run's flow and no other. */
+  runDir?: string;
 }
 
 export const RECENT_STAGE_LIMIT = 3;
+
+/** The recipe run folder a record is bound to, or undefined when absent or not an absolute path. */
+export function readOperationRunDir(record: TaskOperation & OperationProgress): string | undefined {
+  const value: unknown = record.runDir;
+  return typeof value === 'string' && path.isAbsolute(value) ? value : undefined;
+}
 
 /** The progress fields of a record read from disk, or undefined when absent or malformed. */
 export function readOperationProgress(
@@ -194,6 +202,13 @@ export class OperationRecord {
     this.flush();
     this.timer = setInterval(() => this.observe(() => this.flush()), 5000);
     this.timer.unref();
+  }
+
+  /** Bind the recipe run folder this operation writes. */
+  runDir(dir: string): void {
+    if (dir === this.value.runDir) return;
+    this.value.runDir = dir;
+    this.observe(() => this.flush());
   }
 
   stage(stage: string): void {

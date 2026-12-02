@@ -4,10 +4,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import type { RecipeFlowUpdate } from '@farmslot/protocol';
+import { isRecipeFlowUpdate, type RecipeFlowUpdate } from '@farmslot/protocol';
+import { RECIPE_PENDING_FLOW_FILE } from '@farmslot/recipe-runner';
+import { readOperationRunDir } from '@farmslot/recipe-runner/runtime/operation';
 
-import { recordCommandStage, withCommandJournal } from '../src/harness/command-journal.js';
-import { renderFlowProgress, renderTaskView } from '../src/harness/commands/status-watch.js';
+import {
+  recordCommandRunDir,
+  recordCommandStage,
+  withCommandJournal,
+} from '../src/harness/command-journal.js';
+import {
+  evidencePageTemplate,
+  readLiveRecipeFlow,
+  renderFlowProgress,
+  renderTaskView,
+} from '../src/harness/commands/status-watch.js';
 import { configureHarnessHost, harnessHost } from '../src/harness/host.js';
 import { stripAnsi } from '../src/harness/index.js';
 import { collectTaskView } from '../src/harness/task-view.js';
@@ -27,10 +38,10 @@ test('status --watch shows flow progress and the steps that just finished', asyn
     version: 1,
     recipeRunId: 'run-1',
     rootId: 'root',
-    activeId: 'perps.smoke/submit-order',
+    activeId: 'smoke/submit-order',
     ancestry: {
-      parentId: 'root',
-      depth: 1,
+      parentId: 'smoke',
+      depth: 2,
       breadcrumbs: [
         { id: 'root', label: 'perps.smoke-journey' },
         { id: 'smoke', label: 'perps.smoke' },
@@ -39,6 +50,16 @@ test('status --watch shows flow progress and the steps that just finished', asyn
     },
     progress: { current: 4, completed: 3, total: 15, remaining: 12, qualification: 'exact' },
   };
+  assert.ok(isRecipeFlowUpdate(flow), 'the fixture is a flow update the runner could write');
+  // The run's own folder, plus a newer stale folder an interrupted run left a flow in.
+  const runDir = path.join(target, 'temp/recipe/runs/20261202100000000-1');
+  const staleDir = path.join(target, 'temp/recipe/runs/20261202110000000-2');
+  for (const dir of [runDir, staleDir]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(runDir, RECIPE_PENDING_FLOW_FILE), JSON.stringify(flow));
+  fs.writeFileSync(
+    path.join(staleDir, RECIPE_PENDING_FLOW_FILE),
+    JSON.stringify({ ...flow, recipeRunId: 'stale' }),
+  );
   let rendered = '';
   let legacyRendered = '';
   await withCommandJournal(
@@ -54,9 +75,15 @@ test('status --watch shows flow progress and the steps that just finished', asyn
         recordCommandStage(stage);
         t.mock.timers.tick(2_000);
       }
+      recordCommandRunDir(runDir);
       const view = collectTaskView(target, undefined, Date.now());
+      // The watch reads the folder the operation is bound to, never the newest one on disk.
+      const bound = readOperationRunDir(view.operations[0]);
+      assert.equal(bound, runDir);
+      const live = readLiveRecipeFlow(bound);
+      assert.equal(live?.recipeRunId, 'run-1');
       rendered = stripAnsi(
-        renderTaskView(view, 'status --watch', false, undefined, flow).join('\n'),
+        renderTaskView(view, 'status --watch', false, undefined, live).join('\n'),
       );
       // A record written before progress existed: same operation without the new fields.
       const legacy = {
@@ -81,6 +108,11 @@ test('status --watch shows flow progress and the steps that just finished', asyn
     ['· open-home: ui.navigate', '· open-market: ui.press', '· size-order: ui.set_input'],
   );
 
+  // An invalid or missing flow file is no flow, not a crash.
+  fs.writeFileSync(path.join(runDir, RECIPE_PENDING_FLOW_FILE), '{"version":1}');
+  assert.equal(readLiveRecipeFlow(runDir), undefined);
+  assert.equal(readLiveRecipeFlow(path.join(target, 'missing')), undefined);
+
   // A branching flow has no exact total: the position, never an invented denominator.
   const branching = stripAnsi(
     renderFlowProgress({
@@ -99,4 +131,22 @@ test('status --watch shows flow progress and the steps that just finished', asyn
   // Without a live flow or progress fields the line renders as before.
   assert.match(legacyRendered, /▶ run · submit-order: ui\.press · /u);
   assert.doesNotMatch(legacyRendered, /\] \d+\/\d+|step \d|· open-home/u);
+});
+
+test('status --watch v serves the host evidence page when the project declares none', async (t) => {
+  const previous = harnessHost();
+  t.after(() => configureHarnessHost(previous));
+  const seen: string[] = [];
+  const template = { styles: '.host-page {}' };
+  configureHarnessHost({
+    ...previous,
+    evidenceTemplate: (dir) => {
+      seen.push(dir);
+      return template;
+    },
+  });
+  assert.equal(await evidencePageTemplate('/w/core/temp/recipe/runs'), template);
+  assert.deepEqual(seen, ['/w/core/temp/recipe/runs']);
+  configureHarnessHost(previous);
+  assert.equal(await evidencePageTemplate('/w/core/temp/recipe/runs'), undefined);
 });

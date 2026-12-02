@@ -1,1 +1,2 @@
 - Operation records count their stages (`stageCount`) and keep the last three finished ones (`recentStages`, oldest first); `readOperationProgress` reads them back and ignores malformed entries.
+- `run` binds its operation to the run folder it writes (`runDir`), so observers read that run's flow and no other.

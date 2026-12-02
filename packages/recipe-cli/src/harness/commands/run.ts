@@ -31,7 +31,7 @@ import {
 } from '../catalog.js';
 import { acquireCheckoutLock } from '../checkout-lock.js';
 import { color } from '../cli-color.js';
-import { recordCommandEvidence } from '../command-journal.js';
+import { recordCommandEvidence, recordCommandRunDir } from '../command-journal.js';
 import { harnessContextField } from '../context-state.js';
 import { runEvidenceViewHint } from '../evidence-view.js';
 import { ProvenanceDriftError } from '../execution-provenance.js';
@@ -588,6 +588,7 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
       'run the repair recipe only while its gateway repair is active',
     );
   recordCommandEvidence(artifactsDir);
+  recordCommandRunDir(artifactsDir);
   // Reuse the sources validateRunRecipeStatic already resolved (same --library
   // input) instead of a second resolution.
   const librarySources = validated.librarySources;
