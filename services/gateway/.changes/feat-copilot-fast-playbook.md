@@ -1,0 +1,1 @@
+- Add fast-path diagnostic RPC recipes (`operator.snapshot`, `run.contextBundle`, `run.recoveryProposal`), latency guardrails, and an on-demand `fs-copilot` skill reference to the Always-On Co-Pilot bootstrap brief.
