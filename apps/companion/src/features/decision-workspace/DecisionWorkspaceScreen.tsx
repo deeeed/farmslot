@@ -210,13 +210,25 @@ export default function DecisionDetailScreen({
     runId: urlRunId,
     recipeRun: routeRecipeRun,
     artifact: routeArtifactPath,
+    evidenceDecision: routeEvidenceDecision,
+    bundleDigest: routeBundleDigest,
   } = useLocalSearchParams<{
     id: string;
     decisionId?: string | string[];
     runId?: string | string[];
     recipeRun?: string | string[];
     artifact?: string | string[];
+    evidenceDecision?: string | string[];
+    bundleDigest?: string | string[];
   }>();
+  const explicitEvidenceDecision = routeParamString(routeEvidenceDecision).trim();
+  const explicitBundleDigest = routeParamString(routeBundleDigest).trim();
+  const pinnedEvidenceParams = useMemo(() => {
+    const out: Record<string, string> = {};
+    if (explicitEvidenceDecision) out.evidenceDecision = explicitEvidenceDecision;
+    if (explicitBundleDigest) out.bundleDigest = explicitBundleDigest;
+    return out;
+  }, [explicitBundleDigest, explicitEvidenceDecision]);
   const routeRunId = suppliedRunId ?? urlRunId;
   const resolvedDecisionId =
     suppliedDecisionId ?? (routeParamString(decisionId) || routeParamString(id));
@@ -869,6 +881,7 @@ export default function DecisionDetailScreen({
         params: {
           runId: presentation.runId,
           ...diffRouteContext,
+          ...pinnedEvidenceParams,
           path,
           recipeRun: routeRecipeRunId || DECISION_EVIDENCE_RECIPE_RUN_PARAM,
         },
@@ -879,7 +892,7 @@ export default function DecisionDetailScreen({
       }
       router.push(href);
     },
-    [diffRouteContext, presentation?.runId, routeRecipeRun, router],
+    [diffRouteContext, pinnedEvidenceParams, presentation?.runId, routeRecipeRun, router],
   );
 
   const openArtifactWorkspaceForDecision = useCallback(
@@ -895,7 +908,8 @@ export default function DecisionDetailScreen({
           runId: presentation.runId,
           ...decisionRouteContext,
           recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-          evidenceDecision: decision?.id,
+          evidenceDecision: explicitEvidenceDecision || decision?.id,
+          ...(explicitBundleDigest ? { bundleDigest: explicitBundleDigest } : {}),
           artifact: artifact.path,
           filter:
             artifactFilterParamForArtifactPath(artifact.path) ??
@@ -903,7 +917,15 @@ export default function DecisionDetailScreen({
         },
       });
     },
-    [decisionRouteContext, openDiffArtifact, presentation?.runId, router, decision?.id],
+    [
+      decisionRouteContext,
+      explicitBundleDigest,
+      explicitEvidenceDecision,
+      openDiffArtifact,
+      presentation?.runId,
+      router,
+      decision?.id,
+    ],
   );
 
   const rememberSection = useCallback(

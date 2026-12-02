@@ -376,10 +376,16 @@ export function linkedRunEvidencePin(
           reason: 'The pinned evidence bundle does not match this review decision.',
         };
       }
+      if (!bundle) {
+        return {
+          status: 'unavailable',
+          reason: 'The pinned review snapshot has no retained artifact bundle.',
+        };
+      }
       return {
         status: 'review',
         decision,
-        ...(requestedBundle || bundle ? { bundleDigest: requestedBundle ?? bundle } : {}),
+        bundleDigest: requestedBundle ?? bundle,
       };
     }
     if (decision.payload?.kind === 'output-review') {

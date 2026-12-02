@@ -165,21 +165,6 @@ export function useArtifactViewerController() {
       ? evidencePin.bundleDigest
       : undefined;
   const pinnedActive = evidencePin.status === 'decision' || evidencePin.status === 'run-output';
-  const acceptanceViewer = useAcceptanceEvidenceViewer({
-    client,
-    run,
-    recipeRunId: acceptanceViewerRecipeRunId(
-      typeof recipeRun === 'string' ? recipeRun : undefined,
-      routeParamString(evidenceExecution).trim(),
-    ),
-    criterionId: routeParamString(ac).trim(),
-    decisionId: frozenDecision?.id,
-    bundleDigest: pinnedBundleDigest,
-    disabled: evidencePin.status === 'unavailable',
-    evidencePath: routeParamString(evidence).trim(),
-    gatewayUrl,
-    authHeaders: artifactAuthHeaders,
-  });
 
   const requestedRecipeRunId = typeof recipeRun === 'string' ? recipeRun : null;
   const requestedArtifactQuery = routeParamString(artifact).trim();
@@ -236,6 +221,25 @@ export function useArtifactViewerController() {
     (evidencePin.status === 'unavailable' ? evidencePin.reason : null) ??
     pinnedBundleMismatchError ??
     pinnedMissingBundleError;
+  const acceptanceViewer = useAcceptanceEvidenceViewer({
+    client,
+    run,
+    recipeRunId: acceptanceViewerRecipeRunId(
+      typeof recipeRun === 'string' ? recipeRun : undefined,
+      routeParamString(evidenceExecution).trim(),
+    ),
+    criterionId: routeParamString(ac).trim(),
+    decisionId: frozenDecision?.id,
+    bundleDigest: resolvedPinnedBundleDigest,
+    disabled: Boolean(
+      pinnedUnavailableError ||
+      awaitingPinnedRun ||
+      (hasExplicitPin && !resolvedPinnedBundleDigest),
+    ),
+    evidencePath: routeParamString(evidence).trim(),
+    gatewayUrl,
+    authHeaders: artifactAuthHeaders,
+  });
   const scopeKey = JSON.stringify([
     workspaceKey,
     runId,
