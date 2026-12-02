@@ -31,8 +31,9 @@ export function resolveDefaultPublicationAccount(ownerId: string, repo?: string)
 /**
  * Build a clean `gh` CLI child environment for a verified GitHub account binding.
  * Scrubs all inherited token variables first, sets `GH_HOST`, and sets `GITHUB_TOKEN`
- * for `github.com` or `GH_ENTERPRISE_TOKEN` for GitHub Enterprise Server hosts so
- * scripts like `post-review.sh` (which unset `GH_TOKEN`) authenticate on both host kinds.
+ * for `github.com` and `*.ghe.com` tenancy hosts (matching ghinstance rules) or
+ * `GH_ENTERPRISE_TOKEN` for custom GitHub Enterprise Server hosts so scripts like
+ * `post-review.sh` (which unset `GH_TOKEN`) authenticate on every host kind.
  */
 export function ghCliEnvForAccount(
   baseEnv: NodeJS.ProcessEnv,
@@ -44,7 +45,8 @@ export function ghCliEnvForAccount(
   delete env.GH_ENTERPRISE_TOKEN;
   delete env.GITHUB_ENTERPRISE_TOKEN;
   env.GH_HOST = binding.host;
-  if (binding.host.toLowerCase() === 'github.com') {
+  const host = binding.host.toLowerCase();
+  if (host === 'github.com' || host.endsWith('.ghe.com')) {
     env.GITHUB_TOKEN = binding.token;
   } else {
     env.GH_ENTERPRISE_TOKEN = binding.token;
@@ -54,6 +56,7 @@ export function ghCliEnvForAccount(
 
 /**
  * Resolve the review-gate publication account:
+ * - Resolves the node-local owner mapping once and passes it directly into verification.
  * - When the repo has a local owner mapping (or invalid routing config), fail closed if `/user`
  *   verification or keyring resolution fails so formal review and inline comments never mix identities.
  * - When the repo is unmapped, preserve the optional-Viewed ambient fallback.
@@ -61,14 +64,17 @@ export function ghCliEnvForAccount(
 export async function resolveReviewGatePublicationAccount(
   ownerId: string,
   repo?: string,
-  resolveFn: typeof resolveDefaultPublicationAccount = resolveDefaultPublicationAccount,
-): Promise<Awaited<ReturnType<typeof resolveDefaultPublicationAccount>> | undefined> {
+  resolveFn: (
+    ownerId: string,
+    account?: PRSourceAccount,
+  ) => ReturnType<typeof resolveAccount> = resolveAccount,
+): Promise<Awaited<ReturnType<typeof resolveAccount>> | undefined> {
   const mapped = resolveMappedGitHubAccountForRepo(repo);
   if (mapped) {
-    return resolveFn(ownerId, repo);
+    return resolveFn(ownerId, mapped);
   }
   try {
-    return await resolveFn(ownerId, repo);
+    return await resolveFn(ownerId, undefined);
   } catch {
     // Viewed is optional when no local account mapping pins this repo; preserve the existing poster.
     return undefined;

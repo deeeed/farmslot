@@ -1155,6 +1155,30 @@ test('the marker hatch admits a repro-marker baseline on the frozen publication 
     await assert.rejects(readEvidenceManifest(f.run, invalid), /git_ref|unchanged base/);
   }
 
+  // A review step snapshot whose mergeBaseProven is explicitly false (tip fallback) must not
+  // enter publicationBaselineContext.beforeBaseShas either.
+  const reviewStep = f.run.steps.find((step) => step.name === 'review');
+  assert.ok(reviewStep);
+  const tipFallbackSha = 'c'.repeat(40);
+  reviewStep.outputs = {
+    mode: 'cold',
+    reviewSnapshot: {
+      source: 'local-git',
+      baseRef: 'origin/main',
+      baseSha: tipFallbackSha,
+      mergeBaseProven: false,
+      headSha: f.headSha,
+      capturedAt: '2026-12-02T03:00:00.000Z',
+    },
+  };
+  assert.ok(
+    !publicationBaselineContext(f.run, f.inventory, comparison).beforeBaseShas?.includes(
+      tipFallbackSha,
+    ),
+    'tip-fallback review snapshot must not be admitted as a beforeBaseSha',
+  );
+  reviewStep.outputs = undefined;
+
   // Unrelated commit with no pinned marker receipt on mergeBase is rejected.
   const unrelatedBytes = JSON.stringify({ ...f.provenance, git_ref: '9'.repeat(40), dirty: false });
   await writeFile(path.join(f.taskDir, file), unrelatedBytes);

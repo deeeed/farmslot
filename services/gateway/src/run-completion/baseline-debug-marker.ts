@@ -20,6 +20,18 @@ interface MarkerBaselineReceipt {
   markerSha: string;
 }
 
+interface PureAdditionHunk {
+  oldStart: number;
+  newStart: number;
+  newCount: number;
+  lines: string[];
+}
+
+interface FileMarkerEdit {
+  hunks: PureAdditionHunk[];
+  usesConsole: boolean;
+}
+
 export type BaseFilesSourceReader = (
   filePaths: readonly string[],
 ) => Promise<ReadonlyMap<string, string | null>>;
@@ -146,6 +158,151 @@ export function parseGitCatFileBatchOutput(
   return results;
 }
 
+function parsePureAdditionHunkHeader(
+  line: string,
+): { oldStart: number; newStart: number; newCount: number } | null {
+  const match = /^@@ -(\d+),0 \+(\d+)(?:,(\d+))? @@/u.exec(line);
+  if (!match) return null;
+  const oldStart = Number.parseInt(match[1], 10);
+  const newStart = Number.parseInt(match[2], 10);
+  const newCount = match[3] ? Number.parseInt(match[3], 10) : 1;
+  if (
+    !Number.isSafeInteger(oldStart) ||
+    !Number.isSafeInteger(newStart) ||
+    !Number.isSafeInteger(newCount) ||
+    newStart < 1 ||
+    newCount < 1
+  )
+    return null;
+  return { oldStart, newStart, newCount };
+}
+
+function applyPureAdditionHunks(
+  baseSource: string,
+  hunks: readonly PureAdditionHunk[],
+): { baseSource: string; markerSource: string; addedLineNumbers: ReadonlySet<number> } | null {
+  const normalized = baseSource.replace(/\r\n/g, '\n');
+  const hasTrailingNewline = normalized.endsWith('\n');
+  const baseLines =
+    normalized.length === 0
+      ? []
+      : (hasTrailingNewline ? normalized.slice(0, -1) : normalized).split('\n');
+  const outLines: string[] = [];
+  const addedLineNumbers = new Set<number>();
+  let baseCursor = 0;
+  for (const hunk of hunks) {
+    if (hunk.lines.length !== hunk.newCount) return null;
+    if (hunk.oldStart < baseCursor || hunk.oldStart > baseLines.length) return null;
+    while (baseCursor < hunk.oldStart) {
+      outLines.push(baseLines[baseCursor++]!);
+    }
+    if (outLines.length + 1 !== hunk.newStart) return null;
+    for (const line of hunk.lines) {
+      addedLineNumbers.add(outLines.length);
+      outLines.push(line.replace(/\r$/, ''));
+    }
+  }
+  while (baseCursor < baseLines.length) {
+    outLines.push(baseLines[baseCursor++]!);
+  }
+  const markerSource = outLines.join('\n') + (hasTrailingNewline ? '\n' : '');
+  return { baseSource: normalized, markerSource, addedLineNumbers };
+}
+
+function isStatementEntirelyInLines(
+  node: ts.Node,
+  source: ts.SourceFile,
+  addedLines: ReadonlySet<number>,
+): boolean {
+  const start = node.getStart(source);
+  const end = node.getEnd();
+  if (end <= start) return false;
+  const startLine = source.getLineAndCharacterOfPosition(start).line;
+  const endLine = source.getLineAndCharacterOfPosition(Math.max(start, end - 1)).line;
+  for (let line = startLine; line <= endLine; line++) {
+    if (!addedLines.has(line)) return false;
+  }
+  return true;
+}
+
+function canonicalAstJson(
+  tsMod: typeof ts,
+  source: ts.SourceFile,
+  skipAddedLines: ReadonlySet<number> | null,
+): string {
+  const serialize = (node: ts.Node): unknown => {
+    const isStatementListHost =
+      tsMod.isSourceFile(node) ||
+      tsMod.isBlock(node) ||
+      tsMod.isModuleBlock(node) ||
+      tsMod.isCaseClause(node) ||
+      tsMod.isDefaultClause(node);
+    const children: unknown[] = [];
+    tsMod.forEachChild(node, (child) => {
+      if (child.kind === tsMod.SyntaxKind.EndOfFileToken) return;
+      if (
+        skipAddedLines &&
+        isStatementListHost &&
+        tsMod.isStatement(child) &&
+        isStatementEntirelyInLines(child, source, skipAddedLines)
+      ) {
+        return;
+      }
+      children.push(serialize(child));
+    });
+    if (
+      tsMod.isIdentifier(node) ||
+      tsMod.isPrivateIdentifier(node) ||
+      tsMod.isStringLiteralLike(node) ||
+      tsMod.isNumericLiteral(node) ||
+      tsMod.isBigIntLiteral(node) ||
+      tsMod.isRegularExpressionLiteral(node) ||
+      tsMod.isTemplateHead(node) ||
+      tsMod.isTemplateMiddle(node) ||
+      tsMod.isTemplateTail(node) ||
+      tsMod.isJsxText(node)
+    ) {
+      return [node.kind, node.text, children];
+    }
+    return [node.kind, children];
+  };
+  return JSON.stringify(serialize(source));
+}
+
+/**
+ * Proves that inserting the marker hunks into `baseSource` did not hijack any unbraced
+ * control-flow body (`if`/`else`/`for`/`while`/`do`/labeled) or alter surrounding AST structure
+ * via ASI/parsing hazards: removing ONLY statements strictly inside the added lines from
+ * multi-statement containers (`SourceFile`, `Block`, `ModuleBlock`, `CaseClause`, `DefaultClause`)
+ * must yield an AST identical to `baseSource`.
+ */
+export async function markerPreservesBaseAst(
+  baseSource: string,
+  hunks: readonly PureAdditionHunk[],
+  filePath: string,
+): Promise<boolean> {
+  const applied = applyPureAdditionHunks(baseSource, hunks);
+  if (!applied) return false;
+  const tsMod = await import('typescript');
+  const baseAst = tsMod.createSourceFile(
+    filePath,
+    applied.baseSource,
+    tsMod.ScriptTarget.Latest,
+    true,
+  );
+  const markerAst = tsMod.createSourceFile(
+    filePath,
+    applied.markerSource,
+    tsMod.ScriptTarget.Latest,
+    true,
+  );
+  if (hasParseError(tsMod, baseAst) || hasParseError(tsMod, markerAst)) return false;
+  return (
+    canonicalAstJson(tsMod, baseAst, null) ===
+    canonicalAstJson(tsMod, markerAst, applied.addedLineNumbers)
+  );
+}
+
 /**
  * Returns true if the surrounding file declares or imports any runtime binding named `console`
  * (or uses `with (...)`, or fails to parse cleanly), which could shadow global `console`.
@@ -233,6 +390,8 @@ export async function isTicketMarkerCommit(
   )
     return false;
   let added: string[] = [];
+  let currentHunkHeader: { oldStart: number; newStart: number; newCount: number } | null = null;
+  let currentFileHunks: PureAdditionHunk[] = [];
   let files = 0;
   let markers = 0;
   let currentFile: string | undefined;
@@ -245,13 +404,20 @@ export async function isTicketMarkerCommit(
   const loggedThrough = new Set<string>();
   /** Non-`log` console diagnostic calls are admitted for the global console only, never an import bound as `console`. */
   let loggedGlobalConsoleMethod = false;
-  /** Files whose added marker statements invoke `console.*`, checked against base file source for shadowing. */
-  const filesUsingConsole = new Set<string>();
+  /** Every modified file's hunks and console usage, verified against base file source when available. */
+  const fileEdits = new Map<string, FileMarkerEdit>();
   const finishHunk = () => {
-    if (!added.length) return true;
+    if (!added.length) {
+      currentHunkHeader = null;
+      return true;
+    }
+    if (!currentHunkHeader) return false;
+    const hunkLines = [...added];
+    currentFileHunks.push({ ...currentHunkHeader, lines: hunkLines });
+    currentHunkHeader = null;
     const source = tsMod.createSourceFile(
       'marker.ts',
-      added.join('\n'),
+      hunkLines.join('\n'),
       tsMod.ScriptTarget.Latest,
       true,
     );
@@ -378,14 +544,18 @@ export async function isTicketMarkerCommit(
     const justified =
       [...importedBindings].every((name) => loggedThrough.has(name)) &&
       !(loggedGlobalConsoleMethod && importedBindings.has('console'));
-    if (justified && loggedThrough.has('console')) {
+    if (justified && currentFileHunks.length > 0) {
       if (!currentFile) return false;
-      filesUsingConsole.add(currentFile);
+      fileEdits.set(currentFile, {
+        hunks: currentFileHunks,
+        usesConsole: loggedThrough.has('console'),
+      });
     }
     importedBindings.clear();
     loggedThrough.clear();
     loggedGlobalConsoleMethod = false;
     currentFile = undefined;
+    currentFileHunks = [];
     return justified;
   };
 
@@ -395,6 +565,9 @@ export async function isTicketMarkerCommit(
       files += 1;
     } else if (line.startsWith('@@ ')) {
       if (!finishHunk()) return false;
+      const header = parsePureAdditionHunkHeader(line);
+      if (!header) return false;
+      currentHunkHeader = header;
     } else if (line.startsWith('+++ ')) {
       const parsed = parseGitDiffHeaderPath(line, '+++ ', 'b/');
       if (!parsed) return false;
@@ -409,13 +582,15 @@ export async function isTicketMarkerCommit(
   }
   if (!(finishHunk() && closeFile() && files > 0 && markers > 0)) return false;
 
-  if (filesUsingConsole.size > 0 && readBaseFiles) {
-    const targets = [...filesUsingConsole];
+  if (fileEdits.size > 0 && readBaseFiles) {
+    const targets = [...fileEdits.keys()];
     const sources = await readBaseFiles(targets);
-    for (const filePath of targets) {
+    for (const [filePath, edit] of fileEdits) {
       const baseSource = sources.get(filePath) ?? null;
-      if (baseSource === null || (await fileDeclaresConsoleBinding(baseSource, filePath)))
+      if (baseSource === null) return false;
+      if (edit.usesConsole && (await fileDeclaresConsoleBinding(baseSource, filePath)))
         return false;
+      if (!(await markerPreservesBaseAst(baseSource, edit.hunks, filePath))) return false;
     }
   }
   return true;
@@ -533,7 +708,7 @@ export function markerBaselineVerifier(run: Run, inventory: readonly ArtifactRef
             'sh',
             '-c',
             'base=$1; shift; for p in "$@"; do printf "%s:%s\\n" "$base" "$p"; done | git --no-replace-objects cat-file --batch',
-            '--',
+            '_',
             matchedBase,
             ...uncached,
           ],

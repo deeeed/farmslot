@@ -65,13 +65,13 @@ test('capture inspects marker commit once across bases and batches multi-file ba
     `index 123abcd..456abcd 100644\n` +
     `--- a/src/my order.ts\t\n` +
     `+++ b/src/my order.ts\t\n` +
-    `@@ -10,0 +11 @@\n` +
+    `@@ -1,0 +2 @@\n` +
     `+  console.warn('[${ticket}] BUG_MARKER: repro 1');\n` +
     `diff --git a/src/view.tsx b/src/view.tsx\n` +
     `index 123abcd..456abcd 100644\n` +
     `--- a/src/view.tsx\n` +
     `+++ b/src/view.tsx\n` +
-    `@@ -4,0 +5 @@\n` +
+    `@@ -1,0 +2 @@\n` +
     `+  console.info('[${ticket}] BUG_MARKER: repro 2');\n`;
 
   // 1. Clean base files -> 1 git show for the commit + 1 batched cat-file call for BOTH files.
@@ -83,8 +83,8 @@ test('capture inspects marker commit once across bases and batches multi-file ba
       return {
         exitCode: 0,
         stdout: batchOutput([
-          'export function submit() { return true; }\n',
-          'export function View() { return <div /> }\n',
+          'export function submit() {\n  return true;\n}\n',
+          'export function View() {\n  return <div />;\n}\n',
         ]),
         stderr: '',
       };

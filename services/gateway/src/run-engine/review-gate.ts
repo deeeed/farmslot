@@ -412,19 +412,20 @@ export async function executeReviewGate(runId: string, stepGeneration?: number):
     const runner = includeInternalMetrics ? current.metrics.runner?.trim() : undefined;
     const model = includeInternalMetrics ? current.metrics.model?.trim() : undefined;
 
+    const commentsToPost = acceptedReview.lineComments;
+    const publicationAccount = await resolveReviewGatePublicationAccount(
+      current.createdByPrincipalId ?? runId,
+      ciRepo,
+    );
+
     // Inline the visual evidence into the main comment body (was posted as a separate follow-up comment).
+    // Resolve the publication account first so a fail-closed auth error never leaves an orphan temp file.
     let evidenceTmpFile: string | null = null;
     if (evidenceMarkdown && shouldIncludeReviewEvidence(resolvedDecision?.selectionData)) {
       evidenceTmpFile = `/tmp/farmslot-review-evidence-${runId.slice(0, 8)}.md`;
       const { writeFile: writeF } = await import('node:fs/promises');
       await writeF(evidenceTmpFile, evidenceMarkdown, 'utf-8');
     }
-
-    const commentsToPost = acceptedReview.lineComments;
-    const publicationAccount = await resolveReviewGatePublicationAccount(
-      current.createdByPrincipalId ?? runId,
-      ciRepo,
-    );
     const saveViewedFiles = async (viewedFiles: ReviewViewedFilesResult) => {
       const latest = getRun(runId);
       if (!latest || !resolvedDecision) throw new Error('Review gate is unavailable');

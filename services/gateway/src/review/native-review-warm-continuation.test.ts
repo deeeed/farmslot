@@ -83,7 +83,9 @@ mock.module('../core/exec.js', {
           : 0,
       stdout: command.startsWith('git rev-parse HEAD && git status')
         ? `${currentHead}\n${worktreeStatus}`
-        : command.startsWith('git merge-base ') && !command.includes('--is-ancestor')
+        : (command.startsWith('git merge-base ') ||
+              command.startsWith('git --no-replace-objects merge-base ')) &&
+            !command.includes('--is-ancestor')
           ? command.includes("'origin/main'")
             ? 'b'.repeat(40)
             : head

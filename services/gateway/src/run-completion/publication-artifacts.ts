@@ -959,6 +959,7 @@ export function publicationBaselineContext(
   const fullReviewBase =
     review?.mode !== 'warm' &&
     isRecord(snapshot) &&
+    snapshot.mergeBaseProven !== false &&
     (snapshot.source === 'local-git' || snapshot.source === 'github-pr') &&
     typeof snapshot.baseSha === 'string' &&
     /^[a-f0-9]{40}$/iu.test(snapshot.baseSha) &&
@@ -1056,6 +1057,35 @@ export async function assertPublicationManifestOwnership(
   const additionalRoots = new Set<string>();
   const retainedManifests = new Map<string, Promise<string | null>>();
   const pinned = baseline?.inventory !== null;
+  let selectedProvenanceLoad:
+    | Promise<{ bytes: string | null; parsed: unknown; sha256: string | null }>
+    | undefined;
+  const loadSelectedProvenance = () => {
+    if (!selectedProvenanceLoad) {
+      selectedProvenanceLoad = (async () => {
+        const bytes = await io.readText(
+          path.join(artifactsDir, artifactRoot, 'product-provenance.json'),
+        );
+        if (bytes === null) return { bytes: null, parsed: undefined, sha256: null };
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(bytes);
+        } catch (cause) {
+          throw new RecordedEvidenceReadError(
+            'evidence-package-unverifiable',
+            'The selected head product provenance is invalid.',
+            { cause },
+          );
+        }
+        return {
+          bytes,
+          parsed,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        };
+      })();
+    }
+    return selectedProvenanceLoad;
+  };
   const readVerifiedSelectedHeadSha = async (
     file: string,
     expectedHead: string | null | undefined,
@@ -1065,27 +1095,13 @@ export async function assertPublicationManifestOwnership(
         'evidence-selection-invalid',
         'Additional after and standalone evidence requires a known publication head. Restore the source or refresh its package.',
       );
-    const selectedBytes = await io.readText(
-      path.join(artifactsDir, artifactRoot, 'product-provenance.json'),
-    );
-    let selected: unknown;
-    if (selectedBytes !== null) {
-      try {
-        selected = JSON.parse(selectedBytes);
-      } catch (cause) {
-        throw new RecordedEvidenceReadError(
-          'evidence-package-unverifiable',
-          'The selected head product provenance is invalid.',
-          { cause },
-        );
-      }
-    }
+    const { bytes: selectedBytes, parsed: selected, sha256 } = await loadSelectedProvenance();
     const selectedDigest = baseline?.inventory
       ?.find((artifact) => artifact.path === `artifacts/${artifactRoot}/product-provenance.json`)
       ?.sha256?.replace(/^sha256:/u, '');
     if (
       !selectedBytes ||
-      (pinned && selectedDigest !== createHash('sha256').update(selectedBytes).digest('hex')) ||
+      (pinned && selectedDigest !== sha256) ||
       !isRecord(selected) ||
       typeof selected.git_ref !== 'string' ||
       !/^[a-f0-9]{40}$/iu.test(selected.git_ref) ||
@@ -1255,7 +1271,9 @@ export async function assertPublicationManifestOwnership(
               if (markerCandidateBases.length > 0) {
                 markerBaseline = await baseline.markerBaseline(
                   provenance.git_ref,
-                  markerCandidateBases,
+                  markerCandidateBases.length === 1
+                    ? markerCandidateBases[0]
+                    : markerCandidateBases,
                   io,
                   artifactsDir,
                 );

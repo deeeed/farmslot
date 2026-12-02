@@ -348,7 +348,7 @@ test('prReviewComments returns viewer.login from the routed GraphQL account rath
   }
 });
 
-test('ghCliEnvForAccount sets GITHUB_TOKEN on github.com and GH_ENTERPRISE_TOKEN on GHES while scrubbing stale tokens', () => {
+test('ghCliEnvForAccount sets GITHUB_TOKEN on github.com and *.ghe.com and GH_ENTERPRISE_TOKEN on GHES while scrubbing stale tokens', () => {
   const baseEnv: NodeJS.ProcessEnv = {
     PATH: '/usr/bin',
     GH_TOKEN: 'stale-gh',
@@ -363,6 +363,16 @@ test('ghCliEnvForAccount sets GITHUB_TOKEN on github.com and GH_ENTERPRISE_TOKEN
   assert.equal(dotCom.GH_TOKEN, undefined);
   assert.equal(dotCom.GH_ENTERPRISE_TOKEN, undefined);
   assert.equal(dotCom.GITHUB_ENTERPRISE_TOKEN, undefined);
+
+  const gheCloud = ghCliEnvForAccount(baseEnv, {
+    host: 'consensys.ghe.com',
+    token: 'tok-ghe-cloud',
+  });
+  assert.equal(gheCloud.GH_HOST, 'consensys.ghe.com');
+  assert.equal(gheCloud.GITHUB_TOKEN, 'tok-ghe-cloud');
+  assert.equal(gheCloud.GH_TOKEN, undefined);
+  assert.equal(gheCloud.GH_ENTERPRISE_TOKEN, undefined);
+  assert.equal(gheCloud.GITHUB_ENTERPRISE_TOKEN, undefined);
 
   const ghes = ghCliEnvForAccount(baseEnv, {
     host: 'github.enterprise.internal',

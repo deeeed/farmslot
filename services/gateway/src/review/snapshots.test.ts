@@ -122,7 +122,10 @@ test('COLD captures the full immutable PR range; WARM uses exactly the verified 
       if (command.startsWith('node -e'))
         stdout = JSON.stringify({ comparedRanges: [`${prior}..${head}`] });
       else if (command === 'git rev-parse HEAD') stdout = head;
-      else if (command.startsWith('git merge-base') && !command.includes('--is-ancestor'))
+      else if (
+        command.startsWith('git --no-replace-objects merge-base') &&
+        !command.includes('--is-ancestor')
+      )
         stdout = base;
       else if (command.includes('--abbrev-ref')) stdout = 'feature';
       else if (command.includes('--numstat')) stdout = '1\t1\tsrc/a.ts';
@@ -411,7 +414,7 @@ test('a base-only override preserves source pathspecs and untracked identities',
         const stdout =
           command === 'git rev-parse HEAD'
             ? head
-            : command.startsWith('git merge-base')
+            : command.startsWith('git --no-replace-objects merge-base')
               ? base
               : command.includes('--abbrev-ref')
                 ? 'fix/child'
@@ -554,7 +557,7 @@ test('captureCurrentReviewSnapshot retries a known-settled RESULT_EXPIRED error 
           headCalls++;
           return { exitCode: 0, stdout: head, stderr: '' };
         }
-        if (command.startsWith('git merge-base')) {
+        if (command.startsWith('git --no-replace-objects merge-base')) {
           mergeBaseCalls++;
           mergeBaseCommands.push(command);
           if (mergeBaseCalls === 1) {
@@ -726,7 +729,7 @@ test('captureCurrentReviewSnapshot records mergeBaseProven true on git merge-bas
         exec: async (_vars, command) => {
           if (command === 'git rev-parse HEAD')
             return { exitCode: 0, stdout: `${head}\n`, stderr: '' };
-          if (command.startsWith('git merge-base')) {
+          if (command.startsWith('git --no-replace-objects merge-base')) {
             return { exitCode: 0, stdout: baseStdout, stderr: '' };
           }
           if (command.startsWith('git rev-parse --abbrev-ref HEAD')) {

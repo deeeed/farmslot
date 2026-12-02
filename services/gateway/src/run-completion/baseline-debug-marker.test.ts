@@ -330,15 +330,15 @@ test('console markers reject files where the surrounding base source shadows or 
 index 123abcd..456abcd 100644
 --- a/src/perps/order.tsx
 +++ b/src/perps/order.tsx
-@@ -12,0 +13 @@
+@@ -4,0 +5 @@
 +  console.warn('[${ticket}] BUG_MARKER: size field cleared before submit');
 `}`;
 
-  const cleanTsx = `
-import React from 'react';
+  const cleanTsx = `import React from 'react';
 export function OrderView({ label }: { label: string }) {
   const meta = { console: label };
-  return <div>{meta.console}</div>;
+  const ready = true;
+  return <div>{meta.console}{ready}</div>;
 }
 `;
   assert.equal(await fileDeclaresConsoleBinding(cleanTsx, 'src/perps/order.tsx'), false);
@@ -438,4 +438,100 @@ index 123abcd..456abcd 100644
     `${'1'.repeat(40)} blob ${Buffer.byteLength(utf8Blob, 'utf8')}\n${utf8Blob}\n` +
     `${base}:missing.ts missing\n`;
   assert.deepEqual(parseGitCatFileBatchOutput(batchStdout, 2), [utf8Blob, null]);
+});
+
+test('marker insertion cannot hijack an unbraced control-flow body or alter surrounding AST via ASI', async () => {
+  const mkPatch = (oldStart: number, addedLine: string) =>
+    `${marker}\0${base}\0debug(${ticket}): add reproduction marker\0\n` +
+    `diff --git a/src/charge.ts b/src/charge.ts\n` +
+    `index 123abcd..456abcd 100644\n` +
+    `--- a/src/charge.ts\n` +
+    `+++ b/src/charge.ts\n` +
+    `@@ -${oldStart},0 +${oldStart + 1} @@\n` +
+    `+${addedLine}\n`;
+
+  const markerLine = `  console.warn('[${ticket}] BUG_MARKER: repro');`;
+
+  // 1. Unbraced `if` hijack: inserting marker pushes `chargeCard()` outside the `if`!
+  const unbracedIf = `export function run(shouldCharge: boolean) {\n  if (shouldCharge)\n    chargeCard();\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(2, markerLine),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', unbracedIf]]),
+    ),
+    false,
+    'unbraced if body hijack must be rejected',
+  );
+
+  // 2. Unbraced `else` hijack.
+  const unbracedElse = `export function run(ok: boolean) {\n  if (ok) {\n    accept();\n  } else\n    reject();\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(4, markerLine),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', unbracedElse]]),
+    ),
+    false,
+    'unbraced else body hijack must be rejected',
+  );
+
+  // 3. Unbraced `for` loop hijack (even with DevLogger.log!).
+  const unbracedFor = `export function run(items: string[]) {\n  for (const item of items)\n    processItem(item);\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(2, `  DevLogger.log('[${ticket}] BUG_MARKER: loop');`),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', unbracedFor]]),
+    ),
+    false,
+    'unbraced for body hijack must be rejected for every logger',
+  );
+
+  // 4. ASI hijack: marker without semicolon before `(fn)()` merges into a single call expression.
+  const asiBase = `export function run(fn: any) {\n  const x = 1\n  (fn)()\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(2, `  console.warn('[${ticket}] BUG_MARKER: asi')`),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', asiBase]]),
+    ),
+    false,
+    'ASI call-chaining hijack must be rejected',
+  );
+
+  // 5. Braced `if` block and switch `case` clause ARE admitted cleanly.
+  const bracedIf = `export function run(shouldCharge: boolean) {\n  if (shouldCharge) {\n    chargeCard();\n  }\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(2, markerLine),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', bracedIf]]),
+    ),
+    true,
+    'braced if block insertion preserves surrounding AST',
+  );
+
+  const switchCase = `export function run(kind: string) {\n  switch (kind) {\n    case 'a':\n      chargeCard();\n      break;\n  }\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(3, markerLine),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', switchCase]]),
+    ),
+    true,
+    'switch case clause insertion preserves surrounding AST',
+  );
 });

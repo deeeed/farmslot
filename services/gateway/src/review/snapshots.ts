@@ -363,7 +363,7 @@ export async function captureCurrentReviewSnapshot(
       ? { exitCode: 0, stdout: range!.committedBaseSha!, stderr: '' }
       : await execReadOnce(
           vars,
-          `git merge-base ${shellQuote(baseRef)} ${shellQuote(headSha)} 2>/dev/null || { tip=$(git rev-parse --verify ${shellQuote(baseRef)} 2>/dev/null) && printf '${MERGE_BASE_TIP_FALLBACK_MARKER}\\n%s\\n' "$tip"; }`,
+          `git --no-replace-objects merge-base ${shellQuote(baseRef)} ${shellQuote(headSha)} 2>/dev/null || { tip=$(git --no-replace-objects rev-parse --verify ${shellQuote(baseRef)} 2>/dev/null) && printf '${MERGE_BASE_TIP_FALLBACK_MARKER}\\n%s\\n' "$tip"; }`,
           { timeout: 10_000 },
         );
     if (baseResult.exitCode !== 0) {
