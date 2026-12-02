@@ -15,6 +15,58 @@ import { H264Decoder } from './h264-decoder.js';
 let instanceSeq = 0;
 const STREAM_SUBSCRIBE_TIMEOUT_MS = 90_000;
 
+interface StreamTarget {
+  slotId: string;
+  platform: string;
+  resourceId: string;
+}
+
+interface FeedCoordinatorEntry {
+  owner: StreamFeed | null;
+  seq: number;
+  inFlight: number;
+  tail: Promise<void>;
+}
+
+const feedCoordinators = new WeakMap<object, Map<string, FeedCoordinatorEntry>>();
+
+function feedCoordinationKey(target: StreamTarget): string {
+  return `${target.slotId}:${target.resourceId || target.platform || 'auto'}`;
+}
+
+function getFeedCoordinator(key: string): FeedCoordinatorEntry {
+  let byKey = feedCoordinators.get(gateway);
+  if (!byKey) {
+    byKey = new Map();
+    feedCoordinators.set(gateway, byKey);
+  }
+  let entry = byKey.get(key);
+  if (!entry) {
+    entry = { owner: null, seq: 0, inFlight: 0, tail: Promise.resolve() };
+    byKey.set(key, entry);
+  }
+  return entry;
+}
+
+function enqueueFeedOp(entry: FeedCoordinatorEntry, op: () => Promise<void>): Promise<void> {
+  const run = (): Promise<void> => {
+    entry.inFlight++;
+    let result: Promise<void>;
+    try {
+      result = op();
+    } catch (err) {
+      entry.inFlight--;
+      return Promise.reject(err);
+    }
+    return result.finally(() => {
+      entry.inFlight--;
+    });
+  };
+  const next = entry.inFlight === 0 ? run() : entry.tail.then(run, run);
+  entry.tail = next.catch(() => {});
+  return next;
+}
+
 export interface StreamPauseChangeDetail {
   paused: boolean;
   slotId: string;
@@ -55,7 +107,8 @@ export class StreamFeed extends LitElement {
   private _firstUpdateComplete = false;
   private _disposed = false;
   private _subscribeGeneration = 0;
-  private _subscribedTarget: { slotId: string; platform: string; resourceId: string } | null = null;
+  private _subscribedTarget: StreamTarget | null = null;
+  private _subscribedCoord: { coord: FeedCoordinatorEntry; opSeq: number } | null = null;
 
   private _log(action: string, detail?: string) {
     const parts = [`[stream-feed #${this._instanceId}] ${action}`];
@@ -424,19 +477,26 @@ export class StreamFeed extends LitElement {
   }
 
   private _subscribeGateway() {
-    if (this._subscribed || this.paused || !this.slotId || this.mockSource) return;
+    if (this._subscribed || this.paused || this._disposed || !this.slotId || this.mockSource) {
+      return;
+    }
     if (this._retryTimer) {
       clearTimeout(this._retryTimer);
       this._retryTimer = null;
     }
     const generation = ++this._subscribeGeneration;
-    const target = {
+    const target: StreamTarget = {
       slotId: this.slotId,
       platform: this.platform,
       resourceId: this.resourceId,
     };
+    const coord = getFeedCoordinator(feedCoordinationKey(target));
+    const opSeq = ++coord.seq;
+    coord.owner = this;
     this._subscribedTarget = target;
+    this._subscribedCoord = { coord, opSeq };
     this._subscriptionReady = false;
+    this._subscribed = true;
     this._log('subscribing to gateway');
     this._unsubBinary = gateway.onBinary((buf: ArrayBuffer) => {
       if (!this._decoder || !this._subscriptionReady) return;
@@ -452,20 +512,27 @@ export class StreamFeed extends LitElement {
     const params: Record<string, unknown> = { slotId: target.slotId };
     if (target.platform) params.platform = target.platform;
     if (target.resourceId) params.resourceId = target.resourceId;
-    gateway
-      .request(Methods.STREAM_SUBSCRIBE, params, STREAM_SUBSCRIBE_TIMEOUT_MS)
-      .then((res) => {
+
+    void enqueueFeedOp(coord, async () => {
+      if (
+        generation !== this._subscribeGeneration ||
+        this.paused ||
+        this._disposed ||
+        coord.owner !== this ||
+        coord.seq !== opSeq
+      ) {
+        return;
+      }
+      try {
+        const res = await gateway.request(
+          Methods.STREAM_SUBSCRIBE,
+          params,
+          STREAM_SUBSCRIBE_TIMEOUT_MS,
+        );
         if (generation !== this._subscribeGeneration || this.paused || this._disposed) {
-          const activelySubscribedToSameTarget =
-            !this.paused &&
-            !this._disposed &&
-            this._subscribed &&
-            this._subscribedTarget !== null &&
-            this._subscribedTarget.slotId === target.slotId &&
-            this._subscribedTarget.platform === target.platform &&
-            this._subscribedTarget.resourceId === target.resourceId;
-          if (!activelySubscribedToSameTarget) {
-            gateway
+          if (coord.owner === this && coord.seq === opSeq) {
+            coord.owner = null;
+            await gateway
               .request(Methods.STREAM_UNSUBSCRIBE, {
                 slotId: target.slotId,
                 ...(target.platform ? { platform: target.platform } : {}),
@@ -475,6 +542,7 @@ export class StreamFeed extends LitElement {
           }
           return;
         }
+        if (coord.owner !== this || coord.seq !== opSeq) return;
         // Always use server-assigned resourceIndex (server is source of truth)
         const result = res as { ok: boolean; resourceIndex?: number };
         if (typeof result.resourceIndex === 'number') {
@@ -485,8 +553,7 @@ export class StreamFeed extends LitElement {
         }
         this._subscriptionReady = true;
         this._error = '';
-      })
-      .catch((err) => {
+      } catch (err) {
         if (generation !== this._subscribeGeneration) return;
         this._log('subscribe-error', (err as Error).message);
         this._error = `Feed error: ${(err as Error).message}`;
@@ -495,16 +562,20 @@ export class StreamFeed extends LitElement {
         this._unsubBinary = null;
         this._subscribed = false;
         this._subscribedTarget = null;
-        if (!this.paused && /timeout|timed out/i.test((err as Error).message)) {
+        this._subscribedCoord = null;
+        if (coord.owner === this && coord.seq === opSeq) {
+          coord.owner = null;
+        }
+        if (!this.paused && !this._disposed && /timeout|timed out/i.test((err as Error).message)) {
           this._retryTimer = setTimeout(() => {
             this._retryTimer = null;
-            if (generation !== this._subscribeGeneration || this.paused) return;
+            if (generation !== this._subscribeGeneration || this.paused || this._disposed) return;
             this._error = '';
             this._subscribeGateway();
           }, 1500);
         }
-      });
-    this._subscribed = true;
+      }
+    });
   }
 
   private _unsubscribeGateway() {
@@ -519,19 +590,29 @@ export class StreamFeed extends LitElement {
       platform: this.platform,
       resourceId: this.resourceId,
     };
+    const coord = this._subscribedCoord?.coord ?? getFeedCoordinator(feedCoordinationKey(target));
     this._subscribedTarget = null;
+    this._subscribedCoord = null;
     this._subscriptionReady = false;
     this._log('unsubscribing from gateway');
     this._unsubBinary?.();
     this._unsubBinary = null;
-    gateway
-      .request(Methods.STREAM_UNSUBSCRIBE, {
-        slotId: target.slotId,
-        ...(target.platform ? { platform: target.platform } : {}),
-        ...(target.resourceId ? { resourceId: target.resourceId } : {}),
-      })
-      .catch(() => {});
     this._subscribed = false;
+
+    const unsubSeq = ++coord.seq;
+    if (coord.owner === this) {
+      coord.owner = null;
+    }
+    void enqueueFeedOp(coord, async () => {
+      if (coord.owner !== null && coord.seq > unsubSeq) return;
+      await gateway
+        .request(Methods.STREAM_UNSUBSCRIBE, {
+          slotId: target.slotId,
+          ...(target.platform ? { platform: target.platform } : {}),
+          ...(target.resourceId ? { resourceId: target.resourceId } : {}),
+        })
+        .catch(() => {});
+    });
   }
 
   // Public method for feeding chunks from outside (dev harness wiring)

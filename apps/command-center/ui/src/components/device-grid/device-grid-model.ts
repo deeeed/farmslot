@@ -93,11 +93,15 @@ export function removeDeviceGridPane(
 export function openAllRunningDeviceGridPanes(
   state: DeviceGridPaneState,
   runningPanes: readonly DevicePane[],
+  visibleLimit?: number,
   maxPanes = DEFAULT_MAX_ALL_RUNNING_PANES,
 ): DeviceGridPaneState {
   const limit = Math.max(0, maxPanes);
   const dedupedRunning = dedupeDevicePanes(runningPanes);
   const runningKeys = new Set(dedupedRunning.map(devicePaneKey));
+  const visibleBefore =
+    visibleLimit === undefined ? state.panes : state.panes.slice(0, Math.max(0, visibleLimit));
+  const visibleBeforeKeys = new Set(visibleBefore.map(devicePaneKey));
   const preservedOpen = state.panes.filter((pane) => runningKeys.has(devicePaneKey(pane)));
   const preservedKeys = new Set(preservedOpen.map(devicePaneKey));
   const newlyOpened = dedupedRunning.filter((pane) => !preservedKeys.has(devicePaneKey(pane)));
@@ -105,7 +109,7 @@ export function openAllRunningDeviceGridPanes(
   const nextStreamingKeys = new Set<string>();
   for (const pane of nextPanes) {
     const key = devicePaneKey(pane);
-    if (preservedKeys.has(key) && state.streamingKeys.has(key)) {
+    if (visibleBeforeKeys.has(key) && state.streamingKeys.has(key)) {
       nextStreamingKeys.add(key);
     }
   }

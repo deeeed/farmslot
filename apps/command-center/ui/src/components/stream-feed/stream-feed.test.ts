@@ -70,6 +70,7 @@ function createStreamFeedFixture(overrides: Record<string, unknown> = {}) {
     _disposed: false,
     _subscribeGeneration: 0,
     _subscribedTarget: null,
+    _subscribedCoord: null,
     shadowRoot: { querySelector: () => null },
     dispatchEvent: () => true,
     ...overrides,
@@ -104,7 +105,7 @@ test('stream-feed renders Resume when paused after frames were received and Paus
   assert.match(activeRendered, /Subscribing\.\.\./);
 });
 
-test('stream-feed does not subscribe on firstUpdated when starting paused, and subscribes/unsubscribes when paused changes', () => {
+test('stream-feed does not subscribe on firstUpdated when starting paused, and subscribes/unsubscribes when paused changes', async () => {
   gatewayRequests.length = 0;
   const feed = createStreamFeedFixture({
     paused: true,
@@ -129,6 +130,7 @@ test('stream-feed does not subscribe on firstUpdated when starting paused, and s
     feed,
     new Map([['paused', true]]),
   );
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
   assert.equal(gatewayRequests.length, 1);
   assert.equal(gatewayRequests[0]!.method, Methods.STREAM_SUBSCRIBE);
@@ -139,6 +141,7 @@ test('stream-feed does not subscribe on firstUpdated when starting paused, and s
     feed,
     new Map([['paused', false]]),
   );
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
   assert.equal(gatewayRequests.length, 2);
   assert.equal(gatewayRequests[1]!.method, Methods.STREAM_UNSUBSCRIBE);
@@ -166,7 +169,7 @@ test('stream-feed _togglePause flips paused and dispatches stream-pause-change e
   });
 });
 
-test('stream-feed sends stream.unsubscribe when a pending stream.subscribe resolves after pause', async () => {
+test('stream-feed serializes stream.unsubscribe after pending stream.subscribe resolves on pause', async () => {
   gatewayRequests.length = 0;
   let resolveSubscribe!: (value: unknown) => void;
   customRequestHandler = (method) => {
@@ -194,22 +197,21 @@ test('stream-feed sends stream.unsubscribe when a pending stream.subscribe resol
     assert.equal(gatewayRequests.length, 1);
     assert.equal(gatewayRequests[0]!.method, Methods.STREAM_SUBSCRIBE);
 
-    // Pause while stream.subscribe is still in flight
+    // Pause while stream.subscribe is still in flight -> queued behind subscribe
     feed.paused = true;
     (Reflect.get(feed, 'updated') as (this: unknown, changed: Map<string, unknown>) => void).call(
       feed,
       new Map([['paused', false]]),
     );
-    assert.equal(gatewayRequests.length, 2);
-    assert.equal(gatewayRequests[1]!.method, Methods.STREAM_UNSUBSCRIBE);
+    assert.equal(gatewayRequests.length, 1);
 
-    // Pending stream.subscribe resolves late -> must fire a follow-up unsubscribe so no orphan remains
+    // Pending stream.subscribe resolves late -> queued unsubscribe fires immediately afterwards
     resolveSubscribe({ ok: true, resourceIndex: 4 });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    assert.equal(gatewayRequests.length, 3);
-    assert.equal(gatewayRequests[2]!.method, Methods.STREAM_UNSUBSCRIBE);
-    assert.deepEqual(gatewayRequests[2]!.params, {
+    assert.equal(gatewayRequests.length, 2);
+    assert.equal(gatewayRequests[1]!.method, Methods.STREAM_UNSUBSCRIBE);
+    assert.deepEqual(gatewayRequests[1]!.params, {
       slotId: 'slot-1',
       platform: 'ios',
       resourceId: 'ios-sim',
@@ -220,7 +222,7 @@ test('stream-feed sends stream.unsubscribe when a pending stream.subscribe resol
   }
 });
 
-test('stream-feed sends stream.unsubscribe when a pending stream.subscribe resolves after disconnect', async () => {
+test('stream-feed serializes stream.unsubscribe after pending stream.subscribe resolves on disconnect', async () => {
   gatewayRequests.length = 0;
   let resolveSubscribe!: (value: unknown) => void;
   customRequestHandler = (method) => {
@@ -242,14 +244,13 @@ test('stream-feed sends stream.unsubscribe when a pending stream.subscribe resol
     (Reflect.get(feed, 'firstUpdated') as (this: unknown) => void).call(feed);
     (Reflect.get(feed, '_dispose') as (this: unknown) => void).call(feed);
 
-    assert.equal(gatewayRequests.length, 2);
-    assert.equal(gatewayRequests[1]!.method, Methods.STREAM_UNSUBSCRIBE);
+    assert.equal(gatewayRequests.length, 1);
 
     resolveSubscribe({ ok: true, resourceIndex: 2 });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    assert.equal(gatewayRequests.length, 3);
-    assert.equal(gatewayRequests[2]!.method, Methods.STREAM_UNSUBSCRIBE);
+    assert.equal(gatewayRequests.length, 2);
+    assert.equal(gatewayRequests[1]!.method, Methods.STREAM_UNSUBSCRIBE);
   } finally {
     customRequestHandler = null;
   }
@@ -292,23 +293,89 @@ test('stream-feed does not tear down an active resumed subscription when an olde
       new Map([['paused', true]]),
     );
 
-    assert.equal(resolvers.length, 2);
-    assert.equal(gatewayRequests.length, 3); // sub #1, unsub, sub #2
+    // Only sub #1 is in flight; sub #2 waits serialized behind it
+    assert.equal(resolvers.length, 1);
+    assert.equal(gatewayRequests.length, 1);
 
-    // First subscribe resolves late while sub #2 is active for the same target
+    // First subscribe resolves late -> stale unsubscribe is skipped, sub #2 starts cleanly
     resolvers[0]!({ ok: true, resourceIndex: 1 });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    assert.equal(gatewayRequests.length, 3);
+    assert.equal(resolvers.length, 2);
+    assert.deepEqual(
+      gatewayRequests.map((r) => r.method),
+      [Methods.STREAM_SUBSCRIBE, Methods.STREAM_SUBSCRIBE],
+    );
     assert.equal(feed._subscriptionReady, false);
 
     // Second subscribe resolves -> becomes ready
     resolvers[1]!({ ok: true, resourceIndex: 2 });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    assert.equal(gatewayRequests.length, 3);
+    assert.equal(gatewayRequests.length, 2);
     assert.equal(feed._subscriptionReady, true);
     assert.equal(feed.resourceIndex, 2);
+  } finally {
+    customRequestHandler = null;
+  }
+});
+
+test('late subscribe settlement from an unmounted stream-feed instance does not unsubscribe a newly mounted instance for the same feed', async () => {
+  gatewayRequests.length = 0;
+  const resolvers: Array<(value: unknown) => void> = [];
+  customRequestHandler = (method) => {
+    if (method === Methods.STREAM_SUBSCRIBE) {
+      return new Promise((resolve) => {
+        resolvers.push(resolve);
+      });
+    }
+    return Promise.resolve({ ok: true });
+  };
+
+  try {
+    const feedA = createStreamFeedFixture({
+      paused: false,
+      _instanceId: 10,
+      _startFpsCounter: () => undefined,
+      _setupResizeObserver: () => undefined,
+    });
+    const feedB = createStreamFeedFixture({
+      paused: false,
+      _instanceId: 11,
+      _startFpsCounter: () => undefined,
+      _setupResizeObserver: () => undefined,
+    });
+
+    // Instance A mounts and begins subscribing
+    (Reflect.get(feedA, 'firstUpdated') as (this: unknown) => void).call(feedA);
+    assert.equal(gatewayRequests.length, 1);
+    assert.equal(gatewayRequests[0]!.method, Methods.STREAM_SUBSCRIBE);
+
+    // Instance A unmounts while its subscribe is still pending, and instance B mounts for the same feed
+    (Reflect.get(feedA, '_dispose') as (this: unknown) => void).call(feedA);
+    (Reflect.get(feedB, 'firstUpdated') as (this: unknown) => void).call(feedB);
+
+    // A's subscribe settles -> A must NOT send stream.unsubscribe against B's active ownership
+    resolvers[0]!({ ok: true, resourceIndex: 3 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(feedA._subscriptionReady, false);
+    assert.equal(resolvers.length, 2);
+    assert.deepEqual(
+      gatewayRequests.map((r) => r.method),
+      [Methods.STREAM_SUBSCRIBE, Methods.STREAM_SUBSCRIBE],
+    );
+
+    // B's subscribe settles -> B becomes active and ready with zero unsubscribe sent
+    resolvers[1]!({ ok: true, resourceIndex: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(feedB._subscriptionReady, true);
+    assert.equal(feedB.resourceIndex, 5);
+    assert.deepEqual(
+      gatewayRequests.map((r) => r.method),
+      [Methods.STREAM_SUBSCRIBE, Methods.STREAM_SUBSCRIBE],
+    );
   } finally {
     customRequestHandler = null;
   }

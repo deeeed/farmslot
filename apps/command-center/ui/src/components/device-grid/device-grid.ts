@@ -604,7 +604,7 @@ export class DeviceGrid extends LitElement {
     const running = this._availableResources
       .filter((r) => isDeviceGridResourceLive(r.status))
       .map((r) => ({ slotId: r.slotId, resourceId: r.resourceId }));
-    this._paneState = openAllRunningDeviceGridPanes(this._paneState, running);
+    this._paneState = openAllRunningDeviceGridPanes(this._paneState, running, this._maxSlots());
     this._layout = 'auto';
   }
 

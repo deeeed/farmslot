@@ -197,6 +197,31 @@ test('openAllRunningDeviceGridPanes keeps eligible already-open panes in place f
   });
 });
 
+test('openAllRunningDeviceGridPanes keeps previously hidden streaming panes paused when expanding layout', () => {
+  const pane1 = { slotId: 'slot-1', resourceId: 'ios-sim' };
+  const pane2 = { slotId: 'slot-2', resourceId: 'android-emu' };
+  const pane3 = { slotId: 'slot-3', resourceId: 'browser' };
+
+  // Both pane1 and pane2 are marked to stream, but only pane1 is visible under 1x1 (visibleLimit = 1)
+  const state = createDeviceGridPaneState(
+    [pane1, pane2],
+    new Set([devicePaneKey(pane1), devicePaneKey(pane2)]),
+  );
+
+  const next = openAllRunningDeviceGridPanes(state, [pane1, pane2, pane3], 1);
+
+  assert.deepEqual(next.panes, [pane1, pane2, pane3]);
+  assert.equal(isDevicePaneStreaming(next, pane1), true);
+  assert.equal(isDevicePaneStreaming(next, pane2), false);
+  assert.equal(isDevicePaneStreaming(next, pane3), false);
+  assert.deepEqual(getDeviceGridStreamCounts(next), {
+    total: 3,
+    streaming: 1,
+    paused: 2,
+    totalStreaming: 1,
+  });
+});
+
 test('openAllRunningDeviceGridPanes deduplicates and caps panes at maxPanes', () => {
   const running = Array.from({ length: 10 }, (_, index) => ({
     slotId: `slot-${index + 1}`,
