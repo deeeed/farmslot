@@ -2,6 +2,11 @@
 // HTTP transport, credential management, conditional GETs, porcelain GraphQL/REST helpers,
 // and exported Op functions (prView, prList, prChecks, prCreate/Edit/Comment/Ready,
 // repoView, graphql, rest).
+import {
+  extractGitHubOwnerFromRestPath,
+  resolveLocalGitHubAccountForOwner,
+} from '@farmslot/protocol/node/github-account-routing';
+
 import { GitHubHttpError } from './github-errors.js';
 import {
   credentialFingerprint,
@@ -38,6 +43,8 @@ export interface GhAccount {
 export interface GhCommandContext {
   signal?: AbortSignal;
   account?: GhAccount;
+  /** Repository owner/org for node-local owner -> account routing when no explicit account is bound. */
+  owner?: string;
 }
 
 const GH_DEFAULT_ACCEPT =
@@ -119,8 +126,14 @@ async function send(
   host: string,
   request: SendRequest,
   context: GhCommandContext,
+  owner?: string,
 ): Promise<GitHubHttpResponse> {
-  let token = context.account?.token ?? (await resolveGitHubToken(host));
+  const effectiveOwner = owner ?? context.owner;
+  const routedLogin =
+    !context.account && effectiveOwner
+      ? resolveLocalGitHubAccountForOwner(effectiveOwner)
+      : undefined;
+  let token = context.account?.token ?? (await resolveGitHubToken(host, routedLogin));
   for (let attempt = 0; ; attempt++) {
     const key =
       request.method === 'GET'
@@ -141,7 +154,7 @@ async function send(
     if (response.status === 401) {
       forgetGitHubToken(token);
       if (!context.account && attempt === 0) {
-        const fresh = await resolveGitHubToken(host);
+        const fresh = await resolveGitHubToken(host, routedLogin);
         if (fresh !== token) {
           token = fresh;
           continue;
@@ -298,7 +311,10 @@ async function porcelainGraphQL<T>(
   variables: Params,
   context: GhCommandContext,
   state: PorcelainState,
+  owner?: string,
 ): Promise<T> {
+  const resolvedOwner =
+    owner ?? context.owner ?? (typeof variables.owner === 'string' ? variables.owner : undefined);
   const response = await send(
     host,
     {
@@ -312,6 +328,7 @@ async function porcelainGraphQL<T>(
       body: JSON.stringify({ query, variables }),
     },
     context,
+    resolvedOwner,
   );
   state.headers = response.headers;
   state.graphqlCost += graphqlCostOf(response.body) || 1;
@@ -330,7 +347,9 @@ async function porcelainRest(
   body: Params | undefined,
   context: GhCommandContext,
   state: PorcelainState,
+  owner?: string,
 ): Promise<JsonObject> {
+  const resolvedOwner = owner ?? context.owner ?? extractGitHubOwnerFromRestPath(path);
   const response = await send(
     host,
     {
@@ -340,6 +359,7 @@ async function porcelainRest(
       body: body ? JSON.stringify(body) : undefined,
     },
     context,
+    resolvedOwner,
   );
   state.headers = response.headers;
   if (response.status > 299)
@@ -882,6 +902,7 @@ export async function githubPrReadyOp(
     { id: asString(pr.node_id) },
     ctx,
     state,
+    ref.owner,
   );
   return { data: undefined, headers: state.headers, graphqlCost: state.graphqlCost };
 }
@@ -933,9 +954,10 @@ export async function githubRestOp<T>(
     ...opts.headers,
   };
   const body = opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
+  const owner = ctx.owner ?? extractGitHubOwnerFromRestPath(path);
 
   if (!opts.paginate) {
-    const response = await send(host, { method: methodUpper, url, headers, body }, ctx);
+    const response = await send(host, { method: methodUpper, url, headers, body }, ctx, owner);
     if (response.status > 299)
       throw new GitHubHttpError(response.status, httpErrorMessage(response), response.headers);
     if (opts.raw) return { data: response.body as T, headers: response.headers };
@@ -952,6 +974,7 @@ export async function githubRestOp<T>(
       host,
       { method: methodUpper, url, headers, body: pageCount === 0 ? body : undefined },
       ctx,
+      owner,
     );
     lastHeaders = response.headers;
     if (response.status > 299)

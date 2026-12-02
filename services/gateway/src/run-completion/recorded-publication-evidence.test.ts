@@ -1093,6 +1093,93 @@ test('the marker hatch reaches the dispatch base when the review base has moved'
   assert.equal(resolved?.manifest.before_after_pairs?.[0]?.before, `${f.baselineRoot}/proof.png`);
 });
 
+test('the marker hatch admits a repro-marker baseline on the frozen publication merge base (TAT-4800)', async (t) => {
+  // TAT-4800 (c0e58530): before evidence recorded on `debug(TAT-4800): add reproduction marker`
+  // whose parent is the frozen publication merge base (`origin/main`), even when the recorded
+  // dispatch base is absent/older, while the selected attempt is clean at `comparison.headSha`.
+  const f = await sameHeadFixture(t);
+  const mergeBase = '7012a7cc'.padEnd(40, '0');
+  const markerSha = 'a6eb8b9e'.padEnd(40, '0');
+  f.run.flowType = 'fix-bug';
+  f.run.ticketOrPr = 'TAT-4800';
+  f.run.worktreeHeadAtDispatch = 'd'.repeat(40);
+  const file = `artifacts/${f.baselineRoot}/product-provenance.json`;
+  const bytes = JSON.stringify({ ...f.provenance, git_ref: markerSha, dirty: false });
+  await writeFile(path.join(f.taskDir, file), bytes);
+  f.inventory.find((entry) => entry.path === file)!.sha256 = digest(Buffer.from(bytes));
+  const receiptPath = `artifacts/baseline-marker-verification/${mergeBase}-${markerSha}.json`;
+  const receipt = JSON.stringify({
+    version: 1,
+    runId: f.run.id,
+    ticket: f.run.ticketOrPr,
+    baseSha: mergeBase,
+    markerSha,
+  });
+  await mkdir(path.dirname(path.join(f.taskDir, receiptPath)), { recursive: true });
+  await writeFile(path.join(f.taskDir, receiptPath), receipt);
+  f.inventory.push({
+    path: receiptPath,
+    purpose: 'evidence-dependency',
+    sha256: digest(Buffer.from(receipt)),
+  });
+  const comparison: ReviewDiffSnapshot = {
+    source: 'local-git',
+    baseRef: 'origin/main',
+    baseSha: mergeBase,
+    headSha: f.headSha,
+    capturedAt: '2026-12-02T03:00:00.000Z',
+  };
+  await retainRunFixture(f.run);
+
+  const effective = await readEvidenceManifest(f.run, comparison);
+  assert.equal(effective?.before_after_pairs?.[0]?.before, `${f.baselineRoot}/proof.png`);
+  const inventory = await buildPackageEvidenceManifest(
+    f.taskDir,
+    f.inventory,
+    effective,
+    1,
+    publicationBaselineContext(f.run, f.inventory, comparison),
+  );
+  assert.ok(inventory.some((entry) => entry.path === `artifacts/${f.baselineRoot}/proof.png`));
+
+  // Negative checks: stale comparison head, non-origin baseRef, unavailable comparison,
+  // unrelated commit, dirty tree, and standalone/after roles must all still be rejected.
+  for (const invalid of [
+    { ...comparison, headSha: 'e'.repeat(40) },
+    { ...comparison, baseRef: null },
+    { ...comparison, source: 'unavailable' as const },
+  ]) {
+    await assert.rejects(readEvidenceManifest(f.run, invalid), /git_ref|unchanged base/);
+  }
+
+  // Unrelated commit with no pinned marker receipt on mergeBase is rejected.
+  const unrelatedBytes = JSON.stringify({ ...f.provenance, git_ref: '9'.repeat(40), dirty: false });
+  await writeFile(path.join(f.taskDir, file), unrelatedBytes);
+  f.inventory.find((entry) => entry.path === file)!.sha256 = digest(Buffer.from(unrelatedBytes));
+  await retainRunFixture(f.run);
+  await assert.rejects(readEvidenceManifest(f.run, comparison), /git_ref|unchanged base/);
+
+  // Dirty marker commit is still rejected even with a valid receipt.
+  const dirtyBytes = JSON.stringify({ ...f.provenance, git_ref: markerSha, dirty: true });
+  await writeFile(path.join(f.taskDir, file), dirtyBytes);
+  f.inventory.find((entry) => entry.path === file)!.sha256 = digest(Buffer.from(dirtyBytes));
+  await retainRunFixture(f.run);
+  await assert.rejects(readEvidenceManifest(f.run, comparison), /git_ref|dirty/);
+
+  // Restore clean marker provenance, then verify standalone / after roles never enter the marker hatch.
+  await writeFile(path.join(f.taskDir, file), bytes);
+  f.inventory.find((entry) => entry.path === file)!.sha256 = digest(Buffer.from(bytes));
+  await writeFile(
+    f.declarationPath,
+    JSON.stringify({
+      version: 1,
+      standalone: [{ label: 'Marker standalone', file: `${f.baselineRoot}/proof.png` }],
+    }),
+  );
+  await retainRunFixture(f.run);
+  await assert.rejects(readEvidenceManifest(f.run, comparison), /git_ref|selected head/);
+});
+
 test('a warm review delta cannot replace the before-evidence baseline', async (t) => {
   const f = await baselineFixture(t);
   const review = f.run.steps.find((step) => step.name === 'review');

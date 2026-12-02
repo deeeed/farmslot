@@ -214,7 +214,7 @@ export async function prResolveThread(
   await github.graphql<unknown>(
     mutation,
     { id: params.threadId },
-    { force: true, caller: 'review-comments:mutate' },
+    { force: true, caller: 'review-comments:mutate', repo: params.repo },
   );
   reviewCommandCompleted(params.repo, undefined, (thread) => thread.id === params.threadId);
   return { ok: true };

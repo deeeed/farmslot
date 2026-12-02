@@ -41,11 +41,13 @@ export async function isTicketMarkerCommit(
   let markers = 0;
   /** Logger objects the worker templates prescribe for a marker, and nothing else. */
   const loggerObjects = new Set(['DevLogger', 'Logger', 'console']);
+  /** Diagnostic methods admitted on the global `console` only, never an import bound as `console`. */
+  const globalConsoleMethods = new Set(['error', 'warn', 'info', 'debug']);
   /** Names an added import bound, checked at the end against the loggers actually logged through. */
   const importedBindings = new Set<string>();
   const loggedThrough = new Set<string>();
-  /** `console.error` is admitted for the global console only, never an import bound as `console`. */
-  let loggedConsoleError = false;
+  /** Non-`log` console diagnostic calls are admitted for the global console only, never an import bound as `console`. */
+  let loggedGlobalConsoleMethod = false;
   const finishHunk = () => {
     if (!added.length) return true;
     const source = ts.createSourceFile('marker.ts', added.join('\n'), ts.ScriptTarget.Latest, true);
@@ -108,7 +110,8 @@ export async function isTicketMarkerCommit(
         ts.isPropertyAccessExpression(call.expression) &&
         ts.isIdentifier(call.expression.expression) &&
         (call.expression.name.text === 'log' ||
-          (call.expression.expression.text === 'console' && call.expression.name.text === 'error'))
+          (call.expression.expression.text === 'console' &&
+            globalConsoleMethods.has(call.expression.name.text)))
           ? call.expression.expression.text
           : undefined;
       if (!loggerObject || !loggerObjects.has(loggerObject)) return false;
@@ -123,8 +126,11 @@ export async function isTicketMarkerCommit(
       if (!prefix?.startsWith(`[${ticket}] BUG_MARKER:`) || call.arguments.some(writesValue))
         return false;
       loggedThrough.add(loggerObject);
-      if (ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === 'error')
-        loggedConsoleError = true;
+      if (
+        ts.isPropertyAccessExpression(call.expression) &&
+        globalConsoleMethods.has(call.expression.name.text)
+      )
+        loggedGlobalConsoleMethod = true;
       markers += 1;
       return true;
     };
@@ -163,10 +169,10 @@ export async function isTicketMarkerCommit(
   const closeFile = (): boolean => {
     const justified =
       [...importedBindings].every((name) => loggedThrough.has(name)) &&
-      !(loggedConsoleError && importedBindings.has('console'));
+      !(loggedGlobalConsoleMethod && importedBindings.has('console'));
     importedBindings.clear();
     loggedThrough.clear();
-    loggedConsoleError = false;
+    loggedGlobalConsoleMethod = false;
     return justified;
   };
 

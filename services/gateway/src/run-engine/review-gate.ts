@@ -424,6 +424,7 @@ export async function executeReviewGate(runId: string, stepGeneration?: number):
     try {
       publicationAccount = await resolveDefaultPublicationAccount(
         current.createdByPrincipalId ?? runId,
+        ciRepo,
       );
     } catch {
       // Viewed is optional. An unavailable credential snapshot preserves the existing poster.

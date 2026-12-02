@@ -1,7 +1,11 @@
 import { assertMonitoredPRIdentity, type PRSourceAccount } from '@farmslot/protocol';
+import {
+  extractGitHubOwnerFromRepo,
+  resolveLocalGitHubAccountForOwner,
+} from '@farmslot/protocol/node/github-account-routing';
 
 import { type GhRequestOpts, github } from '../integrations/github-client.js';
-import { resolveGitHubToken } from '../integrations/github-transport.js';
+import { defaultGitHubHost, resolveGitHubToken } from '../integrations/github-transport.js';
 import { principalOwnerGeneration } from '../security/work-originator.js';
 
 /** Resolve the named keyring account without changing gh's globally active account. */
@@ -12,9 +16,11 @@ export async function resolvePRSourceAccount(
   return (await resolveAccount(ownerId, account)).binding;
 }
 
-/** Freeze the slot poster's existing default gh credential without switching accounts. */
-export function resolveDefaultPublicationAccount(ownerId: string) {
-  return resolveAccount(ownerId);
+/** Freeze the slot poster's existing default gh credential (or local owner mapping) without switching accounts. */
+export function resolveDefaultPublicationAccount(ownerId: string, repo?: string) {
+  const owner = extractGitHubOwnerFromRepo(repo);
+  const login = owner ? resolveLocalGitHubAccountForOwner(owner) : undefined;
+  return resolveAccount(ownerId, login ? { host: defaultGitHubHost(), login } : undefined);
 }
 
 async function resolveAccount(ownerId: string, account?: PRSourceAccount) {

@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { resolveLocalGitHubAccountForOwner } from '@farmslot/protocol/node/github-account-routing';
+
 import {
   githubRequestCacheKey,
   notifyRateLimitHeaders,
@@ -72,10 +74,13 @@ async function classifiedGraphQL<T>(
   variables: Variables,
   caller: string | undefined,
 ): Promise<T> {
-  const quotaKey = githubRequestCacheKey(
-    [],
-    account ? { ...account, scope: 'query-budget' } : undefined,
-  );
+  const owner = typeof variables.owner === 'string' ? variables.owner : undefined;
+  const routedLogin = !account && owner ? resolveLocalGitHubAccountForOwner(owner) : undefined;
+  const quotaKey = account
+    ? githubRequestCacheKey([], { ...account, scope: 'query-budget' })
+    : routedLogin
+      ? JSON.stringify(['local-route', routedLogin, []])
+      : githubRequestCacheKey([]);
   const retryAt = queryBudget.anyReserved();
   if (retryAt) throw new GitHubQueryBudgetError(retryAt);
   const metered = meteredDocument(document);
@@ -97,7 +102,7 @@ async function classifiedGraphQL<T>(
           'POST',
           graphqlEndpoint(host),
           { body: { query: metered, variables } },
-          ctx,
+          owner && !ctx.owner ? { ...ctx, owner } : ctx,
         );
         queryBudget.observe(quotaKey, result?.data?.rateLimit);
         if (result?.errors?.length || !result?.data) {
