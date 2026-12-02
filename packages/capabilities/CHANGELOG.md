@@ -6,6 +6,10 @@ All notable changes to `@farmslot/capabilities` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.7.13 - 2026-12-02
+
+- Republish on @farmslot/protocol@0.93.0.
+
 ## 0.7.12 - 2026-11-30
 
 - Ship compiled `dist/` output (`build` script, `main`/`exports` point at `dist/`), so the compiled gateway and node load it with plain `node`.

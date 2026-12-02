@@ -6,6 +6,10 @@ All notable changes to `@farmslot/handoff` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.4.17 - 2026-12-02
+
+- Republish on @farmslot/protocol@0.93.0.
+
 ## 0.4.16 - 2026-11-30
 
 - Depend on `@farmslot/protocol` 0.92.6, so consumers resolve one copy of each.
