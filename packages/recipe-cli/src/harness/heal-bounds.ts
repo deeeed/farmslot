@@ -207,6 +207,19 @@ export function captureInterruptedViolation(
   };
 }
 
+// The codes the run classification itself reports. A live adapter's declared
+// failure may not use one: it would read as that classification.
+export const HEAL_BOUND_CODES: ReadonlySet<string> = new Set([
+  CAPTURE_INTERRUPTED,
+  'RECORDING_UNSUPPORTED',
+  'RECIPE_RUNNING',
+  'SCREENSHOT_PROTECTED',
+  'ENVIRONMENT_NOT_READY',
+  'WALLET_STATE_REQUIRED',
+  'APP_LOGIC_FAILURE',
+  'SAME_RECOVERY_TWICE',
+]);
+
 // Returns null (ok to proceed) or a violation descriptor when a bound is hit.
 // Using null instead of { ok: true } keeps the return typeof-narrowable without
 // relying on discriminated-union narrowing (avoids strict-mode tsconfig issues).
