@@ -32,20 +32,20 @@ function openCompanionCardTarget(
       if (target.tab === 'evidence') {
         router.push({
           pathname: '/workspace/run/[runId]/evidence',
-          params: { runId: target.runId },
+          params: { ...resolved.params, runId: target.runId },
         });
       } else if (target.tab === 'timeline') {
         router.push({
           pathname: '/workspace/run/[runId]/timeline',
-          params: { runId: target.runId },
+          params: { ...resolved.params, runId: target.runId },
         });
       } else if (target.tab === 'diff') {
         router.push({
           pathname: '/workspace/run/[runId]/diff',
-          params: { runId: target.runId },
+          params: { ...resolved.params, runId: target.runId },
         });
       } else {
-        router.push({ pathname: '/run/[id]', params: { id: target.runId } });
+        router.push({ pathname: '/run/[id]', params: { ...resolved.params, id: target.runId } });
       }
       return;
     case 'slot':

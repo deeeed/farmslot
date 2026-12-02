@@ -189,3 +189,32 @@ test("a criterion's Review evidence opens the viewer on the evidence this screen
   assert.equal('evidenceDecision' in plain.params, false);
   assert.equal(acceptanceViewerRecipeRunId(plain.params.recipeRun, ''), 'execution-a');
 });
+
+test('explicit pinned gate decision overrides latest output snapshot when requested via decision-evidence', () => {
+  const gatedRun = {
+    id: 'run-a',
+    decisions: [
+      {
+        id: 'gate-old',
+        resolvedAt: '2026-01-01',
+        payload: { kind: 'ready', prPackage: { packageHash: 'pkg-old' } },
+      },
+      {
+        id: 'gate-new',
+        payload: { kind: 'ready', prPackage: { packageHash: 'pkg-new' } },
+      },
+    ],
+  } as unknown as Run;
+  const query = runEvidenceQuery(
+    'run-a',
+    gatedRun,
+    DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+    'gate-old',
+  )!;
+  assert.deepEqual(query.params, {
+    runId: 'run-a',
+    includeRecordedEvidence: true,
+    decisionId: 'gate-old',
+    evidenceSnapshotHash: 'pkg-old',
+  });
+});

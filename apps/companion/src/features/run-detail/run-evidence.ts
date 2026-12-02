@@ -11,21 +11,35 @@ import {
   explicitRecipeRunId,
   recordedEvidenceQuery,
 } from '../../lib/acceptance-evidence';
+import { selectArtifactWorkspaceDecision } from '../../lib/workspace-decisions';
 
-/** Bind the retained read to the same output snapshot as the report. */
+/** Bind the retained read to the requested decision snapshot (or pending output review). */
 export function runEvidenceQuery(
   runId: string,
   run: RunGetResult['run'] | null,
   requestedRecipeRunId: string | null,
+  requestedDecisionId?: string | null,
 ) {
   if (!runId || run?.id !== runId) return undefined;
+  const pinnedDecision = requestedDecisionId?.trim()
+    ? selectArtifactWorkspaceDecision(run, requestedRecipeRunId ?? '', requestedDecisionId.trim())
+    : undefined;
   const review = pendingOutputReview(run);
   const recipeRunId = explicitRecipeRunId(requestedRecipeRunId);
-  return recordedEvidenceQuery(
-    runId,
-    review ? { id: review.id, evidenceSnapshotHash: review.payload.manifestDigest } : undefined,
-    recipeRunId,
-  );
+  const decisionRef = pinnedDecision
+    ? {
+        id: pinnedDecision.id,
+        evidenceSnapshotHash:
+          pinnedDecision.payload?.kind === 'ready'
+            ? pinnedDecision.payload.prPackage?.packageHash
+            : pinnedDecision.payload?.kind === 'output-review'
+              ? pinnedDecision.payload.manifestDigest
+              : undefined,
+      }
+    : review
+      ? { id: review.id, evidenceSnapshotHash: review.payload.manifestDigest }
+      : undefined;
+  return recordedEvidenceQuery(runId, decisionRef, recipeRunId);
 }
 
 /**

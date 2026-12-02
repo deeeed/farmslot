@@ -7,6 +7,7 @@ import { refreshSlotViewDrafts } from './slot-view-edit-effects.js';
 import { slotViewPendingReviewDecision, slotViewReviewDrawerKey } from './slot-view-model.js';
 import { refreshSlotViewRecipeRunnerOptions } from './slot-view-recipe-runner-effects.js';
 import { connectSlotViewLayoutObserver } from './slot-view-resize-effects.js';
+import { restoreSlotViewActivityFromUrl } from './slot-view-url-effects.js';
 
 /** Reset slot-local state before render when navigating to a different slot. */
 export function prepareSlotViewSlotChange(view: SlotView): void {
@@ -34,6 +35,7 @@ export function prepareSlotViewSlotChange(view: SlotView): void {
   view._revealLine = 0;
   view._showInlineComments = false;
   view._resourcePanelOpen = !!view._requestedResourceFromUrl();
+  restoreSlotViewActivityFromUrl(view);
   if (view._isLive) {
     if (gateway.connectionState === 'connected') {
       void view._beginLiveRecovery();

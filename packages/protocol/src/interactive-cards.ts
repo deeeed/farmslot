@@ -140,7 +140,7 @@ const CONFIRM_CARD_KEYS: ReadonlySet<string> = new Set([
 ]);
 const LINK_KEYS: ReadonlySet<string> = new Set(['label', 'description', 'target']);
 const TARGET_KEYS_BY_VIEW: Readonly<Record<string, ReadonlySet<string>>> = {
-  run: new Set(['view', 'runId', 'tab']),
+  run: new Set(['view', 'runId', 'tab', 'decisionId', 'bundleDigest']),
   slot: new Set(['view', 'slotId', 'tab']),
   devices: new Set(['view', 'panes']),
   pr: new Set(['view', 'repo', 'number']),
@@ -153,7 +153,13 @@ export type InteractiveCardSlotTab = 'overview' | 'terminal' | 'diff';
 
 /** Strict discriminated union of safe, Farmslot-native navigation targets (never arbitrary raw URLs). */
 export type InteractiveCardTarget =
-  | { view: 'run'; runId: string; tab?: InteractiveCardRunTab }
+  | {
+      view: 'run';
+      runId: string;
+      tab?: InteractiveCardRunTab;
+      decisionId?: string;
+      bundleDigest?: string;
+    }
   | { view: 'slot'; slotId: string; tab?: InteractiveCardSlotTab }
   | { view: 'devices'; panes?: string[] }
   | { view: 'pr'; repo?: string; number?: number }
@@ -699,14 +705,28 @@ export function validateInteractiveCardTarget(raw: unknown): InteractiveCardTarg
     case 'run': {
       const runId = readSafeViewId(raw, 'runId');
       if (!runId) return null;
+      const decisionId = readOptionalSafeViewId(raw, 'decisionId');
+      const bundleDigest = readOptionalBundleDigest(raw, 'bundleDigest');
+      if (!decisionId.ok || !bundleDigest.ok) return null;
       const tab = raw.tab;
       if (tab !== undefined) {
         if (typeof tab !== 'string' || !VALID_RUN_TABS.has(tab as InteractiveCardRunTab)) {
           return null;
         }
-        return { view: 'run', runId, tab: tab as InteractiveCardRunTab };
+        return {
+          view: 'run',
+          runId,
+          tab: tab as InteractiveCardRunTab,
+          ...(decisionId.value !== undefined ? { decisionId: decisionId.value } : {}),
+          ...(bundleDigest.value !== undefined ? { bundleDigest: bundleDigest.value } : {}),
+        };
       }
-      return { view: 'run', runId };
+      return {
+        view: 'run',
+        runId,
+        ...(decisionId.value !== undefined ? { decisionId: decisionId.value } : {}),
+        ...(bundleDigest.value !== undefined ? { bundleDigest: bundleDigest.value } : {}),
+      };
     }
     case 'slot': {
       const slotId = readSafeViewId(raw, 'slotId');
@@ -1024,6 +1044,14 @@ const REVIEW_GATE_CARD_KIND: InteractiveCardKindSpec<InteractiveReviewGateCard> 
       for (const entry of raw.media) {
         const item = validateMediaItem(entry);
         if (!item) return null;
+        // Bind every review-gate thumbnail strictly to the gate's own run and snapshot scope.
+        if (item.runId !== runId) return null;
+        if (decisionId.value && item.decisionId && item.decisionId !== decisionId.value) {
+          return null;
+        }
+        if (bundleDigest.value && item.bundleDigest && item.bundleDigest !== bundleDigest.value) {
+          return null;
+        }
         const effectiveBundleDigest = item.bundleDigest ?? bundleDigest.value;
         const effectiveDecisionId = item.decisionId ?? decisionId.value;
         // Retained-run-artifacts contract: review-gate thumbnails must pin to a reviewed bundle or decision snapshot.
@@ -1039,6 +1067,30 @@ const REVIEW_GATE_CARD_KIND: InteractiveCardKindSpec<InteractiveReviewGateCard> 
 
     const openTarget = validateOptionalTarget(raw, 'openTarget');
     if (!openTarget.ok) return null;
+    let resolvedOpenTarget = openTarget.value;
+    if (resolvedOpenTarget?.view === 'run' && resolvedOpenTarget.runId === runId) {
+      if (
+        decisionId.value &&
+        resolvedOpenTarget.decisionId &&
+        resolvedOpenTarget.decisionId !== decisionId.value
+      ) {
+        return null;
+      }
+      if (
+        bundleDigest.value &&
+        resolvedOpenTarget.bundleDigest &&
+        resolvedOpenTarget.bundleDigest !== bundleDigest.value
+      ) {
+        return null;
+      }
+      const effectiveTargetDecisionId = resolvedOpenTarget.decisionId ?? decisionId.value;
+      const effectiveTargetBundleDigest = resolvedOpenTarget.bundleDigest ?? bundleDigest.value;
+      resolvedOpenTarget = {
+        ...resolvedOpenTarget,
+        ...(effectiveTargetDecisionId ? { decisionId: effectiveTargetDecisionId } : {}),
+        ...(effectiveTargetBundleDigest ? { bundleDigest: effectiveTargetBundleDigest } : {}),
+      };
+    }
 
     if (
       !Array.isArray(raw.actions) ||
@@ -1067,20 +1119,29 @@ const REVIEW_GATE_CARD_KIND: InteractiveCardKindSpec<InteractiveReviewGateCard> 
       ...(statusBadge.value !== undefined ? { statusBadge: statusBadge.value } : {}),
       ...(claims !== undefined ? { claims } : {}),
       ...(media !== undefined ? { media } : {}),
-      ...(openTarget.value !== undefined ? { openTarget: openTarget.value } : {}),
+      ...(resolvedOpenTarget !== undefined ? { openTarget: resolvedOpenTarget } : {}),
       actions,
     };
   },
 };
 
+function sanitizeSingleLineReplyField(value: string): string {
+  return value
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function hasConflictingConfirmLabels(
   confirmLabel: string | undefined,
   cancelLabel: string | undefined,
 ): boolean {
-  if (confirmLabel && CONFIRM_CANCEL_CONFLICT_RE.test(confirmLabel)) return true;
-  if (cancelLabel && CANCEL_CONFIRM_CONFLICT_RE.test(cancelLabel)) return true;
-  const normalizedConfirm = (confirmLabel ?? 'Confirm').trim().toLowerCase();
-  const normalizedCancel = (cancelLabel ?? 'Cancel').trim().toLowerCase();
+  const cleanConfirm = confirmLabel ? sanitizeSingleLineReplyField(confirmLabel) : undefined;
+  const cleanCancel = cancelLabel ? sanitizeSingleLineReplyField(cancelLabel) : undefined;
+  if (cleanConfirm && CONFIRM_CANCEL_CONFLICT_RE.test(cleanConfirm)) return true;
+  if (cleanCancel && CANCEL_CONFIRM_CONFLICT_RE.test(cleanCancel)) return true;
+  const normalizedConfirm = (cleanConfirm ?? 'Confirm').toLowerCase();
+  const normalizedCancel = (cleanCancel ?? 'Cancel').toLowerCase();
   return normalizedConfirm === normalizedCancel;
 }
 
@@ -1091,8 +1152,12 @@ function hasConflictingConfirmLabels(
 export function resolveConfirmCardLabels(
   card: Pick<InteractiveConfirmCard, 'confirmLabel' | 'cancelLabel'>,
 ): { confirmText: string; cancelText: string } {
-  const rawConfirm = card.confirmLabel?.trim() || undefined;
-  const rawCancel = card.cancelLabel?.trim() || undefined;
+  const rawConfirm = card.confirmLabel
+    ? sanitizeSingleLineReplyField(card.confirmLabel) || undefined
+    : undefined;
+  const rawCancel = card.cancelLabel
+    ? sanitizeSingleLineReplyField(card.cancelLabel) || undefined
+    : undefined;
   const conflict = hasConflictingConfirmLabels(rawConfirm, rawCancel);
   const safeConfirm = conflict || !rawConfirm ? undefined : rawConfirm;
   const safeCancel = conflict || !rawCancel ? undefined : rawCancel;
@@ -1624,11 +1689,12 @@ export function formatReviewGateCardReply(
   decision: { actionId: string; actionLabel?: string; note?: string },
 ): string {
   const matched = card.actions.find((action) => action.id === decision.actionId);
-  const label = decision.actionLabel?.trim() || matched?.label || decision.actionId;
-  const lines = [
-    `Review gate — ${card.title} (${card.runId})`,
-    `- Decision: ${label} (${decision.actionId})`,
-  ];
+  const title = sanitizeSingleLineReplyField(card.title);
+  const actionId = sanitizeSingleLineReplyField(decision.actionId);
+  const label = sanitizeSingleLineReplyField(
+    decision.actionLabel?.trim() || matched?.label || decision.actionId,
+  );
+  const lines = [`Review gate — ${title} (${card.runId})`, `- Decision: ${label} (${actionId})`];
   if (card.decisionId) lines.push(`- Decision ID: ${card.decisionId}`);
   if (card.bundleDigest) lines.push(`- Bundle: ${card.bundleDigest}`);
   const note = decision.note?.trim();
@@ -1642,9 +1708,12 @@ export function formatConfirmCardReply(
   decision: { decision: 'confirm' | 'cancel'; note?: string },
 ): string {
   const { confirmText, cancelText } = resolveConfirmCardLabels(card);
-  const label = decision.decision === 'confirm' ? confirmText : cancelText;
+  const title = sanitizeSingleLineReplyField(card.title);
+  const label = sanitizeSingleLineReplyField(
+    decision.decision === 'confirm' ? confirmText : cancelText,
+  );
   const status = decision.decision === 'confirm' ? 'Confirmed' : 'Cancelled';
-  const lines = [`Confirmation — ${card.title}`, `- Decision: ${status} (${label})`];
+  const lines = [`Confirmation — ${title}`, `- Decision: ${status} (${label})`];
   const note = decision.note?.trim();
   if (note) lines.push(`- Note: ${note}`);
   return lines.join('\n');
@@ -1697,10 +1766,19 @@ export function resolveCommandCenterCardTarget(target: InteractiveCardTarget): s
   switch (target.view) {
     case 'run': {
       const base = `#run/${encodeURIComponent(target.runId)}`;
-      if (target.tab === 'evidence') return `${base}?panel=evidence&tab=evidence`;
-      if (target.tab === 'timeline') return `${base}?panel=timeline`;
-      if (target.tab === 'diff') return `${base}?tab=diff`;
-      return base;
+      const params = new URLSearchParams();
+      if (target.tab === 'evidence') {
+        params.set('panel', 'evidence');
+        params.set('tab', 'evidence');
+      } else if (target.tab === 'timeline') {
+        params.set('panel', 'timeline');
+      } else if (target.tab === 'diff') {
+        params.set('tab', 'diff');
+      }
+      if (target.decisionId) params.set('reviewDecision', target.decisionId);
+      if (target.bundleDigest) params.set('artifactBundle', target.bundleDigest);
+      const query = params.toString();
+      return query ? `${base}?${query}` : base;
     }
     case 'slot': {
       if (target.tab === 'terminal') {
@@ -1737,10 +1815,25 @@ export function resolveCompanionCardTarget(target: InteractiveCardTarget): Compa
   switch (target.view) {
     case 'run': {
       const id = encodeURIComponent(target.runId);
-      if (target.tab === 'evidence') return { pathname: `/workspace/run/${id}/evidence` };
-      if (target.tab === 'timeline') return { pathname: `/workspace/run/${id}/timeline` };
-      if (target.tab === 'diff') return { pathname: `/workspace/run/${id}/diff` };
-      return { pathname: `/run/${id}` };
+      const params: Record<string, string> = {};
+      if (target.decisionId) {
+        params.decisionId = target.decisionId;
+        if (target.tab === 'evidence') {
+          params.recipeRun = 'decision-evidence';
+          params.evidenceDecision = target.decisionId;
+        }
+      }
+      if (target.bundleDigest) {
+        params.bundleDigest = target.bundleDigest;
+      }
+      const withParams = (pathname: string): CompanionCardRoute => ({
+        pathname,
+        ...(Object.keys(params).length > 0 ? { params } : {}),
+      });
+      if (target.tab === 'evidence') return withParams(`/workspace/run/${id}/evidence`);
+      if (target.tab === 'timeline') return withParams(`/workspace/run/${id}/timeline`);
+      if (target.tab === 'diff') return withParams(`/workspace/run/${id}/diff`);
+      return withParams(`/run/${id}`);
     }
     case 'slot': {
       const id = encodeURIComponent(target.slotId);

@@ -117,15 +117,20 @@ import { useRunDetailRun } from './use-run-detail-run';
 const emptyRecipeRuns: RecipeRunArtifactGroup[] = [];
 
 export default function RunDetailScreen() {
-  const { id, runId, recipeRun, artifact, workspace, decisionKind } = useLocalSearchParams<{
-    id?: string | string[];
-    runId?: string | string[];
-    recipeRun?: string | string[];
-    artifact?: string | string[];
-    workspace?: string | string[];
-    decisionKind?: string | string[];
-  }>();
+  const { id, runId, recipeRun, artifact, workspace, decisionKind, decisionId, evidenceDecision } =
+    useLocalSearchParams<{
+      id?: string | string[];
+      runId?: string | string[];
+      recipeRun?: string | string[];
+      artifact?: string | string[];
+      workspace?: string | string[];
+      decisionKind?: string | string[];
+      decisionId?: string | string[];
+      evidenceDecision?: string | string[];
+    }>();
   const resolvedRunId = routeParamString(id) || routeParamString(runId);
+  const requestedDecisionId =
+    routeParamString(evidenceDecision).trim() || routeParamString(decisionId).trim() || null;
   const reviewPackageTab = useReviewPackageTab();
   const isTimelineTab = reviewPackageTab === 'timeline';
   const insets = useSafeAreaInsets();
@@ -144,8 +149,8 @@ export default function RunDetailScreen() {
     useRunDetailRun(resolvedRunId);
   const outputReview = useMemo(() => pendingOutputReview(run), [run]);
   const recipeQuery = useMemo(
-    () => runEvidenceQuery(resolvedRunId, run, requestedRecipeRunId),
-    [resolvedRunId, run, requestedRecipeRunId],
+    () => runEvidenceQuery(resolvedRunId, run, requestedRecipeRunId, requestedDecisionId),
+    [resolvedRunId, run, requestedRecipeRunId, requestedDecisionId],
   );
   const recipeObservation = useResourceQuery(recipeQuery);
   const evidenceCache = getResourceCache();

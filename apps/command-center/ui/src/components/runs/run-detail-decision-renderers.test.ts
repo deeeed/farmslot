@@ -100,6 +100,10 @@ test('a recording link pins a saved gate even when a newer gate has the same pac
   const newer = { ...saved, id: 'new-gate', resolvedAt: undefined };
   const run = { id: 'run-1', decisions: [saved, newer] };
   assert.equal(linkedPublicationGate(run, '#run/run-1?review=AC-1&reviewDecision=old-gate'), saved);
+  assert.equal(
+    linkedPublicationGate(run, '#run/run-1?panel=evidence&tab=evidence&reviewDecision=old-gate'),
+    saved,
+  );
   assert.equal(linkedPublicationGate(run, '#run/run-1?review=AC-1&reviewDecision=new-gate'), newer);
   assert.equal(linkedPublicationGate(run, '#run/run-1?review=AC-1&reviewDecision=missing'), null);
   assert.equal(

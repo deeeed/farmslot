@@ -1,9 +1,12 @@
 import { ARTIFACT_BROWSER_PARAMS } from '@farmslot/protocol/surfaces/view-links';
 
 import { buildHash, parseHashRoute } from '../../utils/url-state.js';
-import type { ArtifactBrowserView } from '../shared/artifact-browser-model.js';
+import {
+  type ArtifactBrowserView,
+  hasArtifactBrowserView,
+} from '../shared/artifact-browser-model.js';
 import type { LightboxItem } from '../shared/media-lightbox-types.js';
-import { ARTIFACT_TYPES } from '../workspace/workspace-artifacts.js';
+import { ARTIFACT_TYPES, type ArtifactType } from '../workspace/workspace-artifacts.js';
 
 export interface RunDetailArtifactSelection {
   artifactRun: string | null;
@@ -27,13 +30,25 @@ const [
   BROWSER_SHA,
 ] = ARTIFACT_BROWSER_PARAMS;
 
+export interface RunDetailArtifactBrowserOptions {
+  /** When true, `#run/<id>?tab=diff` opens the artifact explorer filtered to diff artifacts outside publication gates. */
+  defaultDiffView?: boolean;
+  /** Optional first diff artifact path to pre-select when opening via `?tab=diff`. */
+  defaultDiffPath?: string | null;
+}
+
+export function runDetailRequestsDiffTab(hash: string = location.hash): boolean {
+  return parseHashRoute(hash).params.get('tab') === 'diff';
+}
+
 export function artifactBrowserViewFromRunDetailHash(
   hash: string = location.hash,
+  options: RunDetailArtifactBrowserOptions = {},
 ): ArtifactBrowserView {
   const { params } = parseHashRoute(hash);
   const path = params.get(BROWSER_FILE) || null;
   const requestedTypes = new Set((params.get(BROWSER_TYPES) ?? '').split(','));
-  return {
+  const base: ArtifactBrowserView = {
     ...(params.get(BROWSER_SEARCH) === 'contents'
       ? { contentQuery: params.get(BROWSER_CONTENT) ?? '' }
       : {}),
@@ -48,6 +63,16 @@ export function artifactBrowserViewFromRunDetailHash(
     path,
     preview: Boolean(path) && params.get(BROWSER_PREVIEW) !== 'closed',
   };
+  if (options.defaultDiffView && params.get('tab') === 'diff' && !hasArtifactBrowserView(base)) {
+    const diffPath = options.defaultDiffPath ?? null;
+    return {
+      ...base,
+      types: new Set<ArtifactType>(['diff']),
+      path: diffPath,
+      preview: Boolean(diffPath) && params.get(BROWSER_PREVIEW) !== 'closed',
+    };
+  }
+  return base;
 }
 
 export function runDetailArtifactBrowserHash(
@@ -75,6 +100,8 @@ export function runDetailArtifactBrowserHash(
   else params.delete(BROWSER_FILE);
   if (view.path && !view.preview) params.set(BROWSER_PREVIEW, 'closed');
   else params.delete(BROWSER_PREVIEW);
+  // Clearing or switching away from the diff filter releases a `#run/<id>?tab=diff` fallback.
+  if (!view.types.has('diff') && params.get('tab') === 'diff') params.delete('tab');
   if (!route.startsWith('runs')) params.delete('run');
   return buildHash(route.startsWith('runs') ? route : runDetailRoute(runId), params);
 }

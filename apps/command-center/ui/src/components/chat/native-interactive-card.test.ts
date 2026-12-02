@@ -519,10 +519,13 @@ test('diff card renders summary pill, toggles unified snippet, and links to diff
 });
 
 test('review-gate card displays claims/cost/media and submits reply without calling dispatch or merge', async () => {
+  const bundleDigest = 'd'.repeat(64);
   const card: InteractiveReviewGateCard = {
     kind: 'review-gate',
     title: 'Publish gate — PR #2658',
     runId: 'run-2658',
+    decisionId: 'dec-2658',
+    bundleDigest,
     ticket: 'FS-73',
     costLabel: '$0.53',
     statusBadge: 'human-gating',
@@ -537,6 +540,7 @@ test('review-gate card displays claims/cost/media and submits reply without call
         label: 'Proof shot',
         runId: 'run-2658',
         artifactPath: 'artifacts/after.png',
+        bundleDigest,
       },
     ],
     actions: [
@@ -568,7 +572,12 @@ test('review-gate card displays claims/cost/media and submits reply without call
   assert.match(openMarkup, /claim-chip--proven/);
   assert.match(openMarkup, /claim-chip--awaiting-review/);
   assert.match(openMarkup, /claim-chip--failed/);
-  assert.match(openMarkup, /#run\/run-2658\?panel=evidence&tab=evidence/);
+  assert.match(
+    openMarkup,
+    new RegExp(
+      `#run/run-2658\\?panel=evidence&tab=evidence&reviewDecision=dec-2658&artifactBundle=${bundleDigest}`,
+    ),
+  );
 
   Reflect.set(el, 'gateNote', 'Looks solid after mobile check');
   await Reflect.get(el, 'submitReviewGateAction').call(el, card, card.actions[0]);
@@ -633,4 +642,43 @@ test('confirm card renders severity, steps, editable note, and locks after confi
   const swappedMarkup = litText(swappedEl.render());
   assert.match(swappedMarkup, /interactive-confirm-accept[\s\S]*?>\s*Confirm\s*<\/button>/);
   assert.match(swappedMarkup, /interactive-confirm-cancel[\s\S]*?>\s*Cancel\s*<\/button>/);
+});
+
+test('media card renders explicit unavailable indicators when thumbnail or lightbox media fails to load', () => {
+  const card: InteractiveMediaCard = {
+    kind: 'media',
+    title: 'Broken proof check',
+    items: [
+      {
+        kind: 'image',
+        label: 'Missing screenshot',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/missing.png',
+      },
+      {
+        kind: 'video',
+        label: 'Missing clip',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/missing.mp4',
+      },
+    ],
+  };
+
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.resolveArtifactUrl = (item) => `/fixture/${item.artifactPath}`;
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  assert.doesNotMatch(litText(el.render()), /interactive-media-unavailable/);
+  Reflect.get(el, 'markMediaFailed').call(el, 'run-2658:artifacts/missing.png:0');
+  const failedStripMarkup = litText(el.render());
+  assert.match(failedStripMarkup, /interactive-media-unavailable/);
+  assert.match(failedStripMarkup, /Media unavailable/);
+
+  Reflect.get(el, 'openLightbox').call(el, card.items[1], undefined, null);
+  assert.doesNotMatch(litText(el.render()), /interactive-media-lightbox-error/);
+  Reflect.set(el, 'lightboxMediaFailed', true);
+  const failedLightboxMarkup = litText(el.render());
+  assert.match(failedLightboxMarkup, /interactive-media-lightbox-error/);
+  assert.match(failedLightboxMarkup, /Media artifact unavailable/);
 });

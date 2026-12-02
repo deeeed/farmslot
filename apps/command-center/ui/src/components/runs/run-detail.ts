@@ -95,7 +95,11 @@ import {
   runMirrorRefreshUnavailableReason,
 } from '../shared/run-mirror-refresh.js';
 import type { RecipeCompleteDetail } from '../workspace/recipe-output-panel.js';
-import { recipeRunArtifactUrl, runArtifactUrl } from '../workspace/workspace-artifacts.js';
+import {
+  isWorkspaceDiffArtifact,
+  recipeRunArtifactUrl,
+  runArtifactUrl,
+} from '../workspace/workspace-artifacts.js';
 import type { WorkspaceEvidenceComparison } from '../workspace/workspace-evidence-preview.js';
 
 import { CIWatchPokeController } from './ci-watch-actions.js';
@@ -200,7 +204,7 @@ import {
   publicationReviewStepForName,
   runHasTaskSource,
 } from './run-pipeline-model.js';
-import { collectRunInteractivePacketArtifacts } from './run-utils.js';
+import { collectRunEvidenceArtifacts, collectRunInteractivePacketArtifacts } from './run-utils.js';
 import {
   rememberRunWorkerPanel,
   runWorkerPanelOpen,
@@ -359,12 +363,24 @@ export class RunDetail extends RunDetailState {
     },
   });
 
-  private _artifactBrowserCache?: { hash: string; view: ArtifactBrowserView };
+  private _artifactBrowserCache?: { key: string; view: ArtifactBrowserView };
 
   private _artifactBrowserRouteView(): ArtifactBrowserView {
     const hash = location.hash;
-    if (this._artifactBrowserCache?.hash !== hash)
-      this._artifactBrowserCache = { hash, view: artifactBrowserViewFromRunDetailHash(hash) };
+    const defaultDiffView = Boolean(this.run && !runMountsPublicationGate(this.run));
+    const defaultDiffPath =
+      defaultDiffView && hashParams(hash).get('tab') === 'diff' && this.run
+        ? (collectRunEvidenceArtifacts(this.run).find((artifact) =>
+            isWorkspaceDiffArtifact(artifact),
+          )?.path ?? null)
+        : null;
+    const key = `${hash}::${defaultDiffView ? '1' : '0'}::${defaultDiffPath ?? ''}`;
+    if (this._artifactBrowserCache?.key !== key) {
+      this._artifactBrowserCache = {
+        key,
+        view: artifactBrowserViewFromRunDetailHash(hash, { defaultDiffView, defaultDiffPath }),
+      };
+    }
     return this._artifactBrowserCache.view;
   }
 

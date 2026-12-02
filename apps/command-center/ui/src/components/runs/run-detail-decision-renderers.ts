@@ -31,6 +31,7 @@ import {
 import './result-decision-panel.js';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
+import { hashParams } from '../../utils/url-state.js';
 import {
   type AcceptanceEvidenceOpen,
   renderAcceptancePanel,
@@ -286,7 +287,9 @@ export function linkedPublicationGate(
   run: Pick<Run, 'id' | 'decisions'>,
   hash = typeof location === 'undefined' ? '' : location.hash,
 ): RunDecision | null | undefined {
-  const selected = evidenceReviewerViewFromHash(hash)?.decisionId;
+  const selected =
+    evidenceReviewerViewFromHash(hash)?.decisionId ??
+    (hashParams(hash).get('reviewDecision')?.trim() || undefined);
   if (!selected || !reviewLinkMatchesRun(run.id, hash)) return undefined;
   const gate = run.decisions.find((decision) => decision.id === selected);
   const pending = run.decisions.find((decision) => !decision.resolvedAt);

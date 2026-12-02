@@ -189,6 +189,8 @@ export function NativeInteractiveCard({
   const [selectedOptions, setSelectedOptions] = useState<Map<string, string[]>>(() => new Map());
   const [customInputs, setCustomInputs] = useState<Map<string, string>>(() => new Map());
   const [expandedDiffPaths, setExpandedDiffPaths] = useState<Set<string>>(() => new Set());
+  const [failedMediaKeys, setFailedMediaKeys] = useState<Set<string>>(() => new Set());
+  const [lightboxMediaFailed, setLightboxMediaFailed] = useState(false);
   const [lightboxItem, setLightboxItem] = useState<{
     item: InteractiveMediaItem;
     scope?: CompanionMediaPinScope;
@@ -227,6 +229,8 @@ export function NativeInteractiveCard({
     setSelectedOptions(new Map());
     setCustomInputs(new Map());
     setExpandedDiffPaths(new Set());
+    setFailedMediaKeys(new Set());
+    setLightboxMediaFailed(false);
     setLightboxItem(null);
     setGateNote('');
     setConfirmNote('');
@@ -486,6 +490,15 @@ export function NativeInteractiveCard({
     onNavigate?.({ view: 'run', runId: pinnedItem.runId, tab: 'evidence' });
   };
 
+  const markMediaFailed = (mediaKey: string) => {
+    setFailedMediaKeys((current) => {
+      if (current.has(mediaKey)) return current;
+      const next = new Set(current);
+      next.add(mediaKey);
+      return next;
+    });
+  };
+
   const renderMediaStrip = (
     items: readonly InteractiveMediaItem[],
     scope?: CompanionMediaPinScope,
@@ -500,14 +513,17 @@ export function NativeInteractiveCard({
       >
         {items.map((item, index) => {
           const uri = resolveMediaUri(item, scope);
+          const mediaKey = `${item.runId}:${item.artifactPath}:${index}`;
+          const failed = failedMediaKeys.has(mediaKey);
           return (
             <Pressable
-              key={`${item.runId}:${item.artifactPath}:${index}`}
+              key={mediaKey}
               testID={`companion-interactive-media-item-${cardKey}-${index}`}
               accessibilityRole="button"
               style={cardStyles.mediaTile}
               onPress={() => {
                 if (item.kind === 'image' && uri) {
+                  setLightboxMediaFailed(false);
                   setLightboxItem({ item, scope });
                 } else {
                   openTappedMediaItem(item, scope);
@@ -515,7 +531,14 @@ export function NativeInteractiveCard({
               }}
             >
               <View style={cardStyles.mediaThumbWrap}>
-                {item.kind === 'image' && uri ? (
+                {failed ? (
+                  <View
+                    style={cardStyles.mediaUnavailable}
+                    testID={`companion-interactive-media-unavailable-${cardKey}-${index}`}
+                  >
+                    <Text style={cardStyles.mediaUnavailableText}>⚠ Media unavailable</Text>
+                  </View>
+                ) : item.kind === 'image' && uri ? (
                   <ArtifactImage
                     artifact={{
                       path: item.artifactPath,
@@ -525,6 +548,7 @@ export function NativeInteractiveCard({
                     authHeaders={artifactAuthHeaders}
                     style={cardStyles.mediaThumb}
                     resizeMode="cover"
+                    onError={() => markMediaFailed(mediaKey)}
                   />
                 ) : (
                   <View style={cardStyles.mediaPlaceholder}>
@@ -559,7 +583,15 @@ export function NativeInteractiveCard({
     const { item, scope } = lightboxItem;
     const uri = resolveMediaUri(item, scope);
     return (
-      <Modal transparent visible animationType="fade" onRequestClose={() => setLightboxItem(null)}>
+      <Modal
+        transparent
+        visible
+        animationType="fade"
+        onRequestClose={() => {
+          setLightboxMediaFailed(false);
+          setLightboxItem(null);
+        }}
+      >
         <View style={cardStyles.modalBackdrop} testID={`companion-interactive-lightbox-${cardKey}`}>
           <View style={cardStyles.modalDialog}>
             <View style={cardStyles.headerRow}>
@@ -570,7 +602,16 @@ export function NativeInteractiveCard({
               </View>
               <Text style={cardStyles.compactTitle}>{item.label}</Text>
             </View>
-            {item.kind === 'image' && uri ? (
+            {lightboxMediaFailed ? (
+              <View
+                style={cardStyles.lightboxError}
+                testID={`companion-interactive-lightbox-error-${cardKey}`}
+              >
+                <Text style={cardStyles.mediaUnavailableText}>
+                  Media artifact unavailable — unable to load {item.artifactPath}.
+                </Text>
+              </View>
+            ) : item.kind === 'image' && uri ? (
               <ArtifactImage
                 artifact={{
                   path: item.artifactPath,
@@ -580,6 +621,7 @@ export function NativeInteractiveCard({
                 authHeaders={artifactAuthHeaders}
                 style={cardStyles.modalImage}
                 resizeMode="contain"
+                onError={() => setLightboxMediaFailed(true)}
               />
             ) : null}
             {item.caption ? <Text style={cardStyles.detail}>{item.caption}</Text> : null}
@@ -589,6 +631,7 @@ export function NativeInteractiveCard({
                 accessibilityRole="button"
                 style={cardStyles.primaryButton}
                 onPress={() => {
+                  setLightboxMediaFailed(false);
                   setLightboxItem(null);
                   openTappedMediaItem(item, scope);
                 }}
@@ -598,7 +641,10 @@ export function NativeInteractiveCard({
               <Pressable
                 accessibilityRole="button"
                 style={cardStyles.ghostButton}
-                onPress={() => setLightboxItem(null)}
+                onPress={() => {
+                  setLightboxMediaFailed(false);
+                  setLightboxItem(null);
+                }}
               >
                 <Text style={cardStyles.ghostButtonText}>Close</Text>
               </Pressable>
@@ -788,11 +834,23 @@ export function NativeInteractiveCard({
   }
 
   if (card.kind === 'review-gate') {
-    const openTarget: InteractiveCardTarget = card.openTarget ?? {
+    const baseOpenTarget: InteractiveCardTarget = card.openTarget ?? {
       view: 'run',
       runId: card.runId,
       tab: 'evidence',
     };
+    const openTarget: InteractiveCardTarget =
+      baseOpenTarget.view === 'run' && baseOpenTarget.runId === card.runId
+        ? {
+            ...baseOpenTarget,
+            ...(card.decisionId && !baseOpenTarget.decisionId
+              ? { decisionId: card.decisionId }
+              : {}),
+            ...(card.bundleDigest && !baseOpenTarget.bundleDigest
+              ? { bundleDigest: card.bundleDigest }
+              : {}),
+          }
+        : baseOpenTarget;
     const verdictStyle = (verdict: InteractiveReviewClaimVerdict) => {
       switch (verdict) {
         case 'proven':
@@ -1985,5 +2043,27 @@ const cardStyles = StyleSheet.create({
     fontSize: fonts.sizeSm,
     flex: 1,
     lineHeight: 19,
+  },
+  mediaUnavailable: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xs,
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+  },
+  mediaUnavailableText: {
+    color: colors.statusWarn,
+    fontSize: fonts.sizeXs,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  lightboxError: {
+    padding: spacing.md,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.statusWarn,
+    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    alignItems: 'center',
   },
 });

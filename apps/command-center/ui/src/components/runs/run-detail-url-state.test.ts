@@ -264,3 +264,29 @@ test('content search and its exact match preview round-trip, then leave with the
   const reset = runInventoryHashFromDetail(hash);
   assert.equal(reset, '#runs?projects=cc');
 });
+
+test('run detail ?tab=diff opens the diff artifact view outside publication gates and releases cleanly when cleared', () => {
+  const hash = '#run/run-1?tab=diff';
+  // When a publication gate is mounted, artifact browser stays empty so <ready-workspace> owns ?tab=diff.
+  assert.deepEqual(artifactBrowserViewFromRunDetailHash(hash), emptyArtifactBrowserView());
+
+  // Outside publication gates, ?tab=diff filters the artifact explorer to diff artifacts and previews the first diff.
+  assert.deepEqual(
+    artifactBrowserViewFromRunDetailHash(hash, {
+      defaultDiffView: true,
+      defaultDiffPath: 'artifacts/diff.txt',
+    }),
+    {
+      query: '',
+      types: new Set(['diff']),
+      path: 'artifacts/diff.txt',
+      preview: true,
+    },
+  );
+
+  // Clearing the artifact browser view removes ?tab=diff so the panel can collapse cleanly.
+  assert.equal(
+    runDetailArtifactBrowserHash('run-1', emptyArtifactBrowserView(), hash),
+    '#run/run-1',
+  );
+});

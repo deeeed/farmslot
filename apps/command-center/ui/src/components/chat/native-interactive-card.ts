@@ -39,53 +39,18 @@ import {
 import '../shared/review-dispatch-picker.js';
 import '../shared/sleek-select.js';
 
+import { buildCommandCenterMediaArtifactUrl, type MediaPinScope } from '../../artifact-url.js';
 import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
-import { gatewayResourceUrl } from '../../utils/gateway-origin.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
-import {
-  gatewayContentMediaUrl,
-  gatewayMediaSrc,
-  gatewayVideoSrc,
-} from '../shared/gateway-media-src.js';
+import { gatewayMediaSrc, gatewayVideoSrc } from '../shared/gateway-media-src.js';
 import type { SleekPickerOption } from '../shared/sleek-picker-model.js';
 import type { SleekSelectChangeDetail } from '../shared/sleek-select.js';
-import { runArtifactUrl } from '../workspace/workspace-artifacts.js';
 
-export interface MediaPinScope {
-  bundleDigest?: string;
-  decisionId?: string;
-}
+export { buildCommandCenterMediaArtifactUrl, type MediaPinScope } from '../../artifact-url.js';
 
 export interface FocusableHandle {
   focus(): void;
-}
-
-/** Build the authenticated Command Center artifact URL with explicit task-relative bundle/decision pinning. */
-export function buildCommandCenterMediaArtifactUrl(
-  item: InteractiveMediaItem,
-  scope?: MediaPinScope,
-): string {
-  const bundleDigest = item.bundleDigest ?? scope?.bundleDigest;
-  const decisionId = item.decisionId ?? scope?.decisionId;
-  if (bundleDigest || decisionId) {
-    const params = new URLSearchParams({
-      runId: item.runId,
-      path: item.artifactPath,
-      recipeRunId: 'current-artifacts',
-    });
-    if (bundleDigest) params.set('bundleDigest', bundleDigest);
-    if (decisionId) params.set('decisionId', decisionId);
-    if (item.sha256) params.set('v', item.sha256);
-    return gatewayContentMediaUrl(gatewayResourceUrl(`/api/run-artifact?${params.toString()}`), {
-      path: item.artifactPath,
-      ...(item.sha256 ? { sha256: item.sha256 } : {}),
-    });
-  }
-  return runArtifactUrl(item.runId, {
-    path: item.artifactPath,
-    ...(item.sha256 ? { sha256: item.sha256 } : {}),
-  });
 }
 
 const KNOWN_FLOW_TYPES: readonly FlowType[] = [
@@ -328,6 +293,8 @@ export class NativeInteractiveCardElement extends LitElement {
   @state() private expandedDiffPaths = new Set<string>();
   @state() private lightboxItem: InteractiveMediaItem | null = null;
   @state() private lightboxScope?: MediaPinScope;
+  @state() private lightboxMediaFailed = false;
+  @state() private failedMediaKeys = new Set<string>();
   @state() private gateNote = '';
   @state() private confirmNote = '';
   @state() private localReceipt?: InteractiveCardReceipt;
@@ -957,6 +924,29 @@ export class NativeInteractiveCardElement extends LitElement {
       border-radius: ${unsafeCSS(radii.md)};
       background: #090910;
     }
+    .media-unavailable {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      place-items: center;
+      align-content: center;
+      gap: 4px;
+      padding: 8px;
+      text-align: center;
+      font-size: 11px;
+      font-weight: 600;
+      color: ${unsafeCSS(colors.lifecycleBusy)};
+      background: rgba(245, 158, 11, 0.08);
+    }
+    .lightbox-error {
+      padding: 20px 16px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      background: rgba(245, 158, 11, 0.08);
+      color: ${unsafeCSS(colors.lifecycleBusy)};
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+      text-align: center;
+    }
     .diff-stat-pill {
       display: inline-flex;
       align-items: center;
@@ -1163,6 +1153,7 @@ export class NativeInteractiveCardElement extends LitElement {
         this.selectedOptions = new Map();
         this.customInputs = new Map();
         this.expandedDiffPaths = new Set();
+        this.failedMediaKeys = new Set();
         this.closeLightbox(false);
         this.gateNote = '';
         this.confirmNote = '';
@@ -1523,10 +1514,11 @@ export class NativeInteractiveCardElement extends LitElement {
   ): void {
     this.lightboxTrigger =
       trigger ??
-      (this.shadowRoot?.activeElement instanceof HTMLElement
+      (typeof HTMLElement !== 'undefined' && this.shadowRoot?.activeElement instanceof HTMLElement
         ? this.shadowRoot.activeElement
         : null);
     this.lightboxScope = scope;
+    this.lightboxMediaFailed = false;
     this.lightboxItem = item;
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', this.handleLightboxKeydown);
@@ -1543,6 +1535,7 @@ export class NativeInteractiveCardElement extends LitElement {
     const trigger = this.lightboxTrigger;
     this.lightboxItem = null;
     this.lightboxScope = undefined;
+    this.lightboxMediaFailed = false;
     this.lightboxTrigger = null;
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.handleLightboxKeydown);
@@ -1550,6 +1543,13 @@ export class NativeInteractiveCardElement extends LitElement {
     if (restoreFocus && trigger && typeof trigger.focus === 'function') {
       trigger.focus();
     }
+  }
+
+  private markMediaFailed(mediaKey: string): void {
+    if (this.failedMediaKeys.has(mediaKey)) return;
+    const next = new Set(this.failedMediaKeys);
+    next.add(mediaKey);
+    this.failedMediaKeys = next;
   }
 
   private async submitReviewGateAction(
@@ -1608,6 +1608,8 @@ export class NativeInteractiveCardElement extends LitElement {
     return html`<div class="media-strip" data-testid="interactive-media-strip">
       ${items.map((item, index) => {
         const isVideo = item.kind === 'video';
+        const mediaKey = `${item.runId}:${item.artifactPath}:${index}`;
+        const failed = this.failedMediaKeys.has(mediaKey);
         // Defer video playback-grant requests until the operator explicitly clicks the tile.
         const imgUrl = isVideo ? undefined : this.artifactUrlFor(item, scope);
         const imgSrc =
@@ -1627,12 +1629,30 @@ export class NativeInteractiveCardElement extends LitElement {
             )}
         >
           <span class="media-thumb-wrap">
-            ${isVideo
-              ? html`<span class="media-video-poster" data-testid="interactive-media-video-poster">
-                  <span class="media-video-play" aria-hidden="true">▶</span>
-                  <span class="media-video-meta">Play video</span>
+            ${failed
+              ? html`<span
+                  class="media-unavailable"
+                  data-testid="interactive-media-unavailable"
+                  role="status"
+                >
+                  <span aria-hidden="true">⚠</span>
+                  <span>Media unavailable</span>
                 </span>`
-              : html`<img class="media-thumb" src=${imgSrc} alt=${item.label} loading="lazy" />`}
+              : isVideo
+                ? html`<span
+                    class="media-video-poster"
+                    data-testid="interactive-media-video-poster"
+                  >
+                    <span class="media-video-play" aria-hidden="true">▶</span>
+                    <span class="media-video-meta">Play video</span>
+                  </span>`
+                : html`<img
+                    class="media-thumb"
+                    src=${imgSrc}
+                    alt=${item.label}
+                    loading="lazy"
+                    @error=${() => this.markMediaFailed(mediaKey)}
+                  />`}
             <span class="media-kind-badge">${isVideo ? 'Video' : 'Image'}</span>
           </span>
           <span class="media-label">${item.label}</span>
@@ -1683,9 +1703,32 @@ export class NativeInteractiveCardElement extends LitElement {
             Close
           </button>
         </div>
-        ${item.kind === 'video'
-          ? html`<video class="lightbox-media" src=${vidSrc} controls playsinline></video>`
-          : html`<img class="lightbox-media" src=${imgSrc} alt=${item.label} />`}
+        ${this.lightboxMediaFailed
+          ? html`<div
+              class="lightbox-error"
+              data-testid="interactive-media-lightbox-error"
+              role="status"
+            >
+              Media artifact unavailable — unable to load ${item.artifactPath}.
+            </div>`
+          : item.kind === 'video'
+            ? html`<video
+                class="lightbox-media"
+                src=${vidSrc}
+                controls
+                playsinline
+                @error=${() => {
+                  this.lightboxMediaFailed = true;
+                }}
+              ></video>`
+            : html`<img
+                class="lightbox-media"
+                src=${imgSrc}
+                alt=${item.label}
+                @error=${() => {
+                  this.lightboxMediaFailed = true;
+                }}
+              />`}
         <span class="muted">${item.artifactPath}</span>
       </div>
     </div>`;
@@ -1872,11 +1915,23 @@ ${lines.map((line) => {
   }
 
   private renderReviewGateCard(card: InteractiveReviewGateCard) {
-    const openTarget: InteractiveCardTarget = card.openTarget ?? {
+    const baseOpenTarget: InteractiveCardTarget = card.openTarget ?? {
       view: 'run',
       runId: card.runId,
       tab: 'evidence',
     };
+    const openTarget: InteractiveCardTarget =
+      baseOpenTarget.view === 'run' && baseOpenTarget.runId === card.runId
+        ? {
+            ...baseOpenTarget,
+            ...(card.decisionId && !baseOpenTarget.decisionId
+              ? { decisionId: card.decisionId }
+              : {}),
+            ...(card.bundleDigest && !baseOpenTarget.bundleDigest
+              ? { bundleDigest: card.bundleDigest }
+              : {}),
+          }
+        : baseOpenTarget;
     return html`<section
       class="card"
       data-testid="native-interactive-card"

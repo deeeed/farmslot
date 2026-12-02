@@ -18,6 +18,7 @@ import type {
 import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
 
 const pressHandlers = new Map<string, () => void>();
+const imageErrorHandlers = new Map<string, () => void>();
 
 interface PrimitiveProps {
   children?: ReactNode;
@@ -55,8 +56,18 @@ mock.module('react-native', {
 });
 mock.module('../../../components/ArtifactImage', {
   namedExports: {
-    ArtifactImage: ({ uri, artifact }: { uri: string; artifact: { path: string } }) =>
-      React.createElement('img', { src: uri, alt: artifact.path }),
+    ArtifactImage: ({
+      uri,
+      artifact,
+      onError,
+    }: {
+      uri: string;
+      artifact: { path: string };
+      onError?: () => void;
+    }) => {
+      if (onError) imageErrorHandlers.set(artifact.path, onError);
+      return React.createElement('img', { src: uri, alt: artifact.path });
+    },
   },
 });
 mock.module('../../review-dispatch/ReviewDispatchPicker', {
@@ -404,11 +415,15 @@ test('renders review-gate card with cost pill, claim verdict chips, pinned thumb
     ],
   };
 
+  pressHandlers.clear();
+  imageErrorHandlers.clear();
+  const gateNavigated: InteractiveCardTarget[] = [];
   const markup = renderToStaticMarkup(
     React.createElement(NativeInteractiveCard, {
       card,
       cardKey: '9:0',
       gatewayUrl: 'wss://gw.example:7777/ws',
+      onNavigate: (target) => gateNavigated.push(target),
     }),
   );
 
@@ -424,6 +439,21 @@ test('renders review-gate card with cost pill, claim verdict chips, pinned thumb
   assert.match(markup, /companion-interactive-gate-action-9:0-request-fix/);
   assert.match(markup, /companion-interactive-gate-action-9:0-hold/);
   assert.match(markup, /companion-interactive-gate-open-9:0/);
+
+  // ArtifactImage receives an explicit onError handler so failed thumbnails surface an unavailable state.
+  assert.equal(typeof imageErrorHandlers.get('artifacts/after.png'), 'function');
+
+  // Pressing Open evidence preserves the gate's decisionId and bundleDigest snapshot on navigation.
+  pressHandlers.get('companion-interactive-gate-open-9:0')?.();
+  assert.deepEqual(gateNavigated, [
+    {
+      view: 'run',
+      runId: 'run-2658',
+      tab: 'evidence',
+      decisionId: 'dec-2658',
+      bundleDigest: gateDigest,
+    },
+  ]);
 });
 
 test('renders confirm card with visibly distinct Confirm/Cancel verbs and sanitizes swapped labels', async () => {

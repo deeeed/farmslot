@@ -12,6 +12,7 @@ import {
 
 import type { SlotView } from './slot-view.js';
 import { committedReviewFileDiffRequest } from './slot-view-branch-model.js';
+import { loadLayout } from './slot-view-layout.js';
 import { isSlotViewContextPinUnresolved } from './slot-view-linked-run-model.js';
 import { loadSlotViewGitFileContent } from './slot-view-live-effects.js';
 import {
@@ -69,8 +70,16 @@ export function handleSlotViewHashChange(view: SlotView): void {
   }
 }
 
-/** Read ?tab=diff or ?activity=info from the current hash and open the matching sidebar activity. */
-export function restoreSlotViewActivityFromUrl(view: SlotView): void {
+export type SlotViewActivityTarget = Pick<SlotView, '_activity' | '_sidebarOpen'> & {
+  _getHashParam?: (name: string) => string | null;
+};
+
+/**
+ * Read ?tab=diff or ?activity=info from the current hash and open the matching sidebar activity.
+ * Leaves branch-diff loading to `initSlotViewLive` so PR base detection runs first, and restores
+ * the default non-URL-pinned activity when navigating Back or switching to a bare slot route.
+ */
+export function restoreSlotViewActivityFromUrl(view: SlotViewActivityTarget): void {
   const readParam = (name: string): string | null =>
     typeof view._getHashParam === 'function'
       ? view._getHashParam(name)
@@ -80,14 +89,17 @@ export function restoreSlotViewActivityFromUrl(view: SlotView): void {
   if (tab === 'diff' || activity === 'changes') {
     view._activity = 'changes';
     view._sidebarOpen = true;
-    if (view._isLive && !view._branchDiffFiles?.length && !view._branchDiffLoading) {
-      void view._loadBranchDiff?.();
-    }
     return;
   }
   if (activity === 'info') {
     view._activity = 'info';
     view._sidebarOpen = true;
+    return;
+  }
+  const layout = loadLayout();
+  view._activity = layout.activity === 'search' ? 'search' : 'explorer';
+  if (layout.sidebarOpen !== undefined) {
+    view._sidebarOpen = layout.sidebarOpen;
   }
 }
 
@@ -99,8 +111,32 @@ export function restoreSlotViewHistoryFromUrl(view: SlotView): void {
   if (view._historyRunId !== wantRun) view._historyRunId = wantRun;
 }
 
+export type SlotViewUrlSyncTarget = Pick<SlotView, 'slotId' | 'isConnected'> &
+  Partial<
+    Pick<
+      SlotView,
+      | '_activeFile'
+      | '_activeResourceId'
+      | '_linkedRun'
+      | '_sidebarOpen'
+      | '_activity'
+      | '_resourcePanelOpen'
+      | '_selectedRecipeRunId'
+      | '_selectedRecipeDependencyPath'
+      | '_selectedRecipeNodeId'
+      | '_recipeEvidenceMode'
+      | '_selectedRecipeArtifactPath'
+      | '_recipeLightboxOpen'
+      | '_recipeLightboxMode'
+      | '_recipeLightboxPairIndex'
+      | '_reviewDrawerMode'
+      | '_historyOpen'
+      | '_historyRunId'
+    >
+  >;
+
 /** Update URL hash with current local slot-view state (replaceState to avoid history spam) */
-export function syncSlotViewUrlState(view: SlotView, contextId?: string): void {
+export function syncSlotViewUrlState(view: SlotViewUrlSyncTarget, contextId?: string): void {
   // Late file/run reads from a departing slot must not overwrite the next view.
   if (!view.isConnected || !isSlotViewHashForSlot(view.slotId)) return;
   const fileForUrl = view._activeFile;
