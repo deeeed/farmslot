@@ -9,11 +9,15 @@ import {
   resourceQuery,
   type ResourceQueryDefinition,
 } from '../../src/client-cache/index.js';
+import { Methods } from '../../src/rpc/registry.js';
+
+/** Raw operator-authored SOUL.md stays memory-only so it is never copied into browser offline storage. */
+const MEMORY_ONLY_REGISTERED_READS = new Set<string>([Methods.COPILOT_SOUL_GET]);
 
 test('every registered read is persisted and bounded (ADR-071 Amendment 2)', () => {
   for (const [method, registered] of Object.entries(RESOURCE_QUERY_DEFINITIONS)) {
     const definition: ResourceQueryDefinition = registered;
-    assert.equal(definition.persisted, true, method);
+    assert.equal(definition.persisted, !MEMORY_ONLY_REGISTERED_READS.has(method), method);
     assert(definition.retention, `${method} needs a retention bound`);
   }
 });
