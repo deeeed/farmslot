@@ -419,7 +419,10 @@ test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, a
   assert.match(brief, /"localUrl": "ws:\/\/localhost:8844"/);
   assert.doesNotMatch(brief, /other-farm\.example/);
   assert.doesNotMatch(brief, /--url ws:\/\/127\.0\.0\.1/);
-  for (const method of [
+  const expectedMethods = [
+    'operator.snapshot',
+    'run.contextBundle',
+    'run.recoveryProposal',
     'fleet.status',
     'run.list',
     'run.get',
@@ -427,9 +430,35 @@ test('bootstrap brief deduplicates projects, compacts slots to 1-line strings, a
     'backlog.list',
     'gateway.doctor',
     'copilot.status',
-  ]) {
+  ];
+  for (const method of expectedMethods) {
     assert.match(brief, new RegExp(`"${method.replace('.', '\\.')}"`));
   }
+  const readOnlySectionMatch = brief.match(/"readOnlyMethods": \[([\s\S]*?)\]/);
+  assert.ok(readOnlySectionMatch, 'expected readOnlyMethods array in bootstrap brief');
+  const readOnlyBlock = readOnlySectionMatch[1]!;
+  assert.ok(
+    readOnlyBlock.indexOf('"operator.snapshot"') < readOnlyBlock.indexOf('"fleet.status"'),
+    'expected operator.snapshot before fleet.status in readOnlyMethods',
+  );
+  assert.ok(
+    readOnlyBlock.indexOf('"run.contextBundle"') < readOnlyBlock.indexOf('"fleet.status"'),
+    'expected run.contextBundle before fleet.status in readOnlyMethods',
+  );
+  assert.ok(
+    readOnlyBlock.indexOf('"run.recoveryProposal"') < readOnlyBlock.indexOf('"fleet.status"'),
+    'expected run.recoveryProposal before fleet.status in readOnlyMethods',
+  );
+  assert.match(brief, /"fastPathRecipes": \{/);
+  assert.match(brief, /"fleetAndActiveRunsOverview": \{/);
+  assert.match(brief, /"singleRunDeepDive": \{/);
+  assert.match(brief, /"blockedOrFailedRunRecovery": \{/);
+  assert.match(brief, /"slotHostAndProviderHealth": \{/);
+  assert.match(brief, /"speedGuardrails": \[/);
+  assert.match(brief, /NEVER run `find` across `~\/dev\/\*`/);
+  assert.match(brief, /NEVER dump unfiltered `run\.list` or `fleet\.status` to stdout/);
+  assert.match(brief, /Keep overview turns to 1-2 RPC calls \(<10s\)/);
+  assert.match(brief, /\.agents\/skills\/fs-copilot\/SKILL\.md/);
   assert.doesNotMatch(brief, /slot\.check/);
   assert.match(
     brief,

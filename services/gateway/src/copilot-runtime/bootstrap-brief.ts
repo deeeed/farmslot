@@ -492,10 +492,18 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     section('Checkout state', input.checkout),
     section('Orchestrator diagnostic playbook', {
       role: 'Always-on Farmslot orchestrator monitoring projects, runs, slots, logs, and farm configuration.',
+      playbookSkill: {
+        path: '.agents/skills/fs-copilot/SKILL.md',
+        usage:
+          'On-demand troubleshooting and workflow playbook. Read it only for deeper troubleshooting, incident triage, or unfamiliar Farmslot workflows; skip it on cold boot and simple status overviews.',
+      },
       gatewayRpc: {
         command: gatewayRpcCommand,
         localUrl: `ws://localhost:${resolvedPort}`,
         readOnlyMethods: [
+          'operator.snapshot',
+          'run.contextBundle',
+          'run.recoveryProposal',
           'fleet.status',
           'run.list',
           'run.get',
@@ -509,11 +517,45 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
         sandboxedAccess:
           'When the operator asks about any run, decision, log, or slot across any configured machine, prefer typed read-only gateway RPCs (which route over WebSocket node-link and work across all configured slots without SSH or dangerous mode), and inspect local configs, logs, or slot repos read-only using the exact paths in Monitoring and log paths and Farm and project monitoring map. Note: health.ssh in fleet.status is a legacy field name indicating node reachability over node-link — never shell out to manual ssh probes.',
       },
+      fastPathRecipes: {
+        fleetAndActiveRunsOverview: {
+          method: 'operator.snapshot',
+          params: '{}',
+          returns:
+            '{ generatedAt, counts, fleet: { summary }, machines, activeRuns: [{ id, flowType, status, step, slotId, ticketOrPr, pendingDecisions }], queue, pendingDecisions: [{ id, type, title, runId, slotId, ticketOrPr, createdAt, actions }], recentEvents }',
+          rule: 'Call operator.snapshot once and answer immediately without crawling disk or looping run.get. Offer to drill into a specific run on follow-up.',
+        },
+        singleRunDeepDive: {
+          method: 'run.contextBundle',
+          params: '{"runId":"<id>"}',
+          returns: '{ run, currentSteps, pendingDecisions, taskFiles, artifacts }',
+          rule: 'Use for any single-run inspection instead of scraping task directories or dumping full run.list.',
+        },
+        blockedOrFailedRunRecovery: {
+          method: 'run.recoveryProposal',
+          params: '{"runId":"<id>"}',
+          returns: '{ proposal }',
+          rule: 'Use to diagnose blocked or failed runs with gateway evidence and recovery options before checking raw logs.',
+        },
+        slotHostAndProviderHealth: {
+          methods: ['gateway.doctor', 'fleet.status'],
+          params: '{}',
+          rule: 'Call gateway.doctor for host and provider health, or filter fleet.status via jq or Python. Never dump raw fleet.status or run.list JSON directly to stdout.',
+        },
+      },
+      speedGuardrails: [
+        'NEVER run `find` across `~/dev/*` or crawl worktree `temp/tasks`, `.claude`, or `node_modules` for a status overview.',
+        'NEVER dump unfiltered `run.list` or `fleet.status` to stdout (they exceed 300 KB).',
+        'Keep overview turns to 1-2 RPC calls (<10s) and offer to drill into a specific run or slot on follow-up.',
+      ],
       workflow: [
         'On initial boot, read this brief once, reply with a single brief ready line, and wait for operator input without running extra tool calls or RPC probes.',
+        'For fleet, active runs, queue, or pending decisions overviews, call `operator.snapshot` once and answer directly from its compact payload.',
+        'For single-run inspection or failure triage, call `run.contextBundle` and `run.recoveryProposal` before inspecting local logs.',
         'Use the Farm and project monitoring map below to locate each project repo, slot worktrees, pack source root, and project.json config path before guessing paths.',
-        'When diagnosing failing runs, stalled workers, or unhealthy slots across any machine, use typed read-only gateway RPCs over node-link (fleet.status, run.list, run.get, decision.list, backlog.list, gateway.doctor, copilot.status) and correlate with local logs under Monitoring and log paths; never run manual ssh probes.',
+        'When diagnosing failing runs, stalled workers, or unhealthy slots across any machine, use typed read-only gateway RPCs over node-link (`operator.snapshot`, `run.contextBundle`, `run.recoveryProposal`, `gateway.doctor`, filtered `fleet.status`, `decision.list`, `backlog.list`, `copilot.status`) and correlate with local logs under Monitoring and log paths; never run manual ssh probes.',
         'When diagnosing misconfigured projects, packs, or readiness failures, inspect the project configPath (project.json), pool files under poolDir, and gateway.doctor output, citing exact file paths and keys.',
+        'Read `.agents/skills/fs-copilot/SKILL.md` only when deeper troubleshooting, incident triage, or unfamiliar Farmslot workflows are needed.',
         'Keep status reports concise and actionable across both desktop (Command Center) and mobile (Companion).',
       ],
     }),
