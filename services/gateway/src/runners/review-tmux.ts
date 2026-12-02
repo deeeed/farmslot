@@ -11,7 +11,7 @@ import {
   type RunnerPromptAcceptance,
   type WorkerSignal,
 } from '@farmslot/protocol';
-import { resolveReviewMode } from '@farmslot/review-dispatch';
+import { resolveReviewMode, runnerDefersOmittedEffort } from '@farmslot/review-dispatch';
 
 import { upsertAgentContext } from '../agents/contexts.js';
 import { loadMachinePool, loadProjectVars } from '../core/config.js';
@@ -40,6 +40,7 @@ import {
   interactiveRunnerExecutable,
   modelQuestionsEnvironment,
   modelQuestionsForRun,
+  resolveRunnerEffort,
   workspaceTerminalSessionCreateArgv,
 } from './launch-command.js';
 import { getRunnerDefinition } from './registry.js';
@@ -195,7 +196,7 @@ async function reviewTerminalCompaction(
 }
 
 function continuedReviewEffort(run: Run, runner: string | null | undefined): string | null {
-  if (runner === 'claude' && (run.effort ?? null) === null)
+  if (runnerDefersOmittedEffort(runner) && (run.effort ?? null) === null)
     return run.repeatReviewContext?.session?.effort ?? null;
   return run.effort ?? null;
 }
@@ -324,6 +325,7 @@ export async function reviewTmuxOperation(
       runner,
       binary: executable,
       machine: pool,
+      machineName: w.machine,
       model: run.metrics.model,
       promptPath: path.posix.join(w.taskPath, '.terminal-prompt.txt'),
       repo: w.checkoutPath,
@@ -498,6 +500,13 @@ export async function launchReviewTmux(
       context.runnerSessionId === runnerSessionId,
   );
   const runnerSessionPath = previous?.runnerSessionPath ?? retained?.runnerSessionPath;
+  const requestedEffort = continuedReviewEffort(run, run.metrics.runner);
+  const persistedEffort =
+    previous?.effort ??
+    requestedEffort ??
+    (run.metrics.runner === 'pi'
+      ? resolveRunnerEffort('pi', undefined, run.metrics.model, w.machine, 'tmux')
+      : undefined);
   const patch = {
     id: 'review',
     reviewId:
@@ -507,7 +516,7 @@ export async function launchReviewTmux(
     label: 'Review',
     runner: run.metrics.runner,
     model: run.metrics.model,
-    effort: continuedReviewEffort(run, run.metrics.runner) ?? undefined,
+    effort: persistedEffort ?? undefined,
     status: 'launching' as const,
     runnerSessionId,
     ...(runnerSessionPath ? { runnerSessionPath } : {}),

@@ -25,7 +25,9 @@ import {
 } from '@farmslot/protocol/review-approval-policy.cjs';
 import {
   executionModelFromSelection,
+  retainedEffortMatches,
   reviewArtifactDir,
+  runnerDefersOmittedEffort,
   workerModelFromSelection,
 } from '@farmslot/review-dispatch';
 
@@ -416,8 +418,7 @@ export function refundedNativeReviewer(
         typeof context.reviewLoopNumber === 'number' &&
         typeof context.reviewId === 'string' &&
         (!params.reviewId || context.reviewId === params.reviewId) &&
-        ((context.effort ?? null) === (params.effort?.trim() || null) ||
-          (params.runner === 'claude' && !params.effort?.trim())) &&
+        retainedEffortMatches(params.runner, context.effort, params.effort) &&
         !!context.nativeSession?.acceptedAt &&
         !!context.nativeSession.closedAt &&
         !context.nativeSession.releasedAt &&
@@ -1203,10 +1204,10 @@ export async function runReviewAgent(
       'WARM requires the reviewId of the lineage being continued',
     );
   const effortSelection = { runner, model, effort: effort ?? null, mode };
-  // Warm keeps the recorded effort. An omitted Claude effort stays omitted so a recovered
-  // context wins. A fresh Claude launch fills medium in the native resolver.
+  // Warm keeps the recorded effort. An omitted Claude or Pi effort stays omitted so
+  // recovery wins and Pi resolves its default against the execution node's model catalog.
   const resolvedEffort =
-    mode === 'warm' || runner === 'claude'
+    mode === 'warm' || runnerDefersOmittedEffort(runner)
       ? (workerModelFromSelection(effortSelection).effort ?? null)
       : (executionModelFromSelection(effortSelection).effort ?? null);
   // Only already-admitted tmux attempts may finish on their original transport.

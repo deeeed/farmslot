@@ -21,7 +21,7 @@ import {
   type Run,
   type SubStepRecord,
 } from '@farmslot/protocol';
-import { resolveReviewMode } from '@farmslot/review-dispatch';
+import { resolveReviewMode, runnerDefersOmittedEffort } from '@farmslot/review-dispatch';
 import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import {
@@ -85,10 +85,12 @@ import {
   buildLaunchCommand,
   effectiveModelQuestionsForRun,
   modelQuestionsForRun,
+  resolvePiModel,
   resolveRunnerEffort,
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
   wrapWorkerShellCommand,
 } from '../../runners/launch-command.js';
+import { nodeModelCatalogs } from '../../runners/model-catalog.js';
 import {
   assertNativeSlotReplacementOwner,
   dispatchNativeWorker,
@@ -1260,6 +1262,7 @@ export async function dispatchExecute(
     currentRunEffort: currentRun?.effort,
     hasNativeProfile: Boolean(currentRun?.nativeProfile),
     machine: vars.machine,
+    transport,
   });
   const scripted = currentRun?.scripted ?? params.scripted;
   const scriptedCommand = scriptedCommandForRunner(runner, scripted, projectJson, vars.projectName);
@@ -1881,7 +1884,9 @@ export async function dispatchExecute(
     target: workerTarget,
   };
   const launchedEffort: string | null =
-    repeatReviewResumePlan.kind === 'resume' && runner === 'claude' && (effort ?? null) === null
+    repeatReviewResumePlan.kind === 'resume' &&
+    runnerDefersOmittedEffort(runner) &&
+    (effort ?? null) === null
       ? (repeatReviewResumePlan.binding.effort ?? null)
       : effort || null;
   if (params.runId && currentRun) {
@@ -2031,7 +2036,7 @@ export async function dispatchExecute(
       );
       options.onLaunchAttempt?.();
       const resumeEffort =
-        runner === 'claude' && (effort ?? null) === null
+        runnerDefersOmittedEffort(runner) && (effort ?? null) === null
           ? (repeatReviewResumePlan.binding.effort ?? null)
           : (effort ?? null);
       const attempt = await attemptRepeatReviewResume(repeatReviewResumePlan, runner, {
@@ -2396,6 +2401,7 @@ export interface DispatchRunnerModelEffortInput {
   currentRunEffort?: string | null;
   hasNativeProfile?: boolean;
   machine?: string;
+  transport?: 'tmux' | 'native';
 }
 
 export interface ResolvedDispatchRunnerModelEffort {
@@ -2452,10 +2458,20 @@ export function resolveDispatchRunnerModelEffort(
     defaultFlowKey && runnerMatchesProjectDefault
       ? getProjectField(input.projectJson, `defaults.${defaultFlowKey}.effort`)
       : '';
+  const transport = input.transport ?? 'tmux';
+  const resolvedInheritedEffort = rawDefaultFlowEffort
+    ? resolveRunnerEffort(runner, rawDefaultFlowEffort, model, input.machine, transport)
+    : undefined;
+  const piNonReasoning =
+    runner === 'pi' &&
+    model !== 'unknown' &&
+    nodeModelCatalogs.modelReasoning('pi', resolvePiModel(model), input.machine, transport) ===
+      false;
   const inheritedDefaultEffort =
-    rawDefaultFlowEffort &&
-    runnerSupportsEffort(runner, model, resolveRunnerEffort(runner, rawDefaultFlowEffort))
-      ? rawDefaultFlowEffort
+    rawDefaultFlowEffort && runnerSupportsEffort(runner, model, resolvedInheritedEffort)
+      ? piNonReasoning && resolvedInheritedEffort && resolvedInheritedEffort.toLowerCase() !== 'off'
+        ? 'off'
+        : rawDefaultFlowEffort
       : undefined;
 
   return {

@@ -4,7 +4,12 @@ import {
   type Run,
   type RunReviewResult,
 } from '@farmslot/protocol';
-import { defaultEffortForRunner, resolveReviewMode } from '@farmslot/review-dispatch';
+import {
+  defaultEffortForRunner,
+  resolveReviewMode,
+  retainedEffortMatches,
+  runnerDefersOmittedEffort,
+} from '@farmslot/review-dispatch';
 
 import { reviewPRIdentity } from '../review/pr-identity.js';
 import { incrementalReviewAvailable } from '../run-engine/engine-decisions.js';
@@ -51,10 +56,7 @@ function workspaceReviewerMismatches(run: WorkspaceReviewerRun, prior: Run): str
     mismatches.push('no completed reviewer');
     return mismatches;
   }
-  if (
-    (reviewer.effort ?? null) !== (run.effort ?? null) &&
-    !(reviewer.runner === 'claude' && (run.effort ?? null) === null)
-  )
+  if (!retainedEffortMatches(reviewer.runner, reviewer.effort, run.effort))
     mismatches.push('effort');
   if (reviewer.runner !== run.metrics.runner) mismatches.push('runner');
   if (reviewer.model !== run.metrics.model) mismatches.push('model');
@@ -102,7 +104,7 @@ export function rereviewWorkspaceReviewer(run: Run) {
 export function workspaceReviewDispatchEffort(run: Run): string | undefined {
   if (
     run.effort != null ||
-    run.metrics.runner !== 'claude' ||
+    !runnerDefersOmittedEffort(run.metrics.runner) ||
     run.agentContexts?.some((context) => context.id === 'review')
   ) {
     return run.effort;
@@ -111,7 +113,10 @@ export function workspaceReviewDispatchEffort(run: Run): string | undefined {
   if (resolveReviewMode({ run }) === 'warm' || session?.fallback) {
     return session?.effort ?? undefined;
   }
-  return defaultEffortForRunner('claude', run.metrics.model) ?? undefined;
+  if (run.metrics.runner === 'claude') {
+    return defaultEffortForRunner('claude', run.metrics.model) ?? undefined;
+  }
+  return undefined;
 }
 
 /** Follow only stopped, no-verdict transfers; the validated baseline remains unchanged. */
@@ -135,7 +140,9 @@ export function resolveWorkspaceContinuationSource(
     const owner = runPrincipalOwner(run);
     const successorEffort =
       successor?.effort ??
-      (run.metrics.runner === 'claude' ? successor?.repeatReviewContext?.session?.effort : null);
+      (runnerDefersOmittedEffort(run.metrics.runner)
+        ? successor?.repeatReviewContext?.session?.effort
+        : null);
     if (
       !successor ||
       !isTerminalRunStatus(successor.status) ||
@@ -161,8 +168,7 @@ export function resolveWorkspaceContinuationSource(
       !samePrincipalOwner(owner, successorOwner) ||
       successor.metrics.runner !== run.metrics.runner ||
       successor.metrics.model !== run.metrics.model ||
-      ((successorEffort ?? null) !== (run.effort ?? null) &&
-        !(run.metrics.runner === 'claude' && (run.effort ?? null) === null)) ||
+      !retainedEffortMatches(run.metrics.runner, successorEffort, run.effort) ||
       successor.repeatReviewContext?.session?.reviewId !== reviewer.reviewId ||
       successor.repeatReviewContext.session.priorSessionId !== reviewer.runnerSessionId
     )

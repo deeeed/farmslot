@@ -119,6 +119,7 @@ mock.module('./launch-command.js', {
     interactiveRunnerExecutable: () => 'codex',
     modelQuestionsEnvironment: () => ({}),
     modelQuestionsForRun: () => undefined,
+    resolveRunnerEffort: (_runner: string, effort?: string | null) => effort ?? undefined,
     workspaceTerminalSessionCreateArgv: () => undefined,
   },
 });

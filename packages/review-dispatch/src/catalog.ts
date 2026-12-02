@@ -175,7 +175,9 @@ export function defaultEffortForRunner(
   const option = runnerOption(runner, catalog);
   const levels = effortsForRunner(runner, model, catalog);
   const preferred = option.defaultEffort;
-  return preferred && levels.includes(preferred) ? preferred : null;
+  if (preferred && levels.includes(preferred)) return preferred;
+  if (levels.length === 1) return levels[0];
+  return null;
 }
 
 export function catalogWithVisibleModels(

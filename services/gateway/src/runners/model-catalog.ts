@@ -12,6 +12,7 @@ import {
 
 import {
   decodePiModelList,
+  decodePiModelReasoning,
   parsePiProviderDiscovery,
   PiModelListFormatError,
 } from '../../../../scripts/runners/pi-farmslot-providers.mjs';
@@ -267,10 +268,12 @@ export function parsePiModelCatalog(output: string): NodeModelCatalogListing {
   // Raw tables remain valid for callers that list native Pi directly.
   if (!output.trimStart().startsWith('{') || output.includes('farmslot.pi-provider-discovery')) {
     const ids = parsePiModelList(output);
+    const reasoning = decodePiModelReasoning(output);
     try {
       return {
         ids,
         configuredProviders: parsePiProviderDiscovery(output, ids).configuredProviders,
+        ...(Object.keys(reasoning).length ? { reasoning } : {}),
       };
     } catch (error) {
       if (error instanceof PiModelListFormatError) throw new ModelCatalogFormatError(error.message);
@@ -293,7 +296,9 @@ export function parsePiModelCatalog(output: string): NodeModelCatalogListing {
       (!Array.isArray(value.configuredProviders) ||
         !value.configuredProviders.every(
           (id) => typeof id === 'string' && /^[a-z0-9][\w.-]*$/i.test(id),
-        )))
+        ))) ||
+    (value.reasoning !== undefined && !isReasoningMap(value.reasoning)) ||
+    (value.nativeReasoning !== undefined && !isReasoningMap(value.nativeReasoning))
   )
     throw new ModelCatalogFormatError('Pi model catalog has invalid models or aliases.');
   const ids: string[] = value.ids;
@@ -309,12 +314,25 @@ export function parsePiModelCatalog(output: string): NodeModelCatalogListing {
       throw new ModelCatalogFormatError('Pi model catalog has invalid aliases.');
     aliases[alias] = canonical;
   }
+  const reasoning = value.reasoning as Record<string, boolean> | undefined;
+  const nativeReasoning = value.nativeReasoning as Record<string, boolean> | undefined;
   return {
     ids,
     aliases,
     configuredProviders: value.configuredProviders ?? [],
     ...(value.nativeIds === undefined ? {} : { nativeIds: value.nativeIds }),
+    ...(reasoning && Object.keys(reasoning).length ? { reasoning } : {}),
+    ...(nativeReasoning && Object.keys(nativeReasoning).length ? { nativeReasoning } : {}),
   };
+}
+
+function isReasoningMap(value: unknown): value is Record<string, boolean> {
+  return (
+    isRecord(value) &&
+    Object.entries(value).every(
+      ([id, flag]) => typeof id === 'string' && id.trim().length > 0 && typeof flag === 'boolean',
+    )
+  );
 }
 
 function isModelIds(value: unknown): value is string[] {
@@ -370,6 +388,8 @@ interface NodeModelListing {
   nativeIds: readonly string[];
   ids: readonly string[];
   labels: Readonly<Record<string, string>>;
+  reasoning: Readonly<Record<string, boolean>>;
+  nativeReasoning: Readonly<Record<string, boolean>>;
   flatCatalog: boolean;
   strictAccountCatalog: boolean;
   observedAt?: number;
@@ -379,6 +399,8 @@ interface NodeModelListing {
 
 interface NodeModelRecordOptions {
   labels?: Readonly<Record<string, string>>;
+  reasoning?: Readonly<Record<string, boolean>>;
+  nativeReasoning?: Readonly<Record<string, boolean>>;
   flatCatalog?: boolean;
   strictAccountCatalog?: boolean;
 }
@@ -397,11 +419,19 @@ export class NodeModelCatalogs {
   ): void {
     let byNode = this.listings.get(runner);
     if (!byNode) this.listings.set(runner, (byNode = new Map()));
+    const reasoning = { ...(options.reasoning ?? {}) };
+    const nativeReasoning = options.nativeReasoning
+      ? { ...options.nativeReasoning }
+      : nativeIds.length
+        ? Object.fromEntries(Object.entries(reasoning).filter(([id]) => nativeIds.includes(id)))
+        : {};
     byNode.set(machine, {
       ids: [...ids],
       aliases: { ...aliases },
       nativeIds: [...nativeIds],
       labels: { ...(options.labels ?? {}) },
+      reasoning,
+      nativeReasoning,
       flatCatalog: options.flatCatalog === true,
       strictAccountCatalog: options.strictAccountCatalog === true,
       observedAt: Date.now(),
@@ -424,6 +454,8 @@ export class NodeModelCatalogs {
     }
     this.record(runner, machine, ids, listing.aliases, listing.nativeIds, {
       labels: listing.labels,
+      reasoning: listing.reasoning,
+      nativeReasoning: listing.nativeReasoning,
       flatCatalog: listing.flatCatalog,
       strictAccountCatalog: listing.strictAccountCatalog,
     });
@@ -444,6 +476,50 @@ export class NodeModelCatalogs {
   /** Native registry evidence only; legacy synthesized catalogs cannot establish it. */
   nativeListing(runner: string, machine: string): readonly string[] | undefined {
     return this.listings.get(runner)?.get(machine)?.nativeIds;
+  }
+
+  /**
+   * Declared reasoning capability for a model.
+   * Strictly node-scoped when `machine` is specified; aggregates across nodes only when omitted.
+   * Supports unambiguous bare model ids (matching a single `provider/<model>` entry on the node).
+   */
+  modelReasoning(
+    runner: string,
+    model: string,
+    machine?: string,
+    transport: 'tmux' | 'native' = 'tmux',
+  ): boolean | undefined {
+    const byNode = this.listings.get(runner);
+    if (!byNode) return undefined;
+    const now = Date.now();
+    const isFresh = (entry: NodeModelListing): boolean =>
+      entry.observedAt !== undefined && now - entry.observedAt < RUNNER_MODEL_CATALOG_TTL_MS;
+    const lookup = (entry: NodeModelListing): boolean | undefined => {
+      if (!isFresh(entry)) return undefined;
+      const table = transport === 'native' ? entry.nativeReasoning : entry.reasoning;
+      const canonical = transport === 'native' ? model : (entry.aliases[model] ?? model);
+      const direct = table[canonical] ?? table[model];
+      if (direct !== undefined) return direct;
+      if (!model.includes('/')) {
+        const matches = Object.entries(table).filter(([id]) => {
+          const slash = id.indexOf('/');
+          return slash > 0 && id.slice(slash + 1) === model;
+        });
+        if (matches.length === 1) return matches[0]![1];
+      }
+      return undefined;
+    };
+    if (machine) {
+      const entry = byNode.get(machine);
+      return entry ? lookup(entry) : undefined;
+    }
+    let sawFalse = false;
+    for (const [, entry] of [...byNode].sort(([a], [b]) => a.localeCompare(b))) {
+      const value = lookup(entry);
+      if (value === true) return true;
+      if (value === false) sawFalse = true;
+    }
+    return sawFalse ? false : undefined;
   }
 
   /** Display names recorded by nodes for this runner, optionally scoped to specific machines. */
@@ -485,11 +561,15 @@ export class NodeModelCatalogs {
       };
     const listedOn = new Map<string, string[]>();
     const labelById = new Map<string, string>();
+    const reasoningById = new Map<string, boolean>();
     for (const [machine, entry] of nodes) {
       for (const id of this.pickerListing(runner, machine) ?? []) {
         listedOn.set(id, [...(listedOn.get(id) ?? []), machine]);
         const label = entry.labels[id];
         if (label && !labelById.has(id)) labelById.set(id, label);
+        const reasoning = entry.reasoning[id];
+        if (reasoning === true) reasoningById.set(id, true);
+        else if (reasoning === false && !reasoningById.has(id)) reasoningById.set(id, false);
       }
     }
     return {
@@ -499,7 +579,7 @@ export class NodeModelCatalogs {
       models: [...listedOn].map(([id, machines]) => ({
         id,
         ...(labelById.has(id) ? { label: labelById.get(id) } : {}),
-        reasoningModes: [],
+        reasoningModes: reasoningById.get(id) === false ? ['off'] : [],
         listed: true,
         ...(machines.length < nodes.length ? { nodes: machines } : {}),
       })),
@@ -547,6 +627,8 @@ export interface NodeCatalogModels {
   nativeIds?: readonly string[];
   aliases?: Readonly<Record<string, string>>;
   labels?: Readonly<Record<string, string>>;
+  reasoning?: Readonly<Record<string, boolean>>;
+  nativeReasoning?: Readonly<Record<string, boolean>>;
   flatCatalog?: boolean;
   strictAccountCatalog?: boolean;
 }

@@ -289,6 +289,31 @@ export function decodePiModelList(output) {
   return [...new Set(ids)];
 }
 
+/** `pi --list-models`: read declared `thinking` column (`yes`/`no`) when present. */
+export function decodePiModelReasoning(output) {
+  const rows = stripVTControlCharacters(output)
+    .split(/\r?\n/)
+    .map((line) => line.trim().split(/\s+/));
+  const header = rows.findIndex(
+    ([provider, model]) => provider === 'provider' && model === 'model',
+  );
+  if (header < 0) return {};
+  const thinkingIndex = rows[header].indexOf('thinking');
+  if (thinkingIndex < 2) return {};
+  /** @type {Record<string, boolean>} */
+  const reasoning = {};
+  for (const row of rows.slice(header + 1)) {
+    const [provider, model] = row;
+    if (!model || !/^[a-z0-9][\w.-]*$/i.test(provider)) continue;
+    const id = `${provider}/${model}`;
+    if (Object.hasOwn(reasoning, id)) continue;
+    const raw = row[thinkingIndex]?.toLowerCase();
+    if (raw === 'yes' || raw === 'true') reasoning[id] = true;
+    else if (raw === 'no' || raw === 'false') reasoning[id] = false;
+  }
+  return reasoning;
+}
+
 /** Pi's extension reports discovery separately from the native model table. Older nodes omit it. */
 export function parsePiProviderDiscovery(output, ids) {
   const configuredProviders = [];
@@ -348,10 +373,12 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
   };
   const output = list(opts.args ?? []).stdout;
   const listed = decodePiModelList(output);
+  const listedReasoning = decodePiModelReasoning(output);
   const discovery = parsePiProviderDiscovery(output, listed);
   // Native RPC omits the worker extension, so its registry needs its own evidence.
   // Reuse the table when no extension arguments were supplied.
   let native = listed;
+  let nativeReasoning = listedReasoning;
   if (opts.args?.length) {
     const result = list([]);
     const nativeOutput = result.stdout.trim();
@@ -363,7 +390,10 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
           nativeOutput,
         ));
     native = empty ? [] : decodePiModelList(nativeOutput);
+    nativeReasoning = empty ? {} : decodePiModelReasoning(nativeOutput);
   }
+  const nativeReasoningField =
+    opts.args?.length && Object.keys(nativeReasoning).length ? { nativeReasoning } : {};
   if (routerId === 'router' || discovery.reported) {
     const aliases = {};
     if (routerId !== 'router' && discovery.configuredProviders.includes(routerId))
@@ -374,6 +404,8 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
       aliases,
       nativeIds: native,
       configuredProviders: discovery.configuredProviders,
+      ...(Object.keys(listedReasoning).length ? { reasoning: listedReasoning } : {}),
+      ...nativeReasoningField,
     };
   }
   const reports = [];
@@ -384,13 +416,17 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
   );
   const aliases = {};
   const ids = new Set(listed);
+  const reasoning = { ...listedReasoning };
   for (const source of sources) {
     // Provider registration replaces its entire model list, including legacy aliases.
     const replaced = new Set([source.id, ...(source.aliases ?? [])]);
     for (const id of ids) if (replaced.has(id.slice(0, id.indexOf('/')))) ids.delete(id);
+    for (const id of Object.keys(reasoning))
+      if (replaced.has(id.slice(0, id.indexOf('/')))) delete reasoning[id];
     for (const model of source.models) {
       const canonical = `${source.id}/${model.id}`;
       ids.add(canonical);
+      if (typeof model.reasoning === 'boolean') reasoning[canonical] = model.reasoning;
       for (const alias of source.aliases ?? []) {
         const id = `${alias}/${model.id}`;
         aliases[id] = canonical;
@@ -403,7 +439,14 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
     JSON.stringify({ type: 'farmslot.pi-provider-discovery', sources: reports }),
     [...ids],
   );
-  return { ids: [...ids], aliases, nativeIds: native, configuredProviders };
+  return {
+    ids: [...ids],
+    aliases,
+    nativeIds: native,
+    configuredProviders,
+    ...(Object.keys(reasoning).length ? { reasoning } : {}),
+    ...nativeReasoningField,
+  };
 }
 
 export function listPiProviderSources(env = process.env) {
@@ -765,20 +808,39 @@ function piReasoningMismatch(model, requestedEffort, detail, kind = model.provid
   );
 }
 
+/**
+ * Resolve the effective requested thinking level for a model.
+ * Explicit requests are always preserved so unsupported efforts fail fast;
+ * omitted/default requests (`explicit === false`) clamp to `'off'` when the
+ * selected model declares `reasoning === false` (for instance before the
+ * gateway has sampled the node's model catalog).
+ */
+export function effectivePiRequestedThinking(model, requestedEffort, options = {}) {
+  if (!requestedEffort) return requestedEffort;
+  if (options.explicit === false && model && !model.reasoning) return 'off';
+  return requestedEffort;
+}
+
 /** Check the selected model before Pi can clamp thinking and enter the SDK retry loop. */
-export function assertPiModelThinking(model, requestedEffort, kind = model?.provider) {
-  if (!model || !requestedEffort || requestedEffort === 'off') return;
+export function assertPiModelThinking(
+  model,
+  requestedEffort,
+  kind = model?.provider,
+  options = {},
+) {
+  const effectiveEffort = effectivePiRequestedThinking(model, requestedEffort, options);
+  if (!model || !effectiveEffort || effectiveEffort === 'off') return;
   if (!model.reasoning)
     throw piReasoningMismatch(
       model,
-      requestedEffort,
+      effectiveEffort,
       'but the model declares reasoning=false',
       kind,
     );
-  if (model.thinkingLevelMap?.[requestedEffort] === null)
+  if (model.thinkingLevelMap?.[effectiveEffort] === null)
     throw piReasoningMismatch(
       model,
-      requestedEffort,
+      effectiveEffort,
       'but the model declares that level unsupported',
       kind,
     );
@@ -791,6 +853,7 @@ export function assertPiModelThinking(model, requestedEffort, kind = model?.prov
  * @param {(configuration: PiModelRequestConfiguration) => void} [onRequest]
  * @param {string} [requestedEffort]
  * @param {(error: PiProviderConfigurationError) => void} [onMismatch] Fatal worker handler, outside SDK retries.
+ * @param {{ explicit?: boolean }} [guardOptions]
  */
 export function providerReasoningFetch(
   fetchImpl,
@@ -798,6 +861,7 @@ export function providerReasoningFetch(
   onRequest,
   requestedEffort,
   onMismatch,
+  guardOptions = {},
 ) {
   const byUrl = new Map(providers.map((source) => [`${source.baseUrl}/chat/completions`, source]));
   if (byUrl.size === 0) return fetchImpl;
@@ -810,14 +874,15 @@ export function providerReasoningFetch(
       const payload = JSON.parse(raw);
       const model = provider.models.find((entry) => entry.id === payload.model);
       const effort = payload.reasoning_effort;
-      if (model && requestedEffort) {
-        const mapped = model.thinkingLevelMap?.[requestedEffort];
+      const effectiveEffort = effectivePiRequestedThinking(model, requestedEffort, guardOptions);
+      if (model && effectiveEffort) {
+        const mapped = model.thinkingLevelMap?.[effectiveEffort];
         const expected =
-          mapped === undefined ? (requestedEffort === 'off' ? undefined : requestedEffort) : mapped;
+          mapped === undefined ? (effectiveEffort === 'off' ? undefined : effectiveEffort) : mapped;
         if (effort !== expected) {
           const error = piReasoningMismatch(
             { ...model, provider: provider.id },
-            requestedEffort,
+            effectiveEffort,
             `mapped to ${expected}, but wire effort was ${effort}`,
             provider.kind,
           );

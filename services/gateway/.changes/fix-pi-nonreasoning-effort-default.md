@@ -1,0 +1,1 @@
+- Parse the `thinking` column from `pi --list-models` into `NodeModelCatalogs`, emit `reasoningModes: ['off']` for non-reasoning Pi models, and default omitted Pi launch/dispatch effort to `off` for `reasoning: false` models while preserving fail-fast `PI_REASONING_EFFORT_MISMATCH` on explicit mismatched efforts.

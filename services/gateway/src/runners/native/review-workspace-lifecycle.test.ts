@@ -156,6 +156,18 @@ mock.module('../../security/native-worker-owner.js', {
     },
   },
 });
+let resolveEffortOverride: (
+  runner: string,
+  effort?: string | null,
+  model?: string | null,
+  machine?: string,
+) => string | undefined = () => undefined;
+let resolveEffortCalls: Array<{
+  runner: string;
+  effort?: string | null;
+  model?: string | null;
+  machine?: string;
+}> = [];
 mock.module('../launch-command.js', {
   namedExports: {
     ...launchCommands,
@@ -164,7 +176,15 @@ mock.module('../launch-command.js', {
       executableSelections.push({ runner, machine });
       return selectedExecutable;
     },
-    resolveRunnerEffort: () => undefined,
+    resolveRunnerEffort: (
+      runner: string,
+      effort?: string | null,
+      model?: string | null,
+      machine?: string,
+    ) => {
+      resolveEffortCalls.push({ runner, effort, model, machine });
+      return resolveEffortOverride(runner, effort, model, machine);
+    },
     taskRecipeTrustEnvironment: () => ({ set: {}, unset: [] }),
   },
 });
@@ -300,6 +320,8 @@ const { launchReviewWorkspaceWorker, readReviewWorkspaceWorker, cancelReviewWork
 function reset() {
   selectedExecutable = 'codex';
   executableSelections = [];
+  resolveEffortOverride = () => undefined;
+  resolveEffortCalls = [];
   calls = [];
   commands = new Map();
   host = undefined;
@@ -792,4 +814,27 @@ test('cancellation fences a stopped reviewer resume whose successful host reply 
   assert.equal(cancel?.params.resumeCommandId, 'cancel-pending');
   assert.equal(run.agentContexts![0].nativeSession!.recovery, undefined);
   assert.equal(host.processStopped, true);
+});
+
+test('native review passes execution machine to resolveRunnerEffort and reuses saved effort on retry', async () => {
+  reset();
+  let defaultEffort: string | undefined = 'high';
+  resolveEffortOverride = () => defaultEffort;
+  faultOnce(NATIVE_WORKER_ENSURE);
+
+  // First attempt fails after persisting the bound session with effort='high'.
+  await assert.rejects(launch(Date.now() - 1), NativeWorkerOperationUncertainError);
+  assert.equal(resolveEffortCalls.length, 1);
+  assert.equal(resolveEffortCalls[0]?.machine, 'host');
+  assert.equal(run.agentContexts?.[0]?.nativeSession?.effort, 'high');
+
+  // Catalog refreshes and default changes to 'off'; retry must reuse the saved 'high' effort
+  // instead of recomputing and tripping a launch digest mismatch.
+  defaultEffort = 'off';
+  transportFault = undefined;
+  await launch();
+  assert.equal(resolveEffortCalls.length, 1, 'retry must not recompute default effort');
+  const ensures = calls.filter((call) => call.method === NATIVE_WORKER_ENSURE);
+  assert.equal(ensures.length, 2);
+  assert.equal((ensures[1]?.params.launch as { effort?: string } | undefined)?.effort, 'high');
 });

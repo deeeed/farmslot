@@ -912,14 +912,17 @@ export async function dispatchNativeWorker(input: {
     await persistRunNow(ownedRun(run.id), 'native worker intent');
     return saved;
   };
-  await save({
-    ...binding,
-    launchDigest: confirmedDigest ?? binding.launchDigest ?? digest,
-    accountLabel: prepared.accountLabel,
-    effort: prepared.launch.effort,
-    safetyTier: prepared.launch.safetyTier,
-    launchRequestedAt: binding.launchRequestedAt ?? new Date().toISOString(),
-  });
+  await save(
+    {
+      ...binding,
+      launchDigest: confirmedDigest ?? binding.launchDigest ?? digest,
+      accountLabel: prepared.accountLabel,
+      effort: prepared.launch.effort,
+      safetyTier: prepared.launch.safetyTier,
+      launchRequestedAt: binding.launchRequestedAt ?? new Date().toISOString(),
+    },
+    prepared.launch.effort && context.effort == null ? { effort: prepared.launch.effort } : {},
+  );
   try {
     await admission();
   } catch (error) {

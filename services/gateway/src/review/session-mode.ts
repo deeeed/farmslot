@@ -13,7 +13,7 @@ import {
   type ReviewStatus,
   type Run,
 } from '@farmslot/protocol';
-import { resolveReviewMode } from '@farmslot/review-dispatch';
+import { resolveReviewMode, retainedEffortMatches } from '@farmslot/review-dispatch';
 
 import { reviewPRIdentity } from './pr-identity.js';
 import type { ReReviewContinuation } from './review-agent.js';
@@ -248,11 +248,8 @@ export function claimWarmReviewerSession(
     throw new WarmReviewRefusal('session-busy', 'the retained reviewer is running');
   if (session.model !== scope.model)
     throw new WarmReviewRefusal('model-mismatch', 'the retained reviewer cannot change model');
-  // An omitted Claude effort means the recorded launch, including a pre-upgrade unset effort.
-  if (
-    session.effort !== scope.effort &&
-    !(scope.runner === 'claude' && (scope.effort ?? null) === null)
-  )
+  // An omitted deferred-default effort (Claude/Pi) means the recorded launch effort.
+  if (!retainedEffortMatches(scope.runner, session.effort, scope.effort))
     throw new WarmReviewRefusal('effort-mismatch', 'the retained reviewer cannot change effort');
   if (options.consume)
     warmSessions.set(sessionKey(scope), { ...session, runId: scope.runId, busy: true });

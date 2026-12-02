@@ -1761,3 +1761,128 @@ test('a request entry carries the endpoint digest only after a direct successful
     assert.equal(Object.hasOwn(record, 'endpoint'), false);
   }
 });
+
+test('decodePiModelReasoning and listPiModelCatalog preserve declared thinking capability', async (t) => {
+  const { decodePiModelReasoning, listPiModelCatalog } =
+    await import('./pi-farmslot-providers.mjs');
+  const table = [
+    'provider        model                  context  max-out  thinking  images',
+    'litellm         DeepSeek-V4-Flash      1.0M     131.1K   no        yes',
+    'litellm         glm-5p3                1.0M     128K     yes       yes',
+    'xai             grok-4.7               500K     500K     yes       yes',
+  ].join('\n');
+  assert.deepEqual(decodePiModelReasoning(table), {
+    'litellm/DeepSeek-V4-Flash': false,
+    'litellm/glm-5p3': true,
+    'xai/grok-4.7': true,
+  });
+  assert.deepEqual(decodePiModelReasoning('provider model\nxai grok-4.7\n'), {});
+
+  const dir = mkdtempSync(join(tmpdir(), 'pi-reasoning-catalog-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const binary = join(dir, 'pi-fixture');
+  writeFileSync(binary, `#!/bin/sh\ncat <<'EOF'\n${table}\nEOF\n`, { mode: 0o755 });
+  const catalog = await listPiModelCatalog(binary, { FARMSLOT_PI_OLLAMA: '0' });
+  assert.deepEqual(catalog.ids, ['litellm/DeepSeek-V4-Flash', 'litellm/glm-5p3', 'xai/grok-4.7']);
+  assert.deepEqual(catalog.reasoning, {
+    'litellm/DeepSeek-V4-Flash': false,
+    'litellm/glm-5p3': true,
+    'xai/grok-4.7': true,
+  });
+
+  // When worker extension overrides reasoning, nativeReasoning retains the native registry flag.
+  const splitBinary = join(dir, 'pi-split-fixture');
+  writeFileSync(
+    splitBinary,
+    `#!/bin/sh
+if [ "$#" -gt 1 ]; then
+  cat <<'EOF'
+provider model context max-out thinking images
+litellm DeepSeek-V4-Flash 1.0M 131.1K yes yes
+EOF
+else
+  cat <<'EOF'
+provider model context max-out thinking images
+litellm DeepSeek-V4-Flash 1.0M 131.1K no yes
+EOF
+fi
+`,
+    { mode: 0o755 },
+  );
+  const splitCatalog = await listPiModelCatalog(
+    splitBinary,
+    { FARMSLOT_PI_OLLAMA: '0' },
+    { args: ['-e', 'fixture'] },
+  );
+  assert.deepEqual(splitCatalog.reasoning, { 'litellm/DeepSeek-V4-Flash': true });
+  assert.deepEqual(splitCatalog.nativeReasoning, { 'litellm/DeepSeek-V4-Flash': false });
+});
+
+test('non-explicit default thinking clamps to off for reasoning:false models while explicit effort stays fail-fast', async () => {
+  const { assertPiModelThinking, effectivePiRequestedThinking, providerReasoningFetch } =
+    await import('./pi-farmslot-providers.mjs');
+  const nonReasoning = {
+    provider: 'litellm',
+    id: 'DeepSeek-V4-Flash',
+    reasoning: false,
+    contextWindow: 128_000,
+    maxTokens: 16_384,
+    cost: null,
+  };
+  const reasoning = {
+    provider: 'litellm',
+    id: 'glm-5p3',
+    reasoning: true,
+    contextWindow: 128_000,
+    maxTokens: 16_384,
+    cost: null,
+  };
+
+  assert.equal(effectivePiRequestedThinking(nonReasoning, 'high', { explicit: false }), 'off');
+  assert.equal(effectivePiRequestedThinking(nonReasoning, 'high', { explicit: true }), 'high');
+  assert.equal(effectivePiRequestedThinking(reasoning, 'high', { explicit: false }), 'high');
+
+  // Omitted default on a reasoning:false model does not trigger PI_REASONING_EFFORT_MISMATCH.
+  assert.doesNotThrow(() =>
+    assertPiModelThinking(nonReasoning, 'high', 'litellm', { explicit: false }),
+  );
+  // Explicit effort on a reasoning:false model still fails fast.
+  assert.throws(
+    () => assertPiModelThinking(nonReasoning, 'high', 'litellm', { explicit: true }),
+    /PI_REASONING_EFFORT_MISMATCH/,
+  );
+
+  const providers = [
+    {
+      id: 'litellm',
+      kind: 'litellm',
+      baseUrl: 'https://litellm.test/v1',
+      models: [nonReasoning, reasoning],
+    },
+  ];
+  const recorded = [];
+  const wrapped = providerReasoningFetch(
+    async () => new Response('{}', { status: 200 }),
+    providers,
+    (config) => recorded.push(config),
+    'high',
+    undefined,
+    { explicit: false },
+  );
+
+  // Non-reasoning model with omitted wire reasoning_effort succeeds when explicit=false.
+  await wrapped('https://litellm.test/v1/chat/completions', {
+    method: 'POST',
+    body: JSON.stringify({ model: nonReasoning.id, messages: [] }),
+  });
+  assert.equal(recorded.at(-1)?.effectiveReasoning?.mode, 'omitted');
+
+  // Reasoning model still enforces the wire guard when explicit=false.
+  await assert.rejects(
+    wrapped('https://litellm.test/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: reasoning.id, messages: [] }),
+    }),
+    /PI_REASONING_EFFORT_MISMATCH/,
+  );
+});

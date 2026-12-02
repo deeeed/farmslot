@@ -1,11 +1,14 @@
 export class PiModelListFormatError extends Error {}
 export function decodePiModelList(output: string): string[];
+export function decodePiModelReasoning(output: string): Record<string, boolean>;
 
 export interface PiModelCatalog {
   ids: string[];
   aliases: Record<string, string>;
   nativeIds: string[];
   configuredProviders: string[];
+  reasoning?: Record<string, boolean>;
+  nativeReasoning?: Record<string, boolean>;
 }
 
 export function listPiModelCatalog(

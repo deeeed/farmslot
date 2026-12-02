@@ -91,8 +91,10 @@ export default async function (pi: {
   registerTool?: (tool: Record<string, unknown>) => void;
   registerCommand?: (name: string, spec: Record<string, unknown>) => void;
   sendUserMessage?: (text: string) => void;
+  setThinkingLevel?: (level: string) => void;
 }) {
   const providerKinds = new Map<string, string>();
+  const explicitThinking = process.env.FARMSLOT_THINKING_EXPLICIT !== '0';
   let selectedModel: PiThinkingModel | undefined;
   let configurationFailure: string | null = null;
   let shutdownContext: PiShutdownContext | undefined;
@@ -121,7 +123,11 @@ export default async function (pi: {
         model,
         process.env.FARMSLOT_THINKING,
         model && providerKinds.get(model.provider),
+        { explicit: explicitThinking },
       );
+      if (!explicitThinking && model && !model.reasoning) {
+        pi.setThinkingLevel?.('off');
+      }
       selectedModel = model;
       return true;
     } catch (error) {
@@ -214,6 +220,7 @@ export default async function (pi: {
       },
       process.env.FARMSLOT_THINKING,
       stopPiConfiguration,
+      { explicit: explicitThinking },
     );
     for (const source of catalog) {
       for (const id of [source.id, ...(source.aliases ?? [])]) providerKinds.set(id, source.kind);
@@ -537,8 +544,7 @@ export default async function (pi: {
       // `timeoutFailure` is reported only when it is what ended the turn. Read
       // unconditionally, it outranked the turn's own ending for the rest of the
       // turn, which is how an intentional abort was labelled a model timeout.
-      const failure =
-        configurationFailure ?? (abortedByTimeout ? timeoutFailure : terminalFailure);
+      const failure = configurationFailure ?? (abortedByTimeout ? timeoutFailure : terminalFailure);
       writePiHook({
         obsDir: obsDir(),
         event: failure ? 'StopFailure' : 'Stop',

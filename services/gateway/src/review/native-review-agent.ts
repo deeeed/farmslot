@@ -1178,6 +1178,7 @@ async function runNativeReviewAttempt(
     measuredUsage = usage;
     const completedAt = new Date().toISOString();
     admit();
+    const recordedEffort = launchEffort ?? context.nativeSession?.effort ?? context.effort ?? null;
     if (original.engineState?.evalExperiment && !feedback.incomplete) {
       const artifactPaths = [...reviewSnapshot.artifactPaths, ...persisted.artifactPaths];
       const reviewerSessionId = context.runnerSessionId;
@@ -1190,7 +1191,7 @@ async function runNativeReviewAttempt(
             reviewerSessionId,
             runner,
             model,
-            effort: launchEffort,
+            effort: recordedEffort,
             mode: 'cold',
             validationDepth,
             retryCount: 0,
@@ -1224,6 +1225,7 @@ async function runNativeReviewAttempt(
         {
           id: contextId,
           status: feedback.incomplete ? 'blocked' : 'complete',
+          ...(recordedEffort !== null ? { effort: recordedEffort } : {}),
           usage,
           ...(usage.runnerSessionPath
             ? {
@@ -1264,7 +1266,7 @@ async function runNativeReviewAttempt(
     if (!feedback.incomplete && context.runnerSessionId)
       registerWarmReviewerSession({
         ...scope,
-        effort: launchEffort,
+        effort: recordedEffort,
         contextId,
         windowName: contextId,
         slotId: vars.slotId,
@@ -1300,7 +1302,7 @@ async function runNativeReviewAttempt(
             : reviewSnapshot.snapshot.headSha!,
         runner,
         model,
-        effort: launchEffort,
+        effort: recordedEffort,
         ...(recordedFallback ? { fallback: recordedFallback } : {}),
       },
       reviewSnapshot: reviewSnapshot.snapshot,

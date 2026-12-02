@@ -32,6 +32,7 @@ import {
   resolveReviewDispatchDefaults,
   resolveReviewMode,
   reviewContextFromRequest,
+  runnerDefersOmittedEffort,
   workerModelFromSelection,
 } from '@farmslot/review-dispatch';
 
@@ -987,7 +988,8 @@ export async function executeReviewStep(
         reviewRunner: execution.runner,
         model: execution.model,
         effort:
-          reviewSelection && (reviewSelection.mode === 'warm' || execution.runner === 'claude')
+          reviewSelection &&
+          (reviewSelection.mode === 'warm' || runnerDefersOmittedEffort(execution.runner))
             ? (workerModelFromSelection(reviewSelection).effort ?? null)
             : execution.effort,
       }

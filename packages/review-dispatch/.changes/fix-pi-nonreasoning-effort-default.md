@@ -1,0 +1,1 @@
+- Default omitted effort to `off` (and restrict effort choices to `off`) when a model's catalog `reasoningModes` declares `['off']`, preventing non-reasoning Pi models from inheriting `high` thinking.

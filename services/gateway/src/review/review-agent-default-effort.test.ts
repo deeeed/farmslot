@@ -215,3 +215,100 @@ test('a pre-upgrade claude review keeps an unset effort through warm preflight a
   assert.equal(deliveredEffort, null);
   resetWarmReviewerSessionsForTest();
 });
+
+test('cold Pi review keeps omitted effort unset for node-scoped launch resolution and preserves explicit effort', async () => {
+  deliveredEffort = undefined;
+  await runReviewAgent(
+    makeVars({ machine: 'macwork' }),
+    'pi',
+    'litellm/DeepSeek-V4-Flash',
+    '/tmp/review',
+    'review-slot',
+    run.id,
+    100,
+    1,
+    'static-code',
+    'review-pi-default',
+    'cold',
+    null,
+    'review-pi-default',
+  );
+  assert.equal(deliveredEffort, null);
+
+  deliveredEffort = undefined;
+  await runReviewAgent(
+    makeVars({ machine: 'macwork' }),
+    'pi',
+    'litellm/DeepSeek-V4-Flash',
+    '/tmp/review',
+    'review-slot',
+    run.id,
+    100,
+    1,
+    'static-code',
+    'review-pi-explicit',
+    'cold',
+    'high',
+    'review-pi-explicit',
+  );
+  assert.equal(deliveredEffort, 'high');
+});
+
+test('WARM Pi review with omitted effort passes preflight and preserves the retained effort', async () => {
+  resetWarmReviewerSessionsForTest();
+  registerWarmReviewerSession({
+    runId: run.id,
+    reviewId: 'review-pi-warm',
+    familyId: warmLineageScope(run),
+    project: run.project,
+    ownerPrincipalId: run.nativeOwnerPrincipalId,
+    transport: 'native',
+    taskDir: '/tmp/review',
+    artifactScope: 'review-pi-warm',
+    runner: 'pi',
+    model: 'litellm/DeepSeek-V4-Flash',
+    effort: 'off',
+    repository: 'owner/repo',
+    prNumber: 42,
+    contextId: 'review-context',
+    windowName: 'review-context',
+    slotId: 'review-slot',
+    runnerSessionId: 'retained-session',
+    runnerSessionPath: null,
+    lastLoopNumber: 1,
+    lastReviewedHeadSha: 'prior-head',
+  });
+  assert.doesNotThrow(() =>
+    assertWarmReviewRequestAvailable(
+      run,
+      {
+        runner: 'pi',
+        model: 'litellm/DeepSeek-V4-Flash',
+        effort: null,
+        mode: 'warm',
+        context: {
+          reviewLineages: [{ repository: 'owner/repo', prNumber: 42, reviewId: 'review-pi-warm' }],
+        },
+      },
+      [run],
+    ),
+  );
+  deliveredEffort = undefined;
+  await runReviewAgent(
+    makeVars({ machine: 'macwork' }),
+    'pi',
+    'litellm/DeepSeek-V4-Flash',
+    '/tmp/review',
+    'review-slot',
+    run.id,
+    100,
+    1,
+    'static-code',
+    'review-pi-warm',
+    'warm',
+    null,
+    'review-pi-warm',
+  );
+  assert.equal(deliveredEffort, null);
+  resetWarmReviewerSessionsForTest();
+});

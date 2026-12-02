@@ -6,7 +6,7 @@
 // Windows are added/removed dynamically via stdin commands — zero disruption to existing streams.
 // Android: per-slot adb screenrecord (unchanged).
 
-import { spawn, type SpawnOptions } from 'node:child_process';
+import { execFile, spawn, type SpawnOptions } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 
 import { encodeNodeFrame } from '@farmslot/capabilities/screen-frame';
@@ -57,7 +57,29 @@ let captureGeneration = 0;
 const MACOS_CAPTURE_WAIT_TIMEOUT_MS = 60_000;
 const CAPTURE_HELPER_KILL_GRACE_MS = 2_000;
 const POST_SIGKILL_EXIT_GRACE_MS = 250;
+const SIMULATOR_GUI_WAIT_MS = 2_500;
+const SIMCTL_LIST_TIMEOUT_MS = 6_000;
+const SIMULATOR_OPEN_TIMEOUT_MS = 5_000;
 const RECORDING_MAX_QUEUE_BYTES = 4 * 1024 * 1024;
+
+export const HEADLESS_BROWSER_CAPTURE_ERROR =
+  'Browser is running in headless mode (no desktop window to capture)';
+
+const SIMULATOR_START_SESSION_JXA = [
+  'ObjC.import("Foundation");',
+  'function run(argv) {',
+  '  var info = $.NSMutableDictionary.dictionary;',
+  '  info.setObjectForKey($(argv[0]), $("deviceUDID"));',
+  '  info.setObjectForKey($.NSUUID.UUID.UUIDString, $("sessionUUID"));',
+  '  $.NSDistributedNotificationCenter.defaultCenter',
+  '    .postNotificationNameObjectUserInfoDeliverImmediately(',
+  '      $("com.apple.iphonesimulator.startSession"),',
+  '      $(),',
+  '      info,',
+  '      true',
+  '    );',
+  '}',
+].join('\n');
 
 interface ScreenCaptureTestHooks {
   spawn?: CaptureProcessSpawner;
@@ -65,6 +87,11 @@ interface ScreenCaptureTestHooks {
   captureHelperPath?: () => string;
   resolveAdbBinary?: () => string;
   resolveLoginEnvironment?: () => Promise<NodeJS.ProcessEnv>;
+  execCommand?: (file: string, args: readonly string[], timeoutMs: number) => Promise<string>;
+  findBootedSimulatorUdid?: (name: string) => Promise<string | null>;
+  openSimulatorApp?: (udid: string) => Promise<void>;
+  isHeadlessBrowserProcess?: (pid: number) => Promise<boolean>;
+  simulatorGuiWaitMs?: number;
   killGraceMs?: number;
   postKillGraceMs?: number;
   waitTimeoutMs?: number;
@@ -106,6 +133,179 @@ function capturePostKillGraceMs(): number {
 
 function captureWaitTimeoutMs(): number {
   return testHooks.waitTimeoutMs ?? MACOS_CAPTURE_WAIT_TIMEOUT_MS;
+}
+
+function simulatorGuiWaitMs(): number {
+  return testHooks.simulatorGuiWaitMs ?? SIMULATOR_GUI_WAIT_MS;
+}
+
+function execFileAsync(file: string, args: readonly string[], timeoutMs = 2_000): Promise<string> {
+  if (testHooks.execCommand) {
+    return testHooks.execCommand(file, args, timeoutMs);
+  }
+  return new Promise((resolveOutput, reject) => {
+    execFile(file, [...args], { timeout: timeoutMs, encoding: 'utf8' }, (err, stdout) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolveOutput(stdout);
+    });
+  });
+}
+
+function isSimulatorWindowMissingError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /no window matching .+ in Simulator\b/i.test(msg);
+}
+
+type BootedSimulatorLookupResult =
+  | { status: 'found'; udid: string }
+  | { status: 'not_found' }
+  | { status: 'error'; reason: string };
+
+async function defaultFindBootedSimulatorUdid(name: string): Promise<string | null> {
+  const stdout = await execFileAsync(
+    'xcrun',
+    ['simctl', 'list', 'devices', 'booted', '-j'],
+    SIMCTL_LIST_TIMEOUT_MS,
+  );
+  const parsed = JSON.parse(stdout) as {
+    devices?: Record<string, Array<{ name?: string; udid?: string; state?: string }>>;
+  };
+  if (!parsed.devices || typeof parsed.devices !== 'object') return null;
+  for (const list of Object.values(parsed.devices)) {
+    if (!Array.isArray(list)) continue;
+    for (const device of list) {
+      if (
+        device?.state === 'Booted' &&
+        typeof device.udid === 'string' &&
+        (device.name === name || device.udid === name)
+      ) {
+        return device.udid;
+      }
+    }
+  }
+  return null;
+}
+
+async function lookupBootedSimulatorUdid(
+  name: string,
+  slotId: string,
+): Promise<BootedSimulatorLookupResult> {
+  try {
+    const udid = await (testHooks.findBootedSimulatorUdid ?? defaultFindBootedSimulatorUdid)(name);
+    return udid ? { status: 'found', udid } : { status: 'not_found' };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.warn(`[screen] simulator-lookup-failed slot=${slotId} name=${name} ${reason}`);
+    return { status: 'error', reason };
+  }
+}
+
+let simulatorOpenChain: Promise<void> = Promise.resolve();
+
+async function isSimulatorAppRunning(): Promise<boolean> {
+  try {
+    await execFileAsync('pgrep', ['-x', 'Simulator'], 2_000);
+    return true;
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined;
+    // `pgrep` exits with status 1 only when no matching process exists.
+    // Any other failure (ENOENT, timeout, status >= 2) is a probe failure — conservatively
+    // treat Simulator as potentially running so we still post the startSession notification.
+    if (code === 1 || code === '1') return false;
+    return true;
+  }
+}
+
+async function openSimulatorAppSerialized(
+  udid: string,
+  isCancelled?: () => boolean,
+): Promise<void> {
+  if (isCancelled?.()) return;
+  const alreadyRunning = await isSimulatorAppRunning();
+  if (isCancelled?.()) return;
+  // Always call `open` so a cold launch starts Simulator.app on the target UDID
+  // (and a racing exit before startSession still brings Simulator.app up).
+  await execFileAsync(
+    'open',
+    ['-g', '-a', 'Simulator', '--args', '-CurrentDeviceUDID', udid],
+    SIMULATOR_OPEN_TIMEOUT_MS,
+  );
+  if (alreadyRunning) {
+    if (isCancelled?.()) return;
+    // LaunchServices ignores `--args -CurrentDeviceUDID` when Simulator.app is already running.
+    // Notify the running Simulator.app's SimulatorAppNotificationManager to open this UDID's window
+    // without disrupting other open simulator windows or spawning a duplicate process.
+    await execFileAsync(
+      'osascript',
+      ['-l', 'JavaScript', '-e', SIMULATOR_START_SESSION_JXA, udid],
+      SIMULATOR_OPEN_TIMEOUT_MS,
+    );
+  }
+}
+
+function defaultOpenSimulatorApp(udid: string, isCancelled?: () => boolean): Promise<void> {
+  // Serialize concurrent opens (e.g. Stream All on 2 headless simulators while Simulator.app
+  // is closed) so the second UDID observes the launched Simulator.app and posts startSession.
+  const run = simulatorOpenChain.then(() => openSimulatorAppSerialized(udid, isCancelled));
+  simulatorOpenChain = run.catch(() => {});
+  return run;
+}
+
+async function openSimulatorGui(udid: string, isCancelled?: () => boolean): Promise<void> {
+  if (testHooks.openSimulatorApp) {
+    if (isCancelled?.()) return;
+    await testHooks.openSimulatorApp(udid);
+    return;
+  }
+  await defaultOpenSimulatorApp(udid, isCancelled);
+}
+
+async function defaultIsHeadlessBrowserProcess(pid: number): Promise<boolean> {
+  try {
+    const args = await execFileAsync('ps', ['-p', String(pid), '-o', 'args=']);
+    return /(?:^|\s)--headless(?:=|\s|$)/.test(args);
+  } catch {
+    return false;
+  }
+}
+
+async function checkHeadlessBrowserProcess(pid: number): Promise<boolean> {
+  try {
+    return await (testHooks.isHeadlessBrowserProcess ?? defaultIsHeadlessBrowserProcess)(pid);
+  } catch {
+    return false;
+  }
+}
+
+function waitForSimulatorGui(
+  ms: number,
+  generation: number,
+  startToken: PendingStartToken,
+  sinkKey: string,
+): Promise<void> {
+  assertStartActive(generation, startToken, sinkKey);
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const prevCancel = startToken.onCancel;
+    const timer = setTimeout(() => {
+      startToken.onCancel = prevCancel;
+      try {
+        assertStartActive(generation, startToken, sinkKey);
+        resolve();
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    }, ms);
+    startToken.onCancel = () => {
+      clearTimeout(timer);
+      startToken.onCancel = prevCancel;
+      prevCancel?.();
+      reject(new Error(`capture cancelled for ${sinkKey}`));
+    };
+  });
 }
 
 function log(action: string, slotId: string, detail?: string) {
@@ -894,59 +1094,105 @@ async function addMacOsSink(
   const { maxFps = 15, maxSize = 720 } = config;
   let mc: MachineCapture | null = null;
   try {
-    if (
-      (config.platform === 'chrome-extension' || config.platform === 'web') &&
-      !config.targetPid
-    ) {
+    const isBrowserPlatform = config.platform === 'chrome-extension' || config.platform === 'web';
+    if (isBrowserPlatform && !config.targetPid) {
       const livePid = await resolveLiveBrowserPid(config);
       assertStartActive(generation, startToken, sink.key);
       if (livePid !== config.browserPid) {
         config = { ...config, browserPid: livePid };
       }
     }
+    if (isBrowserPlatform) {
+      const browserPid = config.targetPid ?? config.browserPid;
+      if (browserPid && (await checkHeadlessBrowserProcess(browserPid))) {
+        assertStartActive(generation, startToken, sink.key);
+        log('headless-browser', config.slotId, `pid=${browserPid}`);
+        throw new Error(HEADLESS_BROWSER_CAPTURE_ERROR);
+      }
+      assertStartActive(generation, startToken, sink.key);
+    }
     const selector = selectorForConfig(config);
 
-    while (true) {
+    const attachOnce = async (): Promise<{
+      sessionId: string;
+      helperPid: number;
+      targetKey: string;
+    }> => {
+      while (true) {
+        assertStartActive(generation, startToken, sink.key);
+        if (machineCapture) {
+          if (machineCapture.disposed || machineCapture.exited) {
+            machineCapture = null;
+          } else if (isCaptureCompatible(machineCapture, maxFps, maxSize)) {
+            break;
+          } else if (isMachineCaptureIdle(machineCapture)) {
+            terminateMachineCapture(
+              machineCapture,
+              'replacing idle capture with incompatible config',
+            );
+          } else {
+            throw new Error(
+              `shared capture already running at ${machineCapture.maxFps}fps/${machineCapture.maxSize}px; cannot satisfy ${maxFps}fps/${maxSize}px without a separate owner`,
+            );
+          }
+        }
+
+        if (retiringCaptures.size > 0) {
+          await waitForRetiringCaptures();
+          continue;
+        }
+
+        break;
+      }
+
       assertStartActive(generation, startToken, sink.key);
-      if (machineCapture) {
-        if (machineCapture.disposed || machineCapture.exited) {
-          machineCapture = null;
-        } else if (isCaptureCompatible(machineCapture, maxFps, maxSize)) {
-          break;
-        } else if (isMachineCaptureIdle(machineCapture)) {
-          terminateMachineCapture(
-            machineCapture,
-            'replacing idle capture with incompatible config',
-          );
-        } else {
-          throw new Error(
-            `shared capture already running at ${machineCapture.maxFps}fps/${machineCapture.maxSize}px; cannot satisfy ${maxFps}fps/${maxSize}px without a separate owner`,
-          );
+
+      // Owner selection/spawn and sink/add registration happen synchronously in the same turn.
+      mc = ensureMachineCaptureSync(maxFps, maxSize);
+      return await registerSinkOnMachineCapture(
+        mc,
+        config,
+        selector,
+        sink,
+        maxFps,
+        maxSize,
+        generation,
+        startToken,
+      );
+    };
+
+    try {
+      return await attachOnce();
+    } catch (err) {
+      if (config.platform === 'ios' && !config.targetPid && isSimulatorWindowMissingError(err)) {
+        assertStartActive(generation, startToken, sink.key);
+        const simName = config.iosWindowName ?? config.slotId;
+        const lookup = await lookupBootedSimulatorUdid(simName, config.slotId);
+        assertStartActive(generation, startToken, sink.key);
+        if (lookup.status === 'found') {
+          log('simulator-gui-open', config.slotId, `name=${simName} udid=${lookup.udid}`);
+          const isCancelled = () => startToken.cancelled || generation !== captureGeneration;
+          try {
+            await openSimulatorGui(lookup.udid, isCancelled);
+          } catch (openErr) {
+            log(
+              'simulator-gui-open-failed',
+              config.slotId,
+              openErr instanceof Error ? openErr.message : String(openErr),
+            );
+            throw err;
+          }
+          assertStartActive(generation, startToken, sink.key);
+          await waitForSimulatorGui(simulatorGuiWaitMs(), generation, startToken, sink.key);
+          return await attachOnce();
+        }
+        if (lookup.status === 'error') {
+          const baseMessage = err instanceof Error ? err.message : String(err);
+          throw new Error(`${baseMessage} (booted simulator lookup failed: ${lookup.reason})`);
         }
       }
-
-      if (retiringCaptures.size > 0) {
-        await waitForRetiringCaptures();
-        continue;
-      }
-
-      break;
+      throw err;
     }
-
-    assertStartActive(generation, startToken, sink.key);
-
-    // Owner selection/spawn and sink/add registration happen synchronously in the same turn.
-    mc = ensureMachineCaptureSync(maxFps, maxSize);
-    return await registerSinkOnMachineCapture(
-      mc,
-      config,
-      selector,
-      sink,
-      maxFps,
-      maxSize,
-      generation,
-      startToken,
-    );
   } catch (err) {
     if (mc) {
       stopMachineCaptureIfIdle(mc, 'add failed, no sessions left');

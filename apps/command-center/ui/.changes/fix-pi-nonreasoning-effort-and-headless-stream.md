@@ -1,0 +1,1 @@
+- Render model-aware default effort labels (`Runner default · off`) and a non-reasoning hint in `<review-dispatch-picker>`, and render a muted standby info notice in `<stream-feed>` when a browser resource runs in headless mode.

@@ -11,6 +11,7 @@ import { decodeNodeFrame } from '@farmslot/capabilities/screen-frame';
 
 import {
   getMacOsCaptureOwnerStatus,
+  HEADLESS_BROWSER_CAPTURE_ERROR,
   resolveAdbBinary,
   setScreenCaptureHooksForTests,
   startCapture,
@@ -114,6 +115,11 @@ function setupFakeHelper(
   t: test.TestContext,
   options?: {
     ensureLiveBrowserPid?: (config: Parameters<typeof startCapture>[0]) => Promise<number>;
+    execCommand?: (file: string, args: readonly string[], timeoutMs: number) => Promise<string>;
+    findBootedSimulatorUdid?: (name: string) => Promise<string | null>;
+    openSimulatorApp?: (udid: string) => Promise<void>;
+    isHeadlessBrowserProcess?: (pid: number) => Promise<boolean>;
+    simulatorGuiWaitMs?: number;
     killGraceMs?: number;
     postKillGraceMs?: number;
     waitTimeoutMs?: number;
@@ -125,6 +131,19 @@ function setupFakeHelper(
 
   setScreenCaptureHooksForTests({
     captureHelperPath: () => '/fake/capture-helper',
+    ...(options?.execCommand ? { execCommand: options.execCommand } : {}),
+    ...(options?.findBootedSimulatorUdid
+      ? { findBootedSimulatorUdid: options.findBootedSimulatorUdid }
+      : options?.execCommand
+        ? {}
+        : { findBootedSimulatorUdid: async () => null }),
+    ...(options?.openSimulatorApp
+      ? { openSimulatorApp: options.openSimulatorApp }
+      : options?.execCommand
+        ? {}
+        : { openSimulatorApp: async () => {} }),
+    isHeadlessBrowserProcess: options?.isHeadlessBrowserProcess ?? (async () => false),
+    simulatorGuiWaitMs: options?.simulatorGuiWaitMs ?? 10,
     killGraceMs: options?.killGraceMs ?? 50,
     postKillGraceMs: options?.postKillGraceMs ?? 50,
     waitTimeoutMs: options?.waitTimeoutMs ?? 500,
@@ -1005,6 +1024,7 @@ test('real child process that traps SIGTERM is force-killed with SIGKILL on add_
 
   setScreenCaptureHooksForTests({
     captureHelperPath: () => helperBin,
+    findBootedSimulatorUdid: async () => null,
     killGraceMs: 120,
     spawn: (command, args, options) => {
       const child = spawn(command, args, options);
@@ -1302,4 +1322,471 @@ test('concurrent macOS streams honor opt-in frameKey and fall back to bare slotI
   assert.equal(decodeNodeFrame(browserFrames[0]!)?.slotId, 'macpro-audiolab-1:browser');
   assert.equal(decodeNodeFrame(simFrames[0]!)?.slotId, 'macpro-audiolab-1:ios-sim');
   assert.equal(decodeNodeFrame(olderGatewayFrames[0]!)?.slotId, 'macpro-legacy-1');
+});
+
+test('booted headless iOS simulator opens Simulator.app once and retries add-window', async (t) => {
+  const openedUdids: string[] = [];
+  const lookedUpNames: string[] = [];
+  const { procs } = setupFakeHelper(t, {
+    findBootedSimulatorUdid: async (name) => {
+      lookedUpNames.push(name);
+      return name === 'mm-1' ? 'SIM-UDID-123' : null;
+    },
+    openSimulatorApp: async (udid) => {
+      openedUdids.push(udid);
+    },
+    simulatorGuiWaitMs: 5,
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
+    () => {},
+  );
+
+  // First attempt fails because Simulator.app GUI is not open yet.
+  const firstProc = await waitForProc(procs, 0);
+  await waitForCommands(firstProc, 1);
+  firstProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-1' in Simulator (visible: ; all: )",
+  });
+
+  // Auto-GUI opens Simulator.app once and retries on a new capture-helper once the idle one exits.
+  const secondProc = await waitForProc(procs, 1);
+  await waitForCommands(secondProc, 1);
+  assert.deepEqual(lookedUpNames, ['mm-1']);
+  assert.deepEqual(openedUdids, ['SIM-UDID-123']);
+  assert.deepEqual(secondProc.commands, ['+match Simulator\tmm-1']);
+
+  secondProc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await startPromise;
+  assert.equal(getMacOsCaptureOwnerStatus().sessionCount, 1);
+});
+
+test('booted headless iOS simulator retries add-window at most once when retry still fails', async (t) => {
+  const openedUdids: string[] = [];
+  const { procs } = setupFakeHelper(t, {
+    findBootedSimulatorUdid: async () => 'SIM-UDID-456',
+    openSimulatorApp: async (udid) => {
+      openedUdids.push(udid);
+    },
+    simulatorGuiWaitMs: 5,
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
+    () => {},
+  );
+
+  const firstProc = await waitForProc(procs, 0);
+  await waitForCommands(firstProc, 1);
+  firstProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-2' in Simulator (visible: ; all: )",
+  });
+
+  const secondProc = await waitForProc(procs, 1);
+  await waitForCommands(secondProc, 1);
+  secondProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-2' in Simulator (visible: ; all: )",
+  });
+
+  await assert.rejects(startPromise, /no window matching 'mm-2' in Simulator/);
+  assert.deepEqual(openedUdids, ['SIM-UDID-456']);
+  assert.equal(procs.length, 2);
+});
+
+test('unbooted iOS simulator does not open Simulator.app on missing window', async (t) => {
+  const openedUdids: string[] = [];
+  const { procs } = setupFakeHelper(t, {
+    findBootedSimulatorUdid: async () => null,
+    openSimulatorApp: async (udid) => {
+      openedUdids.push(udid);
+    },
+    simulatorGuiWaitMs: 5,
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-3', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-3' },
+    () => {},
+  );
+
+  const proc = await waitForProc(procs, 0);
+  await waitForCommands(proc, 1);
+  proc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-3' in Simulator (visible: ; all: )",
+  });
+
+  await assert.rejects(startPromise, /no window matching 'mm-3' in Simulator/);
+  assert.deepEqual(openedUdids, []);
+  assert.equal(procs.length, 1);
+});
+
+test('headless browser process fails cleanly without spawning capture-helper', async (t) => {
+  const inspectedPids: number[] = [];
+  const { procs } = setupFakeHelper(t, {
+    ensureLiveBrowserPid: async () => 55_123,
+    isHeadlessBrowserProcess: async (pid) => {
+      inspectedPids.push(pid);
+      return pid === 55_123;
+    },
+  });
+
+  await assert.rejects(
+    startCapture(
+      {
+        slotId: 'macpro-audiolab-1',
+        resourceId: 'browser',
+        platform: 'web',
+        browserPid: 55_123,
+      },
+      () => {},
+    ),
+    (err: unknown) => err instanceof Error && err.message === HEADLESS_BROWSER_CAPTURE_ERROR,
+  );
+  assert.deepEqual(inspectedPids, [55_123]);
+  assert.equal(procs.length, 0);
+});
+
+test('already-running Simulator.app receives startSession notification and simctl uses its 6s timeout', async (t) => {
+  const commands: Array<{ file: string; args: readonly string[]; timeoutMs: number }> = [];
+  const { procs } = setupFakeHelper(t, {
+    simulatorGuiWaitMs: 5,
+    execCommand: async (file, args, timeoutMs) => {
+      commands.push({ file, args: [...args], timeoutMs });
+      if (file === 'xcrun') {
+        return JSON.stringify({
+          devices: {
+            'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+              { name: 'mm-4', udid: 'SIM-UDID-RUNNING', state: 'Booted' },
+            ],
+          },
+        });
+      }
+      if (file === 'pgrep') return '11882\n';
+      return '';
+    },
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-4', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-4' },
+    () => {},
+  );
+
+  const firstProc = await waitForProc(procs, 0);
+  await waitForCommands(firstProc, 1);
+  firstProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-4' in Simulator (visible: ; all: )",
+  });
+
+  const secondProc = await waitForProc(procs, 1);
+  await waitForCommands(secondProc, 1);
+  secondProc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await startPromise;
+
+  const simctl = commands.find((c) => c.file === 'xcrun');
+  assert.ok(simctl);
+  assert.equal(simctl.timeoutMs, 6_000);
+  assert.deepEqual(
+    commands.map((c) => c.file),
+    ['xcrun', 'pgrep', 'open', 'osascript'],
+  );
+  const osa = commands.find((c) => c.file === 'osascript');
+  assert.ok(osa);
+  assert.equal(osa.args[osa.args.length - 1], 'SIM-UDID-RUNNING');
+});
+
+test('cold-launched Simulator.app skips startSession notification when pgrep finds no running Simulator', async (t) => {
+  const commands: Array<{ file: string; args: readonly string[] }> = [];
+  const { procs } = setupFakeHelper(t, {
+    simulatorGuiWaitMs: 5,
+    execCommand: async (file, args) => {
+      commands.push({ file, args: [...args] });
+      if (file === 'xcrun') {
+        return JSON.stringify({
+          devices: {
+            'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+              { name: 'mm-5', udid: 'SIM-UDID-COLD', state: 'Booted' },
+            ],
+          },
+        });
+      }
+      if (file === 'pgrep') throw Object.assign(new Error('exit code 1'), { code: 1 });
+      return '';
+    },
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-5', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-5' },
+    () => {},
+  );
+
+  const firstProc = await waitForProc(procs, 0);
+  await waitForCommands(firstProc, 1);
+  firstProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-5' in Simulator (visible: ; all: )",
+  });
+
+  const secondProc = await waitForProc(procs, 1);
+  await waitForCommands(secondProc, 1);
+  secondProc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await startPromise;
+
+  assert.deepEqual(
+    commands.map((c) => c.file),
+    ['xcrun', 'pgrep', 'open'],
+  );
+});
+
+test('simctl lookup failure logs warning and preserves lookup diagnostic detail instead of silent not-found', async (t) => {
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => {
+    warnings.push(args.map(String).join(' '));
+  });
+  const { procs } = setupFakeHelper(t, {
+    findBootedSimulatorUdid: async () => {
+      throw new Error('simctl timed out after 6000ms');
+    },
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-6', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-6' },
+    () => {},
+  );
+
+  const proc = await waitForProc(procs, 0);
+  await waitForCommands(proc, 1);
+  proc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-6' in Simulator (visible: ; all: )",
+  });
+
+  await assert.rejects(
+    startPromise,
+    /no window matching 'mm-6' in Simulator.*booted simulator lookup failed: simctl timed out after 6000ms/,
+  );
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /simulator-lookup-failed slot=mini-mm-6 name=mm-6 simctl timed out/);
+});
+
+test('pgrep probe failure (non-exit-1) conservatively posts startSession after open', async (t) => {
+  const commands: Array<{ file: string; args: readonly string[] }> = [];
+  const { procs } = setupFakeHelper(t, {
+    simulatorGuiWaitMs: 5,
+    execCommand: async (file, args) => {
+      commands.push({ file, args: [...args] });
+      if (file === 'xcrun') {
+        return JSON.stringify({
+          devices: {
+            'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+              { name: 'mm-7', udid: 'SIM-UDID-PROBE-ERR', state: 'Booted' },
+            ],
+          },
+        });
+      }
+      if (file === 'pgrep')
+        throw Object.assign(new Error('spawn pgrep ENOENT'), { code: 'ENOENT' });
+      return '';
+    },
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-7', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-7' },
+    () => {},
+  );
+
+  const firstProc = await waitForProc(procs, 0);
+  await waitForCommands(firstProc, 1);
+  firstProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-7' in Simulator (visible: ; all: )",
+  });
+
+  const secondProc = await waitForProc(procs, 1);
+  await waitForCommands(secondProc, 1);
+  secondProc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await startPromise;
+
+  assert.deepEqual(
+    commands.map((c) => c.file),
+    ['xcrun', 'pgrep', 'open', 'osascript'],
+  );
+});
+
+test('concurrent Stream All on two headless simulators serializes Simulator opens so the second posts startSession', async (t) => {
+  let simulatorRunning = false;
+  let openCallsInFlight = 0;
+  let maxConcurrentOpens = 0;
+  const events: string[] = [];
+
+  const { procs } = setupFakeHelper(t, {
+    simulatorGuiWaitMs: 5,
+    execCommand: async (file, args) => {
+      if (file === 'xcrun') {
+        return JSON.stringify({
+          devices: {
+            'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+              { name: 'mm-a', udid: 'SIM-UDID-A', state: 'Booted' },
+              { name: 'mm-b', udid: 'SIM-UDID-B', state: 'Booted' },
+            ],
+          },
+        });
+      }
+      if (file === 'pgrep') {
+        if (!simulatorRunning) throw Object.assign(new Error('exit code 1'), { code: 1 });
+        return '11882\n';
+      }
+      if (file === 'open') {
+        const udid = args[args.length - 1]!;
+        openCallsInFlight += 1;
+        maxConcurrentOpens = Math.max(maxConcurrentOpens, openCallsInFlight);
+        events.push(`open:${udid}`);
+        await sleep(15);
+        simulatorRunning = true;
+        openCallsInFlight -= 1;
+        return '';
+      }
+      if (file === 'osascript') {
+        const udid = args[args.length - 1]!;
+        events.push(`startSession:${udid}`);
+        return '';
+      }
+      return '';
+    },
+    configureProc: (proc) => {
+      const opened = new Set<string>();
+      proc.stdin.on('data', (chunk: Buffer) => {
+        for (const line of chunk.toString().split('\n')) {
+          if (!line.startsWith('+match Simulator\t')) continue;
+          const name = line.slice('+match Simulator\t'.length);
+          const udid = name === 'mm-a' ? 'SIM-UDID-A' : 'SIM-UDID-B';
+          const ready =
+            (udid === 'SIM-UDID-A' && events.includes('open:SIM-UDID-A')) ||
+            (udid === 'SIM-UDID-B' && events.includes('startSession:SIM-UDID-B'));
+          setImmediate(() => {
+            if (ready) {
+              opened.add(name);
+              proc.emitStderrJson({
+                type: 'added',
+                index: opened.size - 1,
+                width: 390,
+                height: 844,
+              });
+            } else {
+              proc.emitStderrJson({
+                type: 'add_failed',
+                error: `no window matching '${name}' in Simulator (visible: ; all: )`,
+              });
+            }
+          });
+        }
+      });
+    },
+  });
+
+  await Promise.all([
+    startCapture(
+      { slotId: 'mini-mm-a', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-a' },
+      () => {},
+    ),
+    startCapture(
+      { slotId: 'mini-mm-b', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-b' },
+      () => {},
+    ),
+  ]);
+
+  assert.equal(maxConcurrentOpens, 1, 'open calls must serialize');
+  assert.deepEqual(events, ['open:SIM-UDID-A', 'open:SIM-UDID-B', 'startSession:SIM-UDID-B']);
+  assert.ok(procs.length >= 1);
+});
+
+test('stopping a queued headless simulator capture skips Simulator.app open and startSession', async (t) => {
+  let simulatorRunning = false;
+  let releaseFirstOpen!: () => void;
+  let notifyFirstOpenStarted!: () => void;
+  const waitFirstOpenStarted = new Promise<void>((resolve) => {
+    notifyFirstOpenStarted = resolve;
+  });
+  const events: string[] = [];
+
+  setupFakeHelper(t, {
+    simulatorGuiWaitMs: 5,
+    execCommand: async (file, args) => {
+      if (file === 'xcrun') {
+        return JSON.stringify({
+          devices: {
+            'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+              { name: 'mm-a', udid: 'SIM-UDID-A', state: 'Booted' },
+              { name: 'mm-b', udid: 'SIM-UDID-B', state: 'Booted' },
+            ],
+          },
+        });
+      }
+      if (file === 'pgrep') {
+        if (!simulatorRunning) throw Object.assign(new Error('exit code 1'), { code: 1 });
+        return '11882\n';
+      }
+      if (file === 'open') {
+        const udid = args[args.length - 1]!;
+        events.push(`open:${udid}`);
+        if (udid === 'SIM-UDID-A') {
+          notifyFirstOpenStarted();
+          await new Promise<void>((resolve) => {
+            releaseFirstOpen = resolve;
+          });
+          simulatorRunning = true;
+        }
+        return '';
+      }
+      if (file === 'osascript') {
+        const udid = args[args.length - 1]!;
+        events.push(`startSession:${udid}`);
+        return '';
+      }
+      return '';
+    },
+    configureProc: (proc) => {
+      proc.stdin.on('data', (chunk: Buffer) => {
+        for (const line of chunk.toString().split('\n')) {
+          if (!line.startsWith('+match Simulator\t')) continue;
+          const name = line.slice('+match Simulator\t'.length);
+          const ready = name === 'mm-a' && events.includes('open:SIM-UDID-A');
+          setImmediate(() => {
+            if (ready) {
+              proc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+            } else {
+              proc.emitStderrJson({
+                type: 'add_failed',
+                error: `no window matching '${name}' in Simulator (visible: ; all: )`,
+              });
+            }
+          });
+        }
+      });
+    },
+  });
+
+  const startA = startCapture(
+    { slotId: 'mini-mm-a', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-a' },
+    () => {},
+  );
+  const startB = startCapture(
+    { slotId: 'mini-mm-b', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-b' },
+    () => {},
+  );
+
+  // Wait until SIM-UDID-A is inside `open` and SIM-UDID-B is queued behind it, then cancel B.
+  await waitFirstOpenStarted;
+  await sleep(10);
+  const startBRejected = assert.rejects(startB, /capture cancelled/);
+  stopCapture({ slotId: 'mini-mm-b', platform: 'ios' });
+  releaseFirstOpen();
+
+  await startA;
+  await startBRejected;
+  assert.deepEqual(events, ['open:SIM-UDID-A']);
 });
