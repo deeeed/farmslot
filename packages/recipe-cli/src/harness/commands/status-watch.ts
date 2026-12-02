@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { isTerminalWorkerSignalStatus } from '@farmslot/protocol';
+import { readOperationProgress } from '@farmslot/recipe-runner/runtime/operation';
 
 import { color } from '../cli-color.js';
 import { harnessContext, harnessContextField } from '../context-state.js';
@@ -813,8 +814,22 @@ function renderOperations(view: TaskView, out: (style: string, text: string) => 
   const age = innermost.lastOutputAt
     ? `output ${formatDuration(Date.now() - Date.parse(innermost.lastOutputAt))} ago`
     : 'no output yet';
+  // Recent finished steps above the live one, so a watcher sees the run moving.
+  const progress = readOperationProgress(innermost);
+  for (const entry of progress?.recentStages ?? []) {
+    lines.push(
+      out(
+        'dim',
+        `    ✓ ${entry.stage} · ${formatDuration(Date.parse(entry.finishedAt) - Date.parse(entry.startedAt))}`,
+      ),
+    );
+  }
+  const stepLabel = progress ? `step ${progress.stageCount} · ` : '';
+  const stageAge = innermost.stageStartedAt
+    ? ` (${formatDuration(Date.now() - Date.parse(innermost.stageStartedAt))})`
+    : '';
   lines.push(
-    `  ${out('accent', '▶')} ${out('bold', innermost.command)} · ${out('info', innermost.stage ?? 'running')} · ${elapsedOf(innermost)} · ${out('dim', age)}`,
+    `  ${out('accent', '▶')} ${out('bold', innermost.command)} · ${out('dim', stepLabel)}${out('info', innermost.stage ?? 'running')}${out('dim', stageAge)} · ${elapsedOf(innermost)} · ${out('dim', age)}`,
   );
   const quoted = "'" + innermost.logPath.replace(/'/g, "'\\''") + "'";
   lines.push(out('dim', `    log: tail -n 50 -F ${quoted}`));

@@ -102,9 +102,51 @@ export function processStillRunning(pid: number, startedAt: string | undefined):
  */
 const MAX_OPERATION_LOG_BYTES = 2 * 1024 * 1024;
 
+/** A finished stage of a running operation, kept so an observer can show recent progress. */
+export interface OperationStageEntry {
+  stage: string;
+  startedAt: string;
+  finishedAt: string;
+}
+
+/** Progress fields an operation record carries on top of the protocol record. */
+export interface OperationProgress {
+  /** How many stages this operation has started, including the current one. */
+  stageCount?: number;
+  /** The last finished stages, oldest first, at most RECENT_STAGE_LIMIT. */
+  recentStages?: OperationStageEntry[];
+}
+
+export const RECENT_STAGE_LIMIT = 3;
+
+/** The progress fields of a record read from disk, or undefined when absent or malformed. */
+export function readOperationProgress(
+  record: TaskOperation & OperationProgress,
+): { stageCount: number; recentStages: OperationStageEntry[] } | undefined {
+  const value: unknown = record.stageCount;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) return undefined;
+  const raw: unknown = record.recentStages;
+  const recentStages = Array.isArray(raw)
+    ? raw.filter(
+        (entry: unknown): entry is OperationStageEntry =>
+          typeof entry === 'object' &&
+          entry !== null &&
+          'stage' in entry &&
+          typeof entry.stage === 'string' &&
+          'startedAt' in entry &&
+          typeof entry.startedAt === 'string' &&
+          Number.isFinite(Date.parse(entry.startedAt)) &&
+          'finishedAt' in entry &&
+          typeof entry.finishedAt === 'string' &&
+          Number.isFinite(Date.parse(entry.finishedAt)),
+      )
+    : [];
+  return { stageCount: value, recentStages: recentStages.slice(-RECENT_STAGE_LIMIT) };
+}
+
 export class OperationRecord {
   readonly file: string;
-  readonly value: TaskOperation;
+  readonly value: TaskOperation & OperationProgress;
   private readonly files: string[];
   private readonly timer: ReturnType<typeof setInterval>;
   private lastFlush = 0;
@@ -156,8 +198,17 @@ export class OperationRecord {
 
   stage(stage: string): void {
     if (stage === this.value.stage) return;
+    const now = new Date().toISOString();
+    // The stage being replaced is finished: keep it so an observer can show what just ran.
+    if (this.value.stage !== undefined && this.value.stageStartedAt !== undefined) {
+      this.value.recentStages = [
+        ...(this.value.recentStages ?? []),
+        { stage: this.value.stage, startedAt: this.value.stageStartedAt, finishedAt: now },
+      ].slice(-RECENT_STAGE_LIMIT);
+    }
+    this.value.stageCount = (this.value.stageCount ?? 0) + 1;
     this.value.stage = stage;
-    this.value.stageStartedAt = new Date().toISOString();
+    this.value.stageStartedAt = now;
     this.observe(() => this.flush());
   }
 

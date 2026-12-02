@@ -1,0 +1,1 @@
+- `status --watch` shows the step number of the running operation, how long the current step has run, and the last three finished steps above it.
