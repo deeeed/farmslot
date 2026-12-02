@@ -304,3 +304,106 @@ export function shouldPreserveArtifactForDiffContext(
   if (!normalizedArtifactPath) return false;
   return Boolean(diffArtifactCandidate([{ path: normalizedArtifactPath }]));
 }
+
+/**
+ * Build same-run navigation route descriptors for `RunWorkspaceNav` (`run`, `artifacts`,
+ * `recipe`, `compare`, and `diff`) while forwarding explicit snapshot pins (`evidenceDecision`
+ * / `bundleDigest`) on every destination that stays on the same run.
+ */
+export function buildRunWorkspaceNavLinks(input: {
+  runId: string;
+  current?: string | null;
+  routeDecisionKind?: string | null;
+  recipeRunId?: string | null;
+  artifactPath?: string | null;
+  compareRunId?: string | null;
+  compareRecipeRunId?: string | null;
+  compareArtifactPath?: string | null;
+  pinnedEvidenceParams?: Record<string, string>;
+}) {
+  const pins: { evidenceDecision?: string; bundleDigest?: string } = {
+    ...(input.pinnedEvidenceParams?.evidenceDecision
+      ? { evidenceDecision: input.pinnedEvidenceParams.evidenceDecision }
+      : {}),
+    ...(input.pinnedEvidenceParams?.bundleDigest
+      ? { bundleDigest: input.pinnedEvidenceParams.bundleDigest }
+      : {}),
+  };
+  const preservedArtifactPath = workspaceArtifactPathParam(input.artifactPath);
+  const artifactFilterParam = artifactFilterParamForWorkspaceNav(input.current);
+  const preserveDecisionEvidenceArtifact = shouldPreserveArtifactForDecisionEvidenceContext(
+    input.recipeRunId,
+    input.artifactPath,
+  );
+  const decisionEvidenceArtifactFilter =
+    (preserveDecisionEvidenceArtifact
+      ? artifactFilterParamForArtifactPath(input.artifactPath)
+      : undefined) ??
+    artifactFilterParam ??
+    artifactFilterParamForWorkspaceNav('review');
+  const recipeTarget = recipeWorkspaceParam(input.recipeRunId);
+  const compareTargetRunId = input.compareRunId ?? input.runId;
+  const comparePins = compareTargetRunId === input.runId ? pins : {};
+  return {
+    run: {
+      pathname: '/workspace/run/[runId]/evidence' as const,
+      params: {
+        runId: input.runId,
+        ...targetWorkspaceRouteContextParams('run', input.routeDecisionKind),
+        ...pins,
+        ...(input.recipeRunId ? { recipeRun: input.recipeRunId } : {}),
+        ...(preservedArtifactPath ? { artifact: preservedArtifactPath } : {}),
+      },
+    },
+    artifacts: {
+      pathname: '/workspace/run/[runId]/files' as const,
+      params: {
+        runId: input.runId,
+        ...targetWorkspaceRouteContextParams('artifacts', input.routeDecisionKind),
+        ...pins,
+        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+        ...(decisionEvidenceArtifactFilter ? { filter: decisionEvidenceArtifactFilter } : {}),
+        ...(preserveDecisionEvidenceArtifact && input.artifactPath
+          ? { artifact: input.artifactPath }
+          : {}),
+      },
+    },
+    recipe: {
+      pathname: '/workspace/run/[runId]/files' as const,
+      params: {
+        runId: input.runId,
+        ...targetWorkspaceRouteContextParams('recipe', input.routeDecisionKind),
+        ...pins,
+        recipeRun: recipeTarget,
+        filter: artifactFilterParamForWorkspaceNav('recipe'),
+        ...(shouldPreserveArtifactForRecipeContext(recipeTarget, input.artifactPath) &&
+        input.artifactPath
+          ? { artifact: input.artifactPath }
+          : {}),
+      },
+    },
+    compare: {
+      pathname: '/workspace/run/[runId]/files' as const,
+      params: {
+        runId: compareTargetRunId,
+        ...targetWorkspaceRouteContextParams('compare', input.routeDecisionKind),
+        ...comparePins,
+        recipeRun: input.compareRecipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+        filter: artifactFilterParamForWorkspaceNav('compare'),
+        ...(input.compareArtifactPath ? { artifact: input.compareArtifactPath } : {}),
+      },
+    },
+    diff: {
+      pathname: '/workspace/run/[runId]/diff' as const,
+      params: {
+        runId: input.runId,
+        ...targetWorkspaceRouteContextParams('diff', input.routeDecisionKind),
+        ...pins,
+        ...(input.recipeRunId ? { recipeRun: input.recipeRunId } : {}),
+        ...(shouldPreserveArtifactForDiffContext(input.artifactPath) && input.artifactPath
+          ? { path: input.artifactPath }
+          : {}),
+      },
+    },
+  };
+}

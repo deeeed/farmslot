@@ -6,16 +6,12 @@ import { useSlotWorkspaceTabs } from '../features/workspace-shared/slot-workspac
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../lib/artifact-url';
 import { colors, fonts, radii, spacing } from '../lib/theme';
 import {
-  artifactFilterParamForArtifactPath,
-  artifactFilterParamForWorkspaceNav,
+  buildRunWorkspaceNavLinks,
   familyRouteContextForWorkspaceNav,
   familySectionParamForWorkspaceNav,
   familySectionRouteContextParams,
-  recipeWorkspaceParam,
   recipeWorkspaceScopeLabel,
-  shouldPreserveArtifactForDecisionEvidenceContext,
   shouldPreserveArtifactForDiffContext,
-  shouldPreserveArtifactForRecipeContext,
   targetWorkspaceRouteContextParams,
   terminalDetailsParamForWorkspaceNav,
   workspaceArtifactPathParam,
@@ -280,6 +276,7 @@ interface RunWorkspaceNavProps {
   current?: WorkspaceNavTarget;
   routeWorkspace?: WorkspaceRouteWorkspace | null;
   routeDecisionKind?: string | null;
+  pinnedEvidenceParams?: Record<string, string>;
   dense?: boolean;
 }
 
@@ -312,6 +309,7 @@ export function RunWorkspaceNav({
   compareRecipeRunId,
   current,
   routeDecisionKind,
+  pinnedEvidenceParams,
   dense = false,
 }: RunWorkspaceNavProps) {
   const router = useRouter();
@@ -337,18 +335,7 @@ export function RunWorkspaceNav({
     : 'No family';
   const terminalDetailsParam = terminalDetailsParamForWorkspaceNav(current);
   const familySectionParam = familySectionParamForWorkspaceNav(current);
-  const artifactFilterParam = artifactFilterParamForWorkspaceNav(current);
   const preservedArtifactPath = workspaceArtifactPathParam(artifactPath);
-  const preserveDecisionEvidenceArtifact = shouldPreserveArtifactForDecisionEvidenceContext(
-    recipeRunId,
-    artifactPath,
-  );
-  const decisionEvidenceArtifactFilter =
-    (preserveDecisionEvidenceArtifact
-      ? artifactFilterParamForArtifactPath(artifactPath)
-      : undefined) ??
-    artifactFilterParam ??
-    artifactFilterParamForWorkspaceNav('review');
   const recipeScoped = Boolean(recipeRunId) && recipeRunId !== DECISION_EVIDENCE_RECIPE_RUN_PARAM;
   const recipeScopeLabel = recipeWorkspaceScopeLabel(recipeRunId);
   const compareTargetRunId = compareRunId ?? runId;
@@ -356,6 +343,19 @@ export function RunWorkspaceNav({
   const familyRouteContext = familyRouteContextForWorkspaceNav(current, routeDecisionKindParam);
   const targetRouteContext = (targetWorkspace: WorkspaceRouteWorkspace) =>
     targetWorkspaceRouteContextParams(targetWorkspace, routeDecisionKindParam);
+  const runNavLinks = runId
+    ? buildRunWorkspaceNavLinks({
+        runId,
+        current,
+        routeDecisionKind: routeDecisionKindParam,
+        recipeRunId,
+        artifactPath,
+        compareRunId,
+        compareRecipeRunId,
+        compareArtifactPath,
+        pinnedEvidenceParams,
+      })
+    : null;
   const actions: Array<{
     id: WorkspaceNavTarget;
     label: string;
@@ -410,16 +410,8 @@ export function RunWorkspaceNav({
       meta: runId ? (recipeScoped ? 'Recipe ctx' : shortId(runId)) : 'No run',
       disabled: !runId,
       onPress: () => {
-        if (!runId) return;
-        router.push({
-          pathname: '/workspace/run/[runId]/evidence',
-          params: {
-            runId,
-            ...targetRouteContext('run'),
-            ...(recipeRunId ? { recipeRun: recipeRunId } : {}),
-            ...(preservedArtifactPath ? { artifact: preservedArtifactPath } : {}),
-          },
-        });
+        if (!runNavLinks) return;
+        router.push(runNavLinks.run);
       },
     },
     {
@@ -549,17 +541,8 @@ export function RunWorkspaceNav({
       meta: runId ? fileCountNavMeta(artifactCount, 'Evidence') : 'No run',
       disabled: !runId,
       onPress: () => {
-        if (!runId) return;
-        router.push({
-          pathname: '/workspace/run/[runId]/files',
-          params: {
-            runId,
-            ...targetRouteContext('artifacts'),
-            recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-            ...(decisionEvidenceArtifactFilter ? { filter: decisionEvidenceArtifactFilter } : {}),
-            ...(preserveDecisionEvidenceArtifact ? { artifact: artifactPath } : {}),
-          },
-        });
+        if (!runNavLinks) return;
+        router.push(runNavLinks.artifacts);
       },
     },
     {
@@ -573,20 +556,8 @@ export function RunWorkspaceNav({
       }),
       disabled: !runId || recipeAvailable === false,
       onPress: () => {
-        if (!runId) return;
-        const recipeTarget = recipeWorkspaceParam(recipeRunId);
-        router.push({
-          pathname: '/workspace/run/[runId]/files',
-          params: {
-            runId,
-            ...targetRouteContext('recipe'),
-            recipeRun: recipeTarget,
-            filter: artifactFilterParamForWorkspaceNav('recipe'),
-            ...(shouldPreserveArtifactForRecipeContext(recipeTarget, artifactPath)
-              ? { artifact: artifactPath }
-              : {}),
-          },
-        });
+        if (!runNavLinks) return;
+        router.push(runNavLinks.recipe);
       },
     },
 
@@ -600,16 +571,20 @@ export function RunWorkspaceNav({
       disabled: !compareTargetRunId || visualPairCount === 0,
       onPress: () => {
         if (!compareTargetRunId || visualPairCount === 0) return;
-        router.push({
-          pathname: '/workspace/run/[runId]/files',
-          params: {
+        if (runNavLinks) {
+          router.push(runNavLinks.compare);
+          return;
+        }
+        router.push(
+          buildRunWorkspaceNavLinks({
             runId: compareTargetRunId,
-            ...targetRouteContext('compare'),
-            recipeRun: compareRecipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-            filter: artifactFilterParamForWorkspaceNav('compare'),
-            ...(compareArtifactPath ? { artifact: compareArtifactPath } : {}),
-          },
-        });
+            current,
+            routeDecisionKind: routeDecisionKindParam,
+            compareRunId: compareTargetRunId,
+            compareRecipeRunId,
+            compareArtifactPath,
+          }).compare,
+        );
       },
     },
     {
@@ -626,16 +601,8 @@ export function RunWorkspaceNav({
           : 'No target',
       disabled: (!runId && !slotId) || (Boolean(runId) && diffAvailable === false && !slotId),
       onPress: () => {
-        if (runId && diffAvailable !== false) {
-          router.push({
-            pathname: '/workspace/run/[runId]/diff',
-            params: {
-              runId,
-              ...targetRouteContext('diff'),
-              ...(recipeRunId ? { recipeRun: recipeRunId } : {}),
-              ...(shouldPreserveArtifactForDiffContext(artifactPath) ? { path: artifactPath } : {}),
-            },
-          });
+        if (runNavLinks && diffAvailable !== false) {
+          router.push(runNavLinks.diff);
           return;
         }
         if (slotId) {

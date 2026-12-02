@@ -237,4 +237,13 @@ test('linkedRunEvidencePin routes output-review decisions cleanly and enforces a
     `#run/run-1?panel=evidence&tab=evidence&snapshotDecision=out-rev-1&snapshotBundle=${digestB}`,
   );
   assert.equal(mismatchPin?.status, 'unavailable');
+
+  // Search contents' file-scoped `artifactBundle` param must NOT hijack the run-wide snapshot pin.
+  assert.equal(
+    linkedRunEvidencePin(
+      run,
+      `#run/run-1?tab=diff&artifactSearch=contents&artifactFile=a.ts&artifactBundle=${digestA}`,
+    ),
+    undefined,
+  );
 });

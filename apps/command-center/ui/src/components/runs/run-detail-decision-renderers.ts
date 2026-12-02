@@ -306,10 +306,11 @@ function decisionBundleDigest(decision: RunDecision, run: Pick<Run, 'output'>): 
 }
 
 /**
- * Resolve explicit `snapshotDecision`/`snapshotBundle` (and legacy `reviewDecision`/`artifactBundle`)
- * pins from the run detail URL. Dedicated snapshot params stay isolated from viewer-owned params
- * (such as Search contents or evidence reviewer state). Undefined means no explicit pin was requested.
- * Unavailable means the link named a decision or bundle that does not exist or conflicts on this run.
+ * Resolve explicit `snapshotDecision`/`snapshotBundle` (and `reviewDecision`) pins from the run
+ * detail URL. Dedicated snapshot params stay isolated from viewer-owned params (such as Search
+ * contents `artifactBundle` file previews or evidence reviewer state). Undefined means no explicit
+ * pin was requested. Unavailable means the link named a decision or bundle that does not exist or
+ * conflicts on this run.
  */
 export function linkedRunEvidencePin(
   run: Pick<Run, 'id' | 'decisions' | 'output' | 'artifactBundle'>,
@@ -322,9 +323,7 @@ export function linkedRunEvidencePin(
     evidenceReviewerViewFromHash(hash)?.decisionId ||
     params.get('reviewDecision')?.trim() ||
     undefined;
-  const requestedBundle =
-    normalizeBundleDigest(params.get('snapshotBundle')) ??
-    normalizeBundleDigest(params.get('artifactBundle'));
+  const requestedBundle = normalizeBundleDigest(params.get('snapshotBundle'));
   if (!selectedDecision && !requestedBundle) return undefined;
 
   const pending = run.decisions.find((decision) => !decision.resolvedAt);
@@ -383,7 +382,7 @@ export function linkedRunEvidencePin(
     };
   }
 
-  // Bundle-only link (`snapshotBundle=<digest>` / `artifactBundle=<digest>` without a decision pin):
+  // Bundle-only link (`snapshotBundle=<digest>` without a decision pin):
   // bind to the exact decision or retained run bundle carrying that digest, never falling back after recapture.
   for (let i = run.decisions.length - 1; i >= 0; i -= 1) {
     const decision = run.decisions[i]!;

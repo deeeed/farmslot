@@ -9,6 +9,7 @@ import {
   artifactFilterParamForArtifactPath,
   artifactFilterParamForWorkspaceNav,
   artifactWorkspaceNavCurrent,
+  buildRunWorkspaceNavLinks,
   decisionWorkspaceRouteParams,
   familyRouteContextForWorkspaceNav,
   familySectionParamForWorkspaceNav,
@@ -281,4 +282,45 @@ test('shouldPreserveArtifactForDiffContext keeps only renderable diff-like artif
   assert.equal(shouldPreserveArtifactForDiffContext('reports/recipe.json'), false);
   assert.equal(shouldPreserveArtifactForDiffContext(' '), false);
   assert.equal(shouldPreserveArtifactForDiffContext(null), false);
+});
+
+test('buildRunWorkspaceNavLinks preserves snapshot pins on same-run links only', () => {
+  const digest = 'a'.repeat(64);
+  const pinnedEvidenceParams = {
+    evidenceDecision: 'dec-hist',
+    bundleDigest: digest,
+  };
+  const sameRun = buildRunWorkspaceNavLinks({
+    runId: 'run-1',
+    current: 'diff',
+    routeDecisionKind: 'output-review',
+    recipeRunId: 'current-artifacts',
+    artifactPath: 'artifacts/change.patch',
+    compareRunId: 'run-1',
+    compareRecipeRunId: 'current-artifacts',
+    compareArtifactPath: 'artifacts/after.png',
+    pinnedEvidenceParams,
+  });
+  for (const link of [
+    sameRun.run,
+    sameRun.artifacts,
+    sameRun.recipe,
+    sameRun.compare,
+    sameRun.diff,
+  ]) {
+    assert.equal(link.params.runId, 'run-1');
+    assert.equal(link.params.evidenceDecision, 'dec-hist');
+    assert.equal(link.params.bundleDigest, digest);
+  }
+
+  const crossRunCompare = buildRunWorkspaceNavLinks({
+    runId: 'run-1',
+    current: 'diff',
+    compareRunId: 'run-other',
+    compareArtifactPath: 'artifacts/after.png',
+    pinnedEvidenceParams,
+  });
+  assert.equal(crossRunCompare.compare.params.runId, 'run-other');
+  assert.equal('evidenceDecision' in crossRunCompare.compare.params, false);
+  assert.equal('bundleDigest' in crossRunCompare.compare.params, false);
 });

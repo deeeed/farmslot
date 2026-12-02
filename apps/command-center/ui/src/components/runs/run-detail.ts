@@ -1312,6 +1312,9 @@ export class RunDetail extends RunDetailState {
     this._evidenceLightboxCriterionId = selection.criterionId;
     this._evidenceGallery = gallery;
     this._evidenceArtifactUnavailable = null;
+    this._evidenceLightboxPinKey = this.run
+      ? this._snapshotPinKey(linkedRunEvidencePin(this.run))
+      : '';
     this._evidenceLightboxOpen = true;
     if (writeHash) this._updateEvidenceArtifactHash(selection.items[selection.index] ?? null);
   }
@@ -1324,6 +1327,15 @@ export class RunDetail extends RunDetailState {
         : '';
     const bundleDigest = pin.status !== 'unavailable' ? (pin.bundleDigest ?? '') : '';
     return `${pin.status}:${decisionId}:${bundleDigest}`;
+  }
+
+  private _closeStaleEvidenceLightbox(): void {
+    this._evidenceLightboxOpen = false;
+    this._evidenceLightboxItems = [];
+    this._evidenceLightboxIndex = 0;
+    this._evidenceLightboxPinKey = '';
+    this._reviewLinkKey = '';
+    this._reviewLink = undefined;
   }
 
   private _applyEvidenceArtifactFromHash(preserveCurrent = false): void {
@@ -1949,7 +1961,8 @@ export class RunDetail extends RunDetailState {
       recordingPath: linkedView.recordingPath,
       recordingRevision: linkedView.recordingRevision,
     };
-    this._reviewLinkKey = evidenceReviewerViewKey(linkedView);
+    const pinKey = this._snapshotPinKey(linkedRunEvidencePin(this.run));
+    this._reviewLinkKey = `${pinKey}|${evidenceReviewerViewKey(linkedView)}`;
     writeEvidenceReviewerHash(linkedView);
   }
 
@@ -1967,7 +1980,46 @@ export class RunDetail extends RunDetailState {
       this._reviewLink = undefined;
     }
     if (!run || !view || runMountsPublicationGate(run)) return false;
+    const pin = linkedRunEvidencePin(run);
+    const pinKey = this._snapshotPinKey(pin);
+    if (pin?.status === 'unavailable') {
+      this._closeStaleEvidenceLightbox();
+      this._evidenceArtifactUnavailable = {
+        path: view.path ?? view.claimId,
+        reason: pin.reason,
+      };
+      return true;
+    }
+    if (pin) {
+      if (!this._recordedEvidence?.report) {
+        this._closeStaleEvidenceLightbox();
+        if (this._recipeObservation.status === 'error') {
+          this._evidenceArtifactUnavailable = {
+            path: view.path ?? view.claimId,
+            reason:
+              readFailureText(this.recipeQuery, this._now) ||
+              'The pinned evidence snapshot could not be loaded.',
+          };
+        }
+        return true;
+      }
+      const loadedBundle = this._recordedEvidence.report.artifactBundle?.bundleDigest
+        ?.trim()
+        .toLowerCase()
+        .replace(/^sha256:/, '');
+      if (pin.bundleDigest && loadedBundle && loadedBundle !== pin.bundleDigest) {
+        this._closeStaleEvidenceLightbox();
+        this._evidenceArtifactUnavailable = {
+          path: view.path ?? view.claimId,
+          reason: 'The loaded evidence snapshot does not match the pinned bundle.',
+        };
+        return true;
+      }
+    }
     if (view.recipeGroupId && view.recipeGroupId !== this._evidenceGroupId) {
+      if (this._evidenceLightboxOpen && this._evidenceLightboxPinKey !== pinKey) {
+        this._closeStaleEvidenceLightbox();
+      }
       const reason = recipeReviewLinkFailure(
         this.recipeQuery,
         view.recipeGroupId,
@@ -1975,21 +2027,35 @@ export class RunDetail extends RunDetailState {
         this._now,
       );
       if (reason) {
-        this._evidenceLightboxOpen = false;
+        this._closeStaleEvidenceLightbox();
         this._evidenceArtifactUnavailable = { path: view.recipeGroupId, reason };
       }
       return true;
     }
-    if (!model) return true;
+    if (!model) {
+      if (this._evidenceLightboxOpen && this._evidenceLightboxPinKey !== pinKey) {
+        this._closeStaleEvidenceLightbox();
+      }
+      return true;
+    }
     if (
       (view.recordingPath || view.atMs !== undefined || view.timelinePage !== undefined) &&
       !this._recordedEvidence &&
       this.recipeQuery.state.status === 'loading'
+    ) {
+      if (this._evidenceLightboxOpen && this._evidenceLightboxPinKey !== pinKey) {
+        this._closeStaleEvidenceLightbox();
+      }
+      return true;
+    }
+    if (!model.claims.some((claim) => claim.id === view.claimId)) return false;
+    const key = `${pinKey}|${evidenceReviewerViewKey(view)}`;
+    if (
+      this._evidenceLightboxOpen &&
+      key === this._reviewLinkKey &&
+      this._evidenceLightboxPinKey === pinKey
     )
       return true;
-    if (!model.claims.some((claim) => claim.id === view.claimId)) return false;
-    const key = evidenceReviewerViewKey(view);
-    if (this._evidenceLightboxOpen && key === this._reviewLinkKey) return true;
     this._reviewLinkKey = key;
     this._reviewLink = {
       atMs: view.atMs,

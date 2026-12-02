@@ -386,6 +386,7 @@ export default function DiffViewerScreen() {
             visualPairCount={priorityVisualPairs.length}
             compareArtifactPath={priorityVisualPair?.after.path ?? null}
             compareRecipeRunId={priorityCompareRecipeRunId}
+            pinnedEvidenceParams={pinnedRouteParams}
           />
         ) : null}
         <DiffWorkspaceCockpit
