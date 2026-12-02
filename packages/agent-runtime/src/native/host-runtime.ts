@@ -6,8 +6,13 @@ import { RUNTIME_VERSION } from '../version.js';
 
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
 import { type HostIdentity, requestHost } from './ipc.js';
-import { currentRuntimeBuild } from './runtime-build.js';
+import { currentRuntimeBuild, currentRuntimeEnvFingerprint } from './runtime-build.js';
 import { readJson, type RecordedProcess, recordedProcessAlive } from './storage.js';
+
+export interface NativeHostRuntimeCheckOptions {
+  /** Compare inherited provider and GUI-session env fingerprint (default: true). */
+  compareEnv?: boolean;
+}
 
 /**
  * New launches refused by a host on another runtime. `busy` names the live sessions that keep
@@ -17,10 +22,26 @@ export function nativeHostVersionSkew(
   host: HostIdentity,
   busy: readonly string[] = [],
   refreshes = 'It is refreshed when its service next starts, once every runner has stopped.',
+  options: NativeHostRuntimeCheckOptions = {},
 ) {
+  const compareEnv = options.compareEnv ?? true;
+  const currentBuild = currentRuntimeBuild();
+  const currentEnv = currentRuntimeEnvFingerprint();
+  const envDrifted =
+    compareEnv &&
+    host.runtimeVersion === RUNTIME_VERSION &&
+    host.runtimeBuild === currentBuild &&
+    host.runtimeEnvFingerprint !== undefined &&
+    host.runtimeEnvFingerprint !== currentEnv;
+  const nodeDetail = envDrifted
+    ? `build ${currentBuild.slice(0, 12)}, env ${currentEnv.slice(0, 12)}`
+    : `build ${currentBuild.slice(0, 12)}`;
+  const hostDetail = envDrifted
+    ? `build ${host.runtimeBuild?.slice(0, 12) ?? 'unknown'}, env ${host.runtimeEnvFingerprint!.slice(0, 12)}`
+    : `build ${host.runtimeBuild?.slice(0, 12) ?? 'unknown'}`;
   return Object.assign(
     new Error(
-      `Native host runtime version skew: node ${RUNTIME_VERSION} (build ${currentRuntimeBuild().slice(0, 12)}), host ${host.runtimeVersion ?? 'unknown (legacy)'} (build ${host.runtimeBuild?.slice(0, 12) ?? 'unknown'}). ` +
+      `Native host runtime version skew: node ${RUNTIME_VERSION} (${nodeDetail}), host ${host.runtimeVersion ?? 'unknown (legacy)'} (${hostDetail}). ` +
         `Existing sessions remain available; new launches fail until the host is refreshed. ${refreshes} ` +
         (busy.length ? `Busy: ${busy.join('; ')}. ` : '') +
         'See docs/operations/native-host-refresh.md.',
@@ -29,9 +50,23 @@ export function nativeHostVersionSkew(
   );
 }
 
-/** The host runs this installed runtime: the same version and the same built code. */
-export function nativeHostRunsCurrentRuntime(host: HostIdentity): boolean {
-  return host.runtimeVersion === RUNTIME_VERSION && host.runtimeBuild === currentRuntimeBuild();
+/**
+ * The host runs this installed runtime: the same version, built code, and (unless `compareEnv` is
+ * false) inherited provider/GUI session environment fingerprint (legacy hosts without a recorded
+ * fingerprint stay compatible).
+ */
+export function nativeHostRunsCurrentRuntime(
+  host: HostIdentity,
+  options: NativeHostRuntimeCheckOptions = {},
+): boolean {
+  const compareEnv = options.compareEnv ?? true;
+  return (
+    host.runtimeVersion === RUNTIME_VERSION &&
+    host.runtimeBuild === currentRuntimeBuild() &&
+    (!compareEnv ||
+      host.runtimeEnvFingerprint === undefined ||
+      host.runtimeEnvFingerprint === currentRuntimeEnvFingerprint())
+  );
 }
 
 export function assertNativeHostRuntime(host: HostIdentity): void {

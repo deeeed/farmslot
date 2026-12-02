@@ -9,7 +9,7 @@ import { RUNTIME_VERSION } from '../version.js';
 import { recoverStoppedNativeHost } from './host-cleanup-recovery.js';
 import { socketDirectory } from './ipc.js';
 import { NativeProcessTree } from './process-tree.js';
-import { currentRuntimeBuild } from './runtime-build.js';
+import { currentRuntimeBuild, currentRuntimeEnvFingerprint } from './runtime-build.js';
 import {
   alive,
   appendDurable,
@@ -89,6 +89,7 @@ privateDirectory(socketDirectory(root));
 durableWrite(join(root, 'host.json'), {
   runtimeVersion: RUNTIME_VERSION,
   runtimeBuild: currentRuntimeBuild(),
+  runtimeEnvFingerprint: currentRuntimeEnvFingerprint(),
   supportsRuntimeUpgrade: true,
   supportsIdleRunnerUpgrade: true,
   supportsApprovalMode: true,

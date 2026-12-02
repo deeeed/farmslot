@@ -488,6 +488,164 @@ describe('launchBrowser', () => {
     },
   );
 
+  it(
+    'clears quarantine markers when macOS open fails synchronously with no profile processes',
+    { skip: process.platform !== 'darwin' && 'the open path is macOS only' },
+    async () => {
+      const dir = runtime('open-sync-fail');
+      const port = await freePort();
+      const profile = path.join(dir, 'profile');
+      const app = path.join(dir, 'FailOpen.app/Contents/MacOS/chrome');
+      fs.mkdirSync(path.dirname(app), { recursive: true });
+      fs.copyFileSync(chromeBin, app);
+      fs.chmodSync(app, 0o755);
+      const bin = path.join(dir, 'bin');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.writeFileSync(
+        path.join(bin, 'open'),
+        '#!/bin/bash\necho "The application cannot be opened for an unexpected reason, error=Error Domain=OSLaunchdErrorDomain Code=125" >&2\nexit 1\n',
+        { mode: 0o755 },
+      );
+      const savedPath = process.env.PATH;
+      process.env.PATH = `${bin}:${savedPath}`;
+      try {
+        assert.throws(
+          () => launchBrowser(options(dir, port, { chromeBin: app })),
+          /Command failed/u,
+        );
+      } finally {
+        process.env.PATH = savedPath;
+      }
+      assert.equal(hasDetachedLaunchUnproven(profile), false);
+      assert.equal(fs.existsSync(validationPortQuarantinePath(port)), false);
+    },
+  );
+
+  it(
+    'keeps quarantine markers when macOS open fails due to signal or timeout',
+    { skip: process.platform !== 'darwin' && 'the open path is macOS only' },
+    async (t) => {
+      for (const failureKind of ['signal', 'timeout']) {
+        const dir = runtime(`open-uncertain-${failureKind}`);
+        const port = await freePort();
+        const profile = path.join(dir, 'profile');
+        const app = path.join(dir, 'UncertainOpen.app/Contents/MacOS/chrome');
+        fs.mkdirSync(path.dirname(app), { recursive: true });
+        fs.copyFileSync(chromeBin, app);
+        fs.chmodSync(app, 0o755);
+        const childProcess = require('node:child_process');
+        const browserCdp = require('../src/browser-cdp.cjs');
+        const ownership = require('../src/validation-process-ownership.cjs');
+        const modulePath = require.resolve('../src/launch-browser.cjs');
+        const original = require.cache[modulePath];
+        const resolution = path.join(dir, 'browser.json');
+        fs.writeFileSync(
+          resolution,
+          JSON.stringify({ bin: app, extensionLoading: 'load-extension' }),
+        );
+        t.mock.method(browserCdp, 'cdpListenerPids', () => []);
+        t.mock.method(ownership, 'stopProfileProcessesSync', () => {});
+        t.mock.method(ownership, 'profileProcessPids', () => []);
+        t.mock.method(childProcess, 'execFileSync', (file) => {
+          if (file === 'open') {
+            throw Object.assign(
+              new Error(failureKind === 'signal' ? 'open killed' : 'open timed out'),
+              failureKind === 'signal'
+                ? { status: null, signal: 'SIGTERM' }
+                : { code: 'ETIMEDOUT', status: null, signal: null },
+            );
+          }
+          return '';
+        });
+        delete require.cache[modulePath];
+        try {
+          const launcher = require(modulePath).launchBrowser;
+          assert.throws(
+            () => launcher(options(dir, port, { chromeBin: app, browserResolution: resolution })),
+            failureKind === 'signal' ? /open killed/u : /open timed out/u,
+          );
+          assert.equal(hasDetachedLaunchUnproven(profile), true);
+          assert.equal(fs.existsSync(validationPortQuarantinePath(port)), true);
+        } finally {
+          require.cache[modulePath] = original;
+          t.mock.restoreAll();
+        }
+      }
+    },
+  );
+
+  it('handles non-executable binary spawn EACCES before CDP wait and clears quarantine markers', async () => {
+    const dir = runtime('spawn-nonexec');
+    const port = await freePort();
+    const profile = path.join(dir, 'profile');
+    const nonExec = path.join(dir, 'bin/chrome-noexec');
+    fs.mkdirSync(path.dirname(nonExec), { recursive: true });
+    fs.writeFileSync(nonExec, '#!/bin/sh\nexit 0\n', { mode: 0o644 });
+    const resolution = path.join(dir, 'browser.json');
+    fs.writeFileSync(
+      resolution,
+      JSON.stringify({ bin: nonExec, extensionLoading: 'load-extension' }),
+    );
+    const started = Date.now();
+    assert.throws(
+      () =>
+        launchBrowser(options(dir, port, { chromeBin: nonExec, browserResolution: resolution })),
+      /Could not start chrome-noexec: EACCES/u,
+    );
+    // Fails immediately before entering the CDP polling loop.
+    assert.ok(Date.now() - started < 5_000, `took ${Date.now() - started} ms`);
+    // Yield a tick so any unhandled async child 'error' event would surface here.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(hasDetachedLaunchUnproven(profile), false);
+    assert.equal(fs.existsSync(validationPortQuarantinePath(port)), false);
+  });
+
+  for (const scenario of ['zero-pids', 'active-pid', 'ps-fails']) {
+    it(`synchronous launch failure handles quarantine markers safely: ${scenario}`, async (t) => {
+      const dir = runtime(`sync-fail-${scenario}`);
+      const port = await freePort();
+      const profile = path.join(dir, 'profile');
+      const childProcess = require('node:child_process');
+      const browserCdp = require('../src/browser-cdp.cjs');
+      const ownership = require('../src/validation-process-ownership.cjs');
+      const modulePath = require.resolve('../src/launch-browser.cjs');
+      const original = require.cache[modulePath];
+      const resolution = path.join(dir, 'browser.json');
+      fs.writeFileSync(
+        resolution,
+        JSON.stringify({ bin: chromeBin, extensionLoading: 'load-extension' }),
+      );
+      let inspectCalls = 0;
+      t.mock.method(browserCdp, 'cdpListenerPids', () => []);
+      t.mock.method(ownership, 'stopProfileProcessesSync', () => {});
+      t.mock.method(ownership, 'profileProcessPids', () => {
+        inspectCalls += 1;
+        // First call is the pre-launch cleanup; second call is after synchronous launch failure.
+        if (inspectCalls === 1) return [];
+        if (scenario === 'active-pid') return [98765];
+        if (scenario === 'ps-fails') throw new Error('ps unavailable');
+        return [];
+      });
+      t.mock.method(childProcess, 'spawn', () => {
+        throw new Error('spawn EACCES');
+      });
+      delete require.cache[modulePath];
+      try {
+        const launcher = require(modulePath).launchBrowser;
+        assert.throws(
+          () => launcher(options(dir, port, { browserResolution: resolution })),
+          /spawn EACCES/u,
+        );
+        const kept = scenario !== 'zero-pids';
+        assert.equal(hasDetachedLaunchUnproven(profile), kept);
+        assert.equal(fs.existsSync(validationPortQuarantinePath(port)), kept);
+      } finally {
+        require.cache[modulePath] = original;
+        t.mock.restoreAll();
+      }
+    });
+  }
+
   // PATH stubs for lsof (and, with failPs, ps): lsof answers the pre-launch
   // port check, then fails, which is the wait's first call; ps fails once lsof
   // has. Each lsof call is logged, so a test can prove the failure came mid-wait.

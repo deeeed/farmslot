@@ -1277,33 +1277,272 @@ function stringField(value: RuntimeContext | undefined, key: string): string | u
   return typeof value?.[key] === 'string' ? (value[key] as string) : undefined;
 }
 
+export interface ResolveSshHostOptions {
+  execSsh?: (host: string) => string;
+  sshConfigPath?: string;
+  readSshConfig?: (configPath: string) => string;
+}
+
+const VALID_SSH_HOSTNAME = /^[a-zA-Z0-9.-]+$/u;
+const VALID_SSH_HOST_ALIAS = /^[a-zA-Z0-9._-]+$/u;
+const MAX_SSH_INCLUDE_DEPTH = 8;
+const MAX_SSH_INCLUDE_FILES = 64;
+const RECOVERABLE_SSH_STDERR =
+  /no user exists for uid|getpwuid|unknown user|cannot determine (?:your )?user name|operation not permitted/iu;
+
+function invalidSshHostError(host: string): ProjectBindingError {
+  return new ProjectBindingError(
+    'PROJECT_ORIGIN_INVALID',
+    `Cannot resolve SSH repository host ${host}.`,
+    'check the operator SSH host configuration',
+  );
+}
+
+function isRecoverableSshFallbackError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as NodeJS.ErrnoException & {
+    stderr?: string | Buffer;
+    signal?: string | null;
+    killed?: boolean;
+  };
+  if (err.code === 'ENOENT' || err.code === 'EPERM' || err.code === 'EACCES') return true;
+  if (err.code === 'ETIMEDOUT' || err.signal != null || err.killed === true) return false;
+  const stderr =
+    typeof err.stderr === 'string'
+      ? err.stderr
+      : Buffer.isBuffer(err.stderr)
+        ? err.stderr.toString('utf8')
+        : '';
+  const detail = stderr || (typeof err.message === 'string' ? err.message : '');
+  return RECOVERABLE_SSH_STDERR.test(detail);
+}
+
+function sshPatternMatches(host: string, pattern: string): boolean {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/gu, '\\$&');
+  const regex = new RegExp(`^${escaped.replace(/\*/gu, '.*').replace(/\?/gu, '.')}$`, 'iu');
+  return regex.test(host);
+}
+
+function sshHostBlockMatches(host: string, patterns: readonly string[]): boolean {
+  let matched = false;
+  for (const token of patterns) {
+    if (!token) continue;
+    if (token.startsWith('!')) {
+      const negated = token.slice(1);
+      if (negated && sshPatternMatches(host, negated)) return false;
+    } else if (sshPatternMatches(host, token)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+function splitSshTokens(rest: string): string[] {
+  const tokens: string[] = [];
+  for (const match of rest.matchAll(/"([^"]*)"|(\S+)/gu)) {
+    const token = match[1] ?? match[2];
+    if (token) tokens.push(token);
+  }
+  return tokens;
+}
+
+function globSegmentRegex(pattern: string): RegExp {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/gu, '\\$&');
+  return new RegExp(`^${escaped.replace(/\*/gu, '.*').replace(/\?/gu, '.')}$`, 'u');
+}
+
+function expandSshIncludePattern(rawPattern: string, baseDir: string): string[] {
+  let expanded = rawPattern;
+  if (expanded === '~' || expanded.startsWith('~/')) {
+    try {
+      expanded = path.join(os.homedir(), expanded.slice(2));
+    } catch {
+      return [];
+    }
+  }
+  const resolved = path.isAbsolute(expanded)
+    ? path.normalize(expanded)
+    : path.resolve(baseDir, expanded);
+  if (!/[*?]/u.test(resolved)) return [resolved];
+
+  const parsed = path.parse(resolved);
+  const segments = resolved.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  let candidates = [parsed.root];
+  for (const segment of segments) {
+    if (!/[*?]/u.test(segment)) {
+      candidates = candidates.map((dir) => path.join(dir, segment));
+      continue;
+    }
+    const regex = globSegmentRegex(segment);
+    const next: string[] = [];
+    for (const dir of candidates) {
+      let entries: string[];
+      try {
+        entries = fs.readdirSync(dir).sort();
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entry.startsWith('.') && !segment.startsWith('.')) continue;
+        if (regex.test(entry)) next.push(path.join(dir, entry));
+      }
+    }
+    candidates = next;
+    if (candidates.length === 0) break;
+  }
+  return candidates;
+}
+
+function readOptionalSshConfigFile(
+  filePath: string,
+  reader: (configPath: string) => string,
+): string | undefined {
+  try {
+    return reader(filePath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (
+      code === 'ENOENT' ||
+      code === 'EACCES' ||
+      code === 'EPERM' ||
+      code === 'ENOTDIR' ||
+      code === 'EISDIR'
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+interface SshConfigParseContext {
+  baseDir: string;
+  reader: (configPath: string) => string;
+  activeStack: Set<string>;
+  includedCount: number;
+}
+
+function canonicalConfigKey(filePath: string): string {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    return path.resolve(filePath);
+  }
+}
+
+function parseSshConfigHostName(
+  config: string,
+  host: string,
+  ctx: SshConfigParseContext,
+  depth = 0,
+  initialBlockState: 'global' | 'matched' = 'global',
+): string | undefined {
+  let blockState: 'global' | 'matched' | 'unmatched' = initialBlockState;
+  for (const rawLine of config.split(/\r?\n/u)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const match = /^([A-Za-z]+)(?:\s*=\s*|\s+)(.+)$/u.exec(trimmed);
+    if (!match) continue;
+    const keyword = match[1]!.toLowerCase();
+    const rest = match[2]!.trim();
+    if (keyword === 'host') {
+      blockState = sshHostBlockMatches(host, splitSshTokens(rest)) ? 'matched' : 'unmatched';
+      continue;
+    }
+    if (keyword === 'match') {
+      blockState = 'unmatched';
+      continue;
+    }
+    if (keyword === 'include' && blockState !== 'unmatched' && depth < MAX_SSH_INCLUDE_DEPTH) {
+      const childInitialState = blockState === 'matched' ? 'matched' : 'global';
+      for (const pattern of splitSshTokens(rest)) {
+        for (const includePath of expandSshIncludePattern(pattern, ctx.baseDir)) {
+          if (ctx.includedCount >= MAX_SSH_INCLUDE_FILES) return undefined;
+          const key = canonicalConfigKey(includePath);
+          if (ctx.activeStack.has(key)) continue;
+          const included = readOptionalSshConfigFile(includePath, ctx.reader);
+          if (included === undefined) continue;
+          ctx.includedCount += 1;
+          ctx.activeStack.add(key);
+          try {
+            const found = parseSshConfigHostName(included, host, ctx, depth + 1, childInitialState);
+            if (found) return found;
+          } finally {
+            ctx.activeStack.delete(key);
+          }
+        }
+      }
+      continue;
+    }
+    if (keyword === 'hostname' && blockState === 'matched') {
+      const value = rest.replace(/^"(.*)"$/u, '$1').trim();
+      if (value) return value === '%h' ? host : value;
+    }
+  }
+  return undefined;
+}
+
+function resolveFallbackSshConfigHostName(
+  host: string,
+  options: ResolveSshHostOptions,
+): string | undefined {
+  let configPath = options.sshConfigPath;
+  if (!configPath) {
+    try {
+      configPath = path.join(os.homedir(), '.ssh', 'config');
+    } catch {
+      return undefined;
+    }
+  }
+  const reader = options.readSshConfig ?? ((file: string) => fs.readFileSync(file, 'utf8'));
+  const sshConfig = readOptionalSshConfigFile(configPath, reader);
+  if (sshConfig === undefined) return undefined;
+  const ctx: SshConfigParseContext = {
+    baseDir: path.dirname(configPath),
+    reader,
+    activeStack: new Set([canonicalConfigKey(configPath)]),
+    includedCount: 0,
+  };
+  return parseSshConfigHostName(sshConfig, host, ctx);
+}
+
+export function resolveSshHost(host: string, options: ResolveSshHostOptions = {}): string {
+  const runSsh =
+    options.execSsh ??
+    ((target: string) =>
+      execFileSync('ssh', ['-G', '--', target], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 1000,
+      }));
+  try {
+    const config = runSsh(host);
+    const resolved = /^hostname (.+)$/mu.exec(config)?.[1]?.trim();
+    if (!resolved) throw invalidSshHostError(host);
+    return resolved.toLowerCase();
+  } catch (error) {
+    if (error instanceof ProjectBindingError || !isRecoverableSshFallbackError(error)) throw error;
+    if (!VALID_SSH_HOST_ALIAS.test(host) || host.startsWith('-')) throw invalidSshHostError(host);
+    const configured = resolveFallbackSshConfigHostName(host, options);
+    const candidate = configured ?? host;
+    if (!VALID_SSH_HOSTNAME.test(candidate) || candidate.startsWith('-')) {
+      throw invalidSshHostError(host);
+    }
+    return candidate.toLowerCase();
+  }
+}
+
 function repositoryIdentity(value: string): string {
   if (path.isAbsolute(value)) return pathToFileURL(value).href;
   if (value.startsWith('file:')) return pathToFileURL(fileURLToPath(value)).href;
   const repository = portableRepoIdentity(value);
   if (!repository) return value;
-  const sshHost = (host: string): string => {
-    const config = execFileSync('ssh', ['-G', '--', host], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 1000,
-    });
-    const resolved = /^hostname (.+)$/mu.exec(config)?.[1];
-    if (!resolved)
-      throw new ProjectBindingError(
-        'PROJECT_ORIGIN_INVALID',
-        `Cannot resolve SSH repository host ${host}.`,
-        'check the operator SSH host configuration',
-      );
-    return resolved.toLowerCase();
-  };
   if (URL.canParse(value)) {
     const url = new URL(value);
     if (['https:', 'http:', 'ssh:', 'git:'].includes(url.protocol))
-      return `${url.protocol === 'ssh:' ? sshHost(url.hostname) : url.hostname.toLowerCase()}${url.port ? `:${url.port}` : ''}/${repository}`;
+      return `${url.protocol === 'ssh:' ? resolveSshHost(url.hostname) : url.hostname.toLowerCase()}${url.port ? `:${url.port}` : ''}/${repository}`;
   }
   const scp = /^(?:[^/@:]+@)?([^/:]+):(.+)$/u.exec(value);
-  return scp ? `${sshHost(scp[1]!)}/${repository}` : repository;
+  return scp ? `${resolveSshHost(scp[1]!)}/${repository}` : repository;
 }
 
 /** The package owning a resolved entry, including entries below nested source/dist directories. */

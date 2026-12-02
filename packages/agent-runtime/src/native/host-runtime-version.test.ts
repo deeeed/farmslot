@@ -10,9 +10,18 @@ import { RUNTIME_VERSION } from '../version.js';
 
 import { NativeSessionClient } from './client.js';
 import { setup, stopNativeStack, until } from './durability.test-support.js';
-import { nativeIdleStopCleanupMs } from './host-runtime.js';
+import {
+  nativeHostRunsCurrentRuntime,
+  nativeHostVersionSkew,
+  nativeIdleStopCleanupMs,
+} from './host-runtime.js';
 import { type HostIdentity, requestHost } from './ipc.js';
-import { currentRuntimeBuild, runtimeBuildIdentity } from './runtime-build.js';
+import { nativeRunnerDefinitions } from './registry.js';
+import {
+  currentRuntimeBuild,
+  currentRuntimeEnvFingerprint,
+  runtimeBuildIdentity,
+} from './runtime-build.js';
 import { readJson } from './storage.js';
 import { decodeNativeWorkerLaunch } from './worker-launch.js';
 
@@ -252,4 +261,121 @@ test('an acknowledged upgrade fence refuses late admission through host IPC and 
 test('the idle-stop cleanup budget grows with each live runner', () => {
   assert.equal(nativeIdleStopCleanupMs(0), 10_000);
   assert.equal(nativeIdleStopCleanupMs(3), 55_000);
+});
+
+test('runtimeEnvFingerprint tracks provider and GUI session env without storing values', () => {
+  const base = currentRuntimeEnvFingerprint({
+    CODEX_LB_API_KEY: 'secret-one',
+    SECURITYSESSIONID: '186b1',
+    UNRELATED_VAR: 'a',
+  });
+  const sameRelevant = currentRuntimeEnvFingerprint({
+    SECURITYSESSIONID: '186b1',
+    CODEX_LB_API_KEY: 'secret-one',
+    UNRELATED_VAR: 'b',
+  });
+  const keyChanged = currentRuntimeEnvFingerprint({
+    CODEX_LB_API_KEY: 'secret-two',
+    SECURITYSESSIONID: '186b1',
+  });
+  const sessionChanged = currentRuntimeEnvFingerprint({
+    CODEX_LB_API_KEY: 'secret-one',
+    SECURITYSESSIONID: '186b2',
+  });
+
+  assert.equal(base, sameRelevant);
+  assert.notEqual(base, keyChanged);
+  assert.notEqual(base, sessionChanged);
+  assert.match(base, /^[a-f0-9]{64}$/);
+  assert.ok(!base.includes('secret-one'));
+
+  // Every runner credential/config env var from the shared runner definitions is tracked.
+  const empty = currentRuntimeEnvFingerprint({});
+  const runnerKeys = new Set(
+    Object.values(nativeRunnerDefinitions).flatMap((definition) => definition.account.unset),
+  );
+  assert.ok(runnerKeys.has('CURSOR_API_KEY'));
+  assert.ok(runnerKeys.has('XAI_API_KEY'));
+  for (const key of runnerKeys) {
+    assert.notEqual(
+      currentRuntimeEnvFingerprint({ [key]: 'probe-value' }),
+      empty,
+      `expected ${key} from nativeRunnerDefinitions to affect runtimeEnvFingerprint`,
+    );
+  }
+});
+
+test('nativeHostRunsCurrentRuntime checks runtimeEnvFingerprint, supports build-only checks, and keeps legacy hosts compatible', () => {
+  const hostBase: HostIdentity = {
+    runtimeVersion: RUNTIME_VERSION,
+    runtimeBuild: currentRuntimeBuild(),
+    pid: 1,
+    token: 'tok',
+    socket: '/tmp/s',
+  };
+
+  // Legacy HostIdentity without runtimeEnvFingerprint remains compatible.
+  assert.equal(nativeHostRunsCurrentRuntime(hostBase), true);
+
+  // Matching runtimeEnvFingerprint passes.
+  const matching: HostIdentity = {
+    ...hostBase,
+    runtimeEnvFingerprint: currentRuntimeEnvFingerprint(),
+  };
+  assert.equal(nativeHostRunsCurrentRuntime(matching), true);
+
+  // Different runtimeEnvFingerprint fails by default and mentions env hash in skew error.
+  const drifted: HostIdentity = {
+    ...hostBase,
+    runtimeEnvFingerprint: '0'.repeat(64),
+  };
+  assert.equal(nativeHostRunsCurrentRuntime(drifted), false);
+  const skew = nativeHostVersionSkew(drifted);
+  assert.match(skew.message, /env 000000000000/);
+
+  // Build-only checks (e.g. manual CLI refresh from an operator shell) ignore env drift.
+  assert.equal(nativeHostRunsCurrentRuntime(drifted, { compareEnv: false }), true);
+  assert.doesNotMatch(
+    nativeHostVersionSkew(drifted, [], undefined, { compareEnv: false }).message,
+    /env 000000000000/,
+  );
+});
+
+test('warm refreshes an idle host when CODEX_LB_API_KEY or SECURITYSESSIONID drifts', async () => {
+  const fixture = setup();
+  const client = new NativeSessionClient(fixture.root);
+  const savedCodexKey = process.env.CODEX_LB_API_KEY;
+  const savedSecuritySession = process.env.SECURITYSESSIONID;
+  try {
+    delete process.env.CODEX_LB_API_KEY;
+    process.env.SECURITYSESSIONID = '186a1';
+    await client.warm();
+    const hostFile = join(fixture.root, 'host.json');
+    const first = readJson<HostIdentity>(hostFile);
+    assert.equal(first.runtimeEnvFingerprint, currentRuntimeEnvFingerprint());
+    assert.equal(nativeHostRunsCurrentRuntime(first), true);
+
+    // Adding CODEX_LB_API_KEY drifts the fingerprint and recycles the idle supervisor.
+    process.env.CODEX_LB_API_KEY = 'rotated-key';
+    assert.equal(nativeHostRunsCurrentRuntime(first), false);
+    await client.warm();
+    const afterKey = readJson<HostIdentity>(hostFile);
+    assert.notEqual(afterKey.pid, first.pid, 'idle host must recycle when provider env drifts');
+    assert.equal(afterKey.runtimeEnvFingerprint, currentRuntimeEnvFingerprint());
+    assert.ok(!readFileSync(hostFile, 'utf8').includes('rotated-key'));
+
+    // Changing SECURITYSESSIONID (macOS GUI login/WindowServer restart) recycles it too.
+    process.env.SECURITYSESSIONID = '186a2';
+    assert.equal(nativeHostRunsCurrentRuntime(afterKey), false);
+    await client.warm();
+    const afterGui = readJson<HostIdentity>(hostFile);
+    assert.notEqual(afterGui.pid, afterKey.pid, 'idle host must recycle when GUI session drifts');
+    assert.equal(afterGui.runtimeEnvFingerprint, currentRuntimeEnvFingerprint());
+  } finally {
+    if (savedCodexKey === undefined) delete process.env.CODEX_LB_API_KEY;
+    else process.env.CODEX_LB_API_KEY = savedCodexKey;
+    if (savedSecuritySession === undefined) delete process.env.SECURITYSESSIONID;
+    else process.env.SECURITYSESSIONID = savedSecuritySession;
+    await stopNativeStack(fixture);
+  }
 });
