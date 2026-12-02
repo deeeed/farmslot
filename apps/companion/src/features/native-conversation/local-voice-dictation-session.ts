@@ -1,0 +1,565 @@
+import type { VoiceAsrModelSource, VoiceAsrSetupModelStatus } from '../../lib/voice-asr-models';
+
+import {
+  buildDictationTempFilename,
+  isAbandonedDictationAudioFile,
+  isMissingFileError,
+  isVoiceDictationActive,
+  type LocalVoiceDictationPhase,
+  mergeDictatedTranscript,
+  resolveLocalVoiceReadiness,
+} from './local-voice-dictation';
+
+export interface DictationRecordingResult {
+  fileUri?: string;
+}
+
+export interface DictationRecorderAdapter {
+  startRecording: (config: DictationRecordingConfig) => Promise<unknown>;
+  stopRecording: () => Promise<DictationRecordingResult | null | undefined>;
+}
+
+export interface DictationRecordingConfig {
+  sampleRate: 16000;
+  channels: 1;
+  encoding: 'pcm_16bit';
+  intervalAnalysis: 100;
+  segmentDurationMs: 100;
+  keepAwake: false;
+  showNotification: false;
+  enableProcessing: true;
+  keepFullAnalysis: false;
+  filename: string;
+  output: { primary: { enabled: true } };
+}
+
+export interface DictationModelSnapshot {
+  model: { id: string; name: string };
+  status: VoiceAsrSetupModelStatus;
+  source: VoiceAsrModelSource;
+  progress: number | null;
+  message: string;
+}
+
+export interface DictationRuntimeSnapshot {
+  available: boolean;
+  message: string;
+}
+
+export interface DictationPermissionResult {
+  granted: boolean;
+  blocked?: boolean;
+  message?: string;
+}
+
+export interface DictationTranscriptResult {
+  status: 'transcript_ready' | 'model_unavailable' | 'error';
+  transcript: string;
+  message: string;
+}
+
+export interface LocalVoiceDictationSessionState {
+  phase: LocalVoiceDictationPhase;
+  statusMessage: string | null;
+  permissionBlocked: boolean;
+  downloadProgress: number | null;
+  runtimeState: DictationRuntimeSnapshot | null;
+  modelState: DictationModelSnapshot | null;
+}
+
+export interface LocalVoiceDictationContext {
+  sessionScope: string;
+  draft: string;
+  editable: boolean;
+  composerVisible: boolean;
+  focused: boolean;
+  canSendInput: boolean;
+  hasUploadingAttachments: boolean;
+  attachModalOpen: boolean;
+  onApplyDraft: (nextDraft: string) => void;
+  onAutoSendDraft: (nextDraft: string) => Promise<void> | void;
+}
+
+export interface LocalVoiceDictationSessionDeps {
+  getRecorder: () => DictationRecorderAdapter;
+  getRuntimeState: () => Promise<DictationRuntimeSnapshot>;
+  resolveSelectedModelId: (currentModelId: string) => Promise<string>;
+  getModelState: (modelId: string) => Promise<DictationModelSnapshot>;
+  downloadModel: (
+    modelId: string,
+    onState: (state: DictationModelSnapshot) => void,
+  ) => Promise<DictationModelSnapshot>;
+  ensurePermission: () => Promise<DictationPermissionResult>;
+  transcribe: (
+    recording: DictationRecordingResult | null | undefined,
+    modelId: string,
+  ) => Promise<DictationTranscriptResult>;
+  getTempDirectory: () => string | null;
+  listDirectory: (dirUri: string) => Promise<string[]>;
+  deleteFile: (fileUri: string) => Promise<void>;
+  triggerHaptic: () => Promise<void>;
+  warn: (message: string, ...args: unknown[]) => void;
+  now: () => number;
+  initialModelId: string;
+  onStateChange: (state: LocalVoiceDictationSessionState) => void;
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isExpectedAlreadyStoppedError(error: unknown): boolean {
+  return /not recording|no active recording|already stopped/i.test(getErrorMessage(error));
+}
+
+function joinDirUri(dirUri: string, filename: string): string {
+  return dirUri.endsWith('/') ? `${dirUri}${filename}` : `${dirUri}/${filename}`;
+}
+
+export interface LocalVoiceDictationSession {
+  getState: () => LocalVoiceDictationSessionState;
+  updateContext: (next: LocalVoiceDictationContext) => void;
+  initialize: () => Promise<void>;
+  refreshModelState: () => Promise<DictationModelSnapshot>;
+  sweepAbandonedTempFiles: () => Promise<number>;
+  start: () => Promise<void>;
+  stop: (autoSend: boolean) => Promise<void>;
+  toggle: () => Promise<void>;
+  cancel: () => Promise<void>;
+  downloadModel: () => Promise<void>;
+  dismissStatus: () => void;
+  dispose: () => Promise<void>;
+}
+
+export function createLocalVoiceDictationSession(
+  initialContext: LocalVoiceDictationContext,
+  deps: LocalVoiceDictationSessionDeps,
+): LocalVoiceDictationSession {
+  let context = initialContext;
+  let state: LocalVoiceDictationSessionState = {
+    phase: 'idle',
+    statusMessage: null,
+    permissionBlocked: false,
+    downloadProgress: null,
+    runtimeState: null,
+    modelState: null,
+  };
+
+  let disposed = false;
+  let recording = false;
+  let busy = false;
+  let downloading = false;
+  let operationId = 0;
+  let currentModelId = deps.initialModelId;
+  let activeRecordingModelId: string | null = null;
+  let activeRecordingFilename: string | null = null;
+
+  function setState(patch: Partial<LocalVoiceDictationSessionState>) {
+    state = { ...state, ...patch };
+    if (!disposed) {
+      deps.onStateChange(state);
+    }
+  }
+
+  async function safeDeleteTempFile(fileUri: string): Promise<void> {
+    try {
+      await deps.deleteFile(fileUri);
+    } catch (cause) {
+      // ENOENT means the temp file was already removed before cleanup ran.
+      if (isMissingFileError(cause)) return;
+      deps.warn('[voice-dictation] Failed to delete temp audio file:', fileUri, cause);
+    }
+  }
+
+  async function safeStopAndDeleteRecorder(): Promise<void> {
+    try {
+      const result = await deps.getRecorder().stopRecording();
+      if (result?.fileUri) {
+        await safeDeleteTempFile(result.fileUri);
+      }
+    } catch (cause) {
+      // Recorder may already have stopped on OS interruption or concurrent shutdown.
+      if (isExpectedAlreadyStoppedError(cause)) return;
+      deps.warn('[voice-dictation] Failed to stop active recording during cleanup:', cause);
+    }
+  }
+
+  function safeTriggerHaptic(): void {
+    void deps.triggerHaptic().catch((cause) => {
+      // Haptics are optional tactile feedback and unavailable on some simulators/devices.
+      deps.warn('[voice-dictation] Haptics feedback unavailable:', cause);
+    });
+  }
+
+  async function refreshModelState(): Promise<DictationModelSnapshot> {
+    const resolvedModelId = await deps.resolveSelectedModelId(currentModelId);
+    const nextModelState = await deps.getModelState(resolvedModelId);
+    currentModelId = nextModelState.model.id;
+    if (!disposed) {
+      const patch: Partial<LocalVoiceDictationSessionState> = { modelState: nextModelState };
+      if (nextModelState.status === 'ready' && state.phase === 'model_unavailable') {
+        patch.phase = 'idle';
+        patch.statusMessage = null;
+      }
+      setState(patch);
+    }
+    return nextModelState;
+  }
+
+  async function sweepAbandonedTempFiles(): Promise<number> {
+    const tempDir = deps.getTempDirectory();
+    if (!tempDir) return 0;
+    let entries: string[];
+    try {
+      entries = await deps.listDirectory(tempDir);
+    } catch (cause) {
+      // Directory may not exist yet before the first recording.
+      if (isMissingFileError(cause)) return 0;
+      deps.warn('[voice-dictation] Failed to scan temp audio directory:', tempDir, cause);
+      return 0;
+    }
+
+    let removedCount = 0;
+    for (const entry of entries) {
+      if (!isAbandonedDictationAudioFile(entry, activeRecordingFilename)) continue;
+      await safeDeleteTempFile(joinDirUri(tempDir, entry));
+      removedCount += 1;
+    }
+    return removedCount;
+  }
+
+  async function discardActive(): Promise<void> {
+    operationId += 1;
+    busy = false;
+    const wasRecording = recording;
+    recording = false;
+    activeRecordingModelId = null;
+    activeRecordingFilename = null;
+    if (!disposed && !downloading) {
+      setState({
+        phase: 'idle',
+        statusMessage: null,
+        permissionBlocked: false,
+      });
+    }
+    if (wasRecording) {
+      await safeStopAndDeleteRecorder();
+    }
+  }
+
+  async function initialize(): Promise<void> {
+    try {
+      const nextRuntime = await deps.getRuntimeState();
+      if (!disposed) {
+        setState({ runtimeState: nextRuntime });
+      }
+    } catch (cause) {
+      if (!disposed) {
+        setState({
+          runtimeState: {
+            available: false,
+            message: `Sherpa native runtime check failed: ${getErrorMessage(cause)}.`,
+          },
+        });
+      }
+    }
+    try {
+      await refreshModelState();
+    } catch (cause) {
+      deps.warn('[voice-dictation] Initial voice model probe failed:', cause);
+    }
+    await sweepAbandonedTempFiles();
+  }
+
+  async function start(): Promise<void> {
+    if (busy || recording || downloading || disposed) return;
+    if (
+      !context.editable ||
+      !context.composerVisible ||
+      !context.focused ||
+      context.attachModalOpen
+    ) {
+      return;
+    }
+
+    const opId = ++operationId;
+    busy = true;
+    setState({
+      phase: 'preparing',
+      statusMessage: 'Preparing microphone…',
+      permissionBlocked: false,
+    });
+
+    try {
+      let currentRuntime = state.runtimeState;
+      if (!currentRuntime) {
+        currentRuntime = await deps.getRuntimeState();
+        if (opId !== operationId || disposed) return;
+        setState({ runtimeState: currentRuntime });
+      }
+
+      // Always verify live model availability on disk before opening the microphone so a model
+      // deleted or switched in Settings is never treated as stale-ready.
+      const freshModelState = await refreshModelState();
+      if (opId !== operationId || disposed) return;
+
+      const readiness = resolveLocalVoiceReadiness({
+        runtimeReady: currentRuntime.available,
+        runtimeMessage: currentRuntime.message,
+        modelStatus: freshModelState.status,
+        modelName: freshModelState.model.name,
+        modelMessage: freshModelState.message,
+      });
+      if (readiness.needsModelSetup) {
+        setState({
+          phase: 'model_unavailable',
+          statusMessage: readiness.message,
+        });
+        return;
+      }
+      if (!readiness.ready) {
+        setState({
+          phase: 'error',
+          statusMessage: readiness.message ?? 'On-device voice dictation is unavailable.',
+        });
+        return;
+      }
+
+      const permission = await deps.ensurePermission();
+      if (opId !== operationId || disposed) return;
+      if (!permission.granted) {
+        setState({
+          phase: 'permission_denied',
+          permissionBlocked: Boolean(permission.blocked),
+          statusMessage:
+            permission.message ?? 'Microphone permission is required for voice dictation.',
+        });
+        return;
+      }
+
+      const filename = buildDictationTempFilename(deps.now(), opId);
+      activeRecordingFilename = filename;
+      const config: DictationRecordingConfig = {
+        sampleRate: 16000,
+        channels: 1,
+        encoding: 'pcm_16bit',
+        intervalAnalysis: 100,
+        segmentDurationMs: 100,
+        keepAwake: false,
+        showNotification: false,
+        enableProcessing: true,
+        keepFullAnalysis: false,
+        filename,
+        output: { primary: { enabled: true } },
+      };
+
+      // Start directly without a separate prepareRecording() call so cancellation never leaves
+      // native audio hardware prepared with stale config.
+      await deps.getRecorder().startRecording(config);
+      if (opId !== operationId || disposed) {
+        activeRecordingFilename = null;
+        await safeStopAndDeleteRecorder();
+        return;
+      }
+
+      recording = true;
+      activeRecordingModelId = freshModelState.model.id;
+      safeTriggerHaptic();
+      setState({
+        phase: 'recording',
+        statusMessage: null,
+      });
+    } catch (cause) {
+      activeRecordingFilename = null;
+      activeRecordingModelId = null;
+      if (opId === operationId && !disposed) {
+        setState({
+          phase: 'error',
+          statusMessage: `Could not start dictation: ${getErrorMessage(cause)}`,
+        });
+      }
+    } finally {
+      if (opId === operationId) {
+        busy = false;
+      }
+    }
+  }
+
+  async function stop(autoSend: boolean): Promise<void> {
+    if (!recording || busy || disposed) return;
+    const opId = ++operationId;
+    busy = true;
+    recording = false;
+    const pinnedModelId = activeRecordingModelId ?? currentModelId;
+    activeRecordingModelId = null;
+
+    setState({
+      phase: 'transcribing',
+      statusMessage: autoSend ? 'Transcribing & sending…' : 'Transcribing locally…',
+    });
+    safeTriggerHaptic();
+
+    let recordedFileUri: string | null = null;
+    try {
+      const resultRecording = await deps.getRecorder().stopRecording();
+      recordedFileUri = resultRecording?.fileUri ?? null;
+      if (opId !== operationId || disposed) return;
+
+      const result = await deps.transcribe(resultRecording, pinnedModelId);
+      if (opId !== operationId || disposed) return;
+
+      if (result.status === 'transcript_ready' && result.transcript.trim()) {
+        const merged = mergeDictatedTranscript(context.draft, result.transcript);
+        setState({
+          phase: 'idle',
+          statusMessage: null,
+          permissionBlocked: false,
+        });
+        if (autoSend && context.canSendInput && !context.hasUploadingAttachments) {
+          await context.onAutoSendDraft(merged);
+        } else {
+          context.onApplyDraft(merged);
+        }
+        return;
+      }
+
+      if (result.status === 'model_unavailable') {
+        setState({
+          phase: 'model_unavailable',
+          statusMessage: result.message,
+        });
+        return;
+      }
+
+      setState({
+        phase: 'error',
+        statusMessage: result.message || 'No speech detected. Try again.',
+      });
+    } catch (cause) {
+      if (opId === operationId && !disposed) {
+        setState({
+          phase: 'error',
+          statusMessage: `Transcription failed: ${getErrorMessage(cause)}`,
+        });
+      }
+    } finally {
+      activeRecordingFilename = null;
+      if (recordedFileUri) {
+        await safeDeleteTempFile(recordedFileUri);
+      }
+      if (opId === operationId) {
+        busy = false;
+      }
+    }
+  }
+
+  async function downloadModel(): Promise<void> {
+    if (downloading || recording || busy || disposed) return;
+    if (state.modelState?.source === 'configured') return;
+    downloading = true;
+    setState({
+      phase: 'downloading',
+      downloadProgress: 0,
+      statusMessage: `Downloading ${state.modelState?.model.name ?? 'voice model'}…`,
+      permissionBlocked: false,
+    });
+    try {
+      const targetModelId = await deps.resolveSelectedModelId(currentModelId);
+      currentModelId = targetModelId;
+      const finalState = await deps.downloadModel(targetModelId, (progressState) => {
+        if (disposed) return;
+        setState({
+          phase: 'downloading',
+          modelState: progressState,
+          downloadProgress: progressState.progress,
+          statusMessage: progressState.message,
+        });
+      });
+      currentModelId = finalState.model.id;
+      if (disposed) return;
+      if (finalState.status === 'ready') {
+        setState({
+          phase: 'idle',
+          modelState: finalState,
+          downloadProgress: null,
+          statusMessage: null,
+        });
+      } else {
+        setState({
+          phase: 'model_unavailable',
+          modelState: finalState,
+          downloadProgress: null,
+          statusMessage: finalState.message,
+        });
+      }
+    } catch (cause) {
+      if (!disposed) {
+        setState({
+          phase: 'model_unavailable',
+          downloadProgress: null,
+          statusMessage: `Download failed: ${getErrorMessage(cause)}`,
+        });
+      }
+    } finally {
+      downloading = false;
+    }
+  }
+
+  function updateContext(next: LocalVoiceDictationContext): void {
+    const prev = context;
+    context = next;
+
+    const sessionChanged = prev.sessionScope !== next.sessionScope;
+    const lostVisibilityOrFocus = !next.focused || !next.composerVisible;
+    const modalOpened = next.attachModalOpen;
+    const hasActiveDictation = recording || busy || isVoiceDictationActive(state.phase);
+
+    if (sessionChanged) {
+      if (hasActiveDictation || (state.phase !== 'idle' && state.phase !== 'downloading')) {
+        void discardActive();
+      }
+      return;
+    }
+
+    if ((lostVisibilityOrFocus || modalOpened) && hasActiveDictation) {
+      void discardActive();
+      return;
+    }
+
+    if (!prev.focused && next.focused && !downloading) {
+      void refreshModelState().catch((cause) => {
+        deps.warn('[voice-dictation] Focus voice model refresh failed:', cause);
+      });
+    }
+  }
+
+  function dismissStatus(): void {
+    if (recording || busy || downloading) return;
+    setState({
+      phase: 'idle',
+      statusMessage: null,
+      permissionBlocked: false,
+      downloadProgress: null,
+    });
+  }
+
+  async function dispose(): Promise<void> {
+    disposed = true;
+    await discardActive();
+  }
+
+  return {
+    getState: () => state,
+    updateContext,
+    initialize,
+    refreshModelState,
+    sweepAbandonedTempFiles,
+    start,
+    stop,
+    toggle: () => (recording ? stop(false) : start()),
+    cancel: discardActive,
+    downloadModel,
+    dismissStatus,
+    dispose,
+  };
+}

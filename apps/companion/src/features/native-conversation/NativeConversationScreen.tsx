@@ -329,6 +329,7 @@ export function NativeConversationScreen({
   const jumpLabel = selected ? nativeFollowLabel(follow) : undefined;
   const [showUnavailable, setShowUnavailable] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const composerVisible = selected && !vm.resume.available;
   const composerEditable = vm.writable && !vm.busy && !vm.pending;
   const hasUploadingAttachments = Boolean(
     vm.attachments?.some((item) => item.status === 'uploading'),
@@ -336,16 +337,14 @@ export function NativeConversationScreen({
   const voiceDictation = useLocalVoiceDictation({
     sessionScope: cardSessionScope,
     draft: vm.draft,
-    editable: selected && !vm.resume.available && composerEditable,
+    editable: composerVisible && composerEditable,
+    composerVisible,
     canSendInput: vm.canSendInput,
     hasUploadingAttachments,
     attachModalOpen: attachOpen,
     focused: vm.focused,
     onApplyDraft: actions.setDraft,
-    onAutoSendDraft: async (nextDraft) => {
-      actions.setDraft(nextDraft);
-      await actions.send(undefined, nextDraft);
-    },
+    onAutoSendDraft: (nextDraft) => actions.send(undefined, nextDraft),
   });
   const attachDisabled =
     !composerEditable ||
@@ -758,14 +757,17 @@ export function NativeConversationScreen({
               phase={voiceDictation.phase}
               statusMessage={voiceDictation.statusMessage}
               permissionBlocked={voiceDictation.permissionBlocked}
+              downloadProgress={voiceDictation.downloadProgress}
+              canDownloadInline={voiceDictation.canDownloadInline}
               elapsedMs={voiceDictation.elapsedMs}
               waveformBars={voiceDictation.waveformBars}
               canStopAndSend={voiceDictation.canStopAndSend}
               onStopToDraft={voiceDictation.stopToDraft}
               onStopAndSend={voiceDictation.stopAndSend}
               onCancel={voiceDictation.cancelDictation}
+              onDownloadModel={voiceDictation.downloadVoiceModel}
               onDismiss={voiceDictation.dismissStatus}
-              onOpenVoiceSettings={() => onOpenVoiceSettings?.()}
+              onOpenVoiceSettings={onOpenVoiceSettings}
             />
           ) : null}
           <View style={styles.composerRow}>

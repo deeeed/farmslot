@@ -5,6 +5,7 @@ export type LocalVoiceDictationPhase =
   | 'preparing'
   | 'recording'
   | 'transcribing'
+  | 'downloading'
   | 'model_unavailable'
   | 'permission_denied'
   | 'error';
@@ -51,6 +52,7 @@ export interface LocalVoiceMicButtonState {
 
 export const LOCAL_VOICE_DICTATION_BAR_COUNT = 28;
 export const LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL = 0.14;
+export const DICTATION_TEMP_FILE_PREFIX = 'farmslot-voice-dictation-';
 
 const DB_FLOOR = -55;
 const SPEECH_PEAK_AMPLITUDE = 0.35;
@@ -81,6 +83,44 @@ export function formatDictationElapsed(elapsedMs: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+}
+
+/**
+ * Build a uniquely prefixed temp recording filename (without extension) so dictation WAVs
+ * in `@siteed/audio-studio`'s native default directory can be swept safely without touching
+ * unrelated app files or triggering `@siteed/audio-studio`'s `outputDirectory` leading-slash trim bug.
+ */
+export function buildDictationTempFilename(nowMs: number, operationId: number): string {
+  return `${DICTATION_TEMP_FILE_PREFIX}${Math.max(0, Math.floor(nowMs))}-${Math.max(0, Math.floor(operationId))}`;
+}
+
+/**
+ * Identify abandoned temp WAV files created by Companion local voice dictation.
+ */
+export function isAbandonedDictationAudioFile(
+  filename: string,
+  activeBaseFilename?: string | null,
+): boolean {
+  if (!filename.startsWith(DICTATION_TEMP_FILE_PREFIX) || !filename.endsWith('.wav')) {
+    return false;
+  }
+  if (activeBaseFilename && filename === `${activeBaseFilename}.wav`) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Detect expected "already removed / file not found" errors during temp audio cleanup.
+ */
+export function isMissingFileError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    const text = String(error ?? '');
+    return /enoent|no such file|does not exist|not found/i.test(text);
+  }
+  const code = 'code' in error ? String((error as { code?: unknown }).code ?? '') : '';
+  const message = 'message' in error ? String((error as { message?: unknown }).message ?? '') : '';
+  return /enoent/i.test(code) || /enoent|no such file|does not exist|not found/i.test(message);
 }
 
 function normalizeWaveformPoint(point: LocalVoiceDictationWaveformPoint): number {
@@ -142,8 +182,8 @@ export function resolveLocalVoiceReadiness(input: LocalVoiceReadinessInput): Loc
     const label = input.modelName?.trim() || 'Voice transcription model';
     const fallbackMessage =
       input.modelStatus === 'incomplete'
-        ? `${label} is incomplete. Repair or re-download it in Settings.`
-        : `${label} is not downloaded yet. Set it up in Settings for on-device dictation.`;
+        ? `${label} is incomplete. Download it again to use on-device dictation.`
+        : `${label} is not downloaded yet. Download it to enable on-device dictation.`;
     return {
       ready: false,
       pending: false,
@@ -187,14 +227,22 @@ export function resolveLocalVoiceMicButtonState(
     };
   }
 
-  if (input.phase === 'preparing' || input.phase === 'transcribing') {
+  if (
+    input.phase === 'preparing' ||
+    input.phase === 'transcribing' ||
+    input.phase === 'downloading'
+  ) {
     return {
       disabled: true,
       active: false,
       busy: true,
       needsSetup: false,
       accessibilityLabel:
-        input.phase === 'preparing' ? 'Preparing microphone' : 'Transcribing voice dictation',
+        input.phase === 'preparing'
+          ? 'Preparing microphone'
+          : input.phase === 'downloading'
+            ? 'Downloading voice model'
+            : 'Transcribing voice dictation',
     };
   }
 
@@ -229,7 +277,7 @@ export function resolveLocalVoiceMicButtonState(
       busy: false,
       needsSetup: true,
       accessibilityLabel: 'Dictate message (voice model setup required)',
-      accessibilityHint: 'Shows shortcut to download an on-device voice model in Settings',
+      accessibilityHint: 'Shows inline download action for the on-device voice model',
     };
   }
 

@@ -806,8 +806,14 @@ export function useNativeConversationController(params: NativeConversationParams
         !nativeSendLabel(session.state) ||
         pendingRef.current ||
         (!trimmed && !currentAttachments.length)
-      )
+      ) {
+        if (overrideText !== undefined && trimmed) {
+          draftRef.current = overrideText;
+          setDraft(overrideText);
+          await persist(overrideText, pendingRef.current, responsesRef.current);
+        }
         return;
+      }
       if (currentAttachments.some((item) => item.status === 'uploading')) {
         throw new Error('Wait for attachments to finish uploading before sending.');
       }

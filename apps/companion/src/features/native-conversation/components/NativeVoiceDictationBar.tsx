@@ -15,26 +15,32 @@ export interface NativeVoiceDictationBarProps {
   phase: LocalVoiceDictationPhase;
   statusMessage: string | null;
   permissionBlocked: boolean;
+  downloadProgress: number | null;
+  canDownloadInline: boolean;
   elapsedMs: number;
   waveformBars: readonly number[];
   canStopAndSend: boolean;
   onStopToDraft: () => void;
   onStopAndSend: () => void;
   onCancel: () => void;
+  onDownloadModel: () => void;
   onDismiss: () => void;
-  onOpenVoiceSettings: () => void;
+  onOpenVoiceSettings?: () => void;
 }
 
 export function NativeVoiceDictationBar({
   phase,
   statusMessage,
   permissionBlocked,
+  downloadProgress,
+  canDownloadInline,
   elapsedMs,
   waveformBars,
   canStopAndSend,
   onStopToDraft,
   onStopAndSend,
   onCancel,
+  onDownloadModel,
   onDismiss,
   onOpenVoiceSettings,
 }: NativeVoiceDictationBarProps) {
@@ -132,13 +138,36 @@ export function NativeVoiceDictationBar({
     );
   }
 
+  if (phase === 'downloading') {
+    const pct =
+      downloadProgress != null && Number.isFinite(downloadProgress)
+        ? Math.round(Math.min(1, Math.max(0, downloadProgress)) * 100)
+        : null;
+    return (
+      <View testID="companion-native-voice-bar" style={[styles.bar, styles.setupBar]}>
+        <View style={styles.statusRow}>
+          <ActivityIndicator size="small" color={colors.accent} />
+          <Text testID="companion-native-voice-status" style={styles.statusText}>
+            {statusMessage ||
+              (pct !== null ? `Downloading voice model: ${pct}%` : 'Preparing voice model…')}
+          </Text>
+        </View>
+        {pct !== null ? (
+          <View testID="companion-native-voice-download-progress" style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${pct}%` }]} />
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
   if (phase === 'model_unavailable') {
     return (
       <View testID="companion-native-voice-bar" style={[styles.bar, styles.setupBar]}>
         <View style={styles.statusRow}>
           <Ionicons name="mic-off-outline" size={16} color={colors.statusWarn} />
           <Text testID="companion-native-voice-status" style={styles.statusText}>
-            {statusMessage || 'Download an on-device voice model in Settings to dictate.'}
+            {statusMessage || 'Download an on-device voice model to dictate.'}
           </Text>
           <Pressable
             testID="companion-native-voice-dismiss"
@@ -151,15 +180,28 @@ export function NativeVoiceDictationBar({
           </Pressable>
         </View>
         <View style={styles.noticeActions}>
-          <Pressable
-            testID="companion-native-voice-setup"
-            accessibilityRole="button"
-            accessibilityLabel="Set up voice model in Settings"
-            style={styles.setupButton}
-            onPress={onOpenVoiceSettings}
-          >
-            <Text style={styles.setupButtonText}>Set up voice model</Text>
-          </Pressable>
+          {canDownloadInline ? (
+            <Pressable
+              testID="companion-native-voice-download"
+              accessibilityRole="button"
+              accessibilityLabel="Download on-device voice model"
+              style={styles.primaryAction}
+              onPress={onDownloadModel}
+            >
+              <Text style={styles.primaryActionText}>Download voice model</Text>
+            </Pressable>
+          ) : null}
+          {onOpenVoiceSettings ? (
+            <Pressable
+              testID="companion-native-voice-setup"
+              accessibilityRole="button"
+              accessibilityLabel="Open voice model settings"
+              style={styles.setupButton}
+              onPress={onOpenVoiceSettings}
+            >
+              <Text style={styles.setupButtonText}>Settings</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     );
@@ -327,18 +369,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-start',
+    gap: spacing.xs + 2,
   },
   setupButton: {
     backgroundColor: colors.bgCardHover,
     borderRadius: radii.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs + 1,
-    minHeight: 28,
+    minHeight: 30,
     justifyContent: 'center',
   },
   setupButtonText: {
     color: colors.accent,
     fontSize: fonts.sizeXs,
     fontWeight: '700',
+  },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.bgCardHover,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: colors.accent,
   },
 });

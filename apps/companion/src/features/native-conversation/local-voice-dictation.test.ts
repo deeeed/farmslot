@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  buildDictationTempFilename,
   buildDictationWaveformBars,
   canStopAndSendDictation,
+  DICTATION_TEMP_FILE_PREFIX,
   formatDictationElapsed,
+  isAbandonedDictationAudioFile,
+  isMissingFileError,
   isVoiceDictationActive,
   LOCAL_VOICE_DICTATION_BAR_COUNT,
   LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL,
@@ -13,6 +17,131 @@ import {
   resolveLocalVoiceReadiness,
   shouldShowVoiceDictationBar,
 } from './local-voice-dictation';
+import {
+  createLocalVoiceDictationSession,
+  type DictationModelSnapshot,
+  type DictationRecordingConfig,
+  type DictationRecordingResult,
+  type DictationTranscriptResult,
+  type LocalVoiceDictationContext,
+  type LocalVoiceDictationSessionDeps,
+  type LocalVoiceDictationSessionState,
+} from './local-voice-dictation-session';
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function createHarness(overrides?: {
+  context?: Partial<LocalVoiceDictationContext>;
+  deps?: Partial<LocalVoiceDictationSessionDeps>;
+}) {
+  const readyModel: DictationModelSnapshot = {
+    model: { id: 'whisper-tiny-en', name: 'Whisper Tiny English' },
+    status: 'ready',
+    source: 'managed',
+    progress: 1,
+    message: 'Whisper Tiny English is ready for on-device transcription.',
+  };
+
+  const startedConfigs: DictationRecordingConfig[] = [];
+  let stopCount = 0;
+  let permissionCalls = 0;
+  const deletedFiles: string[] = [];
+  const appliedDrafts: string[] = [];
+  const autoSentDrafts: string[] = [];
+  const transcribedCalls: Array<{ fileUri?: string; modelId: string }> = [];
+  const warnings: unknown[][] = [];
+  const states: LocalVoiceDictationSessionState[] = [];
+
+  const context: LocalVoiceDictationContext = {
+    sessionScope: 'local:session-1',
+    draft: '',
+    editable: true,
+    composerVisible: true,
+    focused: true,
+    canSendInput: true,
+    hasUploadingAttachments: false,
+    attachModalOpen: false,
+    onApplyDraft: (next) => {
+      appliedDrafts.push(next);
+      context.draft = next;
+    },
+    onAutoSendDraft: async (next) => {
+      autoSentDrafts.push(next);
+      context.draft = '';
+    },
+    ...overrides?.context,
+  };
+
+  const recorder = {
+    startRecording: async (config: DictationRecordingConfig) => {
+      startedConfigs.push(config);
+    },
+    stopRecording: async (): Promise<DictationRecordingResult> => {
+      stopCount += 1;
+      const lastFilename = startedConfigs[startedConfigs.length - 1]?.filename ?? 'clip';
+      return { fileUri: `file:///docs/${lastFilename}.wav` };
+    },
+  };
+
+  const deps: LocalVoiceDictationSessionDeps = {
+    getRecorder: () => recorder,
+    getRuntimeState: async () => ({ available: true, message: 'Ready' }),
+    resolveSelectedModelId: async (current) => current,
+    getModelState: async () => readyModel,
+    downloadModel: async () => readyModel,
+    ensurePermission: async () => {
+      permissionCalls += 1;
+      return { granted: true };
+    },
+    transcribe: async (rec, modelId): Promise<DictationTranscriptResult> => {
+      transcribedCalls.push({ fileUri: rec?.fileUri, modelId });
+      return {
+        status: 'transcript_ready',
+        transcript: 'check the failing tests',
+        message: 'Transcribed locally.',
+      };
+    },
+    getTempDirectory: () => 'file:///docs/',
+    listDirectory: async () => [],
+    deleteFile: async (uri) => {
+      deletedFiles.push(uri);
+    },
+    triggerHaptic: async () => undefined,
+    warn: (...args) => {
+      warnings.push(args);
+    },
+    now: () => 1_700_000_000_000,
+    initialModelId: 'whisper-tiny-en',
+    onStateChange: (next) => {
+      states.push(next);
+    },
+    ...overrides?.deps,
+  };
+
+  const session = createLocalVoiceDictationSession(context, deps);
+  return {
+    session,
+    context,
+    startedConfigs,
+    getStopCount: () => stopCount,
+    getPermissionCalls: () => permissionCalls,
+    deletedFiles,
+    appliedDrafts,
+    autoSentDrafts,
+    transcribedCalls,
+    warnings,
+    states,
+    readyModel,
+  };
+}
 
 test('mergeDictatedTranscript inserts into empty draft and preserves draft on empty transcript', () => {
   assert.equal(mergeDictatedTranscript('', 'Check the failing tests'), 'Check the failing tests');
@@ -43,6 +172,19 @@ test('formatDictationElapsed handles zero, negative, non-finite, and multi-minut
   assert.equal(formatDictationElapsed(9_400), '0:09');
   assert.equal(formatDictationElapsed(65_000), '1:05');
   assert.equal(formatDictationElapsed(612_000), '10:12');
+});
+
+test('dictation temp filename helpers identify only abandoned dictation WAV files and missing-file errors', () => {
+  const baseName = buildDictationTempFilename(1700000000000, 3);
+  assert.equal(baseName, `${DICTATION_TEMP_FILE_PREFIX}1700000000000-3`);
+  assert.equal(isAbandonedDictationAudioFile(`${baseName}.wav`), true);
+  assert.equal(isAbandonedDictationAudioFile(`${baseName}.wav`, baseName), false);
+  assert.equal(isAbandonedDictationAudioFile('other-recording.wav'), false);
+  assert.equal(isAbandonedDictationAudioFile(`${baseName}.txt`), false);
+
+  assert.equal(isMissingFileError({ code: 'ENOENT', message: 'missing' }), true);
+  assert.equal(isMissingFileError(new Error('File does not exist')), true);
+  assert.equal(isMissingFileError(new Error('EACCES: permission denied')), false);
 });
 
 test('buildDictationWaveformBars windows to maxBars and normalizes amplitude, rms, dB, and silence', () => {
@@ -103,7 +245,7 @@ test('resolveLocalVoiceReadiness classifies runtime unavailable, pending, setup 
   });
   assert.equal(notDownloaded.ready, false);
   assert.equal(notDownloaded.needsModelSetup, true);
-  assert.match(notDownloaded.message ?? '', /Whisper Tiny English.*Settings/i);
+  assert.match(notDownloaded.message ?? '', /Whisper Tiny English.*Download/i);
 
   const incomplete = resolveLocalVoiceReadiness({
     runtimeReady: true,
@@ -125,7 +267,7 @@ test('resolveLocalVoiceReadiness classifies runtime unavailable, pending, setup 
   assert.equal(ready.message, null);
 });
 
-test('resolveLocalVoiceMicButtonState handles recording, busy, disabled, setup, and idle states', () => {
+test('resolveLocalVoiceMicButtonState handles recording, busy, downloading, disabled, setup, and idle states', () => {
   const recording = resolveLocalVoiceMicButtonState({
     phase: 'recording',
     editable: true,
@@ -137,6 +279,17 @@ test('resolveLocalVoiceMicButtonState handles recording, busy, disabled, setup, 
   assert.equal(recording.active, true);
   assert.equal(recording.busy, false);
   assert.match(recording.accessibilityLabel, /Stop voice dictation/i);
+
+  const downloading = resolveLocalVoiceMicButtonState({
+    phase: 'downloading',
+    editable: true,
+    attachModalOpen: false,
+    needsModelSetup: true,
+    runtimeUnavailable: false,
+  });
+  assert.equal(downloading.disabled, true);
+  assert.equal(downloading.busy, true);
+  assert.match(downloading.accessibilityLabel, /Downloading voice model/i);
 
   const preparing = resolveLocalVoiceMicButtonState({
     phase: 'preparing',
@@ -241,12 +394,252 @@ test('canStopAndSendDictation, shouldShowVoiceDictationBar, and isVoiceDictation
   assert.equal(shouldShowVoiceDictationBar('idle', '   '), false);
   assert.equal(shouldShowVoiceDictationBar('idle', 'Notice'), true);
   assert.equal(shouldShowVoiceDictationBar('recording', null), true);
+  assert.equal(shouldShowVoiceDictationBar('downloading', null), true);
   assert.equal(shouldShowVoiceDictationBar('model_unavailable', null), true);
 
   assert.equal(isVoiceDictationActive('idle'), false);
   assert.equal(isVoiceDictationActive('error'), false);
+  assert.equal(isVoiceDictationActive('downloading'), false);
   assert.equal(isVoiceDictationActive('model_unavailable'), false);
   assert.equal(isVoiceDictationActive('preparing'), true);
   assert.equal(isVoiceDictationActive('recording'), true);
   assert.equal(isVoiceDictationActive('transcribing'), true);
+});
+
+test('Stop & Send merges draft and transcript, dispatches once, clears draft, and deletes temp WAV', async () => {
+  const h = createHarness({
+    context: { draft: 'Review PR 42' },
+    deps: {
+      transcribe: async () => ({
+        status: 'transcript_ready',
+        transcript: 'and run tests',
+        message: 'Transcribed locally.',
+      }),
+    },
+  });
+
+  await h.session.initialize();
+  await h.session.start();
+  assert.equal(h.session.getState().phase, 'recording');
+  assert.equal(h.startedConfigs.length, 1);
+  assert.match(h.startedConfigs[0]!.filename, /^farmslot-voice-dictation-/);
+
+  await h.session.stop(true);
+  assert.deepEqual(h.autoSentDrafts, ['Review PR 42 and run tests']);
+  assert.deepEqual(h.appliedDrafts, []);
+  assert.equal(h.context.draft, '');
+  assert.equal(h.session.getState().phase, 'idle');
+  assert.equal(h.deletedFiles.length, 1);
+  assert.match(h.deletedFiles[0]!, /farmslot-voice-dictation-.*\.wav$/);
+});
+
+test('Stop & Send falls back cleanly on empty or failed transcript while preserving existing draft and deleting temp WAV', async () => {
+  const h = createHarness({
+    context: { draft: 'Keep this draft' },
+    deps: {
+      transcribe: async () => ({
+        status: 'error',
+        transcript: '',
+        message: 'No speech detected.',
+      }),
+    },
+  });
+
+  await h.session.initialize();
+  await h.session.start();
+  await h.session.stop(true);
+
+  assert.deepEqual(h.autoSentDrafts, []);
+  assert.deepEqual(h.appliedDrafts, []);
+  assert.equal(h.context.draft, 'Keep this draft');
+  assert.equal(h.session.getState().phase, 'error');
+  assert.equal(h.session.getState().statusMessage, 'No speech detected.');
+  assert.equal(h.deletedFiles.length, 1);
+});
+
+test('losing focus or replacing composer with Resume footer immediately stops recording and cleans temp WAV', async () => {
+  const h = createHarness();
+  await h.session.initialize();
+
+  // Case 1: tab/screen blur while recording.
+  await h.session.start();
+  assert.equal(h.session.getState().phase, 'recording');
+  h.session.updateContext({ ...h.context, focused: false });
+  await Promise.resolve();
+  assert.equal(h.session.getState().phase, 'idle');
+  assert.equal(h.getStopCount(), 1);
+  assert.equal(h.deletedFiles.length, 1);
+
+  // Case 2: Resume footer replaces composer while recording.
+  h.session.updateContext({ ...h.context, focused: true, composerVisible: true });
+  await h.session.start();
+  assert.equal(h.session.getState().phase, 'recording');
+  h.session.updateContext({ ...h.context, focused: true, composerVisible: false });
+  await Promise.resolve();
+  assert.equal(h.session.getState().phase, 'idle');
+  assert.equal(h.getStopCount(), 2);
+  assert.equal(h.deletedFiles.length, 2);
+});
+
+test('cancelling or blurring while startRecording is in flight immediately stops and deletes the newly started recording', async () => {
+  const startGate = createDeferred<void>();
+  let stopCalls = 0;
+  const h = createHarness({
+    deps: {
+      getRecorder: () => ({
+        startRecording: () => startGate.promise,
+        stopRecording: async () => {
+          stopCalls += 1;
+          return { fileUri: 'file:///docs/farmslot-voice-dictation-inflight.wav' };
+        },
+      }),
+    },
+  });
+
+  await h.session.initialize();
+  const startPromise = h.session.start();
+  // Wait for async readiness/permission checks to reach startRecording.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(h.session.getState().phase, 'preparing');
+
+  // Blur fires while native startRecording() is still pending.
+  h.session.updateContext({ ...h.context, focused: false });
+  assert.equal(h.session.getState().phase, 'idle');
+
+  // Native startRecording resolves late -> must immediately stop & delete temp WAV.
+  startGate.resolve();
+  await startPromise;
+  assert.equal(h.session.getState().phase, 'idle');
+  assert.equal(stopCalls, 1);
+  assert.deepEqual(h.deletedFiles, ['file:///docs/farmslot-voice-dictation-inflight.wav']);
+});
+
+test('start always checks fresh model availability before opening mic and pins the verified model ID for transcription', async () => {
+  let modelOnDisk: DictationModelSnapshot = {
+    model: { id: 'whisper-tiny-en', name: 'Whisper Tiny English' },
+    status: 'ready',
+    source: 'managed',
+    progress: 1,
+    message: 'Ready',
+  };
+  let selectedModelId = 'whisper-tiny-en';
+
+  const h = createHarness({
+    deps: {
+      resolveSelectedModelId: async () => selectedModelId,
+      getModelState: async () => modelOnDisk,
+    },
+  });
+
+  await h.session.initialize();
+  assert.equal(h.session.getState().modelState?.status, 'ready');
+
+  // Model gets deleted in Settings before the user taps Mic.
+  modelOnDisk = {
+    model: { id: 'whisper-tiny-en', name: 'Whisper Tiny English' },
+    status: 'not_downloaded',
+    source: 'managed',
+    progress: null,
+    message: 'Whisper Tiny English is not downloaded.',
+  };
+
+  await h.session.start();
+  assert.equal(h.session.getState().phase, 'model_unavailable');
+  assert.equal(h.getPermissionCalls(), 0);
+  assert.equal(h.startedConfigs.length, 0);
+
+  // Now user switches to qwen3 and it is ready -> model ID must stay pinned during recording.
+  selectedModelId = 'qwen3-asr-0.6B-int8-2026-03-25';
+  modelOnDisk = {
+    model: { id: 'qwen3-asr-0.6B-int8-2026-03-25', name: 'Qwen3-ASR 0.6B INT8' },
+    status: 'ready',
+    source: 'managed',
+    progress: 1,
+    message: 'Ready',
+  };
+
+  await h.session.start();
+  assert.equal(h.session.getState().phase, 'recording');
+
+  // Preference changes while recording is active -> stop must still transcribe with pinned ID.
+  selectedModelId = 'whisper-tiny-en';
+  await h.session.stop(false);
+  assert.equal(h.transcribedCalls.length, 1);
+  assert.equal(h.transcribedCalls[0]!.modelId, 'qwen3-asr-0.6B-int8-2026-03-25');
+});
+
+test('inline model download streams progress, transitions to idle when ready, and surfaces errors for retry', async () => {
+  let shouldFail = false;
+  const h = createHarness({
+    deps: {
+      getModelState: async () => ({
+        model: { id: 'whisper-tiny-en', name: 'Whisper Tiny English' },
+        status: 'not_downloaded',
+        source: 'managed',
+        progress: null,
+        message: 'Not downloaded',
+      }),
+      downloadModel: async (_modelId, onState) => {
+        onState({
+          model: { id: 'whisper-tiny-en', name: 'Whisper Tiny English' },
+          status: 'downloading',
+          source: 'managed',
+          progress: 0.5,
+          message: 'Downloading Whisper Tiny English: 50%',
+        });
+        if (shouldFail) throw new Error('Network offline');
+        return {
+          model: { id: 'whisper-tiny-en', name: 'Whisper Tiny English' },
+          status: 'ready',
+          source: 'managed',
+          progress: 1,
+          message: 'Ready',
+        };
+      },
+    },
+  });
+
+  await h.session.initialize();
+  shouldFail = true;
+  await h.session.downloadModel();
+  assert.equal(h.session.getState().phase, 'model_unavailable');
+  assert.match(h.session.getState().statusMessage ?? '', /Network offline/);
+  assert.equal(h.session.getState().downloadProgress, null);
+
+  shouldFail = false;
+  await h.session.downloadModel();
+  assert.ok(h.states.some((s) => s.phase === 'downloading' && s.downloadProgress === 0.5));
+  assert.equal(h.session.getState().phase, 'idle');
+  assert.equal(h.session.getState().modelState?.status, 'ready');
+  assert.equal(h.session.getState().downloadProgress, null);
+});
+
+test('sweepAbandonedTempFiles removes only abandoned dictation WAVs, ignores ENOENT, and warns on real delete failures', async () => {
+  const h = createHarness({
+    deps: {
+      listDirectory: async () => [
+        'farmslot-voice-dictation-1000-1.wav',
+        'farmslot-voice-dictation-2000-2.wav',
+        'farmslot-voice-dictation-3000-3.wav',
+        'user-note.wav',
+        'other.json',
+      ],
+      deleteFile: async (uri) => {
+        if (uri.endsWith('2000-2.wav')) {
+          const err = new Error('ENOENT: no such file');
+          throw err;
+        }
+        if (uri.endsWith('3000-3.wav')) {
+          throw new Error('EACCES: read-only filesystem');
+        }
+        h.deletedFiles.push(uri);
+      },
+    },
+  });
+
+  const swept = await h.session.sweepAbandonedTempFiles();
+  assert.equal(swept, 3);
+  assert.deepEqual(h.deletedFiles, ['file:///docs/farmslot-voice-dictation-1000-1.wav']);
+  assert.equal(h.warnings.length, 1);
+  assert.match(String(h.warnings[0]![0]), /Failed to delete temp audio file/);
 });

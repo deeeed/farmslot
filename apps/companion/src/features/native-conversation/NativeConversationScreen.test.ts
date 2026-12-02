@@ -74,33 +74,44 @@ mock.module('./components/NativeAttachmentBar', {
 let voiceDictationOverride: Partial<
   import('./use-local-voice-dictation').LocalVoiceDictationController
 > = {};
+let lastVoiceDictationOptions:
+  | import('./use-local-voice-dictation').UseLocalVoiceDictationOptions
+  | undefined;
 
 mock.module('./use-local-voice-dictation', {
   namedExports: {
-    useLocalVoiceDictation: () => ({
-      phase: 'idle',
-      statusMessage: null,
-      permissionBlocked: false,
-      elapsedMs: 0,
-      waveformBars: [],
-      modelName: 'Whisper Tiny English',
-      active: false,
-      showBar: false,
-      canStopAndSend: false,
-      micButton: {
-        disabled: false,
+    useLocalVoiceDictation: (
+      options: import('./use-local-voice-dictation').UseLocalVoiceDictationOptions,
+    ) => {
+      lastVoiceDictationOptions = options;
+      return {
+        phase: 'idle',
+        statusMessage: null,
+        permissionBlocked: false,
+        downloadProgress: null,
+        canDownloadInline: true,
+        elapsedMs: 0,
+        waveformBars: [],
+        modelName: 'Whisper Tiny English',
         active: false,
-        busy: false,
-        needsSetup: false,
-        accessibilityLabel: 'Dictate message locally',
-      },
-      toggleDictation: noAction,
-      stopToDraft: noAction,
-      stopAndSend: noAction,
-      cancelDictation: noAction,
-      dismissStatus: noAction,
-      ...voiceDictationOverride,
-    }),
+        showBar: false,
+        canStopAndSend: false,
+        micButton: {
+          disabled: false,
+          active: false,
+          busy: false,
+          needsSetup: false,
+          accessibilityLabel: 'Dictate message locally',
+        },
+        toggleDictation: noAction,
+        stopToDraft: noAction,
+        stopAndSend: noAction,
+        cancelDictation: noAction,
+        downloadVoiceModel: noAction,
+        dismissStatus: noAction,
+        ...voiceDictationOverride,
+      };
+    },
   },
 });
 
@@ -135,6 +146,10 @@ const profileActions: ScreenProps['actions']['resume']['profiles'] = {
 async function renderConversation(
   state: 'closed' | 'idle' | 'running' | 'waiting',
   overrides?: Partial<ScreenProps['viewModel']>,
+  extra?: {
+    onOpenVoiceSettings?: () => void;
+    actions?: Partial<ScreenProps['actions']>;
+  },
 ) {
   const { NativeConversationScreen } = await import('./NativeConversationScreen');
   const closed = state === 'closed';
@@ -290,6 +305,7 @@ async function renderConversation(
     setDraft: noAction,
     saveDraft: noAsyncAction,
     stop: noAsyncAction,
+    ...extra?.actions,
   };
   return renderToStaticMarkup(
     React.createElement(NativeConversationScreen, {
@@ -297,6 +313,7 @@ async function renderConversation(
       actions,
       selected: true,
       onSelect: () => {},
+      onOpenVoiceSettings: extra?.onOpenVoiceSettings,
     }),
   );
 }
@@ -448,8 +465,15 @@ test('compact native header omits empty history notice and renders contextual co
   assert.match(unsupportedMultimodal, /companion-native-voice-dictate/);
 });
 
-test('inline local voice dictation bar renders recording controls and model setup hint', async () => {
+test('inline local voice dictation bar renders recording controls, inline download for native-only profiles, and lifecycle wiring', async () => {
   try {
+    // Closed resumable conversation hides the composer -> composerVisible must be false.
+    await renderConversation('closed');
+    assert.equal(lastVoiceDictationOptions?.composerVisible, false);
+
+    // Active conversation wires composerVisible=true and single-dispatch Stop & Send.
+    const sentCalls: Array<{ delivery?: 'steer'; overrideText?: string }> = [];
+    const setDraftCalls: string[] = [];
     voiceDictationOverride = {
       phase: 'recording',
       active: true,
@@ -465,7 +489,26 @@ test('inline local voice dictation bar renders recording controls and model setu
         accessibilityLabel: 'Stop voice dictation',
       },
     };
-    const recordingMarkup = await renderConversation('idle', { canSendInput: true });
+    const recordingMarkup = await renderConversation(
+      'idle',
+      { canSendInput: true, focused: true },
+      {
+        actions: {
+          setDraft: (value) => setDraftCalls.push(value),
+          send: async (delivery, overrideText) => {
+            sentCalls.push({ delivery, overrideText });
+          },
+        },
+      },
+    );
+    assert.equal(lastVoiceDictationOptions?.composerVisible, true);
+    assert.equal(lastVoiceDictationOptions?.focused, true);
+    await lastVoiceDictationOptions?.onAutoSendDraft('Existing draft dictated tail');
+    assert.deepEqual(sentCalls, [
+      { delivery: undefined, overrideText: 'Existing draft dictated tail' },
+    ]);
+    assert.deepEqual(setDraftCalls, []);
+
     assert.match(recordingMarkup, /companion-native-voice-bar/);
     assert.match(recordingMarkup, /companion-native-voice-timer[^>]*>0:12/);
     assert.match(recordingMarkup, /companion-native-voice-waveform/);
@@ -474,9 +517,11 @@ test('inline local voice dictation bar renders recording controls and model setu
     assert.match(recordingMarkup, /companion-native-voice-stop-send/);
     assert.match(recordingMarkup, /data-testid="companion-native-attach-button"[^>]*disabled/);
 
+    // Native-only profile (no onOpenVoiceSettings): inline download CTA shown, Settings hidden.
     voiceDictationOverride = {
       phase: 'model_unavailable',
       statusMessage: 'Whisper Tiny English is not downloaded yet.',
+      canDownloadInline: true,
       active: false,
       showBar: true,
       canStopAndSend: false,
@@ -488,11 +533,34 @@ test('inline local voice dictation bar renders recording controls and model setu
         accessibilityLabel: 'Dictate message (voice model setup required)',
       },
     };
-    const setupMarkup = await renderConversation('idle');
-    assert.match(setupMarkup, /companion-native-voice-bar/);
-    assert.match(setupMarkup, /companion-native-voice-setup/);
-    assert.match(setupMarkup, /Set up voice model/);
+    const nativeOnlySetupMarkup = await renderConversation('idle');
+    assert.match(nativeOnlySetupMarkup, /companion-native-voice-bar/);
+    assert.match(nativeOnlySetupMarkup, /companion-native-voice-download/);
+    assert.match(nativeOnlySetupMarkup, /Download voice model/);
+    assert.doesNotMatch(nativeOnlySetupMarkup, /companion-native-voice-setup/);
+
+    // Farm profile (onOpenVoiceSettings provided): both inline download and Settings shortcut shown.
+    const farmSetupMarkup = await renderConversation('idle', undefined, {
+      onOpenVoiceSettings: noAction,
+    });
+    assert.match(farmSetupMarkup, /companion-native-voice-download/);
+    assert.match(farmSetupMarkup, /companion-native-voice-setup/);
+    assert.match(farmSetupMarkup, />Settings</);
+
+    // Inline download progress UI.
+    voiceDictationOverride = {
+      phase: 'downloading',
+      statusMessage: 'Downloading Whisper Tiny English: 45%',
+      downloadProgress: 0.45,
+      active: false,
+      showBar: true,
+      canStopAndSend: false,
+    };
+    const downloadingMarkup = await renderConversation('idle');
+    assert.match(downloadingMarkup, /companion-native-voice-download-progress/);
+    assert.match(downloadingMarkup, /45%/);
   } finally {
     voiceDictationOverride = {};
+    lastVoiceDictationOptions = undefined;
   }
 });
