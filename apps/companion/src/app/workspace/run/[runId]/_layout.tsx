@@ -32,38 +32,46 @@ export default function RunWorkspaceTabsLayout() {
   const explicitDecisionId = routeParamString(evidenceDecision) || routeParamString(decisionId);
   const gateDecisionId = explicitDecisionId || selectReviewWorkspaceDecision(run)?.id || '';
   const explicitBundleDigest = routeParamString(bundleDigest);
-  const params = {
+  // Only carry explicit decision/bundle pins into Evidence/Diff/Timeline/Files tabs.
+  // An inferred active gate belongs exclusively to the Gate tab so ordinary unpinned
+  // run views never inherit an implicit decision pin.
+  const sharedParams = {
     runId: resolvedRunId,
     ...(routeParamString(recipeRun) ? { recipeRun: routeParamString(recipeRun) } : {}),
     ...(routeParamString(artifact) ? { artifact: routeParamString(artifact) } : {}),
     ...(routeParamString(workspace) ? { workspace: routeParamString(workspace) } : {}),
     ...(routeParamString(decisionKind) ? { decisionKind: routeParamString(decisionKind) } : {}),
-    ...(gateDecisionId ? { decisionId: gateDecisionId } : {}),
-    ...(explicitDecisionId ? { evidenceDecision: explicitDecisionId } : {}),
+    ...(explicitDecisionId
+      ? { decisionId: explicitDecisionId, evidenceDecision: explicitDecisionId }
+      : {}),
     ...(explicitBundleDigest ? { bundleDigest: explicitBundleDigest } : {}),
+  };
+  const gateParams = {
+    ...sharedParams,
+    ...(gateDecisionId ? { decisionId: gateDecisionId } : {}),
   };
 
   const tabs = [
     {
-      href: { pathname: '/workspace/run/[runId]/evidence' as const, params },
+      href: { pathname: '/workspace/run/[runId]/evidence' as const, params: sharedParams },
       label: 'Evidence',
       name: 'evidence',
       testID: 'companion-run-tab-evidence',
     },
     {
-      href: { pathname: '/workspace/run/[runId]/diff' as const, params },
+      href: { pathname: '/workspace/run/[runId]/diff' as const, params: sharedParams },
       label: 'Diff',
       name: 'diff',
       testID: 'companion-run-tab-diff',
     },
     {
-      href: { pathname: '/workspace/run/[runId]/timeline' as const, params },
+      href: { pathname: '/workspace/run/[runId]/timeline' as const, params: sharedParams },
       label: 'Timeline',
       name: 'timeline',
       testID: 'companion-run-tab-timeline',
     },
     {
-      href: { pathname: '/workspace/run/[runId]/files' as const, params },
+      href: { pathname: '/workspace/run/[runId]/files' as const, params: sharedParams },
       label: 'Files',
       name: 'files',
       testID: 'companion-run-tab-files',
@@ -71,7 +79,7 @@ export default function RunWorkspaceTabsLayout() {
     ...(gateDecisionId
       ? [
           {
-            href: { pathname: '/workspace/run/[runId]/gate' as const, params },
+            href: { pathname: '/workspace/run/[runId]/gate' as const, params: gateParams },
             label: 'Gate',
             name: 'gate',
             testID: 'companion-run-tab-gate',

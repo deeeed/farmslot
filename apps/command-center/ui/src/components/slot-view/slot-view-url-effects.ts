@@ -37,9 +37,14 @@ import {
 } from './slot-view-url-state.js';
 
 export function handleSlotViewHashChange(view: SlotView): void {
+  if (!isSlotViewHashForSlot(view.slotId)) return;
+  // Hydrate URL-pinned history and sidebar activity even while initial file hydration is pending
+  // so Back/Forward navigation to/from ?tab=diff is never overwritten when file hydration finishes.
+  restoreSlotViewHistoryFromUrl(view);
+  restoreSlotViewActivityFromUrl(view);
   // When navigating to the same slot with a different ?file= param, _initLive
   // won't re-run (slotId didn't change), so we must restore the file here.
-  if (isSlotViewHashForSlot(view.slotId) && view._fileUrlReady) {
+  if (view._fileUrlReady) {
     const requestedRunId = requestedRunFromHash();
     if (
       (requestedRunId && requestedRunId !== view._linkedRun?.id) ||
@@ -54,11 +59,6 @@ export function handleSlotViewHashChange(view: SlotView): void {
       // first so it cannot replace the newly requested task with its own ID.
       view._linkedRun = null;
     }
-    // Hydrate URL-pinned history state BEFORE _refreshLinkedRun fires
-    // _syncUrlState — otherwise the sync would write the URL back without
-    // our just-arrived ?history=1, racing the hashchange we're handling.
-    restoreSlotViewHistoryFromUrl(view);
-    restoreSlotViewActivityFromUrl(view);
     void restoreSlotViewFileFromUrl(view);
     restoreSlotViewResourceFromUrl(view);
     if (requestedRunId && !view._reviewPanelOpen) {

@@ -279,7 +279,7 @@ export async function runRecipeRunsForRun(
     contractVersion: run.recordedEvidenceContractVersion ?? 0,
   };
   // A working run may show live progress before there is a retained bundle to judge.
-  if (!params.decisionId && runEvidencePending(run)) {
+  if (!params.decisionId && !params.bundleDigest && runEvidencePending(run)) {
     const pendingFlow =
       params.includeRecordedEvidence &&
       !params.recipeRunId &&
@@ -296,7 +296,7 @@ export async function runRecipeRunsForRun(
         : {}),
     };
   }
-  const ref = retainedRunBundleRef(run, params.decisionId);
+  const ref = retainedRunBundleRef(run, params.decisionId, params.bundleDigest);
   const enrichedRun = run;
   const recipeRuns = await retainedRecipeRunGroups(run, ref);
   const requested = params.recipeRunId
@@ -350,8 +350,20 @@ export async function runRecipeRunsForRun(
         };
       }
     }
+    const pinnedOtherBundle = Boolean(
+      params.bundleDigest &&
+      ref?.bundleDigest &&
+      run.output?.artifactBundle?.bundleDigest &&
+      ref.bundleDigest !== run.output.artifactBundle.bundleDigest,
+    );
+    const defaultReportPath =
+      run.output?.reportPath &&
+      (!pinnedOtherBundle ||
+        reportManifest.some((artifact) => artifact.path === run.output?.reportPath))
+        ? run.output.reportPath
+        : undefined;
     recordedEvidence.report = {
-      reportPath: payload?.kind === 'output-review' ? payload.reportPath : run.output?.reportPath,
+      reportPath: payload?.kind === 'output-review' ? payload.reportPath : defaultReportPath,
       manifestDigest: outputManifestDigest(
         reportManifest.filter((artifact) => artifact.path.startsWith('artifacts/')),
       ),

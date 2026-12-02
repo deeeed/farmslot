@@ -305,4 +305,21 @@ test('run detail ?tab=diff opens the diff artifact view outside publication gate
     liveRunDiffRedirectHash({ id: 'run-1', status: 'done', slotId: 'slot-1' }, hash, false),
     null,
   );
+  // Pinned diff links (reviewDecision / artifactBundle) must never fall back to a live slot diff.
+  assert.equal(
+    liveRunDiffRedirectHash(
+      { id: 'run-1', status: 'monitoring', slotId: 'slot-1' },
+      '#run/run-1?tab=diff&reviewDecision=dec-1',
+      false,
+    ),
+    null,
+  );
+  assert.equal(
+    liveRunDiffRedirectHash(
+      { id: 'run-1', status: 'monitoring', slotId: 'slot-1' },
+      `#run/run-1?tab=diff&artifactBundle=${'a'.repeat(64)}`,
+      false,
+    ),
+    null,
+  );
 });

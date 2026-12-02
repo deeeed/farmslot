@@ -48,6 +48,7 @@ import {
 } from '../../lib/workspace-navigation';
 import { useConnectionStore } from '../../store/connection';
 import { heldConnectionCurrent } from '../../store/held-connection';
+import { runEvidenceQuery } from '../run-detail/run-evidence';
 import { useReviewPackageTab } from '../workspace-shared/review-package-tabs';
 
 import {
@@ -56,37 +57,100 @@ import {
   routeParamString,
 } from './components/run-diff-panels';
 import { runDiffStyles as styles } from './styles/run-diff.styles';
+import { resolveRunDiffPinContext } from './pinned-run-diff';
 
 const emptyRecipeRuns: RecipeRunArtifactGroup[] = [];
 export default function DiffViewerScreen() {
-  const { runId, path, recipeRun, workspace, decisionKind } = useLocalSearchParams<{
+  const {
+    runId,
+    path,
+    recipeRun,
+    workspace,
+    decisionKind,
+    decisionId,
+    evidenceDecision,
+    bundleDigest,
+  } = useLocalSearchParams<{
     runId: string;
     path?: string;
     recipeRun?: string;
     workspace?: string | string[];
     decisionKind?: string | string[];
+    decisionId?: string | string[];
+    evidenceDecision?: string | string[];
+    bundleDigest?: string | string[];
   }>();
   const router = useRouter();
   const focused = useIsFocused();
   const insideReviewPackageTabs = useReviewPackageTab() === 'diff';
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
   const artifactAuthHeaders = useConnectionStore((s) => s.activeProfileHttpAuthHeaders);
+  const requestedDecisionId =
+    routeParamString(evidenceDecision).trim() || routeParamString(decisionId).trim() || null;
+  const requestedBundleDigest = routeParamString(bundleDigest).trim() || null;
+  const requestedRecipeRunId = typeof recipeRun === 'string' ? recipeRun : null;
   const runQuery = useMemo(
     () => (runId ? resourceQuery<RunGetResult>('run.get', { runId }) : undefined),
     [runId],
   );
-  const recipeQuery = useMemo(
-    () =>
-      runId
-        ? resourceQuery<RunRecipeRunsForRunResult>('run.recipeRunsForRun', { runId })
-        : undefined,
-    [runId],
-  );
   const runObservation = useResourceQuery(runQuery);
-  const recipeObservation = useResourceQuery(recipeQuery);
   const run = runObservation.data?.run ?? null;
+  const hasExplicitPin = Boolean(requestedDecisionId || requestedBundleDigest);
+  const recipeQuery = useMemo(() => {
+    if (!runId) return undefined;
+    if (hasExplicitPin) {
+      return runEvidenceQuery(
+        runId,
+        run,
+        requestedRecipeRunId,
+        requestedDecisionId,
+        requestedBundleDigest,
+      );
+    }
+    return resourceQuery<RunRecipeRunsForRunResult>('run.recipeRunsForRun', { runId });
+  }, [
+    hasExplicitPin,
+    requestedBundleDigest,
+    requestedDecisionId,
+    requestedRecipeRunId,
+    run,
+    runId,
+  ]);
+  const recipeObservation = useResourceQuery(recipeQuery);
   const recipeRuns = recipeObservation.data?.recipeRuns ?? emptyRecipeRuns;
   const recipeRunsLoaded = Boolean(recipeObservation.data);
+  const recipeReadError = readErrorMessage(recipeObservation, heldConnectionCurrent());
+  const diffPin = useMemo(
+    () =>
+      resolveRunDiffPinContext({
+        run,
+        requestedDecisionId,
+        requestedBundleDigest,
+        recordedEvidence: recipeObservation.data?.recordedEvidence,
+        recipeLoaded: recipeRunsLoaded,
+        recipeError: recipeReadError,
+      }),
+    [
+      recipeObservation.data?.recordedEvidence,
+      recipeReadError,
+      recipeRunsLoaded,
+      requestedBundleDigest,
+      requestedDecisionId,
+      run,
+    ],
+  );
+  const pinnedRouteParams = useMemo(() => {
+    const out: Record<string, string> = {};
+    const effectiveDecision =
+      diffPin.pin.status === 'decision' ? diffPin.pin.decision.id : requestedDecisionId;
+    const effectiveBundle = diffPin.pinnedBundleDigest ?? requestedBundleDigest;
+    if (effectiveDecision) {
+      out.decisionId = effectiveDecision;
+      out.evidenceDecision = effectiveDecision;
+    }
+    if (effectiveBundle) out.bundleDigest = effectiveBundle;
+    return out;
+  }, [diffPin.pin, diffPin.pinnedBundleDigest, requestedBundleDigest, requestedDecisionId]);
 
   const proofFrame = useRef({ focused, run, recipes: recipeObservation });
   proofFrame.current = { focused, run, recipes: recipeObservation };
@@ -94,7 +158,6 @@ export default function DiffViewerScreen() {
     if (__DEV__) return observeNativeDiffFrame(runId, () => proofFrame.current);
   }, [runId]);
 
-  const requestedRecipeRunId = typeof recipeRun === 'string' ? recipeRun : null;
   const workspaceRouteContext = useMemo(
     () =>
       workspaceRouteContextParams(
@@ -106,14 +169,21 @@ export default function DiffViewerScreen() {
   );
   const selectedRecipeRunId = useMemo(
     () =>
-      requestedRecipeRunId && requestedRecipeRunId !== DECISION_EVIDENCE_RECIPE_RUN_PARAM
+      !diffPin.pinnedActive &&
+      requestedRecipeRunId &&
+      requestedRecipeRunId !== DECISION_EVIDENCE_RECIPE_RUN_PARAM
         ? resolveRecipeRunSelection(
             recipeRuns,
             requestedRecipeRunId,
             recipeObservation.data?.selectedRecipeRunId,
           )
         : null,
-    [recipeRuns, requestedRecipeRunId, recipeObservation.data?.selectedRecipeRunId],
+    [
+      diffPin.pinnedActive,
+      recipeRuns,
+      requestedRecipeRunId,
+      recipeObservation.data?.selectedRecipeRunId,
+    ],
   );
   const selectedRecipeRun = useMemo(
     () => recipeRuns.find((group) => group.id === selectedRecipeRunId) ?? null,
@@ -121,9 +191,10 @@ export default function DiffViewerScreen() {
   );
   const workspaceRecipeRunId = selectedRecipeRunId ?? requestedRecipeRunId;
   const manifest = useMemo(() => {
+    if (diffPin.pinnedManifest !== null) return diffPin.pinnedManifest;
     if (selectedRecipeRun) return artifactsForRecipeRun(selectedRecipeRun);
     return run ? extractRunArtifactManifest(run) : [];
-  }, [run, selectedRecipeRun]);
+  }, [diffPin.pinnedManifest, run, selectedRecipeRun]);
   const visualPairSummary = useMemo(
     () =>
       groupVisualArtifactPairs(manifest, (artifact) =>
@@ -174,8 +245,10 @@ export default function DiffViewerScreen() {
   const focusedFilePath = diffFocusedFilePathFromRequest(requestedDiffPath, manifest);
   // An open gate shows its retained package diff, held or verified when opened, before any
   // inferred diff artifact. Without it the screen keeps its artifact and workspace paths.
+  // When explicitly pinned to a historical decision or bundle, only use the open gate diff
+  // when the pin targets that open gate.
   const gateDiff = useGateDiffContent(
-    selectedRecipeRun || requestedPathIsDiffArtifact ? null : run,
+    !diffPin.allowOpenGateDiff || selectedRecipeRun || requestedPathIsDiffArtifact ? null : run,
   );
   const gateDiffText = gateDiff.status === 'ready' ? gateDiff.text : '';
   const gateDiffActive = !gateDiffFallsBack(gateDiff);
@@ -189,20 +262,28 @@ export default function DiffViewerScreen() {
     selectedRecipeRun && selectedRecipeRun.groupKind !== CURRENT_ARTIFACTS_RECIPE_RUN_PARAM
       ? selectedRecipeRun.id
       : null;
+  const effectiveDiffEntry: ArtifactManifestEntry | undefined = diffArtifactPath
+    ? {
+        ...(diffArtifact ?? {
+          path: diffArtifactPath,
+          purpose: 'diff',
+          ...(recipeRunUrlParam ? { recipeRunId: recipeRunUrlParam } : {}),
+        }),
+        ...(diffPin.pinnedBundleDigest && !diffArtifact?.bundleDigest
+          ? { bundleDigest: diffPin.pinnedBundleDigest }
+          : {}),
+      }
+    : undefined;
   const diffUrl =
-    !gateDiffActive && runId && diffArtifactPath
-      ? artifactUrlForEntry(
-          gatewayUrl,
-          runId,
-          diffArtifact ?? {
-            path: diffArtifactPath,
-            purpose: 'diff',
-            ...(recipeRunUrlParam ? { recipeRunId: recipeRunUrlParam } : {}),
-          },
-        )
+    !diffPin.unavailableReason && !diffPin.loading && !gateDiffActive && runId && effectiveDiffEntry
+      ? artifactUrlForEntry(gatewayUrl, runId, effectiveDiffEntry)
       : null;
   const canLoadWorkspaceDiff = Boolean(
-    !gateDiffActive && !selectedRecipeRun && run?.slotId && !diffUrl,
+    diffPin.allowLiveWorkspaceDiff &&
+    !gateDiffActive &&
+    !selectedRecipeRun &&
+    run?.slotId &&
+    !diffUrl,
   );
   // The run's changes since its base, as prefetch keeps them, online and offline.
   const activeRunDiffQuery = useActiveRunDiffQuery(run);
@@ -241,12 +322,14 @@ export default function DiffViewerScreen() {
       params: {
         runId,
         workspace: 'artifacts',
+        ...pinnedRouteParams,
         recipeRun:
           priorityCompareRecipeRunId ?? workspaceRecipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM,
         ...(priorityVisualPair?.after.path ? { artifact: priorityVisualPair.after.path } : {}),
       },
     });
   }, [
+    pinnedRouteParams,
     priorityCompareRecipeRunId,
     priorityVisualPair?.after.path,
     router,
@@ -354,7 +437,13 @@ export default function DiffViewerScreen() {
           }}
         />
         {pathParamError ? <Text style={styles.errorText}>{pathParamError}</Text> : null}
-        {gateDiffText ? (
+        {diffPin.unavailableReason ? (
+          <Text testID="companion-pinned-diff-unavailable" style={styles.errorText}>
+            {diffPin.unavailableReason}
+          </Text>
+        ) : diffPin.loading ? (
+          <Text style={styles.emptyText}>Loading pinned diff snapshot…</Text>
+        ) : gateDiffText ? (
           <MobileDiffViewer
             title={focusedFilePath ? `${focusedFilePath} · gate package` : 'Gate package diff'}
             diffText={gateDiffText}
@@ -375,6 +464,10 @@ export default function DiffViewerScreen() {
             fetchHeaders={artifactAuthHeaders}
             onOpenEvidence={openEvidenceFromDiff}
           />
+        ) : diffPin.pinnedActive ? (
+          <Text testID="companion-pinned-diff-unavailable" style={styles.emptyText}>
+            The pinned snapshot does not include a diff artifact.
+          </Text>
         ) : workspaceDiffSource ? (
           <MobileDiffViewer
             title={focusedFilePath ? `${focusedFilePath} · workspace` : 'Workspace diff'}

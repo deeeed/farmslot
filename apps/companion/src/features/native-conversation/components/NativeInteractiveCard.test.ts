@@ -18,6 +18,7 @@ import type {
 import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
 
 const pressHandlers = new Map<string, () => void>();
+const imageLoadHandlers = new Map<string, () => void>();
 const imageErrorHandlers = new Map<string, () => void>();
 const imageReadFailureHandlers = new Map<string, (reason: 'mismatch' | 'unavailable') => void>();
 
@@ -49,7 +50,10 @@ mock.module('react-native', {
     Modal: primitive('div'),
     Pressable: primitive('button'),
     ScrollView: primitive('div'),
-    StyleSheet: { create: (styles: unknown) => styles },
+    StyleSheet: {
+      create: (styles: unknown) => styles,
+      absoluteFillObject: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+    },
     Text: primitive('span'),
     TextInput: primitive('input'),
     View: primitive('div'),
@@ -60,14 +64,17 @@ mock.module('../../../components/ArtifactImage', {
     ArtifactImage: ({
       uri,
       artifact,
+      onLoad,
       onError,
       onReadFailure,
     }: {
       uri: string;
       artifact: { path: string };
+      onLoad?: () => void;
       onError?: () => void;
       onReadFailure?: (reason: 'mismatch' | 'unavailable') => void;
     }) => {
+      if (onLoad) imageLoadHandlers.set(artifact.path, onLoad);
       if (onError) imageErrorHandlers.set(artifact.path, onError);
       if (onReadFailure) imageReadFailureHandlers.set(artifact.path, onReadFailure);
       return React.createElement('img', { src: uri, alt: artifact.path });
@@ -318,6 +325,10 @@ test('renders media card with pinned artifact URLs and opens tapped video item o
   assert.match(markup, /decisionId=dec-A/);
   assert.match(markup, /companion-interactive-media-open-7:0/);
   assert.match(markup, /Open evidence/);
+  // ArtifactImage wires onLoad (reconnect recovery), onError, and onReadFailure so failures recover automatically.
+  assert.equal(typeof imageLoadHandlers.get('artifacts/after.png'), 'function');
+  assert.equal(typeof imageErrorHandlers.get('artifacts/after.png'), 'function');
+  assert.equal(typeof imageReadFailureHandlers.get('artifacts/after.png'), 'function');
 
   // Tapping the Run B video tile passes exact pinned snapshot metadata to onOpenMediaItem (NOT Run A's openTarget).
   pressHandlers.get('companion-interactive-media-item-7:0-1')?.();

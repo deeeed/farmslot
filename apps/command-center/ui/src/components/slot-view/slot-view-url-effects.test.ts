@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
+import type { SlotView } from './slot-view.js';
 import type { SlotViewActivityTarget, SlotViewUrlSyncTarget } from './slot-view-url-effects.js';
 
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
 mock.module('./slot-view-live-effects.js', {
   namedExports: { loadSlotViewGitFileContent: () => Promise.resolve() },
 });
-const { restoreSlotViewActivityFromUrl, syncSlotViewUrlState } =
+const { handleSlotViewHashChange, restoreSlotViewActivityFromUrl, syncSlotViewUrlState } =
   await import('./slot-view-url-effects.js');
 
 test('late slot work cannot overwrite another route or a replacement view', (t) => {
@@ -128,4 +129,28 @@ test('slot-view ?tab=diff restores Branch Changes without eager diff load and re
   restoreSlotViewActivityFromUrl(sourceView);
   assert.equal(sourceView._activity, 'source');
   assert.equal(sourceView._sidebarOpen, true);
+
+  // Hashchange updates ?tab=diff and Back even while initial file hydration (_fileUrlReady === false) is still pending.
+  const pendingHydrationView = {
+    slotId: 'runner-1',
+    isConnected: true,
+    _fileUrlReady: false,
+    _activity: 'source',
+    _sidebarOpen: true,
+    _historyOpen: false,
+    _historyRunId: '',
+  } as unknown as SlotView;
+  location.hash = '#slot/runner-1?tab=diff&history=1&historyRun=run-1';
+  handleSlotViewHashChange(pendingHydrationView);
+  assert.equal(pendingHydrationView._activity, 'changes');
+  assert.equal(pendingHydrationView._sidebarOpen, true);
+  assert.equal(pendingHydrationView._historyOpen, true);
+  assert.equal(pendingHydrationView._historyRunId, 'run-1');
+
+  location.hash = '#slot/runner-1';
+  handleSlotViewHashChange(pendingHydrationView);
+  assert.equal(pendingHydrationView._activity, 'source');
+  assert.equal(pendingHydrationView._sidebarOpen, true);
+  assert.equal(pendingHydrationView._historyOpen, false);
+  assert.equal(pendingHydrationView._historyRunId, '');
 });

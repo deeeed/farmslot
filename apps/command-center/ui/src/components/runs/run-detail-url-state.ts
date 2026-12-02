@@ -46,16 +46,20 @@ export function runDetailRequestsDiffTab(hash: string = location.hash): boolean 
 /**
  * When `#run/<id>?tab=diff` targets an active run with a bound slot before any mirrored diff
  * artifact exists, route to the run-bound live slot diff viewer instead of an empty artifact list.
+ * Never redirect pinned snapshot links (`reviewDecision` / `artifactBundle`) to live slot diffs.
  */
 export function liveRunDiffRedirectHash(
   run: Pick<Run, 'id' | 'status' | 'slotId'>,
   hash: string,
   hasMirroredDiffArtifact: boolean,
 ): string | null {
+  const { params } = parseHashRoute(hash);
   if (
     isTerminalRunStatus(run.status) ||
     !run.slotId ||
     hasMirroredDiffArtifact ||
+    params.has('reviewDecision') ||
+    params.has('artifactBundle') ||
     !runDetailRequestsDiffTab(hash) ||
     hasArtifactBrowserView(artifactBrowserViewFromRunDetailHash(hash))
   ) {

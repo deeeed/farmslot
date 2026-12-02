@@ -674,6 +674,10 @@ test('media card renders explicit unavailable indicators when thumbnail or light
   const failedStripMarkup = litText(el.render());
   assert.match(failedStripMarkup, /interactive-media-unavailable/);
   assert.match(failedStripMarkup, /Media unavailable/);
+  // Image element stays mounted under the overlay so reconnect retries can recover it.
+  assert.match(failedStripMarkup, /<img\b/);
+  Reflect.get(el, 'clearMediaFailed').call(el, 'run-2658:artifacts/missing.png:0');
+  assert.doesNotMatch(litText(el.render()), /interactive-media-unavailable/);
 
   Reflect.get(el, 'openLightbox').call(el, card.items[1], undefined, null);
   assert.doesNotMatch(litText(el.render()), /interactive-media-lightbox-error/);
@@ -681,9 +685,13 @@ test('media card renders explicit unavailable indicators when thumbnail or light
   const failedLightboxMarkup = litText(el.render());
   assert.match(failedLightboxMarkup, /interactive-media-lightbox-error/);
   assert.match(failedLightboxMarkup, /Media artifact unavailable/);
+  assert.match(failedLightboxMarkup, /<video\b/);
+  Reflect.set(el, 'lightboxMediaFailed', false);
+  assert.doesNotMatch(litText(el.render()), /interactive-media-lightbox-error/);
 
   // Without a custom resolver, gatewayMediaSrc / gatewayVideoSrc receive explicit onError callbacks
-  // so fetch/grant failures flip the UI into the unavailable state even when DOM `error` never fires.
+  // so fetch/grant failures flip the UI into the unavailable state even when DOM `error` never fires,
+  // while keeping the underlying element mounted so reconnect recovery still runs.
   const authEl = new NativeInteractiveCardElement();
   authEl.card = card;
   Reflect.get(authEl, 'willUpdate').call(authEl, new Map([['card', undefined]]));
@@ -711,10 +719,13 @@ test('media card renders explicit unavailable indicators when thumbnail or light
   assert.equal(stripCallbacks.length, 1);
   stripCallbacks[0]!();
   assert.match(litText(authEl.render()), /interactive-media-unavailable/);
+  // Strip directive remains mounted after failure so reconnect retries can fire.
+  assert.equal(findDirectiveErrorCallbacks(authEl.render()).length, 1);
 
   Reflect.get(authEl, 'openLightbox').call(authEl, card.items[1], undefined, null);
   const lightboxCallbacks = findDirectiveErrorCallbacks(authEl.render());
-  assert.equal(lightboxCallbacks.length, 1);
-  lightboxCallbacks[0]!();
+  assert.equal(lightboxCallbacks.length, 2);
+  lightboxCallbacks[1]!();
   assert.match(litText(authEl.render()), /interactive-media-lightbox-error/);
+  assert.equal(findDirectiveErrorCallbacks(authEl.render()).length, 2);
 });

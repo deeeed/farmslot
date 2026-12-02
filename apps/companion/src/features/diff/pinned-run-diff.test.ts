@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type {
+  RunArtifactBundleRef,
+  RunDecision,
+  RunRecipeRunsForRunResult,
+} from '@farmslot/protocol';
+
+import type { RunEvidenceSource } from '../run-detail/run-evidence';
+
+import { resolveRunDiffPinContext } from './pinned-run-diff';
+
+function bundleRef(bundleDigest: string, manifestDigest: string): RunArtifactBundleRef {
+  return {
+    storeId: 's1',
+    bundleDigest,
+    taskKey: 't1',
+    manifestDigest,
+  };
+}
+
+function decisionFixture(
+  id: string,
+  payload: RunDecision['payload'],
+  resolvedAt?: string,
+): RunDecision {
+  return {
+    id,
+    type: 'engine_human_gate',
+    title: id,
+    description: '',
+    actions: [],
+    createdAt: '2026-12-01T00:00:00Z',
+    ...(resolvedAt ? { resolvedAt } : {}),
+    payload,
+  };
+}
+
+test('resolveRunDiffPinContext leaves unpinned runs able to use open gate and live workspace diffs', () => {
+  const run: RunEvidenceSource = {
+    id: 'run-diff-1',
+    decisions: [],
+    output: {
+      capturedAt: '2026-12-01T00:00:00Z',
+      workerFinished: true,
+      manifestDigest: 'm-1',
+      artifactManifest: [{ path: 'artifacts/current.patch', purpose: 'diff' }],
+    },
+  };
+  const result = resolveRunDiffPinContext({
+    run,
+    requestedDecisionId: null,
+    requestedBundleDigest: null,
+    recordedEvidence: null,
+    recipeLoaded: false,
+  });
+  assert.equal(result.pinnedActive, false);
+  assert.equal(result.allowOpenGateDiff, true);
+  assert.equal(result.allowLiveWorkspaceDiff, true);
+  assert.equal(result.pinnedManifest, null);
+  assert.equal(result.unavailableReason, null);
+});
+
+test('resolveRunDiffPinContext blocks live workspace and newer gate fallback for historical decision pins', () => {
+  const historicalDigest = 'a'.repeat(64);
+  const currentDigest = 'b'.repeat(64);
+  const run: RunEvidenceSource = {
+    id: 'run-diff-2',
+    decisions: [
+      decisionFixture(
+        'dec-old',
+        {
+          kind: 'output-review',
+          manifestDigest: 'manifest-old',
+          reportPath: 'artifacts/report.md',
+          artifactBundle: bundleRef(historicalDigest, 'manifest-old'),
+        },
+        '2026-12-01T00:00:00Z',
+      ),
+      decisionFixture('dec-new', {
+        kind: 'ready',
+        prNumber: null,
+        repo: 'deeeed/farmslot',
+        workerReport: '',
+        branch: 'feat/test',
+        diffStat: { files: 1, additions: 1, deletions: 0 },
+        prPackage: {
+          id: 'pkg-new-id',
+          packageHash: 'pkg-new',
+          artifactPath: 'artifacts/pr-package.json',
+          artifactBundle: bundleRef(currentDigest, 'manifest-new'),
+          evidenceManifest: [{ path: 'artifacts/new.patch', purpose: 'diff' }],
+          branch: 'feat/test',
+          diffStat: { files: 1, additions: 1, deletions: 0 },
+          draftTitle: 'New PR',
+          draftBody: '',
+          reviewArtifactIds: [],
+          gatePolicy: { owner: 'human', publishAuthority: 'human', reason: 'test' },
+          publicationTarget: 'ready',
+          publicationStatus: 'not_published',
+          createdAt: '2026-12-02T00:00:00Z',
+        },
+      }),
+    ],
+    output: {
+      capturedAt: '2026-12-02T00:00:00Z',
+      workerFinished: true,
+      manifestDigest: 'manifest-new',
+      artifactBundle: bundleRef(currentDigest, 'manifest-new'),
+      artifactManifest: [{ path: 'artifacts/new.patch', purpose: 'diff' }],
+    },
+  };
+
+  // While pinned recordedEvidence is still loading: never fall back to current run.output or live workspace.
+  const loading = resolveRunDiffPinContext({
+    run,
+    requestedDecisionId: 'dec-old',
+    requestedBundleDigest: historicalDigest,
+    recordedEvidence: null,
+    recipeLoaded: false,
+  });
+  assert.equal(loading.pinnedActive, true);
+  assert.equal(loading.allowOpenGateDiff, false);
+  assert.equal(loading.allowLiveWorkspaceDiff, false);
+  assert.equal(loading.loading, true);
+  assert.deepEqual(loading.pinnedManifest, []);
+
+  // Once the pinned report arrives, manifest is strictly the historical bundle's manifest stamped with its digest.
+  const recordedEvidence = {
+    artifactPrefix: 'artifacts/',
+    contractVersion: 1,
+    errors: [],
+    report: {
+      manifestDigest: 'manifest-old',
+      artifactBundle: bundleRef(historicalDigest, 'manifest-old'),
+      artifactManifest: [{ path: 'artifacts/old.patch', purpose: 'diff' }],
+    },
+  } as unknown as RunRecipeRunsForRunResult['recordedEvidence'];
+  const loaded = resolveRunDiffPinContext({
+    run,
+    requestedDecisionId: 'dec-old',
+    requestedBundleDigest: historicalDigest,
+    recordedEvidence,
+    recipeLoaded: true,
+  });
+  assert.equal(loaded.loading, false);
+  assert.equal(loaded.unavailableReason, null);
+  assert.equal(loaded.allowLiveWorkspaceDiff, false);
+  assert.equal(loaded.allowOpenGateDiff, false);
+  assert.deepEqual(loaded.pinnedManifest, [
+    { path: 'artifacts/old.patch', purpose: 'diff', bundleDigest: historicalDigest },
+  ]);
+
+  // If the gateway returns a different bundle digest, surface an explicit unavailable error.
+  const mismatched = resolveRunDiffPinContext({
+    run,
+    requestedDecisionId: 'dec-old',
+    requestedBundleDigest: historicalDigest,
+    recordedEvidence: {
+      ...recordedEvidence!,
+      report: {
+        ...recordedEvidence!.report!,
+        artifactBundle: bundleRef(currentDigest, 'manifest-new'),
+      },
+    },
+    recipeLoaded: true,
+  });
+  assert.match(mismatched.unavailableReason ?? '', /does not match/i);
+  assert.equal(mismatched.allowLiveWorkspaceDiff, false);
+  assert.deepEqual(mismatched.pinnedManifest, []);
+});
+
+test('resolveRunDiffPinContext refuses live fallback for stale bundle pins and allows open-gate diff only when pinned to that open gate', () => {
+  const openDigest = 'c'.repeat(64);
+  const staleDigest = 'd'.repeat(64);
+  const run: RunEvidenceSource = {
+    id: 'run-diff-3',
+    decisions: [
+      decisionFixture('dec-open', {
+        kind: 'ready',
+        prNumber: null,
+        repo: 'deeeed/farmslot',
+        workerReport: '',
+        branch: 'feat/open',
+        diffStat: { files: 1, additions: 1, deletions: 0 },
+        prPackage: {
+          id: 'pkg-open-id',
+          packageHash: 'pkg-open',
+          artifactPath: 'artifacts/pr-package.json',
+          artifactBundle: bundleRef(openDigest, 'manifest-open'),
+          evidenceManifest: [{ path: 'artifacts/open.patch', purpose: 'diff' }],
+          branch: 'feat/open',
+          diffStat: { files: 1, additions: 1, deletions: 0 },
+          draftTitle: 'Open PR',
+          draftBody: '',
+          reviewArtifactIds: [],
+          gatePolicy: { owner: 'human', publishAuthority: 'human', reason: 'test' },
+          publicationTarget: 'ready',
+          publicationStatus: 'not_published',
+          createdAt: '2026-12-02T00:00:00Z',
+        },
+      }),
+    ],
+    output: undefined,
+  };
+
+  const openGatePin = resolveRunDiffPinContext({
+    run,
+    requestedDecisionId: 'dec-open',
+    requestedBundleDigest: openDigest,
+    recordedEvidence: null,
+    recipeLoaded: false,
+  });
+  assert.equal(openGatePin.allowOpenGateDiff, true);
+  assert.equal(openGatePin.allowLiveWorkspaceDiff, false);
+  assert.deepEqual(openGatePin.pinnedManifest, [
+    { path: 'artifacts/open.patch', purpose: 'diff', bundleDigest: openDigest },
+  ]);
+
+  const stalePin = resolveRunDiffPinContext({
+    run,
+    requestedDecisionId: null,
+    requestedBundleDigest: staleDigest,
+    recordedEvidence: null,
+    recipeLoaded: true,
+  });
+  assert.equal(stalePin.allowOpenGateDiff, false);
+  assert.equal(stalePin.allowLiveWorkspaceDiff, false);
+  assert.match(stalePin.unavailableReason ?? '', /no longer available/i);
+  assert.deepEqual(stalePin.pinnedManifest, []);
+});

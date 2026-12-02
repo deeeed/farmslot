@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { OperatorSnapshotResult, Run } from '@farmslot/protocol';
+import { type OperatorSnapshotResult, type Run, validateInteractiveCard } from '@farmslot/protocol';
 
 import { buildCopilotBootstrapBrief, sanitizeRepoIdentity } from './bootstrap-brief.js';
 import { testCheckout, testWorkload } from './test-helpers.js';
@@ -96,10 +96,26 @@ test('bootstrap brief includes every required projection and excludes secrets', 
   assert.match(brief, /"kind": "diff"/);
   assert.match(brief, /"kind": "review-gate"/);
   assert.match(brief, /"kind": "confirm"/);
-  assert.match(brief, /"bundleDigest":/);
+  assert.match(brief, /bundleDigest/);
   assert.match(brief, /"decisionId":/);
+  assert.doesNotMatch(brief, /<64-char-sha256-bundle-digest>/);
   assert.match(brief, /never execute side effects automatically/);
   assert.match(brief, /never silently merges, publishes, or resolves a gateway publish gate/);
+
+  // Every interactive card JSON example embedded in the bootstrap brief must pass validateInteractiveCard.
+  const cardsSection =
+    brief.split('## Interactive operator cards (farmslot-card)')[1]?.split('\n## ')[0] ?? '';
+  const jsonStart = cardsSection.indexOf('{');
+  const jsonEnd = cardsSection.lastIndexOf('}');
+  const parsedCardsDoc = JSON.parse(cardsSection.slice(jsonStart, jsonEnd + 1)) as {
+    supportedKinds: Record<string, unknown>;
+  };
+  const exampleEntries = Object.entries(parsedCardsDoc.supportedKinds);
+  assert.equal(exampleEntries.length, 7);
+  for (const [kind, example] of exampleEntries) {
+    const validated = validateInteractiveCard(example);
+    assert.ok(validated, `bootstrap brief example "${kind}" must be parser-valid`);
+  }
 });
 
 test('bootstrap brief includes farm project topology and monitoring log paths when supplied', () => {

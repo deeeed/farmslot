@@ -6,6 +6,7 @@ import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import {
   type BranchAffinityNudgePayload,
   ciDecisionCheckView,
+  decisionArtifactBundleRef,
   DEFAULT_BRANCH,
   interactiveHandoffAllowsExtend,
   isDispatchScoreStale,
@@ -299,21 +300,8 @@ export type LinkedRunEvidencePin =
   | { status: 'run-output'; bundleDigest: string }
   | { status: 'unavailable'; reason: string };
 
-function decisionBundleDigest(
-  decision: RunDecision,
-  run: Pick<Run, 'output'>,
-  pending: RunDecision | undefined,
-): string | undefined {
-  if (decision.payload?.kind === 'ready') {
-    return normalizeBundleDigest(decision.payload.prPackage?.artifactBundle?.bundleDigest);
-  }
-  if (decision.payload?.kind === 'output-review') {
-    return normalizeBundleDigest(
-      decision.payload.artifactBundle?.bundleDigest ??
-        (decision === pending ? run.output?.artifactBundle?.bundleDigest : undefined),
-    );
-  }
-  return undefined;
+function decisionBundleDigest(decision: RunDecision, run: Pick<Run, 'output'>): string | undefined {
+  return normalizeBundleDigest(decisionArtifactBundleRef(run, decision.payload)?.bundleDigest);
 }
 
 /**
@@ -322,7 +310,7 @@ function decisionBundleDigest(
  * or bundle that does not exist or conflicts on this run — callers must never fall back to latest.
  */
 export function linkedRunEvidencePin(
-  run: Pick<Run, 'id' | 'decisions' | 'output'>,
+  run: Pick<Run, 'id' | 'decisions' | 'output' | 'artifactBundle'>,
   hash = typeof location === 'undefined' ? '' : location.hash,
 ): LinkedRunEvidencePin | undefined {
   if (!reviewLinkMatchesRun(run.id, hash)) return undefined;
@@ -343,7 +331,7 @@ export function linkedRunEvidencePin(
         reason: 'The pinned decision in this link is unavailable.',
       };
     }
-    const bundle = decisionBundleDigest(decision, run, pending);
+    const bundle = decisionBundleDigest(decision, run);
     if (decision.payload?.kind === 'ready') {
       if (requestedBundle && bundle !== requestedBundle) {
         return {
@@ -377,11 +365,11 @@ export function linkedRunEvidencePin(
   }
 
   // Bundle-only link (`artifactBundle=<digest>` without `reviewDecision`): bind to the exact
-  // decision or retained run output carrying that digest, never silently falling back after recapture.
+  // decision or retained run bundle carrying that digest, never silently falling back after recapture.
   for (let i = run.decisions.length - 1; i >= 0; i -= 1) {
     const decision = run.decisions[i]!;
     if (!decision.resolvedAt && decision !== pending) continue;
-    const bundle = decisionBundleDigest(decision, run, pending);
+    const bundle = decisionBundleDigest(decision, run);
     if (bundle !== requestedBundle) continue;
     if (decision.payload?.kind === 'ready') {
       return { status: 'ready', decision, bundleDigest: requestedBundle };
@@ -394,7 +382,10 @@ export function linkedRunEvidencePin(
       };
     }
   }
-  if (normalizeBundleDigest(run.output?.artifactBundle?.bundleDigest) === requestedBundle) {
+  if (
+    normalizeBundleDigest(run.artifactBundle?.bundleDigest) === requestedBundle ||
+    normalizeBundleDigest(run.output?.artifactBundle?.bundleDigest) === requestedBundle
+  ) {
     return { status: 'run-output', bundleDigest: requestedBundle! };
   }
   return {
@@ -405,7 +396,7 @@ export function linkedRunEvidencePin(
 
 /** Undefined lets the normal gate selection run. Null is an explicit missing gate. */
 export function linkedPublicationGate(
-  run: Pick<Run, 'id' | 'decisions' | 'output'>,
+  run: Pick<Run, 'id' | 'decisions' | 'output' | 'artifactBundle'>,
   hash = typeof location === 'undefined' ? '' : location.hash,
 ): RunDecision | null | undefined {
   const pin = linkedRunEvidencePin(run, hash);
@@ -420,7 +411,7 @@ export function linkedPublicationGate(
  * then owns review links: the same branches renderRunGateSection takes.
  */
 export function runMountsPublicationGate(
-  run: Pick<Run, 'id' | 'status' | 'decisions' | 'output'>,
+  run: Pick<Run, 'id' | 'status' | 'decisions' | 'output' | 'artifactBundle'>,
 ): boolean {
   const pin = linkedRunEvidencePin(run);
   if (pin) return pin.status === 'ready';

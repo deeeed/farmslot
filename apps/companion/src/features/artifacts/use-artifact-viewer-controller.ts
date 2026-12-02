@@ -56,7 +56,7 @@ import {
   workspaceRouteContextParams,
 } from '../../lib/workspace-navigation';
 import { useConnectionStore } from '../../store/connection';
-import { resolveRunEvidencePin } from '../run-detail/run-evidence';
+import { normalizeEvidenceBundleDigest, resolveRunEvidencePin } from '../run-detail/run-evidence';
 import { useRunDetailRun } from '../run-detail/use-run-detail-run';
 import { routeParamString } from '../workspace-shared/route-params';
 
@@ -181,6 +181,11 @@ export function useArtifactViewerController() {
     ? requestedFilterParam
     : null;
   const frozenDecisionId = frozenDecision?.id;
+  const pinnedBundleDigest =
+    evidencePin.status === 'decision' || evidencePin.status === 'run-output'
+      ? evidencePin.bundleDigest
+      : undefined;
+  const pinnedActive = evidencePin.status === 'decision' || evidencePin.status === 'run-output';
   const recipeQuery = useMemo(
     () =>
       runId && evidencePin.status !== 'unavailable'
@@ -190,23 +195,43 @@ export function useArtifactViewerController() {
             ...(frozenDecisionId
               ? { decisionId: frozenDecisionId, evidenceSnapshotHash: frozenHash }
               : {}),
+            ...(pinnedBundleDigest ? { bundleDigest: pinnedBundleDigest } : {}),
             ...(requestedRecipeRunId && requestedRecipeRunId !== DECISION_EVIDENCE_RECIPE_RUN_PARAM
               ? { recipeRunId: requestedRecipeRunId }
               : {}),
           })
         : undefined,
-    [evidencePin.status, requestedRecipeRunId, runId, frozenDecisionId, frozenHash],
+    [
+      evidencePin.status,
+      requestedRecipeRunId,
+      runId,
+      frozenDecisionId,
+      frozenHash,
+      pinnedBundleDigest,
+    ],
   );
   const recipeObservation = useResourceQuery(recipeQuery);
   const recipeRunGroupsLoaded = Boolean(recipeObservation.data);
   const recordedEvidence = recipeObservation.data?.recordedEvidence ?? null;
   const recipeRuns = recipeObservation.data?.recipeRuns ?? emptyRecipeRuns;
   const gatewaySelectedRecipeRunId = recipeObservation.data?.selectedRecipeRunId ?? null;
+  const loadedReportBundleDigest = normalizeEvidenceBundleDigest(
+    recordedEvidence?.report?.artifactBundle?.bundleDigest,
+  );
+  const pinnedBundleMismatchError =
+    pinnedBundleDigest &&
+    loadedReportBundleDigest &&
+    loadedReportBundleDigest !== pinnedBundleDigest
+      ? 'The loaded evidence snapshot does not match the pinned bundle.'
+      : null;
+  const pinnedUnavailableError =
+    (evidencePin.status === 'unavailable' ? evidencePin.reason : null) ?? pinnedBundleMismatchError;
   const scopeKey = JSON.stringify([
     workspaceKey,
     runId,
     frozenDecisionId,
     frozenHash,
+    pinnedBundleDigest,
     requestedRecipeRunId,
   ]);
   const scopeRef = useRef<string | undefined>(scopeKey);
@@ -278,18 +303,41 @@ export function useArtifactViewerController() {
       ? DECISION_EVIDENCE_RECIPE_RUN_PARAM
       : selectedRecipeRunId;
   const manifest = useMemo(() => {
-    if (evidencePin.status === 'unavailable' || awaitingRequestedRecipeRun) return [];
-    if (frozenDecision?.payload?.kind === 'ready')
-      return (
+    if (pinnedUnavailableError || awaitingRequestedRecipeRun) return [];
+    const stampPinnedBundle = (
+      entries: readonly ArtifactManifestEntry[],
+    ): ArtifactManifestEntry[] =>
+      pinnedBundleDigest
+        ? entries.map((entry) =>
+            entry.bundleDigest ? entry : { ...entry, bundleDigest: pinnedBundleDigest },
+          )
+        : [...entries];
+    if (frozenDecision?.payload?.kind === 'ready') {
+      const readyManifest =
         frozenDecision.payload.prPackage?.evidenceManifest ??
         frozenDecision.payload.artifactManifest ??
-        []
-      );
+        [];
+      return stampPinnedBundle(readyManifest);
+    }
+    if (pinnedActive) {
+      // Never substitute current `run.output.artifactManifest` for a pinned historical snapshot;
+      // wait for the pinned gateway `recordedEvidence.report` manifest.
+      return stampPinnedBundle(recordedEvidence?.report?.artifactManifest ?? []);
+    }
     if (frozenDecision?.payload?.kind === 'output-review')
-      return run?.output?.artifactManifest ?? [];
+      return recordedEvidence?.report?.artifactManifest ?? run?.output?.artifactManifest ?? [];
     if (selectedRecipeRun) return artifactsForRecipeRun(selectedRecipeRun);
     return run ? extractRunArtifactManifest(run) : [];
-  }, [awaitingRequestedRecipeRun, evidencePin.status, run, selectedRecipeRun, frozenDecision]);
+  }, [
+    awaitingRequestedRecipeRun,
+    frozenDecision,
+    pinnedActive,
+    pinnedBundleDigest,
+    pinnedUnavailableError,
+    recordedEvidence?.report?.artifactManifest,
+    run,
+    selectedRecipeRun,
+  ]);
   const proofFrame = useRef({
     focused: isFocused,
     run,
@@ -313,8 +361,15 @@ export function useArtifactViewerController() {
   }, [runId]);
   const artifactUrlFor = useCallback(
     (entry: ArtifactManifestEntry) =>
-      artifactUrlForEntry(gatewayUrl, runId ?? '', entry, artifactMirrorEpoch),
-    [artifactMirrorEpoch, gatewayUrl, runId],
+      artifactUrlForEntry(
+        gatewayUrl,
+        runId ?? '',
+        pinnedBundleDigest && !entry.bundleDigest
+          ? { ...entry, bundleDigest: pinnedBundleDigest }
+          : entry,
+        artifactMirrorEpoch,
+      ),
+    [artifactMirrorEpoch, gatewayUrl, pinnedBundleDigest, runId],
   );
   const evidenceModel = useMemo(
     () =>
@@ -556,7 +611,7 @@ export function useArtifactViewerController() {
   const openDiffPath = useCallback(
     (path?: string) => {
       if (!runId) return;
-      if (!path && !artifactDiffPath && run?.slotId) {
+      if (!pinnedActive && !path && !artifactDiffPath && run?.slotId) {
         router.push({
           pathname: '/workspace/slot/[slotId]/diff',
           params: { slotId: run.slotId, ...diffRouteContext },
@@ -570,10 +625,24 @@ export function useArtifactViewerController() {
           ...diffRouteContext,
           ...(path ? { path } : {}),
           ...(workspaceRecipeRunId ? { recipeRun: workspaceRecipeRunId } : {}),
+          ...(frozenDecisionId && pinnedActive
+            ? { decisionId: frozenDecisionId, evidenceDecision: frozenDecisionId }
+            : {}),
+          ...(pinnedBundleDigest ? { bundleDigest: pinnedBundleDigest } : {}),
         },
       });
     },
-    [artifactDiffPath, diffRouteContext, router, run?.slotId, runId, workspaceRecipeRunId],
+    [
+      artifactDiffPath,
+      diffRouteContext,
+      frozenDecisionId,
+      pinnedActive,
+      pinnedBundleDigest,
+      router,
+      run?.slotId,
+      runId,
+      workspaceRecipeRunId,
+    ],
   );
 
   const recordVisualReview = useCallback(
@@ -635,28 +704,25 @@ export function useArtifactViewerController() {
       artifactFilter,
       artifactQuery,
       artifactCounts,
-      filteredSingles: evidencePin.status === 'unavailable' ? [] : filteredSingles,
-      visualPairCount: evidencePin.status === 'unavailable' ? 0 : visualPairCount,
+      filteredSingles: pinnedUnavailableError ? [] : filteredSingles,
+      visualPairCount: pinnedUnavailableError ? 0 : visualPairCount,
       availableFilters,
-      manifest: evidencePin.status === 'unavailable' ? [] : manifest,
+      manifest: pinnedUnavailableError ? [] : manifest,
       gatewayUrl,
       artifactAuthHeaders,
-      recipeRuns: evidencePin.status === 'unavailable' ? [] : recipeRuns,
+      recipeRuns: pinnedUnavailableError ? [] : recipeRuns,
       selectedRecipeRunId,
       selectedRecipeRun,
       artifactMirrorEpoch: localCurrent ? artifactMirrorEpoch : 0,
       artifactMirrorRefreshing: localCurrent && artifactMirrorRefreshing,
       artifactMirrorFeedback: localCurrent ? artifactMirrorFeedback : null,
-      recordedEvidence: evidencePin.status === 'unavailable' ? null : recordedEvidence,
+      recordedEvidence: pinnedUnavailableError ? null : recordedEvidence,
       evidenceModel,
       reviewer: client?.authenticatedPrincipal ?? null,
       client,
       commandsReady,
       ownerKey: JSON.stringify([workspaceKey, runId]),
-      error:
-        (evidencePin.status === 'unavailable' ? evidencePin.reason : null) ??
-        (localCurrent ? error : null) ??
-        acceptanceViewer.error,
+      error: pinnedUnavailableError ?? (localCurrent ? error : null) ?? acceptanceViewer.error,
       isFocused,
       viewerUri: localCurrent ? viewerUri : null,
       viewerIndex,

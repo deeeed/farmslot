@@ -499,6 +499,15 @@ export function NativeInteractiveCard({
     });
   };
 
+  const clearMediaFailed = (mediaKey: string) => {
+    setFailedMediaKeys((current) => {
+      if (!current.has(mediaKey)) return current;
+      const next = new Set(current);
+      next.delete(mediaKey);
+      return next;
+    });
+  };
+
   const renderMediaStrip = (
     items: readonly InteractiveMediaItem[],
     scope?: CompanionMediaPinScope,
@@ -531,14 +540,7 @@ export function NativeInteractiveCard({
               }}
             >
               <View style={cardStyles.mediaThumbWrap}>
-                {failed ? (
-                  <View
-                    style={cardStyles.mediaUnavailable}
-                    testID={`companion-interactive-media-unavailable-${cardKey}-${index}`}
-                  >
-                    <Text style={cardStyles.mediaUnavailableText}>⚠ Media unavailable</Text>
-                  </View>
-                ) : item.kind === 'image' && uri ? (
+                {item.kind === 'image' && uri ? (
                   <ArtifactImage
                     artifact={{
                       path: item.artifactPath,
@@ -546,8 +548,9 @@ export function NativeInteractiveCard({
                     }}
                     uri={uri}
                     authHeaders={artifactAuthHeaders}
-                    style={cardStyles.mediaThumb}
+                    style={[cardStyles.mediaThumb, failed ? cardStyles.mediaHidden : null]}
                     resizeMode="cover"
+                    onLoad={() => clearMediaFailed(mediaKey)}
                     onError={() => markMediaFailed(mediaKey)}
                     onReadFailure={() => markMediaFailed(mediaKey)}
                   />
@@ -558,6 +561,14 @@ export function NativeInteractiveCard({
                     </Text>
                   </View>
                 )}
+                {failed ? (
+                  <View
+                    style={cardStyles.mediaUnavailableOverlay}
+                    testID={`companion-interactive-media-unavailable-${cardKey}-${index}`}
+                  >
+                    <Text style={cardStyles.mediaUnavailableText}>⚠ Media unavailable</Text>
+                  </View>
+                ) : null}
                 <View style={cardStyles.mediaKindBadge}>
                   <Text style={cardStyles.mediaKindBadgeText}>
                     {item.kind === 'video' ? 'VIDEO' : 'IMG'}
@@ -603,7 +614,36 @@ export function NativeInteractiveCard({
               </View>
               <Text style={cardStyles.compactTitle}>{item.label}</Text>
             </View>
-            {lightboxMediaFailed ? (
+            {item.kind === 'image' && uri ? (
+              <View style={cardStyles.modalImageWrap}>
+                <ArtifactImage
+                  artifact={{
+                    path: item.artifactPath,
+                    ...(item.sha256 ? { sha256: item.sha256 } : {}),
+                  }}
+                  uri={uri}
+                  authHeaders={artifactAuthHeaders}
+                  style={[
+                    cardStyles.modalImage,
+                    lightboxMediaFailed ? cardStyles.mediaHidden : null,
+                  ]}
+                  resizeMode="contain"
+                  onLoad={() => setLightboxMediaFailed(false)}
+                  onError={() => setLightboxMediaFailed(true)}
+                  onReadFailure={() => setLightboxMediaFailed(true)}
+                />
+                {lightboxMediaFailed ? (
+                  <View
+                    style={cardStyles.lightboxErrorOverlay}
+                    testID={`companion-interactive-lightbox-error-${cardKey}`}
+                  >
+                    <Text style={cardStyles.mediaUnavailableText}>
+                      Media artifact unavailable — unable to load {item.artifactPath}.
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : lightboxMediaFailed ? (
               <View
                 style={cardStyles.lightboxError}
                 testID={`companion-interactive-lightbox-error-${cardKey}`}
@@ -612,19 +652,6 @@ export function NativeInteractiveCard({
                   Media artifact unavailable — unable to load {item.artifactPath}.
                 </Text>
               </View>
-            ) : item.kind === 'image' && uri ? (
-              <ArtifactImage
-                artifact={{
-                  path: item.artifactPath,
-                  ...(item.sha256 ? { sha256: item.sha256 } : {}),
-                }}
-                uri={uri}
-                authHeaders={artifactAuthHeaders}
-                style={cardStyles.modalImage}
-                resizeMode="contain"
-                onError={() => setLightboxMediaFailed(true)}
-                onReadFailure={() => setLightboxMediaFailed(true)}
-              />
             ) : null}
             {item.caption ? <Text style={cardStyles.detail}>{item.caption}</Text> : null}
             <Text style={cardStyles.mutedText}>{item.artifactPath}</Text>
@@ -2046,19 +2073,33 @@ const cardStyles = StyleSheet.create({
     flex: 1,
     lineHeight: 19,
   },
-  mediaUnavailable: {
-    width: '100%',
-    height: '100%',
+  mediaHidden: {
+    opacity: 0,
+  },
+  mediaUnavailableOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     alignItems: 'center',
     justifyContent: 'center',
     padding: spacing.xs,
-    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
   },
   mediaUnavailableText: {
     color: colors.statusWarn,
     fontSize: fonts.sizeXs,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  modalImageWrap: {
+    width: '100%',
+    height: 300,
+    borderRadius: radii.md,
+    overflow: 'hidden',
+    backgroundColor: colors.bgBase,
+    position: 'relative',
   },
   lightboxError: {
     padding: spacing.md,
@@ -2067,5 +2108,19 @@ const cardStyles = StyleSheet.create({
     borderColor: colors.statusWarn,
     backgroundColor: 'rgba(245, 158, 11, 0.1)',
     alignItems: 'center',
+  },
+  lightboxErrorOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.statusWarn,
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

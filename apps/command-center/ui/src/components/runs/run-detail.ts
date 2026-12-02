@@ -389,12 +389,19 @@ export class RunDetail extends RunDetailState {
   private _artifactBrowserRouteView(): ArtifactBrowserView {
     const hash = location.hash;
     const base = artifactBrowserViewFromRunDetailHash(hash);
+    const pin = this.run ? linkedRunEvidencePin(this.run, hash) : undefined;
     const defaultDiffView =
       !hasArtifactBrowserView(base) &&
       runDetailRequestsDiffTab(hash) &&
+      pin?.status !== 'unavailable' &&
       Boolean(this.run && !runMountsPublicationGate(this.run));
+    const pinnedManifest = this._recordedEvidence?.report?.artifactManifest;
     const defaultDiffPath =
-      defaultDiffView && this.run ? this._defaultDiffArtifactPath(this.run) : null;
+      defaultDiffView && this.run
+        ? pin
+          ? (pinnedManifest?.find((artifact) => isWorkspaceDiffArtifact(artifact))?.path ?? null)
+          : this._defaultDiffArtifactPath(this.run)
+        : null;
     const key = `${hash}::${defaultDiffView ? '1' : '0'}::${defaultDiffPath ?? ''}`;
     if (this._artifactBrowserCache?.key !== key) {
       this._artifactBrowserCache = {
@@ -513,13 +520,18 @@ export class RunDetail extends RunDetailState {
 
   private _focusSharedPanel() {
     if (!this.run || !isRunDetailHashForRun(this.run.id)) return;
-    if (!runMountsPublicationGate(this.run)) {
+    const hash = location.hash;
+    if (
+      !runMountsPublicationGate(this.run) &&
+      runDetailRequestsDiffTab(hash) &&
+      !hasArtifactBrowserView(artifactBrowserViewFromRunDetailHash(hash))
+    ) {
       const slotDiffHash = liveRunDiffRedirectHash(
         this.run,
-        location.hash,
+        hash,
         Boolean(this._defaultDiffArtifactPath(this.run)),
       );
-      if (slotDiffHash && slotDiffHash !== location.hash) {
+      if (slotDiffHash && slotDiffHash !== hash) {
         navigateHash(slotDiffHash, 'replace');
         return;
       }
@@ -1068,6 +1080,7 @@ export class RunDetail extends RunDetailState {
       runId: run.id,
       includeRecordedEvidence: true,
       ...(recipeRunId ? { recipeRunId } : {}),
+      ...(pin?.bundleDigest ? { bundleDigest: pin.bundleDigest } : {}),
       ...(outputDecision
         ? {
             decisionId: outputDecision.id,
@@ -2038,8 +2051,50 @@ export class RunDetail extends RunDetailState {
         <p role="status">${pin.reason}</p>
       </section>`;
     }
+    const loadedBundle = this._recordedEvidence?.report?.artifactBundle?.bundleDigest
+      ?.trim()
+      .toLowerCase()
+      .replace(/^sha256:/, '');
+    if (pin?.bundleDigest && loadedBundle && loadedBundle !== pin.bundleDigest) {
+      return html`<section
+        class="evidence-section"
+        data-shared-run-panel="evidence"
+        data-testid="pinned-evidence-unavailable"
+        tabindex="-1"
+      >
+        <p role="status">The loaded evidence snapshot does not match the pinned bundle.</p>
+      </section>`;
+    }
+    const currentOutputBundle = run.output?.artifactBundle?.bundleDigest
+      ?.trim()
+      .toLowerCase()
+      .replace(/^sha256:/, '');
+    const pinnedToHistoricalSnapshot = Boolean(
+      pin &&
+      ((pin.bundleDigest && currentOutputBundle && pin.bundleDigest !== currentOutputBundle) ||
+        ((pin.status === 'ready' || pin.status === 'output-review') &&
+          Boolean(pin.decision.resolvedAt))),
+    );
+    if (pin && !this._recordedEvidence?.report) {
+      const failure =
+        this._recipeObservation.status === 'error'
+          ? readFailureText(this.recipeQuery, this._now) ||
+            'The pinned evidence snapshot could not be loaded.'
+          : null;
+      return html`<section
+        class="evidence-section"
+        data-shared-run-panel="evidence"
+        data-testid=${failure ? 'pinned-evidence-unavailable' : 'pinned-evidence-loading'}
+        tabindex="-1"
+      >
+        <p role="status">${failure ?? 'Loading pinned evidence snapshot…'}</p>
+      </section>`;
+    }
     const model = this.evidenceModel;
-    const ctx = this._runEvidenceContext(run);
+    const ctx = {
+      ...this._runEvidenceContext(run),
+      suppressCurrentRunResults: pinnedToHistoricalSnapshot,
+    };
     if (model?.flow)
       ctx.composedEvidence = html`<composed-evidence-view
         .view=${runEvidenceView(model)}
@@ -2195,14 +2250,80 @@ export class RunDetail extends RunDetailState {
           run.slotId,
         ),
       postureSummary: runPostureHeaderSummary(this._postureStatus),
-      _renderArtifactExplorer: (run) =>
-        renderRunArtifactExplorer(run, {
+      _renderArtifactExplorer: (run) => {
+        const pin = linkedRunEvidencePin(run);
+        if (pin) {
+          if (pin.status === 'unavailable') {
+            return renderRunArtifactExplorer(run, {
+              artifactUrl: this._artifactUrl,
+              onEvidenceArtifactClick: (event) => this._onEvidenceArtifactClick(event),
+              syncError: null,
+              unavailableReason: pin.reason,
+            });
+          }
+          const loadedBundle = this._recordedEvidence?.report?.artifactBundle?.bundleDigest
+            ?.trim()
+            .toLowerCase()
+            .replace(/^sha256:/, '');
+          if (pin.bundleDigest && loadedBundle && loadedBundle !== pin.bundleDigest) {
+            return renderRunArtifactExplorer(run, {
+              artifactUrl: this._artifactUrl,
+              onEvidenceArtifactClick: (event) => this._onEvidenceArtifactClick(event),
+              syncError: null,
+              unavailableReason: 'The loaded artifact snapshot does not match the pinned bundle.',
+            });
+          }
+          if (!this._recordedEvidence?.report) {
+            const failure =
+              this._recipeObservation.status === 'error'
+                ? readFailureText(this.recipeQuery, this._now) ||
+                  'The pinned artifact snapshot could not be loaded.'
+                : null;
+            return renderRunArtifactExplorer(run, {
+              artifactUrl: this._artifactUrl,
+              onEvidenceArtifactClick: (event) => this._onEvidenceArtifactClick(event),
+              syncError: null,
+              loading: !failure,
+              unavailableReason: failure,
+            });
+          }
+          const pinnedDigest =
+            pin.bundleDigest ?? this._recordedEvidence.report.artifactBundle?.bundleDigest;
+          const pinnedArtifacts: FamilyObservabilityArtifact[] =
+            this._recordedEvidence.report.artifactManifest.map((artifact) => ({
+              ...artifact,
+              runId: run.id,
+              familyId: run.familyId,
+              source: 'artifact-manifest',
+            }));
+          const diffRequested = runDetailRequestsDiffTab(location.hash);
+          const hasDiff = pinnedArtifacts.some((artifact) => isWorkspaceDiffArtifact(artifact));
+          return renderRunArtifactExplorer(run, {
+            artifactUrl: (artifact) =>
+              runArtifactUrl(
+                artifact.runId,
+                pinnedDigest ? { ...artifact, bundleDigest: pinnedDigest } : artifact,
+              ),
+            onEvidenceArtifactClick: (event) => this._onEvidenceArtifactClick(event),
+            syncError: null,
+            artifacts: pinnedArtifacts,
+            artifactView: this._artifactBrowserRouteView(),
+            onArtifactViewChange: (change) => this._changeArtifactBrowserView(change),
+            unavailableReason:
+              diffRequested && !hasDiff
+                ? 'The pinned snapshot does not include a diff artifact.'
+                : null,
+            emptyMessage: 'No files in the pinned snapshot.',
+          });
+        }
+        return renderRunArtifactExplorer(run, {
           artifactUrl: this._artifactUrl,
           onEvidenceArtifactClick: (event) => this._onEvidenceArtifactClick(event),
           syncError: this._artifactSyncError,
           artifactView: this._artifactBrowserRouteView(),
           onArtifactViewChange: (change) => this._changeArtifactBrowserView(change),
-        }),
+        });
+      },
       panelOpen: (id) =>
         id === 'run-artifacts' ? this._artifactPanelOpen() : runDetailPanelOpen(id),
       togglePanel: (id) => {

@@ -278,7 +278,7 @@ test('explicit pinned gate decisions and bundle digests bind strictly and reject
     },
   };
 
-  // Explicit historical gate decision overrides pending output review.
+  // Explicit historical gate decision overrides pending output review and carries bundleDigest.
   const query = runEvidenceQuery(
     'run-a',
     gatedRun,
@@ -291,6 +291,7 @@ test('explicit pinned gate decisions and bundle digests bind strictly and reject
     includeRecordedEvidence: true,
     decisionId: 'gate-old',
     evidenceSnapshotHash: 'pkg-old',
+    bundleDigest: digestOld,
   });
 
   // Acceptance criterion navigation carries the historical gate decision & bundle instead of pending output-new.
@@ -307,13 +308,70 @@ test('explicit pinned gate decisions and bundle digests bind strictly and reject
   assert.equal(href.params.recipeRun, DECISION_EVIDENCE_RECIPE_RUN_PARAM);
   assert.equal((href.params as Record<string, string | undefined>).bundleDigest, digestOld);
 
-  // Bundle-only pin resolves to the matching historical decision.
+  // Bundle-only pin resolves to the matching historical decision and carries bundleDigest.
   const bundleOnlyQuery = runEvidenceQuery('run-a', gatedRun, null, null, digestOld)!;
   assert.deepEqual(bundleOnlyQuery.params, {
     runId: 'run-a',
     includeRecordedEvidence: true,
     decisionId: 'gate-old',
     evidenceSnapshotHash: 'pkg-old',
+    bundleDigest: digestOld,
+  });
+
+  // Bundle-only run-output / run.artifactBundle pins forward bundleDigest to gateway RPC.
+  const topLevelDigest = 'd'.repeat(64);
+  const runOnlyBundle: RunEvidenceSource = {
+    id: 'run-b',
+    decisions: [
+      {
+        id: 'resolved-output-review',
+        type: 'engine_human_gate',
+        title: 'Resolved output review',
+        description: '',
+        actions: [],
+        createdAt: '2026-01-01',
+        resolvedAt: '2026-01-02',
+        payload: {
+          kind: 'output-review',
+          manifestDigest: 'm-current',
+          reportPath: 'artifacts/report.md',
+        },
+      },
+    ],
+    output: {
+      capturedAt: '2026-01-01',
+      workerFinished: true,
+      artifactManifest: [],
+      manifestDigest: 'm-current',
+      artifactBundle: {
+        storeId: 's1',
+        bundleDigest: digestNew,
+        taskKey: 't1',
+        manifestDigest: 'm-current',
+      },
+    },
+    artifactBundle: {
+      storeId: 's1',
+      bundleDigest: topLevelDigest,
+      taskKey: 't1',
+      manifestDigest: 'm-top',
+    },
+  };
+  // Shared decisionArtifactBundleRef matches resolved output-review via manifestDigest === run.output.manifestDigest.
+  const resolvedDecisionPin = resolveRunEvidencePin(
+    runOnlyBundle,
+    'resolved-output-review',
+    digestNew,
+  );
+  assert.equal(resolvedDecisionPin.status, 'decision');
+  // Top-level run.artifactBundle matches bundle-only pins and forwards bundleDigest.
+  const topLevelPin = resolveRunEvidencePin(runOnlyBundle, null, topLevelDigest);
+  assert.equal(topLevelPin.status, 'run-output');
+  const topLevelQuery = runEvidenceQuery('run-b', runOnlyBundle, null, null, topLevelDigest)!;
+  assert.deepEqual(topLevelQuery.params, {
+    runId: 'run-b',
+    includeRecordedEvidence: true,
+    bundleDigest: topLevelDigest,
   });
 
   // Missing decisionId does NOT fall back to pendingOutput; returns unavailable & undefined query.

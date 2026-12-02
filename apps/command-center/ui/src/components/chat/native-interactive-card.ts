@@ -917,6 +917,15 @@ export class NativeInteractiveCardElement extends LitElement {
       gap: 12px;
       box-shadow: ${unsafeCSS(shadows.card)};
     }
+    .lightbox-media-frame {
+      position: relative;
+      display: grid;
+      place-items: center;
+      min-height: 160px;
+      border-radius: ${unsafeCSS(radii.md)};
+      background: #090910;
+      overflow: hidden;
+    }
     .lightbox-media {
       width: 100%;
       max-height: 68vh;
@@ -924,9 +933,13 @@ export class NativeInteractiveCardElement extends LitElement {
       border-radius: ${unsafeCSS(radii.md)};
       background: #090910;
     }
+    .media-hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
     .media-unavailable {
-      width: 100%;
-      height: 100%;
+      position: absolute;
+      inset: 0;
       display: grid;
       place-items: center;
       align-content: center;
@@ -936,13 +949,17 @@ export class NativeInteractiveCardElement extends LitElement {
       font-size: 11px;
       font-weight: 600;
       color: ${unsafeCSS(colors.lifecycleBusy)};
-      background: rgba(245, 158, 11, 0.08);
+      background: rgba(16, 16, 28, 0.92);
     }
     .lightbox-error {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
       padding: 20px 16px;
       border-radius: ${unsafeCSS(radii.md)};
       border: 1px solid rgba(245, 158, 11, 0.45);
-      background: rgba(245, 158, 11, 0.08);
+      background: rgba(16, 16, 28, 0.94);
       color: ${unsafeCSS(colors.lifecycleBusy)};
       font-size: ${unsafeCSS(fonts.sizeSm)};
       text-align: center;
@@ -1552,6 +1569,13 @@ export class NativeInteractiveCardElement extends LitElement {
     this.failedMediaKeys = next;
   }
 
+  private clearMediaFailed(mediaKey: string): void {
+    if (!this.failedMediaKeys.has(mediaKey)) return;
+    const next = new Set(this.failedMediaKeys);
+    next.delete(mediaKey);
+    this.failedMediaKeys = next;
+  }
+
   private async submitReviewGateAction(
     card: InteractiveReviewGateCard,
     action: InteractiveReviewGateAction,
@@ -1633,6 +1657,19 @@ export class NativeInteractiveCardElement extends LitElement {
             )}
         >
           <span class="media-thumb-wrap">
+            ${isVideo
+              ? html`<span class="media-video-poster" data-testid="interactive-media-video-poster">
+                  <span class="media-video-play" aria-hidden="true">▶</span>
+                  <span class="media-video-meta">Play video</span>
+                </span>`
+              : html`<img
+                  class="media-thumb ${failed ? 'media-hidden' : ''}"
+                  src=${imgSrc}
+                  alt=${item.label}
+                  loading="lazy"
+                  @load=${() => this.clearMediaFailed(mediaKey)}
+                  @error=${() => this.markMediaFailed(mediaKey)}
+                />`}
             ${failed
               ? html`<span
                   class="media-unavailable"
@@ -1642,21 +1679,7 @@ export class NativeInteractiveCardElement extends LitElement {
                   <span aria-hidden="true">⚠</span>
                   <span>Media unavailable</span>
                 </span>`
-              : isVideo
-                ? html`<span
-                    class="media-video-poster"
-                    data-testid="interactive-media-video-poster"
-                  >
-                    <span class="media-video-play" aria-hidden="true">▶</span>
-                    <span class="media-video-meta">Play video</span>
-                  </span>`
-                : html`<img
-                    class="media-thumb"
-                    src=${imgSrc}
-                    alt=${item.label}
-                    loading="lazy"
-                    @error=${() => this.markMediaFailed(mediaKey)}
-                  />`}
+              : nothing}
             <span class="media-kind-badge">${isVideo ? 'Video' : 'Image'}</span>
           </span>
           <span class="media-label">${item.label}</span>
@@ -1710,32 +1733,41 @@ export class NativeInteractiveCardElement extends LitElement {
             Close
           </button>
         </div>
-        ${this.lightboxMediaFailed
-          ? html`<div
-              class="lightbox-error"
-              data-testid="interactive-media-lightbox-error"
-              role="status"
-            >
-              Media artifact unavailable — unable to load ${item.artifactPath}.
-            </div>`
-          : item.kind === 'video'
+        <div class="lightbox-media-frame">
+          ${item.kind === 'video'
             ? html`<video
-                class="lightbox-media"
+                class="lightbox-media ${this.lightboxMediaFailed ? 'media-hidden' : ''}"
                 src=${vidSrc}
                 controls
                 playsinline
+                @loadeddata=${() => {
+                  this.lightboxMediaFailed = false;
+                }}
                 @error=${() => {
                   this.lightboxMediaFailed = true;
                 }}
               ></video>`
             : html`<img
-                class="lightbox-media"
+                class="lightbox-media ${this.lightboxMediaFailed ? 'media-hidden' : ''}"
                 src=${imgSrc}
                 alt=${item.label}
+                @load=${() => {
+                  this.lightboxMediaFailed = false;
+                }}
                 @error=${() => {
                   this.lightboxMediaFailed = true;
                 }}
               />`}
+          ${this.lightboxMediaFailed
+            ? html`<div
+                class="lightbox-error"
+                data-testid="interactive-media-lightbox-error"
+                role="status"
+              >
+                Media artifact unavailable — unable to load ${item.artifactPath}.
+              </div>`
+            : nothing}
+        </div>
         <span class="muted">${item.artifactPath}</span>
       </div>
     </div>`;

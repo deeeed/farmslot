@@ -1,8 +1,9 @@
-import type {
-  RunDecision,
-  RunGetResult,
-  RunRecipeRunsForRunResult,
-  TaskProgressResult,
+import {
+  decisionArtifactBundleRef,
+  type RunDecision,
+  type RunGetResult,
+  type RunRecipeRunsForRunResult,
+  type TaskProgressResult,
 } from '@farmslot/protocol';
 import { type GatewayResourceCache, type ResourceQuery } from '@farmslot/protocol/client-cache';
 import { pendingOutputReview } from '@farmslot/review-dispatch';
@@ -16,7 +17,9 @@ import {
 export type RunEvidenceSource = Pick<
   NonNullable<RunGetResult['run']>,
   'id' | 'decisions' | 'output'
->;
+> & {
+  artifactBundle?: NonNullable<RunGetResult['run']>['artifactBundle'];
+};
 
 export type RunEvidencePin =
   | { status: 'default' }
@@ -29,7 +32,9 @@ export type RunEvidencePin =
   | { status: 'run-output'; bundleDigest: string }
   | { status: 'unavailable'; reason: string };
 
-function normalizeBundleDigest(value: string | null | undefined): string | undefined {
+export function normalizeEvidenceBundleDigest(
+  value: string | null | undefined,
+): string | undefined {
   const trimmed = value?.trim().toLowerCase();
   if (!trimmed) return undefined;
   return trimmed.startsWith('sha256:') ? trimmed.slice('sha256:'.length) : trimmed;
@@ -38,24 +43,23 @@ function normalizeBundleDigest(value: string | null | undefined): string | undef
 function decisionSnapshotInfo(
   decision: RunDecision,
   run: Pick<RunEvidenceSource, 'output'>,
-  pending: RunDecision | undefined,
 ): { evidenceSnapshotHash?: string; bundleDigest?: string } {
+  const bundleDigest = normalizeEvidenceBundleDigest(
+    decisionArtifactBundleRef(run, decision.payload)?.bundleDigest,
+  );
   if (decision.payload?.kind === 'ready') {
     return {
       evidenceSnapshotHash: decision.payload.prPackage?.packageHash,
-      bundleDigest: normalizeBundleDigest(decision.payload.prPackage?.artifactBundle?.bundleDigest),
+      bundleDigest,
     };
   }
   if (decision.payload?.kind === 'output-review') {
     return {
       evidenceSnapshotHash: decision.payload.manifestDigest,
-      bundleDigest: normalizeBundleDigest(
-        decision.payload.artifactBundle?.bundleDigest ??
-          (decision === pending ? run.output?.artifactBundle?.bundleDigest : undefined),
-      ),
+      bundleDigest,
     };
   }
-  return {};
+  return bundleDigest ? { bundleDigest } : {};
 }
 
 /**
@@ -69,7 +73,7 @@ export function resolveRunEvidencePin(
   requestedBundleDigest?: string | null,
 ): RunEvidencePin {
   const decisionId = requestedDecisionId?.trim() || undefined;
-  const bundleDigest = normalizeBundleDigest(requestedBundleDigest);
+  const bundleDigest = normalizeEvidenceBundleDigest(requestedBundleDigest);
   if (!decisionId && !bundleDigest) return { status: 'default' };
   if (!run) return { status: 'default' };
 
@@ -83,7 +87,7 @@ export function resolveRunEvidencePin(
         reason: 'The pinned decision in this link is unavailable on this run.',
       };
     }
-    const info = decisionSnapshotInfo(decision, run, pending);
+    const info = decisionSnapshotInfo(decision, run);
     if (bundleDigest && info.bundleDigest !== bundleDigest) {
       return {
         status: 'unavailable',
@@ -103,9 +107,13 @@ export function resolveRunEvidencePin(
   for (let i = run.decisions.length - 1; i >= 0; i -= 1) {
     const decision = run.decisions[i]!;
     if (!decision.resolvedAt && decision !== pending) continue;
-    const info = decisionSnapshotInfo(decision, run, pending);
+    const info = decisionSnapshotInfo(decision, run);
     if (info.bundleDigest !== bundleDigest) continue;
-    if (decision.payload?.kind === 'ready' || decision.payload?.kind === 'output-review') {
+    if (
+      decision.payload?.kind === 'ready' ||
+      decision.payload?.kind === 'output-review' ||
+      decision.payload?.kind === 'review'
+    ) {
       return {
         status: 'decision',
         decision,
@@ -114,13 +122,37 @@ export function resolveRunEvidencePin(
       };
     }
   }
-  if (normalizeBundleDigest(run.output?.artifactBundle?.bundleDigest) === bundleDigest) {
+  if (
+    normalizeEvidenceBundleDigest(run.output?.artifactBundle?.bundleDigest) === bundleDigest ||
+    normalizeEvidenceBundleDigest(run.artifactBundle?.bundleDigest) === bundleDigest
+  ) {
     return { status: 'run-output', bundleDigest: bundleDigest! };
   }
   return {
     status: 'unavailable',
     reason: 'The pinned evidence bundle in this link is no longer available on this run.',
   };
+}
+
+/**
+ * True when an explicit pin refers to a historical or non-current snapshot (so callers
+ * must suppress current `run.output` cards/manifests instead of mixing snapshots).
+ */
+export function isPinnedHistoricalEvidence(
+  run: Pick<RunEvidenceSource, 'output'> | null | undefined,
+  pin: RunEvidencePin,
+): boolean {
+  if (pin.status === 'default' || pin.status === 'unavailable') return false;
+  const currentOutputBundle = normalizeEvidenceBundleDigest(
+    run?.output?.artifactBundle?.bundleDigest,
+  );
+  if (pin.bundleDigest && currentOutputBundle && pin.bundleDigest !== currentOutputBundle) {
+    return true;
+  }
+  if (pin.status === 'decision' && Boolean(pin.decision.resolvedAt)) {
+    return true;
+  }
+  return false;
 }
 
 /** Bind the retained read to the requested decision/bundle snapshot (or pending output review). */
@@ -140,10 +172,11 @@ export function runEvidenceQuery(
       runId,
       { id: pin.decision.id, evidenceSnapshotHash: pin.evidenceSnapshotHash },
       recipeRunId,
+      pin.bundleDigest,
     );
   }
   if (pin.status === 'run-output') {
-    return recordedEvidenceQuery(runId, undefined, recipeRunId);
+    return recordedEvidenceQuery(runId, undefined, recipeRunId, pin.bundleDigest);
   }
   const review = pendingOutputReview(run);
   return recordedEvidenceQuery(

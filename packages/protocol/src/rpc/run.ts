@@ -675,6 +675,8 @@ export interface RunRecipeRunsForRunParams {
   /** Bind gate/PR-preview metadata to the decision's captured package, never latest artifacts. */
   decisionId?: string;
   evidenceSnapshotHash?: string;
+  /** Pin retained evidence metadata to an exact captured bundle digest. */
+  bundleDigest?: string;
 }
 
 export interface RunRecordedEvidenceReview {
