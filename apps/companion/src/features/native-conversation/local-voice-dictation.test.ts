@@ -643,3 +643,119 @@ test('sweepAbandonedTempFiles removes only abandoned dictation WAVs, ignores ENO
   assert.equal(h.warnings.length, 1);
   assert.match(String(h.warnings[0]![0]), /Failed to delete temp audio file/);
 });
+
+test('async transcription resolving after synchronous session switch never leaks into the new conversation', async () => {
+  let liveSessionScope = 'local:session-1';
+  const transcribeGate = createDeferred<DictationTranscriptResult>();
+
+  const h = createHarness({
+    context: { sessionScope: 'local:session-1', draft: 'Draft A' },
+    deps: {
+      getCurrentSessionScope: () => liveSessionScope,
+      transcribe: () => transcribeGate.promise,
+    },
+  });
+
+  await h.session.initialize();
+  await h.session.start();
+  const stopPromise = h.session.stop(true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(h.session.getState().phase, 'transcribing');
+
+  // Conversation switches synchronously during render BEFORE updateContext() effect runs.
+  liveSessionScope = 'local:session-2';
+  transcribeGate.resolve({
+    status: 'transcript_ready',
+    transcript: 'spoken for session 1',
+    message: 'Transcribed locally.',
+  });
+  await stopPromise;
+
+  assert.deepEqual(h.appliedDrafts, []);
+  assert.deepEqual(h.autoSentDrafts, []);
+  assert.equal(h.session.getState().phase, 'idle');
+  assert.equal(h.deletedFiles.length, 1);
+});
+
+test('rapid cancel and restart awaits pending recorder teardown before opening the microphone again', async () => {
+  const startGate1 = createDeferred<void>();
+  const stopGate1 = createDeferred<DictationRecordingResult>();
+  const events: string[] = [];
+  let startCall = 0;
+
+  const h = createHarness({
+    deps: {
+      getRecorder: () => ({
+        startRecording: async (config) => {
+          startCall += 1;
+          const call = startCall;
+          events.push(`start:${call}:begin:${config.filename}`);
+          if (call === 1) {
+            await startGate1.promise;
+          }
+          events.push(`start:${call}:end`);
+        },
+        stopRecording: async () => {
+          events.push('stop:begin');
+          const res = await stopGate1.promise;
+          events.push('stop:end');
+          return res;
+        },
+      }),
+      deleteFile: async (uri) => {
+        events.push(`delete:${uri}`);
+      },
+    },
+  });
+
+  await h.session.initialize();
+  const firstStart = h.session.start();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(startCall, 1);
+
+  // Cancel while first startRecording is in flight, then immediately restart.
+  const cancelPromise = h.session.cancel();
+  const secondStart = h.session.start();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  // Second start must NOT invoke startRecording yet while first start+stop teardown is pending.
+  assert.equal(startCall, 1);
+
+  startGate1.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(startCall, 1);
+  assert.ok(events.includes('stop:begin'));
+
+  stopGate1.resolve({ fileUri: 'file:///docs/first-canceled.wav' });
+  await Promise.all([firstStart, cancelPromise, secondStart]);
+
+  assert.equal(startCall, 2);
+  assert.equal(h.session.getState().phase, 'recording');
+  const stopEndIndex = events.indexOf('stop:end');
+  const deleteIndex = events.indexOf('delete:file:///docs/first-canceled.wav');
+  const secondStartIndex = events.findIndex((e) => e.startsWith('start:2:begin:'));
+  assert.ok(stopEndIndex >= 0 && deleteIndex > stopEndIndex && secondStartIndex > deleteIndex);
+
+  // Clean up live filename from second recording.
+  stopGate1.resolve({ fileUri: 'file:///docs/second.wav' });
+  await h.session.dispose();
+});
+
+test('mounting a second composer never sweeps a WAV owned by another actively recording composer', async () => {
+  const composerA = createHarness({
+    deps: { now: () => 1_700_000_111_000 },
+  });
+  await composerA.session.initialize();
+  await composerA.session.start();
+  const activeWav = `${composerA.startedConfigs[0]!.filename}.wav`;
+
+  const composerB = createHarness({
+    deps: {
+      listDirectory: async () => [activeWav, 'farmslot-voice-dictation-1000-99.wav'],
+    },
+  });
+  const swept = await composerB.session.sweepAbandonedTempFiles();
+  assert.equal(swept, 1);
+  assert.deepEqual(composerB.deletedFiles, ['file:///docs/farmslot-voice-dictation-1000-99.wav']);
+
+  await composerA.session.dispose();
+});

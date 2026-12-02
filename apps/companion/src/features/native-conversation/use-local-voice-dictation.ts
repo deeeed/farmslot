@@ -92,6 +92,8 @@ export function useLocalVoiceDictation({
   const audioRecorderRef = useRef(audioRecorder);
   audioRecorderRef.current = audioRecorder;
 
+  const sessionScopeRef = useRef(sessionScope);
+  sessionScopeRef.current = sessionScope;
   const onApplyDraftRef = useRef(onApplyDraft);
   onApplyDraftRef.current = onApplyDraft;
   const onAutoSendDraftRef = useRef(onAutoSendDraft);
@@ -110,8 +112,14 @@ export function useLocalVoiceDictation({
       canSendInput,
       hasUploadingAttachments,
       attachModalOpen,
-      onApplyDraft: (nextDraft) => onApplyDraftRef.current(nextDraft),
-      onAutoSendDraft: (nextDraft) => onAutoSendDraftRef.current(nextDraft),
+      onApplyDraft: (nextDraft, originSessionScope) => {
+        if (sessionScopeRef.current !== originSessionScope) return;
+        onApplyDraftRef.current(nextDraft);
+      },
+      onAutoSendDraft: async (nextDraft, originSessionScope) => {
+        if (sessionScopeRef.current !== originSessionScope) return;
+        await onAutoSendDraftRef.current(nextDraft);
+      },
     }),
     [
       sessionScope,
@@ -129,6 +137,7 @@ export function useLocalVoiceDictation({
   if (!sessionRef.current) {
     sessionRef.current = createLocalVoiceDictationSession(buildContext(), {
       getRecorder: () => audioRecorderRef.current,
+      getCurrentSessionScope: () => sessionScopeRef.current,
       getRuntimeState: getVoiceCopilotRuntimeState,
       resolveSelectedModelId: async (currentModelId) => {
         const configuredModelId = getConfiguredSherpaAsrModelId();
