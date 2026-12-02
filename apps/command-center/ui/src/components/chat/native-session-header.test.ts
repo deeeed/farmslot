@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { NativeSessionInfo } from '@farmslot/protocol';
+
 import { litBinding, litText } from '../../testing/lit-text.js';
 
 import { renderNativeReadStatus } from './native-read-status-view.js';
-import { renderNativeSessionHeader } from './native-session-header.js';
+import {
+  isCopilotNativeSession,
+  isLiveNativeSessionState,
+  nativeSessionFilterPills,
+  renderNativeSessionHeader,
+} from './native-session-header.js';
 
 test('a superseded history read shows Refreshing history rather than a source error', () => {
   const context = {
@@ -101,4 +108,167 @@ test('a connected native ownership refusal is visible and never presented as rec
   assert.match(output, /Native access denied/);
   assert.match(output, /replacement identity at a reused id/);
   assert.doesNotMatch(output, /Reconnecting|>Retry</);
+});
+
+function makeNativeSession(
+  id: string,
+  overrides: Partial<NativeSessionInfo> = {},
+): NativeSessionInfo {
+  return {
+    id,
+    executionNodeId: 'local',
+    runner: 'claude',
+    model: 'sonnet',
+    mode: 'default',
+    cwd: '/Users/arthur/dev/farmslot',
+    state: 'idle',
+    generation: 'gen-1',
+    version: 1,
+    nativeSessionId: `native-${id}`,
+    accountContextId: 'acct-1',
+    ownerPrincipalId: 'principal-1',
+    capabilities: { resume: true, steer: false, interrupt: true },
+    ...overrides,
+  } as NativeSessionInfo;
+}
+
+test('Switch native session modal labels and badges active Co-Pilot, defaults to Active filter, and keeps selected closed session visible', () => {
+  const copilot = makeNativeSession('sess-copilot', {
+    runner: 'codex',
+    model: 'gpt-5',
+    state: 'running',
+  });
+  const activeOther = makeNativeSession('sess-active', {
+    executionNodeId: 'mini',
+    runner: 'claude',
+    model: 'opus',
+    cwd: '/Users/arthur/dev/metamask',
+    state: 'idle',
+  });
+  const closedSelected = makeNativeSession('sess-closed-selected', {
+    state: 'closed',
+  });
+  const failedHidden = makeNativeSession('sess-failed-hidden', {
+    state: 'failed',
+  });
+  const sessions = [activeOther, failedHidden, copilot, closedSelected];
+
+  assert.equal(isLiveNativeSessionState('starting'), true);
+  assert.equal(isLiveNativeSessionState('running'), true);
+  assert.equal(isLiveNativeSessionState('idle'), true);
+  assert.equal(isLiveNativeSessionState('waiting'), true);
+  assert.equal(isLiveNativeSessionState('closed'), false);
+  assert.equal(isLiveNativeSessionState('failed'), false);
+  assert.equal(
+    isCopilotNativeSession(copilot, { sessionId: 'sess-copilot', executionNodeId: 'local' }),
+    true,
+  );
+  assert.equal(
+    isCopilotNativeSession(activeOther, { sessionId: 'sess-copilot', executionNodeId: 'local' }),
+    false,
+  );
+  assert.deepEqual(nativeSessionFilterPills(sessions), [
+    { id: 'active', label: 'Active', count: 2 },
+    { id: 'all', label: 'All', count: 4 },
+  ]);
+
+  const template = renderNativeSessionHeader({
+    sessions,
+    copilotTarget: { sessionId: 'sess-copilot', executionNodeId: 'local' },
+    selectedId: 'sess-closed-selected',
+    selectedNodeId: 'local',
+    session: closedSelected,
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: true,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    toggleFullscreen() {},
+    select() {},
+    refresh() {},
+    toggleWorkspace() {},
+    sessionChoice: (item) => `${item.executionNodeId}:${item.id}`,
+  });
+
+  const pills = litBinding(template, '.filterPills=');
+  assert.deepEqual(pills, [
+    { id: 'active', label: 'Active', count: 2 },
+    { id: 'all', label: 'All', count: 4 },
+  ]);
+  const output = litText(template);
+  assert.match(output, /activeFilter="active"/);
+  assert.match(output, /data-badge=Co-Pilot/);
+  assert.match(output, /Co-Pilot · codex · gpt-5 · farmslot · local · sess-cop · running/);
+  // Co-Pilot row is ordered before other sessions in the modal.
+  assert.ok(
+    output.indexOf('Co-Pilot · codex') < output.indexOf('claude · opus · metamask'),
+    'Co-Pilot should appear before standalone sessions in the switcher modal',
+  );
+  // Selected closed session stays visible under Active; unselected failed session is filtered under closed.
+  assert.match(output, /value=local:sess-closed-selected\s+data-filter=active/);
+  assert.match(output, /value=local:sess-failed-hidden\s+data-filter=closed/);
+  // Standalone native session header renders workspace-pin with its target and default label.
+  assert.match(output, /<workspace-pin[\s\S]*data-testid="native-session-pin"/);
+  assert.equal(litBinding(template, '.nativeSessionId='), 'sess-closed-selected');
+  assert.equal(litBinding(template, '.executionNodeId='), 'local');
+  assert.equal(litBinding(template, '.label='), 'claude · farmslot');
+});
+
+test('workspace-pin labels Co-Pilot cleanly and omits pin control for worker-managed sessions', () => {
+  const session = makeNativeSession('sess-cp', { runner: 'claude', cwd: '/dev/farmslot' });
+  const copilotTemplate = renderNativeSessionHeader({
+    fixedTarget: true,
+    sessions: [session],
+    selectedId: session.id,
+    selectedNodeId: session.executionNodeId,
+    session,
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: true,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    toggleFullscreen() {},
+    select() {},
+    refresh() {},
+    toggleWorkspace() {},
+    sessionChoice: (item) => item.id,
+  });
+  assert.equal(litBinding(copilotTemplate, '.nativeSessionId='), 'sess-cp');
+  assert.equal(litBinding(copilotTemplate, '.label='), 'Co-Pilot');
+
+  const workerTemplate = renderNativeSessionHeader({
+    worker: {
+      runId: 'run-1',
+      label: 'Primary',
+      binding: {
+        sessionId: session.id,
+        executionNodeId: session.executionNodeId,
+        generation: 'gen-1',
+      },
+    } as never,
+    sessions: [],
+    selectedId: session.id,
+    selectedNodeId: session.executionNodeId,
+    session,
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: false,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    toggleFullscreen() {},
+    select() {},
+    refresh() {},
+    toggleWorkspace() {},
+    sessionChoice: (item) => item.id,
+  });
+  assert.doesNotMatch(litText(workerTemplate), /<workspace-pin/);
 });

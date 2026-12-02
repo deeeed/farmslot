@@ -5,13 +5,48 @@ import type { NativeWork, ResourceQueryState } from '@farmslot/protocol/client-c
 
 import './native-read-status-view.js';
 import '../shared/sleek-select.js';
+import '../shared/workspace-pin.js';
+
+import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
+import type { SleekPickerFilterPill } from '../shared/sleek-picker-model.js';
 
 import type { NativeReadStatusRowContext } from './native-read-status-view.js';
 import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
+export interface NativeSessionCopilotTarget {
+  sessionId: string;
+  executionNodeId: string;
+}
+
+export function isLiveNativeSessionState(state: NativeSessionInfo['state']): boolean {
+  return state !== 'closed' && state !== 'failed';
+}
+
+export function isCopilotNativeSession(
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>,
+  copilotTarget?: NativeSessionCopilotTarget,
+): boolean {
+  if (!copilotTarget) return false;
+  return (
+    session.id === copilotTarget.sessionId &&
+    session.executionNodeId === (copilotTarget.executionNodeId || 'local')
+  );
+}
+
+export function nativeSessionFilterPills(
+  sessions: readonly Pick<NativeSessionInfo, 'state'>[],
+): SleekPickerFilterPill[] {
+  const activeCount = sessions.filter((item) => isLiveNativeSessionState(item.state)).length;
+  return [
+    { id: 'active', label: 'Active', count: activeCount },
+    { id: 'all', label: 'All', count: sessions.length },
+  ];
+}
+
 interface NativeSessionHeaderContext {
   worker?: NativeWorkerViewTarget;
   fixedTarget?: boolean;
+  copilotTarget?: NativeSessionCopilotTarget;
   sessions: NativeSessionInfo[];
   selectedId: string;
   selectedNodeId: string;
@@ -46,6 +81,20 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
     selected: Boolean(ctx.selectedId),
     sessionState: session?.state,
   };
+  const orderedSessions = ctx.copilotTarget
+    ? [
+        ...ctx.sessions.filter((item) => isCopilotNativeSession(item, ctx.copilotTarget)),
+        ...ctx.sessions.filter((item) => !isCopilotNativeSession(item, ctx.copilotTarget)),
+      ]
+    : ctx.sessions;
+  const filterPills = nativeSessionFilterPills(ctx.sessions);
+  const pinLabel =
+    session && !ctx.worker
+      ? defaultNativeSessionPinLabel(
+          session,
+          Boolean(ctx.fixedTarget || isCopilotNativeSession(session, ctx.copilotTarget)),
+        )
+      : '';
   return html`
     <div class="bar">
       ${ctx.fixedTarget
@@ -61,6 +110,8 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                   heading="Switch native session"
                   description="Resume an existing session or start a new one."
                   searchPlaceholder="Search sessions by runner, folder, or node…"
+                  activeFilter="active"
+                  .filterPills=${filterPills}
                   data-testid="native-session-select"
                   @change=${(e: Event) => {
                     const value = (e.target as HTMLElement & { value: string }).value;
@@ -74,6 +125,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                 >
                   <option
                     value=""
+                    data-filter="active"
                     data-subtitle="Start a new native session"
                     .selected=${!ctx.selectedId}
                   >
@@ -86,6 +138,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                   )
                     ? html`<option
                         .selected=${true}
+                        data-filter="active"
                         data-badge="Unavailable"
                         data-badge-tone="fail"
                         value=${ctx.sessionChoice({
@@ -96,25 +149,39 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                         ${ctx.selectedNodeId} · ${ctx.selectedId.slice(0, 8)} · Unavailable
                       </option>`
                     : nothing}
-                  ${ctx.sessions.map(
-                    (item) =>
-                      html`<option
-                        value=${ctx.sessionChoice(item)}
-                        data-subtitle=${`${item.cwd} · ${item.executionNodeId} · ${item.profileId ?? 'node default'}`}
-                        data-badge=${item.state}
-                        data-badge-tone=${item.state === 'idle'
-                          ? 'ok'
-                          : item.state === 'failed'
-                            ? 'fail'
-                            : 'accent'}
-                        .selected=${item.id === ctx.selectedId &&
-                        item.executionNodeId === ctx.selectedNodeId}
-                      >
-                        ${item.runner} · ${item.model ?? 'default'} · ${item.cwd.split('/').at(-1)}
-                        · ${item.executionNodeId} · ${item.profileId ?? 'node default'} ·
-                        ${item.id.slice(0, 8)} · ${item.state}
-                      </option>`,
-                  )}
+                  ${orderedSessions.map((item) => {
+                    const isCopilot = isCopilotNativeSession(item, ctx.copilotTarget);
+                    const isSelected =
+                      item.id === ctx.selectedId && item.executionNodeId === ctx.selectedNodeId;
+                    const filterKey =
+                      isLiveNativeSessionState(item.state) || isSelected ? 'active' : 'closed';
+                    const folder =
+                      item.cwd.split('/').filter(Boolean).at(-1) || item.id.slice(0, 8);
+                    const badgeTone = isCopilot
+                      ? 'accent'
+                      : item.state === 'idle'
+                        ? 'ok'
+                        : item.state === 'failed'
+                          ? 'fail'
+                          : item.state === 'closed'
+                            ? 'default'
+                            : 'accent';
+                    return html`<option
+                      value=${ctx.sessionChoice(item)}
+                      data-filter=${filterKey}
+                      data-keywords=${isCopilot ? 'co-pilot copilot' : ''}
+                      data-subtitle=${isCopilot
+                        ? `${item.state} · ${item.cwd} · ${item.executionNodeId} · ${item.profileId ?? 'node default'}`
+                        : `${item.cwd} · ${item.executionNodeId} · ${item.profileId ?? 'node default'}`}
+                      data-badge=${isCopilot ? 'Co-Pilot' : item.state}
+                      data-badge-tone=${badgeTone}
+                      .selected=${isSelected}
+                    >
+                      ${isCopilot
+                        ? `Co-Pilot · ${item.runner} · ${item.model ?? 'default'} · ${folder} · ${item.executionNodeId} · ${item.id.slice(0, 8)} · ${item.state}`
+                        : `${item.runner} · ${item.model ?? 'default'} · ${folder} · ${item.executionNodeId} · ${item.profileId ?? 'node default'} · ${item.id.slice(0, 8)} · ${item.state}`}
+                    </option>`;
+                  })}
                 </sleek-select></label
               >
               ${session
@@ -126,6 +193,14 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                     New session
                   </button>`
                 : nothing} `}
+      ${session && !ctx.worker
+        ? html`<workspace-pin
+            data-testid="native-session-pin"
+            .nativeSessionId=${session.id}
+            .executionNodeId=${session.executionNodeId}
+            .label=${pinLabel}
+          ></workspace-pin>`
+        : nothing}
       ${session && ctx.workspaceAllowed
         ? html`<button
             aria-pressed=${ctx.workspace}

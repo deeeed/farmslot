@@ -11,6 +11,8 @@ import {
   type ChatClientContext,
   COMPANION_APP_SCHEMES,
   type CompanionAppScheme,
+  type CopilotRuntimeSession,
+  type CopilotStatusResult,
   type CredentialListResult,
   type FleetSummary,
   type GatewayListenInfo,
@@ -21,6 +23,8 @@ import {
   hasUnsettledRunExecution,
   isTerminalRunStatus,
   Methods,
+  type NativeSessionInfo,
+  type NativeSessionListResult,
   type NodeInfo,
   type NodesListResult,
   type PairingAuthority,
@@ -38,7 +42,11 @@ import {
   type TmuxWorkerSummary,
   viewIntegerField,
 } from '@farmslot/protocol';
-import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
+import {
+  nativeObservationQuery,
+  resourceQuery,
+  type ResourceQueryState,
+} from '@farmslot/protocol/client-cache';
 import {
   accountSignOutConfirmation,
   confirmAccountSignOut,
@@ -99,6 +107,7 @@ import {
   getEditorDrafts,
   getEditorDraftScopeId,
   getResourceIsGlobalAdmin,
+  getResourceNativeOwnerId,
   getResourceWorkspaceAccess,
   getResourceWorkspaceKey,
   subscribeResourceCache,
@@ -119,6 +128,7 @@ import {
 import {
   listPinnedWorkspaces as listPinnedSlotPreferences,
   PINNED_SLOTS_CHANGED,
+  type PinnedNativeSessionPreference,
   type PinnedWorkspacePreference,
   unpinWorkspace,
 } from '../utils/pinned-slots.js';
@@ -141,15 +151,18 @@ import { runStatusColor } from './runs/run-utils.js';
 import { ReadNoticeDelay } from './shared/read-notice-delay.js';
 import { heldDataIsSaved, ResourceQueryController } from './shared/resource-query-controller.js';
 import { renderRunTitle } from './shared/run-title.js';
+import { resolveLocalGatewayMachine } from './terminal/split-view-model.js';
 import {
   activeSidebarRuns,
   clampSidebarWidth,
   contentClassForRoute,
   DEFAULT_SIDEBAR_WIDTH,
   isCopilotShortcutKey,
+  isPinnedNativeSessionVisible,
   navItemTitle,
   normalizeShellHashPath,
   pinnedWorkerReadError,
+  resolvePinnedNativeSessionDisplay,
   SHELL_NAV_ITEMS,
   type ShellRoute,
   SIDEBAR_PANEL_FIELD,
@@ -262,8 +275,26 @@ export class FarmApp extends LitElement {
   @state() private nativeSessionParam = '';
   @state() private nativeNodeParam = '';
   @state() private pinnedSlots: PinnedWorkspacePreference[] = [];
+  @state() private pinnedNativeSessions: NativeSessionInfo[] = [];
+  @state() private pinnedCopilotSession: CopilotRuntimeSession | null = null;
   @state() private globalFilters: GlobalFilters = { projects: [], machines: [] };
   @state() private tmuxWorkers: TmuxWorkerSummary[] = [];
+  private readonly pinnedNativeSessionsQuery = new ResourceQueryController<NativeSessionListResult>(
+    this,
+    (state) => {
+      this.pinnedNativeSessions = this.pinnedNativeSessionsQuery.belongsToWorkspace
+        ? (state.data?.sessions ?? [])
+        : [];
+    },
+  );
+  private readonly pinnedCopilotQuery = new ResourceQueryController<CopilotStatusResult>(
+    this,
+    (state) => {
+      this.pinnedCopilotSession = this.pinnedCopilotQuery.belongsToWorkspace
+        ? (state.data?.session ?? null)
+        : null;
+    },
+  );
   @state({ hasChanged: resourcePresentationChanged })
   private workerObservation: ResourceQueryState<TmuxWorkerListResult> = {
     status: 'loading',
@@ -391,11 +422,13 @@ export class FarmApp extends LitElement {
     window.addEventListener(ALPHA_FEATURES_CHANGED, this.onAlphaFeaturesChanged as EventListener);
     this.pinnedSlots = listPinnedSlotPreferences();
     this.bindWorkerInventory();
+    this.bindPinnedNativeInventory();
     this.updateQuery.setQuery(resourceQuery<GatewayStatusResult>(Methods.GATEWAY_STATUS));
     this.syncState(getState());
     this.unsub = subscribe((s) => this.syncState(s));
     this.unsubResourceCache = subscribeResourceCache(() => {
       this.parseHash();
+      this.bindPinnedNativeInventory();
       this.requestUpdate();
     });
     this.maybeOpenWhatsNew();
@@ -431,6 +464,7 @@ export class FarmApp extends LitElement {
   private onPinnedSlotsChanged = () => {
     this.pinnedSlots = listPinnedSlotPreferences();
     this.bindWorkerInventory();
+    this.bindPinnedNativeInventory();
   };
 
   private onAlphaFeaturesChanged = (event: CustomEvent<{ enabled: boolean }>) => {
@@ -441,8 +475,9 @@ export class FarmApp extends LitElement {
   };
 
   private bindWorkerInventory(): void {
+    const hasSlotOrRunPins = this.pinnedSlots.some((pin) => !('nativeSessionId' in pin));
     this.workerQuery.setQuery(
-      this.pinnedSlots.length
+      hasSlotOrRunPins
         ? resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, {
             includeDisconnected: true,
           })
@@ -453,9 +488,35 @@ export class FarmApp extends LitElement {
       : [];
   }
 
+  private bindPinnedNativeInventory(): void {
+    const hasNativePins = this.pinnedSlots.some((pin) => 'nativeSessionId' in pin);
+    if (!hasNativePins) {
+      this.pinnedNativeSessionsQuery.setQuery(undefined);
+      this.pinnedCopilotQuery.setQuery(undefined);
+      this.pinnedNativeSessions = [];
+      this.pinnedCopilotSession = null;
+      return;
+    }
+    const owner = getResourceNativeOwnerId();
+    this.pinnedNativeSessionsQuery.setQuery(
+      owner
+        ? nativeObservationQuery<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}, owner)
+        : undefined,
+    );
+    this.pinnedCopilotQuery.setQuery(
+      this.shownWorkspaceAccess === 'farm'
+        ? resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {})
+        : undefined,
+    );
+  }
+
   private renderWorkerReadStatus() {
     const state = this.workerObservation;
-    if (!this.pinnedSlots.length || !this.workerQuery.belongsToWorkspace) return nothing;
+    if (
+      !this.pinnedSlots.some((pin) => !('nativeSessionId' in pin)) ||
+      !this.workerQuery.belongsToWorkspace
+    )
+      return nothing;
     const error = pinnedWorkerReadError(state);
     return html`
       ${this.workerReadDelay.visible
@@ -1671,7 +1732,12 @@ export class FarmApp extends LitElement {
             </div>`
           : html`${repeat(
               pins,
-              (pin) => ('runId' in pin ? `run:${pin.runId}` : `slot:${pin.slotId}`),
+              (pin) =>
+                'runId' in pin
+                  ? `run:${pin.runId}`
+                  : 'nativeSessionId' in pin
+                    ? `native:${pin.executionNodeId}:${pin.nativeSessionId}`
+                    : `slot:${pin.slotId}`,
               (pin) => this.renderPinnedSlotShortcut(pin),
             )}`}
       </div>
@@ -1681,7 +1747,11 @@ export class FarmApp extends LitElement {
   private filteredPinnedSlots(): PinnedWorkspacePreference[] {
     const { projects, machines } = this.globalFilters;
     if (projects.length === 0 && machines.length === 0) return this.pinnedSlots;
+    const localGatewayMachine = resolveLocalGatewayMachine(this.fleetSlots);
     return this.pinnedSlots.filter((pin) => {
+      if ('nativeSessionId' in pin) {
+        return isPinnedNativeSessionVisible(pin, this.globalFilters, localGatewayMachine);
+      }
       const workspace =
         'runId' in pin
           ? this.runs.find((run) => run.id === pin.runId)
@@ -1800,7 +1870,77 @@ export class FarmApp extends LitElement {
     );
   }
 
+  private renderPinnedNativeSessionShortcut(pin: PinnedNativeSessionPreference) {
+    const view = resolvePinnedNativeSessionDisplay(pin, {
+      nativeSessions: this.pinnedNativeSessions,
+      copilotSession: this.pinnedCopilotSession,
+      route: this.route,
+      nativeSessionParam: this.nativeSessionParam,
+      nativeNodeParam: this.nativeNodeParam,
+    });
+    return guard(
+      [
+        pin,
+        view.displayLabel,
+        view.summary,
+        view.statusLabel,
+        view.statusColor,
+        view.needsAttention,
+        view.badge,
+        view.href,
+        view.selected,
+        view.title,
+      ],
+      () => html`
+        <div class="fa-active-run-wrap" data-pinned-native-session=${pin.nativeSessionId}>
+          <a
+            class="fa-active-run ${view.selected ? 'active' : ''} ${view.needsAttention
+              ? 'needs-attention'
+              : ''}"
+            href=${view.href}
+            title=${view.title}
+          >
+            <div class="fa-active-run-top">
+              <span class="fa-active-run-ticket">${view.displayLabel}</span>
+              <span
+                class="fa-active-run-flow"
+                style=${view.isCopilot ? '--flow-color:#818cf8' : '--flow-color:#34d399'}
+                >${view.badge}</span
+              >
+            </div>
+            <div class="fa-active-run-summary">${view.summary}</div>
+            <div class="fa-active-run-meta">
+              <span
+                class="fa-active-run-worker"
+                style="--worker-color:${view.statusColor}"
+                title=${`Session status: ${view.statusLabel}`}
+              >
+                <span class="fa-active-run-worker-dot"></span>${view.statusLabel}
+              </span>
+              <span>${view.executionNodeId}</span>
+            </div>
+          </a>
+          <button
+            class="fa-active-run-unpin"
+            title=${`Unpin ${view.displayLabel}`}
+            aria-label=${`Unpin ${view.displayLabel}`}
+            @click=${(event: Event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              unpinWorkspace(pin);
+            }}
+          >
+            ×
+          </button>
+        </div>
+      `,
+    );
+  }
+
   private renderPinnedSlotShortcut(pin: PinnedWorkspacePreference) {
+    if ('nativeSessionId' in pin) {
+      return this.renderPinnedNativeSessionShortcut(pin);
+    }
     const slotId = 'slotId' in pin ? pin.slotId : undefined;
     const runId = 'runId' in pin ? pin.runId : undefined;
     const slot = this.fleetSlots.find((candidate) => candidate.slot === slotId);

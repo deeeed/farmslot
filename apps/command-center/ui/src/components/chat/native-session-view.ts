@@ -6,6 +6,8 @@ import { repeat } from 'lit/directives/repeat.js';
 
 import {
   type ChatMessage,
+  type CopilotRuntimeSession,
+  type CopilotStatusResult,
   type InteractiveCardReceipt,
   type InteractiveCardSegment,
   Methods,
@@ -123,7 +125,11 @@ import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../utils
 import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { readStored } from '../shared/read-current.js';
-import { heldDataIsSaved, isSupersededRead } from '../shared/resource-query-controller.js';
+import {
+  heldDataIsSaved,
+  isSupersededRead,
+  ResourceQueryController,
+} from '../shared/resource-query-controller.js';
 
 import type { ChatOpenFileDetail } from './chat-message.js';
 import {
@@ -149,7 +155,10 @@ import {
   runProgressQueryTarget,
   selectMatchingTaskProgress,
 } from './native-run-progress-model.js';
-import { renderNativeSessionHeader } from './native-session-header.js';
+import {
+  type NativeSessionCopilotTarget,
+  renderNativeSessionHeader,
+} from './native-session-header.js';
 import {
   observeNativeConversationResource,
   observeNativeResource,
@@ -416,9 +425,20 @@ export class NativeSessionView extends LitElement {
   /** A configured singleton uses this launch policy, with the same composer and receipts. */
   @property({ attribute: false }) ensureSession?: () => Promise<NativeSessionInfo>;
   @property({ type: Boolean }) fixedTarget = false;
+  @property({ type: Boolean, reflect: true }) compact = false;
+  @property({ attribute: false }) copilotTarget?: NativeSessionCopilotTarget;
   @property() initialSessionId = '';
   @property() navigationRoute: 'native' | 'terminal' | 'copilot' = 'native';
   @property() initialExecutionNodeId = '';
+  @state() private copilotSession: CopilotRuntimeSession | null = null;
+  private readonly copilotQuery = new ResourceQueryController<CopilotStatusResult>(
+    this,
+    (state) => {
+      this.copilotSession = this.copilotQuery.belongsToWorkspace
+        ? (state.data?.session ?? null)
+        : null;
+    },
+  );
   private catalogCurrent = false;
   private creatingAttempt?: { token: symbol; target?: string };
   private recoveredFirstPrompt?: {
@@ -553,6 +573,7 @@ export class NativeSessionView extends LitElement {
   private syncLaunchUrl() {
     if (
       this.worker ||
+      this.compact ||
       this.selectedId ||
       this.fixture ||
       parseHashRoute().route !== this.navigationRoute
@@ -728,23 +749,27 @@ export class NativeSessionView extends LitElement {
   private readonly displayChoices = new ViewStateBindings(this, [
     viewBinding(
       disclosureFields.folds,
-      () => Object.fromEntries(this.foldOpen),
+      () =>
+        this.compact
+          ? browserViewState.get(disclosureFields.folds)
+          : Object.fromEntries(this.foldOpen),
       (values) => {
-        this.foldOpen = restoredFolds(values);
+        if (!this.compact) this.foldOpen = restoredFolds(values);
       },
     ),
     viewBinding(
       disclosureFields.messages,
-      () => [...this.expandedMessages],
+      () =>
+        this.compact ? browserViewState.get(disclosureFields.messages) : [...this.expandedMessages],
       (value) => {
-        this.expandedMessages = new Set(value);
+        if (!this.compact) this.expandedMessages = new Set(value);
       },
     ),
     viewBinding(
       disclosureFields.files,
-      () => [...this.openTurnFiles],
+      () => (this.compact ? browserViewState.get(disclosureFields.files) : [...this.openTurnFiles]),
       (value) => {
-        this.openTurnFiles = new Set(value);
+        if (!this.compact) this.openTurnFiles = new Set(value);
       },
     ),
   ]);
@@ -756,7 +781,7 @@ export class NativeSessionView extends LitElement {
       this.readUnavailableSince ??= Date.now();
     else if (
       isSupersededRead(this.historyObservation.error) ||
-      (this.worker
+      (this.worker || this.compact
         ? this.historyObservation.status === 'ready'
         : this.inventoryCurrent &&
           this.catalogCurrent &&
@@ -791,6 +816,7 @@ export class NativeSessionView extends LitElement {
         this.revealNewRequests(changed.get('requests') as NativeSessionEvent[] | undefined);
       if (
         !this.fixture &&
+        !this.compact &&
         parseHashRoute().route === this.navigationRoute &&
         !this.worker &&
         !this.selectedId &&
@@ -829,13 +855,13 @@ export class NativeSessionView extends LitElement {
       if (
         (changed.has('initialSessionId') || changed.has('initialExecutionNodeId')) &&
         this.initialSessionId &&
-        this.initialExecutionNodeId &&
+        (this.initialExecutionNodeId || this.compact) &&
         this.connected &&
         !this.worker &&
         (this.selectedId !== this.initialSessionId ||
-          this.selectedNodeId !== this.initialExecutionNodeId)
+          this.selectedNodeId !== (this.initialExecutionNodeId || 'local'))
       )
-        this.select(this.initialSessionId, this.initialExecutionNodeId);
+        this.select(this.initialSessionId, this.initialExecutionNodeId || 'local');
       if (
         (changed.has('profile') || changed.has('catalog') || changed.has('executionNodeId')) &&
         this.catalog
@@ -868,8 +894,12 @@ export class NativeSessionView extends LitElement {
           this.executionPicker.setModel(row.id, runner?.defaultModel ?? null);
         }
       }
-      if ((changed.has('worker') || changed.has('fixedTarget')) && this.isConnected) {
+      if (
+        (changed.has('worker') || changed.has('fixedTarget') || changed.has('compact')) &&
+        this.isConnected
+      ) {
         this.syncRunProgressObservation();
+        this.syncCopilotObservation();
       }
       if (!changed.has('worker') || !this.isConnected) return;
       const previous = changed.get('worker') as NativeWorkerViewTarget | undefined;
@@ -1823,18 +1853,53 @@ ${JSON.stringify(
     this.syncTaskProgressObservation();
   }
 
+  private syncCopilotObservation() {
+    const appState = getState();
+    const workspaceAccess =
+      appState.workspaceAccess && appState.workspaceAccess !== 'none'
+        ? appState.workspaceAccess
+        : getResourceWorkspaceAccess();
+    const shouldObserve =
+      !this.fixture &&
+      !this.worker &&
+      !this.fixedTarget &&
+      !this.compact &&
+      workspaceAccess === 'farm';
+    this.copilotQuery.setQuery(
+      shouldObserve ? resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}) : undefined,
+    );
+    if (!shouldObserve) this.copilotSession = null;
+  }
+
+  private resolvedCopilotTarget(): NativeSessionCopilotTarget | undefined {
+    if (this.copilotTarget) return this.copilotTarget;
+    const runtime = this.copilotSession;
+    if (
+      !runtime ||
+      !['starting', 'running', 'reconnecting'].includes(runtime.status) ||
+      !runtime.nativeSession?.sessionId
+    )
+      return undefined;
+    return {
+      sessionId: runtime.nativeSession.sessionId,
+      executionNodeId: runtime.nativeSession.executionNodeId ?? 'local',
+    };
+  }
+
   connectedCallback() {
     super.connectedCallback();
     cardReceiptListeners.add(this.syncCardReceipts);
     this.cardReceipts = loadPersistedCardReceipts();
     this.addEventListener('chat-open-file', this.openFile);
+    this.syncCopilotObservation();
     this.globalStop = subscribe(() => {
       this.syncRunProgressObservation();
+      this.syncCopilotObservation();
       this.requestUpdate();
     });
     const params = hashParams();
     if (this.initialExecutionNodeId) this.executionNodeId = this.initialExecutionNodeId;
-    if (params.has('cwd')) {
+    if (!this.compact && params.has('cwd')) {
       this.cwd = params.get('cwd') ?? '';
       this.executionNodeId = params.get('executionNodeId') ?? 'local';
       this.customCwd = params.get('custom') === 'true';
@@ -2064,7 +2129,9 @@ ${JSON.stringify(
       this.selectedId = this.fixture
         ? (safeLsGet(this.key('selected')) ?? '')
         : this.initialSessionId;
-      this.selectedNodeId = safeLsGet(this.key('selected-node')) ?? 'local';
+      this.selectedNodeId = this.compact
+        ? this.initialExecutionNodeId || 'local'
+        : (safeLsGet(this.key('selected-node')) ?? 'local');
       this.session = undefined;
       this.sessions = [];
       this.catalog = undefined;
@@ -2086,6 +2153,19 @@ ${JSON.stringify(
       if (this.selectedId !== this.initialSessionId)
         this.select(this.initialSessionId, this.initialExecutionNodeId || 'local');
       if (!this.selectedId) this.creating = true;
+      this.observeHistory();
+      return;
+    }
+    if (this.compact) {
+      this.stopRunProgressObservation();
+      const targetNode = this.initialExecutionNodeId || 'local';
+      if (
+        this.initialSessionId &&
+        (this.selectedId !== this.initialSessionId || this.selectedNodeId !== targetNode)
+      ) {
+        this.select(this.initialSessionId, targetNode);
+        return;
+      }
       this.observeHistory();
       return;
     }
@@ -2171,7 +2251,7 @@ ${JSON.stringify(
   }
 
   private async refreshSessions() {
-    if (this.fixedTarget) {
+    if (this.fixedTarget || this.compact) {
       this.observeHistory();
       return;
     }
@@ -2400,7 +2480,13 @@ ${JSON.stringify(
   /** Selects a session and keeps it in the page address, so a refresh reopens it. */
   private selectRouted(id: string, executionNodeId = 'local') {
     this.select(id, executionNodeId);
-    if (this.worker || this.fixture || parseHashRoute().route !== this.navigationRoute) return;
+    if (
+      this.worker ||
+      this.compact ||
+      this.fixture ||
+      parseHashRoute().route !== this.navigationRoute
+    )
+      return;
     this.initialSessionId = id;
     this.initialExecutionNodeId = id ? executionNodeId : this.executionNodeId;
     const params = hashParams();
@@ -2418,9 +2504,10 @@ ${JSON.stringify(
     this.revision++;
     const params = typeof location === 'undefined' ? new URLSearchParams() : hashParams();
     const addressed =
-      Boolean(this.worker) ||
-      (params.get('sessionId') === id &&
-        (params.get('executionNodeId') || 'local') === executionNodeId);
+      !this.compact &&
+      (Boolean(this.worker) ||
+        (params.get('sessionId') === id &&
+          (params.get('executionNodeId') || 'local') === executionNodeId));
     this.expandedMessages = new Set(
       addressed ? browserViewState.get(disclosureFields.messages) : [],
     );
@@ -2465,7 +2552,7 @@ ${JSON.stringify(
       if (this.creatingAttempt.target !== id) this.creatingAttempt = undefined;
     }
     this.busy = this.fixedTarget && Boolean(this.creatingAttempt);
-    if (!this.worker) {
+    if (!this.worker && !this.compact) {
       safeLsSet(this.key('selected'), id);
       safeLsSet(this.key('selected-node'), executionNodeId);
     }
@@ -3351,6 +3438,75 @@ ${JSON.stringify(
       session.nativeSessionId &&
       ['closed', 'failed'].includes(session.state) &&
       (!session.processPid || session.processStopped);
+    const omissionNotice = nativeConversationOmissionNotice(this.historyObservation.data);
+    const readError = this.pollError || this.inventoryError || this.catalogError;
+    const headerContext = {
+      worker: this.worker,
+      fixedTarget: this.fixedTarget,
+      copilotTarget: this.resolvedCopilotTarget(),
+      sessions: this.sessions,
+      selectedId: this.selectedId,
+      selectedNodeId: this.selectedNodeId,
+      session,
+      connected: this.connected,
+      caughtUp: this.caughtUp,
+      refreshingHistory:
+        isSupersededRead(this.historyObservation.error) ||
+        Boolean(this.currentApprovalAcknowledgement),
+      work: this.work(),
+      busy: this.busy,
+      workspace: this.workspace,
+      workspaceAllowed: this.workspaceAllowed,
+      taskHistory: this.taskHistory,
+      fullscreen: this.fullscreen,
+      toggleFullscreen: () => void this.toggleFullscreen(),
+      requestCount: this.requests.length,
+      sessionChoice: (item: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) =>
+        this.sessionChoice(item),
+      select: (id: string, node = 'local') => this.selectRouted(id, node),
+      readError,
+      readErrorCode: this.pollError
+        ? this.historyObservation.error?.code
+        : this.inventoryError
+          ? this.inventoryErrorCode
+          : this.catalogErrorCode,
+      unavailableSince: this.readUnavailableSince,
+      observedAt: this.historyObservation.observedAt,
+      historyObservation: this.historyObservation,
+      unsupported:
+        this.historyObservation.status === 'unsupported' ||
+        this.inventoryUnsupported ||
+        this.catalogUnsupported,
+      refresh: () => {
+        const cache = getResourceCache();
+        const owner = getResourceNativeOwnerId();
+        if (!cache || !owner) return;
+        if (this.historyTarget) {
+          cache.conversations?.retry(this.historyTarget);
+          return;
+        }
+        const queries = [
+          nativeObservationQuery(Methods.NATIVE_SESSION_LIST, {}, owner),
+          nativeObservationQuery(Methods.NATIVE_SESSION_CATALOG, {}, owner),
+        ];
+        void Promise.all(
+          queries.filter((query) => cache.read(query).error).map((query) => cache.retry(query)),
+        ).catch((cause) => {
+          this.error = cause instanceof Error ? cause.message : String(cause);
+        });
+      },
+      toggleWorkspace: () => {
+        this.workspace = !this.workspace;
+      },
+    };
+    const showCompactStatus =
+      this.compact &&
+      (!this.connected ||
+        Boolean(readError) ||
+        !this.caughtUp ||
+        Boolean(this.readUnavailableSince) ||
+        this.historyObservation.status === 'stale' ||
+        headerContext.unsupported);
     return html`
       <style>
         .saved-native-page {
@@ -3375,69 +3531,25 @@ ${JSON.stringify(
         }
       </style>
       ${this.renderSavedPage()}
-      <div class="native-history-notice" role="status">
-        ${nativeConversationOmissionNotice(this.historyObservation.data)}
-        ${nativeConversationOmissionNotice(this.historyObservation.data)
-          ? html`<button @click=${() => this.readSavedPage()}>Read saved output</button>`
-          : nothing}
-      </div>
-      ${renderNativeSessionHeader({
-        worker: this.worker,
-        fixedTarget: this.fixedTarget,
-        sessions: this.sessions,
-        selectedId: this.selectedId,
-        selectedNodeId: this.selectedNodeId,
-        session,
-        connected: this.connected,
-        caughtUp: this.caughtUp,
-        refreshingHistory:
-          isSupersededRead(this.historyObservation.error) ||
-          Boolean(this.currentApprovalAcknowledgement),
-        work: this.work(),
-        busy: this.busy,
-        workspace: this.workspace,
-        workspaceAllowed: this.workspaceAllowed,
-        taskHistory: this.taskHistory,
-        fullscreen: this.fullscreen,
-        toggleFullscreen: () => void this.toggleFullscreen(),
-        requestCount: this.requests.length,
-        sessionChoice: (item) => this.sessionChoice(item),
-        select: (id, node = 'local') => this.selectRouted(id, node),
-        readError: this.pollError || this.inventoryError || this.catalogError,
-        readErrorCode: this.pollError
-          ? this.historyObservation.error?.code
-          : this.inventoryError
-            ? this.inventoryErrorCode
-            : this.catalogErrorCode,
-        unavailableSince: this.readUnavailableSince,
-        observedAt: this.historyObservation.observedAt,
-        historyObservation: this.historyObservation,
-        unsupported:
-          this.historyObservation.status === 'unsupported' ||
-          this.inventoryUnsupported ||
-          this.catalogUnsupported,
-        refresh: () => {
-          const cache = getResourceCache();
-          const owner = getResourceNativeOwnerId();
-          if (!cache || !owner) return;
-          if (this.historyTarget) {
-            cache.conversations?.retry(this.historyTarget);
-            return;
-          }
-          const queries = [
-            nativeObservationQuery(Methods.NATIVE_SESSION_LIST, {}, owner),
-            nativeObservationQuery(Methods.NATIVE_SESSION_CATALOG, {}, owner),
-          ];
-          void Promise.all(
-            queries.filter((query) => cache.read(query).error).map((query) => cache.retry(query)),
-          ).catch((cause) => {
-            this.error = cause instanceof Error ? cause.message : String(cause);
-          });
-        },
-        toggleWorkspace: () => {
-          this.workspace = !this.workspace;
-        },
-      })}
+      ${!this.compact || omissionNotice
+        ? html`<div class="native-history-notice" role="status">
+            ${omissionNotice}
+            ${omissionNotice
+              ? html`<button @click=${() => this.readSavedPage()}>Read saved output</button>`
+              : nothing}
+          </div>`
+        : nothing}
+      ${this.compact
+        ? showCompactStatus
+          ? html`<native-read-status
+              .context=${{
+                ...headerContext,
+                selected: Boolean(this.selectedId),
+                sessionState: session?.state,
+              }}
+            ></native-read-status>`
+          : nothing
+        : renderNativeSessionHeader(headerContext)}
       ${this.linkedRun
         ? renderNativeRunProgressStrip({
             run: this.linkedRun,
@@ -3459,9 +3571,15 @@ ${JSON.stringify(
               : undefined,
           })
         : nothing}
-      <div class="error launch-error" role=${this.error ? 'alert' : 'status'} aria-live="polite">
-        ${this.error || nothing}
-      </div>
+      ${!this.compact || this.error
+        ? html`<div
+            class="error launch-error"
+            role=${this.error ? 'alert' : 'status'}
+            aria-live="polite"
+          >
+            ${this.error || nothing}
+          </div>`
+        : nothing}
       ${this.worker && (this.taskHistory || (this.session && !this.workerControl))
         ? html`<p class="meta" data-testid="native-worker-read-only">
             ${this.taskHistory
@@ -3670,22 +3788,27 @@ ${JSON.stringify(
           </section>`
         : session
           ? html`
-              <div class="identity">
-                <strong
-                  >${session.runner} · ${session.model ?? 'Runner default'} ·
-                  ${session.mode}</strong
-                ><span class="meta"
-                  >${session.cwd}${session.profileId ? ` · Profile ${session.profileId}` : ''}</span
-                >
-                ${this.renderApprovalMode(session)}
-                <details>
-                  <summary>Session details</summary>
-                  <div class="meta">
-                    Session ${session.id}<br />Conversation ${session.nativeSessionId}<br />Version
-                    ${session.version}<br />${session.executionNodeId} · ${session.accountContextId}
-                  </div>
-                </details>
-              </div>
+              ${this.compact
+                ? nothing
+                : html`<div class="identity">
+                    <strong
+                      >${session.runner} · ${session.model ?? 'Runner default'} ·
+                      ${session.mode}</strong
+                    ><span class="meta"
+                      >${session.cwd}${session.profileId
+                        ? ` · Profile ${session.profileId}`
+                        : ''}</span
+                    >
+                    ${this.renderApprovalMode(session)}
+                    <details>
+                      <summary>Session details</summary>
+                      <div class="meta">
+                        Session ${session.id}<br />Conversation ${session.nativeSessionId}<br />Version
+                        ${session.version}<br />${session.executionNodeId} ·
+                        ${session.accountContextId}
+                      </div>
+                    </details>
+                  </div>`}
               <div
                 class="layout ${this.workspace && this.workspaceAllowed
                   ? 'workspace-visible'

@@ -1,4 +1,6 @@
 import type {
+  CopilotRuntimeSession,
+  NativeSessionInfo,
   Run,
   RunListRow,
   RunStep,
@@ -9,6 +11,10 @@ import { taskTitleText } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import type { GlobalFilters } from '../state.js';
+import {
+  defaultNativeSessionPinLabel,
+  type PinnedNativeSessionPreference,
+} from '../utils/pinned-slots.js';
 import { clampSidebarWidth, DEFAULT_SIDEBAR_WIDTH } from '../utils/sidebar-view-state.js';
 
 export {
@@ -161,4 +167,107 @@ export function sidebarPreviewSteps(steps: readonly RunStep[], limit = 5): RunSt
   if (runningIndex < 0) return steps.slice(0, limit);
   const start = Math.max(0, Math.min(runningIndex - 1, steps.length - limit));
   return steps.slice(start, start + limit);
+}
+
+export function isPinnedNativeSessionVisible(
+  pin: Pick<PinnedNativeSessionPreference, 'executionNodeId'>,
+  filters: GlobalFilters,
+  localGatewayMachine?: string,
+): boolean {
+  if (filters.machines.length === 0) return true;
+  if (filters.machines.includes(pin.executionNodeId)) return true;
+  return (
+    pin.executionNodeId === 'local' &&
+    Boolean(localGatewayMachine && filters.machines.includes(localGatewayMachine))
+  );
+}
+
+export function pinnedNativeSessionStatusColor(status: string): string {
+  if (status === 'running' || status === 'idle') return '#00ff88';
+  if (status === 'waiting' || status === 'starting' || status === 'reconnecting') return '#ffcc00';
+  if (status === 'failed') return '#ff4444';
+  return '#8888a0';
+}
+
+export interface PinnedNativeSessionDisplay {
+  displayLabel: string;
+  summary: string;
+  statusLabel: string;
+  statusColor: string;
+  needsAttention: boolean;
+  badge: 'Co-Pilot' | 'Native';
+  href: string;
+  selected: boolean;
+  isCopilot: boolean;
+  title: string;
+  executionNodeId: string;
+  session?: NativeSessionInfo;
+}
+
+export function resolvePinnedNativeSessionDisplay(
+  pin: PinnedNativeSessionPreference,
+  context: {
+    nativeSessions: readonly NativeSessionInfo[];
+    copilotSession?: CopilotRuntimeSession | null;
+    route: ShellRoute;
+    nativeSessionParam: string;
+    nativeNodeParam: string;
+  },
+): PinnedNativeSessionDisplay {
+  const session = context.nativeSessions.find(
+    (candidate) =>
+      candidate.id === pin.nativeSessionId && candidate.executionNodeId === pin.executionNodeId,
+  );
+  const copilot = context.copilotSession;
+  const copilotActive = Boolean(
+    copilot && ['starting', 'running', 'reconnecting'].includes(copilot.status),
+  );
+  const isCopilot = Boolean(
+    copilotActive &&
+    copilot?.nativeSession?.sessionId === pin.nativeSessionId &&
+    (copilot.nativeSession.executionNodeId ?? 'local') === pin.executionNodeId,
+  );
+  const displayLabel =
+    pin.label?.trim() ||
+    (isCopilot
+      ? 'Co-Pilot'
+      : session
+        ? defaultNativeSessionPinLabel(session, false)
+        : `Native ${pin.nativeSessionId.slice(0, 8)}`);
+  const statusLabel = isCopilot
+    ? (session?.state ?? copilot!.status)
+    : (session?.state ?? 'offline');
+  const statusColor = pinnedNativeSessionStatusColor(statusLabel);
+  const needsAttention = statusLabel === 'waiting' || statusLabel === 'failed';
+  const href = isCopilot
+    ? '#copilot'
+    : `#native?sessionId=${encodeURIComponent(pin.nativeSessionId)}&executionNodeId=${encodeURIComponent(pin.executionNodeId)}`;
+  const matchesSelectedTarget =
+    context.nativeSessionParam === pin.nativeSessionId &&
+    (context.nativeNodeParam || 'local') === pin.executionNodeId;
+  const selected =
+    (isCopilot && context.route === 'copilot' && !context.nativeSessionParam) ||
+    ((context.route === 'native' || context.route === 'copilot') && matchesSelectedTarget);
+  const badge: 'Co-Pilot' | 'Native' = isCopilot ? 'Co-Pilot' : 'Native';
+  const summary =
+    isCopilot && copilot
+      ? [copilot.runner, copilot.model].filter(Boolean).join(' · ') || 'Co-Pilot'
+      : session
+        ? `${session.observedModel || session.model || session.runner} · ${session.cwd}`
+        : 'Offline or closed session';
+  const title = `${displayLabel} · ${pin.executionNodeId} · ${pin.nativeSessionId.slice(0, 8)} (${statusLabel})`;
+  return {
+    displayLabel,
+    summary,
+    statusLabel,
+    statusColor,
+    needsAttention,
+    badge,
+    href,
+    selected,
+    isCopilot,
+    title,
+    executionNodeId: pin.executionNodeId,
+    session,
+  };
 }

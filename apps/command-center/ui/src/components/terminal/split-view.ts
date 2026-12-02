@@ -33,6 +33,7 @@ import {
 import { nativeWorkerTabs } from '@farmslot/review-dispatch';
 
 import './terminal-view.js';
+import '../chat/native-session-view.js';
 import '../shared/workspace-pin.js';
 import '../shared/hydrating-placeholder.js';
 
@@ -44,12 +45,18 @@ import {
 } from '../../resource-cache.js';
 import { type AppState, getState, isHydrating, subscribe } from '../../state.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
-import { listPinnedSlots, listPinnedWorkspaces } from '../../utils/pinned-slots.js';
+import {
+  defaultNativeSessionPinLabel,
+  listPinnedNativeSessions,
+  listPinnedSlots,
+  listPinnedWorkspaces,
+} from '../../utils/pinned-slots.js';
 import { hashParams } from '../../utils/url-state.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
+  encodeNativePaneKey,
   encodeWorkerTerminalRef,
   filterSlotsByGlobalFilters,
   isCopilotSessionActive,
@@ -59,17 +66,24 @@ import {
   isWorkerPaneFilter,
   LAYOUT_KEY,
   type LayoutMode,
+  NATIVE_PANES_KEY,
   nativeSessionHref,
+  type NativeSessionPaneRef,
   nativeSessionSearchText,
   nativeSessionTitle,
+  parseNativeSessionPanes,
   parseWatchItems,
   parseWorkerRefs,
   parseWorkerRouteParam,
   partitionStandaloneNativeSessions,
   reconcileTerminalWatchlist,
+  removeNativeSessionPane,
   resolveLocalGatewayMachine,
+  resolveNativePaneHeaderInfo,
   RUN_PANES_KEY,
+  sameNativeSessionPane,
   selectActiveRunSlotIds,
+  selectPinnedNativeSessionPanes,
   selectPinnedSlotIds,
   selectWatchlistTerminalRefs,
   selectWorkspaceRuns,
@@ -80,6 +94,7 @@ import {
   SHOW_CLOSED_NATIVE_FIELD,
   STORAGE_KEY,
   type TerminalPane,
+  toggleNativeSessionPane,
   watchEntryDescription,
   watchEntryTitle,
   WORKER_FILTER_KEY,
@@ -103,6 +118,7 @@ export class TerminalSplitView extends LitElement {
   @state() private _availableSlots: string[] = [];
   @state() private _selectedSlots: string[] = [];
   @state() private _selectedWorkers: TmuxWorkerRef[] = [];
+  @state() private _selectedNativeSessions: NativeSessionPaneRef[] = [];
   @state() private _layout: LayoutMode = 'auto';
   @state() private _expandedPane: string | null = null;
   @state() private _hydrating = false;
@@ -341,6 +357,72 @@ export class TerminalSplitView extends LitElement {
       min-height: 0;
     }
 
+    .native-grid-pane {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+      background: ${unsafeCSS(colors.bgSurface)};
+      border: 1px solid #262642;
+      border-radius: ${unsafeCSS(radii.md)};
+    }
+
+    .native-pane-header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 6px 8px;
+      background: ${unsafeCSS(colors.bgCard)};
+      border-bottom: 1px solid #262642;
+      font-family: ${unsafeCSS(fonts.mono)};
+      font-size: ${unsafeCSS(fonts.sizeXs)};
+      flex-shrink: 0;
+    }
+
+    .native-pane-title {
+      color: ${unsafeCSS(colors.textPrimary)};
+      font-weight: 600;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+    }
+
+    .native-pane-node {
+      color: ${unsafeCSS(colors.textMuted)};
+      flex-shrink: 0;
+    }
+
+    .native-pane-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--pane-status-color, ${unsafeCSS(colors.textMuted)});
+      flex-shrink: 0;
+    }
+
+    .native-pane-status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .native-pane-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .native-grid-pane native-session-view {
+      flex: 1;
+      min-height: 0;
+    }
+
     .empty-slot {
       display: flex;
       align-items: center;
@@ -564,6 +646,7 @@ export class TerminalSplitView extends LitElement {
       this._selectedRuns = [this.initialRun];
       this._selectedSlots = [];
       this._selectedWorkers = [];
+      this._selectedNativeSessions = [];
       this._expandedPane = null;
       this._layout = '1x1';
       this._save();
@@ -629,7 +712,7 @@ export class TerminalSplitView extends LitElement {
   }
 
   private _syncNativeAndCopilotQueries() {
-    if (this._transportFilter === 'tmux') {
+    if (this._transportFilter === 'tmux' && this._selectedNativeSessions.length === 0) {
       this.copilotQuery.setQuery(undefined);
       this.nativeSessionsQuery.setQuery(undefined);
       return;
@@ -655,6 +738,9 @@ export class TerminalSplitView extends LitElement {
         ? savedRuns.filter((id): id is string => typeof id === 'string' && id.length > 0)
         : [];
       this._selectedWorkers = parseWorkerRefs(localStorage.getItem(WORKER_PANES_KEY));
+      this._selectedNativeSessions = parseNativeSessionPanes(
+        localStorage.getItem(NATIVE_PANES_KEY),
+      );
       this._workerWatchItems = parseWatchItems(localStorage.getItem(WORKER_WATCHLIST_KEY));
       const workerFilter = localStorage.getItem(WORKER_FILTER_KEY);
       if (isWorkerPaneFilter(workerFilter)) this._workerPaneFilter = workerFilter;
@@ -673,11 +759,13 @@ export class TerminalSplitView extends LitElement {
       localStorage.removeItem(RUN_PANES_KEY);
       this._selectedRuns = [];
       localStorage.removeItem(WORKER_PANES_KEY);
+      localStorage.removeItem(NATIVE_PANES_KEY);
       localStorage.removeItem(WORKER_WATCHLIST_KEY);
       localStorage.removeItem(WORKER_FILTER_KEY);
       localStorage.removeItem(SESSION_TRANSPORT_FILTER_KEY);
       this._selectedSlots = [];
       this._selectedWorkers = [];
+      this._selectedNativeSessions = [];
       this._workerWatchItems = [];
       this._transportFilter = 'all';
     }
@@ -689,6 +777,7 @@ export class TerminalSplitView extends LitElement {
     this._selectedRuns = [];
     this._selectedSlots = [];
     this._selectedWorkers = [routeWorker];
+    this._selectedNativeSessions = [];
     this._workerPaneFilter = 'all';
     this._transportFilter = 'all';
     this._layout = '1x1';
@@ -699,6 +788,7 @@ export class TerminalSplitView extends LitElement {
     localStorage.setItem(RUN_PANES_KEY, JSON.stringify(this._selectedRuns));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(this._selectedSlots));
     localStorage.setItem(WORKER_PANES_KEY, JSON.stringify(this._selectedWorkers));
+    localStorage.setItem(NATIVE_PANES_KEY, JSON.stringify(this._selectedNativeSessions));
     localStorage.setItem(LAYOUT_KEY, this._layout);
     localStorage.setItem(WORKER_FILTER_KEY, this._workerPaneFilter);
     localStorage.setItem(SESSION_TRANSPORT_FILTER_KEY, this._transportFilter);
@@ -731,18 +821,14 @@ export class TerminalSplitView extends LitElement {
   }
 
   private _openRun(runId: string) {
-    this._selectedRuns = [runId, ...this._selectedRuns.filter((id) => id !== runId)].slice(
-      0,
-      this._maxSlots(),
-    );
-    this._selectedWorkers = this._selectedWorkers.slice(
-      0,
-      this._maxSlots() - this._selectedRuns.length,
-    );
-    this._selectedSlots = this._selectedSlots.slice(
-      0,
-      Math.max(0, this._maxSlots() - this._selectedRuns.length - this._selectedWorkers.length),
-    );
+    const max = this._maxSlots();
+    this._selectedRuns = [runId, ...this._selectedRuns.filter((id) => id !== runId)].slice(0, max);
+    let remaining = Math.max(0, max - this._selectedRuns.length);
+    this._selectedNativeSessions = this._selectedNativeSessions.slice(0, remaining);
+    remaining = Math.max(0, remaining - this._selectedNativeSessions.length);
+    this._selectedWorkers = this._selectedWorkers.slice(0, remaining);
+    remaining = Math.max(0, remaining - this._selectedWorkers.length);
+    this._selectedSlots = this._selectedSlots.slice(0, remaining);
     this._expandedPane = null;
     this._save();
   }
@@ -851,6 +937,7 @@ export class TerminalSplitView extends LitElement {
         .map((run) => run.id);
       this._selectedSlots = activeRuns.slice(0, 8 - this._selectedRuns.length);
       this._selectedWorkers = [];
+      this._selectedNativeSessions = [];
       this._layout = 'auto';
       this._expandedPane = null;
       this._save();
@@ -874,10 +961,18 @@ export class TerminalSplitView extends LitElement {
         this._globalFilters,
       );
       this._selectedSlots = pinned.slice(0, 8 - this._selectedRuns.length);
+      this._selectedNativeSessions = selectPinnedNativeSessionPanes(
+        listPinnedNativeSessions(),
+        this._globalFilters,
+        this._copilotSession,
+        this._localGatewayMachine,
+        Math.max(0, 8 - this._selectedRuns.length - this._selectedSlots.length),
+      );
       this._selectedWorkers = [];
       this._layout = 'auto';
       this._expandedPane = null;
       this._save();
+      this._syncNativeAndCopilotQueries();
     } catch (err) {
       console.warn('[terminal-split-view] failed to open pinned slots', err);
     }
@@ -890,12 +985,14 @@ export class TerminalSplitView extends LitElement {
     );
     const sameWatchlist =
       this._selectedSlots.filter(Boolean).length === 0 &&
+      this._selectedNativeSessions.length === 0 &&
       this._selectedWorkers.length === watchRefs.length &&
       watchRefs.every((ref) =>
         this._selectedWorkers.some((selected) => tmuxWorkerRefsMatch(selected, ref)),
       );
     this._selectedRuns = [];
     this._selectedWorkers = sameWatchlist ? [] : watchRefs;
+    this._selectedNativeSessions = [];
     this._selectedSlots = [];
     this._expandedPane = null;
     this._layout = 'auto';
@@ -956,7 +1053,10 @@ export class TerminalSplitView extends LitElement {
 
   private _addSlotSelector() {
     if (
-      this._selectedSlots.length + this._selectedRuns.length + this._selectedWorkers.length <
+      this._selectedSlots.length +
+        this._selectedRuns.length +
+        this._selectedWorkers.length +
+        this._selectedNativeSessions.length <
       this._maxSlots()
     ) {
       this._selectedSlots = [...this._selectedSlots, ''];
@@ -1030,18 +1130,20 @@ export class TerminalSplitView extends LitElement {
   }
 
   private _openWorker(ref: TmuxWorkerRef) {
+    if (this._layout === '1x1' && this._selectedNativeSessions.length > 0) {
+      this._layout = 'auto';
+    }
+    const max = this._maxSlots();
     this._selectedWorkers = [
       ref,
       ...this._selectedWorkers.filter((candidate) => !tmuxWorkerRefsMatch(candidate, ref)),
-    ].slice(0, Math.min(4, this._maxSlots()));
-    this._selectedRuns = this._selectedRuns.slice(
-      0,
-      this._maxSlots() - this._selectedWorkers.length,
-    );
-    this._selectedSlots = this._selectedSlots.slice(
-      0,
-      Math.max(0, this._maxSlots() - this._selectedRuns.length - this._selectedWorkers.length),
-    );
+    ].slice(0, Math.min(4, max));
+    let remaining = Math.max(0, max - this._selectedWorkers.length);
+    this._selectedNativeSessions = this._selectedNativeSessions.slice(0, remaining);
+    remaining = Math.max(0, remaining - this._selectedNativeSessions.length);
+    this._selectedRuns = this._selectedRuns.slice(0, remaining);
+    remaining = Math.max(0, remaining - this._selectedRuns.length);
+    this._selectedSlots = this._selectedSlots.slice(0, remaining);
     this._expandedPane = null;
     this._save();
   }
@@ -1071,14 +1173,74 @@ export class TerminalSplitView extends LitElement {
     );
   }
 
+  private _toggleNativePane(ref: NativeSessionPaneRef) {
+    if (this._selectedNativeSessions.some((item) => sameNativeSessionPane(item, ref))) {
+      this._closeNativePane(ref);
+      return;
+    }
+    const existingCount =
+      this._selectedNativeSessions.length +
+      this._selectedRuns.length +
+      this._selectedWorkers.length +
+      this._selectedSlots.filter(Boolean).length;
+    if (this._layout === '1x1' && existingCount >= 1) {
+      this._layout = 'auto';
+    }
+    const max = this._maxSlots();
+    this._selectedNativeSessions = toggleNativeSessionPane(this._selectedNativeSessions, ref, max);
+    let remaining = Math.max(0, max - this._selectedNativeSessions.length);
+    this._selectedRuns = this._selectedRuns.slice(0, remaining);
+    remaining = Math.max(0, remaining - this._selectedRuns.length);
+    this._selectedWorkers = this._selectedWorkers.slice(0, remaining);
+    remaining = Math.max(0, remaining - this._selectedWorkers.length);
+    this._selectedSlots = this._selectedSlots.slice(0, remaining);
+    this._expandedPane = null;
+    this._save();
+    this._syncNativeAndCopilotQueries();
+  }
+
+  private _closeNativePane(ref: Pick<NativeSessionPaneRef, 'sessionId' | 'executionNodeId'>) {
+    const key = encodeNativePaneKey(ref);
+    this._selectedNativeSessions = removeNativeSessionPane(this._selectedNativeSessions, ref);
+    if (this._expandedPane === key) this._expandedPane = null;
+    this._save();
+    this._syncNativeAndCopilotQueries();
+  }
+
   private _renderPinnedCopilotCard(copilot: CopilotRuntimeSession) {
     const modelLine = [copilot.runner, copilot.model, copilot.effort].filter(Boolean).join(' · ');
+    const target = copilot.nativeSession?.sessionId
+      ? {
+          sessionId: copilot.nativeSession.sessionId,
+          executionNodeId: copilot.nativeSession.executionNodeId ?? 'local',
+          label: 'Co-Pilot',
+          copilot: true,
+        }
+      : null;
+    const tiled = Boolean(
+      target && this._selectedNativeSessions.some((item) => sameNativeSessionPane(item, target)),
+    );
     return html`<div class="worker-chip live copilot-pinned" data-testid="sessions-pinned-copilot">
       <span class="session-kind-badge copilot">Co-Pilot</span>
       <div class="worker-chip-title">Co-Pilot · ${copilot.status}</div>
       <div class="worker-chip-meta">${modelLine || 'Pinned operator Co-Pilot'}</div>
       <div class="worker-chip-actions">
-        <a class="worker-chip-btn active" href="#copilot">Open Co-Pilot</a>
+        ${target
+          ? html`<button
+                type="button"
+                class="worker-chip-btn ${tiled ? 'active' : ''}"
+                data-testid="sessions-watch-copilot"
+                @click=${() => this._toggleNativePane(target)}
+              >
+                ${tiled ? 'Hide pane' : 'Tile inline'}
+              </button>
+              <workspace-pin
+                .nativeSessionId=${target.sessionId}
+                .executionNodeId=${target.executionNodeId}
+                .label=${'Co-Pilot'}
+              ></workspace-pin>`
+          : nothing}
+        <a class="worker-chip-btn ${target ? '' : 'active'}" href="#copilot">Open full</a>
       </div>
     </div>`;
   }
@@ -1086,6 +1248,13 @@ export class TerminalSplitView extends LitElement {
   private _renderNativeSessionCard(session: NativeSessionInfo) {
     const title = nativeSessionTitle(session);
     const live = ['starting', 'running', 'idle', 'waiting'].includes(session.state);
+    const pinLabel = defaultNativeSessionPinLabel(session);
+    const paneRef: NativeSessionPaneRef = {
+      sessionId: session.id,
+      executionNodeId: session.executionNodeId,
+      label: pinLabel,
+    };
+    const tiled = this._selectedNativeSessions.some((item) => sameNativeSessionPane(item, paneRef));
     return html`<div
       class="worker-chip ${live ? 'live' : 'stale'}"
       data-native-session=${session.id}
@@ -1096,9 +1265,73 @@ export class TerminalSplitView extends LitElement {
         ${session.executionNodeId} · ${session.state} · ${session.cwd}
       </div>
       <div class="worker-chip-actions">
-        <a class="worker-chip-btn" href=${nativeSessionHref(session)}>Open conversation</a>
+        <button
+          type="button"
+          class="worker-chip-btn ${tiled ? 'active' : ''}"
+          data-watch-native=${session.id}
+          @click=${() => this._toggleNativePane(paneRef)}
+        >
+          ${tiled ? 'Hide pane' : 'Tile inline'}
+        </button>
+        <workspace-pin
+          .nativeSessionId=${session.id}
+          .executionNodeId=${session.executionNodeId}
+          .label=${pinLabel}
+        ></workspace-pin>
+        <a class="worker-chip-btn" href=${nativeSessionHref(session)}>Open full</a>
       </div>
     </div>`;
+  }
+
+  private _renderNativeGridPane(ref: NativeSessionPaneRef) {
+    const info = resolveNativePaneHeaderInfo(ref, this._nativeSessions, this._copilotSession);
+    const paneKey = encodeNativePaneKey(ref);
+    const expanded = this._expandedPane === paneKey;
+    return html`<section class="native-grid-pane" data-native-grid-pane=${ref.sessionId}>
+      <header class="native-pane-header">
+        <span class="session-kind-badge ${info.isCopilot ? 'copilot' : 'native'}"
+          >${info.badge}</span
+        >
+        <span class="native-pane-status" style="--pane-status-color:${info.statusColor}">
+          <span class="native-pane-status-dot"></span>${info.statusLabel}
+        </span>
+        <span class="native-pane-title" title=${info.title}>${info.title}</span>
+        <span class="native-pane-node">${ref.executionNodeId}</span>
+        <div class="native-pane-actions">
+          <workspace-pin
+            .nativeSessionId=${ref.sessionId}
+            .executionNodeId=${ref.executionNodeId}
+            .label=${info.pinLabel}
+          ></workspace-pin>
+          <button
+            type="button"
+            class="worker-chip-btn"
+            title=${expanded ? 'Restore split layout' : 'Expand pane'}
+            @click=${() => {
+              this._expandedPane = expanded ? null : paneKey;
+            }}
+          >
+            ${expanded ? '⤡' : '⤢'}
+          </button>
+          <a class="worker-chip-btn" href=${info.href}>Open full</a>
+          <button
+            type="button"
+            class="worker-chip-btn danger"
+            data-remove-native-pane=${ref.sessionId}
+            title="Remove pane from grid"
+            @click=${() => this._closeNativePane(ref)}
+          >
+            Remove
+          </button>
+        </div>
+      </header>
+      <native-session-view
+        compact
+        navigationRoute="terminal"
+        .initialSessionId=${ref.sessionId}
+        .initialExecutionNodeId=${ref.executionNodeId}
+      ></native-session-view>
+    </section>`;
   }
 
   private _renderWorkerPanel() {
@@ -1153,10 +1386,13 @@ export class TerminalSplitView extends LitElement {
       <details class="worker-panel" open>
         <summary class="worker-panel-header">
           <div>
-            <div class="worker-panel-title">Sessions · ${matchingCount} matching</div>
+            <div class="worker-panel-title">
+              ${this._showClosedNative ? 'Sessions (Active + Closed)' : 'Active Sessions'} ·
+              ${matchingCount} matching
+            </div>
             <div class="worker-panel-hint">
-              Browse native conversations and tmux terminals. Watch tmux sessions for quick access,
-              or collapse this list for more room.
+              Browse active native conversations and tmux terminals. Tile native sessions inline
+              next to terminals, pin to the sidebar, or collapse this list for more room.
             </div>
           </div>
         </summary>
@@ -1431,16 +1667,19 @@ export class TerminalSplitView extends LitElement {
     const max = this._maxSlots();
     const slotsToShow = this._selectedSlots.slice(0, max);
     const allPanes: TerminalPane[] = [
+      ...this._selectedNativeSessions.map((ref) => ({ type: 'native' as const, ref })),
       ...this._selectedRuns.map((runId) => ({ type: 'run' as const, runId })),
       ...this._selectedWorkers.map((ref) => ({ type: 'worker' as const, ref })),
       ...slotsToShow.map((slotId, index) => ({ type: 'slot' as const, slotId, index })),
     ];
     const paneKey = (pane: TerminalPane) =>
-      pane.type === 'run'
-        ? `run:${pane.runId}`
-        : pane.type === 'worker'
-          ? `worker:${pane.ref.nodeId}:${pane.ref.target}`
-          : `slot:${pane.slotId || pane.index}`;
+      pane.type === 'native'
+        ? encodeNativePaneKey(pane.ref)
+        : pane.type === 'run'
+          ? `run:${pane.runId}`
+          : pane.type === 'worker'
+            ? `worker:${pane.ref.nodeId}:${pane.ref.target}`
+            : `slot:${pane.slotId || pane.index}`;
     const panes = this._expandedPane
       ? allPanes.filter((pane) => paneKey(pane) === this._expandedPane)
       : allPanes.slice(0, max);
@@ -1560,6 +1799,7 @@ export class TerminalSplitView extends LitElement {
       this._selectedSlots.filter(Boolean).length === 0 &&
       this._selectedWorkers.length === 0 &&
       this._selectedRuns.length === 0 &&
+      this._selectedNativeSessions.length === 0 &&
       this._hydrating
         ? html`<farm-hydrating message="Loading fleet data…"></farm-hydrating>`
         : html` <div
@@ -1567,58 +1807,63 @@ export class TerminalSplitView extends LitElement {
             style="${this._expandedPane ? '' : this._gridStyle(paneCount)}"
           >
             ${repeat(panes, paneKey, (pane) =>
-              pane.type === 'run'
-                ? this._runs.some(
-                    (run) =>
-                      run.id === pane.runId &&
-                      run.reviewWorkspace &&
-                      !run.reviewWorkspace.cleanedAt,
-                  )
-                  ? this._renderContextTerminal(pane.runId)
-                  : html`<div class="empty-slot">
-                      ${this._runs.find((run) => run.id === pane.runId)?.reviewWorkspace?.cleanedAt
-                        ? 'This worktree has been cleaned up.'
-                        : 'Worktree unavailable.'}
-                      <a href=${`#run/${encodeURIComponent(pane.runId)}`}
-                        >Open run and saved review</a
-                      ><button
-                        @click=${() => {
-                          this._selectedRuns = this._selectedRuns.filter((id) => id !== pane.runId);
-                          this._expandedPane = null;
-                          this._save();
-                        }}
-                      >
-                        Close
-                      </button>
-                    </div>`
-                : pane.type === 'worker'
-                  ? shouldRenderWorkerTerminal({
-                      ready: this.workerQuery.ready,
-                      status: this._workerObservation.status,
-                      targetPresent: this._workerSessions.has(encodeWorkerTerminalRef(pane.ref)),
-                      mountedOnCurrentConnection:
-                        mountedWorkers?.has(encodeWorkerTerminalRef(pane.ref)) ?? false,
-                    })
-                    ? keyed(
-                        workerScope,
-                        html`<terminal-view
-                          .canAttachWorker=${this._hasCurrentWorkerSession(pane.ref)
-                            ? this._hasCurrentWorkerSession
-                            : waitForCurrentWorkerInventory}
-                          .workerRefJson=${encodeWorkerTerminalRef(pane.ref)}
-                          @terminal-close=${this._handleTerminalClose}
-                        ></terminal-view>`,
-                      )
+              pane.type === 'native'
+                ? this._renderNativeGridPane(pane.ref)
+                : pane.type === 'run'
+                  ? this._runs.some(
+                      (run) =>
+                        run.id === pane.runId &&
+                        run.reviewWorkspace &&
+                        !run.reviewWorkspace.cleanedAt,
+                    )
+                    ? this._renderContextTerminal(pane.runId)
                     : html`<div class="empty-slot">
-                        Saved terminal selection. Wait for current worker inventory before
-                        connecting.
+                        ${this._runs.find((run) => run.id === pane.runId)?.reviewWorkspace
+                          ?.cleanedAt
+                          ? 'This worktree has been cleaned up.'
+                          : 'Worktree unavailable.'}
+                        <a href=${`#run/${encodeURIComponent(pane.runId)}`}
+                          >Open run and saved review</a
+                        ><button
+                          @click=${() => {
+                            this._selectedRuns = this._selectedRuns.filter(
+                              (id) => id !== pane.runId,
+                            );
+                            this._expandedPane = null;
+                            this._save();
+                          }}
+                        >
+                          Close
+                        </button>
                       </div>`
-                  : pane.slotId
-                    ? this._renderContextTerminal(
-                        this._currentRunIdForSlot(pane.slotId),
-                        pane.slotId,
-                      )
-                    : html`<div class="empty-slot">Select a slot</div>`,
+                  : pane.type === 'worker'
+                    ? shouldRenderWorkerTerminal({
+                        ready: this.workerQuery.ready,
+                        status: this._workerObservation.status,
+                        targetPresent: this._workerSessions.has(encodeWorkerTerminalRef(pane.ref)),
+                        mountedOnCurrentConnection:
+                          mountedWorkers?.has(encodeWorkerTerminalRef(pane.ref)) ?? false,
+                      })
+                      ? keyed(
+                          workerScope,
+                          html`<terminal-view
+                            .canAttachWorker=${this._hasCurrentWorkerSession(pane.ref)
+                              ? this._hasCurrentWorkerSession
+                              : waitForCurrentWorkerInventory}
+                            .workerRefJson=${encodeWorkerTerminalRef(pane.ref)}
+                            @terminal-close=${this._handleTerminalClose}
+                          ></terminal-view>`,
+                        )
+                      : html`<div class="empty-slot">
+                          Saved terminal selection. Wait for current worker inventory before
+                          connecting.
+                        </div>`
+                    : pane.slotId
+                      ? this._renderContextTerminal(
+                          this._currentRunIdForSlot(pane.slotId),
+                          pane.slotId,
+                        )
+                      : html`<div class="empty-slot">Select a slot</div>`,
             )}
           </div>`}
     `;
