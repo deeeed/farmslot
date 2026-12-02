@@ -76,6 +76,7 @@ import {
   type RunFallbackEvidence,
   runHealViolation,
   runRecipe,
+  violationUserAction,
 } from '../run-engine.js';
 import { type RunObservers, startRunObservers } from '../run-observers.js';
 import { recipeRunOptionsFromCli } from '../run-options.js';
@@ -723,10 +724,9 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
           : [],
       );
       if (violation !== null) {
-        const userAction =
-          violation.userAction ??
-          `inspect ${shellQuote(result.summaryPath)} and ${shellQuote(result.tracePath)}; fix the application or recipe failure before retrying`;
-        stream.error(healViolationError(violation, userAction));
+        stream.error(
+          healViolationError(violation, violationUserAction(violation, adapter, result)),
+        );
         if (stream.enabled) {
           stream.complete('fail', violation.exitCode, {
             ...(fallbacks.length > 0 ? { fallbacks } : {}),

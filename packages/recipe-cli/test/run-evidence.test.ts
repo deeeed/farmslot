@@ -68,7 +68,7 @@ import {
   writeRunReport,
   writeViolationReport,
 } from '../src/harness/index.js';
-import { runHealViolation } from '../src/harness/run-engine.js';
+import { runHealViolation, violationUserAction } from '../src/harness/run-engine.js';
 
 const DEFAULT_HOST = harnessHost();
 const SHOP_HOST = {
@@ -2035,6 +2035,13 @@ describe('live adapter scripts', () => {
       message: 'The shop server is down.',
       userAction: 'shop start',
     });
+    // The adapter's own wording for a violation never replaces a declared next step.
+    useAdapters(fakeAdapter('web', { run: { violationUserAction: () => 'platform next step' } }));
+    const paths = { summaryPath: 'summary.json', tracePath };
+    assert.ok(violation);
+    assert.equal(violationUserAction(violation, 'web', paths), 'shop start');
+    const classified = { code: 'APP_LOGIC_FAILURE', exitCode: 1, message: 'app', userAction: 'x' };
+    assert.equal(violationUserAction(classified, 'web', paths), 'platform next step');
   });
 
   test('bundles with the exact esbuild and es-module-lexer the package pins', async () => {

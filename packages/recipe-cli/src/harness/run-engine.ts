@@ -945,11 +945,31 @@ export function runHealViolation(
   state: HealState,
 ): HealBoundViolation | null {
   if (result.status === 'pass' || result.status === 'unknown') return null;
-  const interruption = loneCaptureInterruption(result);
+  // One trace snapshot for the capture check and the classification.
+  const trace = readRunTraceEntries(result.tracePath);
+  const interruption = loneCaptureInterruption(result, trace);
   if (interruption) return captureInterruptedViolation(interruption);
-  const entries = (readRunTraceEntries(result.tracePath) ?? []).filter(isRecord);
+  const entries = (trace ?? []).filter(isRecord);
   return (
     declaredLiveAdapterViolation(entries) ?? checkHealBounds(target, runFailureText(entries), state)
+  );
+}
+
+// Violations a live adapter declared: their own next step outranks the platform's.
+const declaredViolations = new WeakSet<HealBoundViolation>();
+
+/** The next step a run or call reports for a violation, in every output. */
+export function violationUserAction(
+  violation: HealBoundViolation,
+  adapter: string | undefined,
+  result: Pick<RecipeRunResult, 'summaryPath' | 'tracePath'>,
+): string {
+  const declared = declaredViolations.has(violation) ? violation.userAction : undefined;
+  return (
+    declared ??
+    (adapter ? harnessAdapter(adapter).run?.violationUserAction?.(violation) : undefined) ??
+    violation.userAction ??
+    `inspect ${shellQuoteArg(result.summaryPath)} and ${shellQuoteArg(result.tracePath)}; fix the application or recipe failure before retrying`
   );
 }
 
@@ -963,12 +983,14 @@ function declaredLiveAdapterViolation(
     if (entry.error_details.source !== LIVE_ADAPTER_FAILURE_SOURCE) continue;
     const declared = liveAdapterCodedFailure({ error: { ...entry.error_details, public: true } });
     if (declared) {
-      return {
+      const violation = {
         code: declared.code,
         exitCode: EXIT.runtime,
         message: declared.message,
         userAction: declared.userAction,
       };
+      declaredViolations.add(violation);
+      return violation;
     }
   }
   return null;
@@ -1009,10 +1031,7 @@ export function emitHealViolation(
   fallbacks: RunFallbackEvidence[] = [],
   reportPath?: string,
 ): number {
-  const userAction =
-    (adapter ? harnessAdapter(adapter).run?.violationUserAction?.(violation) : undefined) ??
-    violation.userAction ??
-    `inspect ${shellQuoteArg(result.summaryPath)} and ${shellQuoteArg(result.tracePath)}; fix the application or recipe failure before retrying`;
+  const userAction = violationUserAction(violation, adapter, result);
   if (json) {
     console.log(
       JSON.stringify(
