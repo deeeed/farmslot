@@ -408,7 +408,7 @@ export function buildRunWorkspaceNavLinks(input: {
   };
 }
 
-export type DecisionWorkspaceRouteParams = {
+export type DecisionScreenLocalSearchParams = {
   id: string;
   decisionId?: string | string[];
   runId?: string | string[];

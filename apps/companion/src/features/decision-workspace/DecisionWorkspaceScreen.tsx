@@ -141,7 +141,7 @@ import {
   artifactFilterParamForArtifactPath,
   artifactFilterParamForWorkspaceNav,
   buildDecisionWorkspaceArtifactHref,
-  type DecisionWorkspaceRouteParams,
+  type DecisionScreenLocalSearchParams,
   decisionWorkspaceRouteParams,
   familySectionRouteContextParams,
   recipeWorkspaceParam,
@@ -206,7 +206,7 @@ export default function DecisionDetailScreen({
   decisionId?: string;
   runId?: string;
 }) {
-  const params = useLocalSearchParams<DecisionWorkspaceRouteParams>();
+  const params = useLocalSearchParams<DecisionScreenLocalSearchParams>();
   const {
     id,
     decisionId,
