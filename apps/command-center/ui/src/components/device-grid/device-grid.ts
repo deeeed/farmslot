@@ -28,19 +28,28 @@ import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { RESOURCE_CONTROL_TIMEOUT_MS } from '../../utils/resource-operation-timeout.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { readStored } from '../shared/read-current.js';
+import type { StreamPauseChangeDetail } from '../stream-feed/stream-feed.js';
 
 import {
+  addDeviceGridPane,
+  createDeviceGridPaneState,
+  type DeviceGridPaneState,
+  type DevicePane,
+  devicePaneKey,
+  getDeviceGridStreamCounts,
   isDeviceGridResourceApplicable,
   isDeviceGridResourceLive,
+  isDevicePaneStreaming,
+  openAllRunningDeviceGridPanes,
+  pauseAllDeviceGridPanes,
+  reconcileDeviceGridPanesFromUrl,
+  removeDeviceGridPane,
   resolveDeviceGridResourceStatus,
+  setDeviceGridPaneStreaming,
+  streamAllDeviceGridPanes,
 } from './device-grid-model.js';
 
 type LayoutMode = 'auto' | '1x1' | '2x1' | '2x2' | '3x2' | '4x2';
-
-interface DevicePane {
-  slotId: string;
-  resourceId: string;
-}
 
 interface AvailableResource {
   slotId: string;
@@ -58,7 +67,7 @@ interface AvailableResource {
 
 @customElement('device-grid')
 export class DeviceGrid extends LitElement {
-  @state() private _panes: DevicePane[] = [];
+  @state() private _paneState: DeviceGridPaneState = createDeviceGridPaneState();
   @state() private _layout: LayoutMode = 'auto';
   @state() private _pickerOpen = false;
   @state() private _availableResources: AvailableResource[] = [];
@@ -94,14 +103,15 @@ export class DeviceGrid extends LitElement {
     ),
     viewBinding(
       viewListField('devicePanes'),
-      () => this._panes.map((pane) => `${pane.slotId}:${pane.resourceId}`),
+      () => this._paneState.panes.map((pane) => devicePaneKey(pane)),
       (values) => {
-        this._panes = values.flatMap((value) => {
+        const nextPanes = values.flatMap((value) => {
           const at = value.indexOf(':');
           return at > 0 && at < value.length - 1
             ? [{ slotId: value.slice(0, at), resourceId: value.slice(at + 1) }]
             : [];
         });
+        this._paneState = reconcileDeviceGridPanesFromUrl(this._paneState, nextPanes);
       },
     ),
   ]);
@@ -146,15 +156,33 @@ export class DeviceGrid extends LitElement {
         color 0.15s;
     }
 
-    .toolbar-btn:hover {
+    .toolbar-btn:hover:not(:disabled) {
       background: rgba(99, 102, 241, 0.12);
       color: ${unsafeCSS(colors.textPrimary)};
+    }
+
+    .toolbar-btn:disabled {
+      opacity: 0.4;
+      cursor: default;
     }
 
     .toolbar-btn.active {
       background: ${unsafeCSS(colors.accent)};
       color: #fff;
       border-color: ${unsafeCSS(colors.accent)};
+    }
+
+    .stream-btns {
+      display: flex;
+      gap: 2px;
+    }
+
+    .stream-btns .toolbar-btn:first-child {
+      border-radius: ${unsafeCSS(radii.sm)} 0 0 ${unsafeCSS(radii.sm)};
+    }
+
+    .stream-btns .toolbar-btn:last-child {
+      border-radius: 0 ${unsafeCSS(radii.sm)} ${unsafeCSS(radii.sm)} 0;
     }
 
     .layout-btns {
@@ -527,15 +555,14 @@ export class DeviceGrid extends LitElement {
   }
 
   private _addPane(slotId: string, resourceId: string) {
-    if (this._panes.some((p) => p.slotId === slotId && p.resourceId === resourceId)) return;
-    this._panes = [...this._panes, { slotId, resourceId }];
+    const next = addDeviceGridPane(this._paneState, { slotId, resourceId });
+    if (next === this._paneState) return;
+    this._paneState = next;
     this._pickerOpen = false;
   }
 
   private _removePane(index: number) {
-    const updated = [...this._panes];
-    updated.splice(index, 1);
-    this._panes = updated;
+    this._paneState = removeDeviceGridPane(this._paneState, index);
   }
 
   private async _showAllRunning() {
@@ -543,8 +570,20 @@ export class DeviceGrid extends LitElement {
     const running = this._availableResources
       .filter((r) => isDeviceGridResourceLive(r.status))
       .map((r) => ({ slotId: r.slotId, resourceId: r.resourceId }));
-    this._panes = running.slice(0, 8);
+    this._paneState = openAllRunningDeviceGridPanes(this._paneState, running);
     this._layout = 'auto';
+  }
+
+  private _streamAll() {
+    this._paneState = streamAllDeviceGridPanes(this._paneState, this._maxSlots());
+  }
+
+  private _pauseAll() {
+    this._paneState = pauseAllDeviceGridPanes(this._paneState);
+  }
+
+  private _handlePanePauseChange(pane: DevicePane, paused: boolean) {
+    this._paneState = setDeviceGridPaneStreaming(this._paneState, pane, !paused);
   }
 
   private async _handleControl(slotId: string, resourceId: string, action: ResourceControlAction) {
@@ -564,7 +603,7 @@ export class DeviceGrid extends LitElement {
 
   private _resolvedLayout(): Exclude<LayoutMode, 'auto'> {
     if (this._layout !== 'auto') return this._layout;
-    const n = this._panes.length || 1;
+    const n = this._paneState.panes.length || 1;
     if (n <= 1) return '1x1';
     if (n <= 2) return '2x1';
     if (n <= 4) return '2x2';
@@ -638,6 +677,7 @@ export class DeviceGrid extends LitElement {
   }
 
   private _renderToolbar() {
+    const counts = getDeviceGridStreamCounts(this._paneState, this._maxSlots());
     return html`
       <div class="toolbar">
         <span class="toolbar-label">Devices</span>
@@ -653,6 +693,32 @@ export class DeviceGrid extends LitElement {
           ${this._pickerOpen ? this._renderPicker() : ''}
         </div>
         <button class="toolbar-btn" @click=${() => this._showAllRunning()}>All Running</button>
+        ${counts.total > 0
+          ? html`
+              <div class="stream-btns">
+                <button
+                  class="toolbar-btn"
+                  ?disabled=${counts.paused === 0}
+                  title=${counts.paused > 0
+                    ? `Start streaming ${counts.paused} paused ${counts.paused === 1 ? 'pane' : 'panes'}`
+                    : 'All visible panes are already streaming'}
+                  @click=${() => this._streamAll()}
+                >
+                  Stream All
+                </button>
+                <button
+                  class="toolbar-btn"
+                  ?disabled=${counts.streaming === 0}
+                  title=${counts.streaming > 0
+                    ? `Pause ${counts.streaming} active ${counts.streaming === 1 ? 'stream' : 'streams'}`
+                    : 'No active streams to pause'}
+                  @click=${() => this._pauseAll()}
+                >
+                  Pause All
+                </button>
+              </div>
+            `
+          : ''}
         <div class="layout-btns">
           ${(['auto', '1x1', '2x1', '2x2', '3x2', '4x2'] as LayoutMode[]).map(
             (l) => html`
@@ -681,7 +747,7 @@ export class DeviceGrid extends LitElement {
     }
 
     const isAdded = (r: AvailableResource) =>
-      this._panes.some((p) => p.slotId === r.slotId && p.resourceId === r.resourceId);
+      this._paneState.panes.some((p) => p.slotId === r.slotId && p.resourceId === r.resourceId);
 
     return html`
       <div class="picker-dropdown">
@@ -727,6 +793,7 @@ export class DeviceGrid extends LitElement {
     const workSummary = info?.workSummary ?? '';
     const platform = (info?.platform as 'ios' | 'android' | 'chrome-extension' | '') ?? '';
     const streamLabel = this._streamLabel(info);
+    const streaming = isDevicePaneStreaming(this._paneState, pane);
 
     return html`
       <div class="pane">
@@ -746,6 +813,9 @@ export class DeviceGrid extends LitElement {
             .slotId=${pane.slotId}
             .platform=${platform}
             .resourceId=${pane.resourceId}
+            .paused=${!streaming}
+            @stream-pause-change=${(e: CustomEvent<StreamPauseChangeDetail>) =>
+              this._handlePanePauseChange(pane, e.detail.paused)}
           ></stream-feed>
         </div>
         <div class="pane-footer">
@@ -791,12 +861,14 @@ export class DeviceGrid extends LitElement {
 
   render() {
     const max = this._maxSlots();
-    const panesToShow = this._panes.slice(0, max);
+    const panesToShow = this._paneState.panes.slice(0, max);
     // Only show the placeholder when there is nothing to render at all.
     // URL-selected panes can keep streaming their feeds
     // through `stream-feed` even before the fleet resource list arrives.
     const hydrating =
-      this._hydrating && this._availableResources.length === 0 && this._panes.length === 0;
+      this._hydrating &&
+      this._availableResources.length === 0 &&
+      this._paneState.panes.length === 0;
 
     return html`
       ${this._renderToolbar()}
@@ -808,7 +880,8 @@ export class DeviceGrid extends LitElement {
                 <div class="empty-icon">&#9632;</div>
                 <span>No device streams selected</span>
                 <span style="font-size: 11px; color: ${colors.textMuted}"
-                  >Click "+ Add" to pick devices, or "All Running" to auto-populate</span
+                  >Click "+ Add" to pick devices, or "All Running" to open running devices ready to
+                  stream</span
                 >
               </div>
             `
@@ -816,7 +889,7 @@ export class DeviceGrid extends LitElement {
               <div class="grid" style="${this._gridStyle()}">
                 ${repeat(
                   panesToShow,
-                  (p) => `${p.slotId}:${p.resourceId}`,
+                  (p) => devicePaneKey(p),
                   (p, i) => this._renderPane(p, i),
                 )}
               </div>

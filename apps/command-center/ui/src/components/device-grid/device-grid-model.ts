@@ -1,5 +1,207 @@
 import type { ResourceStatus, SlotResource, SlotStatus } from '@farmslot/protocol';
 
+export interface DevicePane {
+  slotId: string;
+  resourceId: string;
+}
+
+export interface DeviceGridPaneState {
+  panes: readonly DevicePane[];
+  streamingKeys: ReadonlySet<string>;
+}
+
+export interface DeviceGridStreamCounts {
+  total: number;
+  streaming: number;
+  paused: number;
+}
+
+const DEFAULT_MAX_ALL_RUNNING_PANES = 8;
+
+export function devicePaneKey(pane: DevicePane): string {
+  return `${pane.slotId}:${pane.resourceId}`;
+}
+
+export function createDeviceGridPaneState(
+  panes: readonly DevicePane[] = [],
+  streamingKeys: ReadonlySet<string> = new Set(),
+): DeviceGridPaneState {
+  const uniquePanes = dedupeDevicePanes(panes);
+  const validKeys = new Set(uniquePanes.map(devicePaneKey));
+  const filteredStreaming = new Set<string>();
+  for (const key of streamingKeys) {
+    if (validKeys.has(key)) filteredStreaming.add(key);
+  }
+  return { panes: uniquePanes, streamingKeys: filteredStreaming };
+}
+
+function dedupeDevicePanes(panes: readonly DevicePane[]): DevicePane[] {
+  const seen = new Set<string>();
+  const result: DevicePane[] = [];
+  for (const pane of panes) {
+    const key = devicePaneKey(pane);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({ slotId: pane.slotId, resourceId: pane.resourceId });
+  }
+  return result;
+}
+
+export function isDevicePaneStreaming(state: DeviceGridPaneState, pane: DevicePane): boolean {
+  return state.streamingKeys.has(devicePaneKey(pane));
+}
+
+export function addDeviceGridPane(
+  state: DeviceGridPaneState,
+  pane: DevicePane,
+  options: { autoStream?: boolean } = {},
+): DeviceGridPaneState {
+  const key = devicePaneKey(pane);
+  if (state.panes.some((existing) => devicePaneKey(existing) === key)) {
+    return state;
+  }
+  const autoStream = options.autoStream ?? true;
+  const nextStreamingKeys = new Set(state.streamingKeys);
+  if (autoStream) {
+    nextStreamingKeys.add(key);
+  }
+  return {
+    panes: [...state.panes, { slotId: pane.slotId, resourceId: pane.resourceId }],
+    streamingKeys: nextStreamingKeys,
+  };
+}
+
+export function removeDeviceGridPane(
+  state: DeviceGridPaneState,
+  index: number,
+): DeviceGridPaneState {
+  if (index < 0 || index >= state.panes.length) return state;
+  const removed = state.panes[index];
+  const nextPanes = [...state.panes];
+  nextPanes.splice(index, 1);
+  const nextStreamingKeys = new Set(state.streamingKeys);
+  if (removed) {
+    nextStreamingKeys.delete(devicePaneKey(removed));
+  }
+  return {
+    panes: nextPanes,
+    streamingKeys: nextStreamingKeys,
+  };
+}
+
+export function openAllRunningDeviceGridPanes(
+  state: DeviceGridPaneState,
+  runningPanes: readonly DevicePane[],
+  maxPanes = DEFAULT_MAX_ALL_RUNNING_PANES,
+): DeviceGridPaneState {
+  const nextPanes = dedupeDevicePanes(runningPanes).slice(0, Math.max(0, maxPanes));
+  const previousKeys = new Set(state.panes.map(devicePaneKey));
+  const nextStreamingKeys = new Set<string>();
+  for (const pane of nextPanes) {
+    const key = devicePaneKey(pane);
+    if (previousKeys.has(key) && state.streamingKeys.has(key)) {
+      nextStreamingKeys.add(key);
+    }
+  }
+  return {
+    panes: nextPanes,
+    streamingKeys: nextStreamingKeys,
+  };
+}
+
+export function reconcileDeviceGridPanesFromUrl(
+  state: DeviceGridPaneState,
+  urlPanes: readonly DevicePane[],
+): DeviceGridPaneState {
+  const nextPanes = dedupeDevicePanes(urlPanes);
+  const previousKeys = new Set(state.panes.map(devicePaneKey));
+  const nextStreamingKeys = new Set<string>();
+  for (const pane of nextPanes) {
+    const key = devicePaneKey(pane);
+    if (previousKeys.has(key)) {
+      if (state.streamingKeys.has(key)) nextStreamingKeys.add(key);
+    } else {
+      nextStreamingKeys.add(key);
+    }
+  }
+  return {
+    panes: nextPanes,
+    streamingKeys: nextStreamingKeys,
+  };
+}
+
+export function setDeviceGridPaneStreaming(
+  state: DeviceGridPaneState,
+  pane: DevicePane,
+  streaming: boolean,
+): DeviceGridPaneState {
+  const key = devicePaneKey(pane);
+  if (!state.panes.some((existing) => devicePaneKey(existing) === key)) {
+    return state;
+  }
+  const currentlyStreaming = state.streamingKeys.has(key);
+  if (currentlyStreaming === streaming) return state;
+  const nextStreamingKeys = new Set(state.streamingKeys);
+  if (streaming) {
+    nextStreamingKeys.add(key);
+  } else {
+    nextStreamingKeys.delete(key);
+  }
+  return {
+    panes: state.panes,
+    streamingKeys: nextStreamingKeys,
+  };
+}
+
+export function streamAllDeviceGridPanes(
+  state: DeviceGridPaneState,
+  visibleLimit?: number,
+): DeviceGridPaneState {
+  const targets =
+    visibleLimit === undefined ? state.panes : state.panes.slice(0, Math.max(0, visibleLimit));
+  const nextStreamingKeys = new Set(state.streamingKeys);
+  let changed = false;
+  for (const pane of targets) {
+    const key = devicePaneKey(pane);
+    if (!nextStreamingKeys.has(key)) {
+      nextStreamingKeys.add(key);
+      changed = true;
+    }
+  }
+  if (!changed) return state;
+  return {
+    panes: state.panes,
+    streamingKeys: nextStreamingKeys,
+  };
+}
+
+export function pauseAllDeviceGridPanes(state: DeviceGridPaneState): DeviceGridPaneState {
+  if (state.streamingKeys.size === 0) return state;
+  return {
+    panes: state.panes,
+    streamingKeys: new Set(),
+  };
+}
+
+export function getDeviceGridStreamCounts(
+  state: DeviceGridPaneState,
+  visibleLimit?: number,
+): DeviceGridStreamCounts {
+  const visible =
+    visibleLimit === undefined ? state.panes : state.panes.slice(0, Math.max(0, visibleLimit));
+  let streaming = 0;
+  for (const pane of visible) {
+    if (state.streamingKeys.has(devicePaneKey(pane))) {
+      streaming++;
+    }
+  }
+  return {
+    total: visible.length,
+    streaming,
+    paused: visible.length - streaming,
+  };
+}
+
 function healthStatus(value: string | undefined): ResourceStatus {
   if (!value || value === '-') return 'unknown';
   if (/FAIL/i.test(value)) return 'error';
