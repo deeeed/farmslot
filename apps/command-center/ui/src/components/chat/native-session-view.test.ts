@@ -43,7 +43,19 @@ Object.assign(globalThis, {
 
 // The workspace pane pulls CSS and Monaco that node can't load; the gateway client opens sockets.
 mock.module('./native-workspace.js', { namedExports: {} });
-mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
+let gatewayRequestMock: ((method: string, params?: unknown) => Promise<unknown>) | undefined;
+mock.module('../../gateway-client.js', {
+  namedExports: {
+    gateway: {
+      request: (method: string, params?: unknown) => {
+        if (!gatewayRequestMock) {
+          return Promise.reject(new Error(`Unexpected gateway.request(${method})`));
+        }
+        return gatewayRequestMock(method, params);
+      },
+    },
+  },
+});
 mock.module('../../state.js', {
   namedExports: {
     getState: () => ({ globalFilters: { projects: [], machines: [] }, fleet: null }),
@@ -1524,4 +1536,513 @@ test('in Co-Pilot a request the operator has not seen scrolls its answer control
   Reflect.set(view, 'requests', []);
   reveal([request('a')]);
   assert.equal(scrolled.length, 1, 'Seen or resolved requests do not move the view');
+});
+
+test('interactive card segment cache preserves object identity, card drop preserves composer draft, and queued/session-scoped receipts stay isolated', async () => {
+  stored.clear();
+  const view = new NativeSessionView();
+  const cardText = [
+    'Pick a strategy:',
+    '```farmslot-card',
+    JSON.stringify({
+      kind: 'choice',
+      title: 'Strategy',
+      questions: [{ id: 's', prompt: 'Pick', options: [{ label: 'Canary' }] }],
+    }),
+    '```',
+  ].join('\n');
+
+  const sessionA = {
+    id: 'session-a',
+    executionNodeId: 'local',
+    generation: 'gen-a',
+    runner: 'codex',
+    state: 'running' as const,
+    cwd: '/tmp/a',
+    nativeSessionId: 'nat-a',
+    ownerPrincipalId: 'owner',
+    accountContextId: 'acct',
+    hostPid: 1,
+    executable: 'codex',
+    version: '1',
+    mode: 'default' as const,
+    accountMode: 'native' as const,
+    capabilities: {
+      modes: ['default' as const],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'selectedId', 'session-a');
+  Reflect.set(view, 'selectedNodeId', 'local');
+  Reflect.set(view, 'session', sessionA);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'fixture', {
+    catalog: async () => ({ runners: [], contexts: [] }),
+    list: async () => ({ sessions: [] }),
+    read: async () => ({
+      session: sessionA,
+      cursor: 0,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+      events: [],
+    }),
+  });
+
+  // 1. WeakMap cache preserves exact card object identity across rerenders with unchanged text.
+  const entry = {
+    key: 10,
+    kind: 'assistant' as const,
+    text: cardText,
+    event: {
+      sessionId: 'session-a',
+      generation: 'gen-a',
+      sequence: 10,
+      at: '2026-12-02T00:00:00Z',
+      type: 'text.delta' as const,
+      text: cardText,
+    },
+  };
+  const first = Reflect.get(view, 'cachedAssistantSegments').call(view, entry);
+  const second = Reflect.get(view, 'cachedAssistantSegments').call(view, entry);
+  assert.equal(first, second);
+  assert.equal(first.segments[1]?.card, second.segments[1]?.card);
+
+  // 2. Memoized supersession is O(1) across repeated renders with the same entries array reference.
+  const entries = [entry];
+  const sup1 = Reflect.get(view, 'resolveSupersededCards').call(view, entries);
+  const sup2 = Reflect.get(view, 'resolveSupersededCards').call(view, entries);
+  assert.equal(sup1, sup2);
+  assert.equal(sup1.has(10), false);
+  const entriesAfterUserTurn = [
+    entry,
+    {
+      key: 11,
+      kind: 'user' as const,
+      text: 'Do something else',
+      event: {
+        sessionId: 'session-a',
+        generation: 'gen-a',
+        sequence: 11,
+        at: '2026-12-02T00:01:00Z',
+        type: 'command.submitted' as const,
+        commandId: 'u-11',
+        text: 'Do something else',
+      },
+    },
+  ];
+  const sup3 = Reflect.get(view, 'resolveSupersededCards').call(view, entriesAfterUserTurn);
+  assert.notEqual(sup3, sup1);
+  assert.equal(sup3.has(10), true);
+
+  // 3. Dropping a card-originated queued command must NEVER overwrite the operator's composer draft.
+  Reflect.set(view, 'draft', 'My active composer draft');
+  Reflect.set(view, 'localCommand', {
+    sessionId: 'session-a',
+    executionNodeId: 'local',
+    generation: 'gen-a',
+    commandId: 'cmd-card-1',
+    text: 'Selection — Strategy\n- Pick: Canary',
+    origin: 'card',
+  });
+  Reflect.set(
+    view,
+    'cardReceipts',
+    new Map([
+      ['local:session-a:10:0', { phase: 'queued', commandId: 'cmd-card-1', summary: 'Canary' }],
+    ]),
+  );
+  Reflect.get(view, 'releaseLocalCommand').call(view, {
+    generation: 'gen-a',
+    commandId: 'cmd-card-1',
+    state: 'failed',
+    submitted: false,
+    accepted: false,
+    outcome: 'cancelled',
+  });
+  assert.equal(Reflect.get(view, 'draft'), 'My active composer draft');
+  // And the queued card receipt is unlocked cleanly back to open!
+  assert.equal(Reflect.get(view, 'cardReceipts').has('local:session-a:10:0'), false);
+
+  // 4. Queued send result records queued phase, and session switch mid-flight never writes to another session.
+  let resolveSend!: (value: unknown) => void;
+  const inflightApi: NativeSessionApi = {
+    async request<T>(): Promise<T> {
+      return (await new Promise<unknown>((resolve) => {
+        resolveSend = resolve;
+      })) as T;
+    },
+  };
+  view.api = inflightApi;
+  const inflight = Reflect.get(view, 'handleInteractiveCardSubmit').call(
+    view,
+    'local:session-a:10:0',
+    {
+      card: first.segments[1].card,
+      replyText: 'Selection — Strategy\n- Pick: Canary',
+      summary: 'Canary',
+    },
+  );
+  // Switch session while request is in flight.
+  Reflect.get(view, 'select').call(view, 'session-b', 'local');
+  resolveSend({
+    commandId: 'cmd-in-flight',
+    queued: true,
+    submitted: false,
+    accepted: false,
+    state: 'pending',
+  });
+  await inflight;
+  assert.equal(Reflect.get(view, 'cardReceipts').size, 0);
+});
+
+test('interactive card receipts persist across navigation/reload and reconcile queued replies immediately', async () => {
+  stored.clear();
+  const sessionA = {
+    id: 'session-persist',
+    executionNodeId: 'local',
+    generation: 'gen-p',
+    runner: 'codex',
+    state: 'running' as const,
+    cwd: '/tmp/p',
+    nativeSessionId: 'nat-p',
+    ownerPrincipalId: 'owner',
+    accountContextId: 'acct',
+    hostPid: 1,
+    executable: 'codex',
+    version: '1',
+    mode: 'default' as const,
+    accountMode: 'native' as const,
+    capabilities: {
+      modes: ['default' as const],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+
+  const view = new NativeSessionView();
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'selectedId', 'session-persist');
+  Reflect.set(view, 'selectedNodeId', 'local');
+  Reflect.set(view, 'session', sessionA);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'fixture', {
+    catalog: async () => ({ runners: [], contexts: [] }),
+    list: async () => ({ sessions: [] }),
+    read: async () => ({
+      session: sessionA,
+      cursor: 2,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+      events: [],
+    }),
+  });
+
+  // Fast transcript event already landed before RPC resolved -> queued reply immediately reconciles to submitted!
+  Reflect.set(view, 'transcript', {
+    cursor: 2,
+    events: [
+      {
+        sessionId: 'session-persist',
+        generation: 'gen-p',
+        sequence: 2,
+        at: '2026-12-02T00:02:00Z',
+        type: 'command.submitted',
+        commandId: 'cmd-fast-1',
+        text: 'Selection — Fast',
+      },
+    ],
+  });
+  const fastApi: NativeSessionApi = {
+    async request<T>(): Promise<T> {
+      return {
+        commandId: 'cmd-fast-1',
+        queued: true,
+        submitted: false,
+        accepted: false,
+        state: 'pending',
+      } as T;
+    },
+  };
+  view.api = fastApi;
+
+  const outcome = await Reflect.get(view, 'handleInteractiveCardSubmit').call(
+    view,
+    'local:session-persist:10:0',
+    {
+      card: {
+        kind: 'choice',
+        title: 'Fast',
+        questions: [{ id: 'q', prompt: 'Q', options: [{ label: 'Yes' }] }],
+      },
+      replyText: 'Selection — Fast',
+      summary: 'Yes',
+    },
+  );
+  assert.deepEqual(outcome, { status: 'submitted' });
+  assert.deepEqual(Reflect.get(view, 'cardReceipts').get('local:session-persist:10:0'), {
+    phase: 'submitted',
+    summary: 'Yes',
+  });
+
+  // Record a dispatched receipt and verify it survives session switch AND a fresh NativeSessionView mount.
+  Reflect.get(view, 'recordCardReceipt').call(view, 'local:session-persist:11:0', {
+    phase: 'dispatched',
+    runId: 'run-4242',
+    summary: 'farmslot-farm · review-pr',
+  });
+  Reflect.get(view, 'select').call(view, 'other-session', 'local');
+  Reflect.get(view, 'select').call(view, 'session-persist', 'local');
+  assert.deepEqual(Reflect.get(view, 'cardReceipts').get('local:session-persist:11:0'), {
+    phase: 'dispatched',
+    runId: 'run-4242',
+    summary: 'farmslot-farm · review-pr',
+  });
+
+  // Fresh mount (page reload / navigate to #run/run-4242 and Back).
+  const reloaded = new NativeSessionView();
+  assert.deepEqual(Reflect.get(reloaded, 'cardReceipts').get('local:session-persist:11:0'), {
+    phase: 'dispatched',
+    runId: 'run-4242',
+    summary: 'farmslot-farm · review-pr',
+  });
+  assert.deepEqual(Reflect.get(reloaded, 'cardReceipts').get('local:session-persist:10:0'), {
+    phase: 'submitted',
+    summary: 'Yes',
+  });
+
+  // Queued receipts also persist across navigation/reload and reconcile to submitted or unlock on cancel.
+  Reflect.get(view, 'recordCardReceipt').call(view, 'local:session-persist:12:0', {
+    phase: 'queued',
+    commandId: 'cmd-q-persist',
+    summary: 'Canary',
+  });
+  const afterReloadQueued = new NativeSessionView();
+  assert.deepEqual(
+    Reflect.get(afterReloadQueued, 'cardReceipts').get('local:session-persist:12:0'),
+    {
+      phase: 'queued',
+      commandId: 'cmd-q-persist',
+      summary: 'Canary',
+    },
+  );
+  Reflect.set(afterReloadQueued, 'selectedNodeId', 'local');
+  Reflect.set(afterReloadQueued, 'selectedId', 'session-persist');
+  Reflect.set(afterReloadQueued, 'receipts', [
+    {
+      generation: 'gen-p',
+      commandId: 'cmd-q-persist',
+      state: 'failed',
+      submitted: false,
+      accepted: false,
+      outcome: 'cancelled',
+    },
+  ]);
+  Reflect.get(afterReloadQueued, 'reconcileQueuedCardReceipts').call(afterReloadQueued);
+  assert.equal(
+    Reflect.get(afterReloadQueued, 'cardReceipts').has('local:session-persist:12:0'),
+    false,
+  );
+  // Cancelled queued receipt is also purged from localStorage so it doesn't return on reload.
+  assert.equal(
+    Reflect.get(new NativeSessionView(), 'cardReceipts').has('local:session-persist:12:0'),
+    false,
+  );
+});
+
+test('direct dispatch persists pending receipt before run.create, clears on gateway rejection, and locks uncertain on transport failure', async () => {
+  stored.clear();
+  const params = {
+    flowType: 'review-pr' as const,
+    project: 'farmslot-farm',
+    ticketOrPr: 'deeeed/farmslot#2661',
+    runner: 'codex',
+    model: 'gpt-5.4',
+    reviewWorkspaceTarget: { machine: 'macpro' },
+  };
+  try {
+    // 1. Pending receipt is persisted BEFORE run.create resolves, blocks duplicate dispatch,
+    //    and updates live when resolved.
+    let resolveRunCreate!: (value: unknown) => void;
+    let createCalls = 0;
+    gatewayRequestMock = async (method) => {
+      assert.equal(method, Methods.RUN_CREATE);
+      createCalls += 1;
+      return new Promise((resolve) => {
+        resolveRunCreate = resolve;
+      });
+    };
+
+    const view = new NativeSessionView();
+    const cardKey = 'local:session-d:1:0';
+    const inflight = Reflect.get(view, 'handleInteractiveCardDispatch').call(view, cardKey, params);
+
+    // Immediately locked as `dispatching` in both current view and a remounted view.
+    assert.equal(Reflect.get(view, 'cardReceipts').get(cardKey)?.phase, 'dispatching');
+    const remounted = new NativeSessionView();
+    assert.equal(Reflect.get(remounted, 'cardReceipts').get(cardKey)?.phase, 'dispatching');
+
+    // A duplicate click while in flight must NOT issue a second `run.create`.
+    const dup = await Reflect.get(remounted, 'handleInteractiveCardDispatch').call(
+      remounted,
+      cardKey,
+      params,
+    );
+    assert.equal(createCalls, 1);
+    assert.equal(dup.status, 'uncertain');
+
+    // When `run.create` resolves, receipt upgrades to `dispatched` in memory and storage.
+    resolveRunCreate({ run: { id: 'run-777' } });
+    const created = await inflight;
+    assert.deepEqual(created, { runId: 'run-777' });
+    assert.deepEqual(Reflect.get(new NativeSessionView(), 'cardReceipts').get(cardKey), {
+      phase: 'dispatched',
+      runId: 'run-777',
+      summary: 'farmslot-farm · deeeed/farmslot#2661 · review-pr · codex / gpt-5.4',
+    });
+
+    // 2. Confirmed pre-admission error (INVALID_PARAMS) unlocks so operator can fix fields.
+    const rejectedKey = 'local:session-d:2:0';
+    gatewayRequestMock = async () => {
+      const err = new Error('Unknown project farmslot-typo') as Error & { code: string };
+      err.name = 'GatewayRequestError';
+      err.code = 'INVALID_PARAMS';
+      throw err;
+    };
+    await assert.rejects(
+      Reflect.get(view, 'handleInteractiveCardDispatch').call(view, rejectedKey, params),
+      /Unknown project/,
+    );
+    assert.equal(Reflect.get(view, 'cardReceipts').has(rejectedKey), false);
+    assert.equal(Reflect.get(new NativeSessionView(), 'cardReceipts').has(rejectedKey), false);
+
+    // 2b. Generic METHOD_ERROR / INTERNAL_ERROR can occur after run commit -> lock as `dispatch-uncertain`.
+    const methodErrorKey = 'local:session-d:2b:0';
+    gatewayRequestMock = async () => {
+      const err = new Error('Backlog soft-link write failed') as Error & { code: string };
+      err.name = 'GatewayRequestError';
+      err.code = 'METHOD_ERROR';
+      throw err;
+    };
+    const methodErrorOutcome = await Reflect.get(view, 'handleInteractiveCardDispatch').call(
+      view,
+      methodErrorKey,
+      params,
+    );
+    assert.equal(methodErrorOutcome.status, 'uncertain');
+    assert.equal(
+      Reflect.get(new NativeSessionView(), 'cardReceipts').get(methodErrorKey)?.phase,
+      'dispatch-uncertain',
+    );
+
+    // 2c. Cross-tab persisted dispatch receipt blocks a duplicate run.create even before local map synced.
+    const crossTabKey = 'local:session-d:2c:0';
+    stored.set(
+      'farmslot:interactive-card-receipts:v1',
+      JSON.stringify([
+        [
+          crossTabKey,
+          { phase: 'dispatched', runId: 'run-other-tab', summary: 'farmslot-farm · review-pr' },
+        ],
+      ]),
+    );
+    let crossTabCalls = 0;
+    gatewayRequestMock = async () => {
+      crossTabCalls += 1;
+      return { run: { id: 'run-should-not-happen' } };
+    };
+    const crossTabResult = await Reflect.get(view, 'handleInteractiveCardDispatch').call(
+      view,
+      crossTabKey,
+      params,
+    );
+    assert.equal(crossTabCalls, 0);
+    assert.deepEqual(crossTabResult, { runId: 'run-other-tab' });
+
+    // 3. Uncertain transport failure (timeout / WS disconnect) locks card into `dispatch-uncertain`.
+    const uncertainKey = 'local:session-d:3:0';
+    gatewayRequestMock = async () => {
+      throw new GatewayRequestTimeoutError('Request run.create timed out after 15000ms');
+    };
+    const uncertainOutcome = await Reflect.get(view, 'handleInteractiveCardDispatch').call(
+      view,
+      uncertainKey,
+      params,
+    );
+    assert.equal(uncertainOutcome.status, 'uncertain');
+    assert.equal(
+      Reflect.get(new NativeSessionView(), 'cardReceipts').get(uncertainKey)?.phase,
+      'dispatch-uncertain',
+    );
+
+    // 4. Stale `dispatching` left in localStorage after a simulated full reload upgrades to `dispatch-uncertain`.
+    const reloadedKey = 'local:session-d:4:0';
+    stored.set(
+      'farmslot:interactive-card-receipts:v1',
+      JSON.stringify([
+        [reloadedKey, { phase: 'dispatching', summary: 'farmslot-farm · review-pr' }],
+      ]),
+    );
+    assert.equal(
+      Reflect.get(new NativeSessionView(), 'cardReceipts').get(reloadedKey)?.phase,
+      'dispatch-uncertain',
+    );
+
+    // 5. Unresolved dispatch locks stay pinned out of 200-entry LRU eviction.
+    const pinnedKey = 'local:session-d:pinned:0';
+    stored.set(
+      'farmslot:interactive-card-receipts:v1',
+      JSON.stringify([
+        [pinnedKey, { phase: 'dispatch-uncertain', summary: 'farmslot-farm · pinned' }],
+      ]),
+    );
+    for (let i = 0; i < 205; i += 1) {
+      Reflect.get(view, 'recordCardReceipt').call(view, `local:session-d:settled:${i}:0`, {
+        phase: 'submitted',
+        summary: `choice-${i}`,
+      });
+    }
+    const afterEviction = Reflect.get(new NativeSessionView(), 'cardReceipts');
+    assert.equal(afterEviction.get(pinnedKey)?.phase, 'dispatch-uncertain');
+    assert.equal(afterEviction.has('local:session-d:settled:0:0'), false);
+    assert.equal(afterEviction.has('local:session-d:settled:204:0'), true);
+
+    // 6. If browser localStorage refuses the pre-dispatch lock, fail closed without calling run.create.
+    const originalSetItem = globalThis.localStorage.setItem;
+    let blockedCalls = 0;
+    gatewayRequestMock = async () => {
+      blockedCalls += 1;
+      return { run: { id: 'run-blocked' } };
+    };
+    globalThis.localStorage.setItem = () => {
+      throw new Error('QuotaExceededError');
+    };
+    try {
+      await assert.rejects(
+        Reflect.get(view, 'handleInteractiveCardDispatch').call(
+          view,
+          'local:session-d:storage-fail:0',
+          params,
+        ),
+        /Browser storage is unavailable — cannot safely lock dispatch/,
+      );
+      assert.equal(blockedCalls, 0);
+    } finally {
+      globalThis.localStorage.setItem = originalSetItem;
+    }
+  } finally {
+    gatewayRequestMock = undefined;
+  }
 });

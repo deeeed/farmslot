@@ -1,0 +1,430 @@
+import { css, html, LitElement, unsafeCSS } from 'lit';
+import { customElement, state } from 'lit/decorators.js';
+
+import type {
+  InteractiveCardTarget,
+  InteractiveChoiceCard,
+  InteractiveDispatchCard,
+  InteractiveNavigateCard,
+  NativeSessionEvent,
+  NativeSessionInfo,
+  RunCreateParams,
+} from '@farmslot/protocol';
+import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
+
+import '../components/chat/native-interactive-card.js';
+
+import type { NativeInteractiveCardSubmitDetail } from '../components/chat/native-interactive-card.js';
+import { renderNativeSessionRequest } from '../components/chat/native-session-request.js';
+import { nativeSessionStyles } from '../components/chat/native-session-styles.js';
+import { colors, fonts, radii } from '../styles/theme-tokens.js';
+
+const DEV_CATALOG = createReviewDispatchCatalog();
+
+const SINGLE_CHOICE_CARD: InteractiveChoiceCard = {
+  version: 1,
+  kind: 'choice',
+  id: 'dev-choice-single',
+  title: 'Choose rollout strategy',
+  detail: 'Select how Co-Pilot should validate this fix across your farm nodes.',
+  submitLabel: 'Send selection',
+  questions: [
+    {
+      id: 'strategy',
+      prompt: 'Validation track',
+      options: [
+        {
+          label: 'Canary on macpro first',
+          description: 'Run tests and live recipe proof on macpro before promoting to fleet.',
+          badge: 'Safe',
+          recommended: true,
+        },
+        {
+          label: 'Parallel macwork + mini',
+          description: 'Run mobile and extension verification concurrently across worker nodes.',
+          badge: 'Fast',
+        },
+        {
+          label: 'Static checks only',
+          description: 'Skip device recipes and verify typecheck + unit tests only.',
+        },
+      ],
+    },
+  ],
+};
+
+const MULTI_CHOICE_CARD: InteractiveChoiceCard = {
+  version: 1,
+  kind: 'choice',
+  id: 'dev-choice-multi',
+  title: 'Follow-up verification checks',
+  detail: 'Pick one or more surfaces and optionally add a custom instruction.',
+  submitLabel: 'Apply checks',
+  questions: [
+    {
+      id: 'surfaces',
+      prompt: 'Target surfaces',
+      multiSelect: true,
+      allowCustom: true,
+      options: [
+        {
+          label: 'Command Center UI',
+          description: 'Verify Lit components and Dev Harness gallery',
+          recommended: true,
+        },
+        {
+          label: 'Companion Mobile',
+          description: 'Verify React Native conversation cards and composer delivery',
+        },
+        {
+          label: 'Gateway Co-Pilot',
+          description: 'Verify bootstrap brief and card authorization policy',
+        },
+      ],
+    },
+  ],
+};
+
+const DISPATCH_CARD: InteractiveDispatchCard = {
+  version: 1,
+  kind: 'dispatch',
+  id: 'dev-dispatch-pr',
+  title: 'Dispatch PR review run',
+  detail: 'Review or adjust runner, model, effort, and target before confirming or launching.',
+  project: 'farmslot-farm',
+  task: 'deeeed/farmslot#2658',
+  flow: 'review-pr',
+  machine: 'macpro',
+  runner: 'codex',
+  model: 'gpt-5.4',
+  effort: 'high',
+  allowDirectDispatch: true,
+};
+
+const NAVIGATE_CARD: InteractiveNavigateCard = {
+  version: 1,
+  kind: 'navigate',
+  id: 'dev-navigate-evidence',
+  title: 'Inspect run evidence & live devices',
+  detail:
+    'Typed semantic deep links resolve cleanly to Web/Desktop hash routes and Companion Expo Router screens without executing side effects.',
+  links: [
+    {
+      label: 'Open run evidence (run-2658)',
+      description: 'Inspect recorded screenshots, traces, and visual review claims',
+      target: { view: 'run', runId: 'run-2658', tab: 'evidence' },
+    },
+    {
+      label: 'Open live Devices wall',
+      description: 'Focus macwork-1:ios-sim-1 and mini-2:android-1 device streams',
+      target: { view: 'devices', panes: ['macwork-1:ios-sim-1', 'mini-2:android-1'] },
+    },
+    {
+      label: 'Open slot terminal (macpro-ff-1)',
+      description: 'Jump directly to the slot terminal view',
+      target: { view: 'slot', slotId: 'macpro-ff-1', tab: 'terminal' },
+    },
+    {
+      label: 'Open PR #2658 in PR Board',
+      target: { view: 'pr', repo: 'deeeed/farmslot', number: 2658 },
+    },
+  ],
+};
+
+const BLOCKING_QUESTION_EVENT: NativeSessionEvent = {
+  sessionId: 'dev-session-1',
+  generation: 'dev-gen-1',
+  sequence: 12,
+  at: '2026-12-02T04:00:00Z',
+  type: 'question.requested',
+  request: {
+    id: 'dev-req-question-1',
+    title: 'Clarify migration target',
+    detail: 'The runner paused mid-turn (`ADR-057`) and needs your answer to continue editing.',
+    questions: [
+      {
+        id: 'scope',
+        prompt: 'Which persistence layer should be migrated first?',
+        options: [
+          {
+            label: 'Client cache store',
+            description: 'Update IndexedDB cache schema without changing gateway snapshots',
+          },
+          {
+            label: 'Gateway journal',
+            description: 'Persist decision receipts alongside session events on the gateway',
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const DEV_SESSION: NativeSessionInfo = {
+  id: 'dev-session-1',
+  generation: 'dev-gen-1',
+  hostPid: 0,
+  runner: 'codex',
+  nativeSessionId: 'dev-conv-1',
+  ownerPrincipalId: 'dev-operator',
+  executionNodeId: 'local',
+  accountContextId: 'local-owner',
+  cwd: '/workspace/farmslot',
+  executable: '',
+  version: 'dev',
+  mode: 'default',
+  accountMode: 'native',
+  state: 'waiting',
+  model: 'gpt-5.4',
+  capabilities: {
+    modes: ['default', 'plan'],
+    streaming: true,
+    tools: true,
+    approvals: true,
+    questions: true,
+    interrupt: true,
+    resume: true,
+  },
+};
+
+@customElement('native-interactive-cards-dev')
+export class NativeInteractiveCardsDev extends LitElement {
+  @state() private resetEpoch = 0;
+  @state() private runSeq = 1001;
+  @state() private log: string[] = [];
+  @state() private blockingAnswered = false;
+
+  static override styles = [
+    nativeSessionStyles,
+    css`
+      :host {
+        display: block;
+        padding: 20px 24px 48px;
+        overflow-y: auto;
+        font-family: ${unsafeCSS(fonts.mono)};
+        color: ${unsafeCSS(colors.textPrimary)};
+      }
+      .shell {
+        max-width: 1200px;
+        margin: 0 auto;
+        display: grid;
+        gap: 20px;
+      }
+      .top-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid #262642;
+      }
+      .top-bar h2 {
+        margin: 0;
+        font-size: ${unsafeCSS(fonts.sizeLg)};
+      }
+      .subtitle {
+        margin: 4px 0 0;
+        font-size: ${unsafeCSS(fonts.sizeSm)};
+        color: ${unsafeCSS(colors.textSecondary)};
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+        gap: 18px;
+        align-items: start;
+      }
+      .panel {
+        background: rgba(14, 14, 24, 0.72);
+        border: 1px solid #282846;
+        border-radius: ${unsafeCSS(radii.lg)};
+        padding: 14px 16px;
+        display: grid;
+        gap: 10px;
+      }
+      .panel--wide {
+        grid-column: 1 / -1;
+      }
+      .panel-title {
+        margin: 0;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: ${unsafeCSS(colors.accentHover)};
+      }
+      .log-list {
+        margin: 0;
+        padding-left: 18px;
+        display: grid;
+        gap: 4px;
+        font-size: 11px;
+        color: ${unsafeCSS(colors.textSecondary)};
+      }
+    `,
+  ];
+
+  private record(entry: string): void {
+    this.log = [entry, ...this.log].slice(0, 12);
+  }
+
+  private handleReset(): void {
+    this.resetEpoch += 1;
+    this.blockingAnswered = false;
+    this.log = [];
+  }
+
+  private handleSubmit = (label: string) => (detail: NativeInteractiveCardSubmitDetail) => {
+    this.record(`[${label}] reply sent: ${detail.summary}`);
+    return true;
+  };
+
+  private handleDispatch = async (params: RunCreateParams) => {
+    const runId = `run-dev-${this.runSeq++}`;
+    this.record(
+      `[dispatch] run.create -> ${runId} (${params.project} / ${params.ticketOrPr} / ${params.flowType} / ${params.runner ?? 'default'})`,
+    );
+    return { runId };
+  };
+
+  private handleBlockingAnswer = (form: HTMLFormElement) => {
+    const data = new FormData(form);
+    const scope = String(data.get('scope') ?? '');
+    const custom = String(data.get('free:scope') ?? '').trim();
+    this.blockingAnswered = true;
+    this.record(`[question.requested] answered: ${custom || scope || '(empty)'}`);
+  };
+
+  override render() {
+    const epoch = this.resetEpoch;
+    return html`<div class="shell" data-reset-epoch=${epoch}>
+      <div class="top-bar">
+        <div>
+          <h2>Native Interactive Cards Showcase</h2>
+          <p class="subtitle">
+            All <code>farmslot-card</code> kinds, upgraded blocking <code>question.requested</code>,
+            and lifecycle states (<code>open</code>, <code>submitted</code>,
+            <code>dispatched</code>, <code>dismissed</code>, <code>replaced</code>).
+          </p>
+        </div>
+        <button type="button" class="primary" @click=${this.handleReset}>Reset all cards</button>
+      </div>
+
+      <div class="grid">
+        <div class="panel">
+          <h3 class="panel-title">1. Choice Card — Single Select + Recommended</h3>
+          <native-interactive-card
+            .card=${{ ...SINGLE_CHOICE_CARD, id: `${SINGLE_CHOICE_CARD.id}-${epoch}` }}
+            .discoverModels=${false}
+            .onSubmitReply=${this.handleSubmit('choice-single')}
+            @card-dismiss=${() => this.record('[choice-single] dismissed locally')}
+          ></native-interactive-card>
+        </div>
+
+        <div class="panel">
+          <h3 class="panel-title">2. Choice Card — Multi-Select + Custom Answer</h3>
+          <native-interactive-card
+            .card=${{ ...MULTI_CHOICE_CARD, id: `${MULTI_CHOICE_CARD.id}-${epoch}` }}
+            .discoverModels=${false}
+            .onSubmitReply=${this.handleSubmit('choice-multi')}
+            @card-dismiss=${() => this.record('[choice-multi] dismissed locally')}
+          ></native-interactive-card>
+        </div>
+
+        <div class="panel panel--wide">
+          <h3 class="panel-title">
+            3. Dispatch Card — Live ReviewDispatchPicker + Confirm in Chat &amp; Dispatch Now
+          </h3>
+          <native-interactive-card
+            .card=${{ ...DISPATCH_CARD, id: `${DISPATCH_CARD.id}-${epoch}` }}
+            .modelCatalog=${DEV_CATALOG}
+            .discoverModels=${false}
+            .onSubmitReply=${this.handleSubmit('dispatch-chat')}
+            .onDispatch=${this.handleDispatch}
+            @card-dismiss=${() => this.record('[dispatch] dismissed locally')}
+          ></native-interactive-card>
+        </div>
+
+        <div class="panel">
+          <h3 class="panel-title">4. Navigate Card — Typed Semantic Deep Links</h3>
+          <native-interactive-card
+            .card=${{ ...NAVIGATE_CARD, id: `${NAVIGATE_CARD.id}-${epoch}` }}
+            .discoverModels=${false}
+            .onNavigate=${(target: InteractiveCardTarget, hash: string) =>
+              this.record(`[navigate] ${target.view} -> ${hash} (captured in dev harness)`)}
+            @card-dismiss=${() => this.record('[navigate] dismissed locally')}
+          ></native-interactive-card>
+        </div>
+
+        <div class="panel">
+          <h3 class="panel-title">5. Blocking Native Runner Request (question.requested)</h3>
+          ${renderNativeSessionRequest({
+            event: BLOCKING_QUESTION_EVENT,
+            disabled: this.blockingAnswered,
+            session: DEV_SESSION,
+            connected: true,
+            answer: this.handleBlockingAnswer,
+            respond: (response) => this.record(`[request] respond: ${JSON.stringify(response)}`),
+          })}
+        </div>
+
+        <div class="panel panel--wide">
+          <h3 class="panel-title">
+            6. Lifecycle States (Queued, Submitted, Dispatched, Dismissed, Replaced)
+          </h3>
+          <native-interactive-card
+            .card=${SINGLE_CHOICE_CARD}
+            .receipt=${{
+              phase: 'queued',
+              commandId: 'dev-cmd-queued',
+              summary: 'Canary on macpro first',
+            }}
+            .discoverModels=${false}
+          ></native-interactive-card>
+          <native-interactive-card
+            .card=${SINGLE_CHOICE_CARD}
+            .receipt=${{ phase: 'submitted', summary: 'Canary on macpro first' }}
+            .discoverModels=${false}
+          ></native-interactive-card>
+          <native-interactive-card
+            .card=${DISPATCH_CARD}
+            .receipt=${{
+              phase: 'dispatched',
+              runId: 'run-2658',
+              summary: 'farmslot-farm · PR #2658 · review-pr · codex / gpt-5.4 / high',
+            }}
+            .discoverModels=${false}
+            .onSubmitReply=${this.handleSubmit('notify-chat')}
+          ></native-interactive-card>
+          <native-interactive-card
+            .card=${MULTI_CHOICE_CARD}
+            .receipt=${{ phase: 'dismissed' }}
+            .discoverModels=${false}
+          ></native-interactive-card>
+          <native-interactive-card
+            .card=${DISPATCH_CARD}
+            ?superseded=${true}
+            .discoverModels=${false}
+          ></native-interactive-card>
+        </div>
+
+        <div class="panel panel--wide">
+          <h3 class="panel-title">Dev Interaction Log</h3>
+          ${this.log.length === 0
+            ? html`<span class="meta"
+                >Click any card option, submit, dispatch, or dismiss to inspect events.</span
+              >`
+            : html`<ol class="log-list">
+                ${this.log.map((item) => html`<li>${item}</li>`)}
+              </ol>`}
+        </div>
+      </div>
+    </div>`;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'native-interactive-cards-dev': NativeInteractiveCardsDev;
+  }
+}

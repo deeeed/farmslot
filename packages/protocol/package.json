@@ -39,6 +39,11 @@
       "import": "./dist/explicit-dev-host.js",
       "default": "./dist/explicit-dev-host.js"
     },
+    "./interactive-cards": {
+      "types": "./dist/interactive-cards.d.ts",
+      "import": "./dist/interactive-cards.js",
+      "default": "./dist/interactive-cards.js"
+    },
     "./client-cache": {
       "types": "./dist/client-cache/index.d.ts",
       "import": "./dist/client-cache/index.js",

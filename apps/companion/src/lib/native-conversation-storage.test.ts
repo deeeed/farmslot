@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  createInteractiveCardReceiptStore,
   createNativeConversationStorage,
   nativeConversationStorageKey,
 } from './native-conversation-storage';
@@ -186,4 +187,41 @@ test('a storage failure during control preparation also reaches a waiting remoun
   const remount = assert.rejects(storage.read('session'), /disk full during preparation/);
   blocked.resolve();
   await Promise.all([submitter, remount]);
+});
+
+test('interactive card receipt store persists queued and settled receipts with remove and bounded LRU eviction', async () => {
+  const backing = new Map<string, string>();
+  const store = createInteractiveCardReceiptStore(
+    {
+      getItem: async (key) => backing.get(key) ?? null,
+      setItem: async (key, value) => {
+        backing.set(key, value);
+      },
+    },
+    2,
+  );
+
+  // Queued receipts persist across navigation/reload so they reconcile on return, and can be removed on cancel.
+  await store.save('local:s1:1:0', { phase: 'queued', commandId: 'cmd-1', summary: 'Pending' });
+  assert.deepEqual(await store.load(), {
+    'local:s1:1:0': { phase: 'queued', commandId: 'cmd-1', summary: 'Pending' },
+  });
+  await store.remove('local:s1:1:0');
+  assert.deepEqual(await store.load(), {});
+
+  await store.save('local:s1:1:0', { phase: 'submitted', summary: 'Canary' });
+  await store.save('local:s1:2:0', {
+    phase: 'dispatched',
+    runId: 'run-99',
+    summary: 'farmslot-farm · review-pr',
+  });
+  // Refresh LRU recency on 1:0, then add 3:0 -> 2:0 should be evicted, 1:0 and 3:0 kept.
+  await store.save('local:s1:1:0', { phase: 'submitted', summary: 'Canary' });
+  await store.save('local:s1:3:0', { phase: 'dismissed' });
+
+  const loaded = await store.load();
+  assert.deepEqual(loaded, {
+    'local:s1:1:0': { phase: 'submitted', summary: 'Canary' },
+    'local:s1:3:0': { phase: 'dismissed' },
+  });
 });

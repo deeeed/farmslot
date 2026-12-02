@@ -1,0 +1,1509 @@
+import { css, html, LitElement, nothing, type PropertyValues, unsafeCSS } from 'lit';
+import { customElement, property, state } from 'lit/decorators.js';
+
+import {
+  deriveInteractiveCardPhase,
+  type FlowType,
+  formatChoiceCardReply,
+  formatDispatchCardReply,
+  type InteractiveCardLink,
+  type InteractiveCardPhase,
+  type InteractiveCardReceipt,
+  type InteractiveCardTarget,
+  type InteractiveChoiceCard,
+  type InteractiveChoiceQuestion,
+  type InteractiveDispatchCard,
+  type InteractiveDispatchSelection,
+  type InteractiveNavigateCard,
+  type NativeInteractiveCard,
+  resolveCommandCenterCardTarget,
+  type RunCreateParams,
+} from '@farmslot/protocol';
+import {
+  defaultModelForRunner,
+  type ReviewDispatchCatalog,
+  ReviewDispatchViewModel,
+} from '@farmslot/review-dispatch';
+
+import '../shared/review-dispatch-picker.js';
+import '../shared/sleek-select.js';
+
+import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
+import { navigateHash } from '../../utils/url-state.js';
+import type { SleekPickerOption } from '../shared/sleek-picker-model.js';
+import type { SleekSelectChangeDetail } from '../shared/sleek-select.js';
+
+const KNOWN_FLOW_TYPES: readonly FlowType[] = [
+  'fix-bug',
+  'review-pr',
+  'dev',
+  'qa',
+  'pr-complete',
+  'update-branch',
+];
+
+const FLOW_LABELS: Record<FlowType, string> = {
+  'fix-bug': 'Fix bug',
+  'review-pr': 'Review PR',
+  dev: 'Dev',
+  qa: 'QA',
+  'pr-complete': 'PR complete',
+  'update-branch': 'Update branch',
+};
+
+export interface NativeInteractiveCardSubmitDetail {
+  card: NativeInteractiveCard;
+  replyText: string;
+  summary: string;
+}
+
+export type NativeInteractiveCardSubmitOutcome =
+  | boolean
+  | { status: 'submitted' }
+  | { status: 'queued'; commandId: string }
+  | { status: 'failed' };
+
+export interface NativeInteractiveCardDispatchDetail {
+  card: InteractiveDispatchCard;
+  runId: string;
+  params: RunCreateParams;
+  summary: string;
+}
+
+export interface NativeInteractiveCardDismissDetail {
+  card: NativeInteractiveCard;
+}
+
+export interface NativeInteractiveCardNavigateDetail {
+  card: NativeInteractiveCard;
+  link: InteractiveCardLink;
+  hash: string;
+}
+
+export type DispatchCardEvaluation =
+  | { ok: true; params: RunCreateParams }
+  | { ok: false; reason: string };
+
+export function isKnownFlowType(value: string | undefined): value is FlowType {
+  return Boolean(value && (KNOWN_FLOW_TYPES as readonly string[]).includes(value));
+}
+
+/**
+ * Evaluate whether a dispatch card's current settings can be executed directly via `run.create`
+ * without silently dropping any operator-specified placement or flow field.
+ */
+export function evaluateDispatchCardRunCreate(
+  selection: InteractiveDispatchSelection,
+): DispatchCardEvaluation {
+  const project = selection.project?.trim();
+  const task = selection.task?.trim();
+  if (!project || !task) {
+    return { ok: false, reason: 'Project and Task are required to dispatch directly.' };
+  }
+
+  const rawFlow = selection.flow?.trim();
+  if (!rawFlow || !isKnownFlowType(rawFlow)) {
+    return {
+      ok: false,
+      reason: 'Select a supported flow to dispatch directly, or use Confirm in chat.',
+    };
+  }
+  const flowType: FlowType = rawFlow;
+  const runner = selection.runner?.trim() || undefined;
+  const model = selection.model?.trim() || undefined;
+  const effort = selection.effort?.trim() || undefined;
+  const slot = selection.slot?.trim() || undefined;
+  const machine = selection.machine?.trim() || undefined;
+
+  if (flowType === 'review-pr') {
+    if (slot) {
+      return {
+        ok: false,
+        reason:
+          'Review PR direct dispatch targets a machine, not a slot — clear Slot or use Confirm in chat.',
+      };
+    }
+    if (!machine) {
+      return {
+        ok: false,
+        reason: 'Specify a Machine for Review PR direct dispatch, or use Confirm in chat.',
+      };
+    }
+    if (!runner || !model) {
+      return {
+        ok: false,
+        reason: 'Select an explicit Runner and Model for Review PR direct dispatch.',
+      };
+    }
+    return {
+      ok: true,
+      params: {
+        flowType,
+        project,
+        ticketOrPr: task,
+        runner,
+        model,
+        ...(effort ? { effort } : {}),
+        reviewWorkspaceTarget: { machine },
+      },
+    };
+  }
+
+  if (machine) {
+    return {
+      ok: false,
+      reason:
+        'Machine-only targeting is not supported for this flow on direct dispatch — clear Machine (use Slot) or use Confirm in chat.',
+    };
+  }
+
+  return {
+    ok: true,
+    params: {
+      flowType,
+      project,
+      ticketOrPr: task,
+      ...(runner ? { runner } : {}),
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(slot ? { slotId: slot } : {}),
+    },
+  };
+}
+
+export function buildDispatchCardRunCreateParams(
+  selection: InteractiveDispatchSelection,
+): RunCreateParams | null {
+  const evaluated = evaluateDispatchCardRunCreate(selection);
+  return evaluated.ok ? evaluated.params : null;
+}
+
+function summarizeChoiceAnswers(
+  card: InteractiveChoiceCard,
+  answers: ReadonlyMap<string, readonly string[]>,
+): string {
+  const parts: string[] = [];
+  for (const question of card.questions) {
+    const picked = (answers.get(question.id) ?? []).map((item) => item.trim()).filter(Boolean);
+    if (picked.length > 0) parts.push(picked.join(', '));
+  }
+  return parts.join(' · ') || 'Submitted';
+}
+
+function summarizeDispatchSelection(selection: InteractiveDispatchSelection): string {
+  const parts = [
+    selection.project?.trim(),
+    selection.task?.trim(),
+    selection.flow?.trim(),
+    [selection.runner?.trim(), selection.model?.trim(), selection.effort?.trim()]
+      .filter(Boolean)
+      .join(' / '),
+    selection.slot?.trim() || selection.machine?.trim(),
+  ].filter(Boolean);
+  return parts.join(' · ') || 'Confirmed defaults';
+}
+
+function createSeededDispatchPicker(
+  card: InteractiveDispatchCard,
+  catalog?: ReviewDispatchCatalog,
+): ReviewDispatchViewModel {
+  const picker = new ReviewDispatchViewModel({
+    context: { allowedActions: ['chat'] },
+    ...(catalog ? { catalog } : {}),
+  });
+  const row = picker.rows[0];
+  if (!row) return picker;
+
+  const requestedRunner = card.runner?.trim();
+  if (requestedRunner && picker.catalog.runners.some((entry) => entry.id === requestedRunner)) {
+    try {
+      picker.setRunner(row.id, requestedRunner);
+    } catch {
+      // Fall back to default runner if catalog refuses the hint.
+    }
+  }
+
+  const requestedModel = card.model?.trim();
+  if (requestedModel) {
+    try {
+      picker.setModel(row.id, requestedModel);
+    } catch {
+      // Leave runner default if rejected.
+    }
+  }
+
+  const requestedEffort = card.effort?.trim();
+  if (
+    requestedEffort &&
+    picker.effortChoices(row.id).some((choice) => choice.value === requestedEffort)
+  ) {
+    try {
+      picker.setEffort(row.id, requestedEffort);
+    } catch {
+      // Leave supported default if rejected.
+    }
+  }
+  return picker;
+}
+
+@customElement('native-interactive-card')
+export class NativeInteractiveCardElement extends LitElement {
+  @property({ attribute: false }) card?: NativeInteractiveCard;
+  @property() cardKey = '';
+  @property({ type: Boolean }) disabled = false;
+  @property({ type: Boolean }) superseded = false;
+  @property() disabledReason = '';
+  @property({ attribute: false }) receipt?: InteractiveCardReceipt;
+  @property({ attribute: false }) modelCatalog?: ReviewDispatchCatalog;
+  @property({ type: Boolean }) discoverModels = true;
+  @property({ attribute: false }) onSubmitReply?: (
+    detail: NativeInteractiveCardSubmitDetail,
+  ) => Promise<NativeInteractiveCardSubmitOutcome> | NativeInteractiveCardSubmitOutcome;
+  @property({ attribute: false }) onDispatch?: (
+    params: RunCreateParams,
+  ) => Promise<{ runId: string } | { status: 'uncertain'; message?: string }>;
+  @property({ attribute: false }) onNavigate?: (
+    target: InteractiveCardTarget,
+    hash: string,
+  ) => void;
+
+  @state() private selectedOptions = new Map<string, string[]>();
+  @state() private customInputs = new Map<string, string>();
+  @state() private localReceipt?: InteractiveCardReceipt;
+  @state() private localNotifiedChat = false;
+  @state() private submitting = false;
+  @state() private dispatching = false;
+  @state() private error = '';
+
+  @state() private project = '';
+  @state() private task = '';
+  @state() private flow = '';
+  @state() private machine = '';
+  @state() private targetSlot = '';
+  private dispatchPicker?: ReviewDispatchViewModel;
+  private seededCardIdentity = '';
+
+  private currentCardIdentity(): string {
+    return this.card ? `${this.cardKey}::${JSON.stringify(this.card)}` : '';
+  }
+
+  static override styles = css`
+    :host {
+      display: block;
+      margin: ${unsafeCSS(spacing.md)} 0;
+      font-family: ${unsafeCSS(fonts.mono)};
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    * {
+      box-sizing: border-box;
+    }
+    .card {
+      background: ${unsafeCSS(colors.bgSurface)};
+      border: 1px solid #323254;
+      border-radius: ${unsafeCSS(radii.lg)};
+      padding: 14px 16px;
+      box-shadow: ${unsafeCSS(shadows.card)};
+      display: grid;
+      gap: 12px;
+    }
+    .card--compact {
+      padding: 10px 14px;
+      border-color: rgba(99, 102, 241, 0.42);
+      background: rgba(99, 102, 241, 0.08);
+      gap: 6px;
+    }
+    .card--queued {
+      border-color: rgba(245, 158, 11, 0.46);
+      background: rgba(245, 158, 11, 0.08);
+    }
+    .card--dispatched {
+      border-color: rgba(0, 255, 136, 0.36);
+      background: rgba(0, 255, 136, 0.06);
+    }
+    .card--muted {
+      border-color: #2a2a44;
+      background: rgba(18, 18, 30, 0.55);
+      opacity: 0.84;
+    }
+    .header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .header-main {
+      min-width: 0;
+      display: grid;
+      gap: 4px;
+    }
+    .eyebrow-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      border: 1px solid rgba(99, 102, 241, 0.45);
+      background: rgba(99, 102, 241, 0.16);
+      color: ${unsafeCSS(colors.accentHover)};
+      white-space: nowrap;
+    }
+    .pill--ok {
+      border-color: rgba(0, 255, 136, 0.38);
+      background: rgba(0, 255, 136, 0.12);
+      color: ${unsafeCSS(colors.statusOk)};
+    }
+    .pill--warn {
+      border-color: rgba(245, 158, 11, 0.48);
+      background: rgba(245, 158, 11, 0.14);
+      color: ${unsafeCSS(colors.lifecycleBusy)};
+    }
+    .pill--muted {
+      border-color: #35355a;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textSecondary)};
+    }
+    .pill--badge {
+      border-color: #35355a;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textSecondary)};
+      text-transform: none;
+      letter-spacing: 0;
+      font-weight: 600;
+    }
+    .title {
+      margin: 0;
+      font-size: ${unsafeCSS(fonts.sizeMd)};
+      font-weight: 700;
+      color: ${unsafeCSS(colors.textPrimary)};
+      line-height: 1.35;
+    }
+    .detail {
+      margin: 0;
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+      color: ${unsafeCSS(colors.textSecondary)};
+      line-height: 1.45;
+      white-space: pre-wrap;
+    }
+    .question {
+      display: grid;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid #24243e;
+    }
+    .question:first-of-type {
+      padding-top: 0;
+      border-top: 0;
+    }
+    .question-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .question-prompt {
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+      font-weight: 600;
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .question-hint {
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
+    }
+    .option-list {
+      display: grid;
+      gap: 8px;
+    }
+    .option-card {
+      width: 100%;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #2d2d4a;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textPrimary)};
+      text-align: left;
+      cursor: pointer;
+      font: inherit;
+      transition:
+        border-color 0.14s ease,
+        background 0.14s ease,
+        box-shadow 0.14s ease;
+    }
+    .option-card:hover:not(:disabled) {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.bgCardHover)};
+    }
+    .option-card:focus-visible {
+      outline: 2px solid ${unsafeCSS(colors.accentHover)};
+      outline-offset: 2px;
+    }
+    .option-card.selected {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: rgba(99, 102, 241, 0.18);
+      box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.35);
+    }
+    .option-card:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .indicator {
+      flex: none;
+      width: 16px;
+      height: 16px;
+      margin-top: 2px;
+      border: 1.5px solid #55557a;
+      border-radius: 999px;
+      display: inline-grid;
+      place-items: center;
+      font-size: 10px;
+      font-weight: 700;
+      color: ${unsafeCSS(colors.bgBase)};
+      background: transparent;
+    }
+    .indicator--multi {
+      border-radius: 4px;
+    }
+    .option-card.selected .indicator {
+      border-color: ${unsafeCSS(colors.accentHover)};
+      background: ${unsafeCSS(colors.accent)};
+      color: #ffffff;
+    }
+    .option-body {
+      min-width: 0;
+      flex: 1;
+      display: grid;
+      gap: 3px;
+    }
+    .option-top {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .option-label {
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+      font-weight: 600;
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .option-desc {
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
+      line-height: 1.4;
+    }
+    .custom-input,
+    .field-input {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #30304d;
+      background: ${unsafeCSS(colors.bgInput)};
+      color: ${unsafeCSS(colors.textPrimary)};
+      font: inherit;
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+    }
+    .custom-input:focus,
+    .field-input:focus {
+      outline: none;
+      border-color: ${unsafeCSS(colors.accent)};
+      box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.24);
+    }
+    .custom-input:disabled,
+    .field-input:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .dispatch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+    }
+    .field {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+    }
+    .field--wide {
+      grid-column: 1 / -1;
+    }
+    .field-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: ${unsafeCSS(colors.textSecondary)};
+    }
+    .picker-wrap {
+      padding: 10px 12px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #262642;
+      background: rgba(10, 10, 18, 0.55);
+    }
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 4px;
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .btn {
+      font: inherit;
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+      font-weight: 600;
+      padding: 7px 13px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #323252;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textPrimary)};
+      cursor: pointer;
+      transition:
+        border-color 0.14s ease,
+        background 0.14s ease;
+    }
+    .btn:hover:not(:disabled) {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.bgCardHover)};
+    }
+    .btn:focus-visible {
+      outline: 2px solid ${unsafeCSS(colors.accentHover)};
+      outline-offset: 2px;
+    }
+    .btn:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+    .btn--primary {
+      background: rgba(99, 102, 241, 0.26);
+      border-color: ${unsafeCSS(colors.accent)};
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .btn--primary:hover:not(:disabled) {
+      background: rgba(99, 102, 241, 0.38);
+    }
+    .btn--dispatch {
+      background: rgba(0, 255, 136, 0.14);
+      border-color: rgba(0, 255, 136, 0.45);
+      color: ${unsafeCSS(colors.statusOk)};
+    }
+    .btn--dispatch:hover:not(:disabled) {
+      background: rgba(0, 255, 136, 0.24);
+    }
+    .btn--ghost {
+      background: transparent;
+      border-color: #2b2b46;
+      color: ${unsafeCSS(colors.textSecondary)};
+      font-weight: 500;
+    }
+    .btn--ghost:hover:not(:disabled) {
+      color: ${unsafeCSS(colors.textPrimary)};
+      border-color: #46466d;
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .summary-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .summary-text {
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+      color: ${unsafeCSS(colors.textSecondary)};
+      overflow-wrap: anywhere;
+    }
+    .run-link {
+      color: ${unsafeCSS(colors.statusOk)};
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      font-weight: 600;
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+    }
+    .run-link:hover {
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .nav-links {
+      display: grid;
+      gap: 6px;
+    }
+    .nav-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #2e2e4f;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textPrimary)};
+      text-decoration: none;
+      transition:
+        border-color 0.14s ease,
+        background 0.14s ease;
+    }
+    .nav-link:hover {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.bgCardHover)};
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .nav-link:focus-visible {
+      outline: 2px solid ${unsafeCSS(colors.accentHover)};
+      outline-offset: 2px;
+    }
+    .nav-link-body {
+      display: grid;
+      gap: 2px;
+      min-width: 0;
+    }
+    .nav-link-label {
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+      font-weight: 600;
+      color: ${unsafeCSS(colors.accentHover)};
+    }
+    .nav-link-desc {
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
+      line-height: 1.35;
+    }
+    .nav-link-arrow {
+      flex: none;
+      font-size: 12px;
+      color: ${unsafeCSS(colors.textSecondary)};
+    }
+    .muted {
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
+    }
+    .error {
+      font-size: 11px;
+      color: ${unsafeCSS(colors.statusFail)};
+    }
+  `;
+
+  protected override willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has('receipt')) {
+      const previous = changed.get('receipt') as InteractiveCardReceipt | undefined;
+      if (
+        (previous?.phase === 'queued' && !this.receipt && this.localReceipt?.phase === 'queued') ||
+        (previous?.phase === 'dispatching' &&
+          !this.receipt &&
+          this.localReceipt?.phase === 'dispatching')
+      ) {
+        this.localReceipt = undefined;
+      }
+    }
+    if (changed.has('card') || changed.has('cardKey')) {
+      const nextIdentity = this.currentCardIdentity();
+      if (nextIdentity !== this.seededCardIdentity) {
+        this.seededCardIdentity = nextIdentity;
+        this.selectedOptions = new Map();
+        this.customInputs = new Map();
+        this.localReceipt = undefined;
+        this.localNotifiedChat = false;
+        this.error = '';
+        if (this.card?.kind === 'dispatch') {
+          this.project = this.card.project ?? '';
+          this.task = this.card.task ?? '';
+          this.flow = this.card.flow ?? '';
+          this.machine = this.card.machine ?? '';
+          this.targetSlot = this.card.slot ?? '';
+          this.dispatchPicker = createSeededDispatchPicker(this.card, this.modelCatalog);
+        } else {
+          this.dispatchPicker = undefined;
+        }
+      }
+    } else if (changed.has('modelCatalog') && this.modelCatalog && this.dispatchPicker) {
+      this.dispatchPicker.setCatalog(this.modelCatalog);
+    }
+  }
+
+  private get effectiveReceipt(): InteractiveCardReceipt | undefined {
+    return this.receipt ?? this.localReceipt;
+  }
+
+  private get phase(): InteractiveCardPhase {
+    return deriveInteractiveCardPhase({
+      receipt: this.effectiveReceipt,
+      superseded: this.superseded,
+    });
+  }
+
+  private get locked(): boolean {
+    return this.phase !== 'open' || this.disabled || this.submitting || this.dispatching;
+  }
+
+  private toggleOption(question: InteractiveChoiceQuestion, label: string): void {
+    if (this.locked) return;
+    const current = this.selectedOptions.get(question.id) ?? [];
+    const nextMap = new Map(this.selectedOptions);
+    if (question.multiSelect) {
+      const next = current.includes(label)
+        ? current.filter((item) => item !== label)
+        : [...current, label];
+      nextMap.set(question.id, next);
+    } else {
+      nextMap.set(question.id, [label]);
+      if (this.customInputs.get(question.id)) {
+        const nextCustom = new Map(this.customInputs);
+        nextCustom.delete(question.id);
+        this.customInputs = nextCustom;
+      }
+    }
+    this.selectedOptions = nextMap;
+    this.error = '';
+  }
+
+  private updateCustomInput(question: InteractiveChoiceQuestion, value: string): void {
+    if (this.locked) return;
+    const nextCustom = new Map(this.customInputs);
+    nextCustom.set(question.id, value);
+    this.customInputs = nextCustom;
+    if (!question.multiSelect && value.trim()) {
+      const nextSelected = new Map(this.selectedOptions);
+      nextSelected.delete(question.id);
+      this.selectedOptions = nextSelected;
+    }
+    this.error = '';
+  }
+
+  private resolvedChoiceAnswers(card: InteractiveChoiceCard): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    for (const question of card.questions) {
+      const custom = (this.customInputs.get(question.id) ?? '').trim();
+      const picked = this.selectedOptions.get(question.id) ?? [];
+      if (question.multiSelect) {
+        const combined = [...picked];
+        if (custom && !combined.includes(custom)) combined.push(custom);
+        out.set(question.id, combined);
+      } else {
+        out.set(question.id, custom ? [custom] : picked);
+      }
+    }
+    return out;
+  }
+
+  private canSubmitChoice(card: InteractiveChoiceCard): boolean {
+    if (this.locked) return false;
+    const answers = this.resolvedChoiceAnswers(card);
+    return card.questions.every((question) => (answers.get(question.id)?.length ?? 0) > 0);
+  }
+
+  private currentDispatchSelection(): InteractiveDispatchSelection {
+    const picker = this.dispatchPicker;
+    const selection = picker?.selection;
+    const runner = selection?.runner;
+    const model =
+      selection?.model ??
+      (runner && picker ? defaultModelForRunner(runner, picker.catalog) : undefined) ??
+      undefined;
+    const effort = selection?.effort ?? undefined;
+    return {
+      ...(this.project.trim() ? { project: this.project.trim() } : {}),
+      ...(this.task.trim() ? { task: this.task.trim() } : {}),
+      ...(this.flow.trim() ? { flow: this.flow.trim() } : {}),
+      ...(this.machine.trim() ? { machine: this.machine.trim() } : {}),
+      ...(this.targetSlot.trim() ? { slot: this.targetSlot.trim() } : {}),
+      ...(runner ? { runner } : {}),
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+    };
+  }
+
+  private dismiss(card: NativeInteractiveCard): void {
+    if (this.phase !== 'open' || this.submitting || this.dispatching) return;
+    this.localReceipt = { phase: 'dismissed' };
+    this.error = '';
+    this.dispatchEvent(
+      new CustomEvent<NativeInteractiveCardDismissDetail>('card-dismiss', {
+        detail: { card },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  private async emitSubmit(detail: NativeInteractiveCardSubmitDetail): Promise<void> {
+    if (this.locked) return;
+    const originIdentity = this.currentCardIdentity();
+    this.submitting = true;
+    this.error = '';
+    try {
+      let nextReceipt: InteractiveCardReceipt = { phase: 'submitted', summary: detail.summary };
+      if (this.onSubmitReply) {
+        const outcome = await this.onSubmitReply(detail);
+        if (this.currentCardIdentity() !== originIdentity) return;
+        if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
+          this.error = 'Could not send selection. Check session status and retry.';
+          return;
+        }
+        if (typeof outcome === 'object' && outcome.status === 'queued') {
+          nextReceipt = {
+            phase: 'queued',
+            commandId: outcome.commandId,
+            summary: detail.summary,
+          };
+        }
+      }
+      if (this.currentCardIdentity() !== originIdentity) return;
+      this.localReceipt = nextReceipt;
+      this.dispatchEvent(
+        new CustomEvent<NativeInteractiveCardSubmitDetail>('card-submit', {
+          detail,
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    } catch (cause) {
+      if (this.currentCardIdentity() === originIdentity) {
+        this.error = cause instanceof Error ? cause.message : String(cause);
+      }
+    } finally {
+      if (this.currentCardIdentity() === originIdentity) {
+        this.submitting = false;
+      }
+    }
+  }
+
+  private async submitChoice(card: InteractiveChoiceCard): Promise<void> {
+    if (!this.canSubmitChoice(card)) return;
+    const answers = this.resolvedChoiceAnswers(card);
+    const replyText = formatChoiceCardReply(card, answers);
+    const summary = summarizeChoiceAnswers(card, answers);
+    await this.emitSubmit({ card, replyText, summary });
+  }
+
+  private async confirmDispatchInChat(card: InteractiveDispatchCard): Promise<void> {
+    if (this.locked) return;
+    const selection = this.currentDispatchSelection();
+    const replyText = formatDispatchCardReply(card, selection);
+    const summary = summarizeDispatchSelection(selection);
+    await this.emitSubmit({ card, replyText, summary });
+  }
+
+  private async triggerDirectDispatch(card: InteractiveDispatchCard): Promise<void> {
+    if (this.locked || !this.onDispatch) return;
+    const originIdentity = this.currentCardIdentity();
+    const selection = this.currentDispatchSelection();
+    const evaluated = evaluateDispatchCardRunCreate(selection);
+    if (!evaluated.ok) {
+      this.error = evaluated.reason;
+      return;
+    }
+    this.dispatching = true;
+    this.error = '';
+    try {
+      const result = await this.onDispatch(evaluated.params);
+      if (this.currentCardIdentity() !== originIdentity) return;
+      const summary = summarizeDispatchSelection(selection);
+      if ('status' in result) {
+        this.localReceipt = {
+          phase: 'dispatch-uncertain',
+          summary,
+          message: result.message ?? 'Dispatch status unknown — check Runs before retrying',
+        };
+        return;
+      }
+      const runId = result.runId;
+      this.localReceipt = { phase: 'dispatched', runId, summary };
+      this.dispatchEvent(
+        new CustomEvent<NativeInteractiveCardDispatchDetail>('card-dispatch', {
+          detail: { card, runId, params: evaluated.params, summary },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    } catch (cause) {
+      if (this.currentCardIdentity() === originIdentity) {
+        this.error = cause instanceof Error ? cause.message : String(cause);
+      }
+    } finally {
+      if (this.currentCardIdentity() === originIdentity) {
+        this.dispatching = false;
+      }
+    }
+  }
+
+  private async notifyChatOfDispatchedRun(
+    card: InteractiveDispatchCard,
+    runId: string,
+  ): Promise<void> {
+    if (this.disabled || this.localNotifiedChat || this.submitting) return;
+    const originIdentity = this.currentCardIdentity();
+    const replyText = `Dispatched run ${runId} for "${card.title}" (${this.project.trim()} / ${this.task.trim()}).`;
+    const summary = `Dispatched ${runId}`;
+    this.submitting = true;
+    try {
+      if (this.onSubmitReply) {
+        const outcome = await this.onSubmitReply({ card, replyText, summary });
+        if (this.currentCardIdentity() !== originIdentity) return;
+        if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
+          this.error = 'Could not notify chat.';
+          return;
+        }
+      }
+      if (this.currentCardIdentity() !== originIdentity) return;
+      this.localNotifiedChat = true;
+      this.dispatchEvent(
+        new CustomEvent<NativeInteractiveCardSubmitDetail>('card-submit', {
+          detail: { card, replyText, summary },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    } catch (cause) {
+      if (this.currentCardIdentity() === originIdentity) {
+        this.error = cause instanceof Error ? cause.message : String(cause);
+      }
+    } finally {
+      if (this.currentCardIdentity() === originIdentity) {
+        this.submitting = false;
+      }
+    }
+  }
+
+  private flowOptions(): SleekPickerOption[] {
+    const options: SleekPickerOption[] = [
+      { value: '', label: 'Select flow…' },
+      ...KNOWN_FLOW_TYPES.map((flow) => ({
+        value: flow,
+        label: FLOW_LABELS[flow],
+        subtitle: flow,
+      })),
+    ];
+    const trimmed = this.flow.trim();
+    if (trimmed && !isKnownFlowType(trimmed)) {
+      options.push({ value: trimmed, label: trimmed, badge: 'Custom' });
+    }
+    return options;
+  }
+
+  private handleNavigateLink(
+    event: MouseEvent,
+    card: NativeInteractiveCard,
+    link: InteractiveCardLink,
+  ): void {
+    const hash = resolveCommandCenterCardTarget(link.target);
+    this.dispatchEvent(
+      new CustomEvent<NativeInteractiveCardNavigateDetail>('card-navigate', {
+        detail: { card, link, hash },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+    if (this.onNavigate) {
+      event.preventDefault();
+      this.onNavigate(link.target, hash);
+      return;
+    }
+    if (typeof location !== 'undefined') {
+      event.preventDefault();
+      navigateHash(hash);
+    }
+  }
+
+  private renderLinks(card: NativeInteractiveCard, links?: readonly InteractiveCardLink[]) {
+    if (!links?.length) return nothing;
+    return html`<div class="nav-links" data-testid="interactive-card-links">
+      ${links.map((link) => {
+        const hash = resolveCommandCenterCardTarget(link.target);
+        return html`<a
+          class="nav-link"
+          data-testid="interactive-card-link"
+          data-target-view=${link.target.view}
+          href=${hash}
+          @click=${(event: MouseEvent) => this.handleNavigateLink(event, card, link)}
+        >
+          <span class="nav-link-body">
+            <span class="nav-link-label">${link.label}</span>
+            ${link.description
+              ? html`<span class="nav-link-desc">${link.description}</span>`
+              : nothing}
+          </span>
+          <span class="nav-link-arrow" aria-hidden="true">→</span>
+        </a>`;
+      })}
+    </div>`;
+  }
+
+  private renderNavigateCard(card: InteractiveNavigateCard) {
+    return html`<section
+      class="card"
+      data-testid="native-interactive-card"
+      data-card-kind="navigate"
+      data-card-phase="open"
+      aria-label=${card.title}
+    >
+      <div class="header">
+        <div class="header-main">
+          <div class="eyebrow-row">
+            <span class="pill">Navigate</span>
+          </div>
+          <h4 class="title">${card.title}</h4>
+          ${card.detail ? html`<p class="detail">${card.detail}</p>` : nothing}
+        </div>
+      </div>
+      ${this.renderLinks(card, card.links)}
+      <div class="footer">
+        <div class="actions">
+          <button
+            type="button"
+            class="btn btn--ghost"
+            data-testid="interactive-card-dismiss"
+            @click=${() => this.dismiss(card)}
+          >
+            Dismiss
+          </button>
+        </div>
+      </div>
+    </section>`;
+  }
+
+  private renderChoiceCard(card: InteractiveChoiceCard) {
+    const canSubmit = this.canSubmitChoice(card);
+    return html`<section
+      class="card"
+      data-testid="native-interactive-card"
+      data-card-kind="choice"
+      data-card-phase="open"
+      aria-label=${card.title}
+    >
+      <div class="header">
+        <div class="header-main">
+          <div class="eyebrow-row">
+            <span class="pill">Choice</span>
+          </div>
+          <h4 class="title">${card.title}</h4>
+          ${card.detail ? html`<p class="detail">${card.detail}</p>` : nothing}
+        </div>
+      </div>
+      ${card.questions.map((question) => {
+        const picked = this.selectedOptions.get(question.id) ?? [];
+        const customValue = this.customInputs.get(question.id) ?? '';
+        return html`<div class="question" role="group" aria-label=${question.prompt}>
+          <div class="question-header">
+            <span class="question-prompt">${question.prompt}</span>
+            <span class="question-hint"
+              >${question.multiSelect ? 'Select one or more' : 'Select one'}</span
+            >
+          </div>
+          <div class="option-list">
+            ${question.options.map((option) => {
+              const isSelected = picked.includes(option.label);
+              return html`<button
+                type="button"
+                class="option-card ${isSelected ? 'selected' : ''}"
+                data-testid="interactive-choice-option"
+                data-question-id=${question.id}
+                data-option-label=${option.label}
+                aria-pressed=${String(isSelected)}
+                ?disabled=${this.locked}
+                @click=${() => this.toggleOption(question, option.label)}
+              >
+                <span
+                  class="indicator ${question.multiSelect ? 'indicator--multi' : ''}"
+                  aria-hidden="true"
+                >
+                  ${isSelected ? '✓' : ''}
+                </span>
+                <span class="option-body">
+                  <span class="option-top">
+                    <span class="option-label">${option.label}</span>
+                    ${option.recommended
+                      ? html`<span class="pill pill--ok">Recommended</span>`
+                      : nothing}
+                    ${option.badge
+                      ? html`<span class="pill pill--badge">${option.badge}</span>`
+                      : nothing}
+                  </span>
+                  ${option.description
+                    ? html`<span class="option-desc">${option.description}</span>`
+                    : nothing}
+                </span>
+              </button>`;
+            })}
+          </div>
+          ${question.allowCustom !== false
+            ? html`<input
+                type="text"
+                class="custom-input"
+                data-testid="interactive-choice-custom"
+                aria-label=${`Custom answer: ${question.prompt}`}
+                placeholder="Or type a custom answer…"
+                .value=${customValue}
+                ?disabled=${this.locked}
+                @input=${(event: Event) =>
+                  this.updateCustomInput(question, (event.target as HTMLInputElement).value)}
+              />`
+            : nothing}
+        </div>`;
+      })}
+      ${this.renderLinks(card, card.links)}
+      ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
+      <div class="footer">
+        <div class="actions">
+          <button
+            type="button"
+            class="btn btn--primary"
+            data-testid="interactive-card-submit"
+            ?disabled=${!canSubmit}
+            @click=${() => void this.submitChoice(card)}
+          >
+            ${this.submitting ? 'Sending…' : (card.submitLabel ?? 'Send selection')}
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost"
+            data-testid="interactive-card-dismiss"
+            ?disabled=${this.submitting || this.dispatching}
+            @click=${() => this.dismiss(card)}
+          >
+            Dismiss
+          </button>
+        </div>
+        ${this.disabled && this.disabledReason
+          ? html`<span class="muted">${this.disabledReason}</span>`
+          : nothing}
+      </div>
+    </section>`;
+  }
+
+  private renderDispatchCard(card: InteractiveDispatchCard) {
+    const picker =
+      this.dispatchPicker ??
+      (this.dispatchPicker = createSeededDispatchPicker(card, this.modelCatalog));
+    const showDirectDispatch = card.allowDirectDispatch !== false && Boolean(this.onDispatch);
+    const directEval = showDirectDispatch
+      ? evaluateDispatchCardRunCreate(this.currentDispatchSelection())
+      : null;
+
+    return html`<section
+      class="card"
+      data-testid="native-interactive-card"
+      data-card-kind="dispatch"
+      data-card-phase="open"
+      aria-label=${card.title}
+    >
+      <div class="header">
+        <div class="header-main">
+          <div class="eyebrow-row">
+            <span class="pill">Dispatch</span>
+          </div>
+          <h4 class="title">${card.title}</h4>
+          ${card.detail ? html`<p class="detail">${card.detail}</p>` : nothing}
+        </div>
+      </div>
+
+      <div class="dispatch-grid">
+        <label class="field">
+          <span class="field-label">Project</span>
+          <input
+            type="text"
+            class="field-input"
+            data-testid="dispatch-card-project"
+            placeholder="e.g. farmslot-farm"
+            .value=${this.project}
+            ?disabled=${this.locked}
+            @input=${(event: Event) => {
+              this.project = (event.target as HTMLInputElement).value;
+              this.error = '';
+            }}
+          />
+        </label>
+        <label class="field">
+          <span class="field-label">Flow</span>
+          <sleek-select
+            compact
+            mode="popover"
+            heading="Flow"
+            aria-label="Flow"
+            data-testid="dispatch-card-flow"
+            .options=${this.flowOptions()}
+            .value=${this.flow}
+            ?disabled=${this.locked}
+            @sleek-select-change=${(event: CustomEvent<SleekSelectChangeDetail>) => {
+              this.flow = event.detail.value;
+              this.error = '';
+            }}
+          ></sleek-select>
+        </label>
+        <label class="field field--wide">
+          <span class="field-label">Task / Ticket / PR</span>
+          <input
+            type="text"
+            class="field-input"
+            data-testid="dispatch-card-task"
+            placeholder="Ticket ID, PR #123, or task summary"
+            .value=${this.task}
+            ?disabled=${this.locked}
+            @input=${(event: Event) => {
+              this.task = (event.target as HTMLInputElement).value;
+              this.error = '';
+            }}
+          />
+        </label>
+        <label class="field">
+          <span class="field-label">Machine (optional)</span>
+          <input
+            type="text"
+            class="field-input"
+            data-testid="dispatch-card-machine"
+            placeholder="Any machine"
+            .value=${this.machine}
+            ?disabled=${this.locked}
+            @input=${(event: Event) => {
+              this.machine = (event.target as HTMLInputElement).value;
+              this.error = '';
+            }}
+          />
+        </label>
+        <label class="field">
+          <span class="field-label">Slot (optional)</span>
+          <input
+            type="text"
+            class="field-input"
+            data-testid="dispatch-card-slot"
+            placeholder="Auto-select slot"
+            .value=${this.targetSlot}
+            ?disabled=${this.locked}
+            @input=${(event: Event) => {
+              this.targetSlot = (event.target as HTMLInputElement).value;
+              this.error = '';
+            }}
+          />
+        </label>
+      </div>
+
+      <div class="picker-wrap">
+        <review-dispatch-picker
+          .viewModel=${picker}
+          .review=${false}
+          .discover=${this.discoverModels}
+          ?disabled=${this.locked}
+          @review-dispatch-change=${() => this.requestUpdate()}
+        ></review-dispatch-picker>
+      </div>
+
+      ${this.renderLinks(card, card.links)}
+      ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
+      ${directEval && !directEval.ok && !this.locked
+        ? html`<div class="muted" data-testid="interactive-card-dispatch-hint">
+            ${directEval.reason}
+          </div>`
+        : nothing}
+
+      <div class="footer">
+        <div class="actions">
+          <button
+            type="button"
+            class="btn btn--primary"
+            data-testid="interactive-card-confirm-chat"
+            ?disabled=${this.locked}
+            @click=${() => void this.confirmDispatchInChat(card)}
+          >
+            ${this.submitting ? 'Sending…' : (card.submitLabel ?? 'Confirm in chat')}
+          </button>
+          ${showDirectDispatch
+            ? html`<button
+                type="button"
+                class="btn btn--dispatch"
+                data-testid="interactive-card-dispatch-now"
+                ?disabled=${this.locked || !directEval?.ok}
+                @click=${() => void this.triggerDirectDispatch(card)}
+              >
+                ${this.dispatching ? 'Dispatching…' : 'Dispatch now'}
+              </button>`
+            : nothing}
+          <button
+            type="button"
+            class="btn btn--ghost"
+            data-testid="interactive-card-dismiss"
+            ?disabled=${this.submitting || this.dispatching}
+            @click=${() => this.dismiss(card)}
+          >
+            Dismiss
+          </button>
+        </div>
+        ${this.disabled && this.disabledReason
+          ? html`<span class="muted">${this.disabledReason}</span>`
+          : nothing}
+      </div>
+    </section>`;
+  }
+
+  override render() {
+    const card = this.card;
+    if (!card) return nothing;
+
+    const receipt = this.effectiveReceipt;
+    const phase = this.phase;
+
+    if (phase === 'dispatching' && receipt?.phase === 'dispatching') {
+      return html`<section
+        class="card card--compact card--queued"
+        data-testid="native-interactive-card-dispatching"
+        data-card-phase="dispatching"
+      >
+        <div class="summary-row">
+          <div class="eyebrow-row">
+            <span class="pill pill--warn">Dispatching…</span>
+            <strong class="title">${card.title}</strong>
+          </div>
+          <span class="summary-text">${receipt.summary}</span>
+        </div>
+        <span class="muted">Creating run — waiting for gateway confirmation…</span>
+      </section>`;
+    }
+
+    if (phase === 'dispatch-uncertain' && receipt?.phase === 'dispatch-uncertain') {
+      return html`<section
+        class="card card--compact card--queued"
+        data-testid="native-interactive-card-dispatch-uncertain"
+        data-card-phase="dispatch-uncertain"
+      >
+        <div class="summary-row">
+          <div class="eyebrow-row">
+            <span class="pill pill--warn">Status unknown</span>
+            <strong class="title">${card.title}</strong>
+          </div>
+          <a class="run-link" data-testid="interactive-card-runs-link" href="#runs"> Check Runs </a>
+        </div>
+        <div class="summary-row">
+          <span class="summary-text">${receipt.summary}</span>
+        </div>
+        <span class="muted"
+          >${receipt.message ?? 'Dispatch status unknown — check Runs before retrying'}</span
+        >
+      </section>`;
+    }
+
+    if (phase === 'dispatched' && receipt?.phase === 'dispatched' && card.kind === 'dispatch') {
+      return html`<section
+        class="card card--compact card--dispatched"
+        data-testid="native-interactive-card-dispatched"
+        data-card-phase="dispatched"
+      >
+        <div class="summary-row">
+          <div class="eyebrow-row">
+            <span class="pill pill--ok">Dispatched</span>
+            <strong class="title">${card.title}</strong>
+          </div>
+          <a
+            class="run-link"
+            data-testid="interactive-card-run-link"
+            href=${`#runs?run=${encodeURIComponent(receipt.runId)}`}
+          >
+            Run ${receipt.runId}
+          </a>
+        </div>
+        <div class="summary-row">
+          <span class="summary-text">${receipt.summary}</span>
+          ${!this.disabled && !this.localNotifiedChat
+            ? html`<button
+                type="button"
+                class="btn"
+                data-testid="interactive-card-notify-chat"
+                ?disabled=${this.submitting}
+                @click=${() => void this.notifyChatOfDispatchedRun(card, receipt.runId)}
+              >
+                Post run ID to chat
+              </button>`
+            : this.localNotifiedChat
+              ? html`<span class="muted">Posted to chat</span>`
+              : nothing}
+        </div>
+      </section>`;
+    }
+
+    if (phase === 'queued' && receipt?.phase === 'queued') {
+      return html`<section
+        class="card card--compact card--queued"
+        data-testid="native-interactive-card-queued"
+        data-card-phase="queued"
+      >
+        <div class="summary-row">
+          <div class="eyebrow-row">
+            <span class="pill pill--warn">Queued</span>
+            <strong class="title">${card.title}</strong>
+          </div>
+          <span class="summary-text">${receipt.summary}</span>
+        </div>
+        <span class="muted">Queued for next turn boundary — unlocks if cancelled or dropped.</span>
+      </section>`;
+    }
+
+    if (phase === 'submitted' && receipt?.phase === 'submitted') {
+      return html`<section
+        class="card card--compact"
+        data-testid="native-interactive-card-submitted"
+        data-card-phase="submitted"
+      >
+        <div class="summary-row">
+          <div class="eyebrow-row">
+            <span class="pill pill--ok">Sent</span>
+            <strong class="title">${card.title}</strong>
+          </div>
+          <span class="summary-text">${receipt.summary}</span>
+        </div>
+      </section>`;
+    }
+
+    if (phase === 'dismissed') {
+      return html`<section
+        class="card card--compact card--muted"
+        data-testid="native-interactive-card-dismissed"
+        data-card-phase="dismissed"
+      >
+        <div class="summary-row">
+          <div class="eyebrow-row">
+            <span class="pill pill--muted">Dismissed</span>
+            <strong class="title">${card.title}</strong>
+          </div>
+          <span class="muted">No action taken</span>
+        </div>
+      </section>`;
+    }
+
+    if (phase === 'replaced') {
+      return html`<section
+        class="card card--compact card--muted"
+        data-testid="native-interactive-card-replaced"
+        data-card-phase="replaced"
+      >
+        <div class="summary-row">
+          <div class="eyebrow-row">
+            <span class="pill pill--muted">Replaced</span>
+            <strong class="title">${card.title}</strong>
+          </div>
+          <span class="muted">Superseded by a newer turn</span>
+        </div>
+      </section>`;
+    }
+
+    if (card.kind === 'choice') return this.renderChoiceCard(card);
+    if (card.kind === 'navigate') return this.renderNavigateCard(card);
+    return this.renderDispatchCard(card);
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'native-interactive-card': NativeInteractiveCardElement;
+  }
+}

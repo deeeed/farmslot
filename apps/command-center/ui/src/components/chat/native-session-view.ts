@@ -6,6 +6,8 @@ import { repeat } from 'lit/directives/repeat.js';
 
 import {
   type ChatMessage,
+  type InteractiveCardReceipt,
+  type InteractiveCardSegment,
   Methods,
   type NativeApprovalMode,
   type NativeChatAttachmentRef,
@@ -26,6 +28,10 @@ import {
   type NativeSessionTurnDiffResult,
   type NativeTurnUsage,
   type NativeWorkerHistoryScope,
+  parseInteractiveCards,
+  reconcileQueuedCardReceipt,
+  type RunCreateParams,
+  type RunCreateResult,
   type RunGetResult,
   type RunListRow,
   type TaskProgressResult,
@@ -93,6 +99,7 @@ import {
 import '../shared/review-dispatch-picker.js';
 import '../shared/sleek-select.js';
 import './chat-message.js';
+import './native-interactive-card.js';
 import '../diff-viewer/pierre-views.js';
 import './native-workspace.js';
 import './native-workspace-picker.js';
@@ -129,6 +136,10 @@ import {
   validateDraftAttachments,
 } from './native-attachments.js';
 import { draftWithContext, takeNativeChatContext } from './native-chat-context.js';
+import type {
+  NativeInteractiveCardSubmitDetail,
+  NativeInteractiveCardSubmitOutcome,
+} from './native-interactive-card.js';
 import type { NativeProfileSelection } from './native-profiles.js';
 import {
   buildNativeRunStripModel,
@@ -170,6 +181,171 @@ import {
 import { type NativeSessionApi } from './native-workspace.js';
 import type { NativeWorkspacePickDetail } from './native-workspace-picker.js';
 
+const INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY = 'farmslot:interactive-card-receipts:v1';
+const MAX_PERSISTED_CARD_RECEIPTS = 200;
+const DISPATCH_UNCERTAIN_MESSAGE = 'Dispatch status unknown — check Runs before retrying';
+const activeDispatchReceipts = new Map<string, InteractiveCardReceipt>();
+const cardReceiptListeners = new Set<() => void>();
+
+function notifyCardReceiptListeners(): void {
+  for (const listener of cardReceiptListeners) {
+    listener();
+  }
+}
+
+const CONFIRMED_PRE_ADMISSION_ERROR_CODES = new Set([
+  'INVALID_PARAMS',
+  'BAD_REQUEST',
+  'UNAUTHORIZED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'UNSUPPORTED',
+  'CONFLICT',
+  'RUN_ALREADY_ACTIVE',
+  'VALIDATION_ERROR',
+]);
+
+function isConfirmedPreAdmissionRejection(cause: unknown): boolean {
+  if (!(cause instanceof Error) || cause.name !== 'GatewayRequestError') return false;
+  if (
+    'code' in cause &&
+    typeof cause.code === 'string' &&
+    CONFIRMED_PRE_ADMISSION_ERROR_CODES.has(cause.code)
+  ) {
+    return true;
+  }
+  for (const field of ['data', 'details'] as const) {
+    if (field in cause) {
+      const payload: unknown = Reflect.get(cause, field);
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        'admitted' in payload &&
+        Reflect.get(payload, 'admitted') === false
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isPersistedCardReceipt(value: unknown): value is InteractiveCardReceipt {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  if (!('phase' in value)) return false;
+  if (value.phase === 'dismissed') return true;
+  if (
+    value.phase === 'queued' &&
+    'commandId' in value &&
+    typeof value.commandId === 'string' &&
+    'summary' in value &&
+    typeof value.summary === 'string'
+  ) {
+    return true;
+  }
+  if (value.phase === 'submitted' && 'summary' in value && typeof value.summary === 'string') {
+    return true;
+  }
+  if (value.phase === 'dispatching' && 'summary' in value && typeof value.summary === 'string') {
+    return true;
+  }
+  if (
+    value.phase === 'dispatched' &&
+    'runId' in value &&
+    typeof value.runId === 'string' &&
+    'summary' in value &&
+    typeof value.summary === 'string'
+  ) {
+    return true;
+  }
+  if (
+    value.phase === 'dispatch-uncertain' &&
+    'summary' in value &&
+    typeof value.summary === 'string' &&
+    (!('message' in value) || value.message === undefined || typeof value.message === 'string')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function readRawPersistedCardReceipts(): Map<string, InteractiveCardReceipt> {
+  const out = new Map<string, InteractiveCardReceipt>();
+  try {
+    const raw = safeLsGet(INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY);
+    if (!raw) return out;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return out;
+    for (const item of parsed) {
+      if (!Array.isArray(item) || item.length !== 2) continue;
+      const [key, receipt] = item;
+      if (typeof key === 'string' && isPersistedCardReceipt(receipt)) {
+        out.set(key, receipt);
+      }
+    }
+  } catch {
+    // Storage unavailable or malformed: degrade cleanly to empty in-memory map.
+  }
+  return out;
+}
+
+function loadPersistedCardReceipts(): Map<string, InteractiveCardReceipt> {
+  const out = readRawPersistedCardReceipts();
+  for (const [key, receipt] of out) {
+    // If a full page reload occurred while `run.create` was in flight, no live promise remains in
+    // `activeDispatchReceipts`; upgrade to locked uncertain status instead of hanging or reopening.
+    if (receipt.phase === 'dispatching' && !activeDispatchReceipts.has(key)) {
+      out.set(key, {
+        phase: 'dispatch-uncertain',
+        summary: receipt.summary,
+        message: DISPATCH_UNCERTAIN_MESSAGE,
+      });
+    }
+  }
+  for (const [key, receipt] of activeDispatchReceipts) {
+    out.set(key, receipt);
+  }
+  return out;
+}
+
+function isPinnedDispatchLock(receipt: InteractiveCardReceipt): boolean {
+  return receipt.phase === 'dispatching' || receipt.phase === 'dispatch-uncertain';
+}
+
+function writePersistedCardReceipts(persisted: Map<string, InteractiveCardReceipt>): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    if (persisted.size > MAX_PERSISTED_CARD_RECEIPTS) {
+      for (const [entryKey, receipt] of persisted) {
+        if (persisted.size <= MAX_PERSISTED_CARD_RECEIPTS) break;
+        if (isPinnedDispatchLock(receipt)) continue;
+        persisted.delete(entryKey);
+      }
+    }
+    return safeLsSet(
+      INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY,
+      JSON.stringify([...persisted.entries()]),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function savePersistedCardReceipt(key: string, receipt: InteractiveCardReceipt): boolean {
+  if (!key || !isPersistedCardReceipt(receipt)) return false;
+  const persisted = readRawPersistedCardReceipts();
+  persisted.delete(key);
+  persisted.set(key, receipt);
+  return writePersistedCardReceipts(persisted);
+}
+
+function deletePersistedCardReceipt(key: string): void {
+  if (!key) return;
+  const persisted = readRawPersistedCardReceipts();
+  if (!persisted.delete(key)) return;
+  writePersistedCardReceipts(persisted);
+}
+
 type LocalCommand = {
   sessionId: string;
   executionNodeId?: string;
@@ -177,6 +353,7 @@ type LocalCommand = {
   commandId: string;
   text: string;
   attachments?: NativeChatAttachmentRef[];
+  origin?: 'composer' | 'card';
 };
 
 type ApprovalPolicy = Pick<NativeSessionInfo, 'approvalMode' | 'approvalModePending'>;
@@ -479,6 +656,9 @@ export class NativeSessionView extends LitElement {
   @state() private expandedToolDiffs = new Set<number>();
   /** Activity groups (consecutive reads/searches) explicitly expanded, keyed by first entry key. */
   @state() private expandedActivityGroups = new Set<number>();
+  /** Explicit operator decision receipts for interactive cards, persisted across reloads per session/card key. */
+  @state() private cardReceipts = loadPersistedCardReceipts();
+  private supersededCardsCache?: { entries: readonly NativeTimelineEntry[]; keys: Set<number> };
   /** The proposed plan last copied, by entry key, and whether the copy worked. */
   @state() private planCopy?: { key: number; copied: boolean };
   /** Turn file diffs fetched, by `sequence:path`; a diff never changes, so each is fetched once. */
@@ -786,6 +966,7 @@ export class NativeSessionView extends LitElement {
       this.historyScope = page?.scope;
       this.receipts = page?.commands ?? [];
       this.requests = page?.pendingRequests ?? [];
+      this.reconcileQueuedCardReceipts();
       this.caughtUp = state.status === 'ready' && !!page && !page.hasMore;
       this.pollError = isSupersededRead(state.error) ? '' : (state.error?.message ?? '');
       if (page && this.caughtUp)
@@ -898,12 +1079,49 @@ export class NativeSessionView extends LitElement {
 
   /** Releases the sent message; one the host failed without submitting goes back to the composer. */
   private releaseLocalCommand(receipt?: NativeCommandReceipt) {
-    const text = this.localCommand?.text;
+    const command = this.localCommand;
+    const text = command?.text;
     safeLsRemove(this.sessionKey(`command:${this.selectedId}`));
     this.localCommand = undefined;
-    if (!text || !nativeMessageDropped(receipt)) return;
+    this.reconcileQueuedCardReceipts(receipt ? [receipt] : undefined);
+    if (!text || !nativeMessageDropped(receipt) || command?.origin === 'card') return;
     this.draft = [text, this.draft.trim()].filter(Boolean).join('\n\n');
     safeLsSet(this.sessionKey(`draft:${this.selectedId}`), this.draft);
+  }
+
+  private readonly syncCardReceipts = () => {
+    this.cardReceipts = loadPersistedCardReceipts();
+  };
+
+  private recordCardReceipt(cardKey: string, receipt: InteractiveCardReceipt) {
+    this.cardReceipts = new Map(this.cardReceipts).set(cardKey, receipt);
+    savePersistedCardReceipt(cardKey, receipt);
+  }
+
+  private reconcileQueuedCardReceipts(extraReceipts?: readonly NativeCommandReceipt[]) {
+    if (!this.cardReceipts?.size) return;
+    const activeNode = this.session?.executionNodeId ?? this.selectedNodeId;
+    const activeSessionId = this.session?.id ?? this.selectedId;
+    if (!activeSessionId) return;
+    const activePrefix = `${activeNode}:${activeSessionId}:`;
+    const commands = extraReceipts ? [...this.receipts, ...extraReceipts] : this.receipts;
+    let changed = false;
+    const next = new Map(this.cardReceipts);
+    for (const [key, receipt] of this.cardReceipts) {
+      if (receipt.phase !== 'queued' || !key.startsWith(activePrefix)) continue;
+      const reconciled = reconcileQueuedCardReceipt(receipt, commands, this.transcript.events);
+      if (reconciled !== receipt) {
+        changed = true;
+        if (reconciled) {
+          next.set(key, reconciled);
+          savePersistedCardReceipt(key, reconciled);
+        } else {
+          next.delete(key);
+          deletePersistedCardReceipt(key);
+        }
+      }
+    }
+    if (changed) this.cardReceipts = next;
   }
 
   /** A reader at the end keeps new output in view; one who scrolled up counts what arrived. */
@@ -957,6 +1175,7 @@ export class NativeSessionView extends LitElement {
       thinkingStreaming?: boolean;
       toolLive?: boolean;
       turnUsage?: NativeTurnUsage;
+      supersededCard?: boolean;
     },
   ) {
     const proposal = entry.event.plan?.kind === 'proposal';
@@ -1054,7 +1273,7 @@ export class NativeSessionView extends LitElement {
                           )
                         : nothing}
                       ${entry.kind === 'assistant'
-                        ? this.renderMarkdown(entry, entry.text)
+                        ? this.renderAssistantContent(entry, options?.supersededCard ?? false)
                         : entry.text
                           ? this.renderMessageBody(
                               entry.text,
@@ -1073,6 +1292,100 @@ export class NativeSessionView extends LitElement {
                       ? renderTurnTelemetryPill(turnUsage)
                       : nothing}`}
     </article>`;
+  }
+
+  /** Parsed interactive card segments cached per entry so unrelated rerenders preserve card edits. */
+  private readonly parsedCardCache = new WeakMap<
+    NativeTimelineEntry,
+    {
+      text: string;
+      segments: InteractiveCardSegment[];
+      messages: Map<number, ChatMessage>;
+    }
+  >();
+
+  private cachedAssistantSegments(entry: NativeTimelineEntry) {
+    const cached = this.parsedCardCache.get(entry);
+    if (cached && cached.text === entry.text) return cached;
+    const segments = parseInteractiveCards(entry.text);
+    const messages = new Map<number, ChatMessage>();
+    segments.forEach((segment, index) => {
+      if (segment.type === 'markdown') {
+        messages.set(index, {
+          id: `${entry.event.sessionId}:${entry.key}:md:${index}`,
+          role: 'assistant',
+          content: segment.text,
+          timestamp: entry.event.at,
+        });
+      }
+    });
+    const next = { text: entry.text, segments, messages };
+    this.parsedCardCache.set(entry, next);
+    return next;
+  }
+
+  private resolveSupersededCards(entries: readonly NativeTimelineEntry[]): Set<number> {
+    if (this.supersededCardsCache?.entries === entries) {
+      return this.supersededCardsCache.keys;
+    }
+    const keys = new Set<number>();
+    let seenLaterTurnOrCard = false;
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = entries[i]!;
+      if (
+        entry.kind === 'assistant' &&
+        this.cachedAssistantSegments(entry).segments.some((segment) => segment.type === 'card')
+      ) {
+        if (seenLaterTurnOrCard) keys.add(entry.key);
+        seenLaterTurnOrCard = true;
+      } else if (entry.kind === 'user') {
+        seenLaterTurnOrCard = true;
+      }
+    }
+    this.supersededCardsCache = { entries, keys };
+    return keys;
+  }
+
+  private renderAssistantContent(entry: NativeTimelineEntry, supersededCard: boolean) {
+    const cached = this.cachedAssistantSegments(entry);
+    if (!cached.segments.some((segment) => segment.type === 'card')) {
+      return this.renderMarkdown(entry, entry.text);
+    }
+    const disabledReason = !this.connected
+      ? 'Disconnected'
+      : !this.canSend
+        ? 'Session busy or unavailable'
+        : '';
+    const canDirectDispatch = this.connected && !this.worker;
+    const sessionScope = `${this.session?.executionNodeId ?? this.selectedNodeId}:${this.session?.id ?? entry.event.sessionId}`;
+    return cached.segments.map((segment, segIndex) => {
+      if (segment.type === 'markdown') {
+        const message = cached.messages.get(segIndex)!;
+        return html`<chat-message
+          .message=${message}
+          ?fileLinks=${this.workspaceAllowed}
+        ></chat-message>`;
+      }
+      const cardKey = `${sessionScope}:${entry.key}:${segment.index}`;
+      return html`<native-interactive-card
+        .card=${segment.card}
+        .cardKey=${cardKey}
+        .receipt=${this.cardReceipts.get(cardKey)}
+        ?superseded=${supersededCard}
+        ?disabled=${!this.canSend}
+        .disabledReason=${disabledReason}
+        .modelCatalog=${this.executionPicker.catalog}
+        .discoverModels=${!this.fixture}
+        .onSubmitReply=${(detail: NativeInteractiveCardSubmitDetail) =>
+          this.handleInteractiveCardSubmit(cardKey, detail)}
+        .onDispatch=${canDirectDispatch
+          ? (params: RunCreateParams) => this.handleInteractiveCardDispatch(cardKey, params)
+          : undefined}
+        @card-dismiss=${() => {
+          this.recordCardReceipt(cardKey, { phase: 'dismissed' });
+        }}
+      ></native-interactive-card>`;
+    });
   }
 
   /** Each entry's message, the same object while its text is unchanged, so Lit skips it. */
@@ -1512,6 +1825,8 @@ ${JSON.stringify(
 
   connectedCallback() {
     super.connectedCallback();
+    cardReceiptListeners.add(this.syncCardReceipts);
+    this.cardReceipts = loadPersistedCardReceipts();
     this.addEventListener('chat-open-file', this.openFile);
     this.globalStop = subscribe(() => {
       this.syncRunProgressObservation();
@@ -1549,6 +1864,7 @@ ${JSON.stringify(
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    cardReceiptListeners.delete(this.syncCardReceipts);
     this.removeEventListener('chat-open-file', this.openFile);
     clearTimeout(this.savedHistoryBoundary);
     document.removeEventListener('fullscreenchange', this.fullscreenChanged);
@@ -2046,6 +2362,7 @@ ${JSON.stringify(
         this.session = page.session;
         this.receipts = page.commands;
         this.requests = page.pendingRequests;
+        this.reconcileQueuedCardReceipts();
         this.caughtUp = !page.hasMore;
         if (this.localCommand) {
           const receipt = page.commands.find(
@@ -2110,6 +2427,8 @@ ${JSON.stringify(
     this.thinkingOpen = new Map();
     this.expandedToolDiffs = new Set();
     this.expandedActivityGroups = new Set();
+    this.cardReceipts = loadPersistedCardReceipts();
+    this.supersededCardsCache = undefined;
     this.planCopy = undefined;
     this.turnDiffs = new Map();
     this.openTurnFiles = new Set(addressed ? browserViewState.get(disclosureFields.files) : []);
@@ -2605,6 +2924,156 @@ ${JSON.stringify(
     await this.deliver(command, delivery);
   }
 
+  private async sendInteractiveReply(text: string): Promise<NativeInteractiveCardSubmitOutcome> {
+    const trimmed = text.trim();
+    const originSession = this.session;
+    const originRevision = this.revision;
+    if (!this.canSend || !trimmed || !originSession) return { status: 'failed' };
+    const command: LocalCommand = {
+      sessionId: originSession.id,
+      executionNodeId: originSession.executionNodeId,
+      generation: originSession.generation,
+      commandId: crypto.randomUUID(),
+      text: trimmed,
+      origin: 'card',
+    };
+    if (!safeLsSet(this.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
+      this.error =
+        'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
+      return { status: 'failed' };
+    }
+    this.localCommand = command;
+    const result = await this.deliver(command);
+    if (this.revision !== originRevision || this.session?.id !== originSession.id) {
+      return { status: 'failed' };
+    }
+    if (!result || this.error) return { status: 'failed' };
+    if (result.queued && !result.submitted) {
+      return { status: 'queued', commandId: result.commandId || command.commandId };
+    }
+    return { status: 'submitted' };
+  }
+
+  private async handleInteractiveCardSubmit(
+    cardKey: string,
+    detail: NativeInteractiveCardSubmitDetail,
+  ): Promise<NativeInteractiveCardSubmitOutcome> {
+    const originRevision = this.revision;
+    const originSessionId = this.session?.id;
+    const outcome = await this.sendInteractiveReply(detail.replyText);
+    if (this.revision !== originRevision || this.session?.id !== originSessionId) {
+      return { status: 'failed' };
+    }
+    if (typeof outcome === 'object' && outcome.status === 'queued') {
+      if (this.cardReceipts.get(cardKey)?.phase !== 'dispatched') {
+        const queuedReceipt: InteractiveCardReceipt = {
+          phase: 'queued',
+          commandId: outcome.commandId,
+          summary: detail.summary,
+        };
+        const reconciled = reconcileQueuedCardReceipt(
+          queuedReceipt,
+          this.receipts,
+          this.transcript.events,
+        );
+        if (!reconciled) {
+          return { status: 'failed' };
+        }
+        this.recordCardReceipt(cardKey, reconciled);
+        return reconciled.phase === 'submitted' ? { status: 'submitted' } : outcome;
+      }
+      return outcome;
+    }
+    if (outcome === true || (typeof outcome === 'object' && outcome.status === 'submitted')) {
+      if (this.cardReceipts.get(cardKey)?.phase !== 'dispatched') {
+        this.recordCardReceipt(cardKey, {
+          phase: 'submitted',
+          summary: detail.summary,
+        });
+      }
+      return outcome;
+    }
+    return { status: 'failed' };
+  }
+
+  private async handleInteractiveCardDispatch(
+    cardKey: string,
+    params: RunCreateParams,
+  ): Promise<{ runId: string } | { status: 'uncertain'; message?: string }> {
+    const persistedReceipts = loadPersistedCardReceipts();
+    const existing =
+      activeDispatchReceipts.get(cardKey) ??
+      persistedReceipts.get(cardKey) ??
+      this.cardReceipts.get(cardKey);
+    if (existing?.phase === 'dispatched') {
+      this.cardReceipts = persistedReceipts;
+      return { runId: existing.runId };
+    }
+    if (existing?.phase === 'dispatching' || existing?.phase === 'dispatch-uncertain') {
+      this.cardReceipts = persistedReceipts;
+      return { status: 'uncertain', message: DISPATCH_UNCERTAIN_MESSAGE };
+    }
+    const summary = [
+      params.project,
+      params.ticketOrPr,
+      params.flowType,
+      [params.runner, params.model, params.effort].filter(Boolean).join(' / '),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const pendingReceipt: InteractiveCardReceipt = {
+      phase: 'dispatching',
+      summary,
+    };
+    // Persist pending dispatch intent BEFORE sending `run.create` so navigating away or remounting
+    // mid-flight keeps the card locked and updates live when the gateway responds.
+    activeDispatchReceipts.set(cardKey, pendingReceipt);
+    if (!savePersistedCardReceipt(cardKey, pendingReceipt)) {
+      activeDispatchReceipts.delete(cardKey);
+      this.cardReceipts = loadPersistedCardReceipts();
+      notifyCardReceiptListeners();
+      throw new Error(
+        'Browser storage is unavailable — cannot safely lock dispatch. Use Confirm in chat instead.',
+      );
+    }
+    this.cardReceipts = loadPersistedCardReceipts();
+    notifyCardReceiptListeners();
+
+    try {
+      const result = await gateway.request<RunCreateResult>(Methods.RUN_CREATE, params);
+      const runId = result.run.id;
+      const dispatchedReceipt: InteractiveCardReceipt = {
+        phase: 'dispatched',
+        runId,
+        summary,
+      };
+      activeDispatchReceipts.delete(cardKey);
+      savePersistedCardReceipt(cardKey, dispatchedReceipt);
+      this.cardReceipts = loadPersistedCardReceipts();
+      notifyCardReceiptListeners();
+      return { runId };
+    } catch (cause) {
+      activeDispatchReceipts.delete(cardKey);
+      if (isConfirmedPreAdmissionRejection(cause)) {
+        // Gateway proved pre-admission rejection: unlock the card so the operator can fix fields.
+        deletePersistedCardReceipt(cardKey);
+        this.cardReceipts = loadPersistedCardReceipts();
+        notifyCardReceiptListeners();
+        throw cause;
+      }
+      // Generic server error (METHOD_ERROR/INTERNAL_ERROR) or transport drop may have committed.
+      const uncertainReceipt: InteractiveCardReceipt = {
+        phase: 'dispatch-uncertain',
+        summary,
+        message: DISPATCH_UNCERTAIN_MESSAGE,
+      };
+      savePersistedCardReceipt(cardKey, uncertainReceipt);
+      this.cardReceipts = loadPersistedCardReceipts();
+      notifyCardReceiptListeners();
+      return { status: 'uncertain', message: DISPATCH_UNCERTAIN_MESSAGE };
+    }
+  }
+
   /**
    * Implement: a new default-mode session like this one, whose first message is the plan. Its
    * delivery is kept like a typed message's, so it shows, and survives a refresh, in the new
@@ -2661,11 +3130,14 @@ ${JSON.stringify(
   }
 
   /** Sends a command already kept as this session's pending message. */
-  private async deliver(command: LocalCommand, delivery?: 'steer') {
+  private async deliver(
+    command: LocalCommand,
+    delivery?: 'steer',
+  ): Promise<NativeSessionSendResult | undefined> {
     this.error = '';
     const revision = this.revision;
     try {
-      await this.api.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
+      return await this.api.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
         sessionId: command.sessionId,
         executionNodeId: command.executionNodeId,
         commandId: command.commandId,
@@ -2679,6 +3151,7 @@ ${JSON.stringify(
     } catch (error) {
       if (revision === this.revision)
         this.error = `${(error as Error).message}. Delivery is unconfirmed; this message will not be resent.`;
+      return undefined;
     } finally {
       this.schedule(0);
     }
@@ -2862,6 +3335,7 @@ ${JSON.stringify(
     const rows = implementable || (session && !this.creating) ? this.timelineRows() : [];
     const displayRows = buildNativeDisplayRows(rows, { expandedMessages: this.expandedMessages });
     const turnUsageByEntryKey = resolveTurnUsageByEntryKey(rows);
+    const supersededCardKeys = this.resolveSupersededCards(this.timeline());
     this.implementKey =
       session && implementable
         ? nativeImplementableKey(session, rows, this.requests, Boolean(this.localCommand))
@@ -3297,6 +3771,7 @@ ${JSON.stringify(
                                     thinkingStreaming: isThinkingRowStreaming(rows, item.rowIndex),
                                     toolLive: isToolRowLive(rows, item.rowIndex, session.state),
                                     turnUsage: turnUsageByEntryKey.get(item.row.key),
+                                    supersededCard: supersededCardKeys.has(item.row.key),
                                   },
                                 ),
                       ),

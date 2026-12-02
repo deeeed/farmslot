@@ -1,11 +1,14 @@
-import { type ComponentRef, memo, useRef } from 'react';
+import { type ComponentRef, memo, useMemo, useRef } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import {
+  type InteractiveCardReceipt,
+  type InteractiveCardTarget,
   type NativeChatAttachmentRef,
   type NativeSessionPlan,
   type NativeSessionTool,
   type NativeTurnUsage,
+  parseInteractiveCards,
   viewToggleField,
 } from '@farmslot/protocol';
 import {
@@ -33,6 +36,7 @@ import { NativeMarkdown } from '../../native-files/NativeMarkdown';
 import { NativeTurnChangesList } from '../../native-files/NativeTurnChanges';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
+import { type CompanionCardSubmitOutcome, NativeInteractiveCard } from './NativeInteractiveCard';
 import { NativeCopyableCard, NativeCopyButton, NativeLinkedText } from './NativeMessageActions';
 import { NativeMessageAttachments } from './NativeMessageAttachments';
 import { NativeThinkingCard } from './NativeThinkingCard';
@@ -63,6 +67,24 @@ interface NativeTimelineCardProps {
   turnDiffs?: NativeWorkspaceTarget;
   /** Local image preview URIs for attachments uploaded during this session. */
   attachmentPreviewUris?: Readonly<Record<string, string>>;
+  /** True when a later user message or newer interactive card superseded cards in this entry. */
+  supersededCard?: boolean;
+  /** Whether the session currently accepts interactive card replies. */
+  canSubmitCard?: boolean;
+  /** Session-scoped key prefix so receipts stay isolated per conversation. */
+  cardSessionScope?: string;
+  /** Recorded operator receipts keyed by `${cardSessionScope}:${entry.key}:${cardIndex}`. */
+  cardReceipts?: Readonly<Record<string, InteractiveCardReceipt>>;
+  /** Submit a formatted interactive card reply back to the native session. */
+  onSubmitCard?: (
+    cardKey: string,
+    replyText: string,
+    summary: string,
+  ) => Promise<CompanionCardSubmitOutcome> | CompanionCardSubmitOutcome;
+  /** Locally dismiss an interactive card without sending a message. */
+  onDismissCard?: (cardKey: string) => void;
+  /** Navigate to a typed semantic Farmslot view target from an interactive card link. */
+  onNavigateCard?: (target: InteractiveCardTarget) => void;
 }
 
 /**
@@ -83,6 +105,13 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   workspace,
   turnDiffs,
   attachmentPreviewUris,
+  supersededCard = false,
+  canSubmitCard = false,
+  cardSessionScope = '',
+  cardReceipts,
+  onSubmitCard,
+  onDismissCard,
+  onNavigateCard,
 }: NativeTimelineCardProps) {
   const [expanded, setExpanded] = useViewChoice(
     entry.kind === 'tool'
@@ -176,15 +205,32 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
           />
         ) : null}
         {entry.text ? (
-          <NativeMessageText
-            choiceId={String(entry.key)}
-            text={entry.text}
-            preview={preview}
-            muted={entry.kind === 'status'}
-            markdown={entry.kind === 'assistant'}
-            workspace={workspace}
-            onDisclosure={onDisclosure}
-          />
+          entry.kind === 'assistant' ? (
+            <NativeAssistantContent
+              entryKey={entry.key}
+              text={entry.text}
+              preview={preview}
+              workspace={workspace}
+              onDisclosure={onDisclosure}
+              supersededCard={supersededCard}
+              canSubmitCard={canSubmitCard}
+              cardSessionScope={cardSessionScope}
+              cardReceipts={cardReceipts}
+              onSubmitCard={onSubmitCard}
+              onDismissCard={onDismissCard}
+              onNavigateCard={onNavigateCard}
+            />
+          ) : (
+            <NativeMessageText
+              choiceId={String(entry.key)}
+              text={entry.text}
+              preview={preview}
+              muted={entry.kind === 'status'}
+              markdown={false}
+              workspace={workspace}
+              onDisclosure={onDisclosure}
+            />
+          )
         ) : null}
       </NativeCopyableCard>
     );
@@ -491,6 +537,87 @@ export function NativePendingMessageCard({
         />
       ) : null}
     </NativeCopyableCard>
+  );
+}
+
+function NativeAssistantContent({
+  entryKey,
+  text,
+  preview,
+  workspace,
+  onDisclosure,
+  supersededCard,
+  canSubmitCard,
+  cardSessionScope,
+  cardReceipts,
+  onSubmitCard,
+  onDismissCard,
+  onNavigateCard,
+}: {
+  entryKey: number;
+  text: string;
+  preview?: NativeMessagePreview;
+  workspace?: NativeWorkspaceTarget;
+  onDisclosure: () => void;
+  supersededCard: boolean;
+  canSubmitCard: boolean;
+  cardSessionScope: string;
+  cardReceipts?: Readonly<Record<string, InteractiveCardReceipt>>;
+  onSubmitCard?: (
+    cardKey: string,
+    replyText: string,
+    summary: string,
+  ) => Promise<CompanionCardSubmitOutcome> | CompanionCardSubmitOutcome;
+  onDismissCard?: (cardKey: string) => void;
+  onNavigateCard?: (target: InteractiveCardTarget) => void;
+}) {
+  const segments = useMemo(() => parseInteractiveCards(text), [text]);
+  if (!segments.some((segment) => segment.type === 'card')) {
+    return (
+      <NativeMessageText
+        choiceId={String(entryKey)}
+        text={text}
+        preview={preview}
+        markdown
+        workspace={workspace}
+        onDisclosure={onDisclosure}
+      />
+    );
+  }
+  const keyPrefix = cardSessionScope ? `${cardSessionScope}:${entryKey}` : String(entryKey);
+  return (
+    <>
+      {segments.map((segment, segIndex) => {
+        if (segment.type === 'markdown') {
+          return (
+            <NativeMarkdown
+              key={`${entryKey}:md:${segIndex}`}
+              text={segment.text}
+              entryKey={`${entryKey}:md:${segIndex}`}
+              workspace={workspace}
+            />
+          );
+        }
+        const cardKey = `${keyPrefix}:${segment.index}`;
+        return (
+          <NativeInteractiveCard
+            key={cardKey}
+            card={segment.card}
+            cardKey={cardKey}
+            disabled={!canSubmitCard}
+            superseded={supersededCard}
+            receipt={cardReceipts?.[cardKey]}
+            onSubmitReply={
+              onSubmitCard
+                ? (replyText, summary) => onSubmitCard(cardKey, replyText, summary)
+                : undefined
+            }
+            onDismiss={onDismissCard ? () => onDismissCard(cardKey) : undefined}
+            onNavigate={onNavigateCard}
+          />
+        );
+      })}
+    </>
   );
 }
 

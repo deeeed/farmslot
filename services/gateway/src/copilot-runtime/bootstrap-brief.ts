@@ -517,6 +517,78 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
         'Keep status reports concise and actionable across both desktop (Command Center) and mobile (Companion).',
       ],
     }),
+    section('Interactive operator cards (farmslot-card)', {
+      fenceTag: 'farmslot-card',
+      whenToUse:
+        'When asking the operator to choose between concrete options or confirm run dispatch settings (project, task, flow, runner, model, effort, machine, slot), emit a fenced ```farmslot-card JSON block so Command Center and Companion render a live interactive picker card directly in the conversation.',
+      confirmationPolicy:
+        'Cards are strictly proposals for explicit operator confirmation and never execute side effects automatically. The operator must click Confirm/Send or Dispatch now, or may Dismiss or supersede the card with a new message.',
+      supportedKinds: {
+        choice: {
+          version: 1,
+          kind: 'choice',
+          title: 'Choose rollout strategy',
+          detail: 'Pick how to validate the fix before shipping.',
+          submitLabel: 'Send selection',
+          questions: [
+            {
+              id: 'strategy',
+              prompt: 'Validation track',
+              multiSelect: false,
+              allowCustom: true,
+              options: [
+                {
+                  label: 'Canary first',
+                  description: 'Verify on macpro before fleet rollout',
+                  badge: 'Safe',
+                  recommended: true,
+                },
+                { label: 'Direct fleet rollout', description: 'Apply across all configured nodes' },
+              ],
+            },
+          ],
+        },
+        dispatch: {
+          version: 1,
+          kind: 'dispatch',
+          title: 'Dispatch PR review',
+          detail: 'Review or adjust runner, model, effort, and target before launching.',
+          project: 'farmslot-farm',
+          task: 'deeeed/farmslot#1234',
+          flow: 'review-pr',
+          machine: 'macpro',
+          slot: '',
+          runner: 'codex',
+          model: 'gpt-5.4',
+          effort: 'high',
+          allowDirectDispatch: true,
+        },
+        navigate: {
+          version: 1,
+          kind: 'navigate',
+          title: 'Inspect run evidence',
+          detail: 'Jump straight into the relevant Farmslot view.',
+          links: [
+            {
+              label: 'Open run evidence',
+              description: 'Inspect captured screenshots and claims',
+              target: { view: 'run', runId: 'run-1234', tab: 'evidence' },
+            },
+            {
+              label: 'Open device wall',
+              target: { view: 'devices', panes: ['macwork-1:ios-sim-1'] },
+            },
+          ],
+        },
+      },
+      semanticLinks:
+        'Any card may include optional `links` with strictly typed targets (`run` with tab `overview|evidence|timeline`, `slot` with tab `overview|terminal`, `devices` with `slotId:resourceId` panes, `pr`, `backlog`, `settings`) — never raw URLs. Command Center resolves them to hash routes; Companion resolves them to native Expo Router screens.',
+      constraints: [
+        'Always emit strict JSON inside a closed ```farmslot-card ... ``` fence; invalid JSON or unknown fields fall back to plain markdown.',
+        'Choice cards support 1..6 questions and 1..12 unique option labels per question.',
+        'Dispatch cards prefill live runner/model/effort pickers; use canonical task refs accepted by run.create (for review-pr: PR number like "1234", "owner/repo#1234", PR URL, or branch; for dev/fix-bug: Jira key or GitHub issue ref) and omit unknown fields rather than guessing.',
+      ],
+    }),
     ...(monitoringPaths ? [section('Monitoring and log paths', monitoringPaths)] : []),
     ...(input.projectsTopology
       ? [

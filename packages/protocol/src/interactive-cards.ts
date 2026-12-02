@@ -1,0 +1,1051 @@
+export const INTERACTIVE_CARD_FENCE_TAG = 'farmslot-card';
+export const INTERACTIVE_CARD_VERSION = 1 as const;
+
+const MAX_CARD_JSON_CHARS = 16_384;
+const MAX_ID_CHARS = 120;
+const MAX_TITLE_CHARS = 200;
+const MAX_DETAIL_CHARS = 1_000;
+const MAX_SUBMIT_LABEL_CHARS = 60;
+const MAX_QUESTIONS = 6;
+const MAX_OPTIONS_PER_QUESTION = 12;
+const MAX_PROMPT_CHARS = 400;
+const MAX_OPTION_LABEL_CHARS = 160;
+const MAX_OPTION_DESCRIPTION_CHARS = 400;
+const MAX_BADGE_CHARS = 40;
+const MAX_FIELD_CHARS = 160;
+const MAX_TASK_CHARS = 500;
+const MAX_LINKS = 6;
+const MAX_DEVICE_PANES = 8;
+const SAFE_VIEW_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const SAFE_DEVICE_PANE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}:[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const SAFE_REPO_RE = /^[a-zA-Z0-9._-]{1,100}\/[a-zA-Z0-9._-]{1,100}$/;
+
+const RESERVED_RECORD_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'toString',
+  'valueOf',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  'toLocaleString',
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
+]);
+
+const ENVELOPE_KEYS = ['version', 'kind', 'id', 'title', 'detail', 'submitLabel', 'links'] as const;
+const CHOICE_CARD_KEYS: ReadonlySet<string> = new Set([...ENVELOPE_KEYS, 'questions']);
+const CHOICE_QUESTION_KEYS: ReadonlySet<string> = new Set([
+  'id',
+  'prompt',
+  'multiSelect',
+  'allowCustom',
+  'options',
+]);
+const CHOICE_OPTION_KEYS: ReadonlySet<string> = new Set([
+  'id',
+  'label',
+  'description',
+  'badge',
+  'recommended',
+]);
+const DISPATCH_CARD_KEYS: ReadonlySet<string> = new Set([
+  ...ENVELOPE_KEYS,
+  'project',
+  'task',
+  'flow',
+  'machine',
+  'slot',
+  'runner',
+  'model',
+  'effort',
+  'allowDirectDispatch',
+]);
+const NAVIGATE_CARD_KEYS: ReadonlySet<string> = new Set(ENVELOPE_KEYS);
+const LINK_KEYS: ReadonlySet<string> = new Set(['label', 'description', 'target']);
+const TARGET_KEYS_BY_VIEW: Readonly<Record<string, ReadonlySet<string>>> = {
+  run: new Set(['view', 'runId', 'tab']),
+  slot: new Set(['view', 'slotId', 'tab']),
+  devices: new Set(['view', 'panes']),
+  pr: new Set(['view', 'repo', 'number']),
+  backlog: new Set(['view', 'itemId']),
+  settings: new Set(['view']),
+};
+
+export type InteractiveCardRunTab = 'overview' | 'evidence' | 'timeline';
+export type InteractiveCardSlotTab = 'overview' | 'terminal';
+
+/** Strict discriminated union of safe, Farmslot-native navigation targets (never arbitrary raw URLs). */
+export type InteractiveCardTarget =
+  | { view: 'run'; runId: string; tab?: InteractiveCardRunTab }
+  | { view: 'slot'; slotId: string; tab?: InteractiveCardSlotTab }
+  | { view: 'devices'; panes?: string[] }
+  | { view: 'pr'; repo?: string; number?: number }
+  | { view: 'backlog'; itemId?: string }
+  | { view: 'settings' };
+
+export interface InteractiveCardLink {
+  label: string;
+  description?: string;
+  target: InteractiveCardTarget;
+}
+
+export interface CompanionCardRoute {
+  pathname: string;
+  params?: Record<string, string>;
+}
+
+/** Canonical shared envelope for every `farmslot-card` proposal. */
+export interface InteractiveCardEnvelope {
+  version?: 1;
+  kind: string;
+  id?: string;
+  title: string;
+  detail?: string;
+  submitLabel?: string;
+  links?: InteractiveCardLink[];
+}
+
+export interface InteractiveChoiceOption {
+  id?: string;
+  label: string;
+  description?: string;
+  badge?: string;
+  recommended?: boolean;
+}
+
+export interface InteractiveChoiceQuestion {
+  id: string;
+  prompt: string;
+  multiSelect?: boolean;
+  allowCustom?: boolean;
+  options: InteractiveChoiceOption[];
+}
+
+export interface InteractiveChoiceCard extends InteractiveCardEnvelope {
+  kind: 'choice';
+  questions: InteractiveChoiceQuestion[];
+}
+
+export interface InteractiveDispatchCard extends InteractiveCardEnvelope {
+  kind: 'dispatch';
+  project?: string;
+  task?: string;
+  flow?: string;
+  machine?: string;
+  slot?: string;
+  runner?: string;
+  model?: string;
+  effort?: string;
+  allowDirectDispatch?: boolean;
+}
+
+export interface InteractiveNavigateCard extends InteractiveCardEnvelope {
+  kind: 'navigate';
+  links: InteractiveCardLink[];
+}
+
+export type NativeInteractiveCard =
+  | InteractiveChoiceCard
+  | InteractiveDispatchCard
+  | InteractiveNavigateCard;
+
+/** Lifecycle phase for a rendered interactive card proposal. */
+export type InteractiveCardPhase =
+  | 'open'
+  | 'queued'
+  | 'submitted'
+  | 'dispatching'
+  | 'dispatched'
+  | 'dispatch-uncertain'
+  | 'dismissed'
+  | 'replaced';
+
+/** Explicit operator decision receipt (cards propose; only user actions produce receipts). */
+export type InteractiveCardReceipt =
+  | { phase: 'queued'; commandId: string; summary: string }
+  | { phase: 'submitted'; summary: string }
+  | { phase: 'dispatching'; summary: string }
+  | { phase: 'dispatched'; runId: string; summary: string }
+  | { phase: 'dispatch-uncertain'; summary: string; message?: string }
+  | { phase: 'dismissed' };
+
+/** Pluggable parser/validator spec so future card kinds extend the same envelope cleanly. */
+export interface InteractiveCardKindSpec<
+  TCard extends InteractiveCardEnvelope = InteractiveCardEnvelope,
+> {
+  readonly kind: TCard['kind'];
+  parse(raw: Readonly<Record<string, unknown>>, envelope: InteractiveCardEnvelope): TCard | null;
+}
+
+export type InteractiveCardSegment<TCard extends InteractiveCardEnvelope = NativeInteractiveCard> =
+  | { type: 'markdown'; text: string }
+  | { type: 'card'; card: TCard; index: number };
+
+export interface InteractiveDispatchSelection {
+  project?: string;
+  task?: string;
+  flow?: string;
+  machine?: string;
+  slot?: string;
+  runner?: string;
+  model?: string;
+  effort?: string;
+  note?: string;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasOnlyKeys(
+  record: Readonly<Record<string, unknown>>,
+  allowed: ReadonlySet<string>,
+): boolean {
+  for (const key of Object.keys(record)) {
+    if (!allowed.has(key)) return false;
+  }
+  return true;
+}
+
+/** True when `key` is safe to store in a plain record without colliding with Object.prototype. */
+export function isSafeInteractiveCardKey(key: string): boolean {
+  return !RESERVED_RECORD_KEYS.has(key) && !(key in Object.prototype);
+}
+
+function readRequiredString(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+  maxLength: number,
+): string | null {
+  if (!Object.hasOwn(record, key)) return null;
+  const raw = record[key];
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > maxLength) return null;
+  return trimmed;
+}
+
+function readOptionalString(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+  maxLength: number,
+): { ok: true; value: string | undefined } | { ok: false } {
+  if (!Object.hasOwn(record, key) || record[key] === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const raw = record[key];
+  if (typeof raw !== 'string') return { ok: false };
+  const trimmed = raw.trim();
+  if (trimmed.length > maxLength) return { ok: false };
+  return { ok: true, value: trimmed || undefined };
+}
+
+function readOptionalBoolean(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): { ok: true; value: boolean | undefined } | { ok: false } {
+  if (!Object.hasOwn(record, key) || record[key] === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const raw = record[key];
+  if (typeof raw !== 'boolean') return { ok: false };
+  return { ok: true, value: raw };
+}
+
+function validateChoiceOption(raw: unknown): InteractiveChoiceOption | null {
+  if (!isPlainRecord(raw) || !hasOnlyKeys(raw, CHOICE_OPTION_KEYS)) return null;
+  const id = readOptionalString(raw, 'id', MAX_ID_CHARS);
+  if (!id.ok) return null;
+  const label = readRequiredString(raw, 'label', MAX_OPTION_LABEL_CHARS);
+  if (!label) return null;
+  const description = readOptionalString(raw, 'description', MAX_OPTION_DESCRIPTION_CHARS);
+  if (!description.ok) return null;
+  const badge = readOptionalString(raw, 'badge', MAX_BADGE_CHARS);
+  if (!badge.ok) return null;
+  const recommended = readOptionalBoolean(raw, 'recommended');
+  if (!recommended.ok) return null;
+
+  return {
+    ...(id.value !== undefined ? { id: id.value } : {}),
+    label,
+    ...(description.value !== undefined ? { description: description.value } : {}),
+    ...(badge.value !== undefined ? { badge: badge.value } : {}),
+    ...(recommended.value !== undefined ? { recommended: recommended.value } : {}),
+  };
+}
+
+function validateChoiceQuestion(raw: unknown): InteractiveChoiceQuestion | null {
+  if (!isPlainRecord(raw) || !hasOnlyKeys(raw, CHOICE_QUESTION_KEYS)) return null;
+  const id = readRequiredString(raw, 'id', MAX_ID_CHARS);
+  if (!id || !isSafeInteractiveCardKey(id)) return null;
+  const prompt = readRequiredString(raw, 'prompt', MAX_PROMPT_CHARS);
+  if (!prompt) return null;
+  const multiSelect = readOptionalBoolean(raw, 'multiSelect');
+  if (!multiSelect.ok) return null;
+  const allowCustom = readOptionalBoolean(raw, 'allowCustom');
+  if (!allowCustom.ok) return null;
+
+  if (
+    !Array.isArray(raw.options) ||
+    raw.options.length < 1 ||
+    raw.options.length > MAX_OPTIONS_PER_QUESTION
+  ) {
+    return null;
+  }
+
+  const options: InteractiveChoiceOption[] = [];
+  const seenLabels = new Set<string>();
+  for (const item of raw.options) {
+    const option = validateChoiceOption(item);
+    if (!option) return null;
+    if (seenLabels.has(option.label)) return null;
+    seenLabels.add(option.label);
+    options.push(option);
+  }
+
+  return {
+    id,
+    prompt,
+    ...(multiSelect.value !== undefined ? { multiSelect: multiSelect.value } : {}),
+    ...(allowCustom.value !== undefined ? { allowCustom: allowCustom.value } : {}),
+    options,
+  };
+}
+
+const CHOICE_CARD_KIND: InteractiveCardKindSpec<InteractiveChoiceCard> = {
+  kind: 'choice',
+  parse(raw, envelope) {
+    if (!hasOnlyKeys(raw, CHOICE_CARD_KEYS)) return null;
+    if (
+      !Array.isArray(raw.questions) ||
+      raw.questions.length < 1 ||
+      raw.questions.length > MAX_QUESTIONS
+    ) {
+      return null;
+    }
+    const questions: InteractiveChoiceQuestion[] = [];
+    const seenIds = new Set<string>();
+    for (const item of raw.questions) {
+      const question = validateChoiceQuestion(item);
+      if (!question) return null;
+      if (seenIds.has(question.id)) return null;
+      seenIds.add(question.id);
+      questions.push(question);
+    }
+    return {
+      ...envelope,
+      kind: 'choice',
+      questions,
+    };
+  },
+};
+
+const DISPATCH_CARD_KIND: InteractiveCardKindSpec<InteractiveDispatchCard> = {
+  kind: 'dispatch',
+  parse(raw, envelope) {
+    if (!hasOnlyKeys(raw, DISPATCH_CARD_KEYS)) return null;
+    const project = readOptionalString(raw, 'project', MAX_FIELD_CHARS);
+    const task = readOptionalString(raw, 'task', MAX_TASK_CHARS);
+    const flow = readOptionalString(raw, 'flow', MAX_FIELD_CHARS);
+    const machine = readOptionalString(raw, 'machine', MAX_FIELD_CHARS);
+    const slot = readOptionalString(raw, 'slot', MAX_FIELD_CHARS);
+    const runner = readOptionalString(raw, 'runner', MAX_FIELD_CHARS);
+    const model = readOptionalString(raw, 'model', MAX_FIELD_CHARS);
+    const effort = readOptionalString(raw, 'effort', MAX_FIELD_CHARS);
+    const allowDirectDispatch = readOptionalBoolean(raw, 'allowDirectDispatch');
+
+    if (
+      !project.ok ||
+      !task.ok ||
+      !flow.ok ||
+      !machine.ok ||
+      !slot.ok ||
+      !runner.ok ||
+      !model.ok ||
+      !effort.ok ||
+      !allowDirectDispatch.ok
+    ) {
+      return null;
+    }
+
+    return {
+      ...envelope,
+      kind: 'dispatch',
+      ...(project.value !== undefined ? { project: project.value } : {}),
+      ...(task.value !== undefined ? { task: task.value } : {}),
+      ...(flow.value !== undefined ? { flow: flow.value } : {}),
+      ...(machine.value !== undefined ? { machine: machine.value } : {}),
+      ...(slot.value !== undefined ? { slot: slot.value } : {}),
+      ...(runner.value !== undefined ? { runner: runner.value } : {}),
+      ...(model.value !== undefined ? { model: model.value } : {}),
+      ...(effort.value !== undefined ? { effort: effort.value } : {}),
+      ...(allowDirectDispatch.value !== undefined
+        ? { allowDirectDispatch: allowDirectDispatch.value }
+        : {}),
+    };
+  },
+};
+
+const VALID_RUN_TABS = new Set<InteractiveCardRunTab>(['overview', 'evidence', 'timeline']);
+const VALID_SLOT_TABS = new Set<InteractiveCardSlotTab>(['overview', 'terminal']);
+
+function readSafeViewId(record: Readonly<Record<string, unknown>>, key: string): string | null {
+  if (!Object.hasOwn(record, key)) return null;
+  const raw = record[key];
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!SAFE_VIEW_ID_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+/** Validate a typed semantic navigation target (strictly Farmslot-native views; never raw URLs). */
+export function validateInteractiveCardTarget(raw: unknown): InteractiveCardTarget | null {
+  if (!isPlainRecord(raw)) return null;
+  const view = raw.view;
+  if (typeof view !== 'string' || !Object.hasOwn(TARGET_KEYS_BY_VIEW, view)) return null;
+  const allowedKeys = TARGET_KEYS_BY_VIEW[view];
+  if (!allowedKeys || !hasOnlyKeys(raw, allowedKeys)) return null;
+
+  switch (view) {
+    case 'run': {
+      const runId = readSafeViewId(raw, 'runId');
+      if (!runId) return null;
+      const tab = raw.tab;
+      if (tab !== undefined) {
+        if (typeof tab !== 'string' || !VALID_RUN_TABS.has(tab as InteractiveCardRunTab)) {
+          return null;
+        }
+        return { view: 'run', runId, tab: tab as InteractiveCardRunTab };
+      }
+      return { view: 'run', runId };
+    }
+    case 'slot': {
+      const slotId = readSafeViewId(raw, 'slotId');
+      if (!slotId) return null;
+      const tab = raw.tab;
+      if (tab !== undefined) {
+        if (typeof tab !== 'string' || !VALID_SLOT_TABS.has(tab as InteractiveCardSlotTab)) {
+          return null;
+        }
+        return { view: 'slot', slotId, tab: tab as InteractiveCardSlotTab };
+      }
+      return { view: 'slot', slotId };
+    }
+    case 'devices': {
+      if (raw.panes === undefined) return { view: 'devices' };
+      if (
+        !Array.isArray(raw.panes) ||
+        raw.panes.length === 0 ||
+        raw.panes.length > MAX_DEVICE_PANES
+      ) {
+        return null;
+      }
+      const panes: string[] = [];
+      for (const pane of raw.panes) {
+        if (typeof pane !== 'string') return null;
+        const trimmed = pane.trim();
+        if (!SAFE_DEVICE_PANE_RE.test(trimmed)) return null;
+        panes.push(trimmed);
+      }
+      return { view: 'devices', panes };
+    }
+    case 'pr': {
+      let repo: string | undefined;
+      if (raw.repo !== undefined) {
+        if (typeof raw.repo !== 'string') return null;
+        const trimmed = raw.repo.trim();
+        if (!SAFE_REPO_RE.test(trimmed)) return null;
+        repo = trimmed;
+      }
+      let number: number | undefined;
+      if (raw.number !== undefined) {
+        if (
+          typeof raw.number !== 'number' ||
+          !Number.isSafeInteger(raw.number) ||
+          raw.number < 1 ||
+          raw.number > 1_000_000
+        ) {
+          return null;
+        }
+        number = raw.number;
+      }
+      if (number !== undefined && repo === undefined) return null;
+      return {
+        view: 'pr',
+        ...(repo !== undefined ? { repo } : {}),
+        ...(number !== undefined ? { number } : {}),
+      };
+    }
+    case 'backlog': {
+      if (raw.itemId === undefined) return { view: 'backlog' };
+      const itemId = readSafeViewId(raw, 'itemId');
+      if (!itemId) return null;
+      return { view: 'backlog', itemId };
+    }
+    case 'settings':
+      return { view: 'settings' };
+    default:
+      return null;
+  }
+}
+
+function validateInteractiveCardLink(raw: unknown): InteractiveCardLink | null {
+  if (!isPlainRecord(raw) || !hasOnlyKeys(raw, LINK_KEYS)) return null;
+  const label = readRequiredString(raw, 'label', MAX_OPTION_LABEL_CHARS);
+  if (!label) return null;
+  const description = readOptionalString(raw, 'description', MAX_OPTION_DESCRIPTION_CHARS);
+  if (!description.ok) return null;
+  const target = validateInteractiveCardTarget(raw.target);
+  if (!target) return null;
+  return {
+    label,
+    ...(description.value !== undefined ? { description: description.value } : {}),
+    target,
+  };
+}
+
+function validateOptionalLinks(
+  raw: Readonly<Record<string, unknown>>,
+): { ok: true; value: InteractiveCardLink[] | undefined } | { ok: false } {
+  if (!Object.hasOwn(raw, 'links') || raw.links === undefined) {
+    return { ok: true, value: undefined };
+  }
+  if (!Array.isArray(raw.links) || raw.links.length > MAX_LINKS) return { ok: false };
+  const links: InteractiveCardLink[] = [];
+  for (const item of raw.links) {
+    const parsed = validateInteractiveCardLink(item);
+    if (!parsed) return { ok: false };
+    links.push(parsed);
+  }
+  return { ok: true, value: links.length > 0 ? links : undefined };
+}
+
+const NAVIGATE_CARD_KIND: InteractiveCardKindSpec<InteractiveNavigateCard> = {
+  kind: 'navigate',
+  parse(raw, envelope) {
+    if (!hasOnlyKeys(raw, NAVIGATE_CARD_KEYS)) return null;
+    if (!envelope.links || envelope.links.length < 1) return null;
+    return {
+      ...envelope,
+      kind: 'navigate',
+      links: envelope.links,
+    };
+  },
+};
+
+/** Built-in v1 card kinds registered in the default parser. */
+export const BUILTIN_INTERACTIVE_CARD_KINDS: readonly InteractiveCardKindSpec<NativeInteractiveCard>[] =
+  [CHOICE_CARD_KIND, DISPATCH_CARD_KIND, NAVIGATE_CARD_KIND];
+
+function parseEnvelope(raw: Readonly<Record<string, unknown>>): InteractiveCardEnvelope | null {
+  if (
+    Object.hasOwn(raw, 'version') &&
+    raw.version !== undefined &&
+    raw.version !== INTERACTIVE_CARD_VERSION
+  ) {
+    return null;
+  }
+  const kind = readRequiredString(raw, 'kind', MAX_ID_CHARS);
+  if (!kind) return null;
+  const id = readOptionalString(raw, 'id', MAX_ID_CHARS);
+  if (!id.ok) return null;
+  const title = readRequiredString(raw, 'title', MAX_TITLE_CHARS);
+  if (!title) return null;
+  const detail = readOptionalString(raw, 'detail', MAX_DETAIL_CHARS);
+  if (!detail.ok) return null;
+  const submitLabel = readOptionalString(raw, 'submitLabel', MAX_SUBMIT_LABEL_CHARS);
+  if (!submitLabel.ok) return null;
+  const links = validateOptionalLinks(raw);
+  if (!links.ok) return null;
+
+  return {
+    ...(raw.version === INTERACTIVE_CARD_VERSION ? { version: INTERACTIVE_CARD_VERSION } : {}),
+    kind,
+    ...(id.value !== undefined ? { id: id.value } : {}),
+    title,
+    ...(detail.value !== undefined ? { detail: detail.value } : {}),
+    ...(submitLabel.value !== undefined ? { submitLabel: submitLabel.value } : {}),
+    ...(links.value !== undefined ? { links: links.value } : {}),
+  };
+}
+
+/** Validate a parsed JSON value against the built-in and optional extra card kind specs. */
+export function validateInteractiveCard(raw: unknown): NativeInteractiveCard | null;
+export function validateInteractiveCard<TExtra extends InteractiveCardEnvelope>(
+  raw: unknown,
+  extraKinds: readonly InteractiveCardKindSpec<TExtra>[],
+): NativeInteractiveCard | TExtra | null;
+export function validateInteractiveCard<TExtra extends InteractiveCardEnvelope = never>(
+  raw: unknown,
+  extraKinds?: readonly InteractiveCardKindSpec<TExtra>[],
+): NativeInteractiveCard | TExtra | null {
+  if (!isPlainRecord(raw)) return null;
+  const envelope = parseEnvelope(raw);
+  if (!envelope) return null;
+
+  for (const spec of BUILTIN_INTERACTIVE_CARD_KINDS) {
+    if (spec.kind === envelope.kind) {
+      return spec.parse(raw, envelope);
+    }
+  }
+  if (extraKinds) {
+    for (const spec of extraKinds) {
+      if (spec.kind === envelope.kind) {
+        return spec.parse(raw, envelope);
+      }
+    }
+  }
+  return null;
+}
+
+/** Parse and validate a single raw JSON block body from a `farmslot-card` fence. */
+export function parseInteractiveCardBlock(jsonBody: string): NativeInteractiveCard | null;
+export function parseInteractiveCardBlock<TExtra extends InteractiveCardEnvelope>(
+  jsonBody: string,
+  extraKinds: readonly InteractiveCardKindSpec<TExtra>[],
+): NativeInteractiveCard | TExtra | null;
+export function parseInteractiveCardBlock<TExtra extends InteractiveCardEnvelope = never>(
+  jsonBody: string,
+  extraKinds?: readonly InteractiveCardKindSpec<TExtra>[],
+): NativeInteractiveCard | TExtra | null {
+  if (!jsonBody || jsonBody.length > MAX_CARD_JSON_CHARS) return null;
+  try {
+    const parsed: unknown = JSON.parse(jsonBody);
+    return extraKinds
+      ? validateInteractiveCard(parsed, extraKinds)
+      : validateInteractiveCard(parsed);
+  } catch {
+    return null;
+  }
+}
+
+const FENCE_AFTER_PREFIX_RE = /^(`{3,}|~{3,})([^\r\n]*)$/;
+
+/**
+ * Strip optional Markdown indentation, blockquote (`>`), and list-item (`- `, `* `, `+ `, `1. `,
+ * `1) `) prefixes in O(n) time without backtracking. Returns the remainder and whether any
+ * container marker or deep indentation (4+ spaces / tab) was consumed.
+ */
+function stripMarkdownContainerPrefix(line: string): { rest: string; nested: boolean } {
+  let index = 0;
+  let nested = false;
+  let leadingSpaces = 0;
+
+  while (index < line.length && (line[index] === ' ' || line[index] === '\t')) {
+    if (line[index] === '\t') {
+      nested = true;
+    } else {
+      leadingSpaces += 1;
+      if (leadingSpaces > 3) nested = true;
+    }
+    index += 1;
+  }
+
+  while (index < line.length) {
+    const ch = line[index];
+    if (ch === '>') {
+      nested = true;
+      index += 1;
+      while (index < line.length && (line[index] === ' ' || line[index] === '\t')) {
+        index += 1;
+      }
+      continue;
+    }
+    if (
+      (ch === '-' || ch === '*' || ch === '+') &&
+      index + 1 < line.length &&
+      (line[index + 1] === ' ' || line[index + 1] === '\t')
+    ) {
+      nested = true;
+      index += 1;
+      while (index < line.length && (line[index] === ' ' || line[index] === '\t')) {
+        index += 1;
+      }
+      continue;
+    }
+    if (ch !== undefined && ch >= '0' && ch <= '9') {
+      let digits = index;
+      while (
+        digits < line.length &&
+        line[digits]! >= '0' &&
+        line[digits]! <= '9' &&
+        digits - index < 9
+      ) {
+        digits += 1;
+      }
+      if (
+        digits > index &&
+        digits + 1 < line.length &&
+        (line[digits] === '.' || line[digits] === ')') &&
+        (line[digits + 1] === ' ' || line[digits + 1] === '\t')
+      ) {
+        nested = true;
+        index = digits + 1;
+        while (index < line.length && (line[index] === ' ' || line[index] === '\t')) {
+          index += 1;
+        }
+        continue;
+      }
+    }
+    break;
+  }
+
+  return { rest: line.slice(index), nested };
+}
+
+function isClosingFence(
+  lineContent: string,
+  fenceChar: '`' | '~',
+  minLen: number,
+  allowNestedPrefix: boolean,
+): boolean {
+  let index = 0;
+  let leadingSpaces = 0;
+  while (index < lineContent.length) {
+    const ch = lineContent[index];
+    if (ch === ' ') {
+      if (!allowNestedPrefix && leadingSpaces >= 3) break;
+      leadingSpaces += 1;
+      index += 1;
+    } else if (allowNestedPrefix && (ch === '\t' || ch === '>')) {
+      index += 1;
+    } else {
+      break;
+    }
+  }
+  let count = 0;
+  while (index < lineContent.length && lineContent[index] === fenceChar) {
+    index += 1;
+    count += 1;
+  }
+  if (count < minLen) return false;
+  while (index < lineContent.length) {
+    const ch = lineContent[index];
+    if (ch !== ' ' && ch !== '\t') return false;
+    index += 1;
+  }
+  return true;
+}
+
+/**
+ * Parse assistant message text into ordered markdown and interactive card segments.
+ * Only closed ```` ```farmslot-card ```` fences with valid JSON payloads become card segments.
+ * Unclosed streaming fences, malformed JSON, and invalid schemas safely remain plain markdown.
+ */
+export function parseInteractiveCards(
+  text: string,
+): InteractiveCardSegment<NativeInteractiveCard>[];
+export function parseInteractiveCards<TExtra extends InteractiveCardEnvelope>(
+  text: string,
+  extraKinds: readonly InteractiveCardKindSpec<TExtra>[],
+): InteractiveCardSegment<NativeInteractiveCard | TExtra>[];
+export function parseInteractiveCards<TExtra extends InteractiveCardEnvelope = never>(
+  text: string,
+  extraKinds?: readonly InteractiveCardKindSpec<TExtra>[],
+): InteractiveCardSegment<NativeInteractiveCard | TExtra>[] {
+  if (!text) return [];
+  if (!text.includes(INTERACTIVE_CARD_FENCE_TAG)) {
+    return [{ type: 'markdown', text }];
+  }
+
+  const segments: InteractiveCardSegment<NativeInteractiveCard | TExtra>[] = [];
+  let mdStart = 0;
+  let cardIndex = 0;
+  let pos = 0;
+
+  type FenceState =
+    | { kind: 'none' }
+    | { kind: 'other'; fenceChar: '`' | '~'; fenceLen: number; nested: boolean }
+    | { kind: 'card'; fenceLen: number; blockStart: number; bodyStart: number };
+
+  let fence: FenceState = { kind: 'none' };
+
+  while (pos < text.length) {
+    const lineStart = pos;
+    const nl = text.indexOf('\n', pos);
+    const lineEnd = nl === -1 ? text.length : nl + 1;
+    const rawLine =
+      nl === -1
+        ? text.slice(lineStart)
+        : text[nl - 1] === '\r'
+          ? text.slice(lineStart, nl - 1)
+          : text.slice(lineStart, nl);
+    pos = lineEnd;
+
+    if (fence.kind === 'none') {
+      const { rest, nested } = stripMarkdownContainerPrefix(rawLine);
+      const match = FENCE_AFTER_PREFIX_RE.exec(rest);
+      if (!match) continue;
+      const marker = match[1]!;
+      const info = match[2]!.trim();
+      const fenceChar = marker[0] as '`' | '~';
+      if (fenceChar === '`' && info.includes('`')) continue;
+      if (!nested && fenceChar === '`' && info === INTERACTIVE_CARD_FENCE_TAG) {
+        fence = {
+          kind: 'card',
+          fenceLen: marker.length,
+          blockStart: lineStart,
+          bodyStart: lineEnd,
+        };
+      } else {
+        fence = {
+          kind: 'other',
+          fenceChar,
+          fenceLen: marker.length,
+          nested,
+        };
+      }
+      continue;
+    }
+
+    if (fence.kind === 'other') {
+      if (isClosingFence(rawLine, fence.fenceChar, fence.fenceLen, fence.nested)) {
+        fence = { kind: 'none' };
+      }
+      continue;
+    }
+
+    // Inside a farmslot-card fence.
+    if (isClosingFence(rawLine, '`', fence.fenceLen, false)) {
+      const body = text.slice(fence.bodyStart, lineStart);
+      const card = extraKinds
+        ? parseInteractiveCardBlock(body, extraKinds)
+        : parseInteractiveCardBlock(body);
+      if (card) {
+        const before = text.slice(mdStart, fence.blockStart);
+        if (before.trim().length > 0) {
+          const cleaned =
+            cardIndex > 0
+              ? before.replace(/^(?:\r?\n)+/, '').replace(/\s+$/, '')
+              : before.replace(/\s+$/, '');
+          segments.push({ type: 'markdown', text: cleaned });
+        }
+        segments.push({ type: 'card', card, index: cardIndex });
+        cardIndex += 1;
+        mdStart = lineEnd;
+      }
+      fence = { kind: 'none' };
+    }
+  }
+
+  if (cardIndex === 0) {
+    return [{ type: 'markdown', text }];
+  }
+
+  const tail = text.slice(mdStart);
+  if (tail.trim().length > 0) {
+    segments.push({ type: 'markdown', text: tail.replace(/^(?:\r?\n)+/, '') });
+  }
+
+  return segments;
+}
+
+/** True when the message contains at least one valid closed interactive card block. */
+export function hasInteractiveCards(text: string): boolean {
+  if (!text || !text.includes(INTERACTIVE_CARD_FENCE_TAG)) return false;
+  return parseInteractiveCards(text).some((segment) => segment.type === 'card');
+}
+
+/**
+ * Derive a card's current lifecycle phase from its explicit receipt (if any) and whether a later
+ * operator turn or newer interactive card has superseded it in the conversation.
+ */
+export function deriveInteractiveCardPhase(input: {
+  receipt?: InteractiveCardReceipt;
+  superseded?: boolean;
+}): InteractiveCardPhase {
+  if (input.receipt) return input.receipt.phase;
+  if (input.superseded) return 'replaced';
+  return 'open';
+}
+
+export interface QueuedCardCommandLike {
+  commandId: string;
+  state: string;
+  submitted: boolean;
+  accepted: boolean;
+  outcome?: string;
+}
+
+export interface QueuedCardEventLike {
+  type: string;
+  commandId?: string;
+}
+
+/**
+ * Reconcile a `queued` card receipt against session command receipts and transcript events:
+ * - Returns `undefined` (unlocking the card back to `open`) if the queued command was cancelled or dropped.
+ * - Promotes to `{ phase: 'submitted', summary }` once the command is submitted, accepted, or shown in the transcript.
+ * - Otherwise keeps the `queued` receipt unchanged.
+ */
+export function reconcileQueuedCardReceipt(
+  receipt: InteractiveCardReceipt,
+  commands: readonly QueuedCardCommandLike[],
+  events: readonly QueuedCardEventLike[],
+): InteractiveCardReceipt | undefined {
+  if (receipt.phase !== 'queued') return receipt;
+  const match = commands.find((item) => item.commandId === receipt.commandId);
+  if (match && (match.outcome === 'cancelled' || (match.state === 'failed' && !match.submitted))) {
+    return undefined;
+  }
+  const shown = events.some(
+    (event) => event.type === 'command.submitted' && event.commandId === receipt.commandId,
+  );
+  if (shown || match?.submitted || match?.accepted) {
+    return { phase: 'submitted', summary: receipt.summary };
+  }
+  return receipt;
+}
+
+/**
+ * Identify assistant timeline entry keys whose unsubmitted interactive cards have been superseded
+ * by a later user message or a later assistant message containing a valid interactive card.
+ */
+export function resolveSupersededCardEntryKeys(
+  entries: ReadonlyArray<{ key: number; kind: string; text: string }>,
+): Set<number> {
+  const superseded = new Set<number>();
+  let seenLaterTurnOrCard = false;
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i]!;
+    if (entry.kind === 'assistant' && hasInteractiveCards(entry.text)) {
+      if (seenLaterTurnOrCard) {
+        superseded.add(entry.key);
+      }
+      seenLaterTurnOrCard = true;
+    } else if (entry.kind === 'user') {
+      seenLaterTurnOrCard = true;
+    }
+  }
+  return superseded;
+}
+
+function lookupChoiceAnswer(
+  answers: Readonly<Record<string, readonly string[]>> | ReadonlyMap<string, readonly string[]>,
+  questionId: string,
+): readonly string[] | undefined {
+  if (answers instanceof Map) {
+    return answers.get(questionId);
+  }
+  const record = answers as Readonly<Record<string, readonly string[]>>;
+  return Object.hasOwn(record, questionId) ? record[questionId] : undefined;
+}
+
+/** Format an operator's choice-card submission as a concise, unambiguous reply for the native session. */
+export function formatChoiceCardReply(
+  card: InteractiveChoiceCard,
+  answers: Readonly<Record<string, readonly string[]>> | ReadonlyMap<string, readonly string[]>,
+): string {
+  const lines: string[] = [`Selection — ${card.title}`];
+  for (const question of card.questions) {
+    const selected = (lookupChoiceAnswer(answers, question.id) ?? [])
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+    if (selected.length === 0) continue;
+    lines.push(`- ${question.prompt}: ${selected.join(', ')}`);
+  }
+  return lines.join('\n');
+}
+
+/** Format an operator's dispatch-card confirmation as a concise reply for the native session. */
+export function formatDispatchCardReply(
+  card: InteractiveDispatchCard,
+  selection: InteractiveDispatchSelection,
+): string {
+  const fields: Array<[string, string | undefined]> = [
+    ['Project', selection.project],
+    ['Task', selection.task],
+    ['Flow', selection.flow],
+    ['Runner', selection.runner],
+    ['Model', selection.model],
+    ['Effort', selection.effort],
+    ['Machine', selection.machine],
+    ['Slot', selection.slot],
+    ['Note', selection.note],
+  ];
+  const lines = fields
+    .map(([label, value]) => [label, value?.trim()] as const)
+    .filter((entry): entry is readonly [string, string] => Boolean(entry[1]))
+    .map(([label, value]) => `- ${label}: ${value}`);
+
+  if (lines.length === 0) {
+    return `Dispatch settings — ${card.title}: Confirmed defaults`;
+  }
+  return [`Dispatch settings — ${card.title}`, ...lines].join('\n');
+}
+
+/** Resolve a typed semantic card target into a Command Center (Web & Desktop) hash route. */
+export function resolveCommandCenterCardTarget(target: InteractiveCardTarget): string {
+  switch (target.view) {
+    case 'run': {
+      const base = `#run/${encodeURIComponent(target.runId)}`;
+      if (target.tab === 'evidence') return `${base}?panel=evidence&tab=evidence`;
+      if (target.tab === 'timeline') return `${base}?panel=timeline`;
+      return base;
+    }
+    case 'slot': {
+      if (target.tab === 'terminal') {
+        return `#terminal/${encodeURIComponent(target.slotId)}`;
+      }
+      return `#slot/${encodeURIComponent(target.slotId)}`;
+    }
+    case 'devices': {
+      if (!target.panes?.length) return '#devices';
+      const params = new URLSearchParams();
+      for (const pane of target.panes) params.append('devicePanes', pane);
+      return `#devices?${params.toString()}`;
+    }
+    case 'pr': {
+      const params = new URLSearchParams();
+      if (target.repo) params.set('repo', target.repo);
+      if (target.number !== undefined) params.set('pr', String(target.number));
+      const query = params.toString();
+      return query ? `#prs?${query}` : '#prs';
+    }
+    case 'backlog': {
+      return target.itemId ? `#backlog?item=${encodeURIComponent(target.itemId)}` : '#backlog';
+    }
+    case 'settings':
+      return '#config';
+  }
+}
+
+/** Resolve a typed semantic card target into a Companion (iOS & Android) Expo Router route. */
+export function resolveCompanionCardTarget(target: InteractiveCardTarget): CompanionCardRoute {
+  switch (target.view) {
+    case 'run': {
+      const id = encodeURIComponent(target.runId);
+      if (target.tab === 'evidence') return { pathname: `/workspace/run/${id}/evidence` };
+      if (target.tab === 'timeline') return { pathname: `/workspace/run/${id}/timeline` };
+      return { pathname: `/run/${id}` };
+    }
+    case 'slot': {
+      const id = encodeURIComponent(target.slotId);
+      if (target.tab === 'terminal') return { pathname: `/terminal/${id}` };
+      return { pathname: `/slot/${id}` };
+    }
+    case 'devices': {
+      return { pathname: '/(tabs)/fleet' };
+    }
+    case 'pr': {
+      const params: Record<string, string> = {};
+      if (target.repo) params.repo = target.repo;
+      if (target.number !== undefined) params.pr = String(target.number);
+      return {
+        pathname: '/(tabs)/prs',
+        ...(Object.keys(params).length > 0 ? { params } : {}),
+      };
+    }
+    case 'backlog': {
+      return target.itemId
+        ? { pathname: `/backlog/${encodeURIComponent(target.itemId)}` }
+        : { pathname: '/(tabs)/backlog' };
+    }
+    case 'settings':
+      return { pathname: '/(tabs)/settings' };
+  }
+}

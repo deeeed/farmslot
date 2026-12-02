@@ -3,15 +3,19 @@ import { useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  type InteractiveCardReceipt,
   Methods,
   type NativeChatAttachmentRef,
+  type NativeCommandReceipt,
   nativeMultimodalCapabilities,
   type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionListResult,
   type NativeSessionResponse,
   type NativeSessionSendParams,
+  type NativeSessionSendResult,
   type NativeSessionTargetParams,
+  reconcileQueuedCardReceipt,
   type RunGetResult,
   type TaskProgressResult,
 } from '@farmslot/protocol';
@@ -62,6 +66,7 @@ import {
   type SavedConversationControls,
 } from '../../lib/native-conversation';
 import {
+  createInteractiveCardReceiptStore,
   createNativeConversationStorage,
   nativeConversationStorageKey,
 } from '../../lib/native-conversation-storage';
@@ -102,9 +107,15 @@ export interface NativeConversationParams {
   draft?: string;
   draftRequest?: ConversationDraftRequest;
 }
+export type NativeCardSendOutcome =
+  | { status: 'submitted' }
+  | { status: 'queued'; commandId: string }
+  | { status: 'failed' };
+
 type PendingCommand = NativeSessionSendParams & {
   generation: string;
   attachmentRefs?: NativeChatAttachmentRef[];
+  origin?: 'composer' | 'card';
 };
 /** The last timeline built for a conversation, so the next one can reuse its unchanged parts. */
 interface NativeTimelineMemo {
@@ -114,8 +125,10 @@ interface NativeTimelineMemo {
 }
 const NO_EVENTS: NativeSessionEvent[] = [];
 const NO_REQUESTS: NativeSessionEvent[] = [];
+const NO_COMMANDS: NativeCommandReceipt[] = [];
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const conversationStorage = createNativeConversationStorage(AsyncStorage);
+const cardReceiptStore = createInteractiveCardReceiptStore(AsyncStorage);
 
 export function useNativeConversationController(params: NativeConversationParams) {
   const focused = useIsFocused();
@@ -139,6 +152,7 @@ export function useNativeConversationController(params: NativeConversationParams
   const [sentAttachmentPreviews, setSentAttachmentPreviews] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<PendingCommand>();
   const [responses, setResponses] = useState<string[]>([]);
+  const [cardReceipts, setCardReceipts] = useState<Record<string, InteractiveCardReceipt>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   /** Implement runs from a session's start until it opens: one at a time. */
@@ -448,8 +462,9 @@ export function useNativeConversationController(params: NativeConversationParams
     ) {
       pendingRef.current = undefined;
       setPending(undefined);
-      // The host failed it unseen (the session closed while it was queued): back to the composer.
-      if (nativeMessageDropped(receipt)) {
+      // The host failed it unseen (the session closed while it was queued): back to the composer,
+      // unless the command originated from an interactive card (never clobber the active draft).
+      if (nativeMessageDropped(receipt) && command.origin !== 'card') {
         draftRef.current = command.text;
         setDraft(command.text);
       }
@@ -460,6 +475,114 @@ export function useNativeConversationController(params: NativeConversationParams
   }, [caughtUp, snapshot, ready, persist]);
 
   const session = snapshot?.session;
+  const cardReceiptsRef = useRef(cardReceipts);
+  cardReceiptsRef.current = cardReceipts;
+  const updateCardReceipts = useCallback(
+    (
+      updater: (
+        current: Record<string, InteractiveCardReceipt>,
+      ) => Record<string, InteractiveCardReceipt>,
+    ) => {
+      setCardReceipts((current) => {
+        const next = updater(current);
+        cardReceiptsRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+  const cardSessionScope = `${session?.executionNodeId ?? ''}:${session?.id ?? ''}`;
+  const cardSessionScopeRef = useRef(cardSessionScope);
+  cardSessionScopeRef.current = cardSessionScope;
+  const latestCommandsRef = useRef<readonly NativeCommandReceipt[]>(NO_COMMANDS);
+  latestCommandsRef.current = snapshot?.commands ?? NO_COMMANDS;
+  const latestEventsRef = useRef<readonly NativeSessionEvent[]>(NO_EVENTS);
+  latestEventsRef.current = transcript.events;
+  const historyTargetRef = useRef(historyTarget);
+  historyTargetRef.current = historyTarget;
+
+  const reconcileScopedQueuedReceipts = useCallback(
+    (
+      source: Record<string, InteractiveCardReceipt>,
+      activeScope: string,
+      commands: readonly NativeCommandReceipt[],
+      events: readonly NativeSessionEvent[],
+    ) => {
+      if (!activeScope || activeScope === ':') {
+        return { next: source, changed: false, promoted: [], removed: [] };
+      }
+      const prefix = `${activeScope}:`;
+      let changed = false;
+      const next: Record<string, InteractiveCardReceipt> = {};
+      const promoted: Array<[string, InteractiveCardReceipt]> = [];
+      const removed: string[] = [];
+      for (const [key, item] of Object.entries(source)) {
+        if (item.phase !== 'queued' || !key.startsWith(prefix)) {
+          next[key] = item;
+          continue;
+        }
+        const reconciled = reconcileQueuedCardReceipt(item, commands, events);
+        if (reconciled !== item) changed = true;
+        if (reconciled) {
+          next[key] = reconciled;
+          if (reconciled.phase === 'submitted') {
+            promoted.push([key, reconciled]);
+          }
+        } else {
+          removed.push(key);
+        }
+      }
+      return { next: changed ? next : source, changed, promoted, removed };
+    },
+    [],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void cardReceiptStore.load().then((persisted) => {
+      if (!active || !alive.current) return;
+      const entries = Object.entries(persisted);
+      if (entries.length === 0) return;
+      const merged = { ...persisted, ...cardReceiptsRef.current };
+      const { next, promoted, removed } = reconcileScopedQueuedReceipts(
+        merged,
+        cardSessionScopeRef.current,
+        latestCommandsRef.current,
+        latestEventsRef.current,
+      );
+      cardReceiptsRef.current = next;
+      setCardReceipts(next);
+      for (const [key, settled] of promoted) {
+        void cardReceiptStore.save(key, settled);
+      }
+      for (const key of removed) {
+        void cardReceiptStore.remove(key);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [cardSessionScope, reconcileScopedQueuedReceipts]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    const { next, changed, promoted, removed } = reconcileScopedQueuedReceipts(
+      cardReceiptsRef.current,
+      cardSessionScope,
+      snapshot.commands,
+      transcript.events,
+    );
+    if (!changed) return;
+    cardReceiptsRef.current = next;
+    setCardReceipts(next);
+    for (const [key, settled] of promoted) {
+      void cardReceiptStore.save(key, settled);
+    }
+    for (const key of removed) {
+      void cardReceiptStore.remove(key);
+    }
+  }, [snapshot, transcript.events, cardSessionScope, reconcileScopedQueuedReceipts]);
+
   const multimodal = useMemo(
     () =>
       nativeMultimodalCapabilities(
@@ -651,11 +774,13 @@ export function useNativeConversationController(params: NativeConversationParams
     generation: string,
     text: string,
     attachmentRefs?: NativeChatAttachmentRef[],
+    origin: 'composer' | 'card' = 'composer',
   ): PendingCommand => ({
     ...to,
     generation,
     commandId: `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     text,
+    ...(origin === 'card' ? { origin: 'card' } : {}),
     ...(attachmentRefs?.length
       ? {
           attachments: attachmentRefs.map((ref) => ({ attachmentId: ref.attachmentId })),
@@ -665,8 +790,8 @@ export function useNativeConversationController(params: NativeConversationParams
   });
   /** Sends a message already kept as its conversation's pending one. */
   const deliver = (command: PendingCommand, delivery?: 'steer') => {
-    const { generation: _, attachmentRefs: _refs, ...request } = command;
-    return client!.request(
+    const { generation: _, attachmentRefs: _refs, origin: _origin, ...request } = command;
+    return client!.request<NativeSessionSendResult>(
       Methods.NATIVE_SESSION_SEND,
       { ...request, ...(delivery ? { delivery } : {}) },
       30_000,
@@ -739,6 +864,94 @@ export function useNativeConversationController(params: NativeConversationParams
         throw cause;
       }
     }, 'current');
+  const sendText = async (text: string): Promise<NativeCardSendOutcome> => {
+    let outcome: NativeCardSendOutcome = { status: 'failed' };
+    await mutate(async () => {
+      const trimmed = text.trim();
+      if (!session || !nativeSendLabel(session.state) || pendingRef.current || !trimmed) return;
+      const command = newCommand(target, session.generation, trimmed, undefined, 'card');
+      pendingRef.current = command;
+      setPending(command);
+      let issued = false;
+      try {
+        await persist(draftRef.current, command, responsesRef.current);
+        assertCurrentControls('current');
+        issued = true;
+        const result = await deliver(command);
+        outcome =
+          result?.queued && !result.submitted
+            ? { status: 'queued', commandId: result.commandId || command.commandId }
+            : { status: 'submitted' };
+      } catch (cause) {
+        if (!issued) {
+          pendingRef.current = undefined;
+          if (alive.current) setPending(undefined);
+          try {
+            await persist(draftRef.current, undefined, responsesRef.current);
+          } catch (storageFailure) {
+            throw new AggregateError([cause, storageFailure], 'Cannot restore pending state.');
+          }
+        }
+        throw cause;
+      }
+    }, 'current');
+    return outcome;
+  };
+  const sendTextRef = useRef(sendText);
+  sendTextRef.current = sendText;
+  const submitCard = useCallback(
+    async (cardKey: string, replyText: string, summary: string): Promise<NativeCardSendOutcome> => {
+      const originScope = cardSessionScopeRef.current;
+      const outcome = await sendTextRef.current(replyText);
+      const sameScope = alive.current && cardSessionScopeRef.current === originScope;
+      if (outcome.status === 'submitted') {
+        const nextReceipt: InteractiveCardReceipt = { phase: 'submitted', summary };
+        void cardReceiptStore.save(cardKey, nextReceipt);
+        if (sameScope) {
+          updateCardReceipts((current) => ({ ...current, [cardKey]: nextReceipt }));
+        }
+        return sameScope ? outcome : { status: 'failed' };
+      }
+      if (outcome.status === 'queued') {
+        const cachedData = historyTargetRef.current
+          ? getResourceCache()?.conversations?.read(historyTargetRef.current)?.data
+          : undefined;
+        const commands = cachedData?.commands ?? latestCommandsRef.current;
+        const events = cachedData?.events ?? latestEventsRef.current;
+        const queuedReceipt: InteractiveCardReceipt = {
+          phase: 'queued',
+          commandId: outcome.commandId,
+          summary,
+        };
+        const reconciled = reconcileQueuedCardReceipt(queuedReceipt, commands, events);
+        if (!reconciled) {
+          return { status: 'failed' };
+        }
+        if (reconciled.phase === 'submitted') {
+          void cardReceiptStore.save(cardKey, reconciled);
+          if (sameScope) {
+            updateCardReceipts((current) => ({ ...current, [cardKey]: reconciled }));
+          }
+          return sameScope ? { status: 'submitted' } : { status: 'failed' };
+        }
+        void cardReceiptStore.save(cardKey, reconciled);
+        if (sameScope) {
+          updateCardReceipts((current) => ({ ...current, [cardKey]: reconciled }));
+        }
+        return sameScope ? outcome : { status: 'failed' };
+      }
+      return outcome;
+    },
+    [updateCardReceipts],
+  );
+  const dismissCard = useCallback(
+    (cardKey: string) => {
+      const dismissed: InteractiveCardReceipt = { phase: 'dismissed' };
+      updateCardReceipts((current) => ({ ...current, [cardKey]: dismissed }));
+      void cardReceiptStore.save(cardKey, dismissed);
+    },
+    [updateCardReceipts],
+  );
   const retry = () =>
     mutate(async () => {
       const command = pendingRef.current;
@@ -855,13 +1068,9 @@ export function useNativeConversationController(params: NativeConversationParams
   const pendingText =
     pending && !nativeMessageShown(transcript.events, pending.commandId) ? pending.text : undefined;
   const uploadingAttachments = attachments.some((item) => item.status === 'uploading');
+  const canSendInput = writable && !!sendLabel && !pending && !busy;
   const canSend =
-    writable &&
-    !!sendLabel &&
-    !pending &&
-    !busy &&
-    !uploadingAttachments &&
-    (!!draft.trim() || attachments.length > 0);
+    canSendInput && !uploadingAttachments && (!!draft.trim() || attachments.length > 0);
   const proof = useRef({
     focused,
     observation: runObservation,
@@ -930,11 +1139,14 @@ export function useNativeConversationController(params: NativeConversationParams
       session,
       entries,
       rows,
+      events: transcript.events,
+      commands: snapshot?.commands ?? NO_COMMANDS,
       work,
       workspace,
       turnDiffs,
       requests: snapshot?.pendingRequests ?? NO_REQUESTS,
       responses,
+      cardReceipts,
       draft,
       attachments,
       multimodal,
@@ -959,6 +1171,7 @@ export function useNativeConversationController(params: NativeConversationParams
       ready,
       connected: heldConnected,
       writable,
+      canSendInput,
       canSend,
       canSteer: canSend && nativeSteerAvailable(session, snapshot?.pendingRequests),
       /** The proposal Implement is offered on, while a new session can start. */
@@ -1072,6 +1285,9 @@ export function useNativeConversationController(params: NativeConversationParams
         }
       },
       send,
+      sendText,
+      submitCard,
+      dismissCard,
       addAttachment,
       removeAttachment,
       retryAttachment,
