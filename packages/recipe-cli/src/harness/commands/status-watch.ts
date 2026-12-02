@@ -7,7 +7,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { isTerminalWorkerSignalStatus } from '@farmslot/protocol';
+import {
+  isRecipeFlowUpdate,
+  isTerminalWorkerSignalStatus,
+  type RecipeFlowUpdate,
+} from '@farmslot/protocol';
+import { RECIPE_PENDING_FLOW_FILE } from '@farmslot/recipe-runner';
 import { readOperationProgress } from '@farmslot/recipe-runner/runtime/operation';
 
 import { color } from '../cli-color.js';
@@ -181,6 +186,16 @@ export async function runStatusWatch(
         }
       })
     : undefined;
+  // The live recipe run's flow, read only while a command is running.
+  const liveFlow = (view: TaskView): RecipeFlowUpdate | undefined => {
+    if (!view.operations.some((operation) => operation.status === 'running')) return undefined;
+    return readLiveRecipeFlow(
+      recipeRunAttemptsRoot(options.target, {
+        ...(options.taskDir ? { explicit: options.taskDir } : {}),
+        ...(view.activity.ongoing && view.taskDir ? { active: view.taskDir } : {}),
+      }),
+    );
+  };
   // The newest run of the task this watch shows, served live: the task it was asked for or
   // sees in progress, else the writer's binding. Retained history never stands in for it.
   const openEvidence = async (view: TaskView): Promise<{ text: string; ok: boolean }> => {
@@ -296,7 +311,7 @@ export async function runStatusWatch(
               ]
             : [];
         deps.write(
-          `${deps.isTty && options.watch ? CLEAR_SCREEN : ''}${[...renderTaskView(view, title, options.taskDir !== undefined, deps.isTty && options.watch ? process.stdout.columns : undefined), ...footer].join('\n')}\n`,
+          `${deps.isTty && options.watch ? CLEAR_SCREEN : ''}${[...renderTaskView(view, title, options.taskDir !== undefined, deps.isTty && options.watch ? process.stdout.columns : undefined, liveFlow(view)), ...footer].join('\n')}\n`,
         );
       }
 
@@ -372,11 +387,52 @@ function defaultServeEvidence(dir: string): Promise<RunEvidenceServer> {
 
 // `explicitTask` is true when the caller named the task directory: its rows are
 // shown even when it is not in progress, because that is what was asked for.
+/**
+ * The live flow of the newest recipe run under `root`: the runner keeps its pending flow
+ * (progress over the whole expanded flow, nested recipes included) in the run folder until
+ * the run ends, so a missing or unreadable file means no live run.
+ */
+export function readLiveRecipeFlow(root: string): RecipeFlowUpdate | undefined {
+  try {
+    const newest = fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort()
+      .at(-1);
+    if (!newest) return undefined;
+    const update: unknown = JSON.parse(
+      fs.readFileSync(path.join(root, newest, RECIPE_PENDING_FLOW_FILE), 'utf8'),
+    );
+    return isRecipeFlowUpdate(update) ? update : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const BAR_WIDTH = 20;
+
+/** `[████████░░░░] 9/15 · smoke-journey › perps.smoke · ` when the flow total is exact. */
+export function renderFlowProgress(flow: RecipeFlowUpdate | undefined): string {
+  if (!flow) return '';
+  const { current, completed, total } = flow.progress;
+  // Enclosing invocations by id; the root and the active node itself are already on the line.
+  const crumbs = (flow.ancestry?.breadcrumbs ?? [])
+    .slice(1, -1)
+    .map((crumb) => crumb.id.split('/').at(-1))
+    .join(' › ');
+  const trail = crumbs ? `${crumbs} › ` : '';
+  if (total === null || total <= 0) return `step ${current} · ${completed} done · ${trail}`;
+  const filled = Math.min(BAR_WIDTH, Math.round((completed / total) * BAR_WIDTH));
+  return `[${'█'.repeat(filled)}${'░'.repeat(BAR_WIDTH - filled)}] ${current}/${total} · ${trail}`;
+}
+
 export function renderTaskView(
   view: TaskView,
   title: string,
   explicitTask = false,
   width?: number,
+  flow?: RecipeFlowUpdate,
 ): string[] {
   const out = (style: string, text: string) => color(style, text, { stream: process.stdout });
   // Details of a task that is not in progress are history; they would read as
@@ -476,7 +532,7 @@ export function renderTaskView(
           `  prepare ${out('info', view.prepare.step)} · ${view.prepare.completed}/${view.prepare.total} steps · ${formatDuration(view.prepare.elapsedMs)}`,
         ]
       : []),
-    ...renderOperations(view, out),
+    ...renderOperations(view, out, flow),
   ];
   // A step that runs many harness commands without ticking a row is still live;
   // the journal is the proof, so show it.
@@ -782,7 +838,11 @@ function joinParts(parts: Array<string | false | undefined>, separator = ' · ')
   return parts.filter((part): part is string => Boolean(part)).join(separator);
 }
 
-function renderOperations(view: TaskView, out: (style: string, text: string) => string): string[] {
+function renderOperations(
+  view: TaskView,
+  out: (style: string, text: string) => string,
+  flow?: RecipeFlowUpdate,
+): string[] {
   const active = view.operations.filter(
     (operation) => operation.status === 'running' && operation.ownerAlive,
   );
@@ -825,7 +885,9 @@ function renderOperations(view: TaskView, out: (style: string, text: string) => 
       ),
     );
   }
-  const stepLabel = progress ? `step ${progress.stageCount} · ` : '';
+  // Position comes from the runner's flow (whole flow, nested recipes expanded), never from
+  // the command's own stage count, which mixes phases, scripts and nodes.
+  const stepLabel = renderFlowProgress(flow);
   // Only records that carry progress get the step age; older records render as before.
   const stageAge =
     progress && innermost.stageStartedAt

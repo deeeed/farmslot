@@ -1,1 +1,1 @@
-- `status --watch` shows the step number of the running operation, how long the current step has run, and the last three finished steps above it.
+- `status --watch` shows the running recipe's position from the runner's pending flow: a bar and `N/total` when the total is exact, `step N · M done` when the graph branches, and the enclosing recipe calls. It also shows how long the current step has run and the last three finished steps.
