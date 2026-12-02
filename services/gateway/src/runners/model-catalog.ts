@@ -491,7 +491,11 @@ export class NodeModelCatalogs {
   ): boolean | undefined {
     const byNode = this.listings.get(runner);
     if (!byNode) return undefined;
+    const now = Date.now();
+    const isFresh = (entry: NodeModelListing): boolean =>
+      entry.observedAt !== undefined && now - entry.observedAt < RUNNER_MODEL_CATALOG_TTL_MS;
     const lookup = (entry: NodeModelListing): boolean | undefined => {
+      if (!isFresh(entry)) return undefined;
       const table = transport === 'native' ? entry.nativeReasoning : entry.reasoning;
       const canonical = transport === 'native' ? model : (entry.aliases[model] ?? model);
       const direct = table[canonical] ?? table[model];

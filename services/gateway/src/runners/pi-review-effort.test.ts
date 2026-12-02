@@ -5,6 +5,7 @@ import { resolveDispatchRunnerModelEffort } from '../methods/dispatch/execute.js
 
 import {
   buildInteractiveRefinementRunnerCommand,
+  buildLaunchCommand,
   buildPiLaunch,
   buildRunnerSessionReloadCommand,
   resolveRunnerEffort,
@@ -263,4 +264,15 @@ test('omitted Pi effort marks FARMSLOT_THINKING_EXPLICIT=0 while explicit effort
     effort: 'high',
   });
   assert.doesNotMatch(explicitReview ?? '', /FARMSLOT_THINKING_EXPLICIT/);
+
+  const vars = makeVars({ machine: 'pi-cold-start-node', piPath: 'pi' });
+  const omittedDispatch = buildLaunchCommand(vars, 'pi', uncatalogedModel, 'Do the task', {});
+  assert.match(omittedDispatch, /FARMSLOT_THINKING='high'/);
+  assert.match(omittedDispatch, /FARMSLOT_THINKING_EXPLICIT='0'/);
+
+  const explicitDispatch = buildLaunchCommand(vars, 'pi', uncatalogedModel, 'Do the task', {
+    effort: 'high',
+  });
+  assert.match(explicitDispatch, /FARMSLOT_THINKING='high'/);
+  assert.doesNotMatch(explicitDispatch, /FARMSLOT_THINKING_EXPLICIT/);
 });

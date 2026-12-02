@@ -586,4 +586,16 @@ test('modelReasoning stays strictly node-scoped, handles bare model ids, and sep
   // Extension override (tmux=true) does not overwrite native registry flag (native=false).
   assert.equal(store.modelReasoning('pi', 'litellm/DeepSeek-V4-Flash', 'node-a', 'tmux'), true);
   assert.equal(store.modelReasoning('pi', 'litellm/DeepSeek-V4-Flash', 'node-a', 'native'), false);
+
+  // Stale/unavailable listings return undefined instead of sticking on cached reasoning flags.
+  store.unavailable('pi', 'node-a');
+  assert.equal(
+    store.modelReasoning('pi', 'litellm/DeepSeek-V4-Flash', 'node-a', 'tmux'),
+    undefined,
+  );
+  assert.equal(
+    store.modelReasoning('pi', 'litellm/DeepSeek-V4-Flash', 'node-a', 'native'),
+    undefined,
+  );
+  assert.equal(store.modelReasoning('pi', 'litellm/DeepSeek-V4-Flash'), undefined);
 });

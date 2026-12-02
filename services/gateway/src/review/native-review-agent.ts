@@ -1177,6 +1177,7 @@ async function runNativeReviewAttempt(
     measuredUsage = usage;
     const completedAt = new Date().toISOString();
     admit();
+    const recordedEffort = launchEffort ?? context.nativeSession?.effort ?? context.effort ?? null;
     if (original.engineState?.evalExperiment && !feedback.incomplete) {
       const artifactPaths = [...reviewSnapshot.artifactPaths, ...persisted.artifactPaths];
       const reviewerSessionId = context.runnerSessionId;
@@ -1189,7 +1190,7 @@ async function runNativeReviewAttempt(
             reviewerSessionId,
             runner,
             model,
-            effort: launchEffort,
+            effort: recordedEffort,
             mode: 'cold',
             validationDepth,
             retryCount: 0,
@@ -1216,7 +1217,6 @@ async function runNativeReviewAttempt(
         ),
       );
     }
-    const recordedEffort = launchEffort ?? context.nativeSession?.effort ?? context.effort ?? null;
     await withNativeReviewMutation(() =>
       upsertAgentContext(
         runId,

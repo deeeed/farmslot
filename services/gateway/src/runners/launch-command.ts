@@ -1489,7 +1489,7 @@ export function buildLaunchCommand(
           slotId: vars.slotId,
           machine: vars.machine,
           safetyTier: tier,
-          effort: resolvedEffort,
+          effort: opts.effort,
           taskFile: opts.taskFile,
         }),
         installCommand,

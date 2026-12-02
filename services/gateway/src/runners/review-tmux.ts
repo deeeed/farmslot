@@ -40,6 +40,7 @@ import {
   interactiveRunnerExecutable,
   modelQuestionsEnvironment,
   modelQuestionsForRun,
+  resolveRunnerEffort,
   workspaceTerminalSessionCreateArgv,
 } from './launch-command.js';
 import { getRunnerDefinition } from './registry.js';
@@ -499,6 +500,13 @@ export async function launchReviewTmux(
       context.runnerSessionId === runnerSessionId,
   );
   const runnerSessionPath = previous?.runnerSessionPath ?? retained?.runnerSessionPath;
+  const requestedEffort = continuedReviewEffort(run, run.metrics.runner);
+  const persistedEffort =
+    previous?.effort ??
+    requestedEffort ??
+    (run.metrics.runner === 'pi'
+      ? resolveRunnerEffort('pi', undefined, run.metrics.model, w.machine, 'tmux')
+      : undefined);
   const patch = {
     id: 'review',
     reviewId:
@@ -508,7 +516,7 @@ export async function launchReviewTmux(
     label: 'Review',
     runner: run.metrics.runner,
     model: run.metrics.model,
-    effort: continuedReviewEffort(run, run.metrics.runner) ?? undefined,
+    effort: persistedEffort ?? undefined,
     status: 'launching' as const,
     runnerSessionId,
     ...(runnerSessionPath ? { runnerSessionPath } : {}),
