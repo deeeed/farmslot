@@ -492,6 +492,8 @@ export function buildInteractiveRefinementRunnerCommand(options: {
    */
   shellEnvironmentNames?: string[];
   machine?: RawPoolJson;
+  /** Execution node machine name for node-scoped catalog lookups (e.g. Pi reasoning capability). */
+  machineName?: string;
   resumeSessionId?: string;
   /** The saved conversation file of that session, for runners that resume by path. */
   resumeSessionPath?: string | null;
@@ -564,6 +566,7 @@ export function buildInteractiveRefinementRunnerCommand(options: {
     return `${prefix} ${shellQuote(binary)}${modelFlag} --prompt ${promptArg}`;
   }
   if (runnerId === 'pi') {
+    const executionMachine = options.machineName ?? options.machine?.machine;
     if (options.workspaceTrust === 'untrusted') {
       const taskDir = path.posix.dirname(options.promptPath);
       const support = path.posix.join(taskDir, 'inputs/runner-observability');
@@ -573,12 +576,12 @@ export function buildInteractiveRefinementRunnerCommand(options: {
         `FARMSLOT_OBS_DIR=${shellQuote(getRunnerDefinition(runnerId).reviewObservabilityDir!(taskDir))}`,
         `FARMSLOT_TASK_FILE=${shellQuote(path.posix.join(taskDir, 'TASK.md'))}`,
         `FARMSLOT_RUNNER=${shellQuote('pi')}`,
-        `FARMSLOT_THINKING=${shellQuote(resolvePiThinkingLevel(options.effort, cliModel))}`,
+        `FARMSLOT_THINKING=${shellQuote(resolvePiThinkingLevel(options.effort, cliModel, executionMachine))}`,
         `FARMSLOT_MODEL=${shellQuote(cliModel)}`,
         "FARMSLOT_PI_WORKSPACE_TRUST='untrusted'",
         shellQuote(binary),
         reviewFlags,
-        piThinkingFlag(options.effort, cliModel).trim(),
+        piThinkingFlag(options.effort, cliModel, executionMachine).trim(),
         `-e ${shellQuote(path.posix.join(support, 'bin/pi-farmslot-observability.ts'))}`,
         `--model ${shellQuote(cliModel)}`,
         resume,
@@ -591,6 +594,7 @@ export function buildInteractiveRefinementRunnerCommand(options: {
       binary,
       model: options.model,
       repo: options.repo,
+      machine: executionMachine,
       safetyTier: options.safetyTier,
       effort: options.effort,
     })}${resume ? ` ${resume}` : ''} ${promptArg}`;

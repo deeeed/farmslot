@@ -85,10 +85,12 @@ import {
   buildLaunchCommand,
   effectiveModelQuestionsForRun,
   modelQuestionsForRun,
+  resolvePiModel,
   resolveRunnerEffort,
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
   wrapWorkerShellCommand,
 } from '../../runners/launch-command.js';
+import { nodeModelCatalogs } from '../../runners/model-catalog.js';
 import {
   assertNativeSlotReplacementOwner,
   dispatchNativeWorker,
@@ -2452,14 +2454,18 @@ export function resolveDispatchRunnerModelEffort(
     defaultFlowKey && runnerMatchesProjectDefault
       ? getProjectField(input.projectJson, `defaults.${defaultFlowKey}.effort`)
       : '';
+  const resolvedInheritedEffort = rawDefaultFlowEffort
+    ? resolveRunnerEffort(runner, rawDefaultFlowEffort, model, input.machine)
+    : undefined;
+  const piNonReasoning =
+    runner === 'pi' &&
+    model !== 'unknown' &&
+    nodeModelCatalogs.modelReasoning('pi', resolvePiModel(model), input.machine) === false;
   const inheritedDefaultEffort =
-    rawDefaultFlowEffort &&
-    runnerSupportsEffort(
-      runner,
-      model,
-      resolveRunnerEffort(runner, rawDefaultFlowEffort, model, input.machine),
-    )
-      ? rawDefaultFlowEffort
+    rawDefaultFlowEffort && runnerSupportsEffort(runner, model, resolvedInheritedEffort)
+      ? piNonReasoning && resolvedInheritedEffort && resolvedInheritedEffort.toLowerCase() !== 'off'
+        ? 'off'
+        : rawDefaultFlowEffort
       : undefined;
 
   return {

@@ -58,10 +58,28 @@ const MACOS_CAPTURE_WAIT_TIMEOUT_MS = 60_000;
 const CAPTURE_HELPER_KILL_GRACE_MS = 2_000;
 const POST_SIGKILL_EXIT_GRACE_MS = 250;
 const SIMULATOR_GUI_WAIT_MS = 2_500;
+const SIMCTL_LIST_TIMEOUT_MS = 6_000;
+const SIMULATOR_OPEN_TIMEOUT_MS = 5_000;
 const RECORDING_MAX_QUEUE_BYTES = 4 * 1024 * 1024;
 
 export const HEADLESS_BROWSER_CAPTURE_ERROR =
   'Browser is running in headless mode (no desktop window to capture)';
+
+const SIMULATOR_START_SESSION_JXA = [
+  'ObjC.import("Foundation");',
+  'function run(argv) {',
+  '  var info = $.NSMutableDictionary.dictionary;',
+  '  info.setObjectForKey($(argv[0]), $("deviceUDID"));',
+  '  info.setObjectForKey($.NSUUID.UUID.UUIDString, $("sessionUUID"));',
+  '  $.NSDistributedNotificationCenter.defaultCenter',
+  '    .postNotificationNameObjectUserInfoDeliverImmediately(',
+  '      $("com.apple.iphonesimulator.startSession"),',
+  '      $(),',
+  '      info,',
+  '      true',
+  '    );',
+  '}',
+].join('\n');
 
 interface ScreenCaptureTestHooks {
   spawn?: CaptureProcessSpawner;
@@ -69,6 +87,7 @@ interface ScreenCaptureTestHooks {
   captureHelperPath?: () => string;
   resolveAdbBinary?: () => string;
   resolveLoginEnvironment?: () => Promise<NodeJS.ProcessEnv>;
+  execCommand?: (file: string, args: readonly string[], timeoutMs: number) => Promise<string>;
   findBootedSimulatorUdid?: (name: string) => Promise<string | null>;
   openSimulatorApp?: (udid: string) => Promise<void>;
   isHeadlessBrowserProcess?: (pid: number) => Promise<boolean>;
@@ -121,6 +140,9 @@ function simulatorGuiWaitMs(): number {
 }
 
 function execFileAsync(file: string, args: readonly string[], timeoutMs = 2_000): Promise<string> {
+  if (testHooks.execCommand) {
+    return testHooks.execCommand(file, args, timeoutMs);
+  }
   return new Promise((resolveOutput, reject) => {
     execFile(file, [...args], { timeout: timeoutMs, encoding: 'utf8' }, (err, stdout) => {
       if (err) {
@@ -137,45 +159,78 @@ function isSimulatorWindowMissingError(err: unknown): boolean {
   return /no window matching .+ in Simulator\b/i.test(msg);
 }
 
+type BootedSimulatorLookupResult =
+  | { status: 'found'; udid: string }
+  | { status: 'not_found' }
+  | { status: 'error'; reason: string };
+
 async function defaultFindBootedSimulatorUdid(name: string): Promise<string | null> {
-  try {
-    const stdout = await execFileAsync('xcrun', ['simctl', 'list', 'devices', 'booted', '-j']);
-    const parsed = JSON.parse(stdout) as {
-      devices?: Record<string, Array<{ name?: string; udid?: string; state?: string }>>;
-    };
-    if (!parsed.devices || typeof parsed.devices !== 'object') return null;
-    for (const list of Object.values(parsed.devices)) {
-      if (!Array.isArray(list)) continue;
-      for (const device of list) {
-        if (
-          device?.state === 'Booted' &&
-          typeof device.udid === 'string' &&
-          (device.name === name || device.udid === name)
-        ) {
-          return device.udid;
-        }
+  const stdout = await execFileAsync(
+    'xcrun',
+    ['simctl', 'list', 'devices', 'booted', '-j'],
+    SIMCTL_LIST_TIMEOUT_MS,
+  );
+  const parsed = JSON.parse(stdout) as {
+    devices?: Record<string, Array<{ name?: string; udid?: string; state?: string }>>;
+  };
+  if (!parsed.devices || typeof parsed.devices !== 'object') return null;
+  for (const list of Object.values(parsed.devices)) {
+    if (!Array.isArray(list)) continue;
+    for (const device of list) {
+      if (
+        device?.state === 'Booted' &&
+        typeof device.udid === 'string' &&
+        (device.name === name || device.udid === name)
+      ) {
+        return device.udid;
       }
     }
-  } catch {
-    /* simctl unavailable or timed out */
   }
   return null;
 }
 
-async function lookupBootedSimulatorUdid(name: string): Promise<string | null> {
+async function lookupBootedSimulatorUdid(
+  name: string,
+  slotId: string,
+): Promise<BootedSimulatorLookupResult> {
   try {
-    return await (testHooks.findBootedSimulatorUdid ?? defaultFindBootedSimulatorUdid)(name);
+    const udid = await (testHooks.findBootedSimulatorUdid ?? defaultFindBootedSimulatorUdid)(name);
+    return udid ? { status: 'found', udid } : { status: 'not_found' };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.warn(`[screen] simulator-lookup-failed slot=${slotId} name=${name} ${reason}`);
+    return { status: 'error', reason };
+  }
+}
+
+async function isSimulatorAppRunning(): Promise<boolean> {
+  try {
+    await execFileAsync('pgrep', ['-x', 'Simulator'], 2_000);
+    return true;
   } catch {
-    return null;
+    return false;
   }
 }
 
 async function defaultOpenSimulatorApp(udid: string): Promise<void> {
+  const alreadyRunning = await isSimulatorAppRunning();
+  // Always call `open` so a cold launch starts Simulator.app on the target UDID
+  // (and a racing exit before startSession still brings Simulator.app up).
   await execFileAsync(
     'open',
     ['-g', '-a', 'Simulator', '--args', '-CurrentDeviceUDID', udid],
-    5_000,
+    SIMULATOR_OPEN_TIMEOUT_MS,
   );
+  if (alreadyRunning) {
+    // LaunchServices ignores `--args -CurrentDeviceUDID` when Simulator.app is already running.
+    // Notify the running Simulator.app's SimulatorAppNotificationManager to open this UDID's window
+    // without disrupting other open simulator windows or spawning a duplicate process.
+    await execFileAsync(
+      'osascript',
+      ['-l', 'JavaScript', '-e', SIMULATOR_START_SESSION_JXA, udid],
+      SIMULATOR_OPEN_TIMEOUT_MS,
+    );
+  }
 }
 
 async function openSimulatorGui(udid: string): Promise<void> {
@@ -1087,12 +1142,12 @@ async function addMacOsSink(
       if (config.platform === 'ios' && !config.targetPid && isSimulatorWindowMissingError(err)) {
         assertStartActive(generation, startToken, sink.key);
         const simName = config.iosWindowName ?? config.slotId;
-        const udid = await lookupBootedSimulatorUdid(simName);
+        const lookup = await lookupBootedSimulatorUdid(simName, config.slotId);
         assertStartActive(generation, startToken, sink.key);
-        if (udid) {
-          log('simulator-gui-open', config.slotId, `name=${simName} udid=${udid}`);
+        if (lookup.status === 'found') {
+          log('simulator-gui-open', config.slotId, `name=${simName} udid=${lookup.udid}`);
           try {
-            await openSimulatorGui(udid);
+            await openSimulatorGui(lookup.udid);
           } catch (openErr) {
             log(
               'simulator-gui-open-failed',
@@ -1103,6 +1158,10 @@ async function addMacOsSink(
           }
           await waitForSimulatorGui(simulatorGuiWaitMs(), generation, startToken, sink.key);
           return await attachOnce();
+        }
+        if (lookup.status === 'error') {
+          const baseMessage = err instanceof Error ? err.message : String(err);
+          throw new Error(`${baseMessage} (booted simulator lookup failed: ${lookup.reason})`);
         }
       }
       throw err;

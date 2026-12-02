@@ -638,7 +638,7 @@ export async function executePublishGateReviewPlan(
         reviewRunner: requestedRunner,
         model: execution.model,
         effort:
-          planStep.mode === 'warm' || execution.runner === 'claude'
+          planStep.mode === 'warm' || execution.runner === 'claude' || execution.runner === 'pi'
             ? (workerModelFromSelection(planStep).effort ?? null)
             : execution.effort,
         validationDepth,

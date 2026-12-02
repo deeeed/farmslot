@@ -195,7 +195,7 @@ async function reviewTerminalCompaction(
 }
 
 function continuedReviewEffort(run: Run, runner: string | null | undefined): string | null {
-  if (runner === 'claude' && (run.effort ?? null) === null)
+  if ((runner === 'claude' || runner === 'pi') && (run.effort ?? null) === null)
     return run.repeatReviewContext?.session?.effort ?? null;
   return run.effort ?? null;
 }
@@ -324,6 +324,7 @@ export async function reviewTmuxOperation(
       runner,
       binary: executable,
       machine: pool,
+      machineName: w.machine,
       model: run.metrics.model,
       promptPath: path.posix.join(w.taskPath, '.terminal-prompt.txt'),
       repo: w.checkoutPath,

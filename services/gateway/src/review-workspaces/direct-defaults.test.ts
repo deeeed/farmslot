@@ -648,6 +648,31 @@ test('direct admission resolves null defaults and retains them in the saved exec
   assert.equal(resolved.execution!.models[0].effort, null);
 });
 
+test('direct workflow defaults keep omitted Pi effort unset for launch-time node resolution', async () => {
+  const piExecution: PRWorkspaceExecutionProfile = {
+    ...execution,
+    models: [{ runner: 'pi', model: 'litellm/DeepSeek-V4-Flash', effort: null, mode: 'cold' }],
+  };
+  const resolved = await resolveDirectWorkflowDefaults(request, await loadProjectConfig('farm'), {
+    purpose: 'run',
+    ownerId: 'owner',
+    execution: piExecution,
+  });
+  assert.equal(resolved.params.runner, 'pi');
+  assert.equal(resolved.params.model, 'litellm/DeepSeek-V4-Flash');
+  assert.equal(resolved.params.effort, undefined);
+
+  const explicit = await resolveDirectWorkflowDefaults(request, await loadProjectConfig('farm'), {
+    purpose: 'run',
+    ownerId: 'owner',
+    execution: {
+      ...execution,
+      models: [{ runner: 'pi', model: 'litellm/DeepSeek-V4-Flash', effort: 'high', mode: 'cold' }],
+    },
+  });
+  assert.equal(explicit.params.effort, 'high');
+});
+
 test('source replanning excludes its own provisional review but keeps foreign capacity', async (t) => {
   const same = createRun(
     { ...request, ticketOrPr: 'example/app#70', reviewWorkspaceTarget: { machine: 'one' } },

@@ -1203,10 +1203,10 @@ export async function runReviewAgent(
       'WARM requires the reviewId of the lineage being continued',
     );
   const effortSelection = { runner, model, effort: effort ?? null, mode };
-  // Warm keeps the recorded effort. An omitted Claude effort stays omitted so a recovered
-  // context wins. A fresh Claude launch fills medium in the native resolver.
+  // Warm keeps the recorded effort. An omitted Claude or Pi effort stays omitted so
+  // recovery wins and Pi resolves its default against the execution node's model catalog.
   const resolvedEffort =
-    mode === 'warm' || runner === 'claude'
+    mode === 'warm' || runner === 'claude' || runner === 'pi'
       ? (workerModelFromSelection(effortSelection).effort ?? null)
       : (executionModelFromSelection(effortSelection).effort ?? null);
   // Only already-admitted tmux attempts may finish on their original transport.

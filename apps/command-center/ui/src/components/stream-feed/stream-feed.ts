@@ -679,26 +679,26 @@ export class StreamFeed extends LitElement {
         <button class="toolbar-btn" @click=${this._snapshot}>Snapshot</button>
       </div>
       <div class="canvas-wrap">
-        ${this._frameCount === 0
-          ? this.paused
-            ? html`
-                <div class="empty-state">
-                  <button
-                    class="standby-play-btn"
-                    title="Start streaming"
-                    @click=${this._togglePause}
-                  >
-                    &#9654; Stream
-                  </button>
-                  <span>Stream paused</span>
-                </div>
-              `
-            : this._infoNotice
+        ${this._infoNotice && !this.paused
+          ? html`
+              <div class="empty-state headless-state" data-testid="stream-headless-notice">
+                <div class="empty-icon">&#9675;</div>
+                <span class="headless-title">Headless browser</span>
+                <span class="headless-detail">${this._infoNotice}</span>
+              </div>
+            `
+          : this._frameCount === 0
+            ? this.paused
               ? html`
-                  <div class="empty-state headless-state" data-testid="stream-headless-notice">
-                    <div class="empty-icon">&#9675;</div>
-                    <span class="headless-title">Headless browser</span>
-                    <span class="headless-detail">${this._infoNotice}</span>
+                  <div class="empty-state">
+                    <button
+                      class="standby-play-btn"
+                      title="Start streaming"
+                      @click=${this._togglePause}
+                    >
+                      &#9654; Stream
+                    </button>
+                    <span>Stream paused</span>
                   </div>
                 `
               : html`
@@ -709,11 +709,13 @@ export class StreamFeed extends LitElement {
                     >
                   </div>
                 `
-          : ''}
+            : ''}
         <canvas
           width=${this._width || 360}
           height=${this._height || 780}
-          style="display: ${this._frameCount === 0 ? 'none' : 'block'}"
+          style="display: ${this._frameCount === 0 || (this._infoNotice && !this.paused)
+            ? 'none'
+            : 'block'}"
         ></canvas>
       </div>
       ${this._error ? html`<div class="error-msg">${this._error}</div>` : ''}

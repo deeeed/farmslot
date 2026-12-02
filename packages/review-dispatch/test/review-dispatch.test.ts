@@ -1246,3 +1246,24 @@ test('non-reasoning Pi models default to off and restrict effort choices to off'
     { value: 'off', label: 'off' },
   ]);
 });
+
+test('workerModelFromSelection keeps omitted Pi effort unset so the execution node resolves it', () => {
+  assert.equal(
+    workerModelFromSelection({
+      runner: 'pi',
+      model: 'litellm/DeepSeek-V4-Flash',
+      effort: null,
+      mode: 'cold',
+    }).effort,
+    null,
+  );
+  assert.equal(
+    workerModelFromSelection({
+      runner: 'pi',
+      model: 'litellm/DeepSeek-V4-Flash',
+      effort: 'high',
+      mode: 'cold',
+    }).effort,
+    'high',
+  );
+});

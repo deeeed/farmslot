@@ -474,6 +474,8 @@ export class NodeModelCatalogs {
       if (entry) {
         const value = lookup(entry);
         if (value !== undefined) return value;
+        // When this execution node reports reasoning metadata, keep resolution node-scoped.
+        if (Object.keys(entry.reasoning).length > 0) return undefined;
       }
     }
     let sawFalse = false;

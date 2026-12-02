@@ -215,3 +215,41 @@ test('a pre-upgrade claude review keeps an unset effort through warm preflight a
   assert.equal(deliveredEffort, null);
   resetWarmReviewerSessionsForTest();
 });
+
+test('cold Pi review keeps omitted effort unset for node-scoped launch resolution and preserves explicit effort', async () => {
+  deliveredEffort = undefined;
+  await runReviewAgent(
+    makeVars({ machine: 'macwork' }),
+    'pi',
+    'litellm/DeepSeek-V4-Flash',
+    '/tmp/review',
+    'review-slot',
+    run.id,
+    100,
+    1,
+    'static-code',
+    'review-pi-default',
+    'cold',
+    null,
+    'review-pi-default',
+  );
+  assert.equal(deliveredEffort, null);
+
+  deliveredEffort = undefined;
+  await runReviewAgent(
+    makeVars({ machine: 'macwork' }),
+    'pi',
+    'litellm/DeepSeek-V4-Flash',
+    '/tmp/review',
+    'review-slot',
+    run.id,
+    100,
+    1,
+    'static-code',
+    'review-pi-explicit',
+    'cold',
+    'high',
+    'review-pi-explicit',
+  );
+  assert.equal(deliveredEffort, 'high');
+});

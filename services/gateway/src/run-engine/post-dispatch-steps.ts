@@ -987,7 +987,10 @@ export async function executeReviewStep(
         reviewRunner: execution.runner,
         model: execution.model,
         effort:
-          reviewSelection && (reviewSelection.mode === 'warm' || execution.runner === 'claude')
+          reviewSelection &&
+          (reviewSelection.mode === 'warm' ||
+            execution.runner === 'claude' ||
+            execution.runner === 'pi')
             ? (workerModelFromSelection(reviewSelection).effort ?? null)
             : execution.effort,
       }

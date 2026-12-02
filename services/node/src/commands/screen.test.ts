@@ -115,6 +115,7 @@ function setupFakeHelper(
   t: test.TestContext,
   options?: {
     ensureLiveBrowserPid?: (config: Parameters<typeof startCapture>[0]) => Promise<number>;
+    execCommand?: (file: string, args: readonly string[], timeoutMs: number) => Promise<string>;
     findBootedSimulatorUdid?: (name: string) => Promise<string | null>;
     openSimulatorApp?: (udid: string) => Promise<void>;
     isHeadlessBrowserProcess?: (pid: number) => Promise<boolean>;
@@ -130,8 +131,17 @@ function setupFakeHelper(
 
   setScreenCaptureHooksForTests({
     captureHelperPath: () => '/fake/capture-helper',
-    findBootedSimulatorUdid: options?.findBootedSimulatorUdid ?? (async () => null),
-    openSimulatorApp: options?.openSimulatorApp ?? (async () => {}),
+    ...(options?.execCommand ? { execCommand: options.execCommand } : {}),
+    ...(options?.findBootedSimulatorUdid
+      ? { findBootedSimulatorUdid: options.findBootedSimulatorUdid }
+      : options?.execCommand
+        ? {}
+        : { findBootedSimulatorUdid: async () => null }),
+    ...(options?.openSimulatorApp
+      ? { openSimulatorApp: options.openSimulatorApp }
+      : options?.execCommand
+        ? {}
+        : { openSimulatorApp: async () => {} }),
     isHeadlessBrowserProcess: options?.isHeadlessBrowserProcess ?? (async () => false),
     simulatorGuiWaitMs: options?.simulatorGuiWaitMs ?? 10,
     killGraceMs: options?.killGraceMs ?? 50,
@@ -1438,4 +1448,127 @@ test('headless browser process fails cleanly without spawning capture-helper', a
   );
   assert.deepEqual(inspectedPids, [55_123]);
   assert.equal(procs.length, 0);
+});
+
+test('already-running Simulator.app receives startSession notification and simctl uses its 6s timeout', async (t) => {
+  const commands: Array<{ file: string; args: readonly string[]; timeoutMs: number }> = [];
+  const { procs } = setupFakeHelper(t, {
+    simulatorGuiWaitMs: 5,
+    execCommand: async (file, args, timeoutMs) => {
+      commands.push({ file, args: [...args], timeoutMs });
+      if (file === 'xcrun') {
+        return JSON.stringify({
+          devices: {
+            'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+              { name: 'mm-4', udid: 'SIM-UDID-RUNNING', state: 'Booted' },
+            ],
+          },
+        });
+      }
+      if (file === 'pgrep') return '11882\n';
+      return '';
+    },
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-4', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-4' },
+    () => {},
+  );
+
+  const firstProc = await waitForProc(procs, 0);
+  await waitForCommands(firstProc, 1);
+  firstProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-4' in Simulator (visible: ; all: )",
+  });
+
+  const secondProc = await waitForProc(procs, 1);
+  await waitForCommands(secondProc, 1);
+  secondProc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await startPromise;
+
+  const simctl = commands.find((c) => c.file === 'xcrun');
+  assert.ok(simctl);
+  assert.equal(simctl.timeoutMs, 6_000);
+  assert.deepEqual(
+    commands.map((c) => c.file),
+    ['xcrun', 'pgrep', 'open', 'osascript'],
+  );
+  const osa = commands.find((c) => c.file === 'osascript');
+  assert.ok(osa);
+  assert.equal(osa.args[osa.args.length - 1], 'SIM-UDID-RUNNING');
+});
+
+test('cold-launched Simulator.app skips startSession notification when pgrep finds no running Simulator', async (t) => {
+  const commands: Array<{ file: string; args: readonly string[] }> = [];
+  const { procs } = setupFakeHelper(t, {
+    simulatorGuiWaitMs: 5,
+    execCommand: async (file, args) => {
+      commands.push({ file, args: [...args] });
+      if (file === 'xcrun') {
+        return JSON.stringify({
+          devices: {
+            'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+              { name: 'mm-5', udid: 'SIM-UDID-COLD', state: 'Booted' },
+            ],
+          },
+        });
+      }
+      if (file === 'pgrep') throw new Error('exit code 1');
+      return '';
+    },
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-5', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-5' },
+    () => {},
+  );
+
+  const firstProc = await waitForProc(procs, 0);
+  await waitForCommands(firstProc, 1);
+  firstProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-5' in Simulator (visible: ; all: )",
+  });
+
+  const secondProc = await waitForProc(procs, 1);
+  await waitForCommands(secondProc, 1);
+  secondProc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await startPromise;
+
+  assert.deepEqual(
+    commands.map((c) => c.file),
+    ['xcrun', 'pgrep', 'open'],
+  );
+});
+
+test('simctl lookup failure logs warning and preserves lookup diagnostic detail instead of silent not-found', async (t) => {
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => {
+    warnings.push(args.map(String).join(' '));
+  });
+  const { procs } = setupFakeHelper(t, {
+    findBootedSimulatorUdid: async () => {
+      throw new Error('simctl timed out after 6000ms');
+    },
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-6', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-6' },
+    () => {},
+  );
+
+  const proc = await waitForProc(procs, 0);
+  await waitForCommands(proc, 1);
+  proc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-6' in Simulator (visible: ; all: )",
+  });
+
+  await assert.rejects(
+    startPromise,
+    /no window matching 'mm-6' in Simulator.*booted simulator lookup failed: simctl timed out after 6000ms/,
+  );
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /simulator-lookup-failed slot=mini-mm-6 name=mm-6 simctl timed out/);
 });

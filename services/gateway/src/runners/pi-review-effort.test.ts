@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { resolveDispatchRunnerModelEffort } from '../methods/dispatch/execute.js';
+
 import {
   buildInteractiveRefinementRunnerCommand,
   buildPiLaunch,
@@ -113,4 +115,85 @@ test('non-reasoning Pi models default omitted effort to off while preserving exp
   });
   assert.match(explicitHigh, /--thinking high/);
   assert.match(explicitHigh, /FARMSLOT_THINKING='high'/);
+});
+
+test('Pi review effort resolves against the selected execution machine rather than fleet aggregation', () => {
+  const sharedModel = 'litellm/split-reasoning-model-fixture';
+  const nonReasoningMachine = 'pi-split-nonreasoning-node';
+  const reasoningMachine = 'pi-split-reasoning-node';
+  nodeModelCatalogs.record('pi', nonReasoningMachine, [sharedModel], {}, undefined, {
+    reasoning: { [sharedModel]: false },
+  });
+  nodeModelCatalogs.record('pi', reasoningMachine, [sharedModel], {}, undefined, {
+    reasoning: { [sharedModel]: true },
+  });
+
+  const nonReasoningReview = buildInteractiveRefinementRunnerCommand({
+    runner: 'pi',
+    repo: '/tmp/review.source',
+    promptPath: '/tmp/task/prompt.txt',
+    model: sharedModel,
+    machineName: nonReasoningMachine,
+    workspaceTrust: 'untrusted',
+  });
+  assert.match(nonReasoningReview ?? '', /--thinking off/);
+  assert.match(nonReasoningReview ?? '', /FARMSLOT_THINKING='off'/);
+
+  const reasoningReview = buildInteractiveRefinementRunnerCommand({
+    runner: 'pi',
+    repo: '/tmp/review.source',
+    promptPath: '/tmp/task/prompt.txt',
+    model: sharedModel,
+    machineName: reasoningMachine,
+    workspaceTrust: 'untrusted',
+  });
+  assert.match(reasoningReview ?? '', /--thinking high/);
+  assert.match(reasoningReview ?? '', /FARMSLOT_THINKING='high'/);
+});
+
+test('dispatch clamps incompatible inherited Pi flow default effort to off while preserving explicit overrides', () => {
+  const machine = 'pi-flow-default-fixture-node';
+  const nonReasoningModel = 'litellm/DeepSeek-V4-Flash-flow-fixture';
+  const reasoningModel = 'litellm/glm-5p3-flow-fixture';
+  nodeModelCatalogs.record('pi', machine, [nonReasoningModel, reasoningModel], {}, undefined, {
+    reasoning: {
+      [nonReasoningModel]: false,
+      [reasoningModel]: true,
+    },
+  });
+  const projectJson = {
+    defaults: {
+      dev: { runner: 'pi', model: reasoningModel, effort: 'high' },
+    },
+  };
+
+  // Overriding only the model to a reasoning:false Pi model clamps inherited flow default high -> off.
+  const inheritedClamped = resolveDispatchRunnerModelEffort({
+    paramsModel: nonReasoningModel,
+    defaultFlowKey: 'dev',
+    projectJson,
+    machine,
+  });
+  assert.equal(inheritedClamped.runner, 'pi');
+  assert.equal(inheritedClamped.model, nonReasoningModel);
+  assert.equal(inheritedClamped.effort, 'off');
+
+  // Explicit --effort high override stays fail-fast so pi-farmslot-providers rejects it.
+  const explicitOverride = resolveDispatchRunnerModelEffort({
+    paramsModel: nonReasoningModel,
+    paramsEffort: 'high',
+    defaultFlowKey: 'dev',
+    projectJson,
+    machine,
+  });
+  assert.equal(explicitOverride.effort, 'high');
+
+  // Reasoning Pi model still inherits the flow default high.
+  const reasoningInherited = resolveDispatchRunnerModelEffort({
+    defaultFlowKey: 'dev',
+    projectJson,
+    machine,
+  });
+  assert.equal(reasoningInherited.model, reasoningModel);
+  assert.equal(reasoningInherited.effort, 'high');
 });

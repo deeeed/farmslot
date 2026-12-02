@@ -117,7 +117,8 @@ export function remainingExplicitReviewPlan(
   for (const selection of plan) {
     const execution = executionModelFromSelection(selection);
     const planOmitted = (selection.effort ?? null) === null;
-    const omittedClaude = selection.runner === 'claude' && planOmitted;
+    const omittedDeferredDefault =
+      (selection.runner === 'claude' || selection.runner === 'pi') && planOmitted;
     // An omitted row compares through the catalog default. An explicit row does not
     // treat a missing effort as that default.
     const effortMatches = planOmitted
@@ -127,7 +128,7 @@ export function remainingExplicitReviewPlan(
       (review) =>
         normalizeRunner(review.runner) === normalizeRunner(selection.runner) &&
         (review.model ?? execution.model) === execution.model &&
-        (omittedClaude || effortMatches(review)),
+        (omittedDeferredDefault || effortMatches(review)),
     );
     if (index < 0) break;
     passing.splice(index, 1);

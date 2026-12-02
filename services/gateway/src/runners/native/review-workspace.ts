@@ -247,8 +247,11 @@ export async function launchReviewWorkspaceWorker(input: {
   if (!runner || !model || !runnerSupportsReadonlyReviewWorkspace(runner))
     throw new Error('Selected runner cannot enforce read-only source review');
   validateNativeRunner(runner, model);
-  const effort = resolveRunnerEffort(runner, run.effort, model);
-  if (!runnerSupportsEffort(runner, model, effort))
+  const existingContext = contextFor(ownedRun(run.id));
+  const initialEffort = existingContext?.nativeSession
+    ? (existingContext.nativeSession.effort ?? existingContext.effort ?? undefined)
+    : resolveRunnerEffort(runner, run.effort, model, workspace.machine);
+  if (!runnerSupportsEffort(runner, model, initialEffort))
     throw new Error('Selected static review runner/model does not support this effort');
   if (run.nativeProfile)
     await observeReviewWorkspaceTransport(
@@ -261,6 +264,13 @@ export async function launchReviewWorkspaceWorker(input: {
   let context = contextFor(ownedRun(run.id));
   if (input.resumeCommandId && !context?.nativeSession)
     throw new Error('Static review continuation requires its original native session');
+  // Reuse the bound session's saved effort on retry/resume so a later catalog refresh
+  // cannot change the launch digest and block recovery. Only compute defaults for new sessions.
+  const effort = context?.nativeSession
+    ? (context.nativeSession.effort ?? context.effort ?? undefined)
+    : initialEffort;
+  if (!runnerSupportsEffort(runner, model, effort))
+    throw new Error('Selected static review runner/model does not support this effort');
   if (!context?.nativeSession) {
     context = await saveContext(
       run.id,

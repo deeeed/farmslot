@@ -38,13 +38,17 @@ export function executionModelFromSelection(
   return { runner: row.runner, model, effort, mode: row.mode };
 }
 
-/** Worker launches keep an omitted Claude effort unset. Other runners still take the catalog default. */
+/**
+ * Worker launches keep an omitted Claude or Pi effort unset so launch-time resolution
+ * (and for Pi, the execution node's live model catalog) owns the default.
+ * Other runners still take the catalog default.
+ */
 export function workerModelFromSelection(
   selection: ReviewSelection,
   catalog: ReviewDispatchCatalog = DEFAULT_REVIEW_DISPATCH_CATALOG,
 ): ResolvedReviewDispatchExecutionModel {
   const execution = executionModelFromSelection(selection, catalog);
-  if (execution.runner !== 'claude') return execution;
+  if (execution.runner !== 'claude' && execution.runner !== 'pi') return execution;
   const effort = parseReviewSelection(
     {
       runner: selection.runner,

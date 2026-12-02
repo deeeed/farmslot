@@ -419,3 +419,47 @@ test('stream-feed renders muted headless info notice instead of red error when b
     customRequestHandler = null;
   }
 });
+
+test('stream-feed renders headless notice and hides stale canvas even after prior frames were rendered', async () => {
+  gatewayRequests.length = 0;
+  const headlessMsg = 'Browser is running in headless mode (no desktop window to capture)';
+  customRequestHandler = (method) => {
+    if (method === Methods.STREAM_SUBSCRIBE) {
+      return Promise.reject(new Error(headlessMsg));
+    }
+    return Promise.resolve({ ok: true });
+  };
+
+  try {
+    // Simulate a headed browser feed that already rendered 42 frames, was paused, and resumed after
+    // the browser restarted in headless mode.
+    const feed = createStreamFeedFixture({
+      slotId: 'macpro-audiolab-1',
+      platform: 'chrome-extension',
+      resourceId: 'browser',
+      paused: true,
+      _frameCount: 42,
+      _firstUpdateComplete: true,
+      _startFpsCounter: () => undefined,
+      _setupResizeObserver: () => undefined,
+    });
+
+    feed.paused = false;
+    (Reflect.get(feed, 'updated') as (this: unknown, changed: Map<string, unknown>) => void).call(
+      feed,
+      new Map([['paused', true]]),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(feed._infoNotice, headlessMsg);
+    const rendered = litText(
+      (Reflect.get(feed, 'render') as (this: unknown) => unknown).call(feed),
+    );
+    assert.match(rendered, /stream-headless-notice/);
+    assert.match(rendered, /Headless browser/);
+    assert.match(rendered, /display:\s*none/);
+    assert.doesNotMatch(rendered, /display:\s*block/);
+  } finally {
+    customRequestHandler = null;
+  }
+});
