@@ -488,6 +488,9 @@ function parseScreenCaptureConfig(params: Record<string, unknown>): ScreenCaptur
     slotId,
     platform,
     ...(typeof params.resourceId === 'string' ? { resourceId: params.resourceId } : {}),
+    ...(typeof params.frameKey === 'string' && params.frameKey
+      ? { frameKey: params.frameKey }
+      : {}),
     ...(typeof params.maxFps === 'number' ? { maxFps: params.maxFps } : {}),
     ...(typeof params.maxSize === 'number' ? { maxSize: params.maxSize } : {}),
     ...(typeof params.windowAppName === 'string' ? { windowAppName: params.windowAppName } : {}),

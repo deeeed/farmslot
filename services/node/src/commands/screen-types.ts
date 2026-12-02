@@ -28,6 +28,7 @@ export interface ScreenCaptureConfig extends BrowserContextParams {
   slotId: string;
   platform: string;
   resourceId?: string;
+  frameKey?: string;
   maxFps?: number;
   maxSize?: number;
   windowAppName?: string;

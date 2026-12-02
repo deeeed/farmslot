@@ -167,6 +167,7 @@ export async function streamSubscribe(
       requestedResourceId,
     );
   } catch (err) {
+    releaseResourceIndex(ws, key);
     if (resolvedResourceId) {
       setResourceStreamState(slotId, resolvedResourceId, {
         state: 'error',

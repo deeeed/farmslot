@@ -1,26 +1,52 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
+type MockSlotEntry = {
+  id: string;
+  repo: string;
+  project?: string;
+  resources?: Record<string, Record<string, unknown>>;
+};
+
 type MockPool = {
   machine: string;
   project: string;
-  slots: Array<{
-    id: string;
-    repo: string;
-    project?: string;
-    resources?: Record<string, Record<string, unknown>>;
-  }>;
+  slots: MockSlotEntry[];
 };
 
-let mockPools: MockPool[] = [];
+let mockPoolBySlot = new Map<string, Array<{ file: string; pool: MockPool }>>();
 let mockFleet: { slots: Array<{ slot: string; deviceName?: string }> } | null = null;
+
+function setMockPools(pools: MockPool[]): void {
+  const bySlot = new Map<string, Array<{ file: string; pool: MockPool }>>();
+  for (const pool of pools) {
+    for (const slot of pool.slots) {
+      bySlot.set(slot.id, [{ file: `${pool.machine}.json`, pool }]);
+    }
+  }
+  mockPoolBySlot = bySlot;
+}
+
+const realSnapshot = await import('../fleet/machine-pool-snapshot.js');
+mock.module('../fleet/machine-pool-snapshot.js', {
+  namedExports: {
+    ...realSnapshot,
+    readMachinePoolSnapshot: () => ({
+      pools: [],
+      entriesByMachine: new Map(),
+      resolvedByMachine: new Map(),
+      localMachines: [],
+      firstSlotByMachine: new Map(),
+      poolBySlot: mockPoolBySlot,
+    }),
+  },
+});
 
 const realState = await import('../fleet/state.js');
 mock.module('../fleet/state.js', {
   namedExports: {
     ...realState,
     getCachedFleet: () => mockFleet,
-    loadPoolConfigs: async () => mockPools,
   },
 });
 
@@ -82,14 +108,14 @@ test('resolveAndroidSerialFromResources strictly matches explicit resourceId and
   assert.equal(resolveAndroidSerialFromResources(undefined), '');
 });
 
-test('resolveSlotStreamAsync resolves physical android-device serial and reflects live pool reassignments', async (t) => {
+test('resolveSlotStreamAsync uses watched pool snapshot and reflects live pool reassignments', async (t) => {
   t.after(() => {
-    mockPools = [];
+    setMockPools([]);
     mockFleet = null;
   });
 
   mockFleet = { slots: [{ slot: 'macpro-mm-pixel6' }] };
-  mockPools = [
+  setMockPools([
     {
       machine: 'macpro',
       project: 'metamask-mobile-farm',
@@ -103,7 +129,7 @@ test('resolveSlotStreamAsync resolves physical android-device serial and reflect
         },
       ],
     },
-  ];
+  ]);
 
   const resolved = await resolveSlotStreamAsync('macpro-mm-pixel6', 'android-device');
   assert.equal(resolved.androidSerial, '1A051FDF600ABC');
@@ -112,7 +138,7 @@ test('resolveSlotStreamAsync resolves physical android-device serial and reflect
   assert.equal(resolvedWithoutResourceId.androidSerial, '1A051FDF600ABC');
 
   // Reassigning the physical device in pool config takes effect immediately without gateway restart.
-  mockPools = [
+  setMockPools([
     {
       machine: 'macpro',
       project: 'metamask-mobile-farm',
@@ -126,14 +152,14 @@ test('resolveSlotStreamAsync resolves physical android-device serial and reflect
         },
       ],
     },
-  ];
+  ]);
   const reassigned = await resolveSlotStreamAsync('macpro-mm-pixel6', 'android-device');
   assert.equal(reassigned.androidSerial, '29071JEGR99999');
 });
 
-test('resolveSlotStreamAsync selects exact resource serial and does not fall back to wrong resource or fleet deviceName', async (t) => {
+test('resolveSlotStreamAsync selects exact resource serial and fails closed when explicit Android resource has no pool entry', async (t) => {
   t.after(() => {
-    mockPools = [];
+    setMockPools([]);
     mockFleet = null;
   });
 
@@ -141,9 +167,10 @@ test('resolveSlotStreamAsync selects exact resource serial and does not fall bac
     slots: [
       { slot: 'macpro-dual-1', deviceName: 'emulator-5560' },
       { slot: 'macpro-emu-only', deviceName: 'emulator-5562' },
+      { slot: 'macpro-missing-pool', deviceName: '49011FDKD0012X' },
     ],
   };
-  mockPools = [
+  setMockPools([
     {
       machine: 'macpro',
       project: 'audiolab-farm',
@@ -165,7 +192,7 @@ test('resolveSlotStreamAsync selects exact resource serial and does not fall bac
         },
       ],
     },
-  ];
+  ]);
 
   assert.equal(
     (await resolveSlotStreamAsync('macpro-dual-1', 'android-device')).androidSerial,
@@ -185,5 +212,20 @@ test('resolveSlotStreamAsync selects exact resource serial and does not fall bac
   assert.equal(
     (await resolveSlotStreamAsync('macpro-emu-only', 'android-emu')).androidSerial,
     'emulator-5562',
+  );
+
+  // Explicit android-device / android-emu with no pool entry fails closed instead of inheriting stale fleet.deviceName.
+  assert.equal(
+    (await resolveSlotStreamAsync('macpro-missing-pool', 'android-device')).androidSerial,
+    '',
+  );
+  assert.equal(
+    (await resolveSlotStreamAsync('macpro-missing-pool', 'android-emu')).androidSerial,
+    '',
+  );
+  // Legacy callers omitting resourceId still fall back to fleet.deviceName when pool entry is missing.
+  assert.equal(
+    (await resolveSlotStreamAsync('macpro-missing-pool')).androidSerial,
+    '49011FDKD0012X',
   );
 });

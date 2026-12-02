@@ -5,7 +5,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { loadProjectVars } from '../core/config.js';
-import { getCachedFleet, loadPoolConfigs } from '../fleet/state.js';
+import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
+import { getCachedFleet } from '../fleet/state.js';
 
 export interface SlotStreamInfo {
   iosWindowName: string;
@@ -13,13 +14,13 @@ export interface SlotStreamInfo {
   browserPid: number | null;
 }
 
-async function getPoolSlot(slotId: string) {
-  const pools = await loadPoolConfigs();
-  for (const pool of pools) {
-    const slot = pool.slots.find((s) => s.id === slotId);
-    if (slot) return { poolSlot: slot, pool };
-  }
-  return null;
+function getPoolSlot(slotId: string) {
+  const entries = readMachinePoolSnapshot().poolBySlot.get(slotId);
+  const pool = entries?.[0]?.pool;
+  if (!pool) return null;
+  const poolSlot = pool.slots?.find((s) => s.id === slotId);
+  if (!poolSlot) return null;
+  return { poolSlot, pool };
 }
 
 export function resolveAndroidSerialFromResources(
@@ -43,7 +44,7 @@ export async function resolveSlotStreamAsync(
 ): Promise<SlotStreamInfo> {
   const fleet = getCachedFleet();
   const slot = fleet?.slots.find((s) => s.slot === slotId);
-  const poolResult = await getPoolSlot(slotId);
+  const poolResult = getPoolSlot(slotId);
 
   // Default: derive from slot ID
   let iosWindowName = slotId;
@@ -76,6 +77,8 @@ export async function resolveSlotStreamAsync(
     } else if (adbSerial) {
       androidSerial = adbSerial;
     }
+  } else if (resourceId === 'android-device' || resourceId === 'android-emu') {
+    androidSerial = '';
   }
 
   return { iosWindowName, androidSerial, browserPid: null };
@@ -109,7 +112,7 @@ export function resolveSlotStream(slotId: string): SlotStreamInfo {
  *  Prefers chromium.pid (written by launch-browser.sh), falls back to browser.pid + child-walk.
  */
 export async function resolveBrowserPid(slotId: string): Promise<number | null> {
-  const result = await getPoolSlot(slotId);
+  const result = getPoolSlot(slotId);
   if (!result) return null;
   const projectName = result.poolSlot.project ?? result.pool.project;
   const projectVars = await loadProjectVars(projectName);

@@ -410,6 +410,7 @@ export async function subscribeScreen(
       const subscribeParams = {
         slotId,
         resourceId,
+        frameKey: key,
         platform,
         maxFps,
         maxSize,
@@ -639,6 +640,7 @@ async function rebindBrowserSessions(payload: ResourceRelaunchedPayload): Promis
         {
           slotId,
           ...(ss.resourceId ? { resourceId: ss.resourceId } : {}),
+          frameKey: key,
           platform: ss.platform,
           maxFps: 15,
           maxSize: 720,
@@ -723,6 +725,7 @@ export async function resubscribeAgentScreenSessions(machine: string): Promise<v
         {
           slotId,
           ...(resourceId ? { resourceId } : {}),
+          frameKey: key,
           platform,
           maxFps: 15,
           maxSize: 720,

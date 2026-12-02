@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -175,15 +183,26 @@ test('execLocal runs local Android resource health commands when launchd PATH om
   chmodSync(fakeAdb, 0o755);
 
   // Simulate a launchd gateway process whose PATH lacks Android platform-tools
-  // while ANDROID_HOME points to the SDK.
+  // (using a fixture-only bin dir so host /usr/bin/adb cannot interfere).
+  const fixtureBin = path.join(root, 'fixture-bin');
+  mkdirSync(fixtureBin, { recursive: true });
+  for (const shell of ['bash', 'sh']) {
+    const candidate = existsSync(`/bin/${shell}`) ? `/bin/${shell}` : `/usr/bin/${shell}`;
+    if (existsSync(candidate)) symlinkSync(candidate, path.join(fixtureBin, shell));
+  }
+  const emptyBin = path.join(root, 'empty-bin');
+  mkdirSync(emptyBin, { recursive: true });
+
   process.env.ANDROID_HOME = path.join(root, 'sdk');
   assert.ok(
     (localCommandEnvironment().PATH ?? '').split(path.delimiter).includes(platformTools),
     'localCommandEnvironment().PATH should include existing ANDROID_HOME/platform-tools',
   );
-  const launchdPath = buildLocalCommandPath('/usr/bin:/bin', {
-    ANDROID_HOME: path.join(root, 'sdk'),
-  });
+  const launchdPath = buildLocalCommandPath(
+    fixtureBin,
+    { ANDROID_HOME: path.join(root, 'sdk') },
+    path.join(root, 'empty-home'),
+  );
   const result = await execLocal('adb -s "PIXEL6TEST" get-state', {
     env: { PATH: launchdPath },
   });
@@ -191,7 +210,7 @@ test('execLocal runs local Android resource health commands when launchd PATH om
   assert.equal(result.stdout.trim(), 'device');
   assert.equal(
     resolveAdbBinary({
-      env: { PATH: '/usr/bin:/bin', ANDROID_HOME: path.join(root, 'sdk') },
+      env: { PATH: emptyBin, ANDROID_HOME: path.join(root, 'sdk') },
       homeDir: path.join(root, 'empty-home'),
     }),
     fakeAdb,

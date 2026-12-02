@@ -14,6 +14,7 @@ import { createH264FrameSplitter } from '@farmslot/capabilities/screen-h264';
 
 import { resolveAdbBinary } from './adb-path.js';
 import { captureHelperPath } from './capture-helper-path.js';
+import { resolveLoginEnvironment } from './exec.js';
 import { ensureLiveBrowserPid } from './screen-browser-pid.js';
 import {
   buildStreamSink,
@@ -63,6 +64,7 @@ interface ScreenCaptureTestHooks {
   ensureLiveBrowserPid?: typeof ensureLiveBrowserPid;
   captureHelperPath?: () => string;
   resolveAdbBinary?: () => string;
+  resolveLoginEnvironment?: () => Promise<NodeJS.ProcessEnv>;
   killGraceMs?: number;
   postKillGraceMs?: number;
   waitTimeoutMs?: number;
@@ -118,8 +120,8 @@ function captureKey(
   return `${config.slotId}:${config.resourceId ?? config.platform}`;
 }
 
-function frameRoutingKey(config: Pick<ScreenCaptureConfig, 'slotId' | 'resourceId'>): string {
-  return config.resourceId ? `${config.slotId}:${config.resourceId}` : config.slotId;
+function frameRoutingKey(config: Pick<ScreenCaptureConfig, 'slotId' | 'frameKey'>): string {
+  return config.frameKey || config.slotId;
 }
 
 // --- Framed stdout parser (capture-helper --framed) ---
@@ -983,20 +985,42 @@ function removeMacOsSink(key: string): void {
 
 // --- Android spawn ---
 
-function spawnAndroid(
+async function resolvedAdbBinary(): Promise<string> {
+  if (testHooks.resolveAdbBinary) return testHooks.resolveAdbBinary();
+  const loginEnv = await (testHooks.resolveLoginEnvironment ?? resolveLoginEnvironment)();
+  return resolveAdbBinary({
+    env: { ...process.env, ...loginEnv },
+    homeDir: loginEnv.HOME || undefined,
+  });
+}
+
+async function spawnAndroid(
   config: ScreenCaptureConfig,
   onFrame: (frame: Buffer) => void,
   restartCount = 0,
 ): Promise<AndroidCapture> {
   const { slotId, maxSize = 720, androidSerial } = config;
   if (!androidSerial) {
-    return Promise.reject(new Error(`No Android serial for slot ${slotId}`));
+    throw new Error(`No Android serial for slot ${slotId}`);
   }
 
   const key = captureKey(config);
+  const generation = captureGeneration;
+  cancelPendingStart(key);
+  const startToken: PendingStartToken = { cancelled: false };
+  pendingStarts.set(key, startToken);
+
   const frameKey = frameRoutingKey(config);
   const sizeArg = `${maxSize}x${maxSize}`;
-  const adbBin = testHooks.resolveAdbBinary ? testHooks.resolveAdbBinary() : resolveAdbBinary();
+  let adbBin: string;
+  try {
+    adbBin = await resolvedAdbBinary();
+    assertStartActive(generation, startToken, key);
+  } finally {
+    if (pendingStarts.get(key) === startToken) {
+      pendingStarts.delete(key);
+    }
+  }
   log(
     'spawn-android',
     slotId,
@@ -1115,6 +1139,9 @@ export async function startCapture(
 export function stopCapture(configOrSlotId: ScreenCaptureConfig | string): void {
   const key =
     typeof configOrSlotId === 'string' ? `${configOrSlotId}:` : captureKey(configOrSlotId);
+  if (typeof configOrSlotId !== 'string') {
+    cancelPendingStart(key);
+  }
   // Check Android
   const androidCap = typeof configOrSlotId === 'string' ? null : androidCaptures.get(key);
   if (androidCap) {

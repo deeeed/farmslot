@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
 import { resolveAdbBinary } from './adb-path.js';
+import { resolveLoginEnvironment } from './exec.js';
 
 /**
  * Run a capture tool without blocking the node's event loop. These calls used
@@ -69,7 +70,12 @@ export async function screenshotForSlot(params: Record<string, unknown>): Promis
   if (platform === 'android') {
     const serial = params.androidSerial as string;
     if (!serial) throw new Error('No androidSerial for thumbnail');
-    pngBuf = await run(resolveAdbBinary(), ['-s', serial, 'exec-out', 'screencap', '-p'], {
+    const loginEnv = await resolveLoginEnvironment();
+    const adbBin = resolveAdbBinary({
+      env: { ...process.env, ...loginEnv },
+      homeDir: loginEnv.HOME || undefined,
+    });
+    pngBuf = await run(adbBin, ['-s', serial, 'exec-out', 'screencap', '-p'], {
       timeout: 10_000,
     });
   } else if (platform === 'chrome-extension' || platform === 'web') {

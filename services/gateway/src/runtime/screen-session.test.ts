@@ -169,6 +169,7 @@ test('multi-resource ios slot subscribing to resourceId browser resolves browser
   assert.ok(subscribeCall, 'expected screen.subscribe RPC');
   assert.equal(subscribeCall.params.platform, 'web');
   assert.equal(subscribeCall.params.resourceId, 'browser');
+  assert.equal(subscribeCall.params.frameKey, 'macpro-audiolab-1:browser');
   assert.equal(subscribeCall.params.browserPid, 54321);
   assert.equal(subscribeCall.params.cdpPort, 9301);
   assert.equal(subscribeCall.params.repo, '/Users/deeeed/repos/audiolab-1');
@@ -200,6 +201,7 @@ test('multi-resource ios slot subscribing to ios-sim keeps Simulator capture tar
   assert.ok(subscribeCall, 'expected screen.subscribe RPC');
   assert.equal(subscribeCall.params.platform, 'ios');
   assert.equal(subscribeCall.params.resourceId, 'ios-sim');
+  assert.equal(subscribeCall.params.frameKey, 'macpro-audiolab-1:ios-sim');
   assert.equal(subscribeCall.params.windowAppName, 'Simulator');
   assert.equal(subscribeCall.params.iosWindowName, 'audiolab-1');
   assert.equal(subscribeCall.params.androidSerial, undefined);
@@ -239,6 +241,7 @@ test('physical android-device subscription passes resourceId and resolved androi
   assert.ok(subscribeCall, 'expected screen.subscribe RPC');
   assert.equal(subscribeCall.params.platform, 'android');
   assert.equal(subscribeCall.params.resourceId, 'android-device');
+  assert.equal(subscribeCall.params.frameKey, 'macpro-audiolab-4:android-device');
   assert.equal(subscribeCall.params.androidSerial, '49011FDKD0012X');
   assert.equal(subscribeCall.params.windowAppName, undefined);
   assert.equal(subscribeCall.params.iosWindowName, undefined);
