@@ -5,7 +5,11 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { type PiModelCostMetadata, runSessionUsage } from './session-usage.js';
+import {
+  type PiModelCostMetadata,
+  readPiAssistantUsage,
+  runSessionUsage,
+} from './session-usage.js';
 
 const fixture = fileURLToPath(new URL('../test/fixtures/pi-session.jsonl', import.meta.url));
 
@@ -276,8 +280,9 @@ test('a tmux Pi receipt quotes gateway LiteLLM rates only through the request en
     assert.match(failed, /total_tokens=1100/);
     assert.doesNotMatch(failed, /^cost_usd=/m);
   }
-  // A request that failed before any response (f0d9f67e: a Cloudflare 520) has no content and no
-  // usage: nothing was billed, so it neither adds cost nor leaves the session unpriced.
+  // A request that failed before any response (f0d9f67e: a Cloudflare 520) or was cleanly aborted
+  // before any content or tokens arrived has no content and no usage: nothing was billed, so it
+  // neither adds cost nor leaves the session unpriced.
   const empty = (stopReason: string, content: unknown[] = []) => ({
     type: 'message',
     id: 'a2',
@@ -289,25 +294,42 @@ test('a tmux Pi receipt quotes gateway LiteLLM rates only through the request en
       stopReason,
       content,
       errorMessage: '520 Error 520: Web server is returning an unknown error',
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { total: 0 },
+      },
     },
   });
-  for (const options of [{ liteLlmRoute: route }, { liteLlmPrices: route.prices }]) {
-    const priced = await summarize([...bound, request('r2', gateway), empty('error')], options);
-    assert.match(priced, /cost_usd=0\.0012000000/);
-    assert.match(priced, /turns=2\n/);
-    assert.match(priced, /total_tokens=1100\n/);
+  for (const stopReason of ['error', 'aborted']) {
+    for (const options of [{ liteLlmRoute: route }, { liteLlmPrices: route.prices }]) {
+      const priced = await summarize(
+        [...bound, request('r2', gateway), empty(stopReason)],
+        options,
+      );
+      assert.match(priced, /cost_usd=0\.0012000000/);
+      assert.match(priced, /turns=2\n/);
+      assert.match(priced, /total_tokens=1100\n/);
+    }
   }
-  // A local provider's failed turn is still not a priced zero.
-  const local = empty('error');
-  const localOnly = await summarize(
-    [user, { ...local, parentId: 'u1', message: { ...local.message, provider: 'ollama' } }],
-    { liteLlmPrices: route.prices },
-  );
-  assert.doesNotMatch(localOnly, /^cost_usd=/m);
-  assert.match(localOnly, /cost_reason=local, unpriced/);
-  // An aborted stream, or a failure after streaming began, may still have been billed.
-  for (const unverified of [empty('aborted'), empty('error', [{ type: 'text', text: 'partial' }])])
+  // A local provider's failed or aborted turn is still not a priced zero.
+  for (const stopReason of ['error', 'aborted']) {
+    const local = empty(stopReason);
+    const localOnly = await summarize(
+      [user, { ...local, parentId: 'u1', message: { ...local.message, provider: 'ollama' } }],
+      { liteLlmPrices: route.prices },
+    );
+    assert.doesNotMatch(localOnly, /^cost_usd=/m);
+    assert.match(localOnly, /cost_reason=local, unpriced/);
+  }
+  // An error or abort after streaming began (non-empty content) may still have been billed.
+  for (const unverified of [
+    empty('aborted', [{ type: 'text', text: 'partial' }]),
+    empty('error', [{ type: 'text', text: 'partial' }]),
+  ])
     assert.doesNotMatch(
       await summarize([...bound, request('r2', gateway), unverified], { liteLlmRoute: route }),
       /^cost_usd=/m,
@@ -326,4 +348,108 @@ test('a tmux Pi receipt quotes gateway LiteLLM rates only through the request en
     }),
     /cost_usd=0\.0012000000/,
   );
+});
+
+test('Pi trailing empty aborted turn keeps verified LiteLLM session cost while guarding partial/local aborts', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'pi-aborted-zero-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'session.jsonl');
+  const gatewayPrices = new Map<string, PiModelCostMetadata>([
+    ['glm', { input: 1, output: 2, cacheRead: null, cacheWrite: null }],
+  ]);
+  const makeAborted = (overrides: {
+    provider?: string;
+    content?: unknown[];
+    usage?: Record<string, unknown>;
+  }) => ({
+    type: 'message',
+    id: 'a-abort',
+    parentId: 'a1',
+    message: {
+      role: 'assistant',
+      provider: overrides.provider ?? 'litellm',
+      model: 'glm',
+      stopReason: 'aborted',
+      content: overrides.content ?? [],
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { total: 0 },
+        ...overrides.usage,
+      },
+    },
+  });
+
+  // 1. A Pi LiteLLM session ending with an empty aborted turn retains the verified sum of priced turns.
+  const pricedTurn1 = {
+    type: 'message',
+    id: 'a1',
+    parentId: 'u1',
+    message: {
+      role: 'assistant',
+      provider: 'litellm',
+      model: 'glm',
+      stopReason: 'toolUse',
+      content: [{ type: 'toolCall', id: 'tc1', name: 'bash' }],
+      usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
+    },
+  };
+  const pricedTurn2 = {
+    type: 'message',
+    id: 'a2',
+    parentId: 'a1',
+    message: {
+      role: 'assistant',
+      provider: 'litellm',
+      model: 'glm',
+      stopReason: 'stop',
+      content: [{ type: 'text', text: 'done' }],
+      usage: { input: 2000, output: 500, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
+    },
+  };
+  await writeFile(
+    file,
+    [pricedTurn1, pricedTurn2, makeAborted({})].map((record) => JSON.stringify(record)).join('\n') +
+      '\n',
+  );
+  const summary = await runSessionUsage({
+    repo: '',
+    slotId: 'pi-aborted-zero',
+    action: 'total',
+    forcedPath: file,
+    forcedRunner: 'pi',
+    environment: {},
+    liteLlmPrices: gatewayPrices,
+  });
+  // (1000*1 + 100*2 + 2000*1 + 500*2) / 1e6 = 0.0042
+  assert.match(summary, /cost_usd=0\.0042000000/);
+  assert.match(summary, /turns=3\n/);
+  assert.match(summary, /total_tokens=3600\n/);
+  assert.doesNotMatch(summary, /cost_reason=/);
+
+  // 2. An aborted turn with non-empty content OR nonzero tokens is NEVER treated as $0.
+  const partialContent = readPiAssistantUsage(
+    makeAborted({ content: [{ type: 'text', text: 'partial output' }] }),
+    undefined,
+    gatewayPrices,
+  );
+  assert.equal(partialContent?.costUsd, null);
+
+  for (const tokenField of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) {
+    const nonzeroTokens = readPiAssistantUsage(
+      makeAborted({ usage: { [tokenField]: 10, totalTokens: 10 } }),
+    );
+    assert.equal(nonzeroTokens?.costUsd, null);
+    assert.notEqual(nonzeroTokens?.costUsd, 0);
+  }
+
+  // 3. A local provider empty aborted turn stays unpriced (null).
+  for (const provider of ['ollama', 'sparks', 'localsparks', 'lmstudio']) {
+    const localAborted = readPiAssistantUsage(makeAborted({ provider }), undefined, gatewayPrices);
+    assert.equal(localAborted?.costUsd, null);
+    assert.equal(localAborted?.costReason, 'local, unpriced');
+  }
 });
