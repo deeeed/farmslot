@@ -520,9 +520,9 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     section('Interactive operator cards (farmslot-card)', {
       fenceTag: 'farmslot-card',
       whenToUse:
-        'When asking the operator to choose between concrete options or confirm run dispatch settings (project, task, flow, runner, model, effort, machine, slot), emit a fenced ```farmslot-card JSON block so Command Center and Companion render a live interactive picker card directly in the conversation.',
+        'Emit a fenced ```farmslot-card JSON block whenever the operator benefits from a structured mobile/desktop card: `choice` for option picking, `dispatch` for run launch settings, `navigate` for semantic deep links, `media` for captured screenshot/video proof strips, `diff` for compact code-change summaries with expandable hunks, `review-gate` for run gate triage with claims/thumbnails/actions, and `confirm` for explicit step-by-step confirmation before impactful actions.',
       confirmationPolicy:
-        'Cards are strictly proposals for explicit operator confirmation and never execute side effects automatically. The operator must click Confirm/Send or Dispatch now, or may Dismiss or supersede the card with a new message.',
+        'Cards are strictly proposals for explicit operator confirmation and never execute side effects automatically. Clicking a `review-gate` action sends a structured reply back to Co-Pilot or opens the run gate — it never silently merges, publishes, or resolves a gateway publish gate.',
       supportedKinds: {
         choice: {
           version: 1,
@@ -580,12 +580,87 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
             },
           ],
         },
+        media: {
+          version: 1,
+          kind: 'media',
+          title: 'Captured visual proof',
+          detail: 'Screenshots and recording from run-1234.',
+          items: [
+            {
+              kind: 'image',
+              label: 'After screenshot',
+              caption: 'Updated layout verified on iOS',
+              runId: 'run-1234',
+              artifactPath: 'artifacts/after.png',
+            },
+          ],
+          openTarget: { view: 'run', runId: 'run-1234', tab: 'evidence' },
+        },
+        diff: {
+          version: 1,
+          kind: 'diff',
+          title: 'Patch summary',
+          detail: 'Key files modified in the slot worktree.',
+          summary: { filesChanged: 2, additions: 42, deletions: 6 },
+          files: [
+            {
+              path: 'packages/protocol/src/interactive-cards.ts',
+              additions: 36,
+              deletions: 4,
+              status: 'modified',
+              snippet: '@@ -1,2 +1,3 @@\n+export type InteractiveMediaCard = ...',
+            },
+          ],
+          openTarget: { view: 'run', runId: 'run-1234', tab: 'diff' },
+        },
+        'review-gate': {
+          version: 1,
+          kind: 'review-gate',
+          title: 'Human review gate — PR #1234',
+          runId: 'run-1234',
+          ticket: 'FS-73',
+          costLabel: '$0.53',
+          statusBadge: 'human-gating',
+          claims: [
+            { id: 'ac-1', label: 'Unit tests pass', verdict: 'proven' },
+            { id: 'ac-2', label: 'Visual proof checked', verdict: 'awaiting-review' },
+          ],
+          media: [
+            {
+              kind: 'image',
+              label: 'After proof',
+              runId: 'run-1234',
+              artifactPath: 'artifacts/after.png',
+            },
+          ],
+          openTarget: { view: 'run', runId: 'run-1234', tab: 'evidence' },
+          actions: [
+            { id: 'approve', label: 'Approve', tone: 'primary' },
+            { id: 'request-fix', label: 'Request fix', tone: 'danger' },
+            { id: 'hold', label: 'Hold', tone: 'neutral' },
+          ],
+        },
+        confirm: {
+          version: 1,
+          kind: 'confirm',
+          title: 'Confirm worktree rebase',
+          detail: 'Rebases unpushed commits onto origin/main.',
+          severity: 'warning',
+          steps: ['Fetch origin/main', 'Rebase branch cleanly', 'Re-run unit tests'],
+          confirmLabel: 'Confirm',
+          cancelLabel: 'Cancel',
+          allowEdit: true,
+        },
       },
       semanticLinks:
-        'Any card may include optional `links` with strictly typed targets (`run` with tab `overview|evidence|timeline`, `slot` with tab `overview|terminal`, `devices` with `slotId:resourceId` panes, `pr`, `backlog`, `settings`) — never raw URLs. Command Center resolves them to hash routes; Companion resolves them to native Expo Router screens.',
+        'Any card may include optional `links` (and `media`/`diff`/`review-gate` accept `openTarget`) with strictly typed targets (`run` with tab `overview|evidence|timeline|diff`, `slot` with tab `overview|terminal|diff`, `devices` with `slotId:resourceId` panes, `pr`, `backlog`, `settings`) — never raw URLs. Command Center resolves them to hash routes; Companion resolves them to native Expo Router screens.',
       constraints: [
         'Always emit strict JSON inside a closed ```farmslot-card ... ``` fence; invalid JSON or unknown fields fall back to plain markdown.',
         'Choice cards support 1..6 questions and 1..12 unique option labels per question.',
+        'Media items (1..12 in `media`, 0..4 in `review-gate`) must reference `{ runId, artifactPath }` using a safe relative path (never leading `/`, `..`, backslashes, or raw URLs); clients fetch via authenticated gateway endpoints.',
+        'Diff cards support 1..20 files with relative paths; per-file snippets are clamped to <= 25 lines and <= 2000 chars.',
+        'Review-gate cards require `runId` and 1..4 unique actions (`approve`, `request-fix`, `hold`, etc.); clicking an action posts a structured reply or opens the gate and never auto-merges or auto-publishes.',
+        'Confirm cards support optional `severity` (`info|warning|destructive`), 0..10 concise `steps`, and optional `allowEdit` note input.',
         'Dispatch cards prefill live runner/model/effort pickers; use canonical task refs accepted by run.create (for review-pr: PR number like "1234", "owner/repo#1234", PR URL, or branch; for dev/fix-bug: Jira key or GitHub issue ref) and omit unknown fields rather than guessing.',
       ],
     }),

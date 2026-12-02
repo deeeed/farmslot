@@ -92,7 +92,12 @@ test('bootstrap brief includes every required projection and excludes secrets', 
   assert.match(brief, /"kind": "choice"/);
   assert.match(brief, /"kind": "dispatch"/);
   assert.match(brief, /"kind": "navigate"/);
+  assert.match(brief, /"kind": "media"/);
+  assert.match(brief, /"kind": "diff"/);
+  assert.match(brief, /"kind": "review-gate"/);
+  assert.match(brief, /"kind": "confirm"/);
   assert.match(brief, /never execute side effects automatically/);
+  assert.match(brief, /never silently merges, publishes, or resolves a gateway publish gate/);
 });
 
 test('bootstrap brief includes farm project topology and monitoring log paths when supplied', () => {

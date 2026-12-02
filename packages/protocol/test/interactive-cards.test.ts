@@ -4,12 +4,18 @@ import test from 'node:test';
 import {
   deriveInteractiveCardPhase,
   formatChoiceCardReply,
+  formatConfirmCardReply,
   formatDispatchCardReply,
+  formatInteractiveCardResponse,
+  formatReviewGateCardReply,
   hasInteractiveCards,
   type InteractiveCardEnvelope,
   type InteractiveCardKindSpec,
   type InteractiveChoiceCard,
+  type InteractiveConfirmCard,
   type InteractiveDispatchCard,
+  type InteractiveReviewGateCard,
+  isSafeInteractiveArtifactPath,
   parseInteractiveCardBlock,
   parseInteractiveCards,
   reconcileQueuedCardReceipt,
@@ -598,6 +604,11 @@ test('resolves every semantic card target to valid Command Center and Companion 
       companion: { pathname: '/workspace/run/run-42/timeline' },
     },
     {
+      target: { view: 'run' as const, runId: 'run-42', tab: 'diff' as const },
+      cc: '#run/run-42?tab=diff',
+      companion: { pathname: '/workspace/run/run-42/diff' },
+    },
+    {
       target: { view: 'slot' as const, slotId: 'macpro-ff-1', tab: 'overview' as const },
       cc: '#slot/macpro-ff-1',
       companion: { pathname: '/slot/macpro-ff-1' },
@@ -606,6 +617,11 @@ test('resolves every semantic card target to valid Command Center and Companion 
       target: { view: 'slot' as const, slotId: 'macpro-ff-1', tab: 'terminal' as const },
       cc: '#terminal/macpro-ff-1',
       companion: { pathname: '/terminal/macpro-ff-1' },
+    },
+    {
+      target: { view: 'slot' as const, slotId: 'macpro-ff-1', tab: 'diff' as const },
+      cc: '#slot/macpro-ff-1?tab=diff',
+      companion: { pathname: '/workspace/slot/macpro-ff-1/diff' },
     },
     {
       target: { view: 'devices' as const, panes: ['macwork-1:ios-sim-1', 'mini-2:android-1'] },
@@ -747,5 +763,416 @@ test('keeps farmslot-card examples inside bullet-line and blockquote-prefixed ou
       superseded: true,
     }),
     'dispatch-uncertain',
+  );
+});
+
+test('validates media cards and rejects path traversal, absolute paths, backslashes, and URL schemes', () => {
+  const valid = validateInteractiveCard({
+    version: 1,
+    kind: 'media',
+    id: 'media-1',
+    title: 'Captured visual proof',
+    detail: 'Before/after screenshots and walkthrough clip from iOS simulator.',
+    items: [
+      {
+        kind: 'image',
+        label: 'After — Order ticket',
+        caption: 'Slippage banner hidden when price is fresh',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/after/order-ticket.png',
+      },
+      {
+        kind: 'video',
+        label: 'Walkthrough clip',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/recordings/flow.mp4',
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
+  });
+
+  assert.ok(valid);
+  assert.equal(valid.kind, 'media');
+  if (valid.kind === 'media') {
+    assert.equal(valid.items.length, 2);
+    assert.equal(valid.items[0]?.artifactPath, 'artifacts/after/order-ticket.png');
+    assert.deepEqual(valid.openTarget, { view: 'run', runId: 'run-2658', tab: 'evidence' });
+  }
+
+  // Empty or oversized items lists are rejected.
+  assert.equal(validateInteractiveCard({ kind: 'media', title: 'Empty', items: [] }), null);
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'media',
+      title: 'Too many',
+      items: Array.from({ length: 13 }, (_, i) => ({
+        kind: 'image',
+        label: `Shot ${i}`,
+        runId: 'run-1',
+        artifactPath: `artifacts/shot-${i}.png`,
+      })),
+    }),
+    null,
+  );
+
+  // Strict relative path boundary: reject traversal, leading slash, backslashes, URL schemes, query/fragment, unknown keys.
+  const unsafePaths = [
+    '../etc/passwd',
+    'artifacts/../../secret.png',
+    '/Users/operator/secret.png',
+    'artifacts\\windows\\path.png',
+    'https://evil.example/a.png',
+    'http://127.0.0.1:7777/api/run-artifact',
+    'file:///etc/passwd',
+    'data:image/png;base64,AAAA',
+    'javascript:alert(1)',
+    'artifacts/./a.png',
+    'artifacts//a.png',
+    'artifacts/a.png?token=abc',
+    'artifacts/a.png#frag',
+    'artifacts/',
+  ];
+  for (const badPath of unsafePaths) {
+    assert.equal(isSafeInteractiveArtifactPath(badPath), false, `expected reject: ${badPath}`);
+    assert.equal(
+      validateInteractiveCard({
+        kind: 'media',
+        title: 'Bad path',
+        items: [{ kind: 'image', label: 'Bad', runId: 'run-1', artifactPath: badPath }],
+      }),
+      null,
+      `expected media card rejection for artifactPath=${badPath}`,
+    );
+  }
+
+  // Arbitrary raw previewUrl field is rejected (unknown key).
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'media',
+      title: 'No raw url',
+      items: [
+        {
+          kind: 'image',
+          label: 'Shot',
+          runId: 'run-1',
+          artifactPath: 'artifacts/ok.png',
+          previewUrl: 'https://evil.example/track.png',
+        },
+      ],
+    }),
+    null,
+  );
+});
+
+test('validates diff cards, enforces bounds, and cleanly clamps oversized snippets', () => {
+  const longLines = Array.from({ length: 40 }, (_, i) => `+line ${i + 1}`).join('\n');
+  const longChars = `+${'x'.repeat(2500)}`;
+
+  const valid = validateInteractiveCard({
+    version: 1,
+    kind: 'diff',
+    id: 'diff-1',
+    title: 'Interactive card schema changes',
+    detail: 'Protocol validators and target resolvers updated.',
+    summary: { filesChanged: 2, additions: 148, deletions: 12 },
+    files: [
+      {
+        path: 'packages/protocol/src/interactive-cards.ts',
+        additions: 120,
+        deletions: 10,
+        status: 'modified',
+        snippet: longLines,
+      },
+      {
+        path: '.changes/feat-cards-v1-1.md',
+        additions: 28,
+        deletions: 2,
+        status: 'added',
+        snippet: longChars,
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-2658', tab: 'diff' },
+  });
+
+  assert.ok(valid);
+  assert.equal(valid.kind, 'diff');
+  if (valid.kind === 'diff') {
+    assert.equal(valid.summary.filesChanged, 2);
+    assert.equal(valid.files.length, 2);
+    const snippet0 = valid.files[0]?.snippet ?? '';
+    const snippet1 = valid.files[1]?.snippet ?? '';
+    assert.ok(snippet0.split('\n').length <= 26); // 25 lines + ellipsis marker
+    assert.ok(snippet0.endsWith('…'));
+    assert.ok(snippet1.length <= 2_000);
+    assert.ok(snippet1.endsWith('…'));
+  }
+
+  // Bounds and invalid inputs.
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'diff',
+      title: 'No files',
+      summary: { filesChanged: 0, additions: 0, deletions: 0 },
+      files: [],
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'diff',
+      title: 'Too many files',
+      summary: { filesChanged: 21, additions: 21, deletions: 0 },
+      files: Array.from({ length: 21 }, (_, i) => ({
+        path: `src/file-${i}.ts`,
+        additions: 1,
+        deletions: 0,
+      })),
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'diff',
+      title: 'Bad path',
+      summary: { filesChanged: 1, additions: 1, deletions: 0 },
+      files: [{ path: '../outside.ts', additions: 1, deletions: 0 }],
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'diff',
+      title: 'Negative stat',
+      summary: { filesChanged: 1, additions: -1, deletions: 0 },
+      files: [{ path: 'src/a.ts', additions: 1, deletions: 0 }],
+    }),
+    null,
+  );
+});
+
+test('validates review-gate cards, bounds claims/media/actions, and formats responses', () => {
+  const valid = validateInteractiveCard({
+    version: 1,
+    kind: 'review-gate',
+    id: 'gate-1',
+    title: 'Publish gate — PR #2658',
+    detail: 'All automated checks passed; awaiting operator review before publishing.',
+    runId: 'run-2658',
+    ticket: 'FS-73',
+    costLabel: '$0.53',
+    statusBadge: 'human-gating',
+    claims: [
+      { id: 'ac-1', label: 'Media thumbnails load via authenticated URL', verdict: 'proven' },
+      { id: 'ac-2', label: 'Mobile layout verified on iPhone 16', verdict: 'awaiting-review' },
+      { id: 'ac-3', label: 'No regression in legacy choice card', verdict: 'failed' },
+      { id: 'ac-4', label: 'Android tablet check', verdict: 'unverified' },
+    ],
+    media: [
+      {
+        kind: 'image',
+        label: 'After proof',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/after.png',
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
+    actions: [
+      { id: 'approve', label: 'Approve gate', tone: 'primary' },
+      { id: 'request-fix', label: 'Request fix', tone: 'danger' },
+      { id: 'hold', label: 'Hold for later', tone: 'neutral' },
+    ],
+  });
+
+  assert.ok(valid);
+  assert.equal(valid.kind, 'review-gate');
+  if (valid.kind === 'review-gate') {
+    assert.equal(valid.runId, 'run-2658');
+    assert.equal(valid.costLabel, '$0.53');
+    assert.equal(valid.claims?.length, 4);
+    assert.equal(valid.media?.length, 1);
+    assert.equal(valid.actions.length, 3);
+  }
+
+  // Reject missing actions, > 4 actions, duplicate action ids, > 4 media items, unsafe media path, invalid verdict.
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'review-gate',
+      title: 'No actions',
+      runId: 'run-1',
+      actions: [],
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'review-gate',
+      title: 'Too many actions',
+      runId: 'run-1',
+      actions: Array.from({ length: 5 }, (_, i) => ({ id: `a${i}`, label: `Act ${i}` })),
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'review-gate',
+      title: 'Duplicate actions',
+      runId: 'run-1',
+      actions: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'approve', label: 'Approve 2' },
+      ],
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'review-gate',
+      title: 'Too many thumbnails',
+      runId: 'run-1',
+      media: Array.from({ length: 5 }, (_, i) => ({
+        kind: 'image',
+        label: `Thumb ${i}`,
+        runId: 'run-1',
+        artifactPath: `artifacts/t${i}.png`,
+      })),
+      actions: [{ id: 'approve', label: 'Approve' }],
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'review-gate',
+      title: 'Bad verdict',
+      runId: 'run-1',
+      claims: [{ id: 'c1', label: 'Check', verdict: 'ship-it' }],
+      actions: [{ id: 'approve', label: 'Approve' }],
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'review-gate',
+      title: 'Prototype id',
+      runId: 'run-1',
+      actions: [{ id: '__proto__', label: 'Bad' }],
+    }),
+    null,
+  );
+});
+
+test('validates confirm cards and formats responses across all interactive card kinds', () => {
+  const valid = validateInteractiveCard({
+    version: 1,
+    kind: 'confirm',
+    id: 'confirm-1',
+    title: 'Rebase slot worktree onto origin/main',
+    detail: 'This will rewrite local unpushed commits on slot macpro-ff-1.',
+    severity: 'warning',
+    steps: [
+      'Fetch latest origin/main in macpro-ff-1',
+      'Rebase feat/interactive-cards onto origin/main',
+      'Re-run protocol and UI unit tests',
+    ],
+    confirmLabel: 'Proceed with rebase',
+    cancelLabel: 'Cancel',
+    allowEdit: true,
+  });
+
+  assert.ok(valid);
+  assert.equal(valid.kind, 'confirm');
+  if (valid.kind === 'confirm') {
+    assert.equal(valid.severity, 'warning');
+    assert.equal(valid.steps?.length, 3);
+    assert.equal(valid.allowEdit, true);
+  }
+
+  // Reject invalid severity, > 10 steps, empty step string.
+  assert.equal(
+    validateInteractiveCard({ kind: 'confirm', title: 'Bad sev', severity: 'critical' }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'confirm',
+      title: 'Too many steps',
+      steps: Array.from({ length: 11 }, (_, i) => `Step ${i}`),
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({ kind: 'confirm', title: 'Blank step', steps: ['   '] }),
+    null,
+  );
+
+  // Unified formatInteractiveCardResponse covers choice, dispatch, review-gate, and confirm.
+  const reviewGateCard: InteractiveReviewGateCard = {
+    kind: 'review-gate',
+    title: 'Publish gate — PR #2658',
+    runId: 'run-2658',
+    actions: [
+      { id: 'approve', label: 'Approve gate', tone: 'primary' },
+      { id: 'request-fix', label: 'Request fix', tone: 'danger' },
+    ],
+  };
+  assert.equal(
+    formatReviewGateCardReply(reviewGateCard, {
+      actionId: 'request-fix',
+      note: 'Fix mobile padding',
+    }),
+    [
+      'Review gate — Publish gate — PR #2658 (run-2658)',
+      '- Decision: Request fix (request-fix)',
+      '- Note: Fix mobile padding',
+    ].join('\n'),
+  );
+  assert.equal(
+    formatInteractiveCardResponse({
+      card: reviewGateCard,
+      actionId: 'approve',
+    }),
+    ['Review gate — Publish gate — PR #2658 (run-2658)', '- Decision: Approve gate (approve)'].join(
+      '\n',
+    ),
+  );
+
+  const confirmCard: InteractiveConfirmCard = {
+    kind: 'confirm',
+    title: 'Prune stale worktrees',
+    severity: 'destructive',
+    confirmLabel: 'Prune now',
+    cancelLabel: 'Keep worktrees',
+    allowEdit: true,
+  };
+  assert.equal(
+    formatConfirmCardReply(confirmCard, { decision: 'confirm', note: 'Keep macpro-ff-2' }),
+    [
+      'Confirmation — Prune stale worktrees',
+      '- Decision: Confirmed (Prune now)',
+      '- Note: Keep macpro-ff-2',
+    ].join('\n'),
+  );
+  assert.equal(
+    formatInteractiveCardResponse({ card: confirmCard, decision: 'cancel' }),
+    ['Confirmation — Prune stale worktrees', '- Decision: Cancelled (Keep worktrees)'].join('\n'),
+  );
+
+  const choiceCard: InteractiveChoiceCard = {
+    kind: 'choice',
+    title: 'Pick mode',
+    questions: [{ id: 'm', prompt: 'Mode', options: [{ label: 'Fast' }] }],
+  };
+  assert.equal(
+    formatInteractiveCardResponse({ card: choiceCard, answers: { m: ['Fast'] } }),
+    'Selection — Pick mode\n- Mode: Fast',
+  );
+
+  const dispatchCard: InteractiveDispatchCard = {
+    kind: 'dispatch',
+    title: 'Run tests',
+    project: 'farmslot-farm',
+  };
+  assert.equal(
+    formatInteractiveCardResponse({ card: dispatchCard, selection: { project: 'farmslot-farm' } }),
+    'Dispatch settings — Run tests\n- Project: farmslot-farm',
   );
 });

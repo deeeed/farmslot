@@ -5,6 +5,7 @@ import { Pressable, Text } from 'react-native';
 import { type InteractiveCardTarget, resolveCompanionCardTarget } from '@farmslot/protocol';
 
 import { OfflineShown } from '../../components/offline-shown';
+import { useConnectionStore } from '../../store/connection';
 import { useSharedViewSelection } from '../quick-actions/QuickActionsProvider';
 
 import { NativeConversationScreen } from './NativeConversationScreen';
@@ -30,6 +31,11 @@ function openCompanionCardTarget(
           pathname: '/workspace/run/[runId]/timeline',
           params: { runId: target.runId },
         });
+      } else if (target.tab === 'diff') {
+        router.push({
+          pathname: '/workspace/run/[runId]/diff',
+          params: { runId: target.runId },
+        });
       } else {
         router.push({ pathname: '/run/[id]', params: { id: target.runId } });
       }
@@ -37,6 +43,11 @@ function openCompanionCardTarget(
     case 'slot':
       if (target.tab === 'terminal') {
         router.push({ pathname: '/terminal/[slotId]', params: { slotId: target.slotId } });
+      } else if (target.tab === 'diff') {
+        router.push({
+          pathname: '/workspace/slot/[slotId]/diff',
+          params: { slotId: target.slotId },
+        });
       } else {
         router.push({ pathname: '/slot/[id]', params: { id: target.slotId } });
       }
@@ -68,6 +79,8 @@ export function NativeConversation({
   embedded?: boolean;
 }) {
   const router = useRouter();
+  const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
+  const artifactAuthHeaders = useConnectionStore((state) => state.activeProfileHttpAuthHeaders);
   const screen = useNativeConversationController(params);
   const selected = screen.viewModel.session;
   const handleNavigateCard = useCallback(
@@ -124,6 +137,8 @@ export function NativeConversation({
             })
           }
           onNavigateCard={handleNavigateCard}
+          gatewayUrl={gatewayUrl}
+          artifactAuthHeaders={artifactAuthHeaders}
         />
       </OfflineShown.Provider>
     </>

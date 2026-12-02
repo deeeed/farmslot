@@ -37,6 +37,7 @@ import {
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { useViewChoice } from '../../components/view-state';
+import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
 import { resolveNativeComposerState } from '../../lib/native-composer';
 import {
   nativeAwayFromEnd,
@@ -77,11 +78,15 @@ export function NativeConversationScreen({
   embedded = false,
   onSelect,
   onNavigateCard,
+  gatewayUrl,
+  artifactAuthHeaders,
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
   onSelect: (session: NativeSessionInfo) => void;
   onNavigateCard?: (target: InteractiveCardTarget) => void;
+  gatewayUrl?: string;
+  artifactAuthHeaders?: ArtifactHttpHeaders;
 }) {
   const insets = useSafeAreaInsets();
   const list = useRef<FlashListRef<NativeTranscriptItem>>(null);
@@ -248,6 +253,8 @@ export function NativeConversationScreen({
               onSubmitCard={submitCard}
               onDismissCard={dismissCard}
               onNavigateCard={onNavigateCard}
+              gatewayUrl={gatewayUrl}
+              artifactAuthHeaders={artifactAuthHeaders}
             />
           );
         }
@@ -303,6 +310,8 @@ export function NativeConversationScreen({
       submitCard,
       dismissCard,
       onNavigateCard,
+      gatewayUrl,
+      artifactAuthHeaders,
       vm.canSendInput,
       vm.implementKey,
       vm.implementing,

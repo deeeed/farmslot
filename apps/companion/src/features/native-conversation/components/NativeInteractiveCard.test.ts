@@ -6,8 +6,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import type {
   InteractiveChoiceCard,
+  InteractiveConfirmCard,
+  InteractiveDiffCard,
   InteractiveDispatchCard,
+  InteractiveMediaCard,
   InteractiveNavigateCard,
+  InteractiveReviewGateCard,
 } from '@farmslot/protocol';
 import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
 
@@ -33,11 +37,19 @@ function primitive(tag: string) {
 
 mock.module('react-native', {
   namedExports: {
+    Modal: primitive('div'),
     Pressable: primitive('button'),
+    ScrollView: primitive('div'),
     StyleSheet: { create: (styles: unknown) => styles },
     Text: primitive('span'),
     TextInput: primitive('input'),
     View: primitive('div'),
+  },
+});
+mock.module('../../../components/ArtifactImage', {
+  namedExports: {
+    ArtifactImage: ({ uri, artifact }: { uri: string; artifact: { path: string } }) =>
+      React.createElement('img', { src: uri, alt: artifact.path }),
   },
 });
 mock.module('../../review-dispatch/ReviewDispatchPicker', {
@@ -218,4 +230,164 @@ test('renders navigate card with typed semantic links resolved for Companion', a
   assert.match(markup, /Open PR board/);
   assert.match(markup, /companion-interactive-link-6:0-0/);
   assert.match(markup, /Dismiss/);
+});
+
+test('renders media card with authenticated artifact image strip and Open evidence action', async () => {
+  const NativeInteractiveCard = await loadNativeInteractiveCard();
+  const card: InteractiveMediaCard = {
+    kind: 'media',
+    title: 'Captured visual proof',
+    detail: 'Screenshots from iPhone 16 Pro simulator.',
+    items: [
+      {
+        kind: 'image',
+        label: 'After screenshot',
+        caption: 'Fresh price banner hidden',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/after.png',
+      },
+      {
+        kind: 'video',
+        label: 'Walkthrough clip',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/walkthrough.mp4',
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
+  };
+
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '7:0',
+      gatewayUrl: 'wss://gw.example:7777/ws',
+    }),
+  );
+
+  assert.match(markup, /MEDIA/);
+  assert.match(markup, /2 ITEMS/);
+  assert.match(markup, /After screenshot/);
+  assert.match(markup, /Walkthrough clip/);
+  assert.match(markup, /https:\/\/gw\.example:7777\/api\/run-artifact\?runId=run-2658/);
+  assert.match(markup, /companion-interactive-media-open-7:0/);
+  assert.match(markup, /Open evidence/);
+});
+
+test('renders diff card with summary stats, file rows, and Open full diff button', async () => {
+  const NativeInteractiveCard = await loadNativeInteractiveCard();
+  const card: InteractiveDiffCard = {
+    kind: 'diff',
+    title: 'Interactive cards v1.1 diff',
+    summary: { filesChanged: 2, additions: 54, deletions: 8 },
+    files: [
+      {
+        path: 'packages/protocol/src/interactive-cards.ts',
+        additions: 44,
+        deletions: 6,
+        status: 'modified',
+        snippet: '@@ -1,2 +1,3 @@\n+export interface InteractiveDiffCard {}',
+      },
+      {
+        path: 'apps/companion/src/features/native-conversation/components/NativeInteractiveCard.tsx',
+        additions: 10,
+        deletions: 2,
+        status: 'added',
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-2658', tab: 'diff' },
+  };
+
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '8:0',
+    }),
+  );
+
+  assert.match(markup, /DIFF/);
+  assert.match(markup, /2 files/);
+  assert.match(markup, /\+54/);
+  assert.match(markup, /-8/);
+  assert.match(markup, /packages\/protocol\/src\/interactive-cards\.ts/);
+  assert.match(markup, /companion-interactive-diff-open-8:0/);
+  assert.match(markup, /Open full diff/);
+});
+
+test('renders review-gate card with cost pill, claim verdict chips, thumbnails, and action buttons', async () => {
+  const NativeInteractiveCard = await loadNativeInteractiveCard();
+  const card: InteractiveReviewGateCard = {
+    kind: 'review-gate',
+    title: 'Human review gate — PR #2658',
+    runId: 'run-2658',
+    ticket: 'FS-73',
+    costLabel: '$0.53',
+    statusBadge: 'human-gating',
+    claims: [
+      { id: 'c1', label: 'Protocol tests green', verdict: 'proven' },
+      { id: 'c2', label: 'Mobile visual check', verdict: 'awaiting-review' },
+      { id: 'c3', label: 'No regression', verdict: 'failed' },
+    ],
+    media: [
+      {
+        kind: 'image',
+        label: 'After proof',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/after.png',
+      },
+    ],
+    actions: [
+      { id: 'approve', label: 'Approve', tone: 'primary' },
+      { id: 'request-fix', label: 'Request fix', tone: 'danger' },
+      { id: 'hold', label: 'Hold', tone: 'neutral' },
+    ],
+  };
+
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '9:0',
+      gatewayUrl: 'wss://gw.example:7777/ws',
+    }),
+  );
+
+  assert.match(markup, /REVIEW GATE/);
+  assert.match(markup, /\$0\.53/);
+  assert.match(markup, /human-gating/);
+  assert.match(markup, /Protocol tests green/);
+  assert.match(markup, /Mobile visual check/);
+  assert.match(markup, /companion-interactive-gate-action-9:0-approve/);
+  assert.match(markup, /companion-interactive-gate-action-9:0-request-fix/);
+  assert.match(markup, /companion-interactive-gate-action-9:0-hold/);
+  assert.match(markup, /companion-interactive-gate-open-9:0/);
+});
+
+test('renders confirm card with severity badge, steps, editable note, and Confirm/Cancel buttons', async () => {
+  const NativeInteractiveCard = await loadNativeInteractiveCard();
+  const card: InteractiveConfirmCard = {
+    kind: 'confirm',
+    title: 'Rebase worktree onto origin/main',
+    detail: 'Rewrites local branch history.',
+    severity: 'warning',
+    steps: ['Fetch origin/main', 'Rebase branch cleanly'],
+    confirmLabel: 'Proceed',
+    cancelLabel: 'Abort',
+    allowEdit: true,
+  };
+
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '10:0',
+    }),
+  );
+
+  assert.match(markup, /CONFIRM/);
+  assert.match(markup, /WARNING/);
+  assert.match(markup, /Fetch origin\/main/);
+  assert.match(markup, /Rebase branch cleanly/);
+  assert.match(markup, /companion-interactive-confirm-note-10:0/);
+  assert.match(markup, /companion-interactive-confirm-accept-10:0/);
+  assert.match(markup, /companion-interactive-confirm-cancel-10:0/);
+  assert.match(markup, /Proceed/);
+  assert.match(markup, /Abort/);
 });

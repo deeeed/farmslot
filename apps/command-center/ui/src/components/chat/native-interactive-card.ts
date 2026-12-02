@@ -5,16 +5,26 @@ import {
   deriveInteractiveCardPhase,
   type FlowType,
   formatChoiceCardReply,
+  formatConfirmCardReply,
   formatDispatchCardReply,
+  formatReviewGateCardReply,
   type InteractiveCardLink,
   type InteractiveCardPhase,
   type InteractiveCardReceipt,
   type InteractiveCardTarget,
   type InteractiveChoiceCard,
   type InteractiveChoiceQuestion,
+  type InteractiveConfirmCard,
+  type InteractiveDiffCard,
+  type InteractiveDiffFile,
   type InteractiveDispatchCard,
   type InteractiveDispatchSelection,
+  type InteractiveMediaCard,
+  type InteractiveMediaItem,
   type InteractiveNavigateCard,
+  type InteractiveReviewClaimVerdict,
+  type InteractiveReviewGateAction,
+  type InteractiveReviewGateCard,
   type NativeInteractiveCard,
   resolveCommandCenterCardTarget,
   type RunCreateParams,
@@ -30,8 +40,10 @@ import '../shared/sleek-select.js';
 
 import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
+import { gatewayMediaSrc, gatewayVideoSrc } from '../shared/gateway-media-src.js';
 import type { SleekPickerOption } from '../shared/sleek-picker-model.js';
 import type { SleekSelectChangeDetail } from '../shared/sleek-select.js';
+import { runArtifactUrl } from '../workspace/workspace-artifacts.js';
 
 const KNOWN_FLOW_TYPES: readonly FlowType[] = [
   'fix-bug',
@@ -266,9 +278,14 @@ export class NativeInteractiveCardElement extends LitElement {
     target: InteractiveCardTarget,
     hash: string,
   ) => void;
+  @property({ attribute: false }) resolveArtifactUrl?: (item: InteractiveMediaItem) => string;
 
   @state() private selectedOptions = new Map<string, string[]>();
   @state() private customInputs = new Map<string, string>();
+  @state() private expandedDiffPaths = new Set<string>();
+  @state() private lightboxItem: InteractiveMediaItem | null = null;
+  @state() private gateNote = '';
+  @state() private confirmNote = '';
   @state() private localReceipt?: InteractiveCardReceipt;
   @state() private localNotifiedChat = false;
   @state() private submitting = false;
@@ -695,6 +712,319 @@ export class NativeInteractiveCardElement extends LitElement {
       font-size: 11px;
       color: ${unsafeCSS(colors.statusFail)};
     }
+    .pill--fail {
+      border-color: rgba(255, 68, 102, 0.48);
+      background: rgba(255, 68, 102, 0.14);
+      color: ${unsafeCSS(colors.statusFail)};
+    }
+    .btn--danger {
+      background: rgba(255, 68, 102, 0.16);
+      border-color: rgba(255, 68, 102, 0.5);
+      color: ${unsafeCSS(colors.statusFail)};
+    }
+    .btn--danger:hover:not(:disabled) {
+      background: rgba(255, 68, 102, 0.28);
+    }
+    .card--confirm-info {
+      border-left: 3px solid ${unsafeCSS(colors.accent)};
+    }
+    .card--confirm-warning {
+      border-left: 3px solid ${unsafeCSS(colors.lifecycleBusy)};
+    }
+    .card--confirm-destructive {
+      border-left: 3px solid ${unsafeCSS(colors.statusFail)};
+    }
+    .media-strip {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+    .media-tile {
+      flex: 0 0 184px;
+      display: grid;
+      gap: 6px;
+      padding: 8px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #2e2e4f;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textPrimary)};
+      text-align: left;
+      cursor: pointer;
+      font: inherit;
+      transition:
+        border-color 0.14s ease,
+        background 0.14s ease;
+    }
+    .media-tile:hover {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.bgCardHover)};
+    }
+    .media-tile:focus-visible {
+      outline: 2px solid ${unsafeCSS(colors.accentHover)};
+      outline-offset: 2px;
+    }
+    .media-thumb-wrap {
+      position: relative;
+      width: 100%;
+      height: 112px;
+      border-radius: ${unsafeCSS(radii.sm)};
+      overflow: hidden;
+      background: #0b0b14;
+      border: 1px solid #22223a;
+      display: grid;
+      place-items: center;
+    }
+    .media-thumb {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .media-kind-badge {
+      position: absolute;
+      right: 6px;
+      top: 6px;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: rgba(10, 10, 18, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .media-label {
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+      font-weight: 600;
+      color: ${unsafeCSS(colors.textPrimary)};
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .media-caption {
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
+      line-height: 1.35;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .lightbox-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1200;
+      background: rgba(6, 6, 12, 0.86);
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    .lightbox-dialog {
+      width: min(920px, 100%);
+      max-height: 90vh;
+      overflow: auto;
+      background: ${unsafeCSS(colors.bgSurface)};
+      border: 1px solid #3a3a64;
+      border-radius: ${unsafeCSS(radii.lg)};
+      padding: 16px;
+      display: grid;
+      gap: 12px;
+      box-shadow: ${unsafeCSS(shadows.card)};
+    }
+    .lightbox-media {
+      width: 100%;
+      max-height: 68vh;
+      object-fit: contain;
+      border-radius: ${unsafeCSS(radii.md)};
+      background: #090910;
+    }
+    .diff-stat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      border: 1px solid #303052;
+      background: ${unsafeCSS(colors.bgCard)};
+    }
+    .stat-add {
+      color: ${unsafeCSS(colors.statusOk)};
+    }
+    .stat-del {
+      color: ${unsafeCSS(colors.statusFail)};
+    }
+    .diff-files {
+      display: grid;
+      gap: 6px;
+    }
+    .diff-file {
+      border: 1px solid #2b2b4a;
+      border-radius: ${unsafeCSS(radii.md)};
+      background: ${unsafeCSS(colors.bgCard)};
+      overflow: hidden;
+    }
+    .diff-file-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      background: transparent;
+      border: 0;
+      color: ${unsafeCSS(colors.textPrimary)};
+      font: inherit;
+      text-align: left;
+    }
+    .diff-file-row--toggle {
+      cursor: pointer;
+    }
+    .diff-file-row--toggle:hover {
+      background: ${unsafeCSS(colors.bgCardHover)};
+    }
+    .diff-file-main {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+    .diff-status {
+      flex: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      display: inline-grid;
+      place-items: center;
+      font-size: 10px;
+      font-weight: 700;
+      background: rgba(99, 102, 241, 0.16);
+      color: ${unsafeCSS(colors.accentHover)};
+    }
+    .diff-status--added {
+      background: rgba(0, 255, 136, 0.14);
+      color: ${unsafeCSS(colors.statusOk)};
+    }
+    .diff-status--deleted {
+      background: rgba(255, 68, 102, 0.14);
+      color: ${unsafeCSS(colors.statusFail)};
+    }
+    .diff-path {
+      font-size: 12px;
+      color: ${unsafeCSS(colors.textPrimary)};
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .diff-counts {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .diff-snippet {
+      margin: 0;
+      padding: 8px 10px;
+      border-top: 1px solid #24243e;
+      background: #0b0b14;
+      font-size: 11px;
+      line-height: 1.45;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .diff-line--add {
+      color: ${unsafeCSS(colors.statusOk)};
+      background: rgba(0, 255, 136, 0.08);
+      display: block;
+    }
+    .diff-line--del {
+      color: ${unsafeCSS(colors.statusFail)};
+      background: rgba(255, 68, 102, 0.08);
+      display: block;
+    }
+    .diff-line--hunk {
+      color: ${unsafeCSS(colors.accentHover)};
+      display: block;
+    }
+    .diff-line--ctx {
+      color: ${unsafeCSS(colors.textSecondary)};
+      display: block;
+    }
+    .claim-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .claim-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      border: 1px solid #303052;
+      background: ${unsafeCSS(colors.bgCard)};
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .claim-chip--proven {
+      border-color: rgba(0, 255, 136, 0.38);
+      background: rgba(0, 255, 136, 0.1);
+      color: ${unsafeCSS(colors.statusOk)};
+    }
+    .claim-chip--awaiting-review {
+      border-color: rgba(245, 158, 11, 0.48);
+      background: rgba(245, 158, 11, 0.12);
+      color: ${unsafeCSS(colors.lifecycleBusy)};
+    }
+    .claim-chip--failed {
+      border-color: rgba(255, 68, 102, 0.48);
+      background: rgba(255, 68, 102, 0.12);
+      color: ${unsafeCSS(colors.statusFail)};
+    }
+    .confirm-steps {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 6px;
+    }
+    .confirm-step {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid #262642;
+      background: ${unsafeCSS(colors.bgCard)};
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+      color: ${unsafeCSS(colors.textPrimary)};
+      line-height: 1.4;
+    }
+    .confirm-step-num {
+      flex: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      background: rgba(99, 102, 241, 0.18);
+      color: ${unsafeCSS(colors.accentHover)};
+      font-size: 10px;
+      font-weight: 700;
+      display: inline-grid;
+      place-items: center;
+      margin-top: 1px;
+    }
+    .open-target-link {
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
   `;
 
   protected override willUpdate(changed: PropertyValues<this>): void {
@@ -715,6 +1045,10 @@ export class NativeInteractiveCardElement extends LitElement {
         this.seededCardIdentity = nextIdentity;
         this.selectedOptions = new Map();
         this.customInputs = new Map();
+        this.expandedDiffPaths = new Set();
+        this.lightboxItem = null;
+        this.gateNote = '';
+        this.confirmNote = '';
         this.localReceipt = undefined;
         this.localNotifiedChat = false;
         this.error = '';
@@ -1040,6 +1374,542 @@ export class NativeInteractiveCardElement extends LitElement {
         </a>`;
       })}
     </div>`;
+  }
+
+  private artifactUrlFor(item: InteractiveMediaItem): string {
+    if (this.resolveArtifactUrl) return this.resolveArtifactUrl(item);
+    return runArtifactUrl(item.runId, { path: item.artifactPath });
+  }
+
+  private toggleDiffPath(filePath: string): void {
+    const next = new Set(this.expandedDiffPaths);
+    if (next.has(filePath)) next.delete(filePath);
+    else next.add(filePath);
+    this.expandedDiffPaths = next;
+  }
+
+  private openLightbox(item: InteractiveMediaItem): void {
+    this.lightboxItem = item;
+  }
+
+  private closeLightbox(): void {
+    this.lightboxItem = null;
+  }
+
+  private async submitReviewGateAction(
+    card: InteractiveReviewGateCard,
+    action: InteractiveReviewGateAction,
+  ): Promise<void> {
+    if (this.locked) return;
+    const note = this.gateNote.trim();
+    const replyText = formatReviewGateCardReply(card, {
+      actionId: action.id,
+      actionLabel: action.label,
+      ...(note ? { note } : {}),
+    });
+    const summary = note ? `${action.label} · ${note}` : action.label;
+    await this.emitSubmit({ card, replyText, summary });
+  }
+
+  private async submitConfirm(
+    card: InteractiveConfirmCard,
+    decision: 'confirm' | 'cancel',
+  ): Promise<void> {
+    if (this.locked) return;
+    const note = this.confirmNote.trim();
+    const replyText = formatConfirmCardReply(card, {
+      decision,
+      ...(note ? { note } : {}),
+    });
+    const actionLabel =
+      decision === 'confirm' ? (card.confirmLabel ?? 'Confirm') : (card.cancelLabel ?? 'Cancel');
+    const summary = note ? `${actionLabel} · ${note}` : actionLabel;
+    await this.emitSubmit({ card, replyText, summary });
+  }
+
+  private renderOpenTargetButton(
+    card: NativeInteractiveCard,
+    target: InteractiveCardTarget | undefined,
+    label: string,
+    testId: string,
+  ) {
+    if (!target) return nothing;
+    const hash = resolveCommandCenterCardTarget(target);
+    const link: InteractiveCardLink = { label, target };
+    return html`<a
+      class="btn btn--primary open-target-link"
+      data-testid=${testId}
+      data-target-view=${target.view}
+      href=${hash}
+      @click=${(event: MouseEvent) => this.handleNavigateLink(event, card, link)}
+    >
+      ${label} →
+    </a>`;
+  }
+
+  private renderMediaStrip(items: readonly InteractiveMediaItem[]) {
+    if (!items.length) return nothing;
+    return html`<div class="media-strip" data-testid="interactive-media-strip">
+      ${items.map((item, index) => {
+        const url = this.artifactUrlFor(item);
+        const imgSrc = this.resolveArtifactUrl ? url : gatewayMediaSrc(url);
+        const vidSrc = this.resolveArtifactUrl ? url : gatewayVideoSrc(url);
+        return html`<button
+          type="button"
+          class="media-tile"
+          data-testid="interactive-media-item"
+          data-media-index=${index}
+          data-media-kind=${item.kind}
+          data-artifact-path=${item.artifactPath}
+          @click=${() => this.openLightbox(item)}
+        >
+          <span class="media-thumb-wrap">
+            ${item.kind === 'video'
+              ? html`<video
+                  class="media-thumb"
+                  src=${vidSrc}
+                  muted
+                  playsinline
+                  preload="metadata"
+                ></video>`
+              : html`<img class="media-thumb" src=${imgSrc} alt=${item.label} loading="lazy" />`}
+            <span class="media-kind-badge">${item.kind === 'video' ? 'Video' : 'Image'}</span>
+          </span>
+          <span class="media-label">${item.label}</span>
+          ${item.caption ? html`<span class="media-caption">${item.caption}</span>` : nothing}
+        </button>`;
+      })}
+    </div>`;
+  }
+
+  private renderLightbox() {
+    const item = this.lightboxItem;
+    if (!item) return nothing;
+    const url = this.artifactUrlFor(item);
+    const imgSrc = this.resolveArtifactUrl ? url : gatewayMediaSrc(url);
+    const vidSrc = this.resolveArtifactUrl ? url : gatewayVideoSrc(url);
+    return html`<div
+      class="lightbox-backdrop"
+      data-testid="interactive-media-lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label=${item.label}
+      @click=${(event: Event) => {
+        if (event.target === event.currentTarget) this.closeLightbox();
+      }}
+      @keydown=${(event: KeyboardEvent) => {
+        if (event.key === 'Escape') this.closeLightbox();
+      }}
+    >
+      <div class="lightbox-dialog">
+        <div class="header">
+          <div class="header-main">
+            <div class="eyebrow-row">
+              <span class="pill">${item.kind === 'video' ? 'Video' : 'Image'}</span>
+              <span class="pill pill--muted">${item.runId}</span>
+            </div>
+            <h4 class="title">${item.label}</h4>
+            ${item.caption ? html`<p class="detail">${item.caption}</p>` : nothing}
+          </div>
+          <button
+            type="button"
+            class="btn btn--ghost"
+            data-testid="interactive-media-lightbox-close"
+            @click=${() => this.closeLightbox()}
+          >
+            Close
+          </button>
+        </div>
+        ${item.kind === 'video'
+          ? html`<video class="lightbox-media" src=${vidSrc} controls playsinline></video>`
+          : html`<img class="lightbox-media" src=${imgSrc} alt=${item.label} />`}
+        <span class="muted">${item.artifactPath}</span>
+      </div>
+    </div>`;
+  }
+
+  private renderMediaCard(card: InteractiveMediaCard) {
+    return html`<section
+      class="card"
+      data-testid="native-interactive-card"
+      data-card-kind="media"
+      data-card-phase="open"
+      aria-label=${card.title}
+    >
+      <div class="header">
+        <div class="header-main">
+          <div class="eyebrow-row">
+            <span class="pill">Media</span>
+            <span class="pill pill--muted"
+              >${card.items.length} ${card.items.length === 1 ? 'item' : 'items'}</span
+            >
+          </div>
+          <h4 class="title">${card.title}</h4>
+          ${card.detail ? html`<p class="detail">${card.detail}</p>` : nothing}
+        </div>
+      </div>
+      ${this.renderMediaStrip(card.items)} ${this.renderLinks(card, card.links)}
+      <div class="footer">
+        <div class="actions">
+          ${this.renderOpenTargetButton(
+            card,
+            card.openTarget,
+            'Open evidence',
+            'interactive-media-open',
+          )}
+          <button
+            type="button"
+            class="btn btn--ghost"
+            data-testid="interactive-card-dismiss"
+            @click=${() => this.dismiss(card)}
+          >
+            Dismiss
+          </button>
+        </div>
+      </div>
+      ${this.renderLightbox()}
+    </section>`;
+  }
+
+  private renderDiffSnippet(snippet: string) {
+    const lines = snippet.split('\n');
+    return html`<pre class="diff-snippet" data-testid="interactive-diff-snippet">
+${lines.map((line) => {
+        const cls = line.startsWith('@@')
+          ? 'diff-line--hunk'
+          : line.startsWith('+')
+            ? 'diff-line--add'
+            : line.startsWith('-')
+              ? 'diff-line--del'
+              : 'diff-line--ctx';
+        return html`<span class=${cls}>${line} </span>`;
+      })}</pre
+    >`;
+  }
+
+  private diffStatusCode(status?: InteractiveDiffFile['status']): string {
+    switch (status) {
+      case 'added':
+        return 'A';
+      case 'deleted':
+        return 'D';
+      case 'renamed':
+        return 'R';
+      case 'modified':
+      default:
+        return 'M';
+    }
+  }
+
+  private renderDiffCard(card: InteractiveDiffCard) {
+    return html`<section
+      class="card"
+      data-testid="native-interactive-card"
+      data-card-kind="diff"
+      data-card-phase="open"
+      aria-label=${card.title}
+    >
+      <div class="header">
+        <div class="header-main">
+          <div class="eyebrow-row">
+            <span class="pill">Diff</span>
+            <span class="diff-stat-pill" data-testid="interactive-diff-summary">
+              <span>${card.summary.filesChanged} files</span>
+              <span class="stat-add">+${card.summary.additions}</span>
+              <span class="stat-del">-${card.summary.deletions}</span>
+            </span>
+          </div>
+          <h4 class="title">${card.title}</h4>
+          ${card.detail ? html`<p class="detail">${card.detail}</p>` : nothing}
+        </div>
+      </div>
+      <div class="diff-files" data-testid="interactive-diff-files">
+        ${card.files.map((file) => {
+          const hasSnippet = Boolean(file.snippet);
+          const expanded = hasSnippet && this.expandedDiffPaths.has(file.path);
+          const statusCls =
+            file.status === 'added'
+              ? 'diff-status--added'
+              : file.status === 'deleted'
+                ? 'diff-status--deleted'
+                : '';
+          return html`<div class="diff-file" data-testid="interactive-diff-file">
+            ${hasSnippet
+              ? html`<button
+                  type="button"
+                  class="diff-file-row diff-file-row--toggle"
+                  data-testid="interactive-diff-toggle"
+                  data-file-path=${file.path}
+                  aria-expanded=${String(expanded)}
+                  @click=${() => this.toggleDiffPath(file.path)}
+                >
+                  <span class="diff-file-main">
+                    <span class="diff-status ${statusCls}"
+                      >${this.diffStatusCode(file.status)}</span
+                    >
+                    <span class="diff-path">${file.path}</span>
+                  </span>
+                  <span class="diff-counts">
+                    <span class="stat-add">+${file.additions}</span>
+                    <span class="stat-del">-${file.deletions}</span>
+                    <span class="muted">${expanded ? '▾' : '▸'}</span>
+                  </span>
+                </button>`
+              : html`<div class="diff-file-row">
+                  <span class="diff-file-main">
+                    <span class="diff-status ${statusCls}"
+                      >${this.diffStatusCode(file.status)}</span
+                    >
+                    <span class="diff-path">${file.path}</span>
+                  </span>
+                  <span class="diff-counts">
+                    <span class="stat-add">+${file.additions}</span>
+                    <span class="stat-del">-${file.deletions}</span>
+                  </span>
+                </div>`}
+            ${expanded && file.snippet ? this.renderDiffSnippet(file.snippet) : nothing}
+          </div>`;
+        })}
+      </div>
+      ${this.renderLinks(card, card.links)}
+      <div class="footer">
+        <div class="actions">
+          ${this.renderOpenTargetButton(
+            card,
+            card.openTarget,
+            'Open full diff',
+            'interactive-diff-open',
+          )}
+          <button
+            type="button"
+            class="btn btn--ghost"
+            data-testid="interactive-card-dismiss"
+            @click=${() => this.dismiss(card)}
+          >
+            Dismiss
+          </button>
+        </div>
+      </div>
+    </section>`;
+  }
+
+  private verdictBadgeText(verdict: InteractiveReviewClaimVerdict): string {
+    switch (verdict) {
+      case 'proven':
+        return '✓';
+      case 'awaiting-review':
+        return '◌';
+      case 'failed':
+        return '✕';
+      case 'unverified':
+        return '•';
+    }
+  }
+
+  private renderReviewGateCard(card: InteractiveReviewGateCard) {
+    const openTarget: InteractiveCardTarget = card.openTarget ?? {
+      view: 'run',
+      runId: card.runId,
+      tab: 'evidence',
+    };
+    return html`<section
+      class="card"
+      data-testid="native-interactive-card"
+      data-card-kind="review-gate"
+      data-card-phase="open"
+      aria-label=${card.title}
+    >
+      <div class="header">
+        <div class="header-main">
+          <div class="eyebrow-row">
+            <span class="pill">Review Gate</span>
+            <span class="pill pill--muted">${card.runId}</span>
+            ${card.ticket ? html`<span class="pill pill--badge">${card.ticket}</span>` : nothing}
+            ${card.costLabel
+              ? html`<span class="pill pill--badge" data-testid="interactive-gate-cost"
+                  >${card.costLabel}</span
+                >`
+              : nothing}
+            ${card.statusBadge
+              ? html`<span class="pill pill--warn" data-testid="interactive-gate-status"
+                  >${card.statusBadge}</span
+                >`
+              : nothing}
+          </div>
+          <h4 class="title">${card.title}</h4>
+          ${card.detail ? html`<p class="detail">${card.detail}</p>` : nothing}
+        </div>
+      </div>
+
+      ${card.claims?.length
+        ? html`<div class="claim-list" data-testid="interactive-gate-claims">
+            ${card.claims.map(
+              (claim) =>
+                html`<span
+                  class="claim-chip claim-chip--${claim.verdict}"
+                  data-testid="interactive-gate-claim"
+                  data-verdict=${claim.verdict}
+                >
+                  <span aria-hidden="true">${this.verdictBadgeText(claim.verdict)}</span>
+                  <span>${claim.label}</span>
+                </span>`,
+            )}
+          </div>`
+        : nothing}
+      ${card.media?.length ? this.renderMediaStrip(card.media) : nothing}
+
+      <input
+        type="text"
+        class="custom-input"
+        data-testid="interactive-gate-note"
+        aria-label="Optional review gate note"
+        placeholder="Optional note for Co-Pilot…"
+        .value=${this.gateNote}
+        ?disabled=${this.locked}
+        @input=${(event: Event) => {
+          this.gateNote = (event.target as HTMLInputElement).value;
+          this.error = '';
+        }}
+      />
+
+      ${this.renderLinks(card, card.links)}
+      ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
+
+      <div class="footer">
+        <div class="actions">
+          ${card.actions.map((action) => {
+            const btnCls =
+              action.tone === 'primary'
+                ? 'btn btn--dispatch'
+                : action.tone === 'danger'
+                  ? 'btn btn--danger'
+                  : 'btn';
+            return html`<button
+              type="button"
+              class=${btnCls}
+              data-testid="interactive-gate-action"
+              data-action-id=${action.id}
+              title=${action.description ?? ''}
+              ?disabled=${this.locked}
+              @click=${() => void this.submitReviewGateAction(card, action)}
+            >
+              ${this.submitting ? 'Sending…' : action.label}
+            </button>`;
+          })}
+          ${this.renderOpenTargetButton(card, openTarget, 'Open evidence', 'interactive-gate-open')}
+          <button
+            type="button"
+            class="btn btn--ghost"
+            data-testid="interactive-card-dismiss"
+            ?disabled=${this.submitting}
+            @click=${() => this.dismiss(card)}
+          >
+            Dismiss
+          </button>
+        </div>
+        ${this.disabled && this.disabledReason
+          ? html`<span class="muted">${this.disabledReason}</span>`
+          : nothing}
+      </div>
+      ${this.renderLightbox()}
+    </section>`;
+  }
+
+  private renderConfirmCard(card: InteractiveConfirmCard) {
+    const severity = card.severity ?? 'info';
+    const severityPillCls =
+      severity === 'destructive'
+        ? 'pill pill--fail'
+        : severity === 'warning'
+          ? 'pill pill--warn'
+          : 'pill';
+    const confirmBtnCls = severity === 'destructive' ? 'btn btn--danger' : 'btn btn--primary';
+
+    return html`<section
+      class="card card--confirm-${severity}"
+      data-testid="native-interactive-card"
+      data-card-kind="confirm"
+      data-card-severity=${severity}
+      data-card-phase="open"
+      aria-label=${card.title}
+    >
+      <div class="header">
+        <div class="header-main">
+          <div class="eyebrow-row">
+            <span class="pill">Confirm</span>
+            <span class=${severityPillCls} data-testid="interactive-confirm-severity"
+              >${severity}</span
+            >
+          </div>
+          <h4 class="title">${card.title}</h4>
+          ${card.detail ? html`<p class="detail">${card.detail}</p>` : nothing}
+        </div>
+      </div>
+
+      ${card.steps?.length
+        ? html`<ol class="confirm-steps" data-testid="interactive-confirm-steps">
+            ${card.steps.map(
+              (step, idx) =>
+                html`<li class="confirm-step">
+                  <span class="confirm-step-num" aria-hidden="true">${idx + 1}</span>
+                  <span>${step}</span>
+                </li>`,
+            )}
+          </ol>`
+        : nothing}
+      ${card.allowEdit
+        ? html`<input
+            type="text"
+            class="custom-input"
+            data-testid="interactive-confirm-note"
+            aria-label="Optional note or modification"
+            placeholder="Optional note or modification…"
+            .value=${this.confirmNote}
+            ?disabled=${this.locked}
+            @input=${(event: Event) => {
+              this.confirmNote = (event.target as HTMLInputElement).value;
+              this.error = '';
+            }}
+          />`
+        : nothing}
+      ${this.renderLinks(card, card.links)}
+      ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
+
+      <div class="footer">
+        <div class="actions">
+          <button
+            type="button"
+            class=${confirmBtnCls}
+            data-testid="interactive-confirm-accept"
+            ?disabled=${this.locked}
+            @click=${() => void this.submitConfirm(card, 'confirm')}
+          >
+            ${this.submitting ? 'Sending…' : (card.confirmLabel ?? 'Confirm')}
+          </button>
+          <button
+            type="button"
+            class="btn"
+            data-testid="interactive-confirm-cancel"
+            ?disabled=${this.locked}
+            @click=${() => void this.submitConfirm(card, 'cancel')}
+          >
+            ${card.cancelLabel ?? 'Cancel'}
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost"
+            data-testid="interactive-card-dismiss"
+            ?disabled=${this.submitting}
+            @click=${() => this.dismiss(card)}
+          >
+            Dismiss
+          </button>
+        </div>
+        ${this.disabled && this.disabledReason
+          ? html`<span class="muted">${this.disabledReason}</span>`
+          : nothing}
+      </div>
+    </section>`;
   }
 
   private renderNavigateCard(card: InteractiveNavigateCard) {
@@ -1498,6 +2368,10 @@ export class NativeInteractiveCardElement extends LitElement {
 
     if (card.kind === 'choice') return this.renderChoiceCard(card);
     if (card.kind === 'navigate') return this.renderNavigateCard(card);
+    if (card.kind === 'media') return this.renderMediaCard(card);
+    if (card.kind === 'diff') return this.renderDiffCard(card);
+    if (card.kind === 'review-gate') return this.renderReviewGateCard(card);
+    if (card.kind === 'confirm') return this.renderConfirmCard(card);
     return this.renderDispatchCard(card);
   }
 }

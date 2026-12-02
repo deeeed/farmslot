@@ -1,0 +1,1 @@
+- Add `media`, `diff`, `review-gate`, and `confirm` interactive card kinds to `farmslot-card` v1.1 with strict relative artifact-path validation, clamped diff snippets, `tab: 'diff'` semantic deep-link targets for runs and slots, and unified `formatInteractiveCardResponse` helpers.

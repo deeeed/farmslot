@@ -25,6 +25,7 @@ import {
 } from '@farmslot/protocol/client-cache';
 
 import { useViewChoice, useViewToggle } from '../../../components/view-state';
+import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
 import {
   isToolEntryInProgress,
   nativeToolLiveTail,
@@ -85,6 +86,10 @@ interface NativeTimelineCardProps {
   onDismissCard?: (cardKey: string) => void;
   /** Navigate to a typed semantic Farmslot view target from an interactive card link. */
   onNavigateCard?: (target: InteractiveCardTarget) => void;
+  /** Gateway URL for authenticated artifact media resolution inside interactive cards. */
+  gatewayUrl?: string;
+  /** Gateway HTTP auth headers for authenticated artifact media inside interactive cards. */
+  artifactAuthHeaders?: ArtifactHttpHeaders;
 }
 
 /**
@@ -112,6 +117,8 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   onSubmitCard,
   onDismissCard,
   onNavigateCard,
+  gatewayUrl,
+  artifactAuthHeaders,
 }: NativeTimelineCardProps) {
   const [expanded, setExpanded] = useViewChoice(
     entry.kind === 'tool'
@@ -219,6 +226,8 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
               onSubmitCard={onSubmitCard}
               onDismissCard={onDismissCard}
               onNavigateCard={onNavigateCard}
+              gatewayUrl={gatewayUrl}
+              artifactAuthHeaders={artifactAuthHeaders}
             />
           ) : (
             <NativeMessageText
@@ -553,6 +562,8 @@ function NativeAssistantContent({
   onSubmitCard,
   onDismissCard,
   onNavigateCard,
+  gatewayUrl,
+  artifactAuthHeaders,
 }: {
   entryKey: number;
   text: string;
@@ -570,6 +581,8 @@ function NativeAssistantContent({
   ) => Promise<CompanionCardSubmitOutcome> | CompanionCardSubmitOutcome;
   onDismissCard?: (cardKey: string) => void;
   onNavigateCard?: (target: InteractiveCardTarget) => void;
+  gatewayUrl?: string;
+  artifactAuthHeaders?: ArtifactHttpHeaders;
 }) {
   const segments = useMemo(() => parseInteractiveCards(text), [text]);
   if (!segments.some((segment) => segment.type === 'card')) {
@@ -614,6 +627,8 @@ function NativeAssistantContent({
             }
             onDismiss={onDismissCard ? () => onDismissCard(cardKey) : undefined}
             onNavigate={onNavigateCard}
+            gatewayUrl={gatewayUrl}
+            artifactAuthHeaders={artifactAuthHeaders}
           />
         );
       })}

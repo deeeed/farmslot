@@ -1,0 +1,1 @@
+- Document `media`, `diff`, `review-gate`, and `confirm` `farmslot-card` v1.1 kinds, authenticated artifact references, `tab: 'diff'` semantic targets, and publish-gate safety boundaries in the Gateway Co-Pilot bootstrap brief.

@@ -4,8 +4,13 @@ import { customElement, state } from 'lit/decorators.js';
 import type {
   InteractiveCardTarget,
   InteractiveChoiceCard,
+  InteractiveConfirmCard,
+  InteractiveDiffCard,
   InteractiveDispatchCard,
+  InteractiveMediaCard,
+  InteractiveMediaItem,
   InteractiveNavigateCard,
+  InteractiveReviewGateCard,
   NativeSessionEvent,
   NativeSessionInfo,
   RunCreateParams,
@@ -129,6 +134,192 @@ const NAVIGATE_CARD: InteractiveNavigateCard = {
       target: { view: 'pr', repo: 'deeeed/farmslot', number: 2658 },
     },
   ],
+};
+
+function makeDevSvgPreview(title: string, subtitle: string, accent: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280" viewBox="0 0 480 280"><rect width="480" height="280" fill="#10101e"/><rect x="14" y="14" width="452" height="252" rx="12" fill="#17172b" stroke="${accent}" stroke-width="2"/><text x="32" y="112" fill="#f5f5ff" font-family="monospace" font-size="22" font-weight="700">${title}</text><text x="32" y="146" fill="#9ca3af" font-family="monospace" font-size="14">${subtitle}</text><rect x="32" y="176" width="160" height="28" rx="14" fill="${accent}" fill-opacity="0.2"/><text x="48" y="195" fill="${accent}" font-family="monospace" font-size="12" font-weight="700">DEV FIXTURE PROOF</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+const DEV_MEDIA_PREVIEWS: Record<string, string> = {
+  'artifacts/before/order-ticket.png': makeDevSvgPreview(
+    'Before — Order Ticket',
+    'Stale warning overlapped CTA',
+    '#f59e0b',
+  ),
+  'artifacts/after/order-ticket.png': makeDevSvgPreview(
+    'After — Order Ticket',
+    'Clean spacing & fresh quote badge',
+    '#00ff88',
+  ),
+  'artifacts/after/companion-mobile.png': makeDevSvgPreview(
+    'Companion iOS 16 Pro',
+    'Horizontal media strip + touch pills',
+    '#818cf8',
+  ),
+  'artifacts/recordings/review-walkthrough.mp4': makeDevSvgPreview(
+    'Walkthrough Clip',
+    '00:14 recipe proof recording',
+    '#38bdf8',
+  ),
+};
+
+function resolveDevArtifactPreview(item: InteractiveMediaItem): string {
+  return (
+    DEV_MEDIA_PREVIEWS[item.artifactPath] ??
+    makeDevSvgPreview(item.label, item.artifactPath, '#6366f1')
+  );
+}
+
+const MEDIA_CARD: InteractiveMediaCard = {
+  version: 1,
+  kind: 'media',
+  id: 'dev-media-proof',
+  title: 'Captured visual proof — run-2658',
+  detail:
+    'Thumbnails resolve via authenticated gateway artifact URLs in production and a local fixture resolver in the Dev Harness. Click any tile to inspect in the lightbox.',
+  items: [
+    {
+      kind: 'image',
+      label: 'Before — Order ticket',
+      caption: 'Banner overlapped primary button on narrow viewport',
+      runId: 'run-2658',
+      artifactPath: 'artifacts/before/order-ticket.png',
+    },
+    {
+      kind: 'image',
+      label: 'After — Order ticket',
+      caption: 'Spacing corrected; button visible without scrolling',
+      runId: 'run-2658',
+      artifactPath: 'artifacts/after/order-ticket.png',
+    },
+    {
+      kind: 'image',
+      label: 'Companion mobile pass',
+      caption: 'Verified card ergonomics on iPhone 16 Pro simulator',
+      runId: 'run-2658',
+      artifactPath: 'artifacts/after/companion-mobile.png',
+    },
+  ],
+  openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
+};
+
+const DIFF_CARD: InteractiveDiffCard = {
+  version: 1,
+  kind: 'diff',
+  id: 'dev-diff-cards',
+  title: 'Interactive cards v1.1 patch summary',
+  detail: 'Expand any file row to inspect its clamped unified hunk, or open the full diff view.',
+  summary: { filesChanged: 4, additions: 318, deletions: 14 },
+  files: [
+    {
+      path: 'packages/protocol/src/interactive-cards.ts',
+      additions: 164,
+      deletions: 6,
+      status: 'modified',
+      snippet: [
+        '@@ -148,6 +148,14 @@ export interface InteractiveNavigateCard {',
+        '   links: InteractiveCardLink[];',
+        ' }',
+        '+export interface InteractiveMediaItem {',
+        "+  kind: 'image' | 'video';",
+        '+  label: string;',
+        '+  runId: string;',
+        '+  artifactPath: string;',
+        '+}',
+      ].join('\n'),
+    },
+    {
+      path: 'apps/command-center/ui/src/components/chat/native-interactive-card.ts',
+      additions: 98,
+      deletions: 5,
+      status: 'modified',
+      snippet: [
+        '@@ -1497,4 +1497,8 @@ export class NativeInteractiveCardElement {',
+        "     if (card.kind === 'choice') return this.renderChoiceCard(card);",
+        "     if (card.kind === 'navigate') return this.renderNavigateCard(card);",
+        "+    if (card.kind === 'media') return this.renderMediaCard(card);",
+        "+    if (card.kind === 'diff') return this.renderDiffCard(card);",
+        "+    if (card.kind === 'review-gate') return this.renderReviewGateCard(card);",
+        "+    if (card.kind === 'confirm') return this.renderConfirmCard(card);",
+      ].join('\n'),
+    },
+    {
+      path: 'apps/companion/src/features/native-conversation/components/NativeInteractiveCard.tsx',
+      additions: 48,
+      deletions: 3,
+      status: 'modified',
+    },
+    {
+      path: 'packages/protocol/.changes/feat-interactive-cards-v1-1.md',
+      additions: 8,
+      deletions: 0,
+      status: 'added',
+    },
+  ],
+  openTarget: { view: 'run', runId: 'run-2658', tab: 'diff' },
+};
+
+const REVIEW_GATE_CARD: InteractiveReviewGateCard = {
+  version: 1,
+  kind: 'review-gate',
+  id: 'dev-review-gate',
+  title: 'Human review gate — PR #2658',
+  detail:
+    'Clicking an action posts your structured decision back to Co-Pilot or opens the run gate — it never silently merges or publishes.',
+  runId: 'run-2658',
+  ticket: 'FS-73',
+  costLabel: '$0.53',
+  statusBadge: 'human-gating',
+  claims: [
+    { id: 'ac-1', label: 'Protocol bounds & path traversal checks pass', verdict: 'proven' },
+    { id: 'ac-2', label: 'Command Center lightbox & diff hunks', verdict: 'proven' },
+    { id: 'ac-3', label: 'Mobile touch ergonomics on Companion', verdict: 'awaiting-review' },
+    { id: 'ac-4', label: 'Android cold-start trace', verdict: 'unverified' },
+  ],
+  media: [
+    {
+      kind: 'image',
+      label: 'After — Order ticket',
+      runId: 'run-2658',
+      artifactPath: 'artifacts/after/order-ticket.png',
+    },
+    {
+      kind: 'image',
+      label: 'Companion mobile pass',
+      runId: 'run-2658',
+      artifactPath: 'artifacts/after/companion-mobile.png',
+    },
+  ],
+  openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
+  actions: [
+    { id: 'approve', label: 'Approve', description: 'Signal approval in chat', tone: 'primary' },
+    {
+      id: 'request-fix',
+      label: 'Request fix',
+      description: 'Ask Co-Pilot for follow-up edits',
+      tone: 'danger',
+    },
+    { id: 'hold', label: 'Hold', description: 'Pause gate without publishing', tone: 'neutral' },
+  ],
+};
+
+const CONFIRM_CARD: InteractiveConfirmCard = {
+  version: 1,
+  kind: 'confirm',
+  id: 'dev-confirm-rebase',
+  title: 'Rebase slot macpro-ff-1 onto origin/main',
+  detail:
+    'Confirming sends your decision (plus any optional note) to the active conversation before running any git mutation.',
+  severity: 'warning',
+  steps: [
+    'Fetch latest origin/main across slot macpro-ff-1',
+    'Rebase feat/interactive-cards-media-diff-gate-confirm cleanly',
+    'Re-run protocol, Command Center, and Companion tests',
+  ],
+  confirmLabel: 'Confirm rebase',
+  cancelLabel: 'Cancel',
+  allowEdit: true,
 };
 
 const BLOCKING_QUESTION_EVENT: NativeSessionEvent = {
@@ -357,7 +548,55 @@ export class NativeInteractiveCardsDev extends LitElement {
         </div>
 
         <div class="panel">
-          <h3 class="panel-title">5. Blocking Native Runner Request (question.requested)</h3>
+          <h3 class="panel-title">5. Media Card — Authenticated Proof Strip + Lightbox</h3>
+          <native-interactive-card
+            .card=${{ ...MEDIA_CARD, id: `${MEDIA_CARD.id}-${epoch}` }}
+            .discoverModels=${false}
+            .resolveArtifactUrl=${resolveDevArtifactPreview}
+            .onNavigate=${(target: InteractiveCardTarget, hash: string) =>
+              this.record(`[media] ${target.view} -> ${hash} (captured in dev harness)`)}
+            @card-dismiss=${() => this.record('[media] dismissed locally')}
+          ></native-interactive-card>
+        </div>
+
+        <div class="panel panel--wide">
+          <h3 class="panel-title">6. Diff Card — Compact Stats + Expandable Unified Hunks</h3>
+          <native-interactive-card
+            .card=${{ ...DIFF_CARD, id: `${DIFF_CARD.id}-${epoch}` }}
+            .discoverModels=${false}
+            .onNavigate=${(target: InteractiveCardTarget, hash: string) =>
+              this.record(`[diff] ${target.view} -> ${hash} (captured in dev harness)`)}
+            @card-dismiss=${() => this.record('[diff] dismissed locally')}
+          ></native-interactive-card>
+        </div>
+
+        <div class="panel">
+          <h3 class="panel-title">
+            7. Review Gate Card — Claims, Cost, Thumbnails &amp; Safe Actions
+          </h3>
+          <native-interactive-card
+            .card=${{ ...REVIEW_GATE_CARD, id: `${REVIEW_GATE_CARD.id}-${epoch}` }}
+            .discoverModels=${false}
+            .resolveArtifactUrl=${resolveDevArtifactPreview}
+            .onSubmitReply=${this.handleSubmit('review-gate')}
+            .onNavigate=${(target: InteractiveCardTarget, hash: string) =>
+              this.record(`[review-gate] ${target.view} -> ${hash} (captured in dev harness)`)}
+            @card-dismiss=${() => this.record('[review-gate] dismissed locally')}
+          ></native-interactive-card>
+        </div>
+
+        <div class="panel">
+          <h3 class="panel-title">8. Confirm Card — Severity Accent, Steps &amp; Editable Note</h3>
+          <native-interactive-card
+            .card=${{ ...CONFIRM_CARD, id: `${CONFIRM_CARD.id}-${epoch}` }}
+            .discoverModels=${false}
+            .onSubmitReply=${this.handleSubmit('confirm')}
+            @card-dismiss=${() => this.record('[confirm] dismissed locally')}
+          ></native-interactive-card>
+        </div>
+
+        <div class="panel">
+          <h3 class="panel-title">9. Blocking Native Runner Request (question.requested)</h3>
           ${renderNativeSessionRequest({
             event: BLOCKING_QUESTION_EVENT,
             disabled: this.blockingAnswered,
@@ -370,7 +609,7 @@ export class NativeInteractiveCardsDev extends LitElement {
 
         <div class="panel panel--wide">
           <h3 class="panel-title">
-            6. Lifecycle States (Queued, Submitted, Dispatched, Dismissed, Replaced)
+            10. Lifecycle States (Queued, Submitted, Dispatched, Dismissed, Replaced)
           </h3>
           <native-interactive-card
             .card=${SINGLE_CHOICE_CARD}

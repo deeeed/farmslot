@@ -3,8 +3,12 @@ import { mock, test } from 'node:test';
 
 import type {
   InteractiveChoiceCard,
+  InteractiveConfirmCard,
+  InteractiveDiffCard,
   InteractiveDispatchCard,
+  InteractiveMediaCard,
   InteractiveNavigateCard,
+  InteractiveReviewGateCard,
   RunCreateParams,
 } from '@farmslot/protocol';
 import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
@@ -390,4 +394,193 @@ test('dispatch card renders locked dispatching and dispatch-uncertain receipts w
   assert.match(uncertainMarkup, /href="#runs"/);
   assert.match(uncertainMarkup, /Dispatch status unknown — check Runs before retrying/);
   assert.doesNotMatch(uncertainMarkup, /Dispatch now/);
+});
+
+test('media card renders thumbnails, opens lightbox, and links to evidence target', () => {
+  const card: InteractiveMediaCard = {
+    kind: 'media',
+    title: 'Captured visual proof',
+    detail: 'Before and after screenshots from run-2658.',
+    items: [
+      {
+        kind: 'image',
+        label: 'After screenshot',
+        caption: 'Layout fixed on iOS',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/after.png',
+      },
+      {
+        kind: 'video',
+        label: 'Walkthrough clip',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/walkthrough.mp4',
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
+  };
+
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.resolveArtifactUrl = (item) => `/fixture/${item.runId}/${item.artifactPath}`;
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  const markup = litText(el.render());
+  assert.match(markup, /Captured visual proof/);
+  assert.match(markup, /After screenshot/);
+  assert.match(markup, /Walkthrough clip/);
+  assert.match(markup, /\/fixture\/run-2658\/artifacts\/after\.png/);
+  assert.match(markup, /#run\/run-2658\?panel=evidence&tab=evidence/);
+  assert.doesNotMatch(markup, /interactive-media-lightbox/);
+
+  Reflect.get(el, 'openLightbox').call(el, card.items[0]);
+  const lightboxMarkup = litText(el.render());
+  assert.match(lightboxMarkup, /interactive-media-lightbox/);
+  assert.match(lightboxMarkup, /artifacts\/after\.png/);
+
+  Reflect.get(el, 'closeLightbox').call(el);
+  assert.doesNotMatch(litText(el.render()), /interactive-media-lightbox/);
+});
+
+test('diff card renders summary pill, toggles unified snippet, and links to diff tab', () => {
+  const card: InteractiveDiffCard = {
+    kind: 'diff',
+    title: 'Protocol updates',
+    summary: { filesChanged: 2, additions: 48, deletions: 6 },
+    files: [
+      {
+        path: 'packages/protocol/src/interactive-cards.ts',
+        additions: 40,
+        deletions: 4,
+        status: 'modified',
+        snippet: '@@ -1,2 +1,3 @@\n+export type InteractiveDiffCard = {};',
+      },
+      {
+        path: 'packages/protocol/test/interactive-cards.test.ts',
+        additions: 8,
+        deletions: 2,
+        status: 'added',
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-2658', tab: 'diff' },
+  };
+
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  const collapsedMarkup = litText(el.render());
+  assert.match(collapsedMarkup, /2 files/);
+  assert.match(collapsedMarkup, /\+48/);
+  assert.match(collapsedMarkup, /-6/);
+  assert.match(collapsedMarkup, /packages\/protocol\/src\/interactive-cards\.ts/);
+  assert.match(collapsedMarkup, /#run\/run-2658\?tab=diff/);
+  assert.doesNotMatch(collapsedMarkup, /export type InteractiveDiffCard/);
+
+  Reflect.get(el, 'toggleDiffPath').call(el, 'packages/protocol/src/interactive-cards.ts');
+  const expandedMarkup = litText(el.render());
+  assert.match(expandedMarkup, /export type InteractiveDiffCard/);
+});
+
+test('review-gate card displays claims/cost/media and submits reply without calling dispatch or merge', async () => {
+  const card: InteractiveReviewGateCard = {
+    kind: 'review-gate',
+    title: 'Publish gate — PR #2658',
+    runId: 'run-2658',
+    ticket: 'FS-73',
+    costLabel: '$0.53',
+    statusBadge: 'human-gating',
+    claims: [
+      { id: 'c1', label: 'Unit tests green', verdict: 'proven' },
+      { id: 'c2', label: 'Mobile proof reviewed', verdict: 'awaiting-review' },
+      { id: 'c3', label: 'Legacy regression check', verdict: 'failed' },
+    ],
+    media: [
+      {
+        kind: 'image',
+        label: 'Proof shot',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/after.png',
+      },
+    ],
+    actions: [
+      { id: 'approve', label: 'Approve', tone: 'primary' },
+      { id: 'request-fix', label: 'Request fix', tone: 'danger' },
+      { id: 'hold', label: 'Hold', tone: 'neutral' },
+    ],
+  };
+
+  const replies: Array<{ replyText: string; summary: string }> = [];
+  let dispatchCalled = false;
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.resolveArtifactUrl = (item) => `/fixture/${item.artifactPath}`;
+  el.onSubmitReply = async (detail) => {
+    replies.push({ replyText: detail.replyText, summary: detail.summary });
+    return { status: 'submitted' };
+  };
+  el.onDispatch = async () => {
+    dispatchCalled = true;
+    return { runId: 'unexpected' };
+  };
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  const openMarkup = litText(el.render());
+  assert.match(openMarkup, /\$0\.53/);
+  assert.match(openMarkup, /human-gating/);
+  assert.match(openMarkup, /Unit tests green/);
+  assert.match(openMarkup, /claim-chip--proven/);
+  assert.match(openMarkup, /claim-chip--awaiting-review/);
+  assert.match(openMarkup, /claim-chip--failed/);
+  assert.match(openMarkup, /#run\/run-2658\?panel=evidence&tab=evidence/);
+
+  Reflect.set(el, 'gateNote', 'Looks solid after mobile check');
+  await Reflect.get(el, 'submitReviewGateAction').call(el, card, card.actions[0]);
+  // Second click must be ignored once submitted.
+  await Reflect.get(el, 'submitReviewGateAction').call(el, card, card.actions[1]);
+
+  assert.equal(dispatchCalled, false);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0]!.replyText, /Review gate — Publish gate — PR #2658 \(run-2658\)/);
+  assert.match(replies[0]!.replyText, /- Decision: Approve \(approve\)/);
+  assert.match(replies[0]!.replyText, /- Note: Looks solid after mobile check/);
+  assert.match(litText(el.render()), /Sent/);
+});
+
+test('confirm card renders severity, steps, editable note, and locks after confirm or cancel', async () => {
+  const card: InteractiveConfirmCard = {
+    kind: 'confirm',
+    title: 'Prune stale worktrees',
+    detail: 'Removes merged worktrees from disk.',
+    severity: 'destructive',
+    steps: ['List merged worktrees', 'Delete unreferenced folders'],
+    confirmLabel: 'Prune now',
+    cancelLabel: 'Keep all',
+    allowEdit: true,
+  };
+
+  const replies: Array<{ replyText: string; summary: string }> = [];
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.onSubmitReply = async (detail) => {
+    replies.push({ replyText: detail.replyText, summary: detail.summary });
+    return { status: 'submitted' };
+  };
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  const openMarkup = litText(el.render());
+  assert.match(openMarkup, /card--confirm-destructive/);
+  assert.match(openMarkup, /List merged worktrees/);
+  assert.match(openMarkup, /Prune now/);
+  assert.match(openMarkup, /Keep all/);
+  assert.match(openMarkup, /interactive-confirm-note/);
+
+  Reflect.set(el, 'confirmNote', 'Skip macpro-ff-2');
+  await Reflect.get(el, 'submitConfirm').call(el, card, 'confirm');
+  await Reflect.get(el, 'submitConfirm').call(el, card, 'cancel');
+
+  assert.equal(replies.length, 1);
+  assert.match(replies[0]!.replyText, /Confirmation — Prune stale worktrees/);
+  assert.match(replies[0]!.replyText, /- Decision: Confirmed \(Prune now\)/);
+  assert.match(replies[0]!.replyText, /- Note: Skip macpro-ff-2/);
+  assert.match(litText(el.render()), /Sent/);
 });
