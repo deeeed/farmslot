@@ -41,7 +41,7 @@ import {
   parseRecipeArtifactOwner,
   recipeArtifactOperation,
 } from '@farmslot/recipe-runner/runtime/artifact-owner';
-import { processIdentity } from '@farmslot/recipe-runner/runtime/operation';
+import { processIdentity, readOperationRunDir } from '@farmslot/recipe-runner/runtime/operation';
 
 import {
   CALL_TIMINGS_FILE,
@@ -57,6 +57,7 @@ import {
   resolveActionCapabilityMatrix,
 } from '../src/harness/catalog.js';
 import { acquireCheckoutLock } from '../src/harness/checkout-lock.js';
+import { withCommandJournal } from '../src/harness/command-journal.js';
 import {
   CALL_RECORDING_OFF_REASON,
   callArtifactsLayout,
@@ -123,6 +124,7 @@ import {
   runRecipe,
   synthesizeOneNodeRecipe,
 } from '../src/harness/run-engine.js';
+import { collectTaskView } from '../src/harness/task-view.js';
 
 const DEFAULT_HOST = harnessHost();
 // Child processes one stubbed call may start: the checkout's provenance reads through git, plus
@@ -2635,6 +2637,50 @@ describe('run', () => {
       provenance.snapshots.map((snapshot: { phase: string }) => snapshot.phase),
       ['start', 'pre-execute', 'end'],
     );
+  });
+
+  test('a journaled run binds its operation to the run folder it writes', async () => {
+    const target = checkout();
+    const artifacts = tempRoot('recipe-cli-run-bound-');
+    const recipe = recipeFile(target, {
+      ping: { action: 'shop.ping', mode: 'fast', intent: 'Ping the shop.', next: 'done' },
+      done: { action: 'end', status: 'pass' },
+    });
+    configureHarnessHost({ ...harnessHost(), journaledCommands: ['run'] });
+    let bound: string | undefined;
+    const run = await capture(() =>
+      withCommandJournal(
+        'run',
+        ['run', recipe],
+        () =>
+          handleRun(
+            [
+              recipe,
+              '--adapter',
+              'web',
+              '--target',
+              target,
+              '--heal',
+              'off',
+              '--artifacts-dir',
+              artifacts,
+              '--json',
+            ],
+            {
+              ...runOptions,
+              beforeResult: async () => {
+                const operation = collectTaskView(target, undefined, Date.now()).operations.find(
+                  (entry) => entry.command === 'run' && entry.status === 'running',
+                );
+                bound = operation ? readOperationRunDir(operation) : undefined;
+              },
+            },
+          ),
+        { target },
+      ),
+    );
+    assert.equal(run.value, 0, run.stderr.join('\n'));
+    assert.equal(bound, path.resolve(artifacts));
   });
 
   test('binds the trusted mutation the engine loads from the command line to the plan', async () => {

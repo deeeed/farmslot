@@ -479,6 +479,7 @@ class DefaultRecipeRunner implements RecipeRunner {
     const summaryWriter = new JsonSummaryWriter(artifactsDir);
     let outputs: ReadonlyMap<string, unknown> = new Map();
     const recipePath = await artifactWriter.copyRecipe(recipe);
+    request.onAdmitted?.(artifactsDir);
     const runSource = await observeRunSource(projectRoot, artifactsDir);
     const invocation = createRecipeInvocation(
       recipe,

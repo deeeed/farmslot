@@ -91,6 +91,8 @@ export type RecipeEngineRunOptions = RecipeRunOptions & {
   /** Gateway repair scope bound to its separate task-owned repair recipe. */
   repairScope?: RecipeRunRequest['repairScope'];
   signal?: AbortSignal;
+  /** Called once the runner has exclusively claimed the run's artifact folder. */
+  onAdmitted?: RecipeRunRequest['onAdmitted'];
   /** Preserve explicit HUD intent when app.hud disables automatic updates. */
   requestedAutoHud?: boolean;
   // The engine's trusted mutation reads its own flags from it; `run` passes it,
@@ -225,6 +227,7 @@ export async function runRecipe<TMutation, TAllowlist extends ConsoleAllowlist>(
   try {
     result = await runner.run({
       ...runRequest,
+      ...(runtimeOptions.onAdmitted ? { onAdmitted: runtimeOptions.onAdmitted } : {}),
       finalizeArtifacts: async (context) => {
         await closeRuntime();
         await recordEnd(context);

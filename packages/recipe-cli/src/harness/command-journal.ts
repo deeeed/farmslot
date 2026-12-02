@@ -118,6 +118,11 @@ export function recordCommandStage(stage: string): void {
   activeCommandJournal?.operation.stage(stage);
 }
 
+/** Bind the running command to the recipe run folder it writes, for observers of its flow. */
+export function recordCommandRunDir(dir: string): void {
+  activeCommandJournal?.operation.runDir(dir);
+}
+
 export function recordCommandOutput(chunk: string | Uint8Array): void {
   activeCommandJournal?.operation.output(chunk);
 }
