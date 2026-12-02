@@ -5,6 +5,13 @@ import {
   CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
 } from '../../lib/artifact-url';
 import {
+  artifactFilterParamForWorkspaceNav,
+  recipeWorkspaceParam,
+  shouldPreserveArtifactForRecipeContext,
+  targetWorkspaceRouteContextParams,
+  type WorkspaceRouteContext,
+} from '../../lib/workspace-navigation';
+import {
   normalizeEvidenceBundleDigest,
   resolveRunEvidencePin,
   type RunEvidencePin,
@@ -191,5 +198,74 @@ export function resolveRunDiffPinContext(input: {
     pinnedManifest: stampPinnedTaskRelative(report.artifactManifest, effectiveDigest),
     loading: false,
     unavailableReason: null,
+  };
+}
+
+/**
+ * Build same-run navigation links for `DiffWorkspaceCockpit` (Diff files, Before→After,
+ * Recipe files, and Run evidence) while preserving explicit snapshot pins (`evidenceDecision`
+ * and `bundleDigest`) on every destination.
+ */
+export function buildPinnedDiffCockpitLinks(input: {
+  runId: string;
+  diffPath: string;
+  compareArtifactPath: string | null;
+  recipeRunId?: string | null;
+  compareRecipeRunId?: string | null;
+  decisionKind?: WorkspaceRouteContext['decisionKind'];
+  pinnedEvidenceParams?: Record<string, string>;
+}) {
+  const pins = input.pinnedEvidenceParams ?? {};
+  const diffRouteContext = targetWorkspaceRouteContextParams('diff', input.decisionKind);
+  const compareRouteContext = targetWorkspaceRouteContextParams('compare', input.decisionKind);
+  const recipeRouteContext = targetWorkspaceRouteContextParams('recipe', input.decisionKind);
+  const runRouteContext = targetWorkspaceRouteContextParams('run', input.decisionKind);
+  const recipeTarget = recipeWorkspaceParam(input.recipeRunId);
+  return {
+    diffFiles: {
+      pathname: '/workspace/run/[runId]/files' as const,
+      params: {
+        runId: input.runId,
+        ...diffRouteContext,
+        ...pins,
+        ...(input.recipeRunId ? { recipeRun: input.recipeRunId } : {}),
+        filter: artifactFilterParamForWorkspaceNav('diff'),
+        ...(input.diffPath ? { artifact: input.diffPath } : {}),
+      },
+    },
+    compareFiles: {
+      pathname: '/workspace/run/[runId]/files' as const,
+      params: {
+        runId: input.runId,
+        ...compareRouteContext,
+        ...pins,
+        ...(input.compareRecipeRunId ? { recipeRun: input.compareRecipeRunId } : {}),
+        filter: artifactFilterParamForWorkspaceNav('compare'),
+        ...(input.compareArtifactPath ? { artifact: input.compareArtifactPath } : {}),
+      },
+    },
+    recipeFiles: {
+      pathname: '/workspace/run/[runId]/files' as const,
+      params: {
+        runId: input.runId,
+        ...recipeRouteContext,
+        ...pins,
+        recipeRun: recipeTarget,
+        filter: artifactFilterParamForWorkspaceNav('recipe'),
+        ...(shouldPreserveArtifactForRecipeContext(recipeTarget, input.diffPath)
+          ? { artifact: input.diffPath }
+          : {}),
+      },
+    },
+    runEvidence: {
+      pathname: '/workspace/run/[runId]/evidence' as const,
+      params: {
+        runId: input.runId,
+        ...runRouteContext,
+        ...pins,
+        ...(input.recipeRunId ? { recipeRun: input.recipeRunId } : {}),
+        ...(input.diffPath ? { artifact: input.diffPath } : {}),
+      },
+    },
   };
 }

@@ -434,6 +434,15 @@ test('media card defers video loading until lightbox click, forwards bundle/deci
   assert.match(pinnedUrl, /decisionId=dec-2658/);
   assert.match(pinnedUrl, new RegExp(`v=${pinnedSha}`));
 
+  // Even without bundleDigest/decisionId pins, card media URLs explicitly select task-relative current-artifacts.
+  const unpinnedUrl = buildCommandCenterMediaArtifactUrl({
+    kind: 'image',
+    label: 'Unpinned shot',
+    runId: 'run-2658',
+    artifactPath: 'artifacts/after.png',
+  });
+  assert.match(unpinnedUrl, /recipeRunId=current-artifacts/);
+
   const resolvedUrls: string[] = [];
   const el = new NativeInteractiveCardElement();
   el.card = card;

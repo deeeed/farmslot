@@ -123,7 +123,7 @@ export interface CompanionMediaPinScope {
   decisionId?: string;
 }
 
-/** Build the authenticated Companion artifact URL with explicit task-relative bundle/decision pinning. */
+/** Build the authenticated Companion artifact URL with explicit task-relative pinning. */
 export function buildCompanionMediaArtifactUrl(
   gatewayUrl: string,
   item: InteractiveMediaItem,
@@ -131,12 +131,11 @@ export function buildCompanionMediaArtifactUrl(
 ): string {
   const bundleDigest = item.bundleDigest ?? scope?.bundleDigest;
   const decisionId = item.decisionId ?? scope?.decisionId;
-  const pinned = Boolean(bundleDigest || decisionId);
   let url = artifactUrl(
     gatewayUrl,
     item.runId,
     item.artifactPath,
-    pinned ? CURRENT_ARTIFACTS_RECIPE_RUN_PARAM : undefined,
+    CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
     undefined,
     bundleDigest,
   );

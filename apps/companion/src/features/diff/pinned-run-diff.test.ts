@@ -9,7 +9,7 @@ import type {
 
 import type { RunEvidenceSource } from '../run-detail/run-evidence';
 
-import { resolveRunDiffPinContext } from './pinned-run-diff';
+import { buildPinnedDiffCockpitLinks, resolveRunDiffPinContext } from './pinned-run-diff';
 
 function bundleRef(bundleDigest: string, manifestDigest: string): RunArtifactBundleRef {
   return {
@@ -304,4 +304,30 @@ test('resolveRunDiffPinContext refuses live fallback for stale bundle pins and a
   assert.equal(stalePin.allowLiveWorkspaceDiff, false);
   assert.match(stalePin.unavailableReason ?? '', /no longer available/i);
   assert.deepEqual(stalePin.pinnedManifest, []);
+});
+
+test('buildPinnedDiffCockpitLinks preserves evidenceDecision and bundleDigest across all same-run destinations', () => {
+  const digest = 'a'.repeat(64);
+  const links = buildPinnedDiffCockpitLinks({
+    runId: 'run-diff-5',
+    diffPath: 'artifacts/old.patch',
+    compareArtifactPath: 'artifacts/after.png',
+    recipeRunId: 'decision-evidence',
+    compareRecipeRunId: 'decision-evidence',
+    decisionKind: 'ready',
+    pinnedEvidenceParams: {
+      evidenceDecision: 'dec-old',
+      bundleDigest: digest,
+    },
+  });
+
+  for (const [name, route] of Object.entries(links)) {
+    const params = route.params as Record<string, string | undefined>;
+    assert.equal(params.evidenceDecision, 'dec-old', `${name} must preserve evidenceDecision`);
+    assert.equal(params.bundleDigest, digest, `${name} must preserve bundleDigest`);
+  }
+  assert.equal(links.diffFiles.pathname, '/workspace/run/[runId]/files');
+  assert.equal(links.compareFiles.pathname, '/workspace/run/[runId]/files');
+  assert.equal(links.recipeFiles.pathname, '/workspace/run/[runId]/files');
+  assert.equal(links.runEvidence.pathname, '/workspace/run/[runId]/evidence');
 });

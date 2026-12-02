@@ -303,6 +303,15 @@ test('renders media card with pinned artifact URLs and opens tapped video item o
   assert.match(pinnedVideoUrl, /decisionId=dec-B/);
   assert.match(pinnedVideoUrl, new RegExp(`v=${shaB}`));
 
+  // Unpinned media items still include recipeRunId=current-artifacts so task-relative paths never remap.
+  const unpinnedUrl = buildCompanionMediaArtifactUrl('wss://gw.example:7777/ws', {
+    kind: 'image',
+    label: 'Unpinned shot',
+    runId: 'run-A',
+    artifactPath: 'artifacts/after.png',
+  });
+  assert.match(unpinnedUrl, /recipeRunId=current-artifacts/);
+
   const openedMedia: InteractiveMediaItem[] = [];
   const navigatedTargets: InteractiveCardTarget[] = [];
   const markup = renderToStaticMarkup(

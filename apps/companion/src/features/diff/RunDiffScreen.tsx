@@ -412,6 +412,7 @@ export default function DiffViewerScreen() {
                   : 'missing'
           }
           workspaceRouteContext={workspaceRouteContext}
+          pinnedEvidenceParams={pinnedRouteParams}
         />
         <ResourceReadStatus
           observations={[

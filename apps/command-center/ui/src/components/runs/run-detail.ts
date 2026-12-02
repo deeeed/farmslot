@@ -397,16 +397,23 @@ export class RunDetail extends RunDetailState {
     const hash = location.hash;
     const base = artifactBrowserViewFromRunDetailHash(hash);
     const pin = this.run ? linkedRunEvidencePin(this.run, hash) : undefined;
+    const pinnedSavedPublicationGate = pin?.status === 'ready' && Boolean(pin.decision.resolvedAt);
     const defaultDiffView =
       !hasArtifactBrowserView(base) &&
       runDetailRequestsDiffTab(hash) &&
       pin?.status !== 'unavailable' &&
-      Boolean(this.run && !runMountsPublicationGate(this.run));
+      Boolean(this.run && (!runMountsPublicationGate(this.run) || pinnedSavedPublicationGate));
     const pinnedManifest = this._recordedEvidence?.report?.artifactManifest;
+    const readyReviewDiffPath =
+      pin?.status === 'ready' && pin.decision.payload?.kind === 'ready'
+        ? (pin.decision.payload.prPackage?.reviewSnapshot?.diffPath ?? null)
+        : null;
     const defaultDiffPath =
       defaultDiffView && this.run
         ? pin
-          ? (pinnedManifest?.find((artifact) => isWorkspaceDiffArtifact(artifact))?.path ?? null)
+          ? (readyReviewDiffPath ??
+            pinnedManifest?.find((artifact) => isWorkspaceDiffArtifact(artifact))?.path ??
+            null)
           : this._defaultDiffArtifactPath(this.run)
         : null;
     const key = `${hash}::${defaultDiffView ? '1' : '0'}::${defaultDiffPath ?? ''}`;
@@ -2369,6 +2376,22 @@ export class RunDetail extends RunDetailState {
               familyId: run.familyId,
               source: 'artifact-manifest',
             }));
+          const readyReviewDiffPath =
+            pin.status === 'ready' && pin.decision.payload?.kind === 'ready'
+              ? (pin.decision.payload.prPackage?.reviewSnapshot?.diffPath ?? null)
+              : null;
+          if (
+            readyReviewDiffPath &&
+            !pinnedArtifacts.some((artifact) => artifact.path === readyReviewDiffPath)
+          ) {
+            pinnedArtifacts.unshift({
+              path: readyReviewDiffPath,
+              purpose: 'diff',
+              runId: run.id,
+              familyId: run.familyId,
+              source: 'artifact-manifest',
+            });
+          }
           const diffRequested = runDetailRequestsDiffTab(location.hash);
           const hasDiff = pinnedArtifacts.some((artifact) => isWorkspaceDiffArtifact(artifact));
           return renderRunArtifactExplorer(run, {
