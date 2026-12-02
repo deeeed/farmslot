@@ -15,6 +15,64 @@ import { H264Decoder } from './h264-decoder.js';
 let instanceSeq = 0;
 const STREAM_SUBSCRIBE_TIMEOUT_MS = 90_000;
 
+interface StreamTarget {
+  slotId: string;
+  platform: string;
+  resourceId: string;
+}
+
+interface FeedCoordinatorEntry {
+  owner: StreamFeed | null;
+  seq: number;
+  inFlight: number;
+  tail: Promise<void>;
+}
+
+const feedCoordinators = new WeakMap<object, Map<string, FeedCoordinatorEntry>>();
+
+function feedCoordinationKey(target: StreamTarget): string {
+  return `${target.slotId}:${target.resourceId || target.platform || 'auto'}`;
+}
+
+function getFeedCoordinator(key: string): FeedCoordinatorEntry {
+  let byKey = feedCoordinators.get(gateway);
+  if (!byKey) {
+    byKey = new Map();
+    feedCoordinators.set(gateway, byKey);
+  }
+  let entry = byKey.get(key);
+  if (!entry) {
+    entry = { owner: null, seq: 0, inFlight: 0, tail: Promise.resolve() };
+    byKey.set(key, entry);
+  }
+  return entry;
+}
+
+function enqueueFeedOp(entry: FeedCoordinatorEntry, op: () => Promise<void>): Promise<void> {
+  const run = (): Promise<void> => {
+    entry.inFlight++;
+    let result: Promise<void>;
+    try {
+      result = op();
+    } catch (err) {
+      entry.inFlight--;
+      return Promise.reject(err);
+    }
+    return result.finally(() => {
+      entry.inFlight--;
+    });
+  };
+  const next = entry.inFlight === 0 ? run() : entry.tail.then(run, run);
+  entry.tail = next.catch(() => {});
+  return next;
+}
+
+export interface StreamPauseChangeDetail {
+  paused: boolean;
+  slotId: string;
+  resourceId: string;
+}
+
 @customElement('stream-feed')
 export class StreamFeed extends LitElement {
   @property() slotId = '';
@@ -22,11 +80,11 @@ export class StreamFeed extends LitElement {
   @property() resourceId = '';
   @property({ type: Number }) resourceIndex = -1; // -1 = accept all frames (backward compat)
   @property({ attribute: false }) mockSource?: MockH264Source;
+  @property({ type: Boolean }) paused = false;
 
   @state() private _width = 0;
   @state() private _height = 0;
   @state() private _fps = 0;
-  @state() private _paused = false;
   @state() private _frameCount = 0;
   @state() private _error = '';
 
@@ -45,6 +103,12 @@ export class StreamFeed extends LitElement {
   private _subscribed = false;
   private _subscriptionReady = false;
   private _retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private _supported = false;
+  private _firstUpdateComplete = false;
+  private _disposed = false;
+  private _subscribeGeneration = 0;
+  private _subscribedTarget: StreamTarget | null = null;
+  private _subscribedCoord: { coord: FeedCoordinatorEntry; opSeq: number } | null = null;
 
   private _log(action: string, detail?: string) {
     const parts = [`[stream-feed #${this._instanceId}] ${action}`];
@@ -167,10 +231,30 @@ export class StreamFeed extends LitElement {
       font-size: 32px;
       opacity: 0.3;
     }
+
+    .standby-play-btn {
+      font-family: ${unsafeCSS(fonts.mono)};
+      font-size: ${unsafeCSS(fonts.sizeXs)};
+      padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.lg)};
+      border: 1px solid ${unsafeCSS(colors.accent)}66;
+      border-radius: ${unsafeCSS(radii.sm)};
+      background: ${unsafeCSS(colors.accent)}1a;
+      color: ${unsafeCSS(colors.textPrimary)};
+      cursor: pointer;
+      transition:
+        background 0.15s,
+        border-color 0.15s;
+    }
+
+    .standby-play-btn:hover {
+      background: ${unsafeCSS(colors.accent)}33;
+      border-color: ${unsafeCSS(colors.accent)};
+    }
   `;
 
   connectedCallback() {
     super.connectedCallback();
+    this._disposed = false;
     this._log('connectedCallback');
   }
 
@@ -191,26 +275,60 @@ export class StreamFeed extends LitElement {
       return;
     }
 
-    this._setupDecoder();
+    this._supported = true;
     this._setupResizeObserver();
-    this._setupMockSource();
     this._startFpsCounter();
-    this._subscribeGateway();
+
+    if (this.mockSource) {
+      this._setupDecoder();
+      this._setupMockSource();
+      return;
+    }
+
+    if (!this.paused) {
+      this._setupDecoder();
+      this._subscribeGateway();
+    }
   }
 
   updated(changed: Map<string, unknown>) {
-    if (changed.has('mockSource') && this._decoder) {
+    if (!this._firstUpdateComplete) {
+      this._firstUpdateComplete = true;
+      return;
+    }
+    if (!this._supported) return;
+
+    if (changed.has('mockSource') && this.mockSource) {
+      if (!this._decoder) this._setupDecoder();
       this._setupMockSource();
     }
-    if (
-      (changed.has('slotId') || changed.has('platform') || changed.has('resourceId')) &&
-      !this.mockSource
-    ) {
+    if (this.mockSource) return;
+
+    const targetChanged =
+      changed.has('slotId') || changed.has('platform') || changed.has('resourceId');
+    const pausedChanged = changed.has('paused');
+
+    if (targetChanged) {
       this._unsubscribeGateway();
-      this._setupDecoder();
       this._frameCount = 0;
       this._error = '';
-      this._subscribeGateway();
+      if (!this.paused) {
+        this._setupDecoder();
+        this._subscribeGateway();
+      } else {
+        this._decoder?.close();
+        this._decoder = null;
+      }
+    } else if (pausedChanged) {
+      if (this.paused) {
+        this._unsubscribeGateway();
+        this._log('paused (unsubscribed)');
+      } else {
+        this._error = '';
+        this._setupDecoder(); // fresh decoder — needs keyframe after resubscribe
+        this._subscribeGateway();
+        this._log('resumed (resubscribed)');
+      }
     }
   }
 
@@ -221,7 +339,7 @@ export class StreamFeed extends LitElement {
       (err: Error) => {
         this._log('decoder-error', err.message);
         this._error = err.message;
-        if (!this._paused) {
+        if (!this.paused) {
           this._log('decoder-recover');
           this._setupDecoder();
         }
@@ -309,14 +427,19 @@ export class StreamFeed extends LitElement {
   }
 
   private _togglePause() {
-    this._paused = !this._paused;
-    if (this._paused) {
-      this._unsubscribeGateway();
-    } else {
-      this._setupDecoder(); // fresh decoder — needs keyframe after resubscribe
-      this._subscribeGateway();
-    }
-    this._log(this._paused ? 'paused (unsubscribed)' : 'resumed (resubscribed)');
+    const nextPaused = !this.paused;
+    this.paused = nextPaused;
+    this.dispatchEvent(
+      new CustomEvent<StreamPauseChangeDetail>('stream-pause-change', {
+        detail: {
+          paused: nextPaused,
+          slotId: this.slotId,
+          resourceId: this.resourceId,
+        },
+        bubbles: true,
+        composed: true,
+      }),
+    );
   }
 
   private _snapshot() {
@@ -333,11 +456,8 @@ export class StreamFeed extends LitElement {
   }
 
   private _dispose() {
+    this._disposed = true;
     this._unsubscribeGateway();
-    if (this._retryTimer) {
-      clearTimeout(this._retryTimer);
-      this._retryTimer = null;
-    }
     if (this._rafId) {
       cancelAnimationFrame(this._rafId);
       this._rafId = 0;
@@ -357,12 +477,26 @@ export class StreamFeed extends LitElement {
   }
 
   private _subscribeGateway() {
-    if (this._subscribed || !this.slotId || this.mockSource) return;
+    if (this._subscribed || this.paused || this._disposed || !this.slotId || this.mockSource) {
+      return;
+    }
     if (this._retryTimer) {
       clearTimeout(this._retryTimer);
       this._retryTimer = null;
     }
+    const generation = ++this._subscribeGeneration;
+    const target: StreamTarget = {
+      slotId: this.slotId,
+      platform: this.platform,
+      resourceId: this.resourceId,
+    };
+    const coord = getFeedCoordinator(feedCoordinationKey(target));
+    const opSeq = ++coord.seq;
+    coord.owner = this;
+    this._subscribedTarget = target;
+    this._subscribedCoord = { coord, opSeq };
     this._subscriptionReady = false;
+    this._subscribed = true;
     this._log('subscribing to gateway');
     this._unsubBinary = gateway.onBinary((buf: ArrayBuffer) => {
       if (!this._decoder || !this._subscriptionReady) return;
@@ -375,12 +509,40 @@ export class StreamFeed extends LitElement {
         /* malformed frame */
       }
     });
-    const params: Record<string, unknown> = { slotId: this.slotId };
-    if (this.platform) params.platform = this.platform;
-    if (this.resourceId) params.resourceId = this.resourceId;
-    gateway
-      .request(Methods.STREAM_SUBSCRIBE, params, STREAM_SUBSCRIBE_TIMEOUT_MS)
-      .then((res) => {
+    const params: Record<string, unknown> = { slotId: target.slotId };
+    if (target.platform) params.platform = target.platform;
+    if (target.resourceId) params.resourceId = target.resourceId;
+
+    void enqueueFeedOp(coord, async () => {
+      if (
+        generation !== this._subscribeGeneration ||
+        this.paused ||
+        this._disposed ||
+        coord.owner !== this ||
+        coord.seq !== opSeq
+      ) {
+        return;
+      }
+      try {
+        const res = await gateway.request(
+          Methods.STREAM_SUBSCRIBE,
+          params,
+          STREAM_SUBSCRIBE_TIMEOUT_MS,
+        );
+        if (generation !== this._subscribeGeneration || this.paused || this._disposed) {
+          if (coord.owner === this && coord.seq === opSeq) {
+            coord.owner = null;
+            await gateway
+              .request(Methods.STREAM_UNSUBSCRIBE, {
+                slotId: target.slotId,
+                ...(target.platform ? { platform: target.platform } : {}),
+                ...(target.resourceId ? { resourceId: target.resourceId } : {}),
+              })
+              .catch(() => {});
+          }
+          return;
+        }
+        if (coord.owner !== this || coord.seq !== opSeq) return;
         // Always use server-assigned resourceIndex (server is source of truth)
         const result = res as { ok: boolean; resourceIndex?: number };
         if (typeof result.resourceIndex === 'number') {
@@ -391,44 +553,71 @@ export class StreamFeed extends LitElement {
         }
         this._subscriptionReady = true;
         this._error = '';
-      })
-      .catch((err) => {
+      } catch (err) {
+        if (generation !== this._subscribeGeneration) return;
         this._log('subscribe-error', (err as Error).message);
         this._error = `Feed error: ${(err as Error).message}`;
         // Tear down binary listener — no valid subscription, don't decode stale frames
         this._unsubBinary?.();
         this._unsubBinary = null;
         this._subscribed = false;
-        if (!this._paused && /timeout|timed out/i.test((err as Error).message)) {
+        this._subscribedTarget = null;
+        this._subscribedCoord = null;
+        if (coord.owner === this && coord.seq === opSeq) {
+          coord.owner = null;
+        }
+        if (!this.paused && !this._disposed && /timeout|timed out/i.test((err as Error).message)) {
           this._retryTimer = setTimeout(() => {
             this._retryTimer = null;
+            if (generation !== this._subscribeGeneration || this.paused || this._disposed) return;
             this._error = '';
             this._subscribeGateway();
           }, 1500);
         }
-      });
-    this._subscribed = true;
+      }
+    });
   }
 
   private _unsubscribeGateway() {
+    this._subscribeGeneration++;
+    if (this._retryTimer) {
+      clearTimeout(this._retryTimer);
+      this._retryTimer = null;
+    }
     if (!this._subscribed) return;
+    const target = this._subscribedTarget ?? {
+      slotId: this.slotId,
+      platform: this.platform,
+      resourceId: this.resourceId,
+    };
+    const coord = this._subscribedCoord?.coord ?? getFeedCoordinator(feedCoordinationKey(target));
+    this._subscribedTarget = null;
+    this._subscribedCoord = null;
     this._subscriptionReady = false;
     this._log('unsubscribing from gateway');
     this._unsubBinary?.();
     this._unsubBinary = null;
-    gateway
-      .request(Methods.STREAM_UNSUBSCRIBE, {
-        slotId: this.slotId,
-        ...(this.platform ? { platform: this.platform } : {}),
-        ...(this.resourceId ? { resourceId: this.resourceId } : {}),
-      })
-      .catch(() => {});
     this._subscribed = false;
+
+    const unsubSeq = ++coord.seq;
+    if (coord.owner === this) {
+      coord.owner = null;
+    }
+    void enqueueFeedOp(coord, async () => {
+      if (coord.owner !== null && coord.seq > unsubSeq) return;
+      await gateway
+        .request(Methods.STREAM_UNSUBSCRIBE, {
+          slotId: target.slotId,
+          ...(target.platform ? { platform: target.platform } : {}),
+          ...(target.resourceId ? { resourceId: target.resourceId } : {}),
+        })
+        .catch(() => {});
+    });
   }
 
   // Public method for feeding chunks from outside (dev harness wiring)
   feedChunk(data: Uint8Array, keyFrame: boolean, timestamp: number) {
-    if (!this._decoder) return;
+    if (this.paused || !this._decoder) return;
     this._decoder.decode(data, timestamp, keyFrame);
   }
 
@@ -442,6 +631,8 @@ export class StreamFeed extends LitElement {
       `;
     }
 
+    const pauseBtnLabel = this.paused ? (this._frameCount > 0 ? 'Resume' : 'Stream') : 'Pause';
+
     return html`
       <div class="toolbar">
         <span class="toolbar-label">${this.slotId || 'Stream'}</span>
@@ -451,19 +642,34 @@ export class StreamFeed extends LitElement {
         <span class="toolbar-value">${this._fps} fps</span>
         <span class="toolbar-value">#${this._frameCount}</span>
         <span class="toolbar-spacer"></span>
-        <button class="toolbar-btn ${this._paused ? 'active' : ''}" @click=${this._togglePause}>
-          ${this._paused ? 'Resume' : 'Pause'}
+        <button class="toolbar-btn ${this.paused ? 'active' : ''}" @click=${this._togglePause}>
+          ${pauseBtnLabel}
         </button>
         <button class="toolbar-btn" @click=${this._snapshot}>Snapshot</button>
       </div>
       <div class="canvas-wrap">
         ${this._frameCount === 0
-          ? html`
-              <div class="empty-state">
-                <div class="empty-icon">&#9654;</div>
-                <span>${this._subscriptionReady ? 'Waiting for frames...' : 'Subscribing...'}</span>
-              </div>
-            `
+          ? this.paused
+            ? html`
+                <div class="empty-state">
+                  <button
+                    class="standby-play-btn"
+                    title="Start streaming"
+                    @click=${this._togglePause}
+                  >
+                    &#9654; Stream
+                  </button>
+                  <span>Stream paused</span>
+                </div>
+              `
+            : html`
+                <div class="empty-state">
+                  <div class="empty-icon">&#9654;</div>
+                  <span
+                    >${this._subscriptionReady ? 'Waiting for frames...' : 'Subscribing...'}</span
+                  >
+                </div>
+              `
           : ''}
         <canvas
           width=${this._width || 360}
