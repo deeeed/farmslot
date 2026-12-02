@@ -351,6 +351,7 @@ export function NativeConversationScreen({
     voiceDictation.active ||
     !vm.multimodal?.supported ||
     (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT;
+  const transcribingDictation = voiceDictation.phase === 'transcribing';
   const readObservations = useMemo<LabelledReadObservation[]>(() => {
     const reads: LabelledReadObservation[] = [];
     if (selected) {
@@ -841,10 +842,10 @@ export function NativeConversationScreen({
                   testID={composer.secondaryAction.testID}
                   accessibilityRole="button"
                   accessibilityLabel={composer.secondaryAction.accessibilityLabel}
-                  disabled={composer.secondaryAction.disabled}
+                  disabled={composer.secondaryAction.disabled || transcribingDictation}
                   style={[
                     styles.composerSecondaryButton,
-                    composer.secondaryAction.disabled && styles.disabled,
+                    (composer.secondaryAction.disabled || transcribingDictation) && styles.disabled,
                   ]}
                   onPress={() => void actions.send(composer.secondaryAction?.delivery)}
                 >
@@ -859,11 +860,11 @@ export function NativeConversationScreen({
                   accessibilityRole="button"
                   accessibilityLabel={composer.primaryAction.accessibilityLabel}
                   accessibilityHint={composer.primaryAction.accessibilityHint}
-                  disabled={composer.primaryAction.disabled}
+                  disabled={composer.primaryAction.disabled || transcribingDictation}
                   style={[
                     styles.composerPrimaryButton,
                     composer.primaryAction.kind === 'steer' && styles.composerSteerButton,
-                    composer.primaryAction.disabled && styles.disabled,
+                    (composer.primaryAction.disabled || transcribingDictation) && styles.disabled,
                   ]}
                   onPress={() => void actions.send(composer.primaryAction?.delivery)}
                 >

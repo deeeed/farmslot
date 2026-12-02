@@ -1,7 +1,10 @@
+import type { StartRecordingErrorCode } from '@siteed/audio-studio';
+
 import type { VoiceAsrModelSource, VoiceAsrSetupModelStatus } from '../../lib/voice-asr-models';
 
 import {
   buildDictationTempFilename,
+  formatStartRecordingError,
   isAbandonedDictationAudioFile,
   isMissingFileError,
   isVoiceDictationActive,
@@ -37,6 +40,7 @@ export interface DictationRecordingConfig {
   enableProcessing: true;
   keepFullAnalysis: false;
   filename: string;
+  android: { audioSource: 'voiceRecognition' };
   output: { primary: { enabled: true } };
 }
 
@@ -74,12 +78,15 @@ export interface LocalVoiceDictationSessionState {
   modelState: DictationModelSnapshot | null;
 }
 
+export type DictationAppState = 'active' | 'inactive' | 'background';
+
 export interface LocalVoiceDictationContext {
   sessionScope: string;
   draft: string;
   editable: boolean;
   composerVisible: boolean;
   focused: boolean;
+  appState?: DictationAppState;
   canSendInput: boolean;
   hasUploadingAttachments: boolean;
   attachModalOpen: boolean;
@@ -90,6 +97,7 @@ export interface LocalVoiceDictationContext {
 export interface LocalVoiceDictationSessionDeps {
   getRecorder: () => DictationRecorderAdapter;
   getCurrentSessionScope?: () => string;
+  classifyStartRecordingError?: (error: unknown) => StartRecordingErrorCode;
   getRuntimeState: () => Promise<DictationRuntimeSnapshot>;
   resolveSelectedModelId: (currentModelId: string) => Promise<string>;
   getModelState: (modelId: string) => Promise<DictationModelSnapshot>;
@@ -127,6 +135,7 @@ function joinDirUri(dirUri: string, filename: string): string {
 export interface LocalVoiceDictationSession {
   getState: () => LocalVoiceDictationSessionState;
   updateContext: (next: LocalVoiceDictationContext) => void;
+  handleAppStateChange: (nextAppState: DictationAppState) => void;
   initialize: () => Promise<void>;
   refreshModelState: () => Promise<DictationModelSnapshot>;
   sweepAbandonedTempFiles: () => Promise<number>;
@@ -325,6 +334,7 @@ export function createLocalVoiceDictationSession(
       !context.editable ||
       !context.composerVisible ||
       !context.focused ||
+      (context.appState !== undefined && context.appState !== 'active') ||
       context.attachModalOpen
     ) {
       return;
@@ -418,6 +428,7 @@ export function createLocalVoiceDictationSession(
         enableProcessing: true,
         keepFullAnalysis: false,
         filename,
+        android: { audioSource: 'voiceRecognition' },
         output: { primary: { enabled: true } },
       };
 
@@ -450,7 +461,20 @@ export function createLocalVoiceDictationSession(
       }
 
       if (startFailure !== null) {
-        throw startFailure;
+        releaseLiveFilename(startedFilename);
+        activeRecordingModelId = null;
+        activeRecordingSessionScope = null;
+        if (opId === operationId && !disposed) {
+          const errorCode: StartRecordingErrorCode = deps.classifyStartRecordingError
+            ? deps.classifyStartRecordingError(startFailure)
+            : 'START_FAILED';
+          setState({
+            phase: errorCode === 'PERMISSION_DENIED' ? 'permission_denied' : 'error',
+            permissionBlocked: false,
+            statusMessage: formatStartRecordingError(errorCode, getErrorMessage(startFailure)),
+          });
+        }
+        return;
       }
       if (!startedAndKept) {
         return;
@@ -614,6 +638,22 @@ export function createLocalVoiceDictationSession(
     }
   }
 
+  function handleAppStateChange(nextAppState: DictationAppState): void {
+    context = { ...context, appState: nextAppState };
+    const hasActiveDictation = recording || busy || isVoiceDictationActive(state.phase);
+    if (!hasActiveDictation) return;
+    if (nextAppState === 'background') {
+      void discardActive();
+      return;
+    }
+    // On iOS, the system microphone permission alert briefly moves AppState to 'inactive'
+    // while phase === 'preparing' is awaiting ensurePermission(). Keep that flow alive so
+    // tapping Allow proceeds into recording, while still canceling active/starting recordings.
+    if (nextAppState === 'inactive' && (recording || inFlightStartAttempt !== null)) {
+      void discardActive();
+    }
+  }
+
   function updateContext(next: LocalVoiceDictationContext): void {
     const prev = context;
     context = next;
@@ -632,6 +672,11 @@ export function createLocalVoiceDictationSession(
 
     if ((lostVisibilityOrFocus || modalOpened) && hasActiveDictation) {
       void discardActive();
+      return;
+    }
+
+    if (next.appState && next.appState !== 'active' && hasActiveDictation) {
+      handleAppStateChange(next.appState);
       return;
     }
 
@@ -660,6 +705,7 @@ export function createLocalVoiceDictationSession(
   return {
     getState: () => state,
     updateContext,
+    handleAppStateChange,
     initialize,
     refreshModelState,
     sweepAbandonedTempFiles,
