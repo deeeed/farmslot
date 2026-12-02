@@ -979,15 +979,16 @@ export function readPiAssistantUsage(
     'totalFromProvider' in cost &&
     cost.totalFromProvider === true;
   const noUsage = inputTokens + outputTokens + cacheCreation + cacheRead === 0;
-  // A request that failed before any response (an HTTP error such as a 520, no content streamed)
-  // billed nothing: it is a zero-cost turn, not an unpriced one that voids the session's cost.
+  // A request that failed before any response (an HTTP error such as a 520) or was aborted before
+  // any content or tokens arrived (e.g. clean worker stop) billed nothing: it is a zero-cost turn,
+  // not an unpriced one that voids the session's cost.
   if (
     !providerCharge &&
     noUsage &&
     // Local providers stay unpriced (below), so this zero is never their cost.
     !(provider && ['ollama', 'sparks', 'localsparks', 'lmstudio'].includes(provider)) &&
     'stopReason' in message &&
-    message.stopReason === 'error' &&
+    (message.stopReason === 'error' || message.stopReason === 'aborted') &&
     'content' in message &&
     Array.isArray(message.content) &&
     message.content.length === 0

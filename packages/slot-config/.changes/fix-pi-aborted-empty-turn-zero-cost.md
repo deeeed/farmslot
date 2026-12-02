@@ -1,0 +1,1 @@
+- Treat empty zero-token Pi turns with `stopReason: "aborted"` (no content, zero usage, non-local provider) as `$0` so cleanly stopped Pi workers retain their verified session cost instead of voiding it to unpriced.
