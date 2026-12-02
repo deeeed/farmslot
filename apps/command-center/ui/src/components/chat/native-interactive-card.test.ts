@@ -347,3 +347,47 @@ test('fresh cloned card object with identical content preserves user edits and i
   assert.match(sentMarkup, /Sent/);
   assert.match(sentMarkup, /Thorough/);
 });
+
+test('dispatch card renders locked dispatching and dispatch-uncertain receipts with Runs link', async () => {
+  const card: InteractiveDispatchCard = {
+    kind: 'dispatch',
+    title: 'Run PR review',
+    project: 'farmslot-farm',
+    task: 'deeeed/farmslot#2661',
+    flow: 'review-pr',
+    machine: 'macpro',
+    runner: 'codex',
+    model: 'gpt-5.4',
+    allowDirectDispatch: true,
+  };
+
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.cardKey = 'local:s1:20:0';
+  el.modelCatalog = TEST_CATALOG;
+  el.discoverModels = false;
+  el.receipt = { phase: 'dispatching', summary: 'farmslot-farm · deeeed/farmslot#2661' };
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  const dispatchingMarkup = litText(el.render());
+  assert.match(dispatchingMarkup, /Dispatching…/);
+  assert.doesNotMatch(dispatchingMarkup, /Dispatch now/);
+
+  el.receipt = undefined;
+  el.onDispatch = async () => ({
+    status: 'uncertain',
+    message: 'Dispatch status unknown — check Runs before retrying',
+  });
+  Reflect.get(el, 'willUpdate').call(
+    el,
+    new Map([['receipt', { phase: 'dispatching', summary: 'farmslot-farm' }]]),
+  );
+  await Reflect.get(el, 'triggerDirectDispatch').call(el, card);
+
+  const uncertainMarkup = litText(el.render());
+  assert.match(uncertainMarkup, /Status unknown/);
+  assert.match(uncertainMarkup, /Check Runs/);
+  assert.match(uncertainMarkup, /href="#runs"/);
+  assert.match(uncertainMarkup, /Dispatch status unknown — check Runs before retrying/);
+  assert.doesNotMatch(uncertainMarkup, /Dispatch now/);
+});

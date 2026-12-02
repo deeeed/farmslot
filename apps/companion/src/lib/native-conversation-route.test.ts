@@ -13,6 +13,7 @@ import type {
 import type { NativeConversationParams } from '../features/native-conversation/use-native-conversation-controller';
 
 import {
+  createInteractiveCardReceiptStore,
   createNativeConversationStorage,
   nativeConversationStorageKey,
 } from './native-conversation-storage';
@@ -160,6 +161,7 @@ mock.module('../features/native-conversation/use-native-profile-selection', {
 let storageNode: string | undefined;
 mock.module('./native-conversation-storage', {
   namedExports: {
+    createInteractiveCardReceiptStore,
     createNativeConversationStorage,
     nativeConversationStorageKey: (
       identity: Parameters<typeof nativeConversationStorageKey>[0],

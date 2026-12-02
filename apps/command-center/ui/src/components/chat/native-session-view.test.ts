@@ -43,7 +43,19 @@ Object.assign(globalThis, {
 
 // The workspace pane pulls CSS and Monaco that node can't load; the gateway client opens sockets.
 mock.module('./native-workspace.js', { namedExports: {} });
-mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
+let gatewayRequestMock: ((method: string, params?: unknown) => Promise<unknown>) | undefined;
+mock.module('../../gateway-client.js', {
+  namedExports: {
+    gateway: {
+      request: (method: string, params?: unknown) => {
+        if (!gatewayRequestMock) {
+          return Promise.reject(new Error(`Unexpected gateway.request(${method})`));
+        }
+        return gatewayRequestMock(method, params);
+      },
+    },
+  },
+});
 mock.module('../../state.js', {
   namedExports: {
     getState: () => ({ globalFilters: { projects: [], machines: [] }, fleet: null }),
@@ -1810,4 +1822,141 @@ test('interactive card receipts persist across navigation/reload and reconcile q
     phase: 'submitted',
     summary: 'Yes',
   });
+
+  // Queued receipts also persist across navigation/reload and reconcile to submitted or unlock on cancel.
+  Reflect.get(view, 'recordCardReceipt').call(view, 'local:session-persist:12:0', {
+    phase: 'queued',
+    commandId: 'cmd-q-persist',
+    summary: 'Canary',
+  });
+  const afterReloadQueued = new NativeSessionView();
+  assert.deepEqual(
+    Reflect.get(afterReloadQueued, 'cardReceipts').get('local:session-persist:12:0'),
+    {
+      phase: 'queued',
+      commandId: 'cmd-q-persist',
+      summary: 'Canary',
+    },
+  );
+  Reflect.set(afterReloadQueued, 'selectedNodeId', 'local');
+  Reflect.set(afterReloadQueued, 'selectedId', 'session-persist');
+  Reflect.set(afterReloadQueued, 'receipts', [
+    {
+      generation: 'gen-p',
+      commandId: 'cmd-q-persist',
+      state: 'failed',
+      submitted: false,
+      accepted: false,
+      outcome: 'cancelled',
+    },
+  ]);
+  Reflect.get(afterReloadQueued, 'reconcileQueuedCardReceipts').call(afterReloadQueued);
+  assert.equal(
+    Reflect.get(afterReloadQueued, 'cardReceipts').has('local:session-persist:12:0'),
+    false,
+  );
+  // Cancelled queued receipt is also purged from localStorage so it doesn't return on reload.
+  assert.equal(
+    Reflect.get(new NativeSessionView(), 'cardReceipts').has('local:session-persist:12:0'),
+    false,
+  );
+});
+
+test('direct dispatch persists pending receipt before run.create, clears on gateway rejection, and locks uncertain on transport failure', async () => {
+  stored.clear();
+  const params = {
+    flowType: 'review-pr' as const,
+    project: 'farmslot-farm',
+    ticketOrPr: 'deeeed/farmslot#2661',
+    runner: 'codex',
+    model: 'gpt-5.4',
+    reviewWorkspaceTarget: { machine: 'macpro' },
+  };
+  try {
+    // 1. Pending receipt is persisted BEFORE run.create resolves, blocks duplicate dispatch,
+    //    and updates live when resolved.
+    let resolveRunCreate!: (value: unknown) => void;
+    let createCalls = 0;
+    gatewayRequestMock = async (method) => {
+      assert.equal(method, Methods.RUN_CREATE);
+      createCalls += 1;
+      return new Promise((resolve) => {
+        resolveRunCreate = resolve;
+      });
+    };
+
+    const view = new NativeSessionView();
+    const cardKey = 'local:session-d:1:0';
+    const inflight = Reflect.get(view, 'handleInteractiveCardDispatch').call(view, cardKey, params);
+
+    // Immediately locked as `dispatching` in both current view and a remounted view.
+    assert.equal(Reflect.get(view, 'cardReceipts').get(cardKey)?.phase, 'dispatching');
+    const remounted = new NativeSessionView();
+    assert.equal(Reflect.get(remounted, 'cardReceipts').get(cardKey)?.phase, 'dispatching');
+
+    // A duplicate click while in flight must NOT issue a second `run.create`.
+    const dup = await Reflect.get(remounted, 'handleInteractiveCardDispatch').call(
+      remounted,
+      cardKey,
+      params,
+    );
+    assert.equal(createCalls, 1);
+    assert.equal(dup.status, 'uncertain');
+
+    // When `run.create` resolves, receipt upgrades to `dispatched` in memory and storage.
+    resolveRunCreate({ run: { id: 'run-777' } });
+    const created = await inflight;
+    assert.deepEqual(created, { runId: 'run-777' });
+    assert.deepEqual(Reflect.get(new NativeSessionView(), 'cardReceipts').get(cardKey), {
+      phase: 'dispatched',
+      runId: 'run-777',
+      summary: 'farmslot-farm · deeeed/farmslot#2661 · review-pr · codex / gpt-5.4',
+    });
+
+    // 2. Confirmed gateway error (GatewayRequestError) clears pending receipt so operator can retry.
+    const rejectedKey = 'local:session-d:2:0';
+    gatewayRequestMock = async () => {
+      const err = new Error('Unknown project farmslot-typo') as Error & { code: string };
+      err.name = 'GatewayRequestError';
+      err.code = 'INVALID_PARAMS';
+      throw err;
+    };
+    await assert.rejects(
+      Reflect.get(view, 'handleInteractiveCardDispatch').call(view, rejectedKey, params),
+      /Unknown project/,
+    );
+    assert.equal(Reflect.get(view, 'cardReceipts').has(rejectedKey), false);
+    assert.equal(Reflect.get(new NativeSessionView(), 'cardReceipts').has(rejectedKey), false);
+
+    // 3. Uncertain transport failure (timeout / WS disconnect) locks card into `dispatch-uncertain`.
+    const uncertainKey = 'local:session-d:3:0';
+    gatewayRequestMock = async () => {
+      throw new GatewayRequestTimeoutError('Request run.create timed out after 15000ms');
+    };
+    const uncertainOutcome = await Reflect.get(view, 'handleInteractiveCardDispatch').call(
+      view,
+      uncertainKey,
+      params,
+    );
+    assert.equal(uncertainOutcome.status, 'uncertain');
+    assert.equal(
+      Reflect.get(new NativeSessionView(), 'cardReceipts').get(uncertainKey)?.phase,
+      'dispatch-uncertain',
+    );
+
+    // 4. Stale `dispatching` left in localStorage after a simulated full reload upgrades to `dispatch-uncertain`.
+    const reloadedKey = 'local:session-d:4:0';
+    stored.set(
+      'farmslot:interactive-card-receipts:v1',
+      JSON.stringify([
+        [reloadedKey, { phase: 'dispatching', summary: 'farmslot-farm · review-pr' }],
+      ]),
+    );
+    assert.equal(
+      Reflect.get(new NativeSessionView(), 'cardReceipts').get(reloadedKey)?.phase,
+      'dispatch-uncertain',
+    );
+  } finally {
+    gatewayRequestMock = undefined;
+  }
 });

@@ -501,60 +501,87 @@ export function useNativeConversationController(params: NativeConversationParams
   const historyTargetRef = useRef(historyTarget);
   historyTargetRef.current = historyTarget;
 
-  useEffect(() => {
-    let active = true;
-    // Drop transient queued receipts when switching sessions while keeping settled receipts hydrated.
-    updateCardReceipts((current) => {
+  const reconcileScopedQueuedReceipts = useCallback(
+    (
+      source: Record<string, InteractiveCardReceipt>,
+      activeScope: string,
+      commands: readonly NativeCommandReceipt[],
+      events: readonly NativeSessionEvent[],
+    ) => {
+      if (!activeScope || activeScope === ':') {
+        return { next: source, changed: false, promoted: [], removed: [] };
+      }
+      const prefix = `${activeScope}:`;
       let changed = false;
       const next: Record<string, InteractiveCardReceipt> = {};
-      for (const [key, item] of Object.entries(current)) {
-        if (item.phase === 'queued') {
-          changed = true;
+      const promoted: Array<[string, InteractiveCardReceipt]> = [];
+      const removed: string[] = [];
+      for (const [key, item] of Object.entries(source)) {
+        if (item.phase !== 'queued' || !key.startsWith(prefix)) {
+          next[key] = item;
           continue;
         }
-        next[key] = item;
+        const reconciled = reconcileQueuedCardReceipt(item, commands, events);
+        if (reconciled !== item) changed = true;
+        if (reconciled) {
+          next[key] = reconciled;
+          if (reconciled.phase === 'submitted') {
+            promoted.push([key, reconciled]);
+          }
+        } else {
+          removed.push(key);
+        }
       }
-      return changed ? next : current;
-    });
+      return { next: changed ? next : source, changed, promoted, removed };
+    },
+    [],
+  );
+
+  useEffect(() => {
+    let active = true;
     void cardReceiptStore.load().then((persisted) => {
       if (!active || !alive.current) return;
       const entries = Object.entries(persisted);
       if (entries.length === 0) return;
-      updateCardReceipts((current) => ({ ...persisted, ...current }));
+      const merged = { ...persisted, ...cardReceiptsRef.current };
+      const { next, promoted, removed } = reconcileScopedQueuedReceipts(
+        merged,
+        cardSessionScopeRef.current,
+        latestCommandsRef.current,
+        latestEventsRef.current,
+      );
+      cardReceiptsRef.current = next;
+      setCardReceipts(next);
+      for (const [key, settled] of promoted) {
+        void cardReceiptStore.save(key, settled);
+      }
+      for (const key of removed) {
+        void cardReceiptStore.remove(key);
+      }
     });
     return () => {
       active = false;
     };
-  }, [cardSessionScope, updateCardReceipts]);
+  }, [cardSessionScope, reconcileScopedQueuedReceipts]);
 
   useEffect(() => {
-    const commands = snapshot?.commands ?? NO_COMMANDS;
-    const events = transcript.events;
-    const current = cardReceiptsRef.current;
-    let changed = false;
-    const next: Record<string, InteractiveCardReceipt> = {};
-    const newlySettled: Array<[string, InteractiveCardReceipt]> = [];
-    for (const [key, item] of Object.entries(current)) {
-      if (item.phase !== 'queued') {
-        next[key] = item;
-        continue;
-      }
-      const reconciled = reconcileQueuedCardReceipt(item, commands, events);
-      if (reconciled !== item) changed = true;
-      if (reconciled) {
-        next[key] = reconciled;
-        if (reconciled.phase === 'submitted') {
-          newlySettled.push([key, reconciled]);
-        }
-      }
-    }
+    if (!snapshot) return;
+    const { next, changed, promoted, removed } = reconcileScopedQueuedReceipts(
+      cardReceiptsRef.current,
+      cardSessionScope,
+      snapshot.commands,
+      transcript.events,
+    );
     if (!changed) return;
     cardReceiptsRef.current = next;
     setCardReceipts(next);
-    for (const [key, settled] of newlySettled) {
+    for (const [key, settled] of promoted) {
       void cardReceiptStore.save(key, settled);
     }
-  }, [snapshot?.commands, transcript.events]);
+    for (const key of removed) {
+      void cardReceiptStore.remove(key);
+    }
+  }, [snapshot, transcript.events, cardSessionScope, reconcileScopedQueuedReceipts]);
 
   const multimodal = useMemo(
     () =>
@@ -907,6 +934,7 @@ export function useNativeConversationController(params: NativeConversationParams
           }
           return sameScope ? { status: 'submitted' } : { status: 'failed' };
         }
+        void cardReceiptStore.save(cardKey, reconciled);
         if (sameScope) {
           updateCardReceipts((current) => ({ ...current, [cardKey]: reconciled }));
         }

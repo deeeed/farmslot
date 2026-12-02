@@ -183,19 +183,66 @@ import type { NativeWorkspacePickDetail } from './native-workspace-picker.js';
 
 const INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY = 'farmslot:interactive-card-receipts:v1';
 const MAX_PERSISTED_CARD_RECEIPTS = 200;
+const DISPATCH_UNCERTAIN_MESSAGE = 'Dispatch status unknown — check Runs before retrying';
+const activeDispatchReceipts = new Map<string, InteractiveCardReceipt>();
+const cardReceiptListeners = new Set<() => void>();
+
+function notifyCardReceiptListeners(): void {
+  for (const listener of cardReceiptListeners) {
+    listener();
+  }
+}
+
+function isConfirmedGatewayRejection(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    cause.name === 'GatewayRequestError' &&
+    'code' in cause &&
+    typeof cause.code === 'string' &&
+    cause.code.length > 0
+  );
+}
 
 function isPersistedCardReceipt(value: unknown): value is InteractiveCardReceipt {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  if (record.phase === 'dismissed') return true;
-  if (record.phase === 'submitted') return typeof record.summary === 'string';
-  if (record.phase === 'dispatched') {
-    return typeof record.runId === 'string' && typeof record.summary === 'string';
+  if (!('phase' in value)) return false;
+  if (value.phase === 'dismissed') return true;
+  if (
+    value.phase === 'queued' &&
+    'commandId' in value &&
+    typeof value.commandId === 'string' &&
+    'summary' in value &&
+    typeof value.summary === 'string'
+  ) {
+    return true;
+  }
+  if (value.phase === 'submitted' && 'summary' in value && typeof value.summary === 'string') {
+    return true;
+  }
+  if (value.phase === 'dispatching' && 'summary' in value && typeof value.summary === 'string') {
+    return true;
+  }
+  if (
+    value.phase === 'dispatched' &&
+    'runId' in value &&
+    typeof value.runId === 'string' &&
+    'summary' in value &&
+    typeof value.summary === 'string'
+  ) {
+    return true;
+  }
+  if (
+    value.phase === 'dispatch-uncertain' &&
+    'summary' in value &&
+    typeof value.summary === 'string' &&
+    (!('message' in value) || value.message === undefined || typeof value.message === 'string')
+  ) {
+    return true;
   }
   return false;
 }
 
-function loadPersistedCardReceipts(): Map<string, InteractiveCardReceipt> {
+function readRawPersistedCardReceipts(): Map<string, InteractiveCardReceipt> {
   const out = new Map<string, InteractiveCardReceipt>();
   try {
     const raw = safeLsGet(INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY);
@@ -215,18 +262,27 @@ function loadPersistedCardReceipts(): Map<string, InteractiveCardReceipt> {
   return out;
 }
 
-function savePersistedCardReceipt(key: string, receipt: InteractiveCardReceipt): void {
-  if (
-    receipt.phase !== 'submitted' &&
-    receipt.phase !== 'dispatched' &&
-    receipt.phase !== 'dismissed'
-  ) {
-    return;
+function loadPersistedCardReceipts(): Map<string, InteractiveCardReceipt> {
+  const out = readRawPersistedCardReceipts();
+  for (const [key, receipt] of out) {
+    // If a full page reload occurred while `run.create` was in flight, no live promise remains in
+    // `activeDispatchReceipts`; upgrade to locked uncertain status instead of hanging or reopening.
+    if (receipt.phase === 'dispatching' && !activeDispatchReceipts.has(key)) {
+      out.set(key, {
+        phase: 'dispatch-uncertain',
+        summary: receipt.summary,
+        message: DISPATCH_UNCERTAIN_MESSAGE,
+      });
+    }
   }
+  for (const [key, receipt] of activeDispatchReceipts) {
+    out.set(key, receipt);
+  }
+  return out;
+}
+
+function writePersistedCardReceipts(persisted: Map<string, InteractiveCardReceipt>): void {
   try {
-    const persisted = loadPersistedCardReceipts();
-    persisted.delete(key);
-    persisted.set(key, receipt);
     while (persisted.size > MAX_PERSISTED_CARD_RECEIPTS) {
       const oldestKey = persisted.keys().next().value;
       if (oldestKey === undefined) break;
@@ -236,6 +292,21 @@ function savePersistedCardReceipt(key: string, receipt: InteractiveCardReceipt):
   } catch {
     // Ignore storage quota/availability errors.
   }
+}
+
+function savePersistedCardReceipt(key: string, receipt: InteractiveCardReceipt): void {
+  if (!key || !isPersistedCardReceipt(receipt)) return;
+  const persisted = readRawPersistedCardReceipts();
+  persisted.delete(key);
+  persisted.set(key, receipt);
+  writePersistedCardReceipts(persisted);
+}
+
+function deletePersistedCardReceipt(key: string): void {
+  if (!key) return;
+  const persisted = readRawPersistedCardReceipts();
+  if (!persisted.delete(key)) return;
+  writePersistedCardReceipts(persisted);
 }
 
 type LocalCommand = {
@@ -981,6 +1052,10 @@ export class NativeSessionView extends LitElement {
     safeLsSet(this.sessionKey(`draft:${this.selectedId}`), this.draft);
   }
 
+  private readonly syncCardReceipts = () => {
+    this.cardReceipts = loadPersistedCardReceipts();
+  };
+
   private recordCardReceipt(cardKey: string, receipt: InteractiveCardReceipt) {
     this.cardReceipts = new Map(this.cardReceipts).set(cardKey, receipt);
     savePersistedCardReceipt(cardKey, receipt);
@@ -988,11 +1063,15 @@ export class NativeSessionView extends LitElement {
 
   private reconcileQueuedCardReceipts(extraReceipts?: readonly NativeCommandReceipt[]) {
     if (!this.cardReceipts?.size) return;
+    const activeNode = this.session?.executionNodeId ?? this.selectedNodeId;
+    const activeSessionId = this.session?.id ?? this.selectedId;
+    if (!activeSessionId) return;
+    const activePrefix = `${activeNode}:${activeSessionId}:`;
     const commands = extraReceipts ? [...this.receipts, ...extraReceipts] : this.receipts;
     let changed = false;
     const next = new Map(this.cardReceipts);
     for (const [key, receipt] of this.cardReceipts) {
-      if (receipt.phase !== 'queued') continue;
+      if (receipt.phase !== 'queued' || !key.startsWith(activePrefix)) continue;
       const reconciled = reconcileQueuedCardReceipt(receipt, commands, this.transcript.events);
       if (reconciled !== receipt) {
         changed = true;
@@ -1001,6 +1080,7 @@ export class NativeSessionView extends LitElement {
           savePersistedCardReceipt(key, reconciled);
         } else {
           next.delete(key);
+          deletePersistedCardReceipt(key);
         }
       }
     }
@@ -1708,6 +1788,8 @@ ${JSON.stringify(
 
   connectedCallback() {
     super.connectedCallback();
+    cardReceiptListeners.add(this.syncCardReceipts);
+    this.cardReceipts = loadPersistedCardReceipts();
     this.addEventListener('chat-open-file', this.openFile);
     this.globalStop = subscribe(() => {
       this.syncRunProgressObservation();
@@ -1745,6 +1827,7 @@ ${JSON.stringify(
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    cardReceiptListeners.delete(this.syncCardReceipts);
     this.removeEventListener('chat-open-file', this.openFile);
     clearTimeout(this.savedHistoryBoundary);
     document.removeEventListener('fullscreenchange', this.fullscreenChanged);
@@ -2879,11 +2962,14 @@ ${JSON.stringify(
   private async handleInteractiveCardDispatch(
     cardKey: string,
     params: RunCreateParams,
-  ): Promise<{ runId: string }> {
-    const originRevision = this.revision;
-    const originSessionId = this.session?.id;
-    const result = await gateway.request<RunCreateResult>(Methods.RUN_CREATE, params);
-    const runId = result.run.id;
+  ): Promise<{ runId: string } | { status: 'uncertain'; message?: string }> {
+    const existing = activeDispatchReceipts.get(cardKey) ?? this.cardReceipts.get(cardKey);
+    if (existing?.phase === 'dispatched') {
+      return { runId: existing.runId };
+    }
+    if (existing?.phase === 'dispatching' || existing?.phase === 'dispatch-uncertain') {
+      return { status: 'uncertain', message: DISPATCH_UNCERTAIN_MESSAGE };
+    }
     const summary = [
       params.project,
       params.ticketOrPr,
@@ -2892,19 +2978,50 @@ ${JSON.stringify(
     ]
       .filter(Boolean)
       .join(' · ');
-    const dispatchedReceipt: InteractiveCardReceipt = {
-      phase: 'dispatched',
-      runId,
+    const pendingReceipt: InteractiveCardReceipt = {
+      phase: 'dispatching',
       summary,
     };
-    // Always persist dispatched receipt under the originating session-scoped cardKey so navigating
-    // away and returning never allows a duplicate dispatch.
-    savePersistedCardReceipt(cardKey, dispatchedReceipt);
-    if (this.revision !== originRevision || this.session?.id !== originSessionId) {
+    // Persist pending dispatch intent BEFORE sending `run.create` so navigating away or remounting
+    // mid-flight keeps the card locked and updates live when the gateway responds.
+    activeDispatchReceipts.set(cardKey, pendingReceipt);
+    savePersistedCardReceipt(cardKey, pendingReceipt);
+    this.cardReceipts = loadPersistedCardReceipts();
+    notifyCardReceiptListeners();
+
+    try {
+      const result = await gateway.request<RunCreateResult>(Methods.RUN_CREATE, params);
+      const runId = result.run.id;
+      const dispatchedReceipt: InteractiveCardReceipt = {
+        phase: 'dispatched',
+        runId,
+        summary,
+      };
+      activeDispatchReceipts.delete(cardKey);
+      savePersistedCardReceipt(cardKey, dispatchedReceipt);
+      this.cardReceipts = loadPersistedCardReceipts();
+      notifyCardReceiptListeners();
       return { runId };
+    } catch (cause) {
+      activeDispatchReceipts.delete(cardKey);
+      if (isConfirmedGatewayRejection(cause)) {
+        // Gateway explicitly rejected `run.create`: unlock the card so the operator can fix fields.
+        deletePersistedCardReceipt(cardKey);
+        this.cardReceipts = loadPersistedCardReceipts();
+        notifyCardReceiptListeners();
+        throw cause;
+      }
+      // Transport disconnect / timeout: `run.create` may already have committed on the server.
+      const uncertainReceipt: InteractiveCardReceipt = {
+        phase: 'dispatch-uncertain',
+        summary,
+        message: DISPATCH_UNCERTAIN_MESSAGE,
+      };
+      savePersistedCardReceipt(cardKey, uncertainReceipt);
+      this.cardReceipts = loadPersistedCardReceipts();
+      notifyCardReceiptListeners();
+      return { status: 'uncertain', message: DISPATCH_UNCERTAIN_MESSAGE };
     }
-    this.cardReceipts = new Map(this.cardReceipts).set(cardKey, dispatchedReceipt);
-    return { runId };
   }
 
   /**

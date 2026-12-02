@@ -8,11 +8,23 @@ interface ConversationStorage {
 const INTERACTIVE_CARD_RECEIPTS_KEY = '@farmslot:interactive-card-receipts:v1';
 const INTERACTIVE_CARD_RECEIPTS_MAX_ENTRIES = 200;
 
-function isSettledCardReceipt(value: unknown): value is InteractiveCardReceipt {
+function isPersistedCardReceipt(value: unknown): value is InteractiveCardReceipt {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   if (!('phase' in value)) return false;
   if (value.phase === 'dismissed') return true;
+  if (
+    value.phase === 'queued' &&
+    'commandId' in value &&
+    typeof value.commandId === 'string' &&
+    'summary' in value &&
+    typeof value.summary === 'string'
+  ) {
+    return true;
+  }
   if (value.phase === 'submitted' && 'summary' in value && typeof value.summary === 'string') {
+    return true;
+  }
+  if (value.phase === 'dispatching' && 'summary' in value && typeof value.summary === 'string') {
     return true;
   }
   if (
@@ -21,6 +33,14 @@ function isSettledCardReceipt(value: unknown): value is InteractiveCardReceipt {
     typeof value.runId === 'string' &&
     'summary' in value &&
     typeof value.summary === 'string'
+  ) {
+    return true;
+  }
+  if (
+    value.phase === 'dispatch-uncertain' &&
+    'summary' in value &&
+    typeof value.summary === 'string' &&
+    (!('message' in value) || value.message === undefined || typeof value.message === 'string')
   ) {
     return true;
   }
@@ -38,7 +58,7 @@ export function parsePersistedCardReceipts(
     for (const item of parsed) {
       if (!Array.isArray(item) || item.length !== 2) continue;
       const [key, receipt] = item;
-      if (typeof key === 'string' && key && isSettledCardReceipt(receipt)) {
+      if (typeof key === 'string' && key && isPersistedCardReceipt(receipt)) {
         receipts[key] = receipt;
       }
     }
@@ -63,7 +83,7 @@ export function createInteractiveCardReceiptStore(
       }
     },
     save(cardKey: string, receipt: InteractiveCardReceipt): Promise<void> {
-      if (!cardKey || !isSettledCardReceipt(receipt)) return Promise.resolve();
+      if (!cardKey || !isPersistedCardReceipt(receipt)) return Promise.resolve();
       const next = queue.then(async () => {
         try {
           const current = parsePersistedCardReceipts(
@@ -74,6 +94,23 @@ export function createInteractiveCardReceiptStore(
           const trimmed =
             entries.length > maxEntries ? entries.slice(entries.length - maxEntries) : entries;
           await storage.setItem(INTERACTIVE_CARD_RECEIPTS_KEY, JSON.stringify(trimmed));
+        } catch {
+          // Ignore storage unavailability or quota failures.
+        }
+      });
+      queue = next.catch(() => undefined);
+      return next;
+    },
+    remove(cardKey: string): Promise<void> {
+      if (!cardKey) return Promise.resolve();
+      const next = queue.then(async () => {
+        try {
+          const current = parsePersistedCardReceipts(
+            await storage.getItem(INTERACTIVE_CARD_RECEIPTS_KEY),
+          );
+          if (!(cardKey in current)) return;
+          const entries = Object.entries(current).filter(([key]) => key !== cardKey);
+          await storage.setItem(INTERACTIVE_CARD_RECEIPTS_KEY, JSON.stringify(entries));
         } catch {
           // Ignore storage unavailability or quota failures.
         }

@@ -189,7 +189,7 @@ test('a storage failure during control preparation also reaches a waiting remoun
   await Promise.all([submitter, remount]);
 });
 
-test('interactive card receipt store persists settled receipts with bounded LRU eviction', async () => {
+test('interactive card receipt store persists queued and settled receipts with remove and bounded LRU eviction', async () => {
   const backing = new Map<string, string>();
   const store = createInteractiveCardReceiptStore(
     {
@@ -201,8 +201,12 @@ test('interactive card receipt store persists settled receipts with bounded LRU 
     2,
   );
 
-  // Transient queued receipts are never persisted.
+  // Queued receipts persist across navigation/reload so they reconcile on return, and can be removed on cancel.
   await store.save('local:s1:1:0', { phase: 'queued', commandId: 'cmd-1', summary: 'Pending' });
+  assert.deepEqual(await store.load(), {
+    'local:s1:1:0': { phase: 'queued', commandId: 'cmd-1', summary: 'Pending' },
+  });
+  await store.remove('local:s1:1:0');
   assert.deepEqual(await store.load(), {});
 
   await store.save('local:s1:1:0', { phase: 'submitted', summary: 'Canary' });

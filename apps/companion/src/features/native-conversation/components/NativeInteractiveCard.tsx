@@ -272,6 +272,44 @@ export function NativeInteractiveCard({
     );
   }
 
+  if (phase === 'dispatching' && effectiveReceipt?.phase === 'dispatching') {
+    return (
+      <View
+        style={[cardStyles.container, cardStyles.compactQueued]}
+        testID={`companion-interactive-card-dispatching-${cardKey}`}
+      >
+        <View style={cardStyles.headerRow}>
+          <View style={cardStyles.pillWarn}>
+            <Text style={cardStyles.pillWarnText}>DISPATCHING…</Text>
+          </View>
+          <Text style={cardStyles.compactTitle}>{card.title}</Text>
+        </View>
+        <Text style={cardStyles.summaryText}>{effectiveReceipt.summary}</Text>
+        <Text style={cardStyles.mutedText}>Creating run — waiting for gateway confirmation…</Text>
+      </View>
+    );
+  }
+
+  if (phase === 'dispatch-uncertain' && effectiveReceipt?.phase === 'dispatch-uncertain') {
+    return (
+      <View
+        style={[cardStyles.container, cardStyles.compactQueued]}
+        testID={`companion-interactive-card-dispatch-uncertain-${cardKey}`}
+      >
+        <View style={cardStyles.headerRow}>
+          <View style={cardStyles.pillWarn}>
+            <Text style={cardStyles.pillWarnText}>STATUS UNKNOWN</Text>
+          </View>
+          <Text style={cardStyles.compactTitle}>{card.title}</Text>
+        </View>
+        <Text style={cardStyles.summaryText}>{effectiveReceipt.summary}</Text>
+        <Text style={cardStyles.mutedText}>
+          {effectiveReceipt.message ?? 'Dispatch status unknown — check Runs before retrying'}
+        </Text>
+      </View>
+    );
+  }
+
   if (phase === 'dispatched' && effectiveReceipt?.phase === 'dispatched') {
     return (
       <View

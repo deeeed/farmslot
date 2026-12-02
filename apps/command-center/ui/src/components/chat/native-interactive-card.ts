@@ -261,7 +261,7 @@ export class NativeInteractiveCardElement extends LitElement {
   ) => Promise<NativeInteractiveCardSubmitOutcome> | NativeInteractiveCardSubmitOutcome;
   @property({ attribute: false }) onDispatch?: (
     params: RunCreateParams,
-  ) => Promise<{ runId: string }>;
+  ) => Promise<{ runId: string } | { status: 'uncertain'; message?: string }>;
   @property({ attribute: false }) onNavigate?: (
     target: InteractiveCardTarget,
     hash: string,
@@ -700,7 +700,12 @@ export class NativeInteractiveCardElement extends LitElement {
   protected override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has('receipt')) {
       const previous = changed.get('receipt') as InteractiveCardReceipt | undefined;
-      if (previous?.phase === 'queued' && !this.receipt && this.localReceipt?.phase === 'queued') {
+      if (
+        (previous?.phase === 'queued' && !this.receipt && this.localReceipt?.phase === 'queued') ||
+        (previous?.phase === 'dispatching' &&
+          !this.receipt &&
+          this.localReceipt?.phase === 'dispatching')
+      ) {
         this.localReceipt = undefined;
       }
     }
@@ -906,8 +911,16 @@ export class NativeInteractiveCardElement extends LitElement {
     try {
       const result = await this.onDispatch(evaluated.params);
       if (this.currentCardIdentity() !== originIdentity) return;
-      const runId = result.runId;
       const summary = summarizeDispatchSelection(selection);
+      if ('status' in result) {
+        this.localReceipt = {
+          phase: 'dispatch-uncertain',
+          summary,
+          message: result.message ?? 'Dispatch status unknown — check Runs before retrying',
+        };
+        return;
+      }
+      const runId = result.runId;
       this.localReceipt = { phase: 'dispatched', runId, summary };
       this.dispatchEvent(
         new CustomEvent<NativeInteractiveCardDispatchDetail>('card-dispatch', {
@@ -1340,6 +1353,45 @@ export class NativeInteractiveCardElement extends LitElement {
 
     const receipt = this.effectiveReceipt;
     const phase = this.phase;
+
+    if (phase === 'dispatching' && receipt?.phase === 'dispatching') {
+      return html`<section
+        class="card card--compact card--queued"
+        data-testid="native-interactive-card-dispatching"
+        data-card-phase="dispatching"
+      >
+        <div class="summary-row">
+          <div class="eyebrow-row">
+            <span class="pill pill--warn">Dispatching…</span>
+            <strong class="title">${card.title}</strong>
+          </div>
+          <span class="summary-text">${receipt.summary}</span>
+        </div>
+        <span class="muted">Creating run — waiting for gateway confirmation…</span>
+      </section>`;
+    }
+
+    if (phase === 'dispatch-uncertain' && receipt?.phase === 'dispatch-uncertain') {
+      return html`<section
+        class="card card--compact card--queued"
+        data-testid="native-interactive-card-dispatch-uncertain"
+        data-card-phase="dispatch-uncertain"
+      >
+        <div class="summary-row">
+          <div class="eyebrow-row">
+            <span class="pill pill--warn">Status unknown</span>
+            <strong class="title">${card.title}</strong>
+          </div>
+          <a class="run-link" data-testid="interactive-card-runs-link" href="#runs"> Check Runs </a>
+        </div>
+        <div class="summary-row">
+          <span class="summary-text">${receipt.summary}</span>
+        </div>
+        <span class="muted"
+          >${receipt.message ?? 'Dispatch status unknown — check Runs before retrying'}</span
+        >
+      </section>`;
+    }
 
     if (phase === 'dispatched' && receipt?.phase === 'dispatched' && card.kind === 'dispatch') {
       return html`<section

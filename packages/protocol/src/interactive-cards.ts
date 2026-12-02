@@ -158,7 +158,9 @@ export type InteractiveCardPhase =
   | 'open'
   | 'queued'
   | 'submitted'
+  | 'dispatching'
   | 'dispatched'
+  | 'dispatch-uncertain'
   | 'dismissed'
   | 'replaced';
 
@@ -166,7 +168,9 @@ export type InteractiveCardPhase =
 export type InteractiveCardReceipt =
   | { phase: 'queued'; commandId: string; summary: string }
   | { phase: 'submitted'; summary: string }
+  | { phase: 'dispatching'; summary: string }
   | { phase: 'dispatched'; runId: string; summary: string }
+  | { phase: 'dispatch-uncertain'; summary: string; message?: string }
   | { phase: 'dismissed' };
 
 /** Pluggable parser/validator spec so future card kinds extend the same envelope cleanly. */
@@ -618,27 +622,95 @@ export function parseInteractiveCardBlock<TExtra extends InteractiveCardEnvelope
   }
 }
 
-const OPEN_FENCE_RE = /^([ \t]*)(`{3,}|~{3,})([^\r\n]*)$/;
+const FENCE_AFTER_PREFIX_RE = /^(`{3,}|~{3,})([^\r\n]*)$/;
 
-function isTopLevelIndent(indent: string): boolean {
-  return !indent.includes('\t') && indent.length <= 3;
+/**
+ * Strip optional Markdown indentation, blockquote (`>`), and list-item (`- `, `* `, `+ `, `1. `,
+ * `1) `) prefixes in O(n) time without backtracking. Returns the remainder and whether any
+ * container marker or deep indentation (4+ spaces / tab) was consumed.
+ */
+function stripMarkdownContainerPrefix(line: string): { rest: string; nested: boolean } {
+  let index = 0;
+  let nested = false;
+  let leadingSpaces = 0;
+
+  while (index < line.length && (line[index] === ' ' || line[index] === '\t')) {
+    if (line[index] === '\t') {
+      nested = true;
+    } else {
+      leadingSpaces += 1;
+      if (leadingSpaces > 3) nested = true;
+    }
+    index += 1;
+  }
+
+  while (index < line.length) {
+    const ch = line[index];
+    if (ch === '>') {
+      nested = true;
+      index += 1;
+      while (index < line.length && (line[index] === ' ' || line[index] === '\t')) {
+        index += 1;
+      }
+      continue;
+    }
+    if (
+      (ch === '-' || ch === '*' || ch === '+') &&
+      index + 1 < line.length &&
+      (line[index + 1] === ' ' || line[index + 1] === '\t')
+    ) {
+      nested = true;
+      index += 1;
+      while (index < line.length && (line[index] === ' ' || line[index] === '\t')) {
+        index += 1;
+      }
+      continue;
+    }
+    if (ch !== undefined && ch >= '0' && ch <= '9') {
+      let digits = index;
+      while (
+        digits < line.length &&
+        line[digits]! >= '0' &&
+        line[digits]! <= '9' &&
+        digits - index < 9
+      ) {
+        digits += 1;
+      }
+      if (
+        digits > index &&
+        digits + 1 < line.length &&
+        (line[digits] === '.' || line[digits] === ')') &&
+        (line[digits + 1] === ' ' || line[digits + 1] === '\t')
+      ) {
+        nested = true;
+        index = digits + 1;
+        while (index < line.length && (line[index] === ' ' || line[index] === '\t')) {
+          index += 1;
+        }
+        continue;
+      }
+    }
+    break;
+  }
+
+  return { rest: line.slice(index), nested };
 }
 
 function isClosingFence(
   lineContent: string,
   fenceChar: '`' | '~',
   minLen: number,
-  allowDeepIndent: boolean,
+  allowNestedPrefix: boolean,
 ): boolean {
   let index = 0;
   let leadingSpaces = 0;
   while (index < lineContent.length) {
     const ch = lineContent[index];
     if (ch === ' ') {
-      if (!allowDeepIndent && leadingSpaces >= 3) break;
+      if (!allowNestedPrefix && leadingSpaces >= 3) break;
       leadingSpaces += 1;
       index += 1;
-    } else if (allowDeepIndent && ch === '\t') {
+    } else if (allowNestedPrefix && (ch === '\t' || ch === '>')) {
       index += 1;
     } else {
       break;
@@ -704,14 +776,14 @@ export function parseInteractiveCards<TExtra extends InteractiveCardEnvelope = n
     pos = lineEnd;
 
     if (fence.kind === 'none') {
-      const match = OPEN_FENCE_RE.exec(rawLine);
+      const { rest, nested } = stripMarkdownContainerPrefix(rawLine);
+      const match = FENCE_AFTER_PREFIX_RE.exec(rest);
       if (!match) continue;
-      const indent = match[1]!;
-      const marker = match[2]!;
-      const info = match[3]!.trim();
+      const marker = match[1]!;
+      const info = match[2]!.trim();
       const fenceChar = marker[0] as '`' | '~';
       if (fenceChar === '`' && info.includes('`')) continue;
-      if (isTopLevelIndent(indent) && fenceChar === '`' && info === INTERACTIVE_CARD_FENCE_TAG) {
+      if (!nested && fenceChar === '`' && info === INTERACTIVE_CARD_FENCE_TAG) {
         fence = {
           kind: 'card',
           fenceLen: marker.length,

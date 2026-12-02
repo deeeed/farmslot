@@ -669,3 +669,67 @@ test('keeps farmslot-card examples inside list-indented outer code fences as ine
     { type: 'markdown', text: indentedOuterFence },
   ]);
 });
+
+test('keeps farmslot-card examples inside bullet-line and blockquote-prefixed outer fences as inert markdown', () => {
+  const samplePayload = JSON.stringify({
+    kind: 'choice',
+    title: 'Doc example',
+    questions: [{ id: 'q', prompt: 'Pick', options: [{ label: 'Yes' }] }],
+  });
+
+  const bulletOuterFence = [
+    '- ````markdown',
+    '  ```farmslot-card',
+    samplePayload,
+    '  ```',
+    '  ````',
+  ].join('\n');
+  assert.equal(hasInteractiveCards(bulletOuterFence), false);
+  assert.deepEqual(parseInteractiveCards(bulletOuterFence), [
+    { type: 'markdown', text: bulletOuterFence },
+  ]);
+
+  const orderedListOuterFence = [
+    '1. ````markdown',
+    '   ```farmslot-card',
+    samplePayload,
+    '   ```',
+    '   ````',
+  ].join('\n');
+  assert.equal(hasInteractiveCards(orderedListOuterFence), false);
+  assert.deepEqual(parseInteractiveCards(orderedListOuterFence), [
+    { type: 'markdown', text: orderedListOuterFence },
+  ]);
+
+  const blockquoteOuterFence = [
+    '> ````markdown',
+    '> ```farmslot-card',
+    `> ${samplePayload}`,
+    '> ```',
+    '> ````',
+  ].join('\n');
+  assert.equal(hasInteractiveCards(blockquoteOuterFence), false);
+  assert.deepEqual(parseInteractiveCards(blockquoteOuterFence), [
+    { type: 'markdown', text: blockquoteOuterFence },
+  ]);
+
+  // Verify dispatching & dispatch-uncertain phases derive cleanly and take precedence over superseded.
+  assert.equal(
+    deriveInteractiveCardPhase({
+      receipt: { phase: 'dispatching', summary: 'farmslot-farm · review-pr' },
+      superseded: true,
+    }),
+    'dispatching',
+  );
+  assert.equal(
+    deriveInteractiveCardPhase({
+      receipt: {
+        phase: 'dispatch-uncertain',
+        summary: 'farmslot-farm · review-pr',
+        message: 'Dispatch status unknown — check Runs before retrying',
+      },
+      superseded: true,
+    }),
+    'dispatch-uncertain',
+  );
+});
