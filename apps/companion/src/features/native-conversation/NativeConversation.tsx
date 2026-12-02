@@ -1,5 +1,5 @@
 import { Stack, useRouter } from 'expo-router';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Pressable, Text } from 'react-native';
 
 import { type InteractiveCardTarget, resolveCompanionCardTarget } from '@farmslot/protocol';
@@ -70,6 +70,10 @@ export function NativeConversation({
   const router = useRouter();
   const screen = useNativeConversationController(params);
   const selected = screen.viewModel.session;
+  const handleNavigateCard = useCallback(
+    (target: InteractiveCardTarget) => openCompanionCardTarget(router, target),
+    [router],
+  );
   useSharedViewSelection(
     useMemo(
       () => ({
@@ -119,7 +123,7 @@ export function NativeConversation({
               },
             })
           }
-          onNavigateCard={(target) => openCompanionCardTarget(router, target)}
+          onNavigateCard={handleNavigateCard}
         />
       </OfflineShown.Provider>
     </>

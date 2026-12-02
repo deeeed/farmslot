@@ -308,25 +308,35 @@ function loadPersistedCardReceipts(): Map<string, InteractiveCardReceipt> {
   return out;
 }
 
-function writePersistedCardReceipts(persisted: Map<string, InteractiveCardReceipt>): void {
+function isPinnedDispatchLock(receipt: InteractiveCardReceipt): boolean {
+  return receipt.phase === 'dispatching' || receipt.phase === 'dispatch-uncertain';
+}
+
+function writePersistedCardReceipts(persisted: Map<string, InteractiveCardReceipt>): boolean {
+  if (typeof localStorage === 'undefined') return true;
   try {
-    while (persisted.size > MAX_PERSISTED_CARD_RECEIPTS) {
-      const oldestKey = persisted.keys().next().value;
-      if (oldestKey === undefined) break;
-      persisted.delete(oldestKey);
+    if (persisted.size > MAX_PERSISTED_CARD_RECEIPTS) {
+      for (const [entryKey, receipt] of persisted) {
+        if (persisted.size <= MAX_PERSISTED_CARD_RECEIPTS) break;
+        if (isPinnedDispatchLock(receipt)) continue;
+        persisted.delete(entryKey);
+      }
     }
-    safeLsSet(INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY, JSON.stringify([...persisted.entries()]));
+    return safeLsSet(
+      INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY,
+      JSON.stringify([...persisted.entries()]),
+    );
   } catch {
-    // Ignore storage quota/availability errors.
+    return false;
   }
 }
 
-function savePersistedCardReceipt(key: string, receipt: InteractiveCardReceipt): void {
-  if (!key || !isPersistedCardReceipt(receipt)) return;
+function savePersistedCardReceipt(key: string, receipt: InteractiveCardReceipt): boolean {
+  if (!key || !isPersistedCardReceipt(receipt)) return false;
   const persisted = readRawPersistedCardReceipts();
   persisted.delete(key);
   persisted.set(key, receipt);
-  writePersistedCardReceipts(persisted);
+  return writePersistedCardReceipts(persisted);
 }
 
 function deletePersistedCardReceipt(key: string): void {
@@ -3018,7 +3028,14 @@ ${JSON.stringify(
     // Persist pending dispatch intent BEFORE sending `run.create` so navigating away or remounting
     // mid-flight keeps the card locked and updates live when the gateway responds.
     activeDispatchReceipts.set(cardKey, pendingReceipt);
-    savePersistedCardReceipt(cardKey, pendingReceipt);
+    if (!savePersistedCardReceipt(cardKey, pendingReceipt)) {
+      activeDispatchReceipts.delete(cardKey);
+      this.cardReceipts = loadPersistedCardReceipts();
+      notifyCardReceiptListeners();
+      throw new Error(
+        'Browser storage is unavailable — cannot safely lock dispatch. Use Confirm in chat instead.',
+      );
+    }
     this.cardReceipts = loadPersistedCardReceipts();
     notifyCardReceiptListeners();
 

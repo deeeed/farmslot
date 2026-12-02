@@ -1999,6 +1999,49 @@ test('direct dispatch persists pending receipt before run.create, clears on gate
       Reflect.get(new NativeSessionView(), 'cardReceipts').get(reloadedKey)?.phase,
       'dispatch-uncertain',
     );
+
+    // 5. Unresolved dispatch locks stay pinned out of 200-entry LRU eviction.
+    const pinnedKey = 'local:session-d:pinned:0';
+    stored.set(
+      'farmslot:interactive-card-receipts:v1',
+      JSON.stringify([
+        [pinnedKey, { phase: 'dispatch-uncertain', summary: 'farmslot-farm · pinned' }],
+      ]),
+    );
+    for (let i = 0; i < 205; i += 1) {
+      Reflect.get(view, 'recordCardReceipt').call(view, `local:session-d:settled:${i}:0`, {
+        phase: 'submitted',
+        summary: `choice-${i}`,
+      });
+    }
+    const afterEviction = Reflect.get(new NativeSessionView(), 'cardReceipts');
+    assert.equal(afterEviction.get(pinnedKey)?.phase, 'dispatch-uncertain');
+    assert.equal(afterEviction.has('local:session-d:settled:0:0'), false);
+    assert.equal(afterEviction.has('local:session-d:settled:204:0'), true);
+
+    // 6. If browser localStorage refuses the pre-dispatch lock, fail closed without calling run.create.
+    const originalSetItem = globalThis.localStorage.setItem;
+    let blockedCalls = 0;
+    gatewayRequestMock = async () => {
+      blockedCalls += 1;
+      return { run: { id: 'run-blocked' } };
+    };
+    globalThis.localStorage.setItem = () => {
+      throw new Error('QuotaExceededError');
+    };
+    try {
+      await assert.rejects(
+        Reflect.get(view, 'handleInteractiveCardDispatch').call(
+          view,
+          'local:session-d:storage-fail:0',
+          params,
+        ),
+        /Browser storage is unavailable — cannot safely lock dispatch/,
+      );
+      assert.equal(blockedCalls, 0);
+    } finally {
+      globalThis.localStorage.setItem = originalSetItem;
+    }
   } finally {
     gatewayRequestMock = undefined;
   }
