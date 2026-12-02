@@ -6,6 +6,7 @@ import { repeat } from 'lit/directives/repeat.js';
 
 import {
   type ChatMessage,
+  type InteractiveCardReceipt,
   Methods,
   type NativeApprovalMode,
   type NativeChatAttachmentRef,
@@ -26,6 +27,10 @@ import {
   type NativeSessionTurnDiffResult,
   type NativeTurnUsage,
   type NativeWorkerHistoryScope,
+  parseInteractiveCards,
+  resolveSupersededCardEntryKeys,
+  type RunCreateParams,
+  type RunCreateResult,
   type RunGetResult,
   type RunListRow,
   type TaskProgressResult,
@@ -93,6 +98,7 @@ import {
 import '../shared/review-dispatch-picker.js';
 import '../shared/sleek-select.js';
 import './chat-message.js';
+import './native-interactive-card.js';
 import '../diff-viewer/pierre-views.js';
 import './native-workspace.js';
 import './native-workspace-picker.js';
@@ -129,6 +135,7 @@ import {
   validateDraftAttachments,
 } from './native-attachments.js';
 import { draftWithContext, takeNativeChatContext } from './native-chat-context.js';
+import type { NativeInteractiveCardSubmitDetail } from './native-interactive-card.js';
 import type { NativeProfileSelection } from './native-profiles.js';
 import {
   buildNativeRunStripModel,
@@ -479,6 +486,8 @@ export class NativeSessionView extends LitElement {
   @state() private expandedToolDiffs = new Set<number>();
   /** Activity groups (consecutive reads/searches) explicitly expanded, keyed by first entry key. */
   @state() private expandedActivityGroups = new Set<number>();
+  /** Explicit operator decision receipts for interactive cards, keyed by `${entryKey}:${cardIndex}`. */
+  @state() private cardReceipts = new Map<string, InteractiveCardReceipt>();
   /** The proposed plan last copied, by entry key, and whether the copy worked. */
   @state() private planCopy?: { key: number; copied: boolean };
   /** Turn file diffs fetched, by `sequence:path`; a diff never changes, so each is fetched once. */
@@ -957,6 +966,7 @@ export class NativeSessionView extends LitElement {
       thinkingStreaming?: boolean;
       toolLive?: boolean;
       turnUsage?: NativeTurnUsage;
+      supersededCard?: boolean;
     },
   ) {
     const proposal = entry.event.plan?.kind === 'proposal';
@@ -1054,7 +1064,7 @@ export class NativeSessionView extends LitElement {
                           )
                         : nothing}
                       ${entry.kind === 'assistant'
-                        ? this.renderMarkdown(entry, entry.text)
+                        ? this.renderAssistantContent(entry, options?.supersededCard ?? false)
                         : entry.text
                           ? this.renderMessageBody(
                               entry.text,
@@ -1073,6 +1083,51 @@ export class NativeSessionView extends LitElement {
                       ? renderTurnTelemetryPill(turnUsage)
                       : nothing}`}
     </article>`;
+  }
+
+  private renderAssistantContent(entry: NativeTimelineEntry, supersededCard: boolean) {
+    const segments = parseInteractiveCards(entry.text);
+    if (!segments.some((segment) => segment.type === 'card')) {
+      return this.renderMarkdown(entry, entry.text);
+    }
+    const disabledReason = !this.connected
+      ? 'Disconnected'
+      : !this.canSend
+        ? 'Session busy or unavailable'
+        : '';
+    const canDirectDispatch = this.connected && !this.worker;
+    return segments.map((segment, segIndex) => {
+      if (segment.type === 'markdown') {
+        const message: ChatMessage = {
+          id: `${entry.event.sessionId}:${entry.key}:md:${segIndex}`,
+          role: 'assistant',
+          content: segment.text,
+          timestamp: entry.event.at,
+        };
+        return html`<chat-message
+          .message=${message}
+          ?fileLinks=${this.workspaceAllowed}
+        ></chat-message>`;
+      }
+      const cardKey = `${entry.key}:${segment.index}`;
+      return html`<native-interactive-card
+        .card=${segment.card}
+        .receipt=${this.cardReceipts.get(cardKey)}
+        ?superseded=${supersededCard}
+        ?disabled=${!this.canSend}
+        .disabledReason=${disabledReason}
+        .modelCatalog=${this.executionPicker.catalog}
+        .discoverModels=${!this.fixture}
+        .onSubmitReply=${(detail: NativeInteractiveCardSubmitDetail) =>
+          this.handleInteractiveCardSubmit(cardKey, detail)}
+        .onDispatch=${canDirectDispatch
+          ? (params: RunCreateParams) => this.handleInteractiveCardDispatch(cardKey, params)
+          : undefined}
+        @card-dismiss=${() => {
+          this.cardReceipts = new Map(this.cardReceipts).set(cardKey, { phase: 'dismissed' });
+        }}
+      ></native-interactive-card>`;
+    });
   }
 
   /** Each entry's message, the same object while its text is unchanged, so Lit skips it. */
@@ -2110,6 +2165,7 @@ ${JSON.stringify(
     this.thinkingOpen = new Map();
     this.expandedToolDiffs = new Set();
     this.expandedActivityGroups = new Set();
+    this.cardReceipts = new Map();
     this.planCopy = undefined;
     this.turnDiffs = new Map();
     this.openTurnFiles = new Set(addressed ? browserViewState.get(disclosureFields.files) : []);
@@ -2605,6 +2661,62 @@ ${JSON.stringify(
     await this.deliver(command, delivery);
   }
 
+  private async sendInteractiveReply(text: string): Promise<boolean> {
+    const trimmed = text.trim();
+    if (!this.canSend || !trimmed || !this.session) return false;
+    const command: LocalCommand = {
+      sessionId: this.session.id,
+      executionNodeId: this.session.executionNodeId,
+      generation: this.session.generation,
+      commandId: crypto.randomUUID(),
+      text: trimmed,
+    };
+    if (!safeLsSet(this.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
+      this.error =
+        'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
+      return false;
+    }
+    this.localCommand = command;
+    await this.deliver(command);
+    return !this.error;
+  }
+
+  private async handleInteractiveCardSubmit(
+    cardKey: string,
+    detail: NativeInteractiveCardSubmitDetail,
+  ): Promise<boolean> {
+    const ok = await this.sendInteractiveReply(detail.replyText);
+    if (ok && this.cardReceipts.get(cardKey)?.phase !== 'dispatched') {
+      this.cardReceipts = new Map(this.cardReceipts).set(cardKey, {
+        phase: 'submitted',
+        summary: detail.summary,
+      });
+    }
+    return ok;
+  }
+
+  private async handleInteractiveCardDispatch(
+    cardKey: string,
+    params: RunCreateParams,
+  ): Promise<{ runId: string }> {
+    const result = await gateway.request<RunCreateResult>(Methods.RUN_CREATE, params);
+    const runId = result.run.id;
+    const summary = [
+      params.project,
+      params.ticketOrPr,
+      params.flowType,
+      [params.runner, params.model, params.effort].filter(Boolean).join(' / '),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    this.cardReceipts = new Map(this.cardReceipts).set(cardKey, {
+      phase: 'dispatched',
+      runId,
+      summary,
+    });
+    return { runId };
+  }
+
   /**
    * Implement: a new default-mode session like this one, whose first message is the plan. Its
    * delivery is kept like a typed message's, so it shows, and survives a refresh, in the new
@@ -2862,6 +2974,7 @@ ${JSON.stringify(
     const rows = implementable || (session && !this.creating) ? this.timelineRows() : [];
     const displayRows = buildNativeDisplayRows(rows, { expandedMessages: this.expandedMessages });
     const turnUsageByEntryKey = resolveTurnUsageByEntryKey(rows);
+    const supersededCardKeys = resolveSupersededCardEntryKeys(this.timeline());
     this.implementKey =
       session && implementable
         ? nativeImplementableKey(session, rows, this.requests, Boolean(this.localCommand))
@@ -3297,6 +3410,7 @@ ${JSON.stringify(
                                     thinkingStreaming: isThinkingRowStreaming(rows, item.rowIndex),
                                     toolLive: isToolRowLive(rows, item.rowIndex, session.state),
                                     turnUsage: turnUsageByEntryKey.get(item.row.key),
+                                    supersededCard: supersededCardKeys.has(item.row.key),
                                   },
                                 ),
                       ),

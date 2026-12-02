@@ -95,6 +95,7 @@ import '../components/resources/resource-panel.js';
 import '../components/device-grid/device-grid.js';
 import './chat-dev.js';
 import './async-section-fixtures.js';
+import './native-interactive-cards-dev.js';
 import './native-session-dev.js';
 import './terminal-attachment-dev.js';
 import './machine-health-dev.js';
@@ -208,6 +209,7 @@ type DevRoute =
   | 'resource-panel'
   | 'device-grid'
   | 'interactive-packets'
+  | 'interactive-cards'
   | 'native-session'
   | 'chat'
   | 'machine-health'
@@ -236,6 +238,7 @@ const DEV_ROUTES: Array<{ route: DevRoute; label: string; group: DevHarnessGroup
   { route: 'async-workspace', label: 'Async workspace transitions', group: 'components' },
   { route: 'async-sections', label: 'Async section states', group: 'components' },
   { route: 'choice-picker', label: 'Searchable Choice Picker', group: 'components' },
+  { route: 'interactive-cards', label: 'Interactive Cards', group: 'components' },
   { route: 'pr-execution', label: 'PR Execution Configuration', group: 'components' },
   { route: 'fleet-map', label: 'Fleet Map', group: 'screens' },
   { route: 'terminal-grid', label: 'Terminal Grid', group: 'screens' },
@@ -604,6 +607,8 @@ export class DevHarness extends LitElement {
         return this.renderDeviceGrid();
       case 'interactive-packets':
         return this.renderInteractivePackets();
+      case 'interactive-cards':
+        return html`<native-interactive-cards-dev></native-interactive-cards-dev>`;
       case 'native-session':
         return html`<native-session-dev></native-session-dev>`;
       case 'chat':

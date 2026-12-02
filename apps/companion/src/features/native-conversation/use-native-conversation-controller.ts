@@ -739,6 +739,36 @@ export function useNativeConversationController(params: NativeConversationParams
         throw cause;
       }
     }, 'current');
+  const sendText = async (text: string): Promise<boolean> => {
+    let sent = false;
+    await mutate(async () => {
+      const trimmed = text.trim();
+      if (!session || !nativeSendLabel(session.state) || pendingRef.current || !trimmed) return;
+      const command = newCommand(target, session.generation, trimmed);
+      pendingRef.current = command;
+      setPending(command);
+      let issued = false;
+      try {
+        await persist(draftRef.current, command, responsesRef.current);
+        assertCurrentControls('current');
+        issued = true;
+        await deliver(command);
+        sent = true;
+      } catch (cause) {
+        if (!issued) {
+          pendingRef.current = undefined;
+          if (alive.current) setPending(undefined);
+          try {
+            await persist(draftRef.current, undefined, responsesRef.current);
+          } catch (storageFailure) {
+            throw new AggregateError([cause, storageFailure], 'Cannot restore pending state.');
+          }
+        }
+        throw cause;
+      }
+    }, 'current');
+    return sent;
+  };
   const retry = () =>
     mutate(async () => {
       const command = pendingRef.current;
@@ -855,13 +885,9 @@ export function useNativeConversationController(params: NativeConversationParams
   const pendingText =
     pending && !nativeMessageShown(transcript.events, pending.commandId) ? pending.text : undefined;
   const uploadingAttachments = attachments.some((item) => item.status === 'uploading');
+  const canSendInput = writable && !!sendLabel && !pending && !busy;
   const canSend =
-    writable &&
-    !!sendLabel &&
-    !pending &&
-    !busy &&
-    !uploadingAttachments &&
-    (!!draft.trim() || attachments.length > 0);
+    canSendInput && !uploadingAttachments && (!!draft.trim() || attachments.length > 0);
   const proof = useRef({
     focused,
     observation: runObservation,
@@ -959,6 +985,7 @@ export function useNativeConversationController(params: NativeConversationParams
       ready,
       connected: heldConnected,
       writable,
+      canSendInput,
       canSend,
       canSteer: canSend && nativeSteerAvailable(session, snapshot?.pendingRequests),
       /** The proposal Implement is offered on, while a new session can start. */
@@ -1072,6 +1099,7 @@ export function useNativeConversationController(params: NativeConversationParams
         }
       },
       send,
+      sendText,
       addAttachment,
       removeAttachment,
       retryAttachment,

@@ -37,6 +37,7 @@ export function renderNativeSessionRequest(ctx: NativeSessionRequestContext) {
       : nothing}
     ${event.type === 'question.requested'
       ? html`<form
+          class="request-form"
           @submit=${(e: SubmitEvent) => {
             e.preventDefault();
             ctx.answer(e.currentTarget as HTMLFormElement);
@@ -44,33 +45,48 @@ export function renderNativeSessionRequest(ctx: NativeSessionRequestContext) {
         >
           ${(request.questions ?? []).map(
             (question) =>
-              html`<fieldset ?disabled=${disabled}>
+              html`<fieldset class="request-question" ?disabled=${disabled}>
                 <legend>${question.prompt}</legend>
-                ${question.options.map(
-                  (option) =>
-                    html`<label
-                      ><input
-                        type=${question.multiSelect ? 'checkbox' : 'radio'}
-                        name=${question.id}
-                        value=${option.label}
-                      />${option.label}${option.description
-                        ? ` · ${option.description}`
-                        : ''}</label
-                    >`,
-                )}
-                <label
-                  >Custom answer<input
+                <div class="request-options">
+                  ${question.options.map(
+                    (option) =>
+                      html`<label class="request-option"
+                        ><input
+                          type=${question.multiSelect ? 'checkbox' : 'radio'}
+                          name=${question.id}
+                          value=${option.label}
+                        /><span class="request-option-body"
+                          ><span class="request-option-label">${option.label}</span
+                          >${option.description
+                            ? html`<span class="request-option-desc">${option.description}</span>`
+                            : nothing}</span
+                        ></label
+                      >`,
+                  )}
+                </div>
+                <label class="request-custom"
+                  ><span class="request-custom-label">Custom answer</span
+                  ><input
                     type="text"
                     name=${`free:${question.id}`}
                     aria-label=${`Custom answer: ${question.prompt}`}
+                    placeholder="Or type a custom answer…"
                 /></label>
               </fieldset>`,
-          )}<button ?disabled=${disabled || !ctx.session?.capabilities.questions} type="submit">
-            Send answers
-          </button>
+          )}
+          <div class="actions">
+            <button
+              class="primary"
+              ?disabled=${disabled || !ctx.session?.capabilities.questions}
+              type="submit"
+            >
+              Send answers
+            </button>
+          </div>
         </form>`
       : html`<div class="actions">
           <button
+            class="primary"
             data-testid="native-approve"
             ?disabled=${disabled || !ctx.session?.capabilities.approvals}
             @click=${() => ctx.respond({ decision: 'approve' })}

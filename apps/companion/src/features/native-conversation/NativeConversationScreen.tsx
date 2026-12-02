@@ -15,9 +15,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  type InteractiveCardReceipt,
+  type InteractiveCardTarget,
   NATIVE_ATTACHMENT_MAX_COUNT,
   nativeMultimodalSummary,
   type NativeSessionInfo,
+  resolveSupersededCardEntryKeys,
   viewToggleMapField,
 } from '@farmslot/protocol';
 import {
@@ -74,10 +77,12 @@ export function NativeConversationScreen({
   selected,
   embedded = false,
   onSelect,
+  onNavigateCard,
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
   onSelect: (session: NativeSessionInfo) => void;
+  onNavigateCard?: (target: InteractiveCardTarget) => void;
 }) {
   const insets = useSafeAreaInsets();
   const list = useRef<FlashListRef<NativeTranscriptItem>>(null);
@@ -106,11 +111,14 @@ export function NativeConversationScreen({
   const [foldOpen, setFoldOpen] = useViewChoice(viewToggleMapField('folds'));
   /** Manual expand/collapse toggles for thinking entries, keyed by entry sequence. */
   const [thinkingOverrides, setThinkingOverrides] = useState<Record<string, boolean>>({});
+  /** Explicit operator receipts for interactive cards, keyed by `${entryKey}:${cardIndex}`. */
+  const [cardReceipts, setCardReceipts] = useState<Record<string, InteractiveCardReceipt>>({});
   const entryCount = useRef(vm.entries.length);
   useEffect(() => {
     entryCount.current = vm.entries.length;
     watchedTools.current = new Set();
     setThinkingOverrides({});
+    setCardReceipts({});
     setFollow(NATIVE_FOLLOW_LATEST);
   }, [vm.session?.id]);
   const live = vm.historyObservation.status === 'ready';
@@ -127,6 +135,7 @@ export function NativeConversationScreen({
     streamingThinkingKeys,
     liveToolKeys,
     turnUsageByEntryKey,
+    supersededCardKeys,
   } = useMemo(() => {
     const folds = new Map(
       vm.rows.flatMap((row) => (row.kind === 'work' ? [[row.key, row] as const] : [])),
@@ -141,8 +150,9 @@ export function NativeConversationScreen({
       streamingThinkingKeys: resolveStreamingThinkingKeys(vm.rows),
       liveToolKeys: resolveLiveToolKeys(vm.rows, vm.session?.state),
       turnUsageByEntryKey: resolveTurnUsageByEntryKey(vm.rows),
+      supersededCardKeys: resolveSupersededCardEntryKeys(vm.entries),
     };
-  }, [vm.rows, vm.session?.state, foldChoices, pendingCommandId, vm.requests]);
+  }, [vm.rows, vm.entries, vm.session?.state, foldChoices, pendingCommandId, vm.requests]);
   const toggleThinking = useCallback((key: number, nextOpen: boolean) => {
     disclosed.current = true;
     setThinkingOverrides((current) => ({ ...current, [String(key)]: nextOpen }));
@@ -165,6 +175,19 @@ export function NativeConversationScreen({
     void actions.resume.implement(plan).then((session) => {
       if (session) onSelect(session);
     });
+  }, []);
+  const submitCard = useCallback(async (cardKey: string, replyText: string, summary: string) => {
+    const sent = await latest.current.actions.sendText(replyText);
+    if (sent) {
+      setCardReceipts((current) => ({
+        ...current,
+        [cardKey]: { phase: 'submitted', summary },
+      }));
+    }
+    return sent;
+  }, []);
+  const dismissCard = useCallback((cardKey: string) => {
+    setCardReceipts((current) => ({ ...current, [cardKey]: { phase: 'dismissed' } }));
   }, []);
   const reportFollow = (state: NativeFollow) =>
     latest.current.actions.reportFollow({
@@ -226,6 +249,12 @@ export function NativeConversationScreen({
               workspace={vm.workspace}
               turnDiffs={vm.turnDiffs}
               attachmentPreviewUris={vm.sentAttachmentPreviews}
+              supersededCard={supersededCardKeys.has(item.key)}
+              canSubmitCard={vm.canSendInput}
+              cardReceipts={cardReceipts}
+              onSubmitCard={submitCard}
+              onDismissCard={dismissCard}
+              onNavigateCard={onNavigateCard}
             />
           );
         }
@@ -275,6 +304,12 @@ export function NativeConversationScreen({
       thinkingOverrides,
       toggleThinking,
       turnUsageByEntryKey,
+      supersededCardKeys,
+      cardReceipts,
+      submitCard,
+      dismissCard,
+      onNavigateCard,
+      vm.canSendInput,
       vm.implementKey,
       vm.implementing,
       vm.workspace,

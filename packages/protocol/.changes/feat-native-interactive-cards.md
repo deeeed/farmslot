@@ -1,0 +1,1 @@
+- Add shared `farmslot-card` interactive card schema (`choice`, `dispatch`, `navigate`), extensible kind parser registry, typed semantic deep-link resolvers, lifecycle phase helpers, and reply formatters.

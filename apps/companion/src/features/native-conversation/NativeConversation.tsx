@@ -2,6 +2,8 @@ import { Stack, useRouter } from 'expo-router';
 import { useMemo } from 'react';
 import { Pressable, Text } from 'react-native';
 
+import { type InteractiveCardTarget, resolveCompanionCardTarget } from '@farmslot/protocol';
+
 import { OfflineShown } from '../../components/offline-shown';
 import { useSharedViewSelection } from '../quick-actions/QuickActionsProvider';
 
@@ -10,6 +12,55 @@ import {
   type NativeConversationParams,
   useNativeConversationController,
 } from './use-native-conversation-controller';
+
+function openCompanionCardTarget(
+  router: ReturnType<typeof useRouter>,
+  target: InteractiveCardTarget,
+): void {
+  const resolved = resolveCompanionCardTarget(target);
+  switch (target.view) {
+    case 'run':
+      if (target.tab === 'evidence') {
+        router.push({
+          pathname: '/workspace/run/[runId]/evidence',
+          params: { runId: target.runId },
+        });
+      } else if (target.tab === 'review') {
+        router.push({ pathname: '/visual-review/[runId]', params: { runId: target.runId } });
+      } else if (target.tab === 'logs') {
+        router.push({
+          pathname: '/workspace/run/[runId]/timeline',
+          params: { runId: target.runId },
+        });
+      } else {
+        router.push({ pathname: '/run/[id]', params: { id: target.runId } });
+      }
+      return;
+    case 'slot':
+      if (target.tab === 'terminal') {
+        router.push({ pathname: '/terminal/[slotId]', params: { slotId: target.slotId } });
+      } else {
+        router.push({ pathname: '/slot/[id]', params: { id: target.slotId } });
+      }
+      return;
+    case 'devices':
+      router.push({ pathname: '/(tabs)/fleet', params: resolved.params });
+      return;
+    case 'pr':
+      router.push({ pathname: '/(tabs)/prs', params: resolved.params });
+      return;
+    case 'backlog':
+      if (target.itemId) {
+        router.push({ pathname: '/backlog/[id]', params: { id: target.itemId } });
+      } else {
+        router.push('/(tabs)/backlog');
+      }
+      return;
+    case 'settings':
+      router.push('/(tabs)/settings');
+      return;
+  }
+}
 
 export function NativeConversation({
   params,
@@ -70,6 +121,7 @@ export function NativeConversation({
               },
             })
           }
+          onNavigateCard={(target) => openCompanionCardTarget(router, target)}
         />
       </OfflineShown.Provider>
     </>

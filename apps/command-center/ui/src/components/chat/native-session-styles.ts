@@ -400,23 +400,91 @@ export const nativeSessionStyles = css`
     border: 0;
   }
   .request {
-    border: 1px solid ${unsafeCSS(colors.statusWarn)};
-    padding: 10px;
-    border-radius: 5px;
-    margin: 5px 0;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    background: ${unsafeCSS(colors.bgSurface)};
+    padding: 12px 14px;
+    border-radius: 10px;
+    margin: 6px 0;
+    display: grid;
+    gap: 10px;
   }
   .request h3 {
-    font-size: inherit;
-    margin: 0 0 8px;
+    font-size: 0.85rem;
+    font-weight: 700;
+    margin: 0;
   }
-  fieldset {
-    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-    margin: 8px 0;
+  .request-form {
+    display: grid;
+    gap: 10px;
   }
-  fieldset label {
+  fieldset,
+  .request-question {
+    border: 1px solid #262642;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin: 0;
+    display: grid;
+    gap: 8px;
+  }
+  fieldset legend {
+    font-weight: 600;
+    padding: 0 4px;
+  }
+  .request-options {
+    display: grid;
+    gap: 6px;
+  }
+  .request-option {
     display: flex;
-    align-items: center;
-    margin: 6px 0;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 9px 11px;
+    margin: 0;
+    border-radius: 6px;
+    border: 1px solid #2d2d4a;
+    background: ${unsafeCSS(colors.bgCard)};
+    cursor: pointer;
+    transition:
+      border-color 0.14s ease,
+      background 0.14s ease,
+      box-shadow 0.14s ease;
+  }
+  .request-option:hover {
+    border-color: ${unsafeCSS(colors.accent)};
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  .request-option:has(input:checked) {
+    border-color: ${unsafeCSS(colors.accent)};
+    background: rgba(99, 102, 241, 0.18);
+    box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.35);
+  }
+  .request-option input {
+    margin: 2px 0 0;
+    accent-color: ${unsafeCSS(colors.accent)};
+    flex: none;
+  }
+  .request-option-body {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .request-option-label {
+    font-weight: 600;
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  .request-option-desc {
+    font-size: 11px;
+    color: ${unsafeCSS(colors.textSecondary)};
+    line-height: 1.4;
+  }
+  .request-custom {
+    display: grid;
+    gap: 4px;
+    margin: 2px 0 0;
+  }
+  .request-custom-label {
+    font-size: 11px;
+    color: ${unsafeCSS(colors.textSecondary)};
   }
   fieldset input[type='text'] {
     width: 100%;

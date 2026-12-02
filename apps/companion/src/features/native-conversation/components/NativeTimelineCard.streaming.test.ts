@@ -24,7 +24,14 @@ mock.module('react-native', {
     ScrollView: primitive('div'),
     StyleSheet: { create: (styles: unknown) => styles },
     Text: primitive('span'),
+    TextInput: primitive('input'),
     View: primitive('div'),
+  },
+});
+mock.module('../../review-dispatch/ReviewDispatchPicker', {
+  namedExports: {
+    ReviewDispatchPicker: ({ testID }: { testID?: string }) =>
+      React.createElement('div', { 'data-testid': testID ?? 'mock-review-dispatch-picker' }),
   },
 });
 mock.module('../../../components/view-state', {

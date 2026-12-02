@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict';
+import { mock, test } from 'node:test';
+
+import type {
+  InteractiveChoiceCard,
+  InteractiveDispatchCard,
+  InteractiveNavigateCard,
+  RunCreateParams,
+} from '@farmslot/protocol';
+import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
+
+import { litText } from '../../testing/lit-text.js';
+
+mock.module('../shared/review-dispatch-picker.js', { namedExports: {} });
+mock.module('../shared/sleek-select.js', { namedExports: {} });
+
+const { buildDispatchCardRunCreateParams, NativeInteractiveCardElement } =
+  await import('./native-interactive-card.js');
+
+const TEST_CATALOG = createReviewDispatchCatalog();
+
+test('choice card renders options, submits selection once, and enters compact Sent state', async () => {
+  const card: InteractiveChoiceCard = {
+    kind: 'choice',
+    title: 'Pick rollout strategy',
+    detail: 'Choose how to roll out the change.',
+    submitLabel: 'Apply choice',
+    questions: [
+      {
+        id: 'track',
+        prompt: 'Track',
+        options: [
+          {
+            label: 'Canary first',
+            description: 'Test on macpro before fleet',
+            badge: 'Safe',
+            recommended: true,
+          },
+          { label: 'Immediate fleet' },
+        ],
+      },
+    ],
+  };
+
+  const replies: Array<{ replyText: string; summary: string }> = [];
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.discoverModels = false;
+  el.onSubmitReply = async (detail) => {
+    replies.push({ replyText: detail.replyText, summary: detail.summary });
+    return true;
+  };
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  const openMarkup = litText(el.render());
+  assert.match(openMarkup, /Pick rollout strategy/);
+  assert.match(openMarkup, /Canary first/);
+  assert.match(openMarkup, /Recommended/);
+  assert.match(openMarkup, /Apply choice/);
+  assert.match(openMarkup, /Dismiss/);
+  assert.doesNotMatch(openMarkup, /<select\b/i);
+
+  // Select an option and submit.
+  Reflect.get(el, 'toggleOption').call(el, card.questions[0], 'Canary first');
+  await Reflect.get(el, 'submitChoice').call(el, card);
+  // Second submit attempt must be ignored (no double-submit).
+  await Reflect.get(el, 'submitChoice').call(el, card);
+
+  assert.equal(replies.length, 1);
+  assert.match(replies[0]!.replyText, /Selection — Pick rollout strategy/);
+  assert.match(replies[0]!.replyText, /- Track: Canary first/);
+
+  const sentMarkup = litText(el.render());
+  assert.match(sentMarkup, /Sent/);
+  assert.match(sentMarkup, /Canary first/);
+  assert.doesNotMatch(sentMarkup, /Apply choice/);
+});
+
+test('dismiss action marks card dismissed locally without sending a reply or dispatching', () => {
+  const card: InteractiveChoiceCard = {
+    kind: 'choice',
+    title: 'Optional follow-up',
+    questions: [{ id: 'q1', prompt: 'Run cleanup?', options: [{ label: 'Yes' }, { label: 'No' }] }],
+  };
+
+  let submitted = false;
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.onSubmitReply = () => {
+    submitted = true;
+    return true;
+  };
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  Reflect.get(el, 'dismiss').call(el, card);
+  assert.equal(submitted, false);
+  const dismissedMarkup = litText(el.render());
+  assert.match(dismissedMarkup, /Dismissed/);
+  assert.match(dismissedMarkup, /Optional follow-up/);
+});
+
+test('superseded unsubmitted card renders compact Replaced phase', () => {
+  const card: InteractiveDispatchCard = {
+    kind: 'dispatch',
+    title: 'Old dispatch proposal',
+    project: 'farmslot-farm',
+    task: 'FS-10',
+  };
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.superseded = true;
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  const markup = litText(el.render());
+  assert.match(markup, /Replaced/);
+  assert.match(markup, /Superseded by a newer turn/);
+  assert.doesNotMatch(markup, /Dispatch now/);
+});
+
+test('dispatch card pre-fills settings, never auto-dispatches, and creates run with link on click', async () => {
+  const card: InteractiveDispatchCard = {
+    kind: 'dispatch',
+    title: 'Launch PR review',
+    project: 'farmslot-farm',
+    task: 'PR #2658',
+    flow: 'review-pr',
+    machine: 'macpro',
+    runner: 'codex',
+    model: 'gpt-5.4',
+    effort: 'high',
+    allowDirectDispatch: true,
+  };
+
+  const dispatched: RunCreateParams[] = [];
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.modelCatalog = TEST_CATALOG;
+  el.discoverModels = false;
+  el.onDispatch = async (params) => {
+    dispatched.push(params);
+    return { runId: 'run-2658' };
+  };
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  // Render must never auto-dispatch.
+  const openMarkup = litText(el.render());
+  assert.equal(dispatched.length, 0);
+  assert.match(openMarkup, /Launch PR review/);
+  assert.match(openMarkup, /Confirm in chat/);
+  assert.match(openMarkup, /Dispatch now/);
+  assert.match(openMarkup, /<review-dispatch-picker/);
+  assert.match(openMarkup, /<sleek-select/);
+  assert.doesNotMatch(openMarkup, /<select\b/i);
+
+  // Explicit operator click invokes onDispatch with exact RunCreateParams contract.
+  await Reflect.get(el, 'triggerDirectDispatch').call(el, card);
+  assert.equal(dispatched.length, 1);
+  assert.deepEqual(dispatched[0], {
+    flowType: 'review-pr',
+    project: 'farmslot-farm',
+    ticketOrPr: 'PR #2658',
+    runner: 'codex',
+    model: 'gpt-5.4',
+    effort: 'high',
+    reviewWorkspaceTarget: { machine: 'macpro' },
+  });
+
+  const dispatchedMarkup = litText(el.render());
+  assert.match(dispatchedMarkup, /Dispatched/);
+  assert.match(dispatchedMarkup, /#runs\?run=run-2658/);
+  assert.match(dispatchedMarkup, /Run run-2658/);
+});
+
+test('buildDispatchCardRunCreateParams requires project and task and maps slotId vs reviewWorkspaceTarget', () => {
+  assert.equal(buildDispatchCardRunCreateParams({ project: 'farmslot-farm' }), null);
+  assert.equal(buildDispatchCardRunCreateParams({ task: 'FS-1' }), null);
+  assert.deepEqual(
+    buildDispatchCardRunCreateParams({
+      project: 'farmslot-farm',
+      task: 'FS-99',
+      flow: 'fix-bug',
+      slot: 'macpro-ff-1',
+      machine: 'macpro',
+      runner: 'claude',
+      model: 'sonnet',
+    }),
+    {
+      flowType: 'fix-bug',
+      project: 'farmslot-farm',
+      ticketOrPr: 'FS-99',
+      runner: 'claude',
+      model: 'sonnet',
+      slotId: 'macpro-ff-1',
+    },
+  );
+});
+
+test('navigate card resolves semantic targets to Command Center hash routes and invokes onNavigate', () => {
+  const card: InteractiveNavigateCard = {
+    kind: 'navigate',
+    title: 'Inspect run evidence & device wall',
+    detail: 'Jump straight into the relevant Command Center views.',
+    links: [
+      {
+        label: 'Open run evidence',
+        description: 'Recorded screenshots and video',
+        target: { view: 'run', runId: 'run-2658', tab: 'evidence' },
+      },
+      {
+        label: 'Open devices wall',
+        target: { view: 'devices', panes: ['macwork-1'] },
+      },
+    ],
+  };
+
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  const markup = litText(el.render());
+  assert.match(markup, /Inspect run evidence & device wall/);
+  assert.match(markup, /#run\/run-2658\?tab=evidence/);
+  assert.match(markup, /#devices\?devicePanes=macwork-1/);
+  assert.match(markup, /Dismiss/);
+});
