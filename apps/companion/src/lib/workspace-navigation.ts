@@ -408,6 +408,16 @@ export function buildRunWorkspaceNavLinks(input: {
   };
 }
 
+export type DecisionWorkspaceRouteParams = {
+  id: string;
+  decisionId?: string | string[];
+  runId?: string | string[];
+  recipeRun?: string | string[];
+  artifact?: string | string[];
+  evidenceDecision?: string | string[];
+  bundleDigest?: string | string[];
+};
+
 /** Build pinned diff/files hrefs from the Decision Workspace while preserving explicit snapshot pins. */
 export function buildDecisionWorkspaceArtifactHref(input: {
   kind: 'diff' | 'files';
