@@ -26,7 +26,12 @@ import {
   ensureAdapterLoaded,
   selectedAdapterId,
 } from './adapter-plugins.js';
-import { configureHarnessAdapters, detectAdapter, harnessAdapter } from './adapters.js';
+import {
+  configureHarnessAdapters,
+  detectAdapter,
+  harnessAdapter,
+  harnessAdapters,
+} from './adapters.js';
 import type { RecipeCatalog } from './catalog.js';
 import { color } from './cli-color.js';
 import {
@@ -560,10 +565,11 @@ function detectedSlotLine(out: HelpPaint, slotAdapter: HarnessHelp['slotAdapter'
   if (ctx.slotId) parts.push(`slot ${out('ok', String(ctx.slotId))}`);
   if (ctx.simulator) parts.push(`device ${out('ok', String(ctx.simulator))}`);
   const devServerPort = ctx.watcherPort ?? ctx.devServerPort ?? ctx.metroPort;
-  const surface = adapter ? harnessAdapter(adapter) : undefined;
-  if (surface && !surface.headless && devServerPort) {
-    parts.push(`${surface.devServer.label} :${out('ok', String(devServerPort))}`);
-  }
+  // A library adapter registers only when a command selects it, so help names
+  // the port without the adapter's label rather than looking up an absent one.
+  const surface = adapter && harnessAdapters().has(adapter) ? harnessAdapter(adapter) : undefined;
+  const label = surface ? !surface.headless && surface.devServer.label : adapter && 'dev server';
+  if (label && devServerPort) parts.push(`${label} :${out('ok', String(devServerPort))}`);
   if (ctx.gitBranch) parts.push(`branch ${out('info', String(ctx.gitBranch))}`);
   if (parts.length === 0) return null;
   return `${out('label', 'SLOT')} — this checkout is a prepared slot: ${parts.join(' · ')}`;

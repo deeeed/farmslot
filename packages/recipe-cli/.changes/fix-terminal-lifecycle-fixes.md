@@ -1,0 +1,2 @@
+- `doctor --fix` reports why each fix failed: a `reasons` map (fix id to its error) in `--json` and the `--json-stream` `complete` event, one `  <id>: <error>` line under the human summary, and the reasons inside `DOCTOR_FIX_INCOMPLETE`'s message, so `prepare`'s step summary shows them too.
+- `--help` inside a prepared slot no longer crashes when the slot's adapter comes from a recipe library that has not registered yet; the slot line names the port as `dev server :<port>`.

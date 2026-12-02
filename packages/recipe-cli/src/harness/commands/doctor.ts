@@ -222,8 +222,9 @@ async function handleDoctorBody(
     }
     let fixed: string[];
     let failed: string[];
+    let reasons: Record<string, string>;
     try {
-      ({ fixed, failed } = await runDoctorFix(
+      ({ fixed, failed, reasons } = await runDoctorFix(
         adapter,
         target,
         manifestValidation,
@@ -261,11 +262,16 @@ async function handleDoctorBody(
     const retryDoctor = `${doctorCommand()} --fix --adapter ${adapter} --target ${shellQuote(target)} --json`;
     const fixUserAction =
       commandOptions.fix?.userAction?.(failed, retryDoctor) ?? nextActions[0] ?? retryDoctor;
+    // Each failed fix's own error, so a caller that shows only the message
+    // (prepare's step summary) still says why.
+    const reasonText = Object.entries(reasons)
+      .map(([id, message]) => `${id}: ${message}`)
+      .join('; ');
     const error =
       status === 'fail'
         ? {
             code: 'DOCTOR_FIX_INCOMPLETE',
-            message: 'doctor --fix could not make every required check pass',
+            message: `doctor --fix could not make every required check pass${reasonText ? ` (${reasonText})` : ''}`,
             userAction: fixUserAction,
           }
         : undefined;
@@ -273,6 +279,7 @@ async function handleDoctorBody(
       stream.complete(status, status === 'pass' ? 0 : 1, {
         fixed,
         failed,
+        reasons,
         ready,
         ...(recorder ? { recorder } : {}),
         nextActions,
@@ -286,6 +293,7 @@ async function handleDoctorBody(
             status,
             fixed,
             failed,
+            reasons,
             ready,
             runtime,
             ...(recorder ? { recorder } : {}),
@@ -303,6 +311,7 @@ async function handleDoctorBody(
       console.log(
         `${status} ${adapter}${mode} ready=${ready} manifest=${actionManifestPath} fixed=[${fixed.join(',')}] failed=[${failed.join(',')}]`,
       );
+      for (const [id, message] of Object.entries(reasons)) console.log(`  ${id}: ${message}`);
       if (runtime) {
         console.log(
           `runtime: decision=${runtime.decision}${runtime.reasonCode ? ` (${runtime.reasonCode})` : ''}`,
@@ -835,13 +844,15 @@ async function runDoctorFix(
   fix: DoctorFixOptions | undefined,
   // The --json-stream `stage` event for each stage line.
   onStageEvent?: (fields: Record<string, unknown>) => void,
-): Promise<{ fixed: string[]; failed: string[] }> {
+): Promise<{ fixed: string[]; failed: string[]; reasons: Record<string, string> }> {
   const fixed: string[] = [];
   const failed: string[] = [];
+  // Why each fix that threw failed, keyed by its id.
+  const reasons: Record<string, string> = {};
 
   if (recipeRunning(target)) {
     failed.push('recipe-running');
-    return { fixed, failed };
+    return { fixed, failed, reasons };
   }
 
   if (Number(manifestValidation.summary?.errors ?? 0) > 0) failed.push('manifest');
@@ -852,7 +863,8 @@ async function runDoctorFix(
   const total = 2 + repairs.length + (fix?.repair ? 1 : 0);
   let index = 0;
   const stage = (name: string) => stages.stage(name, { index: ++index, total });
-  const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+  const reason = (id: string, error: unknown) =>
+    (reasons[id] = error instanceof Error ? error.message : String(error));
 
   try {
     const contextStage = stage('runtime-context');
@@ -863,7 +875,7 @@ async function runDoctorFix(
       contextStage.done(runtimeContext?.created ? 'created' : undefined);
     } catch (error) {
       failed.push('runtime-context');
-      contextStage.failed(reason(error));
+      contextStage.failed(reason('runtime-context', error));
     }
 
     for (const repair of repairs) {
@@ -874,7 +886,7 @@ async function runDoctorFix(
         repairStage.done(repaired ? 'fixed' : undefined);
       } catch (error) {
         failed.push(repair.id);
-        repairStage.failed(reason(error));
+        repairStage.failed(reason(repair.id, error));
       }
     }
 
@@ -883,6 +895,7 @@ async function runDoctorFix(
     const ensured = await ensureOverlay(adapter, target, 'infra-only', state, json);
     if (!ensured.ok) {
       failed.push('overlay');
+      if (ensured.error) reasons.overlay = ensured.error;
       overlayStage.failed(ensured.error);
     } else {
       if (state.mutations.length > 0) fixed.push('overlay');
@@ -902,5 +915,5 @@ async function runDoctorFix(
     stages.close('failed', 'doctor --fix stopped');
   }
 
-  return { fixed, failed };
+  return { fixed, failed, reasons };
 }

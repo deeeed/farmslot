@@ -543,6 +543,26 @@ describe('createHarnessCli', () => {
     );
   });
 
+  test('names the slot port of an adapter a library registers later without looking it up', async () => {
+    const runtime = path.join(process.cwd(), 'temp/recipe/runtime');
+    fs.mkdirSync(runtime, { recursive: true });
+    fs.writeFileSync(
+      path.join(runtime, 'agentic-runtime.json'),
+      JSON.stringify({ platform: 'kiosk', slotId: 'shop-2', watcherPort: 9012 }),
+    );
+    const options = cliOptions();
+    const { result, stdout } = await capture(() =>
+      createHarnessCli({ ...options, help: { ...options.help, slotAdapter: () => 'kiosk' } }).main([
+        '--help',
+      ]),
+    );
+    assert.deepEqual(result, { exitCode: 0, exit: 'now' });
+    assert.match(
+      stdout,
+      /\n\nSLOT — this checkout is a prepared slot: slot shop-2 · dev server :9012\n/u,
+    );
+  });
+
   test('prints the host version as one line, and the recipe-cli it runs on with --verbose', async () => {
     const cli = createHarnessCli(cliOptions());
     for (const flag of ['--version', '-v']) {

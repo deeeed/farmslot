@@ -1063,6 +1063,15 @@ describe('doctor', () => {
     const envelope = JSON.parse(result.stdout) as Record<string, unknown>;
     assert.equal('stages' in envelope, false);
     assert.deepEqual(envelope.fixed, ['deps', 'wallet']);
+    // Each failed fix keeps its own error in the envelope and the error message.
+    assert.deepEqual(envelope.reasons, {
+      ports: 'port 8081 is taken',
+      overlay: 'runtime overlay install failed (exit 1)',
+    });
+    assert.equal(
+      (envelope.error as { message: string }).message,
+      'doctor --fix could not make every required check pass (ports: port 8081 is taken; overlay: runtime overlay install failed (exit 1))',
+    );
     assert.deepEqual(
       lines.map((line) => line.replace(/, \d+s$/u, '')),
       [
