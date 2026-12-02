@@ -1,5 +1,5 @@
 import { Stack, useRouter } from 'expo-router';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Pressable, Text } from 'react-native';
 
 import {
@@ -8,11 +8,14 @@ import {
   resolveCompanionCardTarget,
 } from '@farmslot/protocol';
 
+import { MediaViewer } from '../../components/MediaViewer';
 import { OfflineShown } from '../../components/offline-shown';
+import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useConnectionStore } from '../../store/connection';
 import { useSharedViewSelection } from '../quick-actions/QuickActionsProvider';
 
+import { buildCompanionMediaArtifactUrl } from './components/NativeInteractiveCard';
 import { NativeConversationScreen } from './NativeConversationScreen';
 import {
   type NativeConversationParams,
@@ -87,6 +90,7 @@ export function NativeConversation({
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
   const artifactAuthHeaders = useConnectionStore((state) => state.activeProfileHttpAuthHeaders);
   const access = useWorkspaceRenderAccess();
+  const [openedMediaItem, setOpenedMediaItem] = useState<InteractiveMediaItem | null>(null);
   const screen = useNativeConversationController(params);
   const selected = screen.viewModel.session;
   const handleNavigateCard = useCallback(
@@ -95,17 +99,35 @@ export function NativeConversation({
   );
   const handleOpenMediaItem = useCallback(
     (item: InteractiveMediaItem) => {
+      // Open pinned media directly in MediaViewer with its exact bundleDigest/decisionId/sha256
+      // URL so historical review-gate and media snapshots never fall back to the latest capture.
+      if (gatewayUrl) {
+        setOpenedMediaItem(item);
+        return;
+      }
       router.push({
         pathname: '/evidence/[runId]',
         params: {
           runId: item.runId,
           artifact: item.artifactPath,
           evidence: item.artifactPath,
-          ...(item.decisionId ? { evidenceDecision: item.decisionId } : {}),
+          ...(item.decisionId
+            ? {
+                recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                evidenceDecision: item.decisionId,
+              }
+            : {}),
         },
       });
     },
-    [router],
+    [gatewayUrl, router],
+  );
+  const openedMediaUri = useMemo(
+    () =>
+      openedMediaItem && gatewayUrl
+        ? buildCompanionMediaArtifactUrl(gatewayUrl, openedMediaItem)
+        : null,
+    [gatewayUrl, openedMediaItem],
   );
   // Native-only profiles are redirected away from /(tabs)/* by TabLayout, so only farm
   // profiles receive the secondary Settings tab shortcut (inline model download works for all).
@@ -167,6 +189,27 @@ export function NativeConversation({
           gatewayUrl={gatewayUrl}
           artifactAuthHeaders={artifactAuthHeaders}
           onOpenVoiceSettings={handleOpenVoiceSettings}
+        />
+        <MediaViewer
+          visible={Boolean(openedMediaItem && openedMediaUri)}
+          uri={openedMediaUri}
+          items={
+            openedMediaItem && openedMediaUri
+              ? [
+                  {
+                    uri: openedMediaUri,
+                    title: openedMediaItem.label,
+                    detail: openedMediaItem.caption,
+                    mediaType: openedMediaItem.kind,
+                    authHeaders: artifactAuthHeaders,
+                    path: openedMediaItem.artifactPath,
+                    sha256: openedMediaItem.sha256,
+                  },
+                ]
+              : undefined
+          }
+          authHeaders={artifactAuthHeaders}
+          onClose={() => setOpenedMediaItem(null)}
         />
       </OfflineShown.Provider>
     </>

@@ -426,9 +426,10 @@ test('media card defers video loading until lightbox click, forwards bundle/deci
     openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
   };
 
-  // Live artifact URL helper forwards bundleDigest, decisionId, and sha256 query params.
+  // Live artifact URL helper forwards task-relative recipeRunId=current-artifacts, bundleDigest, decisionId, and sha256.
   const pinnedUrl = buildCommandCenterMediaArtifactUrl(card.items[0]!);
   assert.match(pinnedUrl, /\/api\/run-artifact\?runId=run-2658/);
+  assert.match(pinnedUrl, /recipeRunId=current-artifacts/);
   assert.match(pinnedUrl, new RegExp(`bundleDigest=${pinnedDigest}`));
   assert.match(pinnedUrl, /decisionId=dec-2658/);
   assert.match(pinnedUrl, new RegExp(`v=${pinnedSha}`));
@@ -463,7 +464,7 @@ test('media card defers video loading until lightbox click, forwards bundle/deci
     focus() {
       triggerFocused = true;
     },
-  } as unknown as HTMLElement;
+  };
   Reflect.get(el, 'openLightbox').call(el, card.items[1], undefined, fakeTrigger);
   const lightboxMarkup = litText(el.render());
   assert.match(lightboxMarkup, /interactive-media-lightbox/);

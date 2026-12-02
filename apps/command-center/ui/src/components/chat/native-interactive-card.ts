@@ -40,9 +40,14 @@ import '../shared/review-dispatch-picker.js';
 import '../shared/sleek-select.js';
 
 import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
+import { gatewayResourceUrl } from '../../utils/gateway-origin.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
-import { gatewayMediaSrc, gatewayVideoSrc } from '../shared/gateway-media-src.js';
+import {
+  gatewayContentMediaUrl,
+  gatewayMediaSrc,
+  gatewayVideoSrc,
+} from '../shared/gateway-media-src.js';
 import type { SleekPickerOption } from '../shared/sleek-picker-model.js';
 import type { SleekSelectChangeDetail } from '../shared/sleek-select.js';
 import { runArtifactUrl } from '../workspace/workspace-artifacts.js';
@@ -52,21 +57,35 @@ export interface MediaPinScope {
   decisionId?: string;
 }
 
-/** Build the authenticated Command Center artifact URL with optional bundle/decision/content pinning. */
+export interface FocusableHandle {
+  focus(): void;
+}
+
+/** Build the authenticated Command Center artifact URL with explicit task-relative bundle/decision pinning. */
 export function buildCommandCenterMediaArtifactUrl(
   item: InteractiveMediaItem,
   scope?: MediaPinScope,
 ): string {
   const bundleDigest = item.bundleDigest ?? scope?.bundleDigest;
   const decisionId = item.decisionId ?? scope?.decisionId;
-  const baseUrl = runArtifactUrl(item.runId, {
+  if (bundleDigest || decisionId) {
+    const params = new URLSearchParams({
+      runId: item.runId,
+      path: item.artifactPath,
+      recipeRunId: 'current-artifacts',
+    });
+    if (bundleDigest) params.set('bundleDigest', bundleDigest);
+    if (decisionId) params.set('decisionId', decisionId);
+    if (item.sha256) params.set('v', item.sha256);
+    return gatewayContentMediaUrl(gatewayResourceUrl(`/api/run-artifact?${params.toString()}`), {
+      path: item.artifactPath,
+      ...(item.sha256 ? { sha256: item.sha256 } : {}),
+    });
+  }
+  return runArtifactUrl(item.runId, {
     path: item.artifactPath,
     ...(item.sha256 ? { sha256: item.sha256 } : {}),
-    ...(bundleDigest ? { bundleDigest } : {}),
   });
-  if (!decisionId) return baseUrl;
-  const sep = baseUrl.includes('?') ? '&' : '?';
-  return `${baseUrl}${sep}decisionId=${encodeURIComponent(decisionId)}`;
 }
 
 const KNOWN_FLOW_TYPES: readonly FlowType[] = [
@@ -325,12 +344,41 @@ export class NativeInteractiveCardElement extends LitElement {
   private readonly _testFilter = new DiffTestFilterController(this);
   private dispatchPicker?: ReviewDispatchViewModel;
   private seededCardIdentity = '';
-  private lightboxTrigger: HTMLElement | null = null;
+  private lightboxTrigger: FocusableHandle | null = null;
 
   private readonly handleLightboxKeydown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && this.lightboxItem) {
+    if (!this.lightboxItem) return;
+    if (event.key === 'Escape') {
       event.preventDefault();
       this.closeLightbox();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const dialog = this.shadowRoot?.querySelector<HTMLElement>(
+        '[data-testid="interactive-media-lightbox"]',
+      );
+      if (!dialog) return;
+      const focusables = [
+        ...dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], video[controls], [tabindex]:not([tabindex="-1"])',
+        ),
+      ];
+      if (focusables.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      const active = this.shadowRoot?.activeElement as HTMLElement | null;
+      if (event.shiftKey) {
+        if (!active || active === first || !dialog.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !dialog.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
     }
   };
 
@@ -1471,7 +1519,7 @@ export class NativeInteractiveCardElement extends LitElement {
   private openLightbox(
     item: InteractiveMediaItem,
     scope?: MediaPinScope,
-    trigger?: HTMLElement | null,
+    trigger?: FocusableHandle | null,
   ): void {
     this.lightboxTrigger =
       trigger ??

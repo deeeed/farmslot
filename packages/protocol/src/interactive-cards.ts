@@ -1,3 +1,5 @@
+import { isRunEvidenceVideoArtifact } from './runs/artifact-media.js';
+
 export const INTERACTIVE_CARD_FENCE_TAG = 'farmslot-card';
 export const INTERACTIVE_CARD_VERSION = 1 as const;
 
@@ -31,6 +33,7 @@ const SAFE_DEVICE_PANE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}:[a-zA-Z0-9][a-zA-
 const SAFE_REPO_RE = /^[a-zA-Z0-9._-]{1,100}\/[a-zA-Z0-9._-]{1,100}$/;
 const SAFE_BUNDLE_DIGEST_RE = /^(?:sha256:)?[a-f0-9]{64}$/i;
 const SAFE_SHA256_RE = /^[a-f0-9]{64}$/i;
+const SAFE_IMAGE_EXT_RE = /\.(png|jpg|jpeg|webp|gif|avif)$/i;
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const CONFIRM_CANCEL_CONFLICT_RE =
   /^(?:cancel|abort|dismiss|reject|deny|no|stop|decline|skip)(?:\b|$)/i;
@@ -622,7 +625,9 @@ function readOptionalBundleDigest(
   if (typeof raw !== 'string') return { ok: false };
   const trimmed = raw.trim().toLowerCase();
   if (!SAFE_BUNDLE_DIGEST_RE.test(trimmed)) return { ok: false };
-  return { ok: true, value: trimmed };
+  // Normalize optional `sha256:` prefix to bare 64-char lowercase hex matching retainedRunBundleRef.
+  const normalized = trimmed.startsWith('sha256:') ? trimmed.slice('sha256:'.length) : trimmed;
+  return { ok: true, value: normalized };
 }
 
 function readOptionalSha256(
@@ -828,6 +833,8 @@ function validateMediaItem(raw: unknown): InteractiveMediaItem | null {
   if (!runId) return null;
   const artifactPath = readSafeArtifactPath(raw, 'artifactPath');
   if (!artifactPath) return null;
+  if (kind === 'image' && !SAFE_IMAGE_EXT_RE.test(artifactPath)) return null;
+  if (kind === 'video' && !isRunEvidenceVideoArtifact({ path: artifactPath })) return null;
   const bundleDigest = readOptionalBundleDigest(raw, 'bundleDigest');
   const decisionId = readOptionalSafeViewId(raw, 'decisionId');
   const sha256 = readOptionalSha256(raw, 'sha256');
@@ -1622,6 +1629,8 @@ export function formatReviewGateCardReply(
     `Review gate — ${card.title} (${card.runId})`,
     `- Decision: ${label} (${decision.actionId})`,
   ];
+  if (card.decisionId) lines.push(`- Decision ID: ${card.decisionId}`);
+  if (card.bundleDigest) lines.push(`- Bundle: ${card.bundleDigest}`);
   const note = decision.note?.trim();
   if (note) lines.push(`- Note: ${note}`);
   return lines.join('\n');

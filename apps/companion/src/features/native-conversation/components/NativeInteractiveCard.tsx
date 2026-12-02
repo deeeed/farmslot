@@ -29,7 +29,11 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { ArtifactImage } from '../../../components/ArtifactImage';
-import { type ArtifactHttpHeaders, artifactUrl } from '../../../lib/artifact-url';
+import {
+  type ArtifactHttpHeaders,
+  artifactUrl,
+  CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+} from '../../../lib/artifact-url';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
 
@@ -119,7 +123,7 @@ export interface CompanionMediaPinScope {
   decisionId?: string;
 }
 
-/** Build the authenticated Companion artifact URL with optional bundle/decision pinning. */
+/** Build the authenticated Companion artifact URL with explicit task-relative bundle/decision pinning. */
 export function buildCompanionMediaArtifactUrl(
   gatewayUrl: string,
   item: InteractiveMediaItem,
@@ -127,17 +131,22 @@ export function buildCompanionMediaArtifactUrl(
 ): string {
   const bundleDigest = item.bundleDigest ?? scope?.bundleDigest;
   const decisionId = item.decisionId ?? scope?.decisionId;
-  const baseUrl = artifactUrl(
+  const pinned = Boolean(bundleDigest || decisionId);
+  let url = artifactUrl(
     gatewayUrl,
     item.runId,
     item.artifactPath,
-    undefined,
+    pinned ? CURRENT_ARTIFACTS_RECIPE_RUN_PARAM : undefined,
     undefined,
     bundleDigest,
   );
-  if (!decisionId) return baseUrl;
-  const sep = baseUrl.includes('?') ? '&' : '?';
-  return `${baseUrl}${sep}decisionId=${encodeURIComponent(decisionId)}`;
+  if (decisionId) {
+    url = `${url}${url.includes('?') ? '&' : '?'}decisionId=${encodeURIComponent(decisionId)}`;
+  }
+  if (item.sha256) {
+    url = `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(item.sha256)}`;
+  }
+  return url;
 }
 
 export interface NativeInteractiveCardProps {

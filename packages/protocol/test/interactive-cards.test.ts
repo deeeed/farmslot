@@ -792,7 +792,7 @@ test('validates media cards and rejects path traversal, absolute paths, backslas
         label: 'Walkthrough clip',
         runId: 'run-2658',
         artifactPath: 'artifacts/recordings/flow.mp4',
-        bundleDigest: `sha256:${sampleDigest}`,
+        bundleDigest: `sha256:${sampleDigest.toUpperCase()}`,
       },
     ],
     openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
@@ -806,9 +806,57 @@ test('validates media cards and rejects path traversal, absolute paths, backslas
     assert.equal(valid.items[0]?.bundleDigest, sampleDigest);
     assert.equal(valid.items[0]?.decisionId, 'dec-2658');
     assert.equal(valid.items[0]?.sha256, sampleSha);
-    assert.equal(valid.items[1]?.bundleDigest, `sha256:${sampleDigest}`);
+    // Optional sha256: prefix is stripped and normalized to lowercase bare 64-char hex.
+    assert.equal(valid.items[1]?.bundleDigest, sampleDigest);
     assert.deepEqual(valid.openTarget, { view: 'run', runId: 'run-2658', tab: 'evidence' });
   }
+
+  // Mislabeled extensions (e.g. image pointing at .mp4 or video pointing at .png) are rejected.
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'media',
+      title: 'Mislabeled video as image',
+      items: [
+        {
+          kind: 'image',
+          label: 'Actually a video',
+          runId: 'run-1',
+          artifactPath: 'artifacts/recipe-run.mp4',
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'media',
+      title: 'Mislabeled image as video',
+      items: [
+        {
+          kind: 'video',
+          label: 'Actually an image',
+          runId: 'run-1',
+          artifactPath: 'artifacts/after.png',
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'media',
+      title: 'Unsupported non-media file',
+      items: [
+        {
+          kind: 'image',
+          label: 'Text file',
+          runId: 'run-1',
+          artifactPath: 'artifacts/report.json',
+        },
+      ],
+    }),
+    null,
+  );
 
   // Invalid bundleDigest / sha256 / decisionId are rejected.
   assert.equal(
@@ -1214,10 +1262,13 @@ test('validates confirm cards and formats responses across all interactive card 
   });
 
   // Unified formatInteractiveCardResponse covers choice, dispatch, review-gate, and confirm.
+  const reviewGateDigest = 'e'.repeat(64);
   const reviewGateCard: InteractiveReviewGateCard = {
     kind: 'review-gate',
     title: 'Publish gate — PR #2658',
     runId: 'run-2658',
+    decisionId: 'dec-2658',
+    bundleDigest: reviewGateDigest,
     actions: [
       { id: 'approve', label: 'Approve gate', tone: 'primary' },
       { id: 'request-fix', label: 'Request fix', tone: 'danger' },
@@ -1231,6 +1282,8 @@ test('validates confirm cards and formats responses across all interactive card 
     [
       'Review gate — Publish gate — PR #2658 (run-2658)',
       '- Decision: Request fix (request-fix)',
+      '- Decision ID: dec-2658',
+      `- Bundle: ${reviewGateDigest}`,
       '- Note: Fix mobile padding',
     ].join('\n'),
   );
@@ -1239,9 +1292,12 @@ test('validates confirm cards and formats responses across all interactive card 
       card: reviewGateCard,
       actionId: 'approve',
     }),
-    ['Review gate — Publish gate — PR #2658 (run-2658)', '- Decision: Approve gate (approve)'].join(
-      '\n',
-    ),
+    [
+      'Review gate — Publish gate — PR #2658 (run-2658)',
+      '- Decision: Approve gate (approve)',
+      '- Decision ID: dec-2658',
+      `- Bundle: ${reviewGateDigest}`,
+    ].join('\n'),
   );
 
   const confirmCard: InteractiveConfirmCard = {

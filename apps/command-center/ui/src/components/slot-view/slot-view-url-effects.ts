@@ -58,6 +58,7 @@ export function handleSlotViewHashChange(view: SlotView): void {
     // _syncUrlState — otherwise the sync would write the URL back without
     // our just-arrived ?history=1, racing the hashchange we're handling.
     restoreSlotViewHistoryFromUrl(view);
+    restoreSlotViewActivityFromUrl(view);
     void restoreSlotViewFileFromUrl(view);
     restoreSlotViewResourceFromUrl(view);
     if (requestedRunId && !view._reviewPanelOpen) {
@@ -65,6 +66,28 @@ export function handleSlotViewHashChange(view: SlotView): void {
       view._saveLayout();
     }
     void view._refreshLinkedRun(view._linkedRun?.status ?? null);
+  }
+}
+
+/** Read ?tab=diff or ?activity=info from the current hash and open the matching sidebar activity. */
+export function restoreSlotViewActivityFromUrl(view: SlotView): void {
+  const readParam = (name: string): string | null =>
+    typeof view._getHashParam === 'function'
+      ? view._getHashParam(name)
+      : getSlotViewHashParam(name);
+  const tab = readParam('tab');
+  const activity = readParam('activity');
+  if (tab === 'diff' || activity === 'changes') {
+    view._activity = 'changes';
+    view._sidebarOpen = true;
+    if (view._isLive && !view._branchDiffFiles?.length && !view._branchDiffLoading) {
+      void view._loadBranchDiff?.();
+    }
+    return;
+  }
+  if (activity === 'info') {
+    view._activity = 'info';
+    view._sidebarOpen = true;
   }
 }
 
@@ -90,6 +113,7 @@ export function syncSlotViewUrlState(view: SlotView, contextId?: string): void {
   const newHash = slotViewHash({
     slotId: view.slotId,
     activity: view._sidebarOpen && view._activity === 'info' ? 'info' : undefined,
+    tab: view._sidebarOpen && view._activity === 'changes' ? 'diff' : undefined,
     runId: runForUrl,
     contextId: contextId ?? getSlotViewHashParam('contextId') ?? undefined,
     sessionView: browserViewState.get(slotSessionField),
