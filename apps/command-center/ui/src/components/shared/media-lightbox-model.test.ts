@@ -71,6 +71,38 @@ test('a report-only gallery resolves videos from its retained inventory into the
   );
 });
 
+test('lightboxReportArtifactResolver preserves snapshotDecision and snapshotBundle pins', () => {
+  const files: ArtifactRef[] = [
+    { path: 'artifacts/report.html', purpose: 'report' },
+    { path: 'artifacts/case-4-run/videos/recipe-run.mp4', purpose: 'video' },
+  ];
+  const digest = 'b'.repeat(64);
+  const model = createEvidenceReviewModel({
+    context: 'run-detail',
+    artifacts: files,
+    report: { reportPath: files[0].path, manifestDigest: 'a'.repeat(64), artifactManifest: files },
+  });
+  const document: LightboxItem = {
+    ...files[0],
+    url: `/api/run-artifact?runId=run-1&path=artifacts%2Freport.html&decisionId=dec-1&bundleDigest=${digest}`,
+    evidenceModel: model,
+    resolveArtifactUrl: () =>
+      `/api/run-artifact?runId=run-1&recipeRunId=current-artifacts&decisionId=dec-1&bundleDigest=${digest}`,
+  };
+  const target = lightboxReportArtifactResolver(
+    document,
+    [document],
+    'https://cc.example/',
+  )('case-4-run/videos/recipe-run.mp4');
+  assert.ok(target);
+  const selection = new URLSearchParams(new URL(target.viewUrl).hash.split('?')[1]);
+  assert.equal(selection.get('recipeRun'), 'current-artifacts');
+  assert.equal(selection.get('snapshotDecision'), 'dec-1');
+  assert.equal(selection.get('snapshotBundle'), digest);
+  assert.equal(selection.get('artifactRun'), 'run-1');
+  assert.equal(selection.get('artifact'), 'artifacts/case-4-run/videos/recipe-run.mp4');
+});
+
 test('media lightbox file type detection keeps purpose and extension behavior', () => {
   assert.equal(mediaLightboxFileType({ path: 'shots/home.png', purpose: 'artifact' }), 'image');
   assert.equal(mediaLightboxFileType({ path: 'trace.bin', purpose: 'screenshot' }), 'image');

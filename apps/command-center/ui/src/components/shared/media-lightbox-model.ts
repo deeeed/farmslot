@@ -36,6 +36,10 @@ export function lightboxReportArtifactResolver(
     const params = new URLSearchParams();
     const recipeRun = source.searchParams.get('recipeRunId');
     if (recipeRun) params.set('recipeRun', recipeRun);
+    const decisionId = source.searchParams.get('decisionId');
+    if (decisionId) params.set('snapshotDecision', decisionId);
+    const bundleDigest = source.searchParams.get('bundleDigest');
+    if (bundleDigest) params.set('snapshotBundle', bundleDigest);
     return viewTarget(
       new URL(runDetailEvidenceArtifactHash(runId, { path }, buildHash('', params)), baseUrl).href,
     );
