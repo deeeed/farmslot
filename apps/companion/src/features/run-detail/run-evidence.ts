@@ -1,5 +1,6 @@
 import {
   decisionArtifactBundleRef,
+  type Run,
   type RunDecision,
   type RunGetResult,
   type RunRecipeRunsForRunResult,
@@ -17,6 +18,19 @@ import {
   type ArtifactManifestEntry,
   CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
 } from '../../lib/artifact-url';
+import { openHumanGateDecision } from '../../lib/gate-review';
+import {
+  type SlotWorkspaceGateSummary,
+  summarizeSlotWorkspaceDecision,
+  summarizeSlotWorkspaceGates,
+} from '../../lib/slot-workspace';
+import {
+  selectPrimaryWorkspaceDecision,
+  selectReadyWorkspaceDecision,
+  selectRetrospectiveWorkspaceDecision,
+  selectReviewGateWorkspaceDecision,
+  workspaceDecisionKind,
+} from '../../lib/workspace-decisions';
 
 export type RunEvidenceSource = Pick<
   NonNullable<RunGetResult['run']>,
@@ -378,4 +392,59 @@ export function assertRunEvidenceReady(input: EvidenceInvocation): void {
   const observed = recipeQuery ? cache.read(recipeQuery) : undefined;
   if (observed?.status !== 'ready' || observed.data !== evidence)
     throw new Error('Wait for current evidence before acting.');
+}
+
+export interface PinnedWorkspaceGateDecisions {
+  primaryDecision: RunDecision | null;
+  readyDecision: RunDecision | null;
+  reviewGateDecision: RunDecision | null;
+  retroDecision: RunDecision | null;
+  workspaceGates: SlotWorkspaceGateSummary[];
+  openGate: RunDecision | null;
+}
+
+/**
+ * Bind Companion Gate shortcuts and embedded gate cards to an explicit snapshot pin so opening a
+ * saved gate never exposes a newer pending gate on the same run, and bundle-only or unavailable
+ * pins hide Gate shortcuts altogether.
+ */
+export function resolvePinnedWorkspaceGateDecisions(
+  run: Run | null | undefined,
+  pin: RunEvidencePin,
+  hasExplicitPin: boolean,
+): PinnedWorkspaceGateDecisions {
+  if (!hasExplicitPin) {
+    return {
+      primaryDecision: selectPrimaryWorkspaceDecision(run),
+      readyDecision: selectReadyWorkspaceDecision(run),
+      reviewGateDecision: selectReviewGateWorkspaceDecision(run),
+      retroDecision: selectRetrospectiveWorkspaceDecision(run),
+      workspaceGates: run ? summarizeSlotWorkspaceGates(run) : [],
+      openGate: run ? openHumanGateDecision(run) : null,
+    };
+  }
+  if (!run || pin.status !== 'decision') {
+    return {
+      primaryDecision: null,
+      readyDecision: null,
+      reviewGateDecision: null,
+      retroDecision: null,
+      workspaceGates: [],
+      openGate: null,
+    };
+  }
+  const decision = pin.decision;
+  const kind = workspaceDecisionKind(decision);
+  const summary = summarizeSlotWorkspaceDecision(run, decision);
+  const openGate = !decision.resolvedAt
+    ? openHumanGateDecision({ ...run, decisions: [decision] })
+    : null;
+  return {
+    primaryDecision: decision,
+    readyDecision: kind === 'ready' ? decision : null,
+    reviewGateDecision: kind === 'review' ? decision : null,
+    retroDecision: kind === 'retrospective' ? decision : null,
+    workspaceGates: summary ? [summary] : [],
+    openGate,
+  };
 }

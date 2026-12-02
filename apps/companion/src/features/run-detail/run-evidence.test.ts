@@ -20,6 +20,7 @@ import { selectArtifactWorkspaceDecision } from '../../lib/workspace-decisions';
 import {
   assertRunEvidenceReady,
   resolvePinnedRunEvidenceDisplay,
+  resolvePinnedWorkspaceGateDecisions,
   resolveRunEvidencePin,
   runAcceptanceEvidenceHref,
   runEvidenceQuery,
@@ -458,4 +459,84 @@ test('resolvePinnedRunEvidenceDisplay blocks unbundled previews on pinned ready 
       bundleDigest: gatewayDigest,
     },
   ]);
+});
+
+test('resolvePinnedWorkspaceGateDecisions binds Gate shortcuts to the pinned decision and hides newer gates', () => {
+  const savedGateA: RunDecision = {
+    id: 'gate-a',
+    type: 'engine_human_gate',
+    title: 'Saved gate A',
+    description: '',
+    actions: [],
+    createdAt: '2026-01-01T00:00:00Z',
+    resolvedAt: '2026-01-01T01:00:00Z',
+    payload: {
+      kind: 'ready',
+      prNumber: 7,
+      repo: 'deeeed/farmslot',
+      workerReport: '',
+      branch: 'feat/a',
+      diffStat: { files: 1, additions: 2, deletions: 0 },
+      artifactManifest: [],
+    },
+  };
+  const pendingGateB: RunDecision = {
+    id: 'gate-b',
+    type: 'engine_human_gate',
+    title: 'Newer pending gate B',
+    description: '',
+    actions: [],
+    createdAt: '2026-01-02T00:00:00Z',
+    payload: {
+      kind: 'ready',
+      prNumber: 7,
+      repo: 'deeeed/farmslot',
+      workerReport: '',
+      branch: 'feat/a',
+      diffStat: { files: 3, additions: 10, deletions: 1 },
+      artifactManifest: [],
+    },
+  };
+  const run = {
+    id: 'run-pinned-gates',
+    project: 'farmslot',
+    status: 'waiting_decision',
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-02T00:00:00Z',
+    steps: [],
+    decisions: [savedGateA, pendingGateB],
+  } as unknown as Run;
+
+  // Unpinned defaults to newer pending gate B.
+  const unpinned = resolvePinnedWorkspaceGateDecisions(run, { status: 'default' }, false);
+  assert.equal(unpinned.readyDecision?.id, 'gate-b');
+  assert.equal(unpinned.workspaceGates[0]?.decision.id, 'gate-b');
+  assert.equal(unpinned.openGate?.id, 'gate-b');
+
+  // Pinned to resolved gate A: binds Gate shortcuts strictly to A and hides pending gate B's embedded card.
+  const pinnedA = resolvePinnedWorkspaceGateDecisions(
+    run,
+    { status: 'decision', decision: savedGateA },
+    true,
+  );
+  assert.equal(pinnedA.primaryDecision?.id, 'gate-a');
+  assert.equal(pinnedA.readyDecision?.id, 'gate-a');
+  assert.equal(pinnedA.reviewGateDecision, null);
+  assert.equal(pinnedA.retroDecision, null);
+  assert.deepEqual(
+    pinnedA.workspaceGates.map((g) => g.decision.id),
+    ['gate-a'],
+  );
+  assert.equal(pinnedA.openGate, null);
+
+  // Bundle-only or unavailable pins hide Gate shortcuts entirely.
+  const bundleOnly = resolvePinnedWorkspaceGateDecisions(
+    run,
+    { status: 'run-output', bundleDigest: 'a'.repeat(64) },
+    true,
+  );
+  assert.equal(bundleOnly.primaryDecision, null);
+  assert.equal(bundleOnly.readyDecision, null);
+  assert.deepEqual(bundleOnly.workspaceGates, []);
+  assert.equal(bundleOnly.openGate, null);
 });

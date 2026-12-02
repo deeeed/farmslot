@@ -359,7 +359,7 @@ export function runCockpitCounts(
   };
 }
 
-function summarizeSlotWorkspaceDecision(
+export function summarizeSlotWorkspaceDecision(
   run: Run,
   decision: RunDecision,
 ): SlotWorkspaceGateSummary | null {

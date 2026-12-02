@@ -46,16 +46,12 @@ import {
   copilotHandoffRoute,
 } from '../../lib/copilot-handoff';
 import { diffArtifactCandidate } from '../../lib/diff';
-import { gateReviewHref, openHumanGateDecision } from '../../lib/gate-review';
+import { gateReviewHref } from '../../lib/gate-review';
 import { prRepoFromWorkspaceSource } from '../../lib/pr-links';
 import { getResourceCache } from '../../lib/resource-cache';
 import { readErrorMessage } from '../../lib/resource-read-status';
 import { assertNativeRunReady, retryNativeRuns } from '../../lib/run-collections';
-import {
-  runWorkspaceDiffValue,
-  selectSlotCompareTarget,
-  summarizeSlotWorkspaceGates,
-} from '../../lib/slot-workspace';
+import { runWorkspaceDiffValue, selectSlotCompareTarget } from '../../lib/slot-workspace';
 import {
   effectiveTaskProgressForRun,
   fallbackTaskProgressSummary,
@@ -110,6 +106,7 @@ import {
   assertRunEvidenceReady,
   isPinnedHistoricalEvidence,
   resolvePinnedRunEvidenceDisplay,
+  resolvePinnedWorkspaceGateDecisions,
   resolveRunEvidencePin,
   runAcceptanceEvidenceHref,
   runEvidenceQuery,
@@ -425,7 +422,11 @@ export default function RunDetailScreen() {
     () => effectiveTaskProgressForRun(run, taskProgress) ?? null,
     [run, taskProgress],
   );
-  const workspaceGates = useMemo(() => (run ? summarizeSlotWorkspaceGates(run) : []), [run]);
+  const pinnedGateDecisions = useMemo(
+    () => resolvePinnedWorkspaceGateDecisions(run, evidencePin, hasExplicitPin),
+    [run, evidencePin, hasExplicitPin],
+  );
+  const workspaceGates = pinnedGateDecisions.workspaceGates;
   const activeDiffValue = useMemo(
     () => (run ? runWorkspaceDiffValue(run, workspaceGates[0] ?? null) : '-'),
     [run, workspaceGates],
@@ -642,6 +643,7 @@ export default function RunDetailScreen() {
           runId: run.id,
           decisionId,
           ...routeContext,
+          ...pinnedEvidenceParams,
           ...(workspaceRecipeRunId ? { recipeRun: workspaceRecipeRunId } : {}),
           ...(focusedArtifactPath ? { artifact: focusedArtifactPath } : {}),
         },
@@ -660,10 +662,14 @@ export default function RunDetailScreen() {
     });
   };
   const reviewPackageActiveTab = isTimelineTab ? 'timeline' : 'evidence';
-  const openGate = openHumanGateDecision(run);
-  const standaloneDecisions = (run.decisions ?? []).filter(
-    (decision) => workspaceDecisionKind(decision) === 'retrospective',
-  );
+  const openGate = pinnedGateDecisions.openGate;
+  const standaloneDecisions = hasExplicitPin
+    ? pinnedGateDecisions.retroDecision
+      ? [pinnedGateDecisions.retroDecision]
+      : []
+    : (run.decisions ?? []).filter(
+        (decision) => workspaceDecisionKind(decision) === 'retrospective',
+      );
 
   const reviewStatus = humanGateBlockingReason(run);
   const terminal = runTerminalView(run);

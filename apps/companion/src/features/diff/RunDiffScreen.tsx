@@ -34,13 +34,7 @@ import { getResourceCache } from '../../lib/resource-cache';
 import { readErrorMessage } from '../../lib/resource-read-status';
 import { selectSlotRecipeArtifactsForPreviewScope } from '../../lib/slot-workspace';
 import { baseStyles } from '../../lib/theme';
-import {
-  selectPrimaryWorkspaceDecision,
-  selectReadyWorkspaceDecision,
-  selectRetrospectiveWorkspaceDecision,
-  selectReviewGateWorkspaceDecision,
-  workspaceDecisionKind,
-} from '../../lib/workspace-decisions';
+import { workspaceDecisionKind } from '../../lib/workspace-decisions';
 import { summarizeRunWorkspaceNavMeta } from '../../lib/workspace-nav-meta';
 import {
   shouldPreserveArtifactForDiffContext,
@@ -48,7 +42,7 @@ import {
 } from '../../lib/workspace-navigation';
 import { useConnectionStore } from '../../store/connection';
 import { heldConnectionCurrent } from '../../store/held-connection';
-import { runEvidenceQuery } from '../run-detail/run-evidence';
+import { resolvePinnedWorkspaceGateDecisions, runEvidenceQuery } from '../run-detail/run-evidence';
 import { useReviewPackageTab } from '../workspace-shared/review-package-tabs';
 
 import {
@@ -311,10 +305,10 @@ export default function DiffViewerScreen() {
   const diffAvailable = Boolean(
     gateDiffActive || diffArtifactPath || canLoadWorkspaceDiff || workspaceDiffSource,
   );
-  const primaryDecision = selectPrimaryWorkspaceDecision(run);
-  const readyDecision = selectReadyWorkspaceDecision(run);
-  const reviewGateDecision = selectReviewGateWorkspaceDecision(run);
-  const retroDecision = selectRetrospectiveWorkspaceDecision(run);
+  const { primaryDecision, readyDecision, reviewGateDecision, retroDecision } = useMemo(
+    () => resolvePinnedWorkspaceGateDecisions(run, diffPin.pin, hasExplicitPin),
+    [run, diffPin.pin, hasExplicitPin],
+  );
   const workspaceNavMeta = summarizeRunWorkspaceNavMeta(run);
   const goBackOrRuns = useCallback(() => {
     if (router.canGoBack()) {
