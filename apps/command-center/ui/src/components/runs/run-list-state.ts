@@ -11,8 +11,6 @@ import type {
   RunListLaneFilter,
   RunListResult,
   RunListRow,
-  RunListSummaryMeta,
-  RunProjectAnalyticsSummary,
   RunStatus,
   TaskProgressSummary,
 } from '@farmslot/protocol';
@@ -107,9 +105,7 @@ export abstract class RunListState extends LitElement {
   @state({ hasChanged: resourcePresentationChanged })
   runsObservation: ResourceQueryState<RunListResult> = { status: 'loading' };
   @state() prs: PRStatus[] = [];
-  @state() runSummaryMeta: RunListSummaryMeta | null = null;
   @state() runFamilySummaries: RunFamilyReadinessSummary[] = [];
-  @state() runProjectAnalytics: RunProjectAnalyticsSummary[] = [];
   @state() queueItems: QueueItem[] = [];
   @state() manageMode = false;
   @state() tab: TabFilter = 'active';

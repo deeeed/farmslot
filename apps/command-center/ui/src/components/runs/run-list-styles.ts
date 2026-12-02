@@ -162,38 +162,6 @@ export const runListStyles = css`
     font-size: 11px;
     margin-left: auto;
   }
-  .analytics-strip {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: ${unsafeCSS(spacing.sm)};
-    margin-bottom: ${unsafeCSS(spacing.md)};
-  }
-  .analytics-card {
-    border: 1px solid ${unsafeCSS(colors.textMuted)}22;
-    border-radius: ${unsafeCSS(radii.md)};
-    background: ${unsafeCSS(colors.bgCard)};
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-  .analytics-title {
-    color: ${unsafeCSS(colors.textPrimary)};
-    font-size: 12px;
-    font-weight: 700;
-  }
-  .analytics-line {
-    color: ${unsafeCSS(colors.textMuted)};
-    font-size: 10px;
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .analytics-note {
-    color: ${unsafeCSS(colors.statusWarn)};
-    font-size: 10px;
-    margin-bottom: ${unsafeCSS(spacing.sm)};
-  }
   .readiness-badge {
     border: 1px solid var(--readiness-color, ${unsafeCSS(colors.textMuted)});
     color: var(--readiness-color, ${unsafeCSS(colors.textMuted)});
