@@ -41,8 +41,13 @@ test('Co-Pilot runtime and compatibility method names remain stable', () => {
     updatedAt: '2026-12-02T00:00:00.000Z',
   };
   const soulSetParams: CopilotSoulSetParams = { content: '# Soul' };
-  const soulSetResult: CopilotSoulSetResult = { ...soulGet, restartRecommended: true };
+  const soulSetResult: CopilotSoulSetResult = {
+    ...soulGet,
+    bootstrapRefreshed: true,
+    restartRecommended: true,
+  };
   assert.equal(soulSetParams.content, soulSetResult.content);
+  assert.equal(soulSetResult.bootstrapRefreshed, true);
   assert.equal(soulSetResult.restartRecommended, true);
   assert.equal('send' in ChatMethods, false);
   assert.equal(ChatMethods.archive, 'chat.archive');

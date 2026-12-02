@@ -217,5 +217,6 @@ export interface CopilotSoulSetResult {
   defaultContent: string;
   isCustom: boolean;
   updatedAt?: string;
+  bootstrapRefreshed: boolean;
   restartRecommended: boolean;
 }

@@ -915,11 +915,15 @@ export class NativeSessionManager {
     }
     if (!transport.adapter.capabilities.modes.includes(mode))
       throw new Error('Native runner does not support this interaction mode');
-    const baseEnvironment = workerLaunch
-      ? nativeWorkerEnvironment(workerLaunch)
-      : sessionEnvironmentOverrides
-        ? { ...process.env, ...sessionEnvironmentOverrides }
-        : process.env;
+    let baseEnvironment: NodeJS.ProcessEnv;
+    if (workerLaunch) {
+      baseEnvironment = nativeWorkerEnvironment(workerLaunch);
+    } else if (sessionEnvironmentOverrides) {
+      baseEnvironment = { ...process.env, ...sessionEnvironmentOverrides };
+      if (sessionEnvironmentOverrides.FARMSLOT_URL) delete baseEnvironment.GW_URL;
+    } else {
+      baseEnvironment = process.env;
+    }
     const environment = profile
       ? nativeProfileEnvironment(profile, baseEnvironment)
       : baseEnvironment;

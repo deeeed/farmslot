@@ -762,18 +762,15 @@ export class CopilotRuntimeController {
     authorize: () => void = () => {},
   ): Promise<CopilotSoulSetResult> {
     await this.initialize();
-    authorize();
     return this.enqueueBootstrapWrite(async () => {
+      authorize();
       const result = await writeCopilotSoul(this.store, params);
       resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
-      await this.audit('soul-update', {
-        reset: Boolean(params.reset),
-        isCustom: result.isCustom,
-        bytes: Buffer.byteLength(result.content, 'utf8'),
-      });
+      const session = this.persisted?.session;
+      let bootstrapRefreshed = true;
+      let checkout = session?.checkout;
       try {
-        const session = this.persisted?.session;
-        const checkout = session?.checkout ?? (await this.inspectCheckout(this.checkout));
+        checkout ??= await this.inspectCheckout(this.checkout);
         const resolved = session
           ? { runner: session.runner, model: session.model }
           : resolveCopilotRunner();
@@ -789,12 +786,42 @@ export class CopilotRuntimeController {
         });
         await this.store.writeBootstrap(brief);
       } catch (error) {
+        bootstrapRefreshed = false;
         console.warn(
           '[copilot] SOUL.md saved, but failed to refresh bootstrap.md:',
           error instanceof Error ? error.message : String(error),
         );
       }
-      return result;
+      await this.auditSoulUpdate(
+        {
+          reset: Boolean(params.reset),
+          isCustom: result.isCustom,
+          bootstrapRefreshed,
+          bytes: Buffer.byteLength(result.content, 'utf8'),
+        },
+        checkout,
+      );
+      return { ...result, bootstrapRefreshed };
+    });
+  }
+  private async auditSoulUpdate(
+    detail: Record<string, unknown>,
+    checkout?: CopilotCheckoutIdentity,
+  ): Promise<void> {
+    if (this.persisted?.session) {
+      await this.audit('soul-update', detail);
+      return;
+    }
+    await this.store.appendAudit({
+      id: randomUUID(),
+      ts: this.timestamp(),
+      action: 'soul-update',
+      runtimeId: 'gateway-copilot',
+      safetyTier: initialSafetyTier(),
+      checkout: checkout?.path ?? this.checkout,
+      branch: checkout?.branch ?? '',
+      head: checkout?.head ?? '',
+      detail,
     });
   }
   private backgroundFailed(error: unknown): void {

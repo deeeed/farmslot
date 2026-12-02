@@ -82,24 +82,34 @@ test('slim CLI-first bootstrap brief includes soul, CLI directory, cards, and ex
   assert.doesNotMatch(brief, /supersecret/);
   assert.match(brief, /\[REDACTED\]/);
 
-  // Direct CLI commands without ugly env -u GW_URL boilerplate.
+  // Explicit --url routing without env -u GW_URL boilerplate, and lock-free/no-fetch diff guidance.
   assert.doesNotMatch(brief, /env -u GW_URL FARMSLOT_HOME=/);
+  assert.doesNotMatch(brief, /rpc git\.status/);
   assert.match(brief, /FARMSLOT_HOME and FARMSLOT_URL are pre-configured/);
   assert.match(brief, /"localGatewayUrl": "ws:\/\/localhost:8844"/);
-  assert.match(brief, /farmslot rpc operator\.snapshot '\{\}'/);
-  assert.match(brief, /farmslot rpc run\.contextBundle/);
-  assert.match(brief, /farmslot rpc run\.recoveryProposal/);
-  assert.match(brief, /farmslot rpc decision\.list '\{\}'/);
-  assert.match(brief, /farmslot rpc prRules\.list '\{\}'/);
-  assert.match(brief, /farmslot rpc pr\.list '\{\}'/);
-  assert.match(brief, /farmslot rpc run\.recipeRunsForRun/);
-  assert.match(brief, /farmslot rpc git\.status/);
-  assert.match(brief, /farmslot rpc git\.branchDiff.*refs\/remotes\/origin\/main/);
-  assert.match(brief, /farmslot rpc native\.session\.list '\{\}'/);
-  assert.match(brief, /farmslot rpc gateway\.doctor '\{\}'/);
-  assert.match(brief, /farmslot rpc node\.health\.all '\{\}'/);
-  assert.match(brief, /farmslot rpc copilot\.status '\{\}'/);
-  assert.match(brief, /farmslot rpc fleet\.status '\{\}' \| jq/);
+  assert.match(
+    brief,
+    /"rpcTemplate": "farmslot --url ws:\/\/localhost:8844 --json rpc <method> '<json>'"/,
+  );
+  assert.match(brief, /farmslot --url ws:\/\/localhost:8844 --json rpc operator\.snapshot '\{\}'/);
+  assert.match(brief, /farmslot --url ws:\/\/localhost:8844 --json rpc run\.contextBundle/);
+  assert.match(brief, /farmslot --url ws:\/\/localhost:8844 --json rpc run\.recoveryProposal/);
+  assert.match(brief, /farmslot --url ws:\/\/localhost:8844 --json rpc decision\.list '\{\}'/);
+  assert.match(brief, /farmslot --url ws:\/\/localhost:8844 --json rpc prRules\.list '\{\}'/);
+  assert.match(brief, /farmslot --url ws:\/\/localhost:8844 --json rpc pr\.list '\{\}'/);
+  assert.match(brief, /farmslot --url ws:\/\/localhost:8844 --json rpc run\.recipeRunsForRun/);
+  assert.match(
+    brief,
+    /farmslot --url ws:\/\/localhost:8844 --json rpc git\.branchDiff.*refs\/remotes\/origin\/main/,
+  );
+  assert.match(
+    brief,
+    /farmslot --url ws:\/\/localhost:8844 --json rpc native\.session\.list '\{\}'/,
+  );
+  assert.match(brief, /farmslot --url ws:\/\/localhost:8844 --json rpc gateway\.doctor '\{\}'/);
+  assert.match(brief, /farmslot --url ws:\/\/localhost:8844 --json rpc node\.health\.all '\{\}'/);
+  assert.match(brief, /farmslot --url ws:\/\/localhost:8844 --json rpc copilot\.status '\{\}'/);
+  assert.match(brief, /farmslot --url ws:\/\/localhost:8844 --json rpc fleet\.status '\{\}' \| jq/);
   assert.match(brief, /NEVER run `find` across `~\/dev\/\*`/);
   assert.match(brief, /NEVER dump unfiltered `run\.list` or `fleet\.status` to stdout/);
 

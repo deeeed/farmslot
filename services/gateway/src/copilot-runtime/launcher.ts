@@ -13,7 +13,7 @@ import {
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
-import { getGatewayListenSnapshot, isLoopbackGatewayHost } from '../core/listen-address.js';
+import { getGatewayListenSnapshot } from '../core/listen-address.js';
 import { farmslotRoot } from '../projects/repo-root.js';
 import {
   DEFAULT_COPILOT_RUNNER,
@@ -207,7 +207,7 @@ function formatCliGatewayHost(rawHost: string | undefined): string {
   const trimmed = rawHost?.trim();
   if (!trimmed) return 'localhost';
   const unbracketed = trimmed.replace(/^\[|\]$/gu, '');
-  if (unbracketed === '0.0.0.0' || unbracketed === '::' || isLoopbackGatewayHost(unbracketed)) {
+  if (!unbracketed || unbracketed === '0.0.0.0' || unbracketed === '::') {
     return 'localhost';
   }
   return unbracketed.includes(':') ? `[${unbracketed}]` : unbracketed;
@@ -215,8 +215,9 @@ function formatCliGatewayHost(rawHost: string | undefined): string {
 
 /**
  * Resolve the gateway WebSocket URL Co-Pilot's CLI commands should target.
- * Prefers the gateway's actual bound listen address (host + port) when known, normalizing
- * wildcard and loopback addresses to `localhost` while preserving specific non-loopback binds.
+ * Prefers the gateway's actual bound listen address (host + port) when known, normalizing only
+ * wildcard bind addresses (`0.0.0.0`, `::`) to `localhost` while preserving explicit loopback
+ * (`127.0.0.1`, `::1`) and non-loopback binds verbatim.
  */
 export function copilotLocalGatewayUrl(port?: string | number, host?: string): string {
   const snapshot = port === undefined && host === undefined ? getGatewayListenSnapshot() : null;

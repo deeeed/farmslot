@@ -28,13 +28,22 @@ export class CopilotSoulModal extends LitElement {
   @state() private saving = false;
   @state() private error = '';
   @state() private notice = '';
+  @state() private warning = '';
   @state() private restartHint = false;
   @state() private loaded?: CopilotSoulGetResult;
   private previousFocus: HTMLElement | null = null;
 
   private readonly soulQuery = new ResourceQueryController<CopilotSoulGetResult>(this, (state) => {
     const data = state.data;
-    if (!data) return;
+    if (!data) {
+      this.loaded = undefined;
+      this.draft = '';
+      this.dirty = false;
+      this.notice = '';
+      this.warning = '';
+      this.restartHint = false;
+      return;
+    }
     this.loaded = data;
     if (!this.dirty && !this.saving) {
       this.draft = data.content;
@@ -68,6 +77,7 @@ export class CopilotSoulModal extends LitElement {
         this.dirty = false;
         this.error = '';
         this.notice = '';
+        this.warning = '';
         this.restartHint = false;
         if (this.loaded) this.draft = this.loaded.content;
       } else if (wasOpen) {
@@ -150,6 +160,7 @@ export class CopilotSoulModal extends LitElement {
     this.saving = true;
     this.error = '';
     this.notice = '';
+    this.warning = '';
     try {
       const result = await gateway.request<CopilotSoulSetResult>(Methods.COPILOT_SOUL_SET, {
         content: this.draft,
@@ -158,7 +169,12 @@ export class CopilotSoulModal extends LitElement {
       this.draft = result.content;
       this.dirty = false;
       this.restartHint = result.restartRecommended;
-      this.notice = 'Saved SOUL.md and refreshed bootstrap.md.';
+      if (result.bootstrapRefreshed) {
+        this.notice = 'Saved SOUL.md and refreshed bootstrap.md.';
+      } else {
+        this.warning =
+          'Saved SOUL.md, but refreshing bootstrap.md failed. Save again or restart Co-Pilot to regenerate bootstrap.md.';
+      }
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     } finally {
@@ -170,6 +186,7 @@ export class CopilotSoulModal extends LitElement {
     this.saving = true;
     this.error = '';
     this.notice = '';
+    this.warning = '';
     try {
       const result = await gateway.request<CopilotSoulSetResult>(Methods.COPILOT_SOUL_SET, {
         reset: true,
@@ -178,7 +195,12 @@ export class CopilotSoulModal extends LitElement {
       this.draft = result.content;
       this.dirty = false;
       this.restartHint = result.restartRecommended;
-      this.notice = 'Restored default SOUL.md and refreshed bootstrap.md.';
+      if (result.bootstrapRefreshed) {
+        this.notice = 'Restored default SOUL.md and refreshed bootstrap.md.';
+      } else {
+        this.warning =
+          'Restored default SOUL.md, but refreshing bootstrap.md failed. Restart Co-Pilot to regenerate bootstrap.md.';
+      }
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     } finally {
@@ -191,10 +213,11 @@ export class CopilotSoulModal extends LitElement {
     const bytes = utf8ByteLength(this.draft);
     const overLimit = bytes > MAX_COPILOT_SOUL_BYTES;
     const loading = !this.loaded && this.soulQuery.state.status === 'loading';
+    const authorizedReady = this.soulQuery.ready && this.soulQuery.actable && Boolean(this.loaded);
     const queryError = readFailureText(this.soulQuery);
     const canSave =
-      !this.saving && !loading && !overLimit && Boolean(this.draft.trim()) && this.dirty;
-    const canReset = !this.saving && !loading && Boolean(this.loaded?.isCustom);
+      authorizedReady && !this.saving && !overLimit && Boolean(this.draft.trim()) && this.dirty;
+    const canReset = authorizedReady && !this.saving && Boolean(this.loaded?.isCustom);
 
     return html`<style>
         copilot-soul-modal .csm-backdrop {
@@ -321,6 +344,11 @@ export class CopilotSoulModal extends LitElement {
           background: rgba(99, 102, 241, 0.14);
           color: ${colors.textPrimary};
         }
+        copilot-soul-modal .csm-banner--warning {
+          border: 1px solid rgba(245, 158, 11, 0.5);
+          background: rgba(245, 158, 11, 0.12);
+          color: #f6c453;
+        }
         copilot-soul-modal .csm-footer {
           display: flex;
           align-items: center;
@@ -384,6 +412,11 @@ export class CopilotSoulModal extends LitElement {
             ${this.error || queryError
               ? html`<div class="csm-banner csm-banner--error" role="alert">
                   <span>${this.error || queryError}</span>
+                </div>`
+              : nothing}
+            ${this.warning
+              ? html`<div class="csm-banner csm-banner--warning" role="status">
+                  <span>${this.warning}</span>
                 </div>`
               : nothing}
             ${this.notice

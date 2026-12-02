@@ -120,10 +120,14 @@ test('controller getSoul and setSoul persist SOUL.md and refresh bootstrap.md', 
   assert.match(refreshedBootstrap, /# Farmslot Co-Pilot Soul/);
 });
 
-test('controller setSoul serializes overlapping saves and preserves committed SOUL.md when bootstrap refresh fails', async (t) => {
+test('controller setSoul serializes overlapping saves, enforces queued authorization, and reports bootstrapRefreshed accurately', async (t) => {
   const home = await mkdtemp(path.join(tmpdir(), 'copilot-soul-race-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const store = new CopilotRuntimeStore(home);
+  let signalFirstEntered!: () => void;
+  const firstEntered = new Promise<void>((resolve) => {
+    signalFirstEntered = resolve;
+  });
   let releaseFirst!: () => void;
   let callCount = 0;
   const { controller, native } = testController({
@@ -132,6 +136,7 @@ test('controller setSoul serializes overlapping saves and preserves committed SO
     buildBootstrap: async ({ runtime, checkout }) => {
       callCount += 1;
       if (callCount === 1) {
+        signalFirstEntered();
         await new Promise<void>((resolve) => {
           releaseFirst = resolve;
         });
@@ -149,24 +154,42 @@ test('controller setSoul serializes overlapping saves and preserves committed SO
     },
   });
 
-  // Start overlapping saves: second save must wait for first and win in both SOUL.md and bootstrap.md.
+  // Start overlapping saves: second save waits on the barrier, and a revoked third caller cannot write.
   const first = controller.setSoul({ content: '# First Soul\n- Older version.\n' });
+  await firstEntered;
   const second = controller.setSoul({ content: '# Second Soul\n- Latest version.\n' });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  let revoked = false;
+  const thirdRevoked = controller.setSoul(
+    { content: '# Revoked Soul\n- Should not write.\n' },
+    () => {
+      if (revoked) throw new Error('Authorization revoked while queued');
+    },
+  );
+  revoked = true;
   releaseFirst();
-  await Promise.all([first, second]);
+
+  const [firstResult, secondResult] = await Promise.all([first, second]);
+  assert.equal(firstResult.bootstrapRefreshed, true);
+  assert.equal(secondResult.bootstrapRefreshed, true);
+  await assert.rejects(() => thirdRevoked, /Authorization revoked while queued/);
 
   const soulAfterRace = await readCopilotSoul(store);
   assert.match(soulAfterRace.content, /Latest version\./);
+  assert.doesNotMatch(soulAfterRace.content, /Should not write\./);
   const bootstrapAfterRace = await readFile(store.bootstrapPath, 'utf8');
   assert.match(bootstrapAfterRace, /Latest version\./);
   assert.doesNotMatch(bootstrapAfterRace, /Older version\./);
 
-  // If bootstrap refresh throws after SOUL.md is durably written, setSoul still succeeds.
-  const third = await controller.setSoul({
-    content: '# Third Soul\n- Durable even on brief error.\n',
+  // Audit records pre-session soul updates too.
+  const auditLines = (await readFile(store.auditPath, 'utf8')).trim().split('\n');
+  assert.ok(auditLines.some((line) => line.includes('"action":"soul-update"')));
+
+  // If bootstrap refresh throws after SOUL.md is durably written, setSoul succeeds with bootstrapRefreshed: false.
+  const fourth = await controller.setSoul({
+    content: '# Fourth Soul\n- Durable even on brief error.\n',
   });
-  assert.equal(third.isCustom, true);
+  assert.equal(fourth.isCustom, true);
+  assert.equal(fourth.bootstrapRefreshed, false);
   assert.match((await readCopilotSoul(store)).content, /Durable even on brief error\./);
 
   // Co-Pilot start injects scoped FARMSLOT_HOME and FARMSLOT_URL into native ensure only.

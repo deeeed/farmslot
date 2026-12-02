@@ -144,8 +144,9 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     section('Monitoring and log paths', monitoringPaths),
     section('Direct CLI tool directory', {
       environment:
-        'FARMSLOT_HOME and FARMSLOT_URL are pre-configured in your session environment; invoke `farmslot ...` directly without `env -u GW_URL` or `--url` boilerplate.',
+        'FARMSLOT_HOME and FARMSLOT_URL are pre-configured (and GW_URL is unset) in your session environment. Include `--url` in `farmslot` commands so routing targets this exact gateway even if an older `farmslot` binary is on PATH.',
       localGatewayUrl,
+      rpcTemplate: `farmslot --url ${localGatewayUrl} --json rpc <method> '<json>'`,
       coldBootRule:
         'On initial boot, read this brief once, reply with a single brief ready line (e.g. "Co-Pilot ready."), and wait for the operator — zero proactive scans or wasted tokens.',
       playbookSkill: {
@@ -154,66 +155,65 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
           'On-demand troubleshooting and workflow playbook. Read it only for deeper troubleshooting, incident triage, or unfamiliar Farmslot workflows; skip it on cold boot and simple status overviews.',
       },
       sandboxedAccess:
-        'Prefer typed read-only `farmslot rpc ...` calls, which route over WebSocket node-link across all configured machines without SSH or dangerous mode. Note: `health.ssh` in `fleet.status` is a legacy field name indicating node-link reachability — never shell out to manual `ssh` probes.',
+        'Prefer typed read-only `farmslot --url ... --json rpc ...` calls, which route over WebSocket node-link across all configured machines without SSH or dangerous mode. Note: `health.ssh` in `fleet.status` is a legacy field name indicating node-link reachability — never shell out to manual `ssh` probes.',
       commands: {
         fleetAndActiveRuns: {
-          command: "farmslot rpc operator.snapshot '{}'",
+          command: `farmslot --url ${localGatewayUrl} --json rpc operator.snapshot '{}'`,
           usage:
             'Primary fast-path overview of slot counts, machines, activeRuns (capped at 50), queue, pendingDecisions, and recentEvents. Check `fleet.checkedAt` and zero slot counts before treating fleet counts as current; if `counts.activeRuns == 50`, note possible truncation and use filtered `run.list`.',
         },
         singleRunInspection: {
-          command: `farmslot rpc run.contextBundle '{"runId":"<id>"}'`,
+          command: `farmslot --url ${localGatewayUrl} --json rpc run.contextBundle '{"runId":"<id>"}'`,
           usage:
             'Inspect a healthy or in-progress run (`run`, `currentSteps`, `pendingDecisions`, gateway-local `taskFiles` and `artifacts`). If a remote slot file preview is omitted, treat it as unavailable rather than absent and fall back to retained-artifact or node-link reads.',
         },
         failureRecovery: {
-          command: `farmslot rpc run.recoveryProposal '{"runId":"<id>"}'`,
+          command: `farmslot --url ${localGatewayUrl} --json rpc run.recoveryProposal '{"runId":"<id>"}'`,
           usage:
             'Use ONLY when diagnosing a blocked or failed run (calls `run.contextBundle` internally, so do not call both unless you need full previews beyond `proposal.evidence`). Check before raw logs.',
         },
         pendingDecisions: {
-          command: "farmslot rpc decision.list '{}'",
+          command: `farmslot --url ${localGatewayUrl} --json rpc decision.list '{}'`,
           usage:
             'Inspect full pending operator gates and action IDs when `operator.snapshot` summary is not enough.',
         },
         prRulesAndPrs: {
-          commands: ["farmslot rpc prRules.list '{}'", "farmslot rpc pr.list '{}'"],
+          commands: [
+            `farmslot --url ${localGatewayUrl} --json rpc prRules.list '{}'`,
+            `farmslot --url ${localGatewayUrl} --json rpc pr.list '{}'`,
+          ],
           usage: 'Inspect configured PR automation rules and tracked pull requests.',
         },
         recipeEvidence: {
-          command: `farmslot rpc run.recipeRunsForRun '{"runId":"<id>"}'`,
+          command: `farmslot --url ${localGatewayUrl} --json rpc run.recipeRunsForRun '{"runId":"<id>"}'`,
           usage: 'Inspect recipe executions and captured evidence metadata for a run.',
         },
         slotDiffs: {
-          commands: [
-            `farmslot rpc git.status '{"slotId":"<slot>"}'`,
-            `farmslot rpc git.branchDiff '{"slotId":"<slot>","base":"refs/remotes/origin/main"}'`,
-          ],
+          command: `farmslot --url ${localGatewayUrl} --json rpc git.branchDiff '{"slotId":"<slot>","base":"refs/remotes/origin/main"}'`,
           usage:
-            'Inspect local slot status and branch diff strictly read-only without running `git fetch`. Always pass a full `refs/...` base (e.g. `refs/remotes/origin/main`) to `git.branchDiff` so active worker checkouts are never mutated.',
+            'Inspect committed branch diff strictly read-only without running `git fetch` or taking index locks. Always pass a full `refs/...` base (e.g. `refs/remotes/origin/main`); use `operator.snapshot` or filtered `fleet.status` for lock-free slot state.',
         },
         nativeSessions: {
-          command: "farmslot rpc native.session.list '{}'",
+          command: `farmslot --url ${localGatewayUrl} --json rpc native.session.list '{}'`,
           usage: 'List active and recent native agent sessions across nodes.',
         },
         hostAndProviderHealth: {
           commands: [
-            "farmslot rpc gateway.doctor '{}'",
-            "farmslot rpc node.health.all '{}'",
-            "farmslot rpc copilot.status '{}'",
+            `farmslot --url ${localGatewayUrl} --json rpc gateway.doctor '{}'`,
+            `farmslot --url ${localGatewayUrl} --json rpc node.health.all '{}'`,
+            `farmslot --url ${localGatewayUrl} --json rpc copilot.status '{}'`,
           ],
           usage:
             'Check gateway readiness, per-host provider CLI health, and the last Co-Pilot provider probe.',
         },
         filteredFleetStatus: {
-          command:
-            "farmslot rpc fleet.status '{}' | jq '.fleet.slots[] | select(.lifecycle != \"ready\" or (.dispatchable | not) or .configError != null or .repoBlocker != null) | {slot, machine, project, lifecycle, phase, dispatchable, branch, health, configError, repoBlocker}'",
+          command: `farmslot --url ${localGatewayUrl} --json rpc fleet.status '{}' | jq '.fleet.slots[] | select(.lifecycle != "ready" or (.dispatchable | not) or .configError != null or .repoBlocker != null) | {slot, machine, project, lifecycle, phase, dispatchable, branch, health, configError, repoBlocker}'`,
           usage: 'Query per-slot health or topology; always filter through `jq` or Python.',
         },
         backlogAndQueue: {
           commands: [
-            `farmslot rpc backlog.list '{"status":"queued"}'`,
-            "farmslot rpc dispatch.queue.list '{}'",
+            `farmslot --url ${localGatewayUrl} --json rpc backlog.list '{"status":"queued"}'`,
+            `farmslot --url ${localGatewayUrl} --json rpc dispatch.queue.list '{}'`,
           ],
           usage: 'Inspect queued backlog items and active dispatch queue entries.',
         },

@@ -99,6 +99,7 @@ export async function writeCopilotSoul(
       content: DEFAULT_COPILOT_SOUL,
       defaultContent: DEFAULT_COPILOT_SOUL,
       isCustom: false,
+      bootstrapRefreshed: true,
       restartRecommended: true,
     };
   }
@@ -134,6 +135,7 @@ export async function writeCopilotSoul(
     defaultContent: DEFAULT_COPILOT_SOUL,
     isCustom: true,
     updatedAt: info.mtime.toISOString(),
+    bootstrapRefreshed: true,
     restartRecommended: true,
   };
 }

@@ -868,6 +868,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   },
   [Methods.COPILOT_SOUL_GET]: {
     ...domainDefinition,
+    persisted: false,
     timeoutMs: 10_000,
     dependencies: () => [copilotRuntimeKey],
   },

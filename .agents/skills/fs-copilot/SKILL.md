@@ -9,29 +9,29 @@ Use this playbook when an operator asks for deeper troubleshooting, failure tria
 
 Follow the voice, formatting, and operational rules from `## Co-Pilot Soul (SOUL.md)` in `bootstrap.md`.
 
-`FARMSLOT_HOME` and `FARMSLOT_URL` are pre-configured in your session environment, so run `farmslot` commands directly without `env -u GW_URL` or `--url` boilerplate:
+`FARMSLOT_HOME` and `FARMSLOT_URL` are pre-configured (and `GW_URL` is unset) in your session environment. Use the `rpcTemplate` from `Direct CLI tool directory` in `bootstrap.md` (with explicit `--url <localGatewayUrl>`) so routing targets this gateway even if an older `farmslot` binary is on `PATH`:
 
 ```bash
-farmslot rpc <method> '<json>'
+farmslot --url <localGatewayUrl> --json rpc <method> '<json>'
 ```
 
 ## Direct CLI / RPC queries
 
-Pick the narrowest compact RPC before falling back to larger payloads or disk reads.
+Pick the narrowest compact RPC before falling back to larger payloads or disk reads (passing `--url <localGatewayUrl> --json` from `bootstrap.md`).
 
-| Operator question                            | Direct command                                                                                                                         | Top-level response fields                                                                                                          |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Fleet, active runs, queue, or open decisions | `farmslot rpc operator.snapshot '{}'`                                                                                                  | `generatedAt`, `counts`, `fleet.checkedAt`, `fleet.summary`, `machines`, `activeRuns`, `queue`, `pendingDecisions`, `recentEvents` |
-| Healthy or in-progress single-run detail     | `farmslot rpc run.contextBundle '{"runId":"<id>"}'`                                                                                    | `run`, `currentSteps`, `pendingDecisions`, `taskFiles`, `artifacts`                                                                |
-| Why a run is blocked or failed               | `farmslot rpc run.recoveryProposal '{"runId":"<id>"}'`                                                                                 | `proposal` (`status`, `target`, `finding`, `evidence`, `confidence`, `nextSteps`)                                                  |
-| Full pending gate details                    | `farmslot rpc decision.list '{}'`                                                                                                      | Pending decision IDs, types, titles, run/slot refs, action IDs                                                                     |
-| PR rules and tracked pull requests           | `farmslot rpc prRules.list '{}'`, `farmslot rpc pr.list '{}'`                                                                          | Configured PR automation rules and tracked PR state                                                                                |
-| Recipe executions and captured evidence      | `farmslot rpc run.recipeRunsForRun '{"runId":"<id>"}'`                                                                                 | Recipe execution runs and validated evidence metadata                                                                              |
-| Slot status & read-only branch diff          | `farmslot rpc git.status '{"slotId":"<slot>"}'`, `farmslot rpc git.branchDiff '{"slotId":"<slot>","base":"refs/remotes/origin/main"}'` | Working tree changes and no-fetch branch diff stats (`refs/...` avoids mutating active worker checkouts)                           |
-| Native agent sessions                        | `farmslot rpc native.session.list '{}'`                                                                                                | Active and recent native sessions across execution nodes                                                                           |
-| Host, slot, or provider health               | `farmslot rpc gateway.doctor '{}'`, `farmslot rpc node.health.all '{}'`, `farmslot rpc copilot.status '{}'`                            | Gateway checks, per-host provider CLI health, last Co-Pilot startup probe                                                          |
-| Filtered per-slot status                     | `farmslot rpc fleet.status '{}' \| jq '...'`                                                                                           | Filtered `.fleet.slots[]` entries                                                                                                  |
-| Backlog records vs dispatch queue            | `farmslot rpc backlog.list '{"status":"queued"}'`, `farmslot rpc dispatch.queue.list '{}'`                                             | Backlog items by status; active dispatch queue entries                                                                             |
+| Operator question                            | RPC call                                                                 | Top-level response fields                                                                                                          |
+| -------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Fleet, active runs, queue, or open decisions | `operator.snapshot '{}'`                                                 | `generatedAt`, `counts`, `fleet.checkedAt`, `fleet.summary`, `machines`, `activeRuns`, `queue`, `pendingDecisions`, `recentEvents` |
+| Healthy or in-progress single-run detail     | `run.contextBundle '{"runId":"<id>"}'`                                   | `run`, `currentSteps`, `pendingDecisions`, `taskFiles`, `artifacts`                                                                |
+| Why a run is blocked or failed               | `run.recoveryProposal '{"runId":"<id>"}'`                                | `proposal` (`status`, `target`, `finding`, `evidence`, `confidence`, `nextSteps`)                                                  |
+| Full pending gate details                    | `decision.list '{}'`                                                     | Pending decision IDs, types, titles, run/slot refs, action IDs                                                                     |
+| PR rules and tracked pull requests           | `prRules.list '{}'`, `pr.list '{}'`                                      | Configured PR automation rules and tracked PR state                                                                                |
+| Recipe executions and captured evidence      | `run.recipeRunsForRun '{"runId":"<id>"}'`                                | Recipe execution runs and validated evidence metadata                                                                              |
+| Read-only slot branch diff (no fetch)        | `git.branchDiff '{"slotId":"<slot>","base":"refs/remotes/origin/main"}'` | Committed branch diff stats without fetching or taking index locks (`refs/...` skips `git fetch`)                                  |
+| Native agent sessions                        | `native.session.list '{}'`                                               | Active and recent native sessions across execution nodes                                                                           |
+| Host, slot, or provider health               | `gateway.doctor '{}'`, `node.health.all '{}'`, `copilot.status '{}'`     | Gateway checks, per-host provider CLI health, last Co-Pilot startup probe                                                          |
+| Filtered per-slot status (lock-free)         | `fleet.status '{}' \| jq '...'`                                          | Filtered `.fleet.slots[]` entries                                                                                                  |
+| Backlog records vs dispatch queue            | `backlog.list '{"status":"queued"}'`, `dispatch.queue.list '{}'`         | Backlog items by status; active dispatch queue entries                                                                             |
 
 Key nested shapes and caveats:
 
@@ -56,7 +56,7 @@ Key nested shapes and caveats:
 
 1. Call `farmslot rpc run.recoveryProposal '{"runId":"<id>"}'` first. It calls `run.contextBundle` internally and returns gateway-collected evidence, failure classification, and recommended next steps.
 2. Call `farmslot rpc run.contextBundle '{"runId":"<id>"}'` only if you need full task file or artifact previews beyond `proposal.evidence` (or when inspecting a healthy, in-progress run instead of a failure).
-3. Use `farmslot rpc run.recipeRunsForRun '{"runId":"<id>"}'` for recipe proof metadata and `farmslot rpc git.status '{"slotId":"<slot>"}'` or `farmslot rpc git.branchDiff '{"slotId":"<slot>","base":"refs/remotes/origin/main"}'` for no-fetch slot code diffs.
+3. Use `run.recipeRunsForRun '{"runId":"<id>"}'` for recipe proof metadata and `git.branchDiff '{"slotId":"<slot>","base":"refs/remotes/origin/main"}'` for no-fetch, lock-free slot code diffs.
 4. Read targeted local logs under `logsDir` or `runArchiveDir` (from `Monitoring and log paths`) only if RPC evidence leaves the root cause unclear.
 5. Report the concrete failure, cite exact step names, artifact paths, or log lines, and list the recovery options.
 
