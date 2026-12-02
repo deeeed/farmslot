@@ -724,9 +724,8 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
           : [],
       );
       if (violation !== null) {
-        stream.error(
-          healViolationError(violation, violationUserAction(violation, adapter, result)),
-        );
+        const userAction = violationUserAction(violation, adapter, result);
+        stream.error(healViolationError(violation, userAction));
         if (stream.enabled) {
           stream.complete('fail', violation.exitCode, {
             ...(fallbacks.length > 0 ? { fallbacks } : {}),
@@ -742,6 +741,7 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
           adapter,
           fallbacks,
           report?.path,
+          userAction,
         );
       }
       if (!report) throw new Error('Recipe run did not finalize its report.');

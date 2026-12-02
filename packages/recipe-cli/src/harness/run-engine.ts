@@ -946,7 +946,7 @@ export function runHealViolation(
 ): HealBoundViolation | null {
   if (result.status === 'pass' || result.status === 'unknown') return null;
   // One trace snapshot for the capture check and the classification.
-  const trace = readRunTraceEntries(result.tracePath);
+  const trace = readRunTraceEntries(result.tracePath) ?? null;
   const interruption = loneCaptureInterruption(result, trace);
   if (interruption) return captureInterruptedViolation(interruption);
   const entries = (trace ?? []).filter(isRecord);
@@ -1030,8 +1030,10 @@ export function emitHealViolation(
   adapter?: string,
   fallbacks: RunFallbackEvidence[] = [],
   reportPath?: string,
+  // The next step the caller already resolved for its stream event.
+  resolvedUserAction?: string,
 ): number {
-  const userAction = violationUserAction(violation, adapter, result);
+  const userAction = resolvedUserAction ?? violationUserAction(violation, adapter, result);
   if (json) {
     console.log(
       JSON.stringify(

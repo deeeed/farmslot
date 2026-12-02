@@ -48,15 +48,16 @@ export function readRunTraceEntries(tracePath: string): unknown[] | undefined {
 
 /**
  * The run's capture interruption when it is the run's only failure (see onlyCaptureInterrupted).
- * A caller that already read the trace passes its entries, so the run is judged on one snapshot.
+ * A caller that already read the trace passes its entries, or null when it could not read it,
+ * so the run is judged on one snapshot; without them this reads the trace.
  */
 export function loneCaptureInterruption(
   result: Pick<RecipeRunResult, 'tracePath' | 'captureInterruption'>,
-  traceEntries?: readonly unknown[],
+  traceEntries?: readonly unknown[] | null,
 ): RecipeRunCaptureInterruption | undefined {
   if (!result.captureInterruption) return undefined;
   // An unreadable trace is not a lone interruption, so the run is classified as a failure.
-  const entries = traceEntries ?? readRunTraceEntries(result.tracePath);
+  const entries = traceEntries === undefined ? readRunTraceEntries(result.tracePath) : traceEntries;
   return entries && onlyCaptureInterrupted(entries) ? result.captureInterruption : undefined;
 }
 

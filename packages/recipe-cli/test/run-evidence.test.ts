@@ -68,7 +68,11 @@ import {
   writeRunReport,
   writeViolationReport,
 } from '../src/harness/index.js';
-import { runHealViolation, violationUserAction } from '../src/harness/run-engine.js';
+import {
+  emitHealViolation,
+  runHealViolation,
+  violationUserAction,
+} from '../src/harness/run-engine.js';
 
 const DEFAULT_HOST = harnessHost();
 const SHOP_HOST = {
@@ -2003,7 +2007,7 @@ describe('live adapter scripts', () => {
     }
   });
 
-  test('a run reports a declared live adapter failure even beside a capture interruption', () => {
+  test('a run reports a declared live adapter failure even beside a capture interruption', (t) => {
     const tracePath = path.join(tempRoot('coded-trace-'), 'trace.json');
     const declaredEntry = {
       node: 'launch',
@@ -2042,6 +2046,28 @@ describe('live adapter scripts', () => {
     assert.equal(violationUserAction(violation, 'web', paths), 'shop start');
     const classified = { code: 'APP_LOGIC_FAILURE', exitCode: 1, message: 'app', userAction: 'x' };
     assert.equal(violationUserAction(classified, 'web', paths), 'platform next step');
+    // A next step the caller resolved is used as is: the hook is not asked again.
+    let hookCalls = 0;
+    useAdapters(fakeAdapter('web', { run: { violationUserAction: () => `call ${++hookCalls}` } }));
+    const resolved = violationUserAction(classified, 'web', paths);
+    const report = { ...paths, artifactManifestPath: 'artifact-manifest.json' };
+    const log = t.mock.method(console, 'log', () => undefined);
+    emitHealViolation(
+      true,
+      'run',
+      report,
+      classified,
+      newHealState(),
+      'web',
+      [],
+      undefined,
+      resolved,
+    );
+    assert.equal(hookCalls, 1);
+    const printed = JSON.parse(String(log.mock.calls[0]?.arguments[0])) as {
+      error: { userAction: string };
+    };
+    assert.equal(printed.error.userAction, 'call 1');
   });
 
   test('bundles with the exact esbuild and es-module-lexer the package pins', async () => {

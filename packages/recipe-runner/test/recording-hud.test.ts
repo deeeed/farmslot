@@ -189,6 +189,8 @@ for (const outcome of [
     }
     if (outcome === 'interrupted-hud-closed') {
       assert.ok(loneCaptureInterruption(result));
+      // A caller whose own read failed passes null: no second read, not lone.
+      assert.equal(loneCaptureInterruption(result, null), undefined);
       const trace = JSON.parse(await readFile(result.tracePath, 'utf8'));
       assert.equal(
         trace.find((entry: { nodeId: string }) => entry.nodeId === 'recipe-complete:hud')
