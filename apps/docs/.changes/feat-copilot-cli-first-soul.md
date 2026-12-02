@@ -1,0 +1,1 @@
+- Document `copilot.soul.get` and `copilot.soul.set` in the generated Gateway API reference.

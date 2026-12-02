@@ -9,6 +9,9 @@ import {
   type CopilotConfigureResult,
   type CopilotDelivery,
   type CopilotRuntimeSession,
+  type CopilotSoulGetResult,
+  type CopilotSoulSetParams,
+  type CopilotSoulSetResult,
   type CopilotStartParams,
   type CopilotStartResult,
   type CopilotStatusResult,
@@ -61,6 +64,7 @@ import {
   CopilotRuntimeStore,
   type PersistedCopilotRuntime,
 } from './session-store.js';
+import { readCopilotSoul, writeCopilotSoul } from './soul.js';
 
 type Emit = (event: string, payload: unknown) => void;
 type CopilotNative = Pick<
@@ -583,7 +587,7 @@ export class CopilotRuntimeController {
     const brief = await this.buildBootstrap({
       runtime: { runner, model, safetyTier, nativeSession: session.nativeSession },
       checkout: session.checkout,
-      workload: this.workload(true),
+      store: this.store,
     });
     await this.store.writeBootstrap(brief);
     const originator = currentSessionOriginator();
@@ -641,7 +645,7 @@ export class CopilotRuntimeController {
       owner,
       attempt,
       commandId,
-      `Read ${this.store.bootstrapPath} once to load your farm monitoring map, log paths, and typed gateway RPC instructions, then reply with a single brief ready line (e.g. "Co-Pilot ready.") and stop. Do not run extra tool calls, RPC probes, source greps, or remote checks until the operator asks. Context is not authorization; propose side effects for operator confirmation and never approve, publish, merge, dispatch, or fan out without it.`,
+      `Read ${this.store.bootstrapPath} once to load your SOUL.md style guide, monitoring paths, and direct \`farmslot\` CLI tool directory, then reply with a single brief ready line (e.g. "Co-Pilot ready.") and stop. Do not run extra tool calls, RPC probes, source greps, or remote checks until the operator asks. Context is not authorization; propose side effects for operator confirmation and never approve, publish, merge, dispatch, or fan out without it.`,
     );
     const observed = await this.native.commandStatus(owner, attempt, commandId, true);
     if (this.disposed) throw new Error('Co-Pilot controller closed during launch');
@@ -734,6 +738,41 @@ export class CopilotRuntimeController {
     });
     this.emitRuntime();
     return { ok: true, session };
+  }
+  async getSoul(): Promise<CopilotSoulGetResult> {
+    await this.initialize();
+    return readCopilotSoul(this.store);
+  }
+  async setSoul(
+    params: CopilotSoulSetParams,
+    authorize: () => void = () => {},
+  ): Promise<CopilotSoulSetResult> {
+    await this.initialize();
+    authorize();
+    const result = await writeCopilotSoul(this.store, params);
+    const session = this.persisted?.session;
+    const checkout = session?.checkout ?? (await this.inspectCheckout(this.checkout));
+    const resolved = session
+      ? { runner: session.runner, model: session.model }
+      : resolveCopilotRunner();
+    const brief = await this.buildBootstrap({
+      runtime: {
+        runner: resolved.runner,
+        model: resolved.model,
+        safetyTier: session?.safetyTier ?? initialSafetyTier(),
+        ...(session?.nativeSession ? { nativeSession: session.nativeSession } : {}),
+      },
+      checkout,
+      store: this.store,
+    });
+    await this.store.writeBootstrap(brief);
+    resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
+    await this.audit('soul-update', {
+      reset: Boolean(params.reset),
+      isCustom: result.isCustom,
+      bytes: Buffer.byteLength(result.content, 'utf8'),
+    });
+    return result;
   }
   private backgroundFailed(error: unknown): void {
     // Stop the failed observer. The next status read persists/reports this failure and

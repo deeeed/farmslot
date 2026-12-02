@@ -1,6 +1,9 @@
 import type {
   CopilotConfigureParams,
   CopilotConfigureResult,
+  CopilotSoulGetResult,
+  CopilotSoulSetParams,
+  CopilotSoulSetResult,
   CopilotStartParams,
   CopilotStartResult,
   CopilotStatusResult,
@@ -33,4 +36,15 @@ export function copilotStop(
   authorize?: () => void,
 ): Promise<CopilotStopResult> {
   return getCopilotRuntime().stop(params, authorize);
+}
+
+export function copilotSoulGet(): Promise<CopilotSoulGetResult> {
+  return getCopilotRuntime().getSoul();
+}
+
+export function copilotSoulSet(
+  params: CopilotSoulSetParams,
+  authorize?: () => void,
+): Promise<CopilotSoulSetResult> {
+  return getCopilotRuntime().setSoul(params, authorize);
 }

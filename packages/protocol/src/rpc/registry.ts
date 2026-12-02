@@ -464,6 +464,8 @@ export const Methods = {
   COPILOT_CONFIGURE: 'copilot.configure',
   COPILOT_START: 'copilot.start',
   COPILOT_STOP: 'copilot.stop',
+  COPILOT_SOUL_GET: 'copilot.soul.get',
+  COPILOT_SOUL_SET: 'copilot.soul.set',
 
   // Node Health
   NODE_HEALTH: 'node.health',

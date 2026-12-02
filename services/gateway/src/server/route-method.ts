@@ -52,6 +52,7 @@ import {
   type ConfigTemplatesParams,
   type CopilotConfigureParams,
   type CopilotFormatInstructionParams,
+  type CopilotSoulSetParams,
   type CopilotStartParams,
   type CopilotStopParams,
   type CredentialIssueParams,
@@ -353,6 +354,8 @@ import {
 import { copilotFormatInstruction } from '../methods/copilot.js';
 import {
   copilotConfigure,
+  copilotSoulGet,
+  copilotSoulSet,
   copilotStart,
   copilotStatus,
   copilotStop,
@@ -2180,6 +2183,10 @@ async function routeAuthorizedMethod(
       return copilotStart(p as CopilotStartParams, authorizeInteractiveCommand);
     case Methods.COPILOT_STOP:
       return copilotStop(p as CopilotStopParams, authorizeInteractiveCommand);
+    case Methods.COPILOT_SOUL_GET:
+      return copilotSoulGet();
+    case Methods.COPILOT_SOUL_SET:
+      return copilotSoulSet(p as CopilotSoulSetParams, authorizeInteractiveCommand);
     // Improvement
     case Methods.IMPROVEMENT_CHAT:
       return improvementChat(p as ImprovementChatParams, emit);

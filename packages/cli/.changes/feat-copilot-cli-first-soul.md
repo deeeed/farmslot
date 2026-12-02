@@ -1,0 +1,1 @@
+- Honor `FARMSLOT_URL` ahead of `GW_URL` in gateway target resolution, reusing matching stored profile credentials and allowing unauthenticated loopback fallback only.

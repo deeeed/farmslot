@@ -201,6 +201,13 @@ export function resolveOperatorCheckout(): string {
   return path.resolve(process.env.FARMSLOT_OPERATOR_CHECKOUT?.trim() || farmslotRoot());
 }
 
+export function copilotLocalGatewayUrl(
+  port: string | number | undefined = process.env.GATEWAY_PORT,
+): string {
+  const resolvedPort = String(port ?? '7777').trim() || '7777';
+  return `ws://localhost:${resolvedPort}`;
+}
+
 export function resolveCopilotRunner(input?: {
   runner?: string;
   model?: string;

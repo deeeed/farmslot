@@ -122,6 +122,8 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `copilot.configure`         | rpc-only |             |     | Shared Co-Pilot runtime configuration is client-neutral; use `farmslot rpc copilot.configure [json]` until a typed CLI lifecycle command is promoted. |
 | `copilot.start`             | rpc-only |             |     | Shared Co-Pilot runtime lifecycle is client-neutral; use `farmslot rpc copilot.start [json]` until a typed CLI lifecycle command is promoted.         |
 | `copilot.stop`              | rpc-only |             |     | Shared Co-Pilot runtime lifecycle is client-neutral; use `farmslot rpc copilot.stop [json]` until a typed CLI lifecycle command is promoted.          |
+| `copilot.soul.get`          | rpc-only |             |     | Shared Co-Pilot SOUL.md configuration is client-neutral; use `farmslot rpc copilot.soul.get` until a typed CLI lifecycle command is promoted.         |
+| `copilot.soul.set`          | rpc-only |             |     | Shared Co-Pilot SOUL.md configuration is client-neutral; use `farmslot rpc copilot.soul.set [json]` until a typed CLI lifecycle command is promoted.  |
 
 ## credential.\*
 

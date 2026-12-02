@@ -866,6 +866,11 @@ export const RESOURCE_QUERY_DEFINITIONS = {
       { family: 'sources', scope: 'farm' },
     ],
   },
+  [Methods.COPILOT_SOUL_GET]: {
+    ...domainDefinition,
+    timeoutMs: 10_000,
+    dependencies: () => [copilotRuntimeKey],
+  },
   [Methods.CHAT_CONTEXT]: {
     ...domainDefinition,
     dependencies: () => [

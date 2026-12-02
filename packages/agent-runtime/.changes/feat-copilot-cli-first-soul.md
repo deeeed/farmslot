@@ -1,0 +1,1 @@
+- Include `FARMSLOT_URL` in the native host runtime environment fingerprint so detached supervisors recycle cleanly when local gateway routing changes.

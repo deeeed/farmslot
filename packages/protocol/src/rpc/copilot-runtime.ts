@@ -8,7 +8,12 @@ export const CopilotRuntimeMethods = {
   configure: Methods.COPILOT_CONFIGURE,
   start: Methods.COPILOT_START,
   stop: Methods.COPILOT_STOP,
+  soulGet: Methods.COPILOT_SOUL_GET,
+  soulSet: Methods.COPILOT_SOUL_SET,
 } as const;
+
+/** Maximum UTF-8 byte length accepted for a custom Co-Pilot SOUL.md file. */
+export const MAX_COPILOT_SOUL_BYTES = 16 * 1024;
 
 export const COPILOT_TMUX_SESSION = 'farmslot-copilot';
 export const COPILOT_TMUX_WINDOW_NAME = 'agent';
@@ -189,4 +194,28 @@ export interface CopilotStopResult {
 
 export interface CopilotRuntimeUpdatedPayload {
   session: CopilotRuntimeSession;
+}
+
+export interface CopilotSoulGetParams {}
+
+export interface CopilotSoulGetResult {
+  path: string;
+  content: string;
+  defaultContent: string;
+  isCustom: boolean;
+  updatedAt?: string;
+}
+
+export interface CopilotSoulSetParams {
+  content?: string;
+  reset?: boolean;
+}
+
+export interface CopilotSoulSetResult {
+  path: string;
+  content: string;
+  defaultContent: string;
+  isCustom: boolean;
+  updatedAt?: string;
+  restartRecommended: boolean;
 }

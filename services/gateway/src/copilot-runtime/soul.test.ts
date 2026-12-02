@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { MAX_COPILOT_SOUL_BYTES } from '@farmslot/protocol';
+
+import { buildCopilotBootstrapBrief } from './bootstrap-brief.js';
+import { CopilotRuntimeStore } from './session-store.js';
+import {
+  DEFAULT_COPILOT_SOUL,
+  formatCopilotSoulForBootstrap,
+  readCopilotSoul,
+  writeCopilotSoul,
+} from './soul.js';
+import { testController } from './test-helpers.js';
+
+test('readCopilotSoul returns default template when no custom SOUL.md exists', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-soul-default-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const store = new CopilotRuntimeStore(home);
+
+  const soul = await readCopilotSoul(store);
+  assert.equal(soul.path, path.join(home, 'copilot-runtime', 'SOUL.md'));
+  assert.equal(soul.isCustom, false);
+  assert.equal(soul.content, DEFAULT_COPILOT_SOUL);
+  assert.equal(soul.defaultContent, DEFAULT_COPILOT_SOUL);
+  assert.equal(soul.updatedAt, undefined);
+});
+
+test('writeCopilotSoul writes atomically with 0600 perms, validates size/emptiness, and resets cleanly', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-soul-write-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const store = new CopilotRuntimeStore(home);
+
+  await assert.rejects(() => writeCopilotSoul(store, { content: '   \n\t  ' }), /cannot be empty/);
+  await assert.rejects(
+    () => writeCopilotSoul(store, { content: 'A'.repeat(MAX_COPILOT_SOUL_BYTES + 1) }),
+    /exceeds maximum size/,
+  );
+
+  const saved = await writeCopilotSoul(store, {
+    content: '# My Co-Pilot Soul\r\n- Always answer in 3 bullets.\r\n',
+  });
+  assert.equal(saved.isCustom, true);
+  assert.equal(saved.restartRecommended, true);
+  assert.equal(saved.content, '# My Co-Pilot Soul\n- Always answer in 3 bullets.\n');
+  assert.ok(saved.updatedAt);
+
+  const fileStat = await stat(store.soulPath);
+  assert.equal(fileStat.mode & 0o777, 0o600);
+
+  const loaded = await readCopilotSoul(store);
+  assert.equal(loaded.isCustom, true);
+  assert.equal(loaded.content, saved.content);
+
+  const reset = await writeCopilotSoul(store, { reset: true });
+  assert.equal(reset.isCustom, false);
+  assert.equal(reset.restartRecommended, true);
+  assert.equal(reset.content, DEFAULT_COPILOT_SOUL);
+
+  const afterReset = await readCopilotSoul(store);
+  assert.equal(afterReset.isCustom, false);
+  assert.equal(afterReset.content, DEFAULT_COPILOT_SOUL);
+});
+
+test('formatCopilotSoulForBootstrap redacts secrets and bounds oversized files', () => {
+  const withSecret = formatCopilotSoulForBootstrap(
+    'Use token=ghp_12345678901234567890 and Bearer topsecretvalue',
+  );
+  assert.doesNotMatch(withSecret, /ghp_/);
+  assert.doesNotMatch(withSecret, /topsecretvalue/);
+  assert.match(withSecret, /\[REDACTED\]/);
+
+  const huge = formatCopilotSoulForBootstrap('X'.repeat(MAX_COPILOT_SOUL_BYTES + 2_000));
+  assert.ok(Buffer.byteLength(huge, 'utf8') <= MAX_COPILOT_SOUL_BYTES + 64);
+  assert.match(huge, /truncated/);
+});
+
+test('controller getSoul and setSoul persist SOUL.md and refresh bootstrap.md', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-soul-controller-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const store = new CopilotRuntimeStore(home);
+  const { controller } = testController({
+    home,
+    checkout: '/operator/farmslot',
+    buildBootstrap: async ({ runtime, checkout }) =>
+      buildCopilotBootstrapBrief({
+        generatedAt: '2026-12-02T00:00:00.000Z',
+        soul: (await readCopilotSoul(store)).content,
+        runtime,
+        checkout,
+        savedMemory: '',
+      }),
+  });
+
+  const initial = await controller.getSoul();
+  assert.equal(initial.isCustom, false);
+
+  let authorized = false;
+  const updated = await controller.setSoul(
+    { content: '# Operator Soul\n- Lead with slot health.\n' },
+    () => {
+      authorized = true;
+    },
+  );
+  assert.equal(authorized, true);
+  assert.equal(updated.isCustom, true);
+  assert.equal(updated.restartRecommended, true);
+
+  const bootstrap = await readFile(store.bootstrapPath, 'utf8');
+  assert.match(bootstrap, /## Co-Pilot Soul \(SOUL\.md\)/);
+  assert.match(bootstrap, /Lead with slot health\./);
+
+  const reset = await controller.setSoul({ reset: true });
+  assert.equal(reset.isCustom, false);
+  const refreshedBootstrap = await readFile(store.bootstrapPath, 'utf8');
+  assert.doesNotMatch(refreshedBootstrap, /Lead with slot health\./);
+  assert.match(refreshedBootstrap, /# Farmslot Co-Pilot Soul/);
+});

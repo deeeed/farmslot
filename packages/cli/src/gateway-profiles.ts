@@ -282,10 +282,12 @@ function targetForMatchedUrl(
 
 /**
  * Resolve which gateway a command targets.
- * Precedence: --url > --gateway <name> > GW_URL env (back-compat) >
+ * Precedence: --url > --gateway <name> > FARMSLOT_URL env > GW_URL env (back-compat) >
  * active profile > default localhost. Explicit URLs reuse only the matching
- * stored profile. GW_URL requires a match and never falls back to the active
- * profile or a credential belonging to another gateway.
+ * stored profile. FARMSLOT_URL reuses a matching stored profile (or unauthenticated
+ * loopback when no profile matches, e.g. Co-Pilot against a local dev gateway).
+ * GW_URL requires a match and never falls back to the active profile or a
+ * credential belonging to another gateway.
  *
  * The profile store is read lazily: a corrupt gateways.json must never break
  * explicit --url invocations. A malformed store fails env/profile routing.
@@ -331,6 +333,21 @@ export function resolveGatewayTarget(
       profileName: opts.gateway,
       source: 'gateway-flag',
     };
+  }
+
+  const farmslotUrl = env.FARMSLOT_URL?.trim();
+  if (farmslotUrl) {
+    const target = targetForMatchedUrl(farmslotUrl, 'env', getProfiles(), credentialFor);
+    if (target) return target;
+    if (URL.canParse(farmslotUrl) && isLoopbackHost(new URL(farmslotUrl).hostname)) {
+      return { url: farmslotUrl, source: 'env' };
+    }
+    throw Object.assign(
+      new Error(
+        'No stored gateway profile matches FARMSLOT_URL; add and log in to a profile for the gateway URL in FARMSLOT_URL with farmslot gateway add and farmslot login',
+      ),
+      { userAction: 'farmslot gateway add <name> <ws-url> && farmslot login <name>' },
+    );
   }
 
   if (env.GW_URL) {

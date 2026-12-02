@@ -28,6 +28,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import './copilot-ops-dock.js';
+import './copilot-soul-modal.js';
 import './native-session-view.js';
 import './chat-message.js';
 import '../shared/review-dispatch-picker.js';
@@ -79,6 +80,7 @@ export class ChatPanel extends LitElement {
   @state() private busy = false;
   @state() private error = '';
   @state() private settings = false;
+  @state() private soulOpen = false;
   @state() private dangerous = false;
   @state() private phrase = '';
   @state() private autostart = false;
@@ -832,15 +834,26 @@ export class ChatPanel extends LitElement {
         </nav>
         ${this.targetChoice === 'copilot'
           ? html`<button
-              type="button"
-              class=${this.settings ? 'copilot-btn--active' : ''}
-              data-testid="copilot-settings"
-              @click=${() => {
-                this.settings = !this.settings;
-              }}
-            >
-              Settings
-            </button>`
+                type="button"
+                class=${this.soulOpen ? 'copilot-btn--active' : ''}
+                data-testid="copilot-soul"
+                ?disabled=${!this.nativeCopilotSupported}
+                @click=${() => {
+                  this.soulOpen = true;
+                }}
+              >
+                Soul
+              </button>
+              <button
+                type="button"
+                class=${this.settings ? 'copilot-btn--active' : ''}
+                data-testid="copilot-settings"
+                @click=${() => {
+                  this.settings = !this.settings;
+                }}
+              >
+                Settings
+              </button>`
           : nothing}
         ${!active && runtime?.nativeSession
           ? html`<button
@@ -872,6 +885,15 @@ export class ChatPanel extends LitElement {
             </button>`
           : nothing}
       </div>
+      ${this.targetChoice === 'copilot'
+        ? html`<copilot-soul-modal
+            .open=${this.soulOpen}
+            .copilotActive=${Boolean(active)}
+            @close=${() => {
+              this.soulOpen = false;
+            }}
+          ></copilot-soul-modal>`
+        : nothing}
       ${opsDock
         ? html`<copilot-ops-dock
             .dockState=${opsDock}

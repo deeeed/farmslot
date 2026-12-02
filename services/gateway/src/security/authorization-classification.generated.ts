@@ -75,6 +75,8 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'config.templates': { classification: 'admin' },
   'copilot.configure': { classification: 'admin' },
   'copilot.formatInstruction': { classification: 'admin' },
+  'copilot.soul.get': { classification: 'admin' },
+  'copilot.soul.set': { classification: 'admin' },
   'copilot.start': { classification: 'admin' },
   'copilot.status': { classification: 'admin' },
   'copilot.stop': { classification: 'admin' },

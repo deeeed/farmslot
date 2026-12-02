@@ -386,6 +386,14 @@ async function main(): Promise<void> {
     }
   }
 
+  // Expose local farm home and gateway URL (never credentials) so Co-Pilot and local native
+  // sessions can run `farmslot ...` directly against this gateway without boilerplate flags.
+  if (!process.env.FARMSLOT_HOME?.trim()) {
+    process.env.FARMSLOT_HOME = currentFarmPaths('gateway').home;
+  }
+  const activeGatewayPort = Number(process.env.GATEWAY_PORT) || PORT;
+  process.env.FARMSLOT_URL = `ws://localhost:${activeGatewayPort}`;
+
   const gatewayAuthRuntime = createGatewayAuthRuntime();
   const host =
     process.env.GATEWAY_HOST?.trim() ||
