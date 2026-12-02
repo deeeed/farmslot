@@ -19,6 +19,7 @@ import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
 
 const pressHandlers = new Map<string, () => void>();
 const imageErrorHandlers = new Map<string, () => void>();
+const imageReadFailureHandlers = new Map<string, (reason: 'mismatch' | 'unavailable') => void>();
 
 interface PrimitiveProps {
   children?: ReactNode;
@@ -60,12 +61,15 @@ mock.module('../../../components/ArtifactImage', {
       uri,
       artifact,
       onError,
+      onReadFailure,
     }: {
       uri: string;
       artifact: { path: string };
       onError?: () => void;
+      onReadFailure?: (reason: 'mismatch' | 'unavailable') => void;
     }) => {
       if (onError) imageErrorHandlers.set(artifact.path, onError);
+      if (onReadFailure) imageReadFailureHandlers.set(artifact.path, onReadFailure);
       return React.createElement('img', { src: uri, alt: artifact.path });
     },
   },
@@ -440,8 +444,9 @@ test('renders review-gate card with cost pill, claim verdict chips, pinned thumb
   assert.match(markup, /companion-interactive-gate-action-9:0-hold/);
   assert.match(markup, /companion-interactive-gate-open-9:0/);
 
-  // ArtifactImage receives an explicit onError handler so failed thumbnails surface an unavailable state.
+  // ArtifactImage receives both onError and onReadFailure so native image errors and SHA-256/read failures surface unavailable state.
   assert.equal(typeof imageErrorHandlers.get('artifacts/after.png'), 'function');
+  assert.equal(typeof imageReadFailureHandlers.get('artifacts/after.png'), 'function');
 
   // Pressing Open evidence preserves the gate's decisionId and bundleDigest snapshot on navigation.
   pressHandlers.get('companion-interactive-gate-open-9:0')?.();

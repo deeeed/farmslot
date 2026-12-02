@@ -1613,7 +1613,11 @@ export class NativeInteractiveCardElement extends LitElement {
         // Defer video playback-grant requests until the operator explicitly clicks the tile.
         const imgUrl = isVideo ? undefined : this.artifactUrlFor(item, scope);
         const imgSrc =
-          imgUrl === undefined ? '' : this.resolveArtifactUrl ? imgUrl : gatewayMediaSrc(imgUrl);
+          imgUrl === undefined
+            ? ''
+            : this.resolveArtifactUrl
+              ? imgUrl
+              : gatewayMediaSrc(imgUrl, 'url', () => this.markMediaFailed(mediaKey));
         return html`<button
           type="button"
           class="media-tile"
@@ -1666,8 +1670,11 @@ export class NativeInteractiveCardElement extends LitElement {
     const item = this.lightboxItem;
     if (!item) return nothing;
     const url = this.artifactUrlFor(item, this.lightboxScope);
-    const imgSrc = this.resolveArtifactUrl ? url : gatewayMediaSrc(url);
-    const vidSrc = this.resolveArtifactUrl ? url : gatewayVideoSrc(url);
+    const onLightboxError = () => {
+      this.lightboxMediaFailed = true;
+    };
+    const imgSrc = this.resolveArtifactUrl ? url : gatewayMediaSrc(url, 'url', onLightboxError);
+    const vidSrc = this.resolveArtifactUrl ? url : gatewayVideoSrc(url, onLightboxError);
     return html`<div
       class="lightbox-backdrop"
       data-testid="interactive-media-lightbox"

@@ -6,6 +6,7 @@ import type { RunDecision } from '@farmslot/protocol';
 import {
   decisionActionHelp,
   linkedPublicationGate,
+  linkedRunEvidencePin,
   publicationGateWaitingTitle,
   retainedEvidenceGate,
 } from './run-detail-decision-renderers.js';
@@ -110,4 +111,90 @@ test('a recording link pins a saved gate even when a newer gate has the same pac
     linkedPublicationGate(run, '#run/other?review=AC-1&reviewDecision=old-gate'),
     undefined,
   );
+});
+
+test('linkedRunEvidencePin routes output-review decisions cleanly and enforces artifactBundle pins', () => {
+  const digestA = 'a'.repeat(64);
+  const digestB = 'b'.repeat(64);
+  const digestMissing = 'c'.repeat(64);
+  const outputReview: RunDecision = {
+    id: 'out-rev-1',
+    type: 'engine_human_gate',
+    title: 'Output review',
+    description: 'Inspect report',
+    actions: [],
+    createdAt: '2026-01-01',
+    resolvedAt: '2026-01-02',
+    resolvedAction: 'mark-reviewed',
+    payload: {
+      kind: 'output-review',
+      manifestDigest: 'manifest-1',
+      reportPath: 'artifacts/report.md',
+      artifactBundle: {
+        storeId: 's1',
+        bundleDigest: digestA,
+        taskKey: 't1',
+        manifestDigest: 'manifest-1',
+      },
+    },
+  };
+  const run = {
+    id: 'run-1',
+    decisions: [outputReview],
+    output: {
+      capturedAt: '2026-01-03',
+      workerFinished: true,
+      artifactManifest: [],
+      manifestDigest: 'manifest-2',
+      artifactBundle: {
+        storeId: 's1',
+        bundleDigest: digestB,
+        taskKey: 't1',
+        manifestDigest: 'manifest-2',
+      },
+    },
+  };
+
+  // Explicit output-review pin resolves to output-review (not publication gate unavailable).
+  const outPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&reviewDecision=out-rev-1&artifactBundle=${digestA}`,
+  );
+  assert.equal(outPin?.status, 'output-review');
+  if (outPin?.status === 'output-review') {
+    assert.equal(outPin.decision.id, 'out-rev-1');
+    assert.equal(outPin.bundleDigest, digestA);
+  }
+  assert.equal(
+    linkedPublicationGate(run, `#run/run-1?panel=evidence&tab=evidence&reviewDecision=out-rev-1`),
+    undefined,
+  );
+
+  // Bundle-only link matching historical output-review binds to that decision.
+  const bundleDecisionPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&artifactBundle=${digestA}`,
+  );
+  assert.equal(bundleDecisionPin?.status, 'output-review');
+
+  // Bundle-only link matching current run output binds to run-output.
+  const bundleOutputPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&artifactBundle=${digestB}`,
+  );
+  assert.deepEqual(bundleOutputPin, { status: 'run-output', bundleDigest: digestB });
+
+  // Stale/unknown bundle digest after recapture is explicitly unavailable (never falls back to latest).
+  const missingPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&artifactBundle=${digestMissing}`,
+  );
+  assert.equal(missingPin?.status, 'unavailable');
+
+  // Conflicting decisionId + bundleDigest is explicitly unavailable.
+  const mismatchPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&reviewDecision=out-rev-1&artifactBundle=${digestB}`,
+  );
+  assert.equal(mismatchPin?.status, 'unavailable');
 });

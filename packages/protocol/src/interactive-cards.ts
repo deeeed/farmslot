@@ -1037,59 +1037,61 @@ const REVIEW_GATE_CARD_KIND: InteractiveCardKindSpec<InteractiveReviewGateCard> 
       if (parsedClaims.length > 0) claims = parsedClaims;
     }
 
-    let media: InteractiveMediaItem[] | undefined;
+    let derivedDecisionId = decisionId.value;
+    let derivedBundleDigest = bundleDigest.value;
+
+    let rawMedia: InteractiveMediaItem[] | undefined;
     if (Object.hasOwn(raw, 'media') && raw.media !== undefined) {
       if (!Array.isArray(raw.media) || raw.media.length > MAX_REVIEW_GATE_MEDIA) return null;
       const parsedMedia: InteractiveMediaItem[] = [];
       for (const entry of raw.media) {
         const item = validateMediaItem(entry);
         if (!item) return null;
-        // Bind every review-gate thumbnail strictly to the gate's own run and snapshot scope.
+        // Bind every review-gate thumbnail strictly to the gate's own run and one consistent snapshot scope.
         if (item.runId !== runId) return null;
-        if (decisionId.value && item.decisionId && item.decisionId !== decisionId.value) {
-          return null;
+        if (item.decisionId) {
+          if (derivedDecisionId && item.decisionId !== derivedDecisionId) return null;
+          derivedDecisionId = item.decisionId;
         }
-        if (bundleDigest.value && item.bundleDigest && item.bundleDigest !== bundleDigest.value) {
-          return null;
+        if (item.bundleDigest) {
+          if (derivedBundleDigest && item.bundleDigest !== derivedBundleDigest) return null;
+          derivedBundleDigest = item.bundleDigest;
         }
-        const effectiveBundleDigest = item.bundleDigest ?? bundleDigest.value;
-        const effectiveDecisionId = item.decisionId ?? decisionId.value;
-        // Retained-run-artifacts contract: review-gate thumbnails must pin to a reviewed bundle or decision snapshot.
-        if (!effectiveBundleDigest && !effectiveDecisionId) return null;
-        parsedMedia.push({
-          ...item,
-          ...(effectiveBundleDigest ? { bundleDigest: effectiveBundleDigest } : {}),
-          ...(effectiveDecisionId ? { decisionId: effectiveDecisionId } : {}),
-        });
+        parsedMedia.push(item);
       }
-      if (parsedMedia.length > 0) media = parsedMedia;
+      if (parsedMedia.length > 0) rawMedia = parsedMedia;
     }
 
     const openTarget = validateOptionalTarget(raw, 'openTarget');
     if (!openTarget.ok) return null;
     let resolvedOpenTarget = openTarget.value;
     if (resolvedOpenTarget?.view === 'run' && resolvedOpenTarget.runId === runId) {
-      if (
-        decisionId.value &&
-        resolvedOpenTarget.decisionId &&
-        resolvedOpenTarget.decisionId !== decisionId.value
-      ) {
-        return null;
+      if (resolvedOpenTarget.decisionId) {
+        if (derivedDecisionId && resolvedOpenTarget.decisionId !== derivedDecisionId) return null;
+        derivedDecisionId = resolvedOpenTarget.decisionId;
       }
-      if (
-        bundleDigest.value &&
-        resolvedOpenTarget.bundleDigest &&
-        resolvedOpenTarget.bundleDigest !== bundleDigest.value
-      ) {
-        return null;
+      if (resolvedOpenTarget.bundleDigest) {
+        if (derivedBundleDigest && resolvedOpenTarget.bundleDigest !== derivedBundleDigest) {
+          return null;
+        }
+        derivedBundleDigest = resolvedOpenTarget.bundleDigest;
       }
-      const effectiveTargetDecisionId = resolvedOpenTarget.decisionId ?? decisionId.value;
-      const effectiveTargetBundleDigest = resolvedOpenTarget.bundleDigest ?? bundleDigest.value;
       resolvedOpenTarget = {
         ...resolvedOpenTarget,
-        ...(effectiveTargetDecisionId ? { decisionId: effectiveTargetDecisionId } : {}),
-        ...(effectiveTargetBundleDigest ? { bundleDigest: effectiveTargetBundleDigest } : {}),
+        ...(derivedDecisionId ? { decisionId: derivedDecisionId } : {}),
+        ...(derivedBundleDigest ? { bundleDigest: derivedBundleDigest } : {}),
       };
+    }
+
+    let media: InteractiveMediaItem[] | undefined;
+    if (rawMedia) {
+      // Retained-run-artifacts contract: review-gate thumbnails must pin to a single reviewed bundle or decision snapshot.
+      if (!derivedBundleDigest && !derivedDecisionId) return null;
+      media = rawMedia.map((item) => ({
+        ...item,
+        ...(derivedBundleDigest ? { bundleDigest: derivedBundleDigest } : {}),
+        ...(derivedDecisionId ? { decisionId: derivedDecisionId } : {}),
+      }));
     }
 
     if (
@@ -1112,8 +1114,8 @@ const REVIEW_GATE_CARD_KIND: InteractiveCardKindSpec<InteractiveReviewGateCard> 
       ...envelope,
       kind: 'review-gate',
       runId,
-      ...(decisionId.value !== undefined ? { decisionId: decisionId.value } : {}),
-      ...(bundleDigest.value !== undefined ? { bundleDigest: bundleDigest.value } : {}),
+      ...(derivedDecisionId !== undefined ? { decisionId: derivedDecisionId } : {}),
+      ...(derivedBundleDigest !== undefined ? { bundleDigest: derivedBundleDigest } : {}),
       ...(ticket.value !== undefined ? { ticket: ticket.value } : {}),
       ...(costLabel.value !== undefined ? { costLabel: costLabel.value } : {}),
       ...(statusBadge.value !== undefined ? { statusBadge: statusBadge.value } : {}),
@@ -1694,9 +1696,23 @@ export function formatReviewGateCardReply(
   const label = sanitizeSingleLineReplyField(
     decision.actionLabel?.trim() || matched?.label || decision.actionId,
   );
+  const effectiveDecisionId =
+    card.decisionId ??
+    card.media?.find((item) => item.decisionId)?.decisionId ??
+    (card.openTarget?.view === 'run' && card.openTarget.runId === card.runId
+      ? card.openTarget.decisionId
+      : undefined);
+  const effectiveBundleDigest =
+    card.bundleDigest ??
+    card.media?.find((item) => item.bundleDigest)?.bundleDigest ??
+    (card.openTarget?.view === 'run' && card.openTarget.runId === card.runId
+      ? card.openTarget.bundleDigest
+      : undefined);
   const lines = [`Review gate — ${title} (${card.runId})`, `- Decision: ${label} (${actionId})`];
-  if (card.decisionId) lines.push(`- Decision ID: ${card.decisionId}`);
-  if (card.bundleDigest) lines.push(`- Bundle: ${card.bundleDigest}`);
+  if (effectiveDecisionId)
+    lines.push(`- Decision ID: ${sanitizeSingleLineReplyField(effectiveDecisionId)}`);
+  if (effectiveBundleDigest)
+    lines.push(`- Bundle: ${sanitizeSingleLineReplyField(effectiveBundleDigest)}`);
   const note = decision.note?.trim();
   if (note) lines.push(`- Note: ${note}`);
   return lines.join('\n');

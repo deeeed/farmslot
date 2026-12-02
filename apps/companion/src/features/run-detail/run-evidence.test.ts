@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { Run, RunRecipeRunsForRunResult, TaskProgressResult } from '@farmslot/protocol';
+import type {
+  Run,
+  RunDecision,
+  RunRecipeRunsForRunResult,
+  TaskProgressResult,
+} from '@farmslot/protocol';
 import {
   type GatewayResourceCache,
   resourceQuery,
@@ -14,8 +19,10 @@ import { selectArtifactWorkspaceDecision } from '../../lib/workspace-decisions';
 
 import {
   assertRunEvidenceReady,
+  resolveRunEvidencePin,
   runAcceptanceEvidenceHref,
   runEvidenceQuery,
+  type RunEvidenceSource,
 } from './run-evidence';
 
 function run(digest = 'manifest-a'): Run {
@@ -190,26 +197,94 @@ test("a criterion's Review evidence opens the viewer on the evidence this screen
   assert.equal(acceptanceViewerRecipeRunId(plain.params.recipeRun, ''), 'execution-a');
 });
 
-test('explicit pinned gate decision overrides latest output snapshot when requested via decision-evidence', () => {
-  const gatedRun = {
+test('explicit pinned gate decisions and bundle digests bind strictly and reject missing or mismatched pins', () => {
+  const digestOld = 'a'.repeat(64);
+  const digestNew = 'b'.repeat(64);
+  const digestMissing = 'c'.repeat(64);
+  const oldGate: RunDecision = {
+    id: 'gate-old',
+    type: 'engine_human_gate',
+    title: 'Old gate',
+    description: '',
+    actions: [],
+    createdAt: '2026-01-01',
+    resolvedAt: '2026-01-02',
+    payload: {
+      kind: 'ready',
+      prNumber: 1,
+      repo: 'deeeed/farmslot',
+      workerReport: '',
+      branch: 'feat/test',
+      diffStat: { files: 1, additions: 1, deletions: 0 },
+      prPackage: {
+        id: 'pkg-1',
+        packageHash: 'pkg-old',
+        artifactPath: 'artifacts/pr-package.json',
+        artifactBundle: {
+          storeId: 's1',
+          bundleDigest: digestOld,
+          taskKey: 't1',
+          manifestDigest: 'm-old',
+        },
+        branch: 'feat/test',
+        diffStat: { files: 1, additions: 1, deletions: 0 },
+        draftTitle: 'Old PR',
+        draftBody: '',
+        reviewArtifactIds: [],
+        gatePolicy: {
+          owner: 'human',
+          publishAuthority: 'human',
+          reason: 'test',
+        },
+        publicationTarget: 'ready',
+        publicationStatus: 'not_published',
+        createdAt: '2026-01-01',
+      },
+    },
+  };
+  const pendingOutput: RunDecision = {
+    id: 'output-new',
+    type: 'engine_human_gate',
+    title: 'Newer output review',
+    description: '',
+    actions: [],
+    createdAt: '2026-01-03',
+    payload: {
+      kind: 'output-review',
+      manifestDigest: 'm-new',
+      reportPath: 'artifacts/report.md',
+      artifactBundle: {
+        storeId: 's1',
+        bundleDigest: digestNew,
+        taskKey: 't1',
+        manifestDigest: 'm-new',
+      },
+    },
+  };
+  const gatedRun: RunEvidenceSource = {
     id: 'run-a',
-    decisions: [
-      {
-        id: 'gate-old',
-        resolvedAt: '2026-01-01',
-        payload: { kind: 'ready', prPackage: { packageHash: 'pkg-old' } },
+    decisions: [oldGate, pendingOutput],
+    output: {
+      capturedAt: '2026-01-03',
+      workerFinished: true,
+      artifactManifest: [],
+      manifestDigest: 'm-new',
+      artifactBundle: {
+        storeId: 's1',
+        bundleDigest: digestNew,
+        taskKey: 't1',
+        manifestDigest: 'm-new',
       },
-      {
-        id: 'gate-new',
-        payload: { kind: 'ready', prPackage: { packageHash: 'pkg-new' } },
-      },
-    ],
-  } as unknown as Run;
+    },
+  };
+
+  // Explicit historical gate decision overrides pending output review.
   const query = runEvidenceQuery(
     'run-a',
     gatedRun,
     DECISION_EVIDENCE_RECIPE_RUN_PARAM,
     'gate-old',
+    digestOld,
   )!;
   assert.deepEqual(query.params, {
     runId: 'run-a',
@@ -217,4 +292,39 @@ test('explicit pinned gate decision overrides latest output snapshot when reques
     decisionId: 'gate-old',
     evidenceSnapshotHash: 'pkg-old',
   });
+
+  // Acceptance criterion navigation carries the historical gate decision & bundle instead of pending output-new.
+  const href = runAcceptanceEvidenceHref(
+    gatedRun,
+    'AC-1',
+    'artifacts/after.png',
+    'exec-latest',
+    DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+    'gate-old',
+    digestOld,
+  );
+  assert.equal(href.params.evidenceDecision, 'gate-old');
+  assert.equal(href.params.recipeRun, DECISION_EVIDENCE_RECIPE_RUN_PARAM);
+  assert.equal((href.params as Record<string, string | undefined>).bundleDigest, digestOld);
+
+  // Bundle-only pin resolves to the matching historical decision.
+  const bundleOnlyQuery = runEvidenceQuery('run-a', gatedRun, null, null, digestOld)!;
+  assert.deepEqual(bundleOnlyQuery.params, {
+    runId: 'run-a',
+    includeRecordedEvidence: true,
+    decisionId: 'gate-old',
+    evidenceSnapshotHash: 'pkg-old',
+  });
+
+  // Missing decisionId does NOT fall back to pendingOutput; returns unavailable & undefined query.
+  assert.equal(resolveRunEvidencePin(gatedRun, 'gate-missing', null).status, 'unavailable');
+  assert.equal(runEvidenceQuery('run-a', gatedRun, null, 'gate-missing', null), undefined);
+
+  // Stale/missing bundleDigest after recapture returns unavailable & undefined query.
+  assert.equal(resolveRunEvidencePin(gatedRun, null, digestMissing).status, 'unavailable');
+  assert.equal(runEvidenceQuery('run-a', gatedRun, null, null, digestMissing), undefined);
+
+  // Conflicting decisionId + bundleDigest returns unavailable & undefined query.
+  assert.equal(resolveRunEvidencePin(gatedRun, 'gate-old', digestNew).status, 'unavailable');
+  assert.equal(runEvidenceQuery('run-a', gatedRun, null, 'gate-old', digestNew), undefined);
 });

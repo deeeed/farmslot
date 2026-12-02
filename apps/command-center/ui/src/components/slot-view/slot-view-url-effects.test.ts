@@ -99,11 +99,33 @@ test('slot-view ?tab=diff restores Branch Changes without eager diff load and re
   syncSlotViewUrlState(view);
   assert.equal(writes.at(-1), '#slot/runner-1?tab=diff');
 
-  // Navigating Back (or switching to a bare slot URL) restores the default activity so ?tab=diff is not re-stamped.
+  // Navigating Back (or switching to a bare slot URL) restores the pre-override activity so ?tab=diff is not re-stamped.
   location.hash = '#slot/runner-1';
   restoreSlotViewActivityFromUrl(view);
   assert.equal(view._activity, 'explorer');
+  assert.equal(view._sidebarOpen, false);
   writes.length = 0;
   syncSlotViewUrlState(view);
   assert.deepEqual(writes, []);
+
+  // Reloading a bare #slot/<id> with a saved Source Control sidebar preserves `source` instead of resetting it.
+  const sourceView: SlotViewActivityTarget & SlotViewUrlSyncTarget = {
+    slotId: 'runner-1',
+    isConnected: true,
+    _activity: 'source',
+    _sidebarOpen: true,
+  };
+  location.hash = '#slot/runner-1';
+  restoreSlotViewActivityFromUrl(sourceView);
+  assert.equal(sourceView._activity, 'source');
+  assert.equal(sourceView._sidebarOpen, true);
+
+  // Deep-linking to ?tab=diff from saved `source` and navigating Back restores `source`.
+  location.hash = '#slot/runner-1?tab=diff';
+  restoreSlotViewActivityFromUrl(sourceView);
+  assert.equal(sourceView._activity, 'changes');
+  location.hash = '#slot/runner-1';
+  restoreSlotViewActivityFromUrl(sourceView);
+  assert.equal(sourceView._activity, 'source');
+  assert.equal(sourceView._sidebarOpen, true);
 });

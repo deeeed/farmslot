@@ -56,6 +56,7 @@ import {
   workspaceRouteContextParams,
 } from '../../lib/workspace-navigation';
 import { useConnectionStore } from '../../store/connection';
+import { resolveRunEvidencePin } from '../run-detail/run-evidence';
 import { useRunDetailRun } from '../run-detail/use-run-detail-run';
 import { routeParamString } from '../workspace-shared/route-params';
 
@@ -88,8 +89,10 @@ export function useArtifactViewerController() {
     decisionKind,
     ac,
     evidence,
+    decisionId,
     evidenceDecision,
     evidenceExecution,
+    bundleDigest,
   } = useLocalSearchParams<{
     runId: string;
     recipeRun?: string;
@@ -100,9 +103,11 @@ export function useArtifactViewerController() {
     /** Acceptance criterion whose evidence the viewer opens on (with `evidence`). */
     ac?: string | string[];
     evidence?: string | string[];
+    decisionId?: string | string[];
     evidenceDecision?: string | string[];
     /** The execution read within `evidenceDecision`'s snapshot. */
     evidenceExecution?: string | string[];
+    bundleDigest?: string | string[];
   }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -131,21 +136,30 @@ export function useArtifactViewerController() {
   const documentAbortRef = useRef<AbortController | null>(null);
   const syncRequestRef = useRef<symbol | undefined>(undefined);
 
+  const explicitDecisionId =
+    routeParamString(evidenceDecision).trim() || routeParamString(decisionId).trim();
+  const explicitBundleDigest = routeParamString(bundleDigest).trim();
+  const evidencePin = useMemo(
+    () => resolveRunEvidencePin(run, explicitDecisionId || null, explicitBundleDigest || null),
+    [explicitBundleDigest, explicitDecisionId, run],
+  );
   const frozenDecision = useMemo(
     () =>
-      selectArtifactWorkspaceDecision(
-        run,
-        routeParamString(recipeRun),
-        routeParamString(evidenceDecision).trim(),
-      ),
-    [evidenceDecision, recipeRun, run],
+      evidencePin.status === 'decision'
+        ? evidencePin.decision
+        : evidencePin.status === 'unavailable'
+          ? undefined
+          : selectArtifactWorkspaceDecision(run, routeParamString(recipeRun), explicitDecisionId),
+    [evidencePin, explicitDecisionId, recipeRun, run],
   );
   const frozenHash =
-    frozenDecision?.payload?.kind === 'ready'
-      ? frozenDecision.payload.prPackage?.packageHash
-      : frozenDecision?.payload?.kind === 'output-review'
-        ? frozenDecision.payload.manifestDigest
-        : undefined;
+    evidencePin.status === 'decision'
+      ? evidencePin.evidenceSnapshotHash
+      : frozenDecision?.payload?.kind === 'ready'
+        ? frozenDecision.payload.prPackage?.packageHash
+        : frozenDecision?.payload?.kind === 'output-review'
+          ? frozenDecision.payload.manifestDigest
+          : undefined;
   const acceptanceViewer = useAcceptanceEvidenceViewer({
     client,
     run,
@@ -169,7 +183,7 @@ export function useArtifactViewerController() {
   const frozenDecisionId = frozenDecision?.id;
   const recipeQuery = useMemo(
     () =>
-      runId
+      runId && evidencePin.status !== 'unavailable'
         ? resourceQuery<RunRecipeRunsForRunResult>('run.recipeRunsForRun', {
             runId,
             includeRecordedEvidence: true,
@@ -181,7 +195,7 @@ export function useArtifactViewerController() {
               : {}),
           })
         : undefined,
-    [requestedRecipeRunId, runId, frozenDecisionId, frozenHash],
+    [evidencePin.status, requestedRecipeRunId, runId, frozenDecisionId, frozenHash],
   );
   const recipeObservation = useResourceQuery(recipeQuery);
   const recipeRunGroupsLoaded = Boolean(recipeObservation.data);
@@ -264,7 +278,7 @@ export function useArtifactViewerController() {
       ? DECISION_EVIDENCE_RECIPE_RUN_PARAM
       : selectedRecipeRunId;
   const manifest = useMemo(() => {
-    if (awaitingRequestedRecipeRun) return [];
+    if (evidencePin.status === 'unavailable' || awaitingRequestedRecipeRun) return [];
     if (frozenDecision?.payload?.kind === 'ready')
       return (
         frozenDecision.payload.prPackage?.evidenceManifest ??
@@ -275,7 +289,7 @@ export function useArtifactViewerController() {
       return run?.output?.artifactManifest ?? [];
     if (selectedRecipeRun) return artifactsForRecipeRun(selectedRecipeRun);
     return run ? extractRunArtifactManifest(run) : [];
-  }, [awaitingRequestedRecipeRun, run, selectedRecipeRun, frozenDecision]);
+  }, [awaitingRequestedRecipeRun, evidencePin.status, run, selectedRecipeRun, frozenDecision]);
   const proofFrame = useRef({
     focused: isFocused,
     run,
@@ -621,25 +635,28 @@ export function useArtifactViewerController() {
       artifactFilter,
       artifactQuery,
       artifactCounts,
-      filteredSingles,
-      visualPairCount,
+      filteredSingles: evidencePin.status === 'unavailable' ? [] : filteredSingles,
+      visualPairCount: evidencePin.status === 'unavailable' ? 0 : visualPairCount,
       availableFilters,
-      manifest,
+      manifest: evidencePin.status === 'unavailable' ? [] : manifest,
       gatewayUrl,
       artifactAuthHeaders,
-      recipeRuns,
+      recipeRuns: evidencePin.status === 'unavailable' ? [] : recipeRuns,
       selectedRecipeRunId,
       selectedRecipeRun,
       artifactMirrorEpoch: localCurrent ? artifactMirrorEpoch : 0,
       artifactMirrorRefreshing: localCurrent && artifactMirrorRefreshing,
       artifactMirrorFeedback: localCurrent ? artifactMirrorFeedback : null,
-      recordedEvidence,
+      recordedEvidence: evidencePin.status === 'unavailable' ? null : recordedEvidence,
       evidenceModel,
       reviewer: client?.authenticatedPrincipal ?? null,
       client,
       commandsReady,
       ownerKey: JSON.stringify([workspaceKey, runId]),
-      error: (localCurrent ? error : null) ?? acceptanceViewer.error,
+      error:
+        (evidencePin.status === 'unavailable' ? evidencePin.reason : null) ??
+        (localCurrent ? error : null) ??
+        acceptanceViewer.error,
       isFocused,
       viewerUri: localCurrent ? viewerUri : null,
       viewerIndex,

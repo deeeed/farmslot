@@ -549,6 +549,7 @@ export function NativeInteractiveCard({
                     style={cardStyles.mediaThumb}
                     resizeMode="cover"
                     onError={() => markMediaFailed(mediaKey)}
+                    onReadFailure={() => markMediaFailed(mediaKey)}
                   />
                 ) : (
                   <View style={cardStyles.mediaPlaceholder}>
@@ -622,6 +623,7 @@ export function NativeInteractiveCard({
                 style={cardStyles.modalImage}
                 resizeMode="contain"
                 onError={() => setLightboxMediaFailed(true)}
+                onReadFailure={() => setLightboxMediaFailed(true)}
               />
             ) : null}
             {item.caption ? <Text style={cardStyles.detail}>{item.caption}</Text> : null}

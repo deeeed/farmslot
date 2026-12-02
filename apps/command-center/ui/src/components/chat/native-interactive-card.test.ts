@@ -681,4 +681,40 @@ test('media card renders explicit unavailable indicators when thumbnail or light
   const failedLightboxMarkup = litText(el.render());
   assert.match(failedLightboxMarkup, /interactive-media-lightbox-error/);
   assert.match(failedLightboxMarkup, /Media artifact unavailable/);
+
+  // Without a custom resolver, gatewayMediaSrc / gatewayVideoSrc receive explicit onError callbacks
+  // so fetch/grant failures flip the UI into the unavailable state even when DOM `error` never fires.
+  const authEl = new NativeInteractiveCardElement();
+  authEl.card = card;
+  Reflect.get(authEl, 'willUpdate').call(authEl, new Map([['card', undefined]]));
+  const findDirectiveErrorCallbacks = (
+    value: unknown,
+    out: Array<() => void> = [],
+  ): Array<() => void> => {
+    if (!value || typeof value !== 'object') return out;
+    if (Array.isArray(value)) {
+      for (const entry of value) findDirectiveErrorCallbacks(entry, out);
+      return out;
+    }
+    const record = value as Record<string, unknown>;
+    if ('_$litDirective$' in record && Array.isArray(record.values)) {
+      const maybeCb = record.values[2];
+      if (typeof maybeCb === 'function') out.push(maybeCb as () => void);
+      return out;
+    }
+    if ('values' in record && Array.isArray(record.values)) {
+      for (const entry of record.values) findDirectiveErrorCallbacks(entry, out);
+    }
+    return out;
+  };
+  const stripCallbacks = findDirectiveErrorCallbacks(authEl.render());
+  assert.equal(stripCallbacks.length, 1);
+  stripCallbacks[0]!();
+  assert.match(litText(authEl.render()), /interactive-media-unavailable/);
+
+  Reflect.get(authEl, 'openLightbox').call(authEl, card.items[1], undefined, null);
+  const lightboxCallbacks = findDirectiveErrorCallbacks(authEl.render());
+  assert.equal(lightboxCallbacks.length, 1);
+  lightboxCallbacks[0]!();
+  assert.match(litText(authEl.render()), /interactive-media-lightbox-error/);
 });

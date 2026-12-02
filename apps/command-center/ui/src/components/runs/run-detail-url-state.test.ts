@@ -10,6 +10,7 @@ import {
   artifactBrowserViewFromRunDetailHash,
   artifactSelectionFromRunDetailHash,
   isRunDetailHashForRun,
+  liveRunDiffRedirectHash,
   runDetailArtifactBrowserHash,
   runDetailEvidenceArtifactHash,
   runDetailStepHash,
@@ -288,5 +289,20 @@ test('run detail ?tab=diff opens the diff artifact view outside publication gate
   assert.equal(
     runDetailArtifactBrowserHash('run-1', emptyArtifactBrowserView(), hash),
     '#run/run-1',
+  );
+
+  // An active run with a bound slot and no mirrored diff artifact redirects to the run-bound slot diff view.
+  assert.equal(
+    liveRunDiffRedirectHash({ id: 'run-1', status: 'monitoring', slotId: 'slot-1' }, hash, false),
+    '#slot/slot-1?tab=diff&runId=run-1',
+  );
+  // Once a mirrored diff artifact exists, or for terminal runs, stay in run detail without slot fallback.
+  assert.equal(
+    liveRunDiffRedirectHash({ id: 'run-1', status: 'monitoring', slotId: 'slot-1' }, hash, true),
+    null,
+  );
+  assert.equal(
+    liveRunDiffRedirectHash({ id: 'run-1', status: 'done', slotId: 'slot-1' }, hash, false),
+    null,
   );
 });

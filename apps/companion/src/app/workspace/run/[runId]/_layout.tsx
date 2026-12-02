@@ -6,20 +6,32 @@ import { selectReviewWorkspaceDecision } from '../../../../lib/workspace-decisio
 import { useRunStore } from '../../../../store/runs';
 
 export default function RunWorkspaceTabsLayout() {
-  const { runId, recipeRun, artifact, workspace, decisionKind, decisionId } = useLocalSearchParams<{
+  const {
+    runId,
+    recipeRun,
+    artifact,
+    workspace,
+    decisionKind,
+    decisionId,
+    evidenceDecision,
+    bundleDigest,
+  } = useLocalSearchParams<{
     runId: string | string[];
     recipeRun?: string | string[];
     artifact?: string | string[];
     workspace?: string | string[];
     decisionKind?: string | string[];
     decisionId?: string | string[];
+    evidenceDecision?: string | string[];
+    bundleDigest?: string | string[];
   }>();
   const resolvedRunId = routeParamString(runId);
   const run = useRunStore((state) =>
     state.runs.find((candidate) => candidate.id === resolvedRunId),
   );
-  const gateDecisionId =
-    routeParamString(decisionId) || selectReviewWorkspaceDecision(run)?.id || '';
+  const explicitDecisionId = routeParamString(evidenceDecision) || routeParamString(decisionId);
+  const gateDecisionId = explicitDecisionId || selectReviewWorkspaceDecision(run)?.id || '';
+  const explicitBundleDigest = routeParamString(bundleDigest);
   const params = {
     runId: resolvedRunId,
     ...(routeParamString(recipeRun) ? { recipeRun: routeParamString(recipeRun) } : {}),
@@ -27,6 +39,8 @@ export default function RunWorkspaceTabsLayout() {
     ...(routeParamString(workspace) ? { workspace: routeParamString(workspace) } : {}),
     ...(routeParamString(decisionKind) ? { decisionKind: routeParamString(decisionKind) } : {}),
     ...(gateDecisionId ? { decisionId: gateDecisionId } : {}),
+    ...(explicitDecisionId ? { evidenceDecision: explicitDecisionId } : {}),
+    ...(explicitBundleDigest ? { bundleDigest: explicitBundleDigest } : {}),
   };
 
   const tabs = [

@@ -108,6 +108,7 @@ import { runDetailStyles as styles } from './styles/run-detail.styles';
 import { retryRunDetailReads, runDetailReadObservations } from './run-detail-reads';
 import {
   assertRunEvidenceReady,
+  resolveRunEvidencePin,
   runAcceptanceEvidenceHref,
   runEvidenceQuery,
 } from './run-evidence';
@@ -117,20 +118,31 @@ import { useRunDetailRun } from './use-run-detail-run';
 const emptyRecipeRuns: RecipeRunArtifactGroup[] = [];
 
 export default function RunDetailScreen() {
-  const { id, runId, recipeRun, artifact, workspace, decisionKind, decisionId, evidenceDecision } =
-    useLocalSearchParams<{
-      id?: string | string[];
-      runId?: string | string[];
-      recipeRun?: string | string[];
-      artifact?: string | string[];
-      workspace?: string | string[];
-      decisionKind?: string | string[];
-      decisionId?: string | string[];
-      evidenceDecision?: string | string[];
-    }>();
+  const {
+    id,
+    runId,
+    recipeRun,
+    artifact,
+    workspace,
+    decisionKind,
+    decisionId,
+    evidenceDecision,
+    bundleDigest,
+  } = useLocalSearchParams<{
+    id?: string | string[];
+    runId?: string | string[];
+    recipeRun?: string | string[];
+    artifact?: string | string[];
+    workspace?: string | string[];
+    decisionKind?: string | string[];
+    decisionId?: string | string[];
+    evidenceDecision?: string | string[];
+    bundleDigest?: string | string[];
+  }>();
   const resolvedRunId = routeParamString(id) || routeParamString(runId);
   const requestedDecisionId =
     routeParamString(evidenceDecision).trim() || routeParamString(decisionId).trim() || null;
+  const requestedBundleDigest = routeParamString(bundleDigest).trim() || null;
   const reviewPackageTab = useReviewPackageTab();
   const isTimelineTab = reviewPackageTab === 'timeline';
   const insets = useSafeAreaInsets();
@@ -148,9 +160,35 @@ export default function RunDetailScreen() {
   const { runQuery, runObservation, runActionable, listObservation, fromList, run, row } =
     useRunDetailRun(resolvedRunId);
   const outputReview = useMemo(() => pendingOutputReview(run), [run]);
+  const evidencePin = useMemo(
+    () => resolveRunEvidencePin(run, requestedDecisionId, requestedBundleDigest),
+    [run, requestedDecisionId, requestedBundleDigest],
+  );
+  const pinnedEvidenceParams = useMemo(() => {
+    const out: Record<string, string> = {};
+    const effectiveDecision =
+      evidencePin.status === 'decision' ? evidencePin.decision.id : requestedDecisionId;
+    const effectiveBundle =
+      evidencePin.status === 'decision' || evidencePin.status === 'run-output'
+        ? evidencePin.bundleDigest
+        : requestedBundleDigest;
+    if (effectiveDecision) {
+      out.decisionId = effectiveDecision;
+      out.evidenceDecision = effectiveDecision;
+    }
+    if (effectiveBundle) out.bundleDigest = effectiveBundle;
+    return out;
+  }, [evidencePin, requestedBundleDigest, requestedDecisionId]);
   const recipeQuery = useMemo(
-    () => runEvidenceQuery(resolvedRunId, run, requestedRecipeRunId, requestedDecisionId),
-    [resolvedRunId, run, requestedRecipeRunId, requestedDecisionId],
+    () =>
+      runEvidenceQuery(
+        resolvedRunId,
+        run,
+        requestedRecipeRunId,
+        requestedDecisionId,
+        requestedBundleDigest,
+      ),
+    [resolvedRunId, run, requestedRecipeRunId, requestedDecisionId, requestedBundleDigest],
   );
   const recipeObservation = useResourceQuery(recipeQuery);
   const evidenceCache = getResourceCache();
@@ -502,16 +540,30 @@ export default function RunDetailScreen() {
     });
     await recordVisualClaimReview(client, run.id, evidenceModel, id, verdict, reason);
   };
-  const openAcceptanceEvidence = (criterionId: string, path: string) =>
+  const openAcceptanceEvidence = (criterionId: string, path: string) => {
+    if (evidencePin.status === 'unavailable') return;
     router.push(
-      runAcceptanceEvidenceHref(run, criterionId, path, selectedRecipeRunId, requestedRecipeRunId),
+      runAcceptanceEvidenceHref(
+        run,
+        criterionId,
+        path,
+        selectedRecipeRunId,
+        requestedRecipeRunId,
+        requestedDecisionId,
+        requestedBundleDigest,
+      ),
     );
+  };
   const openRunEvidenceArtifact = (
     artifactPath?: string,
     recipeRunId?: string | null,
     filter?: ReturnType<typeof artifactFilterParamForWorkspaceNav>,
   ) => {
-    const recipeRunParam = recipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM;
+    if (evidencePin.status === 'unavailable') return;
+    const recipeRunParam =
+      pinnedEvidenceParams.decisionId && !recipeRunId
+        ? DECISION_EVIDENCE_RECIPE_RUN_PARAM
+        : (recipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM);
     if (artifactPath && diffArtifactCandidate([{ path: artifactPath }])) {
       router.push({
         pathname: '/workspace/run/[runId]/diff',
@@ -520,6 +572,7 @@ export default function RunDetailScreen() {
           ...diffRouteContext,
           path: artifactPath,
           recipeRun: recipeRunParam,
+          ...pinnedEvidenceParams,
         },
       });
       return;
@@ -538,6 +591,7 @@ export default function RunDetailScreen() {
         runId: run.id,
         ...targetRouteContext(targetWorkspaceForArtifactRoute(recipeRunParam, targetFilter)),
         recipeRun: recipeRunParam,
+        ...pinnedEvidenceParams,
         ...(targetFilter ? { filter: targetFilter } : {}),
         ...(artifactPath ? { artifact: artifactPath } : {}),
       },
@@ -693,6 +747,7 @@ export default function RunDetailScreen() {
                     ),
                   ),
                   recipeRun: workspaceRecipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                  ...pinnedEvidenceParams,
                   artifact: focusedArtifactPath,
                   filter:
                     artifactFilterParamForArtifactPath(focusedArtifactPath) ??
@@ -792,7 +847,15 @@ export default function RunDetailScreen() {
           />
         ) : null}
 
-        {reviewPackageActiveTab === 'evidence' && runResults?.shouldRender ? (
+        {reviewPackageActiveTab === 'evidence' && evidencePin.status === 'unavailable' ? (
+          <View style={styles.section} testID="companion-pinned-evidence-unavailable">
+            <Text style={styles.errorText}>{evidencePin.reason}</Text>
+          </View>
+        ) : null}
+
+        {reviewPackageActiveTab === 'evidence' &&
+        evidencePin.status !== 'unavailable' &&
+        runResults?.shouldRender ? (
           <RunResultsCard
             summary={runResults}
             hasReport={Boolean(run.output?.reportPath)}
@@ -802,7 +865,7 @@ export default function RunDetailScreen() {
           />
         ) : null}
 
-        {reviewPackageActiveTab === 'evidence' ? (
+        {reviewPackageActiveTab === 'evidence' && evidencePin.status !== 'unavailable' ? (
           <RunReviewWorkspaceSummary
             run={run}
             gates={workspaceGates}

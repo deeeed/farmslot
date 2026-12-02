@@ -1,3 +1,4 @@
+import { isTerminalRunStatus, type Run } from '@farmslot/protocol';
 import { ARTIFACT_BROWSER_PARAMS } from '@farmslot/protocol/surfaces/view-links';
 
 import { buildHash, parseHashRoute } from '../../utils/url-state.js';
@@ -6,6 +7,7 @@ import {
   hasArtifactBrowserView,
 } from '../shared/artifact-browser-model.js';
 import type { LightboxItem } from '../shared/media-lightbox-types.js';
+import { slotViewHash } from '../slot-view/slot-view-url-state.js';
 import { ARTIFACT_TYPES, type ArtifactType } from '../workspace/workspace-artifacts.js';
 
 export interface RunDetailArtifactSelection {
@@ -39,6 +41,27 @@ export interface RunDetailArtifactBrowserOptions {
 
 export function runDetailRequestsDiffTab(hash: string = location.hash): boolean {
   return parseHashRoute(hash).params.get('tab') === 'diff';
+}
+
+/**
+ * When `#run/<id>?tab=diff` targets an active run with a bound slot before any mirrored diff
+ * artifact exists, route to the run-bound live slot diff viewer instead of an empty artifact list.
+ */
+export function liveRunDiffRedirectHash(
+  run: Pick<Run, 'id' | 'status' | 'slotId'>,
+  hash: string,
+  hasMirroredDiffArtifact: boolean,
+): string | null {
+  if (
+    isTerminalRunStatus(run.status) ||
+    !run.slotId ||
+    hasMirroredDiffArtifact ||
+    !runDetailRequestsDiffTab(hash) ||
+    hasArtifactBrowserView(artifactBrowserViewFromRunDetailHash(hash))
+  ) {
+    return null;
+  }
+  return slotViewHash({ slotId: run.slotId, tab: 'diff', runId: run.id });
 }
 
 export function artifactBrowserViewFromRunDetailHash(

@@ -122,7 +122,11 @@ import {
   resumeStoppedNativeWorker,
 } from './run-detail-actions.js';
 import { renderRunCiStatus } from './run-detail-ci-status-renderer.js';
-import { renderRunGateSection, runMountsPublicationGate } from './run-detail-decision-renderers.js';
+import {
+  linkedRunEvidencePin,
+  renderRunGateSection,
+  runMountsPublicationGate,
+} from './run-detail-decision-renderers.js';
 import {
   acceptanceEvidenceSelection,
   acceptanceLedgerRead,
@@ -191,8 +195,10 @@ import {
   artifactSelectionFromRunDetailHash,
   GALLERY_ARTIFACT_VIEW,
   isRunDetailHashForRun,
+  liveRunDiffRedirectHash,
   runDetailArtifactBrowserHash,
   runDetailEvidenceArtifactHash,
+  runDetailRequestsDiffTab,
   runDetailStepHash,
   runInventoryHashFromDetail,
   selectedStepNameFromRunDetailHash,
@@ -364,21 +370,38 @@ export class RunDetail extends RunDetailState {
   });
 
   private _artifactBrowserCache?: { key: string; view: ArtifactBrowserView };
+  private _defaultDiffPathCache?: { run: Run; output: Run['output']; path: string | null };
+
+  private _defaultDiffArtifactPath(run: Run): string | null {
+    if (
+      this._defaultDiffPathCache?.run === run &&
+      this._defaultDiffPathCache.output === run.output
+    ) {
+      return this._defaultDiffPathCache.path;
+    }
+    const path =
+      collectRunEvidenceArtifacts(run).find((artifact) => isWorkspaceDiffArtifact(artifact))
+        ?.path ?? null;
+    this._defaultDiffPathCache = { run, output: run.output, path };
+    return path;
+  }
 
   private _artifactBrowserRouteView(): ArtifactBrowserView {
     const hash = location.hash;
-    const defaultDiffView = Boolean(this.run && !runMountsPublicationGate(this.run));
+    const base = artifactBrowserViewFromRunDetailHash(hash);
+    const defaultDiffView =
+      !hasArtifactBrowserView(base) &&
+      runDetailRequestsDiffTab(hash) &&
+      Boolean(this.run && !runMountsPublicationGate(this.run));
     const defaultDiffPath =
-      defaultDiffView && hashParams(hash).get('tab') === 'diff' && this.run
-        ? (collectRunEvidenceArtifacts(this.run).find((artifact) =>
-            isWorkspaceDiffArtifact(artifact),
-          )?.path ?? null)
-        : null;
+      defaultDiffView && this.run ? this._defaultDiffArtifactPath(this.run) : null;
     const key = `${hash}::${defaultDiffView ? '1' : '0'}::${defaultDiffPath ?? ''}`;
     if (this._artifactBrowserCache?.key !== key) {
       this._artifactBrowserCache = {
         key,
-        view: artifactBrowserViewFromRunDetailHash(hash, { defaultDiffView, defaultDiffPath }),
+        view: defaultDiffView
+          ? artifactBrowserViewFromRunDetailHash(hash, { defaultDiffView: true, defaultDiffPath })
+          : base,
       };
     }
     return this._artifactBrowserCache.view;
@@ -490,6 +513,17 @@ export class RunDetail extends RunDetailState {
 
   private _focusSharedPanel() {
     if (!this.run || !isRunDetailHashForRun(this.run.id)) return;
+    if (!runMountsPublicationGate(this.run)) {
+      const slotDiffHash = liveRunDiffRedirectHash(
+        this.run,
+        location.hash,
+        Boolean(this._defaultDiffArtifactPath(this.run)),
+      );
+      if (slotDiffHash && slotDiffHash !== location.hash) {
+        navigateHash(slotDiffHash, 'replace');
+        return;
+      }
+    }
     if (hasArtifactBrowserView(this._artifactBrowserRouteView())) {
       if (this._artifactBrowserFocusedRun === this.run.id) return;
       const target = this.renderRoot.querySelector('[data-panel="run-artifacts"]');
@@ -1008,7 +1042,24 @@ export class RunDetail extends RunDetailState {
   }
 
   private _bindRecipeRuns(run: Run): void {
-    const outputDecision = pendingOutputReview(run);
+    const pin = linkedRunEvidencePin(run);
+    if (pin?.status === 'unavailable') {
+      this.recipeQuery.setQuery(undefined);
+      this._recipeRuns = [];
+      this._recordedEvidence = {
+        artifactPrefix: 'artifacts/',
+        contractVersion: run.recordedEvidenceContractVersion ?? 0,
+        errors: [pin.reason],
+      };
+      return;
+    }
+    const outputDecision =
+      pin?.status === 'output-review'
+        ? pin.decision
+        : pin?.status === 'ready' || pin?.status === 'run-output'
+          ? undefined
+          : pendingOutputReview(run);
+    const readyDecision = pin?.status === 'ready' ? pin.decision : undefined;
     const recipeRunId = this._recipeRequestedId;
     const recordedRecipeRunId = this._recipeRuns.find(
       (group) => group.id === recipeRunId,
@@ -1023,7 +1074,16 @@ export class RunDetail extends RunDetailState {
             ...(recordedRecipeRunId ? { recordedRecipeRunId } : {}),
             evidenceSnapshotHash: outputDecision.payload.manifestDigest,
           }
-        : {}),
+        : readyDecision
+          ? {
+              decisionId: readyDecision.id,
+              ...(recordedRecipeRunId ? { recordedRecipeRunId } : {}),
+              evidenceSnapshotHash:
+                readyDecision.payload?.kind === 'ready'
+                  ? readyDecision.payload.prPackage?.packageHash
+                  : undefined,
+            }
+          : {}),
     };
     this.recipeQuery.setQuery(resourceQuery(Methods.RUN_RECIPE_RUNS_FOR_RUN, params));
   }
@@ -1158,6 +1218,7 @@ export class RunDetail extends RunDetailState {
         this.runId,
         'conversation',
       );
+      if (this.run) this._bindRecipeRuns(this.run);
       this._acceptRecipeObservation(this._recipeObservation);
       this._applySelectedStepFromHash();
       this._applyEvidenceArtifactFromHash();
@@ -1430,12 +1491,17 @@ export class RunDetail extends RunDetailState {
    */
   private _captureEvidenceResolver(pinCurrentGroup = false): (path: string) => string {
     const runId = this.runId;
-    const group = this._evidenceTaskRelative
-      ? null
-      : this._recipeRuns.find((group) => group.id === this._evidenceGroupId);
-    const bundleDigest = pendingOutputReview(this.run)
-      ? this.run?.output?.artifactBundle?.bundleDigest
-      : undefined;
+    const pin = this.run ? linkedRunEvidencePin(this.run) : undefined;
+    const group =
+      this._evidenceTaskRelative || (pin && pin.status !== 'unavailable')
+        ? null
+        : this._recipeRuns.find((group) => group.id === this._evidenceGroupId);
+    const bundleDigest =
+      pin && pin.status !== 'unavailable' && pin.bundleDigest
+        ? pin.bundleDigest
+        : pendingOutputReview(this.run)
+          ? this.run?.output?.artifactBundle?.bundleDigest
+          : undefined;
     return (path) =>
       group
         ? recipeRunArtifactUrl(runId, group, { path }, { pinCurrentGroup })
@@ -1961,6 +2027,17 @@ export class RunDetail extends RunDetailState {
   private _composedEvidenceUrl = (path: string): string => this._captureEvidenceResolver()(path);
 
   private _renderRunEvidence(run: Run) {
+    const pin = linkedRunEvidencePin(run);
+    if (pin?.status === 'unavailable') {
+      return html`<section
+        class="evidence-section"
+        data-shared-run-panel="evidence"
+        data-testid="pinned-evidence-unavailable"
+        tabindex="-1"
+      >
+        <p role="status">${pin.reason}</p>
+      </section>`;
+    }
     const model = this.evidenceModel;
     const ctx = this._runEvidenceContext(run);
     if (model?.flow)

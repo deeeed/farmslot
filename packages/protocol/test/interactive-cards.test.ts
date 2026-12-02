@@ -1292,6 +1292,103 @@ test('validates review-gate cards, bounds claims/media/actions, enforces bundle 
       bundleDigest: digestA,
     });
   }
+
+  // When top-level decisionId/bundleDigest are omitted, conflicting thumbnail bundles/decisions are rejected.
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'review-gate',
+      title: 'Split bundle thumbnails without top-level pin',
+      runId: 'run-1',
+      media: [
+        {
+          kind: 'image',
+          label: 'Bundle A',
+          runId: 'run-1',
+          artifactPath: 'artifacts/a.png',
+          bundleDigest: digestA,
+        },
+        {
+          kind: 'image',
+          label: 'Bundle B',
+          runId: 'run-1',
+          artifactPath: 'artifacts/b.png',
+          bundleDigest: digestB,
+        },
+      ],
+      actions: [{ id: 'approve', label: 'Approve' }],
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'review-gate',
+      title: 'Split decision thumbnails without top-level pin',
+      runId: 'run-1',
+      media: [
+        {
+          kind: 'image',
+          label: 'Decision 1',
+          runId: 'run-1',
+          artifactPath: 'artifacts/a.png',
+          decisionId: 'dec-1',
+        },
+        {
+          kind: 'image',
+          label: 'Decision 2',
+          runId: 'run-1',
+          artifactPath: 'artifacts/b.png',
+          decisionId: 'dec-2',
+        },
+      ],
+      actions: [{ id: 'approve', label: 'Approve' }],
+    }),
+    null,
+  );
+  // Consistent thumbnail pins promote to the card, openTarget, and formatted reply even if top-level pin was omitted.
+  const promotedGate = validateInteractiveCard({
+    kind: 'review-gate',
+    title: 'Thumbnail-pinned gate',
+    runId: 'run-1',
+    media: [
+      {
+        kind: 'image',
+        label: 'Proof 1',
+        runId: 'run-1',
+        artifactPath: 'artifacts/a.png',
+        decisionId: 'dec-1',
+        bundleDigest: digestA,
+      },
+      {
+        kind: 'image',
+        label: 'Proof 2',
+        runId: 'run-1',
+        artifactPath: 'artifacts/b.png',
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-1', tab: 'evidence' },
+    actions: [{ id: 'approve', label: 'Approve' }],
+  });
+  assert.ok(promotedGate && promotedGate.kind === 'review-gate');
+  assert.equal(promotedGate.decisionId, 'dec-1');
+  assert.equal(promotedGate.bundleDigest, digestA);
+  assert.equal(promotedGate.media?.[1]?.decisionId, 'dec-1');
+  assert.equal(promotedGate.media?.[1]?.bundleDigest, digestA);
+  assert.deepEqual(promotedGate.openTarget, {
+    view: 'run',
+    runId: 'run-1',
+    tab: 'evidence',
+    decisionId: 'dec-1',
+    bundleDigest: digestA,
+  });
+  assert.equal(
+    formatReviewGateCardReply(promotedGate, { actionId: 'approve' }),
+    [
+      'Review gate — Thumbnail-pinned gate (run-1)',
+      '- Decision: Approve (approve)',
+      '- Decision ID: dec-1',
+      `- Bundle: ${digestA}`,
+    ].join('\n'),
+  );
 });
 
 test('validates confirm cards and formats responses across all interactive card kinds', () => {

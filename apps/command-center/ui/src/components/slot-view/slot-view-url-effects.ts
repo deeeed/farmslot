@@ -12,7 +12,6 @@ import {
 
 import type { SlotView } from './slot-view.js';
 import { committedReviewFileDiffRequest } from './slot-view-branch-model.js';
-import { loadLayout } from './slot-view-layout.js';
 import { isSlotViewContextPinUnresolved } from './slot-view-linked-run-model.js';
 import { loadSlotViewGitFileContent } from './slot-view-live-effects.js';
 import {
@@ -74,10 +73,21 @@ export type SlotViewActivityTarget = Pick<SlotView, '_activity' | '_sidebarOpen'
   _getHashParam?: (name: string) => string | null;
 };
 
+const urlActivityOverrides = new WeakMap<
+  SlotViewActivityTarget,
+  { activity: SlotView['_activity']; sidebarOpen: boolean }
+>();
+
+/** Clear any recorded URL activity override when the operator manually changes sidebar activity. */
+export function clearSlotViewActivityUrlOverride(view: SlotViewActivityTarget): void {
+  urlActivityOverrides.delete(view);
+}
+
 /**
  * Read ?tab=diff or ?activity=info from the current hash and open the matching sidebar activity.
- * Leaves branch-diff loading to `initSlotViewLive` so PR base detection runs first, and restores
- * the default non-URL-pinned activity when navigating Back or switching to a bare slot route.
+ * Leaves branch-diff loading to `initSlotViewLive` so PR base detection runs first, preserves saved
+ * sidebar activity (such as `source`) on bare `#slot/<id>` reloads, and restores the pre-override
+ * activity when navigating Back or switching away from `?tab=diff` / `?activity=info`.
  */
 export function restoreSlotViewActivityFromUrl(view: SlotViewActivityTarget): void {
   const readParam = (name: string): string | null =>
@@ -87,19 +97,32 @@ export function restoreSlotViewActivityFromUrl(view: SlotViewActivityTarget): vo
   const tab = readParam('tab');
   const activity = readParam('activity');
   if (tab === 'diff' || activity === 'changes') {
+    if (!urlActivityOverrides.has(view)) {
+      urlActivityOverrides.set(view, {
+        activity: view._activity === 'changes' ? 'explorer' : view._activity,
+        sidebarOpen: view._sidebarOpen,
+      });
+    }
     view._activity = 'changes';
     view._sidebarOpen = true;
     return;
   }
   if (activity === 'info') {
+    if (!urlActivityOverrides.has(view)) {
+      urlActivityOverrides.set(view, {
+        activity: view._activity === 'info' ? 'explorer' : view._activity,
+        sidebarOpen: view._sidebarOpen,
+      });
+    }
     view._activity = 'info';
     view._sidebarOpen = true;
     return;
   }
-  const layout = loadLayout();
-  view._activity = layout.activity === 'search' ? 'search' : 'explorer';
-  if (layout.sidebarOpen !== undefined) {
-    view._sidebarOpen = layout.sidebarOpen;
+  const previous = urlActivityOverrides.get(view);
+  if (previous) {
+    urlActivityOverrides.delete(view);
+    view._activity = previous.activity;
+    view._sidebarOpen = previous.sidebarOpen;
   }
 }
 

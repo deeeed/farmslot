@@ -9,6 +9,7 @@ import {
   DEFAULT_BRANCH,
   interactiveHandoffAllowsExtend,
   isDispatchScoreStale,
+  type OutputReviewPayload,
   type PendingDecision,
   type PRStatus,
   type RecipeRunArtifactGroup,
@@ -282,26 +283,147 @@ function renderResultDecisionSection(
   </section>`;
 }
 
+function normalizeBundleDigest(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim().toLowerCase();
+  if (!trimmed) return undefined;
+  return trimmed.startsWith('sha256:') ? trimmed.slice('sha256:'.length) : trimmed;
+}
+
+export type LinkedRunEvidencePin =
+  | { status: 'ready'; decision: RunDecision; bundleDigest?: string }
+  | {
+      status: 'output-review';
+      decision: RunDecision & { payload: OutputReviewPayload };
+      bundleDigest?: string;
+    }
+  | { status: 'run-output'; bundleDigest: string }
+  | { status: 'unavailable'; reason: string };
+
+function decisionBundleDigest(
+  decision: RunDecision,
+  run: Pick<Run, 'output'>,
+  pending: RunDecision | undefined,
+): string | undefined {
+  if (decision.payload?.kind === 'ready') {
+    return normalizeBundleDigest(decision.payload.prPackage?.artifactBundle?.bundleDigest);
+  }
+  if (decision.payload?.kind === 'output-review') {
+    return normalizeBundleDigest(
+      decision.payload.artifactBundle?.bundleDigest ??
+        (decision === pending ? run.output?.artifactBundle?.bundleDigest : undefined),
+    );
+  }
+  return undefined;
+}
+
+/**
+ * Resolve explicit `reviewDecision` and/or `artifactBundle` pins from the run detail URL.
+ * Undefined means no explicit pin was requested. Unavailable means the link named a decision
+ * or bundle that does not exist or conflicts on this run — callers must never fall back to latest.
+ */
+export function linkedRunEvidencePin(
+  run: Pick<Run, 'id' | 'decisions' | 'output'>,
+  hash = typeof location === 'undefined' ? '' : location.hash,
+): LinkedRunEvidencePin | undefined {
+  if (!reviewLinkMatchesRun(run.id, hash)) return undefined;
+  const params = hashParams(hash);
+  const selectedDecision =
+    evidenceReviewerViewFromHash(hash)?.decisionId ??
+    (params.get('reviewDecision')?.trim() || undefined);
+  const requestedBundle = normalizeBundleDigest(params.get('artifactBundle'));
+  if (!selectedDecision && !requestedBundle) return undefined;
+
+  const pending = run.decisions.find((decision) => !decision.resolvedAt);
+
+  if (selectedDecision) {
+    const decision = run.decisions.find((candidate) => candidate.id === selectedDecision);
+    if (!decision || (!decision.resolvedAt && decision !== pending)) {
+      return {
+        status: 'unavailable',
+        reason: 'The pinned decision in this link is unavailable.',
+      };
+    }
+    const bundle = decisionBundleDigest(decision, run, pending);
+    if (decision.payload?.kind === 'ready') {
+      if (requestedBundle && bundle !== requestedBundle) {
+        return {
+          status: 'unavailable',
+          reason: 'The pinned evidence bundle does not match this publication gate.',
+        };
+      }
+      return {
+        status: 'ready',
+        decision,
+        ...(requestedBundle || bundle ? { bundleDigest: requestedBundle ?? bundle } : {}),
+      };
+    }
+    if (decision.payload?.kind === 'output-review') {
+      if (requestedBundle && bundle !== requestedBundle) {
+        return {
+          status: 'unavailable',
+          reason: 'The pinned evidence bundle does not match this output review.',
+        };
+      }
+      return {
+        status: 'output-review',
+        decision: decision as RunDecision & { payload: OutputReviewPayload },
+        ...(requestedBundle || bundle ? { bundleDigest: requestedBundle ?? bundle } : {}),
+      };
+    }
+    return {
+      status: 'unavailable',
+      reason: 'The pinned decision in this link is unavailable.',
+    };
+  }
+
+  // Bundle-only link (`artifactBundle=<digest>` without `reviewDecision`): bind to the exact
+  // decision or retained run output carrying that digest, never silently falling back after recapture.
+  for (let i = run.decisions.length - 1; i >= 0; i -= 1) {
+    const decision = run.decisions[i]!;
+    if (!decision.resolvedAt && decision !== pending) continue;
+    const bundle = decisionBundleDigest(decision, run, pending);
+    if (bundle !== requestedBundle) continue;
+    if (decision.payload?.kind === 'ready') {
+      return { status: 'ready', decision, bundleDigest: requestedBundle };
+    }
+    if (decision.payload?.kind === 'output-review') {
+      return {
+        status: 'output-review',
+        decision: decision as RunDecision & { payload: OutputReviewPayload },
+        bundleDigest: requestedBundle,
+      };
+    }
+  }
+  if (normalizeBundleDigest(run.output?.artifactBundle?.bundleDigest) === requestedBundle) {
+    return { status: 'run-output', bundleDigest: requestedBundle! };
+  }
+  return {
+    status: 'unavailable',
+    reason: 'The pinned evidence bundle in this link is no longer available on this run.',
+  };
+}
+
 /** Undefined lets the normal gate selection run. Null is an explicit missing gate. */
 export function linkedPublicationGate(
-  run: Pick<Run, 'id' | 'decisions'>,
+  run: Pick<Run, 'id' | 'decisions' | 'output'>,
   hash = typeof location === 'undefined' ? '' : location.hash,
 ): RunDecision | null | undefined {
-  const selected =
-    evidenceReviewerViewFromHash(hash)?.decisionId ??
-    (hashParams(hash).get('reviewDecision')?.trim() || undefined);
-  if (!selected || !reviewLinkMatchesRun(run.id, hash)) return undefined;
-  const gate = run.decisions.find((decision) => decision.id === selected);
-  const pending = run.decisions.find((decision) => !decision.resolvedAt);
-  return gate?.payload?.kind === 'ready' && (gate.resolvedAt || gate === pending) ? gate : null;
+  const pin = linkedRunEvidencePin(run, hash);
+  if (!pin) return undefined;
+  if (pin.status === 'ready') return pin.decision;
+  if (pin.status === 'unavailable') return null;
+  return undefined;
 }
 
 /**
  * Whether the gate section mounts the publication gate (open or saved), which
  * then owns review links: the same branches renderRunGateSection takes.
  */
-export function runMountsPublicationGate(run: Pick<Run, 'id' | 'status' | 'decisions'>): boolean {
-  if (linkedPublicationGate(run) !== undefined) return true;
+export function runMountsPublicationGate(
+  run: Pick<Run, 'id' | 'status' | 'decisions' | 'output'>,
+): boolean {
+  const pin = linkedRunEvidencePin(run);
+  if (pin) return pin.status === 'ready';
   if (pendingResultDecision(run)) return false;
   const pending = run.decisions.find((decision) => !decision.resolvedAt);
   return pending
@@ -309,11 +431,67 @@ export function runMountsPublicationGate(run: Pick<Run, 'id' | 'status' | 'decis
     : Boolean(retainedEvidenceGate(run));
 }
 
+function renderOutputReviewDecisionSection(
+  run: Run,
+  decision: RunDecision & { payload: OutputReviewPayload },
+  context: RunDecisionRenderContext,
+) {
+  const isResolved = Boolean(decision.resolvedAt);
+  return html`<section
+    class="gate-section"
+    data-testid=${isResolved ? 'retained-output-review-gate' : 'output-review-gate'}
+  >
+    <div class="gate-header">
+      <div class="gate-title">${isResolved ? 'Saved output review' : 'Review run output'}</div>
+    </div>
+    ${isResolved
+      ? html`<p class="gate-description">
+          Read-only · ${decision.resolvedAction ?? 'resolved'} · ${decision.resolvedAt}
+        </p>`
+      : html`<p class="gate-description">${decision.description}</p>`}
+    <p>
+      ${isResolved
+        ? `Recorded ${run.metrics.outcome ?? 'unknown'} output review snapshot.`
+        : `Read the report, then close execution when no more work is planned. The recorded ${run.metrics.outcome ?? 'unknown'} result and any gaps remain unchanged.`}
+    </p>
+    <p>Report snapshot ${decision.payload.manifestDigest}</p>
+    ${renderOutputEvidence(run, context)}
+    <div class="evidence-actions">
+      ${renderReadReportLink(run, decision.payload.reportPath, context)}
+      ${!isResolved
+        ? html`<button
+              class="gate-action-btn evidence-link"
+              data-testid="close-run-output"
+              title=${runOutputCloseUnavailableReason(run) ??
+              'Close execution without approving a release'}
+              ?disabled=${context.actionsBlocked || Boolean(runOutputCloseUnavailableReason(run))}
+              @click=${() => context.confirmResolve(run.id, decision, 'close-run')}
+            >
+              Close run
+            </button>
+            <button
+              class="gate-action-btn evidence-link"
+              ?disabled=${context.actionsBlocked || Boolean(run.output?.captureError)}
+              @click=${() => context.confirmResolve(run.id, decision, 'mark-reviewed')}
+            >
+              Mark reviewed
+            </button>`
+        : nothing}
+    </div>
+    ${context.decisionResolveError
+      ? html`<p role="alert">${context.decisionResolveError}</p>`
+      : nothing}
+  </section>`;
+}
+
 export function renderRunGateSection(run: Run, context: RunDecisionRenderContext) {
-  const linked = linkedPublicationGate(run);
-  if (linked === null)
-    return html`<p role="status">The publication gate in this review link is unavailable.</p>`;
-  const retained = linked?.resolvedAt ? linked : retainedEvidenceGate(run);
+  const pin = linkedRunEvidencePin(run);
+  if (pin?.status === 'unavailable')
+    return html`<p role="status" data-testid="pinned-evidence-unavailable">${pin.reason}</p>`;
+  if (pin?.status === 'output-review')
+    return renderOutputReviewDecisionSection(run, pin.decision, context);
+  const linked = pin?.status === 'ready' ? pin.decision : undefined;
+  const retained = linked?.resolvedAt ? linked : !linked ? retainedEvidenceGate(run) : undefined;
   if (retained)
     return html`<section class="gate-section" data-testid="retained-evidence-gate">
       <details open>
@@ -331,10 +509,10 @@ export function renderRunGateSection(run: Run, context: RunDecisionRenderContext
         ></ready-workspace>
       </details>
     </section>`;
-  const result = pendingResultDecision(run);
+  const result = linked ? undefined : pendingResultDecision(run);
   if (result) return renderResultDecisionSection(run, result, context);
   // Show gate section for ANY unresolved decision (not just ones with payload).
-  const rawPending = run.decisions.find((d) => !d.resolvedAt);
+  const rawPending = linked ?? run.decisions.find((d) => !d.resolvedAt);
   if (!rawPending) {
     const progress = readyReviewRequestProgress(run);
     return progress
@@ -346,39 +524,11 @@ export function renderRunGateSection(run: Run, context: RunDecisionRenderContext
   const pending = withGraftedGateSummary(rawPending, context.pendingDecisions);
 
   if (pending.payload?.kind === 'output-review') {
-    return html`<section class="gate-section" data-testid="output-review-gate">
-      <div class="gate-header"><div class="gate-title">Review run output</div></div>
-      <p class="gate-description">${pending.description}</p>
-      <p>
-        Read the report, then close execution when no more work is planned. The recorded
-        ${run.metrics.outcome ?? 'unknown'} result and any gaps remain unchanged.
-      </p>
-      <p>Report snapshot ${pending.payload.manifestDigest}</p>
-      ${renderOutputEvidence(run, context)}
-      <div class="evidence-actions">
-        ${renderReadReportLink(run, pending.payload.reportPath, context)}
-        <button
-          class="gate-action-btn evidence-link"
-          data-testid="close-run-output"
-          title=${runOutputCloseUnavailableReason(run) ??
-          'Close execution without approving a release'}
-          ?disabled=${context.actionsBlocked || Boolean(runOutputCloseUnavailableReason(run))}
-          @click=${() => context.confirmResolve(run.id, pending, 'close-run')}
-        >
-          Close run
-        </button>
-        <button
-          class="gate-action-btn evidence-link"
-          ?disabled=${context.actionsBlocked || Boolean(run.output?.captureError)}
-          @click=${() => context.confirmResolve(run.id, pending, 'mark-reviewed')}
-        >
-          Mark reviewed
-        </button>
-      </div>
-      ${context.decisionResolveError
-        ? html`<p role="alert">${context.decisionResolveError}</p>`
-        : nothing}
-    </section>`;
+    return renderOutputReviewDecisionSection(
+      run,
+      pending as RunDecision & { payload: OutputReviewPayload },
+      context,
+    );
   }
 
   const kind = decisionPayloadKind(pending.payload);
