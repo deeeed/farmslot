@@ -20,6 +20,7 @@ import {
   NATIVE_ATTACHMENT_MAX_COUNT,
   nativeMultimodalSummary,
   type NativeSessionInfo,
+  reconcileQueuedCardReceipt,
   resolveSupersededCardEntryKeys,
   viewToggleMapField,
 } from '@farmslot/protocol';
@@ -111,8 +112,11 @@ export function NativeConversationScreen({
   const [foldOpen, setFoldOpen] = useViewChoice(viewToggleMapField('folds'));
   /** Manual expand/collapse toggles for thinking entries, keyed by entry sequence. */
   const [thinkingOverrides, setThinkingOverrides] = useState<Record<string, boolean>>({});
-  /** Explicit operator receipts for interactive cards, keyed by `${entryKey}:${cardIndex}`. */
+  /** Explicit operator receipts for interactive cards, keyed by `${sessionScope}:${entryKey}:${cardIndex}`. */
   const [cardReceipts, setCardReceipts] = useState<Record<string, InteractiveCardReceipt>>({});
+  const cardSessionScope = `${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`;
+  const cardSessionScopeRef = useRef(cardSessionScope);
+  cardSessionScopeRef.current = cardSessionScope;
   const entryCount = useRef(vm.entries.length);
   useEffect(() => {
     entryCount.current = vm.entries.length;
@@ -120,7 +124,23 @@ export function NativeConversationScreen({
     setThinkingOverrides({});
     setCardReceipts({});
     setFollow(NATIVE_FOLLOW_LATEST);
-  }, [vm.session?.id]);
+  }, [cardSessionScope]);
+  useEffect(() => {
+    setCardReceipts((current) => {
+      let changed = false;
+      const next: Record<string, InteractiveCardReceipt> = {};
+      for (const [key, receipt] of Object.entries(current)) {
+        if (receipt.phase !== 'queued') {
+          next[key] = receipt;
+          continue;
+        }
+        const reconciled = reconcileQueuedCardReceipt(receipt, vm.commands, vm.events);
+        if (reconciled !== receipt) changed = true;
+        if (reconciled) next[key] = reconciled;
+      }
+      return changed ? next : current;
+    });
+  }, [vm.commands, vm.events]);
   const live = vm.historyObservation.status === 'ready';
   useEffect(() => {
     nativeWatchTools(vm.rows, watchedTools.current, live);
@@ -177,14 +197,23 @@ export function NativeConversationScreen({
     });
   }, []);
   const submitCard = useCallback(async (cardKey: string, replyText: string, summary: string) => {
-    const sent = await latest.current.actions.sendText(replyText);
-    if (sent) {
+    const originScope = cardSessionScopeRef.current;
+    const outcome = await latest.current.actions.sendText(replyText);
+    if (cardSessionScopeRef.current !== originScope) {
+      return { status: 'failed' as const };
+    }
+    if (outcome.status === 'queued') {
+      setCardReceipts((current) => ({
+        ...current,
+        [cardKey]: { phase: 'queued', commandId: outcome.commandId, summary },
+      }));
+    } else if (outcome.status === 'submitted') {
       setCardReceipts((current) => ({
         ...current,
         [cardKey]: { phase: 'submitted', summary },
       }));
     }
-    return sent;
+    return outcome;
   }, []);
   const dismissCard = useCallback((cardKey: string) => {
     setCardReceipts((current) => ({ ...current, [cardKey]: { phase: 'dismissed' } }));
@@ -251,6 +280,7 @@ export function NativeConversationScreen({
               attachmentPreviewUris={vm.sentAttachmentPreviews}
               supersededCard={supersededCardKeys.has(item.key)}
               canSubmitCard={vm.canSendInput}
+              cardSessionScope={cardSessionScope}
               cardReceipts={cardReceipts}
               onSubmitCard={submitCard}
               onDismissCard={dismissCard}
@@ -305,6 +335,7 @@ export function NativeConversationScreen({
       toggleThinking,
       turnUsageByEntryKey,
       supersededCardKeys,
+      cardSessionScope,
       cardReceipts,
       submitCard,
       dismissCard,

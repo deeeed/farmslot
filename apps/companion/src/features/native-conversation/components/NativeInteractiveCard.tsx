@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import {
@@ -36,11 +36,11 @@ const FLOW_TYPES: readonly FlowType[] = [
 
 function summarizeChoiceAnswers(
   card: InteractiveChoiceCard,
-  answers: Readonly<Record<string, readonly string[]>>,
+  answers: ReadonlyMap<string, readonly string[]>,
 ): string {
   const parts: string[] = [];
   for (const question of card.questions) {
-    const picked = (answers[question.id] ?? []).map((item) => item.trim()).filter(Boolean);
+    const picked = (answers.get(question.id) ?? []).map((item) => item.trim()).filter(Boolean);
     if (picked.length > 0) parts.push(picked.join(', '));
   }
   return parts.join(' · ') || 'Submitted';
@@ -100,6 +100,12 @@ function createSeededDispatchPicker(
   return picker;
 }
 
+export type CompanionCardSubmitOutcome =
+  | boolean
+  | { status: 'submitted' }
+  | { status: 'queued'; commandId: string }
+  | { status: 'failed' };
+
 export interface NativeInteractiveCardProps {
   card: NativeInteractiveCard;
   cardKey: string;
@@ -108,7 +114,10 @@ export interface NativeInteractiveCardProps {
   receipt?: InteractiveCardReceipt;
   modelCatalog?: ReviewDispatchCatalog;
   discoverModels?: boolean;
-  onSubmitReply?: (replyText: string, summary: string) => Promise<boolean> | boolean;
+  onSubmitReply?: (
+    replyText: string,
+    summary: string,
+  ) => Promise<CompanionCardSubmitOutcome> | CompanionCardSubmitOutcome;
   onDismiss?: () => void;
   onNavigate?: (target: InteractiveCardTarget) => void;
 }
@@ -126,8 +135,8 @@ export function NativeInteractiveCard({
   onNavigate,
 }: NativeInteractiveCardProps) {
   const [localReceipt, setLocalReceipt] = useState<InteractiveCardReceipt>();
-  const [selectedOptions, setSelectedOptions] = useState<Record<string, string[]>>({});
-  const [customInputs, setCustomInputs] = useState<Record<string, string>>({});
+  const [selectedOptions, setSelectedOptions] = useState<Map<string, string[]>>(() => new Map());
+  const [customInputs, setCustomInputs] = useState<Map<string, string>>(() => new Map());
   const [project, setProject] = useState(card.kind === 'dispatch' ? (card.project ?? '') : '');
   const [task, setTask] = useState(card.kind === 'dispatch' ? (card.task ?? '') : '');
   const [flow, setFlow] = useState(card.kind === 'dispatch' ? (card.flow ?? '') : '');
@@ -136,6 +145,23 @@ export function NativeInteractiveCard({
   const [, setPickerTick] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  const mountedKeyRef = useRef<string | null>(cardKey);
+  mountedKeyRef.current = cardKey;
+  useEffect(() => {
+    mountedKeyRef.current = cardKey;
+    return () => {
+      mountedKeyRef.current = null;
+    };
+  }, [cardKey]);
+
+  const previousReceiptPhaseRef = useRef(receipt?.phase);
+  useEffect(() => {
+    if (previousReceiptPhaseRef.current === 'queued' && !receipt) {
+      setLocalReceipt((current) => (current?.phase === 'queued' ? undefined : current));
+    }
+    previousReceiptPhaseRef.current = receipt?.phase;
+  }, [receipt]);
 
   const dispatchPicker = useMemo(
     () => (card.kind === 'dispatch' ? createSeededDispatchPicker(card, modelCatalog) : undefined),
@@ -158,23 +184,52 @@ export function NativeInteractiveCard({
 
   const emitReply = async (replyText: string, summary: string) => {
     if (locked) return;
+    const originKey = cardKey;
     setSubmitting(true);
     setError('');
     try {
+      let nextReceipt: InteractiveCardReceipt = { phase: 'submitted', summary };
       if (onSubmitReply) {
-        const ok = await onSubmitReply(replyText, summary);
-        if (!ok) {
+        const outcome = await onSubmitReply(replyText, summary);
+        if (mountedKeyRef.current !== originKey) return;
+        if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
           setError('Could not send selection. Check session status and try again.');
           return;
         }
+        if (typeof outcome === 'object' && outcome.status === 'queued') {
+          nextReceipt = { phase: 'queued', commandId: outcome.commandId, summary };
+        }
       }
-      setLocalReceipt({ phase: 'submitted', summary });
+      if (mountedKeyRef.current !== originKey) return;
+      setLocalReceipt(nextReceipt);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (mountedKeyRef.current === originKey) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
-      setSubmitting(false);
+      if (mountedKeyRef.current === originKey) {
+        setSubmitting(false);
+      }
     }
   };
+
+  if (phase === 'queued' && effectiveReceipt?.phase === 'queued') {
+    return (
+      <View
+        style={[cardStyles.container, cardStyles.compactQueued]}
+        testID={`companion-interactive-card-queued-${cardKey}`}
+      >
+        <View style={cardStyles.headerRow}>
+          <View style={cardStyles.pillWarn}>
+            <Text style={cardStyles.pillWarnText}>QUEUED</Text>
+          </View>
+          <Text style={cardStyles.compactTitle}>{card.title}</Text>
+        </View>
+        <Text style={cardStyles.summaryText}>{effectiveReceipt.summary}</Text>
+        <Text style={cardStyles.mutedText}>Queued for next turn boundary</Text>
+      </View>
+    );
+  }
 
   if (phase === 'submitted' && effectiveReceipt?.phase === 'submitted') {
     return (
@@ -301,8 +356,8 @@ export function NativeInteractiveCard({
 
   if (card.kind === 'choice') {
     const resolvedAnswers = (q: InteractiveChoiceQuestion): string[] => {
-      const custom = (customInputs[q.id] ?? '').trim();
-      const picked = selectedOptions[q.id] ?? [];
+      const custom = (customInputs.get(q.id) ?? '').trim();
+      const picked = selectedOptions.get(q.id) ?? [];
       if (q.multiSelect) {
         const merged = [...picked];
         if (custom && !merged.includes(custom)) merged.push(custom);
@@ -322,7 +377,7 @@ export function NativeInteractiveCard({
         {card.detail ? <Text style={cardStyles.detail}>{card.detail}</Text> : null}
 
         {card.questions.map((question, qIndex) => {
-          const picked = selectedOptions[question.id] ?? [];
+          const picked = selectedOptions.get(question.id) ?? [];
           return (
             <View key={question.id} style={cardStyles.questionBlock}>
               <Text style={cardStyles.questionPrompt}>{question.prompt}</Text>
@@ -341,16 +396,25 @@ export function NativeInteractiveCard({
                       locked && cardStyles.disabled,
                     ]}
                     onPress={() => {
-                      setSelectedOptions((current) => ({
-                        ...current,
-                        [question.id]: question.multiSelect
-                          ? selected
-                            ? (current[question.id] ?? []).filter((value) => value !== option.label)
-                            : [...(current[question.id] ?? []), option.label]
-                          : [option.label],
-                      }));
-                      if (!question.multiSelect && customInputs[question.id]) {
-                        setCustomInputs((current) => ({ ...current, [question.id]: '' }));
+                      setSelectedOptions((current) => {
+                        const next = new Map(current);
+                        const prev = next.get(question.id) ?? [];
+                        next.set(
+                          question.id,
+                          question.multiSelect
+                            ? selected
+                              ? prev.filter((value) => value !== option.label)
+                              : [...prev, option.label]
+                            : [option.label],
+                        );
+                        return next;
+                      });
+                      if (!question.multiSelect && customInputs.get(question.id)) {
+                        setCustomInputs((current) => {
+                          const next = new Map(current);
+                          next.delete(question.id);
+                          return next;
+                        });
                       }
                       setError('');
                     }}
@@ -382,11 +446,19 @@ export function NativeInteractiveCard({
                   placeholderTextColor={colors.textMuted}
                   editable={!locked}
                   style={[cardStyles.input, locked && cardStyles.disabled]}
-                  value={customInputs[question.id] ?? ''}
+                  value={customInputs.get(question.id) ?? ''}
                   onChangeText={(value) => {
-                    setCustomInputs((current) => ({ ...current, [question.id]: value }));
+                    setCustomInputs((current) => {
+                      const next = new Map(current);
+                      next.set(question.id, value);
+                      return next;
+                    });
                     if (!question.multiSelect && value.trim()) {
-                      setSelectedOptions((current) => ({ ...current, [question.id]: [] }));
+                      setSelectedOptions((current) => {
+                        const next = new Map(current);
+                        next.delete(question.id);
+                        return next;
+                      });
                     }
                     setError('');
                   }}
@@ -407,8 +479,8 @@ export function NativeInteractiveCard({
             disabled={locked || !allAnswered}
             style={[cardStyles.primaryButton, (locked || !allAnswered) && cardStyles.disabled]}
             onPress={() => {
-              const answers = Object.fromEntries(
-                card.questions.map((question) => [question.id, resolvedAnswers(question)]),
+              const answers = new Map(
+                card.questions.map((question) => [question.id, resolvedAnswers(question)] as const),
               );
               void emitReply(
                 formatChoiceCardReply(card, answers),
@@ -634,6 +706,12 @@ const cardStyles = StyleSheet.create({
     paddingVertical: spacing.sm,
     gap: spacing.xs,
   },
+  compactQueued: {
+    borderColor: colors.statusWarn,
+    backgroundColor: colors.bgCard,
+    paddingVertical: spacing.sm,
+    gap: spacing.xs,
+  },
   compactMuted: {
     borderColor: colors.bgCardHover,
     backgroundColor: colors.bgSurface,
@@ -670,6 +748,19 @@ const cardStyles = StyleSheet.create({
   },
   pillOkText: {
     color: colors.statusOk,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  pillWarn: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: colors.bgCardHover,
+    borderWidth: 1,
+    borderColor: colors.statusWarn,
+  },
+  pillWarnText: {
+    color: colors.statusWarn,
     fontSize: 10,
     fontWeight: '700',
   },

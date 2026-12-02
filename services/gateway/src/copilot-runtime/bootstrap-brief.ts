@@ -576,13 +576,13 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
             },
             {
               label: 'Open device wall',
-              target: { view: 'devices', panes: ['macwork-1'] },
+              target: { view: 'devices', panes: ['macwork-1:ios-sim-1'] },
             },
           ],
         },
       },
       semanticLinks:
-        'Any card may include optional `links` with strictly typed targets (`run`, `slot`, `devices`, `pr`, `backlog`, `settings`) — never raw URLs. Command Center resolves them to hash routes; Companion resolves them to native Expo Router screens.',
+        'Any card may include optional `links` with strictly typed targets (`run` with tab `overview|evidence|timeline`, `slot` with tab `overview|terminal`, `devices` with `slotId:resourceId` panes, `pr`, `backlog`, `settings`) — never raw URLs. Command Center resolves them to hash routes; Companion resolves them to native Expo Router screens.',
       constraints: [
         'Always emit strict JSON inside a closed ```farmslot-card ... ``` fence; invalid JSON or unknown fields fall back to plain markdown.',
         'Choice cards support 1..6 questions and 1..12 unique option labels per question.',

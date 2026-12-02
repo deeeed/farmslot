@@ -5,12 +5,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Methods,
   type NativeChatAttachmentRef,
+  type NativeCommandReceipt,
   nativeMultimodalCapabilities,
   type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionListResult,
   type NativeSessionResponse,
   type NativeSessionSendParams,
+  type NativeSessionSendResult,
   type NativeSessionTargetParams,
   type RunGetResult,
   type TaskProgressResult,
@@ -102,9 +104,15 @@ export interface NativeConversationParams {
   draft?: string;
   draftRequest?: ConversationDraftRequest;
 }
+export type NativeCardSendOutcome =
+  | { status: 'submitted' }
+  | { status: 'queued'; commandId: string }
+  | { status: 'failed' };
+
 type PendingCommand = NativeSessionSendParams & {
   generation: string;
   attachmentRefs?: NativeChatAttachmentRef[];
+  origin?: 'composer' | 'card';
 };
 /** The last timeline built for a conversation, so the next one can reuse its unchanged parts. */
 interface NativeTimelineMemo {
@@ -114,6 +122,7 @@ interface NativeTimelineMemo {
 }
 const NO_EVENTS: NativeSessionEvent[] = [];
 const NO_REQUESTS: NativeSessionEvent[] = [];
+const NO_COMMANDS: NativeCommandReceipt[] = [];
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const conversationStorage = createNativeConversationStorage(AsyncStorage);
 
@@ -448,8 +457,9 @@ export function useNativeConversationController(params: NativeConversationParams
     ) {
       pendingRef.current = undefined;
       setPending(undefined);
-      // The host failed it unseen (the session closed while it was queued): back to the composer.
-      if (nativeMessageDropped(receipt)) {
+      // The host failed it unseen (the session closed while it was queued): back to the composer,
+      // unless the command originated from an interactive card (never clobber the active draft).
+      if (nativeMessageDropped(receipt) && command.origin !== 'card') {
         draftRef.current = command.text;
         setDraft(command.text);
       }
@@ -651,11 +661,13 @@ export function useNativeConversationController(params: NativeConversationParams
     generation: string,
     text: string,
     attachmentRefs?: NativeChatAttachmentRef[],
+    origin: 'composer' | 'card' = 'composer',
   ): PendingCommand => ({
     ...to,
     generation,
     commandId: `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     text,
+    ...(origin === 'card' ? { origin: 'card' } : {}),
     ...(attachmentRefs?.length
       ? {
           attachments: attachmentRefs.map((ref) => ({ attachmentId: ref.attachmentId })),
@@ -665,8 +677,8 @@ export function useNativeConversationController(params: NativeConversationParams
   });
   /** Sends a message already kept as its conversation's pending one. */
   const deliver = (command: PendingCommand, delivery?: 'steer') => {
-    const { generation: _, attachmentRefs: _refs, ...request } = command;
-    return client!.request(
+    const { generation: _, attachmentRefs: _refs, origin: _origin, ...request } = command;
+    return client!.request<NativeSessionSendResult>(
       Methods.NATIVE_SESSION_SEND,
       { ...request, ...(delivery ? { delivery } : {}) },
       30_000,
@@ -739,12 +751,12 @@ export function useNativeConversationController(params: NativeConversationParams
         throw cause;
       }
     }, 'current');
-  const sendText = async (text: string): Promise<boolean> => {
-    let sent = false;
+  const sendText = async (text: string): Promise<NativeCardSendOutcome> => {
+    let outcome: NativeCardSendOutcome = { status: 'failed' };
     await mutate(async () => {
       const trimmed = text.trim();
       if (!session || !nativeSendLabel(session.state) || pendingRef.current || !trimmed) return;
-      const command = newCommand(target, session.generation, trimmed);
+      const command = newCommand(target, session.generation, trimmed, undefined, 'card');
       pendingRef.current = command;
       setPending(command);
       let issued = false;
@@ -752,8 +764,11 @@ export function useNativeConversationController(params: NativeConversationParams
         await persist(draftRef.current, command, responsesRef.current);
         assertCurrentControls('current');
         issued = true;
-        await deliver(command);
-        sent = true;
+        const result = await deliver(command);
+        outcome =
+          result?.queued && !result.submitted
+            ? { status: 'queued', commandId: result.commandId || command.commandId }
+            : { status: 'submitted' };
       } catch (cause) {
         if (!issued) {
           pendingRef.current = undefined;
@@ -767,7 +782,7 @@ export function useNativeConversationController(params: NativeConversationParams
         throw cause;
       }
     }, 'current');
-    return sent;
+    return outcome;
   };
   const retry = () =>
     mutate(async () => {
@@ -956,6 +971,8 @@ export function useNativeConversationController(params: NativeConversationParams
       session,
       entries,
       rows,
+      events: transcript.events,
+      commands: snapshot?.commands ?? NO_COMMANDS,
       work,
       workspace,
       turnDiffs,

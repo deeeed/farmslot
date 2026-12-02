@@ -1525,3 +1525,138 @@ test('in Co-Pilot a request the operator has not seen scrolls its answer control
   reveal([request('a')]);
   assert.equal(scrolled.length, 1, 'Seen or resolved requests do not move the view');
 });
+
+test('interactive card segment cache preserves object identity, card drop preserves composer draft, and queued/session-scoped receipts stay isolated', async () => {
+  const view = new NativeSessionView();
+  const cardText = [
+    'Pick a strategy:',
+    '```farmslot-card',
+    JSON.stringify({
+      kind: 'choice',
+      title: 'Strategy',
+      questions: [{ id: 's', prompt: 'Pick', options: [{ label: 'Canary' }] }],
+    }),
+    '```',
+  ].join('\n');
+
+  const sessionA = {
+    id: 'session-a',
+    executionNodeId: 'local',
+    generation: 'gen-a',
+    runner: 'codex',
+    state: 'running' as const,
+    cwd: '/tmp/a',
+    nativeSessionId: 'nat-a',
+    ownerPrincipalId: 'owner',
+    accountContextId: 'acct',
+    hostPid: 1,
+    executable: 'codex',
+    version: '1',
+    mode: 'default' as const,
+    accountMode: 'native' as const,
+    capabilities: {
+      modes: ['default' as const],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'selectedId', 'session-a');
+  Reflect.set(view, 'selectedNodeId', 'local');
+  Reflect.set(view, 'session', sessionA);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'fixture', {
+    catalog: async () => ({ runners: [], contexts: [] }),
+    list: async () => ({ sessions: [] }),
+    read: async () => ({
+      session: sessionA,
+      cursor: 0,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+      events: [],
+    }),
+  });
+
+  // 1. WeakMap cache preserves exact card object identity across rerenders with unchanged text.
+  const entry = {
+    key: 10,
+    kind: 'assistant' as const,
+    text: cardText,
+    event: {
+      sessionId: 'session-a',
+      generation: 'gen-a',
+      sequence: 10,
+      at: '2026-12-02T00:00:00Z',
+      type: 'text.delta' as const,
+      text: cardText,
+    },
+  };
+  const first = Reflect.get(view, 'cachedAssistantSegments').call(view, entry);
+  const second = Reflect.get(view, 'cachedAssistantSegments').call(view, entry);
+  assert.equal(first, second);
+  assert.equal(first.segments[1]?.card, second.segments[1]?.card);
+
+  // 2. Dropping a card-originated queued command must NEVER overwrite the operator's composer draft.
+  Reflect.set(view, 'draft', 'My active composer draft');
+  Reflect.set(view, 'localCommand', {
+    sessionId: 'session-a',
+    executionNodeId: 'local',
+    generation: 'gen-a',
+    commandId: 'cmd-card-1',
+    text: 'Selection — Strategy\n- Pick: Canary',
+    origin: 'card',
+  });
+  Reflect.set(
+    view,
+    'cardReceipts',
+    new Map([
+      ['local:session-a:10:0', { phase: 'queued', commandId: 'cmd-card-1', summary: 'Canary' }],
+    ]),
+  );
+  Reflect.get(view, 'releaseLocalCommand').call(view, {
+    generation: 'gen-a',
+    commandId: 'cmd-card-1',
+    state: 'failed',
+    submitted: false,
+    accepted: false,
+    outcome: 'cancelled',
+  });
+  assert.equal(Reflect.get(view, 'draft'), 'My active composer draft');
+  // And the queued card receipt is unlocked cleanly back to open!
+  assert.equal(Reflect.get(view, 'cardReceipts').has('local:session-a:10:0'), false);
+
+  // 3. Queued send result records queued phase, and session switch mid-flight never writes to another session.
+  let resolveSend!: (value: unknown) => void;
+  view.api = {
+    request: () =>
+      new Promise((resolve) => {
+        resolveSend = resolve;
+      }),
+  } as unknown as NativeSessionApi;
+  const inflight = Reflect.get(view, 'handleInteractiveCardSubmit').call(
+    view,
+    'local:session-a:10:0',
+    {
+      card: first.segments[1].card,
+      replyText: 'Selection — Strategy\n- Pick: Canary',
+      summary: 'Canary',
+    },
+  );
+  // Switch session while request is in flight.
+  Reflect.get(view, 'select').call(view, 'session-b', 'local');
+  resolveSend({
+    commandId: 'cmd-in-flight',
+    queued: true,
+    submitted: false,
+    accepted: false,
+    state: 'pending',
+  });
+  await inflight;
+  assert.equal(Reflect.get(view, 'cardReceipts').size, 0);
+});

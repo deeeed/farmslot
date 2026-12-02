@@ -7,6 +7,7 @@ import { repeat } from 'lit/directives/repeat.js';
 import {
   type ChatMessage,
   type InteractiveCardReceipt,
+  type InteractiveCardSegment,
   Methods,
   type NativeApprovalMode,
   type NativeChatAttachmentRef,
@@ -28,6 +29,7 @@ import {
   type NativeTurnUsage,
   type NativeWorkerHistoryScope,
   parseInteractiveCards,
+  reconcileQueuedCardReceipt,
   resolveSupersededCardEntryKeys,
   type RunCreateParams,
   type RunCreateResult,
@@ -135,7 +137,10 @@ import {
   validateDraftAttachments,
 } from './native-attachments.js';
 import { draftWithContext, takeNativeChatContext } from './native-chat-context.js';
-import type { NativeInteractiveCardSubmitDetail } from './native-interactive-card.js';
+import type {
+  NativeInteractiveCardSubmitDetail,
+  NativeInteractiveCardSubmitOutcome,
+} from './native-interactive-card.js';
 import type { NativeProfileSelection } from './native-profiles.js';
 import {
   buildNativeRunStripModel,
@@ -184,6 +189,7 @@ type LocalCommand = {
   commandId: string;
   text: string;
   attachments?: NativeChatAttachmentRef[];
+  origin?: 'composer' | 'card';
 };
 
 type ApprovalPolicy = Pick<NativeSessionInfo, 'approvalMode' | 'approvalModePending'>;
@@ -795,6 +801,7 @@ export class NativeSessionView extends LitElement {
       this.historyScope = page?.scope;
       this.receipts = page?.commands ?? [];
       this.requests = page?.pendingRequests ?? [];
+      this.reconcileQueuedCardReceipts();
       this.caughtUp = state.status === 'ready' && !!page && !page.hasMore;
       this.pollError = isSupersededRead(state.error) ? '' : (state.error?.message ?? '');
       if (page && this.caughtUp)
@@ -907,12 +914,31 @@ export class NativeSessionView extends LitElement {
 
   /** Releases the sent message; one the host failed without submitting goes back to the composer. */
   private releaseLocalCommand(receipt?: NativeCommandReceipt) {
-    const text = this.localCommand?.text;
+    const command = this.localCommand;
+    const text = command?.text;
     safeLsRemove(this.sessionKey(`command:${this.selectedId}`));
     this.localCommand = undefined;
-    if (!text || !nativeMessageDropped(receipt)) return;
+    this.reconcileQueuedCardReceipts(receipt ? [receipt] : undefined);
+    if (!text || !nativeMessageDropped(receipt) || command?.origin === 'card') return;
     this.draft = [text, this.draft.trim()].filter(Boolean).join('\n\n');
     safeLsSet(this.sessionKey(`draft:${this.selectedId}`), this.draft);
+  }
+
+  private reconcileQueuedCardReceipts(extraReceipts?: readonly NativeCommandReceipt[]) {
+    if (!this.cardReceipts?.size) return;
+    const commands = extraReceipts ? [...this.receipts, ...extraReceipts] : this.receipts;
+    let changed = false;
+    const next = new Map(this.cardReceipts);
+    for (const [key, receipt] of this.cardReceipts) {
+      if (receipt.phase !== 'queued') continue;
+      const reconciled = reconcileQueuedCardReceipt(receipt, commands, this.transcript.events);
+      if (reconciled !== receipt) {
+        changed = true;
+        if (reconciled) next.set(key, reconciled);
+        else next.delete(key);
+      }
+    }
+    if (changed) this.cardReceipts = next;
   }
 
   /** A reader at the end keeps new output in view; one who scrolled up counts what arrived. */
@@ -1085,9 +1111,39 @@ export class NativeSessionView extends LitElement {
     </article>`;
   }
 
-  private renderAssistantContent(entry: NativeTimelineEntry, supersededCard: boolean) {
+  /** Parsed interactive card segments cached per entry so unrelated rerenders preserve card edits. */
+  private readonly parsedCardCache = new WeakMap<
+    NativeTimelineEntry,
+    {
+      text: string;
+      segments: InteractiveCardSegment[];
+      messages: Map<number, ChatMessage>;
+    }
+  >();
+
+  private cachedAssistantSegments(entry: NativeTimelineEntry) {
+    const cached = this.parsedCardCache.get(entry);
+    if (cached && cached.text === entry.text) return cached;
     const segments = parseInteractiveCards(entry.text);
-    if (!segments.some((segment) => segment.type === 'card')) {
+    const messages = new Map<number, ChatMessage>();
+    segments.forEach((segment, index) => {
+      if (segment.type === 'markdown') {
+        messages.set(index, {
+          id: `${entry.event.sessionId}:${entry.key}:md:${index}`,
+          role: 'assistant',
+          content: segment.text,
+          timestamp: entry.event.at,
+        });
+      }
+    });
+    const next = { text: entry.text, segments, messages };
+    this.parsedCardCache.set(entry, next);
+    return next;
+  }
+
+  private renderAssistantContent(entry: NativeTimelineEntry, supersededCard: boolean) {
+    const cached = this.cachedAssistantSegments(entry);
+    if (!cached.segments.some((segment) => segment.type === 'card')) {
       return this.renderMarkdown(entry, entry.text);
     }
     const disabledReason = !this.connected
@@ -1096,20 +1152,16 @@ export class NativeSessionView extends LitElement {
         ? 'Session busy or unavailable'
         : '';
     const canDirectDispatch = this.connected && !this.worker;
-    return segments.map((segment, segIndex) => {
+    const sessionScope = `${this.session?.executionNodeId ?? this.selectedNodeId}:${this.session?.id ?? entry.event.sessionId}`;
+    return cached.segments.map((segment, segIndex) => {
       if (segment.type === 'markdown') {
-        const message: ChatMessage = {
-          id: `${entry.event.sessionId}:${entry.key}:md:${segIndex}`,
-          role: 'assistant',
-          content: segment.text,
-          timestamp: entry.event.at,
-        };
+        const message = cached.messages.get(segIndex)!;
         return html`<chat-message
           .message=${message}
           ?fileLinks=${this.workspaceAllowed}
         ></chat-message>`;
       }
-      const cardKey = `${entry.key}:${segment.index}`;
+      const cardKey = `${sessionScope}:${entry.key}:${segment.index}`;
       return html`<native-interactive-card
         .card=${segment.card}
         .receipt=${this.cardReceipts.get(cardKey)}
@@ -2101,6 +2153,7 @@ ${JSON.stringify(
         this.session = page.session;
         this.receipts = page.commands;
         this.requests = page.pendingRequests;
+        this.reconcileQueuedCardReceipts();
         this.caughtUp = !page.hasMore;
         if (this.localCommand) {
           const receipt = page.commands.find(
@@ -2661,46 +2714,79 @@ ${JSON.stringify(
     await this.deliver(command, delivery);
   }
 
-  private async sendInteractiveReply(text: string): Promise<boolean> {
+  private async sendInteractiveReply(text: string): Promise<NativeInteractiveCardSubmitOutcome> {
     const trimmed = text.trim();
-    if (!this.canSend || !trimmed || !this.session) return false;
+    const originSession = this.session;
+    const originRevision = this.revision;
+    if (!this.canSend || !trimmed || !originSession) return { status: 'failed' };
     const command: LocalCommand = {
-      sessionId: this.session.id,
-      executionNodeId: this.session.executionNodeId,
-      generation: this.session.generation,
+      sessionId: originSession.id,
+      executionNodeId: originSession.executionNodeId,
+      generation: originSession.generation,
       commandId: crypto.randomUUID(),
       text: trimmed,
+      origin: 'card',
     };
     if (!safeLsSet(this.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
       this.error =
         'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
-      return false;
+      return { status: 'failed' };
     }
     this.localCommand = command;
-    await this.deliver(command);
-    return !this.error;
+    const result = await this.deliver(command);
+    if (this.revision !== originRevision || this.session?.id !== originSession.id) {
+      return { status: 'failed' };
+    }
+    if (!result || this.error) return { status: 'failed' };
+    if (result.queued && !result.submitted) {
+      return { status: 'queued', commandId: result.commandId || command.commandId };
+    }
+    return { status: 'submitted' };
   }
 
   private async handleInteractiveCardSubmit(
     cardKey: string,
     detail: NativeInteractiveCardSubmitDetail,
-  ): Promise<boolean> {
-    const ok = await this.sendInteractiveReply(detail.replyText);
-    if (ok && this.cardReceipts.get(cardKey)?.phase !== 'dispatched') {
-      this.cardReceipts = new Map(this.cardReceipts).set(cardKey, {
-        phase: 'submitted',
-        summary: detail.summary,
-      });
+  ): Promise<NativeInteractiveCardSubmitOutcome> {
+    const originRevision = this.revision;
+    const originSessionId = this.session?.id;
+    const outcome = await this.sendInteractiveReply(detail.replyText);
+    if (this.revision !== originRevision || this.session?.id !== originSessionId) {
+      return { status: 'failed' };
     }
-    return ok;
+    if (typeof outcome === 'object' && outcome.status === 'queued') {
+      if (this.cardReceipts.get(cardKey)?.phase !== 'dispatched') {
+        this.cardReceipts = new Map(this.cardReceipts).set(cardKey, {
+          phase: 'queued',
+          commandId: outcome.commandId,
+          summary: detail.summary,
+        });
+      }
+      return outcome;
+    }
+    if (outcome === true || (typeof outcome === 'object' && outcome.status === 'submitted')) {
+      if (this.cardReceipts.get(cardKey)?.phase !== 'dispatched') {
+        this.cardReceipts = new Map(this.cardReceipts).set(cardKey, {
+          phase: 'submitted',
+          summary: detail.summary,
+        });
+      }
+      return outcome;
+    }
+    return { status: 'failed' };
   }
 
   private async handleInteractiveCardDispatch(
     cardKey: string,
     params: RunCreateParams,
   ): Promise<{ runId: string }> {
+    const originRevision = this.revision;
+    const originSessionId = this.session?.id;
     const result = await gateway.request<RunCreateResult>(Methods.RUN_CREATE, params);
     const runId = result.run.id;
+    if (this.revision !== originRevision || this.session?.id !== originSessionId) {
+      return { runId };
+    }
     const summary = [
       params.project,
       params.ticketOrPr,
@@ -2773,11 +2859,14 @@ ${JSON.stringify(
   }
 
   /** Sends a command already kept as this session's pending message. */
-  private async deliver(command: LocalCommand, delivery?: 'steer') {
+  private async deliver(
+    command: LocalCommand,
+    delivery?: 'steer',
+  ): Promise<NativeSessionSendResult | undefined> {
     this.error = '';
     const revision = this.revision;
     try {
-      await this.api.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
+      return await this.api.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
         sessionId: command.sessionId,
         executionNodeId: command.executionNodeId,
         commandId: command.commandId,
@@ -2791,6 +2880,7 @@ ${JSON.stringify(
     } catch (error) {
       if (revision === this.revision)
         this.error = `${(error as Error).message}. Delivery is unconfirmed; this message will not be resent.`;
+      return undefined;
     } finally {
       this.schedule(0);
     }

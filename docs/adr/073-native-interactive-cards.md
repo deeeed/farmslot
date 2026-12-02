@@ -41,18 +41,19 @@ Define a shared protocol module (`packages/protocol/src/interactive-cards.ts`, e
   - **`navigate`**: Pure jump-to-view card with 1–6 typed semantic deep links (`links`) and a shared `Dismiss` action.
 - **Typed Semantic Deep Links & Universal Link Resolution (`links`):**
   - Every card envelope optionally carries `links?: InteractiveCardLink[]`, where each link points to a strictly validated discriminated union (`InteractiveCardTarget`) of Farmslot-native views — never arbitrary raw URLs or `javascript:`/`http:` hrefs (preserving ADR-048's "deep links must not execute actions" rule):
-    - `{ view: 'run'; runId; tab?: 'overview' | 'evidence' | 'review' | 'logs' }`
-    - `{ view: 'slot'; slotId; tab?: 'overview' | 'terminal' | 'screen' }`
-    - `{ view: 'devices'; panes?: string[] }`
+    - `{ view: 'run'; runId; tab?: 'overview' | 'evidence' | 'timeline' }`
+    - `{ view: 'slot'; slotId; tab?: 'overview' | 'terminal' }`
+    - `{ view: 'devices'; panes?: string[] }` (`slotId:resourceId` pane IDs)
     - `{ view: 'pr'; repo?: string; number?: number }`
     - `{ view: 'backlog'; itemId?: string }`
     - `{ view: 'settings' }`
   - **Surface-specific pure resolvers** in `@farmslot/protocol` keep Web, Desktop, and Mobile in lockstep:
-    - **Command Center (Web + Desktop):** `resolveCommandCenterCardTarget(target)` emits canonical hash routes (`#run/<id>?tab=...`, `#slot/<id>`, `#terminal/<id>`, `#devices?devicePanes=...`, `#prs?...`, `#backlog?...`, `#config`) validated against `validViewRoute` (`packages/protocol/src/surfaces/view-links.ts`).
-    - **Companion (iOS + Android):** `resolveCompanionCardTarget(target)` resolves each target onto real Expo Router screens (`/run/[id]`, `/workspace/run/[runId]/evidence`, `/visual-review/[runId]`, `/workspace/run/[runId]/timeline`, `/slot/[id]`, `/terminal/[slotId]`, `/(tabs)/fleet`, `/(tabs)/prs`, `/backlog/[id]`, `/(tabs)/settings`) and navigates via `router.push(...)`.
-- **Safe Streaming & Fallback:** Only closed ` ```farmslot-card ` fences outside other code blocks are parsed. Unclosed streaming fences, malformed JSON, unknown kinds, or oversized/invalid payloads fall back silently to plain markdown — never throwing and never flickering during streaming.
+    - **Command Center (Web + Desktop):** `resolveCommandCenterCardTarget(target)` emits canonical hash routes (`#run/<id>`, `#run/<id>?panel=evidence&tab=evidence`, `#run/<id>?panel=timeline`, `#slot/<id>`, `#terminal/<id>`, `#devices?devicePanes=slotId:resourceId`, `#prs?...`, `#backlog?...`, `#config`) validated against `validViewRoute` (`packages/protocol/src/surfaces/view-links.ts`).
+    - **Companion (iOS + Android):** `resolveCompanionCardTarget(target)` resolves each target onto real Expo Router screens (`/run/[id]`, `/workspace/run/[runId]/evidence`, `/workspace/run/[runId]/timeline`, `/slot/[id]`, `/terminal/[slotId]`, `/(tabs)/fleet`, `/(tabs)/prs`, `/backlog/[id]`, `/(tabs)/settings`) and navigates via `router.push(...)`.
+- **Safe Streaming & Fallback:** Only closed ` ```farmslot-card ` fences outside other code blocks are parsed. Unclosed streaming fences, malformed JSON, unknown kinds, unknown object keys, reserved prototype keys, or oversized/invalid payloads fall back silently to plain markdown — never throwing and never flickering during streaming.
 - **Shared Lifecycle & Derived `replaced` Phase:**
-  - Every card transitions cleanly through `open` → `submitted` | `dispatched` | `dismissed` | `replaced`.
+  - Every card transitions cleanly through `open` → `queued` | `submitted` | `dispatched` | `dismissed` | `replaced`.
+  - Queued card replies (`queued: true, submitted: false`) stay distinct from `submitted` and reconcile automatically when submitted (promoting to `submitted`) or cancelled/dropped (unlocking back to `open`).
   - Every open card exposes a non-destructive local **`Dismiss`** action (records a `dismissed` receipt locally without forcing an LLM turn).
   - Unsubmitted cards are automatically derived as **`replaced`** (`resolveSupersededCardEntryKeys`) whenever a later user message or a newer interactive card appears in the conversation, preventing scrollback from accumulating multiple stale interactive forms.
 - **Proposal vs. Decision Receipt Separation:**

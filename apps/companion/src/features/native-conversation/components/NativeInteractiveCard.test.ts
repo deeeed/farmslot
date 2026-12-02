@@ -134,13 +134,24 @@ test('renders dispatch card pre-seeded with project, task, flow, and runner/mode
   assert.match(markup, /Dismiss/);
 });
 
-test('renders compact submitted, dismissed, and replaced lifecycle receipts', async () => {
+test('renders compact queued, submitted, dismissed, and replaced lifecycle receipts', async () => {
   const NativeInteractiveCard = await loadNativeInteractiveCard();
   const card: InteractiveChoiceCard = {
     kind: 'choice',
     title: 'Choose mode',
     questions: [{ id: 'm', prompt: 'Mode', options: [{ label: 'Fast' }] }],
   };
+
+  const queued = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '2b:0',
+      receipt: { phase: 'queued', commandId: 'cmd-q', summary: 'Fast' },
+    }),
+  );
+  assert.match(queued, /companion-interactive-card-queued-2b:0/);
+  assert.match(queued, /QUEUED/);
+  assert.match(queued, /Fast/);
 
   const submitted = renderToStaticMarkup(
     React.createElement(NativeInteractiveCard, {

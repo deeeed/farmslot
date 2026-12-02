@@ -14,8 +14,11 @@ import { litText } from '../../testing/lit-text.js';
 mock.module('../shared/review-dispatch-picker.js', { namedExports: {} });
 mock.module('../shared/sleek-select.js', { namedExports: {} });
 
-const { buildDispatchCardRunCreateParams, NativeInteractiveCardElement } =
-  await import('./native-interactive-card.js');
+const {
+  buildDispatchCardRunCreateParams,
+  evaluateDispatchCardRunCreate,
+  NativeInteractiveCardElement,
+} = await import('./native-interactive-card.js');
 
 const TEST_CATALOG = createReviewDispatchCatalog();
 
@@ -48,7 +51,7 @@ test('choice card renders options, submits selection once, and enters compact Se
   el.discoverModels = false;
   el.onSubmitReply = async (detail) => {
     replies.push({ replyText: detail.replyText, summary: detail.summary });
-    return true;
+    return { status: 'submitted' };
   };
   Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
 
@@ -74,6 +77,35 @@ test('choice card renders options, submits selection once, and enters compact Se
   assert.match(sentMarkup, /Sent/);
   assert.match(sentMarkup, /Canary first/);
   assert.doesNotMatch(sentMarkup, /Apply choice/);
+});
+
+test('queued card replies show Queued pill and unlock cleanly when cancelled/dropped', async () => {
+  const card: InteractiveChoiceCard = {
+    kind: 'choice',
+    title: 'Queued reply test',
+    questions: [{ id: 'q1', prompt: 'Pick', options: [{ label: 'Alpha' }] }],
+  };
+
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.onSubmitReply = async () => ({ status: 'queued', commandId: 'cmd-q-1' });
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  Reflect.get(el, 'toggleOption').call(el, card.questions[0], 'Alpha');
+  await Reflect.get(el, 'submitChoice').call(el, card);
+
+  const queuedReceipt = { phase: 'queued' as const, commandId: 'cmd-q-1', summary: 'Alpha' };
+  el.receipt = queuedReceipt;
+  Reflect.get(el, 'willUpdate').call(el, new Map([['receipt', undefined]]));
+  const queuedMarkup = litText(el.render());
+  assert.match(queuedMarkup, /Queued/);
+  assert.doesNotMatch(queuedMarkup, />Sent</);
+
+  // Reconciler clears queued receipt after cancellation -> card unlocks back to open.
+  el.receipt = undefined;
+  Reflect.get(el, 'willUpdate').call(el, new Map([['receipt', queuedReceipt]]));
+  const reopenedMarkup = litText(el.render());
+  assert.match(reopenedMarkup, /Send selection/);
 });
 
 test('dismiss action marks card dismissed locally without sending a reply or dispatching', () => {
@@ -171,16 +203,59 @@ test('dispatch card pre-fills settings, never auto-dispatches, and creates run w
   assert.match(dispatchedMarkup, /Run run-2658/);
 });
 
-test('buildDispatchCardRunCreateParams requires project and task and maps slotId vs reviewWorkspaceTarget', () => {
+test('evaluateDispatchCardRunCreate never silently drops machine or coerces unknown flows', () => {
   assert.equal(buildDispatchCardRunCreateParams({ project: 'farmslot-farm' }), null);
   assert.equal(buildDispatchCardRunCreateParams({ task: 'FS-1' }), null);
+
+  // Unknown or omitted flow must NOT silently become 'dev'.
+  const unknownFlow = evaluateDispatchCardRunCreate({
+    project: 'farmslot-farm',
+    task: 'FS-1',
+    flow: 'custom-pipeline',
+  });
+  assert.equal(unknownFlow.ok, false);
+  const missingFlow = evaluateDispatchCardRunCreate({
+    project: 'farmslot-farm',
+    task: 'FS-1',
+  });
+  assert.equal(missingFlow.ok, false);
+
+  // Non-review flow with machine must NOT silently drop machine.
+  const nonReviewWithMachine = evaluateDispatchCardRunCreate({
+    project: 'farmslot-farm',
+    task: 'FS-99',
+    flow: 'fix-bug',
+    machine: 'macpro',
+  });
+  assert.equal(nonReviewWithMachine.ok, false);
+
+  // review-pr with slot or without machine must be refused for direct dispatch.
+  const reviewWithSlot = evaluateDispatchCardRunCreate({
+    project: 'farmslot-farm',
+    task: 'PR #12',
+    flow: 'review-pr',
+    machine: 'macpro',
+    slot: 'macpro-ff-1',
+    runner: 'codex',
+    model: 'gpt-5.4',
+  });
+  assert.equal(reviewWithSlot.ok, false);
+  const reviewWithoutMachine = evaluateDispatchCardRunCreate({
+    project: 'farmslot-farm',
+    task: 'PR #12',
+    flow: 'review-pr',
+    runner: 'codex',
+    model: 'gpt-5.4',
+  });
+  assert.equal(reviewWithoutMachine.ok, false);
+
+  // Valid fix-bug with slot (no machine) succeeds cleanly.
   assert.deepEqual(
     buildDispatchCardRunCreateParams({
       project: 'farmslot-farm',
       task: 'FS-99',
       flow: 'fix-bug',
       slot: 'macpro-ff-1',
-      machine: 'macpro',
       runner: 'claude',
       model: 'sonnet',
     }),
@@ -195,7 +270,7 @@ test('buildDispatchCardRunCreateParams requires project and task and maps slotId
   );
 });
 
-test('navigate card resolves semantic targets to Command Center hash routes and invokes onNavigate', () => {
+test('navigate card resolves real semantic targets to Command Center hash routes', () => {
   const card: InteractiveNavigateCard = {
     kind: 'navigate',
     title: 'Inspect run evidence & device wall',
@@ -208,7 +283,7 @@ test('navigate card resolves semantic targets to Command Center hash routes and 
       },
       {
         label: 'Open devices wall',
-        target: { view: 'devices', panes: ['macwork-1'] },
+        target: { view: 'devices', panes: ['macwork-1:ios-sim-1'] },
       },
     ],
   };
@@ -219,7 +294,7 @@ test('navigate card resolves semantic targets to Command Center hash routes and 
 
   const markup = litText(el.render());
   assert.match(markup, /Inspect run evidence & device wall/);
-  assert.match(markup, /#run\/run-2658\?tab=evidence/);
-  assert.match(markup, /#devices\?devicePanes=macwork-1/);
+  assert.match(markup, /#run\/run-2658\?panel=evidence&tab=evidence/);
+  assert.match(markup, /#devices\?devicePanes=macwork-1%3Aios-sim-1/);
   assert.match(markup, /Dismiss/);
 });

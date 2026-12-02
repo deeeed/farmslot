@@ -116,8 +116,8 @@ const NAVIGATE_CARD: InteractiveNavigateCard = {
     },
     {
       label: 'Open live Devices wall',
-      description: 'Focus macwork-1 and mini-2 device streams',
-      target: { view: 'devices', panes: ['macwork-1', 'mini-2'] },
+      description: 'Focus macwork-1:ios-sim-1 and mini-2:android-1 device streams',
+      target: { view: 'devices', panes: ['macwork-1:ios-sim-1', 'mini-2:android-1'] },
     },
     {
       label: 'Open slot terminal (macpro-ff-1)',
@@ -370,8 +370,17 @@ export class NativeInteractiveCardsDev extends LitElement {
 
         <div class="panel panel--wide">
           <h3 class="panel-title">
-            6. Lifecycle States (Submitted, Dispatched, Dismissed, Replaced)
+            6. Lifecycle States (Queued, Submitted, Dispatched, Dismissed, Replaced)
           </h3>
+          <native-interactive-card
+            .card=${SINGLE_CHOICE_CARD}
+            .receipt=${{
+              phase: 'queued',
+              commandId: 'dev-cmd-queued',
+              summary: 'Canary on macpro first',
+            }}
+            .discoverModels=${false}
+          ></native-interactive-card>
           <native-interactive-card
             .card=${SINGLE_CHOICE_CARD}
             .receipt=${{ phase: 'submitted', summary: 'Canary on macpro first' }}

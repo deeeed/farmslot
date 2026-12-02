@@ -12,6 +12,7 @@ import {
   type InteractiveDispatchCard,
   parseInteractiveCardBlock,
   parseInteractiveCards,
+  reconcileQueuedCardReceipt,
   resolveCommandCenterCardTarget,
   resolveCompanionCardTarget,
   resolveSupersededCardEntryKeys,
@@ -430,7 +431,7 @@ test('derives card lifecycle phase and superseded/replaced entry keys', () => {
   assert.equal(superseded.has(5), false);
 });
 
-test('parses navigate cards and typed semantic deep links while rejecting raw URLs or unsafe IDs', () => {
+test('parses navigate cards and typed semantic deep links while rejecting raw URLs, unknown keys, or unsafe IDs', () => {
   const valid = validateInteractiveCard({
     version: 1,
     kind: 'navigate',
@@ -444,7 +445,7 @@ test('parses navigate cards and typed semantic deep links while rejecting raw UR
       },
       {
         label: 'Open device wall',
-        target: { view: 'devices', panes: ['macwork-1', 'mini-2'] },
+        target: { view: 'devices', panes: ['macwork-1:ios-sim-1', 'mini-2:android-1'] },
       },
     ],
   });
@@ -457,16 +458,19 @@ test('parses navigate cards and typed semantic deep links while rejecting raw UR
   // Navigate card requires at least 1 link.
   assert.equal(validateInteractiveCard({ kind: 'navigate', title: 'Empty', links: [] }), null);
 
-  // Raw URLs, traversal, and invalid views/tabs are rejected.
+  // Raw URLs, traversal, pane IDs without slotId:resourceId, and unsupported tabs are rejected.
   assert.equal(
     validateInteractiveCardTarget({ view: 'run', runId: 'run-1', url: 'https://evil.example' }),
     null,
   );
   assert.equal(validateInteractiveCardTarget({ view: 'run', runId: '../etc/passwd' }), null);
+  assert.equal(validateInteractiveCardTarget({ view: 'run', runId: 'run-1', tab: 'logs' }), null);
+  assert.equal(validateInteractiveCardTarget({ view: 'run', runId: 'run-1', tab: 'review' }), null);
   assert.equal(
-    validateInteractiveCardTarget({ view: 'run', runId: 'run-1', tab: 'execute' }),
+    validateInteractiveCardTarget({ view: 'slot', slotId: 'slot-1', tab: 'screen' }),
     null,
   );
+  assert.equal(validateInteractiveCardTarget({ view: 'devices', panes: ['macwork-1'] }), null);
   assert.equal(
     validateInteractiveCardTarget({ view: 'external', href: 'javascript:alert(1)' }),
     null,
@@ -478,6 +482,103 @@ test('parses navigate cards and typed semantic deep links while rejecting raw UR
   assert.equal(validateInteractiveCardTarget({ view: 'pr', number: -5 }), null);
 });
 
+test('rejects prototype-polluting question IDs and unknown keys on built-in cards', () => {
+  for (const badId of ['__proto__', 'constructor', 'prototype', 'toString', 'hasOwnProperty']) {
+    assert.equal(
+      validateInteractiveCard({
+        kind: 'choice',
+        title: 'Bad question id',
+        questions: [{ id: badId, prompt: 'Pick', options: [{ label: 'A' }] }],
+      }),
+      null,
+      `expected ${badId} to be rejected`,
+    );
+  }
+
+  // Unknown top-level or nested keys on built-in cards must fall back to plain markdown.
+  const unknownTop = [
+    '```farmslot-card',
+    JSON.stringify({ kind: 'dispatch', title: 'Dispatch', extraField: 'nope' }),
+    '```',
+  ].join('\n');
+  assert.deepEqual(parseInteractiveCards(unknownTop), [{ type: 'markdown', text: unknownTop }]);
+
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'choice',
+      title: 'Unknown nested key',
+      questions: [{ id: 'q1', prompt: 'Pick', options: [{ label: 'A', unexpected: true }] }],
+    }),
+    null,
+  );
+
+  // formatChoiceCardReply uses Map and Object.hasOwn safely.
+  const choiceCard: InteractiveChoiceCard = {
+    kind: 'choice',
+    title: 'Safe lookup',
+    questions: [{ id: 'track', prompt: 'Track', options: [{ label: 'Canary' }] }],
+  };
+  assert.equal(
+    formatChoiceCardReply(choiceCard, new Map([['track', ['Canary']]])),
+    'Selection — Safe lookup\n- Track: Canary',
+  );
+});
+
+test('reconcileQueuedCardReceipt promotes submitted commands and unlocks cancelled or dropped commands', () => {
+  const queued = { phase: 'queued' as const, commandId: 'cmd-99', summary: 'Canary first' };
+  assert.equal(deriveInteractiveCardPhase({ receipt: queued }), 'queued');
+
+  // Still queued while waiting for submission.
+  assert.deepEqual(
+    reconcileQueuedCardReceipt(
+      queued,
+      [{ commandId: 'cmd-99', state: 'pending', submitted: false, accepted: false }],
+      [],
+    ),
+    queued,
+  );
+
+  // Promoted to submitted when receipt or transcript confirms submission.
+  assert.deepEqual(
+    reconcileQueuedCardReceipt(
+      queued,
+      [{ commandId: 'cmd-99', state: 'accepted', submitted: true, accepted: true }],
+      [],
+    ),
+    { phase: 'submitted', summary: 'Canary first' },
+  );
+  assert.deepEqual(
+    reconcileQueuedCardReceipt(queued, [], [{ type: 'command.submitted', commandId: 'cmd-99' }]),
+    { phase: 'submitted', summary: 'Canary first' },
+  );
+
+  // Unlocked back to open when cancelled or dropped unseen.
+  assert.equal(
+    reconcileQueuedCardReceipt(
+      queued,
+      [
+        {
+          commandId: 'cmd-99',
+          state: 'failed',
+          submitted: false,
+          accepted: false,
+          outcome: 'cancelled',
+        },
+      ],
+      [],
+    ),
+    undefined,
+  );
+  assert.equal(
+    reconcileQueuedCardReceipt(
+      queued,
+      [{ commandId: 'cmd-99', state: 'failed', submitted: false, accepted: false }],
+      [],
+    ),
+    undefined,
+  );
+});
+
 test('resolves every semantic card target to valid Command Center and Companion routes', () => {
   const cases = [
     {
@@ -487,17 +588,12 @@ test('resolves every semantic card target to valid Command Center and Companion 
     },
     {
       target: { view: 'run' as const, runId: 'run-42', tab: 'evidence' as const },
-      cc: '#run/run-42?tab=evidence',
+      cc: '#run/run-42?panel=evidence&tab=evidence',
       companion: { pathname: '/workspace/run/run-42/evidence' },
     },
     {
-      target: { view: 'run' as const, runId: 'run-42', tab: 'review' as const },
-      cc: '#run/run-42?tab=review',
-      companion: { pathname: '/visual-review/run-42' },
-    },
-    {
-      target: { view: 'run' as const, runId: 'run-42', tab: 'logs' as const },
-      cc: '#run/run-42?tab=logs',
+      target: { view: 'run' as const, runId: 'run-42', tab: 'timeline' as const },
+      cc: '#run/run-42?panel=timeline',
       companion: { pathname: '/workspace/run/run-42/timeline' },
     },
     {
@@ -511,14 +607,9 @@ test('resolves every semantic card target to valid Command Center and Companion 
       companion: { pathname: '/terminal/macpro-ff-1' },
     },
     {
-      target: { view: 'slot' as const, slotId: 'macpro-ff-1', tab: 'screen' as const },
-      cc: '#slot/macpro-ff-1?tab=screen',
-      companion: { pathname: '/slot/macpro-ff-1' },
-    },
-    {
-      target: { view: 'devices' as const, panes: ['macwork-1', 'mini-2'] },
-      cc: '#devices?devicePanes=macwork-1&devicePanes=mini-2',
-      companion: { pathname: '/(tabs)/fleet', params: { devicePanes: 'macwork-1,mini-2' } },
+      target: { view: 'devices' as const, panes: ['macwork-1:ios-sim-1', 'mini-2:android-1'] },
+      cc: '#devices?devicePanes=macwork-1%3Aios-sim-1&devicePanes=mini-2%3Aandroid-1',
+      companion: { pathname: '/(tabs)/fleet' },
     },
     {
       target: { view: 'pr' as const, repo: 'deeeed/farmslot', number: 2658 },

@@ -25,9 +25,7 @@ function openCompanionCardTarget(
           pathname: '/workspace/run/[runId]/evidence',
           params: { runId: target.runId },
         });
-      } else if (target.tab === 'review') {
-        router.push({ pathname: '/visual-review/[runId]', params: { runId: target.runId } });
-      } else if (target.tab === 'logs') {
+      } else if (target.tab === 'timeline') {
         router.push({
           pathname: '/workspace/run/[runId]/timeline',
           params: { runId: target.runId },
@@ -44,7 +42,7 @@ function openCompanionCardTarget(
       }
       return;
     case 'devices':
-      router.push({ pathname: '/(tabs)/fleet', params: resolved.params });
+      router.push('/(tabs)/fleet');
       return;
     case 'pr':
       router.push({ pathname: '/(tabs)/prs', params: resolved.params });

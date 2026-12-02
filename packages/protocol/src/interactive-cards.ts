@@ -17,10 +17,66 @@ const MAX_TASK_CHARS = 500;
 const MAX_LINKS = 6;
 const MAX_DEVICE_PANES = 8;
 const SAFE_VIEW_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const SAFE_DEVICE_PANE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}:[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const SAFE_REPO_RE = /^[a-zA-Z0-9._-]{1,100}\/[a-zA-Z0-9._-]{1,100}$/;
 
-export type InteractiveCardRunTab = 'overview' | 'evidence' | 'review' | 'logs';
-export type InteractiveCardSlotTab = 'overview' | 'terminal' | 'screen';
+const RESERVED_RECORD_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'toString',
+  'valueOf',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  'toLocaleString',
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
+]);
+
+const ENVELOPE_KEYS = ['version', 'kind', 'id', 'title', 'detail', 'submitLabel', 'links'] as const;
+const CHOICE_CARD_KEYS: ReadonlySet<string> = new Set([...ENVELOPE_KEYS, 'questions']);
+const CHOICE_QUESTION_KEYS: ReadonlySet<string> = new Set([
+  'id',
+  'prompt',
+  'multiSelect',
+  'allowCustom',
+  'options',
+]);
+const CHOICE_OPTION_KEYS: ReadonlySet<string> = new Set([
+  'id',
+  'label',
+  'description',
+  'badge',
+  'recommended',
+]);
+const DISPATCH_CARD_KEYS: ReadonlySet<string> = new Set([
+  ...ENVELOPE_KEYS,
+  'project',
+  'task',
+  'flow',
+  'machine',
+  'slot',
+  'runner',
+  'model',
+  'effort',
+  'allowDirectDispatch',
+]);
+const NAVIGATE_CARD_KEYS: ReadonlySet<string> = new Set(ENVELOPE_KEYS);
+const LINK_KEYS: ReadonlySet<string> = new Set(['label', 'description', 'target']);
+const TARGET_KEYS_BY_VIEW: Readonly<Record<string, ReadonlySet<string>>> = {
+  run: new Set(['view', 'runId', 'tab']),
+  slot: new Set(['view', 'slotId', 'tab']),
+  devices: new Set(['view', 'panes']),
+  pr: new Set(['view', 'repo', 'number']),
+  backlog: new Set(['view', 'itemId']),
+  settings: new Set(['view']),
+};
+
+export type InteractiveCardRunTab = 'overview' | 'evidence' | 'timeline';
+export type InteractiveCardSlotTab = 'overview' | 'terminal';
 
 /** Strict discriminated union of safe, Farmslot-native navigation targets (never arbitrary raw URLs). */
 export type InteractiveCardTarget =
@@ -98,10 +154,17 @@ export type NativeInteractiveCard =
   | InteractiveNavigateCard;
 
 /** Lifecycle phase for a rendered interactive card proposal. */
-export type InteractiveCardPhase = 'open' | 'submitted' | 'dispatched' | 'dismissed' | 'replaced';
+export type InteractiveCardPhase =
+  | 'open'
+  | 'queued'
+  | 'submitted'
+  | 'dispatched'
+  | 'dismissed'
+  | 'replaced';
 
 /** Explicit operator decision receipt (cards propose; only user actions produce receipts). */
 export type InteractiveCardReceipt =
+  | { phase: 'queued'; commandId: string; summary: string }
   | { phase: 'submitted'; summary: string }
   | { phase: 'dispatched'; runId: string; summary: string }
   | { phase: 'dismissed' };
@@ -134,11 +197,27 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function hasOnlyKeys(
+  record: Readonly<Record<string, unknown>>,
+  allowed: ReadonlySet<string>,
+): boolean {
+  for (const key of Object.keys(record)) {
+    if (!allowed.has(key)) return false;
+  }
+  return true;
+}
+
+/** True when `key` is safe to store in a plain record without colliding with Object.prototype. */
+export function isSafeInteractiveCardKey(key: string): boolean {
+  return !RESERVED_RECORD_KEYS.has(key) && !(key in Object.prototype);
+}
+
 function readRequiredString(
   record: Readonly<Record<string, unknown>>,
   key: string,
   maxLength: number,
 ): string | null {
+  if (!Object.hasOwn(record, key)) return null;
   const raw = record[key];
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -151,8 +230,10 @@ function readOptionalString(
   key: string,
   maxLength: number,
 ): { ok: true; value: string | undefined } | { ok: false } {
+  if (!Object.hasOwn(record, key) || record[key] === undefined) {
+    return { ok: true, value: undefined };
+  }
   const raw = record[key];
-  if (raw === undefined) return { ok: true, value: undefined };
   if (typeof raw !== 'string') return { ok: false };
   const trimmed = raw.trim();
   if (trimmed.length > maxLength) return { ok: false };
@@ -163,14 +244,16 @@ function readOptionalBoolean(
   record: Readonly<Record<string, unknown>>,
   key: string,
 ): { ok: true; value: boolean | undefined } | { ok: false } {
+  if (!Object.hasOwn(record, key) || record[key] === undefined) {
+    return { ok: true, value: undefined };
+  }
   const raw = record[key];
-  if (raw === undefined) return { ok: true, value: undefined };
   if (typeof raw !== 'boolean') return { ok: false };
   return { ok: true, value: raw };
 }
 
 function validateChoiceOption(raw: unknown): InteractiveChoiceOption | null {
-  if (!isPlainRecord(raw)) return null;
+  if (!isPlainRecord(raw) || !hasOnlyKeys(raw, CHOICE_OPTION_KEYS)) return null;
   const id = readOptionalString(raw, 'id', MAX_ID_CHARS);
   if (!id.ok) return null;
   const label = readRequiredString(raw, 'label', MAX_OPTION_LABEL_CHARS);
@@ -192,9 +275,9 @@ function validateChoiceOption(raw: unknown): InteractiveChoiceOption | null {
 }
 
 function validateChoiceQuestion(raw: unknown): InteractiveChoiceQuestion | null {
-  if (!isPlainRecord(raw)) return null;
+  if (!isPlainRecord(raw) || !hasOnlyKeys(raw, CHOICE_QUESTION_KEYS)) return null;
   const id = readRequiredString(raw, 'id', MAX_ID_CHARS);
-  if (!id) return null;
+  if (!id || !isSafeInteractiveCardKey(id)) return null;
   const prompt = readRequiredString(raw, 'prompt', MAX_PROMPT_CHARS);
   if (!prompt) return null;
   const multiSelect = readOptionalBoolean(raw, 'multiSelect');
@@ -232,6 +315,7 @@ function validateChoiceQuestion(raw: unknown): InteractiveChoiceQuestion | null 
 const CHOICE_CARD_KIND: InteractiveCardKindSpec<InteractiveChoiceCard> = {
   kind: 'choice',
   parse(raw, envelope) {
+    if (!hasOnlyKeys(raw, CHOICE_CARD_KEYS)) return null;
     if (
       !Array.isArray(raw.questions) ||
       raw.questions.length < 1 ||
@@ -259,6 +343,7 @@ const CHOICE_CARD_KIND: InteractiveCardKindSpec<InteractiveChoiceCard> = {
 const DISPATCH_CARD_KIND: InteractiveCardKindSpec<InteractiveDispatchCard> = {
   kind: 'dispatch',
   parse(raw, envelope) {
+    if (!hasOnlyKeys(raw, DISPATCH_CARD_KEYS)) return null;
     const project = readOptionalString(raw, 'project', MAX_FIELD_CHARS);
     const task = readOptionalString(raw, 'task', MAX_TASK_CHARS);
     const flow = readOptionalString(raw, 'flow', MAX_FIELD_CHARS);
@@ -301,10 +386,11 @@ const DISPATCH_CARD_KIND: InteractiveCardKindSpec<InteractiveDispatchCard> = {
   },
 };
 
-const VALID_RUN_TABS = new Set<InteractiveCardRunTab>(['overview', 'evidence', 'review', 'logs']);
-const VALID_SLOT_TABS = new Set<InteractiveCardSlotTab>(['overview', 'terminal', 'screen']);
+const VALID_RUN_TABS = new Set<InteractiveCardRunTab>(['overview', 'evidence', 'timeline']);
+const VALID_SLOT_TABS = new Set<InteractiveCardSlotTab>(['overview', 'terminal']);
 
 function readSafeViewId(record: Readonly<Record<string, unknown>>, key: string): string | null {
+  if (!Object.hasOwn(record, key)) return null;
   const raw = record[key];
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -315,8 +401,11 @@ function readSafeViewId(record: Readonly<Record<string, unknown>>, key: string):
 /** Validate a typed semantic navigation target (strictly Farmslot-native views; never raw URLs). */
 export function validateInteractiveCardTarget(raw: unknown): InteractiveCardTarget | null {
   if (!isPlainRecord(raw)) return null;
-  if ('url' in raw || 'href' in raw) return null;
   const view = raw.view;
+  if (typeof view !== 'string' || !Object.hasOwn(TARGET_KEYS_BY_VIEW, view)) return null;
+  const allowedKeys = TARGET_KEYS_BY_VIEW[view];
+  if (!allowedKeys || !hasOnlyKeys(raw, allowedKeys)) return null;
+
   switch (view) {
     case 'run': {
       const runId = readSafeViewId(raw, 'runId');
@@ -355,7 +444,7 @@ export function validateInteractiveCardTarget(raw: unknown): InteractiveCardTarg
       for (const pane of raw.panes) {
         if (typeof pane !== 'string') return null;
         const trimmed = pane.trim();
-        if (!SAFE_VIEW_ID_RE.test(trimmed)) return null;
+        if (!SAFE_DEVICE_PANE_RE.test(trimmed)) return null;
         panes.push(trimmed);
       }
       return { view: 'devices', panes };
@@ -400,7 +489,7 @@ export function validateInteractiveCardTarget(raw: unknown): InteractiveCardTarg
 }
 
 function validateInteractiveCardLink(raw: unknown): InteractiveCardLink | null {
-  if (!isPlainRecord(raw)) return null;
+  if (!isPlainRecord(raw) || !hasOnlyKeys(raw, LINK_KEYS)) return null;
   const label = readRequiredString(raw, 'label', MAX_OPTION_LABEL_CHARS);
   if (!label) return null;
   const description = readOptionalString(raw, 'description', MAX_OPTION_DESCRIPTION_CHARS);
@@ -417,7 +506,9 @@ function validateInteractiveCardLink(raw: unknown): InteractiveCardLink | null {
 function validateOptionalLinks(
   raw: Readonly<Record<string, unknown>>,
 ): { ok: true; value: InteractiveCardLink[] | undefined } | { ok: false } {
-  if (raw.links === undefined) return { ok: true, value: undefined };
+  if (!Object.hasOwn(raw, 'links') || raw.links === undefined) {
+    return { ok: true, value: undefined };
+  }
   if (!Array.isArray(raw.links) || raw.links.length > MAX_LINKS) return { ok: false };
   const links: InteractiveCardLink[] = [];
   for (const item of raw.links) {
@@ -430,7 +521,8 @@ function validateOptionalLinks(
 
 const NAVIGATE_CARD_KIND: InteractiveCardKindSpec<InteractiveNavigateCard> = {
   kind: 'navigate',
-  parse(_raw, envelope) {
+  parse(raw, envelope) {
+    if (!hasOnlyKeys(raw, NAVIGATE_CARD_KEYS)) return null;
     if (!envelope.links || envelope.links.length < 1) return null;
     return {
       ...envelope,
@@ -445,7 +537,11 @@ export const BUILTIN_INTERACTIVE_CARD_KINDS: readonly InteractiveCardKindSpec<Na
   [CHOICE_CARD_KIND, DISPATCH_CARD_KIND, NAVIGATE_CARD_KIND];
 
 function parseEnvelope(raw: Readonly<Record<string, unknown>>): InteractiveCardEnvelope | null {
-  if (raw.version !== undefined && raw.version !== INTERACTIVE_CARD_VERSION) {
+  if (
+    Object.hasOwn(raw, 'version') &&
+    raw.version !== undefined &&
+    raw.version !== INTERACTIVE_CARD_VERSION
+  ) {
     return null;
   }
   const kind = readRequiredString(raw, 'kind', MAX_ID_CHARS);
@@ -675,6 +771,44 @@ export function deriveInteractiveCardPhase(input: {
   return 'open';
 }
 
+export interface QueuedCardCommandLike {
+  commandId: string;
+  state: string;
+  submitted: boolean;
+  accepted: boolean;
+  outcome?: string;
+}
+
+export interface QueuedCardEventLike {
+  type: string;
+  commandId?: string;
+}
+
+/**
+ * Reconcile a `queued` card receipt against session command receipts and transcript events:
+ * - Returns `undefined` (unlocking the card back to `open`) if the queued command was cancelled or dropped.
+ * - Promotes to `{ phase: 'submitted', summary }` once the command is submitted, accepted, or shown in the transcript.
+ * - Otherwise keeps the `queued` receipt unchanged.
+ */
+export function reconcileQueuedCardReceipt(
+  receipt: InteractiveCardReceipt,
+  commands: readonly QueuedCardCommandLike[],
+  events: readonly QueuedCardEventLike[],
+): InteractiveCardReceipt | undefined {
+  if (receipt.phase !== 'queued') return receipt;
+  const match = commands.find((item) => item.commandId === receipt.commandId);
+  if (match && (match.outcome === 'cancelled' || (match.state === 'failed' && !match.submitted))) {
+    return undefined;
+  }
+  const shown = events.some(
+    (event) => event.type === 'command.submitted' && event.commandId === receipt.commandId,
+  );
+  if (shown || match?.submitted || match?.accepted) {
+    return { phase: 'submitted', summary: receipt.summary };
+  }
+  return receipt;
+}
+
 /**
  * Identify assistant timeline entry keys whose unsubmitted interactive cards have been superseded
  * by a later user message or a later assistant message containing a valid interactive card.
@@ -698,14 +832,25 @@ export function resolveSupersededCardEntryKeys(
   return superseded;
 }
 
+function lookupChoiceAnswer(
+  answers: Readonly<Record<string, readonly string[]>> | ReadonlyMap<string, readonly string[]>,
+  questionId: string,
+): readonly string[] | undefined {
+  if (answers instanceof Map) {
+    return answers.get(questionId);
+  }
+  const record = answers as Readonly<Record<string, readonly string[]>>;
+  return Object.hasOwn(record, questionId) ? record[questionId] : undefined;
+}
+
 /** Format an operator's choice-card submission as a concise, unambiguous reply for the native session. */
 export function formatChoiceCardReply(
   card: InteractiveChoiceCard,
-  answers: Readonly<Record<string, readonly string[]>>,
+  answers: Readonly<Record<string, readonly string[]>> | ReadonlyMap<string, readonly string[]>,
 ): string {
   const lines: string[] = [`Selection — ${card.title}`];
   for (const question of card.questions) {
-    const selected = (answers[question.id] ?? [])
+    const selected = (lookupChoiceAnswer(answers, question.id) ?? [])
       .map((item) => item.trim())
       .filter((item) => item.length > 0);
     if (selected.length === 0) continue;
@@ -746,14 +891,15 @@ export function resolveCommandCenterCardTarget(target: InteractiveCardTarget): s
   switch (target.view) {
     case 'run': {
       const base = `#run/${encodeURIComponent(target.runId)}`;
-      return target.tab && target.tab !== 'overview' ? `${base}?tab=${target.tab}` : base;
+      if (target.tab === 'evidence') return `${base}?panel=evidence&tab=evidence`;
+      if (target.tab === 'timeline') return `${base}?panel=timeline`;
+      return base;
     }
     case 'slot': {
       if (target.tab === 'terminal') {
         return `#terminal/${encodeURIComponent(target.slotId)}`;
       }
-      const base = `#slot/${encodeURIComponent(target.slotId)}`;
-      return target.tab === 'screen' ? `${base}?tab=screen` : base;
+      return `#slot/${encodeURIComponent(target.slotId)}`;
     }
     case 'devices': {
       if (!target.panes?.length) return '#devices';
@@ -782,8 +928,7 @@ export function resolveCompanionCardTarget(target: InteractiveCardTarget): Compa
     case 'run': {
       const id = encodeURIComponent(target.runId);
       if (target.tab === 'evidence') return { pathname: `/workspace/run/${id}/evidence` };
-      if (target.tab === 'review') return { pathname: `/visual-review/${id}` };
-      if (target.tab === 'logs') return { pathname: `/workspace/run/${id}/timeline` };
+      if (target.tab === 'timeline') return { pathname: `/workspace/run/${id}/timeline` };
       return { pathname: `/run/${id}` };
     }
     case 'slot': {
@@ -792,10 +937,7 @@ export function resolveCompanionCardTarget(target: InteractiveCardTarget): Compa
       return { pathname: `/slot/${id}` };
     }
     case 'devices': {
-      return {
-        pathname: '/(tabs)/fleet',
-        ...(target.panes?.length ? { params: { devicePanes: target.panes.join(',') } } : {}),
-      };
+      return { pathname: '/(tabs)/fleet' };
     }
     case 'pr': {
       const params: Record<string, string> = {};

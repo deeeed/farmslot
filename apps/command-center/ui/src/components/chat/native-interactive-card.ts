@@ -57,6 +57,12 @@ export interface NativeInteractiveCardSubmitDetail {
   summary: string;
 }
 
+export type NativeInteractiveCardSubmitOutcome =
+  | boolean
+  | { status: 'submitted' }
+  | { status: 'queued'; commandId: string }
+  | { status: 'failed' };
+
 export interface NativeInteractiveCardDispatchDetail {
   card: InteractiveDispatchCard;
   runId: string;
@@ -74,48 +80,111 @@ export interface NativeInteractiveCardNavigateDetail {
   hash: string;
 }
 
+export type DispatchCardEvaluation =
+  | { ok: true; params: RunCreateParams }
+  | { ok: false; reason: string };
+
 export function isKnownFlowType(value: string | undefined): value is FlowType {
   return Boolean(value && (KNOWN_FLOW_TYPES as readonly string[]).includes(value));
 }
 
-export function resolveDispatchFlowType(flow: string | undefined): FlowType {
-  const trimmed = flow?.trim();
-  if (isKnownFlowType(trimmed)) return trimmed;
-  return 'dev';
-}
-
-export function buildDispatchCardRunCreateParams(
+/**
+ * Evaluate whether a dispatch card's current settings can be executed directly via `run.create`
+ * without silently dropping any operator-specified placement or flow field.
+ */
+export function evaluateDispatchCardRunCreate(
   selection: InteractiveDispatchSelection,
-): RunCreateParams | null {
+): DispatchCardEvaluation {
   const project = selection.project?.trim();
   const task = selection.task?.trim();
-  if (!project || !task) return null;
-  const flowType = resolveDispatchFlowType(selection.flow);
+  if (!project || !task) {
+    return { ok: false, reason: 'Project and Task are required to dispatch directly.' };
+  }
+
+  const rawFlow = selection.flow?.trim();
+  if (!rawFlow || !isKnownFlowType(rawFlow)) {
+    return {
+      ok: false,
+      reason: 'Select a supported flow to dispatch directly, or use Confirm in chat.',
+    };
+  }
+  const flowType: FlowType = rawFlow;
   const runner = selection.runner?.trim() || undefined;
   const model = selection.model?.trim() || undefined;
   const effort = selection.effort?.trim() || undefined;
   const slot = selection.slot?.trim() || undefined;
   const machine = selection.machine?.trim() || undefined;
 
+  if (flowType === 'review-pr') {
+    if (slot) {
+      return {
+        ok: false,
+        reason:
+          'Review PR direct dispatch targets a machine, not a slot — clear Slot or use Confirm in chat.',
+      };
+    }
+    if (!machine) {
+      return {
+        ok: false,
+        reason: 'Specify a Machine for Review PR direct dispatch, or use Confirm in chat.',
+      };
+    }
+    if (!runner || !model) {
+      return {
+        ok: false,
+        reason: 'Select an explicit Runner and Model for Review PR direct dispatch.',
+      };
+    }
+    return {
+      ok: true,
+      params: {
+        flowType,
+        project,
+        ticketOrPr: task,
+        runner,
+        model,
+        ...(effort ? { effort } : {}),
+        reviewWorkspaceTarget: { machine },
+      },
+    };
+  }
+
+  if (machine) {
+    return {
+      ok: false,
+      reason:
+        'Machine-only targeting is not supported for this flow on direct dispatch — clear Machine (use Slot) or use Confirm in chat.',
+    };
+  }
+
   return {
-    flowType,
-    project,
-    ticketOrPr: task,
-    ...(runner ? { runner } : {}),
-    ...(model ? { model } : {}),
-    ...(effort ? { effort } : {}),
-    ...(slot ? { slotId: slot } : {}),
-    ...(flowType === 'review-pr' && machine && !slot ? { reviewWorkspaceTarget: { machine } } : {}),
+    ok: true,
+    params: {
+      flowType,
+      project,
+      ticketOrPr: task,
+      ...(runner ? { runner } : {}),
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(slot ? { slotId: slot } : {}),
+    },
   };
+}
+
+export function buildDispatchCardRunCreateParams(
+  selection: InteractiveDispatchSelection,
+): RunCreateParams | null {
+  const evaluated = evaluateDispatchCardRunCreate(selection);
+  return evaluated.ok ? evaluated.params : null;
 }
 
 function summarizeChoiceAnswers(
   card: InteractiveChoiceCard,
-  answers: Readonly<Record<string, readonly string[]>>,
+  answers: ReadonlyMap<string, readonly string[]>,
 ): string {
   const parts: string[] = [];
   for (const question of card.questions) {
-    const picked = (answers[question.id] ?? []).map((item) => item.trim()).filter(Boolean);
+    const picked = (answers.get(question.id) ?? []).map((item) => item.trim()).filter(Boolean);
     if (picked.length > 0) parts.push(picked.join(', '));
   }
   return parts.join(' · ') || 'Submitted';
@@ -188,7 +257,7 @@ export class NativeInteractiveCardElement extends LitElement {
   @property({ type: Boolean }) discoverModels = true;
   @property({ attribute: false }) onSubmitReply?: (
     detail: NativeInteractiveCardSubmitDetail,
-  ) => Promise<boolean> | boolean;
+  ) => Promise<NativeInteractiveCardSubmitOutcome> | NativeInteractiveCardSubmitOutcome;
   @property({ attribute: false }) onDispatch?: (
     params: RunCreateParams,
   ) => Promise<{ runId: string }>;
@@ -197,8 +266,8 @@ export class NativeInteractiveCardElement extends LitElement {
     hash: string,
   ) => void;
 
-  @state() private selectedOptions: Record<string, string[]> = {};
-  @state() private customInputs: Record<string, string> = {};
+  @state() private selectedOptions = new Map<string, string[]>();
+  @state() private customInputs = new Map<string, string>();
   @state() private localReceipt?: InteractiveCardReceipt;
   @state() private localNotifiedChat = false;
   @state() private submitting = false;
@@ -237,6 +306,10 @@ export class NativeInteractiveCardElement extends LitElement {
       border-color: rgba(99, 102, 241, 0.42);
       background: rgba(99, 102, 241, 0.08);
       gap: 6px;
+    }
+    .card--queued {
+      border-color: rgba(245, 158, 11, 0.46);
+      background: rgba(245, 158, 11, 0.08);
     }
     .card--dispatched {
       border-color: rgba(0, 255, 136, 0.36);
@@ -282,6 +355,11 @@ export class NativeInteractiveCardElement extends LitElement {
       border-color: rgba(0, 255, 136, 0.38);
       background: rgba(0, 255, 136, 0.12);
       color: ${unsafeCSS(colors.statusOk)};
+    }
+    .pill--warn {
+      border-color: rgba(245, 158, 11, 0.48);
+      background: rgba(245, 158, 11, 0.14);
+      color: ${unsafeCSS(colors.lifecycleBusy)};
     }
     .pill--muted {
       border-color: #35355a;
@@ -615,10 +693,16 @@ export class NativeInteractiveCardElement extends LitElement {
   `;
 
   protected override willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has('receipt')) {
+      const previous = changed.get('receipt') as InteractiveCardReceipt | undefined;
+      if (previous?.phase === 'queued' && !this.receipt && this.localReceipt?.phase === 'queued') {
+        this.localReceipt = undefined;
+      }
+    }
     if (changed.has('card') && this.card !== this.seededCardRef) {
       this.seededCardRef = this.card;
-      this.selectedOptions = {};
-      this.customInputs = {};
+      this.selectedOptions = new Map();
+      this.customInputs = new Map();
       this.localReceipt = undefined;
       this.localNotifiedChat = false;
       this.error = '';
@@ -654,41 +738,49 @@ export class NativeInteractiveCardElement extends LitElement {
 
   private toggleOption(question: InteractiveChoiceQuestion, label: string): void {
     if (this.locked) return;
-    const current = this.selectedOptions[question.id] ?? [];
+    const current = this.selectedOptions.get(question.id) ?? [];
+    const nextMap = new Map(this.selectedOptions);
     if (question.multiSelect) {
       const next = current.includes(label)
         ? current.filter((item) => item !== label)
         : [...current, label];
-      this.selectedOptions = { ...this.selectedOptions, [question.id]: next };
+      nextMap.set(question.id, next);
     } else {
-      this.selectedOptions = { ...this.selectedOptions, [question.id]: [label] };
-      if (this.customInputs[question.id]) {
-        this.customInputs = { ...this.customInputs, [question.id]: '' };
+      nextMap.set(question.id, [label]);
+      if (this.customInputs.get(question.id)) {
+        const nextCustom = new Map(this.customInputs);
+        nextCustom.delete(question.id);
+        this.customInputs = nextCustom;
       }
     }
+    this.selectedOptions = nextMap;
     this.error = '';
   }
 
   private updateCustomInput(question: InteractiveChoiceQuestion, value: string): void {
     if (this.locked) return;
-    this.customInputs = { ...this.customInputs, [question.id]: value };
+    const nextCustom = new Map(this.customInputs);
+    nextCustom.set(question.id, value);
+    this.customInputs = nextCustom;
     if (!question.multiSelect && value.trim()) {
-      this.selectedOptions = { ...this.selectedOptions, [question.id]: [] };
+      const nextSelected = new Map(this.selectedOptions);
+      nextSelected.delete(question.id);
+      this.selectedOptions = nextSelected;
     }
     this.error = '';
   }
 
-  private resolvedChoiceAnswers(card: InteractiveChoiceCard): Record<string, string[]> {
-    const out: Record<string, string[]> = {};
+  private resolvedChoiceAnswers(card: InteractiveChoiceCard): Map<string, string[]> {
+    const out = new Map<string, string[]>();
     for (const question of card.questions) {
-      const custom = (this.customInputs[question.id] ?? '').trim();
-      const picked = this.selectedOptions[question.id] ?? [];
+      const custom = (this.customInputs.get(question.id) ?? '').trim();
+      const picked = this.selectedOptions.get(question.id) ?? [];
       if (question.multiSelect) {
         const combined = [...picked];
         if (custom && !combined.includes(custom)) combined.push(custom);
-        out[question.id] = combined;
+        out.set(question.id, combined);
       } else {
-        out[question.id] = custom ? [custom] : picked;
+        out.set(question.id, custom ? [custom] : picked);
       }
     }
     return out;
@@ -697,7 +789,7 @@ export class NativeInteractiveCardElement extends LitElement {
   private canSubmitChoice(card: InteractiveChoiceCard): boolean {
     if (this.locked) return false;
     const answers = this.resolvedChoiceAnswers(card);
-    return card.questions.every((question) => (answers[question.id]?.length ?? 0) > 0);
+    return card.questions.every((question) => (answers.get(question.id)?.length ?? 0) > 0);
   }
 
   private currentDispatchSelection(): InteractiveDispatchSelection {
@@ -736,17 +828,28 @@ export class NativeInteractiveCardElement extends LitElement {
 
   private async emitSubmit(detail: NativeInteractiveCardSubmitDetail): Promise<void> {
     if (this.locked) return;
+    const originCard = this.card;
     this.submitting = true;
     this.error = '';
     try {
+      let nextReceipt: InteractiveCardReceipt = { phase: 'submitted', summary: detail.summary };
       if (this.onSubmitReply) {
-        const ok = await this.onSubmitReply(detail);
-        if (!ok) {
+        const outcome = await this.onSubmitReply(detail);
+        if (this.card !== originCard) return;
+        if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
           this.error = 'Could not send selection. Check session status and retry.';
           return;
         }
+        if (typeof outcome === 'object' && outcome.status === 'queued') {
+          nextReceipt = {
+            phase: 'queued',
+            commandId: outcome.commandId,
+            summary: detail.summary,
+          };
+        }
       }
-      this.localReceipt = { phase: 'submitted', summary: detail.summary };
+      if (this.card !== originCard) return;
+      this.localReceipt = nextReceipt;
       this.dispatchEvent(
         new CustomEvent<NativeInteractiveCardSubmitDetail>('card-submit', {
           detail,
@@ -755,9 +858,13 @@ export class NativeInteractiveCardElement extends LitElement {
         }),
       );
     } catch (cause) {
-      this.error = cause instanceof Error ? cause.message : String(cause);
+      if (this.card === originCard) {
+        this.error = cause instanceof Error ? cause.message : String(cause);
+      }
     } finally {
-      this.submitting = false;
+      if (this.card === originCard) {
+        this.submitting = false;
+      }
     }
   }
 
@@ -779,30 +886,36 @@ export class NativeInteractiveCardElement extends LitElement {
 
   private async triggerDirectDispatch(card: InteractiveDispatchCard): Promise<void> {
     if (this.locked || !this.onDispatch) return;
+    const originCard = this.card;
     const selection = this.currentDispatchSelection();
-    const params = buildDispatchCardRunCreateParams(selection);
-    if (!params) {
-      this.error = 'Project and Task are required to dispatch a run.';
+    const evaluated = evaluateDispatchCardRunCreate(selection);
+    if (!evaluated.ok) {
+      this.error = evaluated.reason;
       return;
     }
     this.dispatching = true;
     this.error = '';
     try {
-      const result = await this.onDispatch(params);
+      const result = await this.onDispatch(evaluated.params);
+      if (this.card !== originCard) return;
       const runId = result.runId;
       const summary = summarizeDispatchSelection(selection);
       this.localReceipt = { phase: 'dispatched', runId, summary };
       this.dispatchEvent(
         new CustomEvent<NativeInteractiveCardDispatchDetail>('card-dispatch', {
-          detail: { card, runId, params, summary },
+          detail: { card, runId, params: evaluated.params, summary },
           bubbles: true,
           composed: true,
         }),
       );
     } catch (cause) {
-      this.error = cause instanceof Error ? cause.message : String(cause);
+      if (this.card === originCard) {
+        this.error = cause instanceof Error ? cause.message : String(cause);
+      }
     } finally {
-      this.dispatching = false;
+      if (this.card === originCard) {
+        this.dispatching = false;
+      }
     }
   }
 
@@ -811,17 +924,20 @@ export class NativeInteractiveCardElement extends LitElement {
     runId: string,
   ): Promise<void> {
     if (this.disabled || this.localNotifiedChat || this.submitting) return;
+    const originCard = this.card;
     const replyText = `Dispatched run ${runId} for "${card.title}" (${this.project.trim()} / ${this.task.trim()}).`;
     const summary = `Dispatched ${runId}`;
     this.submitting = true;
     try {
       if (this.onSubmitReply) {
-        const ok = await this.onSubmitReply({ card, replyText, summary });
-        if (!ok) {
+        const outcome = await this.onSubmitReply({ card, replyText, summary });
+        if (this.card !== originCard) return;
+        if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
           this.error = 'Could not notify chat.';
           return;
         }
       }
+      if (this.card !== originCard) return;
       this.localNotifiedChat = true;
       this.dispatchEvent(
         new CustomEvent<NativeInteractiveCardSubmitDetail>('card-submit', {
@@ -831,15 +947,19 @@ export class NativeInteractiveCardElement extends LitElement {
         }),
       );
     } catch (cause) {
-      this.error = cause instanceof Error ? cause.message : String(cause);
+      if (this.card === originCard) {
+        this.error = cause instanceof Error ? cause.message : String(cause);
+      }
     } finally {
-      this.submitting = false;
+      if (this.card === originCard) {
+        this.submitting = false;
+      }
     }
   }
 
   private flowOptions(): SleekPickerOption[] {
     const options: SleekPickerOption[] = [
-      { value: '', label: 'Default flow' },
+      { value: '', label: 'Select flow…' },
       ...KNOWN_FLOW_TYPES.map((flow) => ({
         value: flow,
         label: FLOW_LABELS[flow],
@@ -953,8 +1073,8 @@ export class NativeInteractiveCardElement extends LitElement {
         </div>
       </div>
       ${card.questions.map((question) => {
-        const picked = this.selectedOptions[question.id] ?? [];
-        const customValue = this.customInputs[question.id] ?? '';
+        const picked = this.selectedOptions.get(question.id) ?? [];
+        const customValue = this.customInputs.get(question.id) ?? '';
         return html`<div class="question" role="group" aria-label=${question.prompt}>
           <div class="question-header">
             <span class="question-prompt">${question.prompt}</span>
@@ -1047,11 +1167,10 @@ export class NativeInteractiveCardElement extends LitElement {
     const picker =
       this.dispatchPicker ??
       (this.dispatchPicker = createSeededDispatchPicker(card, this.modelCatalog));
-    const canDirectDispatch =
-      card.allowDirectDispatch !== false &&
-      Boolean(this.onDispatch) &&
-      Boolean(this.project.trim()) &&
-      Boolean(this.task.trim());
+    const showDirectDispatch = card.allowDirectDispatch !== false && Boolean(this.onDispatch);
+    const directEval = showDirectDispatch
+      ? evaluateDispatchCardRunCreate(this.currentDispatchSelection())
+      : null;
 
     return html`<section
       class="card"
@@ -1162,6 +1281,11 @@ export class NativeInteractiveCardElement extends LitElement {
 
       ${this.renderLinks(card, card.links)}
       ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
+      ${directEval && !directEval.ok && !this.locked
+        ? html`<div class="muted" data-testid="interactive-card-dispatch-hint">
+            ${directEval.reason}
+          </div>`
+        : nothing}
 
       <div class="footer">
         <div class="actions">
@@ -1174,12 +1298,12 @@ export class NativeInteractiveCardElement extends LitElement {
           >
             ${this.submitting ? 'Sending…' : (card.submitLabel ?? 'Confirm in chat')}
           </button>
-          ${card.allowDirectDispatch !== false && this.onDispatch
+          ${showDirectDispatch
             ? html`<button
                 type="button"
                 class="btn btn--dispatch"
                 data-testid="interactive-card-dispatch-now"
-                ?disabled=${this.locked || !canDirectDispatch}
+                ?disabled=${this.locked || !directEval?.ok}
                 @click=${() => void this.triggerDirectDispatch(card)}
               >
                 ${this.dispatching ? 'Dispatching…' : 'Dispatch now'}
@@ -1244,6 +1368,23 @@ export class NativeInteractiveCardElement extends LitElement {
               ? html`<span class="muted">Posted to chat</span>`
               : nothing}
         </div>
+      </section>`;
+    }
+
+    if (phase === 'queued' && receipt?.phase === 'queued') {
+      return html`<section
+        class="card card--compact card--queued"
+        data-testid="native-interactive-card-queued"
+        data-card-phase="queued"
+      >
+        <div class="summary-row">
+          <div class="eyebrow-row">
+            <span class="pill pill--warn">Queued</span>
+            <strong class="title">${card.title}</strong>
+          </div>
+          <span class="summary-text">${receipt.summary}</span>
+        </div>
+        <span class="muted">Queued for next turn boundary — unlocks if cancelled or dropped.</span>
       </section>`;
     }
 
