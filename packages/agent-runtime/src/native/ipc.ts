@@ -45,6 +45,8 @@ export interface HostIdentity {
   runtimeVersion?: string;
   /** Content hash of the runtime code the host loaded (runtime-build.ts). */
   runtimeBuild?: string;
+  /** SHA-256 digest of provider and GUI-session environment keys inherited by the supervisor. */
+  runtimeEnvFingerprint?: string;
   supportsRuntimeUpgrade?: boolean;
   /** prepareUpgrade can fence with idle live runners and name the busy sessions. */
   supportsIdleRunnerUpgrade?: boolean;

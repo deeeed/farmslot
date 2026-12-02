@@ -49,3 +49,22 @@ export function currentRuntimeBuild(): string {
   current ??= runtimeBuildIdentity();
   return current;
 }
+
+const RUNTIME_ENV_FINGERPRINT_KEY =
+  /^(?:CODEX_.*|OPENAI_.*|ANTHROPIC_.*|LITELLM_.*|GEMINI_.*|GOOGLE_.*|CLAUDE_.*|PI_.*|FARMSLOT_HOME|SECURITYSESSIONID|LaunchInstanceID|__CF_USER_TEXT_ENCODING|XPC_SERVICE_NAME)$/;
+
+/**
+ * SHA-256 digest of provider and macOS GUI-session environment variables inherited by the
+ * detached supervisor. Never stores raw values; lets clients idle-recycle a supervisor when
+ * provider credentials or the Mach bootstrap session drift.
+ */
+export function currentRuntimeEnvFingerprint(env: NodeJS.ProcessEnv = process.env): string {
+  const hash = createHash('sha256');
+  const keys = Object.keys(env)
+    .filter((key) => RUNTIME_ENV_FINGERPRINT_KEY.test(key) && env[key] !== undefined)
+    .sort();
+  for (const key of keys) {
+    hash.update(key).update('\0').update(env[key]!).update('\0');
+  }
+  return hash.digest('hex');
+}

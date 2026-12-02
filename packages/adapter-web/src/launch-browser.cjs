@@ -220,6 +220,13 @@ function runLaunch(opts, acquireLock) {
     clearDetachedLaunchUnproven(profile);
     if (!activeValidationLease) clearValidationPortQuarantine(cdpPort, profile);
   };
+  const clearLaunchMarkersIfProfileUnused = () => {
+    try {
+      if (profileProcessPids(profile).length === 0) clearLaunchMarkers();
+    } catch {
+      // Keep quarantine markers conservatively if profile-process inspection fails.
+    }
+  };
 
   const initialUrl =
     opts.startUrl || extensionPageUrl(extensionDir, opts.homePage) || 'chrome://extensions/';
@@ -327,18 +334,29 @@ function runLaunch(opts, acquireLock) {
       beginDetachedLaunch(cdpPort, profile, activeValidationLease);
       opts.progress({ message: 'starting the browser' });
       if (application) {
-        execFileSync('open', macBackgroundOpenArgs(application, chromeArgs), {
-          env: sanitizedChildEnv(),
-          stdio: ['ignore', logFd, logFd],
-        });
+        try {
+          execFileSync('open', macBackgroundOpenArgs(application, chromeArgs), {
+            env: sanitizedChildEnv(),
+            stdio: ['ignore', logFd, logFd],
+          });
+        } catch (error) {
+          clearLaunchMarkersIfProfileUnused();
+          throw error;
+        }
         // `open` can return before the browser shows up in ps.
         browserPid = awaitOwnedListener({ waitForAppearanceMs: 400 }, 5000);
       } else {
-        const child = spawn(opts.chromeBin, chromeArgs, {
-          detached: true,
-          env: sanitizedChildEnv(),
-          stdio: ['ignore', logFd, logFd],
-        });
+        let child;
+        try {
+          child = spawn(opts.chromeBin, chromeArgs, {
+            detached: true,
+            env: sanitizedChildEnv(),
+            stdio: ['ignore', logFd, logFd],
+          });
+        } catch (error) {
+          clearLaunchMarkersIfProfileUnused();
+          throw error;
+        }
         child.unref();
         // spawn returns after exec, so the browser is in ps at once.
         browserPid = awaitOwnedListener({ extraPids: child.pid ? [child.pid] : [] }, 0);

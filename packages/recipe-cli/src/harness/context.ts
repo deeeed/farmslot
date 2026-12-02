@@ -1277,33 +1277,129 @@ function stringField(value: RuntimeContext | undefined, key: string): string | u
   return typeof value?.[key] === 'string' ? (value[key] as string) : undefined;
 }
 
+export interface ResolveSshHostOptions {
+  execSsh?: (host: string) => string;
+  sshConfigPath?: string;
+  readSshConfig?: (configPath: string) => string;
+}
+
+const VALID_SSH_HOSTNAME = /^[a-zA-Z0-9.-]+$/u;
+const VALID_SSH_HOST_ALIAS = /^[a-zA-Z0-9._-]+$/u;
+
+function invalidSshHostError(host: string): ProjectBindingError {
+  return new ProjectBindingError(
+    'PROJECT_ORIGIN_INVALID',
+    `Cannot resolve SSH repository host ${host}.`,
+    'check the operator SSH host configuration',
+  );
+}
+
+function sshPatternMatches(host: string, pattern: string): boolean {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/gu, '\\$&');
+  const regex = new RegExp(`^${escaped.replace(/\*/gu, '.*').replace(/\?/gu, '.')}$`, 'iu');
+  return regex.test(host);
+}
+
+function sshHostBlockMatches(host: string, patterns: readonly string[]): boolean {
+  let matched = false;
+  for (const token of patterns) {
+    if (!token) continue;
+    if (token.startsWith('!')) {
+      const negated = token.slice(1);
+      if (negated && sshPatternMatches(host, negated)) return false;
+    } else if (sshPatternMatches(host, token)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+function parseSshConfigHostName(config: string, host: string): string | undefined {
+  let inMatchingBlock = false;
+  for (const rawLine of config.split(/\r?\n/u)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const match = /^([A-Za-z]+)(?:\s*=\s*|\s+)(.+)$/u.exec(trimmed);
+    if (!match) continue;
+    const keyword = match[1]!.toLowerCase();
+    const rest = match[2]!.trim();
+    if (keyword === 'host') {
+      const patterns = rest.split(/\s+/u).map((token) => token.replace(/^"(.*)"$/u, '$1'));
+      inMatchingBlock = sshHostBlockMatches(host, patterns);
+      continue;
+    }
+    if (keyword === 'match') {
+      inMatchingBlock = false;
+      continue;
+    }
+    if (keyword === 'hostname' && inMatchingBlock) {
+      const value = rest.replace(/^"(.*)"$/u, '$1').trim();
+      if (value) return value === '%h' ? host : value;
+    }
+  }
+  return undefined;
+}
+
+function readFallbackSshConfig(options: ResolveSshHostOptions): string | undefined {
+  let configPath = options.sshConfigPath;
+  if (!configPath) {
+    try {
+      configPath = path.join(os.homedir(), '.ssh', 'config');
+    } catch {
+      return undefined;
+    }
+  }
+  const reader = options.readSshConfig ?? ((file: string) => fs.readFileSync(file, 'utf8'));
+  try {
+    return reader(configPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === 'ENOENT' || code === 'EACCES' || code === 'EPERM' || code === 'ENOTDIR') {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+export function resolveSshHost(host: string, options: ResolveSshHostOptions = {}): string {
+  const runSsh =
+    options.execSsh ??
+    ((target: string) =>
+      execFileSync('ssh', ['-G', '--', target], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 1000,
+      }));
+  try {
+    const config = runSsh(host);
+    const resolved = /^hostname (.+)$/mu.exec(config)?.[1]?.trim();
+    if (!resolved) throw invalidSshHostError(host);
+    return resolved.toLowerCase();
+  } catch (error) {
+    if (error instanceof ProjectBindingError) throw error;
+    if (!VALID_SSH_HOST_ALIAS.test(host) || host.startsWith('-')) throw invalidSshHostError(host);
+    const sshConfig = readFallbackSshConfig(options);
+    const configured = sshConfig ? parseSshConfigHostName(sshConfig, host) : undefined;
+    const candidate = configured ?? host;
+    if (!VALID_SSH_HOSTNAME.test(candidate) || candidate.startsWith('-')) {
+      throw invalidSshHostError(host);
+    }
+    return candidate.toLowerCase();
+  }
+}
+
 function repositoryIdentity(value: string): string {
   if (path.isAbsolute(value)) return pathToFileURL(value).href;
   if (value.startsWith('file:')) return pathToFileURL(fileURLToPath(value)).href;
   const repository = portableRepoIdentity(value);
   if (!repository) return value;
-  const sshHost = (host: string): string => {
-    const config = execFileSync('ssh', ['-G', '--', host], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 1000,
-    });
-    const resolved = /^hostname (.+)$/mu.exec(config)?.[1];
-    if (!resolved)
-      throw new ProjectBindingError(
-        'PROJECT_ORIGIN_INVALID',
-        `Cannot resolve SSH repository host ${host}.`,
-        'check the operator SSH host configuration',
-      );
-    return resolved.toLowerCase();
-  };
   if (URL.canParse(value)) {
     const url = new URL(value);
     if (['https:', 'http:', 'ssh:', 'git:'].includes(url.protocol))
-      return `${url.protocol === 'ssh:' ? sshHost(url.hostname) : url.hostname.toLowerCase()}${url.port ? `:${url.port}` : ''}/${repository}`;
+      return `${url.protocol === 'ssh:' ? resolveSshHost(url.hostname) : url.hostname.toLowerCase()}${url.port ? `:${url.port}` : ''}/${repository}`;
   }
   const scp = /^(?:[^/@:]+@)?([^/:]+):(.+)$/u.exec(value);
-  return scp ? `${sshHost(scp[1]!)}/${repository}` : repository;
+  return scp ? `${resolveSshHost(scp[1]!)}/${repository}` : repository;
 }
 
 /** The package owning a resolved entry, including entries below nested source/dist directories. */

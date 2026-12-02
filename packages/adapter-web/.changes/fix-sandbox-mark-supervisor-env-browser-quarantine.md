@@ -1,0 +1,1 @@
+- Clear detached browser launch quarantine markers when synchronous `open` or `spawn` fails and no process holds the target profile, preventing permanent profile/port quarantine after transient launch failures such as a locked macOS GUI session.
