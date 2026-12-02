@@ -82,14 +82,17 @@ test('eval and comparison completion retain unapproved claims without publicatio
   );
   await assert.doesNotReject(assertRunGateReady(current, null, 'complete'));
   await assert.doesNotReject(assertRunGateReady(current, null, 'finalize'));
-  await assert.rejects(assertRunGateReady(current, null, 'approve-publish'), /claim verdicts/);
+  await assert.rejects(
+    assertRunGateReady(current, null, 'approve-publish'),
+    /1 review claim awaiting code review \(AC-1\)\./,
+  );
   // Gate-free comparisons defer judgments to separate cold reviews, even without eval metadata.
   updateRun(run.id, { engineState: undefined });
   await assert.doesNotReject(assertRunGateReady(getRun(run.id)!, null, 'complete'));
   await assert.doesNotReject(assertRunGateReady(getRun(run.id)!, null, 'finalize'));
   await assert.rejects(
     assertRunGateReady(getRun(run.id)!, null, 'approve-publish'),
-    /claim verdicts/,
+    /1 review claim awaiting code review \(AC-1\)\./,
   );
 
   updateRun(run.id, { engineState: evalState });
@@ -149,7 +152,7 @@ test('a self-blocked eval output completes without the verdicts and proof it nev
   await assert.doesNotReject(assertRunGateReady(getRun(run.id)!, null, 'finalize'));
   await assert.rejects(
     assertRunGateReady(getRun(run.id)!, null, 'approve-publish'),
-    /claim verdicts/,
+    /1 review claim awaiting code review \(AC-1\)\./,
   );
   // Outside an eval, a worker's blocked marker grants nothing.
   updateRun(run.id, { engineState: undefined });
@@ -183,12 +186,15 @@ test('an output review judges claims awaiting review; other verdicts still refus
 
   // A visual claim outside any recording is weak, not awaiting review.
   const weak = await reviewed('visual');
-  await assert.rejects(assertRunGateReady(weak, null, 'complete'), /claim verdicts/);
+  await assert.rejects(
+    assertRunGateReady(weak, null, 'complete'),
+    /1 recorded claim has weak evidence \(AC-1\)\./,
+  );
   // Comparison trials retain those claims for separate cold reviews.
   updateRun(awaiting.id, { lane: 'comparison', variant: 'candidate' });
   await assert.doesNotReject(assertRunGateReady(getRun(awaiting.id)!, null, 'complete'));
   await assert.rejects(
     assertRunGateReady(getRun(awaiting.id)!, null, 'approve-publish'),
-    /claim verdicts/,
+    /1 review claim awaiting code review \(AC-1\)\./,
   );
 });
