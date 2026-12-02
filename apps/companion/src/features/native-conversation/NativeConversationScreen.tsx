@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { FlashList, type FlashListRef, type ListRenderItemInfo } from '@shopify/flash-list';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -66,8 +67,10 @@ import { NativeRunProgressStrip } from './components/NativeRunProgressStrip';
 import { NativeSessionSetup } from './components/NativeSessionSetup';
 import { NativeSessionState } from './components/NativeSessionState';
 import { NativePendingMessageCard, NativeTimelineCard } from './components/NativeTimelineCard';
+import { NativeVoiceDictationBar } from './components/NativeVoiceDictationBar';
 import { NativeWorkCard } from './components/NativeWorkCard';
 import { nativeStyles as styles } from './styles/native-conversation.styles';
+import { useLocalVoiceDictation } from './use-local-voice-dictation';
 import type { useNativeConversationController } from './use-native-conversation-controller';
 
 type Screen = ReturnType<typeof useNativeConversationController>;
@@ -80,6 +83,7 @@ export function NativeConversationScreen({
   onNavigateCard,
   gatewayUrl,
   artifactAuthHeaders,
+  onOpenVoiceSettings,
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
@@ -87,6 +91,7 @@ export function NativeConversationScreen({
   onNavigateCard?: (target: InteractiveCardTarget) => void;
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
+  onOpenVoiceSettings?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const list = useRef<FlashListRef<NativeTranscriptItem>>(null);
@@ -333,6 +338,28 @@ export function NativeConversationScreen({
   const jumpLabel = selected ? nativeFollowLabel(follow) : undefined;
   const [showUnavailable, setShowUnavailable] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const composerVisible = selected && !vm.resume.available;
+  const composerEditable = vm.writable && !vm.busy && !vm.pending;
+  const hasUploadingAttachments = Boolean(
+    vm.attachments?.some((item) => item.status === 'uploading'),
+  );
+  const voiceDictation = useLocalVoiceDictation({
+    sessionScope: cardSessionScope,
+    draft: vm.draft,
+    editable: composerVisible && composerEditable,
+    composerVisible,
+    canSendInput: vm.canSendInput,
+    hasUploadingAttachments,
+    attachModalOpen: attachOpen,
+    focused: vm.focused,
+    onApplyDraft: actions.setDraft,
+    onAutoSendDraft: (nextDraft) => actions.send(undefined, nextDraft),
+  });
+  const attachDisabled =
+    !composerEditable ||
+    voiceDictation.active ||
+    !vm.multimodal?.supported ||
+    (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT;
   const readObservations = useMemo<LabelledReadObservation[]>(() => {
     const reads: LabelledReadObservation[] = [];
     if (selected) {
@@ -734,6 +761,24 @@ export function NativeConversationScreen({
             onClose={() => setAttachOpen(false)}
             onAttach={actions.addAttachment}
           />
+          {voiceDictation.showBar ? (
+            <NativeVoiceDictationBar
+              phase={voiceDictation.phase}
+              statusMessage={voiceDictation.statusMessage}
+              permissionBlocked={voiceDictation.permissionBlocked}
+              downloadProgress={voiceDictation.downloadProgress}
+              canDownloadInline={voiceDictation.canDownloadInline}
+              elapsedMs={voiceDictation.elapsedMs}
+              waveformBars={voiceDictation.waveformBars}
+              canStopAndSend={voiceDictation.canStopAndSend}
+              onStopToDraft={voiceDictation.stopToDraft}
+              onStopAndSend={voiceDictation.stopAndSend}
+              onCancel={voiceDictation.cancelDictation}
+              onDownloadModel={voiceDictation.downloadVoiceModel}
+              onDismiss={voiceDictation.dismissStatus}
+              onOpenVoiceSettings={onOpenVoiceSettings}
+            />
+          ) : null}
           <View style={styles.composerRow}>
             <Pressable
               testID="companion-native-attach-button"
@@ -743,22 +788,8 @@ export function NativeConversationScreen({
                   ? `Attach file (${nativeMultimodalSummary(vm.multimodal)})`
                   : (vm.multimodal?.reason ?? 'Attachments unavailable')
               }
-              disabled={
-                !vm.writable ||
-                vm.busy ||
-                Boolean(vm.pending) ||
-                !vm.multimodal?.supported ||
-                (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT
-              }
-              style={[
-                styles.composerAttachButton,
-                (!vm.writable ||
-                  vm.busy ||
-                  Boolean(vm.pending) ||
-                  !vm.multimodal?.supported ||
-                  (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT) &&
-                  styles.disabled,
-              ]}
+              disabled={attachDisabled}
+              style={[styles.composerAttachButton, attachDisabled && styles.disabled]}
               onPress={() => setAttachOpen(true)}
             >
               <Text style={styles.composerAttachButtonText}>+</Text>
@@ -772,11 +803,47 @@ export function NativeConversationScreen({
               placeholder={composer.placeholder}
               placeholderTextColor={colors.textMuted}
               style={styles.input}
-              editable={vm.writable && !vm.busy && !vm.pending}
+              editable={composerEditable && voiceDictation.phase !== 'transcribing'}
               value={vm.draft}
               onChangeText={actions.setDraft}
               onBlur={() => void actions.saveDraft()}
             />
+            <Pressable
+              testID="companion-native-voice-dictate"
+              accessibilityRole="button"
+              accessibilityLabel={voiceDictation.micButton.accessibilityLabel}
+              accessibilityHint={voiceDictation.micButton.accessibilityHint}
+              accessibilityState={{
+                disabled: voiceDictation.micButton.disabled,
+                selected: voiceDictation.micButton.active,
+              }}
+              disabled={voiceDictation.micButton.disabled}
+              style={[
+                styles.composerMicButton,
+                voiceDictation.micButton.active && styles.composerMicButtonActive,
+                voiceDictation.micButton.needsSetup && styles.composerMicButtonSetup,
+                voiceDictation.micButton.disabled && styles.disabled,
+              ]}
+              onPress={voiceDictation.toggleDictation}
+            >
+              <Ionicons
+                name={
+                  voiceDictation.micButton.active
+                    ? 'stop'
+                    : voiceDictation.micButton.busy
+                      ? 'ellipsis-horizontal'
+                      : 'mic-outline'
+                }
+                size={18}
+                color={
+                  voiceDictation.micButton.active
+                    ? '#fff'
+                    : voiceDictation.micButton.needsSetup
+                      ? colors.statusWarn
+                      : colors.accent
+                }
+              />
+            </Pressable>
             <View style={styles.composerActions}>
               {composer.secondaryAction ? (
                 <Pressable

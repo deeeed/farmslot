@@ -5,6 +5,7 @@ import { Pressable, Text } from 'react-native';
 import { type InteractiveCardTarget, resolveCompanionCardTarget } from '@farmslot/protocol';
 
 import { OfflineShown } from '../../components/offline-shown';
+import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useConnectionStore } from '../../store/connection';
 import { useSharedViewSelection } from '../quick-actions/QuickActionsProvider';
 
@@ -81,11 +82,18 @@ export function NativeConversation({
   const router = useRouter();
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
   const artifactAuthHeaders = useConnectionStore((state) => state.activeProfileHttpAuthHeaders);
+  const access = useWorkspaceRenderAccess();
   const screen = useNativeConversationController(params);
   const selected = screen.viewModel.session;
   const handleNavigateCard = useCallback(
     (target: InteractiveCardTarget) => openCompanionCardTarget(router, target),
     [router],
+  );
+  // Native-only profiles are redirected away from /(tabs)/* by TabLayout, so only farm
+  // profiles receive the secondary Settings tab shortcut (inline model download works for all).
+  const handleOpenVoiceSettings = useMemo(
+    () => (access === 'farm' ? () => router.push('/(tabs)/settings') : undefined),
+    [access, router],
   );
   useSharedViewSelection(
     useMemo(
@@ -139,6 +147,7 @@ export function NativeConversation({
           onNavigateCard={handleNavigateCard}
           gatewayUrl={gatewayUrl}
           artifactAuthHeaders={artifactAuthHeaders}
+          onOpenVoiceSettings={handleOpenVoiceSettings}
         />
       </OfflineShown.Provider>
     </>
