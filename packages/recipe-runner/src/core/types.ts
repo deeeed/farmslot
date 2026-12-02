@@ -37,6 +37,8 @@ export interface RecipeRunRequest {
   finalizeArtifacts?(context: RecipeArtifactFinalization): Promise<void>;
   /** Cancels execution; authored teardown runs without the cancelled signal. */
   signal?: AbortSignal;
+  /** Called once the run has exclusively claimed its artifact folder; a refused run never calls it. */
+  onAdmitted?(artifactsDir: string): void;
   recipePath?: string;
   recipeDocument?: unknown;
   artifactsDir: string;
