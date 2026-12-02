@@ -18,13 +18,53 @@ export interface PinnedRunPreference {
   label?: string;
 }
 
-export type PinnedWorkspacePreference = PinnedSlotPreference | PinnedRunPreference;
-export type WorkspacePinTarget = { slotId: string } | { runId: string };
+export interface PinnedNativeSessionPreference {
+  nativeSessionId: string;
+  executionNodeId: string;
+  workspaceScope?: string;
+  createdAt: string;
+  updatedAt: string;
+  label?: string;
+}
+
+export type PinnedWorkspacePreference =
+  | PinnedSlotPreference
+  | PinnedRunPreference
+  | PinnedNativeSessionPreference;
+export type WorkspacePinTarget =
+  | { slotId: string }
+  | { runId: string }
+  | { nativeSessionId: string; executionNodeId: string; workspaceScope?: string };
+
+export function defaultNativeSessionPinLabel(
+  session: { id: string; runner: string; cwd?: string },
+  isCopilot = false,
+): string {
+  if (isCopilot) return 'Co-Pilot';
+  const folder = session.cwd?.split('/').filter(Boolean).at(-1) || session.id.slice(0, 8);
+  return `${session.runner} · ${folder}`;
+}
+
+export function matchesPinWorkspaceScope(
+  pin: PinnedWorkspacePreference,
+  workspaceScope?: string | null,
+): boolean {
+  if (!('nativeSessionId' in pin)) return true;
+  if (workspaceScope === undefined) return true;
+  const activeScope = workspaceScope?.trim() ?? '';
+  const pinScope = pin.workspaceScope?.trim() ?? '';
+  return pinScope === activeScope;
+}
 
 function sameTarget(pin: WorkspacePinTarget, target: WorkspacePinTarget): boolean {
-  return 'slotId' in target
-    ? 'slotId' in pin && pin.slotId === target.slotId
-    : 'runId' in pin && pin.runId === target.runId;
+  if ('slotId' in target) return 'slotId' in pin && pin.slotId === target.slotId;
+  if ('runId' in target) return 'runId' in pin && pin.runId === target.runId;
+  return (
+    'nativeSessionId' in pin &&
+    pin.nativeSessionId === target.nativeSessionId &&
+    pin.executionNodeId === target.executionNodeId &&
+    (pin.workspaceScope?.trim() ?? '') === (target.workspaceScope?.trim() ?? '')
+  );
 }
 
 function isPinnedSlotPreference(entry: unknown): entry is PinnedSlotPreference {
@@ -35,6 +75,39 @@ function isPinnedSlotPreference(entry: unknown): entry is PinnedSlotPreference {
     typeof entry.slotId === 'string' &&
     entry.slotId.trim().length > 0 &&
     !('runId' in entry) &&
+    !('nativeSessionId' in entry) &&
+    !('executionNodeId' in entry) &&
+    (!('label' in entry) || typeof entry.label === 'string')
+  );
+}
+
+function isPinnedRunPreference(entry: unknown): entry is PinnedRunPreference {
+  return (
+    !!entry &&
+    typeof entry === 'object' &&
+    'runId' in entry &&
+    typeof entry.runId === 'string' &&
+    entry.runId.trim().length > 0 &&
+    !('slotId' in entry) &&
+    !('nativeSessionId' in entry) &&
+    !('executionNodeId' in entry) &&
+    (!('label' in entry) || typeof entry.label === 'string')
+  );
+}
+
+function isPinnedNativeSessionPreference(entry: unknown): entry is PinnedNativeSessionPreference {
+  return (
+    !!entry &&
+    typeof entry === 'object' &&
+    'nativeSessionId' in entry &&
+    typeof entry.nativeSessionId === 'string' &&
+    entry.nativeSessionId.trim().length > 0 &&
+    'executionNodeId' in entry &&
+    typeof entry.executionNodeId === 'string' &&
+    entry.executionNodeId.trim().length > 0 &&
+    !('slotId' in entry) &&
+    !('runId' in entry) &&
+    (!('workspaceScope' in entry) || typeof entry.workspaceScope === 'string') &&
     (!('label' in entry) || typeof entry.label === 'string')
   );
 }
@@ -48,12 +121,8 @@ function readRaw(): PinnedWorkspacePreference[] {
     return parsed.filter(
       (entry): entry is PinnedWorkspacePreference =>
         isPinnedSlotPreference(entry) ||
-        (!!entry &&
-          typeof entry === 'object' &&
-          typeof entry.runId === 'string' &&
-          entry.runId.trim().length > 0 &&
-          !('slotId' in entry) &&
-          (!('label' in entry) || typeof entry.label === 'string')),
+        isPinnedRunPreference(entry) ||
+        isPinnedNativeSessionPreference(entry),
     );
   } catch {
     // Corrupt local navigation preferences are recoverable: reset them and fall back to no pins.
@@ -71,8 +140,17 @@ export function listPinnedSlots(): PinnedSlotPreference[] {
   return readRaw().filter((pin): pin is PinnedSlotPreference => 'slotId' in pin);
 }
 
-export function listPinnedWorkspaces(): PinnedWorkspacePreference[] {
-  return readRaw();
+export function listPinnedNativeSessions(
+  workspaceScope?: string | null,
+): PinnedNativeSessionPreference[] {
+  return readRaw().filter(
+    (pin): pin is PinnedNativeSessionPreference =>
+      'nativeSessionId' in pin && matchesPinWorkspaceScope(pin, workspaceScope),
+  );
+}
+
+export function listPinnedWorkspaces(workspaceScope?: string | null): PinnedWorkspacePreference[] {
+  return readRaw().filter((pin) => matchesPinWorkspaceScope(pin, workspaceScope));
 }
 
 export function isWorkspacePinned(target: WorkspacePinTarget): boolean {
@@ -88,12 +166,35 @@ export function togglePinnedWorkspace(target: WorkspacePinTarget, label?: string
     unpinWorkspace(target);
     return false;
   }
-  const id = 'slotId' in target ? target.slotId : target.runId;
-  if (!id.trim()) return false;
+  const normalizedTarget: WorkspacePinTarget | null =
+    'slotId' in target
+      ? target.slotId.trim()
+        ? { slotId: target.slotId.trim() }
+        : null
+      : 'runId' in target
+        ? target.runId.trim()
+          ? { runId: target.runId.trim() }
+          : null
+        : target.nativeSessionId.trim() && target.executionNodeId.trim()
+          ? {
+              nativeSessionId: target.nativeSessionId.trim(),
+              executionNodeId: target.executionNodeId.trim(),
+              ...(target.workspaceScope?.trim()
+                ? { workspaceScope: target.workspaceScope.trim() }
+                : {}),
+            }
+          : null;
+  if (!normalizedTarget) return false;
+  const cleanLabel = label?.trim() || undefined;
   const now = new Date().toISOString();
   writeRaw([
     ...readRaw(),
-    { ...target, createdAt: now, updatedAt: now, ...(label ? { label } : {}) },
+    {
+      ...normalizedTarget,
+      createdAt: now,
+      updatedAt: now,
+      ...(cleanLabel ? { label: cleanLabel } : {}),
+    },
   ]);
   return true;
 }

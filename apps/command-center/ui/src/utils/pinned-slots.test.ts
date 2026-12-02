@@ -2,14 +2,17 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 
 import {
+  defaultNativeSessionPinLabel,
   isSlotPinned,
   isWorkspacePinned,
+  listPinnedNativeSessions,
   listPinnedSlots,
   listPinnedWorkspaces,
   pinSlot,
   setPinnedSlotLabel,
   togglePinnedWorkspace,
   unpinSlot,
+  unpinWorkspace,
 } from './pinned-slots.js';
 
 const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -71,4 +74,126 @@ test('existing slot preferences load alongside run pins and reject ambiguous tar
   assert.equal(listPinnedWorkspaces().length, 2);
   pinSlot('new');
   assert(isWorkspacePinned({ runId: 'review' }));
+});
+
+test('native session pins toggle, persist per node, and never collide with slot/run pins', () => {
+  pinSlot('shared-id');
+  togglePinnedWorkspace({ runId: 'shared-id' }, 'Run #7');
+  assert.equal(
+    togglePinnedWorkspace({ nativeSessionId: 'shared-id', executionNodeId: 'local' }, 'Co-Pilot'),
+    true,
+  );
+  assert.equal(
+    togglePinnedWorkspace(
+      { nativeSessionId: 'shared-id', executionNodeId: 'mini' },
+      'codex · farmslot',
+    ),
+    true,
+  );
+  assert.equal(listPinnedWorkspaces().length, 4);
+  assert.equal(listPinnedNativeSessions().length, 2);
+  assert.equal(isWorkspacePinned({ nativeSessionId: 'shared-id', executionNodeId: 'local' }), true);
+  assert.equal(isWorkspacePinned({ nativeSessionId: 'shared-id', executionNodeId: 'mini' }), true);
+  assert.equal(
+    isWorkspacePinned({ nativeSessionId: 'shared-id', executionNodeId: 'macpro' }),
+    false,
+  );
+
+  // Unpinning one node leaves the other node and slot/run pins untouched.
+  assert.equal(
+    togglePinnedWorkspace({ nativeSessionId: 'shared-id', executionNodeId: 'local' }),
+    false,
+  );
+  assert.equal(
+    isWorkspacePinned({ nativeSessionId: 'shared-id', executionNodeId: 'local' }),
+    false,
+  );
+  assert.equal(isWorkspacePinned({ nativeSessionId: 'shared-id', executionNodeId: 'mini' }), true);
+  assert.equal(isSlotPinned('shared-id'), true);
+
+  unpinWorkspace({ nativeSessionId: 'shared-id', executionNodeId: 'mini' });
+  assert.equal(listPinnedNativeSessions().length, 0);
+
+  // Rejects blank session or node ids.
+  assert.equal(togglePinnedWorkspace({ nativeSessionId: '  ', executionNodeId: 'local' }), false);
+  assert.equal(togglePinnedWorkspace({ nativeSessionId: 'sess-1', executionNodeId: ' ' }), false);
+});
+
+test('corrupt or ambiguous native session entries are filtered out cleanly', () => {
+  values.set(
+    'farmslot:pinned-slots:v1',
+    JSON.stringify([
+      { nativeSessionId: 'valid-1', executionNodeId: 'local', label: 'claude · repo' },
+      { nativeSessionId: 'missing-node' },
+      { nativeSessionId: '', executionNodeId: 'local' },
+      { nativeSessionId: 'blank-node', executionNodeId: '   ' },
+      { nativeSessionId: 'ambig-slot', executionNodeId: 'local', slotId: 's1' },
+      { nativeSessionId: 'ambig-run', executionNodeId: 'local', runId: 'r1' },
+      { nativeSessionId: 'bad-label', executionNodeId: 'local', label: 123 },
+      { slotId: 'slot-ok' },
+    ]),
+  );
+  assert.deepEqual(listPinnedNativeSessions(), [
+    { nativeSessionId: 'valid-1', executionNodeId: 'local', label: 'claude · repo' },
+  ]);
+  assert.equal(listPinnedWorkspaces().length, 2);
+});
+
+test('defaultNativeSessionPinLabel formats Co-Pilot and standalone native sessions', () => {
+  assert.equal(
+    defaultNativeSessionPinLabel(
+      { id: 'abcdef123456', runner: 'claude', cwd: '/dev/farmslot' },
+      true,
+    ),
+    'Co-Pilot',
+  );
+  assert.equal(
+    defaultNativeSessionPinLabel({
+      id: 'abcdef123456',
+      runner: 'codex',
+      cwd: '/Users/me/farmslot/',
+    }),
+    'codex · farmslot',
+  );
+  assert.equal(
+    defaultNativeSessionPinLabel({ id: 'abcdef123456', runner: 'claude', cwd: '' }),
+    'claude · abcdef12',
+  );
+});
+
+test('native session pins stay isolated per signed-in workspace scope', () => {
+  pinSlot('slot-shared');
+  togglePinnedWorkspace(
+    { nativeSessionId: 'sess-1', executionNodeId: 'local', workspaceScope: 'gw-a|alice' },
+    'Alice session',
+  );
+  togglePinnedWorkspace(
+    { nativeSessionId: 'sess-1', executionNodeId: 'local', workspaceScope: 'gw-a|bob' },
+    'Bob session',
+  );
+
+  assert.deepEqual(
+    listPinnedNativeSessions('gw-a|alice').map((pin) => pin.label),
+    ['Alice session'],
+  );
+  assert.deepEqual(
+    listPinnedNativeSessions('gw-a|bob').map((pin) => pin.label),
+    ['Bob session'],
+  );
+  assert.deepEqual(listPinnedNativeSessions('gw-b|carol'), []);
+  // Scoped workspace listing keeps slot pins alongside the matching operator's native pins only.
+  assert.equal(listPinnedWorkspaces('gw-a|alice').length, 2);
+  assert.equal(listPinnedWorkspaces('gw-b|carol').length, 1);
+
+  // Unpinning Alice's session does not affect Bob's pin for the same session ID.
+  unpinWorkspace({
+    nativeSessionId: 'sess-1',
+    executionNodeId: 'local',
+    workspaceScope: 'gw-a|alice',
+  });
+  assert.deepEqual(listPinnedNativeSessions('gw-a|alice'), []);
+  assert.deepEqual(
+    listPinnedNativeSessions('gw-a|bob').map((pin) => pin.label),
+    ['Bob session'],
+  );
 });

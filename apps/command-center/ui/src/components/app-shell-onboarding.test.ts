@@ -71,6 +71,7 @@ mock.module('../resource-cache.js', {
     getEditorDraftScopeId: () => '',
     getResourceCache: () => undefined,
     getResourceIsGlobalAdmin: () => false,
+    getResourceNativeOwnerId: () => undefined,
     getResourceWorkspaceAccess: () => 'none',
     getResourceWorkspaceKey: () => '',
     subscribeResourceCache: () => () => undefined,
@@ -92,6 +93,9 @@ mock.module('../utils/alpha-features.js', {
 mock.module('../utils/pinned-slots.js', {
   namedExports: {
     PINNED_SLOTS_CHANGED: 'pinned-slots-changed',
+    defaultNativeSessionPinLabel: () => 'Native',
+    listPinnedNativeSessions: () => [],
+    listPinnedSlots: () => [],
     listPinnedWorkspaces: () => [],
     unpinWorkspace: () => undefined,
   },

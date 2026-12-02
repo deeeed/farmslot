@@ -1006,4 +1006,98 @@ export const nativeSessionStyles = css`
     font-size: 11px;
     flex-shrink: 0;
   }
+  /* Compact inline mode for split-view panes inside #sessions */
+  :host([compact]) {
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+  }
+  :host([compact]) native-read-status {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+  :host([compact]) .native-read-status {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 28px;
+    padding: 4px 8px;
+  }
+  :host([compact]) .native-read-status button {
+    min-height: 26px;
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+  :host([compact]) .launch-error {
+    height: auto;
+    max-height: 44px;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  :host([compact]) .timeline {
+    padding: 8px;
+  }
+  :host([compact]) article {
+    margin: 0 0 8px;
+  }
+  :host([compact]) article.user {
+    margin-left: 8%;
+    padding: 6px 8px;
+  }
+  :host([compact]) .composer {
+    padding: 6px 8px;
+    gap: 5px;
+    max-height: 48%;
+  }
+  :host([compact]) .composer label {
+    gap: 3px;
+    font-size: 11px;
+  }
+  :host([compact]) .composer textarea {
+    min-height: 38px;
+    max-height: 92px;
+    padding: 5px 8px;
+  }
+  :host([compact]) .actions {
+    gap: 5px;
+  }
+  :host([compact]) .actions button {
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+  :host([compact]) .work-toggle,
+  :host([compact]) .message-toggle,
+  :host([compact]) .turn-file {
+    min-height: 28px;
+  }
+  :host([compact]) .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :host([compact]) .layout.workspace-visible .conversation {
+    display: none;
+  }
+  :host([compact]) .compact-workspace-pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    flex: 1;
+  }
+  :host([compact]) .compact-workspace-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: ${unsafeCSS(colors.bgSurface)};
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+  :host([compact]) .compact-workspace-bar button {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+  :host([compact]) .compact-workspace-pane native-workspace {
+    flex: 1;
+    min-height: 0;
+    border-left: 0;
+  }
 `;

@@ -1,12 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { TmuxWorkerListResult, TmuxWorkerNodeResult } from '@farmslot/protocol';
+import type {
+  CopilotRuntimeSession,
+  NativeSessionInfo,
+  TmuxWorkerListResult,
+  TmuxWorkerNodeResult,
+} from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
+import type { PinnedNativeSessionPreference } from '../utils/pinned-slots.js';
 import { navigationHash } from '../utils/url-state.js';
 
-import { contentClassForRoute, pinnedWorkerReadError } from './app-shell-nav-model.js';
+import {
+  contentClassForRoute,
+  indexNativeSessions,
+  isPinnedNativeSessionVisible,
+  nativeSessionIndexKey,
+  pinnedWorkerReadError,
+  resolvePinnedNativeSessionDisplay,
+} from './app-shell-nav-model.js';
 
 test('F414 shell expansion and width survive route navigation without carrying route selections', () => {
   assert.equal(
@@ -65,4 +78,138 @@ test('Co-Pilot gets a height-bounded content box so its conversation scrolls ins
   assert.equal(contentClassForRoute('copilot'), 'fa-content fa-content--stacked');
   assert.equal(contentClassForRoute('native'), 'fa-content fa-content--stacked');
   assert.equal(contentClassForRoute('runs'), 'fa-content');
+});
+
+test('pinned native session sidebar visibility respects machine filters without hiding local pins unexpectedly', () => {
+  const localPin = { executionNodeId: 'local' };
+  const miniPin = { executionNodeId: 'mini' };
+
+  // No machine filter: always visible, even if project filters are set.
+  assert.equal(
+    isPinnedNativeSessionVisible(
+      localPin,
+      { projects: ['metamask-mobile-farm'], machines: [] },
+      'macwork',
+    ),
+    true,
+  );
+  assert.equal(
+    isPinnedNativeSessionVisible(
+      miniPin,
+      { projects: ['metamask-mobile-farm'], machines: [] },
+      'macwork',
+    ),
+    true,
+  );
+
+  // Machine filter matches local gateway machine for `local` pins and exact node id for remote pins.
+  assert.equal(
+    isPinnedNativeSessionVisible(localPin, { projects: [], machines: ['macwork'] }, 'macwork'),
+    true,
+  );
+  assert.equal(
+    isPinnedNativeSessionVisible(miniPin, { projects: [], machines: ['macwork'] }, 'macwork'),
+    false,
+  );
+  assert.equal(
+    isPinnedNativeSessionVisible(miniPin, { projects: [], machines: ['mini'] }, 'macwork'),
+    true,
+  );
+  assert.equal(
+    isPinnedNativeSessionVisible(localPin, { projects: [], machines: ['local'] }, undefined),
+    true,
+  );
+});
+
+test('pinned native session sidebar display resolves live status, Co-Pilot route, and offline fallback', () => {
+  const now = '2026-12-02T00:00:00.000Z';
+  const liveSession = {
+    id: 'sess-live-1234',
+    executionNodeId: 'mini',
+    runner: 'codex',
+    model: 'gpt-5',
+    observedModel: 'gpt-5.2',
+    cwd: '/Users/arthur/dev/farmslot',
+    state: 'running',
+  } as NativeSessionInfo;
+  const copilotNative = {
+    id: 'sess-cp-9999',
+    executionNodeId: 'local',
+    runner: 'claude',
+    model: 'opus',
+    cwd: '/Users/arthur/dev/farmslot',
+    state: 'waiting',
+  } as NativeSessionInfo;
+  const copilotRuntime = {
+    status: 'running',
+    runner: 'claude',
+    model: 'opus',
+    nativeSession: { sessionId: 'sess-cp-9999', executionNodeId: 'local' },
+  } as CopilotRuntimeSession;
+
+  const indexedSessions = indexNativeSessions([liveSession, copilotNative]);
+  assert.equal(indexedSessions.get(nativeSessionIndexKey('mini', 'sess-live-1234')), liveSession);
+  assert.equal(indexedSessions.get(nativeSessionIndexKey('local', 'sess-cp-9999')), copilotNative);
+
+  const standalonePin: PinnedNativeSessionPreference = {
+    nativeSessionId: 'sess-live-1234',
+    executionNodeId: 'mini',
+    createdAt: now,
+    updatedAt: now,
+  };
+  const standalone = resolvePinnedNativeSessionDisplay(standalonePin, {
+    nativeSessions: indexedSessions,
+    copilotSession: copilotRuntime,
+    route: 'native',
+    nativeSessionParam: 'sess-live-1234',
+    nativeNodeParam: 'mini',
+  });
+  assert.equal(standalone.displayLabel, 'codex · farmslot');
+  assert.equal(standalone.badge, 'Native');
+  assert.equal(standalone.statusLabel, 'running');
+  assert.equal(standalone.href, '#native?sessionId=sess-live-1234&executionNodeId=mini');
+  assert.equal(standalone.selected, true);
+  assert.equal(standalone.needsAttention, false);
+
+  const copilotPin: PinnedNativeSessionPreference = {
+    nativeSessionId: 'sess-cp-9999',
+    executionNodeId: 'local',
+    label: 'Co-Pilot',
+    createdAt: now,
+    updatedAt: now,
+  };
+  const copilot = resolvePinnedNativeSessionDisplay(copilotPin, {
+    nativeSessions: [liveSession, copilotNative],
+    copilotSession: copilotRuntime,
+    route: 'copilot',
+    nativeSessionParam: '',
+    nativeNodeParam: '',
+  });
+  assert.equal(copilot.displayLabel, 'Co-Pilot');
+  assert.equal(copilot.badge, 'Co-Pilot');
+  assert.equal(copilot.href, '#copilot');
+  assert.equal(copilot.statusLabel, 'waiting');
+  assert.equal(copilot.needsAttention, true);
+  assert.equal(copilot.selected, true);
+
+  // Offline / missing from inventory degrades gracefully.
+  const offlinePin: PinnedNativeSessionPreference = {
+    nativeSessionId: 'sess-gone-abcd',
+    executionNodeId: 'macpro',
+    label: 'claude · archive',
+    createdAt: now,
+    updatedAt: now,
+  };
+  const offline = resolvePinnedNativeSessionDisplay(offlinePin, {
+    nativeSessions: [liveSession],
+    copilotSession: null,
+    route: 'fleet',
+    nativeSessionParam: '',
+    nativeNodeParam: '',
+  });
+  assert.equal(offline.displayLabel, 'claude · archive');
+  assert.equal(offline.statusLabel, 'offline');
+  assert.equal(offline.summary, 'Offline or closed session');
+  assert.equal(offline.href, '#native?sessionId=sess-gone-abcd&executionNodeId=macpro');
+  assert.equal(offline.selected, false);
 });

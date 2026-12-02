@@ -6,13 +6,17 @@ import {
   isWorkspacePinned,
   PINNED_SLOTS_CHANGED,
   togglePinnedWorkspace,
+  type WorkspacePinTarget,
 } from '../../utils/pinned-slots.js';
 
-/** The same pin control for slots, worktree runs and their terminal headers. */
+/** The same pin control for slots, worktree runs, native sessions and their headers. */
 @customElement('workspace-pin')
 export class WorkspacePin extends LitElement {
   @property() slotId = '';
   @property() runId = '';
+  @property() nativeSessionId = '';
+  @property() executionNodeId = '';
+  @property() workspaceScope = '';
   @property() label = '';
   private readonly changed = () => this.requestUpdate();
 
@@ -44,13 +48,25 @@ export class WorkspacePin extends LitElement {
     super.disconnectedCallback();
   }
   render() {
-    if (!this.slotId && !this.runId) return nothing;
-    const target = this.slotId ? { slotId: this.slotId } : { runId: this.runId };
+    const workspaceScope = this.workspaceScope.trim() || undefined;
+    const target: WorkspacePinTarget | null = this.slotId
+      ? { slotId: this.slotId }
+      : this.runId
+        ? { runId: this.runId }
+        : this.nativeSessionId && this.executionNodeId
+          ? {
+              nativeSessionId: this.nativeSessionId,
+              executionNodeId: this.executionNodeId,
+              ...(workspaceScope ? { workspaceScope } : {}),
+            }
+          : null;
+    if (!target) return nothing;
     const pinned = isWorkspacePinned(target);
+    const kind = 'nativeSessionId' in target ? 'session' : 'workspace';
     return html`<button
       type="button"
       aria-pressed=${pinned}
-      title=${pinned ? 'Unpin workspace' : 'Pin workspace'}
+      title=${pinned ? `Unpin ${kind}` : `Pin ${kind}`}
       @click=${(event: Event) => {
         event.stopPropagation();
         togglePinnedWorkspace(target, this.label || undefined);

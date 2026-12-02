@@ -647,6 +647,7 @@ export function resolveSharedViewLink(
           'rawClaims',
           'devicePanes',
           'pausedDevicePanes',
+          'nativePanes',
           'claims',
         ].includes(key))
     )
