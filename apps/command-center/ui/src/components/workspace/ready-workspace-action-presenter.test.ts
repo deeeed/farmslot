@@ -10,6 +10,7 @@ import {
 } from '@farmslot/protocol';
 import { CriterionDraftModel, ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
+import type { VerifiedText } from '../../held-content.js';
 import { FakeControllerHost } from '../../testing/fake-controller-host.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 
@@ -695,4 +696,56 @@ test('expected read absence during ready branch diff stays neutral, selects firs
   Reflect.get(view, '_onWorkspaceReadsChanged').call(view);
   assert.equal(view._recoveryPhase, 'live');
   assert.match(view._diffError, /EACCES/);
+});
+
+test('pinned ?tab=diff&snapshotDecision on an open ready gate verifies diffHash and never falls back to live slot Git diff', async (t) => {
+  const heldContent = await import('../../held-content.js');
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: { hash: '#run/run-1?tab=diff&snapshotDecision=dec-open' },
+  });
+  t.after(() => {
+    if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation);
+    else Reflect.deleteProperty(globalThis, 'location');
+  });
+
+  let gitBranchDiffCalls = 0;
+  branchDiffReply = async () => {
+    gitBranchDiffCalls += 1;
+    return { files: [codeFile] };
+  };
+  t.after(() => {
+    branchDiffReply = undefined;
+  });
+  let packageReply: VerifiedText =
+    'diff --git a/src/gate.ts b/src/gate.ts\n--- a/src/gate.ts\n+++ b/src/gate.ts\n@@ -1 +1 @@\n-old\n+new\n';
+  const view = makePresenter({
+    decision: packageDecision('open-pkg'),
+    _activeTab: 'diff',
+  });
+  view._packageDiffText = async () => packageReply;
+  view.updated(new Map());
+  view._initialized = true;
+
+  // 1. Verified package diff renders directly without ever calling GIT_BRANCH_DIFF.
+  await view._loadBranchDiff();
+  assert.equal(gitBranchDiffCalls, 0);
+  assert.equal(view._diffError, '');
+  assert.equal(view._diffFiles.length, 1);
+  assert.equal(view._diffFiles[0]?.path, 'src/gate.ts');
+
+  // 2. Mismatched bytes fail closed instead of falling back to live slot Git diff.
+  packageReply = heldContent.CONTENT_MISMATCH;
+  await view._loadBranchDiff();
+  assert.equal(gitBranchDiffCalls, 0);
+  assert.deepEqual(view._diffFiles, []);
+  assert.match(view._diffError, /does not match/i);
+
+  // 3. Unavailable verified diff fails closed instead of falling back to live slot Git diff.
+  packageReply = undefined;
+  await view._loadBranchDiff();
+  assert.equal(gitBranchDiffCalls, 0);
+  assert.deepEqual(view._diffFiles, []);
+  assert.match(view._diffError, /unavailable/i);
 });

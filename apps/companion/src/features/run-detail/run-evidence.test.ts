@@ -19,6 +19,7 @@ import { selectArtifactWorkspaceDecision } from '../../lib/workspace-decisions';
 
 import {
   assertRunEvidenceReady,
+  resolvePinnedRunEvidenceDisplay,
   resolveRunEvidencePin,
   runAcceptanceEvidenceHref,
   runEvidenceQuery,
@@ -385,4 +386,76 @@ test('explicit pinned gate decisions and bundle digests bind strictly and reject
   // Conflicting decisionId + bundleDigest returns unavailable & undefined query.
   assert.equal(resolveRunEvidencePin(gatedRun, 'gate-old', digestNew).status, 'unavailable');
   assert.equal(runEvidenceQuery('run-a', gatedRun, null, 'gate-old', digestNew), undefined);
+});
+
+test('resolvePinnedRunEvidenceDisplay blocks unbundled previews on pinned ready decisions until a bundle digest is validated', () => {
+  const gatewayDigest = 'f'.repeat(64);
+  const unbundledReady: RunDecision = {
+    id: 'gate-unbundled',
+    type: 'engine_human_gate',
+    title: 'Saved gate without bundle',
+    description: '',
+    actions: [],
+    createdAt: '2026-01-01',
+    resolvedAt: '2026-01-02',
+    payload: {
+      kind: 'ready',
+      prNumber: 7,
+      repo: 'deeeed/farmslot',
+      workerReport: '',
+      branch: 'feat/unbundled',
+      diffStat: { files: 1, additions: 2, deletions: 0 },
+      artifactManifest: [{ path: 'screenshots/preview.png', purpose: 'screenshot' }],
+    },
+  };
+  const pin = { status: 'decision' as const, decision: unbundledReady };
+
+  // While gateway has not responded yet: wait (do NOT render unbundled current-artifacts previews).
+  const loading = resolvePinnedRunEvidenceDisplay({
+    pin,
+    recordedEvidence: null,
+    recipeLoaded: false,
+    recipeError: false,
+  });
+  assert.equal(loading.pinnedActive, true);
+  assert.equal(loading.awaitingReport, true);
+  assert.equal(loading.unavailableReason, null);
+  assert.deepEqual(loading.manifest, []);
+
+  // Once gateway responds without a retained bundle: fail closed and hide previews.
+  const unavailable = resolvePinnedRunEvidenceDisplay({
+    pin,
+    recordedEvidence: null,
+    recipeLoaded: true,
+    recipeError: false,
+  });
+  assert.equal(unavailable.pinnedActive, true);
+  assert.equal(unavailable.awaitingReport, false);
+  assert.match(unavailable.unavailableReason ?? '', /no retained artifact bundle/i);
+  assert.equal(unavailable.manifest, undefined);
+
+  // Once gateway supplies a retained bundle digest: stamp bundleDigest + task-relative recipeRunId.
+  const resolved = resolvePinnedRunEvidenceDisplay({
+    pin,
+    recordedEvidence: {
+      report: {
+        artifactBundle: { bundleDigest: gatewayDigest },
+        artifactManifest: [{ path: 'screenshots/preview.png', purpose: 'screenshot' }],
+      },
+    },
+    recipeLoaded: true,
+    recipeError: false,
+  });
+  assert.equal(resolved.pinnedActive, true);
+  assert.equal(resolved.awaitingReport, false);
+  assert.equal(resolved.unavailableReason, null);
+  assert.equal(resolved.resolvedBundleDigest, gatewayDigest);
+  assert.deepEqual(resolved.manifest, [
+    {
+      path: 'screenshots/preview.png',
+      purpose: 'screenshot',
+      recipeRunId: 'current-artifacts',
+      bundleDigest: gatewayDigest,
+    },
+  ]);
 });

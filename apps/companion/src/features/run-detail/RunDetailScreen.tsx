@@ -36,7 +36,6 @@ import { useRunOutputReport } from '../../hooks/useRunOutputReport';
 import { useRunResourcePosture } from '../../hooks/useRunResourcePosture';
 import {
   artifactsForRecipeRun,
-  CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
   DECISION_EVIDENCE_RECIPE_RUN_PARAM,
   resolveRecipeRunSelection,
 } from '../../lib/artifact-url';
@@ -110,7 +109,7 @@ import { retryRunDetailReads, runDetailReadObservations } from './run-detail-rea
 import {
   assertRunEvidenceReady,
   isPinnedHistoricalEvidence,
-  normalizeEvidenceBundleDigest,
+  resolvePinnedRunEvidenceDisplay,
   resolveRunEvidencePin,
   runAcceptanceEvidenceHref,
   runEvidenceQuery,
@@ -254,54 +253,21 @@ export default function RunDetailScreen() {
 
   const evidencePending = run ? runEvidencePending(run) : false;
   const hasExplicitPin = Boolean(requestedDecisionId || requestedBundleDigest);
-  const pinnedActive = evidencePin.status === 'decision' || evidencePin.status === 'run-output';
-  const pinnedBundleDigest = pinnedActive ? evidencePin.bundleDigest : undefined;
-  const loadedReportBundleDigest = normalizeEvidenceBundleDigest(
-    recordedEvidence?.report?.artifactBundle?.bundleDigest,
-  );
-  const pinnedBundleMismatchReason =
-    pinnedBundleDigest &&
-    loadedReportBundleDigest &&
-    loadedReportBundleDigest !== pinnedBundleDigest
-      ? 'The loaded evidence snapshot does not match the pinned bundle.'
-      : null;
-  const pinnedUnavailableReason =
-    (evidencePin.status === 'unavailable' ? evidencePin.reason : null) ??
-    pinnedBundleMismatchReason;
   const pinnedHistorical = isPinnedHistoricalEvidence(run, evidencePin);
-  const pinnedAwaitingReport = Boolean(
-    pinnedActive &&
-    !pinnedUnavailableReason &&
-    !(evidencePin.status === 'decision' && evidencePin.decision.payload?.kind === 'ready') &&
-    !recordedEvidence?.report &&
-    recipeObservation.status !== 'error',
+  const pinnedDisplay = useMemo(
+    () =>
+      resolvePinnedRunEvidenceDisplay({
+        pin: evidencePin,
+        recordedEvidence,
+        recipeLoaded: Boolean(recipeObservation.data),
+        recipeError: recipeObservation.status === 'error',
+      }),
+    [evidencePin, recipeObservation.data, recipeObservation.status, recordedEvidence],
   );
-  const pinnedManifest = useMemo(() => {
-    if (!pinnedActive || pinnedUnavailableReason) return undefined;
-    const raw =
-      evidencePin.status === 'decision' && evidencePin.decision.payload?.kind === 'ready'
-        ? (evidencePin.decision.payload.prPackage?.evidenceManifest ??
-          evidencePin.decision.payload.artifactManifest ??
-          recordedEvidence?.report?.artifactManifest ??
-          [])
-        : (recordedEvidence?.report?.artifactManifest ?? []);
-    const digest = pinnedBundleDigest ?? loadedReportBundleDigest;
-    return raw.map((entry) => {
-      const existingDigest = 'bundleDigest' in entry ? entry.bundleDigest : undefined;
-      return {
-        ...entry,
-        recipeRunId: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
-        ...(digest && !existingDigest ? { bundleDigest: digest } : {}),
-      };
-    });
-  }, [
-    evidencePin,
-    loadedReportBundleDigest,
-    pinnedActive,
-    pinnedBundleDigest,
-    pinnedUnavailableReason,
-    recordedEvidence?.report?.artifactManifest,
-  ]);
+  const pinnedActive = pinnedDisplay.pinnedActive;
+  const pinnedUnavailableReason = pinnedDisplay.unavailableReason;
+  const pinnedAwaitingReport = pinnedDisplay.awaitingReport;
+  const pinnedManifest = pinnedDisplay.manifest;
   const evidenceModel = useMemo(
     () =>
       createEvidenceReviewModel({

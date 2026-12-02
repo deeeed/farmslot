@@ -401,12 +401,12 @@ export class RunDetail extends RunDetailState {
     const hash = location.hash;
     const base = artifactBrowserViewFromRunDetailHash(hash);
     const pin = this.run ? linkedRunEvidencePin(this.run, hash) : undefined;
-    const pinnedSavedPublicationGate = pin?.status === 'ready' && Boolean(pin.decision.resolvedAt);
+    const pinnedPublicationGate = pin?.status === 'ready';
     const defaultDiffView =
       !hasArtifactBrowserView(base) &&
       runDetailRequestsDiffTab(hash) &&
       pin?.status !== 'unavailable' &&
-      Boolean(this.run && (!runMountsPublicationGate(this.run) || pinnedSavedPublicationGate));
+      Boolean(this.run && (!runMountsPublicationGate(this.run) || pinnedPublicationGate));
     const pinnedManifest = this._recordedEvidence?.report?.artifactManifest;
     const readyReviewDiffPath =
       pin?.status === 'ready' && pin.decision.payload?.kind === 'ready'

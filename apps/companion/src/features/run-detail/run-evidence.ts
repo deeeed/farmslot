@@ -13,6 +13,10 @@ import {
   explicitRecipeRunId,
   recordedEvidenceQuery,
 } from '../../lib/acceptance-evidence';
+import {
+  type ArtifactManifestEntry,
+  CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+} from '../../lib/artifact-url';
 
 export type RunEvidenceSource = Pick<
   NonNullable<RunGetResult['run']>,
@@ -153,6 +157,120 @@ export function isPinnedHistoricalEvidence(
     return true;
   }
   return false;
+}
+
+export interface PinnedRunEvidenceDisplay {
+  pinnedActive: boolean;
+  resolvedBundleDigest?: string;
+  unavailableReason: string | null;
+  awaitingReport: boolean;
+  manifest: ArtifactManifestEntry[] | undefined;
+}
+
+/**
+ * Resolve pinned-snapshot display state for Companion's Run Evidence screen.
+ * Requires a validated `bundleDigest` (`pin.bundleDigest ?? recordedEvidence.report.artifactBundle.bundleDigest`)
+ * before rendering pinned decision previews in `RunReviewWorkspaceSummary`, waiting while loading
+ * and failing closed if no retained bundle exists.
+ */
+export function resolvePinnedRunEvidenceDisplay(input: {
+  pin: RunEvidencePin;
+  recordedEvidence?: {
+    report?: {
+      artifactBundle?: { bundleDigest?: string | null } | null;
+      artifactManifest: readonly ArtifactManifestEntry[];
+    } | null;
+  } | null;
+  recipeLoaded: boolean;
+  recipeError?: boolean;
+}): PinnedRunEvidenceDisplay {
+  const { pin, recordedEvidence, recipeLoaded, recipeError } = input;
+  if (pin.status === 'default') {
+    return {
+      pinnedActive: false,
+      unavailableReason: null,
+      awaitingReport: false,
+      manifest: undefined,
+    };
+  }
+  if (pin.status === 'unavailable') {
+    return {
+      pinnedActive: false,
+      unavailableReason: pin.reason,
+      awaitingReport: false,
+      manifest: undefined,
+    };
+  }
+
+  const pinnedBundleDigest = pin.bundleDigest;
+  const loadedReportBundleDigest = normalizeEvidenceBundleDigest(
+    recordedEvidence?.report?.artifactBundle?.bundleDigest,
+  );
+  if (
+    pinnedBundleDigest &&
+    loadedReportBundleDigest &&
+    loadedReportBundleDigest !== pinnedBundleDigest
+  ) {
+    return {
+      pinnedActive: true,
+      unavailableReason: 'The loaded evidence snapshot does not match the pinned bundle.',
+      awaitingReport: false,
+      manifest: undefined,
+    };
+  }
+
+  const resolvedBundleDigest = pinnedBundleDigest ?? loadedReportBundleDigest;
+  const isReadyDecision = pin.status === 'decision' && pin.decision.payload?.kind === 'ready';
+
+  if (!resolvedBundleDigest) {
+    if (!recipeLoaded && !recipeError) {
+      return {
+        pinnedActive: true,
+        unavailableReason: null,
+        awaitingReport: true,
+        manifest: [],
+      };
+    }
+    return {
+      pinnedActive: true,
+      unavailableReason: 'The pinned evidence snapshot has no retained artifact bundle.',
+      awaitingReport: false,
+      manifest: undefined,
+    };
+  }
+
+  if (!isReadyDecision && !recordedEvidence?.report && !recipeError) {
+    return {
+      pinnedActive: true,
+      resolvedBundleDigest,
+      unavailableReason: null,
+      awaitingReport: true,
+      manifest: [],
+    };
+  }
+
+  const raw =
+    isReadyDecision && pin.decision.payload?.kind === 'ready'
+      ? (pin.decision.payload.prPackage?.evidenceManifest ??
+        pin.decision.payload.artifactManifest ??
+        recordedEvidence?.report?.artifactManifest ??
+        [])
+      : (recordedEvidence?.report?.artifactManifest ?? []);
+
+  return {
+    pinnedActive: true,
+    resolvedBundleDigest,
+    unavailableReason: null,
+    awaitingReport: false,
+    manifest: raw.map((entry) => {
+      const existingDigest = 'bundleDigest' in entry ? entry.bundleDigest : undefined;
+      return {
+        ...entry,
+        recipeRunId: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+        bundleDigest: existingDigest ?? resolvedBundleDigest,
+      };
+    }),
+  };
 }
 
 /** Bind the retained read to the requested decision/bundle snapshot (or pending output review). */
