@@ -28,6 +28,7 @@ import {
   nativeSessionUsageArgv,
   type NativeSessionUsageIdentity,
   type NativeSessionUsageRequest,
+  resolveLocalSessionUsageModulePath,
 } from '../runners/native-session-usage-command.js';
 import { getRunnerSessionUsageProvider } from '../runners/registry.js';
 
@@ -107,16 +108,21 @@ interface NativeAgentUsageResolution {
   verifiedLeaseIds?: string[];
 }
 
+export interface UsageLiteLlmPricingEnvironment {
+  environment: NodeJS.ProcessEnv;
+  allowPiModelsFallback: boolean;
+}
+
 /**
  * The gateway-side environment a session's commands run with, for its LiteLLM prices: this process,
  * the project's command env and the machine's pool env. The execution node itself may hold no
  * LiteLLM credentials.
  */
-export async function usageLiteLlmEnvironment(
+export async function usageLiteLlmPricingEnvironment(
   vars: NativeSessionUsageVars,
   machine: string,
   commandEnvOptions?: ProjectCommandEnvOptions,
-): Promise<NodeJS.ProcessEnv> {
+): Promise<UsageLiteLlmPricingEnvironment> {
   const poolEnv =
     'machine' in vars && vars.machine === machine && vars.machineEnv !== undefined
       ? vars.machineEnv
@@ -129,6 +135,7 @@ export async function usageLiteLlmEnvironment(
             throw error;
           });
   const environment = { ...process.env };
+  let unsetLiteLlmUrl = false;
   if (vars.projectName) {
     const project = await loadProjectVars(vars.projectName);
     const domainEnvironment = vars.domain
@@ -150,9 +157,21 @@ export async function usageLiteLlmEnvironment(
     const mutation = resolveProjectCommandEnv(project.projectJson, options);
     for (const name of mutation.unset) delete environment[name];
     Object.assign(environment, mutation.set);
+    unsetLiteLlmUrl =
+      mutation.unset.includes('LITELLM_URL') || mutation.unset.includes('LITELLM_BASE_URL');
   }
   Object.assign(environment, machineShellEnv({ machineEnv: poolEnv }));
-  return environment;
+  const explicitlyUnsetUrl =
+    unsetLiteLlmUrl && !environment.LITELLM_URL && !environment.LITELLM_BASE_URL;
+  return { environment, allowPiModelsFallback: !explicitlyUnsetUrl };
+}
+
+export async function usageLiteLlmEnvironment(
+  vars: NativeSessionUsageVars,
+  machine: string,
+  commandEnvOptions?: ProjectCommandEnvOptions,
+): Promise<NodeJS.ProcessEnv> {
+  return (await usageLiteLlmPricingEnvironment(vars, machine, commandEnvOptions)).environment;
 }
 
 export async function extractNativeAgentSessionUsage(
@@ -199,16 +218,18 @@ export async function resolveNativeAgentSessionUsage(
       nativeSession.executionNodeId === 'local'
         ? os.hostname().split('.')[0]
         : nativeSession.executionNodeId;
+    const pricingEnv = await usageLiteLlmPricingEnvironment(vars, machine, input.commandEnvOptions);
     request.liteLlmPrices = [
       ...(await loadLiteLlmPrices({
-        environment: await usageLiteLlmEnvironment(vars, machine, input.commandEnvOptions),
+        environment: pricingEnv.environment,
+        allowPiModelsFallback: pricingEnv.allowPiModelsFallback,
       })),
     ];
     const local = nativeSession.executionNodeId === 'local';
     if (local) request.parentChecklistMarks = input.parentChecklistMarks;
     const argv = nativeSessionUsageArgv(
       [request],
-      undefined,
+      local ? resolveLocalSessionUsageModulePath() : undefined,
       local ? LOCAL_NATIVE_RECEIPT_BYTES : undefined,
     );
     const result = local

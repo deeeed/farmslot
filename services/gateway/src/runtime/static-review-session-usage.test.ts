@@ -429,3 +429,96 @@ test('unavailable native Pi usage keeps its earlier cost estimate', async () => 
   ];
   assert.equal(workspaceUsageMetrics(run).costEstimate, 0.5);
 });
+
+test('captureRunSessionUsage with remeasureUnpriced refreshes a settled unpriced receipt without touching status', async (t) => {
+  remote = false;
+  const root = await mkdtemp(path.join(os.tmpdir(), 'static-review-remeasure-'));
+  const run = createRun({
+    flowType: 'review-pr',
+    project: 'usage-fixture',
+    ticketOrPr: 'owner/repo#2',
+  });
+  t.after(async () => {
+    updateRun(run.id, {
+      status: 'cancelled',
+      slotId: null,
+      reviewWorkspace: {
+        ...getRun(run.id)!.reviewWorkspace!,
+        cleanedAt: new Date().toISOString(),
+      },
+    });
+    await deleteRun(run.id);
+    await rm(root, { recursive: true, force: true });
+  });
+  const transcript = path.join(root, 'pi-session.jsonl');
+  await writeFile(
+    transcript,
+    [
+      { type: 'session', id: 'pi-remeasure', timestamp: '2026-12-02T03:00:00Z', cwd: root },
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        data: {
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          cost: { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: 0 },
+        },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          usage: {
+            input: 1000,
+            output: 100,
+            cacheRead: 0,
+            cacheWrite: 0,
+            cost: { total: 0.000286, totalFromProvider: false },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  updateRun(run.id, {
+    status: 'blocked',
+    transport: 'tmux',
+    metrics: { ...run.metrics, runner: 'pi', model: 'litellm/deepseek-v4p1-flash' },
+    reviewWorkspace: {
+      workspaceId: 'review-remeasure',
+      machine: 'localhost',
+      executionNodeId: 'local',
+      checkoutPath: root,
+      taskPath: path.join(root, 'task'),
+      artifactPath: path.join(root, 'task/artifacts'),
+    },
+    sessionUsage: [
+      {
+        role: 'review',
+        runner: 'pi',
+        runnerSessionId: 'pi-remeasure',
+        runnerSessionPath: transcript,
+        source: 'runner-transcript',
+        costStatus: 'unpriced',
+        costUsd: null,
+        totalTokens: 1100,
+        startedAt: '2026-12-02T03:00:00Z',
+        completedAt: '2026-12-02T03:05:00Z',
+        measuredAt: '2026-12-02T03:06:00Z',
+      },
+    ],
+  });
+  await captureRunSessionUsage(run.id);
+  assert.equal(getRun(run.id)!.sessionUsage![0].costUsd, null, 'default capture skips settled row');
+  await captureRunSessionUsage(run.id, { remeasureUnpriced: true });
+  const refreshed = getRun(run.id)!;
+  assert.equal(refreshed.status, 'blocked', 'run status/gate is untouched');
+  assert.equal(refreshed.sessionUsage![0].costStatus, 'estimated');
+  assert.ok(Math.abs((refreshed.sessionUsage![0].costUsd ?? 0) - 0.000286) < 1e-10);
+});

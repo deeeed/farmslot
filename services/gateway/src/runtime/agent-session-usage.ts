@@ -201,8 +201,18 @@ async function measure(run: Run, row: RunnerSessionUsage): Promise<RunnerSession
 
 const pending = new Map<string, Promise<void>>();
 
+export interface CaptureRunSessionUsageOptions {
+  /** Re-measure receipts whose cost is currently unpriced (`costUsd == null`). */
+  remeasureUnpriced?: boolean;
+  /** Re-measure all non-request session receipts, even already-settled ones. */
+  force?: boolean;
+}
+
 /** Awaited at lifecycle settlement/cleanup. Stored source identity outlives its context. */
-export function captureRunSessionUsage(runId: string): Promise<void> {
+export function captureRunSessionUsage(
+  runId: string,
+  options?: CaptureRunSessionUsageOptions,
+): Promise<void> {
   const previous = pending.get(runId) ?? Promise.resolve();
   const operation = previous
     .catch(() => {})
@@ -241,7 +251,10 @@ export function captureRunSessionUsage(runId: string): Promise<void> {
         const completedAt =
           key && nativeCompletion.has(key) ? nativeCompletion.get(key) : row.completedAt;
         // Only a settled measurement covering all observed leases can skip the read.
+        const shouldRemeasure =
+          options?.force === true || (options?.remeasureUnpriced === true && row.costUsd == null);
         if (
+          !shouldRemeasure &&
           !pendingSessionUsageLeaseIds(row).length &&
           row.source !== 'unavailable' &&
           !row.error &&

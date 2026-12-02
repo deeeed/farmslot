@@ -252,3 +252,115 @@ test('retained native accounting with literal domain settings does not require a
   assert.equal(usage.totalTokens, 30);
   assert.equal(slotReads.length, before);
 });
+
+test('local native accounting passes local module path without PATH and prices Pi via models.json fallback', async (t) => {
+  const { mkdir, mkdtemp, rm, writeFile } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'native-local-usage-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const piDir = path.join(root, '.pi', 'agent');
+  const cacheDir = path.join(root, 'cache');
+  const stateDir = path.join(root, 'native', 'workers', 'owner', 'host-local');
+  const sessionsDir = path.join(root, 'native', 'sessions');
+  await mkdir(piDir, { recursive: true });
+  await mkdir(stateDir, { recursive: true });
+  await mkdir(sessionsDir, { recursive: true });
+  await writeFile(
+    path.join(piDir, 'models.json'),
+    JSON.stringify({
+      providers: {
+        litellm: {
+          baseUrl: 'https://litellm-local-models.invalid/v1',
+          apiKey: '$LITELLM_API_KEY',
+        },
+      },
+    }),
+  );
+  await writeFile(
+    path.join(sessionsDir, 'host-local.journal'),
+    JSON.stringify({
+      context: { home: root },
+      info: {
+        id: 'host-local',
+        nativeSessionId: 'local-pi-session',
+        ownerPrincipalId: 'owner',
+        executionNodeId: 'local',
+        runner: 'pi',
+        cwd: root,
+      },
+    }) + '\n',
+  );
+  const transcript = path.join(root, 'pi-local-review.jsonl');
+  await writeFile(
+    transcript,
+    [
+      { type: 'session', id: 'local-pi-session', cwd: root },
+      {
+        type: 'message',
+        id: 'm1',
+        timestamp: '2026-12-02T05:40:09.000Z',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          usage: {
+            input: 9765,
+            output: 133,
+            cacheRead: 16682,
+            cacheWrite: 0,
+            cost: { total: 0, totalFromProvider: false },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const previousProject = projectJson;
+  const previousEnv = { ...process.env };
+  projectJson = {};
+  delete process.env.LITELLM_URL;
+  delete process.env.LITELLM_BASE_URL;
+  process.env.LITELLM_API_KEY = 'local-fallback-key';
+  process.env.PI_CODING_AGENT_DIR = piDir;
+  process.env.FARMSLOT_LITELLM_PRICING_CACHE_DIR = cacheDir;
+  // Empty PATH proves local native accounting never relies on PATH/farmslot.
+  process.env.PATH = '';
+  t.after(() => {
+    projectJson = previousProject;
+    process.env = previousEnv;
+  });
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    assert.equal(String(input), 'https://litellm-local-models.invalid/v1/model/info');
+    return Response.json({
+      data: [
+        {
+          model_name: 'deepseek-v4p1-flash',
+          model_info: {
+            input_cost_per_token: 2.2e-7,
+            output_cost_per_token: 6.6e-7,
+            cache_read_input_token_cost: 7e-9,
+            cache_creation_input_token_cost: null,
+          },
+        },
+      ],
+    });
+  });
+  const usage = await extractNativeAgentSessionUsage({
+    vars: { slotId: 'local-slot', remoteRepo: root, projectName: 'fixture' },
+    runner: 'pi',
+    runnerSessionId: 'local-pi-session',
+    runnerSessionPath: transcript,
+    nativeSession: {
+      sessionId: 'host-local',
+      ownerPrincipalId: 'owner',
+      executionNodeId: 'local',
+      stateDirectory: stateDir,
+    },
+  });
+  assert.equal(usage.source, 'runner-transcript', usage.error);
+  assert.equal(usage.totalTokens, 26580);
+  const expected = (9765 * 0.22 + 133 * 0.66 + 16682 * 0.007) / 1_000_000;
+  assert.ok(usage.costUsd != null && Math.abs(usage.costUsd - expected) < 1e-10);
+});

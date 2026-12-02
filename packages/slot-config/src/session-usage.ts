@@ -689,6 +689,88 @@ interface LiteLlmPricingOptions {
   fetchImpl?: typeof fetch;
   /** Require a direct pricing response and isolate its cache from legacy lookups. */
   requireDirectResponse?: boolean;
+  /** Allow falling back to Pi's models.json when LITELLM_URL/LITELLM_BASE_URL is unset. */
+  allowPiModelsFallback?: boolean;
+}
+
+interface ResolvedLiteLlmConfig {
+  baseUrl?: string;
+  apiKey?: string;
+}
+
+function resolvePiModelsApiKey(raw: unknown, environment: NodeJS.ProcessEnv): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('!')) return undefined;
+  if (trimmed.startsWith('$')) {
+    const name = trimmed.slice(1);
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
+      ? environment[name]?.trim() || undefined
+      : undefined;
+  }
+  if (/^[A-Z_][A-Z0-9_]*$/.test(trimmed)) return environment[trimmed]?.trim() || undefined;
+  return trimmed;
+}
+
+async function readPiModelsLiteLlmConfig(
+  environment: NodeJS.ProcessEnv,
+): Promise<ResolvedLiteLlmConfig> {
+  const configuredDir = environment.PI_CODING_AGENT_DIR?.trim();
+  const home = environment.HOME?.trim();
+  const agentDir = configuredDir
+    ? configuredDir.replace(/^~(?=\/|$)/, home || os.homedir())
+    : home
+      ? path.join(home, '.pi', 'agent')
+      : undefined;
+  if (!agentDir) return {};
+  try {
+    const parsed: unknown = JSON.parse(await readFile(path.join(agentDir, 'models.json'), 'utf8'));
+    if (!object(parsed) || !object(parsed.providers) || !object(parsed.providers.litellm))
+      return {};
+    const entry = parsed.providers.litellm;
+    const rawUrl = typeof entry.baseUrl === 'string' ? entry.baseUrl.trim() : '';
+    const baseUrl =
+      rawUrl && URL.canParse(rawUrl) && ['http:', 'https:'].includes(new URL(rawUrl).protocol)
+        ? rawUrl.replace(/\/+$/, '')
+        : undefined;
+    const apiKey = resolvePiModelsApiKey(entry.apiKey, environment);
+    return { baseUrl, apiKey };
+  } catch {
+    return {};
+  }
+}
+
+async function resolveLiteLlmConfig(
+  environment: NodeJS.ProcessEnv,
+  options: Pick<LiteLlmPricingOptions, 'baseUrl' | 'apiKey' | 'allowPiModelsFallback'> = {},
+): Promise<ResolvedLiteLlmConfig> {
+  const envUrl = (environment.LITELLM_URL || environment.LITELLM_BASE_URL)?.trim();
+  const envKey = environment.LITELLM_API_KEY?.trim();
+  const explicitUrl = options.baseUrl?.trim();
+  const explicitKey = options.apiKey?.trim();
+  const urlDisabled =
+    options.allowPiModelsFallback === false ||
+    environment.LITELLM_URL === '' ||
+    environment.LITELLM_BASE_URL === '';
+  const keyDisabled = options.allowPiModelsFallback === false || environment.LITELLM_API_KEY === '';
+
+  let baseUrl = (explicitUrl || envUrl)?.replace(/\/+$/, '');
+  let apiKey = explicitKey || envKey;
+
+  if ((!baseUrl && !urlDisabled) || (!apiKey && !keyDisabled)) {
+    const fallback = await readPiModelsLiteLlmConfig(environment);
+    if (!baseUrl && !urlDisabled) baseUrl = fallback.baseUrl;
+    if (!apiKey && !keyDisabled) apiKey = fallback.apiKey;
+  }
+  return { baseUrl, apiKey };
+}
+
+/** Resolve the LiteLLM base URL from environment, falling back to Pi's models.json when allowed. */
+export async function resolveLiteLlmBaseUrl(
+  environment: NodeJS.ProcessEnv = process.env,
+  options: Pick<LiteLlmPricingOptions, 'allowPiModelsFallback'> = {},
+): Promise<string | undefined> {
+  return (await resolveLiteLlmConfig(environment, options)).baseUrl;
 }
 
 /** A failed refresh leaves work explicitly unpriced, rather than silently using expired prices. */
@@ -696,11 +778,7 @@ export async function loadLiteLlmPrices(
   options: LiteLlmPricingOptions = {},
 ): Promise<Map<string, PiModelCostMetadata>> {
   const environment = options.environment ?? process.env;
-  const baseUrl = (
-    options.baseUrl ??
-    (environment.LITELLM_URL || environment.LITELLM_BASE_URL)
-  )?.replace(/\/+$/, '');
-  const apiKey = options.apiKey ?? environment.LITELLM_API_KEY;
+  const { baseUrl, apiKey } = await resolveLiteLlmConfig(environment, options);
   if (!baseUrl || !apiKey) return new Map();
   const cacheDir =
     options.cacheDir ??
@@ -1039,6 +1117,7 @@ async function summarizePi(
   let completeCost = true;
   const prices = new Map<string, PiRequestCost>();
   let gatewayPrices = liteLlmPrices;
+  let triedGatewayPrices = false;
   const routes = new Map<string, PiRequestRoute>();
   const seen = new Set<string>();
   for await (const record of safeJsonLines(filePath)) {
@@ -1057,15 +1136,17 @@ async function summarizePi(
     const message = record.message;
     if (
       !liteLlmRoute &&
+      !triedGatewayPrices &&
+      gatewayPrices === undefined &&
       message &&
       typeof message === 'object' &&
       'provider' in message &&
-      message.provider === 'litellm' &&
-      (environment.LITELLM_URL || environment.LITELLM_BASE_URL)
-    )
-      gatewayPrices ??= await loadLiteLlmPrices({
-        environment,
-      });
+      message.provider === 'litellm'
+    ) {
+      triedGatewayPrices = true;
+      const loaded = await loadLiteLlmPrices({ environment });
+      if (loaded.size > 0) gatewayPrices = loaded;
+    }
     const usage = readPiAssistantUsage(
       record,
       prices,

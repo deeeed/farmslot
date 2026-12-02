@@ -331,3 +331,73 @@ test('successful limited receipts keep fresh totals and skip stored detail and a
   }
   assert.equal(archive.mock.callCount(), 0);
 });
+
+test('remote tmux Pi pricing resolves LiteLLM endpoint from Pi models.json when LITELLM_URL is unset', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'litellm-remote-models-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const modelsUrl = 'https://models-route.invalid/v1';
+  const apiKey = 'models-key';
+  writeFileSync(
+    path.join(root, 'models.json'),
+    JSON.stringify({
+      providers: {
+        litellm: {
+          baseUrl: modelsUrl,
+          apiKey: '$LITELLM_API_KEY',
+        },
+      },
+    }),
+  );
+  writeFileSync(
+    path.join(
+      root,
+      `${createHash('sha256').update(`${modelsUrl}\n${apiKey}`).digest('hex')}-direct.json`,
+    ),
+    JSON.stringify({
+      fetchedAt: Date.now(),
+      data: [
+        {
+          model_name: 'deepseek-v4p1-flash',
+          model_info: {
+            input_cost_per_token: 2.2e-7,
+            output_cost_per_token: 6.6e-7,
+            cache_read_input_token_cost: 7e-9,
+            cache_creation_input_token_cost: null,
+          },
+        },
+      ],
+    }),
+  );
+  const previousEnv = { ...process.env };
+  delete process.env.LITELLM_URL;
+  delete process.env.LITELLM_BASE_URL;
+  t.after(() => {
+    process.env = previousEnv;
+  });
+  calls.length = 0;
+  result = { stdout: 'turns=1\ntotal_tokens=10\n', stderr: '', exitCode: 0 };
+  await extractRunnerSessionUsage({
+    slotId: 'slot-models',
+    vars: makeVars({
+      host: 'remote.example',
+      machine: 'remote-test',
+      projectName: '',
+      machineEnv: {
+        PI_CODING_AGENT_DIR: root,
+        LITELLM_API_KEY: apiKey,
+        FARMSLOT_LITELLM_PRICING_CACHE_DIR: root,
+      },
+    }),
+    runner: 'pi',
+    runnerSessionPath: '/worker/pi.jsonl',
+  });
+  const payload = JSON.parse(
+    String(calls[0][1])
+      .match(/'(\{"slotId".*\})'/)![1]
+      .replaceAll("'\\''", "'"),
+  );
+  assert.equal(payload.liteLlmRoute.endpointId, liteLlmEndpointId(modelsUrl));
+  assert.deepEqual(payload.liteLlmRoute.prices, [
+    ['deepseek-v4p1-flash', { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: null }],
+  ]);
+});

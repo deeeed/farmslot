@@ -34,6 +34,7 @@ export {
   loadLiteLlmPrices,
   pinnedIncrementalSessionUsageState,
   readPiAssistantUsage,
+  resolveLiteLlmBaseUrl,
   runSessionUsage,
   sampleSessionUsageIncremental,
 } from './session-usage.js';

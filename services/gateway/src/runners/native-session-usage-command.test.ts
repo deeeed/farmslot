@@ -16,6 +16,7 @@ import {
   forcedSessionUsageArgv,
   nativeSessionUsageArgv,
   type NativeSessionUsageRequest,
+  resolveLocalSessionUsageModulePath,
 } from './native-session-usage-command.js';
 
 const execute = promisify(execFile);
@@ -876,4 +877,53 @@ test('native Antigravity accounting reads the bound host journal within its task
   const [foreign] = await f.run([{ ...request, runnerSessionId: 'another-conversation' }]);
   assert.ok('error' in foreign);
   assert.match(String(foreign.error), /does not bind the recorded conversation/);
+});
+
+test('accounting subprocess resolves @farmslot/slot-config from cwd when PATH/farmslot lacks it', async (t) => {
+  const f = await fixture(t);
+  const cliBin = path.join(f.root, 'cli-snapshot', 'bin');
+  await mkdir(cliBin, { recursive: true });
+  // Simulate deploy-node.sh --refresh-cli: farmslot exists on PATH without node_modules/@farmslot/slot-config.
+  await writeFile(path.join(cliBin, 'farmslot'), '#!/usr/bin/env node\n', { mode: 0o755 });
+
+  const transcript = path.join(f.root, 'pi-cwd.jsonl');
+  await writeFile(
+    transcript,
+    [
+      { type: 'session', id: 'conversation-pi', cwd: f.cwd },
+      {
+        type: 'message',
+        id: 'a1',
+        message: {
+          role: 'assistant',
+          model: 'fixture-model',
+          usage: { input: 10, output: 5, cost: { total: 0.001 } },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const stubSource = `export async function runSessionUsage() { return 'turns=1\\ntotal_tokens=15\\ncost_usd=0.0010000000\\n'; }\n`;
+
+  for (const layout of [
+    ['node_modules', '@farmslot', 'slot-config', 'dist', 'session-usage.js'],
+    ['packages', 'slot-config', 'dist', 'session-usage.js'],
+  ]) {
+    const workDir = path.join(f.root, 'cwd-' + layout[0]);
+    const target = path.join(workDir, ...layout);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, stubSource);
+    const argv = forcedSessionUsageArgv('slot-cwd', 'pi', transcript, undefined);
+    const result = await execute(process.execPath, argv.slice(1), {
+      cwd: workDir,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: cliBin, HOME: f.root, FORCE_COLOR: '0' },
+    });
+    assert.match(result.stdout, /total_tokens=15/);
+    assert.match(result.stdout, /cost_usd=0\.0010000000/);
+  }
+
+  const localModule = resolveLocalSessionUsageModulePath();
+  assert.ok(localModule && /session-usage\.(js|ts)$/.test(localModule), String(localModule));
 });

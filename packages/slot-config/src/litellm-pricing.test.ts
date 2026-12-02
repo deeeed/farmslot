@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { loadLiteLlmPrices, parseLiteLlmPrices, readPiAssistantUsage } from './session-usage.js';
+import {
+  loadLiteLlmPrices,
+  parseLiteLlmPrices,
+  readPiAssistantUsage,
+  resolveLiteLlmBaseUrl,
+  runSessionUsage,
+} from './session-usage.js';
 
 const payload = {
   data: [
@@ -234,5 +240,201 @@ test('pricing honors an explicit empty environment and the base URL alias', asyn
     fetchImpl,
   });
   assert.equal(prices.get('fixture-sonnet')?.input, 2);
+  assert.equal(calls, 1);
+});
+
+test('deepseek-v4p1-flash prices cleanly when cache_creation_input_token_cost is null and cacheCreation is 0', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'litellm-deepseek-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deepseekPayload = {
+    data: [
+      {
+        model_name: 'deepseek-v4p1-flash',
+        model_info: {
+          input_cost_per_token: 2.2e-7,
+          output_cost_per_token: 6.6e-7,
+          cache_read_input_token_cost: 7e-9,
+          cache_creation_input_token_cost: null,
+        },
+      },
+    ],
+  };
+  const prices = parseLiteLlmPrices(deepseekPayload);
+  const rates = prices.get('deepseek-v4p1-flash');
+  assert.deepEqual(rates, {
+    input: 0.22,
+    output: 0.66,
+    cacheRead: 0.007,
+    cacheWrite: null,
+  });
+  const usage = readPiAssistantUsage(
+    {
+      type: 'message',
+      message: {
+        role: 'assistant',
+        provider: 'litellm',
+        model: 'deepseek-v4p1-flash',
+        usage: {
+          input: 5800,
+          output: 612,
+          cacheRead: 21046,
+          cacheWrite: 0,
+          cost: { total: 0 },
+        },
+      },
+    },
+    undefined,
+    prices,
+  );
+  const expected = (5800 * 0.22 + 612 * 0.66 + 21046 * 0.007) / 1_000_000;
+  assert.ok(usage?.costUsd != null && Math.abs(usage.costUsd - expected) < 1e-12);
+  // Route-bound remote tmux Pi session matches endpoint sha256 and quotes the exact same cost.
+  const endpointId = 'sha256:d9a590be457fcd5b0215a6b9a8480891c97d6a0ff272df329ccfe497b489ad9b';
+  const transcript = path.join(dir, 'pi-deepseek.jsonl');
+  await writeFile(
+    transcript,
+    [
+      { type: 'message', id: 'u1', parentId: null, message: { role: 'user' } },
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        parentId: 'u1',
+        data: {
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          cost: { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: 0 },
+          endpoint: endpointId,
+        },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          stopReason: 'toolUse',
+          usage: {
+            input: 5800,
+            output: 612,
+            cacheRead: 21046,
+            cacheWrite: 0,
+            cost: { total: expected, totalFromProvider: false },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const routed = await runSessionUsage({
+    repo: '',
+    slotId: 'deepseek-route',
+    action: 'total',
+    forcedPath: transcript,
+    forcedRunner: 'pi',
+    environment: {},
+    liteLlmPrices: new Map(),
+    liteLlmRoute: { endpointId, prices },
+  });
+  assert.match(routed, new RegExp(`cost_usd=${expected.toFixed(10)}`));
+  // Local lookup with LITELLM_URL set but LITELLM_API_KEY absent preserves the verified request quote.
+  const localWithoutKey = await runSessionUsage({
+    repo: '',
+    slotId: 'deepseek-local',
+    action: 'total',
+    forcedPath: transcript,
+    forcedRunner: 'pi',
+    environment: { LITELLM_URL: 'https://litellm.example.invalid/v1' },
+  });
+  assert.match(localWithoutKey, new RegExp(`cost_usd=${expected.toFixed(10)}`));
+  // An unquoted transcript (no farmslot-model-request) still stays unpriced without gateway prices.
+  const unquoted = path.join(dir, 'pi-unquoted.jsonl');
+  await writeFile(
+    unquoted,
+    JSON.stringify({
+      type: 'message',
+      id: 'a1',
+      message: {
+        role: 'assistant',
+        provider: 'litellm',
+        model: 'deepseek-v4p1-flash',
+        stopReason: 'stop',
+        usage: {
+          input: 5800,
+          output: 612,
+          cacheRead: 21046,
+          cacheWrite: 0,
+          cost: { total: expected, totalFromProvider: false },
+        },
+      },
+    }) + '\n',
+  );
+  const unpriced = await runSessionUsage({
+    repo: '',
+    slotId: 'deepseek-unquoted',
+    action: 'total',
+    forcedPath: unquoted,
+    forcedRunner: 'pi',
+    environment: { LITELLM_URL: 'https://litellm.example.invalid/v1' },
+  });
+  assert.doesNotMatch(unpriced, /cost_usd=/);
+});
+
+test('loadLiteLlmPrices falls back to Pi models.json baseUrl while honoring explicit disables', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-pi-models-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const piDir = path.join(root, '.pi', 'agent');
+  const cacheDir = path.join(root, 'cache');
+  await mkdir(piDir, { recursive: true });
+  await writeFile(
+    path.join(piDir, 'models.json'),
+    JSON.stringify({
+      providers: {
+        litellm: {
+          baseUrl: 'https://models-fallback.invalid/v1',
+          apiKey: '$CUSTOM_LITELLM_KEY',
+        },
+      },
+    }),
+  );
+  let calls = 0;
+  const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
+    calls++;
+    assert.equal(String(url), 'https://models-fallback.invalid/v1/model/info');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer resolved-from-env');
+    return Response.json(payload);
+  };
+  const env = { HOME: root, CUSTOM_LITELLM_KEY: 'resolved-from-env' };
+  assert.equal(await resolveLiteLlmBaseUrl(env), 'https://models-fallback.invalid/v1');
+  const prices = await loadLiteLlmPrices({ environment: env, cacheDir, fetchImpl });
+  assert.equal(prices.get('fixture-sonnet')?.input, 2);
+  assert.equal(calls, 1);
+
+  // Explicit disable via allowPiModelsFallback: false or empty LITELLM_URL suppresses fallback.
+  assert.equal(await resolveLiteLlmBaseUrl(env, { allowPiModelsFallback: false }), undefined);
+  assert.equal(
+    (
+      await loadLiteLlmPrices({
+        environment: env,
+        allowPiModelsFallback: false,
+        cacheDir,
+        fetchImpl,
+      })
+    ).size,
+    0,
+  );
+  assert.equal(
+    (
+      await loadLiteLlmPrices({
+        environment: { ...env, LITELLM_URL: '' },
+        cacheDir,
+        fetchImpl,
+      })
+    ).size,
+    0,
+  );
   assert.equal(calls, 1);
 });

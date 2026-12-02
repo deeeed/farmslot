@@ -1,8 +1,28 @@
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
 import type { ChecklistMark } from '@farmslot/agent-runtime/tool-usage';
 import type { NativeWorkerSessionBinding } from '@farmslot/protocol';
 import type { PiModelCostMetadata, SessionUsageWindow } from '@farmslot/slot-config';
 
 export const REMOTE_USAGE_DETAIL_NOTE = 'Checklist breakdown exceeds the remote receipt limit';
+
+const localRequire = createRequire(import.meta.url);
+
+/** Resolve this process's own `@farmslot/slot-config` session-usage module without relying on PATH. */
+export function resolveLocalSessionUsageModulePath(): string | undefined {
+  try {
+    const entry = localRequire.resolve('@farmslot/slot-config');
+    const sibling = path.join(path.dirname(entry), 'session-usage' + path.extname(entry));
+    if (existsSync(sibling)) return sibling;
+    const source = path.resolve(path.dirname(entry), '..', 'src', 'session-usage.ts');
+    if (existsSync(source)) return source;
+  } catch {
+    // Fall through to subprocess discovery when the workspace package is unavailable.
+  }
+  return undefined;
+}
 
 export type NativeSessionUsageIdentity = Pick<
   NativeWorkerSessionBinding,
@@ -49,18 +69,45 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 let modulePath = process.argv[2];
+const ignorableResolveError = (error) =>
+  ['ENOENT', 'ENOTDIR', 'MODULE_NOT_FOUND', 'ERR_PACKAGE_PATH_NOT_EXPORTED'].includes(error.code);
+const tryResolveFrom = async (anchor) => {
+  const entry = createRequire(anchor).resolve('@farmslot/slot-config');
+  const candidate = path.join(path.dirname(entry), 'session-usage' + path.extname(entry));
+  await access(candidate);
+  return candidate;
+};
 if (!modulePath) {
-  for (const directory of (process.env.PATH || '').split(path.delimiter)) {
+  for (const candidate of [
+    path.join(process.cwd(), 'node_modules', '@farmslot', 'slot-config', 'dist', 'session-usage.js'),
+    path.join(process.cwd(), 'packages', 'slot-config', 'dist', 'session-usage.js'),
+  ]) {
     try {
-      const cli = await realpath(path.join(directory, 'farmslot'));
-      const entry = createRequire(cli).resolve('@farmslot/slot-config');
-      const candidate = path.join(path.dirname(entry), 'session-usage' + path.extname(entry));
       await access(candidate);
       modulePath = candidate;
       break;
     } catch (error) {
-      if (!['ENOENT', 'MODULE_NOT_FOUND', 'ERR_PACKAGE_PATH_NOT_EXPORTED'].includes(error.code)) throw error;
+      if (!ignorableResolveError(error)) throw error;
     }
+  }
+}
+if (!modulePath) {
+  for (const directory of (process.env.PATH || '').split(path.delimiter)) {
+    if (!directory) continue;
+    try {
+      const cli = await realpath(path.join(directory, 'farmslot'));
+      modulePath = await tryResolveFrom(cli);
+      break;
+    } catch (error) {
+      if (!ignorableResolveError(error)) throw error;
+    }
+  }
+}
+if (!modulePath) {
+  try {
+    modulePath = await tryResolveFrom(path.join(process.cwd(), 'package.json'));
+  } catch (error) {
+    if (!ignorableResolveError(error)) throw error;
   }
 }
 if (!modulePath) throw Error('Installed CLI accounting module is unavailable');

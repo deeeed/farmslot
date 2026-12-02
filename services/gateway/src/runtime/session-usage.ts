@@ -8,7 +8,12 @@ import {
   type ToolUsage,
 } from '@farmslot/agent-runtime/tool-usage';
 import type { AgentContext, Run, RunnerSessionUsage } from '@farmslot/protocol';
-import { loadLiteLlmPrices, runSessionUsage, type SessionUsageWindow } from '@farmslot/slot-config';
+import {
+  loadLiteLlmPrices,
+  resolveLiteLlmBaseUrl,
+  runSessionUsage,
+  type SessionUsageWindow,
+} from '@farmslot/slot-config';
 
 import { loadSlotVars, type SlotVars } from '../core/config.js';
 import { execOnSlot, isLocal } from '../core/exec.js';
@@ -30,7 +35,8 @@ import {
 import {
   nativeRunUsageWindow,
   resolveNativeAgentSessionUsage,
-  usageLiteLlmEnvironment,
+  type UsageLiteLlmPricingEnvironment,
+  usageLiteLlmPricingEnvironment,
 } from './native-session-usage.js';
 import {
   parseSessionUsageOutput,
@@ -66,11 +72,15 @@ interface LaunchPricing {
 const REMOTE_USAGE_COMMAND_BYTES = 96 * 1024;
 
 /** The environment a static review's launch runs with: its set values, then its unset names. */
-async function launchEnvironment(launch: LaunchPricing): Promise<NodeJS.ProcessEnv> {
+async function launchEnvironment(launch: LaunchPricing): Promise<UsageLiteLlmPricingEnvironment> {
   const mutation = await launch.environment();
   const environment: NodeJS.ProcessEnv = { ...process.env, ...mutation.set };
   for (const name of mutation.unset) delete environment[name];
-  return environment;
+  const explicitlyUnsetUrl =
+    (mutation.unset.includes('LITELLM_URL') || mutation.unset.includes('LITELLM_BASE_URL')) &&
+    !environment.LITELLM_URL &&
+    !environment.LITELLM_BASE_URL;
+  return { environment, allowPiModelsFallback: !explicitlyUnsetUrl };
 }
 
 /**
@@ -79,16 +89,24 @@ async function launchEnvironment(launch: LaunchPricing): Promise<NodeJS.ProcessE
  * that endpoint. Undefined when the gateway has no endpoint or prices: those turns are unpriced.
  */
 async function piLiteLlmRoute(
-  environment: () => Promise<NodeJS.ProcessEnv>,
+  environment: () => Promise<UsageLiteLlmPricingEnvironment>,
   slotId: string,
 ): Promise<LiteLlmRouteRates | undefined> {
   try {
     const resolved = await environment();
-    // The endpoint the pricing loader queries, in its own precedence.
-    const endpointId = liteLlmEndpointId(resolved.LITELLM_URL || resolved.LITELLM_BASE_URL);
+    // The endpoint the pricing loader queries, in its own precedence (including Pi's models.json).
+    const baseUrl = await resolveLiteLlmBaseUrl(resolved.environment, {
+      allowPiModelsFallback: resolved.allowPiModelsFallback,
+    });
+    const endpointId = liteLlmEndpointId(baseUrl);
     if (!endpointId) return undefined;
     const prices = [
-      ...(await loadLiteLlmPrices({ environment: resolved, requireDirectResponse: true })),
+      ...(await loadLiteLlmPrices({
+        environment: resolved.environment,
+        baseUrl,
+        requireDirectResponse: true,
+        allowPiModelsFallback: resolved.allowPiModelsFallback,
+      })),
     ];
     return prices.length ? { endpointId, prices } : undefined;
   } catch (error) {
@@ -141,7 +159,7 @@ export async function extractRunnerSessionUsage({
           ? await piLiteLlmRoute(
               launchPricing
                 ? () => launchEnvironment(launchPricing)
-                : () => usageLiteLlmEnvironment(vars, vars.machine),
+                : () => usageLiteLlmPricingEnvironment(vars, vars.machine),
               slotId,
             )
           : undefined;
@@ -232,7 +250,7 @@ async function archivedSessionUsage(
   const slotId = run.slotId ?? run.id;
   const route =
     remotePi && vars
-      ? await piLiteLlmRoute(() => usageLiteLlmEnvironment(vars, vars.machine), slotId)
+      ? await piLiteLlmRoute(() => usageLiteLlmPricingEnvironment(vars, vars.machine), slotId)
       : undefined;
   return parseSessionUsageOutput(
     await runSessionUsage({
