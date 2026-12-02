@@ -6,6 +6,8 @@ import {
   withRecipeExecutionSignal,
 } from '@farmslot/recipe-runner/adapters/core';
 
+import type { RunEvidenceTemplate } from './evidence-view-page.js';
+
 export {
   recipeExecutionSignal,
   withRecipeExecutionSignal,
@@ -51,6 +53,11 @@ export interface HarnessHost {
   taskRunCliArgs?: readonly string[];
   /** The command a run's end prints to open its evidence page; none is printed without one. */
   viewCommand?: string;
+  /**
+   * The host's evidence page for a run or run-history folder. Every page the host serves
+   * (`status --watch`'s `v`, its own `--html`) uses it, so one host shows one page.
+   */
+  evidenceTemplate?(dir: string): RunEvidenceTemplate | undefined;
 }
 
 const defaultHost: HarnessHost = {

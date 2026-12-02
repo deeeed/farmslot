@@ -104,7 +104,7 @@ export async function handleStatusTaskView(options: StatusWatchOptions): Promise
       const project = harnessContext()?.project;
       const template = project?.viewer?.template
         ? await loadRunEvidenceTemplate(path.resolve(project.root, project.viewer.template))
-        : undefined;
+        : harnessHost().evidenceTemplate?.(dir);
       return serveRunEvidence({ dir, ...(template ? { template } : {}) });
     },
     openUrl: (url) => {
