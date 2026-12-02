@@ -4204,8 +4204,8 @@ export const DEFAULT_GROK_MODEL = 'grok-4.7';
 /** Default Grok reasoning effort when dispatch/launch omits effort. */
 export const DEFAULT_GROK_EFFORT = 'xhigh';
 
-/** Default PI coding-agent model. Grok/xAI subscription, not Codex-LB or Claude Max. */
-export const DEFAULT_PI_MODEL = 'grok-4.7';
+/** Default PI coding-agent model (Consensys LiteLLM DeepSeek V4.1 Flash). */
+export const DEFAULT_PI_MODEL = 'litellm/deepseek-v4p1-flash';
 
 /** PI `--thinking` levels. Harness-wide, not Grok-specific; models may clamp. */
 export const PI_THINKING_LEVELS = [
