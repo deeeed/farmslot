@@ -588,7 +588,9 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
       'run the repair recipe only while its gateway repair is active',
     );
   recordCommandEvidence(artifactsDir);
-  recordCommandRunDir(artifactsDir);
+  // Bound once this run executes its first node: by then the runner has claimed the folder
+  // exclusively, so a run still authorizing never shows another run's flow.
+  let runDirBound = false;
   // Reuse the sources validateRunRecipeStatic already resolved (same --library
   // input) instead of a second resolution.
   const librarySources = validated.librarySources;
@@ -605,6 +607,10 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
     ...(validated.selection ? { selection: validated.selection } : {}),
     stdoutIsMachineContract: machine,
     onActionEvent: ({ nodeId, action, status }: RecipeNodeEvent) => {
+      if (!runDirBound) {
+        runDirBound = true;
+        recordCommandRunDir(artifactsDir);
+      }
       stream.node(nodeId, action, status);
       observers?.onActionEvent({ nodeId, action, status });
     },

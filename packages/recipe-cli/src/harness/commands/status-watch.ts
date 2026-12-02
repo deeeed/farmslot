@@ -874,11 +874,14 @@ function renderOperations(
     active.find((operation) => !active.some((other) => other.parentId === operation.id)) ??
     active.at(-1)!;
   // The flow of the highlighted operation's own run: itself, else the nearest ancestor bound to one.
+  const byId = new Map(view.operations.map((operation) => [operation.id, operation]));
+  const seen = new Set<string>();
   let owner: (typeof active)[number] | undefined = innermost;
-  for (let hops = 0; owner && readOperationRunDir(owner) === undefined; hops += 1) {
-    const parentId: string | undefined = hops < view.operations.length ? owner.parentId : undefined;
-    owner = parentId ? view.operations.find((operation) => operation.id === parentId) : undefined;
+  while (owner && readOperationRunDir(owner) === undefined && !seen.has(owner.id)) {
+    seen.add(owner.id);
+    owner = owner.parentId ? byId.get(owner.parentId) : undefined;
   }
+  if (owner && readOperationRunDir(owner) === undefined) owner = undefined;
   const flow = owner ? flowFor?.(owner) : undefined;
   const lines: string[] = [];
   for (const operation of active) {
