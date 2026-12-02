@@ -479,6 +479,7 @@ test('parses navigate cards and typed semantic deep links while rejecting raw UR
     validateInteractiveCardTarget({ view: 'pr', repo: 'invalid repo', number: 12 }),
     null,
   );
+  assert.equal(validateInteractiveCardTarget({ view: 'pr', number: 123 }), null);
   assert.equal(validateInteractiveCardTarget({ view: 'pr', number: -5 }), null);
 });
 
@@ -711,6 +712,21 @@ test('keeps farmslot-card examples inside bullet-line and blockquote-prefixed ou
   assert.equal(hasInteractiveCards(blockquoteOuterFence), false);
   assert.deepEqual(parseInteractiveCards(blockquoteOuterFence), [
     { type: 'markdown', text: blockquoteOuterFence },
+  ]);
+
+  // A top-level outer fence must NOT be closed prematurely by a `> ```` ` or 4+-space indented line.
+  const topLevelWithIndentedFenceInside = [
+    '````markdown',
+    '> ````',
+    '    ````',
+    '```farmslot-card',
+    samplePayload,
+    '```',
+    '````',
+  ].join('\n');
+  assert.equal(hasInteractiveCards(topLevelWithIndentedFenceInside), false);
+  assert.deepEqual(parseInteractiveCards(topLevelWithIndentedFenceInside), [
+    { type: 'markdown', text: topLevelWithIndentedFenceInside },
   ]);
 
   // Verify dispatching & dispatch-uncertain phases derive cleanly and take precedence over superseded.

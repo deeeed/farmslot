@@ -1913,7 +1913,7 @@ test('direct dispatch persists pending receipt before run.create, clears on gate
       summary: 'farmslot-farm · deeeed/farmslot#2661 · review-pr · codex / gpt-5.4',
     });
 
-    // 2. Confirmed gateway error (GatewayRequestError) clears pending receipt so operator can retry.
+    // 2. Confirmed pre-admission error (INVALID_PARAMS) unlocks so operator can fix fields.
     const rejectedKey = 'local:session-d:2:0';
     gatewayRequestMock = async () => {
       const err = new Error('Unknown project farmslot-typo') as Error & { code: string };
@@ -1927,6 +1927,49 @@ test('direct dispatch persists pending receipt before run.create, clears on gate
     );
     assert.equal(Reflect.get(view, 'cardReceipts').has(rejectedKey), false);
     assert.equal(Reflect.get(new NativeSessionView(), 'cardReceipts').has(rejectedKey), false);
+
+    // 2b. Generic METHOD_ERROR / INTERNAL_ERROR can occur after run commit -> lock as `dispatch-uncertain`.
+    const methodErrorKey = 'local:session-d:2b:0';
+    gatewayRequestMock = async () => {
+      const err = new Error('Backlog soft-link write failed') as Error & { code: string };
+      err.name = 'GatewayRequestError';
+      err.code = 'METHOD_ERROR';
+      throw err;
+    };
+    const methodErrorOutcome = await Reflect.get(view, 'handleInteractiveCardDispatch').call(
+      view,
+      methodErrorKey,
+      params,
+    );
+    assert.equal(methodErrorOutcome.status, 'uncertain');
+    assert.equal(
+      Reflect.get(new NativeSessionView(), 'cardReceipts').get(methodErrorKey)?.phase,
+      'dispatch-uncertain',
+    );
+
+    // 2c. Cross-tab persisted dispatch receipt blocks a duplicate run.create even before local map synced.
+    const crossTabKey = 'local:session-d:2c:0';
+    stored.set(
+      'farmslot:interactive-card-receipts:v1',
+      JSON.stringify([
+        [
+          crossTabKey,
+          { phase: 'dispatched', runId: 'run-other-tab', summary: 'farmslot-farm · review-pr' },
+        ],
+      ]),
+    );
+    let crossTabCalls = 0;
+    gatewayRequestMock = async () => {
+      crossTabCalls += 1;
+      return { run: { id: 'run-should-not-happen' } };
+    };
+    const crossTabResult = await Reflect.get(view, 'handleInteractiveCardDispatch').call(
+      view,
+      crossTabKey,
+      params,
+    );
+    assert.equal(crossTabCalls, 0);
+    assert.deepEqual(crossTabResult, { runId: 'run-other-tab' });
 
     // 3. Uncertain transport failure (timeout / WS disconnect) locks card into `dispatch-uncertain`.
     const uncertainKey = 'local:session-d:3:0';

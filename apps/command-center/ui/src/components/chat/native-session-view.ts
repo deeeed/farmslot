@@ -193,14 +193,41 @@ function notifyCardReceiptListeners(): void {
   }
 }
 
-function isConfirmedGatewayRejection(cause: unknown): boolean {
-  return (
-    cause instanceof Error &&
-    cause.name === 'GatewayRequestError' &&
+const CONFIRMED_PRE_ADMISSION_ERROR_CODES = new Set([
+  'INVALID_PARAMS',
+  'BAD_REQUEST',
+  'UNAUTHORIZED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'UNSUPPORTED',
+  'CONFLICT',
+  'RUN_ALREADY_ACTIVE',
+  'VALIDATION_ERROR',
+]);
+
+function isConfirmedPreAdmissionRejection(cause: unknown): boolean {
+  if (!(cause instanceof Error) || cause.name !== 'GatewayRequestError') return false;
+  if (
     'code' in cause &&
     typeof cause.code === 'string' &&
-    cause.code.length > 0
-  );
+    CONFIRMED_PRE_ADMISSION_ERROR_CODES.has(cause.code)
+  ) {
+    return true;
+  }
+  for (const field of ['data', 'details'] as const) {
+    if (field in cause) {
+      const payload: unknown = Reflect.get(cause, field);
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        'admitted' in payload &&
+        Reflect.get(payload, 'admitted') === false
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function isPersistedCardReceipt(value: unknown): value is InteractiveCardReceipt {
@@ -2963,11 +2990,17 @@ ${JSON.stringify(
     cardKey: string,
     params: RunCreateParams,
   ): Promise<{ runId: string } | { status: 'uncertain'; message?: string }> {
-    const existing = activeDispatchReceipts.get(cardKey) ?? this.cardReceipts.get(cardKey);
+    const persistedReceipts = loadPersistedCardReceipts();
+    const existing =
+      activeDispatchReceipts.get(cardKey) ??
+      persistedReceipts.get(cardKey) ??
+      this.cardReceipts.get(cardKey);
     if (existing?.phase === 'dispatched') {
+      this.cardReceipts = persistedReceipts;
       return { runId: existing.runId };
     }
     if (existing?.phase === 'dispatching' || existing?.phase === 'dispatch-uncertain') {
+      this.cardReceipts = persistedReceipts;
       return { status: 'uncertain', message: DISPATCH_UNCERTAIN_MESSAGE };
     }
     const summary = [
@@ -3004,14 +3037,14 @@ ${JSON.stringify(
       return { runId };
     } catch (cause) {
       activeDispatchReceipts.delete(cardKey);
-      if (isConfirmedGatewayRejection(cause)) {
-        // Gateway explicitly rejected `run.create`: unlock the card so the operator can fix fields.
+      if (isConfirmedPreAdmissionRejection(cause)) {
+        // Gateway proved pre-admission rejection: unlock the card so the operator can fix fields.
         deletePersistedCardReceipt(cardKey);
         this.cardReceipts = loadPersistedCardReceipts();
         notifyCardReceiptListeners();
         throw cause;
       }
-      // Transport disconnect / timeout: `run.create` may already have committed on the server.
+      // Generic server error (METHOD_ERROR/INTERNAL_ERROR) or transport drop may have committed.
       const uncertainReceipt: InteractiveCardReceipt = {
         phase: 'dispatch-uncertain',
         summary,

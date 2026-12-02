@@ -473,6 +473,7 @@ export function validateInteractiveCardTarget(raw: unknown): InteractiveCardTarg
         }
         number = raw.number;
       }
+      if (number !== undefined && repo === undefined) return null;
       return {
         view: 'pr',
         ...(repo !== undefined ? { repo } : {}),
@@ -758,7 +759,7 @@ export function parseInteractiveCards<TExtra extends InteractiveCardEnvelope = n
 
   type FenceState =
     | { kind: 'none' }
-    | { kind: 'other'; fenceChar: '`' | '~'; fenceLen: number }
+    | { kind: 'other'; fenceChar: '`' | '~'; fenceLen: number; nested: boolean }
     | { kind: 'card'; fenceLen: number; blockStart: number; bodyStart: number };
 
   let fence: FenceState = { kind: 'none' };
@@ -795,13 +796,14 @@ export function parseInteractiveCards<TExtra extends InteractiveCardEnvelope = n
           kind: 'other',
           fenceChar,
           fenceLen: marker.length,
+          nested,
         };
       }
       continue;
     }
 
     if (fence.kind === 'other') {
-      if (isClosingFence(rawLine, fence.fenceChar, fence.fenceLen, true)) {
+      if (isClosingFence(rawLine, fence.fenceChar, fence.fenceLen, fence.nested)) {
         fence = { kind: 'none' };
       }
       continue;
