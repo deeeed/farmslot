@@ -7,9 +7,13 @@ import {
   type ChatSendResult,
   CopilotRuntimeMethods,
   type CopilotRuntimeSession,
+  type CopilotSoulGetResult,
+  type CopilotSoulSetParams,
+  type CopilotSoulSetResult,
   type CopilotStartParams,
   type CopilotStatusResult,
   Events,
+  MAX_COPILOT_SOUL_BYTES,
   Methods,
 } from '../src/index.js';
 
@@ -19,11 +23,32 @@ test('Co-Pilot runtime and compatibility method names remain stable', () => {
     configure: 'copilot.configure',
     start: 'copilot.start',
     stop: 'copilot.stop',
+    soulGet: 'copilot.soul.get',
+    soulSet: 'copilot.soul.set',
   });
   assert.equal(CopilotRuntimeMethods.status, Methods.COPILOT_STATUS);
   assert.equal(CopilotRuntimeMethods.configure, Methods.COPILOT_CONFIGURE);
   assert.equal(CopilotRuntimeMethods.start, Methods.COPILOT_START);
   assert.equal(CopilotRuntimeMethods.stop, Methods.COPILOT_STOP);
+  assert.equal(CopilotRuntimeMethods.soulGet, Methods.COPILOT_SOUL_GET);
+  assert.equal(CopilotRuntimeMethods.soulSet, Methods.COPILOT_SOUL_SET);
+  assert.equal(MAX_COPILOT_SOUL_BYTES, 16 * 1024);
+  const soulGet: CopilotSoulGetResult = {
+    path: '/home/operator/.farmslot/state/copilot-runtime/SOUL.md',
+    content: '# Soul',
+    defaultContent: '# Default',
+    isCustom: true,
+    updatedAt: '2026-12-02T00:00:00.000Z',
+  };
+  const soulSetParams: CopilotSoulSetParams = { content: '# Soul' };
+  const soulSetResult: CopilotSoulSetResult = {
+    ...soulGet,
+    bootstrapRefreshed: true,
+    restartRecommended: true,
+  };
+  assert.equal(soulSetParams.content, soulSetResult.content);
+  assert.equal(soulSetResult.bootstrapRefreshed, true);
+  assert.equal(soulSetResult.restartRecommended, true);
   assert.equal('send' in ChatMethods, false);
   assert.equal(ChatMethods.archive, 'chat.archive');
   assert.equal('abort' in ChatMethods, false);

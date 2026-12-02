@@ -4,9 +4,11 @@ import {
   type CopilotFallbackTarget,
   type CopilotPresetId,
   type CopilotRuntimeSession,
+  type CopilotSoulGetResult,
   type CopilotStartParams,
   type CopilotStatusResult,
   type CopilotUnavailablePolicy,
+  MAX_COPILOT_SOUL_BYTES,
   Methods,
 } from '@farmslot/protocol';
 import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cache';
@@ -75,6 +77,23 @@ export interface CopilotConfigureDraftInput {
  */
 export function copilotStatusQuery(open: boolean): ResourceQuery<CopilotStatusResult> | undefined {
   return open ? resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}) : undefined;
+}
+
+export function copilotSoulQuery(open: boolean): ResourceQuery<CopilotSoulGetResult> | undefined {
+  return open ? resourceQuery<CopilotSoulGetResult>(Methods.COPILOT_SOUL_GET, {}) : undefined;
+}
+
+export function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
+}
+
+export function validateCopilotSoulDraft(draft: string): string | null {
+  if (!draft.trim()) return 'SOUL.md cannot be empty. Use Reset to Default to restore the default.';
+  const bytes = utf8ByteLength(draft);
+  if (bytes > MAX_COPILOT_SOUL_BYTES) {
+    return `SOUL.md exceeds the ${Math.round(MAX_COPILOT_SOUL_BYTES / 1024)} KB limit (${bytes.toLocaleString()} / ${MAX_COPILOT_SOUL_BYTES.toLocaleString()} bytes).`;
+  }
+  return null;
 }
 
 export function copilotRuntimeStatusLabel(status: string): string {

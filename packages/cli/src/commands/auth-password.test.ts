@@ -144,6 +144,21 @@ test('login resolves --gateway or rejects --url and conflicting targets before r
     resolveLoginProfileName(undefined, {}, slashProfiles, { GW_URL: 'wss://proxy.example/farm/' }),
     'slash',
   );
+  // FARMSLOT_URL takes precedence over GW_URL in login just as in resolveGatewayTarget.
+  assert.equal(
+    resolveLoginProfileName(undefined, {}, slashProfiles, {
+      FARMSLOT_URL: 'wss://proxy.example/farm',
+      GW_URL: 'wss://proxy.example/farm/',
+    }),
+    'plain',
+  );
+  assert.throws(
+    () =>
+      resolveLoginProfileName(undefined, {}, slashProfiles, {
+        FARMSLOT_URL: 'wss://unknown.example/ws',
+      }),
+    /No stored gateway profile matches FARMSLOT_URL/i,
+  );
 
   const previousHome = process.env.FARMSLOT_HOME;
   const home = mkdtempSync(join(tmpdir(), 'login-target-flags-'));

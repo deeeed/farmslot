@@ -280,12 +280,30 @@ function targetForMatchedUrl(
     : undefined;
 }
 
+export interface EnvGatewayUrl {
+  name: 'FARMSLOT_URL' | 'GW_URL';
+  url: string;
+}
+
+/** Shared env-var URL precedence used by both RPC routing and `farmslot login`. */
+export function resolveEnvGatewayUrl(
+  env: NodeJS.ProcessEnv = process.env,
+): EnvGatewayUrl | undefined {
+  const farmslotUrl = env.FARMSLOT_URL?.trim();
+  if (farmslotUrl) return { name: 'FARMSLOT_URL', url: farmslotUrl };
+  const gwUrl = env.GW_URL?.trim();
+  if (gwUrl) return { name: 'GW_URL', url: gwUrl };
+  return undefined;
+}
+
 /**
  * Resolve which gateway a command targets.
- * Precedence: --url > --gateway <name> > GW_URL env (back-compat) >
+ * Precedence: --url > --gateway <name> > FARMSLOT_URL env > GW_URL env (back-compat) >
  * active profile > default localhost. Explicit URLs reuse only the matching
- * stored profile. GW_URL requires a match and never falls back to the active
- * profile or a credential belonging to another gateway.
+ * stored profile. FARMSLOT_URL reuses a matching stored profile (or unauthenticated
+ * loopback when no profile matches, e.g. Co-Pilot against a local dev gateway).
+ * GW_URL requires a match and never falls back to the active profile or a
+ * credential belonging to another gateway.
  *
  * The profile store is read lazily: a corrupt gateways.json must never break
  * explicit --url invocations. A malformed store fails env/profile routing.
@@ -333,19 +351,29 @@ export function resolveGatewayTarget(
     };
   }
 
-  if (env.GW_URL) {
-    // The gateway sets GW_URL for remote workers to the URL their node dials.
-    // A stored profile for that gateway supplies its credential (or none).
-    const target = targetForMatchedUrl(env.GW_URL, 'env', getProfiles(), credentialFor);
+  const envUrl = resolveEnvGatewayUrl(env);
+  if (envUrl) {
+    const target = targetForMatchedUrl(envUrl.url, 'env', getProfiles(), credentialFor);
     if (target) return target;
+    if (envUrl.name === 'FARMSLOT_URL') {
+      if (URL.canParse(envUrl.url) && isLoopbackHost(new URL(envUrl.url).hostname)) {
+        return { url: envUrl.url, source: 'env' };
+      }
+      throw Object.assign(
+        new Error(
+          'No stored gateway profile matches FARMSLOT_URL; add and log in to a profile for the gateway URL in FARMSLOT_URL with farmslot gateway add and farmslot login',
+        ),
+        { userAction: 'farmslot gateway add <name> <ws-url> && farmslot login <name>' },
+      );
+    }
     // Locally derived sandbox URLs may intentionally name an unauthenticated
     // development gateway. An inherited worker URL never gets this fallback.
-    if (isCheckoutGatewayUrl(env, env.GW_URL)) {
-      if (!URL.canParse(env.GW_URL))
+    if (isCheckoutGatewayUrl(env, envUrl.url)) {
+      if (!URL.canParse(envUrl.url))
         throw new Error(
           'Invalid checkout-derived GW_URL; correct it in the checkout configuration',
         );
-      if (isLoopbackHost(new URL(env.GW_URL).hostname)) return { url: env.GW_URL, source: 'env' };
+      if (isLoopbackHost(new URL(envUrl.url).hostname)) return { url: envUrl.url, source: 'env' };
     }
     throw Object.assign(
       new Error(

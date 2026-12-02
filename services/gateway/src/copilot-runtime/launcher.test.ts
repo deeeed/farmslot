@@ -4,10 +4,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import {
+  clearGatewayListenAddressForTests,
+  setGatewayListenAddress,
+} from '../core/listen-address.js';
 import { getRunnerDefinition } from '../runners/registry.js';
 
 import {
   COPILOT_PRESETS,
+  copilotCliEnvironment,
+  copilotLocalGatewayUrl,
   probeCopilotProvider,
   resolveCopilotRunner,
   resolveOperatorCheckout,
@@ -79,4 +85,33 @@ test('probeCopilotProvider checks localsparks /models and reports loaded vs miss
 
   const hosted = await probeCopilotProvider({ runner: 'codex', model: 'gpt-6-astra' });
   assert.equal(hosted.reachable, true);
+});
+
+test('copilotLocalGatewayUrl derives from actual listen snapshot and copilotCliEnvironment scopes routing vars', (t) => {
+  t.after(() => clearGatewayListenAddressForTests());
+
+  setGatewayListenAddress('0.0.0.0', 7890);
+  assert.equal(copilotLocalGatewayUrl(), 'ws://localhost:7890');
+
+  setGatewayListenAddress('::', 7894);
+  assert.equal(copilotLocalGatewayUrl(), 'ws://localhost:7894');
+
+  // Explicit loopback binds are preserved verbatim (not rewritten to localhost).
+  setGatewayListenAddress('127.0.0.1', 7891);
+  assert.equal(copilotLocalGatewayUrl(), 'ws://127.0.0.1:7891');
+
+  setGatewayListenAddress('::1', 7895);
+  assert.equal(copilotLocalGatewayUrl(), 'ws://[::1]:7895');
+
+  setGatewayListenAddress('192.168.1.42', 7892);
+  assert.equal(copilotLocalGatewayUrl(), 'ws://192.168.1.42:7892');
+
+  setGatewayListenAddress('fd00::10', 7893);
+  assert.equal(copilotLocalGatewayUrl(), 'ws://[fd00::10]:7893');
+
+  const env = copilotCliEnvironment('/tmp/test-home', 'ws://192.168.1.42:7892');
+  assert.deepEqual(env, {
+    FARMSLOT_HOME: '/tmp/test-home',
+    FARMSLOT_URL: 'ws://192.168.1.42:7892',
+  });
 });

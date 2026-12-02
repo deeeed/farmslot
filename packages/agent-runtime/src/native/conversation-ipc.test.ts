@@ -8,6 +8,7 @@ import test from 'node:test';
 import type { NativeConversationUpdate } from '@farmslot/protocol';
 
 import { subscribeHost } from './conversation-ipc.js';
+import { decodeRequest } from './ipc.js';
 
 test('passive IPC keeps initial-before-live order and closes observation on unsubscribe', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'conversation-ipc-'));
@@ -47,4 +48,40 @@ test('passive IPC keeps initial-before-live order and closes observation on unsu
     if (peerClosed) resolve();
     else setImmediate(resolve);
   });
+});
+
+test('decodeRequest allows only FARMSLOT_HOME and FARMSLOT_URL in per-session ensure environment', () => {
+  const valid = decodeRequest({
+    method: 'ensure',
+    owner: 'owner-1',
+    params: {
+      sessionId: '00000000-0000-4000-8000-000000000001',
+      runner: 'codex',
+      cwd: '/repo',
+    },
+    environment: {
+      FARMSLOT_HOME: '/home/operator/.farmslot',
+      FARMSLOT_URL: 'ws://localhost:7777',
+    },
+  });
+  assert.equal(valid.method, 'ensure');
+  assert.deepEqual(valid.environment, {
+    FARMSLOT_HOME: '/home/operator/.farmslot',
+    FARMSLOT_URL: 'ws://localhost:7777',
+  });
+
+  assert.throws(
+    () =>
+      decodeRequest({
+        method: 'ensure',
+        owner: 'owner-1',
+        params: {
+          sessionId: '00000000-0000-4000-8000-000000000001',
+          runner: 'codex',
+          cwd: '/repo',
+        },
+        environment: { OPENAI_API_KEY: 'sk-nope' },
+      }),
+    /Unsupported native session environment variable/,
+  );
 });

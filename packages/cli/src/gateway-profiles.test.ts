@@ -14,6 +14,7 @@ import {
   profileCredential,
   profileForUrl,
   profilesPath,
+  resolveEnvGatewayUrl,
   resolveGatewayTarget,
   saveProfiles,
 } from './gateway-profiles.js';
@@ -366,4 +367,65 @@ test('profile listing recognizes a person session without exposing its refresh c
   );
   assert.equal(entry.loggedIn, true);
   assert.ok(!JSON.stringify(entry).includes('fsr_'));
+});
+
+test('resolveGatewayTarget honors FARMSLOT_URL ahead of GW_URL, reuses matching credentials, and allows loopback fallback only', () => {
+  const profiles: GatewayProfilesFile = {
+    active: 'remote',
+    gateways: {
+      remote: { url: 'wss://remote.example:7777', authMode: 'token', secret: 'remote-secret' },
+      local: { url: 'ws://localhost:7777', authMode: 'token', secret: 'local-secret' },
+    },
+  };
+  // FARMSLOT_URL wins over a conflicting GW_URL and authenticates via matching stored profile.
+  assert.deepEqual(
+    resolveGatewayTarget(
+      {},
+      { FARMSLOT_URL: 'ws://localhost:7777', GW_URL: 'wss://remote.example:7777' },
+      profiles,
+    ),
+    {
+      url: 'ws://localhost:7777',
+      credential: { token: 'local-secret' },
+      profileName: 'local',
+      source: 'env',
+    },
+  );
+  // Explicit --url still overrides FARMSLOT_URL.
+  assert.deepEqual(
+    resolveGatewayTarget(
+      { url: 'wss://remote.example:7777' },
+      { FARMSLOT_URL: 'ws://localhost:7777' },
+      profiles,
+    ),
+    {
+      url: 'wss://remote.example:7777',
+      credential: { token: 'remote-secret' },
+      profileName: 'remote',
+      source: 'url-flag',
+    },
+  );
+  // Unmatched loopback FARMSLOT_URL connects without leaking another profile's credential.
+  assert.deepEqual(resolveGatewayTarget({}, { FARMSLOT_URL: 'ws://localhost:8844' }, profiles), {
+    url: 'ws://localhost:8844',
+    source: 'env',
+  });
+  // Unmatched non-loopback FARMSLOT_URL fails closed.
+  assert.throws(
+    () => resolveGatewayTarget({}, { FARMSLOT_URL: 'wss://unknown.example:7777' }, profiles),
+    /No stored gateway profile matches FARMSLOT_URL/,
+  );
+  // Shared env precedence helper matches resolveGatewayTarget and login.
+  assert.deepEqual(
+    resolveEnvGatewayUrl({
+      FARMSLOT_URL: 'ws://localhost:7777',
+      GW_URL: 'wss://remote.example:7777',
+    }),
+    { name: 'FARMSLOT_URL', url: 'ws://localhost:7777' },
+  );
+  assert.deepEqual(resolveEnvGatewayUrl({ GW_URL: 'wss://remote.example:7777' }), {
+    name: 'GW_URL',
+    url: 'wss://remote.example:7777',
+  });
+  assert.equal(resolveEnvGatewayUrl({}), undefined);
 });

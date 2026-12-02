@@ -1,0 +1,1 @@
+- Add typed `copilot.soul.get` and `copilot.soul.set` RPC methods, result/param contracts, `MAX_COPILOT_SOUL_BYTES` (16 KB), and client-cache registration for managing Co-Pilot's `SOUL.md`.

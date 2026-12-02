@@ -139,7 +139,14 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
             value = await manager.create(p.owner, p.params, undefined, p.requester, p.executable);
             break;
           case 'ensure':
-            value = await manager.ensure(p.owner, p.params, undefined, p.requester, p.executable);
+            value = await manager.ensure(
+              p.owner,
+              p.params,
+              undefined,
+              p.requester,
+              p.executable,
+              p.environment,
+            );
             break;
           case NATIVE_WORKER_ENSURE:
             value = await manager.ensure(p.owner, p.params, p.launch);

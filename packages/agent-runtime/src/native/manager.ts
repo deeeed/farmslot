@@ -757,6 +757,7 @@ export class NativeSessionManager {
     workerLaunch?: NativeWorkerLaunch,
     requester?: NativeSessionRequester,
     trustedExecutable?: string,
+    sessionEnvironmentOverrides?: Readonly<Record<string, string>>,
   ): Promise<NativeSessionInfo> {
     if (
       typeof params.sessionId !== 'string' ||
@@ -775,6 +776,7 @@ export class NativeSessionManager {
         undefined,
         requester,
         trustedExecutable,
+        sessionEnvironmentOverrides,
       ),
     );
   }
@@ -808,6 +810,7 @@ export class NativeSessionManager {
     relocation?: NativeWorkerResumeParams['relocation'],
     requester?: NativeSessionRequester,
     trustedExecutable?: string,
+    sessionEnvironmentOverrides?: Readonly<Record<string, string>>,
   ): Promise<NativeSessionInfo> {
     assertResumeCurrent?.();
     if (workerLaunch && params.approvalMode !== undefined)
@@ -912,7 +915,15 @@ export class NativeSessionManager {
     }
     if (!transport.adapter.capabilities.modes.includes(mode))
       throw new Error('Native runner does not support this interaction mode');
-    const baseEnvironment = workerLaunch ? nativeWorkerEnvironment(workerLaunch) : process.env;
+    let baseEnvironment: NodeJS.ProcessEnv;
+    if (workerLaunch) {
+      baseEnvironment = nativeWorkerEnvironment(workerLaunch);
+    } else if (sessionEnvironmentOverrides) {
+      baseEnvironment = { ...process.env, ...sessionEnvironmentOverrides };
+      if (sessionEnvironmentOverrides.FARMSLOT_URL) delete baseEnvironment.GW_URL;
+    } else {
+      baseEnvironment = process.env;
+    }
     const environment = profile
       ? nativeProfileEnvironment(profile, baseEnvironment)
       : baseEnvironment;

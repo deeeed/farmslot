@@ -280,6 +280,14 @@
       "surface": "na",
       "note": "Command Center copilot surface (web UI)."
     },
+    "copilot.soul.get": {
+      "surface": "rpc-only",
+      "note": "Shared Co-Pilot SOUL.md configuration is client-neutral; use `farmslot rpc copilot.soul.get` until a typed CLI lifecycle command is promoted."
+    },
+    "copilot.soul.set": {
+      "surface": "rpc-only",
+      "note": "Shared Co-Pilot SOUL.md configuration is client-neutral; use `farmslot rpc copilot.soul.set [json]` until a typed CLI lifecycle command is promoted."
+    },
     "copilot.start": {
       "surface": "rpc-only",
       "note": "Shared Co-Pilot runtime lifecycle is client-neutral; use `farmslot rpc copilot.start [json]` until a typed CLI lifecycle command is promoted."

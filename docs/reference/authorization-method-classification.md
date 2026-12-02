@@ -71,6 +71,8 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `config.templates`                      | admin                |                                                                                    |
 | `copilot.configure`                     | admin                |                                                                                    |
 | `copilot.formatInstruction`             | admin                |                                                                                    |
+| `copilot.soul.get`                      | admin                |                                                                                    |
+| `copilot.soul.set`                      | admin                |                                                                                    |
 | `copilot.start`                         | admin                |                                                                                    |
 | `copilot.status`                        | admin                |                                                                                    |
 | `copilot.stop`                          | admin                |                                                                                    |

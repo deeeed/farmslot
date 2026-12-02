@@ -111,6 +111,8 @@ export type HostRequest =
       params: NativeSessionEnsureParams;
       requester?: NativeSessionRequester;
       executable?: string;
+      /** Strictly allowlisted non-secret CLI routing vars (e.g. Co-Pilot FARMSLOT_HOME/FARMSLOT_URL). */
+      environment?: Record<string, string>;
     }
   | {
       method: typeof NATIVE_WORKER_ENSURE;
@@ -278,6 +280,22 @@ function sendText(p: Record<string, unknown>, attachments?: NativeChatAttachment
   if (!p.text.trim() && !attachments?.length) throw new Error('Invalid IPC text');
   return p.text;
 }
+const ALLOWED_SESSION_ENV_KEYS = new Set(['FARMSLOT_HOME', 'FARMSLOT_URL']);
+
+function parseAllowedSessionEnvironment(value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return undefined;
+  const raw = object(value);
+  const parsed: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(raw)) {
+    if (!ALLOWED_SESSION_ENV_KEYS.has(key))
+      throw new Error(`Unsupported native session environment variable '${key}'`);
+    if (typeof entry !== 'string' || !entry.trim() || entry.includes('\0'))
+      throw new Error(`Invalid native session environment value for '${key}'`);
+    parsed[key] = entry;
+  }
+  return Object.keys(parsed).length > 0 ? parsed : undefined;
+}
+
 export function decodeRequest(value: unknown): HostRequest {
   const p = object(value);
   const owner = string(p, 'owner');
@@ -337,12 +355,14 @@ export function decodeRequest(value: unknown): HostRequest {
           params: { ...params, sessionId: string(v, 'sessionId') },
           launch: decodeNativeWorkerLaunch(p.launch),
         };
+      const environment = parseAllowedSessionEnvironment(p.environment);
       return {
         method,
         owner,
         params: { ...params, sessionId: string(v, 'sessionId') },
         requester: parseNativeSessionRequester(p.requester),
         ...(p.executable !== undefined ? { executable: string(p, 'executable') } : {}),
+        ...(environment ? { environment } : {}),
       };
     }
     if (v.resumeSessionId !== undefined) params.resumeSessionId = string(v, 'resumeSessionId');

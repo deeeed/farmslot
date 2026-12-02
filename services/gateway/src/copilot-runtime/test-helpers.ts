@@ -71,6 +71,8 @@ export class FakeCopilotNative {
     owner: string;
     params: NativeSessionEnsureParams;
     requester?: NativeSessionRequester;
+    executable?: string;
+    environment?: Readonly<Record<string, string>>;
   }> = [];
   accept = true;
   beforeSend?: () => Promise<void>;
@@ -117,8 +119,10 @@ export class FakeCopilotNative {
     owner: string,
     params: NativeSessionEnsureParams,
     requester?: NativeSessionRequester,
+    executable?: string,
+    environment?: Readonly<Record<string, string>>,
   ): Promise<NativeSessionInfo> {
-    this.requests.push({ owner, params, requester });
+    this.requests.push({ owner, params, requester, executable, environment });
     const existing = this.sessions.get(params.sessionId);
     if (existing) return { ...existing };
     this.launches++;

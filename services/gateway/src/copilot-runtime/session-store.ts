@@ -16,7 +16,15 @@ export interface PersistedCopilotRuntime {
 export interface CopilotAuditRecord {
   id: string;
   ts: string;
-  action: 'start' | 'configure' | 'reconnect' | 'send' | 'abort' | 'stop' | 'checkout-transition';
+  action:
+    | 'start'
+    | 'configure'
+    | 'reconnect'
+    | 'send'
+    | 'abort'
+    | 'stop'
+    | 'checkout-transition'
+    | 'soul-update';
   runtimeId: string;
   safetyTier: string;
   checkout: string;
@@ -49,6 +57,7 @@ export class CopilotRuntimeStore {
   readonly auditPath: string;
   readonly rawTranscriptPath: string;
   readonly bootstrapPath: string;
+  readonly soulPath: string;
   private writing: Promise<void> = Promise.resolve();
 
   constructor(home?: string) {
@@ -60,6 +69,7 @@ export class CopilotRuntimeStore {
     this.auditPath = path.join(this.dir, 'audit.jsonl');
     this.rawTranscriptPath = path.join(this.dir, 'tmux-transcript.log');
     this.bootstrapPath = path.join(this.dir, 'bootstrap.md');
+    this.soulPath = path.join(this.dir, 'SOUL.md');
   }
 
   async ensure(): Promise<void> {

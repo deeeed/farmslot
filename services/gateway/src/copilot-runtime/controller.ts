@@ -9,6 +9,9 @@ import {
   type CopilotConfigureResult,
   type CopilotDelivery,
   type CopilotRuntimeSession,
+  type CopilotSoulGetResult,
+  type CopilotSoulSetParams,
+  type CopilotSoulSetResult,
   type CopilotStartParams,
   type CopilotStartResult,
   type CopilotStatusResult,
@@ -40,6 +43,7 @@ import {
 import { buildLiveCopilotBootstrapBrief } from './bootstrap-brief.js';
 import {
   COPILOT_TMUX_SESSION,
+  copilotCliEnvironment,
   type CopilotProviderProbe,
   type CopilotTmuxAdapter,
   envCopilotAutostartEnabled,
@@ -61,6 +65,7 @@ import {
   CopilotRuntimeStore,
   type PersistedCopilotRuntime,
 } from './session-store.js';
+import { readCopilotSoul, writeCopilotSoul } from './soul.js';
 
 type Emit = (event: string, payload: unknown) => void;
 type CopilotNative = Pick<
@@ -136,6 +141,16 @@ export class CopilotRuntimeController {
   private legacyOwned = false;
   private legacyCandidates: string[] = [];
   private stopSequence = 0;
+  private bootstrapQueue: Promise<void> = Promise.resolve();
+
+  private enqueueBootstrapWrite<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.bootstrapQueue.then(task, task);
+    this.bootstrapQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
 
   constructor(options: CopilotRuntimeControllerOptions = {}) {
     this.store = options.store ?? new CopilotRuntimeStore();
@@ -580,12 +595,14 @@ export class CopilotRuntimeController {
     this.watchNative(owner);
     await this.persist();
     this.emitRuntime();
-    const brief = await this.buildBootstrap({
-      runtime: { runner, model, safetyTier, nativeSession: session.nativeSession },
-      checkout: session.checkout,
-      workload: this.workload(true),
+    await this.enqueueBootstrapWrite(async () => {
+      const brief = await this.buildBootstrap({
+        runtime: { runner, model, safetyTier, nativeSession: session.nativeSession },
+        checkout: session.checkout,
+        store: this.store,
+      });
+      await this.store.writeBootstrap(brief);
     });
-    await this.store.writeBootstrap(brief);
     const originator = currentSessionOriginator();
     const requester: NativeSessionRequester | undefined =
       originator.kind === 'principal'
@@ -613,6 +630,7 @@ export class CopilotRuntimeController {
         },
         requester,
         trustedExecutable,
+        copilotCliEnvironment(),
       ));
     if (
       info.workerManaged ||
@@ -641,7 +659,7 @@ export class CopilotRuntimeController {
       owner,
       attempt,
       commandId,
-      `Read ${this.store.bootstrapPath} once to load your farm monitoring map, log paths, and typed gateway RPC instructions, then reply with a single brief ready line (e.g. "Co-Pilot ready.") and stop. Do not run extra tool calls, RPC probes, source greps, or remote checks until the operator asks. Context is not authorization; propose side effects for operator confirmation and never approve, publish, merge, dispatch, or fan out without it.`,
+      `Read ${this.store.bootstrapPath} once to load your SOUL.md style guide, monitoring paths, and direct \`farmslot\` CLI tool directory, then reply with a single brief ready line (e.g. "Co-Pilot ready.") and stop. Do not run extra tool calls, RPC probes, source greps, or remote checks until the operator asks. Context is not authorization; propose side effects for operator confirmation and never approve, publish, merge, dispatch, or fan out without it.`,
     );
     const observed = await this.native.commandStatus(owner, attempt, commandId, true);
     if (this.disposed) throw new Error('Co-Pilot controller closed during launch');
@@ -734,6 +752,77 @@ export class CopilotRuntimeController {
     });
     this.emitRuntime();
     return { ok: true, session };
+  }
+  async getSoul(): Promise<CopilotSoulGetResult> {
+    await this.initialize();
+    return readCopilotSoul(this.store);
+  }
+  async setSoul(
+    params: CopilotSoulSetParams,
+    authorize: () => void = () => {},
+  ): Promise<CopilotSoulSetResult> {
+    await this.initialize();
+    return this.enqueueBootstrapWrite(async () => {
+      authorize();
+      const result = await writeCopilotSoul(this.store, params);
+      resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
+      const session = this.persisted?.session;
+      let bootstrapRefreshed = true;
+      let checkout = session?.checkout;
+      try {
+        checkout ??= await this.inspectCheckout(this.checkout);
+        const resolved = session
+          ? { runner: session.runner, model: session.model }
+          : resolveCopilotRunner();
+        const brief = await this.buildBootstrap({
+          runtime: {
+            runner: resolved.runner,
+            model: resolved.model,
+            safetyTier: session?.safetyTier ?? initialSafetyTier(),
+            ...(session?.nativeSession ? { nativeSession: session.nativeSession } : {}),
+          },
+          checkout,
+          store: this.store,
+        });
+        await this.store.writeBootstrap(brief);
+      } catch (error) {
+        bootstrapRefreshed = false;
+        console.warn(
+          '[copilot] SOUL.md saved, but failed to refresh bootstrap.md:',
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+      await this.auditSoulUpdate(
+        {
+          reset: Boolean(params.reset),
+          isCustom: result.isCustom,
+          bootstrapRefreshed,
+          bytes: Buffer.byteLength(result.content, 'utf8'),
+        },
+        checkout,
+      );
+      return { ...result, bootstrapRefreshed };
+    });
+  }
+  private async auditSoulUpdate(
+    detail: Record<string, unknown>,
+    checkout?: CopilotCheckoutIdentity,
+  ): Promise<void> {
+    if (this.persisted?.session) {
+      await this.audit('soul-update', detail);
+      return;
+    }
+    await this.store.appendAudit({
+      id: randomUUID(),
+      ts: this.timestamp(),
+      action: 'soul-update',
+      runtimeId: 'gateway-copilot',
+      safetyTier: initialSafetyTier(),
+      checkout: checkout?.path ?? this.checkout,
+      branch: checkout?.branch ?? '',
+      head: checkout?.head ?? '',
+      detail,
+    });
   }
   private backgroundFailed(error: unknown): void {
     // Stop the failed observer. The next status read persists/reports this failure and
